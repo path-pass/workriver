@@ -574,6 +574,13 @@ The product database holds the session bearer. The rig's user can read it, so
 the agents' tool commands can too. On success or failure the driver closes
 any remaining agents in order, manager first, then lead, then workers.
 
+The user chose the product's normal environment for live Claude Code.
+Only the rehearsal sets `DISABLE_AUTOUPDATER`, `DISABLE_TELEMETRY`
+and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` on this path. The stand-in
+serves model requests only and cannot handle `/api/hello`. The summary
+records the version from the initial check and a fresh check through
+the same page route at the end. The second check registers nothing.
+
 With the local model and ordinary settings Claude Code 2.1.354 refused both
 initial commands with "Classifier unavailable" and sent no approval request.
 The manager decided to use temporary `ask` rules made from the script for

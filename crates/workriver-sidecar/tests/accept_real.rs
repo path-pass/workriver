@@ -166,7 +166,11 @@ fn environment(run: &Path, harness: Harness, live: bool) -> (Vec<(String, String
         ("XDG_DATA_HOME".into(), s(&d("xdg/data"))),
         ("XDG_STATE_HOME".into(), s(&d("xdg/state"))),
     ];
-    env.extend(claude::home::RIG.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+    // The fake base URL cannot handle Claude Code's /api/hello or background traffic.
+    // Keep the older broker batches unchanged. Direct live Claude gets normal flags.
+    if !(direct_path() && live && harness == Harness::Claude) {
+        env.extend(claude::home::RIG.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+    }
     for k in ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "AWS_REGION", "AWS_BEARER_TOKEN_BEDROCK", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"] {
         if let Ok(v) = std::env::var(k) {
             if !live && (k.contains("BEARER") || k.starts_with("ANTHROPIC_")) {

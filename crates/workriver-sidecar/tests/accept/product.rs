@@ -50,7 +50,7 @@ pub fn claude_settings(harness: &str, live: bool, model: &str, machine_config: O
     Some(if live {
         "The path sets the default model for every member of the team."
     } else {
-        "The rehearsal uses ask rules for the scripted commands. It tests the driver, verdict and Claude adapter approval cards, not the automatic check."
+        "The stand-in cannot serve /api/hello, so the rehearsal disables updates, telemetry and nonessential traffic. It uses ask rules for the scripted commands. It tests the driver, verdict and Claude adapter approval cards, not the automatic check."
     })
 }
 
@@ -60,7 +60,7 @@ pub fn inspect(machine: &str, harness: &str, program: &Path,
     let (status, found) = post(&route, &json!({"programs":[{"harness":harness,"path":program}]}))?;
     if status != 200 || found["machine"] != machine || !found["request"].is_string()
         || !matches!(found["programs"].as_array().map(Vec::as_slice), Some([p])
-            if p["harness"] == harness && p["path"] == json!(program) && p["version"].is_string() && p["reason"].is_null())
+            if p["harness"] == harness && p["path"] == json!(program) && p["version"].as_str().is_some_and(|v| !v.is_empty()) && p["reason"].is_null())
     {
         return Err(format!("checking {harness}: {status} {found}"));
     }

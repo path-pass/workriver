@@ -101,6 +101,7 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
         let session = api.try_read("/api/session")?;
         let machine = session["machine"]["id"].as_str().ok_or("missing machine".to_owned())?;
         let checked = product::add_harness(machine, harness.name(), bin, |route, body| api.try_post(route, body))?;
+        report.summary["version_at_start"] = checked["programs"][0]["version"].clone();
         report.summary["harness_check"] = checked;
         if !product::ready(&session, &api.try_read("/api/projects")?, &api.try_read("/api/machines")?, harness.name(), bin) {
             return Err(Stop::Rig("unexpected initial records or product version".into()));
@@ -108,7 +109,18 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
         if !matches!(data.join("driver").try_exists(), Ok(false)) {
             return Err(Stop::Rig("unexpected driver file before manager start".into()));
         }
-        path::run(&api, &session, &root, harness, &model, (!live).then_some(stand_port), &mut report)
+        let result = path::run(&api, &session, &root, harness, &model, (!live).then_some(stand_port), &mut report);
+        if harness == Harness::Claude {
+            // A second inspection runs --version again, without confirming a new registration.
+            match product::inspect(machine, harness.name(), bin, |route, body| api.try_post(route, body)) {
+                Ok(end) => report.summary["version_at_end"] = end["programs"][0]["version"].clone(),
+                Err(reason) => {
+                    report.summary["version_check_error"] = json!(reason);
+                    return result.and(Err(Stop::Rig(reason)));
+                }
+            }
+        }
+        result
     })();
     let (log, omitted) = api.log.lock().unwrap().case();
     report.evidence.json("api.json", &json!({"exchanges":log,"omitted":omitted}));

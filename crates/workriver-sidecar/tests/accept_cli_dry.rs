@@ -132,6 +132,7 @@ fn only_confirm_the_program_checked_on_this_machine() {
     for (answer, confirmed, pass) in [
         ((200,found.clone()),json!("added"),true),
         ((200,found.clone()),found.clone(),false),
+        ((200,json!({"machine":"here","request":"r","programs":[{"harness":"codex","path":"/cli","version":""}]})),json!(null),false),
         ((503,json!({"code":"projects.no_answer"})),json!(null),false),
         ((200,json!({"machine":"other","request":"r","programs":found["programs"]})),json!(null),false),
         ((200,json!({"machine":"here","request":"r","programs":[{"harness":"codex","path":"/other","version":"1"}]})),json!(null),false),
@@ -178,7 +179,7 @@ fn only_the_claude_stand_in_asks_for_the_script_actions() {
                 assert!(ask.iter().any(|s|s==action),"{action} missing");
             }
             assert!(!ask.iter().any(|s|matches!(s.as_str(), Some("Bash"|"Bash(*)"|"Bash(workriver *)"|"Bash(git *)"))));
-            assert!(line.contains("ask") && line.contains("automatic check"));
+            assert!(line.contains("ask") && line.contains("automatic check") && line.contains("/api/hello"));
         }
     }
 }
