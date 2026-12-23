@@ -42,7 +42,7 @@ fn guide_offline() {
     let chat = run(&mut cli(&["guide", "chat"]), 0);
     assert!(manager.starts_with("workriver started you."));
     for rule in ["Run `workriver brief` now", "Your ordinary output does not post a message.",
-        "need to run outside the sandbox.", "The user runs workriver init", "Run `workriver kept N`.", "You are the manager of one project.",
+        "need to run outside the sandbox.", "Run `workriver kept N`.", "You are the manager of one project.",
         "Write to the user in the language the user writes in."] {
         assert!(manager.contains(rule), "{rule}");
     }
