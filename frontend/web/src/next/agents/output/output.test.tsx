@@ -1,7 +1,7 @@
 import { act } from 'react'
 import i18n from 'i18next'
 import { createRoot } from 'react-dom/client'
-import { VirtuosoMockContext } from 'react-virtuoso'
+import { VirtuosoMockContext, type VirtuosoProps } from 'react-virtuoso'
 import { expect, it, vi } from 'vitest'
 import '@/i18n'
 import '@/i18n/next'
@@ -23,6 +23,20 @@ vi.mock('../../api/calls', () => ({
   agentProcesses: async () => ({ items: [], complete: true }),
   output: async () => pages.shift()!,
 }))
+
+// Keep Virtuoso's real prepend, but replay the measured heights instead of the mock's fixed row sizes.
+let replay: { measured?: (height: number) => void; rowsResized?: () => void } | undefined
+vi.mock('react-virtuoso', async importOriginal => {
+  const real = await importOriginal<typeof import('react-virtuoso')>()
+  return {
+    ...real,
+    Virtuoso: (props: VirtuosoProps<unknown, unknown>) => {
+      if (!replay) return <real.Virtuoso {...props} />
+      replay.measured = props.totalListHeightChanged
+      return <real.Virtuoso {...props} totalListHeightChanged={undefined} />
+    },
+  }
+})
 
 async function withOutput(check: (view: { host: HTMLElement; live: Live; drain: () => void; scroll: (top: number) => void }) => Promise<void>) {
   const live = new Live({ hidden: () => false }, () => 0)
@@ -95,6 +109,242 @@ it('on a notice, adds the refusal as text after the last block and clears it whe
     await act(async () => live.notice({ kinds: ['output'] }))
     expect(list.textContent).toContain('again')
     expect(why()).toHaveLength(0)
+  })
+})
+
+// happy-dom has no layout or resize notifications. Replay the scroller dimensions and
+// scroll limit from opening at the end, then measuring five blocks added above.
+async function withPrepend(check: (list: HTMLElement, scroll: (top: number) => void, prepend: () => Promise<void>) => Promise<void>) {
+  replay = {}
+  vi.stubGlobal('ResizeObserver', class extends ResizeObserver {
+    constructor(private notify: ResizeObserverCallback) { super(notify) }
+    observe(_target: Element, options?: ResizeObserverOptions) {
+      if (options?.box === 'border-box') replay!.rowsResized = () => this.notify([], this)
+    }
+  })
+  const notes = (first: number, n: number) => Array.from({ length: n }, (_, i) => row(first + i, 'notice', { text: 'note' }))
+  let giveOlder!: (page: OutputPage) => void
+  pages.push({ items: notes(6, 19), upto: 'first', older: 'o1' }, new Promise<OutputPage>(resolve => { giveOlder = resolve }))
+  await withOutput(async ({ host, drain, scroll }) => {
+    const list = host.querySelector<HTMLElement>('[data-virtuoso-scroller]')!
+    let height = 1572
+    let top = 0
+    Object.defineProperties(list, {
+      clientHeight: { value: 637 },
+      scrollHeight: { configurable: true, get: () => height },
+      scrollTop: { get: () => top, set: (y: number) => { top = Math.min(y, list.scrollHeight - list.clientHeight) } },
+    })
+    replay!.measured?.(height)
+    scroll(935)
+    await check(list, scroll, async () => {
+      height = 2121
+      await act(async () => giveOlder({ items: notes(1, 5), upto: 'older' }))
+      drain()
+      expect(host.querySelector('[data-output-list]')!.getAttribute('data-count')).toBe('24')
+      replay!.measured?.(height)
+      replay!.rowsResized?.()
+      height = 2110
+      list.scrollTop = top // The browser clamps the old position to the shorter list.
+      replay!.measured?.(height)
+      replay!.rowsResized?.()
+    })
+  }).finally(() => {
+    replay = undefined
+    vi.unstubAllGlobals()
+  })
+}
+
+it('follows equal rows when Virtuoso announces their height before the DOM grows', async () => {
+  await withPrepend(async (list, _, prepend) => {
+    await prepend()
+    replay!.measured?.(2220)
+    Object.defineProperty(list, 'scrollHeight', { value: 2220 })
+    replay!.rowsResized?.()
+    expect(list.scrollTop).toBe(1583)
+  })
+})
+
+it('leaves a taller row in view to be measured before following its new height', async () => {
+  await withPrepend(async (list, scroll, prepend) => {
+    await prepend()
+    // A row estimated at 51 px is 233 px tall. Scrolling past the estimate drops it from the window.
+    Object.defineProperty(list, 'scrollHeight', { value: 2292 })
+    replay!.rowsResized?.()
+    expect(list.scrollTop).toBe(1473)
+    scroll(1473)
+    expect(list.scrollTop).toBe(1473)
+    replay!.measured?.(2292)
+    expect(list.scrollTop).toBe(1655)
+  })
+})
+
+it('holds the bottom when a prepend moves the view after the last resize', async () => {
+  await withPrepend(async (list, scroll, prepend) => {
+    await prepend()
+    expect(list.scrollTop).toBe(1473)
+    scroll(1435)
+    scroll(1424)
+    expect(list.scrollTop).toBe(1473)
+  })
+})
+
+it('keeps following after a wheel turn that did not move the view', async () => {
+  await withPrepend(async (list, _, prepend) => {
+    list.dispatchEvent(new WheelEvent('wheel', { deltaY: 1 }))
+    await prepend()
+    expect(list.scrollTop).toBe(1473)
+  })
+})
+
+it('keeps following after a touch that did not scroll vertically', async () => {
+  await withPrepend(async (list, _, prepend) => {
+    await prepend()
+    list.dispatchEvent(new Event('touchmove'))
+    Object.defineProperty(list, 'scrollHeight', { value: 2220 })
+    replay!.rowsResized?.()
+    replay!.measured?.(2220)
+    expect(list.scrollTop).toBe(1583)
+  })
+})
+
+it('a wheel turn that moved nothing does not let go at a later growth', async () => {
+  await withPrepend(async list => {
+    expect(list.scrollTop).toBe(935)
+    // A sideways trackpad swipe over a diff can include a small upward delta.
+    list.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, deltaX: 40 }))
+    Object.defineProperty(list, 'scrollHeight', { value: 1700 })
+    replay!.rowsResized?.()
+    replay!.measured?.(1700)
+    expect(list.scrollTop).toBe(1063)
+  })
+})
+
+it('a key that moved nothing does not let go at a later growth', async () => {
+  await withPrepend(async list => {
+    list.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
+    Object.defineProperty(list, 'scrollHeight', { value: 1700 })
+    replay!.measured?.(1700)
+    replay!.rowsResized?.()
+    expect(list.scrollTop).toBe(1063)
+  })
+})
+
+it('keeps following when Ctrl+wheel zooms without scrolling the list', async () => {
+  await withPrepend(async list => {
+    list.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, ctrlKey: true }))
+    Object.defineProperty(list, 'scrollHeight', { value: 1800 })
+    replay!.measured?.(1800)
+    replay!.rowsResized?.()
+    expect(list.scrollTop).toBe(1163)
+  })
+})
+
+it('recognises its own scroll even when the list grows again before the event', async () => {
+  await withPrepend(async (list, scroll) => {
+    list.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
+    Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 1700 })
+    replay!.measured?.(1700)
+    expect(list.scrollTop).toBe(1063)
+    Object.defineProperty(list, 'scrollHeight', { value: 1800 })
+    scroll(1063)
+    replay!.measured?.(1800)
+    expect(list.scrollTop).toBe(1163)
+  })
+})
+
+it('a key pressed between our write and its scroll event is not swallowed', async () => {
+  await withPrepend(async (list, scroll) => {
+    // a reply grows: we follow to 1063
+    Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 1700 })
+    replay!.measured?.(1700)
+    expect(list.scrollTop).toBe(1063)
+    // the reader presses PageUp before our scroll event arrives; its smooth scroll lands a frame later
+    list.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
+    scroll(1063) // our echo
+    scroll(1000) // the key's scroll lands
+    expect(list.scrollTop).toBe(1000)
+    Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 1800 })
+    replay!.measured?.(1800)
+    expect(list.scrollTop).toBe(1000)
+  })
+})
+
+it.each(['pointerdown', 'touchstart'])('keeps a drag begun with %s between our write and its scroll event', async start => {
+  await withPrepend(async (list, scroll) => {
+    Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 1700 })
+    replay!.measured?.(1700)
+    expect(list.scrollTop).toBe(1063)
+    list.dispatchEvent(start === 'pointerdown' ? new PointerEvent(start) : new Event(start))
+    scroll(1063)
+    if (start === 'touchstart') list.dispatchEvent(new Event('touchmove'))
+    scroll(1000)
+    if (start === 'pointerdown') window.dispatchEvent(new PointerEvent('pointerup'))
+    expect(list.scrollTop).toBe(1000)
+    Object.defineProperty(list, 'scrollHeight', { value: 1800 })
+    replay!.measured?.(1800)
+    expect(list.scrollTop).toBe(1000)
+  })
+})
+
+it('lets go if the resize sees the reader move before the scroll event arrives', async () => {
+  await withPrepend(async (list, scroll, prepend) => {
+    list.dispatchEvent(new WheelEvent('wheel', { deltaY: -150 }))
+    list.scrollTop = 785
+    await prepend()
+    expect(list.scrollTop).toBe(985)
+    scroll(985)
+    expect(list.scrollTop).toBe(985)
+  })
+})
+
+it('loses only the move that a prepend cancels exactly before the scroll event', async () => {
+  await withPrepend(async (list, scroll, prepend) => {
+    // Known limit: the five rows offset the 200 px move exactly. The height report
+    // comes before the scroll event and sees the old top, so this one move is lost.
+    list.dispatchEvent(new WheelEvent('wheel', { deltaY: -200 }))
+    list.scrollTop = 735
+    await prepend()
+    expect(list.scrollTop).toBe(1473)
+    scroll(1473)
+    list.dispatchEvent(new WheelEvent('wheel', { deltaY: -200 }))
+    scroll(1273)
+    expect(list.scrollTop).toBe(1273)
+  })
+})
+
+it('keeps a scrollbar drag that ends before the scroll event arrives', async () => {
+  await withPrepend(async (list, scroll, prepend) => {
+    list.dispatchEvent(new PointerEvent('pointerdown'))
+    list.scrollTop = 835
+    window.dispatchEvent(new PointerEvent('pointerup'))
+    scroll(835)
+    expect(list.scrollTop).toBe(835)
+    await prepend()
+    expect(list.scrollTop).toBe(1035)
+  })
+})
+
+it.each([
+  new WheelEvent('wheel', { deltaY: -1 }), new Event('touchmove'),
+  new KeyboardEvent('keydown', { key: 'PageUp' }), new PointerEvent('pointerdown'),
+])('lets the reader scroll away on $type and keeps the position the prepend gives them', async input => {
+  await withPrepend(async (list, scroll, prepend) => {
+    list.dispatchEvent(input)
+    // The first pixel of a smooth scroll still counts as the bottom.
+    scroll(934)
+    scroll(835)
+    expect(list.scrollTop).toBe(835)
+    if (input.type === 'pointerdown') window.dispatchEvent(new PointerEvent('pointerup'))
+    await prepend()
+    // Virtuoso keeps the row in place by adding the five 40 px blocks above it.
+    expect(list.scrollTop).toBe(1035)
+    scroll(1035)
+    expect(list.scrollTop).toBe(1035)
+    list.dispatchEvent(new PointerEvent('pointerdown'))
+    scroll(1473)
+    window.dispatchEvent(new PointerEvent('pointerup'))
+    scroll(1424)
+    expect(list.scrollTop).toBe(1473)
   })
 })
 

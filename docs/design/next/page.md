@@ -792,11 +792,13 @@ the message's own place are how it shows.
   the block's identity. For text, thinking and tools, the identity uses the block kind,
   generation, turn and item, and for tools the part (start or result). A standalone row uses its sequence number. Closing or replacing
   the list discards its choices.
-  Its reads are their own module, beside the
-  conversation's (the manager's decision 2). Opened at its end, the list holds its bottom
-  as the conversation's does (3.4): whenever its rows or its view change size it is put at
-  its real bottom again, until the reader moves it away (the wheel, a touch, a key, a
-  pointer held on it), and the reader at the bottom again holds it again.
+  Its reads are their own module, beside the conversation's (the manager's decision 2).
+  The list opens at its end and holds it. Whenever its rows or its view change size,
+  or it scrolls, it follows only as far as the virtual list has measured. A row still
+  to be measured stays in the window. The list lets go
+  when the reader moves the view away with an upward wheel turn or key, a touch, or a
+  pointer held on the list. Input that leaves the view in place does not count.
+  When the reader returns to the end, the list holds it again.
 
 ## 6. The middle: a project, and the machines
 
