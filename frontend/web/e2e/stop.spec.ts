@@ -91,7 +91,7 @@ async function live(data: string): Promise<string[]> {
   await expect
     .poll(
       () => {
-        const now = locks(data).filter(held)
+        const now = locks(data).filter(l => held(l))
         const same = now.length > 0 && now.join() === up.join()
         up = now
         return same

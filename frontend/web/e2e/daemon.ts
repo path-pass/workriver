@@ -76,10 +76,11 @@ export function locks(data: string): string[] {
 /**
  * Whether `lock` is held now: tried for real, as a host takes it (flock, exclusive, without
  * waiting), by a short perl that lets it go at once; whatever is written in it does not count.
- * A lock that is not there is not held; a try that cannot be made throws.
+ * A lock that is not there is not held; a try that cannot be made throws. `options`: the perl's
+ * environment and time, when they are not this process's own.
  */
-export function held(lock: string): boolean {
-  const tried = spawnSync('perl', ['-MFcntl=:flock', '-e', 'open(my $f, "<", $ARGV[0]) or exit($!{ENOENT} ? 0 : 3); exit(flock($f, LOCK_EX | LOCK_NB) ? 0 : 1)', lock], { encoding: 'utf8' })
+export function held(lock: string, options: { env?: NodeJS.ProcessEnv; timeout?: number } = {}): boolean {
+  const tried = spawnSync('perl', ['-MFcntl=:flock', '-e', 'open(my $f, "<", $ARGV[0]) or exit($!{ENOENT} ? 0 : 3); exit(flock($f, LOCK_EX | LOCK_NB) ? 0 : 1)', lock], { ...options, encoding: 'utf8' })
   if (tried.status === 0) return false
   if (tried.status === 1) return true
   throw new Error(`the lock ${lock} cannot be tried: ${tried.error ?? tried.stderr}`)
@@ -128,7 +129,7 @@ async function endAgents(data: string) {
   if (all.length === 0) return
   const file = join(data, 'end')
   writeFileSync(file, '')
-  const left = () => all.filter(held)
+  const left = () => all.filter(l => held(l))
   const end = Date.now() + 15_000
   while (left().length > 0 && Date.now() < end) await new Promise(r => setTimeout(r, 100))
   const still = left()

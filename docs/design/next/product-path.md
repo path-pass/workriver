@@ -1,10 +1,11 @@
 # next: the product-path test case, in words
 
-**Status: the case in words; no spec is written yet.** The user's decision of 2026-12-13:
-one fixed end-to-end case through the product's own entries, written down first; the
-work follows the case, and progress is reported as the step it reaches. It becomes one
-Playwright spec when its steps can pass. Every value below is fixed; a value the designs
-do not give is an open point (section 6), never the implementer's choice.
+**Status: written as one Playwright spec, `frontend/web/case/`; it passes all 21 steps in
+Chromium and in WebKit (2026-12-24, section 7).** The user's decision of 2026-12-13: one
+fixed end-to-end case through the product's own entries, written down first; the work
+follows the case, and progress is reported as the step it reaches. Every value below is
+fixed; a value the designs do not give is an open point (section 6), never the implementer's
+choice.
 
 ## 1. The rules of the case
 
@@ -31,12 +32,23 @@ do not give is an open point (section 6), never the implementer's choice.
    brief` (6) and the one line a write prints (3, rule 1). The page is checked by the
    display names a fresh database gives: `i1`, `i1#1`, `i1#2` (page.md 3.4).
 7. **Timeouts.** A page step: 10 s. A step that waits on an agent's turn: 60 s. The whole
-   case: 10 min. A step that fails stops the case; the report names its number.
+   case: 10 min. A step's limit holds for the commands it runs too: at it they are ended. A
+   step that fails stops the case; the report names its number. While a step waits for a
+   fact of an agent's turn, an agent's line that says "stopped", or a start after the first,
+   fails it at once, with which of the two it is and that line's text: workriver starts a
+   stopped agent again, so the word may be gone before it is drawn; the count stays. The
+   lines are read in a second browser of the user's, signed in on its own, with no
+   conversation open: an open one would read the messages that steps 13 and 20 count.
 
 ## 2. The fixture
 
 `T` is a new temporary directory of the test. Everything is inside it; `HOME` is `T/home`
-for every process the test starts; nothing of the user's machine is read.
+for every process the test starts, its helper commands among them, each with no more of an
+environment than `HOME`, `TMPDIR` (`T/tmp`), `PATH`, `SHELL` and what the command itself is
+told (the commit's author and dates); nothing of the user's machine is read. The browser is
+not one of them: Playwright starts it (section 7). `T` is made in step 1. At the end, also
+of a case that failed there, all that was started is ended and `T` is removed; what cannot
+be ended is named, and `T` kept.
 
 | What | Value |
 |---|---|
@@ -45,7 +57,7 @@ for every process the test starts; nothing of the user's machine is read.
 | Account (O4) | name `case`, password `river-case-2026` |
 | The repository | `T/src/notes`, a git repository, branch `main`, one commit: file `notes.txt` = `one` and a line break; message `Start notes`; author and committer `Case <case@example.invalid>`, both dates `2026-01-01T00:00:00Z` |
 | The harness | `T/bin/claude`, the stand-in of section 3, executable, with `T/bin` first on the login shell's `PATH` (the case's `SHELL`); `--version` prints `2.1.340 (Claude Code)` |
-| The browser | Playwright's Chromium, locale `en-US`, 1440 × 900 |
+| The browser | Playwright's Chromium and its WebKit, the whole case in each; locale `en-US`, 1440 × 900. WebKit by the manager's ruling: the client's shell is the system's WebKit, so a fault only there is a fault of the client |
 | Port | A free page port chosen for the run and given to `init` (O1) |
 
 ## 3. The scripted harness
@@ -65,6 +77,22 @@ that matches no rule (a handoff, a merge's result, a delivery's notice): it runs
 `brief` and ends the turn with the text `no rule`. It keeps nothing between turns: a
 `$X` is read in the same turn, from the brief, the head or a line a command printed.
 Every `git` command is run with `-c user.name=Case -c user.email=case@example.invalid`.
+The one text block of a turn that matched a rule is the rule's name. A command that fails is
+reported as an error result; the stand-in then writes the command and its output to stderr
+and exits 1 (O16).
+
+**Holds** (O15). Four states the page must show are ended by an agent's next command, so a
+page that draws late could miss them. There the stand-in reads a named pipe under `T/holds`
+and goes on when the test, having seen the state, writes to it. Only the test releases a
+hold, never a time, and does not wait for the stand-in to be there. A state that does not
+show fails its step by rule 7's limit, and the stand-in is ended with the run.
+
+| Hold | Where | The state seen first | The product's deadline over it |
+|---|---|---|---|
+| `teamlead` | The teamlead's process, before it answers `initialize` | Step 10, "Waiting to start" | The launch's, 120 s (`agents/sidecars/mod.rs`, `launch`); step 10's 60 s ends first |
+| `L1` | Before L1's first command | Step 10, "Under way" | None on a running turn; step 10's 60 s, then step 11's |
+| `M1` | Before M1's command | Step 16, "requested" | As L1: step 16's 60 s, then step 17's |
+| `M2` | Before M2's first command | Step 18, "Finished, with the manager" | As L1: from step 18 to step 20, 60 s each |
 
 **Manager**
 
@@ -145,8 +173,7 @@ the design only in Chinese, or not at all, is marked [O8].
    `2.1.340`. The user confirms. Only then is the harness recorded and listed in the
    card's table (page.md 6.2) · 10 s · L1 (X13; the machine's own row, O13) · *today*: the
    data service makes its own machine's row at first start. The card's dialog
-   (`machines/AddHarness.tsx`) checks and adds through W33. The browser test uses
-   scripted programs. It does not establish this case with the real Claude Code.
+   (`machines/AddHarness.tsx`) checks and adds through W33.
 6. **User** · "＋" of the project list ("添加项目" [O8]): title `Case notes`, manager's
    harness `claude`, teamlead's harness `claude`, no models (data.md 6.1; the form [O8]) ·
    checks that Add will start the manager, then chooses Add. The new project
@@ -161,50 +188,47 @@ the design only in Chinese, or not at all, is marked [O8].
 9. **User** · the intent list's "＋" (page.md 4, W8; its name [O8]): title `Second line`,
    goal `Add the line two to notes.txt.`, size `S`, teamlead `claude` · a row `i1` `Second
    line` `S`, "Draft", "no machine yet" ("还没有机器" [O8]) · 10 s · page W8, P8 (size),
-   W1 (the word from the service) · *today*: the form has no size (`acts.tsx:78`); the
-   page maps the row's state alone (`projects/words.ts:21`).
+   W1 (the word from the service).
 10. **User** · `i1`'s "⋯" → "delegate to a machine", `case-host`, confirmed once
     (page.md 4, 10 W12; [O8]) · on delegation workriver writes to the teamlead in
     `i1`'s channel: "This intent is delegated to you." (agents-cli.md 5.2). The teamlead
     gets it at its first start. "Waiting to start", then "Under way", `case-host` at the
     line's right end (README 5.2; page.md 4) · 60 s · L1 (launch), RX (X1), R4 (notice), W1 (state).
-    The consumer runs X1, X17 and X3. Their product-path checks still need this case.
+    The consumer runs X1, X17 and X3.
 11. **Teamlead** · rule L1 · `i1`'s flow: nodes `i1#1` "Add the second line" and `i1#2`
-    "Read notes.txt" (a double frame), an edge between them; the line key
-    `feat/second-line`, `notes`, open (page.md 5.1); in the channel the card "i1#1
-    implement: Add the second line", "assigned to w-impl" (page.md 8.1) · 60 s · C2 slices
-    2 to 4 on L3 · *today*: only `workriver kept [N]` for agents and no `GET /api/brief`; the routes
-    exist (`http/team.rs:33`).
+    "Read notes.txt" (a double frame), an edge between them, the gate and the edge each in
+    its colours of before or after the delivery of step 12; the line key `feat/second-line`,
+    `notes`, open (page.md 5.1); in the channel the card "i1#1 implement: Add the second
+    line", "assigned to w-impl" (page.md 8.1) · 60 s · C2 slices 2 to 4 on L3.
 12. **Worker** · rule W1 · the card "i1#1 delivered by w-impl" with its note; `i1#1` in
-    water (page.md 8.1, 5.1) · 60 s · C2 slice 4 · *today*: as step 11.
-13. **workriver** · makes `i1#2` wait (X17) · `i1`: "Needs you" and the number 1, and 1
-    on `Case notes` on level one (page.md 4); `i1#2` violet; "needs you" lists the gate
-    (page.md 7.2) · 60 s · RX (X17), W1.
+    water (page.md 8.1, 5.1) · 60 s · C2 slice 4.
+13. **workriver** · makes `i1#2` wait (X17) · `i1`: "Needs you" and the number 1, and 1 on
+    `Case notes` on level one (page.md 4); `i1#2` violet; "needs you" lists the gate
+    (page.md 7.2; opened before its own read has the row it says "1 new", which the user
+    presses; so also in step 20) · 60 s · RX (X17), W1.
 14. **Teamlead** · rule L2 · in `i1`'s agents, `w-impl`: "closed by its teamlead"
-    (page.md 5.3 row 6) · 60 s · C2 slice 4 · *today*: the route exists (`team.rs:55`).
+    (page.md 5.3 row 6) · 60 s · C2 slice 4.
 15. **User** · `i1#2`'s card: "pass" (page.md 8.2) · "answered: pass" (page.md 9); the
-    numbers gone · 10 s · page W26 · *today*: built (`chat/Gate.tsx`, `http/inputs.rs:72`).
+    numbers gone · 10 s · page W26.
 16. **Teamlead** · rule L3 · the line key: closed, "requested"; the project's "merges": one
     request, `notes`, `feat/second-line`, its commit, "no review of this commit" (page.md
-    5.1, 6.1) · 60 s · C2 slice 4 · *today*: routes exist (`team.rs:36`, `:49`).
+    5.1, 6.1) · 60 s · C2 slice 4.
 17. **Manager** · rule M1 · in `i1`'s channel the manager's "merge now" to the teamlead
-    (page.md 7.1) · 60 s · C2 slices 3 and 5 · *today*: the route exists (`chat.rs:43`).
+    (page.md 7.1) · 60 s · C2 slices 3 and 5.
 18. **Teamlead** · rule L4 · "merges": "merged <commit> (fast-forward)" (page.md 6.1; the
     page cuts the commit to 8 characters, O12); `i1`: "Finished, with the manager" (README
     5.2) · (`git -C T/src/notes log -1 --format=%s main` prints `Add the second line`;
-    `notes.txt` is `one`, `two`) · 60 s · C2 slice 4, W1 · *today*: the merges view is
-    built (`Merges.tsx:74`); the routes exist (`team.rs:51`, `:33`).
+    `notes.txt` is `one`, `two`) · 60 s · C2 slice 4, W1.
 19. **workriver** · closes the finished team's teamlead (X3) · the teamlead's line
     "closed by workriver". Once the team is closed, workriver writes to the manager in
     `i1`'s channel: "The team is closed: the intent can be done." (agents-cli.md 5.2) ·
     60 s · RX (X3), R4 (notice).
 20. **Manager** · rule M2 · `i1` under "ended (1)", "Done" (page.md 4; README 5.2); the
     project channel has the manager's message to the user; `Case notes` shows 1 · 60 s ·
-    C2 slice 5 · *today*: the route and the fold are built (`intents.rs:39`,
-    `Column.tsx:341`).
+    C2 slice 5.
 21. **User** · opens the project channel and reads the message (W24) · the number gone;
     in `i1`'s agents both closed, neither "processes are still running" (page.md 5.3 rows
-    5, 6) · 10 s · page · *today*: built.
+    5, 6) · 10 s · page.
 
 ## 5. The rehearsal on three instances
 
@@ -246,37 +270,57 @@ O1–O3 and O13 follow the L1 plan the user confirmed on 2026-12-14.
 | O12 | Step 18's short commit: page.md 5.1 shows 7 characters ("merged a91e3b4"), the page draws 8 | The case reads the commit's first 8; page.md's example corrected |
 | O13 | When the local row is made | In L1, at the first start of `serve`. Steps 5 and 7 use the row even before a machine joins over ssh |
 | O14 | Nobody clones a remote repository's base (the coverage check, B.2) | C2's `plan` guide gets its sentence; the script clones |
+| O15 | Steps 10, 16 and 18 check states that an agent's next command ends | Decided by the manager, 2026-12-23, as recommended: the stand-in holds at `teamlead`, `M1` and `M2` until the test has seen the state (section 3, Holds). The fourth hold, `L1`, for step 10's "Under way", was added in writing the case and accepted by the manager, 2026-12-23: the same kind |
+| O16 | The text of a turn that matched a rule, and what a failed command does | Decided by the manager, 2026-12-23, as recommended: the rule's name; an error result, stderr and exit 1. With it, by the manager, the stop at a line that says "stopped" (rule 7). That a start after the first counts as a stop was added in writing the case and accepted by the manager, 2026-12-23; the failure says which of the two it is |
+| O17 | Step 13's number. One waiting gate counted twice in the build: as the gate, and as its own card, an unread message to the user (`work/posts.rs` `gate_waits`, `views/needs.rs` `counts`); "needs you" listed it twice too. page.md 4 and 7.2 name both kinds and do not say whether a gate's own card is one | Decided by the manager, 2026-12-23: once, as the gate. The number is how many things wait for the user, and a gate's own card is not a second thing. The case expects 1, and the build counts 1 since the cards of a waiting gate and of a pending approval carry no recipient |
+
+Decided by the manager, 2026-12-23, on step 8: it is written the simpler way, with nothing
+less checked: the page on which the user's other browser signed in is itself the one that
+watches the manager, and both checks of "idle" stay.
 
 ## 7. Step, unit, state today
 
-**Steps 2–4 reached the first empty project screen.** A local check on a fresh
-directory started both release services, ran the account command on a real
-pseudo-terminal and signed in through Chromium. Only the version response of
-the harness stand-in was provided. No harness was started. Step 5 and the rest
-of the browser case remain unverified here.
+**The case passes all 21 steps, as written, in Chromium and in WebKit**: 2026-12-24, on the
+release build of 191cb067 (the long-lived branch at ec2f3fcf merged in), five runs in a row in
+each. The differences from the design listed here before (the size, the state words, the
+number at a waiting gate, the answer's words) are gone.
+
+How it is run, from `frontend/web` (the binary holds the built page):
+
+```
+pnpm build
+cargo build --release -p workriver --bin workriver --no-default-features
+pnpm exec playwright test -c case/case.config.ts
+```
+
+Playwright starts each browser with a new profile in a temporary folder, removed when it
+ends, so none of the user's browser data is in it; the browser's process keeps the
+environment the command is run in. The case is no part of `pnpm e2e`, nor of the checks CI
+requires.
+
 The three-agent restart with the product binary is an internal control. It
 supplies records directly and does not count as step 8 or step 10.
 
-| Step | Unit | Implementation, independent of progress through the case |
+| Step | Unit | State |
 |---|---|---|
-| 1 fixture, configuration | L1 | Section 2 |
-| **2 the product's entries and sign-in form** | **L1, C3** | Both services running and form visible |
-| 3 account password | C3 | Created on the terminal |
-| 4 sign in | C3, Z0 | Signed in through the form |
-| 5 the machine and its harness | L1, O13 | Local row and W33 confirmation built |
-| 6 add a project | page W1 | Built |
-| 7 add the repository | page W3 | Uses the local row |
-| 8 the manager starts | L1, C2 s1, RX | X12 runs. Guide in C2 |
-| 9 new intent | page W8, P8, W1 | Built but size; state word from the row |
-| 10 delegate, team starts | L1, RX, R4, W1 | X1 runs. R4 owns the notice |
-| 11 lines, tasks, a worker | C2 s2-4, L3 | Only `kept` on the agent command line. The brief is pending. The routes exist |
-| 12 the worker delivers | C2 s4 | As 11 |
-| 13 the gate waits | RX (X17), W1 | X17 runs in the consumer |
-| 14 the worker closed | C2 s4 | Route exists |
-| 15 the gate passed | page W26 | Built |
-| 16 line closed, merge asked | C2 s4 | Routes exist |
-| 17 merge now | C2 s3, s5 | Route exists |
-| 18 merged, team finished | C2 s4, W1 | Routes and view exist; no 5.2 word |
-| 19 the teamlead closed, notice | RX, R4 | X3 runs in the consumer |
-| 20 intent done | C2 s5 | Route and fold built |
-| 21 read, all closed | page | Built |
+| 1 fixture, configuration | L1 | Passes |
+| 2 the product's entries and sign-in form | L1, C3 | Passes |
+| 3 account password | C3 | Passes |
+| 4 sign in | C3, Z0 | Passes |
+| 5 the machine and its harness | L1, O13 | Passes |
+| 6 add a project | page W1 | Passes |
+| 7 add the repository | page W3 | Passes |
+| 8 the manager starts | L1, C2 s1, RX | Passes |
+| 9 new intent | page W8, P8, W1 | Passes |
+| 10 delegate, team starts | L1, RX, R4, W1 | Passes |
+| 11 lines, tasks, a worker | C2 s2-4, L3 | Passes |
+| 12 the worker delivers | C2 s4 | Passes |
+| 13 the gate waits | RX (X17), W1 | Passes |
+| 14 the worker closed | C2 s4 | Passes |
+| 15 the gate passed | page W26 | Passes |
+| 16 line closed, merge asked | C2 s4 | Passes |
+| 17 merge now | C2 s3, s5 | Passes |
+| 18 merged, team finished | C2 s4, W1 | Passes |
+| 19 the teamlead closed, notice | RX, R4 | Passes |
+| 20 intent done | C2 s5 | Passes |
+| 21 read, all closed | page | Passes |
