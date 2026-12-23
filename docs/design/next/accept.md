@@ -123,13 +123,10 @@ tarball, scrubbed), `shim.rs`; it reuses the sidecar tests' stand-ins (`tests/co
   the machine port. The earlier `own_cli` and `own_cli_hint` runs sent the same
   curl to the data service's port, before this switch; it now reaches the
   machine (M6).
-- The separate CLI round (agents-cli.md 9.3, accept-ec2.md 4.2) checks the guide
-  and the real commands. The offline controls `cli_dry` and `cli_faults` have
-  allowed `workriver brief` and `workriver chat post` in Claude's temporary user
-  settings since the CLI rig was built; on 2026-12-22 the user decided that the
-  live round on the acceptance machine allows them too. The refusal control has
-  neither. The live round therefore leaves open whether Claude Code's safety
-  check would allow those commands under a real sign-in.
+- On 2026-12-23 the user chose one happy path per harness before cutover
+  (agents-cli.md 9.3). The driver compares the first manager launch with the
+  release binary's guide. It matches the merge reply's command receipt to the
+  message on the page and checks delivery to the team's lead.
 - The rig sets a disposable password over the data socket after the first start.
   It signs in through the page's own POST /api/sign-in, makes the project and
   signs in again after restart. Neither password call enters the API log. The

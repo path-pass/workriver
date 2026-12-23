@@ -197,6 +197,76 @@ mod api;
 mod report;
 
 #[test]
+fn an_already_connected_machine_needs_only_the_opening_event() {
+    use std::{cell::Cell, io::Cursor, time::Duration};
+
+    let stream = Cursor::new("event: stream\ndata: {\"stream\":\"first\",\"build\":\"test\"}\n\n");
+    let read = Cell::new(false);
+    let result = api::when_connected("here", Ok(stream), || Duration::ZERO, |_| {
+        assert!(!read.replace(true), "read again without a change");
+        Ok(serde_json::json!({"items":[{"id":"here","connected":true}]}))
+    }, || {
+        assert!(read.get(), "added before the first read");
+        Ok("added")
+    });
+    assert_eq!(result.unwrap(), "added");
+}
+
+#[test]
+fn the_driver_adds_only_after_its_machine_shows_connected() {
+    use serde_json::json;
+    use std::{cell::Cell, io::Cursor, time::Duration};
+
+    let elapsed = Cell::new(Duration::ZERO);
+    let visible = Cell::new(false);
+    let mut states = [false, true].into_iter();
+    let stream = Cursor::new("event: stream\ndata: {}\n\n: keepalive\n\nevent: change\ndata: {\"kinds\":[\"projects\"]}\n\n");
+    let result = api::when_connected("here", Ok(stream), || elapsed.get(), |left| {
+        assert_eq!(left, api::CONNECT_WITHIN - elapsed.get());
+        let connected = states.next().unwrap();
+        visible.set(connected);
+        elapsed.set(Duration::from_secs(1));
+        Ok(json!({"items":[{"id":"other","connected":true},{"id":"here","connected":connected}]}))
+    }, || {
+        assert!(visible.get(), "added before connected");
+        Err::<(), _>("projects.no_answer".to_owned())
+    });
+    assert_eq!(result.unwrap_err(), "projects.no_answer");
+}
+
+#[test]
+fn no_registration_after_the_connection_deadline_or_a_failed_read() {
+    use serde_json::json;
+    use std::{cell::Cell, io::Cursor, time::Duration};
+
+    let elapsed = Cell::new(Duration::ZERO);
+    let run = |data: &str, read: &mut dyn FnMut(Duration) -> Result<serde_json::Value, String>| {
+        api::when_connected("here", Ok(Cursor::new(data)), || elapsed.get(), read,
+            || -> Result<(), String> { panic!("unexpected registration") }).unwrap_err()
+    };
+    assert_eq!(run("data: change\n", &mut |_| Err("read failed".into())), "read failed");
+    assert!(run("data: change\n", &mut |_| Ok(json!({"items":[{"id":"here","connected":false}]})))
+        .contains("subscription ended"));
+    assert_eq!(run("data: change\n", &mut |_| Ok(json!({"items":[{"id":"here"}]}))),
+        "missing machine connection state");
+    let stopped = "the machine did not show as connected";
+    assert_eq!(run("data: change\n", &mut |_| {
+        elapsed.set(api::CONNECT_WITHIN);
+        Ok(json!({"items":[{"id":"here","connected":true}]}))
+    }), stopped);
+    assert_eq!(run("data: change\n", &mut |_| panic!("read after the deadline")), stopped);
+}
+
+#[test]
+fn the_connection_budget_tracks_the_product_link() {
+    let link = include_str!("../../workriver/src/link/mod.rs");
+    let wire = include_str!("../../workriver/src/link/wire.rs");
+    assert!(link.contains("const RETRY_FIRST: std::time::Duration = std::time::Duration::from_secs(1);"));
+    assert!(wire.contains("const SILENCE: Duration = Duration::from_secs(30);"));
+    assert_eq!(api::CONNECT_WITHIN.as_secs(), 1 + 30 + 1);
+}
+
+#[test]
 fn the_wait_returns_the_read_error_or_early_end_to_the_driver() {
     use std::io::Cursor;
     let stream = Cursor::new("data: change\n");
@@ -210,38 +280,62 @@ fn the_wait_returns_the_read_error_or_early_end_to_the_driver() {
 }
 
 #[test]
+fn the_summary_counts_key_shapes_once_per_output() {
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("round");
+    let ev = Evidence::new(dir.clone(), scrub(tmp.path()));
+    let mut report = report::Report::new(ev, json!({}));
+    let output = json!(["sk-ant-plantedplanted", "Bearer ABSKplantedplantedplanted0123"]);
+    report.evidence.json("api.json", &output);
+    report.output("first", output);
+    report.output("second", json!(["bedrock-api-key-plantedplanted"]));
+    report.output("third", json!(["<key>"]));
+    assert_eq!(report.summary["key_shapes_masked"], json!({"first":2,"second":1,"third":0}));
+    for id in ["first", "second"] {
+        let clean = std::fs::read_to_string(dir.join(format!("output-{id}.json"))).unwrap();
+        assert!(!clean.contains("planted"));
+    }
+}
+
+#[test]
+fn a_failed_end_check_keeps_the_paths_verdict_and_reason() {
+    use serde_json::json;
+    for (verdict, why) in [("PASS", None), ("FAIL", Some("unexpected team"))] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("round");
+        let ev = Evidence::new(dir.clone(), scrub(tmp.path()));
+        let mut report = report::Report::new(ev, json!({"version_at_start":"v1"}));
+        let row = json!({"case":"cli_path","verdict":verdict,"why":why});
+        report.record(row.clone());
+        report.end_version(Err("check failed".into()));
+        assert_eq!(report.finish(Ok(()), tmp.path(), "result"), 0);
+        let s: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("summary.json")).unwrap()).unwrap();
+        assert_eq!(s["version_check_error"], "check failed");
+        assert!(s["stopped"].is_null());
+        assert_eq!(s["cases"], json!([row]));
+    }
+}
+
+#[test]
 fn the_next_read_can_fail_without_losing_a_judged_case() {
     use serde_json::json;
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("round");
     let ev = Evidence::new(dir.clone(), scrub(tmp.path()));
-    let mut report = report::Report::new(ev, json!({"prompt_limit":9}));
-    report.record(json!({"case":"cli_1","verdict":"PASS","rows":[1]}));
-    assert!(dir.join("cases/cli_1.json").is_file(), "nothing saved at judgement");
-    report.pending = Some(2);
+    let mut report = report::Report::new(ev, json!({}));
+    report.record(json!({"case":"cli_path","verdict":"PASS"}));
+    assert!(dir.join("cases/cli_path.json").is_file(), "nothing saved at judgement");
     let code = report.finish(Err(report::Stop::Rig(format!("read failed {KEY}"))), tmp.path(), "partial");
     assert_eq!(code, 7);
-    assert!(dir.join("cases/cli_2.json").is_file());
-    assert!(!dir.join("cases/cli_3.json").exists());
     let archive = std::process::Command::new("tar").arg("-xOzf").arg(tmp.path().join("partial.tar.gz"))
         .arg("round/summary.json").output().unwrap();
     assert!(archive.status.success());
     let s: serde_json::Value = serde_json::from_slice(&archive.stdout).unwrap();
     assert_eq!(s["cases"][0]["verdict"], "PASS");
-    assert_eq!(s["cases"][1]["verdict"], "STOPPED");
+    assert_eq!(s["cases"].as_array().unwrap().len(), 1);
     assert_eq!(s["stopped"], "read failed <secret>");
     assert!(!s.to_string().contains(KEY));
-}
-
-#[test]
-fn excess_prompts_stop_the_round_even_when_all_answers_passed() {
-    use serde_json::json;
-    for (limit, count, expected) in [(1, 2, 7), (12, 13, 7), (12, 12, 0)] {
-        let tmp = tempfile::tempdir().unwrap();
-        let ev = Evidence::new(tmp.path().join("round"), scrub(tmp.path()));
-        let report = report::Report::new(ev, json!({"prompt_limit":limit,"prompt_count":count}));
-        assert_eq!(report.finish(Ok(()), tmp.path(), "trial"), expected);
-    }
 }
 
 #[test]
@@ -257,4 +351,17 @@ fn setup_password_and_both_sessions_are_scrubbed() {
     let secrets = [uuid::Uuid::now_v7().to_string(), "a".repeat(64), "b".repeat(64)];
     let clean = Scrub::new(Path::new("/test"), &secrets).apply(&secrets.join(" "));
     for value in secrets { assert!(!clean.contains(&value)); }
+}
+
+#[test]
+fn the_thread_restates_its_root_but_another_user_post_still_counts() {
+    use serde_json::json;
+    let post = json!({"id":"post","replies":2,"author":{"kind":"user"}});
+    let reply = json!({"id":"reply","author":{"kind":"agent"}});
+    let extra = json!({"id":"other","author":{"kind":"user"}});
+    let all = api::with_threads(vec![post.clone()], |id| {
+        assert_eq!(id,"post");
+        Ok(vec![post.clone(),reply.clone(),extra.clone()])
+    }).unwrap();
+    assert_eq!(all, [post,reply,extra]);
 }

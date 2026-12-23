@@ -1,4 +1,5 @@
 //! Each stage uses the product beside the rig, from the same build.
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
 
@@ -22,12 +23,11 @@ pub fn password() -> String {
     uuid::Uuid::now_v7().to_string()
 }
 
-pub fn handoff(mut helper: std::process::Command, data: &Path, harness: &str, pipe: &mut impl std::io::Write) -> Result<(), &'static str> {
-    let out = helper.output().map_err(|_| "could not run preparation")?;
-    let inventory = format!("prepared by the rig, not through the product's page: settings, local machine, {harness} program, test teamlead");
-    if !out.status.success() || !String::from_utf8_lossy(&out.stdout).lines().any(|line| line == inventory) {
-        return Err("missing starting records");
-    }
+pub fn handoff(mut init: std::process::Command, data: &Path, pipe: &mut impl std::io::Write) -> Result<(), &'static str> {
+    use std::os::unix::fs::DirBuilderExt;
+    fs::DirBuilder::new().mode(0o700).create(data).map_err(|_| "expected a fresh run")?;
+    let out = init.output().map_err(|_| "could not run workriver init")?;
+    if !out.status.success() { return Err("workriver init failed"); }
     if !matches!(data.join("driver").try_exists(), Ok(false)) {
         return Err("unexpected driver file");
     }
@@ -35,20 +35,46 @@ pub fn handoff(mut helper: std::process::Command, data: &Path, harness: &str, pi
 }
 
 /// Only the machine writes the settings. The driver needs just the summary.
-pub fn claude_settings(harness: &str, live: bool, refused: bool, machine_config: Option<&Path>) -> Option<&'static str> {
-    if harness != "claude" || refused {
+pub fn claude_settings(harness: &str, live: bool, model: &str, machine_config: Option<&Path>) -> Option<&'static str> {
+    if harness != "claude" {
         return None;
     }
     if let Some(config) = machine_config {
-        let allow = ["Bash(workriver brief)", "Bash(workriver chat post:*)"];
-        fs::write(config.join("settings.json"), serde_json::json!({"permissions":{"allow":allow}}).to_string()).unwrap();
+        let mut settings = serde_json::json!({"model":model});
+        if !live {
+            let ask = crate::path_script::ask(config.parent().unwrap(), model);
+            settings["permissions"] = serde_json::json!({"ask":ask});
+        }
+        fs::write(config.join("settings.json"), settings.to_string()).unwrap();
     }
     Some(if live {
-        "As the user decided on 2026-12-22, the rig allows Bash(workriver brief) and Bash(workriver chat post:*) on the acceptance machine only. \
-         This round does not show whether Claude Code’s safety check would allow those commands under a real sign-in."
+        "The path sets the default model for every member of the team."
     } else {
-        "The stand-in cannot run auto mode’s safety check. The only change to the product’s Claude launch is to allow Bash(workriver brief) and Bash(workriver chat post:*) in the temporary user settings."
+        "The stand-in cannot serve /api/hello, so the rehearsal disables updates, telemetry and nonessential traffic. It uses ask rules for the scripted commands. It tests the driver, verdict and Claude adapter approval cards, not the automatic check."
     })
+}
+
+pub fn inspect(machine: &str, harness: &str, program: &Path,
+    mut post: impl FnMut(&str, &Value) -> Result<(u16, Value), String>) -> Result<Value, String> {
+    let route = format!("/api/machines/{machine}/harnesses");
+    let (status, found) = post(&route, &json!({"programs":[{"harness":harness,"path":program}]}))?;
+    if status != 200 || found["machine"] != machine || !found["request"].is_string()
+        || !matches!(found["programs"].as_array().map(Vec::as_slice), Some([p])
+            if p["harness"] == harness && p["path"] == json!(program) && p["version"].as_str().is_some_and(|v| !v.is_empty()) && p["reason"].is_null())
+    {
+        return Err(format!("checking {harness}: {status} {found}"));
+    }
+    Ok(found)
+}
+
+pub fn add_harness(machine: &str, harness: &str, program: &Path,
+    mut post: impl FnMut(&str, &Value) -> Result<(u16, Value), String>) -> Result<Value, String> {
+    let found = inspect(machine, harness, program, &mut post)?;
+    let (status, answer) = post(&format!("/api/machines/{machine}/harnesses"), &json!({"confirm":found["request"]}))?;
+    if status != 200 || answer != "added" {
+        return Err(format!("confirming {harness}: {status} {answer}"));
+    }
+    Ok(found)
 }
 
 pub fn ready(session: &serde_json::Value, projects: &serde_json::Value, machines: &serde_json::Value,
@@ -58,7 +84,7 @@ pub fn ready(session: &serde_json::Value, projects: &serde_json::Value, machines
         && projects["items"].as_array().is_some_and(Vec::is_empty)
         && machines["items"].as_array().is_some_and(|items| matches!(items.as_slice(), [m]
             if m["id"] == machines["this"] && m["state"] == "active"
-                && m["harnesses"].as_array().is_some_and(|list| list.iter().any(|h|
+                && m["harnesses"].as_array().is_some_and(|list| matches!(list.as_slice(), [h] if
                     h["harness"] == harness
                     && h["path"].as_str().map(Path::new) == Some(program)))))
 }

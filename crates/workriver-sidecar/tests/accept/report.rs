@@ -5,7 +5,6 @@ use std::path::Path;
 
 pub enum Stop {
     Rig(String),
-    Service(String),
 }
 
 impl From<String> for Stop {
@@ -16,34 +15,34 @@ pub struct Report {
     pub evidence: Evidence,
     pub summary: Value,
     pub cases: Vec<Value>,
-    pub pending: Option<u8>,
 }
 
 impl Report {
     pub fn new(evidence: Evidence, summary: Value) -> Self {
-        Self { evidence, summary, cases: vec![], pending: None }
+        Self { evidence, summary, cases: vec![] }
     }
 
-    pub fn record(&mut self, mut row: Value) {
+    pub fn output(&mut self, id: &str, rows: Value) {
+        self.summary["key_shapes_masked"][id] = json!(self.evidence.output(id, &rows));
+    }
+
+    pub fn record(&mut self, row: Value) {
         self.evidence.json(&format!("cases/{}.json", row["case"].as_str().unwrap()), &row);
-        for field in ["rows", "messages", "reviews", "commands"] {
-            row.as_object_mut().unwrap().remove(field);
-        }
         self.cases.push(row);
-        self.pending = None;
+    }
+
+    pub fn end_version(&mut self, check: Result<Value, String>) {
+        match check {
+            Ok(end) => self.summary["version_at_end"] = end["programs"][0]["version"].clone(),
+            Err(reason) => self.summary["version_check_error"] = json!(reason),
+        }
     }
 
     pub fn finish(mut self, result: Result<(), Stop>, out: &Path, name: &str) -> i32 {
         let (code, reason) = match result {
             Err(Stop::Rig(why)) => (7, Some(why)),
-            Err(Stop::Service(why)) => (3, Some(why)),
-            Ok(()) if self.summary["prompt_count"].as_u64() > self.summary["prompt_limit"].as_u64() =>
-                (7, Some("prompt limit exceeded".into())),
             Ok(()) => (0, None),
         };
-        if let Some(n) = self.pending {
-            self.record(json!({"case":format!("cli_{n}"),"verdict":"STOPPED","why":reason}));
-        }
         self.summary["stopped"] = json!(reason);
         self.summary["cases"] = Value::Array(self.cases);
         self.evidence.json("summary.json", &self.summary);

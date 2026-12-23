@@ -166,7 +166,8 @@ fn environment(run: &Path, harness: Harness, live: bool) -> (Vec<(String, String
         ("XDG_DATA_HOME".into(), s(&d("xdg/data"))),
         ("XDG_STATE_HOME".into(), s(&d("xdg/state"))),
     ];
-    env.extend(claude::home::RIG.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+    let overrides = claude::home::traffic::overrides(direct_path(), live, harness.name());
+    env.extend(overrides.iter().map(|(k, v)| (k.to_string(), v.to_string())));
     for k in ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "AWS_REGION", "AWS_BEARER_TOKEN_BEDROCK", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"] {
         if let Ok(v) = std::env::var(k) {
             if !live && (k.contains("BEARER") || k.starts_with("ANTHROPIC_")) {
@@ -189,10 +190,14 @@ fn environment(run: &Path, harness: Harness, live: bool) -> (Vec<(String, String
     (env, data, codex_home, config, tmp)
 }
 
+// For this round root checked only the metadata block. Neither the
+// proxy nor the no-DNS probe belongs to a directly connected machine.
+fn direct_path() -> bool {
+    cfg!(target_os = "linux") && std::env::args().nth(1).is_some()
+        && std::env::var("ACCEPT_CASES").as_deref() == Ok("cli_path")
+}
+
 fn main() {
-    if matches!(std::env::args().nth(1).as_deref(), Some("app-server" | "-p")) && std::env::var_os("WORKRIVER_AGENT").is_some() {
-        return lead::run();
-    }
     let Ok(mode) = std::env::var("ACCEPT") else {
         println!("accept: ACCEPT is not set (dry or live): nothing is run");
         return;
@@ -212,7 +217,7 @@ fn main() {
     };
     let bin = absolute("ACCEPT_BIN");
     // The rule first, before anything runs a binary: seen on Linux, sandbox-exec on macOS.
-    if cfg!(target_os = "linux") && !claude::home::machine_rule() {
+    if cfg!(target_os = "linux") && !direct_path() && !claude::home::machine_rule() {
         broken("this Linux machine does not hold the rule (CLAUDE_MACHINE_RULE=1, set by the run script after it set the rule up)");
     }
 
@@ -262,7 +267,7 @@ fn main() {
             Harness::Codex => {
                 let q = codex::stream::Queue::new();
                 let stream = codex::stream::Stream::start_on(rec.clone(), q.script(), daemon::free_port());
-                let config = scripted_codex(&stream.base_url());
+                let config = scripted_codex(&stream.base_url(), "gpt-6.2-sol");
                 std::fs::write(codex_home.join("config.toml"), config).unwrap();
                 Stand::Codex(stream, q)
             }
@@ -378,23 +383,21 @@ fn main() {
     std::process::exit(code);
 }
 
-fn scripted_codex(base_url: &str) -> String {
+fn scripted_codex(base_url: &str, model: &str) -> String {
     // As `codex/home.rs` writes it, the question feature on; credentials in the
     // run's files, never the keychain (it runs outside the rule on macOS). No retry
     // setting: the live provider (Codex's built-in `amazon-bedrock`) takes none, so
     // dry runs Codex's defaults as live does (cases `rate_limit` and
     // `unauthorized` count what a refusal costs).
     format!(
-        "model = \"gpt-6.2-sol\"\nmodel_provider = \"scripted\"\nmodel_reasoning_effort = \"low\"\ncheck_for_update_on_startup = false\ncli_auth_credentials_store = \"file\"\n\n[model_providers.scripted]\nname = \"Scripted stream\"\nbase_url = \"{}\"\nwire_api = \"responses\"\n\n[analytics]\nenabled = false\n\n[features]\nenable_request_compression = false\ndefault_mode_request_user_input = true\n",
+        "model = \"{model}\"\nmodel_provider = \"scripted\"\nmodel_reasoning_effort = \"low\"\ncheck_for_update_on_startup = false\ncli_auth_credentials_store = \"file\"\n\n[model_providers.scripted]\nname = \"Scripted stream\"\nbase_url = \"{}\"\nwire_api = \"responses\"\n\n[analytics]\nenabled = false\n\n[features]\nenable_request_compression = false\ndefault_mode_request_user_input = true\n",
         base_url
     )
 }
 
-#[path = "accept/judge.rs"]
-mod judge;
-#[path = "accept/lead.rs"]
-mod lead;
-#[path = "accept/script.rs"]
-mod script;
+#[path = "accept/path_script.rs"]
+mod path_script;
+#[path = "accept/path_verdict.rs"]
+mod path_verdict;
 #[path = "accept/control.rs"]
 mod control;

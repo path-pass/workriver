@@ -41,9 +41,6 @@ docker run --rm --platform "linux/$arch" \
     [ "$got" = "$WANT.0" ] || { echo "bundle: rustc $got, the workspace wants $WANT" >&2; exit 2; }
     CARGO_TARGET_DIR=/target/product cargo build --locked --release -j "$JOBS" -p workriver --no-default-features --bin workriver
     cargo build --locked --release -j "$JOBS" -p workriver --features dev --bin workriver-next
-    cargo test --locked --release -j "$JOBS" -p workriver --test accept_prepare --no-run --message-format=json \
-      | sed -n "s/.*\"executable\":\"\([^\"]*accept_prepare[^\"]*\)\".*/\1/p" > /target/accept_prepare.path
-    test -s /target/accept_prepare.path
     cargo test --locked --release -j "$JOBS" -p workriver-sidecar --test accept_real --no-run --message-format=json \
       | sed -n "s/.*\"executable\":\"\([^\"]*accept_real[^\"]*\)\".*/\1/p" > /target/accept_real.path
     test -s /target/accept_real.path
@@ -56,8 +53,6 @@ cp "$out/cache/target-$arch/product/release/workriver" "$stage/accept/bin/"
 (cd "$stage/accept/bin" && shasum -a 256 workriver > workriver.sha256)
 echo "bundle: commit $commit, $(cat "$stage/accept/bin/workriver.sha256")"
 cp "$out/cache/target-$arch/release/workriver-next" "$stage/accept/bin/"
-rel=$(sed 's|^/target/||' "$out/cache/target-$arch/accept_prepare.path")
-cp "$out/cache/target-$arch/$rel" "$stage/accept/accept_prepare"
 rel=$(sed 's|^/target/||' "$out/cache/target-$arch/accept_real.path")
 cp "$out/cache/target-$arch/$rel" "$stage/accept/bin/accept_real"
 cp "$here/check.sh" "$here/machine_port.py" "$here/setup.sh" "$here/run.sh" "$here/proxy.py" "$here/broker.py" "$here/scan.py" "$here/upload.py" \

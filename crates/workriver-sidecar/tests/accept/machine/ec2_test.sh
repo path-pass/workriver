@@ -39,6 +39,70 @@ bundle() {  # a bundle of made-up bytes, where `bundle` would put one
   esac
 }
 
+# The whole path uses the same proof and role, with its own setup and steps.
+whole_path() (
+  h=$1 result=$2
+  W=$t/path-$h-$result
+  export FAKE_AWS_STATE=$W.json FAKE_AWS_LOG=$W.log
+  bundle "$W" signin
+  refused "has not passed its proof" "$W" create "path-$h"
+  bundle "$W"
+  ec2 "$W" create "path-$h" >/dev/null
+  run=$(sed -n 's/^run=//p' "$W/manifest")
+  if [ "$h" = claude ]; then
+    grep -q '^secretsmanager describe-secret ' "$W.log" || fail "no secret description"
+    grep -q 'secretsmanager:GetSecretValue' "$W.log" || fail "no key in the role"
+    if grep -q 'bedrock-mantle:' "$W.log"; then fail "Bedrock on the Claude role"; fi
+  else
+    grep -q 'bedrock-mantle:CreateInference' "$W.log" || fail "no inference grant"
+    if grep -q secretsmanager "$W.log"; then fail "Codex touched the secret"; fi
+  fi
+  refused "no step" "$W" run paid-1
+  refused "may not run" "$W" run rehearse
+  ec2 "$W" run setup >/dev/null
+  refused "may not run" "$W" run live
+  grep -F -- "--comment wr-accept $run setup " "$W.log" | grep -Fq '"bash /opt/accept/machine/setup.sh path"' || fail "wrong setup"
+  steps="rehearse live"
+  if [ "$result" = FAIL ]; then steps=rehearse; fi
+  for step in $steps; do
+    mode=dry verdict=PASS
+    if [ "$step" = live ]; then mode=live; verdict=$result; fi
+    if [ "$result" = FAIL ]; then verdict=FAIL; fi
+    if [ "$verdict" = interrupt ]; then
+      FAKE_FAIL='ssm get-command-invocation=Interrupt' refused 'cannot be read' "$W" run live
+      grep -q '^command=' "$W/steps/live.rec" || fail "lost the command id on interrupt"
+    else
+      out=$(FAKE_VERDICTS="cli_path=$verdict" ec2 "$W" run "$step")
+      rec=$W/steps/$step.rec
+      grep -qx "verdict.cli_path=$verdict" "$rec" || fail "$out"
+      if grep -q '^broken=' "$rec"; then fail "$out"; fi
+      if [ "$verdict" = PASS ]; then
+        grep -q "$step: passed" <<<"$out" || fail "$out"
+      else
+        grep -q "$step: not passed" <<<"$out" || fail "$out"
+        grep -qx 'code=1' "$rec" || fail "$out"
+      fi
+      archive=accept-$h-$mode-$run-$step.tar.gz
+      grep -F -- "--comment wr-accept $run collect-$step " "$W.log" | grep -Fq "upload.py wr-accept-$run $run $archive " || fail "wrong upload"
+      grep '^s3api get-object ' "$W.log" | grep -Fq -- "--key out/$run/$archive " || fail "wrong download"
+      [ -f "$W/out/$archive" ] || fail "missing $archive"
+    fi
+    grep -F -- "--comment wr-accept $run $step " "$W.log" | grep -Fq "ACCEPT_RUN_ID=$run-$step bash /opt/accept/machine/run.sh $mode $h cli_path " || fail "wrong $step"
+  done
+  if [ "$result" = FAIL ]; then
+    refused "PASS needed" "$W" run live
+  else
+    refused "runs once" "$W" run live
+  fi
+  ec2 "$W" destroy >/dev/null
+  ec2 "$W" verify >/dev/null
+  ok "path-$h: $result, destroy and verify"
+)
+whole_path claude PASS
+whole_path codex INVALID
+whole_path claude FAIL
+whole_path codex interrupt
+
 # Build a branch that exists only here. The staged, unstaged and untracked bytes stay here.
 build_test() {
   local W FAKE_AWS_STATE FAKE_AWS_LOG
@@ -273,48 +337,6 @@ ok "open extracts a plain archive; a link or a parent path is refused and nothin
 [ -f "$W/out/accept-codex-live-$(sed -n 's/^run=//p' "$W/manifest")-paid-1.tar.gz" ] || fail "paid-1's archive is not collected under its own name"
 ok "steps: order enforced, a paid step once, its archive collected under its own name"
 
-# The CLI round runs once, even when a result is invalid. Neither a
-# duplicate nor a missing case satisfies the requirement for nine.
-refused "may not run" "$W" run cli-paid
-ec2 "$W" run cli-dry >/dev/null
-refused "runs once" "$W" run cli-dry
-ec2 "$W" run cli-faults >/dev/null
-refused "ACCEPT_COMPACT_LIMIT" "$W" run cli-paid
-ACCEPT_COMPACT_LIMIT=32768 ACCEPT_PREPARE_MAX='3 4' refused "ACCEPT_PREPARE_MAX" "$W" run cli-paid
-ACCEPT_COMPACT_LIMIT=32768 ACCEPT_PREPARE_MAX=3 FAKE_VERDICTS=cli_7=INVALID ec2 "$W" run cli-paid >/dev/null
-grep -q '^verdict.cli_7=INVALID$' "$W/steps/cli-paid.rec" || fail "lost INVALID"
-[ "$(grep -c '^verdict[.]cli_' "$W/steps/cli-paid.rec")" = 9 ] || fail "not nine"
-! grep -q '^broken=' "$W/steps/cli-paid.rec" || fail "unexpected broken round"
-refused "runs once" "$W" run cli-paid
-for fault in stopped duplicate missing wrong; do
-  W=$t/cli-$fault; export FAKE_AWS_STATE=$t/cli-$fault.json
-  bundle "$W"
-  ec2 "$W" create codex >/dev/null
-  ec2 "$W" run setup >/dev/null
-  if [ "$fault" = stopped ]; then
-    ec2 "$W" run cli-dry >/dev/null
-    ec2 "$W" run cli-faults >/dev/null
-    rc=0
-    ACCEPT_COMPACT_LIMIT=32768 ACCEPT_PREPARE_MAX=3 FAKE_CLI=stopped ec2 "$W" run cli-paid >"$t/stop" || rc=$?
-    rec=$W/steps/cli-paid.rec
-    grep -q '^verdict.cli_1=PASS$' "$rec" && grep -q '^verdict.cli_2=STOPPED$' "$rec" || fail "lost the partial results"
-    ! grep -Eq '^(broken|verdict.cli_3)=' "$rec" || fail "a stopped round was treated as nine results"
-    grep -q '^collected=yes$' "$rec" && [ -f "$W/out/$(sed -n 's/^archive=//p' "$rec")" ] || fail "no partial archive"
-    [ "$rc" = 7 ] && grep -q 'cli-paid: STOPPED' "$t/stop" || fail "lost the rig stop"
-    refused "runs once" "$W" run cli-paid
-    continue
-  fi
-  if [ "$fault" = wrong ]; then
-    ec2 "$W" run cli-dry >/dev/null
-    FAKE_CLI=wrong ec2 "$W" run cli-faults >/dev/null || true
-    refused "may not run" "$W" run cli-paid
-    continue
-  fi
-  FAKE_CLI="$fault" ec2 "$W" run cli-dry >/dev/null || true
-  grep -q '^broken=' "$W/steps/cli-dry.rec" || fail "accepted $fault CLI result"
-  refused "may not run" "$W" run cli-faults
-done
-ok "CLI round: once, nine distinct results, negative controls, INVALID"
 
 # The machine's output is not trusted: a forged evidence line (another name, a path) or a
 # verdict of a case not asked marks the step broken, and nothing of it reaches a command.
@@ -474,7 +496,7 @@ grep -q '^iam attach-role-policy' "$t/log" && fail "a managed policy was attache
 ok "create claude: the one secret by its exact ARN, its value never asked for, nothing of Bedrock, SSM's agent alone"
 
 refused "no step" "$W" run dry-codex
-[ "$(ec2 "$W" status | sed -n 's/^ec2: \([a-z0-9-]*\): may.*/\1/p' | tr '\n' ' ')" = "setup dry-claude paid-1 paid-2 paid-3 cli-dry cli-faults cli-paid " ] \
+[ "$(ec2 "$W" status | sed -n 's/^ec2: \([a-z0-9-]*\): may.*/\1/p' | tr '\n' ' ')" = "setup dry-claude paid-1 paid-2 paid-3 " ] \
   || fail "claude's status does not list its own steps alone: $(ec2 "$W" status)"
 refused "no step" "$W" run paid-4
 refused "may not run" "$W" run paid-1
@@ -491,10 +513,6 @@ grep -q '^verdict.own_cli=FAIL$' "$W/steps/paid-2.rec" || fail "claude's paid-2 
 out=$(ec2 "$W" run paid-3)
 grep -q 'run.sh live claude approve,question,stop,decline,cancel,file' "$t/log" || fail "paid-3 is not the rest of Claude's first batch"
 grep -q "no further step may run" <<<"$out" || fail "a step after claude's paid-3: $out"
-ec2 "$W" run cli-dry >/dev/null
-ec2 "$W" run cli-faults >/dev/null
-ACCEPT_COMPACT_LIMIT=3 ACCEPT_PREPARE_MAX=3 ec2 "$W" run cli-paid >/dev/null
-grep -q 'run.sh live claude cli_live' "$t/log" || fail "not a Claude CLI run"
 [ -f "$W/out/accept-claude-live-$(sed -n 's/^run=//p' "$W/manifest")-paid-3.tar.gz" ] || fail "claude's paid-3 archive is not collected under its own name"
 n=$(wc -l < "$t/log")
 ec2 "$W" destroy >/dev/null
