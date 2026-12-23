@@ -3335,15 +3335,18 @@ Only `harness.json` names the harness left behind, with no independent check of 
   the `seq` it looked up to** (the last row it passed, shown or not; the file's head
   when it reached the end), and the next read goes on from there: a stretch of `frame`
   rows gives a page with no rows and a position that moved, and is passed once. `head`
-  may therefore announce rows the page does not draw. `raw` is
+  may therefore announce rows the page does not draw. For a read restricted to
+  one start, the head and the end of the forward read come from that start alone
+  in the same snapshot, including its frames (zero if empty). `raw` is
   asked for by a flag of the same read (one row by its `seq`, or a page), under the same
   authorization; its bytes then count toward the 4 MiB. `raw` is never sent to the data
   service: it is a read the agent's machine answers, only while it can be reached
   ([services.md](services.md) 6.4, 8.2). The page offers it as "the harness's own frame"
   on a row, and shows it as text. `agent read` and the page use the same read.
 - Live: the `head` notice says the file grew; the machine service sends the rows above
-  the output's position (a file and a `seq`, no start number: not `agent_position` of
-  3.5; so rows a dead start wrote and that were not yet sent are sent as any other), the data service tells the page only when it commits a later position, and the page reads after the
+  that start's output position (file, generation and `seq`, independent of
+  `agent_position` in 3.5). Earlier starts send their own remaining rows.
+  The data service announces a later position on commit and the page reads after the
   last position it has ([services.md](services.md) 8.1; [perf.md](perf.md) item 14).
 - An approval's whole request is its `request` event, read by `seq` at the data service,
   "not arrived yet" until it has come (services.md 8.1).
