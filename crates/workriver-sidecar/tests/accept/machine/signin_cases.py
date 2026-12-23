@@ -58,6 +58,7 @@ import tarfile
 import threading
 import time
 import uuid
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # The fixture beside this file (root's folder on the machine); no bytecode left in the checkout.
@@ -74,7 +75,7 @@ CLOSE_S = 10
 HOUR_MS = 3600 * 1000
 CASES = ["refresh_refused_before", "api401_then_refused", "running_refused", "return_in_place",
          "return_no_replace", "return_resume", "limit_429_plain", "limit_429_unified",
-         "repeat_failed", "rewind_failed", "rewind_plain", "rewind_fresh", "rewind_resume",
+         "repeat_failed", "rewind_failed", "rewind_plain", "rewind_fresh", "rewind_resume", "rewind_restart",
          "usage_read", "limit_seven_day", "limit_xyz_week"]
 CONTROLS = ["control_valid", "control_refresh", "control_no_login"]
 
@@ -710,6 +711,11 @@ def return_resume(c):
         return out
     the_return(c)
     p.close()
+    resumed_third(c, out)
+    return out
+
+
+def resumed_third(c, out):
     q = c.start(resume=True)
     init = q.initialize()
     t3 = q.turn("MARK-3")
@@ -724,8 +730,8 @@ def return_resume(c):
         out["next"] = "not after resume"
     else:
         out["next"] = "inconclusive"
-        out["inconclusive"] = [f"the resumed process: initialize {'succeeded' if init else 'did not succeed'}, turn 3 {t3['outcome']}"]
-    return out
+        out["inconclusive"].append(f"the resumed process: initialize {'succeeded' if init else 'did not succeed'}, turn 3 {t3['outcome']}")
+    return q
 
 
 def copies(c, rewind=None):
@@ -828,6 +834,58 @@ def rewind_fresh(c):
 
 def rewind_resume(c):
     return rewind_first(c, "resume")
+
+
+def disk_marks(c, miss):
+    """Raw user rows, including any no longer on the active branch. Never copy the text."""
+    files = list((Path(c.config) / "projects").glob(f"*/{c.session}.jsonl"))
+    if len(files) != 1:
+        miss.append(f"found {len(files)} session transcripts")
+        return None
+    marks = []
+    with files[0].open() as f:
+        for line in f:
+            row = json.loads(line)
+            if row.get("type") == "user":
+                marks.extend(fx.MARK.findall(json.dumps(row["message"]["content"])))
+    if marks.count("MARK-1") != 1:
+        miss.append("missing or repeated seed in the transcript")
+    return marks
+
+
+def rewind_restart(c):
+    p, seed, failed, miss = running_start(c)
+    out = {"turns": [seed, failed], "failed_turn": failed, "alive_after_failure": p.alive(),
+           "inconclusive": miss, "next": "inconclusive"}
+    if miss:
+        return out
+    reply = p.control("rewind_conversation", target_message_uuid=failed["uuid"])
+    out["rewinds"] = [reply]
+    response = reply.get("response") or {}
+    body = response.get("response") or {}
+    if response.get("subtype") != "success" or body.get("rewound") is not True \
+            or body.get("removedUserMessageUuids") != [failed["uuid"]]:
+        miss.append(f"no confirmed rewind of MARK-2 ({reply['outcome']})")
+        return out
+    p.close()
+    if p.exit["code"] != 0:
+        miss.append("first process did not exit cleanly")
+        return out
+    out["disk_before"] = disk_marks(c, miss)
+    the_return(c)
+    q = resumed_third(c, out)
+    if out["next"] == "after resume":
+        reqs = out["turns"][-1]["requests"]
+        marks = reqs[find(reqs, "messages", 200, "C", "MARK-3")]["marks"]
+        if marks.get("MARK-1") == marks.get("MARK-3") == 1:
+            out["copies"] = marks.get("MARK-2", 0)
+        else:
+            miss.append("missing or repeated seed or new prompt after resume")
+    q.close()
+    if q.exit["code"] != 0:
+        miss.append("resumed process did not exit cleanly")
+    out["disk_after"] = disk_marks(c, miss)
+    return out
 
 
 def usage_read(c):
@@ -947,7 +1005,7 @@ def alive_after(c, p):
 FUNCS = {f.__name__: f for f in (control_valid, control_refresh, control_no_login, refresh_refused_before,
                                   api401_then_refused, running_refused, return_in_place, return_no_replace,
                                   return_resume, limit_429_plain, limit_429_unified, repeat_failed, rewind_failed,
-                                  rewind_plain, rewind_fresh, rewind_resume, usage_read, limit_seven_day, limit_xyz_week)}
+                                  rewind_plain, rewind_fresh, rewind_resume, rewind_restart, usage_read, limit_seven_day, limit_xyz_week)}
 
 
 # --- the driver ------------------------------------------------------------------------------
@@ -1134,6 +1192,9 @@ def observation(r):
                  json.dumps(body["rewound"]) if "rewound" in body else "missing",
                  r.get("retry_copies", "?"), r.get("seed_copies", "?" if name == "rewind_resume" else "—"),
                  ", ".join(seed) or "—", reply.get("subtype", call.get("outcome", "—")), note]]
+    if name == "rewind_restart":
+        return [[group, name, r.get("copies", "?"), ", ".join(r.get("disk_before") or ["?"]),
+                 ", ".join(r.get("disk_after") or ["?"]), r.get("next", "?"), note]]
     if name == "usage_read":
         result = []
         for stage, read in r.get("reads", {}).items():
@@ -1214,6 +1275,9 @@ def table(s):
     compare("First-turn plain rewind", ["rewind_fresh", "rewind_resume"],
             "group | case | precedingAssistantUuid | removedUserMessageUuids | rewound | MARK-2 copies | MARK-1 copies | seed assistant UUIDs | reply | missing evidence",
             "Counts in the first successful retry request with C. Compare the full reply and target in case.json.")
+    compare("Plain rewind before restart", ["rewind_restart"],
+            "group | case | MARK-2 copies in MARK-3 | disk before resume | disk after resume | recovery | missing evidence",
+            "First successful MARK-3 request with C. Disk lists all user markers after each exit, even on abandoned branches.")
     compare("M3. Usage without prompts", ["usage_read"],
             "group | step | usage requests (login, HTTP, %) | reply | missing evidence",
             "Guessed route and body. A cached reply or no request cannot establish current usage. Full replies in stdout.jsonl.")

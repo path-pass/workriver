@@ -16,6 +16,7 @@ FAKE_CLAUDE_STUCK=1 blocks at a refusal even after stdin closes and ignores TERM
 FAKE_CLAUDE_CLOSE_STDOUT=1 closes its output at a failed sign-in and goes on running;
 FAKE_CLAUDE_WAIT_RESET=1 waits out a unified limit's reset and asks again by itself;
 FAKE_CLAUDE_UNOWNED_ERROR=1 answers each prompt with an error result and no start of its turn;
+FAKE_CLAUDE_STALE_DISK=1 rewinds in memory only;
 FAKE_CLAUDE_SKIP_FIRST=1 answers its first prompt OK without asking the API (a later request
 carries the whole history, its marks included). Without
 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC it asks GET /api/hello first, a route the fixture does
@@ -157,8 +158,20 @@ def turn(session, transcript, held):
 def main():
     a = sys.argv[1:]
     session = a[a.index("--resume") + 1] if "--resume" in a else a[a.index("--session-id") + 1]
-    store = os.path.join(CFG, f"fake-session-{session}.json")
-    transcript, preceding = json.load(open(store)) if "--resume" in a and os.path.exists(store) else ([], None)
+    project = os.path.join(CFG, "projects", "fake")
+    os.makedirs(project, exist_ok=True)
+    store = os.path.join(project, f"{session}.jsonl")
+    history = []
+    if "--resume" in a:
+        with open(store) as f:
+            history = [json.loads(line) for line in f]
+    preceding = next((v["answer"] for v in reversed(history) if v.get("answer")), None)
+
+    def save():
+        with open(store, "w") as f:
+            for entry in history:
+                print(json.dumps(entry), file=f)
+
     held = load()
     if MUTE:
         for _ in sys.stdin:
@@ -180,7 +193,9 @@ def main():
             if req["subtype"] == "rewind_conversation":
                 removed = unanswered == req["target_message_uuid"]
                 if removed:
-                    transcript.pop()
+                    history.pop()
+                    if not V("STALE_DISK"):
+                        save()
                     unanswered = None
                 reply["response"] = {"rewound": removed, "removedUserMessageUuids": [req["target_message_uuid"]] if removed else []}
                 if not V("OMIT_PRECEDING"):
@@ -191,24 +206,24 @@ def main():
                 reply.update(subtype="success" if status == 200 else "error", response=json.loads(body))
             out({"type": "control_response", "response": reply})
         elif v.get("type") == "user":
-            transcript.append(v["message"]["content"])
+            history.append(v)
             out({**v, "isReplay": True})
             if UNOWNED:
                 out({"type": "result", "subtype": "error_during_execution", "is_error": True,
                      "result": "Not logged in · Please run /login", "session_id": session})
                 continue
-            if SKIP_FIRST and len(transcript) == 1:
+            if SKIP_FIRST and len(history) == 1:
                 out({"type": "command_lifecycle", "state": "started", "command_uuid": v["uuid"]})
                 out({"type": "result", "subtype": "success", "is_error": False, "result": "OK", "session_id": session})
                 continue
             if STRAY:
                 out({"type": "result", "subtype": "success", "is_error": False, "result": "OK", "session_id": session})
             out({"type": "command_lifecycle", "state": "started", "command_uuid": v["uuid"]})
-            answer = turn(session, transcript, held)
+            answer = turn(session, [entry["message"]["content"] for entry in history], held)
             unanswered = None if answer else v["uuid"]
             preceding = answer or preceding
-            with open(store, "w") as f:
-                json.dump([transcript, preceding], f)
+            v["answer"] = answer
+            save()
             out({"type": "command_lifecycle", "state": "completed", "command_uuid": v["uuid"]})
 
 
