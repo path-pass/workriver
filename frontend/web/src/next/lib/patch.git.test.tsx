@@ -91,10 +91,22 @@ const text = () => Array.from({ length: rand(24) + 1 }, () => POOL[rand(POOL.len
 
 describe('git’s patch of hostile text: every line of both files is drawn, in both views', () => {
   const pairs = [['x', 'x\n'], ...Array.from({ length: 40 }, () => [text(), text()])]
-  it.each(pairs)('pair %# read whole by git (one hunk of every line)', async (a, b) => {
+  const patchOf = (a: string, b: string) => {
     writeFileSync(join(dir, 'old'), a)
     writeFileSync(join(dir, 'new'), b)
-    const patch = git(dir, 'diff', '--no-index', '--no-color', '-U100000', 'old', 'new')
+    return git(dir, 'diff', '--no-index', '--no-color', '-U100000', 'old', 'new')
+  }
+
+  it('redraws both files when its patch changes in place', async () => {
+    await drawn(patchOf(pairs[1]![0]!, pairs[1]![1]!))
+    const [a, b] = pairs[2]!
+    const d = await drawn(patchOf(a!, b!))
+    expect(side(d.rows!, 'insert')).toBe(visible(a!))
+    expect(side(d.rows!, 'delete')).toBe(visible(b!))
+  })
+
+  it.each(pairs)('pair %# read whole by git (one hunk of every line)', async (a, b) => {
+    const patch = patchOf(a, b)
     const d = await drawn(patch)
     expect(d.plain).toBeUndefined()
     expect(d.names).toEqual(['old → new'])

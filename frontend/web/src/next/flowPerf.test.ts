@@ -82,6 +82,12 @@ it('requires the long main channels and the large graph in the measured database
     expect(yearData(data)).toBe(false)
     db.exec('UPDATE message SET intent_id=6 WHERE rowid=110005')
     expect(yearData(data)).toBe(true)
+    // Leave the largest graph and the main channels intact while testing the totals.
+    db.exec('DELETE FROM task WHERE id=30000')
+    expect(yearData(data)).toBe(false)
+    db.exec('INSERT INTO task VALUES (30000, 2+30000%99); DELETE FROM message WHERE rowid=500000')
+    expect(yearData(data)).toBe(false)
+    db.exec('INSERT INTO message VALUES (1, 1)')
     db.exec('UPDATE task SET intent_id=2 WHERE id=1500')
     expect(yearData(data)).toBe(false)
     db.exec('UPDATE task SET intent_id=1 WHERE id=1500')
