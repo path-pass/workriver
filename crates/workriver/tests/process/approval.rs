@@ -34,7 +34,8 @@ pub fn run() -> anyhow::Result<()> {
         use std::os::unix::process::CommandExt;
         return Err(std::process::Command::new(binary).args(&args[1..]).exec().into())
     }
-    let data = PathBuf::from(&args[3]);
+    let given = PathBuf::from(&args[3]);
+    let data = node::data_dir(&given)?;
     let dir = DIR.get_or_init(|| data.join("measure"));
     // SAFETY: called directly at entry before starting any thread.
     unsafe { workriver::node::clear_environment() };
@@ -64,7 +65,7 @@ pub fn run() -> anyhow::Result<()> {
     let held = fs::File::open(&data)?;
     held.lock()?;
     dev::user::forget_earlier_start(&data)?;
-    let opened = node::Node::data(&data, lock, Some(args[5].parse()?))?;
+    let opened = node::Node::data(&data, &given, lock, Some(args[5].parse()?))?;
     if dir.join("resend").exists() {
         let p = opened.parts();
         p.b.on_commit(move |_, raised| {

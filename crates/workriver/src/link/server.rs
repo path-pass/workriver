@@ -34,8 +34,9 @@ pub struct Listener {
 }
 
 impl Listener {
-    pub async fn bind(data: &Path) -> anyhow::Result<Self> {
-        Self::under(data, crate::node::serve_lock(data)?).await
+    pub async fn bind(given: &Path) -> anyhow::Result<Self> {
+        let data = crate::node::data_dir(given)?;
+        Self::under(given, crate::node::serve_lock(&data)?).await
     }
 
     pub(crate) async fn under(data: &Path, lock: File) -> anyhow::Result<Self> {

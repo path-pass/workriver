@@ -4204,6 +4204,20 @@ fn output_through_a_link_above_the_data_directory_reaches_the_page_and_its_frame
 }
 
 #[test]
+fn both_services_refuse_a_data_directory_ending_in_dot_dot() {
+    let root = TempDir::new().unwrap();
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let child = root.path().join("child");
+    std::fs::create_dir(&child).unwrap();
+    let path = child.join("..");
+    for role in ["serve", "machine"] {
+        let (success, _, why) = run(&[role, "--data", path.to_str().unwrap()], &[]);
+        assert!(!success && why.contains("must end in a name"), "{role}: {why}");
+    }
+    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+}
+
+#[test]
 fn both_services_refuse_a_link_at_the_data_directory_itself() {
     let root = TempDir::new().unwrap();
     let data = root.path().join("data");

@@ -435,7 +435,7 @@ mod tests {
 
     fn machine() -> (tempfile::TempDir,std::sync::Arc<Machine>) {
         let root = tempfile::tempdir().unwrap();
-        let data = root.path().join("machine");
+        let data = crate::node::data_dir(&root.path().join("machine")).unwrap();
         let lock = crate::node::machine_lock(&data).unwrap();
         let m = Machine::new(crate::ids::MachineId::parse(&workriver_unit::new_id()).unwrap(),
             root.path().join("api.sock"), crate::agents::sidecars::Settings {

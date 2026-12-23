@@ -16,8 +16,9 @@ mod output;
 pub use output::{batch_failure, interrupted_start, ended, approval_output, empty_output, output_without_identity, opening_output, output_boundary, output_pages, retry_output, live_rows, stopped_machine, turns, unreadable_output};
 pub use local::machine_service;
 
-fn data_node(data: &Path) -> Opened {
-    let opened = daemon_node::Node::data(data, daemon_node::serve_lock(data).unwrap(), None).unwrap();
+fn data_node(given: &Path) -> Opened {
+    let data = &daemon_node::data_dir(given).unwrap();
+    let opened = daemon_node::Node::data(data, given, daemon_node::serve_lock(data).unwrap(), None).unwrap();
     assert_eq!(daemon_node::take_lock(data).is_ok(), !data.ends_with("machine"), "machine lock");
     assert!(daemon_node::serve_lock(data).is_err(), "the data service did not keep serve.lock");
     opened

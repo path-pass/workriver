@@ -140,6 +140,22 @@ fn prepared(root: &Path) -> PathBuf {
     data
 }
 
+#[test]
+fn both_stores_reopen_readers_without_the_link_above_the_data_directory() {
+    let root = TempDir::new().unwrap();
+    let alias = root.path().join("alias");
+    std::os::unix::fs::symlink(".", &alias).unwrap();
+    let given = alias.join("data");
+    node::here(&given, &given, 0);
+    let (opened, _held) = workriver::dev::serve::open(&given, Some(0)).unwrap();
+    let parts = opened.parts();
+    assert_eq!(parts.data, given.canonicalize().unwrap());
+    std::fs::remove_file(alias).unwrap();
+    let main = parts.b.read_handle().reader();
+    let output = parts.output.position(&workriver::ids::AgentId::parse(CASE_ID).unwrap(), "file");
+    assert!(main.is_ok() && output.is_ok(), "main: {:?}, output: {:?}", main.err(), output.err());
+}
+
 const CASE_ID: &str = "01939f5a-0000-7000-8000-00000000c0de";
 
 fn settings(data: &Path, port: u16) -> serde_json::Value {
@@ -1754,6 +1770,10 @@ fn an_agents_row_and_its_output_file_tell_one_history() {
     assert!(one::<i64>(&c, "SELECT COUNT(*) FROM token t JOIN agent a ON a.id = t.agent_id WHERE a.state = 'closed'") > 0);
 }
 
+fn claim(given: &Path) -> anyhow::Result<workriver::dev::Claim> {
+    workriver::dev::claim(&workriver::node::data_dir(given)?, given)
+}
+
 /// A marker's tag is the data directory's own (sidecar.md 6.2): made once, kept in it, never a
 /// constant and never of the machine id (two seeds of one seed name one machine). Two
 /// directories seeded alike have the same agent and generation and two markers, so a daemon
@@ -1768,7 +1788,7 @@ fn each_data_directory_has_a_tag_of_its_own_and_keeps_it() {
         let (id, generation): (String, i64) =
             peek(&d).query_row("SELECT id, generation FROM agent WHERE role = 'manager' ORDER BY id LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         let tag = workriver::agents::sidecars::read_tag(&d).unwrap().expect("a seeded directory has its tag");
-        let claim = workriver::dev::claim(&d).unwrap();
+        let claim = claim(&d).unwrap();
         assert_eq!(claim.tag, tag, "the tag is kept in its directory");
         let target = t.path().join(format!("tag-{dir}"));
         std::fs::rename(d.join("tag"), &target).unwrap();
@@ -1792,7 +1812,7 @@ fn a_lock_that_is_no_regular_file_is_refused_at_once_with_nothing_written() {
     assert!(Command::new("mkfifo").arg(fifo.join("lock")).status().unwrap().success());
     let (tx, rx) = std::sync::mpsc::channel();
     let d = fifo.clone();
-    std::thread::spawn(move || tx.send(workriver::dev::claim(&d).map(|_| ()).map_err(|e| e.to_string())));
+    std::thread::spawn(move || tx.send(claim(&d).map(|_| ()).map_err(|e| e.to_string())));
     let r = rx.recv_timeout(Duration::from_secs(5));
     if r.is_err() {
         // Let the waiting open go, so the thread ends.
@@ -1804,7 +1824,7 @@ fn a_lock_that_is_no_regular_file_is_refused_at_once_with_nothing_written() {
     let link = t.path().join("link");
     std::fs::DirBuilder::new().mode(0o700).create(&link).unwrap();
     std::os::unix::fs::symlink(link.join("elsewhere"), link.join("lock")).unwrap();
-    assert!(workriver::dev::claim(&link).is_err(), "a lock that is a link was taken");
+    assert!(claim(&link).is_err(), "a lock that is a link was taken");
     assert!(!link.join("elsewhere").exists(), "what the link names was made");
     assert!(!link.join("workriver.json").exists(), "the machine was written");
 }

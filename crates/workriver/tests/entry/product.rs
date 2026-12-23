@@ -181,7 +181,7 @@ fn the_release_starts_three_agents_and_replaces_them_once_on_machine_restart() {
         let second = command(root).args([role, "--data"]).arg(&data).output().unwrap();
         assert_eq!(second.status.code(), Some(1));
         assert_eq!(String::from_utf8(second.stderr).unwrap().trim(),
-            format!("the {service} service already runs on {}", data.display()));
+            format!("the {service} service already runs on {}", data.canonicalize().unwrap().display()));
         s.check();
     }
     Services::stop(&mut s.serve);

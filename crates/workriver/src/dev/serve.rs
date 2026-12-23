@@ -19,12 +19,13 @@ pub struct Served {
 /// directory that is not where it was made is refused first. The directory stays marked held
 /// (for `status`) while the second value lives.
 pub fn open(data: &Path, port: Option<u16>) -> anyhow::Result<(Opened, super::Held)> {
-    let data = &std::path::absolute(data)?;
+    let given = std::path::absolute(data)?;
+    let data = &crate::node::data_dir(&given)?;
     super::where_seeded(data)?;
     let lock = crate::node::serve_lock(data)?;
     super::user::forget_earlier_start(data)?;
     let held = super::held(data)?;
-    let opened = Node::data(data, lock, port)?;
+    let opened = Node::data(data, &given, lock, port)?;
     super::measure::service(opened.parts());
     opened.on_opening(|machine, result| match result {
         Ok(()) => println!("bound {machine}"),

@@ -14,7 +14,7 @@ struct Restart {
 impl Restart {
     fn new(args: &[&str], bounds: Bounds) -> Self {
         let owner = Owner::new();
-        let data = &owner.data;
+        let data = &daemon_node::data_dir(&owner.data).unwrap();
         let tag = {
             let _lock = daemon_node::take_lock(data).unwrap();
             sidecars::tag(data).unwrap()
@@ -296,7 +296,7 @@ pub fn scope() {
     // Regression control only: no lock in the directory being read names this sidecar.
     let other = Owner::new();
     let tag = {
-        let _lock = daemon_node::take_lock(&other.data).unwrap();
+        let _lock = daemon_node::take_lock(&daemon_node::data_dir(&other.data).unwrap()).unwrap();
         sidecars::tag(&other.data).unwrap()
     };
     let mut d = DaemonProcess::spawn(&other.data, free_port(), &["--world", ""]);

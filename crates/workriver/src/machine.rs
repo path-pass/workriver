@@ -43,7 +43,7 @@ impl Machine {
         let lock = crate::node::machine_lock(data)?;
         let file = crate::settings::read(data)?;
         let settings = sidecars::Settings {
-            data: data.canonicalize()?, port, path: crate::node::login_path(),
+            data: data.to_owned(), port, path: crate::node::login_path(),
             tag: sidecars::tag(data).map_err(anyhow::Error::msg)?,
             command, bounds: sidecars::Bounds::default(),
         };
@@ -258,7 +258,7 @@ mod tests {
     fn an_order_panic_ends_the_link_and_leaves_the_worker_for_the_next_order() {
         let root = tempfile::tempdir().unwrap();
         let settings = sidecars::Settings {
-            data: root.path().join("machine"), command: vec![], port: 0,
+            data: crate::node::data_dir(&root.path().join("machine")).unwrap(), command: vec![], port: 0,
             path: String::new(), tag: "test".into(), bounds: sidecars::Bounds::default(),
         };
         let lock = crate::node::machine_lock(&settings.data).unwrap();

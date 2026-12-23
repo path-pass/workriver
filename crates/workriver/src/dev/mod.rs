@@ -48,15 +48,6 @@ fn held(data: &Path) -> anyhow::Result<Held> {
     Ok(Held { _dir: dir })
 }
 
-impl Claim {
-    /// Records that the directory, at `at`, was made by `seed` (under the lock held).
-    pub fn seeded(&self, data: &Path) -> anyhow::Result<PathBuf> {
-        let at = std::fs::canonicalize(data).with_context(|| format!("{} cannot be named", data.display()))?;
-        publish(&data.join(SEEDED), at.as_os_str().as_encoded_bytes())?;
-        Ok(at)
-    }
-}
-
 /// Writes `bytes` as the file `path`, whole or not at all: a file beside it, then renamed.
 fn publish(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     let tmp = path.with_extension("new");
@@ -68,8 +59,7 @@ fn publish(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 /// Takes the data directory `data` (made private if it is not there) under its lock, and its
 /// machine: the one it names, or a new one, named under the lock. A directory whose lock
 /// another daemon or `seed` holds is refused with nothing written.
-pub fn claim(data: &Path) -> anyhow::Result<Claim> {
-    workriver_sidecar::dir::private(data, workriver_sidecar::dir::Policy::Check { create: true }).map_err(|e| anyhow::anyhow!("the data directory: {e}"))?;
+pub fn claim(data: &Path, socket_dir: &Path) -> anyhow::Result<Claim> {
     // Taken as `node` takes it, by the same function: a lock that is no regular file is
     // refused before anything of the directory is written.
     let lock = node::take_lock(data)?;
@@ -80,11 +70,11 @@ pub fn claim(data: &Path) -> anyhow::Result<Claim> {
         let id = MachineId::parse(&workriver_unit::new_id())?;
         let settings = serde_json::json!({
             "machine_id": id.as_str(), "machine_name": seed::words::MACHINES[0],
-            "socket": std::path::absolute(data)?.join("api.sock"), "page_port": 0,
+            "socket": socket_dir.join("api.sock"), "page_port": 0,
         });
         publish(&file, &serde_json::to_vec_pretty(&settings)?)?;
     }
-    let settings = crate::settings::for_serve(data)?;
+    let settings = crate::settings::for_serve(data, socket_dir)?;
     let tag = sidecars::tag(data).map_err(|e| anyhow::anyhow!("the data directory's tag: {e}"))?;
     Ok(Claim { settings, tag, held, lock, _serve })
 }
@@ -98,8 +88,7 @@ pub fn where_seeded(data: &Path) -> anyhow::Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e).with_context(|| format!("{} cannot be read", data.join(SEEDED).display())),
     };
-    let here = std::fs::canonicalize(data).with_context(|| format!("{} cannot be named", data.display()))?;
-    if std::fs::canonicalize(&made).ok().as_ref() != Some(&here) {
+    if made != data {
         anyhow::bail!("{} was seeded at {}, and a seeded directory is used where it was made: seed it again here, or move it back", data.display(), made.display());
     }
     Ok(())

@@ -120,15 +120,28 @@ impl Drop for Writers {
     }
 }
 
+/// Resolve the parent once. Keep the last name so the check refuses a link there.
+pub fn data_dir(given: &Path) -> anyhow::Result<PathBuf> {
+    let given = given.components().as_path();
+    let (Some(parent), Some(name)) = (given.parent(), given.file_name()) else {
+        anyhow::bail!("the data directory {} must end in a name", given.display());
+    };
+    #[cfg(feature = "dev")]
+    std::fs::create_dir_all(parent).with_context(|| format!("the data directory's parent {} cannot be made", parent.display()))?;
+    let real = match parent.canonicalize() {
+        Ok(p) => p.join(name),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => anyhow::bail!("the data directory {} does not exist", given.display()),
+        Err(e) => return Err(e).with_context(|| format!("the data directory's parent {} cannot be named", parent.display())),
+    };
+    private_data(&real)?;
+    Ok(real)
+}
+
 /// Only the development build makes the directory. Both builds refuse it
 /// before its lock or its store is opened unless it is a
 /// directory (not a link), owned by the effective user, with no group or other permission bit.
 /// What is in it is not checked: the directory keeps everyone else out of it.
 fn private_data(data: &Path) -> anyhow::Result<()> {
-    #[cfg(feature = "dev")]
-    if let Some(parent) = data.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent).with_context(|| format!("the data directory's parent {} cannot be made", parent.display()))?;
-    }
     use workriver_sidecar::dir::{self, Policy, Refused};
     dir::private(data, Policy::Check { create: cfg!(feature = "dev") }).map_err(|r| match r {
         Refused::Unread(e) if e.kind() == std::io::ErrorKind::NotFound => anyhow!("the data directory {} does not exist", data.display()),
@@ -139,10 +152,9 @@ fn private_data(data: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `<data>/lock` opened and taken with one try (2.1): **the one way a data directory is
-/// taken**, by the daemon and by whatever takes it before the daemon starts (the development
-/// build's `claim`). Opened as every lock's file is (`host::lock::open_file`: never through a
-/// link, never with a wait, a regular file, nothing made where a link points).
+/// The daemon and the development build's `claim` both take `<data>/lock` with one try
+/// in the directory checked by [`data_dir`] (2.1). As for every lock, `host::lock::open_file`
+/// requires a regular file, never follows a link and never waits.
 pub fn take_lock(data: &Path) -> anyhow::Result<File> {
     named_lock(data, "lock")
 }
@@ -157,13 +169,12 @@ pub(crate) fn machine_lock(data: &Path) -> anyhow::Result<File> {
     Ok(lock)
 }
 
-/// The data service and the machine service can share a directory.
+/// Take the data service's lock in the directory checked by [`data_dir`].
 pub fn serve_lock(data: &Path) -> anyhow::Result<File> {
     named_lock(data, "serve.lock")
 }
 
 fn named_lock(data: &Path, name: &str) -> anyhow::Result<File> {
-    private_data(data)?;
     let lock = workriver_sidecar::host::lock::open_file(&data.join(name)).context("the data directory's lock cannot be opened")?;
     match lock.try_lock() {
         Ok(()) => Ok(lock),
@@ -197,16 +208,18 @@ impl Node {
     pub fn open(s: Settings, runtime: impl FnOnce(&Handle, u16) -> Arc<dyn Attach>) -> anyhow::Result<Opened> {
         // The directory keeps others out of everything in it, whatever each file's own mode:
         // no process-wide mask is set, which the harness would inherit in the user's project.
-        let lock = machine_lock(&s.data)?;
-        let db = Self::store(&s.data)?;
-        let output = Output::fixture(&s.data)?;
-        Self::assemble(s, lock, db, output, |h, port, _| Service::Local(runtime(h, port)))
+        let data = data_dir(&s.data)?;
+        let lock = machine_lock(&data)?;
+        let db = Self::store(&data)?;
+        let output = Output::fixture(&data)?;
+        let socket_dir = s.data;
+        Self::assemble(Settings { data, ..s }, socket_dir, lock, db, output, |h, port, _| Service::Local(runtime(h, port)))
     }
 
     /// The data service. The caller has taken serve.lock before reading
     /// anything of the directory or publishing its status.
-    pub fn data(data: &Path, lock: File, port: Option<u16>) -> anyhow::Result<Opened> {
-        let file = crate::settings::for_serve(data)?;
+    pub fn data(data: &Path, socket_dir: &Path, lock: File, port: Option<u16>) -> anyhow::Result<Opened> {
+        let file = crate::settings::for_serve(data, socket_dir)?;
         let db = Self::store(data)?;
         let output = Output::open(data).context("the output store cannot be opened")?;
         crate::projects::local_machine(db.as_ref(), &file.machine_id, &file.machine_name)
@@ -215,14 +228,14 @@ impl Node {
             data: data.to_owned(), port: port.unwrap_or(file.page_port), me: file.machine_id,
             timings: Timings::default(),
         };
-        Self::assemble(s, lock, db, output, |_, _, db| Service::Data(Arc::new(Server::new(db))))
+        Self::assemble(s, socket_dir.to_owned(), lock, db, output, |_, _, db| Service::Data(Arc::new(Server::new(db))))
     }
 
     fn store(data: &Path) -> anyhow::Result<Arc<Sqlite>> {
         Ok(Arc::new(Sqlite::open_main(data).context("the store cannot be opened")?))
     }
 
-    fn assemble(s: Settings, lock: File, shared: Arc<Sqlite>, output: Output, make: impl FnOnce(&Handle, u16, Arc<Sqlite>) -> Service) -> anyhow::Result<Opened> {
+    fn assemble(s: Settings, socket_dir: PathBuf, lock: File, shared: Arc<Sqlite>, output: Output, make: impl FnOnce(&Handle, u16, Arc<Sqlite>) -> Service) -> anyhow::Result<Opened> {
         let b: &'static Sqlite = leak::<Arc<Sqlite>>(Arc::clone(&shared));
         let output = leak(output);
         let writers = Writers { main: b, output: Some(output) };
@@ -242,9 +255,7 @@ impl Node {
             Service::Local(rt) => &**leak(rt.clone()),
         };
         let me: &'static MachineId = leak(s.me.clone());
-        // The lock check has refused a link at the directory itself. SQLite's
-        // no-follow output reader also needs its ancestors resolved.
-        let data: &'static Path = leak(s.data.canonicalize()?);
+        let data: &'static Path = leak(s.data);
         let here: &'static Here = leak(Here { me: s.me.clone() });
         let facts: &'static AccessFacts<'static, Sqlite> = leak(AccessFacts { b });
         let things: &'static AgentThings<'static, Sqlite> = leak(AgentThings { b });
@@ -266,7 +277,7 @@ impl Node {
             #[cfg(feature = "stand-in")]
             Service::Local(_) => {}
         }
-        Ok(Opened { socket_dir: s.data, writers, parts, handle, service, listener, timings: s.timings, lock })
+        Ok(Opened { socket_dir, writers, parts, handle, service, listener, timings: s.timings, lock })
     }
 
 }
