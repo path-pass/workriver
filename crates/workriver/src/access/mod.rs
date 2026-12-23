@@ -441,8 +441,7 @@ pub trait Facts<B: Backend>: Send + Sync {
     /// The blind review an agent's row names ([`AgentRow::blind`]); a task that is not there,
     /// or is not a blind review, is a fault.
     fn blind(&self, view: &B::View<'_>, task: &TaskId) -> Result<BlindTask, Fault>;
-    /// The token with this secret is here and has not ended: the user's standing, read in
-    /// the operation's own view (page.md 21.2 rule 2: standing is read in the unit that acts).
+    /// The session with this secret is live, read in the operation's own view.
     fn live_token(&self, view: &B::View<'_>, secret: &str) -> Result<bool, Fault>;
 }
 

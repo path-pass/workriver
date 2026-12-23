@@ -28,6 +28,12 @@ fn hash(password: &str, #[cfg(test)] hold: Option<tests::Hold>) -> Result<String
     Ok(hash.to_string())
 }
 
+fn verify(password: &str, hash: &str) -> Result<(), password_hash::Error> {
+    #[cfg(test)]
+    VERIFIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Argon2::default().verify_password(password.as_bytes(), hash)
+}
+
 async fn job<T: Send + 'static>(f: impl FnOnce() -> Result<T, Error> + Send + 'static) -> Result<T, Error> {
     tokio::task::spawn_blocking(f).await.map_err(|_| failed())?
 }
@@ -81,9 +87,7 @@ pub(crate) async fn login<B: AccessStore>(b: &'static B, name: String, password:
     job(move || {
         let (current, hash) = b.read(|v| b.account(O, v))?.ok_or_else(refused)?;
         let same_name = current.as_bytes().ct_eq(name.as_bytes());
-        let result = Argon2::default().verify_password(password.as_bytes(), hash.as_str());
-        #[cfg(test)]
-        VERIFIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let result = verify(&password, &hash);
         drop(permit);
         match result {
             Ok(()) if bool::from(same_name) => {}

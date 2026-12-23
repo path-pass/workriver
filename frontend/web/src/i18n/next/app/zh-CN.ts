@@ -39,6 +39,7 @@ const zhCN: OneForm<typeof en> = {
     name: '账号名',
     password: '密码',
     submit: '登录',
+    command: 'workriver account password 账号名 --data 数据目录',
     setup: '要创建账号或重设密码，请在运行 workriver 的机器上执行以下命令。',
     refused: '请检查账号名和密码。',
     unreachable: '无法连接到 workriver。',

@@ -227,7 +227,7 @@ pub(crate) async fn check(path: &Path, machine: &MachineId, conn: u64, token: &c
     post(path, &request, &[]).await
 }
 
-pub(super) async fn password_socket(path: &Path, uid: libc::uid_t) -> anyhow::Result<UnixStream> {
+pub(crate) async fn password_socket(path: &Path, uid: libc::uid_t) -> anyhow::Result<UnixStream> {
     use std::io::ErrorKind;
     let stream = match UnixStream::connect(path).await {
         Ok(stream) => stream,

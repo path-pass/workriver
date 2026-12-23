@@ -67,6 +67,9 @@ the detail, it is named.
   which the account can read; a process that holds a sidecar's token can send a later
   `hello` and take the binding (7.1), and then state an entry `effect`, state `closed`, or
   move the position, with nothing having reached the harness.
+  Anything that reaches the page's port can keep sign-in busy, but the password
+  command is never queued behind it, and stopping the flood is up to the machine
+  owner.
 - **A Claude agent goes on reading the settings and hooks of the folder it works in**
   (2026-12-12, «a»), as it does today. workriver fixes no settings sources for it
   ([sidecar.md](sidecar.md) 5B.5, item 12).

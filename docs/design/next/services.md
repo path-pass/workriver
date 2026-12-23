@@ -273,6 +273,9 @@ An expired or ended session gives no access, even to a cached answer.
 before reading the body. A missing account, a different name and a wrong
 password give the same 401. Hashing and verification share one permit. Only
 the local password command waits for it. A busy sign-in returns 503 at once.
+Anything that reaches the page's port can keep sign-in busy, but the password
+command is never queued behind it, and stopping the flood is up to the machine
+owner.
 The service reads the account and verifies the password on a blocking thread
 outside the writer. In one write transaction it checks that the hash is still
 the one verified and inserts a fresh session. A concurrent password change

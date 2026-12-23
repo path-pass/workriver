@@ -105,9 +105,9 @@ fn trace_contains_no_login_secrets() {
     }
 }
 
-fn command(exe: &str, s: &Serve, name: &str) -> Command {
+fn command(exe: &str, data: &Path, name: &str) -> Command {
     let mut cmd = Command::new(exe);
-    cmd.args(["account", "password", name, "--data"]).arg(&s.data)
+    cmd.args(["account", "password", name, "--data"]).arg(data)
         .env("WORKRIVER_TOKEN", "agent-marker").env("WORKRIVER_PASSWORD", PASSWORD);
     cmd
 }
@@ -150,6 +150,12 @@ pub(super) fn terminal(mut command: Command, input: &[&str]) -> std::process::Ou
     let mut child = command.spawn().unwrap();
     drop(command);
     let mut seen = Vec::new();
+    // An unexpected prompt would leave the child waiting for input.
+    if input.is_empty() && tty.read_exact(&mut [0]).is_ok() {
+        drop(tty);
+        child.wait().unwrap();
+        panic!("the command prompted before finding its service");
+    }
     for (i, line) in input.iter().enumerate() {
         let prompt = if i == 0 { "Password: " } else { "Repeat password: " };
         while !seen.ends_with(prompt.as_bytes()) {
@@ -185,27 +191,37 @@ fn assert_private(out: &std::process::Output) {
 const BUILDS: [&str; 2] = [env!("CARGO_BIN_EXE_workriver"), EXE];
 
 #[test]
+fn password_needs_a_running_data_service() {
+    let dir = TempDir::new().unwrap();
+    for exe in BUILDS {
+        let out = terminal(command(exe, dir.path(), "case"), &[]);
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("no data service is running at"));
+    }
+}
+
+#[test]
 fn password_requires_a_tty() {
     let (_fx, s, token) = served();
     let line = format!("{PASSWORD}\n");
     for exe in BUILDS {
-        let mut pipe = command(exe, &s, "case").stdin(std::process::Stdio::piped())
+        let mut pipe = command(exe, &s.data, "case").stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
         pipe.stdin.take().unwrap().write_all(line.repeat(2).as_bytes()).unwrap();
         let out = pipe.wait_with_output().unwrap();
         assert_private(&out);
         assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("terminal"));
-        let arg = command(exe, &s, "case").arg(PASSWORD).output().unwrap();
+        let arg = command(exe, &s.data, "case").arg(PASSWORD).output().unwrap();
         assert!(!arg.status.success());
         assert_private(&arg);
         for name in ["", " \u{3000}", "a\nb"] {
-            let out = command(exe, &s, name).output().unwrap();
+            let out = command(exe, &s.data, name).output().unwrap();
             assert!(!out.status.success());
             assert!(String::from_utf8_lossy(&out.stderr).contains("nonblank"));
         }
-        let mismatch = terminal(command(exe, &s, "case"), &[&line, "different\n"]);
+        let mismatch = terminal(command(exe, &s.data, "case"), &[&line, "different\n"]);
         assert!(!mismatch.status.success() && String::from_utf8_lossy(&mismatch.stderr).contains("match"));
-        assert!(!terminal(command(exe, &s, "case"), &[&line, "\x03"]).status.success());
+        assert!(!terminal(command(exe, &s.data, "case"), &[&line, "\x03"]).status.success());
     }
     assert_eq!(get(s.port, "/api/session", &token).status, 200);
 }
@@ -215,17 +231,17 @@ fn password_command_on_both_builds() {
     let line = format!("{PASSWORD}\n");
     for exe in BUILDS {
         let (_dir, s) = fresh();
-        let out = terminal(command(exe, &s, " 客户 "), &[&line, &line]);
+        let out = terminal(command(exe, &s.data, " 客户 "), &[&line, &line]);
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         assert_eq!(String::from_utf8_lossy(&out.stdout), "Account « 客户 » created.\n");
         let sessions = [(); 2].map(|_| {
             let body = json!({"name":" 客户 ", "password":PASSWORD}).to_string();
             ok(request(s.port, "POST", "/api/sign-in", &[], Some(&body)))["token"].as_str().unwrap().to_string()
         });
-        let refused = terminal(command(exe, &s, "客户"), &[&line, &line]);
+        let refused = terminal(command(exe, &s.data, "客户"), &[&line, &line]);
         assert!(!refused.status.success());
         assert!(String::from_utf8_lossy(&refused.stderr).contains("the account is named « 客户 »; run the command with that name"));
-        let reset = terminal(command(exe, &s, " 客户 "), &[&line, &line]);
+        let reset = terminal(command(exe, &s.data, " 客户 "), &[&line, &line]);
         assert!(reset.status.success(), "{}", String::from_utf8_lossy(&reset.stderr));
         assert_eq!(String::from_utf8_lossy(&reset.stdout), "Password of « 客户 » replaced; 2 page sessions ended.\n");
         for id in sessions { assert_eq!(get(s.port, "/api/session", &id).status, 401); }
@@ -293,17 +309,34 @@ fn wrong_credentials_never_issue() {
     assert_eq!(count(), 1);
 }
 
+// Cargo unifies dev features here. tests/product.sh checks the release build before merge.
 #[test]
 fn password_works_on_both_builds() {
+    struct Service(std::process::Child);
+    impl Drop for Service {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            self.0.wait().unwrap();
+        }
+    }
+
     let line = format!("{PASSWORD}\n");
     for exe in BUILDS {
-        let (_dir, s) = fresh();
-        let out = terminal(command(exe, &s, "case"), &[&line, &line]);
+        let dir = TempDir::new().unwrap();
+        let data = dir.path().join("data");
+        empty(&data);
+        let mut service = Service(Command::new(exe).args(["serve", "--data"]).arg(&data)
+            .stdout(std::process::Stdio::piped()).spawn().unwrap());
+        let stdout = service.0.stdout.take().unwrap();
+        let ready = std::io::BufReader::new(stdout).lines().next().expect("serve exited").unwrap();
+        let port = ready.rsplit_once(" on 127.0.0.1:").unwrap().1.parse().unwrap();
+        assert!(!matches!(port, 0 | 47820));
+        let out = terminal(command(exe, &data, "case"), &[&line, &line]);
         assert!(out.status.success());
-        let login = request(s.port, "POST", "/api/sign-in", &[], Some(&body()));
+        let login = request(port, "POST", "/api/sign-in", &[], Some(&body()));
         assert_eq!(login.status, 200);
         assert_eq!(keys(&login.json()), BTreeSet::from(["token".to_owned()]));
-        let me = ok(get(s.port, "/api/session", login.json()["token"].as_str().unwrap()));
+        let me = ok(get(port, "/api/session", login.json()["token"].as_str().unwrap()));
         assert_eq!(me["name"], "case");
         assert_eq!(me["user"], true);
         assert!(me["machine"]["id"].is_string() && me["version"].is_string());

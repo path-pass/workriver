@@ -37,6 +37,7 @@ const en = {
     name: 'Account name',
     password: 'Password',
     submit: 'Sign in',
+    command: 'workriver account password NAME --data DIR',
     setup: 'To create the account or reset its password, run this on the machine running workriver.',
     refused: 'Check your account name and password.',
     unreachable: 'Could not reach workriver.',

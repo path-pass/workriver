@@ -1,11 +1,30 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import i18n from 'i18next'
 import '@/i18n'
 import '@/i18n/next'
 import { SignInPage } from './SignInPage'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+it.each([
+  ['en', 'workriver account password NAME --data DIR'],
+  ['zh-CN', 'workriver account password 账号名 --data 数据目录'],
+  ['ja', 'workriver account password アカウント名 --data データディレクトリ'],
+])('form_shows_the_setup_command_in_%s', async (lang, command) => {
+  const previous = i18n.language
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    await i18n.changeLanguage(lang)
+    act(() => root.render(<SignInPage onSignedIn={vi.fn()} />))
+    expect(host.querySelector('code')?.textContent).toBe(command)
+  } finally {
+    act(() => root.unmount())
+    await i18n.changeLanguage(previous)
+  }
+})
 
 it('form_sends_one_body_and_forgets_the_password', async () => {
   const host = document.body.appendChild(document.createElement('div'))

@@ -46,7 +46,7 @@ export function SignInPage({ onSignedIn }: { onSignedIn: () => void }) {
       </form>
       <div className="grid gap-2 text-sm text-ink-2">
         <p>{t('signIn.setup')}</p>
-        <code className="text-xs text-ink">workriver account password NAME --data DIR</code>
+        <code className="text-xs text-ink">{t('signIn.command')}</code>
       </div>
     </main>
   )

@@ -39,6 +39,7 @@ const ja: OneForm<typeof en> = {
     name: 'アカウント名',
     password: 'パスワード',
     submit: 'サインイン',
+    command: 'workriver account password アカウント名 --data データディレクトリ',
     setup: 'アカウントの作成やパスワードの再設定には、workriver が動作しているマシンで次のコマンドを実行します。',
     refused: 'アカウント名とパスワードを確認してください。',
     unreachable: 'workriver に接続できません。',
