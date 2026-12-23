@@ -740,7 +740,7 @@ the message's own place are how it shows.
   | `notice` | A quiet line; amber where `level` says so |
   | `compacted` | "the harness compacted its context" |
   | `stopped`, `closed`, `launch` | One quiet line each |
-  | `state` | One quiet line: the state, or the model when it carries one (`runs_model`, the manager's decision) |
+  | `state` | One quiet line: the state; a later report of the model (a `runs_model` with no `session`, sidecar.md 4.3) as the model |
   | `other` | "a frame workriver has no kind for", folded, as text |
   | `frame` | Not drawn |
 
