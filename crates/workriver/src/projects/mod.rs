@@ -224,7 +224,7 @@ fn check_source<B: ProjectsStore>(b: &B, view: &B::View<'_>, source: &Source) ->
     }
 }
 
-fn registered<B: ProjectsStore>(b: &B, view: &B::View<'_>, machine: &MachineId) -> Result<Machine, Error> {
+pub(crate) fn registered<B: ProjectsStore>(b: &B, view: &B::View<'_>, machine: &MachineId) -> Result<Machine, Error> {
     match b.machine(O, view, machine)? {
         Some(m) if m.state == MachineState::Active => Ok(m),
         _ => Err(Error::Invalid(Why::new("projects.machine_not_registered", format!("machine {machine} is not registered")).with("machine", &machine))),

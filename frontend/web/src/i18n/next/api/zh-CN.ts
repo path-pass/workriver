@@ -31,6 +31,7 @@ const zhCN: OneForm<typeof en> = {
     projects_check_again: '请重新检查程序。',
     projects_no_answer: '这台机器没有响应。',
     projects_bad_program: '每个程序只能选一次，路径须为绝对路径。',
+    agents_harness_not_added: '这台机器上还没添加这个 harness。',
     projects_machine_not_registered: '那台机器没有登记。',
     diff_no_code: '这条线不产出代码。',
     diff_not_in_line: '那个提交不属于这条线。',

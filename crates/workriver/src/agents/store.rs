@@ -175,7 +175,7 @@ impl Agent {
 pub struct Harness {
     pub machine: MachineId,
     pub harness: String,
-    /// The executable found and its version; none when not installed.
+    /// Only a registered harness has a path. Removal keeps the last version and checks.
     pub path: Option<String>,
     pub version: Option<String>,
     /// JSON: the models it offers, when it says. For reference only.

@@ -682,7 +682,7 @@ pub fn claim_worker<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineI
     let installed: Vec<String> = b.harnesses(O, view, me)?.into_iter().filter(Harness::installed).map(|h| h.harness).collect();
     if !installed.contains(&new.harness) {
         let list = if installed.is_empty() { "none".to_string() } else { installed.join(", ") };
-        return Err(Error::Invalid(format!("{row}: harness {} is not installed on this machine; installed: {list}", new.harness).into()));
+        return Err(Error::Invalid(format!("{row}: Cannot start {} on {me}. {} has not been added. Harnesses available: {list}", new.name, new.harness).into()));
     }
     if b.name_taken(O, view, intent, &new.name)? {
         return Err(Error::Invalid(format!("{row}: the name {} is taken in intent {intent}", new.name).into()));
@@ -790,11 +790,27 @@ pub(crate) fn record_harnesses_in<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>,
     Ok(())
 }
 
-/// R3, the harness rows of `machine`: the user; a manager, teamlead or worker (a blind
+/// W33a. Only the user can withdraw a path. Launches already handed to the
+/// machine have their own copy. A running agent may still report quota.
+pub fn remove_harness<B: AgentsStore + ProjectsStore>(b: &B, caller: &Caller<'_, B>, machine: &MachineId, name: &str) -> Result<(), Error> {
+    b.write(|unit| {
+        let view = B::view(unit);
+        authorize(&caller.principal(view)?, Action::HarnessRemove, &Target::none())?;
+        projects::registered(b, view, machine)?;
+        let mut h = b.harnesses(O, view, machine)?.into_iter()
+            .find(|h| h.harness == name && h.installed())
+            .ok_or_else(|| Error::Invalid(access::Why::new("agents.harness_not_added", "This harness has not been added on this machine.")))?;
+        h.path = None;
+        b.put_harness(O, unit, &h)?;
+        Ok(())
+    })
+}
+
+/// R3, the registered harnesses of `machine`: the user; a manager, teamlead or worker (a blind
 /// worker is refused).
 pub fn harnesses<B: AgentsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, machine: &MachineId) -> Result<Vec<Harness>, Error> {
     authorize(&c.principal(view)?, Action::ReadMachines, &Target::none())?;
-    Ok(b.harnesses(O, view, machine)?)
+    Ok(b.harnesses(O, view, machine)?.into_iter().filter(Harness::installed).collect())
 }
 
 // --- reads (R12) ---

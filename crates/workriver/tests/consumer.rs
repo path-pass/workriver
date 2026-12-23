@@ -3564,4 +3564,49 @@ fn missing_program_report_after_reconfirmation_keeps_the_new_path() {
     t.no_failures();
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
     assert_eq!(rows(), confirmed);
+    assert_eq!(t.agent(&x).harness_error, Some(agents::HarnessError::CannotRun));
+    t.ag().resume(&t.crew.team.tl, &x).unwrap();
+    let next = t.agent(&x);
+    assert_eq!((next.start_error, next.harness_error), (None, None));
+}
+
+#[test]
+fn remove_one_harness_after_handoff_keeps_the_launch_and_late_quota() {
+    let (t, x, generation) = resuming();
+    let w = &t.k.w;
+    let (db, me) = (w.n.b, &w.n.me);
+    t.handle(Event::Changed);
+    let launch = t.m.last_launch.lock().unwrap().take().unwrap();
+    assert_eq!((&launch.agent, launch.generation), (&x, generation));
+    assert_eq!(launch.harness_path.as_deref(), Some("/bin/echo"));
+    agents::remove_harness(db, &w.user, me, &launch.harness).unwrap();
+    let visible = || db.read(|v| agents::harnesses(db, v, &w.user, me)).unwrap();
+    assert!(visible().iter().all(|h| h.harness != launch.harness));
+    t.run();
+    t.no_failures();
+    assert_eq!(t.agent(&x).state, AgentState::Working);
+    finish_restart(&t);
+    assert_eq!(t.agent(&x).state, AgentState::Idle);
+    let conn = t.consumer.borrow().bound(&x).unwrap().0;
+    t.handle(Event::Frame { conn, frame: ToDaemon::Unusable { seq: 100, reason: "quota".into(), text: None } });
+    t.no_failures();
+    assert_eq!(t.agent(&x).unusable_reason.as_deref(), Some("quota"));
+    assert!(visible().iter().all(|h| h.harness != launch.harness));
+    // The report still belongs to the row. Adding it again reveals it.
+    w.installed(&[&launch.harness]);
+    let again = visible().into_iter().find(|h| h.harness == launch.harness).unwrap();
+    assert!(again.quota_seen_at.is_some());
+}
+
+#[test]
+fn remove_one_harness_before_recovery_gives_no_path_to_the_next_start() {
+    let (t, x, g) = resuming();
+    let w = &t.k.w;
+    let name = t.agent(&x).start.unwrap().harness;
+    agents::remove_harness(w.n.b, &w.user, &w.n.me, &name).unwrap();
+    t.handle(Event::Changed);
+    let next = t.m.last_launch.lock().unwrap().take().unwrap();
+    assert_eq!((next.agent, next.generation, next.harness), (x, g, name));
+    assert_eq!(next.harness_path, None);
+    t.no_failures();
 }

@@ -29,6 +29,7 @@ const en = {
     projects_check_again: 'Check the programs again.',
     projects_no_answer: 'The machine did not answer.',
     projects_bad_program: 'Choose each program once and use absolute paths.',
+    agents_harness_not_added: 'This harness has not been added on this machine.',
     projects_machine_not_registered: 'That machine is not registered.',
     diff_no_code: 'This line produces no code.',
     diff_not_in_line: 'That commit is not one of this line’s.',

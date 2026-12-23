@@ -5,6 +5,7 @@
 // words are shown in their place with "try again", never an empty list (the manager's answer for
 // P7: what a machine cut off says is N5's).
 import { visible } from '@/content/visible'
+import { Button } from '@/ui/primitives/button'
 import { useEffect, useRef, useState } from 'react'
 import { contentLang } from '@/i18n'
 import * as calls from '../api/calls'
@@ -14,6 +15,7 @@ import type { Harness, Load as LoadRead } from '../api/wire'
 import { FailedRead, Placeholder } from '../app/frames'
 import { TONE } from '../app/roles'
 import { shortTime } from '../agents/line'
+import { ActDialog } from '../projects/forms'
 import { AddHarness } from './AddHarness'
 import { Load } from './Load'
 import { MachineProcesses } from './Processes'
@@ -58,6 +60,7 @@ function Harnesses({ machine: m }: { machine: Machine }) {
                 <th className="py-1 pr-3 font-normal">{t('col.test')}</th>
                 <th className="py-1 pr-3 font-normal">{t('col.quota')}</th>
                 <th className="py-1 font-normal">{t('col.signIn')}</th>
+                {m.state === 'active' && <th aria-label={t('removeHarness')} />}
               </tr>
             </thead>
             <tbody>
@@ -67,13 +70,9 @@ function Harnesses({ machine: m }: { machine: Machine }) {
                   <tr key={h.harness} className="border-t border-line align-baseline" data-harness={h.harness}>
                     <td className="py-1 pr-3 font-mono">{visible(h.harness)}</td>
                     <td className="py-1 pr-3">
-                      {h.installed ? (
-                        <span className="font-mono" title={h.path === null ? undefined : visible(h.path)}>
-                          {h.version === null ? t('noVersion') : visible(h.version)}
-                        </span>
-                      ) : (
-                        <span className="text-ink-2">{t('notInstalled')}</span>
-                      )}
+                      <span className="font-mono" title={h.path === null ? undefined : visible(h.path)}>
+                        {h.version === null ? t('noVersion') : visible(h.version)}
+                      </span>
                     </td>
                     <td className="py-1 pr-3" data-test="">
                       {test(h, t)}
@@ -84,6 +83,11 @@ function Harnesses({ machine: m }: { machine: Machine }) {
                     <td className="py-1" data-sign-in="">
                       {s ? <span className={TONE.hold}>{t('signedOut', { since: shortTime(s.since_ms, lang), count: s.agents })}</span> : <span className="text-ink-2">—</span>}
                     </td>
+                    {m.state === 'active' && (
+                      <td className="pl-3 text-right">
+                        <RemoveHarness machine={m} harness={h.harness} />
+                      </td>
+                    )}
                   </tr>
                 )
               })}
@@ -97,6 +101,30 @@ function Harnesses({ machine: m }: { machine: Machine }) {
         </p>
       ))}
     </section>
+  )
+}
+
+/** The confirmation belongs to this row and goes away with it on refresh. */
+function RemoveHarness({ machine, harness }: { machine: Machine; harness: string }) {
+  const { t } = useMachinesText()
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <Button type="button" variant="outline" size="xs" onClick={() => setOpen(true)}>
+        {t('removeHarness')}
+      </Button>
+      {open && (
+        <ActDialog
+          open
+          onOpenChange={setOpen}
+          title={t('removeHarnessTitle', { machine: machine.name, harness })}
+          ask={t('removeHarnessAsk')}
+          submit={t('removeHarness')}
+          danger
+          onSubmit={() => calls.removeHarness(machine.id, harness)}
+        />
+      )}
+    </>
   )
 }
 

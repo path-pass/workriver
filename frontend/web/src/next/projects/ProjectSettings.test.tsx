@@ -59,3 +59,11 @@ it('W2 preserves a remote-only manager and model on a title edit', async () => {
   await act(async () => dialog.querySelector<HTMLButtonElement>('section button:not([role="combobox"])')!.click())
   expect(editProject).toHaveBeenCalledWith('p', expect.objectContaining({ title: 'Renamed', manager }))
 })
+
+it('remove_one_harness keeps the saved value visible without offering it in the picker', async () => {
+  const dialog = await settings({ harness: 'absent', model: 'saved' })
+  const trigger = dialog.querySelector('[role="combobox"]')!
+  expect(trigger.textContent).toBe('absent')
+  act(() => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+  expect([...document.querySelectorAll('[role="option"]')].map(o => o.textContent)).toEqual(['alpha', 'codex'])
+})

@@ -31,6 +31,7 @@ const ja: OneForm<typeof en> = {
     projects_check_again: 'プログラムをもう一度確認してください。',
     projects_no_answer: 'マシンが応答しませんでした。',
     projects_bad_program: '各プログラムを一度だけ選択し、絶対パスを指定してください。',
+    agents_harness_not_added: 'このマシンにこのハーネスは追加されていません。',
     projects_machine_not_registered: 'そのマシンは登録されていません。',
     diff_no_code: 'このラインはコードを生みません。',
     diff_not_in_line: 'そのコミットはこのラインのものではありません。',

@@ -446,7 +446,7 @@ applied is a fault of ours: logged, its binding ended, the position left where i
 
 | Column | |
 |---|---|
-| `path?`, `version?` | The executable found and its version; empty when not installed |
+| `path?`, `version?` | The path is present while registered. Removing the harness clears only the path and keeps the version last found |
 | `models?` | JSON: the models the harness offers, when it says. For reference only; never used to refuse |
 | `seen_at` | When it was last detected |
 | `passed_version?`, `check_result?`, `check_summary?`, `checked_at?` | The behaviour test: the last version that passed; the latest run's outcome and, for a failure, its summary |
@@ -458,6 +458,8 @@ a service's start (the user's design of 2026-12-13, [runtime.md](runtime.md) sec
 X13 updates only the confirmed programs). Adding one leaves the others alone.
 A failed start leaves every registration as it was, even when its program is missing
 or the user has since confirmed a new path (the user, 2026-12-17). No polling.
+W33a keeps the row. A later quota report updates it without putting the path back.
+R3 and the agents’ briefs list only harnesses with paths.
 
 **`reminder`** — key: `subject_id`, `kind`, `stage`, `idle_since`. The subject is
 the task for a reminder about a task its agent has (`todo` and assigned, or `doing`), the

@@ -928,17 +928,18 @@ each port method takes its owner's witness and, where it leans on the backend, h
     a review on the implementer's model is accepted and shown; a review of another line with
     the same commit is not counted; the task shows what was asked for and what was reported,
     "not reported" when nothing was.
-13. Harnesses: `agent start` with a harness that is not installed is refused **and lists
-    what is installed**; with any model it starts, and the stand-in's error for an unknown
-    model is returned as it is. A machine's harness rows are written only when the user
+13. Harnesses: `agent start` with a harness that is not registered is refused **and lists
+    what is registered**; with any model it starts, and the stand-in's error for an unknown
+    model is returned as it is. A machine's harness rows are made only when the user
     confirms "add harness" on the machine's page, never at a service's start (the user's
     design of 2026-12-13, runtime.md section 9, L1);
     a missing executable fails that start and leaves the registration intact, including a
-    path confirmed while the failure was on its way (the user, 2026-12-17).
+    path confirmed while the failure was on its way (the user, 2026-12-17). Only the user
+    removes a registration. Existing agents and launches already given continue.
 13a. A blind review's worker. `task assign --new` on a blind review: one transaction holds the
     agent's row (`starting`, `blind_task_id` the task), the task's agent and the "assigned
     to you" message; the stand-in counts one spawn; the message waits and is given at the
-    binding `hello`. With a harness that is not installed: refused with the list, no row,
+    binding `hello`. With a harness that is not registered: refused with the list, no row,
     the task unassigned. On a task that is not blind: refused. The worker then: starts and
     delivers its review; reads and posts in its thread only, to the teamlead or nobody;
     **after the delivery every read and post answers as before it**; a message that @s it in

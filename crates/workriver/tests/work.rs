@@ -642,7 +642,7 @@ fn t6a_makes_a_blind_reviews_worker_and_gives_it_the_review_in_one_unit() {
     // A harness not installed here: refused with the list of what is; no agent row, the
     // review unassigned (one unit).
     let before = w.n.b.read(|v| workriver::agents::facts_of(w.n.b, v, &t.intent)).unwrap().len();
-    invalid(w.work().assign_new(&t.tl, &blind, &NewWorker { harness: "gemini".into(), ..new.clone() }), "installed: claude");
+    invalid(w.work().assign_new(&t.tl, &blind, &NewWorker { harness: "gemini".into(), ..new.clone() }), "available: claude");
     assert_eq!(w.n.b.read(|v| workriver::agents::facts_of(w.n.b, v, &t.intent)).unwrap().len(), before, "no agent row");
     assert_eq!(task_of(&w, &t.tl, &blind).unwrap().task.agent, None, "the review unassigned");
     // A name taken in the intent.
