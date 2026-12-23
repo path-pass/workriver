@@ -37,7 +37,7 @@ const TURNS: &[(&str, &[Step])] = &[
             (
                 "writer",
                 "agent ",
-                "workriver agent start {i} writer --harness {h} --model {model} --dir {tree}",
+                "workriver agent start {i} writer --harness {h} --dir {tree}",
             ),
             ("", "", "workriver task assign {t} {writer}"),
         ],

@@ -44,7 +44,9 @@ fn the_team_uses_receipts_and_the_original_thread() {
         assert!(ask.contains("intent delegate i --machine machine"), "{ask}");
         let plan = turn("d", " · about intent i", addr, "This intent is delegated to you.");
         assert!(
-            plan.contains("task assign t w") && plan.contains(&format!("--harness {harness} --model {model} --dir")),
+            plan.contains("task assign t w")
+                && plan.contains(&format!("agent start i writer --harness {harness} --dir /run/test/blue"))
+                && !plan.contains("--model"),
             "{plan}"
         );
         let work = turn("assign", " · about task t", addr, "Assigned to you.");
@@ -52,9 +54,8 @@ fn the_team_uses_receipts_and_the_original_thread() {
         let reader = turn("written", " · about task t", addr, "Blue added");
         assert!(reader.contains(&format!("task assign v --new reader --harness {harness} --model {model} --dir")), "{reader}");
         if harness == "claude" {
-            for start in ["agent start * writer", "task assign * --new reader"] {
-                assert!(rules.contains(&format!("Bash(workriver {start} --harness {harness} --model {model} --dir /run/test/blue)")));
-            }
+            assert!(rules.contains(&"Bash(workriver agent start * writer --harness claude --dir /run/test/blue)".into()));
+            assert!(rules.contains(&format!("Bash(workriver task assign * --new reader --harness claude --model {model} --dir /run/test/blue)")));
         }
         assert!(turn("read", " · about task v", addr, "Assigned to you.").contains("--reviewed 1111111111"));
         let gate = turn("checked", " · about task v", addr, "Blue checked");

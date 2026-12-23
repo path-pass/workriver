@@ -75,7 +75,7 @@ pub(super) fn run(
             "repository",
         )?;
         repo.set(id.clone()).unwrap();
-        let opening = format!("{} Use {} with {model} for everyone. Pass the model explicitly when starting each worker.", path_script::OPEN, harness.name());
+        let opening = format!("{} Use {} with {model} for everyone.", path_script::OPEN, harness.name());
         let post = driver.user(&format!("project:{project}"), "manager", &opening)?;
         let scene = Scene {
             root,
@@ -132,11 +132,7 @@ pub(super) fn run(
         }
         report.summary["delivered_prompts"] = json!(count);
         if stand.is_some() && harness == Harness::Claude {
-            crate::evidence::say(&format!(
-                "accept: {} approvals. {}",
-                cards.receipts.len(),
-                report.summary["claude_settings"]
-            ));
+            crate::evidence::say(&format!("accept: {}", report.summary["claude_settings"]));
         }
         let result = result.and(manager_check);
         let verdict = match &result {
@@ -153,8 +149,8 @@ pub(super) fn run(
         record["verdict"] = json!(verdict);
         record["why"] = json!(result.err());
         crate::evidence::say(&format!(
-            "accept: cli_path {verdict}, {count} prompts, reason {}",
-            record["why"]
+            "accept: cli_path {verdict}, {count} prompts, {} approvals, reason {}",
+            report.summary["approval_count"], record["why"]
         ));
         report.record(record);
         Ok(())

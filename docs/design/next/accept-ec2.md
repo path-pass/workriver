@@ -553,8 +553,12 @@ by `setup.sh`; dry, against the stand-ins: no key, no account, no model).
 `container.sh BUNDLE_DIR arm64 path-codex` or `path-claude` rehearses one
 team in a fresh container. It runs `setup.sh path` and `run.sh dry` with the
 chosen harness and `cli_path`. All four roles use the same harness with a
-local scripted model. The user asked for a direct API
-connection for Claude Code. For the whole path the manager chose ordinary
+local scripted model. The manager chose to start the writer with the
+configured default and to pass `--model` for the reviewer. The driver
+checks the model reported by all four sessions and prints the prompt
+and approval counts with the verdict.
+
+The user asked for a direct API connection for Claude Code. For the whole path the manager chose ordinary
 DNS and outbound access for both harnesses. No broker, CONNECT proxy, host
 list, resolver change or listener exception applies here. Root blocks the
 rig user's access to instance metadata over IPv4 and IPv6, since the role
