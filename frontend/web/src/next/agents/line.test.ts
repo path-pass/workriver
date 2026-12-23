@@ -27,8 +27,12 @@ describe("5.3's table: the row the service decided, in words, colour and the use
     expect(line(agent({ row: 'closing' }), nameOf).closing, "a teamlead's close is not the user's: none to show").toBeNull()
   })
   it('row 5: closed with processes still running, orange, "end these processes"', () => {
-    const l = line(agent({ row: 'closed_running', running: 2 }), nameOf)
+    const situation = { row: 'closed_running', running: 2 } as const
+    const l = line(agent(situation), nameOf)
     expect([l.says, l.tone, l.acts]).toEqual([{ key: 'row.closedRunning', values: { count: 2 } }, 'hold', ['endThese']])
+    const manager = (start_again: boolean) => agent(situation, { role: 'manager', intent: null, state: 'closed', start_again })
+    expect(line(manager(false), nameOf).acts).toEqual(['endThese'])
+    expect(line(manager(true), nameOf).acts).toEqual(['startAgain', 'endThese'])
   })
   it("the manager's line, closed or stopped (rows 6 and 11), carries its start again (W6), whatever team", () => {
     const manager = { start_again: true, role: 'manager' as const, intent: null }

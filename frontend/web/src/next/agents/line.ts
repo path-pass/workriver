@@ -64,7 +64,7 @@ export function line(a: Agent, nameOf: NameOf, machines?: Machine[]): Line {
         closing: a.orders?.find(o => o.kind === 'close') ?? null,
       }
     case 'closed_running':
-      return { ...base, says: { key: 'row.closedRunning', values: { count: s.running } }, tone: 'hold', acts: ['endThese'] }
+      return { ...base, says: { key: 'row.closedRunning', values: { count: s.running } }, tone: 'hold', acts: [...restart, 'endThese'] }
     case 'closed': {
       const note = a.role === 'worker' ? { key: 'note.staysClosed' } : null
       const acts = restart

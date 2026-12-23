@@ -77,6 +77,12 @@ it("the line where the manager is referred to draws its name as text", async () 
   expect(line.textContent).not.toContain(RLO)
 })
 
+it('a closed manager with processes left keeps its restart button on the reference line', async () => {
+  const closed: Agent = { ...manager, state: 'closed', closed_generation: 1, situation: { row: 'closed_running', running: 2 }, start_again: true }
+  await draw(<ManagerLine project="p" manager={closed} />)
+  expect(host.querySelector('[data-manager-line] button')?.textContent).toBe('Start again')
+})
+
 it('a manager working on another machine has no restart button on its reference line', async () => {
   const working: Agent = { ...manager, machine: 'north', state: 'working', situation: { row: 'working' }, start_again: true }
   await draw(<ManagerLine project="p" manager={working} machines={machines} />)
