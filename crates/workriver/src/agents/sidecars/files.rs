@@ -171,13 +171,20 @@ impl Sidecars {
         if bytes.len() as u64 > wl::LAUNCH_MOST {
             return Err(format!("{} is {} bytes, over the limit of {}", wl::LAUNCH_FILE, bytes.len(), wl::LAUNCH_MOST));
         }
-        // A temporary file of its own, made new (whatever was left under that name, a link
-        // among them, is removed, not followed), then renamed over the file.
+        // The launch mark must not outlive these bytes or their name (2.2).
+        let sync = File::sync_all;
+        #[cfg(test)]
+        let sync = |file: &File| {
+            let other = self.gates().launch_sync.and_then(|check| check(file));
+            sync(other.as_ref().unwrap_or(file))
+        };
+        // Remove any old temporary name without following a link.
         let tmp = format!("{}.tmp", wl::LAUNCH_FILE);
         let written = unlink_in(dir, &tmp)
             .and_then(|()| open_in(dir, &tmp, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL))
-            .and_then(|mut f| f.write_all(&bytes))
-            .and_then(|()| rename_in(dir, &tmp, wl::LAUNCH_FILE));
+            .and_then(|mut f| f.write_all(&bytes).and_then(|()| sync(&f)))
+            .and_then(|()| rename_in(dir, &tmp, wl::LAUNCH_FILE))
+            .and_then(|()| sync(dir));
         written.map_err(|e| format!("{} cannot be written: {e}", wl::LAUNCH_FILE))
     }
 

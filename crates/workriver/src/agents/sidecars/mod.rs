@@ -253,6 +253,9 @@ pub type OutputTap = Arc<dyn Fn(&str) + Send + Sync>;
 #[cfg(feature = "stand-in")]
 #[derive(Clone, Default)]
 pub struct Gates {
+    /// Inspect the launch sync's target and optionally substitute a pipe.
+    #[cfg(test)]
+    pub launch_sync: Option<Arc<dyn Fn(&std::fs::File) -> Option<std::fs::File> + Send + Sync>>,
     pub command_socket: Option<PathBuf>,
     pub output: Option<OutputTap>,
     pub connected: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -1076,6 +1079,123 @@ mod tests {
         l.name.push('a');
         assert!(write(&l).unwrap_err().contains("1048577"));
         assert_eq!(len(), 1024 * 1024);
+    }
+
+    // Run Before and spawn separately so a stop leaves no launch result,
+    // just the files and the machine record a new service would find.
+    fn check_launch(stop: &'static str, expected: &[&str]) {
+        use std::os::unix::fs::MetadataExt;
+        use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+
+        // The kernel refuses to sync a pipe. Keep the write and rename real.
+        let pipe = || std::fs::File::from(std::os::fd::OwnedFd::from(std::io::pipe().unwrap().0));
+        let data = tempfile::tempdir().unwrap();
+        let open = || runtime(data.path(), vec!["/bin/echo".into()]);
+        let (rt, h) = open();
+        let agent = AgentId::new();
+        let l = launch(&agent);
+        let action = ActionId::launch(&agent, 1);
+        rt.sweep(&action, &SweepTarget::Before { agent: agent.clone(), generation: 1 });
+        let Event::Swept(s) = h.next_report() else { panic!("expected Before") };
+        assert!(s.failed.is_none() && !s.superseded, "{s:?}");
+
+        let dir = rt.dir(&agent);
+        let path = dir.clone();
+        let steps = Arc::new(Mutex::new(Vec::new()));
+        let syncs = steps.clone();
+        let points = steps.clone();
+        let record = rt.record().unwrap();
+        let id = agent.clone();
+        rt.gate(Gates {
+            launch_sync: Some(Arc::new(move |file| {
+                let meta = file.metadata().unwrap();
+                let point = if meta.is_dir() {
+                    assert_eq!(meta.ino(), path.metadata().unwrap().ino());
+                    assert_eq!(wl::Launch::read(&path).unwrap().generation, 1);
+                    "directory"
+                } else {
+                    let tmp = path.join("launch.json.tmp");
+                    assert_eq!(meta.ino(), tmp.metadata().unwrap().ino());
+                    assert!(!path.join("launch.json").exists());
+                    let json: wl::Launch = serde_json::from_slice(&std::fs::read(tmp).unwrap()).unwrap();
+                    assert_eq!(json.generation, 1);
+                    "file"
+                };
+                lock(&syncs).push(point.to_owned());
+                (point == stop).then(pipe)
+            })),
+            sweep_at: Some(Arc::new(move |point, _| {
+                if matches!(point, "launch_written" | "marked" | "clock") {
+                    assert_eq!(record.marked(&id, 1).unwrap(), Some(point != "launch_written"));
+                    lock(&points).push(point.to_owned());
+                    if point == stop { resume_unwind(Box::new(stop)); }
+                }
+            })),
+            ..Default::default()
+        });
+        let result = catch_unwind(AssertUnwindSafe(|| rt.spawn(&l)));
+        if let Ok(Ok(child)) = &result {
+            loop {
+                match h.next_report() {
+                    Event::ChildExited { child: exited, .. } => { assert_eq!(*child, exited); break; }
+                    Event::Look { .. } => {}
+                    e => panic!("unexpected report: {e:?}"),
+                }
+            }
+        }
+        match stop {
+            "file" | "directory" => {
+                let Ok(Err(Fail::Failed(why))) = &result else { panic!("{stop} sync failure did not stop the launch: {result:?}") };
+                let error = pipe().sync_all().unwrap_err();
+                assert!(why.contains("launch.json") && why.contains(&error.to_string()), "{why}");
+                assert!(!dir.join("sidecar.log").exists());
+            }
+            "launch_written" | "marked" => assert_eq!(result.unwrap_err().downcast_ref(), Some(&stop)),
+            "child" => { result.unwrap().unwrap(); }
+            _ => unreachable!(),
+        }
+        assert_eq!(*lock(&steps), expected);
+        assert_eq!(rt.next_child.load(Ordering::SeqCst), if stop == "child" { 2 } else { 1 });
+        if stop == "file" {
+            assert!(!dir.join("launch.json").exists());
+        } else {
+            let text = std::fs::read_to_string(dir.join("launch.json")).unwrap();
+            assert!(!text.contains(l.agent_token.expose()) && !text.contains(l.sidecar_token.expose()));
+        }
+        drop(rt);
+        let (again, reports) = open();
+        let again = Box::leak(Box::new(again));
+        assert_eq!(again.record().unwrap().marked(&agent, 1).unwrap(), Some(matches!(stop, "marked" | "child")));
+        again.start(l, &mut Vec::new());
+        let report = reports.next_report();
+        assert!(matches!(&report, Event::Swept(s) if s.superseded && s.failed.is_none()), "{report:?}");
+        assert_eq!(again.next_child.load(Ordering::SeqCst), 1);
+        again.release_record();
+    }
+
+    #[test]
+    fn launch_durable_before_mark() {
+        check_launch("child", &["file", "directory", "launch_written", "marked", "clock"]);
+    }
+
+    #[test]
+    fn launch_durable_before_mark_file_error() {
+        check_launch("file", &["file"]);
+    }
+
+    #[test]
+    fn launch_durable_before_mark_directory_error() {
+        check_launch("directory", &["file", "directory"]);
+    }
+
+    #[test]
+    fn launch_durable_before_mark_cut_after_write() {
+        check_launch("launch_written", &["file", "directory", "launch_written"]);
+    }
+
+    #[test]
+    fn launch_durable_before_mark_cut_after_mark() {
+        check_launch("marked", &["file", "directory", "launch_written", "marked"]);
     }
 
     /// No child is given out unless the thread that sees its exit exists (P2-7).
