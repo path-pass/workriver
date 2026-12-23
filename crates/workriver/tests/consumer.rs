@@ -1821,6 +1821,38 @@ fn an_entry_is_taken_from_the_bound_connection_whatever_start_made_it() {
 
 // ---- every report a sidecar states, applied against the store ----------------------------------
 
+#[test]
+fn a_model_first_reported_during_a_turn_changes_only_the_model() {
+    let t = T::new();
+    let x = t.x();
+    t.defer_up.set(true);
+    t.sidecar(&x, 1);
+    t.run();
+    t.line(&x, json!({"t": "up", "session": "s1"}));
+    message(&t, "one");
+    started(&t, "h1");
+    idle_for(&t, &x, std::time::Duration::from_secs(10));
+    let before = t.agent(&x);
+    assert_eq!((before.state, before.turn, before.runs_model.as_ref()), (AgentState::Working, 1, None));
+
+    let conn = t.consumer.borrow().bound(&x).unwrap().0;
+    let (_, at) = t.position(&x).unwrap();
+    let report = |seq, turn, runs_model| t.handle(Event::Frame {
+        conn, frame: ToDaemon::State { seq, state: p::Live::Working, turn, session: None, runs_model, runs_version: None },
+    });
+    report(at + 1, 1, Some("actual".into()));
+    let after = t.agent(&x);
+    assert_eq!(after.runs_model.as_deref(), Some("actual"));
+    assert_eq!(after, agents::Agent { runs_model: Some("actual".into()), ..before });
+
+    fault_on(&t, "agent", "no_rewrite", Some("1"));
+    report(at + 2, 1, Some("actual".into()));
+    report(at + 3, 1, None);
+    report(at + 4, 0, Some("old".into()));
+    t.no_failures();
+    assert_eq!(t.position(&x), Some((1, at + 4)));
+}
+
 /// Every frame a sidecar can send (`testing::every_report`: one of each method and of each
 /// value of each enumeration it carries, walked by matches with no wildcard), applied by the
 /// consumer to the store of a world whose worker `x` is bound, idle: each in a world of its
