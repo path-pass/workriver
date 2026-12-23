@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use super::scripted::Scripted;
 use super::ChildHold;
 use super::set::{Daemon, Entry, Held, Look, Recorded, Sent, Set, send};
-use super::table::{FileId, Holds, Identity, Row, System, Table, Var};
+use super::table::{FileId, Holds, Identity, Row, Stat, System, Table, Var, read_stat};
 use super::{Waited, wait_exit};
 
 const ROLE_STOP: &str = "ROLE_STOP";
@@ -691,19 +691,74 @@ fn the_held_harness_is_ended_whatever_its_environment_shows() {
 
 /// A Linux `stat` whose name holds spaces, brackets, a state's letter, numbers and bytes that
 /// are not UTF-8 is read (the fields after its last closing bracket), the count of threads
-/// with it; one cut short is no answer.
+/// with it.
 #[test]
 fn a_stat_line_is_read_whatever_the_name_holds() {
-    use super::table::{Stat, stat};
+    let stat = |pid, bytes: &[u8]| read_stat(pid, bytes, || panic!("ordinary stat"));
     let mut line = b"4242 (a) Z 1 2 3 Threads:\t9 (\xff".to_vec();
     line.extend_from_slice(&[0xff, 0xfe, b')', b')']);
     line.extend_from_slice(b" S 7 8 9 0 -1 4194560 0 0 0 0 1 2 0 0 20 0 3 0 12345 0 0");
-    assert_eq!(stat(&line), Some(Stat { ticks: 12345, parent: 7, group: 8, session: 9, state: 'S', threads: 3 }));
-    let zombie = stat(b"5 (x) Z 1 5 5 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 99 0 0").unwrap();
+    assert_eq!(stat(4242, &line).unwrap(), Some(Stat { ticks: 12345, parent: 7, group: 8, session: 9, state: 'S', threads: 3 }));
+    let zombie = stat(5, b"5 (x) Z 1 5 5 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 99 0 0").unwrap().unwrap();
     assert_eq!((zombie.state, zombie.threads), ('Z', 1));
-    assert_eq!(stat(b"5 (x) S 1 5"), None, "cut short");
-    assert_eq!(stat(b"5 x S 1 5 5"), None, "no name");
-    assert_eq!(stat(b"5 (x) SS 1 5 5 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 99 0 0"), None, "no one state");
+}
+
+// A record read while Linux was releasing a task, with a name containing a closing bracket.
+const RELEASE: &str = "17 (a) b) Z 0 -1 -1 0 -1 4227148 36 0 0 0 0 0 0 0 20 0 0 0 20622 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 17 3 0 0 0 0 0 0 0 0 0 0 0 0 0\n";
+
+#[test]
+fn a_released_task_is_gone_only_when_its_process_directory_is_gone() {
+    use std::io;
+
+    for state in ["X", "Z", "R"] {
+        let line = RELEASE.replace('Z', state);
+        for errno in [libc::ENOENT, libc::ESRCH] {
+            let row = read_stat(17, line.as_bytes(), || Err(io::Error::from_raw_os_error(errno)));
+            assert!(matches!(row, Ok(None)), "{state}, errno {errno}: {row:?}");
+        }
+    }
+}
+
+// A non-leader exec can release the old leader while the process continues.
+#[test]
+fn a_released_task_does_not_prove_an_exit() {
+    for state in ["X", "Z", "R"] {
+        let line = RELEASE.replace('Z', state);
+        assert!(read_stat(17, line.as_bytes(), || Ok(())).is_err());
+        let denied = read_stat(17, line.as_bytes(), || Err(std::io::ErrorKind::PermissionDenied.into()));
+        assert_eq!(denied.unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+    }
+}
+
+#[test]
+fn a_malformed_stat_with_a_missing_process_directory_means_gone() {
+    let ok = "5 (x) S 1 5 5 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 99 0 0";
+    assert!(read_stat(5, ok.as_bytes(), || panic!()).unwrap().is_some());
+    for bad in [
+        ok.replace("99 0 0", "? 0 0").as_bytes(),
+        ok.replace("S 1", "SS 1").as_bytes(),
+        ok.replace("S 1 5 5", "S -1 5 5").as_bytes(),
+        ok.replace("S 1 5 5", "S 1 -1 5").as_bytes(),
+        ok.replace("S 1 5 5", "S 1 5 -1").as_bytes(),
+        ok.replace("20 0 1 0", "20 0 ? 0").as_bytes(),
+        &ok.as_bytes()[..ok.len() - 7],
+        b"5 x S 1 5 5",
+        b"5 (x) \xff",
+    ] {
+        let error = read_stat(5, bad, || Ok(())).unwrap_err();
+        assert_eq!(error.to_string(), "/proc/5/stat makes no sense");
+        let row = read_stat(5, bad, || Err(std::io::ErrorKind::NotFound.into()));
+        assert_eq!(row.unwrap(), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn an_ordinary_zombie_needs_no_directory_check() {
+    for (threads, exited) in [(1, true), (2, false)] {
+        let zombie = format!("17 (x) Z 1 5 5 0 -1 0 0 0 0 0 0 0 0 0 20 0 {threads} 0 99 0 0");
+        let row = read_stat(17, zombie.as_bytes(), || panic!("ordinary zombie")).unwrap().unwrap();
+        assert_eq!(row.exited(), exited);
+    }
 }
 
 /// A recorded command's leader that has exited and is not reaped yet is gone as a
@@ -1087,6 +1142,12 @@ fn a_zombies_environment_is_gone() {
     z.wait().unwrap();
 }
 
+#[cfg(target_os = "linux")]
+fn zombie_leader(pid: u32) -> Option<Stat> {
+    let bytes = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+    read_stat(pid, &bytes, || panic!("the leader is still held")).unwrap().filter(|s| s.state == 'Z')
+}
+
 /// Linux: a process whose leader has exited (a zombie) while another of its threads runs has
 /// not exited: it is listed, and not as ended; once its last thread ends, it has.
 #[cfg(target_os = "linux")]
@@ -1097,7 +1158,7 @@ fn a_leader_gone_while_a_thread_runs_is_no_end() {
     let _k = Kid(role("role_leader_gone").env(ROLE_STOP, &stop).env(ROLE_OUT, &out).spawn().unwrap());
     let pid: u32 = until("the process", || std::fs::read_to_string(&out).ok().and_then(|t| t.parse().ok()));
     // What the case is: its leader a zombie, two threads counted.
-    let s = until("its leader's exit", || std::fs::read(format!("/proc/{pid}/stat")).ok().and_then(|b| super::table::stat(&b)).filter(|s| s.state == 'Z'));
+    let s = until("its leader's exit", || zombie_leader(pid));
     assert_eq!(s.threads, 2, "{s:?}");
     let status = String::from_utf8(std::fs::read(format!("/proc/{pid}/status")).unwrap()).unwrap();
     assert!(status.lines().any(|l| l.split_whitespace().eq(["Threads:", "2"])), "the same count as status gives: {status}");
@@ -1130,7 +1191,7 @@ fn whether_a_process_runs_is_the_tables_reading() {
         let (stop, out) = (dir.path().join("stop"), dir.path().join("out"));
         let _k = Kid(role("role_leader_gone").env(ROLE_STOP, &stop).env(ROLE_OUT, &out).spawn().unwrap());
         let pid: u32 = until("the process", || std::fs::read_to_string(&out).ok().and_then(|t| t.parse().ok()));
-        until("its leader's exit", || std::fs::read(format!("/proc/{pid}/stat")).ok().and_then(|b| super::table::stat(&b)).filter(|s| s.state == 'Z'));
+        until("its leader's exit", || zombie_leader(pid));
         let start = System.row(pid).unwrap().unwrap().start;
         assert_eq!(super::runs(&System, pid, start), Ok(true), "a leader gone while a thread runs");
         std::fs::write(&stop, "").unwrap();
@@ -1147,7 +1208,6 @@ fn whether_a_process_runs_is_the_tables_reading() {
 /// thread lives.
 #[test]
 fn a_zombie_leader_ends_the_process_only_alone() {
-    use super::table::Stat;
     let z = Stat { ticks: 1, parent: 1, group: 1, session: 1, state: 'Z', threads: 1 };
     assert!(z.exited());
     assert!(!Stat { threads: 2, ..z.clone() }.exited());

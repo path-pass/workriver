@@ -9,7 +9,7 @@
 // end their harnesses) ends with `stop`, which waits for each to exit before its directory is
 // let go. A start that throws ends its own process alone, before the throw.
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs'
+import { chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { request } from 'node:http'
 import { connect, createServer, type Socket } from 'node:net'
@@ -175,7 +175,7 @@ export interface Served {
  * touched. Its output goes to `log`, line by line, as long as it runs. `stop` ends both services,
  * then the hosts it started (`endAgents`), then lets the lock go.
  */
-export async function served(binary: string, data: string, port: number, env: NodeJS.ProcessEnv, log: number, ms: number, older?: string): Promise<Served> {
+export async function served(binary: string, data: string, port: number, env: NodeJS.ProcessEnv, log: number, ms: number, older?: string, onStop?: (failed: boolean) => Promise<void>): Promise<Served> {
   const lock = await hold(`${data}.lock`)
   const args = ['serve', '--data', data, '--port', String(port)]
   if (older !== undefined) args.push('--seed-older', older)
@@ -186,6 +186,8 @@ export async function served(binary: string, data: string, port: number, env: No
   // Ordinary page tests do not subscribe. Measurements can still race the original promise.
   void exited.catch(() => {})
   let bound = false
+  let lost = false
+  let drained: Promise<void> | undefined
   let stopping: Promise<void> | undefined
   const stop = () =>
     (stopping ??= (async () => {
@@ -194,6 +196,9 @@ export async function served(binary: string, data: string, port: number, env: No
         if (bound) await endAgents(data)
       } finally {
         await lock.release()
+        // The page's stdout is piped. Its last line may arrive after exit.
+        await drained
+        await onStop?.(!bound || lost)
       }
     })())
   try {
@@ -201,13 +206,17 @@ export async function served(binary: string, data: string, port: number, env: No
     const binding = 'bound ' + JSON.parse(readFileSync(join(data, 'workriver.json'), 'utf8')).machine_id
     child = spawn(binary, args, { env, stdio: ['ignore', 'pipe', log] })
     const page = child
+    drained = new Promise<void>(ok => page.once('close', () => ok()))
     await new Promise<void>((ok, fail) => {
       const until = setTimeout(() => fail(new Error(`services did not start within ${ms / 1000} s`)), ms).unref()
       function watch(role: string, p: ChildProcess) {
         p.once('error', fail)
         p.once('exit', (code, signal) => {
           if (!bound) fail(new Error(`${role} exited before binding (${code ?? signal})`))
-          else if (!stopping) died(new Error(`${role} exited (${code ?? signal})`))
+          else if (!stopping) {
+            lost = true
+            died(new Error(`${role} exited (${code ?? signal})`))
+          }
         })
       }
       watch('serve', page)
@@ -283,7 +292,7 @@ export function lostWorker(data: string): string {
 }
 
 /** Seeds `profile` (including the machine in 'empty') into a new directory and serves it. */
-export async function daemon(profile: Profile = 'demo', o: Options = {}): Promise<Daemon> {
+export async function daemon(profile: Profile = 'demo', o: Options = {}, onStop?: (dir: string, failed: boolean, password?: string) => Promise<void>): Promise<Daemon> {
   const seed = o.seed ?? 1
   const dir = temporary('d-')
   const home = join(dir, 'home')
@@ -295,6 +304,15 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}): Promis
   const origin = `http://127.0.0.1:${port}`
   let run: Served
   let start: () => Promise<Served>
+  let client: Awaited<ReturnType<typeof pageClient>> | undefined
+  let log: number | undefined
+  const remove = () => {
+    if (log !== undefined) {
+      closeSync(log)
+      log = undefined
+    }
+    rmSync(dir, { recursive: true, force: true })
+  }
   try {
     const older = o.older ? lostWorker(data) : undefined
     const service = env(home)
@@ -307,20 +325,20 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}): Promis
       service.SHELL = join(home, 'login')
       writeFileSync(service.SHELL, '#!/bin/sh\nexec /bin/sh -c "$3"\n', { mode: 0o700 })
     }
-    const log = openSync(join(dir, 'serve.log'), 'a')
-    start = () => served(BINARY, data, port, service, log, 30_000, older)
+    log = openSync(join(dir, 'serve.log'), 'a')
+    start = () => served(BINARY, data, port, service, log!, 30_000, older,
+      async failed => onStop?.(dir, failed || !client, client?.account.password))
     run = await start()
   } catch (e) {
-    rmSync(dir, { recursive: true, force: true })
+    remove()
     throw e
   }
   // Everything this daemon started ends, each waited for (`served`). Its directory goes only
   // once every lock is free; else the run fails, and the directory stays to be looked at.
   const end = async () => {
     await run.stop()
-    rmSync(dir, { recursive: true, force: true })
+    remove()
   }
-  let client
   try {
     // The page it serves is the build: else the daemon was built before `pnpm build`.
     const shell = await (await fetch(`${origin}/`)).text()

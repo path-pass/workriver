@@ -2,8 +2,8 @@
 // header to this origin's /api alone.
 import { createServer, type Server } from 'node:http'
 import type { Request, Response } from '@playwright/test'
-import { daemon, forward, freePort, project, signIn } from './daemon'
-import { publicLog, enter, expect, fixedTest, test } from './fixtures'
+import { forward, freePort, project, signIn } from './daemon'
+import { browserDaemon, publicLog, enter, expect, fixedTest, test } from './fixtures'
 
 test('with_no_session_the_shell_shows_sign_in_and_no_data', async ({ page, d }) => {
   const api: string[] = []
@@ -35,7 +35,7 @@ test('another_loopback_port_gets_nothing_of_the_session', async ({ page, context
   })
   await new Promise<void>(ok => plain.listen(plainPort, '127.0.0.1', ok))
   // A second daemon on a third.
-  const e = await daemon('demo')
+  const e = await browserDaemon('demo')
   const requests: Request[] = []
   context.on('request', r => requests.push(r))
   try {
