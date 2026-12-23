@@ -738,9 +738,9 @@ enum Val {
 /// `workriver.json`. The data directory's own path, which the records name (the agents' places
 /// are under it), is written `<data>`: two runs write two directories.
 fn generated(data: &Path) -> BTreeMap<String, Vec<Vec<Val>>> {
-    // As the records write it: one separator between parts, whatever the temporary
-    // directory's own spelling (`$TMPDIR` may end in one).
-    let at = data.components().collect::<PathBuf>().display().to_string();
+    // The records name the real directory. The configured socket keeps the given path.
+    let given = data.components().collect::<PathBuf>().display().to_string();
+    let at = data.canonicalize().unwrap().display().to_string();
     let dump = |c: &rusqlite::Connection, tables: &[String], prefix: &str, into: &mut BTreeMap<String, Vec<Vec<Val>>>| {
         for t in tables {
             let n = c.query_row(&format!("SELECT COUNT(*) FROM pragma_table_info('{t}')"), [], |r| r.get::<_, i64>(0)).unwrap() as usize;
@@ -753,7 +753,7 @@ fn generated(data: &Path) -> BTreeMap<String, Vec<Vec<Val>>> {
                             rusqlite::types::ValueRef::Null => Val::Null,
                             rusqlite::types::ValueRef::Integer(v) => Val::Int(v),
                             rusqlite::types::ValueRef::Real(v) => Val::Real(v.to_bits()),
-                            rusqlite::types::ValueRef::Text(v) => Val::Text(String::from_utf8_lossy(v).replace(&at, "<data>")),
+                            rusqlite::types::ValueRef::Text(v) => Val::Text(String::from_utf8_lossy(v).replace(&at, "<data>").replace(&given, "<data>")),
                             rusqlite::types::ValueRef::Blob(v) => Val::Blob(v.to_vec()),
                         })
                         .collect())
@@ -779,7 +779,7 @@ fn generated(data: &Path) -> BTreeMap<String, Vec<Vec<Val>>> {
         let name = f.parent().unwrap().file_name().unwrap().to_string_lossy().to_string();
         dump(&c, &tables, &format!("file/{name}/"), &mut out);
     }
-    out.insert("workriver.json".into(), vec![vec![Val::Text(std::fs::read_to_string(data.join("workriver.json")).unwrap().replace(&at, "<data>"))]]);
+    out.insert("workriver.json".into(), vec![vec![Val::Text(std::fs::read_to_string(data.join("workriver.json")).unwrap().replace(&at, "<data>").replace(&given, "<data>"))]]);
     // The attachments' bytes, by their names (their hashes, which the rows name).
     let mut files: Vec<String> = std::fs::read_dir(workriver::files::dir(data)).map(|d| d.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
     files.sort();
