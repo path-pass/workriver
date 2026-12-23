@@ -175,3 +175,34 @@ fn a_different_channel_is_not_the_required_handover() {
         "manager reply between request and merge"
     );
 }
+
+#[test]
+fn only_the_product_transitions_have_deadlines() {
+    let m = json!({"id":"m","role":"manager","state":"idle","situation":{"row":"idle"},"waits":{"held":null,"waiting":0}});
+    let mut lead = m.clone();
+    lead["id"] = json!("l");
+    lead["role"] = json!("teamlead");
+    let mut r = json!({"intent":{"state":"draft"},"tasks":[]});
+    let one = std::slice::from_ref(&m);
+    assert_eq!(pending(one, &r).unwrap(), None);
+    r["intent"]["state"] = json!("delegated");
+    assert_eq!(pending(one, &r).unwrap().unwrap().seconds(), Some(123));
+    r["team"] = json!({"state":"working","lead":"l"});
+    let mut live = vec![m.clone(), lead];
+    live[1]["situation"]["row"] = json!("starting");
+    assert_eq!(pending(&live, &r).unwrap().unwrap().seconds(), Some(123));
+    live[1]["situation"]["row"] = json!("working");
+    assert_eq!(pending(&live, &r).unwrap().unwrap().seconds(), None);
+    live[1]["situation"]["row"] = json!("idle");
+    assert_eq!(pending(&live, &r).unwrap(), None);
+    r["tasks"] = json!([{"id":"v","state":"delivered"},{"kind":"gate","state":"todo","after":["v"]}]);
+    assert_eq!(pending(&live, &r).unwrap().unwrap().seconds(), None);
+    r["tasks"][0]["state"] = json!("dropped");
+    assert_eq!(pending(&live, &r).unwrap(), None);
+    r["team"]["state"] = json!("finished");
+    assert_eq!(pending(&live, &r).unwrap().unwrap().seconds(), Some(8));
+    live[1]["situation"]["row"] = json!("closing");
+    assert_eq!(pending(&live, &r).unwrap().unwrap().seconds(), Some(8));
+    assert_eq!(pending(one, &r).unwrap(), None);
+    assert!(pending(&live[1..], &r).is_err());
+}

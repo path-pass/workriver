@@ -4,7 +4,7 @@ use crate::{
     Harness,
     api::Api,
     control, path_script,
-    path_verdict::{Scene, git, models, rows, settled},
+    path_verdict::{Scene, Wait, git, models, pending, rows, settled},
     report::{Report, Stop},
 };
 use serde_json::{Value, json};
@@ -130,21 +130,36 @@ impl Driver<'_> {
         self.list(&format!("/api/agents?project={}&state={state}", self.project))
     }
 
-    // One live list is one transaction. A member still has work while the
-    // service holds a delivery, even if its last turn has already ended.
-    fn settled_team(&self) -> Result<Vec<Value>, String> {
-        self.api.observe(None, "team", || {
-            let mut live = self.agents("live")?;
-            if !settled(&live)? {
-                return Ok(None);
+    // A new subscription begins with a notice. Switch its deadline only when
+    // the step changes, never on a stream event or a model tool call.
+    fn snapshot(&self) -> Result<Value, String> {
+        let mut waiting = Wait::Model;
+        let (mut agents, mut r) = loop {
+            let limit = waiting.seconds().map(std::time::Duration::from_secs);
+            let (next, live, r) = self.api.observe(limit, "team", || {
+                let live = self.agents("live")?;
+                let r = if settled(&live)? { self.records()? } else { Value::Null };
+                let next = pending(&live, &r)?;
+                Ok((next.as_ref() != Some(&waiting)).then_some((next, live, r)))
+            })?;
+            match next {
+                Some(step) => waiting = step,
+                None => break (live, r),
             }
-            live.extend(self.agents("closed")?);
-            Ok(Some(live))
-        })
+        };
+        agents.extend(self.agents("closed")?);
+        let p = self.project;
+        let id = r["intent"]["id"].as_str().ok_or("INVALID missing intent")?;
+        let mut messages = self.messages(&format!("project:{p}"))?;
+        messages.extend(self.messages(&format!("intent:{id}"))?);
+        r["agents"] = Value::Array(agents);
+        r["projects"] = Value::Array(self.list("/api/projects")?);
+        r["repositories"] = Value::Array(self.list(&format!("/api/projects/{p}/repositories"))?);
+        r["messages"] = Value::Array(messages);
+        Ok(r)
     }
 
-    fn snapshot(&self) -> Result<Value, String> {
-        let agents = self.settled_team()?;
+    fn records(&self) -> Result<Value, String> {
         let p = self.project;
         let mut intents = self.list(&format!("/api/projects/{p}/intents?state=under_way"))?;
         intents.extend(self.list(&format!("/api/projects/{p}/intents?state=ended"))?);
@@ -162,13 +177,7 @@ impl Driver<'_> {
             let task = t["id"].as_str().ok_or("INVALID missing task")?;
             tasks.push(self.api.try_read(&format!("/api/tasks/{task}"))?["task"].take());
         }
-        let mut messages = self.messages(&format!("project:{p}"))?;
-        messages.extend(self.messages(&format!("intent:{id}"))?);
-        r["agents"] = Value::Array(agents);
         r["tasks"] = Value::Array(tasks);
-        r["projects"] = Value::Array(self.list("/api/projects")?);
-        r["repositories"] = Value::Array(self.list(&format!("/api/projects/{p}/repositories"))?);
-        r["messages"] = Value::Array(messages);
         Ok(r)
     }
 

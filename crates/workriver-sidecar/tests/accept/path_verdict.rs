@@ -273,3 +273,69 @@ impl Scene<'_> {
         reject(self.finish(r, "another-receipt"), "INVALID user answers")
     }
 }
+
+#[derive(Debug, PartialEq)]
+pub enum Wait {
+    Model,
+    Launch(String),
+    Close(String),
+}
+
+impl Wait {
+    pub fn seconds(&self) -> Option<u64> {
+        match self {
+            Self::Model => None,
+            Self::Launch(_) => Some(123),
+            Self::Close(_) => Some(8),
+        }
+    }
+}
+
+// X1, X3 and X17 run in separate transactions after the initiating
+// command. Idle agents do not imply the machine has applied that command.
+pub fn pending(live: &[Value], r: &Value) -> Result<Option<Wait>, String> {
+    check(live.iter().any(|a| a["role"] == "manager"), "INVALID no live manager")?;
+    let idle = settled(live)?;
+    for a in live {
+        let id = || a["id"].to_string();
+        match a["situation"]["row"].as_str() {
+            Some("starting") => {
+                return Ok(Some(Wait::Launch(if a["role"] == "teamlead" {
+                    "teamlead".into()
+                } else {
+                    id()
+                })));
+            }
+            Some("closing") => return Ok(Some(Wait::Close(id()))),
+            Some("close_not_up" | "close_harness_runs" | "close_unanswered") => return Err(format!("INVALID close: {a}")),
+            _ => {}
+        }
+    }
+    if !idle {
+        return Ok(Some(Wait::Model));
+    }
+    let lead = live.iter().find(|a| a["role"] == "teamlead");
+    if r["intent"]["state"] == "delegated"
+        && lead.is_none()
+        && (r["team"].is_null() || r["team"]["state"] == "starting" || r["team"]["state"] == "working")
+    {
+        return Ok(Some(Wait::Launch("teamlead".into())));
+    }
+    if r["team"]["state"] == "finished"
+        && let Some(a) = lead
+    {
+        return Ok(Some(Wait::Close(a["id"].to_string())));
+    }
+    if r["team"]["state"] == "working" {
+        let tasks = rows(r, "tasks")?;
+        for gate in tasks.iter().filter(|t| t["kind"] == "gate" && t["state"] == "todo") {
+            if rows(gate, "after")?
+                .iter()
+                .all(|id| tasks.iter().any(|t| t["id"] == *id && t["state"] == "delivered"))
+            {
+                return Ok(Some(Wait::Model));
+            }
+        }
+    }
+    Ok(None)
+}
