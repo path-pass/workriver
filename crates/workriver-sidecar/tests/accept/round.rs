@@ -1,6 +1,6 @@
 //! The three invocations by machine_port.py. Only the driver runs cases.
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -81,12 +81,14 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
     if stage != "drive" {
         broken("INVALID unknown stage");
     }
+    env.retain(|(k, _)| !evidence::SECRET_VARS.contains(&k.as_str()));
+    let server = daemon::Daemon::serve(&exe, &data, &env, Some(harness), &root.join("serve.log"), Some(page));
+    println!("serve up");
+    std::io::stdout().flush().unwrap();
     let mut password = String::new();
     std::io::stdin().take(4096).read_to_string(&mut password).unwrap();
     if uuid::Uuid::parse_str(&password).is_err() { broken("INVALID missing setup password"); }
     evidence::set(&evidence::Scrub::new(&root, std::slice::from_ref(&password)));
-    env.retain(|(k, _)| !evidence::SECRET_VARS.contains(&k.as_str()));
-    let server = daemon::Daemon::serve(&exe, &data, &env, Some(harness), &root.join("serve.log"), Some(page));
     Api::setup(&data, &password);
     let api = Api::sign_in(page, &password);
     let scrub = evidence::Scrub::new(&root, &[password, api.secret().to_owned()]);

@@ -264,18 +264,13 @@ outside, v4 and v6, refused; the metadata service, v4 and v6, refused; a lookup 
 host succeeds for root and fails for `wrrig`; the proxy answers another host with its own 403;
 one tunnel to the Mantle host opens (CONNECT 200). Any other result: exit 5, nothing runs.
 
-For the whole path (section 7) the machine service binds an ephemeral
-loopback port. Root names the run folder and ports
-47900 (page) and 47901 (stand-in). After `wrrig` prepares an empty scene,
-root starts the machine as `wrrig` and keeps that child. Before the driver
-can create a project, root compares the kernel's TCP listening sockets for
-that uid before and after the start (the namespace tables `/proc/net/tcp` and
-`tcp6`, address, port and inode). Exactly one new listener must answer on
-127.0.0.1. No program supplies a port by file or message. Root checks the
-listener without changing the firewall. An ambiguous or missing listener
-or a machine exit during the run invalidates the step. The rig does not
-restart the machine service or retry. The earlier cases keep one handover
-to the rig user.
+For the whole path (section 7) the manager chose the order in the
+getting-started guide. The driver starts `serve` and signals root only
+after it sees the page listening on 127.0.0.1 port 47900. Root starts
+`machine` with the run's credentials and closes its end of the password
+pipe so the driver can sign in. The stand-in uses port 47901. Root watches
+both children and stops the run if the machine exits during the drive.
+It neither discovers nor opens the machine service's port.
 
 ### 2.5 The SSM agent: one statement, no managed policy
 

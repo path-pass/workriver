@@ -111,7 +111,7 @@ fn the_signin_state_is_found_by_its_tag_and_removed() {
 }
 
 #[test]
-fn the_machine_listener_is_checked_and_credentials_stay_with_the_machine() {
+fn serve_listens_first_and_credentials_stay_with_the_machine() {
     require_python();
     let out = Command::new("python3").args(["-I", "-B"]).arg(machine().join("port_test.py")).output().unwrap();
     assert!(out.status.success() && out.stdout == b"port_test: all passed\n", "{out:?}");

@@ -95,7 +95,7 @@ impl Daemon {
     }
 
     /// With a configured port the product takes no --port and the
-    /// supervisor has already started the machine service.
+    /// supervisor starts the machine service after this one listens.
     pub fn serve(next: &Path, data: &Path, env: &[(String, String)], harness: Option<crate::Harness>, log: &Path, configured: Option<u16>) -> Daemon {
         let port = configured.unwrap_or_else(free_port);
         let launch = |role: &str, port: u16| {

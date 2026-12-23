@@ -1,69 +1,24 @@
-"""Root's part of the whole path. Only the kernel supplies the machine port."""
+"""Start the two services in user order. Only the machine receives the key."""
 from contextlib import contextmanager
 from pathlib import Path
+import os
 import subprocess
 import sys
 
-NET = Path("/proc/net")
-
-
-def listeners(uid):
-    # The network namespace's kernel tables, never a process's own files.
-    sockets = set()
-    for name in ("tcp", "tcp6"):
-        for line in (NET / name).read_text().splitlines()[1:]:
-            fields = line.split()
-            if fields[3] == "0A" and int(fields[7]) == uid:
-                sockets.add((fields[1], fields[9]))
-    return sockets
-
-
-def only_new(before, after):
-    ((address, _),) = after - before
-    host, number = address.split(":")
-    port = int(number, 16)
-    if host != "0100007F" or port in (0, 47820, 8898, 8899):
-        raise ValueError("unexpected machine listener")
-    return port
-
-
-def listening(machine, uid, before):
-    import socket
-    import time
-    deadline = time.monotonic() + 60
-    while machine.poll() is None and time.monotonic() < deadline:
-        after = listeners(uid)
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            break
-        if after - before:
-            port = only_new(before, after)
-            with socket.create_connection(("127.0.0.1", port), timeout=min(3, remaining)):
-                if machine.poll() is None and listeners(uid) - before == after - before:
-                    return port
-            break
-        try:
-            machine.wait(timeout=min(0.05, remaining))
-            break
-        except subprocess.TimeoutExpired:
-            continue
-    raise ValueError("no machine listener")
-
-
 @contextmanager
 def prepared(exe, opts):
-    # A single disposable password fits in the pipe. Only the driver reads it.
-    with subprocess.Popen([exe, "prepare"], stdout=subprocess.PIPE, **opts) as child:
-        if child.wait():
-            raise subprocess.CalledProcessError(child.returncode, child.args)
-        yield child.stdout
+    # The parent holds the write end open until it has started the machine.
+    # The password goes straight from preparation to the driver, which reads to EOF.
+    read, write = os.pipe()
+    with os.fdopen(read, "rb") as reader, os.fdopen(write, "wb") as writer:
+        subprocess.run([exe, "prepare"], stdout=writer, check=True, **opts)
+        yield reader, writer
 
 
 def run():
-    import os
     import pwd
     import signal
-    import selectors
+    import select
 
     def interrupted(*_):
         raise InterruptedError()
@@ -82,7 +37,7 @@ def run():
     opts = dict(user=user.pw_uid, group=user.pw_gid, extra_groups=[], cwd=rig,
                 stdin=subprocess.DEVNULL, env=env)
     exe = root / "bin/accept_real"
-    with prepared(exe, opts) as reader:
+    with prepared(exe, opts) as (reader, writer):
         env = env.copy()
         if mode == "live":
             if harness == "codex":
@@ -91,29 +46,32 @@ def run():
             else:
                 env.update(ANTHROPIC_API_KEY=sys.stdin.readline().strip())
 
-        # The unprivileged launcher execs the product. Both children remain ours
-        # until wait, and a machine exit at any point invalidates the step.
-        before = listeners(user.pw_uid)
-        machine = subprocess.Popen([exe, "machine"], **dict(opts, env=env))
+        driver = subprocess.Popen([exe, "drive"], stdout=subprocess.PIPE, bufsize=0, **dict(opts, stdin=reader))
         try:
-            listening(machine, user.pw_uid, before)
-            if machine.poll() is not None:
-                raise ValueError("machine lost before drive")
-            driver = subprocess.Popen([exe, "drive"], **dict(opts, stdin=reader))
-            with selectors.DefaultSelector() as sel:
-                for child in (machine, driver):
-                    sel.register(os.pidfd_open(child.pid), selectors.EVENT_READ)
-                try:
-                    sel.select()
-                    if machine.poll() is not None:
-                        raise ValueError("machine lost during drive")
-                    return driver.wait()
-                finally:
-                    for key in list(sel.get_map().values()):
-                        os.close(key.fd)
+            if driver.stdout.readline(10) != b"serve up\n":
+                raise ValueError("data service did not start")
+            machine = subprocess.Popen([exe, "machine"], **dict(opts, env=env))
+            try:
+                writer.close()
+                with os.fdopen(os.pidfd_open(machine.pid), "rb", buffering=0) as ended:
+                    while True:
+                        ready, _, _ = select.select([ended, driver.stdout], [], [])
+                        if ended in ready:
+                            raise ValueError("machine lost during drive")
+                        chunk = driver.stdout.read(65536)
+                        if not chunk:
+                            code = driver.wait()
+                            if machine.poll() is not None:
+                                raise ValueError("machine lost during drive")
+                            return code
+                        sys.stdout.buffer.write(chunk)
+            finally:
+                machine.kill()
+                machine.wait()
         finally:
-            machine.kill()
-            machine.wait()
+            driver.stdout.close()
+            driver.kill()
+            driver.wait()
 
 
 if __name__ == "__main__":
