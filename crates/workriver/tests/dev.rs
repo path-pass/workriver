@@ -900,7 +900,7 @@ const COUNTS: &[&str] = &["counter"];
 /// written `<data>`.
 fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
     use sha2::{Digest, Sha256};
-    let at = data.components().collect::<PathBuf>().display().to_string();
+    let at = data.canonicalize().unwrap().display().to_string();
     let digest = |c: &rusqlite::Connection, t: &str| -> String {
         let cols: Vec<String> = c
             .prepare(&format!("SELECT name FROM pragma_table_info('{t}') ORDER BY cid"))

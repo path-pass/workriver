@@ -59,9 +59,10 @@ fn prepared_programs_have_no_project_account_or_session() {
     let data = root.path().join("data");
     fs::create_dir(&data).unwrap();
     prepare(root.path(), &data, 47900, "claude", "/bin/false", "/test/lead").unwrap();
+    let data = data.canonicalize().unwrap();
     let config = workriver::settings::for_serve(&data).expect("missing machine configuration");
     assert_eq!(config.page_port, 47900);
-    assert_eq!(config.socket, data.canonicalize().unwrap().join("api.sock"));
+    assert_eq!(config.socket, data.join("api.sock"));
     let b = Sqlite::open(&data.join("workriver.sqlite"), &node::schema()).unwrap();
     assert!(!data.join("driver").exists());
     let db = workriver::store::rusqlite::Connection::open(data.join("workriver.sqlite")).unwrap();
