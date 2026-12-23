@@ -2017,8 +2017,10 @@ fn rows(c: &Case, a: &AgentId) -> Vec<workriver_sidecar::file::Row> {
 /// The rows of the file in an instance directory.
 fn file_rows(dir: &Path) -> Vec<workriver_sidecar::file::Row> {
     use workriver_sidecar::file::{Page, Read, Reader};
-    let Ok(rd) = Reader::open(&dir.join("output.sqlite")) else { return Vec::new() };
-    rd.read(&Read { raw: false, ..Read::page(Page::After(0), 500) }).map(|r| r.items.into_iter().filter_map(|i| i.row().cloned()).collect()).unwrap_or_default()
+    let path = dir.join("output.sqlite");
+    let rd = Reader::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let page = rd.read(&Read { raw: false, ..Read::page(Page::After(0), 500) }).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    page.items.into_iter().filter_map(|i| i.row().cloned()).collect()
 }
 
 /// E3: a teamlead's stop of a turn that runs.
