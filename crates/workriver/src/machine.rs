@@ -1,7 +1,7 @@
 //! The machine service. Its only store is the machine's execution record.
 //! All sidecars, child exits and looks go through the same queue.
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::{mpsc, oneshot, watch};
@@ -11,6 +11,7 @@ use crate::agents::{Local, Killed, Event, Handle, MachineOrder, Report, Runtime,
 use crate::agents::ActionId;
 use crate::ids::{AgentId, MachineId};
 use crate::link::{client::Client, wire::{Outcome, Up}};
+use crate::node::DataDir;
 
 mod output;
 mod command;
@@ -35,12 +36,13 @@ pub struct Machine {
 impl Machine {
     /// The machine entry in both builds. Only the development entry
     /// lets its caller choose the port of the sidecar listener.
-    pub fn open(data: &Path, port: u16) -> anyhow::Result<Arc<Self>> {
+    pub fn open(data: &DataDir, port: u16) -> anyhow::Result<Arc<Self>> {
         Self::open_with(data, port, vec![std::env::current_exe()?.into_os_string(), "host".into()])
     }
 
-    pub fn open_with(data: &Path, port: u16, command: Vec<std::ffi::OsString>) -> anyhow::Result<Arc<Self>> {
+    pub fn open_with(data: &DataDir, port: u16, command: Vec<std::ffi::OsString>) -> anyhow::Result<Arc<Self>> {
         let lock = crate::node::machine_lock(data)?;
+        let data = data.path();
         let file = crate::settings::read(data)?;
         let settings = sidecars::Settings {
             data: data.to_owned(), port, path: crate::node::login_path(),
@@ -257,11 +259,12 @@ mod tests {
     #[test]
     fn an_order_panic_ends_the_link_and_leaves_the_worker_for_the_next_order() {
         let root = tempfile::tempdir().unwrap();
+        let data = crate::node::data_dir(&root.path().join("machine")).unwrap();
         let settings = sidecars::Settings {
-            data: root.path().join("machine"), command: vec![], port: 0,
+            data: data.path().to_owned(), command: vec![], port: 0,
             path: String::new(), tag: "test".into(), bounds: sidecars::Bounds::default(),
         };
-        let lock = crate::node::machine_lock(&settings.data).unwrap();
+        let lock = crate::node::machine_lock(&data).unwrap();
         let m = Machine::new(MachineId::parse(&workriver_unit::new_id()).unwrap(), root.path().join("api.sock"), settings, lock).unwrap();
         let first = m.connected();
         let id = ActionId(format!("order:{}", workriver_unit::new_id()));

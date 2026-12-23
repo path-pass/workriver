@@ -73,6 +73,8 @@ enum Service {
 /// A daemon put together and not started: its store is open and its change notice goes into
 /// the queue, and nothing reads the queue yet.
 pub struct Opened {
+    /// Keep the configured spelling for api.sock, including its path length.
+    socket_dir: PathBuf,
     writers: Writers,
     parts: Parts,
     handle: Handle,
@@ -118,15 +120,37 @@ impl Drop for Writers {
     }
 }
 
+/// A data directory checked by [`data_dir`] before a service takes its lock or opens its store.
+pub struct DataDir(PathBuf);
+
+impl DataDir {
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+/// Resolve the parent once. Keep the last name so the check refuses a link there.
+pub fn data_dir(given: &Path) -> anyhow::Result<DataDir> {
+    let given = given.components().as_path();
+    let (Some(parent), Some(name)) = (given.parent(), given.file_name()) else {
+        anyhow::bail!("the data directory {} must end in a name", given.display());
+    };
+    #[cfg(feature = "dev")]
+    std::fs::create_dir_all(parent).with_context(|| format!("the data directory's parent {} cannot be made", parent.display()))?;
+    let real = match parent.canonicalize() {
+        Ok(p) => p.join(name),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => anyhow::bail!("the data directory {} does not exist", given.display()),
+        Err(e) => return Err(e).with_context(|| format!("the data directory's parent {} cannot be named", parent.display())),
+    };
+    private_data(&real)?;
+    Ok(DataDir(real))
+}
+
 /// Only the development build makes the directory. Both builds refuse it
 /// before its lock or its store is opened unless it is a
 /// directory (not a link), owned by the effective user, with no group or other permission bit.
 /// What is in it is not checked: the directory keeps everyone else out of it.
 fn private_data(data: &Path) -> anyhow::Result<()> {
-    #[cfg(feature = "dev")]
-    if let Some(parent) = data.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent).with_context(|| format!("the data directory's parent {} cannot be made", parent.display()))?;
-    }
     use workriver_sidecar::dir::{self, Policy, Refused};
     dir::private(data, Policy::Check { create: cfg!(feature = "dev") }).map_err(|r| match r {
         Refused::Unread(e) if e.kind() == std::io::ErrorKind::NotFound => anyhow!("the data directory {} does not exist", data.display()),
@@ -137,31 +161,30 @@ fn private_data(data: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `<data>/lock` opened and taken with one try (2.1): **the one way a data directory is
-/// taken**, by the daemon and by whatever takes it before the daemon starts (the development
-/// build's `claim`). Opened as every lock's file is (`host::lock::open_file`: never through a
-/// link, never with a wait, a regular file, nothing made where a link points).
-pub fn take_lock(data: &Path) -> anyhow::Result<File> {
+/// The one way the machine service and the development build's `claim` take a data
+/// directory (2.1). Both try `<data>/lock` once. As for every lock, `host::lock::open_file`
+/// requires a regular file, never follows a link and never waits.
+pub fn take_lock(data: &DataDir) -> anyhow::Result<File> {
     named_lock(data, "lock")
 }
 
 /// Name the machine service before anything can act, including the
 /// login shell. Process sets read this identity to exclude it (2.1, 6.0).
-pub(crate) fn machine_lock(data: &Path) -> anyhow::Result<File> {
+pub(crate) fn machine_lock(data: &DataDir) -> anyhow::Result<File> {
     let lock = take_lock(data)?;
     workriver_sidecar::host::lock::Holder::me(None)
-        .and_then(|h| h.write(&lock, &data.join("lock")))
+        .and_then(|h| h.write(&lock, &data.path().join("lock")))
         .context("the daemon's identity cannot be written into its lock")?;
     Ok(lock)
 }
 
-/// The data service and the machine service can share a directory.
-pub fn serve_lock(data: &Path) -> anyhow::Result<File> {
+/// Take the data service's lock in the directory checked by [`data_dir`].
+pub fn serve_lock(data: &DataDir) -> anyhow::Result<File> {
     named_lock(data, "serve.lock")
 }
 
-fn named_lock(data: &Path, name: &str) -> anyhow::Result<File> {
-    private_data(data)?;
+fn named_lock(data: &DataDir, name: &str) -> anyhow::Result<File> {
+    let data = data.path();
     let lock = workriver_sidecar::host::lock::open_file(&data.join(name)).context("the data directory's lock cannot be opened")?;
     match lock.try_lock() {
         Ok(()) => Ok(lock),
@@ -195,17 +218,20 @@ impl Node {
     pub fn open(s: Settings, runtime: impl FnOnce(&Handle, u16) -> Arc<dyn Attach>) -> anyhow::Result<Opened> {
         // The directory keeps others out of everything in it, whatever each file's own mode:
         // no process-wide mask is set, which the harness would inherit in the user's project.
-        let lock = machine_lock(&s.data)?;
-        let db = Self::store(&s.data)?;
-        let output = Output::fixture(&s.data)?;
-        Self::assemble(s, lock, db, output, |h, port, _| Service::Local(runtime(h, port)))
+        let data = data_dir(&s.data)?;
+        let lock = machine_lock(&data)?;
+        let db = Self::store(&data)?;
+        let output = Output::fixture(data.path())?;
+        let socket_dir = s.data;
+        Self::assemble(Settings { data: data.path().to_owned(), ..s }, socket_dir, lock, db, output, |h, port, _| Service::Local(runtime(h, port)))
     }
 
     /// The data service. The caller has taken serve.lock before reading
     /// anything of the directory or publishing its status.
-    pub fn data(data: &Path, lock: File, port: Option<u16>) -> anyhow::Result<Opened> {
-        let file = crate::settings::for_serve(data)?;
+    pub fn data(data: &DataDir, socket_dir: &Path, lock: File, port: Option<u16>) -> anyhow::Result<Opened> {
+        let file = crate::settings::for_serve(data.path(), socket_dir)?;
         let db = Self::store(data)?;
+        let data = data.path();
         let output = Output::open(data).context("the output store cannot be opened")?;
         crate::projects::local_machine(db.as_ref(), &file.machine_id, &file.machine_name)
             .with_context(|| data.join(crate::settings::FILE).display().to_string())?;
@@ -213,14 +239,14 @@ impl Node {
             data: data.to_owned(), port: port.unwrap_or(file.page_port), me: file.machine_id,
             timings: Timings::default(),
         };
-        Self::assemble(s, lock, db, output, |_, _, db| Service::Data(Arc::new(Server::new(db))))
+        Self::assemble(s, socket_dir.to_owned(), lock, db, output, |_, _, db| Service::Data(Arc::new(Server::new(db))))
     }
 
-    fn store(data: &Path) -> anyhow::Result<Arc<Sqlite>> {
-        Ok(Arc::new(Sqlite::open_main(data).context("the store cannot be opened")?))
+    fn store(data: &DataDir) -> anyhow::Result<Arc<Sqlite>> {
+        Ok(Arc::new(Sqlite::open_main(data.path()).context("the store cannot be opened")?))
     }
 
-    fn assemble(s: Settings, lock: File, shared: Arc<Sqlite>, output: Output, make: impl FnOnce(&Handle, u16, Arc<Sqlite>) -> Service) -> anyhow::Result<Opened> {
+    fn assemble(s: Settings, socket_dir: PathBuf, lock: File, shared: Arc<Sqlite>, output: Output, make: impl FnOnce(&Handle, u16, Arc<Sqlite>) -> Service) -> anyhow::Result<Opened> {
         let b: &'static Sqlite = leak::<Arc<Sqlite>>(Arc::clone(&shared));
         let output = leak(output);
         let writers = Writers { main: b, output: Some(output) };
@@ -240,7 +266,7 @@ impl Node {
             Service::Local(rt) => &**leak(rt.clone()),
         };
         let me: &'static MachineId = leak(s.me.clone());
-        let data: &'static Path = leak(s.data.clone());
+        let data: &'static Path = leak(s.data);
         let here: &'static Here = leak(Here { me: s.me.clone() });
         let facts: &'static AccessFacts<'static, Sqlite> = leak(AccessFacts { b });
         let things: &'static AgentThings<'static, Sqlite> = leak(AgentThings { b });
@@ -262,7 +288,7 @@ impl Node {
             #[cfg(feature = "stand-in")]
             Service::Local(_) => {}
         }
-        Ok(Opened { writers, parts, handle, service, listener, timings: s.timings, lock })
+        Ok(Opened { socket_dir, writers, parts, handle, service, listener, timings: s.timings, lock })
     }
 
 }
@@ -282,7 +308,7 @@ impl Opened {
             #[cfg(feature = "stand-in")]
             Service::Local(_) => anyhow::bail!("the local control has no link"),
         };
-        let socket = rt.block_on(Listener::under(self.parts.data, self.lock.try_clone()?))?;
+        let socket = rt.block_on(Listener::under(&self.socket_dir, self.lock.try_clone()?))?;
         Ok(rt.spawn(socket.serve(server)))
     }
 
@@ -307,7 +333,7 @@ impl Opened {
         if matches!(&self.service, Service::Data(_)) { self.listen(&server)?; }
         // writers last: bindings drop in reverse, so on an error return below the writers
         // close before the lock goes.
-        let Opened { parts, handle, service, listener, timings, lock, writers } = self;
+        let Opened { parts, handle, service, listener, timings, lock, writers, .. } = self;
         let listener = {
             let _in = server.enter();
             tokio::net::TcpListener::from_std(listener).context("the listener cannot be served")?

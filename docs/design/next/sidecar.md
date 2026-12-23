@@ -105,6 +105,9 @@ flowchart LR
   (the manager, 2026-12-15). One that is there is used only when it is a directory (not a link),
   owned by the machine service's effective user, with no group or other permission bit; anything else is refused
   before its lock or its store is opened, and the refusal says how to fix it (`chmod 700`).
+  Both services use one function at startup to resolve the parent and check the
+  directory under its last name, then use that path for every open except the
+  socket, which keeps its configured spelling (the manager, 2026-12-23).
   **That is all that is checked**: what is in the directory (the store's files among it) is
   not refused for its own mode, since the directory keeps every other account out of it;
   and the machine service sets no file mode creation mask of its own, which the sidecar and the

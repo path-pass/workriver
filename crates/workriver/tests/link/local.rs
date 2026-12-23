@@ -101,7 +101,7 @@ impl Remote {
 
 pub fn machine_service(args: &[String]) -> i32 {
     let root = PathBuf::from(&args[0]);
-    let data = root.join("machine");
+    let data = daemon_node::data_dir(&root.join("machine")).unwrap();
     // A successful spawn can be acknowledged without writing a row. Make the
     // actual spawn fail so it is the Start report that settles the launch.
     let program = if args[2] == "Start" { root.join("absent") } else { std::env::current_exe().unwrap() };
@@ -110,7 +110,7 @@ pub fn machine_service(args: &[String]) -> i32 {
     // Check before a replacement can take the same lock. A dying sidecar
     // can still appear to be running after the kernel freed its lock.
     for agent in &args[3..] {
-        workriver_sidecar::host::lock::try_once(&data.join("agents").join(agent))
+        workriver_sidecar::host::lock::try_once(&data.path().join("agents").join(agent))
             .unwrap_or_else(|e| panic!("machine reopened without a free instance lock for {agent}: {e:?}"));
     }
     if args[2] == "check" {

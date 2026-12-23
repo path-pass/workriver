@@ -6,6 +6,11 @@
 /// For a walk that meets the writer just before it gives the file its identity.
 pub const OUTPUT_SCHEMA: &str = crate::file::SCHEMA;
 
+/// Like the services, give SQLite's no-follow reader a directory with no links above it.
+pub fn output_dir() -> tempfile::TempDir {
+    tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap()
+}
+
 pub mod fake {
     //! The fake harness's protocol and its test adapter (sidecar.md 14.1: "a test program that
     //! speaks a ten-line protocol through a test adapter, so the core is tested with no Codex at
@@ -716,7 +721,7 @@ pub struct Rig {
 
 impl Rig {
     pub fn new(generation: u32) -> Rig {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = output_dir();
         let path = dir.path().join("output.sqlite");
         let mut r = Rig::on(&path, generation);
         r._dir = Some(dir);
@@ -725,7 +730,7 @@ impl Rig {
 
     /// A rig on a file of its own, with this fake adapter.
     pub fn of(generation: u32, adapter: fake::Fake) -> Rig {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = output_dir();
         let path = dir.path().join("output.sqlite");
         let mut r = Rig::with(&path, generation, adapter);
         r._dir = Some(dir);

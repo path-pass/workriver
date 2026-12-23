@@ -50,9 +50,9 @@ fn parse(bytes: &[u8]) -> anyhow::Result<Settings> {
     Ok(Settings { machine_id, machine_name, socket, page_port })
 }
 
-pub fn for_serve(data: &Path) -> anyhow::Result<Settings> {
+pub fn for_serve(data: &Path, socket_dir: &Path) -> anyhow::Result<Settings> {
     let settings = read(data)?;
-    let socket = data.join("api.sock");
+    let socket = socket_dir.join("api.sock");
     ensure!(settings.socket == socket, "{}: socket must be {}", data.join(FILE).display(), socket.display());
     Ok(settings)
 }

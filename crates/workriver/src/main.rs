@@ -61,12 +61,16 @@ fn run(command: Command) -> anyhow::Result<()> {
             Ok(())
         }
         Command::Serve { data } => {
-            let data = std::path::absolute(data)?;
-            let mut service = node::Node::data(&data, node::serve_lock(&data)?, None)?.start()?;
+            let given = std::path::absolute(data)?;
+            let data = node::data_dir(&given)?;
+            let mut service = node::Node::data(&data, &given, node::serve_lock(&data)?, None)?.start()?;
             println!("serving on {}", service.addr());
             service.run().map_err(anyhow::Error::msg)
         }
-        Command::Machine { data } => Machine::open(&std::path::absolute(data)?, 0)?.run(),
+        Command::Machine { data } => {
+            let data = node::data_dir(&std::path::absolute(data)?)?;
+            Machine::open(&data, 0)?.run()
+        }
         Command::Host { dir, lock_fd } => {
             std::process::exit(host::run(&dir, Some(lock_fd), &|l, e| adapter::make(&l.harness, l, e)));
         }

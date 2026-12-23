@@ -8,7 +8,7 @@ fn whole_path_dry() {
     let port = machine_port(&fx,&s);
     let p = fx.w.project.as_str();
     let me = fx.w.n.me.as_str();
-    let project = projects::project_dir(&fx.data,&fx.w.project);
+    let project = projects::project_dir(&fx.data.canonicalize().unwrap(),&fx.w.project);
     let docs = TempDir::new().unwrap();
     let local = ok(post(s.port,&format!("/api/projects/{p}/repositories"),&user,
         &json!({"name":"manual","source":{"kind":"local","path":docs.path(),"machine":me}})));

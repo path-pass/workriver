@@ -1,7 +1,6 @@
 use crate::access::{self, Caller, Connection};
 use crate::agents::{AccessFacts, ActionId};
 use crate::ids::{AgentId, MachineId};
-use crate::node::take_lock;
 use crate::projects;
 use crate::store::{Sqlite, machine::Record};
 use futures_util::{FutureExt, SinkExt, StreamExt};
@@ -17,6 +16,10 @@ use tokio::time::Instant;
 use tokio_tungstenite::{WebSocketStream, tungstenite::{Message, protocol::{Role, frame::coding::CloseCode}}};
 use workriver_unit::new_id;
 
+fn take_lock(given: &std::path::Path) -> anyhow::Result<fs::File> {
+    crate::node::take_lock(&crate::node::data_dir(given)?)
+}
+
 #[test]
 fn a_process_answer_adds_attributed_failures_to_the_old_frame() {
     use serde_json::json;
@@ -31,6 +34,26 @@ fn a_process_answer_adds_attributed_failures_to_the_old_frame() {
     frame["result"]["Ok"]["owners"] = json!([null, new_id()]);
     let new: wire::Processes = serde_json::from_value(frame.clone()).unwrap();
     assert_eq!(serde_json::to_value(new).unwrap(), frame);
+}
+
+#[test]
+fn data_dir_refuses_a_link_without_creating_anything() {
+    let root = tempfile::tempdir().unwrap();
+    let target = root.path().join("private");
+    fs::create_dir(&target).unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o700)).unwrap();
+    let link = root.path().join("link");
+    symlink(&target, &link).unwrap();
+    assert!(crate::node::data_dir(&link).is_err());
+    assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
+}
+
+#[test]
+fn data_dir_refuses_a_public_directory_without_creating_anything() {
+    let public = tempfile::tempdir().unwrap();
+    fs::set_permissions(public.path(), fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(crate::node::data_dir(public.path()).is_err());
+    assert_eq!(fs::read_dir(public.path()).unwrap().count(), 0);
 }
 
 #[tokio::test]
@@ -76,7 +99,7 @@ async fn only_a_stale_socket_under_the_lock_is_replaced() {
     assert!(Listener::bind(d.path()).await.is_err());
     assert_eq!(fs::metadata(&path).unwrap().ino(), ino);
     drop(live);
-    let lock = crate::node::serve_lock(d.path()).unwrap();
+    let lock = crate::node::serve_lock(&crate::node::data_dir(d.path()).unwrap()).unwrap();
     assert!(Listener::bind(d.path()).await.is_err());
     assert_eq!(fs::metadata(&path).unwrap().ino(), ino);
     drop(lock);

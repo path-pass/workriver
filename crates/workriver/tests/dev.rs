@@ -140,6 +140,22 @@ fn prepared(root: &Path) -> PathBuf {
     data
 }
 
+#[test]
+fn both_stores_reopen_readers_without_the_link_above_the_data_directory() {
+    let root = TempDir::new().unwrap();
+    let alias = root.path().join("alias");
+    std::os::unix::fs::symlink(".", &alias).unwrap();
+    let given = alias.join("data");
+    node::here(&given, &given, 0);
+    let (opened, _held) = workriver::dev::serve::open(&given, Some(0)).unwrap();
+    let parts = opened.parts();
+    assert_eq!(parts.data, given.canonicalize().unwrap());
+    std::fs::remove_file(alias).unwrap();
+    let main = parts.b.read_handle().reader();
+    let output = parts.output.position(&workriver::ids::AgentId::parse(CASE_ID).unwrap(), "file");
+    assert!(main.is_ok() && output.is_ok(), "main: {:?}, output: {:?}", main.err(), output.err());
+}
+
 const CASE_ID: &str = "01939f5a-0000-7000-8000-00000000c0de";
 
 fn settings(data: &Path, port: u16) -> serde_json::Value {
@@ -164,7 +180,7 @@ fn both_entries_report_the_file_and_the_bad_field_without_rewriting_it() {
     use serde_json::json;
     let tmp = TempDir::new().unwrap();
     let data = tmp.path().join("data");
-    let path = data.join("workriver.json");
+    let path = tmp.path().canonicalize().unwrap().join("data/workriver.json");
     let reject = |role: &str, field: &str| {
         let mut child = Command::new(EXE).args([role, "--data"]).arg(&data)
             .env_remove("WORKRIVER_TOKEN").env("SHELL", node::login_shell(tmp.path(), ""))
@@ -339,13 +355,14 @@ fn the_machine_and_page_have_independent_lifetimes() {
     let tmp = TempDir::new().unwrap();
     let data = prepared(tmp.path());
     let mut pair = Serve::start(&data).unwrap();
-    assert!(workriver::node::take_lock(&data).is_err());
+    let checked = workriver::node::data_dir(&data).unwrap();
+    assert!(workriver::node::take_lock(&checked).is_err());
     let lock = std::fs::File::open(data.join("serve.lock")).unwrap();
     assert!(matches!(lock.try_lock(), Err(std::fs::TryLockError::WouldBlock)));
     pair.child.kill().unwrap();
     pair.child.wait().unwrap();
     assert_eq!(pair.machine.as_mut().unwrap().try_wait().unwrap(), None);
-    assert!(workriver::node::take_lock(&data).is_err());
+    assert!(workriver::node::take_lock(&checked).is_err());
     assert_eq!(workriver::dev::user::daemon(&data).unwrap(), workriver::dev::user::Daemon::None);
     pair.end();
     let mut pair = Serve::start(&data).unwrap();
@@ -354,7 +371,7 @@ fn the_machine_and_page_have_independent_lifetimes() {
     machine.wait().unwrap();
     assert_eq!(pair.child.try_wait().unwrap(), None);
     assert!(listens(pair.port));
-    assert!(workriver::node::take_lock(&data).is_ok());
+    assert!(workriver::node::take_lock(&checked).is_ok());
     pair.end();
 }
 
@@ -738,9 +755,9 @@ enum Val {
 /// `workriver.json`. The data directory's own path, which the records name (the agents' places
 /// are under it), is written `<data>`: two runs write two directories.
 fn generated(data: &Path) -> BTreeMap<String, Vec<Vec<Val>>> {
-    // As the records write it: one separator between parts, whatever the temporary
-    // directory's own spelling (`$TMPDIR` may end in one).
-    let at = data.components().collect::<PathBuf>().display().to_string();
+    // The records name the real directory. The configured socket keeps the given path.
+    let given = data.components().collect::<PathBuf>().display().to_string();
+    let at = data.canonicalize().unwrap().display().to_string();
     let dump = |c: &rusqlite::Connection, tables: &[String], prefix: &str, into: &mut BTreeMap<String, Vec<Vec<Val>>>| {
         for t in tables {
             let n = c.query_row(&format!("SELECT COUNT(*) FROM pragma_table_info('{t}')"), [], |r| r.get::<_, i64>(0)).unwrap() as usize;
@@ -753,7 +770,7 @@ fn generated(data: &Path) -> BTreeMap<String, Vec<Vec<Val>>> {
                             rusqlite::types::ValueRef::Null => Val::Null,
                             rusqlite::types::ValueRef::Integer(v) => Val::Int(v),
                             rusqlite::types::ValueRef::Real(v) => Val::Real(v.to_bits()),
-                            rusqlite::types::ValueRef::Text(v) => Val::Text(String::from_utf8_lossy(v).replace(&at, "<data>")),
+                            rusqlite::types::ValueRef::Text(v) => Val::Text(String::from_utf8_lossy(v).replace(&at, "<data>").replace(&given, "<data>")),
                             rusqlite::types::ValueRef::Blob(v) => Val::Blob(v.to_vec()),
                         })
                         .collect())
@@ -779,7 +796,7 @@ fn generated(data: &Path) -> BTreeMap<String, Vec<Vec<Val>>> {
         let name = f.parent().unwrap().file_name().unwrap().to_string_lossy().to_string();
         dump(&c, &tables, &format!("file/{name}/"), &mut out);
     }
-    out.insert("workriver.json".into(), vec![vec![Val::Text(std::fs::read_to_string(data.join("workriver.json")).unwrap().replace(&at, "<data>"))]]);
+    out.insert("workriver.json".into(), vec![vec![Val::Text(std::fs::read_to_string(data.join("workriver.json")).unwrap().replace(&at, "<data>").replace(&given, "<data>"))]]);
     // The attachments' bytes, by their names (their hashes, which the rows name).
     let mut files: Vec<String> = std::fs::read_dir(workriver::files::dir(data)).map(|d| d.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
     files.sort();
@@ -900,7 +917,7 @@ const COUNTS: &[&str] = &["counter"];
 /// written `<data>`.
 fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
     use sha2::{Digest, Sha256};
-    let at = data.components().collect::<PathBuf>().display().to_string();
+    let at = data.canonicalize().unwrap().display().to_string();
     let digest = |c: &rusqlite::Connection, t: &str| -> String {
         let cols: Vec<String> = c
             .prepare(&format!("SELECT name FROM pragma_table_info('{t}') ORDER BY cid"))
@@ -1754,6 +1771,10 @@ fn an_agents_row_and_its_output_file_tell_one_history() {
     assert!(one::<i64>(&c, "SELECT COUNT(*) FROM token t JOIN agent a ON a.id = t.agent_id WHERE a.state = 'closed'") > 0);
 }
 
+fn claim(given: &Path) -> anyhow::Result<workriver::dev::Claim> {
+    workriver::dev::claim(&workriver::node::data_dir(given)?, given)
+}
+
 /// A marker's tag is the data directory's own (sidecar.md 6.2): made once, kept in it, never a
 /// constant and never of the machine id (two seeds of one seed name one machine). Two
 /// directories seeded alike have the same agent and generation and two markers, so a daemon
@@ -1768,7 +1789,7 @@ fn each_data_directory_has_a_tag_of_its_own_and_keeps_it() {
         let (id, generation): (String, i64) =
             peek(&d).query_row("SELECT id, generation FROM agent WHERE role = 'manager' ORDER BY id LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         let tag = workriver::agents::sidecars::read_tag(&d).unwrap().expect("a seeded directory has its tag");
-        let claim = workriver::dev::claim(&d).unwrap();
+        let claim = claim(&d).unwrap();
         assert_eq!(claim.tag, tag, "the tag is kept in its directory");
         let target = t.path().join(format!("tag-{dir}"));
         std::fs::rename(d.join("tag"), &target).unwrap();
@@ -1792,7 +1813,7 @@ fn a_lock_that_is_no_regular_file_is_refused_at_once_with_nothing_written() {
     assert!(Command::new("mkfifo").arg(fifo.join("lock")).status().unwrap().success());
     let (tx, rx) = std::sync::mpsc::channel();
     let d = fifo.clone();
-    std::thread::spawn(move || tx.send(workriver::dev::claim(&d).map(|_| ()).map_err(|e| e.to_string())));
+    std::thread::spawn(move || tx.send(claim(&d).map(|_| ()).map_err(|e| e.to_string())));
     let r = rx.recv_timeout(Duration::from_secs(5));
     if r.is_err() {
         // Let the waiting open go, so the thread ends.
@@ -1804,7 +1825,7 @@ fn a_lock_that_is_no_regular_file_is_refused_at_once_with_nothing_written() {
     let link = t.path().join("link");
     std::fs::DirBuilder::new().mode(0o700).create(&link).unwrap();
     std::os::unix::fs::symlink(link.join("elsewhere"), link.join("lock")).unwrap();
-    assert!(workriver::dev::claim(&link).is_err(), "a lock that is a link was taken");
+    assert!(claim(&link).is_err(), "a lock that is a link was taken");
     assert!(!link.join("elsewhere").exists(), "what the link names was made");
     assert!(!link.join("workriver.json").exists(), "the machine was written");
 }
@@ -1996,6 +2017,7 @@ fn seeded_output_matches_each_local_file_except_one_unsent_history() {
     let tmp = TempDir::new().unwrap();
     let data = tmp.path().join("demo");
     seed(&data, "demo", 1);
+    let data = data.canonicalize().unwrap();
     let db = rusqlite::Connection::open_with_flags(data.join("output.sqlite"), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     let machine = rusqlite::Connection::open_with_flags(data.join("agents/machine.sqlite"), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     let mut missing = 0;

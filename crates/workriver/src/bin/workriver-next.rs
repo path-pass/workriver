@@ -104,11 +104,11 @@ fn main() {
             // SAFETY: as for serve, before any thread starts.
             unsafe { workriver::node::clear_environment() };
             let start = (|| -> anyhow::Result<()> {
-                let data = std::path::absolute(data)?;
-                dev::where_seeded(&data)?;
+                let data = workriver::node::data_dir(&std::path::absolute(data)?)?;
+                dev::where_seeded(data.path())?;
                 let machine = workriver::machine::Machine::open(&data, port)?;
-                if data.join("measure").is_dir() {
-                    machine.sidecars.gate(dev::measure::machine(&data));
+                if data.path().join("measure").is_dir() {
+                    machine.sidecars.gate(dev::measure::machine(data.path()));
                 } else if tracing::enabled!(tracing::Level::DEBUG) {
                     machine.sidecars.gate(workriver::agents::sidecars::Gates {
                         output: Some(std::sync::Arc::new(|event| {
@@ -134,7 +134,7 @@ fn main() {
             dev::serve::start(&data, port, seed_older.as_deref())
         } {
             Ok(mut served) => {
-                if !data.join("measure").is_dir() && tracing::enabled!(tracing::Level::DEBUG) {
+                if !served.node.parts().data.join("measure").is_dir() && tracing::enabled!(tracing::Level::DEBUG) {
                     let parts = served.node.parts();
                     assert!(parts.output.at_commit.set(Box::new(|committed, agent, seq| {
                         if committed { tracing::debug!("output committed {agent} {seq}"); }
