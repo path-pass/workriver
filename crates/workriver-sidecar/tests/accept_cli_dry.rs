@@ -73,8 +73,8 @@ fn only_claude_outside_the_refusal_control_gets_the_two_cli_rules() {
     ] {
         let config = tempfile::tempdir().unwrap();
         let file = config.path().join("settings.json");
-        let summary = product::claude_settings(harness, live, refused, None);
-        product::claude_settings(harness, live, refused, Some(config.path()));
+        let summary = product::claude_settings(harness, live, refused, None, None);
+        product::claude_settings(harness, live, refused, None, Some(config.path()));
         assert_eq!(file.try_exists().unwrap(), allowed, "{harness} live={live} refused={refused}");
         if allowed {
             let settings: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
@@ -90,7 +90,7 @@ fn only_claude_outside_the_refusal_control_gets_the_two_cli_rules() {
 
 #[test]
 fn the_live_summary_says_what_the_two_rules_leave_untested() {
-    let summary = product::claude_settings("claude", true, false, None).unwrap();
+    let summary = product::claude_settings("claude", true, false, None, None).unwrap();
     for fact in ["user decided", "2026-12-22", "acceptance machine", "workriver brief", "workriver chat post",
         "does not show", "safety check", "real sign-in"] {
         assert!(summary.contains(fact), "{summary}");
@@ -123,7 +123,7 @@ fn only_the_driver_gets_the_disposable_password() {
     let driver = data.join("driver");
     let helper = |inventory: &str| {
         let mut cmd = Command::new("sh");
-        cmd.current_dir(&data).arg("-c").arg("echo \"$1\"").arg("prepare").arg(inventory);
+        cmd.env("ACCEPT_LEAD","test").current_dir(&data).arg("-c").arg("echo \"$1\"").arg("prepare").arg(inventory);
         cmd
     };
     let mut pipe = Vec::new();
@@ -445,4 +445,12 @@ fn a_user_post_between_trials_is_judged_once_at_the_next_trial() {
     last.push(post("last"));
     judge::new_messages(&mut last, &mut judged);
     assert_eq!(last, [post("last")]);
+}
+
+#[test]
+fn the_path_sets_the_default_model_even_for_a_worker_started_without_one() {
+    let root=tempfile::tempdir().unwrap();
+    product::claude_settings("claude",false,false,Some("claude-haiku-5-5"),Some(root.path()));
+    let settings:serde_json::Value=serde_json::from_slice(&fs::read(root.path().join("settings.json")).unwrap()).unwrap();
+    assert_eq!(settings["model"],"claude-haiku-5-5");
 }

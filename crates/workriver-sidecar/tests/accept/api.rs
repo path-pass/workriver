@@ -134,8 +134,12 @@ impl Api {
     /// Subscribe before the first read. Notices only wake the reader;
     /// it always checks the requested fact in the current records.
     pub fn wait<T>(&self, seconds: u64, what: &str, inspect: impl FnMut() -> Result<Option<T>, String>) -> Result<T, String> {
+        self.observe(Some(Duration::from_secs(seconds)), what, inspect)
+    }
+
+    pub fn observe<T>(&self, limit: Option<Duration>, what: &str, inspect: impl FnMut() -> Result<Option<T>, String>) -> Result<T, String> {
         use std::io::BufReader;
-        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(seconds))).build().into();
+        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(limit).build().into();
         let stream = agent.get(format!("{}/api/changes", self.origin))
             .header("authorization", format!("Bearer {}", self.token)).call()
             .map_err(|e| format!("INVALID subscribing for {what}: {e}"))?;

@@ -262,7 +262,7 @@ fn main() {
             Harness::Codex => {
                 let q = codex::stream::Queue::new();
                 let stream = codex::stream::Stream::start_on(rec.clone(), q.script(), daemon::free_port());
-                let config = scripted_codex(&stream.base_url());
+                let config = scripted_codex(&stream.base_url(), "gpt-6.2-sol");
                 std::fs::write(codex_home.join("config.toml"), config).unwrap();
                 Stand::Codex(stream, q)
             }
@@ -378,18 +378,22 @@ fn main() {
     std::process::exit(code);
 }
 
-fn scripted_codex(base_url: &str) -> String {
+fn scripted_codex(base_url: &str, model: &str) -> String {
     // As `codex/home.rs` writes it, the question feature on; credentials in the
     // run's files, never the keychain (it runs outside the rule on macOS). No retry
     // setting: the live provider (Codex's built-in `amazon-bedrock`) takes none, so
     // dry runs Codex's defaults as live does (cases `rate_limit` and
     // `unauthorized` count what a refusal costs).
     format!(
-        "model = \"gpt-6.2-sol\"\nmodel_provider = \"scripted\"\nmodel_reasoning_effort = \"low\"\ncheck_for_update_on_startup = false\ncli_auth_credentials_store = \"file\"\n\n[model_providers.scripted]\nname = \"Scripted stream\"\nbase_url = \"{}\"\nwire_api = \"responses\"\n\n[analytics]\nenabled = false\n\n[features]\nenable_request_compression = false\ndefault_mode_request_user_input = true\n",
+        "model = \"{model}\"\nmodel_provider = \"scripted\"\nmodel_reasoning_effort = \"low\"\ncheck_for_update_on_startup = false\ncli_auth_credentials_store = \"file\"\n\n[model_providers.scripted]\nname = \"Scripted stream\"\nbase_url = \"{}\"\nwire_api = \"responses\"\n\n[analytics]\nenabled = false\n\n[features]\nenable_request_compression = false\ndefault_mode_request_user_input = true\n",
         base_url
     )
 }
 
+#[path = "accept/path_script.rs"]
+mod path_script;
+#[path = "accept/path_verdict.rs"]
+mod path_verdict;
 #[path = "accept/judge.rs"]
 mod judge;
 #[path = "accept/lead.rs"]

@@ -13,6 +13,9 @@ use crate::report::{Report, Stop};
 use std::sync::{Arc, OnceLock};
 use crate::{Harness, absolute, api::Api, broken, claude, control, daemon, environment, evidence, product, var};
 
+#[path = "path.rs"]
+mod path;
+
 fn port(name: &str) -> u16 {
     match var(name).parse() {
         Ok(0 | 47820) | Err(_) => broken("INVALID round port"),
@@ -33,23 +36,25 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
     if run.is_empty() || run.len() > 40 || !run.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
         broken("INVALID run name");
     }
+    let cases = var("ACCEPT_CASES");
+    let whole = cases == "cli_path" && !live;
     if stage == "prepare" {
         fs::DirBuilder::new().mode(0o700).create(&data).unwrap_or_else(|_| broken("INVALID expected a fresh run"));
         let mut helper = Command::new(packed.parent().unwrap().join("accept_prepare"));
         helper.args(["--ignored", "--exact", "initialise_round", "--nocapture"])
             .env_clear().env("HOME", &root).env("TMPDIR", &root)
             .env("ACCEPT_ROOT", &root).env("ACCEPT_DATA", &data)
-            .env("ACCEPT_PAGE_PORT", page.to_string()).env("ACCEPT_HARNESS", harness.name()).env("ACCEPT_BIN", bin).env("ACCEPT_LEAD", &here);
+            .env("ACCEPT_PAGE_PORT", page.to_string()).env("ACCEPT_HARNESS", harness.name()).env("ACCEPT_BIN", bin);
+        if !whole { helper.env("ACCEPT_LEAD", &here); }
         return product::handoff(helper, &data, harness.name(), &mut std::io::stdout())
             .unwrap_or_else(|e| broken(format!("INVALID {e}")));
     }
     let (mut env, _, home, config, _) = environment(&root, harness, live);
     let stand_port = port("ACCEPT_STAND_PORT");
-    let cases = var("ACCEPT_CASES");
     let refused = cases == "cli_refused";
     let faults = match (live, cases.as_str()) {
         (false, "cli_faults") => true,
-        (false, "cli_dry" | "cli_refused") | (true, "cli_live") => false,
+        (false, "cli_dry" | "cli_refused" | "cli_path") | (true, "cli_live") => false,
         _ => broken("INVALID CLI case"),
     };
     let limit = if live {
@@ -57,7 +62,8 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
             .unwrap_or_else(|| broken("INVALID compaction parameter"))
     } else if harness == Harness::Codex { 32768 } else { 3 };
     let machine = stage == "machine";
-    let settings = product::claude_settings(harness.name(), live, refused, machine.then_some(&config));
+    let model = whole.then(||var("ACCEPT_MODEL"));
+    let settings = product::claude_settings(harness.name(), live, refused, model.as_deref(), machine.then_some(&config));
     if machine {
         match harness {
             Harness::Codex => {
@@ -68,9 +74,13 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
                     }
                     text
                 } else {
-                    crate::scripted_codex(&format!("http://127.0.0.1:{stand_port}/v1"))
+                    crate::scripted_codex(&format!("http://127.0.0.1:{stand_port}/v1"), model.as_deref().unwrap_or("gpt-6.2-sol"))
                 };
-                fs::write(home.join("config.toml"), format!("model_auto_compact_token_limit = {limit}\n{config}")).unwrap();
+                let config = match &model {
+                    Some(_) => config,
+                    None => format!("model_auto_compact_token_limit = {limit}\n{config}"),
+                };
+                fs::write(home.join("config.toml"), config).unwrap();
             }
             Harness::Claude if !live => {
                 env.push(("ANTHROPIC_BASE_URL".into(), format!("http://127.0.0.1:{stand_port}")));
@@ -82,7 +92,7 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
                 }
             }
         }
-        if harness == Harness::Claude {
+        if harness == Harness::Claude && !whole {
             env.push(("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE".into(), limit.to_string()));
         }
         let err = daemon::command(&exe, harness == Harness::Codex).args(["machine", "--data"]).arg(data)
@@ -98,7 +108,7 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
     evidence::set(&evidence::Scrub::new(&root, std::slice::from_ref(&password)));
     let id = Arc::new(OnceLock::new());
     let other_root = Arc::new(OnceLock::new());
-    let _stand = (!live).then(|| control::start(harness, stand_port, faults, refused, id.clone(), other_root.clone()));
+    let _stand = (!live && !whole).then(|| control::start(harness, stand_port, faults, refused, id.clone(), other_root.clone()));
     env.retain(|(k, _)| !evidence::SECRET_VARS.contains(&k.as_str()));
     let server = daemon::Daemon::serve(&exe, &data, &env, Some(harness), &root.join("serve.log"), Some(page));
     Api::setup(&data, &password);
@@ -124,6 +134,9 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
         }
         if !matches!(data.join("driver").try_exists(), Ok(false)) {
             return Err(Stop::Rig("unexpected driver file before manager start".into()));
+        }
+        if let Some(name) = &model {
+            return path::rehearse(&api, &session, &root, harness, name, stand_port, &mut report);
         }
         let initial = "prepared by the rig, not through the product's page: settings, local machine, program, test teamlead; driver set a password through the data socket and signed in over HTTP";
         evidence::say(&format!("{initial}; driver file absent before manager start; bin/workriver {} commit {commit} sha256 {digest}", session["version"]));

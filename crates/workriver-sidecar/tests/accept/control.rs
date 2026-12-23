@@ -15,12 +15,18 @@ pub fn start(harness: Harness, port: u16, faults: bool, refused: bool, manager: 
     let mut script = Script::default();
     script.other_root = other_root;
     let mut high = false;
-    let mut step = move |text: &str| {
+    serve(harness, port, refused, move |text, last| {
+        // The one-command cases always use the last user message, even on tool turns.
+        let text = if harness == Harness::Claude { last } else { text };
         let usage = !faults && !high && text.contains(PREPARE);
         high |= usage;
         let command = script.next(text, manager.get().map(String::as_str).unwrap_or_default(), faults);
         (command, usage)
-    };
+    })
+}
+
+pub fn serve(harness: Harness, port: u16, refused: bool,
+    mut step: impl FnMut(&str, &str) -> (Option<String>,bool) + Send + 'static) -> Control {
     let rec = shim::Rec::default();
     match harness {
         Harness::Codex => {
@@ -33,7 +39,8 @@ pub fn start(harness: Harness, port: u16, faults: bool, refused: bool, manager: 
                         "user_authorization":if refused {"low"} else {"high"},
                         "outcome":if refused {"deny"} else {"allow"},"rationale":"Scripted command."}).to_string())]);
                 }
-                let (cmd, high) = step(c.texts("user").last().map(String::as_str).unwrap_or_default());
+                let output = c.inputs().iter().rev().find_map(|i|i["output"].as_str()).unwrap_or_default();
+                let (cmd, high) = step(c.texts("user").last().map(String::as_str).unwrap_or_default(), output);
                 let answer = match cmd {
                     Some(cmd) => escalated(&format!("call_{}", c.n), &cmd),
                     None => message(&item, "DONE"),
@@ -45,7 +52,10 @@ pub fn start(harness: Harness, port: u16, faults: bool, refused: bool, manager: 
             use claude::stream::*;
             Control::Claude(Stream::start_on(rec, Box::new(move |c| {
                 if !c.main() { return says("OK") }
-                let (cmd, high) = step(c.texts().iter().rev().find(|(role, _)| role == "user").map(|(_, text)| text.as_str()).unwrap_or_default());
+                let messages = c.texts();
+                let prompt = messages.iter().rev().find(|(role,text)|role=="user" && text.contains("[workriver] from "));
+                let output = messages.iter().rev().find(|(role,_)| role == "user").map(|(_,s)|s.as_str()).unwrap_or_default();
+                let (cmd, high) = step(prompt.map(|(_,s)|s.as_str()).unwrap_or_default(), output);
                 if let Some(cmd) = cmd {
                     return message(vec![tool(&format!("toolu_{}", c.n), "Bash", json!({"command":cmd}))]);
                 }

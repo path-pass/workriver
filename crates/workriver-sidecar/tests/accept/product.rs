@@ -23,8 +23,9 @@ pub fn password() -> String {
 }
 
 pub fn handoff(mut helper: std::process::Command, data: &Path, harness: &str, pipe: &mut impl std::io::Write) -> Result<(), &'static str> {
+    let extra = if helper.get_envs().any(|(key,_)|key=="ACCEPT_LEAD") { ", test teamlead" } else { "" };
     let out = helper.output().map_err(|_| "could not run preparation")?;
-    let inventory = format!("prepared by the rig, not through the product's page: settings, local machine, {harness} program, test teamlead");
+    let inventory = format!("prepared by the rig, not through the product's page: settings, local machine, {harness} program{extra}");
     if !out.status.success() || !String::from_utf8_lossy(&out.stdout).lines().any(|line| line == inventory) {
         return Err("missing starting records");
     }
@@ -35,9 +36,15 @@ pub fn handoff(mut helper: std::process::Command, data: &Path, harness: &str, pi
 }
 
 /// Only the machine writes the settings. The driver needs just the summary.
-pub fn claude_settings(harness: &str, live: bool, refused: bool, machine_config: Option<&Path>) -> Option<&'static str> {
+pub fn claude_settings(harness: &str, live: bool, refused: bool, path_model: Option<&str>, machine_config: Option<&Path>) -> Option<&'static str> {
     if harness != "claude" || refused {
         return None;
+    }
+    if let Some(model) = path_model {
+        if let Some(config) = machine_config {
+            fs::write(config.join("settings.json"), serde_json::json!({"model":model}).to_string()).unwrap();
+        }
+        return Some("The path sets the default model for every member of the team.");
     }
     if let Some(config) = machine_config {
         let allow = ["Bash(workriver brief)", "Bash(workriver chat post:*)"];
