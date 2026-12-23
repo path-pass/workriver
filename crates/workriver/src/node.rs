@@ -120,8 +120,17 @@ impl Drop for Writers {
     }
 }
 
+/// A data directory checked by [`data_dir`] before a service takes its lock or opens its store.
+pub struct DataDir(PathBuf);
+
+impl DataDir {
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
 /// Resolve the parent once. Keep the last name so the check refuses a link there.
-pub fn data_dir(given: &Path) -> anyhow::Result<PathBuf> {
+pub fn data_dir(given: &Path) -> anyhow::Result<DataDir> {
     let given = given.components().as_path();
     let (Some(parent), Some(name)) = (given.parent(), given.file_name()) else {
         anyhow::bail!("the data directory {} must end in a name", given.display());
@@ -134,7 +143,7 @@ pub fn data_dir(given: &Path) -> anyhow::Result<PathBuf> {
         Err(e) => return Err(e).with_context(|| format!("the data directory's parent {} cannot be named", parent.display())),
     };
     private_data(&real)?;
-    Ok(real)
+    Ok(DataDir(real))
 }
 
 /// Only the development build makes the directory. Both builds refuse it
@@ -152,29 +161,30 @@ fn private_data(data: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The daemon and the development build's `claim` both take `<data>/lock` with one try
-/// in the directory checked by [`data_dir`] (2.1). As for every lock, `host::lock::open_file`
+/// The one way the machine service and the development build's `claim` take a data
+/// directory (2.1). Both try `<data>/lock` once. As for every lock, `host::lock::open_file`
 /// requires a regular file, never follows a link and never waits.
-pub fn take_lock(data: &Path) -> anyhow::Result<File> {
+pub fn take_lock(data: &DataDir) -> anyhow::Result<File> {
     named_lock(data, "lock")
 }
 
 /// Name the machine service before anything can act, including the
 /// login shell. Process sets read this identity to exclude it (2.1, 6.0).
-pub(crate) fn machine_lock(data: &Path) -> anyhow::Result<File> {
+pub(crate) fn machine_lock(data: &DataDir) -> anyhow::Result<File> {
     let lock = take_lock(data)?;
     workriver_sidecar::host::lock::Holder::me(None)
-        .and_then(|h| h.write(&lock, &data.join("lock")))
+        .and_then(|h| h.write(&lock, &data.path().join("lock")))
         .context("the daemon's identity cannot be written into its lock")?;
     Ok(lock)
 }
 
 /// Take the data service's lock in the directory checked by [`data_dir`].
-pub fn serve_lock(data: &Path) -> anyhow::Result<File> {
+pub fn serve_lock(data: &DataDir) -> anyhow::Result<File> {
     named_lock(data, "serve.lock")
 }
 
-fn named_lock(data: &Path, name: &str) -> anyhow::Result<File> {
+fn named_lock(data: &DataDir, name: &str) -> anyhow::Result<File> {
+    let data = data.path();
     let lock = workriver_sidecar::host::lock::open_file(&data.join(name)).context("the data directory's lock cannot be opened")?;
     match lock.try_lock() {
         Ok(()) => Ok(lock),
@@ -211,16 +221,17 @@ impl Node {
         let data = data_dir(&s.data)?;
         let lock = machine_lock(&data)?;
         let db = Self::store(&data)?;
-        let output = Output::fixture(&data)?;
+        let output = Output::fixture(data.path())?;
         let socket_dir = s.data;
-        Self::assemble(Settings { data, ..s }, socket_dir, lock, db, output, |h, port, _| Service::Local(runtime(h, port)))
+        Self::assemble(Settings { data: data.path().to_owned(), ..s }, socket_dir, lock, db, output, |h, port, _| Service::Local(runtime(h, port)))
     }
 
     /// The data service. The caller has taken serve.lock before reading
     /// anything of the directory or publishing its status.
-    pub fn data(data: &Path, socket_dir: &Path, lock: File, port: Option<u16>) -> anyhow::Result<Opened> {
-        let file = crate::settings::for_serve(data, socket_dir)?;
+    pub fn data(data: &DataDir, socket_dir: &Path, lock: File, port: Option<u16>) -> anyhow::Result<Opened> {
+        let file = crate::settings::for_serve(data.path(), socket_dir)?;
         let db = Self::store(data)?;
+        let data = data.path();
         let output = Output::open(data).context("the output store cannot be opened")?;
         crate::projects::local_machine(db.as_ref(), &file.machine_id, &file.machine_name)
             .with_context(|| data.join(crate::settings::FILE).display().to_string())?;
@@ -231,8 +242,8 @@ impl Node {
         Self::assemble(s, socket_dir.to_owned(), lock, db, output, |_, _, db| Service::Data(Arc::new(Server::new(db))))
     }
 
-    fn store(data: &Path) -> anyhow::Result<Arc<Sqlite>> {
-        Ok(Arc::new(Sqlite::open_main(data).context("the store cannot be opened")?))
+    fn store(data: &DataDir) -> anyhow::Result<Arc<Sqlite>> {
+        Ok(Arc::new(Sqlite::open_main(data.path()).context("the store cannot be opened")?))
     }
 
     fn assemble(s: Settings, socket_dir: PathBuf, lock: File, shared: Arc<Sqlite>, output: Output, make: impl FnOnce(&Handle, u16, Arc<Sqlite>) -> Service) -> anyhow::Result<Opened> {

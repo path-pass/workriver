@@ -448,17 +448,17 @@ mod tests {
         use workriver_unit::Backend;
 
         if crate::alone::in_parent() { return }
-        let locks = |p: &Path| (node::machine_lock(p).unwrap(), node::serve_lock(p).unwrap());
+        let locks = |data: &node::DataDir| (node::machine_lock(data).unwrap(), node::serve_lock(data).unwrap());
         if let Ok(mode) = std::env::var("COMMAND_WRITER_TEST") {
-            let here = std::env::current_dir().unwrap();
-            let p = here.as_path();
+            let data = node::data_dir(&std::env::current_dir().unwrap()).unwrap();
+            let p = data.path();
             if mode == "held" {
-                for err in [node::machine_lock(p).unwrap_err(), node::serve_lock(p).unwrap_err()] {
+                for err in [node::machine_lock(&data).unwrap_err(), node::serve_lock(&data).unwrap_err()] {
                     assert!(err.to_string().contains("already runs") || err.to_string().contains("another daemon runs"), "{err}");
                 }
                 assert!(matches!(Sqlite::open_main(p), Err(Error::WriterHeld)));
             } else {
-                let _locks = locks(p);
+                let _locks = locks(&data);
                 let record = Record::open(p).unwrap();
                 assert_eq!(record.identity().unwrap(), mode);
                 let (seq, mark, cmd) = record.pending().unwrap().unwrap();
@@ -476,9 +476,10 @@ mod tests {
         }
 
         let dir = directory();
-        let p = dir.path();
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let data = node::data_dir(dir.path()).unwrap();
+        let p = data.path();
         let id = MachineId::parse(&workriver_unit::new_id()).unwrap();
         let agent = AgentId::new();
         let other = |mode: &str| {
@@ -490,7 +491,7 @@ mod tests {
         };
         let table = workriver_unit::new_id();
         {
-            let _locks = locks(p);
+            let _locks = locks(&data);
             // The machine file as a build before the command table made it.
             let old = Connection::open(p.join("agents").join(MACHINE_FILE)).unwrap();
             old.execute_batch(ACTION_TABLE).unwrap();
@@ -517,7 +518,7 @@ mod tests {
             assert_eq!(record.keep(&request(&agent, 2)).unwrap(), 2);
         }
         other(&table);
-        let _locks = locks(p);
+        let _locks = locks(&data);
         let record = Record::open(p).unwrap();
         assert_eq!(record.identity().unwrap(), table);
         assert_eq!(record.pending().unwrap(), Some((3, command_mark(&record, 3), request(&agent, 3))));

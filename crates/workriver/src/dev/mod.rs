@@ -56,14 +56,15 @@ fn publish(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     std::fs::rename(&tmp, path).with_context(|| format!("{} cannot be written", path.display()))
 }
 
-/// Takes the data directory `data` (made private if it is not there) under its lock, and its
+/// Takes the checked data directory under its lock, and its
 /// machine: the one it names, or a new one, named under the lock. A directory whose lock
 /// another daemon or `seed` holds is refused with nothing written.
-pub fn claim(data: &Path, socket_dir: &Path) -> anyhow::Result<Claim> {
+pub fn claim(data: &node::DataDir, socket_dir: &Path) -> anyhow::Result<Claim> {
     // Taken as `node` takes it, by the same function: a lock that is no regular file is
     // refused before anything of the directory is written.
     let lock = node::take_lock(data)?;
     let _serve = node::serve_lock(data)?;
+    let data = data.path();
     let held = held(data)?;
     let file = data.join(crate::settings::FILE);
     if !file.try_exists()? {

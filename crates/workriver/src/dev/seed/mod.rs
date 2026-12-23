@@ -311,7 +311,8 @@ pub fn run(data: &Path, p: Profile, seed: u64, local: &[Detected]) -> anyhow::Re
     let began = Instant::now();
     p.check().map_err(|e| anyhow!("{e}"))?;
     let given = std::path::absolute(data).with_context(|| format!("{} cannot be made absolute", data.display()))?;
-    let data = &crate::node::data_dir(&given)?;
+    let checked = crate::node::data_dir(&given)?;
+    let data = checked.path();
     if data.join("workriver.sqlite").try_exists()? {
         bail!("{} holds a store already: seed writes a new data directory", data.display());
     }
@@ -319,7 +320,7 @@ pub fn run(data: &Path, p: Profile, seed: u64, local: &[Detected]) -> anyhow::Re
     workriver_unit::seeded::start(seed, at);
     // The directory and its machine (the seed's first id), held until the run ends: no daemon
     // opens it meanwhile.
-    let result = super::claim(data, &given).and_then(|claim| {
+    let result = super::claim(&checked, &given).and_then(|claim| {
         super::publish(&data.join(super::SEEDED), data.as_os_str().as_encoded_bytes())?;
         generate(data, claim.settings, p, seed, at, local)
     });

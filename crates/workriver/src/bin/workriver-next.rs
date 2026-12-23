@@ -105,10 +105,10 @@ fn main() {
             unsafe { workriver::node::clear_environment() };
             let start = (|| -> anyhow::Result<()> {
                 let data = workriver::node::data_dir(&std::path::absolute(data)?)?;
-                dev::where_seeded(&data)?;
+                dev::where_seeded(data.path())?;
                 let machine = workriver::machine::Machine::open(&data, port)?;
-                if data.join("measure").is_dir() {
-                    machine.sidecars.gate(dev::measure::machine(&data));
+                if data.path().join("measure").is_dir() {
+                    machine.sidecars.gate(dev::measure::machine(data.path()));
                 } else if tracing::enabled!(tracing::Level::DEBUG) {
                     machine.sidecars.gate(workriver::agents::sidecars::Gates {
                         output: Some(std::sync::Arc::new(|event| {

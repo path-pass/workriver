@@ -21,10 +21,10 @@ pub struct Served {
 pub fn open(data: &Path, port: Option<u16>) -> anyhow::Result<(Opened, super::Held)> {
     let given = std::path::absolute(data)?;
     let data = &crate::node::data_dir(&given)?;
-    super::where_seeded(data)?;
+    super::where_seeded(data.path())?;
     let lock = crate::node::serve_lock(data)?;
-    super::user::forget_earlier_start(data)?;
-    let held = super::held(data)?;
+    super::user::forget_earlier_start(data.path())?;
+    let held = super::held(data.path())?;
     let opened = Node::data(data, &given, lock, port)?;
     super::measure::service(opened.parts());
     opened.on_opening(|machine, result| match result {

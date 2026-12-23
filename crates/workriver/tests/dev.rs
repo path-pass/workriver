@@ -355,13 +355,14 @@ fn the_machine_and_page_have_independent_lifetimes() {
     let tmp = TempDir::new().unwrap();
     let data = prepared(tmp.path());
     let mut pair = Serve::start(&data).unwrap();
-    assert!(workriver::node::take_lock(&data).is_err());
+    let checked = workriver::node::data_dir(&data).unwrap();
+    assert!(workriver::node::take_lock(&checked).is_err());
     let lock = std::fs::File::open(data.join("serve.lock")).unwrap();
     assert!(matches!(lock.try_lock(), Err(std::fs::TryLockError::WouldBlock)));
     pair.child.kill().unwrap();
     pair.child.wait().unwrap();
     assert_eq!(pair.machine.as_mut().unwrap().try_wait().unwrap(), None);
-    assert!(workriver::node::take_lock(&data).is_err());
+    assert!(workriver::node::take_lock(&checked).is_err());
     assert_eq!(workriver::dev::user::daemon(&data).unwrap(), workriver::dev::user::Daemon::None);
     pair.end();
     let mut pair = Serve::start(&data).unwrap();
@@ -370,7 +371,7 @@ fn the_machine_and_page_have_independent_lifetimes() {
     machine.wait().unwrap();
     assert_eq!(pair.child.try_wait().unwrap(), None);
     assert!(listens(pair.port));
-    assert!(workriver::node::take_lock(&data).is_ok());
+    assert!(workriver::node::take_lock(&checked).is_ok());
     pair.end();
 }
 

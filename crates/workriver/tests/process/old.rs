@@ -14,20 +14,21 @@ struct Restart {
 impl Restart {
     fn new(args: &[&str], bounds: Bounds) -> Self {
         let owner = Owner::new();
-        let data = &daemon_node::data_dir(&owner.data).unwrap();
+        let checked = daemon_node::data_dir(&owner.data).unwrap();
+        let data = checked.path();
         let tag = {
-            let _lock = daemon_node::take_lock(data).unwrap();
+            let _lock = daemon_node::take_lock(&checked).unwrap();
             sidecars::tag(data).unwrap()
         };
         let port = free_port();
         let mut d = DaemonProcess::spawn(data, port, args);
         let agents = d.ready(data).iter().map(|a| AgentId::parse(a).unwrap()).collect();
         d.kill();
-        let file = daemon_node::take_lock(data).unwrap();
+        let file = daemon_node::take_lock(&checked).unwrap();
         lock::Holder::me(None).unwrap().write(&file, &data.join("lock")).unwrap();
         let queue = Handle::new();
         let settings = sidecars::Settings {
-            data: data.clone(), port, path: String::new(), tag, command: vec![], bounds,
+            data: data.to_owned(), port, path: String::new(), tag, command: vec![], bounds,
         };
         let rt = Sidecars::new(settings, queue.clone());
         let table = Arc::new(Held::default());
@@ -61,7 +62,8 @@ pub fn command_table() {
     std::fs::create_dir(&file).unwrap();
     node::here(data, data, 0);
     drop(r.lock);
-    let result = workriver::machine::Machine::open(data, 0);
+    let checked = daemon_node::data_dir(data).unwrap();
+    let result = workriver::machine::Machine::open(&checked, 0);
     let why = result.err().expect("listening without opening the command table").to_string();
     assert!(why.contains(&file.display().to_string()), "{why}");
     let sends = || connection_log().matches("ending a previous sidecar").count();
@@ -70,7 +72,7 @@ pub fn command_table() {
         assert!(alive(pid, start));
         assert!(matches!(lock::try_once(&r.rt.dir(a)), Err(lock::Refused::Held)));
     }
-    let _lock = daemon_node::take_lock(data).unwrap();
+    let _lock = daemon_node::take_lock(&checked).unwrap();
     // The same children are provable even with the table broken.
     assert!(r.rt.end_old_sidecars().unwrap().is_empty());
     assert_eq!(sends(), old.len());

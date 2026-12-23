@@ -439,7 +439,7 @@ mod tests {
         let lock = crate::node::machine_lock(&data).unwrap();
         let m = Machine::new(crate::ids::MachineId::parse(&workriver_unit::new_id()).unwrap(),
             root.path().join("api.sock"), crate::agents::sidecars::Settings {
-                data, command: vec![], port: 0, path: String::new(), tag: "test".into(), bounds: Default::default(),
+                data: data.path().to_owned(), command: vec![], port: 0, path: String::new(), tag: "test".into(), bounds: Default::default(),
             }, lock).unwrap();
         (root,m)
     }

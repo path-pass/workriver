@@ -12,6 +12,7 @@ use crate::link::server::Server;
 use node::world::{World, model, new_task};
 
 struct Rig {
+    data: daemon::DataDir,
     server: Arc<Server>,
     rt: tokio::runtime::Runtime,
     _open: daemon::Opened,
@@ -48,7 +49,7 @@ impl Rig {
         server.commands.set(http::commands(entry.clone())).unwrap();
         server.reads.set(http::agent_reads(entry.clone())).unwrap();
         let table = new_id();
-        Self { w, server, rt, _open: open, entry, table }
+        Self { w, data: real, server, rt, _open: open, entry, table }
     }
 
     fn head(&self, seq: i64) -> Value {

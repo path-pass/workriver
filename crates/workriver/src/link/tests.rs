@@ -36,6 +36,26 @@ fn a_process_answer_adds_attributed_failures_to_the_old_frame() {
     assert_eq!(serde_json::to_value(new).unwrap(), frame);
 }
 
+#[test]
+fn data_dir_refuses_a_link_without_creating_anything() {
+    let root = tempfile::tempdir().unwrap();
+    let target = root.path().join("private");
+    fs::create_dir(&target).unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o700)).unwrap();
+    let link = root.path().join("link");
+    symlink(&target, &link).unwrap();
+    assert!(crate::node::data_dir(&link).is_err());
+    assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
+}
+
+#[test]
+fn data_dir_refuses_a_public_directory_without_creating_anything() {
+    let public = tempfile::tempdir().unwrap();
+    fs::set_permissions(public.path(), fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(crate::node::data_dir(public.path()).is_err());
+    assert_eq!(fs::read_dir(public.path()).unwrap().count(), 0);
+}
+
 #[tokio::test]
 async fn the_two_services_lock_independently_in_private_directories() {
     if crate::alone::in_parent() { return }
@@ -79,7 +99,7 @@ async fn only_a_stale_socket_under_the_lock_is_replaced() {
     assert!(Listener::bind(d.path()).await.is_err());
     assert_eq!(fs::metadata(&path).unwrap().ino(), ino);
     drop(live);
-    let lock = crate::node::serve_lock(d.path()).unwrap();
+    let lock = crate::node::serve_lock(&crate::node::data_dir(d.path()).unwrap()).unwrap();
     assert!(Listener::bind(d.path()).await.is_err());
     assert_eq!(fs::metadata(&path).unwrap().ino(), ino);
     drop(lock);
