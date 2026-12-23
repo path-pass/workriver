@@ -233,7 +233,7 @@ fn post<B: AgentsStore + WorkStore + ChatStore>(b: &B, chat: &Chat<B>, unit: &mu
     Ok(routed.post(chat, unit, &by, place.clone(), text, Some(record), None)?)
 }
 
-/// X9 for a request of agent `agent` (S3): its card, to the user, where the agent is (a blind
+/// X9 for a request of agent `agent` (S3): its card where the agent is (a blind
 /// worker: its review's thread, whatever its task's state), showing the request `approval`,
 /// in the caller's unit, which writes the request. Returns the card's id.
 pub fn card<B: AgentsStore + WorkStore + ChatStore>(b: &B, chat: &Chat<B>, unit: &mut B::Unit<'_>, agent: &AgentId, approval: &ApprovalId, text: &str) -> Result<MessageId, Error> {
@@ -241,7 +241,8 @@ pub fn card<B: AgentsStore + WorkStore + ChatStore>(b: &B, chat: &Chat<B>, unit:
     let a = b.agent(O, view, agent)?.ok_or_else(|| broken(format!("agent {agent} is not here")))?;
     let place = notice_place(b, view, &a)?;
     let record = crate::work::RecordKind::Approval.record(approval);
-    post(b, chat, unit, &place, Recipient::Human, text, record)
+    let by = access_chat::scope(&Principal::workriver())?;
+    Ok(chat.post_quiet(unit, &by, place, text, workriver_chat::Quiet::Nobody, Some(record), None)?)
 }
 
 fn notice_place<B: WorkStore>(b: &B, view: &B::View<'_>, a: &Agent) -> Result<Place, Fault> {

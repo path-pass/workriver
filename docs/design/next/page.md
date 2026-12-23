@@ -359,8 +359,10 @@ it, none is an exception:
   intent's row (the intent, its channel and its threads), beside "← 所有项目" ("其他项目",
   all other projects), and on the narrow bar's "projects" (all projects; the user, 2026-12-02).
   Nowhere else: not on the right column's "needs you" label, and no breakdown on hover.
-- A waiting gate counts once in its intent and once in its project. Its card has no
-  recipient, so it adds no unread message. Answering the gate clears its count in both.
+- A waiting gate or pending approval counts once in its intent and once in its
+  project (a manager's approval only in its project). Its card has no recipient,
+  so it adds no unread message. A gate leaves the count when answered. An approval
+  leaves when settled, even if the user sent the answer earlier.
 - **Every other count is written with its word** and in the text's own style: "4 条回复",
   "进行中的 intent 5", "已结束 (6)", "关卡 1 条" in "needs you"'s groups.
 - **Its look**: a solid pill in the violet of "needs you" (`--you`; on the dark left
@@ -1177,8 +1179,9 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
 | A machine cut off | A machine cut off for more than 2 minutes with agents not closed: its name, "cut off since 14:02" (the time it was last heard), how many of its agents are not closed. workriver cannot know why and says nothing of it | The machines' connection and when each was last heard (section 14.1). Decided by the user 2026-12-09: nothing of a machine being cut off is built before N5; it is built with the connection record in N5. | The machine's card (6.2) |
 | A sign-in expired | One row per machine and harness while some agent there, not closed, carries `unusable_reason` `sign_in` (for Claude this includes a missing login before model output): the machine, the harness, since when (the earliest), how many agents carry it. **No control**: the user authenticates on that machine. The row leaves when no agent there carries the fact; each agent's is ended by its own sidecar ([runtime.md](runtime.md) section 6) | Agents not closed with `unusable_reason` `sign_in`, by machine and harness (section 14.1) | The machine's card (6.2) |
 
-- A waiting gate tells the user through its own row and the numbers in section 4.
-  The row opens the card in its thread. The card has no row under messages.
+- A waiting gate or pending approval tells the user through its own row and the
+  numbers in section 4. The row opens the card. The card has no row under messages.
+  This holds for options, forms and denied requests alike.
 - **Only the open projects' things are rows** (decided by the user 2026-12-09): a gate of an
   intent under way in an open project, an approval of a manager of an open project or of an
   agent of such an intent, an unread message in an open project's places. What waits in an

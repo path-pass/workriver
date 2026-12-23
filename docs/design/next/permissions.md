@@ -336,7 +336,7 @@ in one transaction.
 |---|---|---|---|
 | S1 | `hello` | Its agent | X18 binds the connection. Every running row takes the state and turn as S2 allows. A row `starting` stays so. On the first binding of a restart outside a pause the data service records position zero and a system message to that agent with its delivery (sidecar.md 9). Give every delivery of this agent that is not ended. During the pause of machines.md 7.3 a hello with a state gets an empty first batch and its cursor. With no state both wait |
 | S2 | `state`, `unusable`, `usable`, `compacted` | Its agent | X11 for a starting harness's first up report or launch failure; otherwise X18 for `agent.state`, `turn`, `runs_model`, and for `unusable_reason` and `unusable_since`, set by `unusable` and emptied by `usable`; `machine_harness` quota; X9 for the message, for `unusable` with the reason `quota` |
-| S3 | `pending` added | A request of its agent | X19: opens an `approval` row. A request of a turn that was running when the team ended is opened too. X9 for the message to the user |
+| S3 | `pending` added | A request of its agent | X19: opens an `approval` row. A request of a turn that was running when the team ended is opened too. X9 for the request's card with no recipient |
 | S4 | `pending` settled | A request of its agent | X19: `approval.settled` |
 | S5 | `entry` | A delivery of its agent | X7 records what is stated for a delivery that is not ended. A missing delivery gives the proof of machines.md 7.3 (delivery.md R6) |
 | S6 | `turn_ended` | A turn of its agent | X18: `agent.turn`; nothing of another agent and nothing of a delivery |

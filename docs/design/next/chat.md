@@ -436,7 +436,7 @@ transaction that writes the record. The page draws it as a card.
 
 **Two kinds of system message, told apart by the recipient column and nothing else.**
 A **record card** has no recipient: it is published in its place, makes no delivery row, and
-prompts nobody, now or later (a task's root, each finding, a settled approval). A **notice**
+prompts nobody, now or later (a task's root, each finding, an approval). A **notice**
 has its one recipient and is delivered like any message (a delivery, a handoff, a merge
 request). A review's delivery is one notice and as many cards as it has findings.
 
@@ -449,7 +449,7 @@ request). A review's delivery is one notice and as many cards as it has findings
 | A merge request | The intent channel | The manager |
 | A merge's result (merged, or failed and why) | The intent channel | The manager |
 | A gate waiting | The task's thread | None. Its own row and number tell the user ([page.md](page.md) sections 4 and 7.2) |
-| An approval waiting | A blind worker: always its review's thread, including after delivery. Otherwise the agent's current task's thread; with no task, its intent channel; a manager's, the project channel. **Its text says only that an approval waits** (below) | The user |
+| An approval waiting | A blind worker: always its review's thread, including after delivery. Otherwise the agent's current task's thread; with no task, its intent channel; a manager's, the project channel. **Its text says only that an approval waits** (below) | None. Its own row and number tell the user ([page.md](page.md) sections 4 and 7.2) |
 | An approval settled; a classifier's refusal (**the refusal's is not built**: [permissions.md](permissions.md) S8) | The same place | None |
 | An agent stopped, closed, recovered, waiting for quota (its harness cannot be used, reason `quota`) | Its task's thread, or its intent channel; a manager's, the project channel. For a blind worker's quota notice, always its review's thread | The teamlead; for a teamlead, the manager; for a manager, the user. **"An agent stopped" is not written while that teamlead or manager is closed**; the others are (below) |
 | An expired sign-in (its harness cannot be used, reason `sign_in`) | No message. The fact is on the agent's row and in "needs you" ([runtime.md](runtime.md) section 6). For both reasons above, Claude sets the fact only before model output. The CLI's words stay in the agent's output | — |
