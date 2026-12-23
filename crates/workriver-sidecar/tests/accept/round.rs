@@ -112,13 +112,8 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
         let result = path::run(&api, &session, &root, harness, &model, (!live).then_some(stand_port), &mut report);
         if harness == Harness::Claude {
             // A second inspection runs --version again, without confirming a new registration.
-            match product::inspect(machine, harness.name(), bin, |route, body| api.try_post(route, body)) {
-                Ok(end) => report.summary["version_at_end"] = end["programs"][0]["version"].clone(),
-                Err(reason) => {
-                    report.summary["version_check_error"] = json!(reason);
-                    return result.and(Err(Stop::Rig(reason)));
-                }
-            }
+            let end = product::inspect(machine, harness.name(), bin, |route, body| api.try_post(route, body));
+            report.end_version(end);
         }
         result
     })();

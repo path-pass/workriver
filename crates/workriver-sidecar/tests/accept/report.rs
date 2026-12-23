@@ -27,6 +27,13 @@ impl Report {
         self.cases.push(row);
     }
 
+    pub fn end_version(&mut self, check: Result<Value, String>) {
+        match check {
+            Ok(end) => self.summary["version_at_end"] = end["programs"][0]["version"].clone(),
+            Err(reason) => self.summary["version_check_error"] = json!(reason),
+        }
+    }
+
     pub fn finish(mut self, result: Result<(), Stop>, out: &Path, name: &str) -> i32 {
         let (code, reason) = match result {
             Err(Stop::Rig(why)) => (7, Some(why)),

@@ -588,6 +588,8 @@ and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` on this path. The stand-in
 serves model requests only and cannot handle `/api/hello`. The summary
 records the version from the initial check and a fresh check through
 the same page route at the end. The second check registers nothing.
+The manager decided that a version change or a failed end check
+(`version_check_error`) is recorded without changing the outcome.
 
 With the local model and ordinary settings Claude Code 2.1.354 refused both
 initial commands with "Classifier unavailable" and sent no approval request.

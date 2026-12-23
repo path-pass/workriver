@@ -210,6 +210,25 @@ fn the_wait_returns_the_read_error_or_early_end_to_the_driver() {
 }
 
 #[test]
+fn a_failed_end_check_keeps_the_paths_verdict_and_reason() {
+    use serde_json::json;
+    for (verdict, why) in [("PASS", None), ("FAIL", Some("unexpected team"))] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("round");
+        let ev = Evidence::new(dir.clone(), scrub(tmp.path()));
+        let mut report = report::Report::new(ev, json!({"version_at_start":"v1"}));
+        let row = json!({"case":"cli_path","verdict":verdict,"why":why});
+        report.record(row.clone());
+        report.end_version(Err("check failed".into()));
+        assert_eq!(report.finish(Ok(()), tmp.path(), "result"), 0);
+        let s: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("summary.json")).unwrap()).unwrap();
+        assert_eq!(s["version_check_error"], "check failed");
+        assert!(s["stopped"].is_null());
+        assert_eq!(s["cases"], json!([row]));
+    }
+}
+
+#[test]
 fn the_next_read_can_fail_without_losing_a_judged_case() {
     use serde_json::json;
     let tmp = tempfile::tempdir().unwrap();
