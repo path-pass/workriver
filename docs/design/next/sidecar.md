@@ -182,7 +182,8 @@ In this order, without waiting for the child, **and with the agent's lock held f
    is refused (`Failed`), and so is one whose launch is past its deadline (2.7). Then
    write `launch.json` there, with no secret in it. Remove any old temporary name and
    create the temporary file exclusively. Write it in full, sync the file, rename it
-   to `launch.json` and sync the instance directory through its open handle. A failure
+   to `launch.json`, then sync the instance directory and finally `agents/` through
+   their open handles. The last sync keeps the name of a new instance directory. A failure
    at any step is `Failed`, with no mark and no child, even if the rename succeeded.
    **This write is the count of the agent's starts** (6.0, B5). **Then**, before the
    sidecar is made, the launch's record in `machine.sqlite` is marked `may_have_run`;
@@ -2581,7 +2582,7 @@ descriptor does.
    4), so a start that runs is not taken for an old one. It says "that start
    was published", not that a sidecar ran. **Whether one may have run
    is in that launch's record** (`machine.sqlite`: marked `may_have_run` under the lock,
-   after the file and directory syncs of 2.2 and before the sidecar is made): the mark is
+   after all three syncs of 2.2 and before the sidecar is made): the mark is
    written before the child exists, so it proves nothing by being there, and **only its
    absence proves that a start never ran** (rule A, item 4). **The fence is read
    under the lock, in the one hold in which the action acts (item 4), and compared there,

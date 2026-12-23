@@ -668,11 +668,14 @@ impl Sidecars {
         reaps_its_children().map_err(Fail::Failed)?;
         let harness_path = l.harness_path.as_deref().map(PathBuf::from).filter(|p| executable(p)).ok_or(Fail::HarnessMissing)?;
         let path = self.dir(&l.agent);
-        let repair = |p: &Path| dir::private(p, Policy::Repair).map_err(|r| r.to_string()).and_then(|d| d.ok_or_else(|| format!("{} was not opened", p.display())));
-        let dir = repair(&self.s.data.join("agents")).and_then(|_| repair(&path)).map_err(|e| Fail::Failed(format!("the instance directory: {e}")))?;
+        let repair = |p: &Path| dir::private(p, Policy::Repair).map_err(|r| r.to_string())
+            .and_then(|d| d.ok_or_else(|| format!("{} was not opened", p.display())))
+            .map_err(|e| Fail::Failed(format!("the instance directory: {e}")));
+        let agents = repair(&self.s.data.join("agents"))?;
+        let dir = repair(&path)?;
         // Kept since the sweep before this spawn, opened to close at an exec from its opening.
         let held = held.ok_or_else(|| Fail::Failed("no lock is kept for this launch: its sweep before the spawn has not ended".into()))?;
-        self.launch_file(l, harness_path, &dir).map_err(Fail::Failed)?;
+        self.launch_file(l, harness_path, &dir, &agents).map_err(Fail::Failed)?;
         let action = ActionId::launch(&l.agent, l.generation);
         self.exec.at("launch_written", &action);
         // Then the mark, before the child: a mark always has a `launch.json` beside it (2.2).
@@ -1023,7 +1026,7 @@ mod tests {
         let manager = crate::projects::manager_dir(data, &l.project);
         let repo = crate::projects::project_dir(data, &l.project);
         let write = |l: &Launch| {
-            rt.launch_file(l, "/bin/echo".into(), &dir).unwrap();
+            rt.launch_file(l, "/bin/echo".into(), &dir, &dir).unwrap();
             wl::Launch::read(data).unwrap().dir
         };
         l.role = Role::Manager;
@@ -1057,7 +1060,7 @@ mod tests {
                 std::fs::write(&path, "").unwrap();
                 path
             };
-            let error = rt.launch_file(&l, "/bin/echo".into(), &dir).unwrap_err();
+            let error = rt.launch_file(&l, "/bin/echo".into(), &dir, &dir).unwrap_err();
             assert!(error.contains(bad.to_str().unwrap()), "{error}");
             assert!(!data.join("launch.json").exists());
             assert!(!data.join(l.project.as_str()).exists());
@@ -1070,7 +1073,7 @@ mod tests {
         let (rt, _) = runtime(data.path(), vec![]);
         let dir = std::fs::File::open(data.path()).unwrap();
         let mut l = launch(&AgentId::new());
-        let write = |l: &Launch| rt.launch_file(l, "/bin/echo".into(), &dir);
+        let write = |l: &Launch| rt.launch_file(l, "/bin/echo".into(), &dir, &dir);
         write(&l).unwrap();
         let len = || std::fs::metadata(data.path().join(wl::LAUNCH_FILE)).unwrap().len() as usize;
         l.name.push_str(&"a".repeat(1024 * 1024 - len()));
@@ -1109,7 +1112,9 @@ mod tests {
         rt.gate(Gates {
             launch_sync: Some(Arc::new(move |file| {
                 let meta = file.metadata().unwrap();
-                let point = if meta.is_dir() {
+                let point = if meta.ino() == path.parent().unwrap().metadata().unwrap().ino() {
+                    "agents"
+                } else if meta.is_dir() {
                     assert_eq!(meta.ino(), path.metadata().unwrap().ino());
                     assert_eq!(wl::Launch::read(&path).unwrap().generation, 1);
                     "directory"
@@ -1144,7 +1149,7 @@ mod tests {
             }
         }
         match stop {
-            "file" | "directory" => {
+            "file" | "directory" | "agents" => {
                 let Ok(Err(Fail::Failed(why))) = &result else { panic!("{stop} sync failure did not stop the launch: {result:?}") };
                 let error = pipe().sync_all().unwrap_err();
                 assert!(why.contains("launch.json") && why.contains(&error.to_string()), "{why}");
@@ -1175,7 +1180,7 @@ mod tests {
 
     #[test]
     fn launch_durable_before_mark() {
-        check_launch("child", &["file", "directory", "launch_written", "marked", "clock"]);
+        check_launch("child", &["file", "directory", "agents", "launch_written", "marked", "clock"]);
     }
 
     #[test]
@@ -1189,13 +1194,18 @@ mod tests {
     }
 
     #[test]
+    fn launch_durable_before_mark_agents_error() {
+        check_launch("agents", &["file", "directory", "agents"]);
+    }
+
+    #[test]
     fn launch_durable_before_mark_cut_after_write() {
-        check_launch("launch_written", &["file", "directory", "launch_written"]);
+        check_launch("launch_written", &["file", "directory", "agents", "launch_written"]);
     }
 
     #[test]
     fn launch_durable_before_mark_cut_after_mark() {
-        check_launch("marked", &["file", "directory", "launch_written", "marked"]);
+        check_launch("marked", &["file", "directory", "agents", "launch_written", "marked"]);
     }
 
     /// No child is given out unless the thread that sees its exit exists (P2-7).
