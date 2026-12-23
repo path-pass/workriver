@@ -10,7 +10,8 @@ mod node;
 
 use node::daemon::*;
 use serde_json::json;
-use workriver::agents::Event;
+use workriver::agents::{AgentState, Event};
+use workriver::delivery::State;
 use workriver::ids::AgentId;
 use workriver::inputs;
 use workriver_unit::Backend;
@@ -220,10 +221,15 @@ fn finishing() -> T {
     t
 }
 
-fn ask_finish(t: &T) -> u64 {
+fn ask_finish(t: &T, req: u64) -> u64 {
     let lead = &t.crew.team.lead.id;
-    t.line(lead, json!({"t": "request", "req": 7, "turn": "h1", "kind": "command", "summary": "team finish", "options": ["accept", "decline"]}));
+    t.line(lead, json!({"t": "request", "req": req, "turn": "h1", "kind": "command", "summary": "team finish", "options": ["accept", "decline"]}));
     t.request(lead)
+}
+
+fn needs(t: &T) -> workriver::views::needs::Needs {
+    let w = &t.k.w;
+    w.n.b.read(|v| workriver::views::needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)).unwrap()
 }
 
 fn refused_pending(t: &T) {
@@ -234,43 +240,82 @@ fn refused_pending(t: &T) {
 
 #[test]
 fn t1_the_approved_finish_can_run_before_the_consumer_records_settlement() {
+    for at in [State::Waiting, State::Begun, State::Effect] {
+        finish_before_settlement(at);
+    }
+}
+
+fn finish_before_settlement(at: State) {
     use workriver_sidecar::protocol::{Settled, ToDaemon};
 
     let t = finishing();
     let w = &t.k.w;
     let team = &t.crew.team;
     let lead = &team.lead.id;
-    let request = ask_finish(&t);
+    let request = ask_finish(&t, 7);
     refused_pending(&t);
     let answer = w.n.answer(lead, t.agent(lead).generation, request, "accept");
     // Hold the consumer at the first return frame. The harness has its allowance,
     // but even the entry's progress need not have reached the data service.
-    let first = t.run_to(|e| matches!(e, Event::Frame { .. }));
+    let frame = || t.run_to(|e| matches!(e, Event::Frame { .. }));
+    let mut held = frame();
     t.rig(lead, |r| {
         assert!(r.written.iter().any(|(v, _)| v["t"] == "answer" && v["req"] == 7 && v["payload"] == "accept"));
         assert!(r.sent.iter().any(|f| matches!(f, ToDaemon::PendingSettled { request: n, how: Settled::Answered, .. } if *n == request)));
     });
+    assert_eq!(t.state(&answer).0, State::Waiting);
+    while t.state(&answer).0 != at {
+        t.handle(held);
+        held = frame();
+    }
     assert_eq!(rows(&t)[0].2, "pending");
-    assert_eq!(t.state(&answer).0, workriver::delivery::State::Waiting);
-    let handoff = t.work.finish_team(&team.tl, &team.intent, "done").unwrap();
+    let handoff = t.work.finish_team(&team.tl, &team.intent, "done").unwrap_or_else(|e| panic!("{at:?}: {e:?}"));
     assert_eq!(w.n.posted("team_finished")[0].id, handoff);
 
-    t.handle(first);
+    t.handle(held);
     t.run();
     assert_eq!(rows(&t)[0].3.as_deref(), Some("answered"));
-    assert_eq!(t.state(&answer).0, workriver::delivery::State::Effect);
+    assert_eq!(t.state(&answer).0, State::Effect);
+    assert!(needs(&t).approvals.is_empty());
+    assert_ne!(t.agent(lead).state, AgentState::Blocked);
+    t.no_failures();
+}
+
+#[test]
+fn t1_the_second_request_still_needs_the_user_after_the_first_answer_arrives() {
+    let t = finishing();
+    let team = &t.crew.team;
+    let lead = &team.lead.id;
+    let first = ask_finish(&t, 7);
+    let second = ask_finish(&t, 8);
+    let answer = |request| t.k.w.n.answer(lead, t.agent(lead).generation, request, "accept");
+    let a = answer(first);
+    t.run();
+    assert_eq!(t.state(&a).0, State::Effect);
+    assert_eq!(rows(&t)[0].3.as_deref(), Some("answered"));
+    refused_pending(&t);
+    assert_eq!(t.agent(lead).state, AgentState::Blocked);
+    let cards = needs(&t).approvals;
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].request.request, second);
+
+    answer(second);
+    t.run();
+    t.work.finish_team(&team.tl, &team.intent, "done").unwrap();
+    assert!(needs(&t).approvals.is_empty());
+    assert_ne!(t.agent(lead).state, AgentState::Blocked);
     t.no_failures();
 }
 
 #[test]
 fn t1_another_unanswered_request_and_answers_that_cannot_be_delivered_still_hold_the_finish() {
-    use workriver::delivery::{State, reason};
+    use workriver::delivery::reason;
     let t = finishing();
     let w = &t.k.w;
     let lead = &t.crew.team.lead.id;
     // Two requests with the same harness id: neither reply can name just one.
-    let first = ask_finish(&t);
-    let second = ask_finish(&t);
+    let first = ask_finish(&t, 7);
+    let second = ask_finish(&t, 7);
     let answer = |request| w.n.answer(lead, t.agent(lead).generation, request, "accept");
     let a = answer(first);
     refused_pending(&t);
@@ -280,7 +325,7 @@ fn t1_another_unanswered_request_and_answers_that_cannot_be_delivered_still_hold
         assert_eq!(t.state(&id), (State::NotDone, Some(reason::CANNOT_READ.into())));
     }
     refused_pending(&t);
-    let needs = w.n.b.read(|v| workriver::views::needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)).unwrap();
+    let needs = needs(&t);
     assert_eq!(needs.approvals.len(), 2);
     for card in needs.approvals {
         let shown = w.n.b.read(|v| inputs::show_approval(w.n.b, v, &w.user, &card.request.id)).unwrap();
