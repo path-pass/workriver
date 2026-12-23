@@ -53,9 +53,9 @@ pub fn serve(harness: Harness, port: u16, refused: bool,
             Control::Claude(Stream::start_on(rec, Box::new(move |c| {
                 if !c.main() { return says("OK") }
                 let messages = c.texts();
-                let prompt = messages.iter().rev().find(|(role,text)|role=="user" && text.contains("[workriver] from "));
+                let prompt = crate::path_script::claude_prompt(c.messages_list());
                 let output = messages.iter().rev().find(|(role,_)| role == "user").map(|(_,s)|s.as_str()).unwrap_or_default();
-                let (cmd, high) = step(prompt.map(|(_,s)|s.as_str()).unwrap_or_default(), output);
+                let (cmd, high) = step(prompt, output);
                 if let Some(cmd) = cmd {
                     return message(vec![tool(&format!("toolu_{}", c.n), "Bash", json!({"command":cmd}))]);
                 }

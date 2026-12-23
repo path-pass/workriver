@@ -179,3 +179,25 @@ ip6tables() {{ echo "v6 $*"; }}
         )
     );
 }
+
+#[test]
+fn a_brief_quoting_the_delivery_cannot_replace_it() {
+    use serde_json::json;
+    let head = "[workriver] from human · message root · reply: --project p --thread root --to human";
+    let opening = format!("{head}\n\n{}", path_script::OPEN);
+    let prompt = json!({"role":"user","content":[{"type":"text","text":opening}]});
+    let reply = json!({"role":"user","content":[{"type":"tool_result",
+        "content":format!("Channel (last 10)\n{head}\n  | {}", path_script::OPEN)}]});
+    let mut script = path_script::Script::new("claude", "/run/test", "machine", "repo");
+    let mut messages = vec![prompt];
+    assert_eq!(script.next(path_script::claude_prompt(&messages), "").as_deref(), Some("workriver brief"));
+    messages.push(json!({"role":"assistant","content":[{"type":"tool_use","name":"Bash"}]}));
+    messages.push(reply);
+    assert_eq!(
+        script.next(path_script::claude_prompt(&messages), "").as_deref(),
+        Some("workriver intent add p --title Blue --text Add-blue")
+    );
+    let nested = json!({"role":"user","content":[{"type":"tool_result","content":opening}]});
+    assert_eq!(path_script::claude_prompt(&[nested]), "");
+    assert_eq!(path_script::claude_prompt(&[json!({"role":"user","content":opening})]), opening);
+}

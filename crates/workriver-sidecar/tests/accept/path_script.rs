@@ -233,3 +233,22 @@ impl Script {
 fn word(s: &str) -> Option<String> {
     (!s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')).then(|| s.to_owned())
 }
+
+// Claude sends Bash results in user messages too. A brief can quote
+// several deliveries there. Only top-level text carries a new delivery.
+pub fn claude_prompt(messages: &[serde_json::Value]) -> &str {
+    let delivery = |s: &&str| s.contains("[workriver] from ");
+    messages
+        .iter()
+        .rev()
+        .filter(|m| m["role"] == "user")
+        .find_map(|m| {
+            let content = &m["content"];
+            content.as_str().filter(delivery).or_else(|| {
+                content.as_array()?.iter().rev()
+                    .filter(|b| b["type"] == "text")
+                    .find_map(|b| b["text"].as_str().filter(delivery))
+            })
+        })
+        .unwrap_or_default()
+}
