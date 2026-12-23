@@ -31,17 +31,23 @@ do not give is an open point (section 6), never the implementer's choice.
    brief` (6) and the one line a write prints (3, rule 1). The page is checked by the
    display names a fresh database gives: `i1`, `i1#1`, `i1#2` (page.md 3.4).
 7. **Timeouts.** A page step: 10 s. A step that waits on an agent's turn: 60 s. The whole
-   case: 10 min. A step that fails stops the case; the report names its number. While a
-   step waits for a fact of an agent's turn, an agent's line that says "stopped", or a
-   start after the first, fails it at once, with that line's text: workriver starts a stopped
-   agent again, so the word may be gone before it is drawn; the count stays. The lines are
-   read in a second browser of the user's, signed in on its own, with no conversation open: an
-   open one would read the messages that steps 13 and 20 count.
+   case: 10 min. A step's limit holds for the commands it runs too: at it they are ended. A
+   step that fails stops the case; the report names its number. While a step waits for a
+   fact of an agent's turn, an agent's line that says "stopped", or a start after the first,
+   fails it at once, with which of the two it is and that line's text: workriver starts a
+   stopped agent again, so the word may be gone before it is drawn; the count stays. The
+   lines are read in a second browser of the user's, signed in on its own, with no
+   conversation open: an open one would read the messages that steps 13 and 20 count.
 
 ## 2. The fixture
 
 `T` is a new temporary directory of the test. Everything is inside it; `HOME` is `T/home`
-for every process the test starts; nothing of the user's machine is read.
+for every process the test starts, its helper commands among them, each with no more of an
+environment than `HOME`, `TMPDIR` (`T/tmp`), `PATH`, `SHELL` and what the command itself is
+told (the commit's author and dates); nothing of the user's machine is read. The browser is
+not one of them: Playwright starts it (section 7). `T` is made in step 1. At the end, also
+of a case that failed there, all that was started is ended and `T` is removed; what cannot
+be ended is named, and `T` kept.
 
 | What | Value |
 |---|---|
@@ -77,8 +83,8 @@ and exits 1 (O16).
 **Holds** (O15). Four states the page must show are ended by an agent's next command, so a
 page that draws late could miss them. There the stand-in reads a named pipe under `T/holds`
 and goes on when the test, having seen the state, writes to it. Only the test releases a
-hold, never a time. A state that does not show fails its step by rule 7's limit, and the
-stand-in is ended with the run.
+hold, never a time, and does not wait for the stand-in to be there. A state that does not
+show fails its step by rule 7's limit, and the stand-in is ended with the run.
 
 | Hold | Where | The state seen first | The product's deadline over it |
 |---|---|---|---|
@@ -195,9 +201,10 @@ the design only in Chinese, or not at all, is marked [O8].
     2 to 4 on L3.
 12. **Worker** · rule W1 · the card "i1#1 delivered by w-impl" with its note; `i1#1` in
     water (page.md 8.1, 5.1) · 60 s · C2 slice 4.
-13. **workriver** · makes `i1#2` wait (X17) · `i1`: "Needs you" and the number 1, and 1
-    on `Case notes` on level one (page.md 4); `i1#2` violet; "needs you" lists the gate
-    (page.md 7.2) · 60 s · RX (X17), W1.
+13. **workriver** · makes `i1#2` wait (X17) · `i1`: "Needs you" and the number 1, and 1 on
+    `Case notes` on level one (page.md 4); `i1#2` violet; "needs you" lists the gate
+    (page.md 7.2; opened before its own read has the row it says "1 new", which the user
+    presses; so also in step 20) · 60 s · RX (X17), W1.
 14. **Teamlead** · rule L2 · in `i1`'s agents, `w-impl`: "closed by its teamlead"
     (page.md 5.3 row 6) · 60 s · C2 slice 4.
 15. **User** · `i1#2`'s card: "pass" (page.md 8.2) · "answered: pass" (page.md 9); the
@@ -262,9 +269,9 @@ O1–O3 and O13 follow the L1 plan the user confirmed on 2026-12-14.
 | O12 | Step 18's short commit: page.md 5.1 shows 7 characters ("merged a91e3b4"), the page draws 8 | The case reads the commit's first 8; page.md's example corrected |
 | O13 | When the local row is made | In L1, at the first start of `serve`. Steps 5 and 7 use the row even before a machine joins over ssh |
 | O14 | Nobody clones a remote repository's base (the coverage check, B.2) | C2's `plan` guide gets its sentence; the script clones |
-| O15 | Steps 10, 16 and 18 check states that an agent's next command ends | Decided by the manager as recommended: the stand-in holds there until the test has seen the state (section 3, Holds) |
-| O16 | The text of a turn that matched a rule, and what a failed command does | Decided by the manager as recommended: the rule's name; an error result, stderr and exit 1. With it, the stop at a line that says "stopped" (rule 7) |
-| O17 | Step 13's number. One waiting gate counts twice in the build: as the gate, and as its own card, an unread message to the user (`work/posts.rs` `gate_waits`, `views/needs.rs` `counts`); "needs you" lists it twice too. page.md 4 and 7.2 name both kinds and do not say whether a gate's own card is one | Decided by the manager: once, as the gate. The number is how many things wait for the user, and a gate's own card is not a second thing. The case expects 1 |
+| O15 | Steps 10, 16 and 18 check states that an agent's next command ends | Decided by the manager, 2026-12-23, as recommended: the stand-in holds at `teamlead`, `M1` and `M2` until the test has seen the state (section 3, Holds). The fourth hold, `L1`, for step 10's "Under way", was added in writing the case and accepted by the manager, 2026-12-23: the same kind |
+| O16 | The text of a turn that matched a rule, and what a failed command does | Decided by the manager, 2026-12-23, as recommended: the rule's name; an error result, stderr and exit 1. With it, by the manager, the stop at a line that says "stopped" (rule 7). That a start after the first counts as a stop was added in writing the case and accepted by the manager, 2026-12-23; the failure says which of the two it is |
+| O17 | Step 13's number. One waiting gate counts twice in the build: as the gate, and as its own card, an unread message to the user (`work/posts.rs` `gate_waits`, `views/needs.rs` `counts`); "needs you" lists it twice too. page.md 4 and 7.2 name both kinds and do not say whether a gate's own card is one | Decided by the manager, 2026-12-23: once, as the gate. The number is how many things wait for the user, and a gate's own card is not a second thing. The case expects 1 |
 
 ## 7. Step, unit, state today
 
@@ -277,10 +284,18 @@ control "Size". Steps 9 to 21 have not been passed. Known to differ from the des
 - Step 13: the number is 2, not 1 (O17).
 - Step 15: the card says "pass · took effect", not "answered: pass" (`chat/cards/Gate.tsx`).
 
-How it is run, from `frontend/web`, after `pnpm build` and `cargo build --release
--p workriver --bin workriver --no-default-features` (the binary holds the built page):
-`pnpm exec playwright test -c case/case.config.ts`. It is no part of `pnpm e2e`, nor of the
-checks CI requires.
+How it is run, from `frontend/web` (the binary holds the built page):
+
+```
+pnpm build
+cargo build --release -p workriver --bin workriver --no-default-features
+pnpm exec playwright test -c case/case.config.ts
+```
+
+Playwright starts each browser with a new profile in a temporary folder, removed when it
+ends, so none of the user's browser data is in it; the browser's process keeps the
+environment the command is run in. The case is no part of `pnpm e2e`, nor of the checks CI
+requires.
 
 The three-agent restart with the product binary is an internal control. It
 supplies records directly and does not count as step 8 or step 10.

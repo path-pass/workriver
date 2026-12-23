@@ -4,7 +4,7 @@
 // between turns. What it is not written for ends it, with the reason on stderr.
 import { execFileSync, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, readFileSync } from 'node:fs'
+import { appendFileSync, openSync, readSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
@@ -20,10 +20,10 @@ if (process.argv.includes('--version')) {
 const T = process.argv[2]!
 
 /**
- * Holds here until the test lets it go: a named pipe, read to its end, which the test writes
- * once it has seen on the page a state that the next command ends (product-path.md 3, holds).
+ * Holds here until the test lets it go: a named pipe, of which one byte is read, which the test
+ * writes once it has seen on the page a state that the next command ends (product-path.md 3, holds).
  */
-const hold = (at: string) => readFileSync(join(T, 'holds', at))
+const hold = (at: string) => readSync(openSync(join(T, 'holds', at), 'r'), Buffer.alloc(1))
 
 const write = (frame: object) => process.stdout.write(`${JSON.stringify(frame)}\n`)
 

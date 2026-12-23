@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test as base, expect, type BrowserContext, type Locator, type Page } from '@playwright/test'
-import { makeCase, type Case } from './fixture'
+import { Case } from './fixture'
 
 const ACCOUNT = { name: 'case', password: 'river-case-2026' }
 /** Rule 7. */
@@ -13,10 +13,13 @@ const TURN = 60_000
 
 const test = base.extend<{ c: Case; beside: BrowserContext }>({
   c: async ({}, use, info) => {
-    const c = await makeCase()
-    await use(c)
-    if (info.status !== info.expectedStatus) for (const log of c.logs()) await info.attach(log.name, { path: log.path, contentType: 'text/plain' })
-    await c.end()
+    const c = new Case()
+    try {
+      await use(c)
+      if (info.status !== info.expectedStatus) for (const log of c.logs()) await info.attach(log.name, { path: log.path, contentType: 'text/plain' })
+    } finally {
+      await c.end()
+    }
   },
   /** A second browser of the user's, which only looks (`watch`). */
   beside: async ({ browser }, use) => {
@@ -31,6 +34,37 @@ async function signIn(page: Page) {
   await page.getByLabel('Password').fill(ACCOUNT.password)
   await page.getByRole('button', { name: 'Sign in' }).click()
 }
+
+/**
+ * What is drawn of a task's node: its border, its ground and the rings inside its border, each
+ * by the theme's own name for its colour. A colour that is none of these stays as it is.
+ */
+const drawn = (node: Locator) =>
+  node.evaluate(el => {
+    const probe = el.parentElement!.appendChild(document.createElement('i'))
+    const names = new Map<string, string>()
+    for (const name of ['--line-2', '--surface', '--water', '--water-bg', '--you', '--you-bg']) {
+      if (getComputedStyle(probe).getPropertyValue(name) === '') continue
+      probe.style.color = `var(${name})`
+      names.set(getComputedStyle(probe).color, name)
+    }
+    probe.remove()
+    const named = (colour: string) => names.get(colour) ?? colour
+    const s = getComputedStyle(el)
+    const border = el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && s.borderStyle === 'solid' && parseFloat(s.borderWidth) > 0
+    // A ring inside the border is an inset shadow with no offset and no blur; the one listed first lies over the next.
+    const rings = [...s.boxShadow.matchAll(/([a-z]+\([^)]*\)) 0px 0px 0px ([\d.]+)px inset/g)].map(m => ({ colour: named(m[1]!), to: Number(m[2]) }))
+    return { border: border ? named(s.borderColor) : 'none', ground: named(s.backgroundColor), rings: rings.filter((ring, i) => ring.to > (rings[i - 1]?.to ?? 0)).map(ring => ring.colour) }
+  })
+
+/** Whether a path of an edge is drawn: it has a length, a line with a width and a colour, and nothing hides it. */
+const pathDrawn = (edge: Locator) =>
+  edge.evaluate(el =>
+    [...el.querySelectorAll('path')].some(path => {
+      const s = getComputedStyle(path)
+      return path.getTotalLength() > 0 && path.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && s.stroke !== 'none' && parseFloat(s.strokeWidth) > 0 && parseFloat(s.strokeOpacity) > 0
+    }),
+  )
 
 test('the product path', async ({ page, beside, c }) => {
   const left = page.getByRole('complementary', { name: 'Projects and intents' })
@@ -50,33 +84,54 @@ test('the product path', async ({ page, beside, c }) => {
     await page.getByRole('option', { name: option, exact: true }).click()
   }
 
+  /**
+   * Opens "needs you" to its rows. An open list takes no new row by itself (page.md 7.2), and it
+   * is read apart from the numbers on the left: opened before its own read has the row, it says
+   * "1 new", which the user presses.
+   */
+  const openNeeds = async () => {
+    await right.getByRole('tab', { name: 'Needs you' }).click()
+    const come = right.getByRole('button', { name: /^\d+ new$/ })
+    await expect(come.or(right.getByRole('listitem')).first()).toBeVisible()
+    if (await come.isVisible()) await come.click()
+  }
+
   // Pages of the user's other browser, each at the lines of some agents, with no conversation
   // open: an open one reads its messages, and what the case checks as unread would be gone. A line
   // that says "stopped", or a start after the first (workriver starts a stopped agent again, so
   // the word may be gone before it is drawn, and the count stays), fails the step that waits for
-  // an agent's turn at once, with the line's words.
+  // an agent's turn at once, with which of the two it is and the line's words.
   let stop: (e: Error) => void
   const stopped = new Promise<never>((_, no) => (stop = no))
   stopped.catch(() => {}) // Read by the step it is raced in.
-  const watch = async (tab: string) => {
-    const lines = await beside.newPage()
-    await lines.goto(page.url())
+  const watch = async (lines: Page, tab: string) => {
     await lines.getByRole('tab', { name: 'Needs you' }).click()
     await lines.getByRole('tab', { name: tab }).click()
     const again = lines.locator('[data-start]').filter({ hasNotText: /^start [01]$/ })
     const says = lines.locator('[data-says]').filter({ hasText: /\bstopped\b/ })
     const line = lines.locator('[data-agent]').filter({ has: again.or(says) }).first()
     line.waitFor().then(
-      async () => stop(new Error(`an agent stopped: ${(await line.innerText()).replace(/\s+/g, ' ')}`)),
+      async () => {
+        const words = (await line.innerText()).replace(/\s+/g, ' ')
+        stop(new Error(`${/\bstopped\b/.test(words) ? 'an agent is stopped' : 'an agent stopped and was started again'}: ${words}`))
+      },
       () => {}, // The tab ended with the test: nothing stopped.
     )
   }
 
   const step = (n: number, what: string, limit: number, body: () => Promise<void>) =>
-    test.step(`step ${n}: ${what}`, () => (limit === TURN ? Promise.race([body(), stopped]) : body()), { timeout: limit })
+    test.step(
+      `step ${n}: ${what}`,
+      () => {
+        c.within(limit)
+        return limit === TURN ? Promise.race([body(), stopped]) : body()
+      },
+      { timeout: limit },
+    )
 
-  await step(1, 'init writes the settings', PAGE, async () => {
-    expect(c.init()).toBe(`${join(c.data, 'workriver.json')}\nnext: workriver serve --data '${c.data}'\n`)
+  await step(1, 'the fixture; init writes the settings', PAGE, async () => {
+    await c.prepare()
+    expect(await c.init()).toBe(`${join(c.data, 'workriver.json')}\nnext: workriver serve --data '${c.data}'\n`)
     const { machine_id, ...rest } = JSON.parse(readFileSync(join(c.data, 'workriver.json'), 'utf8'))
     expect(machine_id).toMatch(/^[0-9a-f-]{36}$/)
     expect(rest).toEqual({ machine_name: 'case-host', socket: join(c.data, 'api.sock'), page_port: c.port })
@@ -89,7 +144,7 @@ test('the product path', async ({ page, beside, c }) => {
   })
 
   await step(3, 'the account, on a terminal', PAGE, async () => {
-    expect(c.account(ACCOUNT.name, ACCOUNT.password)).toContain('Account «case» created.')
+    expect(await c.account(ACCOUNT.name, ACCOUNT.password)).toContain('Account «case» created.')
   })
 
   await step(4, 'sign in', PAGE, async () => {
@@ -154,8 +209,8 @@ test('the product path', async ({ page, beside, c }) => {
     const other = await beside.newPage()
     await other.goto(page.url())
     await signIn(other)
-    await expect(other.getByRole('complementary', { name: 'Projects and intents' })).toBeVisible()
-    await watch('Manager')
+    await other.getByRole('button', { name: /^Case notes/ }).click()
+    await watch(other, 'Manager')
     await view('Manager')
     await expect(left.locator('[data-manager-line]')).toContainText('idle since')
     await expect(middle.getByRole('listitem').filter({ hasText: 'manager' }).first()).toContainText('idle since')
@@ -178,18 +233,21 @@ test('the product path', async ({ page, beside, c }) => {
     await choose(dialog('Delegate i1'), 'Machine', 'case-host')
     await dialog('Delegate i1').getByRole('button', { name: 'Delegate' }).click()
     await expect(i1).toHaveAccessibleName('i1 Second line S Waiting to start case-host')
-    await watch('Agents')
-    await c.release('teamlead')
+    const agents = await beside.newPage()
+    await agents.goto(page.url())
+    await watch(agents, 'Agents')
+    c.release('teamlead')
     await expect(i1).toHaveAccessibleName('i1 Second line S Under way case-host')
     await expect(message('This intent is delegated to you.')).toBeVisible()
   })
 
   await step(11, 'the line, its tasks and a worker', TURN, async () => {
-    await c.release('L1')
+    c.release('L1')
     await expect(task('i1#1')).toContainText('Add the second line')
     await expect(task('i1#2')).toContainText('Read notes.txt')
-    await expect(task('i1#2')).toHaveAttribute('data-kind', 'gate') // drawn as a double frame (flow.css)
-    await expect(middle.getByLabel('i1#2 comes after i1#1')).toBeAttached()
+    // A double frame: the border, and inside it a line of the same colour.
+    await expect.poll(() => drawn(task('i1#2'))).toEqual({ border: '--line-2', ground: '--surface', rings: ['--surface', '--line-2'] })
+    await expect.poll(() => pathDrawn(middle.getByLabel('i1#2 comes after i1#1'))).toBe(true)
     await expect(middle.locator('[data-line]')).toContainText(/feat\/second-line\s*notes\s*open/)
     await expect(message('implement: Add the second line')).toContainText(/i1#1.*assigned to w-impl/)
   })
@@ -198,13 +256,13 @@ test('the product path', async ({ page, beside, c }) => {
     await task('i1#1').click() // its thread holds the card
     await expect(message('delivered by')).toContainText(/i1#1\s*delivered by w-impl/)
     await expect(message('delivered by')).toContainText('Added the line two to notes.txt.')
-    await expect(task('i1#1')).toHaveAttribute('data-look', 'done') // water
+    await expect.poll(() => drawn(task('i1#1'))).toEqual({ border: '--water', ground: '--water-bg', rings: [] })
   })
 
   await step(13, 'the gate waits for the user', TURN, async () => {
     await expect(i1).toHaveAccessibleName('i1 Second line S 1 Needs you case-host')
-    await expect(task('i1#2')).toHaveAttribute('data-look', 'you') // violet
-    await right.getByRole('tab', { name: 'Needs you' }).click()
+    await expect.poll(() => drawn(task('i1#2'))).toEqual({ border: '--you', ground: '--you-bg', rings: ['--you-bg', '--you'] }) // violet
+    await openNeeds()
     await expect(right.getByRole('heading', { name: '1 gate' })).toBeVisible()
     await expect(right.getByRole('listitem')).toContainText(/i1#2\s*gate: Read notes\.txt/)
     await left.getByRole('button', { name: 'All projects' }).click()
@@ -233,7 +291,8 @@ test('the product path', async ({ page, beside, c }) => {
     await i1.click()
   })
 
-  const merge = middle.getByRole('listitem').filter({ hasText: 'feat/second-line' })
+  /** The project's merge requests, all of them: the case has one. */
+  const merge = middle.locator('[data-merges]').getByRole('listitem')
   const toMerges = async () => {
     await left.getByRole('button', { name: /^Project page/ }).click()
     await view('Merges')
@@ -252,15 +311,17 @@ test('the product path', async ({ page, beside, c }) => {
   })
 
   await step(17, 'the manager says to merge', TURN, async () => {
-    await c.release('M1')
+    c.release('M1')
     await expect(message('merge now')).toContainText(/manager.*→ teamlead/)
   })
 
   await step(18, 'merged; the team is finished', TURN, async () => {
     await toMerges()
+    await expect(merge).toHaveCount(1)
     await expect(merge).toContainText(`merged ${commit} (fast-forward)`)
     await expect(i1).toHaveAccessibleName('i1 Second line S Finished, with the manager case-host')
-    expect(c.git('log', '-1', '--format=%s', 'main')).toBe('Add the second line')
+    expect((await c.git('rev-parse', 'main')).slice(0, 8)).toBe(commit)
+    expect(await c.git('log', '-1', '--format=%s', 'main')).toBe('Add the second line')
     expect(readFileSync(join(c.notes, 'notes.txt'), 'utf8')).toBe('one\ntwo\n')
   })
 
@@ -273,14 +334,13 @@ test('the product path', async ({ page, beside, c }) => {
   })
 
   await step(20, 'the intent is done, the user told', TURN, async () => {
-    await c.release('M2')
+    c.release('M2')
     await left.getByRole('button', { name: /ended \(1\)/ }).click()
     await expect(i1).toHaveAccessibleName('i1 Second line S Done case-host')
     await left.getByRole('button', { name: 'All projects' }).click()
     await expect(number(project)).toHaveText('1')
-    // An open "needs you" takes no new row (page.md 7.2), so it is opened once the message is
-    // there; and not its channel yet, which reads it (step 21).
-    await right.getByRole('tab', { name: 'Needs you' }).click()
+    // Not its channel yet, which reads it (step 21).
+    await openNeeds()
     await expect(right.getByRole('listitem')).toContainText(/manager.*Case notes, its channel.*i1 is done: notes\.txt has its second line\./s)
   })
 
