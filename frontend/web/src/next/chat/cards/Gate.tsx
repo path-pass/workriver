@@ -5,7 +5,6 @@
 // is still answerable. The write names the gate the card shows; what it wrote comes back with
 // the conversation's next read (the `work` and `inputs` notices).
 import { visible } from '@/content/visible'
-import { cn } from '@/lib/utils'
 import { Button } from '@/ui/primitives/button'
 import { useAct } from '../../api/act'
 import { notRead } from '../../api/client'
@@ -56,17 +55,18 @@ export function Gate({ m, task: drawn }: { m: Carded; task: GateTask }) {
   )
 }
 
-/** An answer written: its verdict and text, then its receipt in section 9's words. */
+/** A gate's own receipt in section 9's words. */
 function Answer({ a }: { a: GateAnswer }) {
   const { t } = useChatText()
+  const verdict = t(`card.gate.${a.result}`)
+  const answered = a.word === 'took_effect'
   return (
     <li className="text-xs" data-answer={a.progress}>
-      <span className="text-ink">{t(`card.gate.${a.result}`)}</span>
+      <span className={answered ? 'text-water-ink' : 'text-ink'}>{answered ? t('ask.answered', { given: verdict }) : verdict}</span>
       {a.text !== null && <span className="whitespace-pre-wrap text-ink"> · {visible(a.text)}</span>}
-      <span className={cn('text-ink-2', a.progress === 'confirmed' && 'text-water-ink')}>
-        {' · '}
-        {a.reason === null ? t(`word.${a.word}`) : t(`card.gate.receipt.${a.reason}`)}
-      </span>
+      {!answered && (
+        <span className="text-ink-2"> · {a.reason === null ? t(`word.${a.word}`) : t(`card.gate.receipt.${a.reason}`)}</span>
+      )}
     </li>
   )
 }
