@@ -129,18 +129,22 @@ def run():
                 stdin=subprocess.DEVNULL, env=env)
     exe = root / "bin/accept_real"
     with prepared(exe, opts) as reader:
+        env = env.copy()
         if mode == "live":
-            env.update(limits())
+            if not direct:
+                env.update(limits())
             if harness == "codex":
                 env.update(AWS_REGION="us-east-1", AWS_BEARER_TOKEN_BEDROCK=sys.stdin.readline().strip(),
                            ACCEPT_CODEX_CONFIG=rt + "/codex.toml")
+            elif direct:
+                env.update(ANTHROPIC_API_KEY=sys.stdin.readline().strip())
             else:
                 env.update(ANTHROPIC_API_KEY=placeholder, ANTHROPIC_BASE_URL="http://127.0.0.1:8898")
 
         # The unprivileged launcher execs the product. Both children remain ours
         # until wait, and a machine exit at any point invalidates the step.
         before = listeners(user.pw_uid)
-        machine = subprocess.Popen([exe, "machine"], **opts)
+        machine = subprocess.Popen([exe, "machine"], **dict(opts, env=env))
         try:
             port = listening(machine, user.pw_uid, before)
             with nullcontext() if direct else opened(user.pw_uid, port):
@@ -149,7 +153,7 @@ def run():
                     subprocess.run(["bash", root / "machine/check.sh", rt, mode, harness, proxy_host, str(control)], check=True)
                 if machine.poll() is not None:
                     raise ValueError("machine lost before drive")
-                driver_env = {k: v for k, v in env.items() if k != "AWS_BEARER_TOKEN_BEDROCK"}
+                driver_env = opts["env"] if direct else {k: v for k, v in env.items() if k != "AWS_BEARER_TOKEN_BEDROCK"}
                 driver = subprocess.Popen([exe, "drive"], **dict(opts, stdin=reader, env=driver_env))
                 with selectors.DefaultSelector() as sel:
                     for child in (machine, driver):

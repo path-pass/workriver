@@ -173,4 +173,21 @@ with patch.dict(os.environ, ACCEPT_COMPACT_LIMIT="3", ACCEPT_PREPARE_MAX="2", UN
         pass
     else:
         raise AssertionError("accepted a non-numeric prompt limit")
+
+# A direct key goes only into the machine's environment.
+with patch.object(sys, "argv", ["run", "/tmp", "live", "claude", "bin", "model", "cli_path", "run", "", "placeholder"]), \
+        patch.object(sys, "stdin", StringIO("made-up-value\n")), patch("pwd.getpwnam"), patch("signal.signal"), \
+        patch.object(port, "prepared", return_value=nullcontext(None)) as prepare, patch.object(port, "listeners"), \
+        patch.object(port, "listening", return_value=43210), patch.object(subprocess, "Popen") as launch:
+    launch.side_effect = [Mock(**{"poll.return_value": None}), InterruptedError("drive")]
+    try:
+        port.run()
+    except InterruptedError as err:
+        assert str(err) == "drive"
+    machine, driver = launch.call_args_list
+    assert machine.kwargs["env"]["ANTHROPIC_API_KEY"] == "made-up-value"
+    assert "ANTHROPIC_BASE_URL" not in machine.kwargs["env"]
+    for options in [prepare.call_args.args[1], driver.kwargs]:
+        assert "ANTHROPIC_API_KEY" not in options["env"]
+        assert "made-up-value" not in repr(options)
 print("port_test: all passed")

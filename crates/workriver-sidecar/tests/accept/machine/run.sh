@@ -19,7 +19,9 @@
 #   never a file, never an argument, never printed. Codex's default shell environment policy
 #   keeps variables named like a token out of its tool commands; the key stays readable to
 #   processes of the rig's user (the manager's accepted risk for the Codex half: accept-ec2.md).
-# - The Anthropic key (live Claude) is never given to the rig's user (accept-ec2.md, 2.2): root
+# - In cli_path root gives the key through the machine launcher to the machine service alone.
+#   Root checks the combined output and the archive before reporting a fixed verdict.
+# - In the earlier rounds the Anthropic key (live Claude) is never given to the rig's user (accept-ec2.md, 2.2): root
 #   reads it from Secrets Manager with the instance's role and hands it on a pipe to the key
 #   broker (broker.py), started as `wrbroker` for this run alone, whose memory alone then holds
 #   it. Claude Code is pointed at the broker on loopback with a placeholder key; the broker
@@ -44,6 +46,7 @@
 #
 # Exit: the rig's (0 every case passed, 1 a FAIL, 2 broken, 3 STOPPED), 4 refused evidence, 5
 # the rule does not hold, 6 refused here, 7 CLI rig stopped with partial evidence.
+set +x
 set -euo pipefail
 
 ROOT=/opt/accept
@@ -65,6 +68,7 @@ mode=${1:?dry or live}
 harness=${2:?codex or claude}
 cases=${3:-}
 [ "$(id -u)" = 0 ] || { echo "run: as root" >&2; exit 6; }
+if [ "$mode" = live ] && [ -n "${ACCEPT_CONTAINER:-}" ]; then echo "run: dry container only" >&2; exit 6; fi
 case "$mode/$harness" in
   dry/codex|dry/claude) ;;
   live/codex) [ -z "${ACCEPT_PROXY_HOST:-}" ] || { echo "run: no live run with another proxy host" >&2; exit 6; } ;;
@@ -122,7 +126,6 @@ fi
 
 fail_rule() { echo "run: the rule does not hold: $*" >&2; exit 5; }
 if [ "$cases" = cli_path ]; then
-  [ "$mode" = dry ] || { echo "run: only the rehearsal is built" >&2; exit 6; }
   uid_rig=$(id -u wrrig)
   iptables -C OUTPUT -m owner --uid-owner "$uid_rig" -d 169.254.169.254 -j REJECT
   ip6tables -C OUTPUT -m owner --uid-owner "$uid_rig" -d fd00:ec2::254 -j REJECT
@@ -189,6 +192,18 @@ print(t)') || { echo "run: no short-term key" >&2; exit 6; }
 fi
 blog=""
 if [ "$mode/$harness" = live/claude ]; then
+  # Root reads the secret. Only the older measurements use the broker.
+  anthropic=$("$ROOT/venv/bin/python" -I -c 'import boto3, sys
+s = boto3.client("secretsmanager", region_name="us-east-1").get_secret_value(SecretId=sys.argv[1])["SecretString"].strip()
+if len(s) < 6 or not s.isprintable() or any(c.isspace() for c in s) or s.startswith("{"):
+    sys.exit("the secret is not one bare key")
+print(s)' "$BROKER_SECRET" 2>/dev/null) || { echo "run: the key could not be read from Secrets Manager" >&2; exit 6; }
+  known_values=$(printf '%s\n%s' "$known_values" "$anthropic")
+  if [ "$cases" = cli_path ]; then
+    key=$anthropic
+  fi
+fi
+if [ "$mode/$harness" = live/claude ] && [ "$cases" != cli_path ]; then
   # The count: PER_PROMPT requests for each prompt of the cases (two for queue and restart), and
   # room for Claude Code's own retries of one rate-limited prompt (it retries ten times).
   prompts=0
@@ -200,14 +215,6 @@ if [ "$mode/$harness" = live/claude ]; then
     esac
   done
   limit=$((prompts * PER_PROMPT + RETRIES))
-  # The key, read by root with the instance's role (its one secretsmanager grant: this secret),
-  # into root's memory, then the broker's: no file, no argument, no environment.
-  anthropic=$("$ROOT/venv/bin/python" -I -c 'import boto3, sys
-s = boto3.client("secretsmanager", region_name="us-east-1").get_secret_value(SecretId=sys.argv[1])["SecretString"].strip()
-if not s or "\n" in s or s.startswith("{"):
-    sys.exit("the secret is not one bare key")
-print(s)' "$BROKER_SECRET") || { echo "run: the key could not be read from Secrets Manager" >&2; exit 6; }
-  known_values=$(printf '%s\n%s' "$known_values" "$anthropic")
   install -d -o root -g root -m 0700 /var/lib/accept
   blog=/var/lib/accept/broker-$run_id.log
   [ ! -e "$blog" ] || { echo "run: $blog exists already" >&2; exit 6; }
@@ -245,8 +252,13 @@ for p in sys.argv[1:]:
 fi
 
 echo "run: $mode $harness ${cases:-first batch}, model $model, run $run_id"
+if [ "$mode/$cases" = live/cli_path ]; then install -m 0600 /dev/null "$RT/child.log"; fi
 set +e
-if [[ "$cases" == cli_* ]]; then
+if [ "$mode/$cases" = live/cli_path ]; then
+  # No child writes to SSM. Root sees both streams before releasing a verdict.
+  printf '%s\n' "$key" | python3 -I "$ROOT/machine/machine_port.py" "$RT" "$mode" "$harness" "$bin" "$model" "$cases" "$run_id" "" "" >"$RT/child.log" 2>&1
+  code=$?
+elif [[ "$cases" == cli_* ]]; then
   printf '%s\n' "$key" | python3 -I "$ROOT/machine/machine_port.py" "$RT" "$mode" "$harness" "$bin" "$model" "$cases" "$run_id" "$MANTLE" "$PLACEHOLDER"
   code=$?
 else
@@ -286,13 +298,19 @@ if [ ! -e "$RT/rig/out/$archive" ] && [ ! -L "$RT/rig/out/$archive" ]; then
   exit "$code"
 fi
 install -d -o root -g root -m 0700 /var/lib/accept "$EVIDENCE"
-if ! KNOWN="$known_values" python3 -I "$ROOT/machine/scan.py" archive "$RT/rig/out/$archive" "$EVIDENCE/$archive" "accept-$harness-$mode/"
+if [ "$mode/$cases" = live/cli_path ]; then
+  if ! KNOWN="$known_values" python3 -I "$ROOT/machine/scan.py" path "$RT/rig/out/$archive" "$EVIDENCE/$archive" "accept-$harness-$mode/" "$RT/child.log" 2>/dev/null; then
+    echo "run: archive or output refused" >&2
+    exit 4
+  fi
+elif ! KNOWN="$known_values" python3 -I "$ROOT/machine/scan.py" archive "$RT/rig/out/$archive" "$EVIDENCE/$archive" "accept-$harness-$mode/"
 then
   echo "run: the archive was refused; nothing is kept" >&2
   exit 4
 fi
 sha=$(sha256sum "$EVIDENCE/$archive" | cut -d' ' -f1)
 # The verdicts, read by root from its own copy (ec2.sh reads these lines).
+if [ "$mode/$cases" != live/cli_path ]; then
 python3 -I - "$EVIDENCE/$archive" "accept-$harness-$mode/summary.json" <<'PY' || true
 import json, sys, tarfile
 with tarfile.open(sys.argv[1]) as t:
@@ -300,6 +318,7 @@ with tarfile.open(sys.argv[1]) as t:
 for c in s["cases"]:
     print("run: verdict", c["case"], c["verdict"])
 PY
+fi
 echo "run: evidence $archive sha256 $sha"
 echo "run: exit $code"
 exit "$code"

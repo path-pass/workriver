@@ -67,7 +67,7 @@ sys.exit(not (sys.version_info >= (3, 8) and ssl.HAS_TLSv1_2 and data_filter))
 #[test]
 fn every_python_script_parses() {
     require_python();
-    for p in ["machine_port.py", "port_test.py", "proxy.py", "broker.py", "broker_test.py", "scan.py", "upload.py", "__fixtures__/aws", "signin_fixture.py", "signin_cases.py", "signin_test.py", "__fixtures__/fake_claude"] {
+    for p in ["machine_port.py", "port_test.py", "path_test.py", "proxy.py", "broker.py", "broker_test.py", "scan.py", "upload.py", "__fixtures__/aws", "signin_fixture.py", "signin_cases.py", "signin_test.py", "__fixtures__/fake_claude"] {
         let src = machine().join(p);
         let ok = Command::new("python3")
             .args(["-I", "-c", "import ast, sys; ast.parse(open(sys.argv[1]).read())"])
@@ -115,4 +115,11 @@ fn only_the_new_machine_listener_is_opened_and_it_is_removed_even_on_failure() {
     require_python();
     let out = Command::new("python3").args(["-I", "-B"]).arg(machine().join("port_test.py")).output().unwrap();
     assert!(out.status.success() && out.stdout == b"port_test: all passed\n", "{out:?}");
+}
+
+#[test]
+fn the_direct_path_checks_the_archive_and_subprocess_output_before_release() {
+    require_python();
+    let out = Command::new("python3").args(["-I", "-B"]).arg(machine().join("path_test.py")).output().unwrap();
+    assert!(out.status.success() && out.stdout == b"path_test: all passed\n", "{out:?}");
 }
