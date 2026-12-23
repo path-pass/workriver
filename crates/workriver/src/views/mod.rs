@@ -268,12 +268,12 @@ pub struct RequestParts {
     pub item: Option<Option<workriver_sidecar::file::Row>>,
 }
 
-pub fn approval_request(b: &Sqlite, c: &Caller<'_, Sqlite>, output: &crate::store::output::Output, me: &MachineId, id: &ApprovalId) -> Result<RequestParts, Error> {
+pub fn approval_request(b: &Sqlite, c: &Caller<'_, Sqlite>, output: &crate::store::output::Output, id: &ApprovalId) -> Result<RequestParts, Error> {
     let (approval, change) = b.read(|view| {
         let approval = inputs::show_approval(b, view, c, id)?.approval;
         authorize(&c.principal(view)?, Action::ReadApprovalRequest, &Target::none())?;
-        let change = approval.kind == "file" && match agents::output::readable(b, view, c, me, &approval.agent) {
-            Ok(()) => true,
+        let change = approval.kind == "file" && match agents::output::readable(b, view, c, &approval.agent) {
+            Ok(_) => true,
             Err(Error::NotAllowed(_)) => false,
             Err(e) => return Err(e),
         };

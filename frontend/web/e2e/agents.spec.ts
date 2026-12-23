@@ -689,3 +689,65 @@ test.describe('older data', () => {
     await expect(paused).toHaveCount(0)
   })
 })
+
+test('one_history inserts late rows above the reader and opens each first row by its own source', async ({ page, d }) => {
+  const i = await intentOf(d, 13)
+  const w = (await i.live()).find(a => a.name === 'worker-1')!
+  const path = `/api/agents/${w.id}/output`
+  const notes = (file: string, generation: number, from: number, count: number) =>
+    Array.from({ length: count }, (_, n) => ({
+      file, generation, seq: from + n, turn: 1, at: 'then', kind: 'notice',
+      body: { level: 'info', text: `notice ${file}-${generation}-${from + n}` },
+    }))
+  const a = notes('aaa', 1, 1, 30)
+  const b = notes('bbb', 2, 1, 80)
+  const late = notes('aaa', 1, 31, 35)
+  let ready = false
+  await page.route(url => url.pathname === path, async route => {
+    const query = new URL(route.request().url()).searchParams
+    const seq = query.get('row')
+    if (seq) {
+      const file = query.get('file')
+      const generation = Number(query.get('generation'))
+      const source = [...a, ...b].find(x => x.generation === generation && x.file === file && x.seq === Number(seq))
+      await route.fulfill({ json: { item: { ...source, raw: source?.body.text + ' original' } } })
+    } else if (query.has('after')) {
+      const insert = ready && query.get('after') === 'first'
+      await route.fulfill({ json: { items: insert ? late : [], upto: ready ? 'caught' : 'first' } })
+    } else {
+      await route.fulfill({ json: { items: [...a, ...b], upto: 'first' } })
+    }
+  })
+  await openAgents(page, d, i, w.id)
+  const list = output(page)
+  await expect(list).toHaveAttribute('data-count', '110')
+  const scroller = list.locator('[data-virtuoso-scroller]')
+  await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.scrollTop - e.clientHeight)).toBeLessThanOrEqual(2)
+  const up = (fraction: number) => scroller.evaluate((e, f) => {
+    e.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }))
+    e.scrollTop = e.scrollHeight * f
+  }, fraction)
+  await up(0.55)
+  const anchor = list.locator('[data-generation="2"][data-seq="34"]')
+  await expect(anchor).toBeInViewport()
+  const top = () => anchor.evaluate(e => e.getBoundingClientRect().top)
+  const before = await top()
+  ready = true
+  await page.evaluate(() => {
+    for (const state of ['hidden', 'visible']) {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => state === 'hidden' })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+  })
+  await expect(list).toHaveAttribute('data-count', '145')
+  await expect.poll(async () => Math.abs(await top() - before)).toBeLessThanOrEqual(2)
+  for (const [file, fraction] of [['bbb', 0.43], ['aaa', 0]] as const) {
+    await up(fraction)
+    const row = list.locator(`[data-file="${file}"][data-seq="1"]`)
+    await expect(row).toBeInViewport()
+    await row.hover()
+    await row.locator('[data-raw-ask]').click()
+    await expect(row.locator('[data-raw]')).toHaveText(`notice ${file}-${file === 'aaa' ? 1 : 2}-1 original`)
+  }
+})

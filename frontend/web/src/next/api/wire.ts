@@ -672,7 +672,7 @@ export type OutputFile = { agent: string, size: number, };
  * A row of an agent's output as the page draws it: whole (its frame as text when asked,
  * page.md 5.3), larger than a page alone (its sizes), or unreadable (its place alone).
  */
-export type OutputItem = { seq: number, generation: number, turn: number, kind: string, at: string, body: unknown, raw?: string, } | { seq: number, generation: number, turn: number, kind: string, at: string, large: LargeSizes, } | { seq: number, unreadable: boolean, };
+export type OutputItem = { file: string, seq: number, generation: number, turn: number, kind: string, at: string, body: unknown, raw?: string, } | { file: string, seq: number, generation: number, turn: number, kind: string, at: string, large: LargeSizes, } | { file: string, generation: number, seq: number, unreadable: boolean, };
 
 /**
  * A page of an agent's output (R13): its rows, where it was read up to forward, the

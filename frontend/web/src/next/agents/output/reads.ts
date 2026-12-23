@@ -6,15 +6,14 @@
 // - **Up**: one page back from `older`, when the list draws a row near its top.
 //
 // An answer is for the list shown when it was asked (`Gen`): an answer of another is neither
-// used nor clears anything. A page of another file (`file_changed`) makes the list anew, a new
-// `Gen`: what was asked of the list before is dropped, a page or a failure. A failure ends its list: a position no longer taken reads the last
+// used nor clears anything. A failure ends its list: a position no longer taken reads the last
 // rows again; any other shows its frame, and the next read starts again. The service
 // unreachable: what is shown stays. A closed view's reads end.
 import { Refused, SignedOut, Unreachable } from '../../api/client'
 import type { OutputWay } from '../../api/calls'
 import { going, type Life } from '../../api/live'
 import type { OutputPage } from '../../api/wire'
-import { after, before, forward, start, type Held } from './held'
+import { after, before, forward, rowKey, start, type Held } from './held'
 
 export interface Deps {
   read(way: OutputWay): Promise<OutputPage>
@@ -25,11 +24,10 @@ export interface Deps {
 class Gen {
   held: Held | undefined
   up = false
-  constructor(readonly n: number) {}
 }
 
 export class OutputReads {
-  private gen: Gen | null = new Gen(0)
+  private gen: Gen | null = new Gen()
 
   constructor(
     private readonly deps: Deps,
@@ -40,9 +38,8 @@ export class OutputReads {
   /** The reader's read: the last rows, or catching up. */
   async read(life: Life): Promise<void> {
     if (this.gen === null) return
-    let g: Gen = this.gen
+    const g = this.gen
     if (g.held === undefined) {
-      // A first page that is not the end (none from the end is; a new file's may be) goes on.
       let more = false
       await this.ask(g, {}, p => {
         this.set(g, start(p))
@@ -55,18 +52,17 @@ export class OutputReads {
       more = false
       if (g !== this.gen || g.held === undefined) return
       await this.ask(g, { after: forward(g.held) }, p => {
-        // A page of another file goes on from the list it made.
-        g = this.set(g, after(g.held!, p))
+        this.set(g, after(g.held!, p))
         more = p.newer !== undefined
       })
     }
   }
 
   /** One page back from the top of the list that starts at `first`, when there is one and none is on its way. */
-  async older(first: number): Promise<void> {
+  async older(first: string): Promise<void> {
     const g = this.gen
     const h = g?.held
-    if (g == null || h?.older === undefined || g.up || h.items[0]?.seq !== first) return
+    if (g == null || h?.older === undefined || g.up || !h.items[0] || rowKey(h.items[0]) !== first) return
     g.up = true
     await this.ask(g, { before: h.older }, p => this.set(g, before(g.held!, p)))
     g.up = false
@@ -89,13 +85,9 @@ export class OutputReads {
     if (g === this.gen) use(p)
   }
 
-  /** The list of `g` is `h`, or, made anew (another file's), the list of a new `Gen`: which is returned. */
-  private set(g: Gen, h: Held): Gen {
-    const to = g.held !== undefined && g.held.made !== h.made ? new Gen(g.n + 1) : g
-    to.held = h
-    this.gen = to
+  private set(g: Gen, h: Held): void {
+    g.held = h
     this.shown(h)
-    return to
   }
 
   private failed(g: Gen, e: unknown): boolean {
@@ -105,7 +97,7 @@ export class OutputReads {
       return true
     }
     if (!(e instanceof Refused)) return false
-    this.gen = new Gen(g.n + 1)
+    this.gen = new Gen()
     if (e.refusal.code === 'position.invalid') this.deps.again()
     else this.shown(undefined, e)
     return true

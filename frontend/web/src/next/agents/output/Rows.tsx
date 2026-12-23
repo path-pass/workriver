@@ -57,11 +57,11 @@ export function BlockRow({ b, opened, agent, onMessage }: { b: Block; opened?: O
   // "The harness's own frame" on a row: none for a block of deltas alone (decision 99).
   const raw = b.kind === 'text' || b.kind === 'thinking' || b.kind === 'tool' ? b.raw : b.kind === 'row' || b.kind === 'came' ? b.row.seq : null
   return (
-    <div className="group px-4 py-1.5" data-block={b.kind} data-kind={b.kind === 'row' || b.kind === 'large' || b.kind === 'came' ? b.row.kind : undefined} data-seq={b.from}>
+    <div className="group px-4 py-1.5" data-block={b.kind} data-kind={b.kind === 'row' || b.kind === 'large' || b.kind === 'came' ? b.row.kind : undefined} data-file={b.file} data-generation={b.generation} data-seq={b.from}>
       <FoldRow.Provider value={row}>
         {body}
         {/* Keyed by its row: a block whose last row changed offers that row's frame afresh. */}
-        {raw !== null && <Raw key={raw} agent={agent} seq={raw} />}
+        {raw !== null && <Raw key={raw} agent={agent} file={b.file} generation={b.generation} seq={raw} />}
       </FoldRow.Provider>
     </div>
   )
@@ -254,14 +254,14 @@ function Unreadable() {
 }
 
 /** "The harness's own frame" of a row: read from the agent's machine when asked, shown as text. */
-function Raw({ agent, seq }: { agent: string; seq: number }) {
+function Raw({ agent, file, generation, seq }: { agent: string; file: string; generation: number; seq: number }) {
   const { t } = useAgentsText()
   const words = useRefusalWords()
   const bytes = useBytes()
   const [got, setGot] = useState<{ item?: OutputItem; error?: unknown } | null>(null)
   const read = () => {
     setGot({})
-    calls.outputRow(agent, seq).then(
+    calls.outputRow(agent, seq, file, generation).then(
       item => setGot({ item }),
       error => setGot({ error }),
     )

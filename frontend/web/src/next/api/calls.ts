@@ -78,7 +78,7 @@ export type OutputWay = { before?: string; after?: string }
 export const output = (agent: string, way: OutputWay = {}) => http().get<OutputPage>(withQuery(`/api/agents/${enc(agent)}/output`, way))
 
 /** One row of an agent's output with the harness's own frame. */
-export const outputRow = (agent: string, seq: number) => http().get<OutputRow>(withQuery(`/api/agents/${enc(agent)}/output`, { row: String(seq) })).then(r => r.item)
+export const outputRow = (agent: string, seq: number, file: string, generation: number) => http().get<OutputRow>(withQuery(`/api/agents/${enc(agent)}/output`, { row: String(seq), file, generation: String(generation) })).then(r => r.item)
 
 /** An agent's live processes, read from its machine now (R19). */
 export const agentProcesses = (agent: string) => http().get<Processes>(`/api/agents/${enc(agent)}/processes`)

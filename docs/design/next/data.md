@@ -496,9 +496,14 @@ measurements. The off half of the cost comparison in machines.md 11, item 12
 changes both settings on that same writer and checks them before each commit.
 Test fixtures and seed writes omit the two flushes (machines.md 3.3).
 The machine schedules sending as in services.md 8.1. In one snapshot the
-reader takes the file of the highest generation received and walks its
-starts in generation order, up to each start's own committed `seq`. A late
-page of an earlier start cannot change which file is current. For a split
+reader walks all files by generation and then by sequence, up to each
+start's own committed `seq`. A forward position at the end includes the
+last SQLite rowid seen in the append-only `output` table, valid only for
+the issuing service's lifetime. It identifies changes, never display order.
+Among new writes the reader finds the first changed sequence per start,
+including an earlier start that caught up late. It fixes the last rowid
+for the batch across pages. A row is visible only when complete and its
+last piece is within that bound. For a split
 row the list sums the byte lengths of its parts and fetches no body above
 the page limit.
 

@@ -10,32 +10,34 @@ type Large = Extract<OutputItem, { large: unknown }>
 export type OwnRow = Read & { kind: Exclude<OutputKind, 'message' | 'delta' | 'reasoning' | 'tool' | 'frame'> }
 
 /** An agent's text (a message, Markdown) or its thinking (folded): its deltas joined, or its whole row. */
-type Text = { kind: 'text' | 'thinking'; id: string; from: number; text: string; raw: number | null }
+type Source = { file: string; generation: number; first: number }
+type Text = Source & { kind: 'text' | 'thinking'; id: string; from: number; text: string; raw: number | null }
 /** A start carries input, a result carries output. A result can arrive without a title. */
-type Tool = {
+type Tool = Source & {
   kind: 'tool'; id: string; from: number; raw: number | null
   row: Read | null; start: Read | null; text: string; diff: string
   state: 'started' | 'running' | 'noEnd' | 'completed' | 'input' | 'output'
 }
 
-export type Block =
+export type Block = Source & (
   | Text
   | Tool
   | { kind: 'row'; from: number; row: OwnRow }
   /** A row whose body is of another shape, of any kind: drawn as it came (wire.md 3). */
   | { kind: 'came'; from: number; row: OutputRow }
   | { kind: 'large'; from: number; row: Large }
-  | { kind: 'unreadable'; from: number }
+  | { kind: 'unreadable'; from: number })
 
-export const blockId = (b: Block): string => 'id' in b ? b.id : `seq:${b.from}`
+export const blockId = (b: Block): string => `${b.file}/${b.generation}/${b.first}/${'id' in b ? b.id : b.kind}`
+const source = (r: OutputItem): Source => ({ file: r.file, generation: r.generation, first: r.seq })
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 
 /** A turn of one start. */
-const turnOf = (x: Read) => `${x.generation}/${x.turn}`
+const turnOf = (x: Read) => `${x.file}/${x.generation}/${x.turn}`
 
-/** The blocks of `items` (one file's rows, oldest first). */
-export function blocks(items: OutputItem[], newest = true): Block[] {
+/** The blocks of `items` (all starts, oldest first). */
+export function blocks(items: OutputItem[], newest = true, beginnings?: ReadonlyMap<string, number>): Block[] {
   const out: Block[] = []
   const thinking = new Map<string, Text>()
   const starts = new Map<string, Tool>()
@@ -54,34 +56,35 @@ export function blocks(items: OutputItem[], newest = true): Block[] {
     }
   }
   const tool = (x: Read, key: string, part: 'input' | 'output'): Tool => ({
-    kind: 'tool', id: `${part}:${key}`, from: x.seq, raw: null,
+    ...source(x), kind: 'tool', id: `${part}:${key}`, from: x.seq, raw: null,
     start: starts.get(key)?.row ?? null, row: null, text: '', diff: '', state: part,
   })
   for (const row of items) {
     const from = row.seq
-    if ('unreadable' in row) {
-      out.push({ kind: 'unreadable', from })
-      continue
-    }
+    const at = source(row)
     // Rows are in generation order. A killed sidecar can leave its last turn without an end.
     if (generation !== row.generation) {
       flush()
       generation = row.generation
     }
+    if ('unreadable' in row) {
+      out.push({ ...at, kind: 'unreadable', from })
+      continue
+    }
     if ('large' in row) {
-      out.push({ kind: 'large', from, row })
+      out.push({ ...at, kind: 'large', from, row })
       continue
     }
     if (row.kind === 'frame') continue
     const x = outputRead(row)
     // A body of another shape: as it came, before any kind reads a field of it.
     if (x === null) {
-      out.push({ kind: 'came', from, row })
+      out.push({ ...at, kind: 'came', from, row })
       continue
     }
     const item = str(x.fields.item)
     // An item's rows join only within their turn; a row that names no item is a block of its own.
-    const key = item ? `${turnOf(x)}/${item}` : `seq:${x.seq}`
+    const key = item ? `${turnOf(x)}/${item}` : `seq:${x.file}/${x.generation}/${x.seq}`
     switch (x.kind) {
       case 'delta':
       case 'message':
@@ -94,12 +97,12 @@ export function blocks(items: OutputItem[], newest = true): Block[] {
           case 'output':
           case 'message': {
             if (x.kind === 'message') {
-              out.push({ kind: 'text', id, from: live.get(id)?.block.from ?? from, text: piece, raw: from })
+              out.push({ ...at, kind: 'text', id, first: live.get(id)?.block.first ?? from, from: live.get(id)?.block.from ?? from, text: piece, raw: from })
               live.delete(id)
             } else {
               let b = live.get(id)?.block
               if (!b) {
-                b = of === 'message' ? { kind: 'text', id, from, text: '', raw: null } : tool(x, key, of)
+                b = of === 'message' ? { ...at, kind: 'text', id, from, text: '', raw: null } : tool(x, key, of)
                 live.set(id, { turn: x.turn, block: b })
               }
               b.text += piece
@@ -109,7 +112,7 @@ export function blocks(items: OutputItem[], newest = true): Block[] {
           case 'reasoning': {
             let b = thinking.get(id)
             if (!b) {
-              b = { kind: 'thinking', id, from, text: '', raw: null }
+              b = { ...at, first: beginnings?.get(id) ?? from, kind: 'thinking', id, from, text: '', raw: null }
               thinking.set(id, b)
               out.push(b)
             }
@@ -127,6 +130,7 @@ export function blocks(items: OutputItem[], newest = true): Block[] {
       case 'tool': {
         const done = x.fields.phase === 'completed'
         const b = tool(x, key, done ? 'output' : 'input')
+        b.first = live.get(b.id)?.block.first ?? from
         b.text = live.get(b.id)?.block.text ?? ''
         live.delete(b.id)
         b.row = x
@@ -151,10 +155,10 @@ export function blocks(items: OutputItem[], newest = true): Block[] {
       }
       case 'turn':
         if (x.fields.phase === 'ended') flush(x.turn)
-        out.push({ kind: 'row', from, row: x as OwnRow })
+        out.push({ ...at, kind: 'row', from, row: x as OwnRow })
         continue
       default:
-        out.push({ kind: 'row', from, row: x as OwnRow })
+        out.push({ ...at, kind: 'row', from, row: x as OwnRow })
     }
   }
   if (newest) for (const part of live.values()) out.push(part.block)

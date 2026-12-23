@@ -675,10 +675,14 @@ a lost refusal. A success never needs one.
 
 - **A row of output is named by agent, file, generation and `seq`** (S8).
   A new file has another identity and can start at row 1. A new start in
-  the same file may reuse numbers lost after a power failure. Within the
-  current file, read each start's complete rows in order, assembling
-  pieces and looking up approvals only within that start. History across
-  files and changes to the page's cursors come later in L4.
+  the same file may reuse numbers lost after a power failure.
+  The data service walks every file by start number, then sequence,
+  assembling complete rows within each start. Approvals use the agent,
+  generation and request sequence, with a tool from that same file and
+  start only. Both reads work from the copy while the machine is offline.
+  The page follows new writes across all starts (page.md 21.2). Only an
+  explicit frame read uses the local original. The actual file and row
+  header must match the requested source.
 - The manager chose one background sender. On each connection it listens for
   new output before asking which launches may owe rows, including those
   whose sidecars never come back (data.md 6.3). It compares their heads

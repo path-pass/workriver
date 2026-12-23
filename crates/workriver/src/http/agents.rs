@@ -85,11 +85,11 @@ const OLDER: &str = "output.older";
 const FORWARD: &str = "output";
 
 /// `GET /api/agents/{id}/output?limit=&raw=1` with at most one of `before=` and `after=`, or
-/// `row=<seq>` alone (R13): a page of the agent's output by the page's one protocol (page.md
+/// `row=<seq>&file=<file>&generation=<start>` (R13): a page of the agent's output by the page's one protocol (page.md
 /// 21.2 rule 4): the last rows (neither), back from an `older`, or forward from a `newer` or
 /// an `upto`; at most 500 rows, and 4 MiB of bodies. `older` and `newer` are there only when
 /// more remains that way; `upto` always. `raw=1` adds each row's frame and the `frame` rows
-/// (sidecar.md 7); `row=` is one row with its frame, by the `seq` its item carries.
+/// (sidecar.md 7); `row=` is one row with its frame, by the source its item carries.
 async fn output(State(e): State<Arc<Entry>>, called: Called, Path(agent): Path<String>, Query(q): Params) -> Answer<Output> {
     let agent = id(&agent, AgentId::parse, "agent id")?;
     let of = agent.as_str().to_string();
@@ -108,15 +108,39 @@ async fn output(State(e): State<Arc<Entry>>, called: Called, Path(agent): Path<S
     };
     blocking(move || {
         let (b, p) = (e.parts.b, &e.parts);
-        b.read(|v| output::readable(b, v, &called.caller, p.me, &agent))?;
+        let a = b.read(|v| output::readable(b, v, &called.caller, &agent))?;
+        let file = q.get("file").map(String::as_str);
+        let generation = q.get("generation");
+        let specify = || Refusal::invalid("output.specify_source","Specify the file and start for this row.");
         Ok(axum::Json(match read {
             Read::Page(from) => {
-                let rows = if raw { output::raw(p.data, &agent, &from, limit)? }
-                    else { p.output.page(&agent, &from, limit).map_err(workriver_unit::Fault::from)? };
+                let rows = if raw {
+                    output::here(&a,p.me)?;
+                    let latest = if file.is_none() { p.output.latest_file(&agent).map_err(workriver_unit::Fault::from)? } else { None };
+                    output::raw(p.data, &agent, &from, limit, file.or(latest.as_deref()))?
+                } else {
+                    p.output.page(&agent, &from, limit).map_err(workriver_unit::Fault::from)?
+                };
                 Output::Page(page(&rows, &of, p.output.stopped(&agent)))
             }
             Read::Row(seq) => {
-                let item = output::row(p.data, &agent, seq)?.ok_or_else(|| Refusal::from(Error::Missing(Why::new("output.no_row", format!("agent {agent}'s output has no row {seq}")).with("seq", &seq))))?;
+                output::here(&a,p.me)?;
+                let wanted = match (file,generation) {
+                    (Some(f),Some(g)) => Some((f,g.parse::<u32>().ok().filter(|n| *n>0).ok_or_else(specify)?)),
+                    (None,None) => None,
+                    _ => return Err(specify()),
+                };
+                let sources = if wanted.is_none() {
+                    p.output.sources(&agent,seq).map_err(workriver_unit::Fault::from)?
+                } else { vec![] };
+                if sources.len()>1 { return Err(specify()) }
+                let Some(item) = output::row(p.data, &agent, seq)? else {
+                    if wanted.is_some() || !sources.is_empty() { return Err(output::unavailable().into()) }
+                    return Err(Error::Missing(Why::new("output.no_row", format!("agent {agent}'s output has no row {seq}")).with("seq", &seq)).into())
+                };
+                let actual = (item.0.file.as_str(),item.0.generation);
+                if wanted.is_some_and(|w| w!=actual) { return Err(output::unavailable().into()) }
+                if sources.first().is_some_and(|(f,g)| (f.as_str(),*g)!=actual) { return Err(specify()) }
                 Output::Row(OutputRow { item: (&item).into() })
             }
         }))
@@ -130,10 +154,10 @@ enum Read {
     Row(u64),
 }
 
-/// A position this service gave for `list` of agent `of`, as the file and `seq` it holds.
+/// A position this service gave for `list` of agent `of`, with the row identity and read bounds it holds.
 fn position(text: &str, list: &str, of: &str) -> Result<At, Refusal> {
-    let [file, seq] = wire::parts::<2>(text, list, of)?;
-    Ok(At { file: wire::text(&file)?.to_string(), seq: u64::try_from(wire::int(&seq)?).map_err(|_| wire::bad_position())? })
+    let [key] = wire::parts::<1>(text, list, of)?;
+    serde_json::from_value(key).map_err(|_| wire::bad_position())
 }
 
 /// `GET /api/agents/{id}/waiting` (R12, R24 widened): everything that waits for the agent, in
@@ -178,7 +202,7 @@ async fn load(State(e): State<Arc<Entry>>, called: Called, Path(machine): Path<S
 }
 
 fn page(p: &OutputPage, of: &str, stopped: Option<String>) -> wire::agents::OutputPage {
-    let pos = |list: &str, a: &At| wire::position(list, of, json!([a.file, a.seq]));
+    let pos = |list: &str, a: &At| wire::position(list, of, json!([a]));
     wire::agents::OutputPage {
         items: p.items.iter().map(OutputItem::from).collect(),
         upto: pos(FORWARD, &p.upto),

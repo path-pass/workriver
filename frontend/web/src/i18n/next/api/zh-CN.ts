@@ -47,6 +47,8 @@ const zhCN: OneForm<typeof en> = {
     link_command_mark: '第 {{n}} 条命令的记号不同',
     link_command_gap: '从第 {{last}} 条到第 {{n}} 条之间缺了命令',
     agents_harness_not_added: '这台机器上还没添加这个 harness。',
+    output_unavailable: '原文件或这一行已不可用。',
+    output_specify_source: '请指定这一行所属的文件和启动号。',
     projects_machine_not_registered: '那台机器没有登记。',
     diff_no_code: '这条线不产出代码。',
     diff_not_in_line: '那个提交不属于这条线。',

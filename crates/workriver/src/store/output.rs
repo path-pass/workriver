@@ -10,8 +10,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use super::database::Store;
 use super::{ReadHandle, Result, Schema, Table, Version};
 use crate::ids::AgentId;
-use crate::agents::output::{OutputPage, Where};
-use workriver_sidecar::file::{self, Got, Item, PAGE_BYTES, PAGE_ROWS};
+use crate::agents::output::{At, OutputPage, Where};
+use workriver_sidecar::file::{self, Item, PAGE_BYTES, PAGE_ROWS};
 
 fn schema() -> Result<Schema> {
     Schema::new(vec![Version {
@@ -128,13 +128,6 @@ fn position(c: &Connection, agent: &str, file: &str, generation: u32) -> Result<
     Ok(stored.unwrap_or_default())
 }
 
-fn current(c: &Connection, agent: &str) -> Result<Option<(String, u64)>> {
-    Ok(c.query_row("SELECT file, max(seq) FROM output_file WHERE agent_id=?1 AND file=(
-            SELECT file FROM output_file WHERE agent_id=?1 ORDER BY generation DESC LIMIT 1)
-        GROUP BY file",
-        [agent], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
-}
-
 fn body(c: &Connection, agent: &str, file: &str, generation: u32, seq: u64) -> Result<serde_json::Value> {
     let mut stmt = c.prepare_cached("SELECT body FROM output WHERE agent_id=?1 AND file=?2 AND generation=?3 AND seq=?4 ORDER BY part")?;
     let mut rows = stmt.query(params![agent, file, generation, seq])?;
@@ -158,53 +151,104 @@ impl Output {
 
     fn page_on(c: &Connection, agent: &str, from: &Where, limit: usize) -> Result<OutputPage> {
         let tx = c.unchecked_transaction()?;
-        let Some((file, head)) = current(&tx, agent)? else { return Ok(OutputPage::empty()) };
-        let (page, changed) = from.in_file(&file);
-        let (cmp, order, bound) = match page {
-            file::Page::After(s) => (">", "ASC", s),
-            file::Page::Before(s) => ("<", "DESC", s),
-            file::Page::End => ("<=", "DESC", head),
-        };
-        // Walk the primary key one start at a time. The bound of each range
-        // hides its unfinished row even if a later start passed that number.
+        let mut head = tx.query_row("SELECT file,generation,seq FROM output_file
+            WHERE agent_id=?1 ORDER BY generation DESC LIMIT 1", [agent],
+            |r| Ok(At::new(r.get(0)?,r.get(1)?,r.get(2)?))).optional()?.unwrap_or_default();
+        let now = tx.query_row("SELECT coalesce(max(rowid),0) FROM output", [], |r| r.get::<_,i64>(0))?;
+        let forward = matches!(from,Where::After(_));
+        let (order, cmp) = if forward { ("ASC",">") } else { ("DESC","<=") };
+        let at = match from { Where::End => None, Where::After(a) | Where::Before(a) => Some(a) };
+        // A follow from the end needs every newly completed row, including
+        // late rows behind the logical head. Rowids only mark writes in this
+        // append-only database. Never use arrival order as display order.
+        let seen = at.and_then(|a| a.seen);
+        let through = at.and_then(|a| a.through).unwrap_or(now);
+        let bound = at.filter(|a| a.seen.is_none() || a.through.is_some());
+        let mut changed = HashMap::new();
+        if let Some(since) = seen {
+            let mut stmt = tx.prepare("SELECT generation, min(seq) FROM output NOT INDEXED
+                WHERE rowid>?1 AND rowid<=?2 AND agent_id=?3 GROUP BY generation")?;
+            let mut rows = stmt.query(params![since,through,agent])?;
+            while let Some(r) = rows.next()? {
+                changed.insert(r.get::<_,u32>(0)?,r.get::<_,u64>(1)?);
+            }
+        }
         let mut starts = tx.prepare(&format!(
-            "SELECT generation, seq FROM output_file WHERE agent_id=?1 AND file=?2 ORDER BY generation {order}"))?;
-        let mut starts = starts.query(params![agent, file])?;
+            "SELECT file,generation,seq FROM output_file WHERE agent_id=?1 ORDER BY generation {order}"))?;
+        let mut starts = starts.query([agent])?;
         let mut stmt = tx.prepare(&format!(
             "SELECT seq, turn, kind, at, unreadable, sum(octet_length(body))
              FROM output WHERE agent_id=?1 AND file=?2 AND generation=?3 AND seq<=?4 AND seq {cmp} ?5
-             GROUP BY seq ORDER BY seq {order}"))?;
-        let mut items = Vec::new();
+             GROUP BY seq HAVING max(rowid)<=?6 ORDER BY seq {order}"))?;
+        let mut page = OutputPage::empty();
         let mut bytes = 0;
-        let mut through = match page { file::Page::After(s) => head.max(s), _ => 0 };
         let limit = limit.clamp(1, PAGE_ROWS);
+        let mut more = false;
         'starts: while let Some(start) = starts.next()? {
-            let generation: u32 = start.get(0)?;
-            let end: u64 = start.get(1)?;
-            let mut rows = stmt.query(params![agent, file, generation, end, bound])?;
+            let file: String = start.get(0)?;
+            let generation: u32 = start.get(1)?;
+            let end: u64 = start.get(2)?;
+            let mut edge = if forward { 0 } else { end };
+            if let Some(a) = bound {
+                if generation == a.generation { edge = if forward { a.seq } else { a.seq.saturating_sub(1) } }
+                else if (generation < a.generation) == forward { continue }
+            }
+            if seen.is_some() {
+                let Some(first) = changed.get(&generation) else { continue };
+                edge = edge.max(first - 1);
+            }
+            let mut rows = stmt.query(params![agent, file, generation, end, edge, through])?;
             while let Some(r) = rows.next()? {
                 let size = r.get::<_, Option<usize>>(5)?.unwrap_or(0);
-                if items.len() == limit || (size <= PAGE_BYTES && bytes + size > PAGE_BYTES) {
-                    through = items.last().map(Item::seq).unwrap();
+                if page.items.len() == limit || (size <= PAGE_BYTES && bytes + size > PAGE_BYTES) {
+                    more = true;
                     break 'starts
                 }
                 let seq = r.get(0)?;
+                let key = At::new(file.clone(),generation,seq);
                 if r.get(4)? {
-                    items.push(Item::Unreadable { seq });
+                    page.items.push((key,Item::Unreadable { seq }));
                     continue
                 }
                 let (turn, kind, at) = (r.get(1)?, r.get(2)?, r.get(3)?);
                 if size > PAGE_BYTES {
                     bytes += 64;
-                    items.push(Item::Large { seq, generation, turn, kind, at, body: size, raw: 0 });
+                    page.items.push((key,Item::Large { seq, generation, turn, kind, at, body: size, raw: 0 }));
                 } else {
                     bytes += size;
-                    items.push(Item::Row(file::Row { seq, generation, turn, kind, at, body: body(&tx, agent, &file, generation, seq)?, raw: None }));
+                    page.items.push((key,Item::Row(file::Row { seq, generation, turn, kind, at, body: body(&tx, agent, &file, generation, seq)?, raw: None })));
                 }
             }
         }
-        if !matches!(page, file::Page::After(_)) { items.reverse() }
-        Ok(OutputPage::of(file, page, changed, Got { items, through, head }))
+        head.seen = Some(through);
+        if !forward {
+            page.items.reverse();
+            if more { page.older = page.items.first().map(|(k,_)| k.clone()) }
+            if matches!(from,Where::Before(_)) && let Some((last,_)) = page.items.last() { head = last.clone() }
+        } else if more {
+            head = page.items.last().unwrap().0.clone();
+            head.seen = seen;
+            head.through = Some(through);
+            page.newer = Some(head.clone());
+        }
+        page.upto = head;
+        Ok(page)
+    }
+
+    /// Legacy row-only requests must agree with every known complete copy.
+    pub(crate) fn sources(&self, agent: &AgentId, seq: u64) -> Result<Vec<(String,u32)>> {
+        if seq > i64::MAX as u64 { return Ok(Vec::new()) }
+        let c = self.read.reader()?;
+        let mut stmt = c.prepare("SELECT file,generation FROM output_file f
+            WHERE agent_id=?1 AND seq>=?2 AND EXISTS (
+                SELECT 1 FROM output o WHERE o.agent_id=f.agent_id AND o.file=f.file
+                AND o.generation=f.generation AND o.seq=?2) LIMIT 2")?;
+        Ok(stmt.query_map(params![agent.as_str(),seq],|r| Ok((r.get(0)?,r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub(crate) fn latest_file(&self, agent: &AgentId) -> Result<Option<String>> {
+        Ok(self.read.reader()?.query_row("SELECT file FROM output_file WHERE agent_id=?1
+            ORDER BY generation DESC LIMIT 1", [agent.as_str()], |r| r.get(0)).optional()?)
     }
 
     /// R11 and, only for an authorized file change, R13. Select the
@@ -215,8 +259,8 @@ impl Output {
         let agent = agent.as_str();
         let c = self.read.reader()?;
         let tx = c.unchecked_transaction()?;
-        let Some((file, _)) = current(&tx, agent)? else { return Ok(None) };
-        let head = position(&tx, agent, &file, generation)?.seq;
+        let Some((file, head)) = tx.query_row("SELECT file,seq FROM output_file WHERE agent_id=?1 AND generation=?2",
+            params![agent,generation], |r| Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?))).optional()? else { return Ok(None) };
         if seq > head { return Ok(None) }
         let header = |r: &rusqlite::Row<'_>| Ok((r.get(0)?, r.get(1)?, r.get(2)?));
         let whole = |(seq, turn, at), kind: &str| -> Result<_> {
@@ -430,7 +474,7 @@ mod tests {
         };
         let page = Output::page_on(&c, a.as_str(), &Where::End, 3).unwrap();
         assert_eq!(page.items.len(), 2);
-        assert!(page.items.iter().all(|i| matches!(i, Item::Large { body, .. } if *body == PAGE_BYTES + 3)));
+        assert!(page.items.iter().all(|(_,i)| matches!(i, Item::Large { body, .. } if *body == PAGE_BYTES + 3)));
         let listing = misses();
         assert_eq!(position(&c, a.as_str(), "f", 2).unwrap(), Position { seq: 2, bytes: PAGE_BYTES, parts: 1 });
         let resume = misses();
@@ -635,7 +679,7 @@ mod tests {
         // A trailing frame advances the cursor without leaving a page of nothing.
         out.append(&a, "f", 2, &rows(13, 14, vec![])).unwrap();
         let page = out.page(&a, &Where::After(empty.upto), 3).unwrap();
-        assert!(matches!(page.items[0], Item::Unreadable { seq: 11 }));
+        assert!(matches!(page.items[0].1, Item::Unreadable { seq: 11 }));
         assert_eq!((page.items.len(), page.newer, page.upto.seq), (3, None, 14));
         assert_eq!(out.page(&a, &Where::End, 3).unwrap().older, None);
         let c = out.read.reader().unwrap();
