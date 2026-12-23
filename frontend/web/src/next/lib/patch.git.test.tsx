@@ -90,27 +90,22 @@ const POOL = ['', 'a', '--- test', '+++ test', 'diff --git x', '@@ -1 +1 @@', '\
 const text = () => Array.from({ length: rand(24) + 1 }, () => POOL[rand(POOL.length)]).join('\n') + (rand(3) ? '\n' : '')
 
 describe('git’s patch of hostile text: every line of both files is drawn, in both views', () => {
-  it('40 pairs of files, each read whole by git (one hunk of every line), and the review’s "x" and "x" with a line feed', async () => {
-    let n = 0
-    while (n < 41) {
-      const [a, b] = n === 0 ? ['x', 'x\n'] : [text(), text()]
-      writeFileSync(join(dir, 'old'), a)
-      writeFileSync(join(dir, 'new'), b)
-      const patch = git(dir, 'diff', '--no-index', '--no-color', '-U100000', 'old', 'new')
-      if (patch === '') continue
-      n++
-      const d = await drawn(patch)
-      expect(d.plain).toBeUndefined()
-      expect(d.names).toEqual(['old → new'])
-      // Both files whole, their final line feed or its absence included.
-      expect(side(d.rows!, 'insert')).toBe(visible(a))
-      expect(side(d.rows!, 'delete')).toBe(visible(b))
-      const rows = fileRows(viewOf({ path: 'old', status: 'M', add: 0, del: 0, omitted: false, patch }), 0, undefined, null).flatMap((r): { type: string; text?: string; eol?: boolean }[] =>
-        r.kind === 'line' ? [{ type: r.type, text: r.text }] : r.kind === 'eol' ? [{ type: r.type, eol: true }] : [],
-      )
-      expect(side(rows, 'insert')).toBe(a)
-      expect(side(rows, 'delete')).toBe(b)
-    }
+  const pairs = [['x', 'x\n'], ...Array.from({ length: 40 }, () => [text(), text()])]
+  it.each(pairs)('pair %# read whole by git (one hunk of every line)', async (a, b) => {
+    writeFileSync(join(dir, 'old'), a)
+    writeFileSync(join(dir, 'new'), b)
+    const patch = git(dir, 'diff', '--no-index', '--no-color', '-U100000', 'old', 'new')
+    const d = await drawn(patch)
+    expect(d.plain).toBeUndefined()
+    expect(d.names).toEqual(['old → new'])
+    // Both files whole, their final line feed or its absence included.
+    expect(side(d.rows!, 'insert')).toBe(visible(a))
+    expect(side(d.rows!, 'delete')).toBe(visible(b))
+    const rows = fileRows(viewOf({ path: 'old', status: 'M', add: 0, del: 0, omitted: false, patch }), 0, undefined, null).flatMap((r): { type: string; text?: string; eol?: boolean }[] =>
+      r.kind === 'line' ? [{ type: r.type, text: r.text }] : r.kind === 'eol' ? [{ type: r.type, eol: true }] : [],
+    )
+    expect(side(rows, 'insert')).toBe(a)
+    expect(side(rows, 'delete')).toBe(b)
   })
 })
 
