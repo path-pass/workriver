@@ -142,7 +142,7 @@ test('W7: a machine added shows the id the page made; removed, asked once', asyn
   // This machine's own card offers no remove.
   const here = page.locator(`[data-machine-card="${(await machines(d)).this}"]`)
   await here.getByRole('button', { name: /^Settings of / }).click()
-  await expect(page.getByRole('dialog').getByRole('button', { name: 'copy id' })).toBeVisible()
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Copy machine ID and socket path' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Remove', exact: true })).toHaveCount(0)
   // And the service refuses it, whatever a browser sends (services.md 10).
   const r = await d.api.post(`/api/machines/${(await machines(d)).this}/remove`, {})

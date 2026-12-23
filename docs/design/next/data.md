@@ -164,7 +164,8 @@ configuration, and cannot be removed (services.md section 10).
 | `name` | |
 | `local` INTEGER | 1 on the one row made at the data service's first start, 0 on every machine added on the page. Set once at registration. A unique index admits at most one 1 (services.md 10) |
 | `state` | `active` / `removed`. Only an `active` machine is served (services.md 6.5) |
-| `heard_at?` | When it was last heard: the page shows "cut off since" then (services.md 6.3) |
+| `heard_at?` | The data service's time of registration until the first opening, cleared on binding, then the time the current connection ended if recorded. Only the live bindings say which machines are connected. At startup fill an active row still empty with the startup time (machines.md 7.1) |
+| `version?` | The machine service version from the last accepted opening, for display only. An opening without it leaves it empty |
 | `service_start?` | The identity of the start of its machine service last handled. A connection that carries another is that service started again, handled once (services.md 5.3) |
 | `command_table?`, `command_seq` INTEGER | The identity of the machine's command table (section 6.3) and the last command decided, initially 0 |
 | `command_mark?`, `command_outcome?` | The command's mark and its serialized result or refusal, both initially null. The caller's unit replaces the position, mark and answer together. Only the last decision is kept. A refusal includes `notified`, set in the unit that posts its one notice (services.md section 7) |

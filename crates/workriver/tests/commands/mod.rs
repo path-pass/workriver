@@ -32,7 +32,7 @@ impl Rig {
 
     fn bind(&self) {
         let n = &self.w.n;
-        n.b.write(|u| projects::open_machine(n.b, u, &n.me, &self.table, &new_id(), false)).unwrap();
+        n.b.write(|u| projects::open_machine(n.b, u, &n.me, &self.table, &new_id(), None, false)).unwrap();
     }
 
     fn unbound() -> Self {
@@ -261,7 +261,7 @@ fn kept_refusal_tells_only_the_sender_once() {
     different["kept"] = json!(true);
     let reason = r.send(&different,"{", 409);
     assert!(reason.as_str().unwrap().contains("mark"));
-    assert_eq!(r.server.refused(&r.w.n.me).unwrap().reason, reason);
+    assert_eq!(r.server.command_refused(&r.w.n.me).unwrap().reason.text(), reason);
     assert_eq!(r.notices(1, agent, None), 0);
     h["kept"] = json!(true);
     let c = r.w.n.raw();
@@ -320,7 +320,7 @@ fn paused_or_out_of_order_never_decides() {
     let b = r.w.n.b;
     let reason = r.send(&r.head(2), &r.post(), 409);
     assert!(reason.as_str().unwrap().contains("gap"));
-    assert_eq!(r.server.refused(&r.w.n.me).unwrap().reason, reason);
+    assert_eq!(r.server.command_refused(&r.w.n.me).unwrap().reason.text(), reason);
     b.write(|u| {
         let m = projects::machine(b, crate::store::Sqlite::view(u), &node::mid(node::B))?.unwrap();
         Ok::<_, Fault>(access::ahead(b, u, &m,"older.start","ahead".into()))
@@ -364,7 +364,7 @@ fn disconnected_copy_cannot_take_a_newer_answer_or_overwrite_success() {
         assert_eq!(rx.recv().unwrap(), if late { 409 } else { 200 });
         if late {
             assert_eq!(r.state(), (2, 2, 2));
-            assert!(r.server.refused(&r.w.n.me).is_none(), "a delayed copy is not a gap");
+            assert!(r.server.command_refused(&r.w.n.me).is_none(), "a delayed copy is not a gap");
         } else {
             assert_eq!(r.send(&h, &post, 200), answer);
             assert_eq!(r.state(), (1, 1, 1));
@@ -485,3 +485,5 @@ fn unwritable_attachment_directory_leaves_no_decision() {
 
 mod entries;
 mod machine;
+
+mod registration;

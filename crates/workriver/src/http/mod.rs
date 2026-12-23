@@ -186,7 +186,7 @@ pub fn router(entry: Arc<Entry>, runtime: Arc<dyn Attach>) -> Router {
 }
 
 pub(crate) fn data_router(entry: Arc<Entry>, link: Arc<crate::link::server::Server>) -> Router {
-    routes(projects::harnesses(link.clone()).merge(reads(queries()).layer(axum::Extension(link))), entry)
+    routes(projects::harnesses(link.clone()).merge(reads(queries())), entry).layer(axum::Extension(link))
 }
 
 pub(crate) fn commands(entry: Arc<Entry>) -> Router {

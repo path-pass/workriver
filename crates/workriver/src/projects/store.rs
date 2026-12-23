@@ -84,6 +84,9 @@ pub struct Machine {
     pub state: MachineState,
     pub command_table: Option<String>,
     pub service_start: Option<String>,
+    /// Added or cut off at this time on the data service. None while bound.
+    pub heard_at: Option<std::time::SystemTime>,
+    pub version: Option<String>,
 }
 
 /// The size of a to-do or an intent (decision 130): shown, and read by no rule.

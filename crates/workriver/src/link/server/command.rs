@@ -2,7 +2,6 @@
 //! Only this entry builds the request extension. Nothing from the outer
 //! request's headers except the content type reaches the business router.
 use std::sync::{Arc, OnceLock};
-use std::time::SystemTime;
 
 use axum::{Json, body::{Body, Bytes, to_bytes}, extract::{Request, State},
     http::{StatusCode as S, header::CONTENT_TYPE}, response::{IntoResponse, Response}};
@@ -36,7 +35,7 @@ enum Stop {
     Wait,
     Identity(&'static str),
     Late(String),
-    Order(String),
+    Order(access::Why),
 }
 
 impl From<Fault> for Stop {
@@ -100,8 +99,9 @@ pub(super) async fn receive(State(server): State<Arc<Server>>, req: Request) -> 
             Err(Stop::Identity(why)) => (S::UNAUTHORIZED, why).into_response(),
             Err(Stop::Late(reason)) => (S::CONFLICT, reason).into_response(),
             Err(Stop::Order(reason)) => {
-                server.refused.lock().unwrap().insert(machine, super::Refusal { at: SystemTime::now(), reason: reason.clone() });
-                (S::CONFLICT, reason).into_response()
+                let text = reason.to_string();
+                server.note(&server.command_refused, machine, reason);
+                (S::CONFLICT, text).into_response()
             }
         };
         #[cfg(feature = "stand-in")]
@@ -124,11 +124,11 @@ impl Kept {
         let seq = h.seq;
         if seq < last { return Err(Stop::Late(format!("command {seq} is older than {last}"))) }
         if seq == last {
-            if mark.as_ref() != Some(&h.mark) { return Err(Stop::Order(format!("another mark for command {seq}"))) }
+            if mark.as_ref() != Some(&h.mark) { return Err(Stop::Order(access::Why::new("link.command_mark", format!("another mark for command {seq}")).with("n", &seq))) }
             let original = serde_json::from_str(&answer.ok_or(Stop::Wait)?).map_err(|_| Stop::Wait)?;
             return Ok((a, Some(original)))
         }
-        if seq != last + 1 { return Err(Stop::Order(format!("command gap from {last} to {seq}"))) }
+        if seq != last + 1 { return Err(Stop::Order(access::Why::new("link.command_gap", format!("command gap from {last} to {seq}")).with("last", &last).with("n", &seq))) }
         Ok((a, None))
     }
 

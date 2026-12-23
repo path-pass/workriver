@@ -67,6 +67,7 @@ impl Client {
         }).await?.map_err(anyhow::Error::msg)?;
         let opening = Opening {
             machine: self.machine.to_string(),
+            version: Some(env!("CARGO_PKG_VERSION").into()),
             start: self.start.clone(),
             command_table,
             remaining: remaining.iter().map(|(agent, n)| (agent.to_string(), *n)).collect(),

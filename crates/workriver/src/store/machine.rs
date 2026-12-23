@@ -465,7 +465,7 @@ mod tests {
                 assert_eq!((seq, &cmd), (2, &request(&cmd.agent, 2)));
                 let db = Sqlite::open_main(p).unwrap();
                 let id = MachineId::parse(&std::env::var("COMMAND_MACHINE").unwrap()).unwrap();
-                db.write(|u| projects::open_machine(&db, u, &id, &mode, "second", false)).unwrap();
+                db.write(|u| projects::open_machine(&db, u, &id, &mode, "second", None, false)).unwrap();
                 assert_eq!(db.read(|v| projects::last_command(&db, v, &id)).unwrap(),
                     (1, Some(command_mark(&record, 1)), Some("recorded".into())));
                 db.write(|u| projects::record_command(&db, u, &id, seq, &mark, "refused")).unwrap();
@@ -509,7 +509,7 @@ mod tests {
             assert!(record.owed().unwrap().is_empty());
             let db = Sqlite::open_main(p).unwrap();
             projects::local_machine(&db, &id, "local").unwrap();
-            db.write(|u| projects::open_machine(&db, u, &id, &table, "first", false)).unwrap();
+            db.write(|u| projects::open_machine(&db, u, &id, &table, "first", None, false)).unwrap();
             assert_eq!(record.keep(&request(&agent, 1)).unwrap(), 1);
             other("held");
             let (_, mark, _) = record.pending().unwrap().unwrap();

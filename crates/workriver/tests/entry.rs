@@ -1350,7 +1350,8 @@ fn each_part_by_its_row_for_four_callers() {
         if m.status == 200 {
             let m = m.json();
             let this = m["items"].as_array().unwrap().iter().find(|x| x["id"] == json!(fx.w.n.me.as_str())).cloned().expect("this machine");
-            let mut expected = BTreeSet::from(["harnesses", "id", "name", "state"].map(String::from));
+            assert_eq!(m.get("socket").is_some(), token == user, "{who}");
+            let mut expected = BTreeSet::from(["harnesses", "id", "name", "state", "version", "connected", "ever_connected", "heard_at_ms"].map(String::from));
             if token == user {
                 expected.insert("sign_in".to_string());
             }
@@ -3798,6 +3799,7 @@ fn a_machine_s_sign_ins_are_the_user_s_alone() {
     for (who, token) in [("manager", &fx.manager), ("teamlead", &fx.teamlead), ("worker", &fx.worker), ("another intent's worker", &fx.other_worker)] {
         let m = ok(get(s.port, "/api/machines", token));
         let this = m["items"].as_array().unwrap().iter().find(|m| m["id"] == json!(fx.w.n.me.as_str())).unwrap().clone();
+        assert!(m.get("socket").is_none(), "{who} read the socket");
         assert!(this.get("sign_in").is_none(), "{who} read: {this}");
     }
 }
@@ -5235,3 +5237,6 @@ fn every_read_of_messages_carries_their_files() {
 mod cli;
 #[path = "entry/command_inventory.rs"]
 mod command_inventory;
+
+#[path = "entry/registration.rs"]
+mod registration;

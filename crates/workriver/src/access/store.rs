@@ -47,7 +47,6 @@ pub enum Change {
 
 #[derive(Clone)]
 pub struct Restart {
-    pub table: String,
     pub start: String,
     pub remaining: Vec<(String, Option<u32>)>,
 }

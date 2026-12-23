@@ -23,12 +23,13 @@ const harness = (name: string): Harness => ({
   seen_at_ms: 1, passed_version: null, check_result: null, check_summary: null, checked_at_ms: null, quota_seen_at_ms: null,
 })
 
+const disconnected = { version: null, heard_at_ms: 1, connected: false, ever_connected: false }
 const fleet = (local: string[] = [], away: string[] = ['claude']) => ({
-  this: 'here',
+  this: 'here', socket: '/data/api.sock',
   items: [
-    { id: 'away', name: 'server', state: 'active' as const, sign_in: [], harnesses: away.map(harness) },
-    { id: 'gone', name: 'old', state: 'removed' as const, sign_in: [], harnesses: [harness('retired')] },
-    { id: 'here', name: 'desk\u202e', state: 'active' as const, sign_in: [], harnesses: local.map(harness) },
+    { ...disconnected, id: 'away', name: 'server', state: 'active' as const, sign_in: [], harnesses: away.map(harness) },
+    { ...disconnected, id: 'gone', name: 'old', state: 'removed' as const, sign_in: [], harnesses: [harness('retired')] },
+    { ...disconnected, id: 'here', name: 'desk\u202e', state: 'active' as const, sign_in: [], harnesses: local.map(harness) },
   ],
 })
 

@@ -87,11 +87,11 @@ export const agentProcesses = (agent: string) => http().get<Processes>(`/api/age
 export const lineDiff = (line: string, way: { commit?: string; after?: string } = {}) => http().get<LineDiff>(withQuery(`/api/lines/${enc(line)}/diff`, way))
 export const lineWhole = (line: string, way: { commit?: string; reading: string; path: string }) => http().get<WholeFile>(withQuery(`/api/lines/${enc(line)}/whole`, way))
 
-/** The machines, as the user reads them (R18): each with its expired sign-ins. */
-export const machines = (): Promise<Omit<Machines, 'items'> & { items: UserMachine[] }> =>
+/** The user's R3 includes the data socket and each machine's expired sign-ins. */
+export const machines = (): Promise<Omit<Machines, 'items'> & { items: UserMachine[]; socket: string }> =>
   http()
     .get<Machines>('/api/machines')
-    .then(r => ({ ...r, items: r.items.map(m => ({ ...m, sign_in: sent(m.sign_in, 'sign_in') })) }))
+    .then(r => ({ ...r, socket: sent(r.socket, 'socket'), items: r.items.map(m => ({ ...m, sign_in: sent(m.sign_in, 'sign_in') })) }))
 
 /** A machine's agents' processes and leftovers, its output files, its sweeps not final, read from it now (R19, R13, R24). */
 export const machineProcesses = (machine: string) => http().get<MachineProcesses>(`/api/machines/${enc(machine)}/processes`)

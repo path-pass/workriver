@@ -180,7 +180,7 @@ process of the same account" ([runtime.md](runtime.md) 4.1).
   observation of a start** (section 5.2). Its heartbeat is the protocol's own ping and
   pong. At `/api/v1/machine` the request names the machine in `x-workriver-machine`.
   Its first text frame (M1) carries the same id, the identity of this start of the machine
-  service, its command table's identity, the starts of before whose sidecar it could not end
+  service, its version if supplied (display only), its command table's identity, the starts of before whose sidecar it could not end
   (section 5.3) and each agent's highest start acted on. Accepting a launch alone is no
   act. At M1 and on a launch report the data service checks for a missing agent
   or a higher start number (machines.md 7.3). Either pauses writes of work and
@@ -191,7 +191,8 @@ process of the same account" ([runtime.md](runtime.md) 4.1).
   upgrades wait for M1. To make room, the data service ends the oldest opening
   still waiting, whatever machine it names. M1 must arrive
   whole within 30 seconds of accept, even if pongs keep coming. Only a rejected
-  opening for a machine in the records leaves a refusal on that machine.
+  opening for an active registered machine leaves a refusal on its card,
+  kept apart from the last command order error (machines.md 3.3).
   Before a sidecar's local upgrade the machine service posts its token, the
   machine id and the local connection number to `/api/v1/sidecar`. A change
   of link during the check prevents the upgrade. The machine service ends
@@ -303,7 +304,7 @@ therefore either prevents the sign-in or ends the session it made.
 
 | What | Rule |
 |---|---|
-| The machine: id, name, `active` or `removed`, when it was last heard | Made by the user's act. Only an `active` machine is served |
+| The machine: id, name, `active` or `removed`, its version and connection time (machines.md 7.1) | Made by the user's act. Only an `active` machine is served |
 | The start of its machine service that was last handled | S8; section 5.3 |
 | How far its kept commands are applied, by table and `seq`, with the last command's mark and outcome | S3, S8, section 7 (L3) |
 | Per agent, how far its sidecar's notices are applied: the file's identity and a `seq` | S3; sidecar.md 3.5, with one position per agent |
@@ -786,6 +787,10 @@ output of every agent of every machine.
 - **Directories (L7).** One data directory is the default for everything. Two places can be
   set on their own: where the database is, and where repositories and their worktrees
   are. L1 accepts only the four fields above.
+- **Registering another machine (L4).** The user can copy `machine_id` and
+  `socket` together as JSON, using the socket path as configured. These are
+  two settings, not a credential or a complete configuration file. Nothing
+  starts on the other machine when the user registers it.
 - **Joining another computer** (machines.md 4). L7 extends the same reader.
   The machine service there needs its id from the page, the socket path and
   the always-on machine's ssh address. The name and port stay on the always-on

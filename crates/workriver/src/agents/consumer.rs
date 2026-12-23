@@ -1356,9 +1356,8 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         if access::pending_restarts(self.b).is_empty() { return Ok(()) }
         self.b.write(|unit| {
             for (id, r) in access::pending_restarts(self.b) {
-                if projects::open_machine(self.b, unit, &id, &r.table, &r.start, false)? {
-                    self.machine_opened(unit, &id, &r.remaining, None)?;
-                }
+                projects::resume_machine(self.b, unit, &id, r.start)?;
+                self.machine_opened(unit, &id, &r.remaining, None)?;
                 access::restart(self.b, unit, &id, None);
             }
             Ok(())

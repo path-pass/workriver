@@ -24,8 +24,8 @@ const manager: Agent = {
 }
 
 const machines: Machine[] = [
-  { id: 'south', name: 'Desk', state: 'active', harnesses: [] },
-  { id: 'north', name: 'Studio', state: 'active', harnesses: [] },
+  { id: 'south', name: 'Desk', state: 'active', version: null, connected: true, ever_connected: true, heard_at_ms: null, harnesses: [] },
+  { id: 'north', name: 'Studio', state: 'active', version: null, connected: false, ever_connected: true, heard_at_ms: 1, harnesses: [] },
 ]
 let current = manager
 vi.mock('../api/calls', () => ({

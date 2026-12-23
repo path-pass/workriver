@@ -366,7 +366,7 @@ fn register<B: ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, id: &MachineId, nam
     if b.machine(O, B::view(unit), id)?.is_some() {
         return Err(Error::Invalid(Why::new("projects.machine_registered", format!("machine {id} is registered already")).with("machine", &id)));
     }
-    let machine = Machine { id: id.clone(), name: name.to_string(), local, state: MachineState::Active, command_table: None, service_start: None };
+    let machine = Machine { id: id.clone(), name: name.to_string(), local, state: MachineState::Active, command_table: None, service_start: None, heard_at: Some(crate::ids::now()), version: None };
     b.insert_machine(O, unit, &machine)?;
     Ok(())
 }
@@ -382,6 +382,13 @@ pub fn local_machine<B: ProjectsStore>(b: &B, id: &MachineId, name: &str) -> Res
             .ok_or_else(|| refuse("machine_id is not registered as the local machine"))?;
         if !m.local { return Err(refuse("machine_id belongs to another machine")) }
         if m.name != name { return Err(refuse("machine_name differs from the registered local name")) }
+        let now = crate::ids::now();
+        for mut m in rows {
+            if m.state == MachineState::Active && m.heard_at.is_none() {
+                m.heard_at = Some(now);
+                b.update_machine(O, unit, &m)?;
+            }
+        }
         Ok(())
     })
 }
@@ -397,9 +404,9 @@ pub(crate) fn record_command<B: ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, id
 }
 
 /// M1 (machines.md 3.3). A first opening claims its command table for good,
-/// including after removal. A reconnect writes nothing.
+/// including after removal. Even a reconnect clears the cut time.
 /// Returns true only when a previously handled machine start changed.
-pub(crate) fn open_machine<B: ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, id: &MachineId, command_table: &str, start: &str, defer: bool) -> Result<bool, Error> {
+pub(crate) fn open_machine<B: ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, id: &MachineId, command_table: &str, start: &str, version: Option<&str>, defer: bool) -> Result<bool, Error> {
     let mut m = registered(b, B::view(unit), id)?;
     if let Some(known) = &m.command_table {
         if known != command_table {
@@ -411,11 +418,31 @@ pub(crate) fn open_machine<B: ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, id: 
         }
         m.command_table = Some(command_table.to_owned());
     }
-    if m.service_start.as_deref() == Some(start) { return Ok(false) }
-    if defer && m.service_start.is_some() { return Ok(true) }
-    let restarted = m.service_start.replace(start.to_owned()).is_some();
+    m.heard_at = None;
+    m.version = version.map(str::to_owned);
+    let restarted = m.service_start.as_deref().is_some_and(|last| last != start);
+    if !defer || !restarted { m.service_start = Some(start.to_owned()); }
     b.update_machine(O, unit, &m)?;
     Ok(restarted)
+}
+
+/// Finish a start deferred during a pause. The connection can have ended since.
+pub(crate) fn resume_machine<B: ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, id: &MachineId, start: String) -> Result<(), Error> {
+    let mut m = registered(b, B::view(unit), id)?;
+    m.service_start = Some(start);
+    b.update_machine(O, unit, &m)?;
+    Ok(())
+}
+
+pub(crate) fn disconnected<B: ProjectsStore + crate::access::AccessStore>(b: &B, id: &MachineId) -> Result<(), Error> {
+    crate::access::reaching(b, |unit| {
+        let mut m = found("machine", id, b.machine(O, B::view(unit), id)?)?;
+        if m.state == MachineState::Active {
+            m.heard_at = Some(crate::ids::now());
+            b.update_machine(O, unit, &m)?;
+        }
+        Ok(())
+    })
 }
 
 /// W7 `machine remove`: the user; the row stays, `removed`. `me` is the machine this service
