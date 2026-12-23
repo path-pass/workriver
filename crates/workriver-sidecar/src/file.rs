@@ -593,7 +593,12 @@ fn row_of(r: &rusqlite::Row) -> rusqlite::Result<Option<Row>> {
 /// A row's `generation, turn, kind, at` (columns 1 to 4), if each is of its type and range.
 /// A value read from a row already stepped fails only so, never for the read itself.
 fn header(r: &rusqlite::Row) -> Option<(u32, u32, String, String)> {
-    Some((r.get(1).ok()?, r.get(2).ok()?, r.get(3).ok()?, r.get(4).ok()?))
+    Some((start_number(r)?, r.get(2).ok()?, r.get(3).ok()?, r.get(4).ok()?))
+}
+
+/// Zero means the agent has never started.
+fn start_number(r: &rusqlite::Row) -> Option<u32> {
+    r.get(1).ok().filter(|g| *g > 0)
 }
 
 /// Where a page of rows starts (section 7).
@@ -653,14 +658,14 @@ pub enum Item {
     Large { seq: u64, generation: u32, turn: u32, kind: String, at: String, body: usize, raw: usize },
     /// A row whose header or body is not of its column's type or range: its place alone. It
     /// gives nothing, and a position goes past it (B3).
-    Unreadable { seq: u64 },
+    Unreadable { seq: u64, generation: Option<u32> },
 }
 
 impl Item {
     pub fn seq(&self) -> u64 {
         match self {
             Item::Row(r) => r.seq,
-            Item::Large { seq, .. } | Item::Unreadable { seq } => *seq,
+            Item::Large { seq, .. } | Item::Unreadable { seq, .. } => *seq,
         }
     }
 
@@ -761,7 +766,7 @@ impl Reader {
             }
             let seq = r.get::<_, i64>(0)? as u64;
             let Some((generation, turn, kind, at)) = header(r) else {
-                out.push(Item::Unreadable { seq });
+                out.push(Item::Unreadable { seq, generation: start_number(r) });
                 continue;
             };
             let body_len = r.get::<_, i64>(5)? as usize;
@@ -778,7 +783,7 @@ impl Reader {
             }
             bytes += size;
             let Ok(body) = r.get::<_, String>(7) else {
-                out.push(Item::Unreadable { seq });
+                out.push(Item::Unreadable { seq, generation: Some(generation) });
                 continue;
             };
             let raw = match r.get_ref(8)? {

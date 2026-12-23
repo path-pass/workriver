@@ -1602,7 +1602,7 @@ fn rows_of(r: &Rig, raw: bool) -> Vec<Row> {
         out.extend(page.into_iter().map(|i| match i {
             Item::Row(r) => r,
             Item::Large { .. } => panic!("a row too large for a page in a test"),
-            Item::Unreadable { seq } => panic!("row {seq} unreadable in a test"),
+            Item::Unreadable { seq, .. } => panic!("row {seq} unreadable in a test"),
         }));
     }
     out

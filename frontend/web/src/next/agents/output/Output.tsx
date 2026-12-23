@@ -85,13 +85,7 @@ export function Output({ agent, tasks, intentNo, nameOf, waiting, onWaiting, onM
 function List({ held, agent, onMessage, older }: { held: Held; agent: Agent; onMessage: (m: string) => void; older: (first: string) => void }) {
   const { t } = useAgentsText()
   const [opened] = useState(() => new Opened())
-  // Joining earlier deltas moves the displayed start of a reasoning block.
-  // Its open state belongs to the first row we saw of that same item.
-  const beginnings = useRef(new Map<string, number>())
-  const drawn = useMemo(() => blocks(held.items, held.newer === undefined, beginnings.current), [held.items, held.newer])
-  useEffect(() => {
-    for (const b of drawn) if (b.kind === 'thinking') beginnings.current.set(b.id, b.first)
-  }, [drawn])
+  const drawn = useMemo(() => blocks(held.items, held.newer === undefined), [held.items, held.newer])
   const visibleStart = useRef(0)
   const first = useFirst(drawn, visibleStart.current)
   const [scroller, setScroller] = useState<HTMLElement | null>(null)

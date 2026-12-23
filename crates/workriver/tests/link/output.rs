@@ -1470,6 +1470,31 @@ pub fn raw_source() {
     assert_eq!(copy.position(agent,&file,2).unwrap().parts,1);
     assert_eq!(copy.position(agent,&file,4).unwrap().seq,101);
 
+    // A bad body leaves its source intact. A bad start leaves only a
+    // position in the file, enough to page past but not to verify a row.
+    tx.execute("UPDATE event SET body=x'00' WHERE seq=2",[]).unwrap();
+    let page = get(&format!("raw=1&file={file}"));
+    assert_eq!(page.0,200,"unreadable body broke the page: {page:?}");
+    let items = &page.1["items"];
+    assert_eq!(items[0]["body"],2);
+    assert_eq!(items[1],json!({"file":file,"generation":2,"seq":2,"unreadable":true}));
+    assert_eq!(items[2]["body"],4);
+    let single = get(&format!("row=2&file={file}&generation=2"));
+    assert_eq!(single.0,200);
+    assert_eq!(single.1["item"],items[1]);
+    assert_eq!(get(&format!("row=2&file={file}&generation=1")).0,404);
+    tx.execute("UPDATE event SET generation='bad' WHERE seq=2",[]).unwrap();
+    let page = get(&format!("raw=1&file={file}&limit=3")).1;
+    assert_eq!(page["items"][0],json!({"file":file,"seq":2,"unreadable":true}));
+    assert_eq!(page["items"][1]["body"],4);
+    let prev = get(&format!("raw=1&file={file}&before={}",page["older"].as_str().unwrap())).1;
+    assert_eq!(prev["items"][0]["body"],2);
+    assert_eq!(get(&format!("row=2&file={file}&generation=2")).0,404);
+    assert_eq!(get("row=2").0,404);
+    // Zero means never started. It cannot identify an original either.
+    tx.execute("UPDATE event SET generation=0 WHERE seq=2",[]).unwrap();
+    assert_eq!(get("row=2").0,404);
+    assert_eq!(get(&format!("raw=1&file={file}")).1["items"][1],page["items"][0]);
 }
 
 pub fn approval_from_earlier_start() {

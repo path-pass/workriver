@@ -296,7 +296,14 @@ pub enum OutputItem {
         raw: Option<String>,
     },
     Large { file: String, seq: u64, generation: u32, turn: u32, kind: String, at: String, large: LargeSizes },
-    Unreadable { file: String, generation: u32, seq: u64, unreadable: bool },
+    Unreadable {
+        file: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        generation: Option<u32>,
+        seq: u64,
+        unreadable: bool,
+    },
 }
 
 /// The sizes of a row too large for a page: its body and its frame, in bytes.
@@ -323,7 +330,7 @@ impl From<&(agents::output::At,Item)> for OutputItem {
             Item::Large { seq, generation, turn, kind, at, body, raw } => {
                 OutputItem::Large { file, seq: *seq, generation: *generation, turn: *turn, kind: kind.clone(), at: at.clone(), large: LargeSizes { body: *body, raw: *raw } }
             }
-            Item::Unreadable { seq } => OutputItem::Unreadable { file, generation: key.generation, seq: *seq, unreadable: true },
+            Item::Unreadable { seq, .. } => OutputItem::Unreadable { file, generation: key.generation, seq: *seq, unreadable: true },
         }
     }
 }

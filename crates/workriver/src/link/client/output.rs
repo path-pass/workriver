@@ -174,7 +174,7 @@ impl Cursor {
         let mut through = page.through;
         for entry in page.items {
             rows.push(match entry {
-                Item::Unreadable { seq } => Row::Unreadable { seq },
+                Item::Unreadable { seq, .. } => Row::Unreadable { seq },
                 // A row begun under a smaller page limit may now fit whole.
                 // Keep the stored prefix and read the original bytes after it.
                 Item::Row(r) if parts > 0 => {

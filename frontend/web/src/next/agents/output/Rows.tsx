@@ -61,7 +61,7 @@ export function BlockRow({ b, opened, agent, onMessage }: { b: Block; opened?: O
       <FoldRow.Provider value={row}>
         {body}
         {/* Keyed by its row: a block whose last row changed offers that row's frame afresh. */}
-        {raw !== null && <Raw key={raw} agent={agent} file={b.file} generation={b.generation} seq={raw} />}
+        {raw !== null && b.generation !== undefined && <Raw key={raw} agent={agent} file={b.file} generation={b.generation} seq={raw} />}
       </FoldRow.Provider>
     </div>
   )

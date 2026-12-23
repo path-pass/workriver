@@ -380,7 +380,7 @@ fn an_earlier_start_already_being_sent_is_proved_by_its_last_page() {
 fn keys(items: &[(At,Item)]) -> Vec<(u32,u64)> {
     items.iter().map(|(key,item)| match item {
         Item::Row(r) => {
-            assert_eq!((r.generation,r.seq),(key.generation,key.seq));
+            assert_eq!((Some(r.generation),r.seq),(key.generation,key.seq));
             assert_eq!(r.body,json!([r.generation,r.seq]));
             (r.generation,r.seq)
         }
@@ -483,6 +483,25 @@ fn approval_from_earlier_start() {
     assert_eq!(ask.body,json!({"item":"same","source":1,"index":0}));
     assert_eq!(tool.unwrap().body,json!({"item":"same","source":1,"index":2}));
     assert!(h.out.request(&h.a,1,1,false).unwrap().unwrap().1.is_none());
+}
+
+#[test]
+fn one_history_writes_ahead_of_the_cursor_wait_for_the_next_batch() {
+    let h = History::new();
+    h.copy_rows(&h.file,1,0,1,2);
+    let end = h.read(Where::End,2);
+    h.copy_rows(&h.file,1,2,3,6);
+    let first = h.read(Where::After(end.upto),2);
+    let mut rows = keys(&first.items);
+    let mut next = first.newer.unwrap();
+    h.copy_rows(&h.file,1,6,7,8);
+    // Finish this batch, read the next, then confirm there is nothing left.
+    for _ in 0..3 {
+        let page = h.read(Where::After(next),2);
+        rows.extend(keys(&page.items));
+        next = page.upto;
+    }
+    assert_eq!(rows,[(1,3),(1,4),(1,5),(1,6),(1,7),(1,8)]);
 }
 
 #[test]

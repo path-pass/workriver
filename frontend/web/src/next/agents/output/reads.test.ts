@@ -22,8 +22,8 @@ function service() {
       asked.push(way)
       return new Promise<OutputPage>((resolve, reject) => waiting.push({ resolve, reject }))
     },
-    async answer(p: OutputPage | Error) {
-      const w = waiting.shift()!
+    async answer(p: OutputPage | Error, index = 0) {
+      const w = waiting.splice(index, 1)[0]!
       if (p instanceof Error) w.reject(p)
       else w.resolve(p)
       await new Promise(r => setTimeout(r, 0))
@@ -43,6 +43,37 @@ function reads(s: ReturnType<typeof service>) {
 }
 
 describe("an output's reads", () => {
+  it.each(['older', 'forward'])('fills only the loaded range when the %s reply arrives first', async first => {
+    const s = service()
+    const { r, seen, seqs, last } = reads(s)
+    const at = (generation: number, seq: number) => ({ ...row(seq), generation })
+    const opened = r.read(ALWAYS)
+    await s.answer(page([], { items: [at(3, 8)], older: 'o8', upto: 'u8' }))
+    await opened
+    const up = r.older('a/3/8')
+    const forward = r.read(ALWAYS)
+    // The older snapshot predates 2:7. The forward reply overlaps 2:6,
+    // fills 2:7 and includes 1:4 above a still unread page.
+    const older = page([], { items: [at(2, 6)], older: 'o6' })
+    const late = page([], { items: [at(1, 4), at(2, 6), at(2, 7)], upto: 'caught' })
+    if (first === 'forward') {
+      await s.answer(late, 1)
+      await s.answer(older)
+    } else {
+      await s.answer(older)
+      await s.answer(late)
+    }
+    await Promise.all([up, forward])
+    expect(seen.some(x => x.held?.items.some(item => item.seq === 4))).toBe(false)
+    expect(seqs()).toEqual([6, 7, 8])
+    expect(last().held?.upto).toBe('caught')
+    const rest = r.older('a/2/6')
+    await s.answer(page([], { items: [at(1, 4), at(1, 5)] }))
+    await rest
+    expect(seqs()).toEqual([4, 5, 6, 7, 8])
+    expect(s.asked).toEqual([{}, { before: 'o8' }, { after: 'u8' }, { before: 'o6' }])
+  })
+
   it('keeps the stop at the end through older pages, replacing it on a forward read', async () => {
     const s = service()
     const { r, last } = reads(s)

@@ -190,8 +190,8 @@ impl Output {
             let end: u64 = start.get(2)?;
             let mut edge = if forward { 0 } else { end };
             if let Some(a) = bound {
-                if generation == a.generation { edge = if forward { a.seq } else { a.seq.saturating_sub(1) } }
-                else if (generation < a.generation) == forward { continue }
+                if Some(generation) == a.generation { edge = if forward { a.seq } else { a.seq.saturating_sub(1) } }
+                else if (Some(generation) < a.generation) == forward { continue }
             }
             if seen.is_some() {
                 let Some(first) = changed.get(&generation) else { continue };
@@ -207,7 +207,7 @@ impl Output {
                 let seq = r.get(0)?;
                 let key = At::new(file.clone(),generation,seq);
                 if r.get(4)? {
-                    page.items.push((key,Item::Unreadable { seq }));
+                    page.items.push((key,Item::Unreadable { seq, generation: Some(generation) }));
                     continue
                 }
                 let (turn, kind, at) = (r.get(1)?, r.get(2)?, r.get(3)?);
@@ -679,7 +679,7 @@ mod tests {
         // A trailing frame advances the cursor without leaving a page of nothing.
         out.append(&a, "f", 2, &rows(13, 14, vec![])).unwrap();
         let page = out.page(&a, &Where::After(empty.upto), 3).unwrap();
-        assert!(matches!(page.items[0].1, Item::Unreadable { seq: 11 }));
+        assert!(matches!(page.items[0].1, Item::Unreadable { seq: 11, generation: Some(2) }));
         assert_eq!((page.items.len(), page.newer, page.upto.seq), (3, None, 14));
         assert_eq!(out.page(&a, &Where::End, 3).unwrap().older, None);
         let c = out.read.reader().unwrap();

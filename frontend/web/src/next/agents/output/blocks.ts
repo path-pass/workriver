@@ -10,7 +10,7 @@ type Large = Extract<OutputItem, { large: unknown }>
 export type OwnRow = Read & { kind: Exclude<OutputKind, 'message' | 'delta' | 'reasoning' | 'tool' | 'frame'> }
 
 /** An agent's text (a message, Markdown) or its thinking (folded): its deltas joined, or its whole row. */
-type Source = { file: string; generation: number; first: number }
+type Source = { file: string; generation: number }
 type Text = Source & { kind: 'text' | 'thinking'; id: string; from: number; text: string; raw: number | null }
 /** A start carries input, a result carries output. A result can arrive without a title. */
 type Tool = Source & {
@@ -26,10 +26,10 @@ export type Block = Source & (
   /** A row whose body is of another shape, of any kind: drawn as it came (wire.md 3). */
   | { kind: 'came'; from: number; row: OutputRow }
   | { kind: 'large'; from: number; row: Large }
-  | { kind: 'unreadable'; from: number })
+) | { kind: 'unreadable'; file: string; generation?: number; from: number }
 
-export const blockId = (b: Block): string => `${b.file}/${b.generation}/${b.first}/${'id' in b ? b.id : b.kind}`
-const source = (r: OutputItem): Source => ({ file: r.file, generation: r.generation, first: r.seq })
+export const blockId = (b: Block): string => 'id' in b ? b.id : `${b.file}/${b.generation}/${b.from}/${b.kind}`
+const source = (r: OutputRow | Large): Source => ({ file: r.file, generation: r.generation })
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 
@@ -37,7 +37,7 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 const turnOf = (x: Read) => `${x.file}/${x.generation}/${x.turn}`
 
 /** The blocks of `items` (all starts, oldest first). */
-export function blocks(items: OutputItem[], newest = true, beginnings?: ReadonlyMap<string, number>): Block[] {
+export function blocks(items: OutputItem[], newest = true): Block[] {
   const out: Block[] = []
   const thinking = new Map<string, Text>()
   const starts = new Map<string, Tool>()
@@ -61,16 +61,16 @@ export function blocks(items: OutputItem[], newest = true, beginnings?: Readonly
   })
   for (const row of items) {
     const from = row.seq
-    const at = source(row)
     // Rows are in generation order. A killed sidecar can leave its last turn without an end.
     if (generation !== row.generation) {
       flush()
       generation = row.generation
     }
     if ('unreadable' in row) {
-      out.push({ ...at, kind: 'unreadable', from })
+      out.push({ file: row.file, generation: row.generation, kind: 'unreadable', from })
       continue
     }
+    const at = source(row)
     if ('large' in row) {
       out.push({ ...at, kind: 'large', from, row })
       continue
@@ -97,7 +97,7 @@ export function blocks(items: OutputItem[], newest = true, beginnings?: Readonly
           case 'output':
           case 'message': {
             if (x.kind === 'message') {
-              out.push({ ...at, kind: 'text', id, first: live.get(id)?.block.first ?? from, from: live.get(id)?.block.from ?? from, text: piece, raw: from })
+              out.push({ ...at, kind: 'text', id, from: live.get(id)?.block.from ?? from, text: piece, raw: from })
               live.delete(id)
             } else {
               let b = live.get(id)?.block
@@ -112,7 +112,7 @@ export function blocks(items: OutputItem[], newest = true, beginnings?: Readonly
           case 'reasoning': {
             let b = thinking.get(id)
             if (!b) {
-              b = { ...at, first: beginnings?.get(id) ?? from, kind: 'thinking', id, from, text: '', raw: null }
+              b = { ...at, kind: 'thinking', id, from, text: '', raw: null }
               thinking.set(id, b)
               out.push(b)
             }
@@ -130,7 +130,6 @@ export function blocks(items: OutputItem[], newest = true, beginnings?: Readonly
       case 'tool': {
         const done = x.fields.phase === 'completed'
         const b = tool(x, key, done ? 'output' : 'input')
-        b.first = live.get(b.id)?.block.first ?? from
         b.text = live.get(b.id)?.block.text ?? ''
         live.delete(b.id)
         b.row = x

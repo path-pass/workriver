@@ -690,15 +690,26 @@ test.describe('older data', () => {
   })
 })
 
+async function showAgain(page: Page) {
+  await page.evaluate(() => {
+    for (const state of ['hidden', 'visible']) {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => state === 'hidden' })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+  })
+}
+
+const notes = (file: string, generation: number, from: number, count: number) =>
+  Array.from({ length: count }, (_, n) => ({
+    file, generation, seq: from + n, turn: 1, at: 'then', kind: 'notice',
+    body: { level: 'info', text: `notice ${file}-${generation}-${from + n}` },
+  }))
+
 test('one_history inserts late rows above the reader and opens each first row by its own source', async ({ page, d }) => {
   const i = await intentOf(d, 13)
   const w = (await i.live()).find(a => a.name === 'worker-1')!
   const path = `/api/agents/${w.id}/output`
-  const notes = (file: string, generation: number, from: number, count: number) =>
-    Array.from({ length: count }, (_, n) => ({
-      file, generation, seq: from + n, turn: 1, at: 'then', kind: 'notice',
-      body: { level: 'info', text: `notice ${file}-${generation}-${from + n}` },
-    }))
   const a = notes('aaa', 1, 1, 30)
   const b = notes('bbb', 2, 1, 80)
   const late = notes('aaa', 1, 31, 35)
@@ -738,13 +749,7 @@ test('one_history inserts late rows above the reader and opens each first row by
   }
   const before = await top()
   ready = true
-  await page.evaluate(() => {
-    for (const state of ['hidden', 'visible']) {
-      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
-      Object.defineProperty(document, 'hidden', { configurable: true, get: () => state === 'hidden' })
-      document.dispatchEvent(new Event('visibilitychange'))
-    }
-  })
+  await showAgain(page)
   await expect(list).toHaveAttribute('data-count', '145')
   expect(Math.abs(await top() - before)).toBeLessThanOrEqual(2)
   for (const [file, fraction] of [['bbb', 0.43], ['aaa', 0]] as const) {
@@ -755,4 +760,39 @@ test('one_history inserts late rows above the reader and opens each first row by
     await row.locator('[data-raw-ask]').click()
     await expect(row.locator('[data-raw]')).toHaveText(`notice ${file}-${file === 'aaa' ? 1 : 2}-1 original`)
   }
+})
+
+test('one_history leaves late rows above unread pages in place until the reader reaches them', async ({ page, d }) => {
+  const i = await intentOf(d, 13)
+  const w = (await i.live()).find(a => a.name === 'worker-1')!
+  const late = notes('a', 1, 61, 40)
+  const all = [...notes('a', 1, 1, 60), ...late, ...notes('b', 2, 1, 100), ...notes('c', 3, 1, 200)]
+  await page.route(url => url.pathname === `/api/agents/${w.id}/output`, async route => {
+    const q = new URL(route.request().url()).searchParams
+    if (q.has('after')) {
+      // The end marker makes receipt of this reply visible before we scroll.
+      const items = q.get('after') === 'first' ? late : []
+      await route.fulfill({ json: { items, upto: 'caught', stopped: 'source' } })
+    } else {
+      const end = Number(q.get('before') ?? all.length)
+      const start = end - 80
+      await route.fulfill({ json: { items: all.slice(start, end), older: start ? String(start) : undefined, upto: 'first' } })
+    }
+  })
+  await openAgents(page, d, i, w.id)
+  const list = output(page)
+  await expect(list.locator('[data-generation="3"][data-seq="200"]')).toBeVisible()
+  await showAgain(page)
+  await expect(list.locator('[data-output-stopped]')).toBeVisible()
+  // Start 1's 61-100 must not appear just above start 3's 121.
+  expect(await list.getAttribute('data-count')).toBe('80')
+  const scroller = list.locator('[data-virtuoso-scroller]')
+  await expect.poll(async () => {
+    await scroller.evaluate(e => {
+      e.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }))
+      e.scrollTop = 0
+    })
+    return list.locator('[data-generation="1"][data-seq="1"]').count()
+  }).toBe(1)
+  await expect(list).toHaveAttribute('data-count', '400')
 })

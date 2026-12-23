@@ -138,7 +138,7 @@ async fn output(State(e): State<Arc<Entry>>, called: Called, Path(agent): Path<S
                     if wanted.is_some() || !sources.is_empty() { return Err(output::unavailable().into()) }
                     return Err(Error::Missing(Why::new("output.no_row", format!("agent {agent}'s output has no row {seq}")).with("seq", &seq)).into())
                 };
-                let actual = (item.0.file.as_str(),item.0.generation);
+                let actual = (item.0.file.as_str(),item.0.generation.ok_or_else(output::unavailable)?);
                 if wanted.is_some_and(|w| w!=actual) { return Err(output::unavailable().into()) }
                 if sources.first().is_some_and(|(f,g)| (f.as_str(),*g)!=actual) { return Err(specify()) }
                 Output::Row(OutputRow { item: (&item).into() })

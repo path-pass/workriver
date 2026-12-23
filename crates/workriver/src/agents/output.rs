@@ -17,7 +17,8 @@ use crate::ids::{AgentId, MachineId};
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct At {
     pub file: String,
-    pub generation: u32,
+    /// Unknown only when paging a raw file past an unreadable start.
+    pub generation: Option<u32>,
     pub seq: u64,
     pub seen: Option<i64>,
     pub through: Option<i64>,
@@ -25,7 +26,7 @@ pub struct At {
 
 impl At {
     pub fn new(file: String, generation: u32, seq: u64) -> Self {
-        Self { file, generation, seq, ..Self::default() }
+        Self { file, generation: Some(generation), seq, ..Self::default() }
     }
 }
 
@@ -81,13 +82,13 @@ pub fn unavailable() -> Error {
     Error::Missing(Why::new("output.unavailable","The original file or row is no longer available."))
 }
 
-fn located(id: &str, item: Item) -> Result<(At,Item),Error> {
+fn located(id: &str, item: Item) -> (At,Item) {
     let generation = match &item {
-        Item::Row(r) => r.generation,
-        Item::Large { generation, .. } => *generation,
-        Item::Unreadable { .. } => return Err(unavailable()),
+        Item::Row(r) => Some(r.generation),
+        Item::Large { generation, .. } => Some(*generation),
+        Item::Unreadable { generation, .. } => *generation,
     };
-    Ok((At::new(id.into(),generation,item.seq()),item))
+    (At { file: id.into(), generation, seq: item.seq(), ..At::default() },item)
 }
 
 pub fn raw(data: &Path, agent: &AgentId, from: &Where, limit: usize, wanted: Option<&str>) -> Result<OutputPage, Error> {
@@ -98,10 +99,10 @@ pub fn raw(data: &Path, agent: &AgentId, from: &Where, limit: usize, wanted: Opt
     if wanted.is_some_and(|file| file != id) { return Err(unavailable()) }
     let (page, file_changed) = from.in_file(&id);
     let Got { items, through, head } = r.read(&Read { raw: true, ..Read::page(page, limit) }).map_err(|e| unreadable(agent, e))?;
-    let items = items.into_iter().map(|i| located(&id,i)).collect::<Result<Vec<_>,_>>()?;
+    let items = items.into_iter().map(|i| located(&id,i)).collect::<Vec<_>>();
     let mut upto = items.last().map(|(key,_)| key.clone()).unwrap_or_else(|| match from {
         Where::After(a) if a.file == id => a.clone(),
-        _ => At::new(id,0,0),
+        _ => At { file: id, ..At::default() },
     });
     let mut older = None;
     let mut newer = None;
@@ -121,7 +122,7 @@ pub fn row(data: &Path, agent: &AgentId, seq: u64) -> Result<Option<(At,Item)>, 
     let Some(r) = open(data, agent)? else { return Ok(None) };
     let id = r.file().map_err(|e| unreadable(agent, e))?;
     let got = r.read(&Read { raw: true, ..Read::page(file::Page::After(before), 1) }).map_err(|e| unreadable(agent, e))?;
-    got.items.into_iter().next().filter(|i| i.seq() == seq).map(|i| located(&id,i)).transpose()
+    Ok(got.items.into_iter().next().filter(|i| i.seq() == seq).map(|i| located(&id,i)))
 }
 
 /// `a` is read on this machine: its machine is this one, or it has none (a role's row never

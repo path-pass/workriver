@@ -36,13 +36,22 @@ export function before(h: Held, p: OutputPage): Held {
 
 /** A forward page, read on from `forward(h)`: may fill a gap between starts. */
 export function after(h: Held, p: OutputPage): Held {
-  return { ...h, items: order(h.items, p.items), upto: p.upto, newer: p.newer, stopped: p.stopped }
+  // Rows above an unread gap belong to a later read back from older.
+  const top = h.older === undefined ? undefined : h.items[0]
+  const items = top ? p.items.filter(r => inOrder(top, r) <= 0) : p.items
+  return { ...h, items: order(h.items, items), upto: p.upto, newer: p.newer, stopped: p.stopped }
 }
 
 export const rowKey = (r: OutputItem) => `${r.file}/${r.generation}/${r.seq}`
 
+function inOrder(x: OutputItem, y: OutputItem): number {
+  // Only a single-file raw page can have an unreadable start number.
+  if (x.generation === undefined || y.generation === undefined) return x.seq - y.seq
+  return x.generation - y.generation || x.seq - y.seq
+}
+
 function order(a: OutputItem[], b: OutputItem[]): OutputItem[] {
   const by = new Map<string, OutputItem>()
   for (const x of [...a, ...b]) by.set(rowKey(x), x)
-  return [...by.values()].sort((x, y) => x.generation - y.generation || x.seq - y.seq)
+  return [...by.values()].sort(inOrder)
 }
