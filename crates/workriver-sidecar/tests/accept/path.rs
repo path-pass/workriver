@@ -90,8 +90,6 @@ pub(super) fn run(
         let result = driver.walk(&scene, harness.name(), model, &mut record, &mut cards);
         record["approvals"] = json!(cards.receipts);
         report.summary["approval_count"] = json!(cards.receipts.len());
-        let (log, omitted) = api.log.lock().unwrap().case();
-        report.evidence.json("api.json", &json!({"exchanges":log,"omitted":omitted}));
         let mut manager_check = Err("INVALID missing manager output".to_owned());
         let mut count = 0;
         let mut refusals = vec![];

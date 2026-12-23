@@ -41,7 +41,7 @@ with tarfile.open(sys.argv[1]) as archive:
         .arg("-C").arg(root).status().unwrap().success());
     let bin = root.join("accept/bin");
     assert_eq!(fs::read(bin.join("workriver-next")).unwrap(), b"development");
-    assert_eq!(fs::read(root.join("accept/accept_prepare")).expect("missing preparation helper"), b"prepare");
+    assert!(!root.join("accept/accept_prepare").exists());
     assert!(!bin.join("accept_prepare").exists());
     assert_eq!(fs::read(bin.join("workriver")).expect("missing product binary"), b"product");
     assert_eq!(fs::read_to_string(bin.join("commit")).unwrap().trim(), commit);
@@ -74,23 +74,28 @@ fn a_different_commit_binary_or_launch_path_invalidates_the_product() {
 fn only_the_driver_gets_the_disposable_password() {
     let root = tempfile::tempdir().unwrap();
     let data = root.path().join("data");
-    fs::create_dir(&data).unwrap();
     let driver = data.join("driver");
-    let helper = |inventory: &str| {
+    let helper = |code: &str| {
         let mut cmd = Command::new("sh");
-        cmd.current_dir(&data).arg("-c").arg("echo \"$1\"").arg("prepare").arg(inventory);
+        cmd.current_dir(root.path()).arg("-c").arg(code);
         cmd
     };
     let mut pipe = Vec::new();
-    assert!(product::handoff(helper("no inventory"), &data, "codex", &mut pipe).is_err());
+    fs::create_dir(&data).unwrap();
+    assert!(product::handoff(helper("echo initialized"), &data, &mut pipe).is_err());
     assert!(pipe.is_empty());
-    let inventory = "prepared by the rig, not through the product's page: settings, local machine, codex program";
-    product::handoff(helper(inventory), &data, "codex", &mut pipe).unwrap();
+    fs::remove_dir(&data).unwrap();
+    product::handoff(helper("echo initialized"), &data, &mut pipe).unwrap();
     assert!(!driver.try_exists().unwrap());
     assert!(pipe.len() >= 15);
     let mut second = Vec::new();
-    product::handoff(helper(inventory), &data, "codex", &mut second).unwrap();
+    fs::remove_dir(&data).unwrap();
+    product::handoff(helper("echo initialized"), &data, &mut second).unwrap();
     assert!(pipe != second);
+    fs::remove_dir(&data).unwrap();
+    let mut failed = Vec::new();
+    assert!(product::handoff(helper("exit 1"), &data, &mut failed).is_err());
+    assert!(failed.is_empty());
 
 }
 
@@ -103,6 +108,9 @@ fn the_driver_checks_the_empty_scene_on_the_product() {
         "harnesses":[{"installed":true,"harness":"codex","path":"/test/program"}]}]});
     let ready = |session: &serde_json::Value, projects: &serde_json::Value, machines: &serde_json::Value| product::ready(session, projects, machines, "codex", Path::new("/test/program"));
     assert!(ready(&session, &projects, &machines));
+    let mut extra = machines.clone();
+    extra["items"][0]["harnesses"].as_array_mut().unwrap().push(json!({"harness":"claude","installed":true}));
+    assert!(!ready(&session, &projects, &extra));
     for (key, value) in [
         ("/session/user",json!(false)), ("/session/version",json!("another")),
         ("/session/machine/id",json!("another")), ("/projects/items",json!([{}])),
@@ -113,6 +121,32 @@ fn the_driver_checks_the_empty_scene_on_the_product() {
         let mut changed = json!({"session":session,"projects":projects,"machines":machines});
         *changed.pointer_mut(key).unwrap() = value;
         assert!(!ready(&changed["session"], &changed["projects"], &changed["machines"]), "{key}");
+    }
+}
+
+#[test]
+fn only_confirm_the_program_checked_on_this_machine() {
+    use serde_json::json;
+    let found = json!({"machine":"here","request":"r","programs":[
+        {"harness":"codex","path":"/cli","version":"1","reason":null}]});
+    for (answer, confirmed, pass) in [
+        ((200,found.clone()),json!("added"),true),
+        ((200,found.clone()),found.clone(),false),
+        ((503,json!({"code":"projects.no_answer"})),json!(null),false),
+        ((200,json!({"machine":"other","request":"r","programs":found["programs"]})),json!(null),false),
+        ((200,json!({"machine":"here","request":"r","programs":[{"harness":"codex","path":"/other","version":"1"}]})),json!(null),false),
+    ] {
+        let mut calls = vec![];
+        let result = product::add_harness("here","codex",Path::new("/cli"),|route, body| {
+            assert_eq!(route,"/api/machines/here/harnesses");
+            calls.push(body.clone());
+            Ok(if calls.len()==1 { answer.clone() } else { (200,confirmed.clone()) })
+        });
+        assert_eq!(result.is_ok(),pass);
+        if answer.0 == 503 { assert!(result.unwrap_err().contains("projects.no_answer")); }
+        let mut expected = vec![json!({"programs":[{"harness":"codex","path":"/cli"}]})];
+        if !confirmed.is_null() { expected.push(json!({"confirm":"r"})); }
+        assert_eq!(calls,expected);
     }
 }
 

@@ -1,7 +1,6 @@
 //! The three invocations by machine_port.py. Only the driver runs cases.
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
@@ -36,13 +35,10 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
     }
     if var("ACCEPT_CASES") != "cli_path" { broken("INVALID CLI case"); }
     if stage == "prepare" {
-        fs::DirBuilder::new().mode(0o700).create(&data).unwrap_or_else(|_| broken("INVALID expected a fresh run"));
-        let mut helper = Command::new(packed.parent().unwrap().join("accept_prepare"));
-        helper.args(["--ignored", "--exact", "initialise_round", "--nocapture"])
-            .env_clear().env("HOME", &root).env("TMPDIR", &root)
-            .env("ACCEPT_PRODUCT", &exe).env("ACCEPT_ROOT", &root).env("ACCEPT_DATA", &data)
-            .env("ACCEPT_PAGE_PORT", page.to_string()).env("ACCEPT_HARNESS", harness.name()).env("ACCEPT_BIN", bin);
-        return product::handoff(helper, &data, harness.name(), &mut std::io::stdout())
+        let mut init = Command::new(&exe);
+        init.args(["init", "--data"]).arg(&data).args(["--name", "here", "--page-port"]).arg(page.to_string())
+            .env_clear().env("HOME", &root).env("TMPDIR", &root);
+        return product::handoff(init, &data, &mut std::io::stdout())
             .unwrap_or_else(|e| broken(format!("INVALID {e}")));
     }
     let (mut env, _, home, config, _) = environment(&root, harness, live);
@@ -103,6 +99,9 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
     }));
     let outcome = (|| -> Result<(), Stop> {
         let session = api.try_read("/api/session")?;
+        let machine = session["machine"]["id"].as_str().ok_or("missing machine".to_owned())?;
+        let checked = product::add_harness(machine, harness.name(), bin, |route, body| api.try_post(route, body))?;
+        report.summary["harness_check"] = checked;
         if !product::ready(&session, &api.try_read("/api/projects")?, &api.try_read("/api/machines")?, harness.name(), bin) {
             return Err(Stop::Rig("unexpected initial records or product version".into()));
         }
@@ -111,6 +110,8 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
         }
         path::run(&api, &session, &root, harness, &model, (!live).then_some(stand_port), &mut report)
     })();
+    let (log, omitted) = api.log.lock().unwrap().case();
+    report.evidence.json("api.json", &json!({"exchanges":log,"omitted":omitted}));
     let shutdown = server.stop();
     if let Err(why) = &shutdown { report.summary["stop_error"] = json!(why); }
     let outcome = outcome.and(shutdown.map_err(Stop::Rig));

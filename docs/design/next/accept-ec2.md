@@ -561,11 +561,15 @@ IPv4 and IPv6, since the role can read the secret store. The rehearsal checks th
 certificate for `create`. The earlier rounds keep their original network.
 
 The manager chose the bundle's own `workriver init` for the whole path.
-Preparation checks the run's empty data directory first, runs `init` with
-the page port above, then records the local machine and the one harness.
-It creates neither an account nor a session. An anonymous pipe carries
-a disposable password to the driver. Once the service starts, the driver sets it
-over the data socket and signs in through the page API. No driver file is made.
+Preparation creates an empty private directory and runs `init` with the
+page port above. The data service registers its own machine at start.
+An anonymous pipe carries a disposable password to the driver. The driver
+sets it over the data socket and signs in through the page API. As the
+user it submits the program path to `POST /api/machines/{id}/harnesses`
+and confirms the matching check by its request id. The machine checks
+the program again. The driver requires the page's `added` response and
+the one installed harness before it creates the project. The rig never
+writes to the database. No driver file is made.
 The product database holds the session bearer. The rig's user can read it, so
 the agents' tool commands can too. On success or failure the driver closes
 any remaining agents in order, manager first, then lead, then workers.
