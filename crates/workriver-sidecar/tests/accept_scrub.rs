@@ -197,6 +197,22 @@ mod api;
 mod report;
 
 #[test]
+fn an_already_connected_machine_needs_only_the_opening_event() {
+    use std::{cell::Cell, io::Cursor, time::Duration};
+
+    let stream = Cursor::new("event: stream\ndata: {\"stream\":\"first\",\"build\":\"test\"}\n\n");
+    let read = Cell::new(false);
+    let result = api::when_connected("here", Ok(stream), || Duration::ZERO, |_| {
+        assert!(!read.replace(true), "read again without a change");
+        Ok(serde_json::json!({"items":[{"id":"here","connected":true}]}))
+    }, || {
+        assert!(read.get(), "added before the first read");
+        Ok("added")
+    });
+    assert_eq!(result.unwrap(), "added");
+}
+
+#[test]
 fn the_driver_adds_only_after_its_machine_shows_connected() {
     use serde_json::json;
     use std::{cell::Cell, io::Cursor, time::Duration};
