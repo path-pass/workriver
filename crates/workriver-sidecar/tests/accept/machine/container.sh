@@ -8,6 +8,8 @@
 #
 #   bash crates/workriver-sidecar/tests/accept/machine/container.sh BUNDLE_DIR [arm64|amd64] [signin|path-codex|path-claude]
 #
+# For a path rehearsal, set ACCEPT_REHEARSAL_OUT to a new directory outside
+# the checkout, or let the script create one under TMPDIR.
 # BUNDLE_DIR: bundle.sh's output (accept-bundle-<arch>.tar.gz and its .sha256). Prints each run's
 # verdict lines and exit, the time taken, and the container's peak memory (cgroup v2). Only when
 # both dry runs passed does it write the digest it proved (accept-bundle-<arch>.proved), which
@@ -53,9 +55,22 @@ if [ "$proof" = signin ]; then
   mv "$dir/accept-bundle-$arch.proved-signin.part" "$dir/accept-bundle-$arch.proved-signin"
   exit 0
 fi
+set --
+if [[ "$proof" == path-* ]]; then
+  out=${ACCEPT_REHEARSAL_OUT:-}
+  if [ -n "$out" ]; then
+    mkdir -m 0700 "$out"
+  else
+    out=$(mktemp -d "${TMPDIR:-/tmp}/$proof.XXXXXX")
+  fi
+  out=$(cd "$out" && pwd)
+  archive=accept-${proof#path-}-dry-container-$proof.tar.gz
+  set -- -v "$out:/export" -e ARCHIVE="$archive" -e OWNER="$(id -u)" -e GROUP="$(id -g)"
+fi
+code=0
 # seccomp=unconfined: Docker's default profile refuses the user namespace Codex's sandbox makes
 # (an EC2 instance has no such filter; setup.sh checks the namespace either way).
-docker run --rm --platform "linux/$arch" --cap-add NET_ADMIN --security-opt seccomp=unconfined --sysctl net.ipv6.conf.all.disable_ipv6=0 \
+docker run --rm --platform "linux/$arch" "$@" --cap-add NET_ADMIN --security-opt seccomp=unconfined --sysctl net.ipv6.conf.all.disable_ipv6=0 \
   --sysctl net.ipv6.conf.lo.disable_ipv6=0 -v "$dir:/bundle:ro" -e SHA="$sha" -e B="$b" -e "PROOF=$proof" \
   "$image" bash -euo pipefail -c '
     echo "$SHA  /bundle/$B" | sha256sum -c - >/dev/null
@@ -64,7 +79,13 @@ docker run --rm --platform "linux/$arch" --cap-add NET_ADMIN --security-opt secc
     if [[ "$PROOF" == path-* ]]; then
       bash /opt/accept/machine/setup.sh path
       h=${PROOF#path-}
-      ACCEPT_RUN_ID="container-$PROOF" bash /opt/accept/machine/run.sh dry "$h" cli_path | tee path.log
+      status=0
+      ACCEPT_RUN_ID="container-$PROOF" bash /opt/accept/machine/run.sh dry "$h" cli_path | tee path.log || status=$?
+      # Only the checked copy leaves, including on a failed or stopped run.
+      if [ -f "/var/lib/accept/evidence/$ARCHIVE" ]; then
+        install -m 0600 -o "$OWNER" -g "$GROUP" "/var/lib/accept/evidence/$ARCHIVE" "/export/$ARCHIVE"
+      fi
+      if [ "$status" != 0 ]; then exit "$status"; fi
       grep -qx "run: verdict cli_path PASS" path.log
       exit 0
     fi
@@ -81,7 +102,11 @@ docker run --rm --platform "linux/$arch" --cap-add NET_ADMIN --security-opt secc
     done
     echo "container: peak memory $(( $(cat /sys/fs/cgroup/memory.peak) / 1048576 )) MiB"
     exit $code
-  '
+  ' || code=$?
+if [[ "$proof" == path-* ]] && [ -f "$out/$archive" ]; then
+  echo "container: archive $out/$archive"
+fi
+if [ "$code" != 0 ]; then exit "$code"; fi
 echo "container: the dry runs passed in $(( $(date +%s) - started )) s"
 # An individual rehearsal does not certify the full bundle.
 if [[ "$proof" == path-* ]]; then exit 0; fi

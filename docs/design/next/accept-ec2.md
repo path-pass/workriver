@@ -626,6 +626,13 @@ configured default and to pass `--model` for the reviewer. The driver
 checks the model reported by all four sessions. The archive summary
 holds the prompt and approval counts.
 
+The manager chose to keep each checked rehearsal archive on the host,
+including a failure or a stop. For a path rehearsal set
+`ACCEPT_REHEARSAL_OUT` to a new directory outside the checkout. Its
+parent must exist. If unset, the script creates a temporary directory.
+It prints the archive path before returning the run status. The raw
+child log stays inside the container.
+
 The user asked for a direct API connection for Claude Code. For the whole
 path the manager chose ordinary DNS and outbound access for both harnesses.
 No broker, CONNECT proxy, host list, resolver change or listener exception

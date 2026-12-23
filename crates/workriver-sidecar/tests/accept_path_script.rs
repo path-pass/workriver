@@ -98,28 +98,57 @@ fn a_path_rehearsal_runs_only_the_selected_client_and_cannot_certify_the_old_bat
     fs::write(
         &docker,
         r#"#!/bin/bash
-set -eu
-for arg in "$@"; do source_text=$arg; case "$arg" in PROOF=*) export "$arg";; esac; done
+set -euo pipefail
+for arg in "$@"; do
+    source_text=$arg
+    case "$arg" in
+        PROOF=*|OWNER=*|GROUP=*|ARCHIVE=*) export "$arg";;
+        *:/export) export_dir=${arg%:/export};;
+    esac
+done
 export SHA=test B=bundle ACCEPT_RESOLVER=127.0.0.1
 sha256sum() { cat >/dev/null; }
 tar() { :; }
-bash() { echo "$@" >> "$PWD/actions"; echo 'run: verdict cli_path PASS'; }
+bash() {
+    echo "$@" >> "$PWD/actions"
+    if [[ "$1" == */run.sh ]]; then
+        echo checked > "$PWD/accept-$3-dry-$ACCEPT_RUN_ID.tar.gz"
+        if [ "$RESULT" = 7 ]; then echo 'run: stopped cli_path before verdict'; return 7; fi
+        echo 'run: verdict cli_path PASS'
+    fi
+}
+source_text=${source_text//\/var\/lib\/accept\/evidence/\$PWD}
+source_text=${source_text//\/export/\$export_dir}
 eval "$source_text"
 "#,
     )
     .unwrap();
     fs::set_permissions(&docker, fs::Permissions::from_mode(0o700)).unwrap();
     let machine = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/accept/machine");
-    for harness in ["codex", "claude"] {
+    for (harness, code) in [("codex", 0), ("claude", 7)] {
         fs::write(dir.join("actions"), "").unwrap();
-        let output = Command::new("bash")
-            .arg(machine.join("container.sh"))
+        let mut run = Command::new("bash");
+        let target = dir.join("chosen folder");
+        if code == 7 {
+            run.env("ACCEPT_REHEARSAL_OUT", &target);
+        }
+        let output = run.arg(machine.join("container.sh"))
+            .env("TMPDIR", dir)
+            .env("RESULT", code.to_string())
             .args([".", "arm64", &format!("path-{harness}")])
             .current_dir(dir)
             .env("PATH", format!("{}:/usr/bin:/bin", dir.display()))
             .output()
             .unwrap();
-        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        let log = String::from_utf8(output.stdout).unwrap();
+        let path = log.lines().find_map(|l| l.strip_prefix("container: archive ")).expect("missing archive path");
+        let archive = std::path::Path::new(path);
+        assert_eq!(fs::read_to_string(archive).unwrap(), "checked\n");
+        assert_eq!(archive.parent().unwrap().parent(), Some(dir));
+        if code == 7 {
+            assert_eq!(archive.parent(), Some(target.as_path()));
+        }
         let actions = fs::read_to_string(dir.join("actions")).unwrap();
         assert!(
             actions.contains("setup.sh path")
