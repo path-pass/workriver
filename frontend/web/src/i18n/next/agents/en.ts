@@ -139,6 +139,7 @@ const en = {
     closed: 'closed',
     launch: 'started {{harness}} {{version}} {{model}}',
     state: 'state: {{state}}',
+    model: 'model: {{model}}',
     other: 'a frame workriver has no kind for',
     turnStarted: 'turn {{turn}} started',
     turnEnded: 'turn {{turn}} ended: {{how}}',

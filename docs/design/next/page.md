@@ -739,15 +739,16 @@ the message's own place are how it shows.
   | `unusable`, `usable` | "quota used up" / "the harness's sign-in has expired", by the reason; "the harness can be used again" |
   | `notice` | A quiet line; amber where `level` says so |
   | `compacted` | "the harness compacted its context" |
-  | `stopped`, `closed`, `launch`, `state` | One quiet line each |
+  | `stopped`, `closed`, `launch` | One quiet line each |
+  | `state` | One quiet line: the state, or the model when it carries one (`runs_model`, the manager's decision) |
   | `other` | "a frame workriver has no kind for", folded, as text |
   | `frame` | Not drawn |
 
 - "The harness's own frame" on a row (decision 98) reads that row's `raw` **from the
   agent's machine**, and only while that machine can be reached; while it is cut off, "the
-  machine is cut off" ([services.md](services.md) 6.4, 8.2). It is shown as text; a delta
-  row has none (decision 99); a row of the sidecar's own (`launch`, `state`) has none either,
-  and says so. When the row leaves the view and unmounts, its raw frame is discarded.
+  machine is cut off" ([services.md](services.md) 6.4, 8.2). It is shown as text. A `delta`
+  row has none (decision 99). The sidecar's own rows have the harness frame they came from,
+  if any. When the row leaves the view and unmounts, its raw frame is discarded.
   On returning to the row, the reader can request the frame again.
 - **Every text of a row is the harness's and is drawn as text, never as markup** (the
   manager's decision C): an agent's `message` and `delta` text is Markdown, drawn by the page's
