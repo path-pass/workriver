@@ -247,8 +247,7 @@ fn the_requests_that_need_the_user_cost_the_same_whatever_the_agents_history() {
 /// (page.md 7.2; the code review of P6): in one intent, it runs as many statements for three
 /// gates, each on its line, and three workers, each doing a task, whose requests wait with an
 /// answer written, as for one. The reviewer's case: a read of a request's answers and their deliveries per
-/// request, of the task doing per agent, of the line per gate. The user has read the cards
-/// (each an unread message to the user, drawn by the messages' own builder, not these rows),
+/// request, of the task doing per agent, of the line per gate. The user has read the messages,
 /// and the unread list's own walk over the places, one per thread, is measured alone and
 /// left out.
 #[test]
@@ -287,7 +286,7 @@ fn needs_you_reads_its_rows_together_however_many() {
                     w.n.chat.unread_messages(v, &scope, workriver_chat::Within::Projects(open), None, 50).unwrap();
                 });
                 let n = all - walk;
-                assert!(needs.messages.items.is_empty(), "the cards are read");
+                assert!(needs.messages.items.is_empty(), "the messages are read");
                 let rows = (needs.gates.len(), needs.approvals.len(), needs.approvals.iter().filter(|a| a.task.is_some()).count(), needs.gates.iter().filter(|g| g.line.is_some()).count());
                 Ok::<_, Error>((n, rows))
             })
@@ -408,6 +407,24 @@ fn waiting_gate(w: &World, t: &Team) -> TaskId {
     w.pass();
     assert_eq!(task_now(w, &gate).state, TaskState::Waiting);
     gate
+}
+
+#[test]
+fn a_waiting_gate_counts_once_and_its_answer_clears_both_numbers() {
+    use workriver::views::needs;
+    let w = World::new();
+    let t = w.team("first");
+    let gate = waiting_gate(&w, &t);
+    let rows = || w.n.b.read(|v| {
+        let open = needs::open(w.n.b, v, &w.user)?;
+        let counts = needs::counts(w.n.b, v, w.n.chat, &w.user, &open)?;
+        let list = needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)?;
+        let gates = list.gates.into_iter().map(|g| g.task.id).collect::<Vec<_>>();
+        Ok::<_, Error>((counts.of_project(&w.project), counts.of_intent(&t.intent), gates, list.messages.items.len()))
+    }).unwrap();
+    let waiting = rows();
+    answer_gate(&w, &w.user, &gate, Verdict::Pass).unwrap();
+    assert_eq!((waiting, rows()), ((1, 1, vec![gate], 0), (0, 0, vec![], 0)));
 }
 
 /// What the writes of gate answers left: the rows, and the messages about `gate` in its thread

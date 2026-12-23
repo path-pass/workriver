@@ -1208,7 +1208,7 @@ fn a_hello_of_the_same_file_writes_no_position() {
     assert!(t.looks.of(&x, t.agent(&x).generation).file_older);
     let refusal = |id| {
         let w = &t.k.w;
-        let parts = w.n.b.read(|v| workriver::views::agent(w.n.b, v, &w.user, &t.looks, t.clock.get(), id)).unwrap();
+        let parts = w.n.b.read(|v| workriver::views::agent(w.n.b, v, &w.user, &w.n.me, &t.looks, t.clock.get(), id)).unwrap();
         serde_json::to_value(workriver::http::wire::agents::Agent::from(&parts)).unwrap()["file_refusal"].clone()
     };
     assert_eq!(refusal(&x), "older");

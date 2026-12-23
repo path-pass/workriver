@@ -7,9 +7,9 @@ import * as calls from '../api/calls'
 import { notRead, type Receipt } from '../api/client'
 import { useLive } from '../api/useLive'
 import { FailedRead, Placeholder } from '../app/frames'
-import type { Intent, Machine, Model, Project } from '../api/wire'
+import type { Intent, Machine, Model, Project, Size } from '../api/wire'
 import { go } from '../app/route'
-import { ActDialog, Choice, Field, ModelField, harnessNames } from './forms'
+import { ActDialog, Choice, Field, ModelField, SizeField, harnessNames } from './forms'
 import { useProjectsText } from './text'
 import type { Act } from './words'
 
@@ -65,13 +65,13 @@ export function AddProject({ open, onOpenChange }: { open: boolean; onOpenChange
   )
 }
 
-/** W8: a new intent in the project (title, goal, the teamlead's harness and model). */
+/** W8: a new intent in the project (title, goal, size, the teamlead's harness and model). */
 export function NewIntent({ open, onOpenChange, project, machines }: { open: boolean; onOpenChange: (o: boolean) => void; project: Project; machines: Machine[] }) {
   const { t } = useProjectsText()
   const [title, setTitle] = useState('')
   const [goal, setGoal] = useState('')
   const [lead, setLead] = useState<Model>(project.lead)
-  // absent-part: the size of a new intent, S/M/L or none (W8, A6)
+  const [size, setSize] = useState<Size | null>(null)
   return (
     <ActDialog
       open={open}
@@ -80,12 +80,13 @@ export function NewIntent({ open, onOpenChange, project, machines }: { open: boo
       submit={t('w8.submit')}
       disabled={!title.trim() || !goal.trim()}
       onSubmit={async () => {
-        const id = intentOf(await calls.addIntent(project.id, { title: title.trim(), goal: goal.trim(), lead }))
+        const id = intentOf(await calls.addIntent(project.id, { title: title.trim(), goal: goal.trim(), size, lead }))
         if (id) go({ kind: 'intent', project: project.id, intent: id })
       }}
     >
       <Field label={t('form.title')} value={title} onChange={setTitle} required />
       <Field label={t('form.goal')} value={goal} onChange={setGoal} lines={4} required />
+      <SizeField value={size} onChange={setSize} />
       <ModelField label={t('form.lead')} value={lead} onChange={setLead} harnesses={harnessNames(machines)} />
     </ActDialog>
   )
@@ -100,6 +101,7 @@ export function IntentAct({ act, onClose, intent, machines, here }: { here: stri
   }
   const [title, setTitle] = useState(act === 'edit' ? intent.title : '')
   const [goal, setGoal] = useState(act === 'edit' ? intent.goal : '')
+  const [size, setSize] = useState(intent.size)
   const [brief, setBrief] = useState(intent.brief ?? '')
   const [lead, setLead] = useState<Model>(intent.lead)
   const [note, setNote] = useState('')
@@ -109,11 +111,11 @@ export function IntentAct({ act, onClose, intent, machines, here }: { here: stri
   const common = { open, onOpenChange }
   switch (act) {
     case 'edit':
-      // absent-part: an intent's size in its edit (W9, A6)
       return (
-        <ActDialog {...common} title={t('w9.title', { name })} submit={t('form.save')} disabled={!title.trim() || !goal.trim()} onSubmit={() => calls.editIntent(intent.id, { title: title.trim(), goal: goal.trim(), brief })}>
+        <ActDialog {...common} title={t('w9.title', { name })} submit={t('form.save')} disabled={!title.trim() || !goal.trim()} onSubmit={() => calls.editIntent(intent.id, { title: title.trim(), goal: goal.trim(), size, brief })}>
           <Field label={t('form.title')} value={title} onChange={setTitle} required />
           <Field label={t('form.goal')} value={goal} onChange={setGoal} lines={4} required />
+          <SizeField value={size} onChange={setSize} />
           <Field label={t('form.brief')} value={brief} onChange={setBrief} lines={4} />
         </ActDialog>
       )
@@ -139,7 +141,7 @@ export function IntentAct({ act, onClose, intent, machines, here }: { here: stri
         </ActDialog>
       )
     }
-    case 'startAgain':
+    case 'start_again':
       // W13 asks nothing: the row's own button (IntentRow), in place.
       return null
     case 'abandon':

@@ -204,7 +204,7 @@ const runningLeadTest = startedTeamlead(13, running)
 runningLeadTest("W13 on a teamlead's line: start again where its row offers it; the service's refusal in place", async ({ page, d, started: { i, lead } }) => {
   await page.route('**/api/agents?*', r =>
     rewrite(r, body => {
-      for (const a of body.items) if (a.id === lead.id) Object.assign(a, { state: 'stopped', start_error: 'made up', situation: { row: 'stopped' } })
+      for (const a of body.items) if (a.id === lead.id) Object.assign(a, { state: 'stopped', start_again: true, start_error: 'made up', situation: { row: 'stopped' } })
     }),
   )
   await openAgents(page, d, i)

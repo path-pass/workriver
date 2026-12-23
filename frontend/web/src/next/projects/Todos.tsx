@@ -18,7 +18,7 @@ import { useLive } from '../api/useLive'
 import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
 import { go } from '../app/route'
 import { useAgents } from '../chat/agents'
-import { Choice, Field } from './forms'
+import { Field, SizeField } from './forms'
 import { useProjectsText } from './text'
 import { addedBy, moveTodo, stepTodo, type Move } from './roadmap'
 
@@ -246,23 +246,19 @@ function Folded({ text }: { text: string }) {
   )
 }
 
-const SIZES = ['S', 'M', 'L'] as const
-type SizeChoice = Size | 'none'
-
 /** Add a to-do (W18 `todo add`), or edit one in place (`todo edit`): title, text, size. */
 function TodoForm({ project, todo, onDone }: { project: string; todo?: Todo; onDone: () => void }) {
   const { t } = useProjectsText()
   const act = useAct()
   const [title, setTitle] = useState(todo?.title ?? '')
   const [text, setText] = useState(todo?.text ?? '')
-  const [size, setSize] = useState<SizeChoice>(todo?.size ?? 'none')
+  const [size, setSize] = useState<Size | null>(todo?.size ?? null)
   const first = useRef<HTMLDivElement>(null)
   useEffect(() => first.current?.querySelector<HTMLElement>('input')?.focus(), [])
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (!title.trim()) return
-    const s = size === 'none' ? null : size
-    const ok = await act.run(() => (todo ? calls.editTodo(todo.id, { title: title.trim(), text, size: s }) : calls.addTodo(project, { title: title.trim(), text, size: s })))
+    const ok = await act.run(() => (todo ? calls.editTodo(todo.id, { title: title.trim(), text, size }) : calls.addTodo(project, { title: title.trim(), text, size })))
     if (ok) onDone()
   }
   return (
@@ -271,7 +267,7 @@ function TodoForm({ project, todo, onDone }: { project: string; todo?: Todo; onD
         <Field label={t('todos.title')} value={title} onChange={setTitle} required />
       </div>
       <Field label={t('todos.text')} value={text} onChange={setText} lines={3} />
-      <Choice<SizeChoice> label={t('todos.size')} value={size} onChange={setSize} options={[...SIZES.map(s => ({ value: s, label: s })), { value: 'none' as const, label: t('todos.noSize') }]} />
+      <SizeField value={size} onChange={setSize} />
       {act.error !== null && <RefusalLine error={act.error} />}
       <div className="flex justify-end gap-2">
         <Button type="button" size="sm" variant="ghost" onClick={onDone}>

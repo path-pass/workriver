@@ -136,6 +136,12 @@ fn main() {
     owner::register(args.get(1).is_some_and(|a| a == "--case"));
     let code = match args.get(1).map(String::as_str) {
         Some("--fake-harness") => {
+            // The case can hold the first launch before the harness answers its adapter.
+            if let Some(end) = std::env::var_os("FAKE_END") {
+                let end = Path::new(&end);
+                let hold = end.with_file_name("hold-start");
+                Fixture.until("release of the harness", End::Released, || (end.exists() || !hold.exists()).then_some(()));
+            }
             // A harness that makes a file and a directory in its working directory, as a
             // harness does in the user's project, when the case asks for it there.
             if Path::new("make-here").is_file() {
@@ -1130,6 +1136,29 @@ impl Case {
         node::fixture_user(self.b()).unwrap().expose().to_string()
     }
 
+    fn delegate(&self, user: &str) {
+        self.ok("POST", &format!("/api/intents/{}/delegate", self.names.intent), user, Some(json!({"machine": node::mid(node::A).as_str()})));
+    }
+
+    /// Hold the harness before it can say it is up. The launch's own deadline still applies.
+    fn delegate_held(&self, user: &str) -> PathBuf {
+        let hold = self.data.join("hold-start");
+        std::fs::write(&hold, "").unwrap();
+        self.delegate(user);
+        let lead = &self.names.lead;
+        self.starting(lead, 1, |_| harness_of(&self.dir(lead)).is_some());
+        hold
+    }
+
+    fn intent_line(&self, user: &str, ended: bool) -> serde_json::Value {
+        let project = &self.users.as_ref().unwrap().project;
+        let list = if ended { "intents?state=ended" } else { "sidebar" };
+        let reply = self.ok("GET", &format!("/api/projects/{project}/{list}"), user, None);
+        let line = &reply["items"][0];
+        assert_eq!(line["id"], self.names.intent.as_str(), "{reply}");
+        line.clone()
+    }
+
     /// The intent's team as the user reads it.
     fn team(&self) -> workriver::work::Team {
         let user = self.n.user_of();
@@ -1884,14 +1913,19 @@ fn x1_delegated() {
     assert_eq!(access::authenticate(c.b(), &user).unwrap().bound(), &access::Bound::Session);
     c.settle();
     assert_eq!(c.spy.spawns_of(&lead), 0, "a draft starts nothing");
-    c.ok("POST", &format!("/api/intents/{id}/delegate"), &user, Some(json!({"machine": node::mid(node::A).as_str()})));
+    let draft = c.intent_line(&user, false);
+    let hold = c.delegate_held(&user);
+    let waiting = c.intent_line(&user, false);
+    std::fs::remove_file(hold).unwrap();
     c.up(&lead, 1);
     c.until("W12's notice was its first turn", End::Input, || c.given_delegated().then_some(()));
     assert_eq!((c.spy.spawns_of(&lead), c.team().state), (1, workriver::work::TeamState::Working));
+    let working = c.intent_line(&user, false);
     let g = c.agent(&lead).generation;
     let by = close_deadline();
     c.ok("POST", &format!("/api/agents/{lead}/close"), &user, Some(json!({"generation": g})));
     c.until("the teamlead closed", End::By(by), || (c.state(&lead) == AgentState::Closed).then_some(()));
+    let closed = c.intent_line(&user, false);
     let again = c.ok("POST", &format!("/api/intents/{id}/start-again"), &user, None);
     assert_eq!(again["start_try"], json!(1), "{again}");
     c.up(&lead, g + 1);
@@ -1900,19 +1934,100 @@ fn x1_delegated() {
     assert_eq!(c.told("This intent is delegated to you."), 1);
     assert!(c.given_delegated(), "expected just one delegation prompt across both starts");
     assert_eq!((c.spy.spawns_of(&lead), team.state, team.tried), (2, workriver::work::TeamState::Working, 1), "one start for the one request");
+    assert_eq!([&draft, &waiting, &working, &closed].map(|l| l["shown"]["word"].clone()),
+        ["draft", "waiting_to_start", "under_way", "teamlead_closed"]);
+    assert_eq!(closed["shown"]["by"]["kind"], "user");
+    assert!(closed["acts"].as_array().unwrap().contains(&json!("start_again")));
+}
+
+fn x1_lost() {
+    let c = Case::draft();
+    let (lead, id, user) = (c.names.lead.clone(), c.names.intent.clone(), c.user_token());
+    c.delegate(&user);
+    c.up(&lead, 1);
+    let g = c.agent(&lead).generation;
+    // The lost lead is alive, so X10 cannot replace it. While frozen it cannot
+    // account for the close either, and the two reads need no race with it.
+    c.freeze_until_lost(&lead, g);
+    let lost = c.intent_line(&user, false);
+    let agent = c.ok("GET", &format!("/api/agents/{lead}"), &user, None);
+    let (status, why) = c.http("POST", &format!("/api/intents/{id}/start-again"), &user, None);
+    assert_eq!(status, 422, "{why}");
+    assert_eq!(why["refused"]["code"], "work.teamlead_not_ended");
+    c.ok("POST", &format!("/api/agents/{lead}/close"), &user, Some(json!({"generation": g})));
+    let closing = c.intent_line(&user, false);
+    let by = reconnect_deadline() + workriver_sidecar::host::ending::CLOSE_ALL;
+    thaw(&c.dir(&lead), g);
+    c.closed(&lead, g, End::By(by));
+    assert_eq!([&lost["shown"]["word"], &closing["shown"]["word"]], ["stuck", "close_in_progress"]);
+    assert_eq!(lost["shown"]["lead"], "lost");
+    assert!(!lost["acts"].as_array().unwrap().contains(&json!("start_again")));
+    assert_eq!(agent["agent"]["start_again"], false);
+    assert!(closing["acts"].as_array().unwrap().contains(&json!("start_again")));
+}
+
+/// The harness exits before it says it is up. The first failure is the team's,
+/// a failed restart of a working team leaves the lead stopped.
+fn x1_failed_start() {
+    let c = Case::draft();
+    let (lead, id, user) = (&c.names.lead, &c.names.intent, c.user_token());
+    let hold = c.delegate_held(&user);
+    let down = c.dir(lead).join("down");
+    let by = c.launch_deadline(&c.data, lead, 1);
+    std::fs::write(&down, "").unwrap();
+    std::fs::remove_file(&hold).unwrap();
+    let failed = c.until("the first launch failed", End::By(by), || c.in_state(lead, AgentState::Stopped));
+    let first = c.intent_line(&user, false);
+    std::fs::remove_file(&down).unwrap();
+    c.ok("POST", &format!("/api/intents/{id}/start-again"), &user, None);
+    c.up(lead, 2);
+    let by = close_deadline();
+    c.ok("POST", &format!("/api/agents/{lead}/close"), &user, Some(json!({"generation": 2})));
+    c.closed(lead, 2, End::By(by));
+    std::fs::write(&hold, "").unwrap();
+    std::fs::write(&down, "").unwrap();
+    c.ok("POST", &format!("/api/intents/{id}/start-again"), &user, None);
+    let by = c.launch_deadline(&c.data, lead, 3);
+    std::fs::remove_file(hold).unwrap();
+    let stopped = c.until("the restart failed", End::By(by), || c.in_state(lead, AgentState::Stopped));
+    let last = c.intent_line(&user, false);
+    assert_eq!([&first["shown"]["word"], &last["shown"]["word"]], ["start_failed", "stuck"]);
+    assert_eq!(last["shown"]["lead"], "stopped");
+    for (line, agent) in [(first, failed), (last, stopped)] {
+        assert_eq!(line["shown"]["reason"], agent.start_error.unwrap());
+        assert!(line["acts"].as_array().unwrap().contains(&json!("start_again")));
+    }
+}
+
+fn x1_quota() {
+    let c = Case::draft();
+    let (lead, id, user) = (&c.names.lead, &c.names.intent, c.user_token());
+    c.delegate(&user);
+    c.up(lead, 1);
+    c.ok("POST", "/api/chat/post", &user, Some(json!({"place":format!("intent:{id}"), "to":"teamlead", "text":"quota"})));
+    c.until("the quota report", End::Input, || (c.agent(lead).unusable_reason.as_deref() == Some("quota")).then_some(()));
+    let agent = c.ok("GET", &format!("/api/agents/{lead}"), &user, None);
+    let row = c.intent_line(&user, false);
+    assert_eq!(row["shown"]["word"], "waiting_for_quota", "{row}");
+    assert_eq!(row["shown"]["since_ms"].as_u64().unwrap(), agent["agent"]["unusable_since_ms"]);
 }
 
 /// X2 through the product: the user abandons the intent through the HTTP API; the pass stops
 /// its team and closes its teamlead and its worker, each once, by workriver.
 fn x2_abandoned() {
-    let c = Case::new();
+    let mut c = Case::draft();
+    let user = c.user_token();
+    c.delegate(&user);
+    c.up(&c.names.lead, 1);
+    c.start_x();
     let (lead, x, id) = (c.names.lead.clone(), c.x(), c.names.intent.clone());
     let by = close_deadline();
-    c.ok("POST", &format!("/api/intents/{id}/abandon"), &c.user_token(), None);
+    c.ok("POST", &format!("/api/intents/{id}/abandon"), &user, None);
     c.until("the teamlead and the worker closed", End::By(by), || (c.state(&lead) == AgentState::Closed && c.state(&x) == AgentState::Closed).then_some(()));
     c.settle();
     assert_eq!(c.team().state, workriver::work::TeamState::Stopped);
     assert_eq!((c.closes_by_workriver(&lead), c.closes_by_workriver(&x)), (1, 1));
+    assert_eq!(c.intent_line(&user, true)["shown"]["word"], "abandoned");
 }
 
 /// X17 and X3 through the product, by the routes the agents' commands use: the teamlead adds
@@ -1920,9 +2035,12 @@ fn x2_abandoned() {
 /// and it is under "needs you". The user passes it; the teamlead finishes the team; once its
 /// turn is over the pass closes it (workriver's own close) and tells the manager, once.
 fn x17_x3_gate_and_finish() {
-    let c = Case::lead(Opts::default());
+    let c = Case::draft();
     let (lead, id) = (c.names.lead.clone(), c.names.intent.clone());
-    let (user, tl) = (c.user_token(), c.agent_token(&lead));
+    let user = c.user_token();
+    c.delegate(&user);
+    c.up(&lead, 1);
+    let tl = c.agent_token(&lead);
     c.until("W12's notice was its first turn", End::Input, || c.given_delegated().then_some(()));
     let task_id = |v: serde_json::Value| v["task"]["id"].as_str().unwrap_or_else(|| panic!("{v}")).to_string();
     let work = task_id(c.ok("POST", &format!("/api/intents/{id}/tasks"), &tl, Some(json!({"kind": "implement", "title": "build it", "text": "build it"}))));
@@ -1934,6 +2052,7 @@ fn x17_x3_gate_and_finish() {
     c.until("the gate waits", End::Input, || (c.task_state(&gate) == workriver::work::TaskState::Waiting).then_some(()));
     let needs = c.ok("GET", "/api/needs", &user, None);
     assert!(needs.to_string().contains(&gate), "the gate is under needs you: {needs}");
+    let waiting = c.intent_line(&user, false);
     assert_eq!(c.count(&format!("SELECT count(*) FROM message WHERE record_kind = 'gate' AND record_id = '{gate}'")), 1);
     c.ok("POST", &format!("/api/tasks/{gate}/answer"), &user, Some(json!({"result": "pass"})));
     assert_eq!(c.told("The team is closed: the intent can be done."), 0);
@@ -1947,7 +2066,12 @@ fn x17_x3_gate_and_finish() {
     assert_eq!(to, "manager");
     assert_eq!(c.told("This intent is delegated to you."), 1);
     assert_eq!(c.told("The user answered the gate: pass."), 1);
+    let finished = c.intent_line(&user, false);
     c.ok("POST", &format!("/api/intents/{id}/done"), &user, None);
+    let done = c.intent_line(&user, true);
+    assert_eq!([&waiting["shown"]["word"], &finished["shown"]["word"], &done["shown"]["word"]], ["needs_you", "finished", "done"]);
+    assert!(finished["acts"].as_array().unwrap().contains(&json!("done")));
+    assert_eq!(done["acts"], json!([]));
 }
 
 /// E1: a message for a started agent.
@@ -6004,6 +6128,9 @@ const CASES: &[(&str, fn())] = &[
     ("old_scope", old::scope),
     ("old_held", old::held),
     ("old_surviving", old::surviving),
+    ("x1_lost", x1_lost),
+    ("x1_failed_start", x1_failed_start),
+    ("x1_quota", x1_quota),
     ("exited_before_reaping", exited_before_reaping),
     ("sidecar_held_after_unlock", sidecar_held_after_unlock),
     ("sidecar_unreadable_fence_after_unlock", sidecar_unreadable_fence_after_unlock),

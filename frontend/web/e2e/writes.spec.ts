@@ -4,6 +4,25 @@
 import { act, choose, enter, expect, idleManager, launchTest, managersRestarted, pick, rewrite, row, test } from './fixtures'
 import { project, signIn } from './daemon'
 
+test('the left column draws the supplied words and offers only the supplied acts', async ({ page, d }) => {
+  await page.route('**/api/projects/*/sidebar', r =>
+    rewrite(r, body => {
+      for (const i of body.items) {
+        if (i.no === 13) Object.assign(i, { shown: { word: 'finished' }, acts: ['edit'] })
+        if (i.no === 14) Object.assign(i, { shown: { word: 'stuck', lead: 'lost', reason: null }, acts: [] })
+        if (i.no === 15) Object.assign(i, { shown: { word: 'needs_you' }, acts: [] })
+      }
+    }),
+  )
+  await enter(page, d, 'harbor')
+  await pick(page, 'i13')
+  await expect(row(page, 'i13')).toContainText('Finished, with the manager')
+  await expect(row(page, 'i13').locator('[data-act]')).toHaveCount(0)
+  await expect(row(page, 'i14')).toContainText('Stuck')
+  await expect(row(page, 'i15')).toContainText('Needs you')
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
 test('W1: add a project', async ({ page, d }) => {
   await signIn(page, d)
   await page.getByRole('button', { name: 'Add a project' }).first().click()
@@ -68,7 +87,7 @@ test("W6: start the manager again; the service's refusal is shown in place", asy
     u => /^\/api\/projects\/[^/]+$/.test(u.pathname),
     r =>
       rewrite(r, body => {
-        Object.assign(body.manager, { state: 'stopped', start_error: 'made up', situation: { row: 'stopped' } })
+        Object.assign(body.manager, { state: 'stopped', start_again: true, start_error: 'made up', situation: { row: 'stopped' } })
       }),
   )
   // Once the daemon starts a new generation, the service refuses another start.
@@ -136,13 +155,15 @@ test('W11: rank an intent by keys, in one write', async ({ page, d }) => {
 test('W12: delegate a draft to a machine', async ({ page, d }) => {
   await enter(page, d, 'harbor')
   await pick(page, 'i12')
-  // The state line offers it: a draft is waiting for it.
-  await row(page, 'i12').locator('[data-act="delegate"]').click()
+  await expect(page.locator('[data-not-delegated]').getByRole('button', { name: 'Delegate' })).toBeVisible()
+  await expect(row(page, 'i12').locator('[data-act="delegate"]')).toHaveCount(0)
+  await row(page, 'i12').getByRole('button', { name: 'Actions of i12' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Delegate…' }).click()
   const dialog = page.getByRole('dialog', { name: 'Delegate i12' })
   await choose(dialog, page, 'Machine', 'desk')
   await expect(dialog).toContainText('i12 starts on desk')
   await dialog.getByRole('button', { name: 'Delegate' }).click()
-  await expect(row(page, 'i12')).toContainText('Delegated')
+  await expect(row(page, 'i12')).not.toContainText('Draft')
   await expect(row(page, 'i12').locator('[data-machine]')).toHaveText('desk')
 })
 
@@ -156,7 +177,8 @@ test.describe('with a team whose start failed', () => {
   test("W13: start an intent's team again", async ({ page, d }) => {
     await enter(page, d, 'harbor')
     await pick(page, 'i14')
-    const own = row(page, 'i14').locator('[data-act="startAgain"]')
+    await expect(row(page, 'i14')).toContainText('Start failed: made-up: the worktree could not be made')
+    const own = row(page, 'i14').locator('[data-act="start_again"]')
     const answered = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/start-again'))
     await own.click()
     expect((await answered).status()).toBe(200)
@@ -206,12 +228,12 @@ test('W16: split an intent', async ({ page, d }) => {
 test("W17: mark an intent done; the service's refusal is shown in place", async ({ page, d }) => {
   // No team of the seed finishes with its intent still delegated: the page is told this one
   // finished, and the service refuses, as its records say otherwise.
-  await page.route('**/api/intents/*', r =>
-    r.request().method() !== 'GET'
-      ? r.continue()
-      : rewrite(r, body => {
-          if (body.intent?.no === 13 && body.team) body.team.state = 'finished'
-        }),
+  await page.route('**/api/projects/*/sidebar', r =>
+    rewrite(r, body => {
+      const item = body.items.find((i: { no: number }) => i.no === 13)
+      item.shown = { word: 'finished' }
+      item.acts = ['done']
+    }),
   )
   await enter(page, d, 'harbor')
   await pick(page, 'i13')

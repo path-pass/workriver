@@ -25,7 +25,7 @@ export function Manager({ project }: { project: string }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-manager="">
       <ul className="flex-none">
-        <AgentLine agent={m} machines={machines.data?.items} team={undefined} intentNo={0} tasks={[]} nameOf={nameOf} picked={false} onPick={() => {}} onWaiting={() => setWaiting(true)} onMessage={toMessage} />
+        <AgentLine agent={m} machines={machines.data?.items} intentNo={0} tasks={[]} nameOf={nameOf} picked={false} onPick={() => {}} onWaiting={() => setWaiting(true)} onMessage={toMessage} />
       </ul>
       <section className="min-h-0 flex-1">
         <Output key={m.id} agent={m} tasks={[]} intentNo={0} nameOf={nameOf} waiting={waiting} onWaiting={setWaiting} onMessage={toMessage} />

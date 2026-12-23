@@ -7,7 +7,7 @@
 // addition not there is absent, never made up, and never one read per row to make it up).
 import * as calls from '../api/calls'
 import { going, type Life } from '../api/live'
-import type { Agent, Intent, IntentOne, Machine, Project } from '../api/wire'
+import type { Agent, Intent, IntentLine, Machine, Project } from '../api/wire'
 
 /** Level one: the open projects, each with what its row draws. */
 export interface ProjectRow {
@@ -26,7 +26,7 @@ export interface ProjectRow {
 export interface ProjectLevel {
   project: Project
   manager: Agent
-  intents: Intent[]
+  intents: IntentLine[]
   machines: Machine[]
   /** This machine (the one that serves the page). */
   here: string
@@ -41,19 +41,12 @@ export async function projectLevel(id: string): Promise<ProjectLevel> {
   return { project, manager, intents: side.items, ended: side.ended, othersNeed: side.others_need, machines: m.items, here: m.this }
 }
 
-/** The intent picked on the left: its team, and its teamlead's line (read for this one only). */
-export interface PickedIntent {
-  parts: IntentOne
-  lead: Agent | null
-}
-
-/** A failed read of the teamlead fails the whole: the row shows the frame, never "no teamlead". */
-export async function pickedIntent(id: string, life: Life): Promise<PickedIntent> {
-  const parts = await calls.intent(id)
-  const leadId = parts.team?.lead ?? null
-  if (!leadId) return { parts, lead: null }
+/** Only the picked row reads its teamlead for the chip. */
+export async function pickedIntent(id: string, life: Life): Promise<Agent | null> {
+  const { team } = await calls.intent(id)
+  if (!team?.lead) return null
   going(life)
-  return { parts, lead: await calls.agent(leadId) }
+  return calls.agent(team.lead)
 }
 
 /** How far a chain of attempts is followed: an intent superseded more times than this is not. */
@@ -90,6 +83,5 @@ export async function presentAttempt(earlier: Intent, life: Life): Promise<Inten
   return present
 }
 
-// absent-part: an intent row's state in README 5.2's words, its team's and teamlead's state and its machine's connection (GET /api/projects/{id}/sidebar, R1 with R5, R12 and R3; page.md 14.1)
 // absent-part: a machine's trouble, "机器 · 1 台离线" (GET /api/machines, R3: connection and version; N5)
 // absent-part: tasks by name in go to, `i14#5` (GET /api/names, R4/R7; A3b)

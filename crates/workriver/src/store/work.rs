@@ -693,6 +693,10 @@ impl Port for Sqlite {
         one(n, "team")
     }
 
+    fn teams_of(&self, _: Own, view: &View<'_>, intents: &[IntentId]) -> Result<Vec<Team>, Fault> {
+        all(view, &format!("SELECT {TEAM_COLUMNS} FROM {TEAMS} WHERE t.intent_id IN (SELECT value FROM json_each(?1))"), [json(intents)], team_row, team)
+    }
+
     fn team(&self, _: Own, view: &View<'_>, intent: &IntentId, machine: &MachineId) -> Result<Option<Team>, Fault> {
         first(view, &format!("SELECT {TEAM_COLUMNS} FROM {TEAMS} WHERE t.intent_id = ?1 AND i.machine_id = ?2"), params![intent.as_str(), machine.as_str()], team_row, team)
     }

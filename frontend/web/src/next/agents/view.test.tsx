@@ -58,7 +58,7 @@ vi.mock('./output/Output', async () => {
 const a1: Agent = {
   id: 'a1', machine: 'm', project: 'p', intent: 'i', role: 'worker', name: 'worker-3', harness: 'codex', model: null, generation: 2, turn: 7,
   state: 'idle', state_since_ms: 1000, unusable_reason: null, unusable_since_ms: null, started_by: { kind: 'user' }, start_error: null,
-  runs_model: null, runs_version: null, closed_generation: null, blind: null, situation: { row: 'idle' },
+  runs_model: null, runs_version: null, closed_generation: null, blind: null, start_again: false, situation: { row: 'idle' },
 }
 
 let root: Root, host: HTMLDivElement
@@ -151,7 +151,9 @@ describe("the picked agent's line", () => {
 })
 
 describe("the agents view's reads", () => {
-  it('reads the agents on agents and deliveries notices, the tasks on work notices only', async () => {
+  it('reads start_again on agent, delivery and team changes, the tasks on work notices only', async ({ onTestFinished }) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => { vi.useRealTimers() })
     svc.live = [a1]
     svc.reads = { agents: 0, tasks: 0, closed: 0 }
     await act(async () =>
@@ -168,11 +170,10 @@ describe("the agents view's reads", () => {
     expect(svc.reads).toEqual({ agents: 1, tasks: 1, closed: 0 })
     // One notice at a time, each after the interval between two reads of a view (live.ts).
     for (const kind of ['agents', 'deliveries', 'work'] as const) {
-      await act(() => new Promise(r => setTimeout(r, 250)))
+      await act(async () => { await vi.runOnlyPendingTimersAsync() })
       await act(async () => live.notice({ kinds: [kind] }))
     }
-    await act(() => new Promise(r => setTimeout(r, 50)))
-    expect(svc.reads).toEqual({ agents: 3, tasks: 2, closed: 0 })
+    expect(svc.reads).toEqual({ agents: 4, tasks: 2, closed: 0 })
   })
 })
 

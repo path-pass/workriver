@@ -336,6 +336,7 @@ pub trait Port: Backend {
     /// Writes a team. Its machine is its intent's and is not written.
     fn insert_team(&self, own: Own, unit: &mut Self::Unit<'_>, team: &Team) -> Result<(), Fault>;
     fn update_team(&self, own: Own, unit: &mut Self::Unit<'_>, team: &Team) -> Result<(), Fault>;
+    fn teams_of(&self, own: Own, view: &Self::View<'_>, intents: &[IntentId]) -> Result<Vec<Team>, Fault>;
     /// The team of `intent`, if one is here and `intent` is delegated to `machine`.
     /// Needs: read in a unit, it cannot change before that unit commits (the fence).
     fn team(&self, own: Own, view: &Self::View<'_>, intent: &IntentId, machine: &MachineId) -> Result<Option<Team>, Fault>;

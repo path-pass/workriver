@@ -39,7 +39,7 @@ vi.mock('../api/calls', () => ({
 const dep: TaskRow = { id: 'dep', intent: 'i1', no: 3, line: 'l1', kind: 'implement', title: 'the schema', state: 'delivered', agent: null, blind: false, after: [] }
 const worker: Agent = {
   id: 'w', machine: 'm', project: 'p', intent: 'i1', role: 'worker', name: 'worker-3', harness: 'codex', model: null, generation: 1, turn: 0, state: 'working',
-  state_since_ms: 0, unusable_reason: null, unusable_since_ms: null, started_by: null, start_error: null, runs_model: null, runs_version: null, closed_generation: null, blind: null, situation: { row: 'idle' },
+  state_since_ms: 0, unusable_reason: null, unusable_since_ms: null, started_by: null, start_error: null, runs_model: null, runs_version: null, closed_generation: null, blind: null, start_again: false, situation: { row: 'idle' },
 }
 const detail = (o: Partial<TaskDetail> = {}): TaskDetail => ({
   id: 't5', intent: 'i1', no: 5, line: 'feat/offline', kind: 'review', title: '冲突提示', state: 'doing', agent: 'w', blind: true, after: ['dep'], text: 'x',

@@ -146,6 +146,11 @@ const USER_ORDER_LAST_ENDED: &str = concat!("SELECT ", columns!(), " FROM delive
 /// A close's rows of a start, the user's first.
 const CLOSES_OF: &str = concat!("SELECT ", columns!(), " FROM delivery INDEXED BY delivery_closes WHERE agent_id = ?1 AND generation = ?2 AND kind = 'close' ORDER BY by = 'human' DESC, no");
 
+/// Drive the same indexed search from the list of (agent, generation) pairs.
+const CLOSES_IN: &str = concat!("SELECT ", columns!(), " FROM json_each(?1) CROSS JOIN delivery INDEXED BY delivery_closes
+    WHERE agent_id = json_extract(value, '$[0]') AND generation = json_extract(value, '$[1]') AND kind = 'close'
+    ORDER BY by = 'human' DESC, no");
+
 /// The user's stops and closes of `agent` not ended, then the last that ended, by written
 /// number.
 fn user_orders(conn: &Connection, agent: &AgentId) -> Result<Vec<Delivery>, Fault> {
@@ -222,6 +227,11 @@ impl Port for Sqlite {
 
     fn closes_of(&self, _: Own, view: &View<'_>, agent: &AgentId, generation: u32) -> Result<Vec<Delivery>, Fault> {
         Ok(rows(view.conn(), CLOSES_OF, params![agent.as_str(), generation])?.into_iter().map(|t| t.row).collect())
+    }
+
+    fn closes_in(&self, _: Own, view: &View<'_>, starts: &[(AgentId, u32)]) -> Result<Vec<Delivery>, Fault> {
+        let list = serde_json::json!(starts).to_string();
+        Ok(rows(view.conn(), CLOSES_IN, params![list])?.into_iter().map(|t| t.row).collect())
     }
 
     fn user_orders(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Vec<Delivery>, Fault> {
@@ -319,7 +329,9 @@ mod tests {
         assert!(p.contains("SEARCH delivery USING INDEX delivery_open (agent_id=?)"), "{p}");
         let p = plan(USER_ORDER_LAST_ENDED);
         assert!(p.contains("SEARCH delivery USING INDEX delivery_user_orders (agent_id=?)") && !p.contains("TEMP B-TREE"), "{p}");
-        let p = plan(CLOSES_OF);
-        assert!(p.contains("SEARCH delivery USING INDEX delivery_closes (agent_id=? AND generation=?)"), "{p}");
+        for query in [CLOSES_OF, CLOSES_IN] {
+            let p = plan(query);
+            assert!(p.contains("SEARCH delivery USING INDEX delivery_closes (agent_id=? AND generation=?)"), "{p}");
+        }
     }
 }

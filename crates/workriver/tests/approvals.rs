@@ -51,8 +51,8 @@ fn a_request_stated_opens_one_row_with_its_card_and_its_settling_ends_it() {
     assert_eq!(r.len(), 1, "{r:?}");
     assert_eq!((r[0].0 as u64, r[0].1, r[0].2.as_str(), r[0].3.as_deref()), (seq, 1, "pending", None));
     let c = cards(&t);
-    assert_eq!(c.len(), 1, "one card, to the user");
-    assert_eq!((&c[0].0, c[0].2.as_deref()), (&r[0].4, Some("human")));
+    assert_eq!(c.len(), 1, "one card");
+    assert_eq!((&c[0].0, c[0].2.as_deref()), (&r[0].4, None));
     let id: String = t.k.w.n.raw().query_row("SELECT id FROM approval", [], |r| r.get(0)).unwrap();
     assert_eq!(c[0].1, id, "the card shows the request");
     let summary: String = t.k.w.n.raw().query_row("SELECT summary FROM approval WHERE id = ?1", [&id], |r| r.get(0)).unwrap();
@@ -232,6 +232,43 @@ fn needs(t: &T) -> workriver::views::needs::Needs {
     w.n.b.read(|v| workriver::views::needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)).unwrap()
 }
 
+/// Read the project's and intent's numbers and the two lists without marking anything read.
+fn counts_once(request: serde_json::Value) {
+    use workriver::views::needs;
+    let t = up();
+    let x = t.x();
+    started(&t, "h1");
+    let w = &t.k.w;
+    let rows = || w.n.b.read(|v| {
+        let open = needs::open(w.n.b, v, &w.user)?;
+        let counts = needs::counts(w.n.b, v, w.n.chat, &w.user, &open)?;
+        let list = needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)?;
+        Ok::<_, workriver::access::Error>((counts.of_project(&w.project), counts.of_intent(&t.crew.team.intent), list.approvals.len(), list.messages.items.len()))
+    }).unwrap();
+    assert_eq!(rows(), (0, 0, 0, 0));
+    t.line(&x, request);
+    let pending = rows();
+    t.line(&x, json!({"t": "resolved", "req": 7}));
+    t.no_failures();
+    assert_eq!((pending, rows()), ((1, 1, 1, 0), (0, 0, 0, 0)));
+}
+
+#[test]
+fn an_options_request_counts_once_until_settled() {
+    counts_once(json!({"t": "request", "req": 7, "turn": "h1", "kind": "command", "summary": "run it", "options": ["accept", "decline"]}));
+}
+
+#[test]
+fn a_form_counts_once_until_settled() {
+    let form = json!({"questions": [{"id": "q1", "text": "which?", "options": [{"label": "A"}, {"label": "B"}], "other": false}]});
+    counts_once(json!({"t": "request", "req": 7, "turn": "h1", "kind": "question", "summary": "asks", "form": form}));
+}
+
+#[test]
+fn a_denied_request_counts_once_until_settled() {
+    counts_once(json!({"t": "request", "req": 7, "turn": "h1", "kind": "denied", "summary": "retry it", "options": ["approve_retry"], "holds": false, "expires_ms": 60000}));
+}
+
 fn refused_pending(t: &T) {
     let team = &t.crew.team;
     let result = t.work.finish_team(&team.tl, &team.intent, "done");
@@ -387,6 +424,9 @@ fn w27_an_answer_to_a_request_that_ended_is_request_ended_and_its_notice_is_wher
     let notice_at = place("SELECT project_id, intent_id, thread_root FROM message WHERE record_kind = 'delivery_failed' AND record_id = ?1", thing.as_str());
     assert!(card_at.2.is_some(), "the card is in the task's thread");
     assert_eq!(notice_at, card_at, "the notice is posted where the card is, not where the agent is now");
+    let unread = needs(&t).messages.items;
+    assert_eq!(unread.len(), 1, "only the failure notice is a message to the user");
+    assert_eq!(unread[0].message.record.as_ref().unwrap().kind, "delivery_failed");
     t.no_failures();
 }
 

@@ -5,7 +5,7 @@
 // any row: what waits for it, the user's stops and closes, its previous run's leftovers.
 // Words are keys of the `next.agents` dictionary; a time value is milliseconds, written out
 // where it is drawn.
-import type { Agent, Machine, Order, TaskRow, TeamState } from '../api/wire'
+import type { Agent, Machine, Order, TaskRow } from '../api/wire'
 import type { Tone } from '../projects/words'
 
 export interface Words {
@@ -43,15 +43,11 @@ export interface Line {
 /** Who closed it, for row 6: the agent's name when an agent did. */
 export type NameOf = (agent: string) => string
 
-/** Whether a teamlead may be started again (W13): its team neither finished nor stopped. */
-const teamAllows = (team: TeamState | null | undefined) => team !== 'finished' && team !== 'stopped'
-
-/** The line of `a` (5.3's first table), its team's state for a teamlead's "start again" (the manager's needs none). */
-export function line(a: Agent, team: TeamState | null | undefined, nameOf: NameOf, machines?: Machine[]): Line {
+/** The service gives the state row and whether the caller may start the agent again. */
+export function line(a: Agent, nameOf: NameOf, machines?: Machine[]): Line {
   const s = a.situation
   const base = { note: null, closing: null }
-  // A teamlead's (W13) while its team allows it; the manager's (W6) on its own line, closed or stopped.
-  const startAgain = (): Act[] => ((a.role === 'teamlead' && teamAllows(team)) || a.role === 'manager' ? ['startAgain'] : [])
+  const restart: Act[] = a.start_again ? ['startAgain'] : []
   switch (s.row) {
     case 'close_unanswered':
       return { ...base, says: { key: 'row.closeUnanswered' }, tone: 'hold', acts: ['endIts'] }
@@ -68,10 +64,10 @@ export function line(a: Agent, team: TeamState | null | undefined, nameOf: NameO
         closing: a.orders?.find(o => o.kind === 'close') ?? null,
       }
     case 'closed_running':
-      return { ...base, says: { key: 'row.closedRunning', values: { count: s.running } }, tone: 'hold', acts: ['endThese'] }
+      return { ...base, says: { key: 'row.closedRunning', values: { count: s.running } }, tone: 'hold', acts: [...restart, 'endThese'] }
     case 'closed': {
       const note = a.role === 'worker' ? { key: 'note.staysClosed' } : null
-      const acts = a.role === 'worker' ? [] : startAgain()
+      const acts = restart
       if (s.by === null) return { ...base, says: null, tone: 'neutral', acts, note }
       const says =
         s.by.kind === 'user'
@@ -98,7 +94,7 @@ export function line(a: Agent, team: TeamState | null | undefined, nameOf: NameO
           ? { key: `row.${a.harness_error}`, values: { agent: a.name, machine: machines?.find(m => m.id === a.machine)?.name ?? a.machine!, harness: a.harness! } }
           : a.start_error ? { key: 'row.stoppedWhy', values: { why: a.start_error } } : { key: 'row.stopped' },
         tone: 'neutral',
-        acts: [...(a.role === 'worker' ? [] : startAgain()), 'close'],
+        acts: [...restart, 'close'],
         note: a.role === 'worker' ? { key: 'note.leadCanResume' } : null,
       }
     case 'blocked':

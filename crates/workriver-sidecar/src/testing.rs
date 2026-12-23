@@ -1263,7 +1263,8 @@ pub mod program {
     /// by the last word of its text:
     /// `quick` (a turn that ends at once), `reply` (one in which the model says something,
     /// then it ends), `hold` (a turn that runs until stopped), `slow` (one
-    /// that ends after 300 ms), `refuse` (an error reply), `gate` (a turn that ends, then it
+    /// that ends after 300 ms), `refuse` (an error reply), `quota` (no quota for this prompt),
+    /// `gate` (a turn that ends, then it
     /// reads nothing until the file `FAKE_GATE` holds a close begun, and logs how much then
     /// reaches it), `chatty` (it ignores TERM, keeps talking every 5 ms and outlives
     /// its input), `tool` (a command's item with its own process), `closein` (it closes its own
@@ -1426,6 +1427,7 @@ pub mod program {
                     let script = text.split_whitespace().rev().map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric())).find(|w| !w.is_empty()).unwrap_or_default();
                     match script {
                         "refuse" => say(json!({"t": "refused", "id": id, "error": "no"})),
+                        "quota" => say(json!({"t": "unusable", "id": id, "reason": "quota"})),
                         "hide" => {
                             // U4: the turn ends, then the harness becomes a program whose
                             // environment the system does not show (macOS `/bin/sh`, Linux not

@@ -55,7 +55,7 @@ async fn list(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -> 
     blocking(move || {
         let b = e.parts.b;
         let now = Instant::now();
-        let all = b.read(|v| views::agents(b, v, &called.caller, e.parts.agents.looks, now, &project, intent.as_ref(), closed))?;
+        let all = b.read(|v| views::agents(b, v, &called.caller, e.parts.me, e.parts.agents.looks, now, &project, intent.as_ref(), closed))?;
         Ok(axum::Json(Items::of(&all)))
     })
     .await
@@ -74,7 +74,7 @@ async fn one(State(e): State<Arc<Entry>>, called: Called, Path(agent): Path<Stri
     blocking(move || {
         let b = e.parts.b;
         let now = Instant::now();
-        let a = b.read(|v| views::agent(b, v, &called.caller, e.parts.agents.looks, now, &agent))?;
+        let a = b.read(|v| views::agent(b, v, &called.caller, e.parts.me, e.parts.agents.looks, now, &agent))?;
         Ok(axum::Json(AgentOne { agent: (&a).into() }))
     })
     .await

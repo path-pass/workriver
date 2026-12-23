@@ -121,9 +121,17 @@ it('a gate answered: no buttons; every answer, oldest first, with its receipt', 
   expect(card().querySelector('[data-verdicts]')).toBeNull()
   const answers = [...card().querySelectorAll('[data-answer]')].map(a => [a.getAttribute('data-answer'), a.textContent])
   expect(answers).toEqual([
-    ['confirmed', 'fail · the page is blank · took effect'],
+    ['confirmed', 'answered: fail · the page is blank'],
     ['not_accepted', 'pass · not accepted: answered by another answer'],
   ])
+})
+
+it('a confirmed pass reads answered: pass', async () => {
+  const pass = structuredClone(answered)
+  const a = pass.record!.task!.answers![0]!
+  Object.assign(a, { result: 'pass', text: null })
+  await draw(pass)
+  expect(card().querySelector('[data-answer="confirmed"]')?.textContent).toBe('answered: pass')
 })
 
 it('a gate whose predecessor was dropped says so and is still answerable', async () => {

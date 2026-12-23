@@ -9,7 +9,7 @@ import { hasText } from '@/i18n/next'
 import { CopyButton } from '@/ui/CopyButton'
 import { Tip } from '@/ui/Tip'
 import { Who } from '@/agents/Mark'
-import type { Agent, Machine, TaskRow, TeamState } from '../api/wire'
+import type { Agent, Machine, TaskRow } from '../api/wire'
 import { PICKED, TONE } from '../app/roles'
 import { useMinute } from '../lib/clock'
 import { held, line, orderWords, roleKey, STUCK_AFTER_MS, timed, unusable, waitingCount, type NameOf, type Words } from './line'
@@ -19,7 +19,6 @@ import { useAgentsText, useSince } from './text'
 export interface LineProps {
   agent: Agent
   machines?: Machine[]
-  team: TeamState | null | undefined
   /** The intent's number, for a task's name `i14#5`. */
   intentNo: number
   tasks: TaskRow[]
@@ -32,10 +31,10 @@ export interface LineProps {
   onMessage?: (message: string) => void
 }
 
-export function AgentLine({ agent: a, machines, team, intentNo, tasks, nameOf, picked, onPick, onWaiting, onMessage }: LineProps) {
+export function AgentLine({ agent: a, machines, intentNo, tasks, nameOf, picked, onPick, onWaiting, onMessage }: LineProps) {
   const { t, lang, when } = useAgentsText()
   const since = useSince()
-  const l = line(a, team, nameOf, machines)
+  const l = line(a, nameOf, machines)
   const fact = unusable(a)
   const h = held(a)
   const waiting = waitingCount(a)
