@@ -152,7 +152,7 @@ fn both_stores_reopen_readers_without_the_link_above_the_data_directory() {
     assert_eq!(parts.data, given.canonicalize().unwrap());
     std::fs::remove_file(alias).unwrap();
     let main = parts.b.read_handle().reader();
-    let output = parts.output.position(&workriver::ids::AgentId::parse(CASE_ID).unwrap(), "file");
+    let output = parts.output.position(&workriver::ids::AgentId::parse(CASE_ID).unwrap(), "file", 1);
     assert!(main.is_ok() && output.is_ok(), "main: {:?}, output: {:?}", main.err(), output.err());
 }
 
@@ -2034,8 +2034,9 @@ fn seeded_output_matches_each_local_file_except_one_unsent_history() {
         let agent = dir.file_name().unwrap().to_str().unwrap();
         let source = rusqlite::Connection::open_with_flags(dir.join("output.sqlite"), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         let file = workriver_sidecar::file::Reader::open(&dir.join("output.sqlite")).unwrap().file().unwrap();
-        let pos: Option<u64> = db.query_row("SELECT max(seq) FROM output_file WHERE agent_id=?1 AND file=?2", [agent,&file], |r| r.get(0)).unwrap();
         let launch = workriver_sidecar::launch::Launch::read(&dir).unwrap();
+        let pos: Option<u64> = db.query_row("SELECT max(seq) FROM output_file WHERE agent_id=?1 AND file=?2 AND generation=?3",
+            (agent,&file,launch.generation), |r| r.get(0)).unwrap();
         assert_eq!(launch.agent,agent);
         assert!(machine.query_row("SELECT may_have_run FROM beside JOIN action USING(id) WHERE agent=?1 AND generation=?2",
             (agent,launch.generation),|r|r.get::<_,bool>(0)).unwrap());

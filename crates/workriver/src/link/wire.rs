@@ -324,11 +324,14 @@ pub(super) struct Processes {
 #[serde(deny_unknown_fields)]
 pub(super) struct Output {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub compare: Option<Vec<(AgentId,String,u64)>>,
+    pub compare: Option<Vec<(AgentId,String,u32,u64)>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
+    // Required on every single request. A comparison carries one per item instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generation: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page: Option<Batch>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -362,7 +365,7 @@ pub(super) enum Batch {
 }
 
 impl Batch {
-    pub fn checked(self) -> Result<Page, String> {
+    pub fn checked(self, start: u32) -> Result<Page, String> {
         use workriver_sidecar::file::{FRAME, PAGE_BYTES, PAGE_ROWS};
         let rows = match &self {
             Self::Rows { rows, .. } => rows.as_slice(),
@@ -371,7 +374,8 @@ impl Batch {
         if rows.len() > PAGE_ROWS { return Err(format!("more than {PAGE_ROWS} rows")) }
         let mut bytes = 0;
         for row in rows {
-            if let Row::Event { seq, kind, at, item, body, .. } = row {
+            if let Row::Event { seq, generation, kind, at, item, body, .. } = row {
+                if *generation != start { return Err(format!("output row {seq} belongs to another start")) }
                 if kind == FRAME { return Err("a frame stays on its machine".into()) }
                 for (name, value) in [("kind", kind.as_str()), ("at", at.as_str()), ("item", item.as_deref().unwrap_or(""))] {
                     if value.len() > FIELD_BYTES {

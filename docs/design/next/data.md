@@ -495,27 +495,31 @@ macOS both use `fullfsync` and `checkpoint_fullfsync` in service and for latency
 measurements. The off half of the cost comparison in machines.md 11, item 12
 changes both settings on that same writer and checks them before each commit.
 Test fixtures and seed writes omit the two flushes (machines.md 3.3).
-The machine schedules sending as in services.md 8.1. The page reads the file
-with the highest `no` and only through its committed `seq`, in one snapshot.
-For a split row the list sums the byte lengths of the parts. It fetches no
-body above the page limit.
+The machine schedules sending as in services.md 8.1. In one snapshot the
+reader takes the file of the highest generation received and walks its
+starts in generation order, up to each start's own committed `seq`. A late
+page of an earlier start cannot change which file is current. For a split
+row the list sums the byte lengths of its parts and fetches no body above
+the page limit.
 
-For the line the user chose on 2026-12-16, the data service keeps only
-the last reason per agent in memory. Nothing is written
-to either file for a refusal or a source read failure (services.md 8.1).
+The data service keeps stop reasons in memory by agent, file and generation.
+A source that could not identify its file has a reason by agent and generation
+alone. The one line the user chose on 2026-12-16 shows the latest outstanding
+reason (services.md 8.1). No refusal or source error writes either file.
 
-**`output_file`** — key: `agent_id`, `file` (the identity of a file of the agent).
-`no` INTEGER counts from one per agent, in the order the data service first received
-a page from each file. Later pages keep that number. `seq` INTEGER is the last source
-row passed (`through`), even on a page of frames with no content to store. A new
-file starts at zero. A page must start after the stored position.
+**`output_file`** — key: `agent_id`, `file` (the file's identity), `generation`
+INTEGER (the agent's start). The manager approved changing this pre-cutover
+schema in place, without migration or a file arrival number. `seq` INTEGER
+is the last source row passed (`through`), even on a page of frames with no
+content to store. Each start begins at zero and keeps the source row numbers.
+A page must start at its own stored position.
 A malformed page (backwards bounds, a row outside them or a misplaced piece)
 is rejected without changing the rows or position. On a replay
 or a gap the writer returns the current position without inserting anything.
 Otherwise it commits the page and its position together before returning the
 new position. A failed read or write returns an error.
 
-**`output`** — key: `agent_id`, `file`, `seq`, `part` INTEGER. One row of the agent's
+**`output`** — key: `agent_id`, `file`, `generation`, `seq`, `part` INTEGER. One row of the agent's
 file, as its machine service sent it: the `event` row without `raw` ([sidecar.md](sidecar.md)
 section 4.1: the start's `generation`, `turn`, `kind`, `at`, `body`). A row sent in pieces
 is stored as its pieces, numbered from 1. A whole row is part 0. A row that
@@ -528,7 +532,9 @@ to leave this column null unless the identifier is text of at most 1,024
 bytes. The body is kept in full and the position advances as usual.
 In version 1 the index
 `output_item` covers `agent_id, file, generation, item, seq` for non-null items.
-Only rows at or below the file's position are complete. For the next row,
+Only rows at or below the position of that file and start are complete.
+If the original lost the tail, the next start can reuse a row number.
+The old row or prefix stays intact. For the next row of the same start,
 the writer counts the pieces already stored and sums their body lengths in
 bytes in the same read as the position. There is no size column. The manager
 kept section 1's rule on 2026-12-16. Pieces stay. Each piece names its
@@ -580,24 +586,24 @@ after. Asked again by the id, the machine answers from this row. The table is in
 [sidecar.md](sidecar.md) section 4.1.
 
 **`stored`** — in the same file, one fact per launch id (sidecar.md 4.1).
-For each agent take the highest launch with `may_have_run = 1`. Only
-then omit it if its id is stored. An older launch can stay unmarked
-forever. No marked launch means no child could have written output.
-The sender reads this in one query, without listing directories.
+One query lists all launches with `may_have_run = 1` whose own id is
+absent from `stored`. No directory listing is needed. A later proof says
+nothing about earlier starts. On a new launch check outstanding earlier
+starts of this agent again, even on an uninterrupted connection.
 
-Read the start number before trying the instance lock. In a reader's
-turn try once without waiting, read the file identity and head and let
-go before sending. A busy lock allows copying but gives no proof, even
-for a lost writer. With the lock free a missing or not yet ready file
-owes nothing. For a file already level the walk's read suffices.
+Fix the start number before trying the instance lock. Try once in a
+reader's turn, read the file identity and this start's last row (including
+frames), and let go before sending. A later launch of the same agent with
+`may_have_run = 1` already excludes this writer. Otherwise only a free lock
+proves the writer is gone. A busy lock still allows copying.
 
-After sending pages, whether for a file behind at the walk or for a
-child that exited, take the same locked read after the last confirmation.
-The copy must cover that file through the head just read with no partial
-row. On the exit path the child has been reaped. No writer of that start
-remains, so no order of product events can make it write past this
-confirmation. The check stays common to both paths. The tests add no
-stand-in writer to force that order.
+Once the writer is gone, no file, a file not yet ready, or a start with
+no rows owes nothing. For a start already level the walk's read suffices.
+After sending pages or on child exit check the head again after the last
+confirmation. The copy must cover every surviving row of this start in
+this file. If a partial row still exists there, resume it. If it was lost,
+the confirmed complete rows already reach the surviving head. Keep the
+prefix hidden and leave its position unchanged.
 
 Write only the id read before the proof. Even if a new launch has since
 written, its own `may_have_run` committed before it could do so. A crash

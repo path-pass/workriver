@@ -224,15 +224,25 @@ impl Record {
         })
     }
 
-    /// Only a proof for the highest possible start covers this agent.
+    /// Each proof covers just the launch that supplied it.
     pub fn owed(&self) -> Result<Vec<(AgentId,u32)>, String> {
+        self.owed_before(None)
+    }
+
+    pub(crate) fn owed_before(&self, start: Option<&(AgentId,u32)>) -> Result<Vec<(AgentId,u32)>, String> {
         let rows = self.with(|c| c.prepare(
-            "SELECT agent, MAX(generation) FROM action JOIN beside USING(id)
-             LEFT JOIN stored s USING(id) WHERE kind='launch' AND may_have_run=1
-             GROUP BY agent HAVING MAX(generation) IS NOT MAX(generation) FILTER (WHERE s.id IS NOT NULL)
-             ORDER BY agent"
-        )?.query_map([], |r| Ok((r.get::<_,String>(0)?,r.get(1)?)))?.collect::<Result<Vec<_>,_>>())?;
+            "SELECT agent, generation FROM action JOIN beside USING(id)
+             LEFT JOIN stored s USING(id) WHERE kind='launch' AND may_have_run=1 AND s.id IS NULL
+             AND (?1 IS NULL OR (agent=?1 AND generation<?2)) ORDER BY agent, generation"
+        )?.query_map(params![start.map(|s|s.0.as_str()),start.map(|s|s.1)],
+            |r| Ok((r.get::<_,String>(0)?,r.get(1)?)))?.collect::<Result<Vec<_>,_>>())?;
         rows.into_iter().map(|(a,g)| Ok((AgentId::parse(&a).map_err(sql)?,g))).collect()
+    }
+
+    pub(crate) fn later_start(&self, agent: &AgentId, generation: u32) -> Result<bool,String> {
+        self.with(|c| c.query_row("SELECT EXISTS(SELECT 1 FROM action JOIN beside USING(id)
+            WHERE agent=?1 AND generation>?2 AND kind='launch' AND may_have_run=1)",
+            params![agent.as_str(),generation],|r|r.get(0)))
     }
 
     pub fn stored(&self, starts: &[(AgentId,u32)]) -> Result<(), String> {
@@ -412,7 +422,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_highest_possible_launch_can_cover_a_file() {
+    fn each_possible_launch_needs_its_own_proof() {
         let dir = directory();
         let r = Record::open(dir.path()).unwrap();
         let a = AgentId::new();
@@ -431,7 +441,7 @@ mod tests {
         r.stored(&[start(3)]).unwrap();
         drop(r);
         let r = Record::open(dir.path()).unwrap();
-        assert!(r.owed().unwrap().is_empty(), "do not select the unmarked older launch");
+        assert_eq!(r.owed().unwrap(),[start(2)], "the unmarked older launch is still owed");
         assert_eq!(r.with(|c| c.query_row("SELECT count(*) FROM stored",[],|r|r.get::<_,usize>(0))).unwrap(),2);
     }
 

@@ -777,10 +777,12 @@ the message's own place are how it shows.
   last row, even with no rows yet, one quiet line says “Further output was
   not sent” and why. For `stopped: "source"` the machine could not read the
   output file. Otherwise the reason is the data service's refusal as given.
-  The `output` notice brings the line in or takes it away on the next
-  advance (services.md 8.1). It adds nothing to Needs you. A temporary
-  failure is retried in the background. A disconnected machine is already
-  shown on its card. Neither adds a line.
+  The `output` notice updates the line. The reason clears when a page
+  advances the affected start's position or a comparison finds its copy
+  complete. Any earlier outstanding reason then appears (services.md 8.1).
+  It adds nothing to Needs you. A temporary failure is retried in the
+  background. A disconnected machine is already shown on its card.
+  Neither adds a line.
 - **What one row costs is bounded**: a text is drawn again only when it changed; a folded
   text shows at most 12 lines (a tool's output) and 2,000 characters; **a text or a diff over
   50,000 characters** (a notice's too) is shown folded as plain text with its size and "show all", whatever

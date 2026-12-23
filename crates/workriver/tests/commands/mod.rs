@@ -11,14 +11,14 @@ use crate::{access, http, projects, work, node as daemon};
 use crate::link::server::Server;
 use node::world::{World, model, new_task};
 
-struct Rig {
+pub(crate) struct Rig {
     data: daemon::DataDir,
     server: Arc<Server>,
-    rt: tokio::runtime::Runtime,
-    _open: daemon::Opened,
+    pub(crate) rt: tokio::runtime::Runtime,
+    pub(crate) _open: daemon::Opened,
     entry: Arc<http::Entry>,
-    table: String,
-    w: World,
+    pub(crate) table: String,
+    pub(crate) w: World,
 }
 
 const POST: &str = "/api/chat/post";
@@ -484,6 +484,6 @@ fn unwritable_attachment_directory_leaves_no_decision() {
 }
 
 mod entries;
-mod machine;
+pub(crate) mod machine;
 
 mod registration;

@@ -6,6 +6,15 @@ use workriver_sidecar::file::{Reader, OpenError};
 pub(crate) type Start = (AgentId,u32);
 pub(crate) type Head = (String,u64);
 
+#[derive(Debug)]
+pub(crate) struct FileId(pub String);
+
+impl std::fmt::Display for FileId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("cannot read the output head")
+    }
+}
+
 pub(crate) struct Last {
     pub start: Start,
     pub confirmed: Option<Head>,
@@ -19,14 +28,16 @@ impl Sidecars {
     }
 
     /// The reader's turn and any lock it took end before the exchange.
-    /// A busy hand or lock still allows a read but proves nothing.
-    pub(crate) fn output_head(&self, agent: &AgentId) -> anyhow::Result<(bool,Option<Head>)> {
+    /// A later marked launch already excluded this writer, even if the
+    /// later writer holds the lock now.
+    pub(crate) fn output_head(&self, start: &Start) -> anyhow::Result<(bool,Option<Head>)> {
+        let (agent,generation) = start;
         let dir = self.dir(agent);
         let mut turn = self.exec.hands.read(agent,false);
         let free = match turn.as_mut().map(|t| t.try_lock(&dir)) {
             Some(Tried::Taken) => true,
             Some(Tried::Failed(e)) => anyhow::bail!(e),
-            _ => false,
+            _ => self.record().and_then(|r| r.later_start(agent,*generation)).map_err(anyhow::Error::msg)?,
         };
         let path = dir.join("output.sqlite");
         if !path.try_exists()? { return Ok((free,None)) }
@@ -39,15 +50,17 @@ impl Sidecars {
         };
         let file = reader.file()?;
         if file.is_empty() { return Ok((free,None)) }
-        Ok((free,Some((file,reader.head()?))))
+        let n = reader.generation_head(*generation)
+            .map_err(|e| anyhow::Error::new(e).context(FileId(file.clone())))?;
+        Ok((free,Some((file,n))))
     }
 
     /// A level file needs only the walk's locked read. After sending
     /// pages, check the end under the lock after the last confirmation.
     pub(crate) fn store_ends(&self, mut proved: Vec<Start>, last: Option<Last>) -> anyhow::Result<()> {
         if let Some(Last { start, confirmed }) = last {
-            let (free, head) = self.output_head(&start.0)?;
-            if free && head.is_none_or(|(file,n)| confirmed.is_some_and(|(f,s)| f==file && s>=n)) {
+            let (free, head) = self.output_head(&start)?;
+            if free && head.is_none_or(|(file,n)| n==0 || confirmed.is_some_and(|(f,s)| f==file && s>=n)) {
                 proved.push(start);
             }
         }

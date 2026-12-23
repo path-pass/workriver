@@ -630,7 +630,7 @@ impl Read {
 }
 
 /// A page as read (section 7): its entries, in `seq` order; **the `seq` the read looked up
-/// to**, and the file's head in the same snapshot.
+/// to**, and the head in the same snapshot (the selected generation's, otherwise the file's).
 ///
 /// `through` is the row the read passed last, shown or not: going on from it never skips a
 /// row and never reads one twice. After a position: the last row passed, or the head when
@@ -721,7 +721,10 @@ impl Reader {
     pub fn read(&self, q: &Read) -> rusqlite::Result<Got> {
         // One snapshot for the page. Ended when the read returns.
         let _snapshot = self.conn.unchecked_transaction()?;
-        let head = self.head()?;
+        let head = match q.generation {
+            Some(g) => self.generation_head(g)?,
+            None => self.head()?,
+        };
         let limit = q.limit.clamp(1, PAGE_ROWS) as i64;
         // Positions beyond the largest `seq` SQLite holds: after one, nothing; before one,
         // every row.
@@ -814,6 +817,12 @@ impl Reader {
             })
             .optional()
             .map(Option::unwrap_or_default)
+    }
+
+    /// Last row of this start, including frames, or zero if it left none.
+    pub fn generation_head(&self, generation: u32) -> rusqlite::Result<u64> {
+        self.conn.query_row("SELECT COALESCE(MAX(seq), 0) FROM event WHERE generation=?1",
+            [generation], |r| r.get::<_, i64>(0)).map(|h| h as u64)
     }
 
     /// The file's last `seq`.

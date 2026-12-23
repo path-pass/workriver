@@ -171,8 +171,8 @@ async function reply(page: Page | undefined, previous?: string) {
   function pair([time, , , seq]: string[]) {
     const commit = Number(time)
     const ms = seen.at - commit
-    const source = one(join(data, 'agents', a.id, 'output.sqlite'), "SELECT value AS file,body FROM meta,event WHERE key='file' AND seq=?", seq)
-    const copied = one(join(data, 'output.sqlite'), 'SELECT file,body FROM output WHERE agent_id=? AND seq=?', a.id, seq)
+    const source = one(join(data, 'agents', a.id, 'output.sqlite'), "SELECT value AS file,generation,body FROM meta,event WHERE key='file' AND seq=?", seq)
+    const copied = one(join(data, 'output.sqlite'), 'SELECT file,generation,body FROM output WHERE agent_id=? AND file=? AND generation=? AND seq=?', a.id, String(source.file), String(source.generation), seq)
     expect(copied).toEqual(source)
     if (JSON.parse(String(source.body)).text !== text) throw Error('wrong reply body')
     match(seq, seen.id)
@@ -208,10 +208,10 @@ async function approval(page: Page | undefined, kind: string) {
   if (page) await open(page, false)
   let previous = 0
   if (!count) {
-    const { head, file } = one(join(data, 'agents', a.id, 'output.sqlite'),
-      "SELECT (SELECT max(seq) FROM event) AS head,value AS file FROM meta WHERE key='file'")
+    const { head, file, generation: startNumber } = one(join(data, 'agents', a.id, 'output.sqlite'),
+      "SELECT seq AS head,value AS file,generation FROM meta,event WHERE key='file' ORDER BY seq DESC LIMIT 1")
     previous = Number(head)
-    const pos = one(join(data, 'output.sqlite'), 'SELECT seq FROM output_file WHERE agent_id=? AND file=?', a.id, String(file))
+    const pos = one(join(data, 'output.sqlite'), 'SELECT seq FROM output_file WHERE agent_id=? AND file=? AND generation=?', a.id, String(file), String(startNumber))
     if (!pos || Number(pos.seq) < Number(head)) await untilMark(([,k,id,n]) => k === 'copy' && id === a.id && Number(n) >= Number(head))
   }
   const seen = page && card(page, kind)
