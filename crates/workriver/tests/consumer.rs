@@ -1840,17 +1840,21 @@ fn a_model_first_reported_during_a_turn_changes_only_the_model() {
     let report = |seq, turn, runs_model| t.handle(Event::Frame {
         conn, frame: ToDaemon::State { seq, state: p::Live::Working, turn, session: None, runs_model, runs_version: None },
     });
+    fault_on(&t, "agent", "no_rewrite", Some("OLD.runs_model IS NEW.runs_model"));
     report(at + 1, 1, Some("actual".into()));
     let after = t.agent(&x);
     assert_eq!(after.runs_model.as_deref(), Some("actual"));
     assert_eq!(after, agents::Agent { runs_model: Some("actual".into()), ..before });
 
-    fault_on(&t, "agent", "no_rewrite", Some("1"));
     report(at + 2, 1, Some("actual".into()));
-    report(at + 3, 1, None);
-    report(at + 4, 0, Some("old".into()));
+    assert_eq!(t.agent(&x), after);
+    report(at + 3, 1, Some("another".into()));
+    assert_eq!(t.agent(&x), agents::Agent { runs_model: Some("another".into()), ..after });
+    report(at + 4, 1, None);
+    report(at + 5, 0, Some("old".into()));
     t.no_failures();
-    assert_eq!(t.position(&x), Some((1, at + 4)));
+    assert_eq!(t.agent(&x).runs_model.as_deref(), Some("another"));
+    assert_eq!(t.position(&x), Some((1, at + 5)));
 }
 
 /// Every frame a sidecar can send (`testing::every_report`: one of each method and of each

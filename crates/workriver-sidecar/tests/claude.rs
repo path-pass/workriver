@@ -286,6 +286,21 @@ fn the_session_reports_its_configured_model_with_the_first_input() {
     assert!(matches!(x.r.sent.last(), Some(ToDaemon::Hello(h)) if h.runs_model.as_deref() == Some("claude-haiku-5-5")));
 }
 
+/// Red: suppressing the second input's model because it repeats the first one.
+#[test]
+fn each_input_reports_its_model_even_when_it_repeats() {
+    let mut x = rig(launch(None, None, None));
+    x.up();
+    let session = x.rows("launch")[0].body["session"].clone();
+    for (id, model) in [("p1", "claude-haiku-5-5"), ("p2", "claude-haiku-5-5"), ("p3", "claude-sonnet-5-5")] {
+        x.prompt(id, "hello");
+        x.lifecycle("started", &x.uuid());
+        let effects = x.line(json!({"type": "system", "subtype": "init", "session_id": session, "model": model, "permissionMode": "auto"}));
+        assert!(effects.iter().any(|e| matches!(e, Effect::Send(ToDaemon::State { runs_model: Some(m), .. }) if m == model)), "{id}: {model}");
+        x.line(result("success", false, json!([])));
+    }
+}
+
 /// An error response to `initialize` (the vendor's schema, `ControlErrorResponse`: none was
 /// seen) is the launch's failure, its reason Claude's words. Red: the start left to its
 /// deadline; a reason of workriver's own.
