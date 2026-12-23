@@ -239,8 +239,8 @@ pub trait Port: Backend {
     fn agents_of(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<Agent>, Fault>;
     /// The agents of these ids, those that are here, in no order.
     fn agents_in(&self, own: Own, view: &Self::View<'_>, ids: &[AgentId]) -> Result<Vec<Agent>, Fault>;
-    /// Each intent's teamlead and who sent its governing close, if any.
-    fn teamleads_of(&self, own: Own, view: &Self::View<'_>, intents: &[IntentId]) -> Result<Vec<(Agent, Option<By>)>, Fault>;
+    /// The teamlead rows of these intents.
+    fn teamleads_of(&self, own: Own, view: &Self::View<'_>, intents: &[IntentId]) -> Result<Vec<Agent>, Fault>;
     /// Whether any agent in the intent, even a closed one, holds the name.
     /// Needs: read in a unit, no other unit takes the name before it commits.
     fn name_taken(&self, own: Own, view: &Self::View<'_>, intent: &IntentId, name: &str) -> Result<bool, Fault>;

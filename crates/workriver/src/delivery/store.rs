@@ -85,6 +85,8 @@ pub trait Port: Backend {
     fn not_ended(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Timed>, Fault>;
     /// The closes of a start, ended or not, the user's first, then by written number.
     fn closes_of(&self, own: Own, view: &Self::View<'_>, agent: &AgentId, generation: u32) -> Result<Vec<Delivery>, Fault>;
+    /// The closes of these starts, in the same order per start as closes_of.
+    fn closes_in(&self, own: Own, view: &Self::View<'_>, starts: &[(AgentId, u32)]) -> Result<Vec<Delivery>, Fault>;
     /// The user's stops and closes of the agent not ended, then the last that ended, by
     /// written number.
     fn user_orders(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Delivery>, Fault>;

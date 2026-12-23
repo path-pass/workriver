@@ -385,19 +385,8 @@ impl Port for Sqlite {
         agents(view, &format!("SELECT {AGENT_COLUMNS} FROM agent WHERE id IN (SELECT value FROM json_each(?1))"), [list])
     }
 
-    fn teamleads_of(&self, _: Own, view: &View<'_>, intents: &[IntentId]) -> Result<Vec<(Agent, Option<By>)>, Fault> {
-        let list = super::json(intents);
-        // The same close as delivery::closes_of: the user's first, then the first written.
-        let sql = format!("SELECT {AGENT_COLUMNS},
-            (SELECT coalesce(d.by, '') FROM delivery d WHERE d.agent_id = a.id AND d.generation = a.generation
-             AND d.kind = 'close' ORDER BY d.by = 'human' DESC, d.no LIMIT 1)
-            FROM agent a WHERE role = 'teamlead' AND intent_id IN (SELECT value FROM json_each(?1))");
-        let mut st = view.conn().prepare_cached(&sql).map_err(fault)?;
-        let rows = st.query_map([list], |r| Ok((agent_row(r)?, r.get::<_, Option<String>>(26)?))).map_err(fault)?;
-        rows.map(|r| {
-            let (a, who) = r.map_err(fault)?;
-            Ok((agent(a)?, who.as_deref().map(|s| by("delivery", s)).transpose()?))
-        }).collect()
+    fn teamleads_of(&self, _: Own, view: &View<'_>, intents: &[IntentId]) -> Result<Vec<Agent>, Fault> {
+        agents(view, &format!("SELECT {AGENT_COLUMNS} FROM agent WHERE role = 'teamlead' AND intent_id IN (SELECT value FROM json_each(?1))"), [super::json(intents)])
     }
 
     fn agents_of(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<Agent>, Fault> {

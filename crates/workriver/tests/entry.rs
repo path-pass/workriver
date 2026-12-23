@@ -3881,10 +3881,12 @@ fn offer_start_again() {
 #[test]
 fn offer_manager_start_again() {
     let (fx, s, user) = served();
-    let id = &fx.ended_project;
-    let m = agent_row(&s, &user, fx.ended_manager.as_str());
-    ok(post(s.port, &format!("/api/projects/{id}/start-again"), &user, &json!({})));
-    assert_eq!(m["start_again"], json!(true));
+    for (project, manager, allowed) in [(&fx.w.project, &fx.w.manager.id, false), (&fx.ended_project, &fx.ended_manager, true)] {
+        let m = agent_row(&s, &user, manager.as_str());
+        let answer = post(s.port, &format!("/api/projects/{project}/start-again"), &user, &json!({}));
+        assert_eq!(answer.status, if allowed { 200 } else { 422 }, "{}", answer.body);
+        assert_eq!(m["start_again"], json!(allowed));
+    }
 }
 
 /// The left column's numbers: each project's under-way count and needs-you number (gates

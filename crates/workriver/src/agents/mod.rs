@@ -518,6 +518,10 @@ fn by_of(s: &Sender) -> By {
     }
 }
 
+fn close_sender(d: &delivery::Delivery) -> Result<By, Fault> {
+    Ok(by_of(d.by.as_ref().ok_or_else(|| Fault::new(FaultKind::Broken, format!("the close {} names nobody who asked", d.thing)))?))
+}
+
 /// The closes of `a`'s present generation.
 pub fn closes<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, a: &Agent) -> Result<Closes, Fault> {
     closes_of(b, view, a, a.generation)
@@ -527,10 +531,7 @@ pub fn closes<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, a: &Age
 pub fn closes_of<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, a: &Agent, generation: u32) -> Result<Closes, Fault> {
     // The close that governs: the user's, else the first written (`closes_of`'s order; a
     // close is never taken back, and ends no other way than `effect`).
-    let arrived = match delivery::closes_of(b, view, &a.id, generation)?.into_iter().next() {
-        Some(d) => Some(by_of(d.by.as_ref().ok_or_else(|| Fault::new(FaultKind::Broken, format!("the close {} names nobody who asked", d.thing)))?)),
-        None => None,
-    };
+    let arrived = delivery::closes_of(b, view, &a.id, generation)?.first().map(close_sender).transpose()?;
     Ok(Closes { arrived, accounted: a.closed_generation == Some(generation) && a.close_outcome.is_some() })
 }
 
@@ -870,11 +871,18 @@ pub fn agents_in<B: AgentsStore>(b: &B, view: &B::View<'_>, ids: &[AgentId]) -> 
 }
 
 /// The current starts and closes of a sidebar's teamleads, read together.
-pub(crate) fn teamleads_of<B: AgentsStore>(b: &B, view: &B::View<'_>, ids: &[IntentId]) -> Result<Vec<(Agent, Closes)>, Fault> {
-    Ok(b.teamleads_of(O, view, ids)?.into_iter().map(|(a, arrived)| {
+pub(crate) fn teamleads_of<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, ids: &[IntentId]) -> Result<Vec<(Agent, Closes)>, Fault> {
+    let leads = b.teamleads_of(O, view, ids)?;
+    let starts: Vec<_> = leads.iter().map(|a| (a.id.clone(), a.generation)).collect();
+    let mut first = std::collections::HashMap::new();
+    for d in delivery::closes_in(b, view, &starts)? {
+        first.entry(d.agent.clone()).or_insert(d);
+    }
+    leads.into_iter().map(|a| {
+        let arrived = first.get(&a.id).map(close_sender).transpose()?;
         let closes = Closes { arrived, accounted: a.accounted() };
-        (a, closes)
-    }).collect())
+        Ok((a, closes))
+    }).collect()
 }
 
 /// R12 `agent list`: a project's agents (`intent` none) or an intent's, the live ones or the

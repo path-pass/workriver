@@ -255,6 +255,11 @@ pub fn closes_of<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId, g
     b.closes_of(O, view, agent, generation)
 }
 
+/// All closes of a set of starts, the governing close of each first.
+pub(crate) fn closes_in<B: DeliveryStore>(b: &B, view: &B::View<'_>, starts: &[(AgentId, u32)]) -> Result<Vec<Delivery>, Fault> {
+    b.closes_in(O, view, starts)
+}
+
 /// `delivery` over one backend, with the seams it reads and posts through.
 pub struct Deliveries<'a, B: ChatStore> {
     pub b: &'a B,
