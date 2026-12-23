@@ -8,7 +8,7 @@
 #   ec2.sh WORK bundle signin          the same bundle, its proof the signin mode's alone: the
 #                                      driver, the fixture and the state code against a fake CLI;
 #                                      no setup.sh, no real harness (for `create signin` only)
-#   ec2.sh WORK create codex|claude|signin|build   make the bucket, role, profile, group and instance
+#   ec2.sh WORK create codex|claude|path-codex|path-claude|signin|build   make the bucket, role, profile, group and instance
 #   ec2.sh WORK put COMMIT             build mode: a local commit and its locked dependencies
 #   ec2.sh WORK run -- COMMAND...      build mode: ACCEPT_SECONDS bounds the command
 #   ec2.sh WORK fetch PATH             build mode: a file or tree relative to the checkout
@@ -33,6 +33,8 @@
 #   (workriver/accept/anthropic-key, its ARN looked up by `create` and granted exactly), and
 #   nothing of Bedrock. This script never reads the secret's value: root on the machine does, for
 #   a live Claude step, and hands it to the broker.
+# - `path-codex`, `path-claude`: the same role as each half, direct network. For live Claude
+#   root hands the key to the machine service alone. No proxy or broker on either path.
 # - `signin`: what the Claude CLI does when its subscription sign-in expires and comes back,
 #   measured against a local fixture with made-up logins (accept-ec2.md section 9). No key, no
 #   secret, no model: the role reads the bundle and writes the evidence, nothing else.
@@ -53,6 +55,10 @@
 #   paid-2     the agent's own workriver command, the guide as it is (case own_cli)     (paid)
 #   paid-3     the rest of the first batch (approve, question, stop, decline, cancel,
 #              file)                                                                    (paid)
+# path-codex and path-claude:
+#   setup      setup.sh path, blocking only instance metadata for the rig user
+#   rehearse   cli_path with the scripted model, must pass before live
+#   live       cli_path once with the chosen real model (paid)
 # signin:
 #   setup      as above, and the second CLI version (signin.sh setup)                   (free)
 #   measure    the controls, then the cases, both versions, offline (signin.sh measure) (free)
@@ -79,7 +85,7 @@ ROLE_SSM=arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
 BUNDLE=accept-bundle-arm64.tar.gz
 AMI_PARAM=/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id
 # The Claude half: the one secret its role may read (the Anthropic key, read on the machine by
-# root alone and handed to the broker; accept-ec2.md section 2.2).
+# root alone; accept-ec2.md section 2.2).
 SECRET_NAME=workriver/accept/anthropic-key
 
 say() { echo "ec2: $*"; }
@@ -96,10 +102,11 @@ m() { [ -f "$M" ] && sed -n "s/^$1=//p" "$M" | tail -n 1 || true; }
 rec() { printf '%s=%s\n' "$1" "$2" >> "$M"; }
 # The run's steps, by its mode (a run without a manifest has none yet).
 case "$(m mode)" in
-  claude) STEPS="setup dry-claude paid-1 paid-2 paid-3 cli-dry cli-faults cli-paid" ;;
+  path-claude|path-codex) STEPS="setup rehearse live" ;;
+  claude) STEPS="setup dry-claude paid-1 paid-2 paid-3" ;;
   build) STEPS="" ;;
   signin) STEPS="setup measure" ;;
-  *) STEPS="setup dry-codex dry-claude paid-1 paid-2 paid-3 paid-4 cli-dry cli-faults cli-paid" ;;
+  *) STEPS="setup dry-codex dry-claude paid-1 paid-2 paid-3 paid-4" ;;
 esac
 
 # --- AWS calls: out in $OUT, the error's text in $ERR; gone/denied tell them apart -----------
@@ -164,8 +171,7 @@ send() {
   must ssm send-command --instance-ids "$ID" --document-name AWS-RunShellScript --timeout-seconds 120 \
     --comment "$TAGK $RUN $step" --parameters "$params" --query Command.CommandId --output text
   local cid=$OUT deadline=$(( $(date +%s) + secs + 300 ))
-  # Kept before polling: a result lost here is read by hand, by this id
-  # (aws ssm get-command-invocation --command-id ID --instance-id INSTANCE).
+  # An interrupted poll leaves this id and consumes the paid step.
   srec "$step" command "$cid"
   say "$step: command sent; polling it to its end (at most $(( (secs + 300) / 60 )) min)"
   STATUS=Pending CODE=""
@@ -236,7 +242,7 @@ do_create() {
     [ "$(m mode)" = "$mode" ] || die "this run's mode is $(m mode)"
   fi
   case "$mode" in
-    codex|claude|signin) check_bundle "$mode" ;;
+    codex|claude|path-codex|path-claude|signin) check_bundle "$mode" ;;
     build)
       disk=64
       type=$(m type); page=$(m page); browser=$(m browser); LIFETIME_MIN=$(m minutes)
@@ -249,7 +255,7 @@ do_create() {
       case "${browser:-0}/$page" in 0/*|1/1) ;; *) die "ACCEPT_BROWSER: 0 or 1 (requires ACCEPT_PAGE=1)" ;; esac
       [[ "$LIFETIME_MIN" =~ ^[1-9][0-9]{1,3}$ && "$LIFETIME_MIN" -ge 30 && "$LIFETIME_MIN" -le 1440 ]] || die "ACCEPT_MAX_MIN: 30 to 1440"
       ;;
-    *) die "create codex, create claude, create signin or create build" ;;
+    *) die "create codex, claude, path-codex, path-claude, signin or build" ;;
   esac
   if [ -f "$M" ]; then
     [ -z "$(m created)" ] || die "created already (status, run, destroy)"
@@ -290,7 +296,7 @@ do_create() {
   # The Claude half's one secret: its exact ARN (the name and AWS's six-character suffix), looked
   # up without its value, of this account and region, under AWS's own key (a key of its own would
   # need a kms grant this role does not get).
-  if [ "$mode" = claude ] && [ -z "$(m secret)" ]; then
+  if [ "${mode#path-}" = claude ] && [ -z "$(m secret)" ]; then
     must secretsmanager describe-secret --secret-id "$SECRET_NAME" --query '[ARN, KmsKeyId]' --output text
     local arn kms
     arn=$(cut -f1 <<<"$OUT") kms=$(cut -f2 <<<"$OUT")
@@ -332,7 +338,7 @@ print(json.dumps({"Version": "2012-10-17", "Statement": {"codex": codex, "claude
   {"Sid": "TheBundle", "Effect": "Allow", "Action": "s3:GetObject",
    "Resource": f"arn:aws:s3:::{b}/{source}"},
   {"Sid": "TheEvidence", "Effect": "Allow", "Action": "s3:PutObject", "Resource": f"arn:aws:s3:::{b}/out/{r}/*"}]}))' \
-    "$mode" "$ACCOUNT" "$BUCKET" "$RUN" "$MODEL_ID" "$REVIEW_MODEL_ID" "$(m secret)")
+    "${mode#path-}" "$ACCOUNT" "$BUCKET" "$RUN" "$MODEL_ID" "$REVIEW_MODEL_ID" "$(m secret)")
   if [ -z "$(m role.made)" ]; then
     if call iam get-role --role-name "$NAME"; then die "a role $NAME exists already: not this run's"; fi
     gone || die "iam get-role: ${ERR:0:200}"
@@ -650,19 +656,13 @@ sr() { local f=$WORK/steps/$1.rec; [ -f "$f" ] && sed -n "s/^$2=//p" "$f" | tail
 srec() { mkdir -p "$WORK/steps"; printf '%s=%s\n' "$2" "$3" >> "$WORK/steps/$1.rec"; }
 
 step_def() {  # sets HARNESS MODE CASES SECS PAID NEEDS
-  PAID=0 NEEDS="" GROUP=""
+  PAID=0 NEEDS=""
   case " $STEPS " in *" $1 "*) ;; *) die "no step $1 (steps: $STEPS)" ;; esac
-  case "$(m mode)/$1" in
-    */cli-*)
-      HARNESS=$(m mode)
-      CASES=cli_1,cli_2,cli_3,cli_4,cli_5,cli_6,cli_7,cli_8,cli_9
-      MODE=dry SECS=1800
-      case "$1" in
-        cli-dry) GROUP=cli_dry NEEDS=setup:pass ;;
-        cli-faults) GROUP=cli_faults NEEDS=cli-dry:pass ;;
-        cli-paid) GROUP=cli_live MODE=live SECS=3600 PAID=1 NEEDS=cli-faults:pass ;;
-      esac ;;
+  local mode; mode=$(m mode)
+  case "$mode/$1" in
     */setup) HARNESS="" MODE="" CASES="" SECS=1500 ;;
+    path-*/rehearse) HARNESS=${mode#path-} MODE=dry CASES=cli_path SECS=2400 NEEDS="setup:pass" ;;
+    path-*/live) HARNESS=${mode#path-} MODE=live CASES=cli_path SECS=3600 PAID=1 NEEDS="rehearse:pass" ;;
     */dry-claude) HARNESS=claude MODE=dry CASES=tool,own_cli,approve,question,stop,decline,cancel,file,rate_limit SECS=2400 NEEDS="setup:pass" ;;
     claude/paid-1) HARNESS=claude MODE=live CASES=tool SECS=900 PAID=1 NEEDS="dry-claude:pass" ;;
     claude/paid-2) HARNESS=claude MODE=live CASES=own_cli SECS=900 PAID=1 NEEDS="paid-1:pass" ;;
@@ -681,7 +681,7 @@ step_def() {  # sets HARNESS MODE CASES SECS PAID NEEDS
 # passed STEP: Success, exit 0, every asked case PASS. ended STEP: exit 0 or 1 (a case's FAIL is
 # a finding), every asked case with a verdict, not STOPPED.
 judge() {
-  local step=$1 want=$2 c v expected
+  local step=$1 want=$2 c v
   [ -f "$WORK/steps/$step.rec" ] || { echo "$step has not run"; return 1; }
   step_def "$step"
   local status code; status=$(sr "$step" status) code=$(sr "$step" code)
@@ -695,12 +695,7 @@ judge() {
     v=$(sr "$step" "verdict.$c")
     case "$want" in
       pass)
-        expected=PASS
-        case "$step/$c" in
-          cli-faults/cli_[12456]) expected=FAIL ;;
-          cli-faults/cli_[789]) expected=INVALID ;;
-        esac
-        [ "$v" = "$expected" ] || { echo "$step: case $c is ${v:-without a verdict}, $expected needed"; return 1; } ;;
+        [ "$v" = "PASS" ] || { echo "$step: case $c is ${v:-without a verdict}, PASS needed"; return 1; } ;;
       ended) case "$v" in PASS|FAIL|NOT_TRIGGERED) ;; *) echo "$step: case $c is ${v:-without a verdict}"; return 1 ;; esac ;;
     esac
   done
@@ -713,7 +708,6 @@ judge() {
 may_run() {  # may_run STEP: says why not, or nothing
   local step=$1 s n
   step_def "$step"
-  if [[ "$step" == cli-* && -f "$WORK/steps/$step.rec" ]]; then echo "$step runs once"; return 1; fi
   if [ "$PAID" = 1 ] && [ -f "$WORK/steps/$step.rec" ]; then echo "$step ran already (a paid step runs once)"; return 1; fi
   for s in $STEPS; do
     [ "$s" = "$step" ] && break
@@ -733,22 +727,18 @@ do_run() {
   [ "$(date +%s)" -lt "$(( $(m expires) - SECS - 300 ))" ] || die "the machine ends before $step could: destroy, then create again"
   local why; why=$(may_run "$step") || die "$step may not run: $why"
   step_def "$step"
-  local limits=""
-  if [ "$step" = cli-paid ]; then
-    [[ ${ACCEPT_COMPACT_LIMIT:-} =~ ^[1-9][0-9]{0,8}$ ]] || die "set ACCEPT_COMPACT_LIMIT"
-    [[ ${ACCEPT_PREPARE_MAX:-} =~ ^[1-9][0-9]{0,8}$ ]] || die "set ACCEPT_PREPARE_MAX"
-    limits="ACCEPT_COMPACT_LIMIT=$ACCEPT_COMPACT_LIMIT ACCEPT_PREPARE_MAX=$ACCEPT_PREPARE_MAX "
-  fi
   [ ! -f "$WORK/steps/$step.rec" ] || mv "$WORK/steps/$step.rec" "$WORK/steps/$step.rec.$(date +%s)"
   srec "$step" started "$(date -u +%FT%TZ)"
   if [ "$step" = setup ]; then
+    local setup="bash /opt/accept/machine/setup.sh"
+    if [[ "$(m mode)" == path-* ]]; then setup="$setup path"; fi
     send setup "$SECS" 'set -e' \
       'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq; apt-get install -y -qq python3-boto3 >/dev/null' \
       "python3 -I -c 'import boto3,sys; boto3.client(\"s3\", region_name=\"us-east-1\").download_file(sys.argv[1], \"bundle/$BUNDLE\", \"/root/$BUNDLE\")' $BUCKET" \
       "echo '$(m bundle_sha)  /root/$BUNDLE' | sha256sum -c -" \
       'test ! -e /opt/accept' \
       "tar --no-same-owner -xzf /root/$BUNDLE -C /opt" \
-      'bash /opt/accept/machine/setup.sh' \
+      "$setup" \
       "$( [ "$(m mode)" = signin ] && echo 'bash /opt/accept/machine/signin.sh setup' || echo true)"
     srec setup status "$STATUS"; srec setup code "${CODE:-none}"
     tail -n 5 "$WORK/steps/setup.out"
@@ -759,11 +749,11 @@ do_run() {
   fi
   local rid="$RUN-$step" log="/var/lib/accept/$RUN-$step.log"
   [ "$PAID" = 1 ] && say "$step is PAID: $MODE $HARNESS, cases $CASES"
-  local script="run.sh $MODE $HARNESS ${GROUP:-$CASES}"
+  local script="run.sh $MODE $HARNESS $CASES"
   [ "$MODE" != signin ] || script="signin.sh measure"
   # Root keeps the whole log on the machine; only the script's own lines come back.
   send "$step" "$SECS" 'install -d -m 0700 /var/lib/accept' \
-    "${limits}ACCEPT_RUN_ID=$rid bash /opt/accept/machine/$script > $log 2>&1; c=\$?; grep '^run: ' $log | tail -n 80; exit \$c"
+    "ACCEPT_RUN_ID=$rid bash /opt/accept/machine/$script > $log 2>&1; c=\$?; grep '^run: ' $log | tail -n 80; exit \$c"
   srec "$step" status "$STATUS"; srec "$step" code "${CODE:-none}"
   # Nothing free-form is taken from the machine's output: a verdict is a fixed word for an asked
   # case, once; the archive's name must be the one derived from the run and the step, its digest
@@ -774,7 +764,7 @@ do_run() {
       "run: verdict "*)
         if [[ "$line" =~ ^run:\ verdict\ ([a-z_0-9]+)\ (PASS|FAIL|NOT_TRIGGERED|INVALID|STOPPED)$ ]]; then
           c=${BASH_REMATCH[1]} v=${BASH_REMATCH[2]}
-          if [[ ( "$step" != cli-* && "$v" = INVALID ) || ( "$step" = cli-* && "$v" = NOT_TRIGGERED ) ]]; then
+          if [[ "$c" != cli_path && "$v" = INVALID || "$c" = cli_path && ( "$v" = STOPPED || "$v" = NOT_TRIGGERED ) ]]; then
             srec "$step" broken "unexpected verdict"
           elif [[ ",$CASES," == *",$c,"* ]] && [ -z "$(sr "$step" "verdict.$c")" ]; then
             srec "$step" "verdict.$c" "$v"; say "$step: $c $v"
@@ -786,22 +776,11 @@ do_run() {
         else srec "$step" broken "an evidence line not naming $want with one digest"; fi ;;
     esac
   done < "$WORK/steps/$step.out"
-  if [[ "$step" == cli-* && "$CODE" != 3 && "$CODE" != 7 ]]; then
-    for c in ${CASES//,/ }; do
-      [ -n "$(sr "$step" "verdict.$c")" ] || srec "$step" broken "missing $c"
-    done
-  fi
   [ -z "$(sr "$step" broken)" ] || say "$step: BROKEN: $(sr "$step" broken)"
   do_collect_step "$step"
-  if [[ "$step" == cli-* && "$(sr "$step" code)" = 7 ]]; then
-    say "$step: STOPPED by the rig, read the partial evidence before destroy"
-    return 7
-  fi
   if judge "$step" pass >/dev/null 2>&1; then say "$step: passed"; else say "$step: not passed: $(judge "$step" pass || true)"; fi
   local next="" s found=0
   for s in $STEPS; do
-    # The CLI round is independent of the original acceptance batches.
-    if [[ "$s" == cli-* && "$step" != cli-* ]]; then break; fi
     if [ "$found" = 1 ] && may_run "$s" >/dev/null 2>&1; then next=$s; break; fi
     [ "$s" = "$step" ] && found=1
   done

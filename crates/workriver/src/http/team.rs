@@ -238,7 +238,7 @@ pub(super) struct AgentNow {
 }
 
 fn agent_now(e: &Entry, called: &Called, agent: &AgentId, more: AgentMore) -> Answer<Receipt<AgentNow>> {
-    now(e, Written::of("agent", agent.as_str()).with(&more), |b, v| Ok(AgentNow { agent: (&views::agent(b, v, &called.caller, e.parts.agents.looks, std::time::Instant::now(), agent)?).into(), more: more.clone() }))
+    now(e, Written::of("agent", agent.as_str()).with(&more), |b, v| Ok(AgentNow { agent: (&views::agent(b, v, &called.caller, e.parts.me, e.parts.agents.looks, std::time::Instant::now(), agent)?).into(), more: more.clone() }))
 }
 
 #[derive(Deserialize, TS)]

@@ -52,8 +52,13 @@ impl Api {
     }
 
     pub fn try_get(&self, path: &str) -> Result<(u16, Value), String> {
-        let r = self.agent.get(format!("{}{path}", self.origin)).header("authorization", format!("Bearer {}", self.token)).call();
-        let (status, v) = answer(r, path)?;
+        self.get_within(path, None)
+    }
+
+    fn get_within(&self, path: &str, limit: Option<Duration>) -> Result<(u16, Value), String> {
+        let mut request = self.agent.get(format!("{}{path}", self.origin)).header("authorization", format!("Bearer {}", self.token));
+        if limit.is_some() { request = request.config().timeout_global(limit).build(); }
+        let (status, v) = answer(request.call(), path)?;
         self.keep("GET", path, None, status, &v);
         Ok((status, v))
     }
@@ -134,13 +139,59 @@ impl Api {
     /// Subscribe before the first read. Notices only wake the reader;
     /// it always checks the requested fact in the current records.
     pub fn wait<T>(&self, seconds: u64, what: &str, inspect: impl FnMut() -> Result<Option<T>, String>) -> Result<T, String> {
+        self.observe(Some(Duration::from_secs(seconds)), what, inspect)
+    }
+
+    pub fn observe<T>(&self, limit: Option<Duration>, what: &str, inspect: impl FnMut() -> Result<Option<T>, String>) -> Result<T, String> {
+        events(self.subscribe(limit, what)?, what, inspect)
+    }
+
+    fn subscribe(&self, limit: Option<Duration>, what: &str) -> Result<impl std::io::BufRead, String> {
         use std::io::BufReader;
-        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(seconds))).build().into();
+        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(limit).build().into();
         let stream = agent.get(format!("{}/api/changes", self.origin))
             .header("authorization", format!("Bearer {}", self.token)).call()
             .map_err(|e| format!("INVALID subscribing for {what}: {e}"))?;
-        events(BufReader::new(stream.into_body().into_reader()), what, inspect)
+        Ok(BufReader::new(stream.into_body().into_reader()))
     }
+
+    pub fn after_connection<T>(&self, machine: &str, add: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        let start = std::time::Instant::now();
+        let stream = self.subscribe(Some(CONNECT_WITHIN), "machine connection");
+        when_connected(machine, stream, || start.elapsed(), |left| {
+            let path = "/api/machines";
+            let (status, rows) = self.get_within(path, Some(left))?;
+            checked(path, status, rows)
+        }, add)
+    }
+}
+
+// workriver depends on this crate. Use its link test's allowance here:
+// link/mod.rs RETRY_FIRST + link/wire.rs SILENCE + one second for the page.
+pub const CONNECT_WITHIN: Duration = Duration::from_secs(32);
+
+pub fn when_connected<T>(
+    machine: &str,
+    stream: Result<impl std::io::BufRead, String>,
+    elapsed: impl Fn() -> Duration,
+    mut read: impl FnMut(Duration) -> Result<Value, String>,
+    add: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let stopped = "the machine did not show as connected";
+    let result = stream.and_then(|stream| events(stream, "machine connection", || {
+        let left = CONNECT_WITHIN.saturating_sub(elapsed());
+        if left.is_zero() { return Err(stopped.into()); }
+        let page = read(left)?;
+        let connected = page["items"].as_array()
+            .and_then(|rows| rows.iter().find(|row| row["id"] == machine))
+            .and_then(|row| row["connected"].as_bool())
+            .ok_or("missing machine connection state")?;
+        Ok(connected.then_some(()))
+    }));
+    // The stream can have buffered notices. Even a successful read can arrive too late.
+    if elapsed() >= CONNECT_WITHIN { return Err(stopped.into()); }
+    result?;
+    add()
 }
 
 pub fn events<T>(mut reader: impl std::io::BufRead, what: &str,
@@ -167,4 +218,18 @@ pub fn checked(path: &str, status: u16, v: Value) -> Result<Value, String> {
         return Err(format!("GET {path}: expected a JSON object"));
     }
     Ok(v)
+}
+
+pub fn with_threads(mut messages: Vec<Value>, mut thread: impl FnMut(&str) -> Result<Vec<Value>,String>) -> Result<Vec<Value>,String> {
+    for i in 0..messages.len() {
+        let root = &messages[i];
+        if root["replies"].as_u64().is_some_and(|n| n > 0) {
+            let id = root["id"].as_str().ok_or("INVALID missing thread id")?;
+            // The thread includes the same root already listed in its channel.
+            let mut replies = thread(id)?;
+            replies.retain(|m| m["id"] != id);
+            messages.extend(replies);
+        }
+    }
+    Ok(messages)
 }

@@ -712,21 +712,21 @@ async fn output(State(server): State<Arc<Server>>, headers: HeaderMap, request: 
     let Some(table) = header(&headers, "x-workriver-command-table").map(str::to_owned) else {
         return (S::BAD_REQUEST, "missing command table").into_response()
     };
-    let wire::Output { compare, agent, file, page, stopped } = match request {
+    let wire::Output { compare, agent, file, generation, page, stopped } = match request {
         Ok(axum::Json(r)) => r,
         Err(e) => return (S::BAD_REQUEST,e.body_text()).into_response(),
     };
     let valid = |file: &str| file.len() == 32 && file.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
     if let Some(items) = &compare
-        && (agent.is_some() || page.is_some() || file.is_some() || stopped.is_some()
-            || items.len() > wire::COMPARE || items.iter().any(|(_,f,_)| !valid(f)))
+        && (agent.is_some() || generation.is_some() || page.is_some() || file.is_some() || stopped.is_some()
+            || items.len() > wire::COMPARE || items.iter().any(|(_,f,g,_)| !valid(f) || *g == 0))
     {
         return (S::BAD_REQUEST,"invalid output comparison").into_response()
     }
     let result = tokio::task::spawn_blocking(move || -> anyhow::Result<Response> {
         let (machine, owned) = parts.b.read(|v| {
             let mut owned = Vec::new();
-            for a in agent.iter().chain(compare.iter().flatten().map(|(a,_,_)| a)) {
+            for a in agent.iter().chain(compare.iter().flatten().map(|(a,_,_,_)| a)) {
                 owned.push(crate::agents::agent(parts.b,v,a)?.and_then(|a| a.machine).as_ref() == Some(parts.me));
             }
             Ok::<_, workriver_unit::Fault>((projects::machine(parts.b,v,parts.me)?,owned))
@@ -741,38 +741,42 @@ async fn output(State(server): State<Arc<Server>>, headers: HeaderMap, request: 
         if let Some(items) = compare {
             use wire::Difference::*;
             let mut differences = Vec::new();
-            let files = items.iter().zip(owned).map(|((a,file,_),ours)| ours.then_some((a,file.as_str())));
+            let files = items.iter().zip(owned).map(|((a,file,g,_),ours)| ours.then_some((a,file.as_str(),*g)));
             let positions = parts.output.positions(files)?;
-            for (i, ((_,_,head),p)) in items.into_iter().zip(positions).enumerate() {
+            for (i, ((agent,file,generation,head),p)) in items.into_iter().zip(positions).enumerate() {
                 let Some(p) = p else { differences.push(Refused(i,401)); continue };
-                if p.seq < head || p.parts != 0 { differences.push(Behind(i,p.seq,p.bytes,p.parts)); }
+                if p.seq < head || p.parts != 0 {
+                    differences.push(Behind(i,p.seq,p.bytes,p.parts));
+                } else {
+                    parts.output.level(&agent, &file, generation);
+                }
             }
             return Ok(axum::Json(differences).into_response())
         }
-        let Some(agent) = agent else { return Ok(S::BAD_REQUEST.into_response()) };
+        let (Some(agent), Some(generation @ 1..)) = (agent,generation) else {
+            return Ok((S::BAD_REQUEST, "expected an agent and its start number").into_response())
+        };
         if !owned[0] { return Ok((S::UNAUTHORIZED, "not this machine's agent").into_response()) }
+        if file.as_deref().is_some_and(|f| !valid(f)) {
+            let reason = "invalid output file identity";
+            parts.output.stop(&agent, None, generation, reason.into());
+            return Ok((S::BAD_REQUEST, reason).into_response())
+        }
         let file = match (file, stopped) {
-            (None, Some(wire::Stop::Source)) if page.is_none() => {
-                parts.output.stop(&agent, "source".into());
+            (file, Some(wire::Stop::Source)) if page.is_none() => {
+                parts.output.stop(&agent, file.as_deref(), generation, "source".into());
                 return Ok(wire::confirmed())
             }
             (Some(file), None) => file,
             _ => return Ok((S::BAD_REQUEST, "expected a file or a source error").into_response()),
         };
-        let refuse = |reason: String| {
-            parts.output.stop(&agent, reason.clone());
-            (S::BAD_REQUEST, reason).into_response()
-        };
-        if !valid(&file) {
-            return Ok(refuse("invalid output file identity".into()))
-        }
-        let page = match page.map(wire::Batch::checked).transpose() {
-            Ok(page) => page,
-            Err(reason) => return Ok(refuse(reason)),
-        };
-        let stored = match page {
-            Some(page) => parts.output.append(&agent, &file, &page)?,
-            None => parts.output.position(&agent, &file)?,
+        let stored = match page.map(|p| p.checked(generation)).transpose() {
+            Ok(Some(page)) => parts.output.append(&agent, &file, generation, &page)?,
+            Ok(None) => parts.output.position(&agent, &file, generation)?,
+            Err(reason) => {
+                parts.output.stop(&agent, Some(&file), generation, reason.clone());
+                return Ok((S::BAD_REQUEST, reason).into_response())
+            }
         };
         Ok(axum::Json(stored).into_response())
     }).await;

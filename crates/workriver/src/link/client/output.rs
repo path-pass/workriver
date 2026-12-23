@@ -1,7 +1,7 @@
-//! One source file, one query and then one page or piece per call (M7).
+//! One start, one query and then one page or piece per call (M7).
 use std::path::Path;
 
-use workriver_sidecar::file::{Item, OpenError, PAGE_BYTES, PAGE_ROWS, Page, Part, Reader};
+use workriver_sidecar::file::{Item, OpenError, PAGE_BYTES, PAGE_ROWS, Page, Part, Read, Reader};
 
 use super::{exchange_post, json_post};
 use crate::ids::{AgentId, MachineId};
@@ -14,8 +14,8 @@ pub enum OutputError {
     Unavailable(anyhow::Error),
     #[error("output refused: {0}")]
     Refused(String),
-    #[error("cannot read output: {0}")]
-    Source(#[from] anyhow::Error),
+    #[error("cannot read output: {1}")]
+    Source(Option<String>, anyhow::Error),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -30,6 +30,7 @@ pub struct OutputSender<'a> {
     machine: &'a MachineId,
     table: &'a str,
     agent: AgentId,
+    generation: u32,
     file: String,
     path: std::path::PathBuf,
     #[cfg(feature = "stand-in")]
@@ -58,11 +59,11 @@ impl Output {
 }
 
 impl<'a> OutputSender<'a> {
-    pub async fn compare(socket: &Path, machine: &MachineId, table: &str, items: Vec<(AgentId,String,u64)>)
+    pub async fn compare(socket: &Path, machine: &MachineId, table: &str, items: Vec<(AgentId,String,u32,u64)>)
         -> Result<Vec<Comparison>,OutputError> {
         use crate::link::wire::Difference;
         let mut result = vec![Comparison::Level;items.len()];
-        let request = Output { compare: Some(items), agent: None, file: None, page: None, stopped: None };
+        let request = Output { compare: Some(items), agent: None, generation: None, file: None, page: None, stopped: None };
         let answer = request.exchange(socket,machine,table,#[cfg(feature = "stand-in")] None).await?;
         let differences: Vec<Difference> = serde_json::from_slice(&answer).map_err(|e| OutputError::Unavailable(e.into()))?;
         let mut next = 0;
@@ -85,43 +86,44 @@ impl<'a> OutputSender<'a> {
     /// Start here again after a lost answer, including between pieces.
     /// A walk can meet the writer before the format or identity is committed.
     /// Its hello gives us the next turn.
-    pub async fn open(path: &Path, agent: &AgentId, socket: &'a Path, machine: &'a MachineId, table: &'a str) -> Result<Option<Self>, OutputError> {
+    pub async fn open(path: &Path, agent: &AgentId, generation: u32, socket: &'a Path, machine: &'a MachineId, table: &'a str) -> Result<Option<Self>, OutputError> {
         let reader = match Reader::open(path) {
             Ok(reader) => reader,
             Err(OpenError::NotReady) => return Ok(None),
-            Err(error) => return Err(OutputError::Source(error.into())),
+            Err(error) => return Err(OutputError::Source(None,error.into())),
         };
-        let file = reader.file().map_err(anyhow::Error::from)?;
+        let file = reader.file().map_err(|e| OutputError::Source(None,e.into()))?;
         if file.is_empty() { return Ok(None) }
-        let mut sender = Self::at(path,agent,socket,machine,table,file,Position::default());
+        let mut sender = Self::at(path,agent,generation,socket,machine,table,file,Position::default());
+        drop(reader);
         sender.cursor.at = sender.request(None).await?;
         Ok(Some(sender))
     }
 
-    pub(crate) fn at(path: &Path, agent: &AgentId, socket: &'a Path, machine: &'a MachineId, table: &'a str, file: String, at: Position) -> Self {
-        Self { socket, machine, table, agent: agent.clone(), file, path: path.to_owned(), cursor: Cursor { head: 0, at },
+    pub(crate) fn at(path: &Path, agent: &AgentId, generation: u32, socket: &'a Path, machine: &'a MachineId, table: &'a str, file: String, at: Position) -> Self {
+        Self { socket, machine, table, agent: agent.clone(), generation, file, path: path.to_owned(), cursor: Cursor { head: 0, at },
             #[cfg(feature = "stand-in")]
             tap: None,
         }
     }
 
-    pub(crate) fn confirmed(&self) -> Option<(String,u64)> {
-        (self.cursor.at.parts==0).then(||(self.file.clone(),self.position()))
+    pub(crate) fn confirmed(&self) -> (String,u64) {
+        (self.file.clone(),self.position())
     }
 
     pub(crate) fn more(&self) -> bool { self.cursor.at.seq < self.cursor.head }
 
     pub fn position(&self) -> u64 { self.cursor.at.seq }
 
-    pub(crate) async fn unreadable(socket: &Path, machine: &MachineId, table: &str, agent: &AgentId) -> Result<(), OutputError> {
-        let report = Output { compare: None, agent: Some(agent.clone()), file: None, page: None, stopped: Some(Stop::Source) };
+    pub(crate) async fn unreadable(socket: &Path, machine: &MachineId, table: &str, agent: &AgentId, generation: u32, file: Option<String>) -> Result<(), OutputError> {
+        let report = Output { compare: None, agent: Some(agent.clone()), generation: Some(generation), file, page: None, stopped: Some(Stop::Source) };
         let answer = report.exchange(socket, machine, table, #[cfg(feature = "stand-in")] None).await?;
         if answer == CONFIRMED.as_bytes() { Ok(()) }
         else { Err(OutputError::Unavailable(anyhow::anyhow!("source error not confirmed"))) }
     }
 
     async fn request(&self, page: Option<Batch>) -> Result<Position, OutputError> {
-        let request = Output { compare: None, agent: Some(self.agent.clone()), file: Some(self.file.clone()), page, stopped: None };
+        let request = Output { compare: None, agent: Some(self.agent.clone()), generation: Some(self.generation), file: Some(self.file.clone()), page, stopped: None };
         let answer = request.exchange(self.socket, self.machine, self.table, #[cfg(feature = "stand-in")] self.tap.as_ref()).await?;
         serde_json::from_slice(&answer).map_err(|e| OutputError::Unavailable(e.into()))
     }
@@ -131,8 +133,12 @@ impl<'a> OutputSender<'a> {
         // No open database per history waiting for its next turn.
         #[cfg(feature = "stand-in")]
         if let Some(at) = &self.tap { at("read"); }
-        let reader = Reader::open(&self.path).map_err(anyhow::Error::from)?;
-        let Some(page) = self.cursor.page(&reader)? else { return Ok(false) };
+        let source = |e| OutputError::Source(Some(self.file.clone()),e);
+        let page = {
+            let reader = Reader::open(&self.path).map_err(|e| source(e.into()))?;
+            self.cursor.page(&reader,self.generation).map_err(source)?
+        };
+        let Some(page) = page else { return Ok(false) };
         #[cfg(feature = "stand-in")]
         if let Some(at) = &self.tap {
             let part = match &page {
@@ -148,20 +154,20 @@ impl<'a> OutputSender<'a> {
 }
 
 #[cfg(feature = "dev")]
-pub(crate) fn seed(path: &Path, agent: &AgentId, out: &crate::store::output::Output) -> anyhow::Result<()> {
+pub(crate) fn seed(path: &Path, agent: &AgentId, generation: u32, out: &crate::store::output::Output) -> anyhow::Result<()> {
     let reader = Reader::open(path)?;
     let file = reader.file()?;
-    let mut cursor = Cursor { head: 0, at: out.position(agent, &file)? };
-    while let Some(page) = cursor.page(&reader)? {
-        cursor.at = out.append(agent, &file, &page.checked().map_err(anyhow::Error::msg)?)?;
+    let mut cursor = Cursor { head: 0, at: out.position(agent, &file, generation)? };
+    while let Some(page) = cursor.page(&reader,generation)? {
+        cursor.at = out.append(agent, &file, generation, &page.checked(generation).map_err(anyhow::Error::msg)?)?;
     }
     Ok(())
 }
 
 impl Cursor {
-    fn page(&mut self, reader: &Reader) -> anyhow::Result<Option<Batch>> {
+    fn page(&mut self, reader: &Reader, generation: u32) -> anyhow::Result<Option<Batch>> {
         let Position { seq: after, bytes: offset, parts } = self.at;
-        let page = reader.page(Page::After(after), PAGE_ROWS)?;
+        let page = reader.read(&Read { generation: Some(generation), ..Read::page(Page::After(after), PAGE_ROWS) })?;
         self.head = page.head;
         if page.through == after { return Ok(None) }
         let mut rows = Vec::new();

@@ -1,17 +1,17 @@
 # The acceptance machine on EC2: runbook
 
 For the manager, who alone creates and destroys these resources and starts any paid run. The
-cases and the rig are in [accept.md](accept.md). Every AWS call of a run is in one script,
+cases and the rig are in [accept.md](accept.md). Every AWS call the manager makes for a run is in one script,
 `crates/workriver-sidecar/tests/accept/machine/ec2.sh`, run step by step (section 4): no
 command is typed by hand. Everything it makes carries one tag, `wr-accept=<run>`, and is
 recorded in a manifest as it is made; it destroys from the manifest, after checking the tag.
 
 A run has one mode, given to `create`: **the Codex half** (Codex on Bedrock Mantle, which needs
 no secret; run, section 3.1 of accept.md), **the Claude half** (Claude Code on Anthropic's API
-through the key broker of section 2.2: built, not yet run), or **signin** (what the Claude CLI
+through the key broker of section 2.2: built, not yet run), **path-codex** and **path-claude** (one whole path each, direct network, section 4.2), or **signin** (what the Claude CLI
 does when its subscription sign-in expires and comes back, measured offline against a local
 fixture with made-up logins: no key, no secret, no model; section 9: run on 2026-12-13 (2.1.340, 2.1.346) and 2026-12-22 (2.1.354, 2.1.346): accept.md, pin item 3).
-Section 4 is the Codex half's run, 4.1 the Claude half's, 9.2 signin's.
+Section 4 is the Codex half's run, 4.1 the Claude half's, 4.2 the two whole paths, 9.2 signin's.
 `setup.sh` pins Codex 0.179.0 and Claude Code 2.1.354. First follow
 [Before the next cloud run on these pins](accept.md#before-the-next-cloud-run-on-these-pins).
 **Build** (section 10) runs a local commit without a bundle. Its instance, disk, lifetime,
@@ -217,29 +217,6 @@ alone), and the proxy does not open `api.anthropic.com`.
   does not settle (accept.md section 2). The broker forwards no other path, so the same is
   expected here: `own_cli`'s `curl` (no rule settles it) is then `NOT_TRIGGERED` or `FAIL`, a
   finding of the broker's way, not of the model.
-- **The CLI round (4.2).** With Claude Code 2.1.354 against the
-  stand-in, Bash returned “Auto mode is unavailable: its safety check does
-  not run for this session, so Bash was not run.” The same may happen
-  behind the broker. For Claude the offline controls `cli_dry` and
-  `cli_faults` have written just `Bash(workriver brief)` and
-  `Bash(workriver chat post:*)` to the round's temporary
-  `CLAUDE_CONFIG_DIR/settings.json` since the CLI rig was built. On
-  2026-12-22 the user decided that `cli_live`, which runs only on this
-  machine, gets the same two rules. The refusal control (`cli_refused`)
-  gets neither rule. What 2.1.354 lets through under
-  `Bash(workriver chat post:*)` is shown only for
-  `workriver brief && workriver chat post …` (both parts ruled; dry round).
-  Whether a part no rule allows, a `$(…)` or backtick substitution, a
-  redirection or a `VAR=` prefix inside a matching command runs is not
-  known. No narrower rule exists: the address is made during the round and
-  the free `--text` comes last. Whatever runs, runs as `wrrig` on this
-  machine behind the proxy and the broker, and a PASS is read from the
-  product's records. The manager reads every command of the live case
-  files for such a part. The
-  product and the broker's routes stay unchanged. The live round cannot
-  show whether Claude Code's safety check would allow these commands
-  under a real sign-in. A recognised refusal still gives INVALID with the
-  harness's evidence (4.2). If the model makes no tool call, the result is FAIL.
 - Turned down: Claude Code's own key helper run as another user. The helper's output enters the
   Claude Code process, which is the tool commands' user and their parent: the key would be in
   the memory of a process of the same user.
@@ -263,7 +240,9 @@ alone), and the proxy does not open `api.anthropic.com`.
 
 So: about $0.07 plus three hours of `t4g.small`. A first batch is cents.
 
-### 2.4 The way out
+### 2.4 The way out for the earlier rounds
+
+For the two whole paths see section 7. Neither uses this network.
 
 The rig's user `wrrig` reaches its loopback on the rig's ports (47900 to 47999: the daemon and a
 dry run's stand-ins, `ACCEPT_PORTS`), the proxy's port (8899) and the key broker's (8898, section
@@ -287,23 +266,13 @@ outside, v4 and v6, refused; the metadata service, v4 and v6, refused; a lookup 
 host succeeds for root and fails for `wrrig`; the proxy answers another host with its own 403;
 one tunnel to the Mantle host opens (CONNECT 200). Any other result: exit 5, nothing runs.
 
-For the new CLI cases the manager chose one exception. The product's machine
-service binds an ephemeral loopback port. Root names the run folder and ports
-47900 (page) and 47901 (stand-in). After `wrrig` prepares an empty scene,
-root starts the machine as `wrrig` and keeps that child. Before the driver
-can create a project, root compares the kernel's TCP listening sockets for
-that uid before and after the start (the namespace tables `/proc/net/tcp` and
-`tcp6`, address, port and inode). Exactly one new listener must answer on
-127.0.0.1. No program supplies a port by file or message. Inside the existing
-range nothing changes. Outside it root inserts one IPv4 rule for that uid,
-address and port, repeats the same checks above with a control outside all
-open ports, and removes the rule on completion or failure. Root prints the
-port and uid and whether it added a rule. Even if insertion was interrupted,
-root checks for the rule, deletes it if present and checks its absence before
-reporting removal. An ambiguous or
-missing listener or a machine exit during the run invalidates the step.
-There is no machine restart or retry in this round. The old cases keep one
-handover to the rig user.
+For the whole path (section 7) the manager chose the order in the
+getting-started guide. The driver starts `serve` and signals root only
+after it sees the page listening on 127.0.0.1 port 47900. Root starts
+`machine` with the run's credentials and closes its end of the password
+pipe so the driver can sign in. The stand-in uses port 47901. Root watches
+both children and stops the run if the machine exits during the drive.
+It neither discovers nor opens the machine service's port.
 
 ### 2.5 The SSM agent: one statement, no managed policy
 
@@ -351,6 +320,8 @@ failed read, a refusal by AWS included, says destroy first). GUESSED until the f
 fails `setup` with the instance never online, no cost but the instance's minutes).
 
 ## 3. What root does on the machine
+
+This section describes the earlier rounds. For the whole path see sections 4.2 and 7.
 
 - `setup` (ec2.sh) fetches the bundle with the role (`s3:GetObject` on the one object), checks
   its SHA-256 against the one `bundle` wrote (`sha256sum -c`) before unpacking it, and runs
@@ -427,12 +398,11 @@ What each part does, and refuses:
   Cancelled, TimedOut), with a deadline (the step's time and five minutes; past it, the command
   is cancelled). Its id is recorded (`command=` in `$W/steps/STEP.rec`) before polling, then its
   status, exit code and verdicts; its output is kept (`$W/steps/STEP.out`). If the script dies
-  while polling, the result is read by hand by that id
-  (`aws ssm get-command-invocation --command-id ID --instance-id INSTANCE`); nothing reconciles
-  it.
+  while polling, the recorded id remains. The result is unknown and the paid step stays spent.
 - **Nothing free-form is taken from the machine's output.** A verdict line must be
   `run: verdict CASE WORD` for an asked case, once, with one of `PASS`, `FAIL`, `NOT_TRIGGERED`,
-  `STOPPED` (the CLI steps in 4.2 allow `INVALID` instead of `NOT_TRIGGERED`); an evidence line must name the archive derived from the run and the step, with a
+  `STOPPED`. For `cli_path` the only verdicts are `PASS`, `FAIL` and `INVALID`.
+  An evidence line must name the archive derived from the run and the step, with a
   digest of 64 hex digits. Any other line of these two kinds marks the step broken
   (`broken=` in its record): it neither passes nor ends, and no later step runs on it. No value
   from the output reaches a command or a local path; `collect` and `open` take a known step only.
@@ -498,111 +468,79 @@ most 193 forwarded in all (31 + 31 + 131), each carrying Claude Code's system pr
 (about 20 k input tokens, mostly a cache hit after the first: accept.md section 2), and the
 machine's lifetime.
 
-### 4.2 The manager's first CLI round
+### 4.2 One whole path per harness
 
-This is a separate run. Do not append it to either older paid batch.
-The manager first checks [the pins](accept.md#before-the-next-cloud-run-on-these-pins),
-the same commit's Linux regression including the link matrix and product build
-(section 10, allow 2½–3 hours), the offline machine tests and the remaining
-budgets. Record the commit and the digest of the separate release executable.
-Before creating a machine, give the user the estimate at current prices and
-get approval for that run. Agree with the user on a compaction threshold and a maximum
-number of neutral prompts. These are experimental inputs, not measured
-settings for live models.
+The user chose a single happy path before a large merge or release, once
+per harness before cutover. The manager runs the two separately. Use a
+fresh scratch folder for each. For Claude the user provides the secret
+of section 4.1. The user chose direct API access. Section 7 describes
+the machine environment, approvals and evidence for this path.
 
-Before the run the manager asks the user which harness to run first and,
-if the Claude key is unavailable, whether to wait for it or run Codex first.
-For Claude also follow 4.1's key requirements. Each machine runs one harness. After `destroy`
-and `verify`, use a new folder and a new machine for the other harness.
-Use the same reviewed commit throughout.
-Run one line at a time, inspecting the result before continuing.
+Run one command at a time. Stop on an error. Read the step record and
+the checked archive before going on. The shell command can succeed
+when the verdict is FAIL or INVALID.
 
 ```bash
 E=crates/workriver-sidecar/tests/accept/machine/ec2.sh
-H=${harness:?}                  # codex or claude, in the agreed order
-W=.local/accept/runs/cli-$H-$(date -u +%Y%m%d-%H%M%S)
-rig() { bash "$E" "$W" "$@"; }
-rig bundle
-ACCEPT_INSTANCE_TYPE=t4g.medium rig create "$H"
-rig run setup
-rig run cli-dry
-rig open cli-dry
-rig run cli-faults
-rig open cli-faults
-# Only after the controls, time, cost and authorization checks.
-ACCEPT_COMPACT_LIMIT="${limit:?}" ACCEPT_PREPARE_MAX="${maximum:?}" rig run cli-paid
-rig open cli-paid
-rig destroy
-rig verify
+W=$(mktemp -d)
+bash "$E" "$W" bundle
+ACCEPT_INSTANCE_TYPE=t4g.medium bash "$E" "$W" create path-claude
+bash "$E" "$W" run setup
+bash "$E" "$W" run rehearse
+bash "$E" "$W" open rehearse
+bash "$E" "$W" status
 ```
 
-Set `limit` in tokens for Codex or percent for Claude and `maximum` in
-prompts. Both must be positive decimal integers of at most nine digits.
-The rig supplies Codex's `model_auto_compact_token_limit` or Claude's
-`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`. Use the harness's actual usage live.
-Only the stand-ins report invented usage. The broker allows
-`20 × (9 + maximum) + 11` requests. Check its counts. A request cap does
-not cap cost. Include reviews, preparation and retries in the estimate.
+- `bundle` builds the committed tree locally and requires the full
+  container proof of section 7. No cloud resources yet.
+- `create` makes section 1's resources, including a 4 GiB instance to
+  run the four roles, its 16 GiB disk and public address, the bucket,
+  role, instance profile and security group. It describes the secret
+  for its exact ARN. Budget up to three hours at the us-east-1 on-demand
+  rate for one `t4g.medium`, plus disk, address, storage and requests.
+  Charges start with the resources and continue while they exist.
+- `setup` fetches and checks the bundle and runs `setup.sh path`.
+  `rehearse` runs `run.sh dry claude cli_path` on that machine.
+  Neither reads the model key or spends model tokens. `open` extracts
+  local evidence. `status` reads the run state and checks the account
+  and role.
 
-Each step runs once. The manager reads the archive through `open` only.
-Check the commit, executable digest, version, guide hash, prepared records,
-prompt count and actual receipts. In the case files check the question
-and reply ids, author, recipient, thread, commands, reviews and usage.
-Results 1–3 are the user's marker, 4–6 replies to a registered teamlead
-using its own launch, 7–9 the manager's full id after compaction in the
-same start. Each question has its own root. A missing prior compaction
-or a new start, even a resume of the same session, invalidates that result.
-The verdict checks user posts in the scene's channels new since the
-previous judged trial. This includes posts between trials and during
-preparation. Posts after the last judged trial are not checked.
-Preparation creates neither an account nor a session. An anonymous pipe carries
-a disposable password to the driver. Once the service starts, the driver sets it
-over the data socket and signs in through the page API. No driver file is made.
-The product database holds the session bearer. The rig's user can read it, so
-the manager's tool commands can too. The driver
-closes the manager before the leads to avoid more prompts.
+Only after a collected PASS and the user's approval for the paid run:
 
-For Claude check `claude_settings` in the live summary against the user's
-decision of 2026-12-22 (2.2). The rig allows `workriver brief` and
-`workriver chat post` on this machine, so a pass says nothing about
-Claude Code's safety check under a real sign-in.
+```bash
+bash "$E" "$W" run live
+bash "$E" "$W" open live
+```
 
-For Claude Code 2.1.354 the offline control saw the Bash call's id in
-the result frame's `permission_denials`. The judge uses that record and
-also recognises the words in 2.2. If a live denial has neither that
-record nor those words, it appears as FAIL with the tool output in the
-case file. The manager must read that output before counting a model
-failure. A refused initial brief followed by a post alone is INVALID.
-If a successful brief precedes the post, the earlier refusal remains in
-the report and the result can pass.
+`live` sends `run.sh live claude cli_path` once. Root reads the secret
+once with the machine role. Claude Code uses `claude-haiku-5-5` at the
+provider's token rates. There is no request or money cap here. The
+SSM execution budgets for setup, rehearsal and live are 25, 40 and 60
+minutes. Each step must fit before shutdown with five minutes to spare.
+On a model failure report the result to the user. Do not change models.
 
-Require nine distinct results, all PASS in `cli-dry`. In `cli-faults`
-expect missing initial brief, no command, success, another thread,
-brief without post, and an extra test-user post, then three missing
-compactions. The rig checks the reasons as well as FAIL, FAIL, PASS,
-FAIL, FAIL, FAIL, INVALID, INVALID, INVALID. A missing result, duplicate,
-unexpected control or broken run stops the sequence. Stop immediately
-at a budget, quota, review service or sign-in failure (exit 3). If a CLI
-read fails or a wait ends early, the rig stops with exit 7. Each judged
-case already has its own file. The archive keeps those cases and marks
-the interrupted case STOPPED. A stop during setup or cleanup of the
-driver is recorded in the summary. Inspect the partial report even when
-it has fewer than nine results. No retry, including an invalid result. Collect, destroy
-and verify even on failure (section 5). Report the 18 outcomes with usage,
-cost and balance to the user before any further work.
+For Codex use `create path-codex` in its own run. The same steps send
+`run.sh dry codex cli_path` and `run.sh live codex cli_path`. The role
+is section 2.1's, with a short-term key and no secret. Mantle charges
+for real inference including any automatic reviews.
 
-Allow 30–60 minutes per model machine including setup, controls and
-collection, within its 180-minute lifetime. The step reservations are
-25 minutes for setup, 30 for each control and 60 for the live step, with
-five minutes to spare at each start. Check time again before starting
-each. These are planning estimates. The earlier bundle timing in section
-7 predates these checks. The plan estimated USD 0.75–0.90 for Linux,
-0.08–0.24 for Codex including inference, 0.03–0.05 for Claude's machine
-and 0.07–0.33 separately for Anthropic. Recalculate before spending.
+After success, failure or interruption, clean up and check the result:
+
+```bash
+bash "$E" "$W" destroy
+bash "$E" "$W" verify
+```
+
+If an archive receipt exists but transfer failed, use
+`bash "$E" "$W" collect STEP` before destroy. If polling was interrupted,
+keep the recorded command id and report the missing result. Never
+repeat live. Destroy removes the role policy first. It cannot revoke
+an Anthropic key already read. Verify checks for remaining resources.
+Keep the manifest and collected evidence until verification succeeds.
 
 ## 5. Create, destroy, verify
 
-- **Create** in the three bundle modes requires the bundle's proof (`accept-bundle-arm64.proved`, written by
+- **Create** in all five bundle modes requires the bundle's proof (`accept-bundle-arm64.proved`, written by
   `container.sh` only when both dry runs passed, holding the digest it proved, which must be the
   bundle's; for `create signin` also `accept-bundle-arm64.proved-signin`, the signin mode's own
   proof, section 7, which the other modes refuse); a bundle left by a failed proof is refused,
@@ -620,7 +558,7 @@ and 0.07–0.33 separately for Anthropic. Recalculate before spending.
   chose the same tag checks for all modes, at create and before deletion. Between them the
   script uses the recorded instance id and supplies the expected bucket owner on transfers.
 - **Destroy** first removes the role's inline policy (the role must carry the run's tag), before
-  anything that can stop it: that is what ends the key's use (section 2.1). Then it refuses
+  anything that can stop it: that is what ends the key's use (section 2.1, Bedrock only). Then it refuses
   while an archive is not collected (`ACCEPT_DESTROY_UNCOLLECTED=1` gives it up; with the policy
   gone the archive can no longer be uploaded). It works from the manifest and checks the tag
   before each deletion: a thing without `wr-accept=<run>` is not touched (the script stops and
@@ -648,9 +586,9 @@ region, account or name, under a KMS key of its own, or missing.
 ## 6. Not touched
 
 - Anything without the tag `wr-accept=<run>`: other instances, groups, roles, buckets.
-- No secret but the Claude half's one (`workriver/accept/anthropic-key`): its value is read on
+- Only the two Claude modes use the secret (`workriver/accept/anthropic-key`): its value is read on
   the machine by root, never by `ec2.sh`, and no secret is made, changed or deleted. The Codex
-  half and the signin mode read none.
+  modes and the signin mode read none.
 - The default VPC, its subnets and routes; no other region; no key pair; no account setting;
   no Bedrock model access or quota setting (if the first prompt is refused for access, that is
   the user's decision, not the run's).
@@ -660,7 +598,7 @@ region, account or name, under a KMS key of its own, or missing.
 
 ## 7. The bundle's proof, before any machine
 
-For the CLI round the manager chose a separate release build of `workriver`
+For the whole path the manager chose a separate release build of `workriver`
 with no default features. `bundle.sh` archives the whole tracked tree of one
 local commit (HEAD). The build can include files outside the crates,
 such as the page's harness types. Ignored page builds, local settings
@@ -675,13 +613,98 @@ by digest), runs `setup.sh` and `run.sh dry` for both harnesses there, as on the
 prints the verdicts, the time and the peak memory. It reaches no AWS host: the proxy opens the
 npm registry instead (`ACCEPT_PROXY_HOST`, which only this proof sets, and with which a live run
 is refused), and the container's own resolver stands in for the VPC's (`ACCEPT_RESOLVER`, only
-this proof sets it). For each harness it also runs the CLI controls of 4.2 and one
-`cli_refused` prompt. Claude gets no allowance for that prompt. Codex's
-scripted reviewer denies the command. Both must report INVALID with the
-refusal. Only when all controls pass does it write the digest it proved
+this proof sets it). Only when both harnesses pass does it write the digest it proved
 (`accept-bundle-arm64.proved`), which `create` requires. `bundle` in `ec2.sh` runs both, before
 `create`. **This proof starts the real Codex and Claude Code CLIs** in the container (installed
 by `setup.sh`; dry, against the stand-ins: no key, no account, no model).
+
+`container.sh BUNDLE_DIR arm64 path-codex` or `path-claude` rehearses one
+team in a fresh container. It runs `setup.sh path` and `run.sh dry` with the
+chosen harness and `cli_path`. All four roles use the same harness with a
+local scripted model. The manager chose to start the writer with the
+configured default and to pass `--model` for the reviewer. The driver
+checks the model reported by all four sessions. The archive summary
+holds the prompt and approval counts.
+
+The manager chose to keep each checked rehearsal archive on the host,
+including a failure or a stop. For a path rehearsal set
+`ACCEPT_REHEARSAL_OUT` to a new directory outside the checkout. Its
+parent must exist. If unset, the script creates a temporary directory.
+It prints the archive path before returning the run status. The raw
+child log stays inside the container.
+
+The user asked for a direct API connection for Claude Code. For the whole
+path the manager chose ordinary DNS and outbound access for both harnesses.
+No broker, CONNECT proxy, host list, resolver change or listener exception
+applies here. Root blocks the rig user's access to instance metadata over
+IPv4 and IPv6, since the role can read the secret store. Setup checks for
+each rule before inserting it. The container checks presence alone and
+issues no certificate for `create`. The earlier rounds keep their network.
+
+Before a whole path on EC2, root checks both rules and sends an unauthenticated
+GET to each metadata address. Root must see HTTP 401 and the same request as
+`wrrig` must fail to connect (curl 7). If root itself cannot connect over IPv6
+(curl 7), the record says so alongside the rule's presence. There is then no
+IPv6 endpoint against which to show the rule's effect. A missing rule or a
+failed probe stops the rig with exit 5 before it reads the model credential.
+
+The manager chose the bundle's own `workriver init` for the whole path.
+Preparation creates an empty private directory and runs `init` with the
+page port above. The data service registers its own machine at start.
+An anonymous pipe carries a disposable password to the driver. The driver
+sets it over the data socket and signs in through the page API. It subscribes
+to `/api/changes` and reads `/api/machines` on the opening event and changes
+until its own machine shows `connected: true`. The product retries without
+end and promises no total startup time, so the manager chose one 32-second
+budget for the rig (first retry delay + one opening handshake + one second),
+after which it stops before a verdict.
+
+As the user it submits the program path to `POST /api/machines/{id}/harnesses`
+and confirms the matching check by its request id. The machine checks
+the program again. The driver requires the page's `added` response and
+the one installed harness before it creates the project. The rig never
+writes to the database. No driver file is made.
+The product database holds the session bearer. The rig's user can read it, so
+the agents' tool commands can too. On success or failure the driver closes
+any remaining agents in order, manager first, then lead, then workers.
+
+The user chose the product's normal environment for live Claude Code.
+Only the rehearsal sets `DISABLE_AUTOUPDATER`, `DISABLE_TELEMETRY`
+and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` on this path. The stand-in
+serves model requests only and cannot handle `/api/hello`. The summary
+records the version from the initial check and a fresh check through
+the same page route at the end. The second check registers nothing.
+The manager decided that a version change or a failed end check
+(`version_check_error`) is recorded without changing the outcome.
+
+With the local model and ordinary settings Claude Code 2.1.354 refused both
+initial commands with "Classifier unavailable" and sent no approval request.
+The manager decided to use temporary `ask` rules made from the script for
+this rehearsal alone. The driver checks the full request against an issued
+command, answers through the page API and checks the answer receipt on the
+card. This exercises approval delivery, leaving the automatic check untested.
+There is no `allow` rule. A live run gets neither kind of rule. Without a
+scripted command to verify, the driver stops on an approval and reports it.
+
+For `live claude cli_path` root reads the same secret with the instance role.
+The key travels by pipe to the launcher, which adds `ANTHROPIC_API_KEY`
+only to the machine service's environment. All four Claude processes inherit
+it. Their tools can read it. The product passes through the subprocess scrub
+setting if present and does not set it here. There is no request or money
+limit in the rig.
+
+For both harnesses, the rehearsal and live run use the same checks.
+Root keeps both child streams local, checks them and the
+raw archive for known values, and checks member names and contents as in
+section 3. Only a fixed verdict or stop line and the archive receipt leave this step.
+If the driver stops before a verdict, the checked archive keeps the reason.
+The script prints `run: stopped cli_path before verdict` and exits 7.
+A secret hit still drops the archive and returns only a refusal (exit 4).
+The upload still checks the digest. In the summary, `key_shapes_masked`
+counts key-shaped strings in each agent's output by agent id, before
+masking. Copies in the API log do not count again. The manager reports
+any nonzero count to the user. This does not detect every encoding
+of a secret or prevent a tool from sending it over the network.
 
 `bundle signin` (`container.sh BUNDLE_DIR arm64 signin`) is the signin mode's proof, for a
 manager who starts no real CLI locally: the same bundle unpacked in the same container, python3

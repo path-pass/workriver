@@ -1,42 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { Agent, Intent, TaskState, Team } from '../api/wire'
+import type { Shown, TaskState } from '../api/wire'
 import { look } from '../intents/graph'
-import { actsOf, intentLine, managerStartable, rankFor, stateAct } from './words'
-
-const agent = (state: Agent['state'], more: Partial<Agent> = {}): Agent => ({
-  id: 'a', machine: 'm', project: 'p', intent: null, role: 'manager', name: 'mgr', harness: 'codex', model: null, generation: 2, turn: 0,
-  state, state_since_ms: 1000, unusable_reason: null, unusable_since_ms: null, started_by: { kind: 'user' }, start_error: null,
-  runs_model: null, runs_version: null, closed_generation: null, blind: null, situation: { row: 'idle' }, ...more,
-})
-const intent = (state: Intent['state'], more: Partial<Intent> = {}): Intent => ({
-  id: 'i', project: 'p', no: 3, title: 't', goal: 'g', state, rank: 3, size: null, machine: null, brief: null, lead: { harness: 'codex', model: null },
-  supersedes: null, split_from: null, close_note: null, ...more,
-})
-const team = (state: Team['state']): Team => ({ id: 't', intent: 'i', machine: 'm', state, lead: 'a', tried: 1, fail_reason: null, handoff: null })
-
-describe('a manager line (page.md 4)', () => {
-  it('a manager is started again when closed or stopped, or when there is none (W6)', () => {
-    expect(managerStartable(agent('closed'))).toBe(true)
-    expect(managerStartable(agent('stopped'))).toBe(true)
-    expect(managerStartable(agent('idle'))).toBe(false)
-    expect(managerStartable(agent('lost'))).toBe(false)
-  })
-})
-
-describe("an intent's actions, each in the state its row allows (page.md 10)", () => {
-  it('a draft: edit, lead, delegate, abandon, supersede; delegate on its state line', () => {
-    expect(actsOf(intent('draft'), undefined, null)).toEqual(['edit', 'lead', 'delegate', 'abandon', 'supersede'])
-    expect(stateAct(intent('draft'), undefined, null)).toBe('delegate')
-  })
-  it('delegated: start again only when its start failed or its teamlead is down; done only when finished', () => {
-    expect(actsOf(intent('delegated'), team('working'), agent('working', { role: 'teamlead' }))).toEqual(['edit', 'abandon', 'supersede', 'split'])
-    expect(actsOf(intent('delegated'), team('failed'), null)).toContain('startAgain')
-    expect(actsOf(intent('delegated'), team('working'), agent('stopped', { role: 'teamlead' }))).toContain('startAgain')
-    expect(actsOf(intent('delegated'), team('finished'), agent('closed', { role: 'teamlead' }))).toEqual(['edit', 'abandon', 'supersede', 'split', 'done'])
-    expect(stateAct(intent('delegated'), team('finished'), null)).toBe('done')
-    expect(actsOf(intent('done'), team('finished'), null)).toEqual([])
-  })
-})
+import { rankFor, words } from './words'
 
 describe('ranking in one write (W11)', () => {
   // W11's contract (permissions.md W11; work::rank_intent): one write sets one intent's rank, a
@@ -117,7 +82,7 @@ describe('ranking in one write (W11)', () => {
 
 describe("the service's own values: one a switch does not name is the service's fault, thrown (wire.md 3)", () => {
   it('an intent state or a task state the service does not send throws, for the row to fall to its boundary', () => {
-    expect(() => intentLine({ state: 'paused' } as unknown as Intent)).toThrow(/paused/)
+    expect(() => words({ word: 'paused' } as unknown as Shown, 'en')).toThrow(/paused/)
     expect(() => look('new' as unknown as TaskState)).toThrow(/new/)
   })
 })

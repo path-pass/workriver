@@ -216,7 +216,7 @@ fn directories(count: usize, sample: &str) -> i32 {
             }
             if sample == "ended" {
                 Connection::open(path).unwrap().execute("INSERT INTO event(generation,turn,kind,at,body) VALUES(1,1,'message','then','{}')",[]).unwrap();
-                tx.prepare_cached("INSERT INTO output_file VALUES(?1,?2,1,1)").unwrap().execute([a.as_str(),&loaded.file]).unwrap();
+                tx.prepare_cached("INSERT INTO output_file(agent_id,file,generation,seq) VALUES(?1,?2,1,1)").unwrap().execute([a.as_str(),&loaded.file]).unwrap();
                 tx.prepare_cached("INSERT INTO output(agent_id,file,seq,part,generation,turn,kind,at,body) VALUES(?1,?2,1,0,1,1,'message','then','{}')").unwrap().execute([a.as_str(),&loaded.file]).unwrap();
             }
         }

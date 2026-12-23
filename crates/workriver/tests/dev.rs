@@ -152,7 +152,7 @@ fn both_stores_reopen_readers_without_the_link_above_the_data_directory() {
     assert_eq!(parts.data, given.canonicalize().unwrap());
     std::fs::remove_file(alias).unwrap();
     let main = parts.b.read_handle().reader();
-    let output = parts.output.position(&workriver::ids::AgentId::parse(CASE_ID).unwrap(), "file");
+    let output = parts.output.position(&workriver::ids::AgentId::parse(CASE_ID).unwrap(), "file", 1);
     assert!(main.is_ok() && output.is_ok(), "main: {:?}, output: {:?}", main.err(), output.err());
 }
 
@@ -1122,7 +1122,9 @@ const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     // and nothing else; with those mapped back to `task` the digest was the one pinned before
     // (0059e4c1…).
     // The 60 task roots here now say "A task was created." The titles stay on the tasks.
-    ("store/message", "400 3cca7fb93f571c18d5088a5cf98f9ae36a8cd54726bf04f645ae176ad4047df6"),
+    // The two waiting gate cards have no recipient. Reading just their recipients
+    // as human again gives the previous digest (3cca7fb9…). Approval cards are outside this pin.
+    ("store/message", "400 ed60cc239fcbb0ec99691f22bf60ca0ff2eb61c431326d87016235111bb8aec1"),
     ("store/note", "0 0bb5e864c14bf4ffc6f9ffb1bb1a3c672732fb22ac12c0954709b72b698befd6"),
     ("store/project", "2 e295245d16c85166723c800cb3ec844adf29fda1ea7a09eef28fcf666e648ef0"),
     ("store/reminder", "0 dc290a8e49d711500b631084284873d9854e05e3083d0ae09cb34eec1c0ca6ff"),
@@ -2034,8 +2036,9 @@ fn seeded_output_matches_each_local_file_except_one_unsent_history() {
         let agent = dir.file_name().unwrap().to_str().unwrap();
         let source = rusqlite::Connection::open_with_flags(dir.join("output.sqlite"), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         let file = workriver_sidecar::file::Reader::open(&dir.join("output.sqlite")).unwrap().file().unwrap();
-        let pos: Option<u64> = db.query_row("SELECT max(seq) FROM output_file WHERE agent_id=?1 AND file=?2", [agent,&file], |r| r.get(0)).unwrap();
         let launch = workriver_sidecar::launch::Launch::read(&dir).unwrap();
+        let pos: Option<u64> = db.query_row("SELECT max(seq) FROM output_file WHERE agent_id=?1 AND file=?2 AND generation=?3",
+            (agent,&file,launch.generation), |r| r.get(0)).unwrap();
         assert_eq!(launch.agent,agent);
         assert!(machine.query_row("SELECT may_have_run FROM beside JOIN action USING(id) WHERE agent=?1 AND generation=?2",
             (agent,launch.generation),|r|r.get::<_,bool>(0)).unwrap());

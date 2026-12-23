@@ -84,20 +84,7 @@ fn review_to_finish() {
 
 #[test]
 fn pending_approval() {
-    use workriver::{agents, inputs};
-    // A denial has a retry option but holds no turn. Seed its pending state
-    // directly, so this assertion never races an expiry timer.
-    let (fx,s,_) = serve_fx(Fx::with(|w,_,worker| {
-        let a = &worker.0.id;
-        let request = inputs::Request {
-            request: 1, turn: 1, source: None, kind: "denied".into(), summary: "retry".into(),
-            cwd: None, why: None, why_kind: None,
-            offer: inputs::Offer::Options(vec![inputs::Choice { id: "approve_retry".into(), label: None }]),
-        };
-        let g = w.n.row_of(a).generation;
-        w.n.b.write(|u| inputs::raise(w.n.b,u,a,g,request.clone(),|u,id,text|
-            agents::card(w.n.b,w.n.chat,u,a,id,text))).unwrap();
-    }));
+    let (fx,s,_) = serve_fx(Fx::with(|w,_,worker| pending_denial(w, &worker.0.id)));
     let port = machine_port(&fx,&s);
     let call = |args: &[&str],exit| run(&mut agent(port,&fx.teamlead,args),exit);
     for t in [&fx.implement,&fx.blind_task,&fx.gate] { call(&["task","drop",t.as_str()],0); }

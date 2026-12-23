@@ -233,7 +233,7 @@ fn post<B: AgentsStore + WorkStore + ChatStore>(b: &B, chat: &Chat<B>, unit: &mu
     Ok(routed.post(chat, unit, &by, place.clone(), text, Some(record), None)?)
 }
 
-/// X9 for a request of agent `agent` (S3): its card, to the user, where the agent is (a blind
+/// X9 for a request of agent `agent` (S3): its card where the agent is (a blind
 /// worker: its review's thread, whatever its task's state), showing the request `approval`,
 /// in the caller's unit, which writes the request. Returns the card's id.
 pub fn card<B: AgentsStore + WorkStore + ChatStore>(b: &B, chat: &Chat<B>, unit: &mut B::Unit<'_>, agent: &AgentId, approval: &ApprovalId, text: &str) -> Result<MessageId, Error> {
@@ -241,7 +241,8 @@ pub fn card<B: AgentsStore + WorkStore + ChatStore>(b: &B, chat: &Chat<B>, unit:
     let a = b.agent(O, view, agent)?.ok_or_else(|| broken(format!("agent {agent} is not here")))?;
     let place = notice_place(b, view, &a)?;
     let record = crate::work::RecordKind::Approval.record(approval);
-    post(b, chat, unit, &place, Recipient::Human, text, record)
+    let by = access_chat::scope(&Principal::workriver())?;
+    Ok(chat.post_quiet(unit, &by, place, text, workriver_chat::Quiet::Nobody, Some(record), None)?)
 }
 
 fn notice_place<B: WorkStore>(b: &B, view: &B::View<'_>, a: &Agent) -> Result<Place, Fault> {
@@ -517,6 +518,10 @@ fn by_of(s: &Sender) -> By {
     }
 }
 
+fn close_sender(d: &delivery::Delivery) -> Result<By, Fault> {
+    Ok(by_of(d.by.as_ref().ok_or_else(|| Fault::new(FaultKind::Broken, format!("the close {} names nobody who asked", d.thing)))?))
+}
+
 /// The closes of `a`'s present generation.
 pub fn closes<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, a: &Agent) -> Result<Closes, Fault> {
     closes_of(b, view, a, a.generation)
@@ -526,10 +531,7 @@ pub fn closes<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, a: &Age
 pub fn closes_of<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, a: &Agent, generation: u32) -> Result<Closes, Fault> {
     // The close that governs: the user's, else the first written (`closes_of`'s order; a
     // close is never taken back, and ends no other way than `effect`).
-    let arrived = match delivery::closes_of(b, view, &a.id, generation)?.into_iter().next() {
-        Some(d) => Some(by_of(d.by.as_ref().ok_or_else(|| Fault::new(FaultKind::Broken, format!("the close {} names nobody who asked", d.thing)))?)),
-        None => None,
-    };
+    let arrived = delivery::closes_of(b, view, &a.id, generation)?.first().map(close_sender).transpose()?;
     Ok(Closes { arrived, accounted: a.closed_generation == Some(generation) && a.close_outcome.is_some() })
 }
 
@@ -636,6 +638,11 @@ impl<B: AgentsStore> projects::Roles<B> for RoleRows<'_, B> {
     fn project_made(&self, unit: &mut B::Unit<'_>, project: &ProjectId, machine: &MachineId) -> Result<(), Fault> {
         make_role(self.0, unit, project, NewRole::Manager(machine)).map(drop)
     }
+}
+
+/// W6 only waits for a running manager on this machine.
+pub(crate) fn manager_ended(manager: &Agent, me: &MachineId) -> bool {
+    manager.machine.as_ref() != Some(me) || matches!(manager.state, AgentState::Closed | AgentState::Stopped)
 }
 
 /// R12 a project's manager: its role's row, made with the project (data.md 6.1), whether it
@@ -861,6 +868,21 @@ pub fn unusable_on<B: AgentsStore>(b: &B, view: &B::View<'_>, machine: &MachineI
 /// caller it authorized (R24, the user's).
 pub fn agents_in<B: AgentsStore>(b: &B, view: &B::View<'_>, ids: &[AgentId]) -> Result<Vec<Agent>, Fault> {
     b.agents_in(O, view, ids)
+}
+
+/// The current starts and closes of a sidebar's teamleads, read together.
+pub(crate) fn teamleads_of<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, ids: &[IntentId]) -> Result<Vec<(Agent, Closes)>, Fault> {
+    let leads = b.teamleads_of(O, view, ids)?;
+    let starts: Vec<_> = leads.iter().map(|a| (a.id.clone(), a.generation)).collect();
+    let mut first = std::collections::HashMap::new();
+    for d in delivery::closes_in(b, view, &starts)? {
+        first.entry(d.agent.clone()).or_insert(d);
+    }
+    leads.into_iter().map(|a| {
+        let arrived = first.get(&a.id).map(close_sender).transpose()?;
+        let closes = Closes { arrived, accounted: a.accounted() };
+        Ok((a, closes))
+    }).collect()
 }
 
 /// R12 `agent list`: a project's agents (`intent` none) or an intent's, the live ones or the

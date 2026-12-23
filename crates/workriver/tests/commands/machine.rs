@@ -7,7 +7,7 @@ fn open(r: &Rig) -> Arc<Machine> {
     Machine::open_with(&r.data, 0, vec!["/bin/sh".into(), "-c".into(), "kill -STOP $$".into(), "sh".into()]).unwrap()
 }
 
-struct Child(Arc<Machine>, Launch);
+pub(crate) struct Child(Arc<Machine>, Launch);
 
 impl Drop for Child {
     fn drop(&mut self) {
@@ -22,7 +22,7 @@ impl Drop for Child {
     }
 }
 
-fn start(r: &Rig, m: &Arc<Machine>, generation: u32) -> Child {
+pub(crate) fn start(r: &Rig, m: &Arc<Machine>, generation: u32) -> Child {
     start_as(r,m,generation,&r.w.manager)
 }
 
@@ -366,7 +366,7 @@ async fn a_query_yields_before_eof_but_requires_exactly_the_announced_bytes() {
     }
 }
 
-fn pair() -> (Rig, Arc<Machine>) {
+pub(crate) fn pair() -> (Rig, Arc<Machine>) {
     let mut r = Rig::unbound();
     let m = open(&r);
     r.table = m.sidecars.record().unwrap().identity().unwrap();

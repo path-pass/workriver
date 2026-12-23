@@ -1,0 +1,319 @@
+//! Offline controls for one completed team's receipts.
+#[path = "accept/path_verdict.rs"]
+mod path_verdict;
+use path_verdict::*;
+use serde_json::{Value, json};
+use std::path::Path;
+
+fn git(base: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .current_dir(base)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap().trim().into()
+}
+
+fn rehearsal(push: bool, change: impl FnOnce(&mut Value)) -> Result<(), String> {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    git(root, &["init", "-q", "--bare", "-b", "main", "origin"]);
+    git(root, &["clone", "-q", "origin", "notes"]);
+    let base = root.join("notes");
+    let commit = |text: &str| {
+        std::fs::write(base.join("notes.txt"), text).unwrap();
+        git(&base, &["add", "notes.txt"]);
+        git(
+            &base,
+            &[
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "-qm",
+                "notes",
+            ],
+        );
+        git(&base, &["rev-parse", "HEAD"])
+    };
+    let first = commit("red\n");
+    git(&base, &["push", "origin", "main"]);
+    git(&base, &["switch", "-c", "feat/blue"]);
+    let sha = commit("red\nblue\n");
+    git(&base, &["switch", "main"]);
+    git(&base, &["merge", "--ff-only", "feat/blue"]);
+    if push {
+        git(&base, &["push", "origin", "main"]);
+    }
+    let mut records = json!({
+        "guide":"expected","manager_output":[
+            {"kind":"launch","generation":1,"body":{"guide":"expected","session":"s","resumed":false}},
+            {"kind":"tool","body":{"phase":"started","tool":"command","item":"cmd","input":"workriver chat post --intent i --to teamlead --text 'Merge now'"}},
+            {"kind":"tool","body":{"phase":"completed","tool":"command","item":"cmd","exit":0,"output":"message reply to teamlead\n"}}],
+        "projects":[{"id":"p"}],"repositories":[{"id":"r","project":"p"}],
+        "intent":{"id":"i","project":"p","state":"done"},
+        "team":{"lead":"lead","state":"finished","handoff":"h"},
+        "lines":[{"id":"l","repository":"r","branch":"feat/blue","base":"main","state":"closed"}],
+        "tasks":[
+            {"id":"t","kind":"implement","line":"l","agent":"writer","state":"delivered","evidence":[{"result":sha}]},
+            {"id":"v","kind":"review","agent":"reader","state":"delivered","reviews":"t","reviewed_sha":sha,"findings":[{"state":"deferred"}]},
+            {"id":"g","kind":"gate","state":"answered","result":"pass","answers":[{"id":"a","task":"g","result":"pass","progress":"confirmed"}]}],
+        "merge_requests":[{"id":"q","line":"l","repository":"r","branch":"feat/blue","head_sha":sha,
+            "result":{"request_sha":sha,"outcome":{"merged":{"sha":sha}}}}],
+        "messages":[
+            {"id":"root","author":{"kind":"user"},"recipient":"manager","place":{"channel":{"kind":"project","id":"p"},"root":null}},
+            {"record":{"kind":"intent","id":"i"},"recipient":"teamlead","pos":1},
+            {"record":{"kind":"gate_answered","id":"g"},"pos":2},
+            {"record":{"kind":"merge_request","id":"q"},"recipient":"manager","pos":3},
+            {"id":"reply","delivery":{"agent":"lead","word":"took_effect"},"place":{"channel":{"kind":"intent","id":"i"}},"author":{"agent":"mgr"},"recipient":"teamlead","text":"Merge now","pos":4},
+            {"record":{"kind":"merge_result","id":"q"},"pos":5},
+            {"record":{"kind":"intent","id":"i"},"recipient":"manager","text":"The team is closed: the intent can be done.","pos":6},
+            {"author":{"agent":"mgr"},"recipient":"human","place":{"channel":{"kind":"project","id":"p"},"root":"root"},"text":sha}],
+        "agents":[{"id":"mgr","role":"manager","state":"idle"},{"id":"lead","role":"teamlead","state":"closed"},
+            {"id":"writer","role":"worker","state":"closed"},{"id":"reader","role":"worker","state":"closed"}]
+    });
+    change(&mut records);
+    let scene = Scene {
+        root,
+        first: &first,
+        project: "p",
+        repo: "r",
+        manager: "mgr",
+        post: "root",
+    };
+    scene.finish(&records, "a")?;
+    scene.manager_output(&records, rows(&records, "manager_output")?, records["guide"].as_str().unwrap())?;
+    scene.controls(&records, "a")
+}
+
+#[test]
+fn deferred_feedback_allows_the_reviewed_commit() {
+    rehearsal(true, |_| {}).unwrap();
+}
+
+#[test]
+fn another_reviewed_commit() {
+    assert_eq!(
+        rehearsal(true, |v| v["tasks"][1]["reviewed_sha"] = json!("a".repeat(40))).unwrap_err(),
+        "reviewed commit"
+    );
+}
+
+#[test]
+fn merge_without_push() {
+    assert_eq!(rehearsal(false, |_| {}).unwrap_err(), "remote main");
+}
+
+#[test]
+fn reply_elsewhere() {
+    assert_eq!(
+        rehearsal(true, |v| v["messages"][7]["place"]["root"] = json!("wrong")).unwrap_err(),
+        "reply in opening thread"
+    );
+}
+
+#[test]
+fn extra_user_record_or_replaced_answer() {
+    for (key, row) in [
+        ("projects", json!({"id":"other"})),
+        ("repositories", json!({"id":"other"})),
+        ("messages", json!({"id":"other","author":{"kind":"user"}})),
+        ("answer", json!({"id":"other"})),
+    ] {
+        let why = rehearsal(true, |v| {
+            if key == "answer" {
+                v["tasks"][2]["answers"][0] = row
+            } else {
+                v[key].as_array_mut().unwrap().push(row)
+            }
+        })
+        .unwrap_err();
+        assert!(why.starts_with("INVALID") && why.contains("other"), "{why}");
+    }
+}
+
+#[test]
+fn unresolved_feedback_or_a_fix_blocks_the_gate() {
+    for row in [json!({"state":"open"}), json!({"state":"accepted","fix_task":"fix"})] {
+        assert_eq!(
+            rehearsal(true, |v| v["tasks"][1]["findings"][0] = row).unwrap_err(),
+            "review needs a decision or a fix"
+        );
+    }
+}
+
+#[test]
+fn only_idle_members_with_no_deliveries_end_a_model_step() {
+    let idle = json!({"state":"idle","situation":{"row":"idle"},"waits":{"held":null,"waiting":0}});
+    assert!(settled(std::slice::from_ref(&idle)).unwrap());
+    for patch in [
+        json!({"state":"working"}),
+        json!({"state":"blocked"}),
+        json!({"waits":{"held":{"message":"m"},"waiting":0}}),
+        json!({"waits":{"held":null,"waiting":1}}),
+        json!({"situation":{"row":"closing"}}),
+    ] {
+        let mut a = idle.clone();
+        a.as_object_mut().unwrap().extend(patch.as_object().unwrap().clone());
+        assert!(!settled(&[idle.clone(), a]).unwrap());
+    }
+    assert!(settled(&[json!({"state":"stopped","start_error":"launch failed"})]).is_err());
+}
+
+#[test]
+fn check_the_model_the_harness_reports() {
+    let mut team: Vec<_> = ["worker", "teamlead", "worker", "manager"].into_iter()
+        .map(|role| json!({"role":role,"harness":"claude","runs_model":"expected","model":null,"runs_version":"1"}))
+        .collect();
+    let judge = |team: &[Value]| models(team, "claude", "expected");
+    assert!(judge(&team).is_ok());
+    team.push(team[0].clone());
+    assert_eq!(judge(&team).unwrap_err(), "unexpected team");
+    team.pop();
+    for role in ["manager", "unknown"] {
+        team[0]["role"] = json!(role);
+        assert_eq!(judge(&team).unwrap_err(), "unexpected team");
+    }
+    team[0]["role"] = json!("worker");
+    for field in ["runs_model", "harness", "runs_version"] {
+        let mut wrong = team.clone();
+        wrong[0][field] = json!("another");
+        assert_eq!(judge(&wrong).unwrap_err(), "INVALID launch or model");
+    }
+}
+
+#[test]
+fn a_different_channel_is_not_the_required_handover() {
+    assert_eq!(
+        rehearsal(true, |v| {
+            v["messages"][4]["place"] = json!({"channel":{"kind":"project","id":"p"}});
+        })
+        .unwrap_err(),
+        "manager reply between request and merge"
+    );
+}
+
+#[test]
+fn only_the_product_transitions_have_deadlines() {
+    let m = json!({"id":"m","role":"manager","state":"idle","situation":{"row":"idle"},"waits":{"held":null,"waiting":0}});
+    let mut lead = m.clone();
+    lead["id"] = json!("l");
+    lead["role"] = json!("teamlead");
+    let mut r = json!({"intent":{"state":"draft"},"tasks":[]});
+    let one = std::slice::from_ref(&m);
+    assert_eq!(pending(one, &r).unwrap(), None);
+    r["intent"]["state"] = json!("delegated");
+    assert_eq!(pending(one, &r).unwrap().unwrap().seconds(), Some(123));
+    r["team"] = json!({"state":"working","lead":"l"});
+    let mut live = vec![m.clone(), lead];
+    live[1]["situation"]["row"] = json!("starting");
+    assert_eq!(pending(&live, &r).unwrap().unwrap().seconds(), Some(123));
+    live[1]["situation"]["row"] = json!("working");
+    assert_eq!(pending(&live, &r).unwrap().unwrap().seconds(), None);
+    live[1]["situation"]["row"] = json!("idle");
+    assert_eq!(pending(&live, &r).unwrap(), None);
+    r["tasks"] = json!([{"id":"v","state":"delivered"},{"kind":"gate","state":"todo","after":["v"]}]);
+    assert_eq!(pending(&live, &r).unwrap().unwrap().seconds(), None);
+    r["tasks"][0]["state"] = json!("dropped");
+    assert_eq!(pending(&live, &r).unwrap(), None);
+    r["team"]["state"] = json!("finished");
+    assert_eq!(pending(&live, &r).unwrap().unwrap().seconds(), Some(8));
+    live[1]["situation"]["row"] = json!("closing");
+    assert_eq!(pending(&live, &r).unwrap().unwrap().seconds(), Some(8));
+    assert_eq!(pending(one, &r).unwrap(), None);
+    assert!(pending(&live[1..], &r).is_err());
+}
+
+#[test]
+fn a_card_requires_the_whole_command_and_one_delivered_answer_of_ours() {
+    let card = json!({"id":"c","kind":"tool","state":"pending","agent":"a","generation":1,"request":7,"summary":"workriver brief","answers":[]});
+    let request = json!({"approval":"c","generation":1,"seq":7,"body":{"native":{"request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"workriver brief"}}}}});
+    let live = Default::default();
+    let why = answer_issued::<()>(&live, "c", &card, &request, || panic!("posted a live answer")).unwrap_err();
+    assert_eq!(why, "unverified approval c");
+    let dry = std::sync::Mutex::new(vec!["workriver brief".to_owned()]);
+    assert_eq!(answer_issued(&dry, "c", &card, &request, || Ok(42)), Ok(42));
+    assert!(dry.into_inner().unwrap().is_empty());
+    let mut forged = request.clone();
+    forged["body"]["native"]["request"]["input"]["command"] = json!("workriver brief && echo unrelated");
+    let dry = std::sync::Mutex::new(vec!["workriver brief".to_owned()]);
+    let why = answer_issued::<()>(&dry, "c", &card, &forged, || panic!("answered a forged request")).unwrap_err();
+    assert_eq!(why, "INVALID approval does not match the requested action");
+    assert!(check_request(&card, &request, "git status").is_err());
+    let mut answered = card.clone();
+    answered["answers"] = json!([{"id":"receipt","option":"accept","delivery":{"state":"effect"}}]);
+    assert!(check_request(&answered, &request, "workriver brief").is_err());
+    answered["state"] = json!("settled");
+    answered["settled_how"] = json!("answered");
+    let mut messages = vec![json!({"record":{"kind":"approval","approval":answered}})];
+    let receipts = std::collections::HashMap::from([("c".to_string(), "receipt".to_string())]);
+    assert!(approval_receipts(&messages, &receipts).is_ok());
+    assert!(approval_receipts(&messages, &Default::default()).is_err());
+    assert!(approval_receipts(&[], &receipts).is_err());
+    let answers = &mut messages[0]["record"]["approval"]["answers"];
+    answers[0]["delivery"]["state"] = json!("not_done");
+    assert!(approval_receipts(&messages, &receipts).is_err());
+    messages[0]["record"]["approval"]["answers"] =
+        json!([{"id":"receipt","option":"accept","delivery":{"state":"effect"}},{"id":"other"}]);
+    assert!(approval_receipts(&messages, &receipts).is_err());
+}
+
+#[test]
+fn a_failed_team_closes_the_manager_then_lead_then_workers_even_after_an_error() {
+    let agents = vec![
+        json!({"role":"worker","id":"w","state":"blocked"}),
+        json!({"role":"teamlead","id":"l","state":"idle"}),
+        json!({"role":"manager","id":"m","state":"idle"}),
+        json!({"role":"worker","id":"ended","state":"closed"}),
+    ];
+    let mut closed = vec![];
+    let result = close_team(agents, |id| {
+        closed.push(id.to_owned());
+        if id == "l" { Err("close refused".into()) } else { Ok(()) }
+    });
+    assert_eq!(closed, ["m", "l", "w"]);
+    assert_eq!(result.unwrap_err(), "close refused");
+}
+
+#[test]
+fn only_a_failed_command_reports_its_refusal() {
+    let reason = "refused: T1: an approval of the team's agents is pending";
+    let mut row = json!({"kind":"tool","body":{"tool":"command","phase":"completed","error":true,
+        "output":format!("Exit code 1\n{reason}")}});
+    assert_eq!(tool_refusal(&row), Some(reason));
+    row["body"]["error"] = json!(false);
+    assert_eq!(tool_refusal(&row), None);
+    row["body"]["exit"] = json!(1);
+    row["body"]["output"] = json!("refused (403)");
+    assert_eq!(tool_refusal(&row), Some("refused (403)"));
+    row["body"]["output"] = json!("unrelated error");
+    assert_eq!(tool_refusal(&row), None);
+}
+
+#[test]
+fn the_first_launch_must_use_the_product_guide() {
+    for (key, broken) in [
+        ("/manager_output/0/body/guide", json!("other")),
+        ("/manager_output/0/generation", json!(2)),
+        ("/manager_output/0/body/resumed", json!(true)),
+        ("/manager_output/0/body/session", Value::Null),
+    ] {
+        assert_eq!(rehearsal(true, |r| *r.pointer_mut(key).unwrap() = broken).unwrap_err(), "INVALID manager launch");
+    }
+}
+
+#[test]
+fn merge_reply_must_match_the_commands_receipt() {
+    assert_eq!(rehearsal(true, |r| {
+        r["manager_output"][2]["body"]["output"] = json!("message another to teamlead");
+    }).unwrap_err(), "merge reply receipt");
+}
+
+#[test]
+fn merge_reply_must_reach_this_lead() {
+    assert_eq!(rehearsal(true, |r| {
+        r["messages"][4]["delivery"]["word"] = json!("did_not_take_effect");
+    }).unwrap_err(), "merge reply delivery");
+}

@@ -22,7 +22,7 @@ use super::wire::merges::MergeRequest;
 use super::wire::projects::{Machine, Project, Repository};
 use super::wire::work::Intent;
 use super::wire::{self, Items, id};
-use crate::agents::{self, AgentState};
+use crate::agents;
 use crate::ids::{MachineId, ProjectId, RepositoryId};
 use crate::access::Role;
 use crate::projects::{self, Model, NewProject, ProjectEdit, Source};
@@ -124,7 +124,7 @@ async fn list(State(e): State<Arc<Entry>>, called: Called) -> Answer<ProjectList
     blocking(move || {
         let b = e.parts.b;
         let now = Instant::now();
-        let all = b.read(|v| views::projects(b, v, e.parts.chat, &called.caller, e.parts.agents.looks, now))?;
+        let all = b.read(|v| views::projects(b, v, e.parts.chat, &called.caller, e.parts.me, e.parts.agents.looks, now))?;
         let items = all
             .items
             .iter()
@@ -186,7 +186,7 @@ async fn one(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>
     blocking(move || {
         let b = e.parts.b;
         let now = Instant::now();
-        let parts = b.read(|v| views::project(b, v, &called.caller, e.parts.agents.looks, now, &id))?;
+        let parts = b.read(|v| views::project(b, v, &called.caller, e.parts.me, e.parts.agents.looks, now, &id))?;
         Ok(axum::Json(ProjectOne { project: (&parts.project).into(), manager: (&parts.manager).into(), repositories: parts.repositories.as_ref().map(|r| r.iter().map(Repository::from).collect()) }))
     })
     .await
@@ -203,21 +203,29 @@ async fn repositories(State(e): State<Arc<Entry>>, called: Called, Path(id): Pat
     .await
 }
 
-/// R4's two lists of a project's intents, whole: under way and ended. Only the
-/// separate sidebar adds the user's needs-you counts.
-fn intents_in(e: &Entry, called: &Called, project: &ProjectId, phase: Phase) -> Answer<Items<Intent>> {
-    let b = e.parts.b;
-    let all = b.read(|v| work::intents_of(b, v, &called.caller, project, Some(phase)))?;
-    Ok(axum::Json(Items::of(&all)))
+/// R4 also serves the plain intent list to agent commands. Only ended
+/// intents have a state line the row alone can give.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Intents {
+    UnderWay(Items<Intent>),
+    Ended(Items<IntentLine>),
 }
 
-/// An intent under way as the sidebar lists it: its row and its needs-you number.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
-pub(super) struct SidebarIntent {
+pub(super) struct IntentLine {
     #[serde(flatten)]
     intent: Intent,
     needs: u32,
+    shown: views::intent::Shown,
+    acts: Vec<views::intent::IntentAct>,
+}
+
+impl From<views::intent::Line> for IntentLine {
+    fn from(line: views::intent::Line) -> Self {
+        Self { intent: (&line.intent).into(), needs: line.needs, shown: line.shown, acts: line.acts }
+    }
 }
 
 /// The sidebar: the intents under way, how many have ended, the other projects' needs-you
@@ -225,7 +233,7 @@ pub(super) struct SidebarIntent {
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub(super) struct Sidebar {
-    items: Vec<SidebarIntent>,
+    items: Vec<IntentLine>,
     ended: u32,
     others_need: u32,
 }
@@ -237,22 +245,32 @@ async fn sidebar(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Str
     let id = project_id(&id)?;
     blocking(move || {
         let b = e.parts.b;
-        let got = b.read(|v| views::sidebar(b, v, e.parts.chat, &called.caller, &id))?;
-        let items = got.intents.iter().map(|(i, n)| SidebarIntent { intent: i.into(), needs: *n }).collect();
+        let got = b.read(|v| views::sidebar(b, v, e.parts.chat, e.parts.work.others, &called.caller, &id))?;
+        let items = got.intents.into_iter().map(IntentLine::from).collect();
         Ok(axum::Json(Sidebar { items, ended: got.ended, others_need: got.others }))
     })
     .await
 }
 
 /// `GET /api/projects/{id}/intents` (R4).
-async fn intents(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, Query(q): Params) -> Answer<Items<Intent>> {
+async fn intents(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, Query(q): Params) -> Answer<Intents> {
     let id = project_id(&id)?;
     let phase = match q.get("state").map(String::as_str) {
         Some("under_way") => Phase::UnderWay,
         Some("ended") => Phase::Ended,
         _ => return Err(Refusal::invalid("http.bad_state", "name the list: `state=under_way` or `state=ended`")),
     };
-    blocking(move || intents_in(&e, &called, &id, phase)).await
+    blocking(move || {
+        let b = e.parts.b;
+        let all = b.read(|v| work::intents_of(b, v, &called.caller, &id, Some(phase)))?;
+        Ok(axum::Json(match phase {
+            Phase::UnderWay => Intents::UnderWay(Items::of(&all)),
+            Phase::Ended => {
+                let items = all.into_iter().map(|i| views::intent::Line::ended(i).map(IntentLine::from)).collect::<Result<_, _>>()?;
+                Intents::Ended(Items { items })
+            }
+        }))
+    }).await
 }
 
 /// `GET /api/projects/{id}/merges` (R9): every request of the project by its intent's rank,
@@ -421,7 +439,7 @@ async fn start_again(State(e): State<Arc<Entry>>, called: Called, Path(id): Path
                 crate::access::Error::Fault(f) => f,
                 other => Fault::new(workriver_unit::FaultKind::Refused, other.to_string()),
             })?;
-            Ok(!live.iter().any(|a| a.role() == Role::Manager && a.machine.as_ref() == Some(me) && !matches!(a.state, AgentState::Closed | AgentState::Stopped)))
+            Ok(!live.iter().any(|a| a.role() == Role::Manager && !agents::manager_ended(a, me)))
         };
         let tried = projects::start_manager_again(b, caller, &id, ended)?;
         let read = project_now(&e, &called, &id).map(|out| ProjectNow { start_try: Some(tried), ..out });

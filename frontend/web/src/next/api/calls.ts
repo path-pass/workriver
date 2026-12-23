@@ -3,7 +3,7 @@
 import { Broken, http, notRead, type Receipt } from './client'
 import { withQuery } from './pages'
 import type {
-  Agent, AgentNow, HarnessAnswer, HarnessRequest, Machine, SignIn, AgentOne, AnswerIn, ApprovalAnswered, ChatPage, CloseIn, DelegateIn, GateAnswered, GateIn, InputOne, Intent, IntentEditIn, IntentIn, IntentNoteIn, IntentNow, IntentOne,
+  Agent, AgentNow, HarnessAnswer, HarnessRequest, Machine, SignIn, AgentOne, AnswerIn, ApprovalAnswered, ChatPage, CloseIn, DelegateIn, GateAnswered, GateIn, InputOne, Intent, IntentLine, IntentEditIn, IntentIn, IntentNoteIn, IntentNow, IntentOne,
   IntentRankIn, Items, LineDiff, Listed, Load, MachineIn, MachineNow, MachineProcesses, Machines, Message, MessageItems, MessageOne, MessagePage, ModelIn, Needs, OutputPage, OutputRow,
   Processes, ProjectEditIn, ProjectIn, ProjectList, ProjectMerge, ProjectNow, ProjectOne, RepositoryEditIn, RepositoryIn, RepositoryNow, RequestWhole, Resolution, Session, Sidebar, StopIn,
   Sweep, SweepIn, SweepNow, TaskOne, TaskRow, TodoEditIn, TodoIn, TodoNow, TodoRankIn, Todos, WaitingItem, WholeFile,
@@ -36,7 +36,7 @@ export const project = (id: string) => http().get<ProjectOne>(`/api/projects/${e
 export const sidebar = (project: string) => http().get<Sidebar>(`/api/projects/${enc(project)}/sidebar`)
 
 /** A project's ended intents. */
-export const endedIntents = (project: string) => http().get<Items<Intent>>(`/api/projects/${enc(project)}/intents?state=ended`).then(r => r.items)
+export const endedIntents = (project: string) => http().get<Items<IntentLine>>(`/api/projects/${enc(project)}/intents?state=ended`).then(r => r.items)
 
 export const intent = (id: string) => http().get<IntentOne>(`/api/intents/${enc(id)}`)
 

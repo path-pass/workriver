@@ -168,7 +168,7 @@ function LevelOne({ setLevel }: { setLevel: (p: string) => void }) {
 /** Level two: one project as the column's head, its intents under way under it. */
 function LevelTwo({ project, address, back }: { project: string; address: Address; back: () => void }) {
   const { t } = useProjectsText()
-  const live = useLive(`level-two:${project}`, PROJECTS_KINDS, () => projectLevel(project))
+  const live = useLive(`level-two:${project}`, [...PROJECTS_KINDS, 'deliveries'], () => projectLevel(project))
   const [menu, setMenu] = useState(false)
   const [adding, setAdding] = useState(false)
   const pickedProject = address.kind === 'project' && address.project === project

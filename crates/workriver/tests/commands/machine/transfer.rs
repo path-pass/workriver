@@ -305,7 +305,7 @@ fn an_order_error_leaves_output_running_but_waits_for_a_new_link() {
     page.reply(&r);
     let turn = next();
     assert!(turn.starts_with("round "),"{turn}");
-    assert_eq!(r._open.parts().output.position(&a.1.agent,&loaded.file).unwrap().seq,1);
+    assert_eq!(r._open.parts().output.position(&a.1.agent,&loaded.file,1).unwrap().seq,1);
     assert_eq!(m.blocked().as_deref(),Some("gap"));
     m.disconnected();
     assert_eq!(next(),"left");
@@ -374,7 +374,7 @@ fn output_passes_old_and_unready_commands_and_a_held_page_yields_to_close() {
         tx.execute("INSERT INTO event(generation,turn,kind,at,body) VALUES(1,2,'delta','then','{}')",[]).unwrap();
     }
     tx.commit().unwrap();
-    let position = || r._open.parts().output.position(&a.1.agent,&loaded.file).unwrap().seq;
+    let position = || r._open.parts().output.position(&a.1.agent,&loaded.file,1).unwrap().seq;
     assert_eq!(r.rt.block_on(m.keep(&row(&r)).unwrap().answer()),json!({"kept":1}));
     let _up = m.connected();
     let (mut ws,conn,_stop) = connect_sidecar(&r,&relay,&other);

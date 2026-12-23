@@ -81,7 +81,7 @@ store uses read-only connections for them.
 |---|---|---|
 | `work` | Also at the data service's start: an intent delegated with no team, or with `start_try` above `team.tried`. **Not while a close of the teamlead is owed or its row is `lost`: then nothing, and `tried` is left** ([runtime.md](runtime.md) section 12.4) | Writes `team`; writes the teamlead's row `starting` (the launch's claim) through `agents`, in the same unit. **It spawns nothing: the claim is found by `agents`** (below). While the teamlead's row is already `starting` it only takes `tried` up: no second claim |
 | | A live team whose intent is abandoned | `team.stopped`, and nothing else in that unit |
-| | A gate whose predecessors are all delivered, its intent delegated and its team `working` | Makes it wait and posts to the user |
+| | A gate whose predecessors are all delivered, its intent delegated and its team `working` | Makes it wait and posts its card in the task's thread |
 | `inputs` | The approvals of an agent that closed or started again | Marks them gone |
 | `agents` | Also at the data service's start: an agent that is not `closed` of a `stopped` team (the team read through `work`) | Writes workriver's own close of each (X2's second target). Run again it closes none twice |
 | | A finished team's teamlead that is idle, has no request pending and has no delivery waiting or in progress (the team read through `work`) | Writes workriver's own close of it (X3). The unit that accounts a teamlead's close (S7: its `closed`, or the sweep of a start known dead) writes, only when its team is `finished` and its intent is still delegated to this machine, the notice to the manager that the intent can be done ([agents-cli.md](agents-cli.md) 5.2) |

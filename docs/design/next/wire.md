@@ -18,9 +18,7 @@ Paths: `B/` = `crates/workriver/src/`, `W/` = `frontend/web/src/next/`.
   there: the task list sends tasks whole while the page types ten fields; `Team.lead`;
   a card's kind is free text (`B/work/posts.rs`) and `Records.tsx:117` throws on one it
   does not know, with no error boundary in `W/`: one card blanks its channel for good.
-- **The left column** draws four words from the intent's row alone
-  (`W/projects/words.ts:21`); what may be done is decided in the page
-  (`words.ts:37-57`, `W/agents/line.ts:34-38`) and judged again by the writes.
+- **The left column** now draws the state and actions the service gives it (section 5).
 
 ## 2. The generator: ts-rs, its file committed, a test that fails when it is stale
 
@@ -239,7 +237,7 @@ One task's detail is 1,037 bytes, the same before and after.
 ## 5. An intent's state words, and what may be done
 
 **One function in the service**: `views::intent::shown(intent: &Intent, team:
-Option<&Team>, lead: (&Agent, &Closes), needs: u32) -> Shown`, pure, from stored facts
+Option<&Team>, lead: Option<(&Agent, &Closes)>, needs: u32) -> Result<Shown, Fault>`, pure, from stored facts
 alone: it reads the teamlead's row and its `Closes` and does **not** call
 `views::agent::situation`, which needs a machine's look kept in memory and the clock
 (`B/views/agent.rs:139`, `B/agents/looks.rs`); no row of the table needs either. README
@@ -253,7 +251,7 @@ alone: it reads the teamlead's row and its `Closes` and does **not** call
 | `close_in_progress` | a close of the teamlead's present start arrived and is not accounted for | `Closes::owed()` (its delivery rows of kind close for its generation; `closed_generation`, `close_outcome`) | the reactions unit (a started teamlead) |
 | `start_failed { reason }` | `team.failed` | `team.state`, `team.fail_reason` | the reactions unit |
 | `waiting_to_start` | delegated, no team row for the intent's machine, or `starting` | `work::team` | W12 |
-| `needs_you` | its needs-you number is above zero | `needs::counts` (read already) | an unread message that @s the user, today; a waiting gate and a pending approval: the reactions unit |
+| `needs_you` | its needs-you number is above zero | `needs::counts` (read already) | an unread message to the user, a waiting gate or a pending approval |
 | `teamlead_closed { by }` | team `working`, teamlead `closed` | the row's state, `Closes::by()` | the reactions unit |
 | `stuck { lead, reason }` | team `working`, teamlead `stopped` or `lost` | the row's state; `team.fail_reason` | the reactions unit |
 | `waiting_for_quota { since_ms }` | teamlead's `unusable_reason` is `quota` | its row | the reactions unit |
@@ -265,9 +263,8 @@ X3 and X17 (permissions.md 7.3; code.md 2): X1 writes the team row and claims it
 teamlead, X17 makes a gate wait, X2 stops an abandoned intent's team and closes its agents,
 X3 closes a finished team's teamlead. These reactions supply the team, gate and agent
 states used in the table and let a finished team meet W17's close requirement. The page
-already offers `done` for a finished team. Its left column shows only `draft`, `delegated`,
-`done` and `abandoned`. W1 still has to draw the detailed states of a delegated intent
-listed above, except for `cut_off`, which comes with L4.
+draws the first matching word, including the reason, who closed the teamlead or when
+the quota wait began where the word carries it.
 
 The match is exhaustive over the team's state; a delegated intent whose team is `stopped`
 cannot be written (X2 stops only an abandoned intent's team, `B/work/mod.rs:744`), and is
@@ -276,30 +273,29 @@ the broken-row fault, as is a delegated intent with no teamlead row (made with t
 **What may be done**: `acts: Vec<IntentAct>` (`edit`, `lead`, `delegate`, `start_again`,
 `abandon`, `supersede`, `split`, `done`), each by **the predicate its write uses**, taken
 out of the write into a function the write and the read both call: `open` and `draft`
-(there already), W13's (from `start_team_again`, `B/work/mod.rs:534-561`: team neither
-finished nor stopped; failed, or the teamlead ended; closed by the user only for the user),
-W16's (delegated) and W17's (from `done`: team finished, every agent closed, no approval
-pending; the last two read only for a finished team). An agent's answer gains
-`start_again: bool` by W13's predicate for a teamlead and W6's for a manager. The one
-drift there is today: the page offers start again for a `lost` teamlead
-(`W/projects/words.ts:43`) and W13 refuses it (`B/work/mod.rs:551`); W1e's test of the acts
-names that case.
+(there already), `delegated` (W13, W16 and W17), `restart` (W13) and `finishable`
+(W17). W13 needs a team neither finished nor stopped. Either it failed or the teamlead
+is closed or stopped or a close has arrived. Only the user may restart a teamlead the
+user closed. A lost teamlead on a working team with no close has no restart. W17 needs
+a finished team with a handoff, every agent closed and no approval pending. The last two
+checks run only for a finished team. An agent's `start_again` uses W13 for a teamlead
+and W6 for a manager. W6 checks for a running manager on this machine. A manager on
+another machine or with no machine does not prevent the start.
 
 **Where**: the sidebar's row and the ended list's row are one type,
 `IntentLine { intent (flattened), needs, shown, acts }`; an ended row's `shown` and `acts`
 come from its row alone, with no read. `views::sidebar` reads, in its one view, the
-under-way intents' teams (a named batch read `work::teams_of`, one query) and their
-teamleads' rows (`agents::teamleads_of`, one query) with each one's closes; 60 intents
-under way on the year set.
+teams and teamleads of the delegated intents. These take three queries for the whole
+list. `work::teams_of` reads the teams in one. `agents::teamleads_of` reads the teamleads
+in one and asks `delivery::closes_in` for the closes of all their present starts in one.
+Each owner reads its own table. The year set has 60 intents under way.
 
-**Removed from the page**: `intentLine`, `actsOf`, `stateAct`, `managerStartable` and their
-tests (`W/projects/words.ts:15-57`, `words.test.ts:17-37`); `PickedLines`' computation
-(`W/projects/IntentRow.tsx:143-145`; it still reads the teamlead for its chip);
-`teamAllows` and the start-again rule in `W/agents/line.ts:34-38`; the `absent-part`
-note of `W/projects/sources.ts:93`. The page keeps one presentation map: which words put
-their act on the state line (page.md 4: start failed, teamlead closed, stuck with the
-teamlead stopped, finished), shown only when `acts` holds it. The eleven words go into
-the projects dictionary in English, Chinese and Japanese.
+**On the page**, the picked row reads the teamlead for the chip alone. The sidebar
+also follows delivery notices for a close, and the agents view follows work notices for
+a change of team. The projects dictionary gives each word in English, Chinese and Japanese.
+Only four states put an action on the state line (page.md 4), and only if `acts` contains
+it. Start failed, teamlead closed and stuck with the teamlead stopped offer start again.
+Finished offers mark done. A draft has delegate in its menu and in the empty flow.
 
 ## 6. Slices
 
@@ -309,7 +305,7 @@ the projects dictionary in English, Chinese and Japanese.
 | **W1b** answers as types (service) | `wire.rs` into `B/http/wire/` structs; `id!` and `Role` derive (item 3, item 2); every handler's answer a type; `Situation` by name, with `line.ts`'s switch on the names and the `Situation` of `types.ts` it reads; the `value()` producers (`CloseOutcome`, `Listed`, the sweep's report) typed; the request structs derive `TS` | `B/http/*.rs`, `B/ids.rs`, `B/views/agent.rs`, `B/agents/runtime.rs`, `B/agents/sidecars/sweep.rs`, `W/agents/line.ts`, `W/api/types.ts` | 1,050 (−800) | The route tests of rule 1 unchanged and green: the JSON is the same but `situation.row`; the agents e2e |
 | **W1c** the page on the generated file, and one build | `types.ts` removed but the harness's readers (section 3); `calls.ts` names the answer and body types; the message row's boundary; the build id (`vite.config.ts`, `dist/build.txt`, the header and the stream's first event, the compare in `client.ts` and `stream.ts`) | `W/api/*.ts`, `W/chat/` list row, `vite.config.ts`, `B/http/shell.rs`, `B/http/mod.rs`, `B/http/changes.rs` | 400 (−700) | `pnpm build` (the type check); a vitest of a row whose card throws: one fallback row, the rest drawn; a vitest: an answer or a first event of another build stops the page, of `dev` does not; an e2e: the stop and its line; an unknown approval kind and output kind drawn as they came |
 | **W1d** the thin task row | `work::tasks` reads rows and `after`; `TaskRow`, `TaskDetail` flattened | `B/work/mod.rs`, `B/http/intents.rs`, `B/http/wire/work.rs` | 150 | A service test: the list carries none of the detail's keys, as the user and as a blind worker; the list's bytes on `year` before and after, recorded as evidence |
-| **W1e** words and acts | `views::intent`; the predicates taken out of W13, W16, W17 and W6; `teams_of`, `teamleads_of`; `IntentLine`; the agent's `start_again`; the page's words, acts and dictionaries | `B/views/intent.rs`, `B/views/mod.rs`, `B/work/mod.rs`, `B/agents/mod.rs`, `B/store/` (two reads), `B/http/projects.rs`, `W/projects/*`, `W/agents/line.ts`, `src/i18n/next/projects/*` | 700 | One Rust test per row of the table on the pure function (the mapping); one per act that the read and the write agree (each write refused exactly where its act is absent; a `lost` teamlead has no start again); an e2e of the left column on seeded intents, which tests the drawing only. **Through the product path** (delegate through the API with a scripted harness, no seed: the row reads waiting to start, then under way; a start that fails reads start failed with its reason; and so for each word of the reactions unit): written here and marked as waiting on the reactions unit, turned on by it; never made to pass by calling `work::start_team` or another inner function |
+| **W1e** words and acts | `views::intent`; the predicates taken out of W13, W16, W17 and W6; `teams_of`, `teamleads_of`; `IntentLine`; the agent's `start_again`; the page's words, acts and dictionaries | `B/views/intent.rs`, `B/views/mod.rs`, `B/work/mod.rs`, `B/agents/mod.rs`, `B/delivery/`, `B/store/` (three batch reads), `B/http/projects.rs`, `W/projects/*`, `W/agents/line.ts`, `src/i18n/next/projects/*` | 700 | One Rust test per row of the table on the pure function (the mapping); one per act that the read and the write agree (each write refused exactly where its act is absent; a `lost` teamlead on a working team with no close has no start again); an e2e of the left column on seeded intents, which tests the drawing only. **Through the product path** (delegate through the API with a scripted harness, no seed: the row reads waiting to start, then under way; a start that fails reads start failed with its reason; and so for each word of the reactions unit): run in `tests/process.rs`, holding the scripted start until the first read, never by calling `work::start_team` or another inner function |
 
 About 2,650 lines changed (the plan sized W1 at 2,500). Order: W1a, then W1b, then W1c and W1d
 (either order), then W1e. W1e's e2e and W1c's e2e run are the heavy tests.
@@ -326,9 +322,6 @@ About 2,650 lines changed (the plan sized W1 at 2,500). Order: W1a, then W1b, th
 ## 8. Not in W1
 
 - **Cut off**: N5's L4 (decided). One reader per route: W2.
-- **Seven words and the act `done`** wait on the reactions unit (section 5), which the
-  manager puts in the plan's step 1, after R1 and before L1; their product-path tests are
-  W1e's, waiting on it.
 - **The values a harness states** (section 3's table) are typed at the sidecar's frame by
   R1; **an output row's `kind` and `body` have no unit yet**: the manager's to name.
 - **An agent's other acts** (stop, close, end its processes, end these) stay a drawing of

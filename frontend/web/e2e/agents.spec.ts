@@ -204,7 +204,7 @@ const runningLeadTest = startedTeamlead(13, running)
 runningLeadTest("W13 on a teamlead's line: start again where its row offers it; the service's refusal in place", async ({ page, d, started: { i, lead } }) => {
   await page.route('**/api/agents?*', r =>
     rewrite(r, body => {
-      for (const a of body.items) if (a.id === lead.id) Object.assign(a, { state: 'stopped', start_error: 'made up', situation: { row: 'stopped' } })
+      for (const a of body.items) if (a.id === lead.id) Object.assign(a, { state: 'stopped', start_again: true, start_error: 'made up', situation: { row: 'stopped' } })
     }),
   )
   await openAgents(page, d, i)
@@ -367,7 +367,7 @@ async function refusedPage(d: Daemon, lead: Agent) {
       res.setEncoding('utf8').on('data', chunk => (reason += chunk))
       res.on('error', reject).on('end', () => resolve({ status: res.statusCode, reason }))
     })
-    req.on('error', reject).end(JSON.stringify({ agent: lead.id, file, page: { Rows: { after: 1, through: 0, rows: [] } } }))
+    req.on('error', reject).end(JSON.stringify({ agent: lead.id, file, generation: lead.generation, page: { Rows: { after: 1, through: 0, rows: [] } } }))
   })
 }
 

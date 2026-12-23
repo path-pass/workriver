@@ -658,3 +658,29 @@ fn an_entry_not_ended_whose_content_does_not_read_is_not_loaded() {
         assert!(Writer::open(&path, 2).is_err(), "{case}: loaded");
     }
 }
+
+#[test]
+fn a_start_ends_at_its_own_last_frame_even_when_another_start_has_only_frames() {
+    let dir = output_dir();
+    let path = dir.path().join("output.sqlite");
+    let (mut w,_) = Writer::open(&path,1).unwrap();
+    let frame = |generation,seq| Row { generation, ..row(seq,"frame",json!({})) };
+    w.commit(&Tx { entries:vec![], rows:vec![
+        row(1,"launch",json!({})),row(2,"message",json!({})),frame(1,3),
+        frame(2,4),frame(2,5),frame(3,6),
+    ] }).unwrap();
+    let reader = Reader::open(&path).unwrap();
+    let read = |g,after| reader.read(&Read { generation:Some(g), ..Read::page(Page::After(after),1) }).unwrap();
+    let first = read(1,0);
+    assert_eq!((first.through,first.head),(1,3));
+    assert_eq!(first.items[0].seq(),1);
+    let last = read(1,1);
+    assert_eq!((last.through,last.head),(3,3));
+    assert_eq!(last.items[0].seq(),2);
+    for (g,n) in [(2,5),(3,6),(4,0)] {
+        let frames = read(g,0);
+        assert!(frames.items.is_empty());
+        assert_eq!((frames.through,frames.head),(n,n));
+    }
+    assert_eq!(reader.page(Page::After(2),1).unwrap().through,6);
+}

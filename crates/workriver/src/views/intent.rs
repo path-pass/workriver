@@ -1,0 +1,252 @@
+//! An intent's state in the left column, in the order of README 5.2.
+
+use super::{Sqlite, View};
+use crate::access::{Action, Error, Principal, Target, authorize};
+use crate::{agents, work};
+use crate::agents::{Agent, AgentState, By, Closes};
+use crate::work::{Intent, IntentState, Team, TeamState};
+use workriver_unit::{Fault, FaultKind};
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(tag = "word", rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
+pub enum Shown {
+    Abandoned,
+    Done,
+    Draft,
+    CloseInProgress,
+    StartFailed { reason: String },
+    WaitingToStart,
+    NeedsYou,
+    TeamleadClosed { by: By },
+    Stuck { lead: AgentState, reason: Option<String> },
+    WaitingForQuota { #[ts(type = "number")] since_ms: u64 },
+    Finished,
+    UnderWay,
+}
+
+pub fn shown(intent: &Intent, team: Option<&Team>, lead: Option<(&Agent, &Closes)>, needs: u32) -> Result<Shown, Fault> {
+    use Shown::*;
+    match intent.state {
+        IntentState::Abandoned => return Ok(Abandoned),
+        IntentState::Done => return Ok(Done),
+        IntentState::Draft => return Ok(Draft),
+        IntentState::Delegated => {}
+    }
+    let broken = |why: &str| Fault::new(FaultKind::Broken, format!("intent {}: {why}", intent.id));
+    let (a, closes) = lead.ok_or_else(|| broken("no teamlead"))?;
+    if closes.owed() {
+        return Ok(CloseInProgress);
+    }
+    let Some(team) = team else { return Ok(WaitingToStart) };
+    match team.state {
+        TeamState::Stopped => return Err(broken("a stopped team on a delegated intent")),
+        TeamState::Failed => return Ok(StartFailed { reason: team.fail_reason.clone().ok_or_else(|| broken("no start failure reason"))? }),
+        TeamState::Starting => return Ok(WaitingToStart),
+        TeamState::Working | TeamState::Finished => {}
+    }
+    if needs > 0 {
+        return Ok(NeedsYou);
+    }
+    if team.state == TeamState::Working {
+        match a.state {
+            AgentState::Closed => return Ok(TeamleadClosed { by: closes.by() }),
+            lead @ (AgentState::Lost | AgentState::Stopped) => return Ok(Stuck { lead, reason: team.fail_reason.clone() }),
+            _ => {}
+        }
+    }
+    if a.unusable_reason.as_deref() == Some("quota") {
+        let since = a.unusable_since.ok_or_else(|| broken("no time for quota"))?;
+        return Ok(WaitingForQuota { since_ms: since.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64 });
+    }
+    Ok(if team.state == TeamState::Finished { Finished } else { UnderWay })
+}
+
+#[derive(Clone, Copy, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
+pub enum IntentAct {
+    Edit, Lead, Delegate, StartAgain, Abandon, Supersede, Split, Done,
+}
+
+pub struct Line {
+    pub intent: Intent,
+    pub needs: u32,
+    pub shown: Shown,
+    pub acts: Vec<IntentAct>,
+}
+
+impl Line {
+    pub fn ended(intent: Intent) -> Result<Self, Fault> {
+        Ok(Self { shown: shown(&intent, None, None, 0)?, intent, needs: 0, acts: vec![] })
+    }
+}
+
+// A state refusal removes the act. A failed read fails the view.
+fn allowed(result: Result<(), Error>) -> Result<bool, Error> {
+    match result {
+        Ok(()) => Ok(true),
+        Err(Error::Invalid(_)) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+pub(super) fn restart(p: &Principal<'_>, i: &Intent, team: Option<&Team>, a: &Agent, c: &Closes) -> Result<bool, Error> {
+    let row = authorize(p, Action::IntentStartTeam, &Target::intent(&i.project, &i.id))?;
+    allowed(work::delegated(row, i).and_then(|()| work::restart(row, &i.id, team, p.agent().is_some(), || Ok(agents::work_facts(a, c)))))
+}
+
+/// R1 has already authorized the user. W9, W14 and W15 share one test, as do W10 and W12.
+pub(super) fn line(view: &View<'_>, others: &dyn work::Others<Sqlite>, p: &Principal<'_>, i: Intent, team: Option<&Team>, lead: Option<(&Agent, &Closes)>, needs: u32) -> Result<Line, Error> {
+    use IntentAct::*;
+    let shown = shown(&i, team, lead, needs)?;
+    let target = Target::intent(&i.project, &i.id);
+    let mut acts = vec![];
+    if allowed(work::open(authorize(p, Action::IntentEdit, &target)?, &i))? {
+        acts.push(Edit);
+        if allowed(work::draft(authorize(p, Action::IntentLeadModel, &target)?, &i))? {
+            acts.extend([Lead, Delegate]);
+        }
+        if let Some((a, c)) = lead && restart(p, &i, team, a, c)? {
+            acts.push(StartAgain);
+        }
+        acts.extend([Abandon, Supersede]);
+        let split = Target::project(&i.project).and(Target::intent(&i.project, &i.id));
+        if allowed(work::delegated(authorize(p, Action::IntentSplit, &split)?, &i))? {
+            acts.push(Split);
+            if allowed(work::finishable(authorize(p, Action::IntentDone, &target)?, &i.id, team, others, view))? {
+                acts.push(Done);
+            }
+        }
+    }
+    Ok(Line { intent: i, needs, shown, acts })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agents::RoleScope;
+    use crate::ids::{AgentId, Fresh, IntentId, MachineId, ProjectId, TeamId};
+    use crate::projects::Model;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    fn working() -> (Intent, Team, Agent, Closes) {
+        let machine = MachineId::parse("0193a000-0000-7000-8000-00000000000a").unwrap();
+        let i = Intent {
+            id: IntentId::new(), project: ProjectId::new(), no: 1, title: "one".into(), goal: "go".into(),
+            state: IntentState::Delegated, rank: 1, size: None, machine: Some(machine.clone()), brief: None,
+            lead: Model { harness: "test".into(), model: None }, supersedes: None, split_from: None,
+            start_try: 0, start_by: None, close_note: None,
+        };
+        let t = Team { id: TeamId::new(), intent: i.id.clone(), machine: machine.clone(), state: TeamState::Working, tried: 0, fail_reason: None, handoff: None };
+        let a = Agent {
+            id: AgentId::new(), machine: Some(machine), project: i.project.clone(), scope: RoleScope::Teamlead(i.id.clone()),
+            name: "teamlead".into(), start: None, runs_model: None, runs_version: None, session: None, generation: 1,
+            turn: 1, ended_turn: None, state: AgentState::Idle, state_since: UNIX_EPOCH, unusable_reason: None,
+            unusable_since: None, closed_generation: None, close_outcome: None, start_error: None,
+            harness_error: None, launch_try: None, blind: None,
+        };
+        (i, t, a, Closes::default())
+    }
+
+    #[test]
+    fn abandoned() {
+        let (mut i, ..) = working();
+        i.state = IntentState::Abandoned;
+        assert_eq!(shown(&i, None, None, 1).unwrap(), Shown::Abandoned);
+    }
+
+    #[test]
+    fn done() {
+        let (mut i, ..) = working();
+        i.state = IntentState::Done;
+        assert_eq!(shown(&i, None, None, 1).unwrap(), Shown::Done);
+    }
+
+    #[test]
+    fn draft() {
+        let (mut i, ..) = working();
+        i.state = IntentState::Draft;
+        assert_eq!(shown(&i, None, None, 0).unwrap(), Shown::Draft);
+    }
+
+    #[test]
+    fn close_owed_even_if_closed() {
+        let (i, mut t, mut a, mut c) = working();
+        a.state = AgentState::Closed;
+        c.arrived = Some(By::Human);
+        t.state = TeamState::Failed;
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1).unwrap(), Shown::CloseInProgress);
+    }
+
+    #[test]
+    fn failed_before_needs() {
+        let (i, mut t, a, c) = working();
+        t.state = TeamState::Failed;
+        t.fail_reason = Some("bad start".into());
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1).unwrap(), Shown::StartFailed { reason: "bad start".into() });
+    }
+
+    #[test]
+    fn waiting_before_and_during_start() {
+        let (i, mut t, a, c) = working();
+        t.state = TeamState::Starting;
+        assert_eq!(shown(&i, None, Some((&a, &c)), 1).unwrap(), Shown::WaitingToStart);
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1).unwrap(), Shown::WaitingToStart);
+    }
+
+    #[test]
+    fn needs_before_closed() {
+        let (i, t, mut a, c) = working();
+        a.state = AgentState::Closed;
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1).unwrap(), Shown::NeedsYou);
+    }
+
+    #[test]
+    fn closed_names_who() {
+        let (i, t, mut a, mut c) = working();
+        a.state = AgentState::Closed;
+        c.arrived = Some(By::Human);
+        c.accounted = true;
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0).unwrap(), Shown::TeamleadClosed { by: By::Human });
+    }
+
+    #[test]
+    fn stuck_after_failure() {
+        let (i, mut t, mut a, c) = working();
+        a.state = AgentState::Stopped;
+        t.fail_reason = Some("retry".into());
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0).unwrap(), Shown::Stuck { lead: AgentState::Stopped, reason: Some("retry".into()) });
+    }
+
+    #[test]
+    fn lost_is_stuck() {
+        let (i, t, mut a, c) = working();
+        a.state = AgentState::Lost;
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0).unwrap(), Shown::Stuck { lead: AgentState::Lost, reason: None });
+    }
+
+    #[test]
+    fn quota_before_finished() {
+        let (i, mut t, mut a, c) = working();
+        t.state = TeamState::Finished;
+        a.unusable_reason = Some("quota".into());
+        a.unusable_since = Some(UNIX_EPOCH + Duration::from_millis(1234));
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0).unwrap(), Shown::WaitingForQuota { since_ms: 1234 });
+    }
+
+    #[test]
+    fn finished_even_after_close() {
+        let (i, mut t, mut a, c) = working();
+        t.state = TeamState::Finished;
+        a.state = AgentState::Closed;
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0).unwrap(), Shown::Finished);
+    }
+
+    #[test]
+    fn working_without_quota() {
+        let (i, t, mut a, c) = working();
+        a.unusable_reason = Some("sign_in".into());
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0).unwrap(), Shown::UnderWay);
+    }
+}

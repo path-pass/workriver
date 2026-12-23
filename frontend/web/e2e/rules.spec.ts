@@ -118,7 +118,7 @@ test.describe('a team whose start failed', () => {
       await r.fulfill({ status: 422, json: { refused: { kind: 'invalid', code: 'test.refused', params: {}, message: 'fixture refusal' } } })
     })
     try {
-      await row(page, 'i14').locator('[data-act=startAgain]').dblclick()
+      await row(page, 'i14').locator('[data-act=start_again]').dblclick()
       await page.waitForTimeout(300)
       expect(n).toBe(1)
     } finally {

@@ -181,8 +181,10 @@ are unique. `turn?`, `source?`, `kind`, `summary`, `cwd?` (where what it asks fo
 the sidecar stated it; [sidecar.md](sidecar.md) 4.3), `why?`, `why_kind?`,
 `shape`: `options` / `form`, `state`: `pending` / `settled`,
 `settled_how?`: `answered` / `withdrawn` / `gone`, **`card`**: the message that shows the
-request to the user (X9's), written in the request's own unit. An answer's failure notice
-is posted where the card is ([delivery.md](delivery.md) section 9), read from this column.
+request (X9), written in the request's own unit with no recipient. The pending approval
+itself tells the user through its row and number ([page.md](page.md) sections 4 and 7.2).
+An answer's failure notice goes to the user. Its place is the card's, found through
+this column ([delivery.md](delivery.md) section 9).
 
 **`approval_answer`** — key: `id` (its delivery's `thing_id`). `approval_id`, `option?`
 or `answer?`. Its order number (300), its start and its request are its delivery's.

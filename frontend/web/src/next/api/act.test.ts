@@ -15,7 +15,7 @@ const tick = () => new Promise(r => setTimeout(r, 0))
 const closedManager: Agent = {
   id: 'm1', machine: 'here', project: 'example', intent: null, role: 'manager', name: 'manager', harness: 'claude', model: null, generation: 1, turn: 3,
   state: 'closed', state_since_ms: 1000, unusable_reason: null, unusable_since_ms: null, started_by: { kind: 'user' }, start_error: null,
-  runs_model: null, runs_version: null, closed_generation: 1, blind: null, situation: { row: 'close_harness_runs' },
+  runs_model: null, runs_version: null, closed_generation: 1, blind: null, start_again: true, situation: { row: 'closed', by: { kind: 'user' } },
 }
 
 describe('every action is one at a time and shows its refusal in place', () => {

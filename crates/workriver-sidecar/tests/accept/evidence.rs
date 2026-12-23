@@ -172,6 +172,17 @@ impl Evidence {
         std::fs::write(p, clean).unwrap();
     }
 
+    pub fn output(&self, id: &str, rows: &serde_json::Value) -> usize {
+        let text = serde_json::to_string_pretty(rows).unwrap();
+        // Count on the original. An exact value or a Bearer header can mask a key first.
+        let count = self.scrub.shapes.iter()
+            .filter(|(_, replacement)| *replacement == "<key>")
+            .map(|(re, _)| re.find_iter(&text).count())
+            .sum();
+        self.write(&format!("output-{id}.json"), &text);
+        count
+    }
+
     pub fn json(&self, name: &str, v: &serde_json::Value) {
         self.write(name, &serde_json::to_string_pretty(v).unwrap());
     }

@@ -577,7 +577,7 @@ impl Gen {
             std::fs::write(dir.join(workriver_sidecar::launch::LAUNCH_FILE),serde_json::to_vec(&launch)?)?;
             // Leave the first history for the machine's initial walk.
             if !self.launches.is_empty() {
-                crate::link::client::seed(&dir.join("output.sqlite"), id, &self.output)?;
+                crate::link::client::seed(&dir.join("output.sqlite"), id, a.generation, &self.output)?;
             }
             self.spent.output += began.elapsed();
             self.launches.push((id.clone(),a.generation));

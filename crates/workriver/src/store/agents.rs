@@ -385,6 +385,10 @@ impl Port for Sqlite {
         agents(view, &format!("SELECT {AGENT_COLUMNS} FROM agent WHERE id IN (SELECT value FROM json_each(?1))"), [list])
     }
 
+    fn teamleads_of(&self, _: Own, view: &View<'_>, intents: &[IntentId]) -> Result<Vec<Agent>, Fault> {
+        agents(view, &format!("SELECT {AGENT_COLUMNS} FROM agent WHERE role = 'teamlead' AND intent_id IN (SELECT value FROM json_each(?1))"), [super::json(intents)])
+    }
+
     fn agents_of(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<Agent>, Fault> {
         agents(view, &format!("SELECT {AGENT_COLUMNS} FROM agent WHERE intent_id = ?1 ORDER BY created_at, id"), [intent.as_str()])
     }
