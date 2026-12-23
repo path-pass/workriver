@@ -41,6 +41,14 @@ fn forbidden(text: &str) -> Option<&'static str> {
 }
 
 #[test]
+fn harness_help_names_the_source() {
+    for [command, action] in [["agent","start"],["task","assign"],["intent","lead"]] {
+        let help = run(&mut cli(&[command,action,"--help"]),0);
+        assert!(help.contains("Harness name from `workriver brief`"),"{help}");
+    }
+}
+
+#[test]
 fn guide_help_and_removed_commands() {
     let help = run(&mut cli(&["guide","--help"]),0);
     let names = run(&mut cli(&["guide"]),0).lines().collect::<Vec<_>>().join(", ");
@@ -84,7 +92,7 @@ fn parse(line: &str) -> Result<(),String> {
             Some("B") => "feat/sample",
             Some("BASE_BRANCH") => "main",
             Some("SHA"|"ACTUAL") => "abcd1234",
-            Some("H"|"NAME") => "sample",
+            Some("HARNESS_NAME"|"NAME") => "sample",
             Some("FILE"|"CHECK"|"RESULT"|"NOTE"|"SUMMARY"|"RULES"|"ANSWER"|"TITLE"|"DIR"|
                 "JOB"|"FIX"|"HANDOFF"|"REASON") => "a value with spaces",
             Some(key) => ids.iter().find(|(name,_,_)| *name == key)

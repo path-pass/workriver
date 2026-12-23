@@ -689,7 +689,7 @@ pub fn claim_worker<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineI
     let registered: Vec<String> = b.harnesses(O, view, me)?.into_iter().filter(Harness::registered).map(|h| h.harness).collect();
     if !registered.contains(&new.harness) {
         let list = if registered.is_empty() { "none".to_string() } else { registered.join(", ") };
-        return Err(Error::Invalid(format!("{row}: Cannot start {} on {me}. {} has not been added. Harnesses available: {list}", new.name, new.harness).into()));
+        return Err(Error::Invalid(format!("{row}: Cannot start {} on machine {me}. Harness {:?} has not been added on this machine. Harnesses available: {list}", new.name, new.harness).into()));
     }
     if b.name_taken(O, view, intent, &new.name)? {
         return Err(Error::Invalid(format!("{row}: the name {} is taken in intent {intent}", new.name).into()));

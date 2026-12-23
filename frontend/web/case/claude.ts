@@ -124,7 +124,7 @@ const teamlead: Rules = ({ head, text, brief }) => {
 
 const worker: Rules = ({ head, text }) => {
   const task = /about task (\S+)/.exec(head)?.[1]
-  if (task !== undefined && text === 'Assigned to you.') {
+  if (task !== undefined && text.split('\n', 1)[0] === 'Assigned to you.') {
     run(`workriver task start ${task}`)
     run(`printf 'two\\n' >> notes.txt`)
     run(`${GIT} add notes.txt`)

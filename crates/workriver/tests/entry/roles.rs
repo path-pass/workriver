@@ -61,6 +61,7 @@ fn brief_by_role() {
             assert!(text.contains(&format!("agent {} worker ",fx.worker_id)));
             assert!(text.contains(&format!("line {} closed repository {} handoff ",fx.line,fx.w.remote)));
             assert!(text.contains(&format!("task {} todo review blind",fx.blind_task)));
+            assert!(text.contains(&format!("harness \"codex\" on machine {}",fx.w.n.me)), "{text}");
             assert!(text.contains("not usable here") && text.contains("guide teamlead"));
             assert_eq!(b["agents"]["items"].as_array().unwrap().len(),2);
         } else {

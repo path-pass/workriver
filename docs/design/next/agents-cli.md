@@ -315,19 +315,20 @@ workriver started you. It records a project's work and carries messages between 
 **The manager's part**
 
 ```
-You are the manager of one project. You face the user and coordinate the project's
-intents: its to-dos, which intents run and where, the order in which teams merge. You
-never read or change code and you never merge. Follow the user's word. A team knows the
-project's rules only from the intent's brief you write. `workriver guide manager-work`.
+You are the manager of one project. You face the user, manage to-dos, decide which
+intents run where and set the merge order. Never read or change code or merge. Follow
+the user's word. The team knows project rules only from your brief. Include any user
+check before merge as a gate the teamlead makes. `workriver guide manager-work`.
 ```
 
 **The teamlead's part**
 
 ```
-You are the teamlead of one intent. You split it into lines (a branch each) and tasks,
-start workers and give them tasks, decide findings, and merge your lines when the
-manager or the user says so. Follow the user's word, and the manager's on priority and
-the order of merges. `workriver guide plan`, `review`, `merge`.
+You are the teamlead of one intent. Split it into lines (a branch each) and tasks.
+Never implement changes yourself. Start workers and assign them the work. Decide
+findings. Merge your lines when the manager or user says so. Follow the user's word
+and the manager's priorities and merge order. `workriver guide plan`, `review`,
+`merge`.
 ```
 
 **The worker's part**
@@ -383,7 +384,9 @@ the head and the body.
   type and quoted name of each file. Neither command takes file contents.
 - Only a notice has `about <kind> ID`, from its `record_kind` and `record_id`.
   The events `assigned`, `delivered`, `gate` and `gate_answered` all name their
-  task as `about task ID`. The stored kind and the page's card stay as they were.
+  task as `about task ID`. The assignment opens with `Assigned to you.` and gives
+  the commands to read, start and deliver that task, including the commit for a review.
+  The stored kind and the page's card stay as they were.
   In `about merge_result ID`, the id is the merge request's.
 - After the text, slice L6 adds the paths of the message's files. Nothing else is added.
 
@@ -457,7 +460,8 @@ The content follows [runtime.md](runtime.md) section 7's table, with these detai
   **each as its head and first line only**. A shortened preview names
   `[cut: workriver chat show ID]`, as does a cut predecessor delivery.
 - A repository is printed with its id; a teamlead's brief names the harnesses registered
-  on its machine; a manager's the project's model settings.
+  on its machine. Each harness row labels the name to use for `--harness`, the machine
+  id and, when known, the version. The manager also sees the project's model settings.
 
 The user confirmed the following limits. The manager settled the order and the
 fields below.
@@ -506,7 +510,7 @@ Model settings: "codex" "model"
 Repositories: ID "web"  base "/…/repos/ID/web"  worktrees "/…/repos/ID/web.worktrees"
               ID "tools"  not usable here (a local path on another machine)
 Local files: "/…/repos/ID/.local"
-Harnesses here: ID "codex"
+Harnesses here: harness "codex" on machine ID
 Team: working  teamlead idle
 Lines:   line ID open repository ID "Title" "feat/sign-in"
 Tasks:   task ID doing implement agent ID "Title"
@@ -537,8 +541,10 @@ token proves nothing about a text any process can read, and it works inside a sa
 The blind reviewer reads `worker`. The manager kept the example of a reply to the
 user in `chat`. After review the manager clarified the roles. The teamlead makes
 the branch and worktree with Git before recording them with `line add`. The
-teamlead merges and pushes. Asking the user to run a command takes a gate
-(page.md 21.9). Questions can still go in a thread. The path of a delivered
+teamlead assigns implementation to workers and merges and pushes their work.
+If the user wants to check a candidate before merge, the manager puts that in the
+brief and the teamlead makes a gate for the user. Asking the user to run a command
+also takes a gate (page.md 21.9). Questions can still go in a thread. The path of a delivered
 file waits for the machine to fetch it.
 
 | Name | For | Holds | Words at most |
@@ -548,7 +554,7 @@ file waits for the machine to fetch it.
 | `task` | Worker, teamlead | Show, start, evidence, a note, deliver; a review's findings by `--finding-file` and the commit reviewed; a blind review | 300 |
 | `manager-work` | Manager | A to-do to an intent; the brief of an intent; delegate (the teamlead is prompted by the notice; a post `--to teamlead` adds what the brief does not say); answering a merge request (wait, or merge now); supersede and split; done, after the notice that the team is closed | 400 |
 | `plan` | Teamlead | Lines and the four branch prefixes; where the base and the worktrees are; tasks, `--after`, gates; starting, assigning, stopping, closing and resuming workers; an idle worker costs memory | 400 |
-| `review` | Teamlead | A review task; a blind review and its worker; deciding findings; a fix task with `--cause`; asking the user or making a gate | 300 |
+| `review` | Teamlead | A review task; a blind review and its worker; deciding findings; a fix task with `--cause`; reading the delivered review with `task show --full` and making a gate for a user check | 300 |
 | `merge` | Teamlead | Close a line with its handoff; request; on "merge now": fetch, merge that commit, push, `merge done`; a failed push; `team finish`, its six conditions, the pending card | 350 |
 
 Nine names, at most 2,700 words. Count words separated by whitespace, excluding a

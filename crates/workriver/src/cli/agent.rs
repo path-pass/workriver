@@ -7,7 +7,7 @@ use super::{brief, client::{self,Failure}, quoted, records::*};
 pub enum Command {
     Show { agent: Id },
     List { #[arg(long)] project: Id, #[arg(long)] intent: Option<Id>, #[arg(long)] closed: bool },
-    Start { intent: Id, name: String, #[arg(long)] harness: String, #[arg(long)] model: Option<String>, #[arg(long)] dir: Option<String> },
+    Start { intent: Id, name: String, #[arg(long,help=super::HARNESS_HELP)] harness: String, #[arg(long)] model: Option<String>, #[arg(long)] dir: Option<String> },
     Stop { agent: Id, #[arg(long)] generation: u32, #[arg(long)] turn: u32 },
     Close { agent: Id, #[arg(long)] generation: u32 },
     Resume { agent: Id },

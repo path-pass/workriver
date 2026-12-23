@@ -106,7 +106,7 @@ fn brief_cli() {
     let after = agent_row(&s,&user,by.as_str());
     assert!((a["turn"].as_u64().unwrap()..=after["turn"].as_u64().unwrap()).contains(&turn));
     assert!(text.contains("Waiting for you: [workriver] from the user"));
-    assert!(text.contains("\"codex\" \"fake\" Quota 2026-01-01T00:00Z"));
+    assert!(text.contains(&format!("harness \"codex\" on machine {} version \"fake\" Quota 2026-01-01T00:00Z",fx.w.n.me)));
     assert!(text.contains(&format!("merged \"{}\" fast_forward",sha("m1"))));
     assert!(text.contains("failed\n  | conflict\n  | second\n"));
     assert!(text.contains(&format!("of agent {}",fx.worker_id)));

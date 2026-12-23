@@ -2958,7 +2958,7 @@ fn t14_to_t17_and_t1_a_teamleads_agents_and_its_finish_through_http() {
     let a = ok(post(s.port, &path, tl, &new));
     assert_eq!((a["agent"]["role"].clone(), a["agent"]["intent"].clone(), a["agent"]["name"].clone(), a["agent"]["blind"].clone()), (json!("worker"), json!(i), json!("second"), Value::Null), "{a}");
     refused_in_state(post(s.port, &path, tl, &new), "is taken");
-    refused_in_state(post(s.port, &path, tl, &json!({"name": "third", "harness": "nothing-here"})), "nothing-here has not been added");
+    refused_in_state(post(s.port, &path, tl, &json!({"name": "third", "harness": "nothing-here"})), r#"Harness "nothing-here" has not been added on this machine. Harnesses available: claude, codex"#);
     // T15 agent stop: a turn of a worker of the intent.
     let w = fx.worker_id.as_str();
     let row = agent_row(&s, &user, w);

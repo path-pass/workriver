@@ -101,7 +101,10 @@ pub(super) fn merge(m: Merge, list: bool) -> String {
 }
 
 fn harness(h: Harness) -> String {
-    let mut row = format!("{} {}{}", h.machine, short(h.harness), optional(h.version));
+    let mut row = format!("harness {} on machine {}", short(h.harness), h.machine);
+    if let Some(version) = h.version {
+        row += &format!(" version {}", short(version));
+    }
     if let Some(ms) = h.quota_seen_at_ms {
         let at = humantime::format_rfc3339_seconds(UNIX_EPOCH + Duration::from_millis(ms)).to_string();
         row += &format!(" Quota {}Z", &at[..16]);
