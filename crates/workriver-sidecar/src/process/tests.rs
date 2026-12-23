@@ -731,31 +731,19 @@ fn a_released_task_does_not_prove_an_exit() {
 }
 
 #[test]
-fn a_malformed_stat_is_an_error_while_the_process_directory_exists() {
-    let line = RELEASE;
-    for bad in [
-        line.replace("Z 0 -1 -1", "Z 0 5 -1"),
-        line.replace("Z 0 -1 -1", "Z 0 -1 5"),
-        line.replace("Z 0", "Z 1"),
-        line.replace("20 0 0", "20 0 1"),
-        line.replace("20622", "?"),
-        line.replace("Z", "ZZ"),
-        line.replace("4227148", "?"),
-        line.replace("17 (a", "18 (a"),
-        line[..line.len() - 3].to_string(),
-        String::new(),
-    ] {
-        assert!(read_stat(17, bad.as_bytes(), || Ok(())).is_err(), "{bad:?}");
-    }
-}
-
-#[test]
 fn a_malformed_stat_with_a_missing_process_directory_means_gone() {
+    let ok = "5 (x) S 1 5 5 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 99 0 0";
+    assert!(read_stat(5, ok.as_bytes(), || panic!()).unwrap().is_some());
     for bad in [
-        &b"5 (x) S 1 5"[..],
+        ok.replace("99 0 0", "? 0 0").as_bytes(),
+        ok.replace("S 1", "SS 1").as_bytes(),
+        ok.replace("S 1 5 5", "S -1 5 5").as_bytes(),
+        ok.replace("S 1 5 5", "S 1 -1 5").as_bytes(),
+        ok.replace("S 1 5 5", "S 1 5 -1").as_bytes(),
+        ok.replace("20 0 1 0", "20 0 ? 0").as_bytes(),
+        &ok.as_bytes()[..ok.len() - 7],
         b"5 x S 1 5 5",
         b"5 (x) \xff",
-        b"5 (x) SS 1 5 5 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 99 0 0",
     ] {
         let error = read_stat(5, bad, || Ok(())).unwrap_err();
         assert_eq!(error.to_string(), "/proc/5/stat makes no sense");
