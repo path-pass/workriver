@@ -27,48 +27,15 @@ pub(super) struct Turns {
     written: HashMap<String, String>,
     /// The turn begun and not yet ended.
     pub(super) open: Option<Turn>,
-    /// Taken at the next turn's start. An unanswered failure leaves this
-    /// unknown unless the rewind confirms what was kept.
-    pub(super) previous: Option<Previous>,
     rewind: Option<Rewind>,
     rewind_disabled: bool,
 }
 
-#[derive(Debug)]
-pub(super) enum Previous {
-    Empty,
-    Resumed,
-    Answer(String),
-}
-
-impl Previous {
-    /// Only the first rewind after resume relies on the reply itself to
-    /// identify the preceding answer. Later replies must name that same ID.
-    fn confirmed(self, reply: &Value) -> Option<Self> {
-        let preceding = reply.get("precedingAssistantUuid")?;
-        match self {
-            Self::Empty => (preceding.is_null() && reply["lastKeptUuids"] == json!([])).then_some(Self::Empty),
-            Self::Resumed => {
-                let id = preceding.as_str().filter(|s| !s.is_empty())?;
-                (reply["lastKeptUuids"].as_array()?.last()? == id).then(|| Self::Answer(id.to_owned()))
-            }
-            Self::Answer(ref id) => (preceding == id).then_some(self),
-        }
-    }
-}
-
-impl Turns {
-    pub(super) fn new(resumed: bool) -> Self {
-        Self { previous: Some(if resumed { Previous::Resumed } else { Previous::Empty }), ..Self::default() }
-    }
-}
-
-/// The history we expect to keep and the one write that can be due meanwhile.
+/// The failed prompt and the one write that can be due meanwhile.
 #[derive(Debug)]
 struct Rewind {
     turn: String,
     target: String,
-    previous: Previous,
     held: Option<Vec<u8>>,
 }
 
@@ -77,7 +44,6 @@ struct Rewind {
 pub(super) struct Turn {
     pub(super) name: String,
     uuid: String,
-    pub(super) previous: Option<Previous>,
     /// An interrupt was written while it ran.
     interrupted: bool,
     pub(super) items: Items,
@@ -129,7 +95,7 @@ impl Claude {
         let Some((uuid, entry)) = frame.get("command_uuid").and_then(Value::as_str).and_then(|u| self.turns.written.remove_entry(u)) else { return Vec::new() };
         self.turns.last += 1;
         let name = format!("c{}", self.turns.last);
-        self.turns.open = Some(Turn { name: name.clone(), uuid, previous: self.turns.previous.take(), ..Turn::default() });
+        self.turns.open = Some(Turn { name: name.clone(), uuid, ..Turn::default() });
         vec![Fact::TurnStarted { turn: name.clone() }, Fact::Echo { entry, turn: name }]
     }
 
@@ -172,14 +138,9 @@ impl Claude {
             };
             let mut text = (!words.trim().is_empty()).then_some(words);
             if let Some(reason) = reason.filter(|_| !turn.spoke && !turn.interrupted) {
-                // No later prompt written. The conditional flag let 2.1.346
-                // remove even an answered prompt (5B.4).
-                if !self.turns.rewind_disabled
-                    && self.turns.written.is_empty()
-                    && let Some(previous) = turn.previous
-                {
+                if !self.turns.rewind_disabled {
                     self.calls.call(json!({"subtype": "rewind_conversation", "target_message_uuid": turn.uuid}), Call::Rewind, out);
-                    self.turns.rewind = Some(Rewind { turn: turn.name.clone(), target: turn.uuid, previous, held: None });
+                    self.turns.rewind = Some(Rewind { turn: turn.name.clone(), target: turn.uuid, held: None });
                 }
                 facts.push(Fact::Unusable { reason: reason.into(), text: text.clone(), of: UnusableOf::Turn { turn: turn.name.clone() } });
                 if self.marked == Some(reason) {
@@ -203,13 +164,11 @@ impl Claude {
     /// nothing pending. Only the user list says which prompts were removed.
     pub(super) fn rewound(&mut self, reply: Option<&Value>, out: &mut Out) -> Vec<Fact> {
         let Some(rewind) = self.turns.rewind.take() else { return Vec::new() };
-        let kept = reply.filter(|r| r["rewound"] == true && r["removedUserMessageUuids"] == json!([rewind.target]))
-            .and_then(|r| rewind.previous.confirmed(r));
+        let kept = reply.is_some_and(|r| r["rewound"] == true && r["removedUserMessageUuids"] == json!([rewind.target]));
         if let Some(prompt) = rewind.held {
             out.write(prompt);
         }
-        if let Some(previous) = kept {
-            self.turns.previous.get_or_insert(previous);
+        if kept {
             vec![Fact::Reverted { turn: rewind.turn }]
         } else {
             self.turns.rewind_disabled = true;

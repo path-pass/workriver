@@ -2081,7 +2081,9 @@ row and what to do after model output await the user.
 **Only before the first `ModelOutput` of this turn and without an interrupt.**
 A failed `result` (5B.1) gives `Unusable` of that turn before `TurnEnded` in two cases.
 Once the adapter has written an interrupt for the turn, even a plain failure
-sets no mark and leaves no message to retry for that turn.
+sets no mark and leaves no message to retry for that turn. A non-error
+`assistant` in this turn also rules out both the mark and the rewind, even
+if its block start was missing and the frame goes to an `other` row.
 
 The words, if any, go with the fact and decide neither case. The manager chose
 one error notice per mark, on the first failure with words. A wordless failure
@@ -2111,25 +2113,14 @@ nothing. While Claude retries internally there is no failed result yet and no ma
 **Taking back the failed prompt.** The manager chose the following rule for both
 reasons. At the failed result, before giving `TurnEnded`, send `rewind_conversation`
 with just `target_message_uuid` of that write. Do this only in the two cases above,
-with no interrupt, no model output and no later prompt written. Keep the UUID
-of the last non-error `assistant`, including one from a turn the CLI started
-itself. An unplaced assistant in our turn or an earlier unanswered failure
-left in the history makes the predecessor unknown. Skip the rewind until a
-known answer. The failed turn and the message's return to the queue stand
-either way.
+including the first prompt on start or resume and a prompt after a stop or an
+ordinary failure. The core begins no later prompt while the turn is open.
+The failed turn and the message's return to the queue stand either way.
 
 Match the reply by request id. Require success, `rewound: true` and
 `removedUserMessageUuids` exactly the one target. Ignore the length of
-`firstRemovedUuids`. When the preceding answer is known, require
-`precedingAssistantUuid` to equal it. The manager included both first
-prompts so that retries after a restart while signed out leave no copies.
-
-- For an empty new session require an explicit `null` in `precedingAssistantUuid`
-  and an empty `lastKeptUuids` array.
-- On resume require a nonempty `precedingAssistantUuid` equal to the last
-  `lastKeptUuids` entry and remember it for later checks (this tests the
-  reply's own consistency and gives no independent check of that answer).
-
+`firstRemovedUuids`. The manager dropped the check of earlier answers because
+a plain rewind removes the target and what follows it, as measured below.
 Give `Reverted` for the ended turn on that evidence. The reply determines
 whether to go on rewinding. It comes too late to prevent the removal.
 Hold the next prompt's write until
