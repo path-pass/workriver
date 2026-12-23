@@ -102,6 +102,7 @@ test('the product path', async ({ page, beside, c }) => {
   const says = async (head: string, state: string, machine: string) => {
     const row = left.locator('[data-intent="i1"]')
     await expect(row.getByText(state, { exact: true })).toBeVisible()
+    await expect(row.locator('[data-machine]')).toBeVisible()
     await expect(row.locator('[data-machine]')).toHaveText(machine)
     await expect(i1).toHaveAccessibleName(new RegExp(`^${head}( ${state} ${machine})?$`))
   }
