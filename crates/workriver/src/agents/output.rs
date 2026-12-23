@@ -176,7 +176,7 @@ mod tests {
     #[test]
     fn a_position_in_another_file_reads_the_present_one_and_says_so() {
         use super::{At, Where, raw};
-        let data = tempfile::tempdir().unwrap();
+        let data = workriver_sidecar::testing::output_dir();
         let agent = AgentId::new();
         let none = raw(data.path(), &agent, &Where::End, 10).unwrap();
         assert_eq!((none.items.len(), none.upto.clone(), none.older, none.newer), (0, At { file: String::new(), seq: 0 }, None, None));

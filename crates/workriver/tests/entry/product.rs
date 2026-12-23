@@ -256,7 +256,7 @@ fn the_release_starts_three_agents_and_replaces_them_once_on_machine_restart() {
         for g in [1, 2] {
             let start = starts.iter().find(|r| r["agent"] == id && r["generation"] == g).unwrap();
             assert_eq!(start["cwd"], json!(cwd.canonicalize().unwrap()), "{role} {g}");
-            assert_eq!(start["home"], json!(data));
+            assert_eq!(start["home"], json!(data.canonicalize().unwrap()));
             assert_ne!(start["port"], s.port);
             if g == 2 { assert_eq!(start["port"], file.port); }
         }

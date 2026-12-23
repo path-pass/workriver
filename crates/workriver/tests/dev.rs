@@ -1996,6 +1996,7 @@ fn seeded_output_matches_each_local_file_except_one_unsent_history() {
     let tmp = TempDir::new().unwrap();
     let data = tmp.path().join("demo");
     seed(&data, "demo", 1);
+    let data = data.canonicalize().unwrap();
     let db = rusqlite::Connection::open_with_flags(data.join("output.sqlite"), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     let machine = rusqlite::Connection::open_with_flags(data.join("agents/machine.sqlite"), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     let mut missing = 0;

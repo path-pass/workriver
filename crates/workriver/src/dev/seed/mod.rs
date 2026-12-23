@@ -320,8 +320,8 @@ pub fn run(data: &Path, p: Profile, seed: u64, local: &[Detected]) -> anyhow::Re
     // The directory and its machine (the seed's first id), held until the run ends: no daemon
     // opens it meanwhile.
     let result = super::claim(data).and_then(|claim| {
-        claim.seeded(data)?;
-        generate(data, claim.settings, p, seed, at, local)
+        let dir = claim.seeded(data)?;
+        generate(&dir, claim.settings, p, seed, at, local)
     });
     workriver_unit::seeded::stop();
     let (p, launches, rows, counted, spent) = result?;

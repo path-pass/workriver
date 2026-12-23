@@ -4181,6 +4181,45 @@ fn a_messages_delivery_is_served_to_the_user_alone() {
 
 // --- A4: an agent's output (R13) ---
 
+#[test]
+fn output_through_a_link_above_the_data_directory_reaches_the_page_and_its_frames() {
+    let mut fx = with_dirs();
+    let alias = fx._dir.path().join("alias");
+    std::os::unix::fs::symlink(".", &alias).unwrap();
+    fx.data = alias.join("data");
+    node::here(&fx.data, &fx.data, 0);
+    let (fx, s, user) = serve_fx(fx);
+    let url = format!("/api/agents/{}/output", fx.team.lead.id);
+    let first = loop {
+        let page = ok(get(s.port, &url, &user));
+        assert!(page["stopped"].is_null(), "{page}");
+        if let Some(row) = page["items"].as_array().unwrap().first() { break row.clone() }
+        std::thread::yield_now();
+    };
+    let raw = ok(get(s.port, &format!("{url}?raw=1"), &user));
+    let row = ok(get(s.port, &format!("{url}?row={}", first["seq"]), &user));
+    assert_eq!(row["item"]["kind"], first["kind"]);
+    assert_eq!(row["item"]["seq"], first["seq"]);
+    assert!(raw["items"].as_array().unwrap().contains(&row["item"]), "{raw}");
+}
+
+#[test]
+fn both_services_refuse_a_link_at_the_data_directory_itself() {
+    let root = TempDir::new().unwrap();
+    let data = root.path().join("data");
+    let link = root.path().join("link");
+    std::fs::create_dir(&data).unwrap();
+    std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::os::unix::fs::symlink(&data, &link).unwrap();
+    for role in ["serve", "machine"] {
+        for path in [&link, &link.join("")] {
+            let (success, _, why) = run(&[role, "--data", path.to_str().unwrap()], &[]);
+            assert!(!success && why.contains("must be a directory of this account"), "{role}: {why}");
+            assert_eq!(std::fs::read_dir(&data).unwrap().count(), 0);
+        }
+    }
+}
+
 /// Every page of an agent's output, from the end back to its first row, as `who` reads them.
 fn output_back(s: &Serve, token: &str, agent: &str, limit: usize) -> Vec<Value> {
     let mut path = format!("/api/agents/{agent}/output?limit={limit}");

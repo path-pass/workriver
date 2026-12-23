@@ -73,6 +73,8 @@ enum Service {
 /// A daemon put together and not started: its store is open and its change notice goes into
 /// the queue, and nothing reads the queue yet.
 pub struct Opened {
+    /// Keep the configured spelling for api.sock, including its path length.
+    socket_dir: PathBuf,
     writers: Writers,
     parts: Parts,
     handle: Handle,
@@ -123,6 +125,8 @@ impl Drop for Writers {
 /// directory (not a link), owned by the effective user, with no group or other permission bit.
 /// What is in it is not checked: the directory keeps everyone else out of it.
 fn private_data(data: &Path) -> anyhow::Result<()> {
+    // A trailing slash makes even symlink_metadata follow a final link.
+    let data = data.components().as_path();
     #[cfg(feature = "dev")]
     if let Some(parent) = data.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).with_context(|| format!("the data directory's parent {} cannot be made", parent.display()))?;
@@ -240,7 +244,9 @@ impl Node {
             Service::Local(rt) => &**leak(rt.clone()),
         };
         let me: &'static MachineId = leak(s.me.clone());
-        let data: &'static Path = leak(s.data.clone());
+        // The lock check has refused a link at the directory itself. SQLite's
+        // no-follow output reader also needs its ancestors resolved.
+        let data: &'static Path = leak(s.data.canonicalize()?);
         let here: &'static Here = leak(Here { me: s.me.clone() });
         let facts: &'static AccessFacts<'static, Sqlite> = leak(AccessFacts { b });
         let things: &'static AgentThings<'static, Sqlite> = leak(AgentThings { b });
@@ -262,7 +268,7 @@ impl Node {
             #[cfg(feature = "stand-in")]
             Service::Local(_) => {}
         }
-        Ok(Opened { writers, parts, handle, service, listener, timings: s.timings, lock })
+        Ok(Opened { socket_dir: s.data, writers, parts, handle, service, listener, timings: s.timings, lock })
     }
 
 }
@@ -282,7 +288,7 @@ impl Opened {
             #[cfg(feature = "stand-in")]
             Service::Local(_) => anyhow::bail!("the local control has no link"),
         };
-        let socket = rt.block_on(Listener::under(self.parts.data, self.lock.try_clone()?))?;
+        let socket = rt.block_on(Listener::under(&self.socket_dir, self.lock.try_clone()?))?;
         Ok(rt.spawn(socket.serve(server)))
     }
 
@@ -307,7 +313,7 @@ impl Opened {
         if matches!(&self.service, Service::Data(_)) { self.listen(&server)?; }
         // writers last: bindings drop in reverse, so on an error return below the writers
         // close before the lock goes.
-        let Opened { parts, handle, service, listener, timings, lock, writers } = self;
+        let Opened { parts, handle, service, listener, timings, lock, writers, .. } = self;
         let listener = {
             let _in = server.enter();
             tokio::net::TcpListener::from_std(listener).context("the listener cannot be served")?

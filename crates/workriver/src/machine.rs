@@ -43,7 +43,7 @@ impl Machine {
         let lock = crate::node::machine_lock(data)?;
         let file = crate::settings::read(data)?;
         let settings = sidecars::Settings {
-            data: data.to_owned(), port, path: crate::node::login_path(),
+            data: data.canonicalize()?, port, path: crate::node::login_path(),
             tag: sidecars::tag(data).map_err(anyhow::Error::msg)?,
             command, bounds: sidecars::Bounds::default(),
         };

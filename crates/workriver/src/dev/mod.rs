@@ -50,9 +50,10 @@ fn held(data: &Path) -> anyhow::Result<Held> {
 
 impl Claim {
     /// Records that the directory, at `at`, was made by `seed` (under the lock held).
-    pub fn seeded(&self, data: &Path) -> anyhow::Result<()> {
+    pub fn seeded(&self, data: &Path) -> anyhow::Result<PathBuf> {
         let at = std::fs::canonicalize(data).with_context(|| format!("{} cannot be named", data.display()))?;
-        publish(&data.join(SEEDED), at.as_os_str().as_encoded_bytes())
+        publish(&data.join(SEEDED), at.as_os_str().as_encoded_bytes())?;
+        Ok(at)
     }
 }
 

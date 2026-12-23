@@ -6,6 +6,11 @@
 /// For a walk that meets the writer just before it gives the file its identity.
 pub const OUTPUT_SCHEMA: &str = crate::file::SCHEMA;
 
+/// Like the services, give SQLite's no-follow reader a directory with no links above it.
+pub fn output_dir() -> tempfile::TempDir {
+    tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap()
+}
+
 pub mod fake {
     //! The fake harness's protocol and its test adapter (sidecar.md 14.1: "a test program that
     //! speaks a ten-line protocol through a test adapter, so the core is tested with no Codex at
