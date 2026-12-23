@@ -868,8 +868,10 @@ def rewind_restart(c):
         miss.append(f"no confirmed rewind of MARK-2 ({reply['outcome']})")
         return out
     p.close()
-    if p.exit["code"] != 0:
-        miss.append("first process did not exit cleanly")
+    # Both versions exited 1 on EOF after the failed turn, even though
+    # the rewind succeeded. A forced end proves nothing about persistence.
+    if p.exit["how"] != "exited after its input closed" or p.exit["code"] not in (0, 1):
+        miss.append(f"unexpected first exit: {p.exit}")
         return out
     out["disk_before"] = disk_marks(c, miss)
     the_return(c)
@@ -882,8 +884,8 @@ def rewind_restart(c):
         else:
             miss.append("missing or repeated seed or new prompt after resume")
     q.close()
-    if q.exit["code"] != 0:
-        miss.append("resumed process did not exit cleanly")
+    if q.exit["how"] != "exited after its input closed" or q.exit["code"] != 0:
+        miss.append(f"unexpected resumed exit: {q.exit}")
     out["disk_after"] = disk_marks(c, miss)
     return out
 

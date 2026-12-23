@@ -204,7 +204,10 @@ def measurements(out, g):
             fail(f"{name}: incomplete evidence of failure, rewind or retry")
     name = "rewind_restart"
     c = case(out, g, name)
-    if [i["proc"] for i in lines(name, "stdin")] != ["p1"] * 4 + ["p2"] * 2 or c["procs"][0]["exit"]["code"] != 0:
+    exits = [p["exit"] for p in c["procs"]]
+    if exits != [{"how": "exited after its input closed", "code": code} for code in (1, 0)]:
+        fail(f"restart: expected exit 1 after the failed turn and rewind, then 0 after recovery: {exits}")
+    if [i["proc"] for i in lines(name, "stdin")] != ["p1"] * 4 + ["p2"] * 2:
         fail("restart: close the first process after the rewind, then resume")
     init, seed, failed, control, resume, restored = frames(name, "stdin")
     if [v["message"]["content"].split()[0] for v in (seed, failed, restored)] != ["MARK-1", "MARK-2", "MARK-3"] \

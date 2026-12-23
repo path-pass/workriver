@@ -184,6 +184,8 @@ def main():
             call(API, "GET", "/api/hello")
         except OSError:
             pass
+    # At EOF both measured versions exit by the last turn, even after a successful rewind.
+    exit_code = 0
     unanswered = None
     for line in sys.stdin:
         v = json.loads(line)
@@ -209,6 +211,7 @@ def main():
             history.append(v)
             out({**v, "isReplay": True})
             if UNOWNED:
+                exit_code = 1
                 out({"type": "result", "subtype": "error_during_execution", "is_error": True,
                      "result": "Not logged in · Please run /login", "session_id": session})
                 continue
@@ -220,11 +223,13 @@ def main():
                 out({"type": "result", "subtype": "success", "is_error": False, "result": "OK", "session_id": session})
             out({"type": "command_lifecycle", "state": "started", "command_uuid": v["uuid"]})
             answer = turn(session, [entry["message"]["content"] for entry in history], held)
+            exit_code = 0 if answer else 1
             unanswered = None if answer else v["uuid"]
             preceding = answer or preceding
             v["answer"] = answer
             save()
             out({"type": "command_lifecycle", "state": "completed", "command_uuid": v["uuid"]})
+    sys.exit(exit_code)
 
 
 if __name__ == "__main__":
