@@ -1,10 +1,11 @@
 # next: the product-path test case, in words
 
-**Status: written as one Playwright spec, `frontend/web/case/`; it reaches step 8 and stops
-at step 9 (section 7).** The user's decision of 2026-12-13:
-one fixed end-to-end case through the product's own entries, written down first; the
-work follows the case, and progress is reported as the step it reaches. Every value below is fixed; a value the designs
-do not give is an open point (section 6), never the implementer's choice.
+**Status: written as one Playwright spec, `frontend/web/case/`; it passes all 21 steps in
+Chromium and in WebKit (2026-12-24, section 7).** The user's decision of 2026-12-13: one
+fixed end-to-end case through the product's own entries, written down first; the work
+follows the case, and progress is reported as the step it reaches. Every value below is
+fixed; a value the designs do not give is an open point (section 6), never the implementer's
+choice.
 
 ## 1. The rules of the case
 
@@ -193,7 +194,7 @@ the design only in Chinese, or not at all, is marked [O8].
     `i1`'s channel: "This intent is delegated to you." (agents-cli.md 5.2). The teamlead
     gets it at its first start. "Waiting to start", then "Under way", `case-host` at the
     line's right end (README 5.2; page.md 4) · 60 s · L1 (launch), RX (X1), R4 (notice), W1 (state).
-    The consumer runs X1, X17 and X3. Their product-path checks still need this case.
+    The consumer runs X1, X17 and X3.
 11. **Teamlead** · rule L1 · `i1`'s flow: nodes `i1#1` "Add the second line" and `i1#2`
     "Read notes.txt" (a double frame), an edge between them, the gate and the edge each in
     its colours of before or after the delivery of step 12; the line key `feat/second-line`,
@@ -271,7 +272,7 @@ O1–O3 and O13 follow the L1 plan the user confirmed on 2026-12-14.
 | O14 | Nobody clones a remote repository's base (the coverage check, B.2) | C2's `plan` guide gets its sentence; the script clones |
 | O15 | Steps 10, 16 and 18 check states that an agent's next command ends | Decided by the manager, 2026-12-23, as recommended: the stand-in holds at `teamlead`, `M1` and `M2` until the test has seen the state (section 3, Holds). The fourth hold, `L1`, for step 10's "Under way", was added in writing the case and accepted by the manager, 2026-12-23: the same kind |
 | O16 | The text of a turn that matched a rule, and what a failed command does | Decided by the manager, 2026-12-23, as recommended: the rule's name; an error result, stderr and exit 1. With it, by the manager, the stop at a line that says "stopped" (rule 7). That a start after the first counts as a stop was added in writing the case and accepted by the manager, 2026-12-23; the failure says which of the two it is |
-| O17 | Step 13's number. One waiting gate counts twice in the build: as the gate, and as its own card, an unread message to the user (`work/posts.rs` `gate_waits`, `views/needs.rs` `counts`); "needs you" lists it twice too. page.md 4 and 7.2 name both kinds and do not say whether a gate's own card is one | Decided by the manager, 2026-12-23: once, as the gate. The number is how many things wait for the user, and a gate's own card is not a second thing. The case expects 1 |
+| O17 | Step 13's number. One waiting gate counted twice in the build: as the gate, and as its own card, an unread message to the user (`work/posts.rs` `gate_waits`, `views/needs.rs` `counts`); "needs you" listed it twice too. page.md 4 and 7.2 name both kinds and do not say whether a gate's own card is one | Decided by the manager, 2026-12-23: once, as the gate. The number is how many things wait for the user, and a gate's own card is not a second thing. The case expects 1, and the build counts 1 since the cards of a waiting gate and of a pending approval carry no recipient |
 
 Decided by the manager, 2026-12-23, on step 8: it is written the simpler way, with nothing
 less checked: the page on which the user's other browser signed in is itself the one that
@@ -279,14 +280,10 @@ watches the manager, and both checks of "idle" stay.
 
 ## 7. Step, unit, state today
 
-**The case passes steps 1 to 8 in Chromium and in WebKit, and stops at step 9**: the
-new-intent form has no size (`projects/acts.tsx`), so the step ends at its 10 s without the
-control "Size". Steps 9 to 21 have not been passed. Known to differ from the design past it:
-
-- Steps 10, 13 and 18: README 5.2's state words. The page has the row's state alone and
-  shows "Delegated" for each (`http/projects.rs`, `projects/words.ts`).
-- Step 13: the number is 2, not 1 (O17).
-- Step 15: the card says "pass · took effect", not "answered: pass" (`chat/cards/Gate.tsx`).
+**The case passes all 21 steps, as written, in Chromium and in WebKit**: 2026-12-24, on the
+release build of 191cb067 (the long-lived branch at ec2f3fcf merged in), five runs in a row in
+each. The differences from the design listed here before (the size, the state words, the
+number at a waiting gate, the answer's words) are gone.
 
 How it is run, from `frontend/web` (the binary holds the built page):
 
@@ -314,16 +311,16 @@ supplies records directly and does not count as step 8 or step 10.
 | 6 add a project | page W1 | Passes |
 | 7 add the repository | page W3 | Passes |
 | 8 the manager starts | L1, C2 s1, RX | Passes |
-| **9 new intent** | **page W8, P8, W1** | **Stops here: no size on the form** |
-| 10 delegate, team starts | L1, RX, R4, W1 | Not reached; the state words are missing |
-| 11 lines, tasks, a worker | C2 s2-4, L3 | Not reached |
-| 12 the worker delivers | C2 s4 | Not reached |
-| 13 the gate waits | RX (X17), W1 | Not reached; the state word is missing, the number is 2 (O17) |
-| 14 the worker closed | C2 s4 | Not reached |
-| 15 the gate passed | page W26 | Not reached; the answer's words differ |
-| 16 line closed, merge asked | C2 s4 | Not reached |
-| 17 merge now | C2 s3, s5 | Not reached |
-| 18 merged, team finished | C2 s4, W1 | Not reached; the state word is missing |
-| 19 the teamlead closed, notice | RX, R4 | Not reached |
-| 20 intent done | C2 s5 | Not reached |
-| 21 read, all closed | page | Not reached |
+| 9 new intent | page W8, P8, W1 | Passes |
+| 10 delegate, team starts | L1, RX, R4, W1 | Passes |
+| 11 lines, tasks, a worker | C2 s2-4, L3 | Passes |
+| 12 the worker delivers | C2 s4 | Passes |
+| 13 the gate waits | RX (X17), W1 | Passes |
+| 14 the worker closed | C2 s4 | Passes |
+| 15 the gate passed | page W26 | Passes |
+| 16 line closed, merge asked | C2 s4 | Passes |
+| 17 merge now | C2 s3, s5 | Passes |
+| 18 merged, team finished | C2 s4, W1 | Passes |
+| 19 the teamlead closed, notice | RX, R4 | Passes |
+| 20 intent done | C2 s5 | Passes |
+| 21 read, all closed | page | Passes |

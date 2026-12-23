@@ -95,6 +95,16 @@ test('the product path', async ({ page, beside, c }) => {
   const project = left.getByRole('button', { name: /^Case notes/ })
   const i1 = left.getByRole('button', { name: /^i1 / })
   const number = (row: Locator) => row.locator('[data-need]')
+  /**
+   * `i1`'s row says exactly this: its head (name, title, size, number), its state and its machine.
+   * The row that is picked has the last two under its button, any other has them in it.
+   */
+  const says = async (head: string, state: string, machine: string) => {
+    const row = left.locator('[data-intent="i1"]')
+    await expect(row.getByText(state, { exact: true })).toBeVisible()
+    await expect(row.locator('[data-machine]')).toHaveText(machine)
+    await expect(i1).toHaveAccessibleName(new RegExp(`^${head}( ${state} ${machine})?$`))
+  }
   const view = (name: string) => middle.getByRole('tab', { name }).click()
   const task = (name: string) => middle.getByRole('button', { name: new RegExp(`^${name} `) })
   /** A line under the agents' "closed" fold. */
@@ -245,7 +255,7 @@ test('the product path', async ({ page, beside, c }) => {
     await choose(add, 'Size', 'S')
     await expect(add.getByRole('combobox', { name: 'Harness' })).toHaveText('claude')
     await add.getByRole('button', { name: 'Add' }).click()
-    await expect(i1).toHaveAccessibleName('i1 Second line S Draft no machine yet')
+    await says('i1 Second line S', 'Draft', 'no machine yet')
   })
 
   await step(10, 'delegate it; the team starts', TURN, async () => {
@@ -253,12 +263,12 @@ test('the product path', async ({ page, beside, c }) => {
     await page.getByRole('button', { name: 'Delegate…' }).last().click()
     await choose(dialog('Delegate i1'), 'Machine', 'case-host')
     await dialog('Delegate i1').getByRole('button', { name: 'Delegate' }).click()
-    await expect(i1).toHaveAccessibleName('i1 Second line S Waiting to start case-host')
+    await says('i1 Second line S', 'Waiting to start', 'case-host')
     const agents = await beside.newPage()
     await agents.goto(page.url())
     await watch(agents, 'Agents')
     c.release('teamlead')
-    await expect(i1).toHaveAccessibleName('i1 Second line S Under way case-host')
+    await says('i1 Second line S', 'Under way', 'case-host')
     await expect(message('This intent is delegated to you.')).toBeVisible()
   })
 
@@ -281,7 +291,7 @@ test('the product path', async ({ page, beside, c }) => {
   })
 
   await step(13, 'the gate waits for the user', TURN, async () => {
-    await expect(i1).toHaveAccessibleName('i1 Second line S 1 Needs you case-host')
+    await says('i1 Second line S 1', 'Needs you', 'case-host')
     await expect.poll(() => drawn(task('i1#2'))).toEqual(GATE.waiting)
     await openNeeds()
     await expect(right.getByRole('heading', { name: '1 gate' })).toBeVisible()
@@ -340,7 +350,7 @@ test('the product path', async ({ page, beside, c }) => {
     await toMerges()
     await expect(merge).toHaveCount(1)
     await expect(merge).toContainText(`merged ${commit} (fast-forward)`)
-    await expect(i1).toHaveAccessibleName('i1 Second line S Finished, with the manager case-host')
+    await says('i1 Second line S', 'Finished, with the manager', 'case-host')
     expect((await c.git('rev-parse', 'main')).slice(0, 8)).toBe(commit)
     expect(await c.git('log', '-1', '--format=%s', 'main')).toBe('Add the second line')
     expect(readFileSync(join(c.notes, 'notes.txt'), 'utf8')).toBe('one\ntwo\n')
@@ -357,7 +367,7 @@ test('the product path', async ({ page, beside, c }) => {
   await step(20, 'the intent is done, the user told', TURN, async () => {
     c.release('M2')
     await left.getByRole('button', { name: /ended \(1\)/ }).click()
-    await expect(i1).toHaveAccessibleName('i1 Second line S Done case-host')
+    await says('i1 Second line S', 'Done', 'case-host')
     await left.getByRole('button', { name: 'All projects' }).click()
     await expect(number(project)).toHaveText('1')
     // Not its channel yet, which reads it (step 21).
