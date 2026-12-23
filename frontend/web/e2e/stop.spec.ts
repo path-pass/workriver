@@ -3,13 +3,55 @@
 // ended every host there; its stop acts once; its daemon serves by its own word, not by whoever
 // answers on its port. A start while another run holds the directory touches nothing of it.
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { target } from '../perf/measure'
-import { BINARY, TEMP, held, hold, locks } from './daemon'
-import { expect, test } from './fixtures'
+import { BINARY, TEMP, held, hold, locks, served } from './daemon'
+import { attachLog, expect, test } from './fixtures'
+
+for (const when of ['before binding', 'after binding']) {
+  test(`a machine exiting ${when} leaves its public output`, async ({}, info) => {
+    mkdirSync(TEMP, { recursive: true })
+    const dir = mkdtempSync(join(TEMP, 'log-'))
+    const binary = join(dir, 'service')
+    const log = openSync(join(dir, 'serve.log'), 'a')
+    try {
+      writeFileSync(join(dir, 'workriver.json'), '{"machine_id":"fixture"}')
+      // The page waits for its owner to stop it. Its two lines arrive together.
+      writeFileSync(binary, `#!/usr/bin/perl
+if ($ARGV[0] eq 'serve') {
+  $| = 1;
+  print "serving $ARGV[2] on 127.0.0.1:0\\n${when === 'after binding' ? 'bound fixture\\n' : ''}";
+  select undef, undef, undef, undef;
+}
+print "machine stdout\\n";
+print STDERR "machine stderr\\nAuthorization: private\\n";
+exit 1;
+`, { mode: 0o700 })
+      const start = served(binary, dir, 0, process.env, log, 30_000, undefined, failed => attachLog(dir, failed))
+      if (when === 'before binding') {
+        await expect(start).rejects.toThrow('machine exited before binding (1)')
+      } else {
+        const run = await start
+        try {
+          await expect(run.exited).rejects.toThrow('machine exited (1)')
+        } finally {
+          await run.stop()
+        }
+      }
+      const file = info.attachments.find(a => a.name === 'serve.log')
+      expect(file).toBeDefined()
+      const text = readFileSync(file!.path!, 'utf8')
+      expect(text.includes('machine stdout') && text.includes('machine stderr') && text.includes('serving <dir>')).toBe(true)
+      expect(text.includes('[redacted]') && !text.includes('private')).toBe(true)
+    } finally {
+      closeSync(log)
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+}
 
 /** A seeded `small` in a directory of its own, served in place as PERF_DATA is. */
 function shared(): { dir: string; data: string } {

@@ -15,17 +15,9 @@ export const test = base.extend<{ d: Daemon; seeded: { profile: Profile; options
   },
   seeded: [{ profile: 'small', options: {} }, { option: true }],
   d: async ({ seeded }, use, info) => {
-    const d = await daemon(seeded.profile, seeded.options)
-    await use(d)
+    const d = await browserDaemon(seeded.profile, seeded.options)
     try {
-      if (info.status === 'failed' || info.status === 'timedOut') {
-        // Both services write here. Keep paths relative to the test's directory in the
-        // public log. Hide lines with credentials, including passwords, hashes and tokens.
-        const log = publicLog(readFileSync(join(d.dir, 'serve.log'), 'utf8'), d.dir, d.account.password)
-        const path = info.outputPath('serve.log')
-        writeFileSync(path, log)
-        await info.attach('serve.log', { path, contentType: 'text/plain' })
-      }
+      await use(d)
       await attachInputs(info)
     } finally {
       await d.stop()
@@ -299,10 +291,24 @@ export async function placeOf(page: Page, scope: string, row: string) {
   )
 }
 
-export function publicLog(text: string, dir: string, password: string) {
+// A failed start has no fixture to tear down. Read the log before its owner removes it.
+export function browserDaemon(profile: Profile, options?: Options) {
+  return daemon(profile, options, attachLog)
+}
+
+export async function attachLog(dir: string, failed: boolean, password?: string) {
+  const info = test.info()
+  if (!failed && info.status !== 'failed' && info.status !== 'timedOut') return
+  const log = publicLog(readFileSync(join(dir, 'serve.log'), 'utf8'), dir, password)
+  const path = info.outputPath('serve.log')
+  writeFileSync(path, log)
+  await info.attach('serve.log', { path, contentType: 'text/plain' })
+}
+
+export function publicLog(text: string, dir: string, password?: string) {
   return stripVTControlCharacters(text)
     .replaceAll(dir, '<dir>')
     .split('\n')
-    .map(line => line.includes(password) || /\$argon2|[a-f0-9]{64}|authorization:|bearer /i.test(line) ? '[redacted]' : line)
+    .map(line => (password && line.includes(password)) || /\$argon2|[a-f0-9]{64}|authorization:|bearer /i.test(line) ? '[redacted]' : line)
     .join('\n')
 }

@@ -1,16 +1,16 @@
 // Screenshots of the left column's two levels, wide and narrow (attached to the delivery).
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { daemon, signIn, type Daemon } from './daemon'
-import { expect, settled, test } from './fixtures'
+import { signIn, type Daemon } from './daemon'
+import { browserDaemon, expect, settled, test } from './fixtures'
 
 const OUT = resolve(import.meta.dirname, '../../../.local/shots')
 let d: Daemon
 test.beforeAll(async () => {
   mkdirSync(OUT, { recursive: true })
-  d = await daemon('small')
+  d = await browserDaemon('small')
 })
-test.afterAll(async () => d.stop())
+test.afterAll(async () => d?.stop())
 
 for (const [width, size] of [['wide', { width: 1440, height: 900 }], ['narrow', { width: 420, height: 860 }]] as const) {
   test(`the left column's two levels, ${width}`, async ({ page, browserName }) => {
