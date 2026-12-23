@@ -180,7 +180,7 @@ fn both_entries_report_the_file_and_the_bad_field_without_rewriting_it() {
     use serde_json::json;
     let tmp = TempDir::new().unwrap();
     let data = tmp.path().join("data");
-    let path = data.join("workriver.json");
+    let path = tmp.path().canonicalize().unwrap().join("data/workriver.json");
     let reject = |role: &str, field: &str| {
         let mut child = Command::new(EXE).args([role, "--data"]).arg(&data)
             .env_remove("WORKRIVER_TOKEN").env("SHELL", node::login_shell(tmp.path(), ""))
