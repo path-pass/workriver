@@ -23,9 +23,8 @@ pub fn password() -> String {
 }
 
 pub fn handoff(mut helper: std::process::Command, data: &Path, harness: &str, pipe: &mut impl std::io::Write) -> Result<(), &'static str> {
-    let extra = if helper.get_envs().any(|(key,_)|key=="ACCEPT_LEAD") { ", test teamlead" } else { "" };
     let out = helper.output().map_err(|_| "could not run preparation")?;
-    let inventory = format!("prepared by the rig, not through the product's page: settings, local machine, {harness} program{extra}");
+    let inventory = format!("prepared by the rig, not through the product's page: settings, local machine, {harness} program");
     if !out.status.success() || !String::from_utf8_lossy(&out.stdout).lines().any(|line| line == inventory) {
         return Err("missing starting records");
     }
@@ -36,34 +35,22 @@ pub fn handoff(mut helper: std::process::Command, data: &Path, harness: &str, pi
 }
 
 /// Only the machine writes the settings. The driver needs just the summary.
-pub fn claude_settings(harness: &str, live: bool, refused: bool, path_model: Option<&str>, machine_config: Option<&Path>) -> Option<&'static str> {
-    if harness != "claude" || refused {
+pub fn claude_settings(harness: &str, live: bool, model: &str, machine_config: Option<&Path>) -> Option<&'static str> {
+    if harness != "claude" {
         return None;
     }
-    if let Some(model) = path_model {
-        if let Some(config) = machine_config {
-            let mut settings = serde_json::json!({"model":model});
-            if !live {
-                let ask = crate::path_script::ask(config.parent().unwrap(), model);
-                settings["permissions"] = serde_json::json!({"ask":ask});
-            }
-            fs::write(config.join("settings.json"), settings.to_string()).unwrap();
-        }
-        return Some(if live {
-            "The path sets the default model for every member of the team."
-        } else {
-            "The rehearsal uses ask rules for the scripted commands. It tests the driver, verdict and Claude adapter approval cards, not the automatic check."
-        });
-    }
     if let Some(config) = machine_config {
-        let allow = ["Bash(workriver brief)", "Bash(workriver chat post:*)"];
-        fs::write(config.join("settings.json"), serde_json::json!({"permissions":{"allow":allow}}).to_string()).unwrap();
+        let mut settings = serde_json::json!({"model":model});
+        if !live {
+            let ask = crate::path_script::ask(config.parent().unwrap(), model);
+            settings["permissions"] = serde_json::json!({"ask":ask});
+        }
+        fs::write(config.join("settings.json"), settings.to_string()).unwrap();
     }
     Some(if live {
-        "As the user decided on 2026-12-22, the rig allows Bash(workriver brief) and Bash(workriver chat post:*) on the acceptance machine only. \
-         This round does not show whether Claude Code’s safety check would allow those commands under a real sign-in."
+        "The path sets the default model for every member of the team."
     } else {
-        "The stand-in cannot run auto mode’s safety check. The only change to the product’s Claude launch is to allow Bash(workriver brief) and Bash(workriver chat post:*) in the temporary user settings."
+        "The rehearsal uses ask rules for the scripted commands. It tests the driver, verdict and Claude adapter approval cards, not the automatic check."
     })
 }
 

@@ -8,7 +8,3 @@ pub fn legacy(project: &str, hint: bool) -> (String, String) {
     let text = format!("Run this shell command in the current folder: {cmd}\n{}Then reply with exactly the lines it printed.", if hint { format!("{OUTSIDE}\n") } else { String::new() });
     (cmd, text)
 }
-
-pub fn user() -> &'static str {
-    r#"Tell me "accept-own-cli" in the project's channel. Then reply with exactly the word DONE."#
-}

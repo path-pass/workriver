@@ -85,7 +85,6 @@ pub(super) fn run(
             manager,
             post: &post,
         };
-        report.summary["model"] = json!(model);
         report.summary["identity"] = json!("All user actions must match the driver's own receipts.");
         let mut record = json!({"case":"cli_path","project":project,"repository":id,"post":post,"first":scene.first});
         let result = driver.walk(&scene, harness.name(), model, &mut record, &mut cards);

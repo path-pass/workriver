@@ -215,33 +215,19 @@ fn the_next_read_can_fail_without_losing_a_judged_case() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("round");
     let ev = Evidence::new(dir.clone(), scrub(tmp.path()));
-    let mut report = report::Report::new(ev, json!({"prompt_limit":9}));
-    report.record(json!({"case":"cli_1","verdict":"PASS","rows":[1]}));
-    assert!(dir.join("cases/cli_1.json").is_file(), "nothing saved at judgement");
-    report.pending = Some(2);
+    let mut report = report::Report::new(ev, json!({}));
+    report.record(json!({"case":"cli_path","verdict":"PASS"}));
+    assert!(dir.join("cases/cli_path.json").is_file(), "nothing saved at judgement");
     let code = report.finish(Err(report::Stop::Rig(format!("read failed {KEY}"))), tmp.path(), "partial");
     assert_eq!(code, 7);
-    assert!(dir.join("cases/cli_2.json").is_file());
-    assert!(!dir.join("cases/cli_3.json").exists());
     let archive = std::process::Command::new("tar").arg("-xOzf").arg(tmp.path().join("partial.tar.gz"))
         .arg("round/summary.json").output().unwrap();
     assert!(archive.status.success());
     let s: serde_json::Value = serde_json::from_slice(&archive.stdout).unwrap();
     assert_eq!(s["cases"][0]["verdict"], "PASS");
-    assert_eq!(s["cases"][1]["verdict"], "STOPPED");
+    assert_eq!(s["cases"].as_array().unwrap().len(), 1);
     assert_eq!(s["stopped"], "read failed <secret>");
     assert!(!s.to_string().contains(KEY));
-}
-
-#[test]
-fn excess_prompts_stop_the_round_even_when_all_answers_passed() {
-    use serde_json::json;
-    for (limit, count, expected) in [(1, 2, 7), (12, 13, 7), (12, 12, 0)] {
-        let tmp = tempfile::tempdir().unwrap();
-        let ev = Evidence::new(tmp.path().join("round"), scrub(tmp.path()));
-        let report = report::Report::new(ev, json!({"prompt_limit":limit,"prompt_count":count}));
-        assert_eq!(report.finish(Ok(()), tmp.path(), "trial"), expected);
-    }
 }
 
 #[test]

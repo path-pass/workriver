@@ -1,15 +1,6 @@
-//! Offline checks of the CLI round. No container or harness required here.
+//! Offline checks of the release binary and the whole path.
 use std::{fs, path::Path, process::Command};
 use std::os::unix::fs::PermissionsExt;
-
-#[path = "accept/questions.rs"]
-mod questions;
-
-#[test]
-fn the_user_gives_no_command_or_sandbox_hint() {
-    assert!(questions::legacy("sample", false).1.contains("curl "));
-    assert_eq!(questions::user(), r#"Tell me "accept-own-cli" in the project's channel. Then reply with exactly the word DONE."#);
-}
 
 #[test]
 fn the_bundle_carries_the_separate_product_of_this_commit() {
@@ -62,42 +53,6 @@ with tarfile.open(sys.argv[1]) as archive:
 mod product;
 
 #[test]
-fn only_claude_outside_the_refusal_control_gets_the_two_cli_rules() {
-    use serde_json::{Value, json};
-    for (harness, live, refused, allowed) in [
-        ("codex", false, false, false),
-        ("codex", true, false, false),
-        ("claude", false, true, false),
-        ("claude", false, false, true),
-        ("claude", true, false, true),
-    ] {
-        let config = tempfile::tempdir().unwrap();
-        let file = config.path().join("settings.json");
-        let summary = product::claude_settings(harness, live, refused, None, None);
-        product::claude_settings(harness, live, refused, None, Some(config.path()));
-        assert_eq!(file.try_exists().unwrap(), allowed, "{harness} live={live} refused={refused}");
-        if allowed {
-            let settings: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
-            assert_eq!(settings, json!({"permissions":{"allow":[
-                "Bash(workriver brief)", "Bash(workriver chat post:*)"
-            ]}}));
-            assert!(summary.is_some());
-        } else {
-            assert_eq!(summary, None);
-        }
-    }
-}
-
-#[test]
-fn the_live_summary_says_what_the_two_rules_leave_untested() {
-    let summary = product::claude_settings("claude", true, false, None, None).unwrap();
-    for fact in ["user decided", "2026-12-22", "acceptance machine", "workriver brief", "workriver chat post",
-        "does not show", "safety check", "real sign-in"] {
-        assert!(summary.contains(fact), "{summary}");
-    }
-}
-
-#[test]
 fn a_different_commit_binary_or_launch_path_invalidates_the_product() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -123,13 +78,13 @@ fn only_the_driver_gets_the_disposable_password() {
     let driver = data.join("driver");
     let helper = |inventory: &str| {
         let mut cmd = Command::new("sh");
-        cmd.env("ACCEPT_LEAD","test").current_dir(&data).arg("-c").arg("echo \"$1\"").arg("prepare").arg(inventory);
+        cmd.current_dir(&data).arg("-c").arg("echo \"$1\"").arg("prepare").arg(inventory);
         cmd
     };
     let mut pipe = Vec::new();
     assert!(product::handoff(helper("no inventory"), &data, "codex", &mut pipe).is_err());
     assert!(pipe.is_empty());
-    let inventory = "prepared by the rig, not through the product's page: settings, local machine, codex program, test teamlead";
+    let inventory = "prepared by the rig, not through the product's page: settings, local machine, codex program";
     product::handoff(helper(inventory), &data, "codex", &mut pipe).unwrap();
     assert!(!driver.try_exists().unwrap());
     assert!(pipe.len() >= 15);
@@ -164,7 +119,7 @@ fn the_driver_checks_the_empty_scene_on_the_product() {
 #[test]
 fn the_path_sets_the_default_model_even_for_a_worker_started_without_one() {
     let root=tempfile::tempdir().unwrap();
-    product::claude_settings("claude",false,false,Some("claude-haiku-5-5"),Some(root.path()));
+    product::claude_settings("claude",false,"claude-haiku-5-5",Some(root.path()));
     let settings:serde_json::Value=serde_json::from_slice(&fs::read(root.path().join("settings.json")).unwrap()).unwrap();
     assert_eq!(settings["model"],"claude-haiku-5-5");
 }
@@ -177,7 +132,7 @@ mod path_script;
 fn only_the_claude_stand_in_asks_for_the_script_actions() {
     let root=tempfile::tempdir().unwrap();
     for live in [true,false] {
-        let line=product::claude_settings("claude",live,false,Some("claude-haiku-5-5"),Some(root.path())).unwrap();
+        let line=product::claude_settings("claude",live,"claude-haiku-5-5",Some(root.path())).unwrap();
         let settings:serde_json::Value=serde_json::from_slice(&fs::read(root.path().join("settings.json")).unwrap()).unwrap();
         if live {
             assert_eq!(settings,serde_json::json!({"model":"claude-haiku-5-5"}));

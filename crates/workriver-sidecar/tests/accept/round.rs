@@ -49,7 +49,7 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
     let stand_port = port("ACCEPT_STAND_PORT");
     let machine = stage == "machine";
     let model = var("ACCEPT_MODEL");
-    let settings = product::claude_settings(harness.name(), live, false, Some(&model), machine.then_some(&config));
+    let settings = product::claude_settings(harness.name(), live, &model, machine.then_some(&config));
     if machine {
         match harness {
             Harness::Codex => {
