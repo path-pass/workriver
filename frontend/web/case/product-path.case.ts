@@ -72,6 +72,8 @@ async function lineOf(edge: Locator) {
   const named = await themed(edge.page())
   const stroke = await edge.locator('path.react-flow__edge-path').evaluate(path => {
     const s = getComputedStyle(path)
+    const m = path instanceof SVGPathElement ? path.getScreenCTM() : null
+    if (!m || m.a * m.d === m.b * m.c) return 'none' // collapsed by a transform
     const box = path.getBoundingClientRect()
     const seen = Math.max(box.width, box.height) > 0 && path.checkVisibility({ opacityProperty: true, visibilityProperty: true })
     return seen && parseFloat(s.strokeWidth) > 0 && parseFloat(s.strokeOpacity) > 0 ? s.stroke : 'none'
