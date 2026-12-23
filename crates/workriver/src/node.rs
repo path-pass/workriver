@@ -125,8 +125,6 @@ impl Drop for Writers {
 /// directory (not a link), owned by the effective user, with no group or other permission bit.
 /// What is in it is not checked: the directory keeps everyone else out of it.
 fn private_data(data: &Path) -> anyhow::Result<()> {
-    // A trailing slash makes even symlink_metadata follow a final link.
-    let data = data.components().as_path();
     #[cfg(feature = "dev")]
     if let Some(parent) = data.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).with_context(|| format!("the data directory's parent {} cannot be made", parent.display()))?;
