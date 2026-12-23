@@ -836,29 +836,23 @@ pub(crate) fn comm(bytes: &[u8]) -> String {
 #[cfg(any(target_os = "linux", test))]
 pub(super) fn read_stat(pid: u32, bytes: &[u8], directory: impl FnOnce() -> io::Result<()>) -> io::Result<Option<Stat>> {
     let invalid = || io::Error::other(format!("/proc/{pid}/stat makes no sense"));
-    let close = bytes.iter().rposition(|b| *b == b')').ok_or_else(invalid)?;
-    let rest = std::str::from_utf8(&bytes[close + 1..]).map_err(|_| invalid())?;
-    let f: Vec<&str> = rest.split_whitespace().collect();
-    if let Some(s) = stat_fields(&f) {
-        return Ok(Some(s));
+    if let Some(close) = bytes.iter().rposition(|b| *b == b')')
+        && let Ok(rest) = std::str::from_utf8(&bytes[close + 1..])
+    {
+        let f: Vec<&str> = rest.split_whitespace().collect();
+        if let Some(s) = stat_fields(&f) {
+            return Ok(Some(s));
+        }
     }
 
-    // Linux do_task_stat samples state before lock_task_sighand. If release_task
-    // cleared sighand, even R can come with 0, -1, -1 and zero threads. A non-leader
-    // exec releases the old leader too, so only a missing directory proves an exit.
-    // Require the whole record through exit_code (field 52). The numeric fields
-    // include both signed values and unsigned longs.
-    if f.len() < 52 - 2 || f[1..4] != ["0", "-1", "-1"] || f[17] != "0" {
-        return Err(invalid());
-    }
-    if !bytes[..close].starts_with(format!("{pid} (").as_bytes()) || !bytes.ends_with(b"\n")
-        || f[0].len() != 1 || f[19].parse::<u64>().is_err() || !f[1..].iter().all(|n| n.parse::<i128>().is_ok()) {
-        return Err(invalid());
-    }
+    // Linux prints a whole record while it releases a task (do_task_stat leaves ppid 0,
+    // pgrp and session -1 and no threads when lock_task_sighand fails), and a non-leader
+    // exec releases the old leader under a pid that lives on: whatever a record we cannot
+    // read says, only a missing directory proves an exit.
     match directory() {
         Err(e) if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH) => Ok(None),
         Err(e) => Err(e),
-        Ok(()) => Err(io::Error::other(format!("task {pid} was released but /proc/{pid} still exists"))),
+        Ok(()) => Err(invalid()),
     }
 }
 

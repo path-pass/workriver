@@ -2423,11 +2423,11 @@ seems to need a rule of its own shows that one of these is read wrongly.
      same count). The process has ended when it is `X`, or `Z` with no other thread; a `Z`
      leader with other threads is a live process (listed, never "ended"). The count is read
      from the `stat` record the row is read from, whatever bytes the name holds.
-     For a complete record with parent `0`, group and session `-1` and zero threads
-     during [task release](https://github.com/torvalds/linux/blob/v6.8/fs/proc/array.c#L450-L580)
-     (a kernel behavior the manual does not promise), check the process directory once
-     and count the process gone only if the directory is gone, since [another thread
-     can take over the same pid on exec](https://github.com/torvalds/linux/blob/v6.8/fs/exec.c#L1057-L1105).
+     A record that cannot be read (Linux prints one with parent `0`, group and session
+     `-1` and zero threads during [task release](https://github.com/torvalds/linux/blob/v6.8/fs/proc/array.c#L467-L611),
+     a behaviour the manual does not promise) is checked against the process directory
+     once: the process is gone only if the directory is, since [another thread can take
+     over the same pid on exec](https://github.com/torvalds/linux/blob/v6.8/fs/exec.c#L1100-L1172).
    - **macOS**: `KERN_PROCARGS2`, read in one call into a buffer larger than the system's
      bound (`kern.argmax`), so that one cut short (the system then gives the end of the
      region and loses its start) is known. **Complete only when the environment's end is in

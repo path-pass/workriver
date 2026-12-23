@@ -691,19 +691,16 @@ fn the_held_harness_is_ended_whatever_its_environment_shows() {
 
 /// A Linux `stat` whose name holds spaces, brackets, a state's letter, numbers and bytes that
 /// are not UTF-8 is read (the fields after its last closing bracket), the count of threads
-/// with it; one cut short is no answer.
+/// with it.
 #[test]
 fn a_stat_line_is_read_whatever_the_name_holds() {
-    let stat = |pid, bytes: &[u8]| read_stat(pid, bytes, || panic!("not releasing"));
+    let stat = |pid, bytes: &[u8]| read_stat(pid, bytes, || panic!("ordinary stat"));
     let mut line = b"4242 (a) Z 1 2 3 Threads:\t9 (\xff".to_vec();
     line.extend_from_slice(&[0xff, 0xfe, b')', b')']);
     line.extend_from_slice(b" S 7 8 9 0 -1 4194560 0 0 0 0 1 2 0 0 20 0 3 0 12345 0 0");
     assert_eq!(stat(4242, &line).unwrap(), Some(Stat { ticks: 12345, parent: 7, group: 8, session: 9, state: 'S', threads: 3 }));
     let zombie = stat(5, b"5 (x) Z 1 5 5 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 99 0 0").unwrap().unwrap();
     assert_eq!((zombie.state, zombie.threads), ('Z', 1));
-    assert!(stat(5, b"5 (x) S 1 5").is_err(), "cut short");
-    assert!(stat(5, b"5 x S 1 5 5").is_err(), "no name");
-    assert!(stat(5, b"5 (x) SS 1 5 5 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 99 0 0").is_err(), "no one state");
 }
 
 // A record read while Linux was releasing a task, with a name containing a closing bracket.
@@ -734,7 +731,7 @@ fn a_released_task_does_not_prove_an_exit() {
 }
 
 #[test]
-fn only_a_whole_release_record_needs_the_directory() {
+fn a_malformed_stat_is_an_error_while_the_process_directory_exists() {
     let line = RELEASE;
     for bad in [
         line.replace("Z 0 -1 -1", "Z 0 5 -1"),
@@ -748,8 +745,27 @@ fn only_a_whole_release_record_needs_the_directory() {
         line[..line.len() - 3].to_string(),
         String::new(),
     ] {
-        assert!(read_stat(17, bad.as_bytes(), || panic!("{bad:?}")).is_err());
+        assert!(read_stat(17, bad.as_bytes(), || Ok(())).is_err(), "{bad:?}");
     }
+}
+
+#[test]
+fn a_malformed_stat_with_a_missing_process_directory_means_gone() {
+    for bad in [
+        &b"5 (x) S 1 5"[..],
+        b"5 x S 1 5 5",
+        b"5 (x) \xff",
+        b"5 (x) SS 1 5 5 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 99 0 0",
+    ] {
+        let error = read_stat(5, bad, || Ok(())).unwrap_err();
+        assert_eq!(error.to_string(), "/proc/5/stat makes no sense");
+        let row = read_stat(5, bad, || Err(std::io::ErrorKind::NotFound.into()));
+        assert_eq!(row.unwrap(), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn an_ordinary_zombie_needs_no_directory_check() {
     for (threads, exited) in [(1, true), (2, false)] {
         let zombie = format!("17 (x) Z 1 5 5 0 -1 0 0 0 0 0 0 0 0 0 20 0 {threads} 0 99 0 0");
         let row = read_stat(17, zombie.as_bytes(), || panic!("ordinary zombie")).unwrap().unwrap();
