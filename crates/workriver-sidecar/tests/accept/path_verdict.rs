@@ -27,6 +27,24 @@ fn check(ok: bool, what: &str) -> Result<(), String> {
     if ok { Ok(()) } else { Err(what.into()) }
 }
 
+#[derive(Default)]
+struct Failures(Vec<String>);
+
+impl Failures {
+    fn record<T>(&mut self, result: Result<T, String>) -> Option<T> {
+        result.map_err(|why| self.0.push(why)).ok()
+    }
+
+    fn finish<T>(mut self, value: Option<T>) -> Result<T, String> {
+        if let Some(value) = value.filter(|_| self.0.is_empty()) {
+            return Ok(value);
+        }
+        // The driver classifies a verdict by its prefix.
+        self.0.sort_by_key(|why| !why.starts_with("INVALID"));
+        Err(self.0.join("; "))
+    }
+}
+
 pub fn rows<'a>(v: &'a Value, field: &str) -> Result<&'a [Value], String> {
     v[field]
         .as_array()
@@ -82,66 +100,100 @@ impl Scene<'_> {
         }
     }
 
+    pub fn before_gate<'a>(&self, r: &'a Value, harness: &str, model: &str) -> Result<&'a str, String> {
+        let mut failures = Failures::default();
+        let sha = failures.record(self.reviewed(r));
+        if let Some(agents) = r["agents"].as_array() {
+            failures.record(models(agents, harness, model));
+        }
+        failures.finish(sha)
+    }
+
     pub fn reviewed<'a>(&self, r: &'a Value) -> Result<&'a str, String> {
-        let line = one(rows(r, "lines")?, "line")?;
-        check(
-            line["repository"] == self.repo && line["base"] == "main" && line["id"].is_string(),
-            "repository and base",
-        )?;
-        let tasks = rows(r, "tasks")?;
-        let task = |kind: &str| {
-            tasks
-                .iter()
-                .find(|t| t["kind"] == kind)
-                .ok_or_else(|| format!("missing {kind}"))
+        let mut failures = Failures::default();
+        let line = failures.record(rows(r, "lines").and_then(|lines| one(lines, "line")));
+        if let Some(line) = line {
+            failures.record(check(
+                line["repository"] == self.repo && line["base"] == "main" && line["id"].is_string(),
+                "repository and base",
+            ));
+        }
+        let tasks = failures.record(rows(r, "tasks"));
+        let mut task = |kind: &str| {
+            let found = tasks?.iter().find(|t| t["kind"] == kind);
+            failures.record(found.ok_or_else(|| format!("missing {kind}")))
         };
-        let work = task("implement")?;
-        let review = task("review")?;
-        task("gate")?;
-        check(
-            work["line"] == line["id"]
+        let work = task("implement");
+        let review = task("review");
+        task("gate");
+        if let Some(work) = work {
+            let evidence = failures.record(rows(work, "evidence"));
+            let implemented = line.is_none_or(|line| work["line"] == line["id"])
                 && work["state"] == "delivered"
                 && work["id"].is_string()
-                && !rows(work, "evidence")?.is_empty(),
-            "implementation and evidence",
-        )?;
-        check(
-            review["reviews"] == work["id"] && review["state"] == "delivered" && work["agent"] != review["agent"],
-            "independent review",
-        )?;
-        check(
-            !tasks.iter().any(|t| !t["cause"].is_null())
-                && rows(review, "findings")?.iter().all(|f| {
+                && evidence.is_none_or(|items| !items.is_empty());
+            failures.record(check(implemented, "implementation and evidence"));
+        }
+        if let Some(review) = review {
+            failures.record(check(
+                review["state"] == "delivered"
+                    && work.is_none_or(|work| review["reviews"] == work["id"] && work["agent"] != review["agent"]),
+                "independent review",
+            ));
+        }
+        let findings = review.and_then(|review| failures.record(rows(review, "findings")));
+        failures.record(check(
+            tasks.is_none_or(|tasks| tasks.iter().all(|t| t["cause"].is_null()))
+                && findings.unwrap_or_default().iter().all(|f| {
                     matches!(f["state"].as_str(), Some("accepted" | "rejected" | "deferred")) && f["fix_task"].is_null()
                 }),
             "review needs a decision or a fix",
-        )?;
-        check(tasks.len() == 3, "unexpected tasks")?;
-        for (id, role) in [
-            (&json!(self.manager), "manager"),
-            (&r["team"]["lead"], "teamlead"),
-            (&work["agent"], "worker"),
-            (&review["agent"], "worker"),
+        ));
+        failures.record(check(tasks.is_none_or(|tasks| tasks.len() == 3), "unexpected tasks"));
+        let agents = failures.record(rows(r, "agents"));
+        for (id, role, seat) in [
+            (Some(&json!(self.manager)), "manager", "manager"),
+            (Some(&r["team"]["lead"]), "teamlead", "teamlead"),
+            (work.map(|w| &w["agent"]), "worker", "implement"),
+            (review.map(|v| &v["agent"]), "worker", "review"),
         ] {
-            check(
-                id.is_string() && rows(r, "agents")?.iter().any(|a| a["id"] == *id && a["role"] == role),
-                "role assignment",
-            )?;
+            if let (Some(agents), Some(id)) = (agents, id) {
+                failures.record(check(
+                    id.is_string() && agents.iter().any(|a| a["id"] == *id && a["role"] == role),
+                    &format!("role assignment: {seat}"),
+                ));
+            }
         }
+        let branch = line.and_then(|l| failures.record(l["branch"].as_str().ok_or("line branch".into())));
+        let sha = review.and_then(|v| failures.record(v["reviewed_sha"].as_str().ok_or("reviewed commit".into())));
+        if let Some(sha) = sha {
+            let base = self.root.join("notes");
+            let head = branch.and_then(|branch| {
+                failures.record(git(&base, &["rev-parse", "--verify", &format!("refs/heads/{branch}")]))
+            });
+            let matches = head.as_deref().is_some_and(|head| head.trim() == sha);
+            if head.is_some() {
+                failures.record(check(matches, "reviewed commit"));
+            }
+            // A different commit still has checkable contents. A missing object does not.
+            if matches
+                || git(&base, &["rev-parse", "--verify", "--end-of-options", &format!("{sha}^{{commit}}")])
+                    .is_ok_and(|commit| commit.trim() == sha)
+            {
+                failures.record(self.reviewed_contents(sha));
+            }
+        }
+        failures.finish(sha)
+    }
+
+    fn reviewed_contents(&self, sha: &str) -> Result<(), String> {
         let base = self.root.join("notes");
-        let branch = line["branch"].as_str().ok_or("line branch")?;
-        let sha = review["reviewed_sha"].as_str().ok_or("reviewed commit")?;
-        check(
-            git(&base, &["rev-parse", "--verify", &format!("refs/heads/{branch}")])?.trim() == sha,
-            "reviewed commit",
-        )?;
         check(
             git(&base, &["merge-base", self.first, sha])?.trim() == self.first
                 && git(&base, &["diff", "--name-only", self.first, sha])? == "notes.txt\n"
                 && git(&base, &["show", &format!("{sha}:notes.txt")])? == "red\nblue\n",
             "reviewed contents",
-        )?;
-        Ok(sha)
+        )
     }
 
     pub fn finish(&self, r: &Value, answer: &str) -> Result<(), String> {

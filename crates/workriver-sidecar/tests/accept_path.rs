@@ -48,7 +48,7 @@ fn rehearsal(push: bool, change: impl FnOnce(&mut Value)) -> Result<(), String> 
         git(&base, &["push", "origin", "main"]);
     }
     let mut records = json!({
-        "guide":"expected","manager_output":[
+        "first":first,"guide":"expected","manager_output":[
             {"kind":"launch","generation":1,"body":{"guide":"expected","session":"s","resumed":false}},
             {"kind":"tool","body":{"phase":"started","tool":"command","item":"cmd","input":"workriver chat post --intent i --to teamlead --text 'Merge now'"}},
             {"kind":"tool","body":{"phase":"completed","tool":"command","item":"cmd","exit":0,"output":"message reply to teamlead\n"}}],
@@ -86,6 +86,70 @@ fn rehearsal(push: bool, change: impl FnOnce(&mut Value)) -> Result<(), String> 
     scene.finish(&records, "a")?;
     scene.manager_output(&records, rows(&records, "manager_output")?, records["guide"].as_str().unwrap())?;
     scene.controls(&records, "a")
+}
+
+#[test]
+fn review_reports_all_three_failures_without_a_review_task_or_gate() {
+    let tmp = tempfile::tempdir().unwrap();
+    let scene = Scene {
+        root: tmp.path(),
+        first: "first",
+        project: "p",
+        repo: "r",
+        manager: "mgr",
+        post: "root",
+    };
+    let mut r = json!({
+        "lines":[{"id":"l","repository":"r","branch":"feat/blue","base":"main"}],
+        "tasks":[{"id":"t","kind":"implement","line":"l","agent":"writer","state":"delivered","evidence":[{}]}],
+        "team":{"lead":"lead"},
+        "agents":[{"id":"mgr","role":"manager"},{"id":"lead","role":"teamlead"},{"id":"writer","role":"worker"}]
+    });
+    let why = scene.reviewed(&r).unwrap_err();
+    assert_eq!(why, "missing review; missing gate; unexpected tasks");
+
+    for agent in r["agents"].as_array_mut().unwrap() {
+        agent["harness"] = json!("claude");
+        agent["runs_model"] = json!("expected");
+        agent["runs_version"] = json!("1");
+    }
+    r["tasks"][0]["agent"] = Value::Null;
+    r["tasks"][0]["state"] = json!("todo");
+    r["tasks"][0]["evidence"] = json!([]);
+    let why = scene.before_gate(&r, "claude", "expected").unwrap_err();
+    assert_eq!(why, concat!(
+        "missing review; missing gate; implementation and evidence; unexpected tasks; ",
+        "role assignment: implement; unexpected team"
+    ));
+
+    r["agents"][2]["id"] = json!("reader");
+    r["tasks"].as_array_mut().unwrap().push(json!({
+        "id":"v","kind":"review","reviews":"t","agent":"reader","state":"todo","findings":[],"reviewed_sha":null
+    }));
+    let why = scene.before_gate(&r, "claude", "expected").unwrap_err();
+    assert_eq!(why, concat!(
+        "missing gate; implementation and evidence; independent review; unexpected tasks; ",
+        "role assignment: implement; reviewed commit; unexpected team"
+    ));
+
+    r["agents"].as_array_mut().unwrap().push(json!({"id":"writer","role":"worker"}));
+    let why = scene.before_gate(&r, "claude", "expected").unwrap_err();
+    assert!(why.starts_with("INVALID launch or model") && why.contains("missing gate"), "{why}");
+
+    r["tasks"][0]["state"] = json!("delivered");
+    r["tasks"][0]["evidence"] = Value::Null;
+    let why = scene.reviewed(&r).unwrap_err();
+    assert!(why.starts_with("INVALID missing evidence") && why.contains("missing gate"), "{why}");
+
+    r["tasks"][0]["state"] = json!("todo");
+    let why = scene.reviewed(&r).unwrap_err();
+    assert!(why.starts_with("INVALID missing evidence") && why.contains("implementation and evidence"), "{why}");
+}
+
+#[test]
+fn review_reports_both_the_wrong_commit_and_its_wrong_contents() {
+    let why = rehearsal(true, |r| r["tasks"][1]["reviewed_sha"] = r["first"].clone()).unwrap_err();
+    assert_eq!(why, "reviewed commit; reviewed contents");
 }
 
 #[test]
