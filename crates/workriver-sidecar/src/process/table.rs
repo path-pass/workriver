@@ -782,7 +782,10 @@ fn read_row(pid: u32, by: Option<std::time::Instant>) -> Result<Option<Row>, Unr
         Err(e) if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH) => return Ok(None),
         Err(error) => return Err(Unread { foreign, error }),
     };
-    let s = stat(&bytes).ok_or_else(|| Unread { foreign, error: io::Error::other(format!("/proc/{pid}/stat makes no sense")) })?;
+    let Some(s) = read_stat(pid, &bytes, || {
+        past(by)?;
+        std::fs::metadata(&dir).map(|_| ())
+    }).map_err(|error| Unread { foreign, error })? else { return Ok(None) };
     let start = s.ticks * 1_000_000 / procfs::ticks_per_second();
     if foreign {
         return Ok(Some(Row::foreign(pid, s.parent, start)));
@@ -830,11 +833,37 @@ pub(crate) fn comm(bytes: &[u8]) -> String {
 /// `pid (name) state ppid pgrp session ...`: the name may hold any bytes, brackets and spaces
 /// among them, and need not be UTF-8, so the fields are counted from its last closing bracket,
 /// and only what follows it is read as text.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn stat(bytes: &[u8]) -> Option<Stat> {
-    let close = bytes.iter().rposition(|b| *b == b')')?;
-    let rest = std::str::from_utf8(bytes.get(close + 1..)?).ok()?;
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn read_stat(pid: u32, bytes: &[u8], directory: impl FnOnce() -> io::Result<()>) -> io::Result<Option<Stat>> {
+    let invalid = || io::Error::other(format!("/proc/{pid}/stat makes no sense"));
+    let close = bytes.iter().rposition(|b| *b == b')').ok_or_else(invalid)?;
+    let rest = std::str::from_utf8(&bytes[close + 1..]).map_err(|_| invalid())?;
     let f: Vec<&str> = rest.split_whitespace().collect();
+    if let Some(s) = stat_fields(&f) {
+        return Ok(Some(s));
+    }
+
+    // Linux do_task_stat samples state before lock_task_sighand. If release_task
+    // cleared sighand, even R can come with 0, -1, -1 and zero threads. A non-leader
+    // exec releases the old leader too, so only a missing directory proves an exit.
+    // Require the whole record through exit_code (field 52). The numeric fields
+    // include both signed values and unsigned longs.
+    if f.len() < 52 - 2 || f[1..4] != ["0", "-1", "-1"] || f[17] != "0" {
+        return Err(invalid());
+    }
+    if !bytes[..close].starts_with(format!("{pid} (").as_bytes()) || !bytes.ends_with(b"\n")
+        || f[0].len() != 1 || f[19].parse::<u64>().is_err() || !f[1..].iter().all(|n| n.parse::<i128>().is_ok()) {
+        return Err(invalid());
+    }
+    match directory() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH) => Ok(None),
+        Err(e) => Err(e),
+        Ok(()) => Err(io::Error::other(format!("task {pid} was released but /proc/{pid} still exists"))),
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn stat_fields(f: &[&str]) -> Option<Stat> {
     let num = |i: usize| f.get(i).and_then(|s| s.parse::<u64>().ok());
     let mut state = f.first()?.chars();
     let (Some(state), None) = (state.next(), state.next()) else { return None };
