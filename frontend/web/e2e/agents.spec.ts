@@ -367,7 +367,7 @@ async function refusedPage(d: Daemon, lead: Agent) {
       res.setEncoding('utf8').on('data', chunk => (reason += chunk))
       res.on('error', reject).on('end', () => resolve({ status: res.statusCode, reason }))
     })
-    req.on('error', reject).end(JSON.stringify({ agent: lead.id, file, page: { Rows: { after: 1, through: 0, rows: [] } } }))
+    req.on('error', reject).end(JSON.stringify({ agent: lead.id, file, generation: lead.generation, page: { Rows: { after: 1, through: 0, rows: [] } } }))
   })
 }
 
