@@ -431,9 +431,9 @@ Kept from revision 2, with the review's narrowing (P2-7):
   `[--append-system-prompt <guide>] --session-id <a UUID of the adapter's>`, at a resume
   `--resume <session>` alone; the user's own `claude` and login. The mode is `auto` always.
 - **What the handshake can check** (sidecar.md 5B.1): `initialize` succeeds, before any
-  input; its answer has the version and the models, and "up" takes the session given, the
-  version and the launch's model resolved by that list. `system/init` comes only with an
-  input and is read for nothing; no capability is read. **It cannot check** that
+  input. Its answer gives the version and a list that resolves a model named by the
+  launch. With none named, "up" gives the session and version alone. With an input,
+  `system/init` gives the session's model. No capability is read. **It cannot check** that
   `can_use_tool` callbacks come, that hook and rule asks reach the host, that the
   classifier falls back to asking, or that resume works. No version allow-list. A session
   never given an input cannot be resumed (its resume fails before the handshake). The
@@ -810,7 +810,7 @@ between them.
    `starting` and omits the session, model and version. Only after reading that `give` does the
    sidecar start its harness. A close in it (X2's for a stopped team included) goes first: it starts no harness and S7 accounts for
    the close. If X2 still owes that close, the first batch waits for it. Otherwise X11 completes
-   on the first report that the harness is up, with its session, model and version. A
+   on the first report that the harness is up, with its session and any model and version reported. A
    spawn that could not be made, `state stopped` or the present child's exit before that
    report fails the launch with `start_error` (X11); a close that waits is then carried
    out under 12.2. When the child exits and that start is not yet known dead (the harness
@@ -912,8 +912,8 @@ sidecar states each entry again. Then, per kind:
 | # | Notice | May change | Must match, besides 7.1 | Never |
 |---|---|---|---|---|
 | S1 | `hello` | The binding. On a restart the first binding outside a pause records the starting position and the restart message with its delivery (sidecar.md 9). `session`, `runs_model`, `runs_version`, each only when it states one. A row `starting` stays so. Every bound sidecar gets its `give`. Every running row (`idle`, `working`, `blocked`, `lost`) takes the reported state and turn as S2 allows. **The "cannot be used" fact is taken as stated**: a `hello` that says `unusable` sets it with that reason (`unusable_since` kept when it is already set with it, and nothing is posted then); one that does not empties it ([sidecar.md](sidecar.md) section 8.2) | — | Moves a row `stopped`: a start known dead is left only by a new one. Such a `hello` is refused and logged |
-| S2 | First `state` reporting the harness up after the first `give`, with session, model and version | X11 settles the launch and records what the harness reports | Still `starting` in that start, no close of it that is not ended | Completes a launch with a close of it written |
-| S2 | `state` `idle` / `working` / `blocked`, with its turn | `state`, `state_since`, `turn` | The row is `idle`, `working`, `blocked` or `lost`. The notice's turn is not below the row's. With the row's own turn: `working` or `blocked` only while the row does not say that turn has ended (it is not `idle`) | Completes a launch (a row `starting` is X11's alone); revives a row `stopped` |
+| S2 | First `state` reporting the harness up after the first `give`, with session and any model and version reported | X11 settles the launch and records what the harness reports | Still `starting` in that start, no close of it that is not ended | Completes a launch with a close of it written |
+| S2 | `state` `idle` / `working` / `blocked`, with its turn | `state`, `state_since`, `turn`, and `runs_model` when reported. A model alone leaves `state_since` as it was | The row is `idle`, `working`, `blocked` or `lost`. The notice's turn is not below the row's. With the row's own turn: `working` or `blocked` only while the row does not say that turn has ended (it is not `idle`) | Completes a launch (a row `starting` is X11's alone); revives a row `stopped` |
 | S2 | `state` `stopped`: the harness died and the sidecar knows | `state` to `stopped` | The row is `idle`, `working`, `blocked` or `lost`, with no close written for the start. With one, the close follows 12.2's sweep and records its outcome on `Swept`. A row `starting`: X11 fails the launch | |
 | S2 | `unusable`, `usable` | `unusable`: `unusable_reason` and `unusable_since`, kept when already set with that reason; for `quota`, `machine_harness.quota_seen_at` and one message (X9), when the fact is set. `usable`: both emptied on this agent, and its `state_since` moved to then if it is `idle`, so its reminders count from then (section 6) | The row is `idle`, `working` or `blocked` | Changes `state` |
 | S2, S8 | `compacted`, `notice`, `head` | Nothing of `agent` | | |

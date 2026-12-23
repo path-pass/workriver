@@ -1,6 +1,6 @@
 //! The session (sidecar.md 5B.1): the command line, the handshake, and "up" at the handshake's
-//! answer, which comes before any input (5A.3 row 2). `system/init` comes only with an input
-//! and is read for nothing.
+//! answer, which comes before any input (5A.3 row 2). With an input, `system/init` names
+//! the session's model.
 
 use std::ffi::OsString;
 
@@ -68,11 +68,9 @@ impl Claude {
         let resolved = |value: &str| {
             hello.get("models").and_then(Value::as_array).into_iter().flatten().find(|m| m.get("value").and_then(Value::as_str) == Some(value)).and_then(|m| m.get("resolvedModel")).and_then(Value::as_str).map(str::to_owned)
         };
-        // A model no entry names (a full model id) is the launch's, as given.
-        let model = match &self.launch.model {
-            Some(m) => resolved(m).or_else(|| Some(m.clone())),
-            None => resolved("default"),
-        };
+        // The list resolves a requested alias. Its default cannot tell us what the
+        // session runs when Claude Code chooses from its own settings.
+        let model = self.launch.model.as_ref().map(|m| resolved(m).unwrap_or_else(|| m.clone()));
         let guide = match self.launch.resume {
             Some(_) => None,
             None => self.launch.guide.as_ref().map(|g| g.hash.clone()),

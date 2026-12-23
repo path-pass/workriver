@@ -13,7 +13,7 @@ use workriver_sidecar::adapter::{Adapter, Command};
 use workriver_sidecar::core::{Effect, Input, Timer};
 use workriver_sidecar::file::{FRAME, Row};
 use workriver_sidecar::launch::{Guide, Launch};
-use workriver_sidecar::protocol::FromDaemon;
+use workriver_sidecar::protocol::{FromDaemon, Live, ToDaemon};
 use workriver_sidecar::testing::Rig;
 
 /// The version the handshake gives: recorded and read by no rule.
@@ -247,18 +247,18 @@ fn claude_resumes_after_model_output_and_starts_fresh_after_queued_or_started() 
 
 /// "Up" at the handshake's answer, before any input (5A.3 row 2): the session given on the
 /// command line, the version, the model the launch names resolved by the handshake's `models`
-/// (none named: `default`'s; one no entry names: as given), the guide's hash for a new session;
+/// (none named: unknown; one no entry names: as given), the guide's hash for a new session;
 /// a resume is up on its session with no guide. Red: up taken from `system/init`; a model
 /// guessed for an unknown name; a resumed session given a guide.
 #[test]
 fn up_at_the_handshake_with_the_session_the_version_and_the_model() {
-    for (model, runs) in [(None, "claude-opus-5-5"), (Some("sonnet"), "claude-sonnet-5-5"), (Some("claude-sonnet-5-5[1m]"), "claude-sonnet-5-5[1m]")] {
+    for (model, runs) in [(None, None), (Some("sonnet"), Some("claude-sonnet-5-5")), (Some("claude-sonnet-5-5[1m]"), Some("claude-sonnet-5-5[1m]"))] {
         let l = launch(None, model, Some(guide("g1")));
         let mut x = rig(l.clone());
         assert_eq!(x.controls("initialize").len(), 1);
         x.up();
         let launch = &x.rows("launch")[0].body;
-        assert_eq!((launch["resumed"].as_bool(), launch["guide"].as_str(), launch["version"].as_str(), launch["model"].as_str()), (Some(false), Some("g1"), Some(VERSION), Some(runs)), "{model:?}");
+        assert_eq!((launch["resumed"].as_bool(), launch["guide"].as_str(), launch["version"].as_str(), launch["model"].as_str()), (Some(false), Some("g1"), Some(VERSION), runs), "{model:?}");
         assert!(uuid::Uuid::parse_str(launch["session"].as_str().unwrap()).is_ok());
     }
     let mut x = rig(launch(Some("s-old"), None, Some(guide("g1"))));
@@ -266,6 +266,50 @@ fn up_at_the_handshake_with_the_session_the_version_and_the_model() {
     let launch = &x.rows("launch")[0].body;
     assert_eq!((launch["session"].as_str(), launch["resumed"].as_bool()), (Some("s-old"), Some(true)));
     assert!(launch.get("guide").is_none());
+    assert!(launch["model"].is_null());
+}
+
+/// With no --model, Claude Code's settings can select Haiku while the list's default is
+/// Opus. Red: the daemon learns the list's choice, or misses the session's on reconnect.
+#[test]
+fn the_session_reports_its_configured_model_with_the_first_input() {
+    let mut x = rig(launch(None, None, None));
+    x.up();
+    let session = x.rows("launch")[0].body["session"].clone();
+    x.prompt("p1", "hello");
+    x.lifecycle("started", &x.uuid());
+    x.line(json!({"type": "system", "subtype": "init", "session_id": session, "model": "claude-haiku-5-5", "permissionMode": "auto"}));
+    assert!(x.r.sent.iter().any(|f| matches!(f, ToDaemon::State { state: Live::Working, turn: 1, runs_model: Some(m), .. } if m == "claude-haiku-5-5")));
+    assert!(!x.r.sent.iter().any(|f| matches!(f, ToDaemon::State { runs_model: Some(m), .. } if m == "claude-opus-5-5")));
+    x.r.step(Input::Disconnected);
+    x.r.step(Input::Connected);
+    assert!(matches!(x.r.sent.last(), Some(ToDaemon::Hello(h)) if h.runs_model.as_deref() == Some("claude-haiku-5-5")));
+}
+
+/// Red: drawing a model line on every input, or missing a change of model.
+#[test]
+fn only_a_new_or_changed_model_writes_a_state_and_reports_it() {
+    let mut x = rig(launch(None, None, None));
+    x.up();
+    let session = x.rows("launch")[0].body["session"].clone();
+    for (id, model, changed) in [("p1", "claude-haiku-5-5", true), ("p2", "claude-haiku-5-5", false), ("p3", "claude-sonnet-5-5", true)] {
+        x.prompt(id, "hello");
+        x.lifecycle("started", &x.uuid());
+        let effects = x.line(json!({"type": "system", "subtype": "init", "session_id": session, "model": model, "permissionMode": "auto"}));
+        let mut rows = Vec::new();
+        let mut reports = Vec::new();
+        for effect in &effects {
+            match effect {
+                Effect::Commit(tx) => rows.extend(tx.rows.iter().filter(|r| r.kind == "state").map(|r| r.body["runs_model"].as_str())),
+                Effect::Send(ToDaemon::State { runs_model, .. }) => reports.push(runs_model.as_deref()),
+                _ => {}
+            }
+        }
+        let expected = if changed { vec![Some(model)] } else { vec![] };
+        assert_eq!(rows, expected, "{id} rows");
+        assert_eq!(reports, expected, "{id} reports");
+        x.line(result("success", false, json!([])));
+    }
 }
 
 /// An error response to `initialize` (the vendor's schema, `ControlErrorResponse`: none was
@@ -283,7 +327,7 @@ fn an_error_answer_to_the_handshake_fails_the_launch_in_its_words() {
 
 /// What the adapter does not know is an `other` row, whole; a line that is not JSON is one too,
 /// and so is a limit event outside a turn, a lifecycle of a state not shown, and
-/// a frame of a turn when none of ours is open. A known frame read for nothing (`system/init`,
+/// a frame of a turn when none of ours is open. A known frame read for nothing (`system/init` without a model,
 /// `command_lifecycle` `started` of a UUID not ours) keeps its frame row and gives nothing.
 /// Red: a frame dropped; a known frame read for something.
 #[test]

@@ -82,8 +82,12 @@ impl Claude {
         match frame.get("subtype").and_then(Value::as_str) {
             Some("compact_boundary") => vec![Fact::Compacted],
             Some("permission_denied") => self.denied(frame),
+            Some("init") => match frame["model"].as_str() {
+                Some(model) if !model.is_empty() => vec![Fact::Model(model.to_owned())],
+                _ => Vec::new(),
+            },
             // Read for nothing: the frame row keeps them (4.1).
-            Some("init" | "status" | "api_retry") => Vec::new(),
+            Some("status" | "api_retry") => Vec::new(),
             _ => vec![other(frame.clone())],
         }
     }
