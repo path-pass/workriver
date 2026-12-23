@@ -55,6 +55,7 @@ pub struct Parts {
     pub output: &'static Output,
     pub me: &'static MachineId,
     pub data: &'static Path,
+    pub socket: &'static Path,
     pub here: &'static Here,
     pub chat: &'static Chat<Sqlite>,
     pub agents: Agents<'static, Sqlite>,
@@ -304,7 +305,8 @@ impl Node {
         agents::wake_on_commits(b, deliveries, Arc::new(move || wake.changed()));
         let put = handle.clone();
         agents::tell_on_commits(deliveries, Arc::new(move |e| put.put(e)));
-        let parts = Parts { b, output, me, data, here, chat, agents, deliveries, facts, work, merges };
+        let socket = leak(socket_dir.join("api.sock"));
+        let parts = Parts { b, output, me, data, socket, here, chat, agents, deliveries, facts, work, merges };
         match &service {
             Service::Data(server) => server.connect(parts, handle.clone()),
             #[cfg(feature = "stand-in")]

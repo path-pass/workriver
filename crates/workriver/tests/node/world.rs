@@ -164,8 +164,8 @@ impl World {
     /// T6a by the team's teamlead: a new worker made for the blind review `task`, with `m`
     /// installed here, its launch complete (running, as [`World::team`] leaves a teamlead).
     pub fn blind_worker(&self, t: &Team, task: &TaskId, m: &Model) -> (AgentRef, Calling) {
-        let installed = self.n.b.read(|v| workriver::agents::harnesses(self.n.b, v, &self.user, &self.n.me)).unwrap();
-        if !installed.iter().any(|h| h.installed() && h.harness == m.harness) {
+        let registered = self.n.b.read(|v| workriver::agents::harnesses(self.n.b, v, &self.user, &self.n.me)).unwrap();
+        if !registered.iter().any(|h| h.harness == m.harness) {
             self.installed(&[&m.harness]);
         }
         // Its working directory made here, so that a daemon that starts it finds it.

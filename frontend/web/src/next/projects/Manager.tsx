@@ -14,6 +14,7 @@ import { useState } from 'react'
 
 export function Manager({ project }: { project: string }) {
   const live = useLive(`manager:${project}`, ['projects', 'agents', 'deliveries'], () => calls.project(project).then(r => r.manager))
+  const machines = useLive(live.data?.harness_error ? 'manager:machines' : null, ['projects'], () => calls.machines())
   const named = useAgents(project)
   const [waiting, setWaiting] = useState(false)
   if (live.error !== undefined && live.data === undefined) return <FailedRead error={live.error} retry={live.retry} />
@@ -24,7 +25,7 @@ export function Manager({ project }: { project: string }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-manager="">
       <ul className="flex-none">
-        <AgentLine agent={m} team={undefined} intentNo={0} tasks={[]} nameOf={nameOf} picked={false} onPick={() => {}} onWaiting={() => setWaiting(true)} onMessage={toMessage} />
+        <AgentLine agent={m} machines={machines.data?.items} team={undefined} intentNo={0} tasks={[]} nameOf={nameOf} picked={false} onPick={() => {}} onWaiting={() => setWaiting(true)} onMessage={toMessage} />
       </ul>
       <section className="min-h-0 flex-1">
         <Output key={m.id} agent={m} tasks={[]} intentNo={0} nameOf={nameOf} waiting={waiting} onWaiting={setWaiting} onMessage={toMessage} />

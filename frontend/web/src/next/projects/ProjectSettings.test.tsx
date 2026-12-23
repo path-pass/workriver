@@ -13,14 +13,16 @@ import { ProjectSettings } from './ProjectSettings'
 
 vi.mock('../api/calls', () => ({ project: async () => ({ repositories: [] }), editProject: vi.fn() }))
 
-const harness = (name: string, installed = true): Harness => ({
-  harness: name, installed, path: installed ? `/bin/${name}` : null, version: installed ? '1.0' : null, models: null,
+const harness = (name: string): Harness => ({
+  harness: name, path: `/bin/${name}`, version: '1.0', models: null,
   seen_at_ms: 1, passed_version: null, check_result: null, check_summary: null, checked_at_ms: null, quota_seen_at_ms: null,
 })
+const connected = { connected: true, ever_connected: true, version: '1.2', heard_at_ms: null }
+const removed = { connected: false, ever_connected: false, version: null, heard_at_ms: 1 }
 const machines: Machine[] = [
-  { id: 'away', name: 'server', state: 'active', harnesses: [harness('remote')] },
-  { id: 'gone', name: 'old', state: 'removed', harnesses: [harness('retired')] },
-  { id: 'here', name: 'desk', state: 'active', harnesses: [harness('alpha'), harness('codex'), harness('absent', false)] },
+  { id: 'away', name: 'server', state: 'active', ...connected, harnesses: [harness('remote')] },
+  { id: 'gone', name: 'old', state: 'removed', ...removed, harnesses: [harness('retired')] },
+  { id: 'here', name: 'desk', state: 'active', ...connected, harnesses: [harness('alpha'), harness('codex')] },
 ]
 
 let root: ReturnType<typeof createRoot>
@@ -40,7 +42,7 @@ async function settings(manager: Model = { harness: 'codex', model: null }) {
 it.each([
   { role: 'manager', index: 0, names: ['alpha', 'codex'] },
   { role: 'teamlead', index: 1, names: ['alpha', 'codex', 'remote'] },
-])('W2 offers installed harnesses on eligible active machines for the $role', async ({ index, names }) => {
+])('W2 offers registered harnesses on eligible active machines for the $role', async ({ index, names }) => {
   const dialog = await settings()
   const trigger = dialog.querySelectorAll('[role="combobox"]')[index]
   act(() => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
@@ -58,4 +60,27 @@ it('W2 preserves a remote-only manager and model on a title edit', async () => {
   })
   await act(async () => dialog.querySelector<HTMLButtonElement>('section button:not([role="combobox"])')!.click())
   expect(editProject).toHaveBeenCalledWith('p', expect.objectContaining({ title: 'Renamed', manager }))
+})
+
+it('delegate_always_on_only', async () => {
+  const { IntentAct } = await import('./acts')
+  const intent = {
+    id: 'i', project: 'p', no: 1, title: 'Draft', goal: 'Goal', state: 'draft' as const, rank: 1, size: null,
+    machine: null, brief: null, lead: { harness: 'remote', model: null }, supersedes: null, split_from: null, close_note: null,
+  }
+  root = createRoot(document.createElement('div'))
+  await act(async () => root.render(
+    <IntentAct act="delegate" intent={intent} machines={machines} here="here" onClose={() => {}} />,
+  ))
+  const trigger = document.querySelector('[role="combobox"]')!
+  act(() => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+  expect([...document.querySelectorAll('[role="option"]')].map(o => o.textContent)).toEqual(['desk'])
+})
+
+it('remove_one_harness keeps the saved value visible without offering it in the picker', async () => {
+  const dialog = await settings({ harness: 'absent', model: 'saved' })
+  const trigger = dialog.querySelector('[role="combobox"]')!
+  expect(trigger.textContent).toBe('absent')
+  act(() => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+  expect([...document.querySelectorAll('[role="option"]')].map(o => o.textContent)).toEqual(['alpha', 'codex'])
 })

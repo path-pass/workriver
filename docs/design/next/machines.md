@@ -198,7 +198,11 @@ directory was another machine's: join with an empty one". A different
 table under the same id gets "this id belongs to another data directory".
 While a machine is connected, another start under its id is refused and
 the working binding stays. After a cut the first opening that passes
-the checks binds (services.md 5.3 and section 8).
+the checks binds (services.md 5.3 and section 8). In L4 the opening also
+carries the machine service version for display. An older service can
+omit it. If supplied, it must contain at most 64 printable ASCII characters,
+excluding spaces. Otherwise the opening is an
+invalid frame (`link.invalid_frame`). The version never proves identity.
 
 **At each command (M6).** On 2026-12-14 the user answered «加» to Q9
 about starting the always-on machine's record again. On 2026-12-16
@@ -247,7 +251,7 @@ when giving a previous answer.
 | Handler or table not ready, position unreadable or decision cannot be saved | 503, no decision returned |
 | Any fault that may pass (503) in the operation, including a pause | 503, no decision. The same command can succeed once the fault passes |
 | Number below the position | 409, a late copy gets no other command's answer |
-| Number above the next, or at the position with another mark | 409, the service keeps the reason and time in the machine's last refusal record in memory for L4 (see [what stops](services.md#7-an-agents-commands)) |
+| Number above the next, or at the position with another mark | 409, the service keeps the reason and time in the machine's last command order error in memory for L4 (see [what stops](services.md#7-an-agents-commands)) |
 | At the position with the same mark | 200, the original decision. If `kept` is true, add a missing refusal notice in the same unit as its flag |
 | Next number | 200 once decided. The body names `seq` and `mark` and gives `recorded` with the operation's result or `refused` with the reason (services.md 7) |
 
@@ -255,13 +259,19 @@ An older service without the outer route gives no decision. When the
 route exists, a complete command for an unknown operation gets a recorded
 refusal.
 
-**Where a refusal is shown (card in L4).** A refused opening, a gap
-or a mismatched mark writes no decision. The service currently keeps
-the last refusal per machine until the data service restarts. L4 is to
-show the last of each kind (opening and command) with its time and
-reason beside the connection state. A connected machine can thus show
-that another opening was refused. A new attempt while the cause holds
-reports it again.
+**Where a refusal is shown.** The data service keeps the last refused opening
+and the last command order error separately in memory for each machine.
+Each has the data service's time, a code, its parameters and safe English
+text. Each change tells the page to read the machines again. Only the
+user gets the details. A second start can be refused while the first
+remains connected. A new connection keeps both entries. Restarting the
+data service clears both.
+
+An invalid or oversized opening counts. An unknown or removed machine,
+a failed upgrade, an incomplete opening, a timeout or a storage fault
+does not. Only a gap and another mark for the command at the current
+position count as order errors. A late copy or a business refusal does
+not replace them.
 
 **The way out, and its cost.** From L4, removing another machine closes the
 agents and fails pending starts. Supersede the affected intents and
@@ -723,25 +733,40 @@ not said.
 
 ### 7.1 The record of a machine's connection
 
-`machine.heard_at` (data.md 6.1) is the whole record **(proposed)**:
+`machine.heard_at` (data.md 6.1) records the transition, including during a pause:
 
 | When | `heard_at` |
 |---|---|
 | **A machine is made** (`machine add`) | **The time of making.** It has never been heard; with the row's other fact, that no table is recorded for it (3.3), the page says "not connected yet" |
-| A connection is bound | Emptied |
+| A connection is bound | Emptied, including on a reconnect of the same start |
 | The bound connection ends | The data service's time then |
-| The data service starts | Every row where it is empty gets the time of the start: those machines were bound when the process ended, and when they were last heard is not known more closely |
+| The data service starts | Every active row with no recorded cut time gets the time of the start. The previous service may have ended while the machine was bound or missed recording the cut |
 
-So "connected" is "`heard_at` is empty", the page's "cut off since" reads the column, a
-change of it is an ordinary write that tells the page (kind `projects`), and no write is
-made per heartbeat. Which connection is the bound one stays the process's own knowledge
-(services.md 5.1). **"Needs you" is a read, not a remembered event**: a machine whose `heard_at` is older
+R3 and the manager's brief each take one snapshot of the data service's
+bound machines. Membership alone gives `connected`. The page uses
+`heard_at` only for the time of registration or of a cut. No heartbeat
+writes it. Opening and closing use the same order. A replaced connection
+cannot record a cut for the new one. Finishing a restart deferred during a
+pause never changes the connection time.
+
+A connection that ends, even by cancellation or panic, releases its own
+binding. After the exchange returns, the service tries to write the cut time if it released that binding.
+If that write fails, the service logs the error. A change of binding tells
+the page to read again (kind `projects`). All machines remain readable.
+Without a recorded cut time a previously connected machine now off the
+link shows "not connected" without a time.
+
+Until the service can start a team on a second machine, the picker offers
+only the always-on machine and the service refuses any other machine in
+the delegation write (`work.always_on_only`). The plan for this step set
+that limit. On 2026-12-22 the user decided that once delegation opens,
+only connected machines can be picked. A machine can still disconnect
+after it is picked. The reminder below comes later in L4. **"Needs you" is a read, not a remembered event**: a machine whose `heard_at` is older
 than 2 minutes and that has an agent not closed (a start intended there counts), however
 it came to be unbound. The one timer that tells the page when the 2 minutes are over is
 set when a connection ends, when the data service starts, **and when a start is intended
-on a machine that is not bound**. So a join that failed (a wrong ssh address) with an
-intent delegated there is under "needs you" after 2 minutes, and its teamlead does not
-wait in `starting` without a word.
+on a machine that is not bound**. A start already assigned before a cut counts even when it is
+still waiting for that machine.
 
 Everything the page shows from it is listed in page.md (the footer's words, the intent's
 row, the middle's title, the machine's card, the line under an agent, the row under
@@ -1132,7 +1157,7 @@ the user's ssh is: no key, no host, no configuration, no sign-in of theirs.**
 | **C3** Password sign-in | Form, stored sessions and password command over the socket file | While paused, sign in and out and change the password. Z0 checks the first screen |
 | **L2** The output at the data service (step 6) | The sender; the two tables; the page's read from them | A backlog built while the machine service is stopped, then sent; killed in the middle of a page; a row larger than a page; nothing stored twice, nothing missing, in order. Check section 11 item 12. The manager left a new file and a file going back to L4, when the disks can differ |
 | **L3** An agent's commands (step 7) | The command table, M6 for all 41 writes, the mark and one decision, and the refusal notice. The machine sends from its table. Both builds use the machine listener. The agent can query it with `workriver kept [N]` | Section 3.3. Check each write and its repeat, a post and its delivery in the same commit as the answer, rollback and panic, a disconnected late copy, a pause, the sender's machine and blind thread, a refusal whose first answer was lost, and a repeated number with a different mark |
-| **L4** A second machine | `machine add` and `remove`; an intent delegated to another machine runs there; W2a and its warning; load and `raw`, the removal of the local filter on work reads, refusal on the card; `heard_at` and everything of "cut off" and "not connected yet" on the page; the 2 minutes | A third directory as the second machine. "Cut off" is that machine service stopped, or its connection closed by the test. The page's e2e against the two. Check the two-minute reminder even for work assigned before the first connection. Check `heard_at` at creation, connection, disconnect and restart (7.1), including during a pause |
+| **L4** A second machine | `machine add` and `remove`; an intent delegated to another machine runs there; W2a and its warning; load and `raw`, the removal of the local filter on work reads, refusal on the card; `heard_at` and everything of "cut off" and "not connected yet" on the page; the 2 minutes | A third directory as the second machine. "Cut off" is that machine service stopped, or its connection closed by the test. The page's e2e against the two. Check that a machine cannot be picked before it connects or after a cut. Check the reminder for work assigned before the cut. Check `heard_at` at creation, connection, disconnect and restart (7.1), including during a pause |
 | **L5** The mirror | The list of lines; the look and its three askers; the base resolved on the machine; the push; the observation; the page's read from the mirror and its line of 5.6 | Real git, local paths. A commit, an amend, a rebase, a merge into the base; a base that is behind its upstream (A5a's case, the same `from` as before L5); a line with no base; a branch not made yet; a branch and a base named to look like an option; a push stopped in the middle; a shallow clone; two machines pushing lines of one repository; a hook in the account's git configuration that must not run; a mirror removed while the link stays up and no line has a new commit: the page's read of the code makes it and has the list sent again, and every line is there at the next read, with no push having failed and no new opening; an observation of a line of another machine's list changes nothing; git taken off the `PATH`: the service starts, the code view says why, everything else works. **The place (5.8)**: with the line, every mirror is made in the place and nothing under the data directory; with a place that is not there at the start, the service starts, a message is delivered and a task recorded, a push answers `why`, the page's read answers the line, and the place still is not there afterwards (nothing made it); the place then made: the reported failure makes the mirror, the next look pushes, the code is read; a place taken away while mirrors are in it and put back: the read fails with the line, then reads again with no push |
 | **L6** A message's files | Section 6 | A file fetched once and found again; a hash that differs; the machine service stopped in the middle of a file; **a message with files not here yet, and a later message that waits behind it; a stop and a close that do not wait**; a fetch that fails for a full disk is asked again at the minute, with no new binding, and arrives when there is room, and the cuts of 12.1 not cut in L1 |
 | **L7** ssh, and running it (steps 8 and 9) | The ssh child and its restarts; the push over `ssh://`; L1's settings extended with the join's three values and the two places; the release's systemd units | **An `sshd` of the test's own**: run by the test's account on a high port of the loopback, with a host key, a user key and a configuration made in the test's temporary directory. It shows, on one computer and in CI: the forward of a socket file to a socket file, `ExitOnForwardFailure`, `StreamLocalBindUnlink`, the path limit, `git push` over `ssh://` with `git-receive-pack` on the login's `PATH`, a push ended with the link, and, with the `sshd` process stopped by STOP, a network that answers nothing |

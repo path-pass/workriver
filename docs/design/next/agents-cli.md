@@ -456,7 +456,7 @@ The content follows [runtime.md](runtime.md) section 7's table, with these detai
   deliveries. The brief shows these messages and the channel's last 10 posts,
   **each as its head and first line only**. A shortened preview names
   `[cut: workriver chat show ID]`, as does a cut predecessor delivery.
-- A repository is printed with its id; a teamlead's brief names the harnesses installed
+- A repository is printed with its id; a teamlead's brief names the harnesses registered
   on its machine; a manager's the project's model settings.
 
 The user confirmed the following limits. The manager settled the order and the
@@ -506,7 +506,7 @@ Model settings: "codex" "model"
 Repositories: ID "web"  base "/…/repos/ID/web"  worktrees "/…/repos/ID/web.worktrees"
               ID "tools"  not usable here (a local path on another machine)
 Local files: "/…/repos/ID/.local"
-Harnesses here: ID "codex" installed
+Harnesses here: ID "codex"
 Team: working  teamlead idle
 Lines:   line ID open repository ID "Title" "feat/sign-in"
 Tasks:   task ID doing implement agent ID "Title"

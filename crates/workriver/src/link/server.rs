@@ -121,18 +121,14 @@ async fn upgrade(State(server): State<Arc<Server>>, Extension(mut accepted): Ext
     if *cut.borrow() { return StatusCode::SERVICE_UNAVAILABLE.into_response() }
     let place = server.place().await;
     tokio::spawn(async move {
-        let serve = async {
-            let socket = WebSocketStream::from_raw_socket(wire::Measured::new(TokioIo::new(on.await?)), Role::Server, Some(wire::config())).await;
-            server.connection(id, Link::new(socket), accepted.at, place).await
-        };
         let closed = accepted.closed.changed();
         #[cfg(feature = "stand-in")]
         let closed = async { tokio::select! { _ = closed => {}, _ = cut.changed() => {} } };
-        tokio::select! {
-            _ = closed => {}
-            result = serve => if let Err(e) = result {
-                tracing::debug!(error = %e, "machine connection ended");
-            }
+        tokio::pin!(closed);
+        let Ok(upgraded) = (tokio::select! { _ = &mut closed => return, result = on => result }) else { return };
+        let socket = WebSocketStream::from_raw_socket(wire::Measured::new(TokioIo::new(upgraded)), Role::Server, Some(wire::config())).await;
+        if let Err(e) = server.connection(id, Link::new(socket), accepted.at, place, closed).await {
+            tracing::debug!(error = %e, "machine connection ended");
         }
     });
     response.map(|_| axum::body::Body::empty())
@@ -141,7 +137,7 @@ async fn upgrade(State(server): State<Arc<Server>>, Extension(mut accepted): Ext
 #[derive(Clone)]
 pub struct Refusal {
     pub at: SystemTime,
-    pub reason: String,
+    pub reason: access::Why,
 }
 
 pub(crate) fn ahead(db: &Sqlite, unit: &mut crate::store::Unit<'_>, machine: &MachineId, id: &crate::ids::AgentId, generation: u32) -> Result<Option<access::Why>, access::Error> {
@@ -184,7 +180,7 @@ struct Bound {
     reads: HashMap<String, std::sync::mpsc::Sender<Result<Seen, String>>>,
     down: mpsc::Sender<(Down, Option<OwnedSemaphorePermit>)>,
     // Replacing the binding drops the sender and wakes the old connection.
-    _end: oneshot::Sender<()>,
+    end: Option<oneshot::Sender<()>>,
 }
 
 /// The two-process tests observe the real server and can cut its
@@ -208,8 +204,8 @@ pub struct Server {
     pub(crate) commands: OnceLock<Router>,
     pub(crate) reads: OnceLock<Router>,
     db: Arc<Sqlite>,
-    // At most four incomplete 64 MiB inventories, independent of ordinary HTTP.
     bind: tokio::sync::Mutex<()>,
+    // At most four incomplete 64 MiB inventories, independent of ordinary HTTP.
     opening: tokio::sync::Mutex<VecDeque<watch::Sender<()>>>,
     // The consumer uses this server as its runtime. Its parts can be
     // installed only once that runtime exists, before listening.
@@ -221,6 +217,7 @@ pub struct Server {
     pub gates: Gates,
     bound: Mutex<HashMap<MachineId, Bound>>,
     refused: Mutex<HashMap<MachineId, Refusal>>,
+    command_refused: Mutex<HashMap<MachineId, Refusal>>,
 }
 
 impl Server {
@@ -231,7 +228,7 @@ impl Server {
             next: AtomicU64::new(1),
             #[cfg(feature = "stand-in")]
             gates: Gates::default(),
-            bound: Mutex::default(), refused: Mutex::default() }
+            bound: Mutex::default(), refused: Mutex::default(), command_refused: Mutex::default() }
     }
 
     pub(crate) fn connect(&self, parts: Parts, handle: Handle) {
@@ -242,13 +239,26 @@ impl Server {
         self.bound.lock().unwrap().get(id).map(|b| b.opening.clone())
     }
 
-    /// One snapshot per answer. The page should use this too when it shows "cut off".
+    /// One snapshot per answer.
     pub(crate) fn connected(&self) -> std::collections::HashSet<MachineId> {
         self.bound.lock().unwrap().keys().cloned().collect()
     }
 
     pub fn refused(&self, id: &MachineId) -> Option<Refusal> {
         self.refused.lock().unwrap().get(id).cloned()
+    }
+
+    pub fn command_refused(&self, id: &MachineId) -> Option<Refusal> {
+        self.command_refused.lock().unwrap().get(id).cloned()
+    }
+
+    fn note(&self, slot: &Mutex<HashMap<MachineId, Refusal>>, id: MachineId, reason: access::Why) {
+        slot.lock().unwrap().insert(id, Refusal { at: crate::ids::now(), reason });
+        self.changed();
+    }
+
+    fn changed(&self) {
+        if let Some((_, queue)) = self.data.get() { queue.notice("projects") }
     }
 
     /// Only unfinished openings compete for these four places.
@@ -265,18 +275,24 @@ impl Server {
         place
     }
 
-    pub(super) async fn connection(&self, id: MachineId, mut link: Link, accepted: tokio::time::Instant, mut place: watch::Receiver<()>) -> anyhow::Result<()> {
+    pub(super) async fn connection(&self, id: MachineId, mut link: Link, accepted: tokio::time::Instant, mut place: watch::Receiver<()>, closed: impl Future) -> anyhow::Result<()> {
         let until = accepted + wire::SILENCE;
         // Only a complete M1 or an oversized frame is an opening. EOF, silence and a failed upgrade are transport ends.
+        // A transport end can cancel a read, never the opening or closing
+        // transaction between that read and publication of its result.
+        tokio::pin!(closed);
         let frame = tokio::select! {
             biased;
+            _ = &mut closed => return Ok(()),
             _ = place.changed() => return Ok(()),
             _ = tokio::time::sleep_until(until) => bail!("no complete opening within 30 seconds"),
             frame = link.receive() => frame,
         };
+        use access::{Error, Why};
+        let oversized = frame.as_ref().is_err_and(wire::oversized);
         let opening = match frame {
-            Ok(frame) => frame.decode::<Opening>(),
-            Err(e) if wire::oversized(&e) => Err(e),
+            Ok(frame) => frame.decode::<Opening>().map_err(|_| Why::new("link.invalid_frame", "invalid machine frame")),
+            Err(_) if oversized => Err(Why::new("link.too_large", "a machine frame exceeds 64 MiB")),
             Err(e) => return Err(e),
         };
         let db = self.db.clone();
@@ -286,21 +302,27 @@ impl Server {
         let turn = self.bind.lock().await;
         let bound = self.bound(&id);
         let agents = self.data.get().map(|(p, _)| p.agents);
-        let checked = tokio::task::spawn_blocking(move || -> anyhow::Result<Opening> {
-            let opening = opening?;
-            opening.check(&machine)?;
-            if bound.is_some_and(|b| b.start != opening.start) {
-                bail!("this machine is connected from another start");
-            }
+        let checked = tokio::task::spawn_blocking(move || -> Result<Opening, Error> {
+            let opening = opening.and_then(|opening| {
+                opening.check(&machine)?;
+                if bound.is_some_and(|b| b.start != opening.start) {
+                    return Err(Why::new("link.another_start", "this machine is connected from another start"));
+                }
+                Ok(opening)
+            }).or_else(|reason| {
+                // Even a malformed opening has no refusal to record after removal.
+                db.read(|v| projects::registered(db.as_ref(), v, &machine))?;
+                Err::<_, Error>(Error::Invalid(reason))
+            })?;
             access::reaching(db.as_ref(), |unit| {
                 let mut defer = access::older(db.as_ref()).is_some();
                 for (id, g) in &opening.acted {
                     let id = crate::ids::AgentId::parse(id).expect("opening checked");
                     if ahead(&db, unit, &machine, &id, *g)?.is_some() { defer = true; break }
                 }
-                if projects::open_machine(db.as_ref(), unit, &machine, &opening.command_table, &opening.start, defer)? {
+                if projects::open_machine(db.as_ref(), unit, &machine, &opening.command_table, &opening.start, opening.version.as_deref(), defer)? {
                     let mut pending = defer.then(|| access::Restart {
-                        table: opening.command_table.clone(), start: opening.start.clone(), remaining: Vec::new(),
+                        start: opening.start.clone(), remaining: Vec::new(),
                     });
                     if let Some(agents) = agents {
                         agents.machine_opened(unit, &machine, &opening.remaining, pending.as_mut())?;
@@ -314,23 +336,22 @@ impl Server {
         let opening = match checked {
             Ok(m) => Arc::new(m),
             Err(e) => {
+                if let Error::Invalid(why) = &e && why.code() != "projects.machine_not_registered" {
+                    self.note(&self.refused, id.clone(), why.clone());
+                }
                 drop(turn);
                 tracing::warn!(machine = %id, error = %e, "machine opening refused");
                 #[cfg(feature = "dev")]
                 if let Some(report) = self.opening_result.get() {
-                    let code = e.downcast_ref::<access::Error>().map(access::Error::code)
-                        .unwrap_or(if wire::oversized(&e) { "1009" } else { "1008" });
+                    let code = if oversized { "1009" } else if e.code().starts_with("link.") { "1008" } else { e.code() };
                     report(&id, Err(code));
                 }
-                if !matches!(e.downcast_ref::<crate::access::Error>(), Some(crate::access::Error::Fault(_))) {
-                    self.refused.lock().unwrap().insert(id, Refusal { at: SystemTime::now(), reason: e.to_string() });
-                }
-                if wire::oversized(&e) {
+                if oversized {
                     link.close(CloseCode::Size, "a machine frame exceeds 64 MiB").await;
                 } else {
                     link.close(CloseCode::Policy, "machine opening refused").await;
                 }
-                return Err(e);
+                return Err(e.into());
             }
         };
         drop(place);
@@ -338,30 +359,46 @@ impl Server {
         // Each sidecar has its own buffer and room for an ordered end.
         let capacity = crate::agents::sidecars::Bounds::default().buffer + 1;
         let (down, frames) = mpsc::channel(crate::http::MOST_CONNECTIONS * capacity);
-        let new = Bound { check: None, opening: opening.clone(), sidecars: HashMap::new(), reads: HashMap::new(), down, _end: end };
+        let new = Bound { check: None, opening: opening.clone(), sidecars: HashMap::new(), reads: HashMap::new(), down, end: Some(end) };
         {
             let mut bound = self.bound.lock().unwrap();
             if let Some(old) = bound.insert(id.clone(), new) { self.lost(old) }
         }
-        let guard = Binding { server: self, id, opening };
+        let mut guard = Binding { server: self, id, opening, armed: true };
+        // The commit's notice can precede publication of the new binding.
+        self.changed();
         if let Some((_, queue)) = self.data.get() {
             queue.put(Event::LinkOpened { machine: guard.id.clone() });
             #[cfg(feature = "dev")]
             if let Some(report) = self.opening_result.get() { report(&guard.id, Ok(())) }
         }
         drop(turn);
-        // The first reply to M1 precedes every order, even on an idle machine.
-        link.send(Frame::encode(&wire::OPENED)?).await?;
-        let guard = &guard;
-        tokio::select! {
+        let exchange = async {
+            let guard = &guard;
+            link.send(Frame::encode(&wire::OPENED)?).await?;
+            link.exchange(frames, |(frame, _permit)| Frame::encode(frame),
+                |message| async move { guard.receive(message.decode()?).await }).await
+        };
+        let result = tokio::select! {
             biased;
+            _ = closed => Ok(()),
             _ = &mut replaced => {
                 link.close(CloseCode::Normal, "connection replaced").await;
                 Ok(())
             }
-            r = link.exchange(frames, |(frame, _permit)| Frame::encode(frame),
-                |message| async move { guard.receive(message.decode()?).await }) => r,
+            r = exchange => r,
+        };
+        let _turn = self.bind.lock().await;
+        if guard.unbind() {
+            let db = self.db.clone();
+            let id = guard.id.clone();
+            if let Err(e) = tokio::task::spawn_blocking(move || projects::disconnected(db.as_ref(), &id)).await? {
+                tracing::error!(error = %e, "cannot record machine disconnect");
+                self.changed();
+                return Err(e.into());
+            }
         }
+        result
     }
 
     /// W33. A confirmation repeats the original search, including PATH
@@ -480,7 +517,10 @@ impl Server {
                     tracing::warn!(error = %e, "cannot read the launch for this connection");
                     let mut all = self.bound.lock().unwrap();
                     if all.get(parts.me).is_some_and(|b| b.down.same_channel(&tx)) {
-                        self.lost(all.remove(parts.me).unwrap());
+                        let old = all.remove(parts.me).unwrap();
+                        drop(all);
+                        self.lost(old);
+                        self.changed();
                     }
                     return;
                 }
@@ -543,7 +583,7 @@ impl Runtime for Server {
     }
 
     fn hang_up_all(&self) {
-        for (_, b) in self.bound.lock().unwrap().drain() { self.lost(b) }
+        for b in self.bound.lock().unwrap().values_mut() { b.end.take(); }
     }
 }
 
@@ -575,9 +615,28 @@ struct Binding<'a> {
     server: &'a Server,
     id: MachineId,
     opening: Arc<Opening>,
+    armed: bool,
+}
+
+impl Drop for Binding<'_> {
+    fn drop(&mut self) {
+        // Cancellation or unwinding cannot await the ordered disconnect write.
+        if self.armed && self.unbind() { self.server.changed() }
+    }
 }
 
 impl Binding<'_> {
+    fn unbind(&mut self) -> bool {
+        self.armed = false;
+        let old = {
+            let mut all = self.server.bound.lock().unwrap();
+            if !all.get(&self.id).is_some_and(|b| Arc::ptr_eq(&b.opening, &self.opening)) { return false }
+            all.remove(&self.id).unwrap()
+        };
+        self.server.lost(old);
+        true
+    }
+
     // Lookup and enqueue are both fenced by this M1. A check may have
     // finished after its link was replaced, even by the same machine start.
     fn current<T>(&self, f: impl FnOnce(&mut Bound) -> T) -> Option<T> {
@@ -633,15 +692,6 @@ impl Binding<'_> {
             self.current(|_| queue.enqueue(queued));
         }
         Ok(())
-    }
-}
-
-impl Drop for Binding<'_> {
-    fn drop(&mut self) {
-        let mut bound = self.server.bound.lock().unwrap();
-        if bound.get(&self.id).is_some_and(|b| Arc::ptr_eq(&b.opening, &self.opening)) {
-            self.server.lost(bound.remove(&self.id).unwrap());
-        }
     }
 }
 
@@ -815,10 +865,10 @@ fn x13_rechecks_the_request_and_registration_even_after_m5() {
     let who = super::tests::user(&facts);
     let id = MachineId::parse(&new_id()).unwrap();
     projects::add_machine(facts.b, &who, &id, "desk").unwrap();
-    let opening = Arc::new(Opening { machine: id.to_string(), start: new_id(), command_table: new_id(), remaining: vec![], acted: vec![] });
+    let opening = Arc::new(Opening { version: None, machine: id.to_string(), start: new_id(), command_table: new_id(), remaining: vec![], acted: vec![] });
     let (down, mut rx) = mpsc::channel(1);
     server.bound.lock().unwrap().insert(id.clone(), Bound {
-        check: None, opening, sidecars: HashMap::new(), reads: HashMap::new(), down, _end: oneshot::channel().0,
+        check: None, opening, sidecars: HashMap::new(), reads: HashMap::new(), down, end: Some(oneshot::channel().0),
     });
     for remove in [false, true] {
         let path = Some("/bin/claude".to_owned());

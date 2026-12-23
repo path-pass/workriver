@@ -318,3 +318,182 @@ fn w33_the_other_programs_version_is_not_a_match() {
     }
     assert_eq!(post(s.port, &route(), &user, &json!({"confirm":answer["request"]})).status, 422);
 }
+
+fn confirm(s: &Serve, user: &str, programs: Value) {
+    let found = ok(post(s.port, &route(), user, &json!({"programs":programs})));
+    assert_eq!(ok(post(s.port, &route(), user, &json!({"confirm":found["request"]}))), "added");
+}
+
+fn failed_manager(s: &Serve, user: &str, harness: &str) -> Value {
+    let mut stream = Stream::open(s.port, user).unwrap();
+    stream.next();
+    let model = json!({"harness":harness});
+    let made = ok(post(s.port, "/api/projects", user, &json!({"title":"notes","manager":model,"lead":model})));
+    let project = made["project"]["id"].as_str().unwrap();
+    let until = Instant::now() + workriver::agents::sidecars::Bounds::default().launch + Duration::from_secs(3);
+    loop {
+        let row = ok(get(s.port, &format!("/api/projects/{project}"), user))["manager"].take();
+        assert_eq!(row["machine"], A);
+        if row["state"] == "stopped" {
+            assert_eq!(row["harness"], harness);
+            return row;
+        }
+        assert!(row["generation"] == 0 || row["state"] == "starting", "{row}");
+        stream.change_by("agents", until);
+    }
+}
+
+#[test]
+fn missing_program_keeps_registration() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let codex = root.join("codex");
+    program(&codex, "echo 'codex-cli 0.174.0'");
+    program(&root.join("claude"), "echo 2.1.340");
+    let s = start(root);
+    let user = session(&s);
+    confirm(&s, &user, json!([{"harness":"codex"},{"harness":"claude"}]));
+    let machines = || ok(get(s.port, "/api/machines", &user));
+    let before = machines();
+    assert_eq!(before["items"][0]["harnesses"][1]["path"], json!(codex));
+    fs::rename(&codex, root.join("moved")).unwrap();
+    let row = failed_manager(&s, &user, "codex");
+    assert_eq!(machines(), before);
+    assert_start_error(&row, "cannot_run", "was not found or cannot be run");
+}
+
+fn assert_start_error(row: &Value, code: &str, why: &str) {
+    let reason = row["start_error"].as_str().unwrap();
+    for word in [row["name"].as_str().unwrap(), A, "codex", why] {
+        assert!(reason.contains(word), "{word} missing in {reason}");
+    }
+    assert_eq!(row["harness_error"], code);
+}
+
+#[test]
+fn missing_program_without_registration_says_to_add_it() {
+    let tmp = TempDir::new().unwrap();
+    program(&tmp.path().join("codex"), "echo 'codex-cli 0.174.0'");
+    let s = start(tmp.path());
+    let user = session(&s);
+    let row = failed_manager(&s, &user, "codex");
+    assert_start_error(&row, "not_added", "has not been added");
+    assert_eq!(ok(get(s.port, "/api/machines", &user))["items"][0]["harnesses"], json!([]));
+}
+
+fn remove(machine: &str, harness: &str) -> String {
+    format!("/api/machines/{machine}/harnesses/{harness}/remove")
+}
+
+fn list(s: &Serve, user: &str, machine: &str) -> Value {
+    let all = ok(get(s.port, "/api/machines", user));
+    all["items"].as_array().unwrap().iter().find(|m| m["id"] == machine).unwrap()["harnesses"].clone()
+}
+
+#[test]
+fn remove_one_harness() {
+    // Only A connects. B has two programs and a previous check.
+    let fx = Fx::with(|w, _, _| {
+        let db = w.n.b;
+        let mut rows = db.read(|v| workriver::agents::harnesses(db, v, &w.user, &w.n.me)).unwrap();
+        for h in &mut rows {
+            h.machine = mid(B);
+            h.passed_version = Some("1.2.3".into());
+            db.write(|u| workriver::agents::dev::put_harness(db, u, h)).unwrap();
+        }
+    });
+    let (fx, s, user) = serve_fx(fx);
+    let before = list(&s, &user, A);
+    let far = list(&s, &user, B);
+    assert_eq!(far[0]["harness"], "claude");
+    assert_eq!(far[1]["harness"], "codex");
+    let path = remove(B, "codex");
+    let receipt = ok(post(s.port, &path, &user, &json!({})));
+    assert_eq!(receipt["machine"]["id"], B);
+    assert_eq!(receipt["machine"]["harnesses"], json!([far[0]]));
+    assert_eq!(list(&s, &user, A), before);
+    assert_eq!(list(&s, &user, B), json!([far[0]]));
+    let db = store(&fx);
+    let retained: (Option<String>, String, String) = db.query_row(
+        "SELECT path, version, passed_version FROM machine_harness WHERE machine_id=?1 AND harness='codex'",
+        [B], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+    assert_eq!(retained.0, None);
+    assert_eq!(retained.1, far[1]["version"]);
+    assert_eq!(retained.2, "1.2.3");
+    let brief = ok(get(s.port, "/api/brief", &fx.manager));
+    assert!(!brief["harnesses"]["items"].as_array().unwrap().iter().any(|h| h["machine"] == B && h["harness"] == "codex"));
+    ok(post(s.port, &format!("/api/machines/{B}/remove"), &user, &json!({})));
+    assert_eq!(post(s.port, &remove(B, "claude"), &user, &json!({})).code(), "projects.machine_not_registered");
+    assert_eq!(list(&s, &user, B), json!([far[0]]));
+}
+
+#[test]
+fn remove_one_harness_only_as_the_user_on_the_data_service() {
+    let (fx, s, user) = served();
+    let path = remove(A, "codex");
+    let before = list(&s, &user, A);
+    let expired = session(&s);
+    ok(post(s.port, "/api/sign-out", &expired, &json!({})));
+    let sidecar: String = store(&fx).query_row("SELECT secret FROM token WHERE kind='sidecar' AND ended_at IS NULL LIMIT 1", [], |r| r.get(0)).unwrap();
+    for who in [&fx.manager, &fx.teamlead, &fx.worker, &fx.blind, &fx.other_worker] {
+        let a = post(s.port, &path, who, &json!({"actor":"user"}));
+        assert_eq!(a.status, 403);
+        assert_eq!(a.json()["refused"]["params"]["row"], "W33a");
+        assert!(!a.body.contains(who));
+    }
+    for who in [&sidecar, &expired] {
+        assert_eq!(post(s.port, &path, who, &json!({})).status, 401);
+    }
+    assert_eq!(request(s.port, "POST", &path, &[("x-workriver-machine", A)], Some("{}")).status, 401);
+    for who in [&user, &fx.manager, &fx.teamlead] {
+        assert_eq!(post(machine_port(&fx, &s), &path, who, &json!({})).status, 404);
+    }
+    let unknown = workriver_unit::new_id();
+    assert_eq!(post(s.port, &remove(&unknown, "codex"), &user, &json!({})).code(), "projects.machine_not_registered");
+    assert_eq!(post(s.port, &remove(A, "unknown"), &user, &json!({})).status, 422);
+    assert_eq!(list(&s, &user, A), before);
+
+    let lead = || agent_row(&s, &user, fx.team.lead.id.as_str());
+    let running = lead();
+    assert_eq!(running["harness"], "codex");
+    assert_eq!(running["state"], "idle");
+    ok(post(s.port, &path, &user, &json!({})));
+    assert_eq!(lead()["state"], "idle");
+    assert_eq!(lead()["generation"], running["generation"]);
+    let start = format!("/api/intents/{}/agents", fx.team.intent.as_str());
+    let denied = post(s.port, &start, &fx.teamlead, &json!({"name":"extra","harness":"codex"}));
+    refused_in_state(denied, "codex has not been added");
+}
+
+#[test]
+fn remove_one_harness_then_add_again_checks_twice() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let codex = root.join("codex");
+    program(&codex, r#"echo checked >> "$PATH/checks"
+echo 'codex-cli 0.174.0'"#);
+    program(&root.join("claude"), "echo 2.1.340");
+    let s = start(root);
+    let user = session(&s);
+    confirm(&s, &user, json!([{"harness":"codex"}]));
+    let first = list(&s, &user, A)[0].clone();
+    confirm(&s, &user, json!([{"harness":"claude"}]));
+    let both = list(&s, &user, A);
+    assert_eq!(both[1], first, "leaving Codex unchecked must keep it");
+    let mut stream = Stream::open(s.port, &user).unwrap();
+    stream.next();
+    ok(post(s.port, &remove(A, "codex"), &user, &json!({})));
+    stream.change("agents");
+    assert_eq!(list(&s, &user, A), json!([both[0]]));
+    assert!(codex.is_file());
+    let row = failed_manager(&s, &user, "codex");
+    assert_start_error(&row, "not_added", "has not been added");
+    let checks = || fs::read_to_string(root.join("checks")).unwrap().lines().count();
+    assert_eq!(checks(), 2);
+    confirm(&s, &user, json!([{"harness":"codex"}]));
+    assert_eq!(checks(), 4);
+    let again = list(&s, &user, A);
+    assert_eq!(again[0], both[0]);
+    assert_eq!(again[1]["path"], json!(codex));
+    assert_eq!(again[1]["version"], "0.174.0");
+}

@@ -164,7 +164,8 @@ configuration, and cannot be removed (services.md section 10).
 | `name` | |
 | `local` INTEGER | 1 on the one row made at the data service's first start, 0 on every machine added on the page. Set once at registration. A unique index admits at most one 1 (services.md 10) |
 | `state` | `active` / `removed`. Only an `active` machine is served (services.md 6.5) |
-| `heard_at?` | When it was last heard: the page shows "cut off since" then (services.md 6.3) |
+| `heard_at?` | The data service's time of registration until the first opening, cleared on binding, then the time the current connection ended if recorded. Only the live bindings say which machines are connected. At startup fill an active row still empty with the startup time (machines.md 7.1) |
+| `version?` | The machine service version from the last accepted opening, for display only. An opening without it leaves it empty |
 | `service_start?` | The identity of the start of its machine service last handled. A connection that carries another is that service started again, handled once (services.md 5.3) |
 | `command_table?`, `command_seq` INTEGER | The identity of the machine's command table (section 6.3) and the last command decided, initially 0 |
 | `command_mark?`, `command_outcome?` | The command's mark and its serialized result or refusal, both initially null. The caller's unit replaces the position, mark and answer together. Only the last decision is kept. A refusal includes `notified`, set in the unit that posts its one notice (services.md section 7) |
@@ -410,7 +411,7 @@ it that is not ended ([runtime.md](runtime.md) section 12.4). A role's row is wr
 | `session?` | The harness's own session id; kept across starts, since a launch resumes it. A manager's is emptied when its machine is changed (section 2) |
 | `generation` INTEGER, `turn` INTEGER | The number of the present start, and its turn. The turn only goes up within a start; a new start begins at 0. A row never started has `generation` 0; its first start is 1. The page shows the number on the agent's line, and 0 is how it shows "never started" (decision 186) |
 | `launch_try?` INTEGER | A manager only: the project's `start_try` last taken up, at a claim of a start and when the user's close of it is written. Only a higher try starts the manager again after a failed launch or the user's close; a close of workriver's own does not move it and holds nothing: once it is accounted for, X12 starts the manager again with no request |
-| `start_error?` | Why the last launch failed; emptied when a new start is claimed |
+| `start_error?`, `harness_error?` | Why the last launch failed. A missing registration (`not_added`) and a registered program that cannot run (`cannot_run`) have a code beside the text. A new start clears both |
 | `state` | `starting` / `idle` / `working` / `blocked` / `lost` / `stopped` / `closed` |
 | `state_since` | |
 | `unusable_reason?`, `unusable_since?` | That its harness cannot be used now, why (`quota`, `sign_in`) and since when; absent otherwise. A fact beside the state, not a state. Set in the unit that applies the sidecar's `unusable`, and kept, not moved, when already set with that reason. Emptied by the agent's own sidecar and by nothing else (decision 182): by its `usable`, and by a `hello` that does not state it, since what a `hello` states is what holds (a new start is a new harness that has failed at nothing yet); with what the start before's harness said, by the claim of a new start ([runtime.md](runtime.md) 12.4). For `sign_in`, "needs you" has one line per machine and harness while an agent there, not closed, carries it ([delivery.md](delivery.md) section 5; [runtime.md](runtime.md) section 6; [services.md](services.md) U26) |
@@ -446,7 +447,7 @@ applied is a fault of ours: logged, its binding ended, the position left where i
 
 | Column | |
 |---|---|
-| `path?`, `version?` | The executable found and its version; empty when not installed |
+| `path?`, `version?` | The path is present while registered. Removing the harness clears only the path and keeps the version last found |
 | `models?` | JSON: the models the harness offers, when it says. For reference only; never used to refuse |
 | `seen_at` | When it was last detected |
 | `passed_version?`, `check_result?`, `check_summary?`, `checked_at?` | The behaviour test: the last version that passed; the latest run's outcome and, for a failure, its summary |
@@ -456,7 +457,10 @@ applied is a fault of ours: logged, its binding ended, the position left where i
 A row is made only when the user confirms "add harness" on the machine's page, never at
 a service's start (the user's design of 2026-12-13, [runtime.md](runtime.md) section 9;
 X13 updates only the confirmed programs). Adding one leaves the others alone.
-The row is updated when a start fails because the harness is missing. No polling.
+A failed start leaves every registration as it was, even when its program is missing
+or the user has since confirmed a new path (the user, 2026-12-17). No polling.
+W33a keeps the row. A later quota report updates it without putting the path back.
+R3 and the agents’ briefs list only harnesses with paths.
 
 **`reminder`** — key: `subject_id`, `kind`, `stage`, `idle_since`. The subject is
 the task for a reminder about a task its agent has (`todo` and assigned, or `doing`), the

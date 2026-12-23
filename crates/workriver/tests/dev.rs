@@ -861,12 +861,17 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     ("machine", "local"),
     ("machine", "command_table"),
     ("machine", "service_start"),
+    // The connection time and service version (machines.md 7.1).
+    ("machine", "heard_at"),
+    ("machine", "version"),
     // The last command's position, mark and answer (data.md 6.1; multi-machine step 3, part 2).
     ("machine", "command_seq"),
     ("machine", "command_mark"),
     ("machine", "command_outcome"),
     // An agent's machine as a column (data.md 2; services.md 11.3 step 1).
     ("agent", "machine_id"),
+    // The reason a harness failed to start (data.md 6.1).
+    ("agent", "harness_error"),
     // A message's place in its channel, given at the post (services.md 11.3 step 2).
     ("message", "pos"),
     // The page's draft id of the user's post (chat.md 2; page.md P5).
@@ -1143,6 +1148,7 @@ fn a_kind_added_to_the_generator_moves_no_earlier_row() {
     assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM session"), 0);
     assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM token WHERE kind NOT IN ('agent', 'sidecar')"), 0);
     assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM machine WHERE command_seq = 0 AND command_mark IS NULL AND command_outcome IS NULL"), 2);
+    assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM machine WHERE julianday(heard_at) = julianday(created_at) AND version IS NULL"), 2);
     // The next written number, left out of the pin, is one above the last written: no later
     // delivery can take a number one has.
     assert_eq!(one::<i64>(&c, "SELECT next FROM counter WHERE name = 'delivery'"), one::<i64>(&c, "SELECT MAX(no) + 1 FROM delivery"), "delivery's counter");

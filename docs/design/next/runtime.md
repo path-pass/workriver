@@ -476,7 +476,7 @@ Kept from revision 2, with the review's narrowing (P2-7):
 |---|---|---|
 | The manager's harness and model | `project.manager_harness`, `manager_model` | The user |
 | An intent's teamlead harness and model | `intent.lead_harness`, `lead_model` | Default from the project; the manager or the user, when the intent is made or delegated |
-| A worker's harness and model | `agent start --harness --model`; a blind review's worker: `task assign --new --harness --model` | **The teamlead's free choice among the harnesses installed on its machine** |
+| A worker's harness and model | `agent start --harness --model`; a blind review's worker: `task assign --new --harness --model` | **The teamlead's free choice among the harnesses registered on its machine** |
 
 - **There is no per-intent range of worker models and no refusal by range.**
 - **`agent start` refuses only a harness that machine does not have**, and lists what it
@@ -517,6 +517,15 @@ again. A change of path or version needs a new confirmation. X13 writes
 only the selected rows in one unit. A cancellation writes nothing.
 Behaviour tests of a harness stay after the cutover. No polling. A list of models is recorded when the harness offers one, for
 reference only, never to refuse.
+
+**Removing a harness (W33a).** The user decided on 2026-12-17 that a missing
+program is reported at the failed start. Only a person removes its registration.
+The manager chose to allow removal even while the harness is in use (2026-12-23).
+A launch already handed to the machine keeps the path it was given. Running agents
+continue. The next launch, including recovery, needs the harness added again.
+X11 names the agent, machine and program and distinguishes no registered path
+from a registered path that cannot run. Neither failure changes the registration.
+Adding it again goes through both version checks.
 
 - **The approval mode is `auto` for every agent**, at a start and at a resume
   ([sidecar.md](sidecar.md) 5.1). Nobody chooses it.

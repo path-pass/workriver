@@ -355,7 +355,7 @@ pub fn data_service(args: &[String]) -> i32 {
         let log = output::observe(root.to_owned());
         let server = Arc::downgrade(&bound);
         assert!(bound.gates.command_test.set(Box::new(move |n, stage, status| {
-            if status==409 && let Some(r) = server.upgrade().unwrap().refused(&node::mid(node::A)) {
+            if status==409 && let Some(r) = server.upgrade().unwrap().command_refused(&node::mid(node::A)) {
                 log(&format!("refusal {}",r.reason));
             }
             log(&format!("data-{stage} {n} {status}"));

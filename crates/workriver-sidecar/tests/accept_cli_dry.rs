@@ -123,17 +123,17 @@ fn the_driver_checks_the_empty_scene_on_the_product() {
     let session = json!({"user":true,"machine":{"id":"local"},"version":env!("CARGO_PKG_VERSION")});
     let projects = json!({"items":[]});
     let machines = json!({"this":"local","items":[{"id":"local","state":"active",
-        "harnesses":[{"installed":true,"harness":"codex","path":"/test/program"}]}]});
+        "harnesses":[{"harness":"codex","path":"/test/program"}]}]});
     let ready = |session: &serde_json::Value, projects: &serde_json::Value, machines: &serde_json::Value| product::ready(session, projects, machines, "codex", Path::new("/test/program"));
     assert!(ready(&session, &projects, &machines));
     let mut extra = machines.clone();
-    extra["items"][0]["harnesses"].as_array_mut().unwrap().push(json!({"harness":"claude","installed":true}));
+    extra["items"][0]["harnesses"].as_array_mut().unwrap().push(json!({"harness":"claude","path":"/test/another"}));
     assert!(!ready(&session, &projects, &extra));
     for (key, value) in [
         ("/session/user",json!(false)), ("/session/version",json!("another")),
         ("/session/machine/id",json!("another")), ("/projects/items",json!([{}])),
         ("/projects/items",json!(null)), ("/machines/items/0/harnesses/0/path",json!("/other")),
-        ("/machines/items/0/harnesses/0/installed",json!(false)),
+        ("/machines/items/0/harnesses",json!([])),
         ("/machines/items/0/state",json!("removed")),
     ] {
         let mut changed = json!({"session":session,"projects":projects,"machines":machines});

@@ -210,7 +210,7 @@ fn x1_starts_a_team_once() {
     assert_eq!(w.n.teamleads(&id), vec![(lead, 1, Life::Starting)]);
     // A delegation to another machine starts nothing here.
     let elsewhere = w.intent("elsewhere");
-    w.work().delegate(&w.mc, &elsewhere, &mid(B), None, None).unwrap();
+    w.n.work(&Here { me: mid(B) }).delegate(&w.mc, &elsewhere, &mid(B), None, None).unwrap();
     w.pass();
     assert_eq!((team_of(&w, &elsewhere), w.n.teamleads(&elsewhere)), (None, vec![(lead_of(&w, &elsewhere), 0, Life::Closed)]));
 }
@@ -599,7 +599,7 @@ fn x13_adding_one_program_leaves_the_other_row_intact() {
     let before = rows().pop().unwrap();
     w.installed(&["claude"]);
     let after = rows();
-    assert!(after.iter().any(|h| h.harness == "claude" && h.installed()));
+    assert!(after.iter().any(|h| h.harness == "claude"));
     assert!(after.contains(&before), "{after:?}");
 }
 
@@ -642,7 +642,7 @@ fn t6a_makes_a_blind_reviews_worker_and_gives_it_the_review_in_one_unit() {
     // A harness not installed here: refused with the list of what is; no agent row, the
     // review unassigned (one unit).
     let before = w.n.b.read(|v| workriver::agents::facts_of(w.n.b, v, &t.intent)).unwrap().len();
-    invalid(w.work().assign_new(&t.tl, &blind, &NewWorker { harness: "gemini".into(), ..new.clone() }), "installed: claude");
+    invalid(w.work().assign_new(&t.tl, &blind, &NewWorker { harness: "gemini".into(), ..new.clone() }), "available: claude");
     assert_eq!(w.n.b.read(|v| workriver::agents::facts_of(w.n.b, v, &t.intent)).unwrap().len(), before, "no agent row");
     assert_eq!(task_of(&w, &t.tl, &blind).unwrap().task.agent, None, "the review unassigned");
     // A name taken in the intent.
@@ -957,8 +957,8 @@ fn x1_a_second_start_request_after_the_claim_is_refused_and_makes_no_second_laun
     // store a request cannot cross the claim: the second is refused (W13).
     let w = World::new();
     let id = w.intent("remote");
-    w.work().delegate(&w.mc, &id, &mid(B), None, None).unwrap();
     let here = Here { me: mid(B) };
+    w.n.work(&here).delegate(&w.mc, &id, &here.me, None, None).unwrap();
     w.pass_on(&here);
     let lead = lead_of(&w, &id);
     w.n.b.write(|u| work::launched(w.n.b, u, &here.me, &id, Err("no harness"))).unwrap();
@@ -1214,8 +1214,8 @@ fn r7_an_intents_tasks_come_whole_with_all_their_children() {
 /// the setting of a retry crossing a launch.
 fn failed_on_b(w: &World) -> (Here, IntentId, workriver::ids::AgentId) {
     let id = w.intent("remote");
-    w.work().delegate(&w.mc, &id, &mid(B), None, None).unwrap();
     let here = Here { me: mid(B) };
+    w.n.work(&here).delegate(&w.mc, &id, &here.me, None, None).unwrap();
     w.pass_on(&here);
     let lead = lead_of(w, &id);
     w.n.b.write(|u| work::launched(w.n.b, u, &here.me, &id, Err("no harness"))).unwrap();
@@ -1498,4 +1498,18 @@ fn w12_tells_the_teamlead_once_that_the_intent_is_delegated_to_it() {
     w.pass();
     w.pass();
     assert_eq!(w.n.posted("delegated").len(), 1, "X1 writes none");
+}
+
+#[test]
+fn delegate_always_on_only() {
+    let w = World::new();
+    for caller in [&w.mc, &w.user] {
+        let id = w.intent("one");
+        let before = intent_of(&w, &id);
+        invalid(w.work().delegate(caller, &id, &mid(B), Some(&model("claude", None)), Some("away")), "always-on");
+        assert_eq!(intent_of(&w, &id), before);
+        assert_eq!(team_of(&w, &id), None);
+        w.work().delegate(caller, &id, &w.n.me, None, None).unwrap();
+        assert_eq!(intent_of(&w, &id).machine, Some(w.n.me.clone()));
+    }
 }

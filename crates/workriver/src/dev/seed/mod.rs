@@ -489,6 +489,7 @@ impl Gen {
             closed_generation: None,
             close_outcome: None,
             start_error: None,
+            harness_error: None,
             launch_try: None,
             blind: blind.cloned(),
         };
@@ -717,7 +718,7 @@ impl Gen {
         self.minutes(30);
         let x = plan.machine;
         let xme = self.machines[x].me.clone();
-        m("delegate", self.machines[0].work().delegate(&mc_c, &intent, &xme, None, Some(&words::sentence(&mut self.r, 14))))?;
+        m("delegate", self.machines[x].work().delegate(&mc_c, &intent, &xme, None, Some(&words::sentence(&mut self.r, 14))))?;
         // The team, on its machine: X1 claims the teamlead (the row made with the intent), its
         // launch completes.
         let session = format!("session-{}", self.r.u32(..));
@@ -1175,6 +1176,7 @@ impl Gen {
                 closed_generation: None,
                 close_outcome: None,
                 start_error: None,
+                harness_error: None,
                 launch_try: None,
                 blind: None,
             };

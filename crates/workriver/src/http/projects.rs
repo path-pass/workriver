@@ -54,7 +54,18 @@ pub(super) fn reads() -> super::Operations {
 use crate::link::{harnesses::{HarnessRequest, Inspection}, server::Server};
 
 pub(super) fn harnesses(link: Arc<Server>) -> Router<Arc<Entry>> {
-    Router::new().route("/api/machines/{id}/harnesses", post(add_harnesses).layer(axum::Extension(link)))
+    Router::new()
+        .route("/api/machines/{id}/harnesses", post(add_harnesses).layer(axum::Extension(link)))
+        .route("/api/machines/{id}/harnesses/{harness}/remove", post(remove_harness))
+}
+
+/// W33a, on the data service alone. No connection to the machine is needed.
+async fn remove_harness(State(e): State<Arc<Entry>>, called: Called, Path((id, name)): Path<(String, String)>) -> Answer<Receipt<MachineNow>> {
+    let id = machine_id(&id)?;
+    blocking(move || {
+        agents::remove_harness(e.parts.b, &called.caller, &id, &name)?;
+        machine_now(&e, &called, &id)
+    }).await
 }
 
 #[derive(Serialize, TS)]
@@ -276,15 +287,33 @@ pub(super) struct ProjectMerge {
 pub(super) struct Machines {
     items: Vec<Machine>,
     this: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    socket: Option<String>,
 }
 
 /// `GET /api/machines` (R3): the machines with their harness rows. Output sizes (R13) are
 /// `machines/{id}/processes`'.
-async fn machines(State(e): State<Arc<Entry>>, called: Called) -> Answer<Machines> {
+async fn machines(State(e): State<Arc<Entry>>, called: Called, link: Option<axum::Extension<Arc<Server>>>) -> Answer<Machines> {
     blocking(move || {
         let b = e.parts.b;
-        let all = b.read(|v| views::machines(b, v, &called.caller))?;
-        Ok(axum::Json(Machines { items: all.iter().map(Machine::from).collect(), this: e.parts.me.to_string() }))
+        let (all, user) = b.read(|v| Ok::<_, crate::access::Error>((
+            views::machines(b, v, &called.caller)?,
+            matches!(called.caller.principal(v)?.who(), crate::access::Who::User),
+        )))?;
+        let connected = link.as_ref().map(|link| link.connected()).unwrap_or_default();
+        let mut items = Vec::with_capacity(all.len());
+        for row in &all {
+            let mut m = Machine::from(row);
+            m.connected = connected.contains(&row.machine.id);
+            if user && m.state == projects::MachineState::Active && let Some(link) = &link {
+                m.connection_refused = link.refused(&row.machine.id).map(Into::into);
+                m.command_refused = link.command_refused(&row.machine.id).map(Into::into);
+            }
+            items.push(m);
+        }
+        let socket = user.then(|| e.parts.socket.display().to_string());
+        Ok(axum::Json(Machines { items, this: e.parts.me.to_string(), socket }))
     })
     .await
 }

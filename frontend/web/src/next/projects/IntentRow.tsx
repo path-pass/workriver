@@ -37,6 +37,7 @@ export interface RowProps {
   intent: Intent & { needs?: SidebarIntent['needs'] }
   machine: Machine | undefined
   machines: Machine[]
+  here: string
   picked: boolean
   draggable?: boolean
   dragOver?: boolean
@@ -49,7 +50,7 @@ export interface RowProps {
   note?: ReactNode
 }
 
-export function IntentRow({ intent, machine, machines, picked, draggable = false, dragOver = false, onDragStart, onDragEnd, onDrop, move, note }: RowProps) {
+export function IntentRow({ intent, machine, machines, here, picked, draggable = false, dragOver = false, onDragStart, onDragEnd, onDrop, move, note }: RowProps) {
   const { t } = useProjectsText()
   const said = intentLine(intent)
   const name = `i${intent.no}`
@@ -103,7 +104,7 @@ export function IntentRow({ intent, machine, machines, picked, draggable = false
         </span>
       </button>
       {note}
-      {picked && <PickedLines intent={intent} machines={machines} />}
+      {picked && <PickedLines here={here} intent={intent} machines={machines} />}
     </div>
   )
 }
@@ -127,7 +128,7 @@ export function SizeMark({ size }: { size: Size | null }) {
  * failed: the frame with "try again", and no action that its state would decide. W13 from the
  * state line and from the menu is one action, one at a time.
  */
-function PickedLines({ intent, machines }: { intent: Intent; machines: Machine[] }) {
+function PickedLines({ intent, machines, here }: { here: string; intent: Intent; machines: Machine[] }) {
   const { t } = useProjectsText()
   const live = useLive(`picked:${intent.id}`, ['work', 'agents'], life => pickedIntent(intent.id, life))
   const [act, setAct] = useState<Act | null>(null)
@@ -186,7 +187,7 @@ function PickedLines({ intent, machines }: { intent: Intent; machines: Machine[]
         )}
       </div>
       {again.error !== null && <RefusalLine error={again.error} dark />}
-      {act && <IntentAct act={act} intent={intent} machines={machines} onClose={() => setAct(null)} />}
+      {act && <IntentAct here={here} act={act} intent={intent} machines={machines} onClose={() => setAct(null)} />}
     </div>
   )
 }

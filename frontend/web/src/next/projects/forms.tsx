@@ -122,7 +122,7 @@ export function Choice<V extends string>({
       </label>
       <Select value={value || undefined} onValueChange={v => onChange(v as V)} disabled={disabled}>
         <SelectTrigger id={id} className="w-full">
-          <SelectValue placeholder={placeholder} />
+          <SelectValue placeholder={placeholder}>{value && !options.some(o => o.value === value) ? visible(value) : undefined}</SelectValue>
         </SelectTrigger>
         <SelectContent>
           {options.map(o => (
@@ -139,18 +139,17 @@ export function Choice<V extends string>({
 /** The harnesses the active machines found, by name, for a harness field. */
 export function harnessNames(machines: Machine[]): string[] {
   const names = new Set<string>()
-  for (const m of machines) if (m.state === 'active') for (const h of m.harnesses) if (h.installed) names.add(h.harness)
+  for (const m of machines) if (m.state === 'active') for (const h of m.harnesses) names.add(h.harness)
   return [...names].sort()
 }
 
 /** A harness and a model: the harness one of those found, the model as typed (none: its default). */
 export function ModelField({ label, value, onChange, harnesses }: { label: string; value: Model; onChange: (m: Model) => void; harnesses: string[] }) {
   const { t } = useProjectsText()
-  const names = harnesses.includes(value.harness) || !value.harness ? harnesses : [value.harness, ...harnesses]
   return (
     <fieldset className="flex flex-col gap-2 rounded-sm border border-line p-2.5">
       <legend className="px-1 text-xs text-ink-2">{label}</legend>
-      <Choice label={t('form.harness')} value={value.harness} onChange={h => onChange({ ...value, harness: h })} options={names.map(n => ({ value: n, label: n }))} placeholder={t('form.pickHarness')} />
+      <Choice label={t('form.harness')} value={value.harness} onChange={h => onChange({ ...value, harness: h })} options={harnesses.map(n => ({ value: n, label: n }))} placeholder={t('form.pickHarness')} />
       <Field label={t('form.model')} value={value.model ?? ''} placeholder={t('form.modelDefault')} onChange={m => onChange({ ...value, model: m.trim() ? m : null })} />
     </fieldset>
   )
