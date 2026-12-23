@@ -6098,6 +6098,7 @@ const CASES: &[(&str, fn())] = &[
     ("link_output_live", link::live_rows),
     ("link_output_stopped", link::stopped_machine),
     ("read_the_right_machine", link::reads::read_the_right_machine),
+    ("read_the_right_machine_bounds_unanswered_reads", link::reads::read_the_right_machine_bounds_unanswered_reads),
     ("read_the_right_machine_binding", link::reads::read_the_right_machine_binding),
     ("process_target_reconnect", link::reads::process_target_reconnect),
     ("process_target", link::reads::process_target),

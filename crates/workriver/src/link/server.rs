@@ -173,6 +173,9 @@ struct Check {
     shown: Option<Vec<Candidate>>,
 }
 
+// Each unanswered read holds a blocking thread until a reply or a cut.
+const MOST_READS: usize = 16;
+
 struct Bound {
     check: Option<Check>,
     opening: Arc<Opening>,
@@ -575,6 +578,7 @@ impl Machines for Server {
         {
             let mut all = self.bound.lock().unwrap();
             let b = all.get_mut(machine).ok_or_else(|| reads::away(machine))?;
+            if b.reads.len() >= MOST_READS { return Err(reads::failed()) }
             b.down.try_send((Down::Processes { request: request.clone(), ask }, None)).map_err(|_| reads::failed())?;
             b.reads.insert(request.clone(), tx);
         }

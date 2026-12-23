@@ -167,7 +167,11 @@ process of the same account" ([runtime.md](runtime.md) 4.1).
   match the current binding's request id. Other order results belong to no connection.
   A read answer or the reason it failed goes to `/api/v1/processes` with the machine,
   command table and a request id unique across restarts. The data service checks
-  the reader's right before it asks. The machine retries a transient failure
+  the reader's right before it asks. Each answer names its kind.
+  Each binding allows 16 unanswered reads. This is a design choice to limit
+  how many blocking threads one machine can hold. A further read fails
+  immediately with 503 `machine.read_failed`. An admitted read can wait
+  until the link ends. The machine retries a transient failure
   with the same backoff as an order result until confirmation or a change of link.
   A permanent refusal of the body goes back as a small failure for the same read.
   Losing the link fails its outstanding reads.
@@ -459,7 +463,7 @@ off".
 | The read | Answered by |
 |---|---|
 | A line's diff | The data service reads locally, from the mirror in L5 (machines.md 5). No machine order |
-| A row's original frame or a page of originals | The agent's recorded machine. Until part 9 introduces moves, one lookup (`output::owner`) serves every start. A row must match the file, start and sequence |
+| A row's original frame or a page of originals | The agent's recorded machine. Until an intent can change its machine, one lookup (`output::owner`) serves every start. A row must match the file, start and sequence |
 | A machine's processes and leftovers, file sizes and load | That machine. Each size includes the database and its write-ahead log. The data service adds only sizes the caller may read under R13 |
 | An agent's output; an approval's whole request | **The data service** (U4): rows of its output file |
 | An attachment's bytes | **The data service** (U22) |

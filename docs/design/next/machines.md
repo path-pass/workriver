@@ -338,7 +338,8 @@ entry must name that machine. It checks the boot, pid, start time and
 marker or harness record before signalling. Each binding pairs the
 durable order id with a fresh request id for the report. A reconnect
 reissues only that machine's outstanding orders, with new request ids.
-Automatic cleanup at close and the other orders stay local until part 8.
+Automatic cleanup at close and the other orders stay local until an
+intent can be delegated to another machine.
 
 For M6 the connection has 30 seconds and sending the header has its
 own 10 seconds. The sender and receiver use the business path for the
@@ -1059,7 +1060,7 @@ meet, the thing is built once, in the slice named here:
 | `projects/` | A machine's row: `heard_at` by 7.1; `machine add` and `machine remove`. A refusal's reason is no column (3.3) | L4 |
 | `views/needs.rs`, `http/needs.rs`, `http/projects.rs`, `views/agent.rs`, and the page | Everything of "cut off", which N4 left out by the user's decision | L4 |
 | `views/machine.rs`, `metrics/`, the `raw` read | O6/M9 carries process lists, file sizes, load and originals (3.4). There is no diff order | L1, L4 |
-| `views/diff.rs`, `http/diff.rs` | **Unchanged until L5**: until then the diff is read at the repository's place on the data service's own computer, as built, and a line of another machine is `machine.elsewhere`. In L5 the place is the mirror and the branch and the base are the two refs; the paging and the snapshot stay | L5 |
+| `views/diff.rs`, `http/diff.rs` | **Unchanged until L5**: until then the diff is read at the repository's place on the data service's own computer, as built, and a line of another machine is `diff.elsewhere`. In L5 the place is the mirror and the branch and the base are the two refs; the paging and the snapshot stay | L5 |
 | `workriver-scan`, `merge_base` | Its step "the base or its upstream, whichever the branch forked from; `HEAD` with no base" is run by the machine service at the look (5.3). The data service's read meets the `base` ref, which has no upstream | L5 |
 | `workriver-sidecar` | A message's `files`; "its files are here" in "free"; the request to the machine service | L6 |
 | `files/` | The route a machine service fetches a file by | L6 |

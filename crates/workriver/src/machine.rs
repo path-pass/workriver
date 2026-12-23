@@ -277,16 +277,38 @@ mod tests {
     use crate::agents::SweepTarget;
     use crate::ids::Fresh;
 
-    #[test]
-    fn an_order_panic_ends_the_link_and_leaves_the_worker_for_the_next_order() {
-        let root = tempfile::tempdir().unwrap();
+    fn machine(root: &tempfile::TempDir) -> Arc<Machine> {
         let data = crate::node::data_dir(&root.path().join("machine")).unwrap();
         let settings = sidecars::Settings {
             data: data.path().to_owned(), command: vec![], port: 0,
             path: String::new(), tag: "test".into(), bounds: sidecars::Bounds::default(),
         };
         let lock = crate::node::machine_lock(&data).unwrap();
-        let m = Machine::new(MachineId::parse(&workriver_unit::new_id()).unwrap(), root.path().join("api.sock"), settings, lock).unwrap();
+        Machine::new(MachineId::parse(&workriver_unit::new_id()).unwrap(), root.path().join("api.sock"), settings, lock).unwrap()
+    }
+
+    #[tokio::test]
+    async fn process_target_rejects_another_machines_order_before_the_worker() {
+        let root = tempfile::tempdir().unwrap();
+        let m = machine(&root);
+        let (tx, mut worker) = mpsc::channel(2);
+        assert!(m.orders.set(tx).is_ok());
+        let other = workriver_unit::new_id();
+        let sweep = |id: &str| MachineOrder::Sweep(ActionId("order:x".into()), SweepTarget::Processes(vec![]), id.into());
+
+        assert!(m.selected("r".into(), sweep(&other)).await.is_err());
+        assert!(m.selections.lock().unwrap().is_empty());
+        assert!(m.submit(sweep(&other)).await.is_err());
+        assert!(matches!(worker.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
+
+        m.selected("r".into(), sweep(m.id.as_str())).await.unwrap();
+        assert!(matches!(worker.try_recv(), Ok(MachineOrder::Sweep(_, _, id)) if id == m.id.as_str()));
+    }
+
+    #[test]
+    fn an_order_panic_ends_the_link_and_leaves_the_worker_for_the_next_order() {
+        let root = tempfile::tempdir().unwrap();
+        let m = machine(&root);
         let first = m.connected();
         let id = ActionId(format!("order:{}", workriver_unit::new_id()));
         m.sidecars.gate(sidecars::Gates {

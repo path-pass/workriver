@@ -21,13 +21,13 @@ pub enum Ask {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub enum Answer {
     Processes(Seen),
     Card { seen: Seen, files: Files },
     Load { samples: Vec<Sample>, error: Option<String> },
     Page { page: OutputPage },
-    Row { #[serde(deserialize_with = "Deserialize::deserialize")] row: Option<(At, Item)> },
+    Row { row: Option<(At, Item)> },
     Missing { unavailable: bool },
 }
 

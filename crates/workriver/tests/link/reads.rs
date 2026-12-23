@@ -100,8 +100,37 @@ fn answer(c: &Case, machine: &str, table: &str, request: &Value, result: Value) 
 }
 
 fn sample(number: u64) -> Value {
-    json!({"Ok":{"samples":[{"at":number,"cpu":null,"mem_used":1,"mem_total":number,
-        "swap_used":0,"swap_total":0,"disks":[]}],"error":null}})
+    json!({"Ok":{"Load":{"samples":[{"at":number,"cpu":null,"mem_used":1,"mem_total":number,
+        "swap_used":0,"swap_total":0,"disks":[]}],"error":null}}})
+}
+
+pub fn read_the_right_machine_bounds_unanswered_reads() {
+    let (c, server) = api();
+    let user = c.user_token();
+    let table = new_id();
+    let mut ws = bind(&c, &server, node::B, &table, &new_id(), json!([]));
+    let load = || Case::request(c.port, "GET", &format!("/api/machines/{}/load", node::B), &user, None);
+
+    // Wait for each question to reach the machine before abandoning its caller.
+    let mut first = None;
+    for _ in 0..16 {
+        let caller = load();
+        let question = read(&c, &mut ws);
+        assert_eq!(question["ask"], "Load");
+        first.get_or_insert(question["request"].clone());
+        drop(caller);
+    }
+    let (status, body) = Case::response(load());
+    assert_eq!(status, 503, "{body}");
+    assert_eq!(body["refused"]["code"], "machine.read_failed");
+    assert_eq!(c.http("GET", "/api/machines", &user, None).0, 200);
+
+    // An answer frees one place even when its caller has gone.
+    answer(&c, node::B, &table, &first.unwrap(), json!({"Err":"read failed"}));
+    let next = load();
+    let question = read(&c, &mut ws);
+    answer(&c, node::B, &table, &question["request"], sample(22));
+    assert_eq!(Case::response(next).1["samples"][0]["mem_total"], 22);
 }
 
 pub fn read_the_right_machine_binding() {
@@ -156,7 +185,7 @@ pub fn read_the_right_machine_binding() {
     assert!(!why.to_string().contains("private reason"));
     let empty = load(b);
     let id = read(&c,&mut there);
-    answer(&c,b,&tb,&id["request"],json!({"Ok":{"samples":[],"error":null}}));
+    answer(&c,b,&tb,&id["request"],json!({"Ok":{"Load":{"samples":[],"error":null}}}));
     assert_eq!(Case::response(empty).1["samples"],json!([]));
 
     // Each machine has pid 700. Each also has an orphan.
@@ -168,7 +197,7 @@ pub fn read_the_right_machine_binding() {
         let process = |pid:i32,start:i32,agent:&str| json!([{"boot":"boot","pid":pid,"start":start},
             {"agent":agent,"generation":1,"value":format!("{agent}/1/test")},"work"]);
         let seen = json!({"boot":"boot","procs":[process(700,born,worker.id.as_str()),process(701,3,&unknown)],"dirs":[],"incomplete":[]});
-        answer(&c,m,t,&id["request"],json!({"Ok":{"seen":seen,"files":[[worker.id,100*born],[unknown,5]]}}));
+        answer(&c,m,t,&id["request"],json!({"Ok":{"Card":{"seen":seen,"files":[[worker.id,100*born],[unknown,5]]}}}));
         let (code,list) = Case::response(s);
         assert_eq!(code,200,"{list}");
         let entries = &list["items"];
@@ -189,7 +218,7 @@ pub fn read_the_right_machine_binding() {
         let s = Case::request(c.port,"GET",&format!("/api/machines/{b}/processes"),token,None);
         let id = read(&c,&mut there);
         let seen = json!({"boot":"boot","procs":[],"dirs":[],"incomplete":[]});
-        answer(&c,b,&tb,&id["request"],json!({"Ok":{"seen":seen,"files":[[worker.id,100],[unknown,u64::MAX]]}}));
+        answer(&c,b,&tb,&id["request"],json!({"Ok":{"Card":{"seen":seen,"files":[[worker.id,100],[unknown,u64::MAX]]}}}));
         let (code,list) = Case::response(s);
         if token == &team {
             assert_eq!(code,200,"{list}");

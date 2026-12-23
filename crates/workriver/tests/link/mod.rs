@@ -1561,7 +1561,7 @@ pub fn processes_other_table() {
         let frame = down(&c, "processes request", End::Input, &mut ws);
         let request = frame["Processes"]["request"].as_str().unwrap();
         let seen = agents::Seen { boot: new_id(), procs: vec![], dirs: vec![], incomplete: vec![], owners: vec![] };
-        let answer = |table: &str| post(&c, "processes", node::A, table, json!({"request":request,"result":{"Ok":seen}}));
+        let answer = |table: &str| post(&c, "processes", node::A, table, json!({"request":request,"result":{"Ok":{"Processes":seen}}}));
         assert!(answer(&new_id()).starts_with("HTTP/1.1 401"));
         assert!(answer(&table).starts_with("HTTP/1.1 200"));
         drop(ws);
@@ -1826,7 +1826,7 @@ pub fn processes_retry(status: u16) {
             assert!(result.is_err());
         } else {
             assert_eq!(repeated, body);
-            assert_eq!(json!(result), body["result"]);
+            assert_eq!(body["result"], json!({"Ok":{"Processes":result.unwrap()}}));
         }
         Fixture.until("the machine finished posting the answer", End::Input, || {
             machine.check();
