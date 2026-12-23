@@ -1803,7 +1803,7 @@ struct Owner {
 
 impl Owner {
     fn new() -> Owner {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = workriver_sidecar::testing::output_dir();
         Owner { data: dir.path().join("data"), dir: Some(dir), missing: report }
     }
 }
