@@ -18,32 +18,38 @@ fn schema() -> Result<Schema> {
         tables: vec![
             Table {
                 name: "output_file",
-                columns: &["agent_id", "file", "no", "seq"],
-                key: &["agent_id", "file"],
+                columns: &["agent_id", "file", "generation", "seq"],
+                key: &["agent_id", "file", "generation"],
             },
             Table {
                 name: "output",
                 columns: &["agent_id", "file", "seq", "part", "generation", "turn", "kind", "at", "body", "item", "unreadable"],
-                key: &["agent_id", "file", "seq", "part"],
+                key: &["agent_id", "file", "generation", "seq", "part"],
             },
         ],
         step: |c| c.execute_batch("
             CREATE TABLE output_file(
-                agent_id TEXT NOT NULL, file TEXT NOT NULL, no INTEGER NOT NULL, seq INTEGER NOT NULL,
-                PRIMARY KEY(agent_id, file), UNIQUE(agent_id, no));
+                agent_id TEXT NOT NULL, file TEXT NOT NULL, generation INTEGER NOT NULL, seq INTEGER NOT NULL,
+                PRIMARY KEY(agent_id, file, generation));
             CREATE TABLE output(
                 agent_id TEXT NOT NULL, file TEXT NOT NULL, seq INTEGER NOT NULL, part INTEGER NOT NULL,
-                generation INTEGER, turn INTEGER, kind TEXT, at TEXT, body TEXT, item TEXT,
-                unreadable INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(agent_id, file, seq, part));
+                generation INTEGER NOT NULL, turn INTEGER, kind TEXT, at TEXT, body TEXT, item TEXT,
+                unreadable INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(agent_id, file, generation, seq, part));
             CREATE INDEX output_item ON output(agent_id, file, generation, item, seq) WHERE item IS NOT NULL;
         "),
     }])
 }
 
+struct Stop {
+    file: Option<String>,
+    generation: u32,
+    reason: String,
+}
+
 pub struct Output {
     writer: Mutex<Store>,
     read: ReadHandle,
-    stopped: Mutex<HashMap<String, String>>,
+    stopped: Mutex<HashMap<AgentId, Vec<Stop>>>,
     pub(crate) changed: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
     #[cfg(feature = "stand-in")]
     pub writer_times: std::sync::OnceLock<[std::sync::atomic::AtomicU64; 2]>,
@@ -111,25 +117,27 @@ impl Page {
     }
 }
 
-fn position(c: &Connection, agent: &str, file: &str) -> Result<Position> {
+fn position(c: &Connection, agent: &str, file: &str, generation: u32) -> Result<Position> {
     let stored = c.query_row(
         "SELECT f.seq, coalesce(sum(octet_length(o.body)), 0), count(o.part)
          FROM output_file f LEFT JOIN output o
-           ON o.agent_id=f.agent_id AND o.file=f.file AND o.seq=f.seq+1 AND o.part>0
-         WHERE f.agent_id=?1 AND f.file=?2 GROUP BY f.seq",
-        [agent, file], |r| Ok(Position { seq: r.get(0)?, bytes: r.get(1)?, parts: r.get(2)? })
+           ON o.agent_id=f.agent_id AND o.file=f.file AND o.generation=f.generation AND o.seq=f.seq+1 AND o.part>0
+         WHERE f.agent_id=?1 AND f.file=?2 AND f.generation=?3 GROUP BY f.seq",
+        params![agent, file, generation], |r| Ok(Position { seq: r.get(0)?, bytes: r.get(1)?, parts: r.get(2)? })
     ).optional()?;
     Ok(stored.unwrap_or_default())
 }
 
 fn current(c: &Connection, agent: &str) -> Result<Option<(String, u64)>> {
-    Ok(c.query_row("SELECT file, seq FROM output_file WHERE agent_id=?1 ORDER BY no DESC LIMIT 1",
+    Ok(c.query_row("SELECT file, max(seq) FROM output_file WHERE agent_id=?1 AND file=(
+            SELECT file FROM output_file WHERE agent_id=?1 ORDER BY generation DESC LIMIT 1)
+        GROUP BY file",
         [agent], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
 }
 
-fn body(c: &Connection, agent: &str, file: &str, seq: u64) -> Result<serde_json::Value> {
-    let mut stmt = c.prepare_cached("SELECT body FROM output WHERE agent_id=?1 AND file=?2 AND seq=?3 ORDER BY part")?;
-    let mut rows = stmt.query(params![agent, file, seq])?;
+fn body(c: &Connection, agent: &str, file: &str, generation: u32, seq: u64) -> Result<serde_json::Value> {
+    let mut stmt = c.prepare_cached("SELECT body FROM output WHERE agent_id=?1 AND file=?2 AND generation=?3 AND seq=?4 ORDER BY part")?;
+    let mut rows = stmt.query(params![agent, file, generation, seq])?;
     let mut text = String::new();
     while let Some(r) = rows.next()? {
         text.push_str(&r.get::<_, String>(0)?);
@@ -157,33 +165,42 @@ impl Output {
             file::Page::Before(s) => ("<", "DESC", s),
             file::Page::End => ("<=", "DESC", head),
         };
+        // Walk the primary key one start at a time. The bound of each range
+        // hides its unfinished row even if a later start passed that number.
+        let mut starts = tx.prepare(&format!(
+            "SELECT generation, seq FROM output_file WHERE agent_id=?1 AND file=?2 ORDER BY generation {order}"))?;
+        let mut starts = starts.query(params![agent, file])?;
         let mut stmt = tx.prepare(&format!(
-            "SELECT seq, generation, turn, kind, at, unreadable, sum(octet_length(body))
-             FROM output WHERE agent_id=?1 AND file=?2 AND seq<=?3 AND seq {cmp} ?4
+            "SELECT seq, turn, kind, at, unreadable, sum(octet_length(body))
+             FROM output WHERE agent_id=?1 AND file=?2 AND generation=?3 AND seq<=?4 AND seq {cmp} ?5
              GROUP BY seq ORDER BY seq {order}"))?;
-        let mut rows = stmt.query(params![agent, file, head, bound])?;
         let mut items = Vec::new();
         let mut bytes = 0;
         let mut through = match page { file::Page::After(s) => head.max(s), _ => 0 };
         let limit = limit.clamp(1, PAGE_ROWS);
-        while let Some(r) = rows.next()? {
-            let size = r.get::<_, Option<usize>>(6)?.unwrap_or(0);
-            if items.len() == limit || (size <= PAGE_BYTES && bytes + size > PAGE_BYTES) {
-                through = items.last().map(Item::seq).unwrap();
-                break
-            }
-            let seq = r.get(0)?;
-            if r.get(5)? {
-                items.push(Item::Unreadable { seq });
-                continue
-            }
-            let (generation, turn, kind, at) = (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?);
-            if size > PAGE_BYTES {
-                bytes += 64;
-                items.push(Item::Large { seq, generation, turn, kind, at, body: size, raw: 0 });
-            } else {
-                bytes += size;
-                items.push(Item::Row(file::Row { seq, generation, turn, kind, at, body: body(&tx, agent, &file, seq)?, raw: None }));
+        'starts: while let Some(start) = starts.next()? {
+            let generation: u32 = start.get(0)?;
+            let end: u64 = start.get(1)?;
+            let mut rows = stmt.query(params![agent, file, generation, end, bound])?;
+            while let Some(r) = rows.next()? {
+                let size = r.get::<_, Option<usize>>(5)?.unwrap_or(0);
+                if items.len() == limit || (size <= PAGE_BYTES && bytes + size > PAGE_BYTES) {
+                    through = items.last().map(Item::seq).unwrap();
+                    break 'starts
+                }
+                let seq = r.get(0)?;
+                if r.get(4)? {
+                    items.push(Item::Unreadable { seq });
+                    continue
+                }
+                let (turn, kind, at) = (r.get(1)?, r.get(2)?, r.get(3)?);
+                if size > PAGE_BYTES {
+                    bytes += 64;
+                    items.push(Item::Large { seq, generation, turn, kind, at, body: size, raw: 0 });
+                } else {
+                    bytes += size;
+                    items.push(Item::Row(file::Row { seq, generation, turn, kind, at, body: body(&tx, agent, &file, generation, seq)?, raw: None }));
+                }
             }
         }
         if !matches!(page, file::Page::After(_)) { items.reverse() }
@@ -198,11 +215,12 @@ impl Output {
         let agent = agent.as_str();
         let c = self.read.reader()?;
         let tx = c.unchecked_transaction()?;
-        let Some((file, head)) = current(&tx, agent)? else { return Ok(None) };
+        let Some((file, _)) = current(&tx, agent)? else { return Ok(None) };
+        let head = position(&tx, agent, &file, generation)?.seq;
         if seq > head { return Ok(None) }
         let header = |r: &rusqlite::Row<'_>| Ok((r.get(0)?, r.get(1)?, r.get(2)?));
         let whole = |(seq, turn, at), kind: &str| -> Result<_> {
-            Ok(file::Row { seq, generation, turn, at, kind: kind.into(), body: body(&tx, agent, &file, seq)?, raw: None })
+            Ok(file::Row { seq, generation, turn, at, kind: kind.into(), body: body(&tx, agent, &file, generation, seq)?, raw: None })
         };
         let found = tx.query_row("SELECT seq, turn, at FROM output
             WHERE agent_id=?1 AND file=?2 AND seq=?3 AND generation=?4 AND kind='request' ORDER BY part LIMIT 1",
@@ -260,34 +278,42 @@ impl Output {
         })
     }
 
-    pub(crate) fn stop(&self, agent: &AgentId, reason: String) {
-        let previous = self.stopped.lock().unwrap().insert(agent.to_string(), reason.clone());
-        if previous.as_ref() != Some(&reason) && let Some(notify) = self.changed.get() { notify() }
+    pub(crate) fn stop(&self, agent: &AgentId, file: Option<&str>, generation: u32, reason: String) {
+        let mut stopped = self.stopped.lock().unwrap();
+        let stops = stopped.entry(agent.clone()).or_default();
+        if stops.last().is_some_and(|s| s.generation == generation && s.file.as_deref() == file && s.reason == reason) {
+            return
+        }
+        stops.retain(|s| s.generation != generation || s.file.as_deref() != file);
+        stops.push(Stop { file: file.map(str::to_owned), generation, reason });
+        drop(stopped);
+        if let Some(notify) = self.changed.get() { notify() }
     }
 
     pub fn stopped(&self, agent: &AgentId) -> Option<String> {
-        self.stopped.lock().unwrap().get(agent.as_str()).cloned()
+        Some(self.stopped.lock().unwrap().get(agent)?.last()?.reason.clone())
     }
 
     /// One reader for the batch. A refused item has no lookup.
-    pub(crate) fn positions<'a>(&self, files: impl Iterator<Item=Option<(&'a AgentId,&'a str)>>)
+    pub(crate) fn positions<'a>(&self, files: impl Iterator<Item=Option<(&'a AgentId,&'a str,u32)>>)
         -> Result<Vec<Option<Position>>> {
         let reader = self.read.reader()?;
-        files.map(|pair| pair.map(|(a,f)| position(&reader,a.as_str(),f)).transpose()).collect()
+        files.map(|pair| pair.map(|(a,f,g)| position(&reader,a.as_str(),f,g)).transpose()).collect()
     }
 
-    pub fn position(&self, agent: &AgentId, file: &str) -> Result<Position> {
-        position(&self.read.reader()?, agent.as_str(), file)
+    pub fn position(&self, agent: &AgentId, file: &str, generation: u32) -> Result<Position> {
+        position(&self.read.reader()?, agent.as_str(), file, generation)
     }
 
     /// Return the committed position even on a replay or a gap. The source may
     /// have passed rows that are never sent, including a whole page of frames.
-    pub fn append(&self, agent: &AgentId, file: &str, page: &Page) -> Result<Position> {
-        self.append_page(agent, file, page, #[cfg(feature = "stand-in")] None)
+    pub fn append(&self, agent: &AgentId, file: &str, generation: u32, page: &Page) -> Result<Position> {
+        self.append_page(agent, file, generation, page, #[cfg(feature = "stand-in")] None)
     }
 
-    fn append_page(&self, agent: &AgentId, file: &str, page: &Page, #[cfg(feature = "stand-in")] commit_us: Option<&mut u128>) -> Result<Position> {
+    fn append_page(&self, agent: &AgentId, file: &str, generation: u32, page: &Page, #[cfg(feature = "stand-in")] commit_us: Option<&mut u128>) -> Result<Position> {
         let Page { after, through, offset, ref rows } = *page;
+        let id = agent;
         let agent = agent.as_str();
         #[cfg(feature = "stand-in")]
         let waiting = self.writer_times.get().map(|_| std::time::Instant::now());
@@ -295,13 +321,13 @@ impl Output {
         #[cfg(feature = "stand-in")]
         let times = waiting.map(|start| (start, std::time::Instant::now()));
         let ((stored, advanced), _) = writer.write(#[cfg(feature = "stand-in")] commit_us, |c| -> Result<_> {
-            let current = position(c, agent, file)?;
+            let current = position(c, agent, file, generation)?;
             if after != current.seq || offset != current.bytes {
                 return Ok((current, false));
             }
-            c.execute("INSERT INTO output_file(agent_id, file, no, seq)
-                VALUES (?1, ?2, (SELECT coalesce(max(no), 0)+1 FROM output_file WHERE agent_id=?1), ?3)
-                ON CONFLICT(agent_id, file) DO UPDATE SET seq=excluded.seq", params![agent, file, through])?;
+            c.execute("INSERT INTO output_file(agent_id, file, generation, seq)
+                VALUES (?1, ?2, ?3, ?4)
+                ON CONFLICT(agent_id, file, generation) DO UPDATE SET seq=excluded.seq", params![agent, file, generation, through])?;
             let mut stored = Position { seq: through, bytes: 0, parts: 0 };
             let mut insert = c.prepare("INSERT INTO output(agent_id, file, seq, part, generation, turn, kind, at, body, item)
                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)")?;
@@ -315,8 +341,8 @@ impl Output {
                         insert.execute(params![agent, file, seq, part, generation, turn, kind, at, body, item])?;
                     }
                     Row::Unreadable { seq } => {
-                        c.execute("INSERT INTO output(agent_id, file, seq, part, unreadable) VALUES (?1, ?2, ?3, 0, 1)",
-                            params![agent, file, seq])?;
+                        c.execute("INSERT INTO output(agent_id, file, generation, seq, part, unreadable) VALUES (?1, ?2, ?3, ?4, 0, 1)",
+                            params![agent, file, generation, seq])?;
                     }
                 }
             }
@@ -324,7 +350,13 @@ impl Output {
             self.held_at(false, agent, through);
             Ok((stored, through > after))
         })?;
-        if advanced { self.stopped.lock().unwrap().remove(agent); }
+        if advanced {
+            let mut stopped = self.stopped.lock().unwrap();
+            if let Some(stops) = stopped.get_mut(id) {
+                stops.retain(|s| s.generation != generation || s.file.as_deref().is_some_and(|f| f != file));
+                if stops.is_empty() { stopped.remove(id); }
+            }
+        }
         drop(writer);
         #[cfg(feature = "stand-in")]
         if let Some((start, acquired)) = times { self.measure_writer(start, acquired); }
@@ -371,9 +403,9 @@ mod tests {
         }).unwrap();
         let piece = "x".repeat(PAGE_BYTES);
         for seq in 1..=3 {
-            out.append(&a, "f", &Page::piece(seq - 1, 0, event(seq, 1, &piece)).unwrap()).unwrap();
+            out.append(&a, "f", 2, &Page::piece(seq - 1, 0, event(seq, 1, &piece)).unwrap()).unwrap();
             if seq < 3 {
-                out.append(&a, "f", &Page::rows(seq - 1, seq, piece.len(), vec![event(seq, 2, "字")]).unwrap()).unwrap();
+                out.append(&a, "f", 2, &Page::rows(seq - 1, seq, piece.len(), vec![event(seq, 2, "字")]).unwrap()).unwrap();
             }
         }
         // A fresh reader needs only the headers and indexes. Even one 4 MiB
@@ -391,7 +423,7 @@ mod tests {
         assert_eq!(page.items.len(), 2);
         assert!(page.items.iter().all(|i| matches!(i, Item::Large { body, .. } if *body == PAGE_BYTES + 3)));
         let listing = misses();
-        assert_eq!(position(&c, a.as_str(), "f").unwrap(), Position { seq: 2, bytes: PAGE_BYTES, parts: 1 });
+        assert_eq!(position(&c, a.as_str(), "f", 2).unwrap(), Position { seq: 2, bytes: PAGE_BYTES, parts: 1 });
         let resume = misses();
         // Check that the counter sees a real body read on this connection.
         c.query_row("SELECT body FROM output WHERE seq=1 AND part=1", [], |r| r.get::<_, String>(0)).unwrap();
@@ -400,7 +432,7 @@ mod tests {
     }
 
     #[test]
-    fn reopening_keeps_keys_settings_rows_and_file_order() {
+    fn reopening_keeps_keys_settings_rows_and_start_positions() {
         if crate::alone::in_parent() { return }
         let dir = tempfile::tempdir().unwrap();
         let a = AgentId::new();
@@ -409,12 +441,12 @@ mod tests {
             assert_flush_settings(c, false);
             Ok::<_, Error>(())
         }).unwrap();
-        assert_eq!(out.position(&a, "f").unwrap().seq, 0);
-        let tool = Row::Event { seq: 1, part: 1, generation: 5, turn: 6, kind: "tool".into(),
+        assert_eq!(out.position(&a, "f", 2).unwrap().seq, 0);
+        let tool = Row::Event { seq: 1, part: 1, generation: 2, turn: 6, kind: "tool".into(),
             at: "then".into(), body: r#"{"item":"x"}"#.into(), item: Some("x".into()) };
-        out.append(&a, "f", &rows(0, 1, vec![tool])).unwrap();
-        out.append(&a, "g", &rows(0, 1, vec![delta(1)])).unwrap();
-        out.append(&a, "f", &rows(1, 3, vec![delta(2)])).unwrap();
+        out.append(&a, "f", 2, &rows(0, 1, vec![tool])).unwrap();
+        out.append(&a, "g", 2, &rows(0, 1, vec![delta(1)])).unwrap();
+        out.append(&a, "f", 2, &rows(1, 3, vec![delta(2)])).unwrap();
         drop(out);
 
         let out = Output::open(dir.path()).unwrap();
@@ -426,13 +458,13 @@ mod tests {
         let c = out.read.reader().unwrap();
         let key = |table| c.query_row("SELECT group_concat(name, ',' ORDER BY pk) FROM pragma_table_info(?1) WHERE pk > 0",
             [table], |r| r.get::<_, String>(0)).unwrap();
-        assert_eq!(key("output"), "agent_id,file,seq,part");
-        assert_eq!(key("output_file"), "agent_id,file");
+        assert_eq!(key("output"), "agent_id,file,generation,seq,part");
+        assert_eq!(key("output_file"), "agent_id,file,generation");
         assert_eq!(count(&out), 3);
-        assert_eq!(out.position(&a, "f").unwrap().seq, 3);
-        assert_eq!(out.position(&a, "g").unwrap().seq, 1);
-        assert_eq!(c.query_row("SELECT group_concat(file, ',' ORDER BY no) FROM output_file", [], |r| r.get::<_, String>(0)).unwrap(), "f,g");
-        assert!(c.query_row("SELECT generation=5 AND turn=6 AND kind='tool' AND at='then' AND body=?1 AND item='x' AND unreadable=0
+        assert_eq!(out.position(&a, "f", 2).unwrap().seq, 3);
+        assert_eq!(out.position(&a, "g", 2).unwrap().seq, 1);
+        assert_eq!(c.query_row("SELECT group_concat(file, ',' ORDER BY file) FROM output_file", [], |r| r.get::<_, String>(0)).unwrap(), "f,g");
+        assert!(c.query_row("SELECT generation=2 AND turn=6 AND kind='tool' AND at='then' AND body=?1 AND item='x' AND unreadable=0
             FROM output WHERE file='f' AND seq=1 AND part=1", [r#"{"item":"x"}"#], |r| r.get::<_, bool>(0)).unwrap());
     }
 
@@ -442,7 +474,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let a = AgentId::new();
         let out = Output::fixture(dir.path()).unwrap();
-        out.append(&a, "f", &rows(0, 1, vec![delta(1)])).unwrap();
+        out.append(&a, "f", 2, &rows(0, 1, vec![delta(1)])).unwrap();
         // Only this writer sees the trigger. Fail after the first insert of the new page.
         out.writer.lock().unwrap().write(None, |c| {
             c.execute_batch("CREATE TEMP TRIGGER stop BEFORE INSERT ON output
@@ -450,11 +482,11 @@ mod tests {
                 BEGIN SELECT RAISE(ABORT, 'page interrupted'); END")?;
             Ok::<_, Error>(())
         }).unwrap();
-        let err = out.append(&a, "f", &rows(1, 3, vec![delta(2), delta(3)])).unwrap_err();
+        let err = out.append(&a, "f", 2, &rows(1, 3, vec![delta(2), delta(3)])).unwrap_err();
         assert!(err.to_string().contains("page interrupted"), "{err}");
         drop(out);
         let out = Output::fixture(dir.path()).unwrap();
-        assert_eq!(out.position(&a, "f").unwrap().seq, 1);
+        assert_eq!(out.position(&a, "f", 2).unwrap().seq, 1);
         assert_eq!(count(&out), 1);
     }
 
@@ -465,10 +497,10 @@ mod tests {
         let out = Output::fixture(dir.path()).unwrap();
         let mut c = out.read.reader().unwrap();
         let a = AgentId::new();
-        out.append(&a, "f", &rows(0, 1, vec![delta(1)])).unwrap();
-        assert_eq!(position(&c, a.as_str(), "f").unwrap().seq, 1);
+        out.append(&a, "f", 2, &rows(0, 1, vec![delta(1)])).unwrap();
+        assert_eq!(position(&c, a.as_str(), "f", 2).unwrap().seq, 1);
         c.authorizer(Some(|_: AuthContext<'_>| Authorization::Deny)).unwrap();
-        assert!(matches!(position(&c, a.as_str(), "f"), Err(Error::Sql(_))));
+        assert!(matches!(position(&c, a.as_str(), "f", 2), Err(Error::Sql(_))));
     }
 
     #[test]
@@ -512,15 +544,15 @@ mod tests {
         let a = AgentId::new();
         let first = Page::piece(0, 0, event(1, 1, "a")).unwrap();
         for _ in 0..2 {
-            assert_eq!(out.append(&a, "f", &first).unwrap().seq, 0);
+            assert_eq!(out.append(&a, "f", 2, &first).unwrap().seq, 0);
         }
-        assert_eq!(out.position(&a, "f").unwrap().seq, 0);
+        assert_eq!(out.position(&a, "f", 2).unwrap().seq, 0);
         assert_eq!(count(&out), 1);
         let last = Page::rows(0, 1, 1, vec![event(1, 2, "b")]).unwrap();
         for _ in 0..2 {
-            assert_eq!(out.append(&a, "f", &last).unwrap().seq, 1);
+            assert_eq!(out.append(&a, "f", 2, &last).unwrap().seq, 1);
         }
-        assert_eq!(out.position(&a, "f").unwrap().seq, 1);
+        assert_eq!(out.position(&a, "f", 2).unwrap().seq, 1);
         let c = out.read.reader().unwrap();
         assert_eq!(c.query_row("SELECT group_concat(body, '' ORDER BY part) FROM output", [], |r| r.get::<_, String>(0)).unwrap(), "ab");
     }
@@ -531,18 +563,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let a = AgentId::new();
         let out = Output::fixture(dir.path()).unwrap();
-        out.append(&a, "f", &Page::piece(0, 0, event(1, 1, "ab")).unwrap()).unwrap();
+        out.append(&a, "f", 2, &Page::piece(0, 0, event(1, 1, "ab")).unwrap()).unwrap();
         drop(out);
         let out = Output::fixture(dir.path()).unwrap();
-        let at = out.position(&a, "f").unwrap();
+        let at = out.position(&a, "f", 2).unwrap();
         assert_eq!(at, Position { seq: 0, bytes: 2, parts: 1 });
         // A sender cutting at "a" would offer "bc". Neither a replay nor a gap can advance.
         for offset in [1, 3] {
             let wrong = Page::rows(0, 1, offset, vec![event(1, 2, "bc")]).unwrap();
-            assert_eq!(out.append(&a, "f", &wrong).unwrap(), at);
+            assert_eq!(out.append(&a, "f", 2, &wrong).unwrap(), at);
         }
         let last = Page::rows(0, 1, at.bytes, vec![event(1, at.parts + 1, &"abc"[at.bytes..])]).unwrap();
-        assert_eq!(out.append(&a, "f", &last).unwrap(), Position { seq: 1, bytes: 0, parts: 0 });
+        assert_eq!(out.append(&a, "f", 2, &last).unwrap(), Position { seq: 1, bytes: 0, parts: 0 });
         let c = out.read.reader().unwrap();
         assert_eq!(c.query_row("SELECT group_concat(body, '' ORDER BY part) FROM output", [], |r| r.get::<_, String>(0)).unwrap(), "abc");
     }
@@ -553,11 +585,11 @@ mod tests {
         let out = Output::fixture(dir.path()).unwrap();
         let a = AgentId::new();
         let first = Page::piece(0, 0, event(1, 1, "字")).unwrap();
-        assert_eq!(out.append(&a, "f", &first).unwrap(), Position { seq: 0, bytes: 3, parts: 1 });
+        assert_eq!(out.append(&a, "f", 2, &first).unwrap(), Position { seq: 0, bytes: 3, parts: 1 });
         let second = Page::piece(0, 3, event(1, 2, "b")).unwrap();
-        out.append(&a, "f", &second).unwrap();
-        assert_eq!(out.append(&a, "f", &first).unwrap(), Position { seq: 0, bytes: 4, parts: 2 });
-        out.append(&a, "f", &Page::rows(0, 1, 4, vec![event(1, 3, "c")]).unwrap()).unwrap();
+        out.append(&a, "f", 2, &second).unwrap();
+        assert_eq!(out.append(&a, "f", 2, &first).unwrap(), Position { seq: 0, bytes: 4, parts: 2 });
+        out.append(&a, "f", 2, &Page::rows(0, 1, 4, vec![event(1, 3, "c")]).unwrap()).unwrap();
         let c = out.read.reader().unwrap();
         assert_eq!(c.query_row("SELECT group_concat(body, '' ORDER BY part) FROM output", [], |r| r.get::<_, String>(0)).unwrap(), "字bc");
     }
@@ -567,13 +599,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let out = Output::fixture(dir.path()).unwrap();
         let a = AgentId::new();
-        assert_eq!(out.append(&a, "f", &rows(0, 1, vec![delta(1)])).unwrap().seq, 1);
-        assert_eq!(out.append(&a, "f", &rows(0, 1, vec![delta(1)])).unwrap().seq, 1);
-        assert_eq!(out.append(&a, "f", &rows(2, 3, vec![delta(3)])).unwrap().seq, 1);
-        assert_eq!(out.position(&a, "f").unwrap().seq, 1);
+        assert_eq!(out.append(&a, "f", 2, &rows(0, 1, vec![delta(1)])).unwrap().seq, 1);
+        assert_eq!(out.append(&a, "f", 2, &rows(0, 1, vec![delta(1)])).unwrap().seq, 1);
+        assert_eq!(out.append(&a, "f", 2, &rows(2, 3, vec![delta(3)])).unwrap().seq, 1);
+        assert_eq!(out.position(&a, "f", 2).unwrap().seq, 1);
         assert_eq!(count(&out), 1);
-        assert_eq!(out.append(&a, "f", &rows(1, 2, vec![delta(2)])).unwrap().seq, 2);
-        assert_eq!(out.append(&a, "f", &rows(0, 1, vec![delta(1)])).unwrap().seq, 2);
+        assert_eq!(out.append(&a, "f", 2, &rows(1, 2, vec![delta(2)])).unwrap().seq, 2);
+        assert_eq!(out.append(&a, "f", 2, &rows(0, 1, vec![delta(1)])).unwrap().seq, 2);
         assert_eq!(count(&out), 2);
     }
 
@@ -582,17 +614,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let out = Output::fixture(dir.path()).unwrap();
         let a = AgentId::new();
-        assert_eq!(out.append(&a, "f", &rows(0, 0, vec![])).unwrap().seq, 0);
-        assert_eq!(out.append(&a, "f", &rows(0, 10, vec![])).unwrap().seq, 10);
+        assert_eq!(out.append(&a, "f", 2, &rows(0, 0, vec![])).unwrap().seq, 0);
+        assert_eq!(out.append(&a, "f", 2, &rows(0, 10, vec![])).unwrap().seq, 10);
         assert_eq!(count(&out), 0);
         let empty = out.page(&a, &Where::End, 1).unwrap();
         assert!(empty.items.is_empty() && empty.upto.seq == 10);
-        assert_eq!(out.append(&a, "f", &rows(10, 12, vec![Row::Unreadable { seq: 11 }, delta(12)])).unwrap().seq, 12);
-        assert_eq!(out.append(&a, "f", &rows(12, 13, vec![delta(13)])).unwrap().seq, 13);
-        assert_eq!(out.position(&a, "f").unwrap().seq, 13);
+        assert_eq!(out.append(&a, "f", 2, &rows(10, 12, vec![Row::Unreadable { seq: 11 }, delta(12)])).unwrap().seq, 12);
+        assert_eq!(out.append(&a, "f", 2, &rows(12, 13, vec![delta(13)])).unwrap().seq, 13);
+        assert_eq!(out.position(&a, "f", 2).unwrap().seq, 13);
         assert_eq!(count(&out), 3);
         // A trailing frame advances the cursor without leaving a page of nothing.
-        out.append(&a, "f", &rows(13, 14, vec![])).unwrap();
+        out.append(&a, "f", 2, &rows(13, 14, vec![])).unwrap();
         let page = out.page(&a, &Where::After(empty.upto), 3).unwrap();
         assert!(matches!(page.items[0], Item::Unreadable { seq: 11 }));
         assert_eq!((page.items.len(), page.newer, page.upto.seq), (3, None, 14));
@@ -651,7 +683,7 @@ mod cost {
                 }).collect::<Vec<_>>();
                 let page = if part == 0 { Page::rows(0, count as u64, 0, rows) } else { Page::piece(0, 0, rows.pop().unwrap()) }.unwrap();
                 let mut us = u128::MAX;
-                let pos = out.append_page(&AgentId::new(), "0123456789abcdef0123456789abcdef", &page, Some(&mut us)).unwrap();
+                let pos = out.append_page(&AgentId::new(), "0123456789abcdef0123456789abcdef", 1, &page, Some(&mut us)).unwrap();
                 assert_eq!((pos.seq, pos.bytes), if part == 0 { (count as u64, 0) } else { (0, bytes) });
                 assert_ne!(us, u128::MAX, "missing commit timing");
                 let (log, done) = wal(out.writer.lock().unwrap().measured_connection(), "NOOP");
@@ -726,9 +758,11 @@ mod cost {
             if !path.try_exists().unwrap() { continue }
             let id = AgentId::parse(dir.file_name().unwrap().to_str().unwrap()).unwrap();
             let db = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-            let (file, head): (String,u64) = db.query_row("SELECT value,(SELECT max(seq) FROM event) FROM meta WHERE key='file'", [], |r| Ok((r.get(0)?,r.get(1)?))).unwrap();
-            if out.position(&id, &file).unwrap().seq < head { crate::link::client::seed(&path, &id, &out).unwrap(); }
-            assert_eq!(out.position(&id, &file).unwrap().seq, head);
+            let (file, g, head): (String,u32,u64) = db.query_row(
+                "SELECT value,generation,seq FROM meta,event WHERE key='file' ORDER BY seq DESC LIMIT 1",
+                [], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+            if out.position(&id, &file, g).unwrap().seq < head { crate::link::client::seed(&path, &id, g, &out).unwrap(); }
+            assert_eq!(out.position(&id, &file, g).unwrap().seq, head);
             files += 1;
             source += size(&path) + size(&dir.join("output.sqlite-wal"));
         }

@@ -38,10 +38,10 @@ async function sample(page: Page, data: string, out: string, decline: boolean) {
     await signIn(page, t.d, { path: '/p/' + a.project + '/i/' + a.intent + '?perf=1' })
     await expect(page.locator('[data-conversation-list] [data-message]').last()).toBeVisible()
     const source = join(data, 'agents', a.id, 'output.sqlite')
-    const { head, file } = one(source, "SELECT (SELECT max(seq) FROM event) AS head,value AS file FROM meta WHERE key='file'")
+    const { head, file, generation: startNumber } = one(source, "SELECT seq AS head,value AS file,generation FROM meta,event WHERE key='file' ORDER BY seq DESC LIMIT 1")
     const previous = count ? heads.get(a.id)! - rows : Number(head)
     if (!count) {
-      const position = one(join(data, 'output.sqlite'), 'SELECT seq FROM output_file WHERE agent_id=? AND file=?', a.id, String(file))
+      const position = one(join(data, 'output.sqlite'), 'SELECT seq FROM output_file WHERE agent_id=? AND file=? AND generation=?', a.id, String(file), String(startNumber))
       if (!position || Number(position.seq) < previous) await t.until(([, k, id, n]) => k === 'copy' && id === a.id && Number(n) >= previous)
     }
     const calibration = mode === 'calibrate'
@@ -79,8 +79,8 @@ async function sample(page: Page, data: string, out: string, decline: boolean) {
         if (['waiting', 'begun'].includes(delivery.state)) continue
         expect(delivery).toMatchObject({ state: 'effect' })
         if (approval.state === 'pending') continue
-        expect(one(join(data, 'output.sqlite'), 'SELECT seq FROM output WHERE agent_id=? AND file=? AND seq=?',
-          a.id, String(file), String(row.request))).toBeUndefined()
+        expect(one(join(data, 'output.sqlite'), 'SELECT seq FROM output WHERE agent_id=? AND file=? AND generation=? AND seq=?',
+          a.id, String(file), String(row.generation), String(row.request))).toBeUndefined()
         writeFileSync(join(out, 'decline.json'), JSON.stringify({ ...approval, settings }))
         await writeFile(join(dir, 'resume'), 'go')
         await t.until(([, k]) => k === 'released')
@@ -98,7 +98,7 @@ async function sample(page: Page, data: string, out: string, decline: boolean) {
     if (kind === 'file') expect(raw.item.body.diff).toContain('approved.txt')
     for (const item of [raw.request, raw.item].filter(Boolean)) {
       const original = one(source, 'SELECT body,generation FROM event WHERE seq=?', String(item.seq))
-      const copy = one(join(data, 'output.sqlite'), 'SELECT body,generation FROM output WHERE agent_id=? AND file=? AND seq=?', a.id, String(file), String(item.seq))
+      const copy = one(join(data, 'output.sqlite'), 'SELECT body,generation FROM output WHERE agent_id=? AND file=? AND generation=? AND seq=?', a.id, String(file), String(generation), String(item.seq))
       expect(copy).toEqual(original)
       expect(JSON.parse(String(original.body))).toEqual(item.body)
     }

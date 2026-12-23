@@ -330,13 +330,18 @@ client allows that same bound plus 1 MiB for the receipt's other fields,
 including file names.
 
 The manager kept this client for M7. On `api.sock` alone, `POST /api/v1/output`
-usually takes the agent id and, for a query or page, the file identity (32 lower-case hex digits), never a path.
+takes `agent`, its positive start number `generation` and, for a query or
+page, the file identity (32 lower-case hex digits), never a path. A page
+contains only rows of that start. One mixed page is refused in full.
+The manager approved one pre-cutover format. A missing start number in a
+query, page, stop or comparison gives 400 with no progress or proof.
+There is no default start, migration or handshake change.
 A file without a page asks for the position. With a page it offers rows or one piece
 (services.md 8.1). On 2026-12-16 the manager chose the same rule for pieces
 as for pages. For either and for a query a complete 200 answer is a JSON object. `seq` is the committed
 position. `bytes` and `parts` count the bytes and pieces stored for the next
 row. The next piece, including a last piece sent alone in a page, gives
-`offset` equal to `bytes` and part number `parts + 1`. If the start differs
+`offset` equal to `bytes` and part number `parts + 1`. If the starting position differs
 the answer gives the current state without storing the piece.
 The sender reads the answer to EOF. A 4xx answer refuses the
 request. A 5xx answer (including 503), a broken exchange or an unreadable
@@ -357,46 +362,49 @@ the reason and reconnects after its usual backoff.
 A closed start's history is still accepted. A single request for another
 machine's agent is refused.
 
-**Comparing files on opening.** On 2026-12-17 and 18 the user chose to keep
+**Comparing starts.** On 2026-12-17 and 18 the user chose to keep
 the mark on the machine, have the machine send the heads in one request
 and the data service answer only the differences, and take the agents at
 work first. The user confirmed the plan («就先按现在的方案»). The manager
 accepted the review's following bounds and rules.
 
 After "opened", one query of the machine's record finds the starts still
-to check (data.md 6.3). Only this walk sends a request of the form
-`{"compare":[[agent,file,head],…]}` on the same route. Each batch has at
-most 500 files. A malformed item or more than 500 refuses the whole with
+to check (data.md 6.3). A new launch also queues the same agent's earlier
+unproved starts for comparison. Each walk sends
+`{"compare":[[agent,file,generation,head],…]}` on the same route.
+The head is the last row of that start alone, including frames. Each
+batch has at most 500 starts. A malformed item or more than 500 refuses the whole with
 400 and sets no stop. The same machine and table checks apply. In that
 read check each agent's ownership. The complete 200 answer is a list
 in request order, indexed from zero.
 
 - `[index,401]` for an unknown agent or one of another machine.
-- Nothing for a file whose stored `seq` is at least the head with no
+- Nothing for a start in that file whose stored `seq` is at least the head with no
   unfinished row. A power loss can leave the source shorter.
 - `[index,seq,bytes,parts]` otherwise, to start the next page directly.
 
-Only a complete answer counts. A 4xx for the batch refuses all its agents
-for this connection. A 401 item refuses just that agent. An unavailable
-batch of old files stays together in the old queue. After the usual
+Only a complete answer counts. A 4xx for the batch refuses all its starts
+for this connection. A 401 item refuses just that start. An unavailable
+batch of old starts stays together in the old queue. After the usual
 backoff the machine reads the heads again and compares them in one
 request. A retry of an old page also stays in that queue. Notices,
-page retries and retries for agents at work use the single-file question.
+page retries and retries for starts at work use the single-start question.
 
 On 2026-12-16 the user chose to see the reason at the end of the agent's
 output (services.md 8.1). After the machine, table and ownership checks,
 the data service keeps its own reason for refusing a file identity or page.
 If the machine cannot read the source, it sends one M7 request of its own
-in that turn, `{agent, stopped: "source"}`, with no file or page. The same
+in that turn, `{agent, generation, stopped: "source"}`, adding `file` when
+the identity is known. It sends no page. The same
 checks apply. The machine waits for 200 and `ok` on that turn so the next
 page cannot pass the report. The local error details stay in the machine log.
 
 On 2026-12-16 the manager decided that output never ends the machine link.
 The machine logs the agent and the reason. On unavailability it puts that
-agent back in the queue and asks for the position again after the link's
+start back in the queue and asks for the position again after the link's
 usual backoff (1 s, doubling to 30 s on consecutive failures). Other agents
 keep their turns. A new notice cannot shorten the pause, and none is needed
-to send again. A successful turn clears the wait. A refusal skips that agent
+to send again. A successful turn clears the wait. A refusal skips that start
 for the rest of the connection. If the query of starts fails, the machine
 logs the error and works from notices until the next connection's walk.
 A walk may find a file before the writer has committed its format or given
@@ -799,7 +807,7 @@ section lists the discrepancies the service can report.
 | What went back | What happens |
 |---|---|
 | A command arrives out of order or with a different mark at the position | The check at M6 in 3.3 applies. It cannot diagnose a rollback at opening |
-| An agent's file is older than what was stored from it | **Refused per agent, at its `hello`** (C2, the same one comparison; sidecar.md 3.5 has the numbers): the same file with a `head` below the position the data service has can only be a file that went back. The binding is refused and the reason is shown beside the agent: "this agent's file is older than what was stored from it". Without it the agent's next output, its `turn_ended` and a card it waits on would be dropped without a word until its numbers passed the old position. The way out: the user closes that agent and starts it again, which makes a new file; what the old file had to do is not done |
+| A sidecar's head is below the notice position for that same file and start | The binding is refused at `hello` and the reason appears beside the agent (sidecar.md 3.5). This checks notices. M7 never stops a later start because a previous start lost its tail. Restarting on the same machine can reuse the same file. |
 
 **The data service's files went back (decided 2026-12-12).** L1 checks starts
 and entries. On the first of the proofs below the data service stops
@@ -1448,7 +1456,7 @@ Section 12.1 gives the stage of each change. The rule for command numbers is in 
 | services.md 4.1, 6.2, section 9; permissions.md M1; delivery.md R6; page.md (the footer's words) | The stop on a proof that a machine is ahead: the list of the writes that stop and of those that stay, its line on the page and its ways out (7.3) |
 | services.md 5.1, section 9; data.md `machine`; page.md (needs you) | `heard_at` by 7.1; "needs you" as a read of it |
 | data.md section 1 (the files' settings) | `fullfsync` on macOS for the three files; `synchronous = FULL` for the main file (3.3) |
-| sidecar.md 3.5 | A `hello` of the same file with a `head` below the position is refused with its reason, where it "changes nothing" today (7.3) |
+| sidecar.md 3.5 | A `hello` of the same file and start with a `head` below the notice position is refused with its reason, where it "changes nothing" today (7.3) |
 | services.md 6.4; permissions.md R17, O6; page.md 14.1 and 21.2 rule 4 | A line's diff is read by the data service from the mirror |
 | permissions.md 7.2 | The list of lines given to a machine; the observation of a push; the fetch of a file |
 | README section 1, section 4, door 30; data.md 6.1 | "workriver runs no git" by 5.1's sentence |

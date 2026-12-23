@@ -308,7 +308,7 @@ therefore either prevents the sign-in or ends the session it made.
 | The start of its machine service that was last handled | S8; section 5.3 |
 | How far its kept commands are applied, by table and `seq`, with the last command's mark and outcome | S3, S8, section 7 (L3) |
 | Per agent, how far its sidecar's notices are applied: the file's identity and a `seq` | S3; sidecar.md 3.5, with one position per agent |
-| Per agent and file, how far its output is stored | S3, S8. Kept in the output file, beside the rows it guards |
+| Per agent, file and start, how far its output is stored | S3, S8. Kept in the output file, beside the rows it guards |
 | What is owed to the machine | No table: read from the rows each time (S4) |
 
 Which connection of a machine is the bound one is the process's own knowledge.
@@ -318,7 +318,7 @@ Which connection of a machine is the bound one is the process's own knowledge.
 | What the machine tells | Kind | Where it is first | How "not twice" is held |
 |---|---|---|---|
 | A sidecar's notices | Event | The agent's file, written by the sidecar | The notices' position, and the sidecar's own cursor |
-| The output: the rows of an agent's file, without `raw` | Event | The same file | The output's position |
+| The output: the rows of an agent's file, without `raw` | Event | The same file | The output position of that start |
 | An agent's command | Event | The machine's command table | The commands' position |
 | A sidecar's `hello`; **from the machine service itself, that a sidecar's connection to it ended** | Snapshot | Nowhere. It is of the WebSocket it came on, and ends with it | Never replayed |
 | **From the machine service itself: a start looked at** (running, ended or not known; while it launches, the time left). The harnesses found | Observation | Nowhere | Reporting it twice changes nothing. It names the agent and the start, and one for a start the row has left changes nothing (runtime.md 12.3) |
@@ -636,15 +636,18 @@ a lost refusal. A success never needs one.
 ### 8.1 Its path (U4, U5)
 
 1. The sidecar writes a row to the agent's file, as now.
-2. The machine service reads the file above the output's position with the reader that
-   exists (sidecar.md section 7) and sends pages: at most 500 rows or 4 MiB, never
+2. The machine service reads one start above its own position in the file
+   (sidecar.md section 7). The same snapshot gives its last row, including
+   frames. A page holds at most 500 rows or 4 MiB, never
    `raw`. A row larger than a page is sent in pieces by the reader's `part`; a row that
    cannot be read is sent as that; a page with no rows moves the position to the `seq`
    the read looked up to.
 3. M7 (machines.md 3.4) asks for the committed position first. A page names
    `after` and `through`. Every whole row lies in `(after, through]`. The limit
    counts body bytes, excluding the envelope. Before a large row, the sender
-   finishes the preceding rows and any skipped frames. Each piece ends between
+   finishes the preceding rows and any skipped frames. If the first row is
+   98, a normal page can go from 0 to 98. For a split row 98 an empty page
+   first advances from 0 to 97. Each piece ends between
    UTF-8 characters and travels alone. A non-final piece names `after` and the
    row at `after + 1`. Only the last travels as a page through that row.
    The data service commits each page or piece before answering. Only a complete
@@ -654,31 +657,37 @@ a lost refusal. A success never needs one.
    piece one above the count stored. This works even if the cut changes.
    A piece with a different starting offset gets the current position and
    prefix back without a write, just like a replayed page.
-4. Committing a later `seq` clears any stop for the agent and publishes `output`.
+4. Committing a later `seq` publishes `output` and clears only the reason
+   for this agent, file and start and any reason without a file for this
+   agent and start.
    The page reads after the position it has. A hello or head starts sending
    but announces nothing to the page. Neither does a rollback, replay, gap
    or unfinished row. An entire page of skipped frames advances the position.
 5. On 2026-12-16 the user chose one line at the end of that agent's output
    when the data service refuses a page or the machine cannot read the file.
-   The data service keeps the last reason per agent in memory and
+   The data service shows the last outstanding reason for that agent and
    publishes the same `output` notice on the first report or a change of reason. R13 reads
    carry the reason even when no new row arrived. A restart forgets it and
    the walk on reconnect reports the problem again if it remains. A temporary
    failure or a machine being offline adds no line.
 
-- **A row of output is named by its agent, its file and its `seq`** (S8). A file made
-  again has another identity and a `seq` that starts over; the data service notes each
-  file in the order it first receives a page from it. The manager left history
-  across files to L4. For now a reader sees the current file only. A row sent in pieces is stored as its pieces, the piece's number in the key (a whole row is piece 0); a row that cannot be read is stored as one marked row without a body **(designer)**.
+- **A row of output is named by agent, file, generation and `seq`** (S8).
+  A new file has another identity and can start at row 1. A new start in
+  the same file may reuse numbers lost after a power failure. Within the
+  current file, read each start's complete rows in order, assembling
+  pieces and looking up approvals only within that start. History across
+  files and changes to the page's cursors come later in L4.
 - The manager chose one background sender. On each connection it listens for
   new output before asking which launches may owe rows, including those
   whose sidecars never come back (data.md 6.3). It compares their heads
   in batches (machines.md 3.4). The hello names the agent, the file gives
-  its identity. A hello, a head, a disconnect or a child exit puts the agent
-  in the queue once. Taking its turn clears its place, so another head during
+  its identity. A hello, a head, a disconnect or a child exit queues that
+  start once. A spawn also puts the agent’s earlier unproved starts in the
+  old queue. A live sender for one start cannot hold up another start's
+  final page or proof. Taking its turn clears its place, so another head during
   the read or the answer can put it back. There is no periodic walk. On
   2026-12-16 the manager chose to retry an unavailable exchange for that
-  agent alone (machines.md 3.4). An approval may be waiting in the very
+  start alone (machines.md 3.4). An approval may be waiting in the very
   page that failed, with no new row to announce it again. The manager
   accepted the review's rule for the walk. An unavailable old batch
   retries as one batch. Both it and a retried old page stay in the old
@@ -692,7 +701,7 @@ a lost refusal. A success never needs one.
   A command can go during a page and pages can go while the command waits
   for its answer. Neither interrupts the other. There is no time bound.
 - The manager kept the order within output. Compare the children the machine
-  tracks first. Then give each ready agent at work one page or piece and
+  tracks first. Then give each ready start at work one page or piece and
   take one entry from the old queue. Repeat even if those at work keep
   writing. One page, one piece or one Compare batch of up to 500 starts
   counts as one output turn. During a pause of work writes, M6 waits and
@@ -930,7 +939,7 @@ upgrade between machines go.
 **One-way doors**, to be right before they are built: one writer, with no `owner` and no
 key that holds it (S1); the machine service decides nothing (S2); the shape of
 `/api/v1/` once main is cut over (U13); a command is a row with a number before it is
-sent (S3); a row of output is named by agent, file and `seq` (S8); every joined machine
+sent (S3); a row of output is named by agent, file, generation and `seq` (S8); every joined machine
 is an administrator of the data (U9); no command line is the user (U7).
 
 **Open, and whose it is:**

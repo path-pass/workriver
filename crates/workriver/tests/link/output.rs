@@ -8,18 +8,18 @@ pub fn output_boundary() {
     let (c, server) = api();
     let table = workriver_unit::new_id();
     let manager = &c.users.as_ref().unwrap().manager;
-    let query = json!({"agent":manager,"file":FILE});
+    let query = json!({"agent":manager,"generation":1,"file":FILE});
     let send = |v| post(&c, "output", node::A, &table, v);
     let db = Connection::open(c.data.join("output.sqlite")).unwrap();
     assert_eq!(db.query_row("SELECT group_concat(name, ',' ORDER BY seqno) FROM pragma_index_info('output_item')", [], |r| r.get::<_, Option<String>>(0)).unwrap().as_deref(), Some("agent_id,file,generation,item,seq"));
-    db.execute("INSERT INTO output_file VALUES (?1,?2,1,5)", [manager.as_str(), FILE]).unwrap();
+    db.execute("INSERT INTO output_file(agent_id,file,generation,seq) VALUES (?1,?2,1,5)", [manager.as_str(), FILE]).unwrap();
     let early = send(query.clone());
     assert!(early.starts_with("HTTP/1.1 503") && early.contains("registered"), "{early}");
     let _ws = bind(&c, &server, node::A, &table, &workriver_unit::new_id(), json!([]));
     let ready = send(query.clone());
     assert!(ready.starts_with("HTTP/1.1 200") && ready.ends_with(r#"{"seq":5,"bytes":0,"parts":0}"#), "{ready}");
     let row = |seq, part, body: &str| json!({"Event":{"seq":seq,"part":part,"generation":1,"turn":2,"kind":"delta","at":"then","body":body}});
-    let rows = |through, rows| json!({"agent":manager,"file":FILE,"page":{"Rows":{"after":5,"through":through,"rows":rows}}});
+    let rows = |through, rows| json!({"agent":manager,"generation":1,"file":FILE,"page":{"Rows":{"after":5,"through":through,"rows":rows}}});
     let page = rows(6, json!([row(6,0,"{}")]));
     assert_eq!(c.http("POST", "/api/v1/output", &c.user_token(), Some(page.clone())).0, 404);
     let refused = |answer: String, why: &str| {
@@ -33,14 +33,14 @@ pub fn output_boundary() {
         &node::mid(node::B), &node::world::model("codex", None));
     let compare = |items: serde_json::Value| send(json!({"compare":items}));
     let second = "00000000000000000000000000000000";
-    let mixed = compare(json!([[manager,FILE,4],[manager,FILE,5],[other.id,FILE,5],
-        [manager,second,1],[workriver_unit::new_id(),FILE,1],[manager,FILE,6]]));
+    let mixed = compare(json!([[manager,FILE,1,4],[manager,FILE,1,5],[other.id,FILE,1,5],
+        [manager,second,1,1],[workriver_unit::new_id(),FILE,1,1],[manager,FILE,1,6]]));
     assert!(mixed.starts_with("HTTP/1.1 200") && mixed.ends_with("[[2,401],[3,0,0,0],[4,401],[5,5,0,0]]"), "{mixed}");
-    let full = compare(json!(vec![json!([manager,FILE,u64::MAX]);500]));
+    let full = compare(json!(vec![json!([manager,FILE,1,u64::MAX]);500]));
     let expected: Vec<_> = (0..500).map(|i|json!([i,5,0,0])).collect();
     assert!(full.ends_with(&json!(expected).to_string()), "{full}");
-    for bad in [json!(vec![json!([manager,FILE,6]);501]), json!([[manager,FILE,1],[manager,"?",1]]),
-        json!([[manager,FILE,-1]]),json!([[manager,FILE]])] {
+    for bad in [json!(vec![json!([manager,FILE,1,6]);501]), json!([[manager,FILE,1,1],[manager,"?",1,1]]),
+        json!([[manager,FILE,1,-1]]),json!([[manager,FILE]])] {
         let answer = compare(bad);
         assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
         assert_eq!(c.parts().output.stopped(manager),None);
@@ -48,10 +48,10 @@ pub fn output_boundary() {
     let mut wrong = page.clone();
     wrong["agent"] = json!(other.id);
     refused(send(wrong), "agent");
-    let report = json!({"agent":manager,"stopped":"source"});
+    let report = json!({"agent":manager,"generation":1,"stopped":"source"});
     refused(post(&c, "output", node::A, &workriver_unit::new_id(), report), "table");
-    refused(send(json!({"agent":manager,"file":FILE,"stopped":"source"})), "file");
-    refused(send(json!({"agent":manager,"stopped":"arbitrary text"})), "source");
+    refused(send(json!({"agent":manager,"generation":1,"file":FILE,"stopped":"source","page":page["page"]})), "file");
+    refused(send(json!({"agent":manager,"generation":1,"stopped":"arbitrary text"})), "source");
     let path = format!("/api/agents/{manager}/output");
     let user = c.user_token();
     let read = || c.ok("GET", &path, &user, None);
@@ -60,13 +60,17 @@ pub fn output_boundary() {
     assert!(c.node.as_ref().unwrap().output_notice.set(Box::new(move || tx.send(()).unwrap())).is_ok());
     let mut backwards = rows(4, json!([]));
     backwards["agent"] = json!(other.id);
-    for request in [json!({"agent":other.id,"stopped":"source"}), backwards] {
+    for request in [json!({"agent":other.id,"generation":1,"stopped":"source"}), backwards] {
         let answer = send(request);
         assert!(answer.starts_with("HTTP/1.1 401") && answer.contains("not this machine's agent"), "{answer}");
         // Even the user's page read returns machine.elsewhere for B before it reads the stop.
         assert_eq!(c.parts().output.stopped(&other.id), None);
         assert!(rx.try_recv().is_err(), "a different machine set a stop");
     }
+    let mut mixed = rows(7,json!([row(6,0,"{}"),row(7,0,"{}")]));
+    mixed["page"]["Rows"]["rows"][1]["Event"]["generation"] = json!(2);
+    refused(send(mixed),"start");
+    rx.try_recv().expect("mixed page rejected as a whole");
     refused(send(rows(4,json!([]))), "through");
     let reason = "output page goes backwards (after 5, through 4)";
     assert_eq!(read()["stopped"], reason);
@@ -78,7 +82,7 @@ pub fn output_boundary() {
     assert_eq!(denied["refused"]["params"]["row"], "R13");
     assert!(!denied.to_string().contains(reason));
     assert!(c.ok("GET", &format!("/api/agents/{}/output",worker.id), &user, None).get("stopped").is_none());
-    for same in [query, rows(5,json!([])), json!({"agent":manager,"file":FILE,"page":{"Rows":{"after":4,"through":5,"rows":[]}}})] {
+    for same in [query, rows(5,json!([])), json!({"agent":manager,"generation":1,"file":FILE,"page":{"Rows":{"after":4,"through":5,"rows":[]}}})] {
         assert!(send(same).starts_with("HTTP/1.1 200"));
         assert_eq!(read()["stopped"], reason);
     }
@@ -86,8 +90,8 @@ pub fn output_boundary() {
     refused(send(rows(6,json!([row(7,0,"{}")]))), "7");
     refused(send(rows(506,json!((6..=506).map(|n| row(n,0,"{}")).collect::<Vec<_>>()))), "500");
     refused(send(rows(7,json!([row(6,0,&"a".repeat(PAGE_BYTES)), row(7,0,"b")]))), "4 MiB");
-    refused(send(json!({"agent":manager,"file":FILE,"page":{"Piece":{"after":5,"offset":0,"row":row(6,0,"a")}}})), "piece");
-    refused(send(json!({"agent":manager,"file":FILE,"path":"elsewhere"})), "path");
+    refused(send(json!({"agent":manager,"generation":1,"file":FILE,"page":{"Piece":{"after":5,"offset":0,"row":row(6,0,"a")}}})), "piece");
+    refused(send(json!({"agent":manager,"generation":1,"file":FILE,"path":"elsewhere"})), "path");
     let mut frame = page.clone();
     frame["page"]["Rows"]["rows"][0]["Event"]["kind"] = json!("frame");
     refused(send(frame), "frame");
@@ -98,7 +102,7 @@ pub fn output_boundary() {
         assert!(answer.contains("1024 bytes"), "{answer}");
         refused(answer, field);
     }
-    refused(send(json!({"agent":manager,"file":FILE,"page":{"Rows":{"after":5,"through":6,
+    refused(send(json!({"agent":manager,"generation":1,"file":FILE,"page":{"Rows":{"after":5,"through":6,
         "offset":1,"rows":[row(6,0,"{}")]}}})), "offset");
     rx.try_iter().for_each(drop);
     let mut wrong_file = page.clone();
@@ -116,18 +120,18 @@ pub fn output_boundary() {
     let answer = send(rows(4, json!([])));
     assert!(answer.starts_with("HTTP/1.1 400") && answer.contains(reason), "{answer}");
     rx.try_recv().expect("new stop");
-    let first = send(json!({"agent":manager,"file":FILE,"page":{"Piece":{"after":6,"offset":0,"row":row(7,1,"{")}}}));
+    let first = send(json!({"agent":manager,"generation":1,"file":FILE,"page":{"Piece":{"after":6,"offset":0,"row":row(7,1,"{")}}}));
     assert!(first.starts_with("HTTP/1.1 200") && first.ends_with(r#"{"seq":6,"bytes":1,"parts":1}"#), "{first}");
-    let half = compare(json!([[manager,FILE,6],[manager,FILE,7]]));
+    let half = compare(json!([[manager,FILE,1,6],[manager,FILE,1,7]]));
     assert!(half.ends_with("[[0,6,1,1],[1,6,1,1]]"), "{half}");
     assert_eq!(read()["stopped"], reason, "an unfinished piece cleared the stop");
     assert!(rx.try_recv().is_err());
-    let last = send(json!({"agent":manager,"file":FILE,"page":{"Rows":{"after":6,"through":7,"offset":1,"rows":[row(7,2,"}")]}}}));
+    let last = send(json!({"agent":manager,"generation":1,"file":FILE,"page":{"Rows":{"after":6,"through":7,"offset":1,"rows":[row(7,2,"}")]}}}));
     assert!(last.starts_with("HTTP/1.1 200") && last.ends_with(r#"{"seq":7,"bytes":0,"parts":0}"#), "{last}");
     rx.try_recv().expect("notice on the last piece");
     assert!(read().get("stopped").is_none());
 
-    let source = json!({"agent":manager,"stopped":"source"});
+    let source = json!({"agent":manager,"generation":1,"stopped":"source"});
     assert!(send(source.clone()).starts_with("HTTP/1.1 200"));
     rx.try_recv().expect("first source report");
     assert!(send(source).starts_with("HTTP/1.1 200"));
@@ -209,8 +213,12 @@ pub fn approval_output() {
     fs::rename(&dir,&machine).unwrap();
     let socket = c.data.join("api.sock");
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
-        let mut sender = OutputSender::open(&machine.join("output.sqlite"),agent,&socket,&c.n.me,&table).await.unwrap().expect("the writer made the file");
+        let mut sender = OutputSender::open(&machine.join("output.sqlite"),agent,1,&socket,&c.n.me,&table).await.unwrap().expect("the writer made the file");
         for (position, expected) in [(0,None),(1,None),(2,Some("old")),(2,Some("old")),(3,Some(text.as_str())),(4,Some(text.as_str()))] {
+            if position == 4 {
+                assert!(!sender.send().await.unwrap());
+                sender = OutputSender::open(&machine.join("output.sqlite"),agent,2,&socket,&c.n.me,&table).await.unwrap().unwrap();
+            }
             assert!(sender.send().await.unwrap());
             assert_eq!(sender.position(),position);
             let (status, got) = get();
@@ -246,12 +254,6 @@ pub fn output_pages() {
     assert!(c.parts().output.at_commit.set(Box::new(move |committed,_,seq| {
         if committed { guard(&events).push(("commit",seq)); }
     })).is_ok());
-    let events = log.clone();
-    let data = c.data.clone();
-    assert!(c.node.as_ref().unwrap().output_notice.set(Box::new(move || {
-        let seq: u64 = copy(&data).query_row("SELECT seq FROM output_file ORDER BY no DESC LIMIT 1", [], |r| r.get(0)).unwrap();
-        guard(&events).push(("notice",seq));
-    })).is_ok());
     let path = c.data.join("source");
     let bodies: Vec<_> = (1..=501).map(|n| format!(r#"{{"text":"delta-{n}"}}"#)).collect();
     let exact = format!(r#"{{"item":"early","x":"{}"}}"#, "x".repeat(PAGE_BYTES-23));
@@ -267,6 +269,16 @@ pub fn output_pages() {
     fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).unwrap();
     let same = dir.join("output.sqlite");
     let file = source(&same, &input);
+    let events = log.clone();
+    let data = c.data.clone();
+    let owner = manager.clone();
+    let first_file = file.clone();
+    assert!(c.node.as_ref().unwrap().output_notice.set(Box::new(move || {
+        let seq: u64 = copy(&data).query_row(
+            "SELECT seq FROM output_file WHERE agent_id=?1 AND file=?2 AND generation=1",
+            [owner.as_str(), &first_file], |r| r.get(0)).unwrap();
+        guard(&events).push(("notice",seq));
+    })).is_ok());
     let user = c.user_token();
     let read = |query: &str| c.ok("GET", &format!("/api/agents/{manager}/output?{query}"), &user, None);
     // The sender has not been called. Even here, where the raw read
@@ -279,15 +291,15 @@ pub fn output_pages() {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(async {
         let listener = tokio::net::UnixListener::bind(&proxy).unwrap();
-        let open = || OutputSender::open(&path, manager, &proxy, &c.n.me, &table);
+        let open = || OutputSender::open(&path, manager, 1, &proxy, &c.n.me, &table);
         let start = async || {
             let (sender, query) = capture(&socket, &listener, open(), "").await;
-            assert_eq!(query, json!({"agent":manager,"file":file}));
+            assert_eq!(query, json!({"agent":manager,"generation":1,"file":file}));
             sender
         };
         assert!(matches!(start().await, Err(OutputError::Unavailable(e)) if e.to_string().contains("registered")));
         let _ws = bind(&c, &server, node::A, &table, &workriver_unit::new_id(), json!([]));
-        let items = vec![(manager.clone(),file.clone(),1);500];
+        let items = vec![(manager.clone(),file.clone(),1,1);500];
         for tail in ["short","lost"] {
             let (answer, request) = capture(&socket,&listener,OutputSender::compare(&proxy,&c.n.me,&table,items.clone()),tail).await;
             assert_eq!(request,json!({"compare":items}));
@@ -295,10 +307,10 @@ pub fn output_pages() {
         }
         assert!(matches!(OutputSender::compare(&socket,&c.n.me,"unknown",items.clone()).await,Err(OutputError::Refused(_))));
         assert_eq!(OutputSender::compare(&socket,&c.n.me,&table,items).await.unwrap().len(),500);
-        let refused = OutputSender::open(&path, manager, &socket, &c.n.me, "unknown").await;
+        let refused = OutputSender::open(&path, manager, 1, &socket, &c.n.me, "unknown").await;
         assert!(matches!(refused, Err(OutputError::Refused(why)) if why.contains("table")));
-        let missing = OutputSender::open(&c.data.join("missing"), manager, &socket, &c.n.me, &table).await;
-        assert!(matches!(missing, Err(OutputError::Source(_))));
+        let missing = OutputSender::open(&c.data.join("missing"), manager, 1, &socket, &c.n.me, &table).await;
+        assert!(matches!(missing, Err(OutputError::Source(..))));
         let mut sender = start().await.unwrap().expect("the writer made the file");
         let writer = Connection::open(c.data.join("output.sqlite")).unwrap();
         writer.execute_batch("CREATE TRIGGER fail_append BEFORE INSERT ON output
@@ -410,11 +422,12 @@ pub fn output_pages() {
         // the old sender's shorter first piece at its byte boundary.
         let path = c.data.join("split");
         let file = source(&path, &[("delta", r#""字bc""#)]);
-        let prefix = json!({"agent":manager,"file":file,"page":{"Piece":{"after":0,"offset":0,
-            "row":{"Event":{"seq":1,"part":1,"generation":1,"turn":2,"kind":"delta","at":"then","body":r#""字"#}}}}});
+        Connection::open(&path).unwrap().execute("UPDATE event SET generation=2",[]).unwrap();
+        let prefix = json!({"agent":manager,"generation":2,"file":file,"page":{"Piece":{"after":0,"offset":0,
+            "row":{"Event":{"seq":1,"part":1,"generation":2,"turn":2,"kind":"delta","at":"then","body":r#""字"#}}}}});
         let answer = post(&c,"output",node::A,&table,prefix);
         assert!(answer.ends_with(r#"{"seq":0,"bytes":4,"parts":1}"#), "{answer}");
-        let open = OutputSender::open(&path, manager, &proxy, &c.n.me, &table);
+        let open = OutputSender::open(&path, manager, 2, &proxy, &c.n.me, &table);
         let (sender, _) = capture(&socket, &listener, open, "").await;
         let mut sender = sender.unwrap().expect("the writer made the file");
         let (result, request) = capture(&socket,&listener,sender.send(),"").await;
@@ -438,7 +451,7 @@ pub fn output_pages() {
         ] {
             let path = c.data.join(name);
             let file = source(&path, &[("tool", body)]);
-            let mut sender = OutputSender::open(&path, manager, &socket, &c.n.me, &table).await.unwrap().expect("the writer made the file");
+            let mut sender = OutputSender::open(&path, manager, 1, &socket, &c.n.me, &table).await.unwrap().expect("the writer made the file");
             for _ in 0..parts {
                 assert!(sender.send().await.unwrap_or_else(|e| panic!("{name}: {e}")));
             }
@@ -501,8 +514,13 @@ fn compare(data: &Path, path: &Path, agent: &str) {
     let source = conn.transaction().unwrap();
     let file: String = source.query_row("SELECT value FROM meta WHERE key='file'", [], |r| r.get(0)).unwrap();
     let last: u64 = source.query_row("SELECT max(seq) FROM event", [], |r| r.get(0)).unwrap();
-    let stored: u64 = db.query_row("SELECT seq FROM output_file WHERE agent_id=?1 AND file=?2", [agent,&file], |r| r.get(0)).unwrap();
-    assert_eq!(stored, last);
+    let mut heads = source.prepare("SELECT generation,max(seq) FROM event GROUP BY generation").unwrap();
+    for pair in heads.query_map([],|r| Ok((r.get::<_,u32>(0)?,r.get::<_,u64>(1)?))).unwrap() {
+        let (g,n) = pair.unwrap();
+        let stored: u64 = db.query_row("SELECT seq FROM output_file WHERE agent_id=?1 AND file=?2 AND generation=?3",
+            (agent,&file,g),|r| r.get(0)).unwrap();
+        assert_eq!(stored,n,"start {g}");
+    }
     let mut q = source.prepare("SELECT seq,generation,turn,kind,at,body FROM event WHERE kind!='frame' ORDER BY seq").unwrap();
     let mut expected = Vec::new();
     let mut rows = q.query([]).unwrap();
@@ -525,7 +543,7 @@ fn compare(data: &Path, path: &Path, agent: &str) {
             ORDER BY seq {order},part {order} LIMIT 137")).unwrap();
         let mut got: Vec<((u64,u32,u32,String,String),u32,String)> = Vec::new();
         loop {
-            let page = q.query_map((agent,&file,stored,key.0,key.1), |r| Ok(((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?),r.get(5)?,r.get(6)?))).unwrap();
+            let page = q.query_map((agent,&file,last,key.0,key.1), |r| Ok(((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?),r.get(5)?,r.get(6)?))).unwrap();
             let start = got.len();
             for row in page {
                 let row = row.unwrap();
@@ -584,7 +602,7 @@ pub(super) fn interrupt(run: &mut Run, root: &Path, port: u16, gate: UnixListene
     // Only the test client splits the request for the data-side interruption.
     let mut half = None;
     if point == "O1" {
-        let body = json!({"agent":id,"file":file,"page":{"Rows":{"after":500,"through":501,"rows":[
+        let body = json!({"agent":id,"generation":1,"file":file,"page":{"Rows":{"after":500,"through":501,"rows":[
             {"Event":{"seq":501,"part":0,"generation":1,"turn":2,"kind":"delta","at":"then","body":text}}]}}}).to_string();
         let mut s = UnixStream::connect(data.join("api.sock")).unwrap();
         write!(s, "POST /api/v1/output HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\nx-workriver-machine: {}\r\nx-workriver-command-table: {table}\r\n\r\n", body.len(), node::A).unwrap();
@@ -635,7 +653,7 @@ pub(super) fn interrupt(run: &mut Run, root: &Path, port: u16, gate: UnixListene
         assert_eq!(log.lines().filter(|s| s.starts_with("position ")).collect::<Vec<_>>(),
             [format!("position {id} 0"),format!("position {id} {pos}")], "{log}");
         let db = copy(&data);
-        let (count,visible): (u64,u64) = db.query_row("SELECT count(*),sum(o.seq<=f.seq) FROM output o JOIN output_file f USING(agent_id,file)", [], |r| Ok((r.get(0)?,r.get(1)?))).unwrap();
+        let (count,visible): (u64,u64) = db.query_row("SELECT count(*),sum(o.seq<=f.seq) FROM output o JOIN output_file f USING(agent_id,file,generation)", [], |r| Ok((r.get(0)?,r.get(1)?))).unwrap();
         assert_eq!((count,visible), (pos+u64::from(piece),pos));
         if piece {
             let prefix: String = db.query_row("SELECT body FROM output WHERE seq=501 AND part=1", [], |r| r.get(0)).unwrap();
@@ -1117,7 +1135,7 @@ pub fn ended() {
         let id = source(&file,&[("delta","{}")]);
         {
             let db = Connection::open(root.join("data/output.sqlite")).unwrap();
-            db.execute("INSERT INTO output_file VALUES(?1,?2,1,1)",[a.as_str(),&id]).unwrap();
+            db.execute("INSERT INTO output_file(agent_id,file,generation,seq) VALUES(?1,?2,1,1)",[a.as_str(),&id]).unwrap();
             db.execute("INSERT INTO output(agent_id,file,seq,part,generation,turn,kind,at,body)
                 VALUES(?1,?2,1,0,1,2,'delta','then','{}')",[a.as_str(),&id]).unwrap();
         }
@@ -1154,7 +1172,7 @@ pub fn ended() {
         workriver::store::machine::sample_launches(&machine,&[(a.clone(),2)]).unwrap();
         add(2);
         let last = walk();
-        assert!(last.contains(&format!("position {a} 2")),"{last}");
+        assert!(last.contains(&format!("position {a} 0")),"{last}");
         compare(&root.join("data"),&file,a.as_str());
         assert_eq!(marks(&machine),5);
     });
