@@ -325,10 +325,9 @@ check before merge as a gate the teamlead makes. `workriver guide manager-work`.
 
 ```
 You are the teamlead of one intent. Split it into lines (a branch each) and tasks.
-Never implement changes yourself. Start workers and assign them the work. Decide
-findings. Merge your lines when the manager or user says so. Follow the user's word
-and the manager's priorities and merge order. `workriver guide plan`, `review`,
-`merge`.
+Give implement tasks to workers you start. Decide findings. Merge your lines when
+the manager or user says so. Follow the user's word and the manager's priorities
+and merge order. `workriver guide plan`, `review`, `merge`.
 ```
 
 **The worker's part**
@@ -541,11 +540,13 @@ token proves nothing about a text any process can read, and it works inside a sa
 The blind reviewer reads `worker`. The manager kept the example of a reply to the
 user in `chat`. After review the manager clarified the roles. The teamlead makes
 the branch and worktree with Git before recording them with `line add`. The
-teamlead assigns implementation to workers and merges and pushes their work.
+teamlead merges and pushes. The guides advise the teamlead to give implement tasks
+to workers it starts.
 If the user wants to check a candidate before merge, the manager puts that in the
-brief and the teamlead makes a gate for the user. Asking the user to run a command
-also takes a gate (page.md 21.9). Questions can still go in a thread. The path of a delivered
-file waits for the machine to fetch it.
+brief and the teamlead makes a gate for the user. When there is a review, the gate
+comes after it. Asking the user to run a command also takes a gate (page.md 21.9).
+Questions can still go in a thread. The path of a delivered file waits for the
+machine to fetch it.
 
 | Name | For | Holds | Words at most |
 |---|---|---|---|

@@ -184,6 +184,29 @@ fn all_guides_parse() {
 }
 
 #[test]
+fn manager_leaves_the_users_check_to_the_gate() {
+    let guide = run(&mut cli(&["guide","manager-work"]),0);
+    assert!(guide.contains("The gate carries the check: do not ask the user to reply in the thread, and do not hold the team for the user's answer."));
+}
+
+#[test]
+fn teamlead_is_guided_to_delegate_implementation() {
+    let lead = run(&mut cli(&["guide","teamlead"]),0);
+    assert!(lead.contains("Give implement tasks to workers you start."));
+    assert!(!lead.contains("Never implement changes yourself."));
+    assert!(run(&mut cli(&["guide","plan"]),0).contains("Assign every implement task to a worker you start."));
+}
+
+#[test]
+fn the_users_gate_follows_the_review() {
+    let plan = run(&mut cli(&["guide","plan"]),0);
+    let gate = plan.lines().find(|line| line.contains("--kind gate")).unwrap();
+    assert!(gate.contains(r#"--after "$REVIEW""#),"{gate}");
+    let review = run(&mut cli(&["guide","review"]),0);
+    assert!(review.contains("For the user's check of a change, make a gate after the review."));
+}
+
+#[test]
 fn guide_responsibilities() {
     let plan = run(&mut cli(&["guide","plan"]),0);
     let worker = run(&mut cli(&["guide","worker"]),0);
