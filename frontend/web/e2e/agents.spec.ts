@@ -692,14 +692,19 @@ test.describe('older data', () => {
   })
 })
 
-async function showAgain(page: Page) {
-  await page.evaluate(() => {
-    for (const state of ['hidden', 'visible']) {
-      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
-      Object.defineProperty(document, 'hidden', { configurable: true, get: () => state === 'hidden' })
-      document.dispatchEvent(new Event('visibilitychange'))
-    }
+// The fixed seed sends no startup output notices. Let the real stream connect
+// once the list is in place: its first event makes every open view catch up.
+async function history(page: Page, d: Daemon) {
+  const i = await intentOf(d, 13)
+  const closed = await d.api.get<{ items: Agent[] }>(`/api/agents?project=${i.project}&intent=${i.id}&state=closed`)
+  const w = closed.items.find(a => a.name === 'worker-1')!
+  let connect!: () => void
+  const ready = new Promise<void>(ok => (connect = ok))
+  await page.route('**/api/changes', async route => {
+    await ready
+    await route.continue()
   })
+  return { i, w, connect }
 }
 
 const notes = (file: string, generation: number, from: number, count: number) =>
@@ -708,14 +713,12 @@ const notes = (file: string, generation: number, from: number, count: number) =>
     body: { level: 'info', text: `notice ${file}-${generation}-${from + n}` },
   }))
 
-test('one_history inserts late rows above the reader and opens each first row by its own source', async ({ page, d }) => {
-  const i = await intentOf(d, 13)
-  const w = (await i.live()).find(a => a.name === 'worker-1')!
+fixedTest('one_history inserts late rows above the reader and opens each first row by its own source', async ({ page, d }) => {
+  const { i, w, connect } = await history(page, d)
   const path = `/api/agents/${w.id}/output`
   const a = notes('aaa', 1, 1, 30)
   const b = notes('bbb', 2, 1, 80)
   const late = notes('aaa', 1, 31, 35)
-  let ready = false
   await page.route(url => url.pathname === path, async route => {
     const query = new URL(route.request().url()).searchParams
     const seq = query.get('row')
@@ -725,8 +728,8 @@ test('one_history inserts late rows above the reader and opens each first row by
       const source = [...a, ...b].find(x => x.generation === generation && x.file === file && x.seq === Number(seq))
       await route.fulfill({ json: { item: { ...source, raw: source?.body.text + ' original' } } })
     } else if (query.has('after')) {
-      const insert = ready && query.get('after') === 'first'
-      await route.fulfill({ json: { items: insert ? late : [], upto: ready ? 'caught' : 'first' } })
+      const insert = query.get('after') === 'first'
+      await route.fulfill({ json: { items: insert ? late : [], upto: 'caught' } })
     } else {
       await route.fulfill({ json: { items: [...a, ...b], upto: 'first' } })
     }
@@ -757,8 +760,7 @@ test('one_history inserts late rows above the reader and opens each first row by
     return (await placeOf(page, '[data-output-list]', at)).above
   }
   const before = await top()
-  ready = true
-  await showAgain(page)
+  connect()
   await expect(list).toHaveAttribute('data-count', '145')
   expect(Math.abs(await top() - before)).toBeLessThanOrEqual(2)
   for (const [file, fraction] of [['bbb', 0.43], ['aaa', 0]] as const) {
@@ -771,9 +773,8 @@ test('one_history inserts late rows above the reader and opens each first row by
   }
 })
 
-test('one_history leaves late rows above unread pages in place until the reader reaches them', async ({ page, d }) => {
-  const i = await intentOf(d, 13)
-  const w = (await i.live()).find(a => a.name === 'worker-1')!
+fixedTest('one_history leaves late rows above unread pages in place until the reader reaches them', async ({ page, d }) => {
+  const { i, w, connect } = await history(page, d)
   const late = notes('a', 1, 61, 40)
   const all = [...notes('a', 1, 1, 60), ...late, ...notes('b', 2, 1, 100), ...notes('c', 3, 1, 200)]
   await page.route(url => url.pathname === `/api/agents/${w.id}/output`, async route => {
@@ -791,7 +792,7 @@ test('one_history leaves late rows above unread pages in place until the reader 
   await openAgents(page, d, i, w.id)
   const list = output(page)
   await expect(list.locator('[data-generation="3"][data-seq="200"]')).toBeVisible()
-  await showAgain(page)
+  connect()
   await expect(list.locator('[data-output-stopped]')).toBeVisible()
   // Start 1's 61-100 must not appear just above start 3's 121.
   expect(await list.getAttribute('data-count')).toBe('80')
