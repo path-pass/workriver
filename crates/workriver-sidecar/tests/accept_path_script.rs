@@ -1,0 +1,132 @@
+//! The same delivery and CLI transcript drives both stand-ins.
+#[path = "accept/path_script.rs"]
+mod path_script;
+
+#[test]
+fn the_team_uses_receipts_and_the_original_thread() {
+    for harness in ["codex", "claude"] {
+        let mut s = path_script::Script::new(harness, "/run/test", "machine", "repo");
+        let mut turn = |id: &str, about: &str, to: &str, text: &str| {
+            let p = format!("[workriver] from workriver · message {id}{about} · reply: {to}\n\n{text}");
+            let mut cmds = vec![];
+            let mut last = "";
+            while let Some(cmd) = s.next(&p, last) {
+                last = if cmd.starts_with("workriver intent add ") {
+                    "intent i draft"
+                } else if cmd.starts_with("workriver line add ") {
+                    "line l open"
+                } else if cmd.starts_with("workriver agent start ") {
+                    "agent w starting"
+                } else if cmd.contains("--kind implement") {
+                    "task t todo"
+                } else if cmd.contains("--kind review") {
+                    "task v todo"
+                } else if cmd.contains("--new reader") {
+                    "task v assigned to agent b"
+                } else if cmd.contains("rev-parse") {
+                    "1111111111111111111111111111111111111111"
+                } else {
+                    "OK"
+                };
+                cmds.push(cmd);
+            }
+            assert!(s.next(&p, last).is_none());
+            cmds.join("\n")
+        };
+        let addr = "--intent i";
+        let ask = turn("root", "", "--project p --thread root --to human", path_script::OPEN);
+        assert!(ask.contains("intent delegate i --machine machine"), "{ask}");
+        let plan = turn("d", " · about intent i", addr, "This intent is delegated to you.");
+        assert!(
+            plan.contains("task assign t w") && plan.contains(&format!("--harness {harness}")),
+            "{plan}"
+        );
+        let work = turn("assign", " · about task t", addr, "Assigned to you.");
+        assert!(work.contains("task evidence t") && work.contains("task deliver t"));
+        assert!(turn("written", " · about task t", addr, "Blue added").contains("task assign v --new reader"));
+        assert!(turn("read", " · about task v", addr, "Assigned to you.").contains("--reviewed 1111111111"));
+        let gate = turn("checked", " · about task v", addr, "Blue checked");
+        assert!(gate.contains("agent close b") && gate.contains("--kind gate"), "{gate}");
+        assert!(turn("answer", " · about task g", addr, "The user answered the gate: pass.").contains("merge request l"));
+        assert!(
+            turn(
+                "merge",
+                " · about merge_request q",
+                addr,
+                "Merge request: branch feat/blue at SHA."
+            )
+            .contains("--to teamlead")
+        );
+        let done = turn("go", "", addr, "Merge now");
+        assert!(
+            done.contains("push origin main") && done.contains("merge done q") && done.contains("team finish i"),
+            "{done}"
+        );
+        let reply = turn(
+            "closed",
+            " · about intent i",
+            addr,
+            "The team is closed: the intent can be done.",
+        );
+        assert!(reply.contains("--project p --thread root --to human") && reply.contains("1111111111"));
+    }
+}
+
+#[test]
+fn a_path_rehearsal_runs_only_the_selected_client_and_cannot_certify_the_old_batch() {
+    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let stem = "accept-bundle-arm64";
+    fs::write(dir.join(format!("{stem}.tar.gz")), b"bundle").unwrap();
+    fs::write(dir.join(format!("{stem}.sha256")), b"test").unwrap();
+    let docker = dir.join("docker");
+    // Execute the container's shell with a recording replacement for its setup and runner.
+    fs::write(
+        &docker,
+        r#"#!/bin/bash
+set -eu
+for arg in "$@"; do source_text=$arg; case "$arg" in PROOF=*) export "$arg";; esac; done
+export SHA=test B=bundle ACCEPT_RESOLVER=127.0.0.1
+sha256sum() { cat >/dev/null; }
+tar() { :; }
+bash() { echo "$@" >> "$PWD/actions"; echo 'run: verdict cli_path PASS'; }
+eval "$source_text"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&docker, fs::Permissions::from_mode(0o700)).unwrap();
+    let machine = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/accept/machine");
+    let output = Command::new("bash")
+        .arg(machine.join("container.sh"))
+        .args([".", "arm64", "path-codex"])
+        .current_dir(dir)
+        .env("PATH", format!("{}:/usr/bin:/bin", dir.display()))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let actions = fs::read_to_string(dir.join("actions")).unwrap();
+    assert!(
+        actions.contains("run.sh dry codex cli_path") && !actions.contains("claude"),
+        "{actions}"
+    );
+    assert!(!dir.join(format!("{stem}.proved")).exists());
+}
+
+#[test]
+fn a_container_queries_no_instance_identity() {
+    let source = include_str!("accept/machine/run.sh");
+    let function = source.split_once("imds() {").unwrap().1.split_once("\n}").unwrap().0;
+    for container in [true, false] {
+        let out = std::process::Command::new("bash")
+            .args([
+                "-c",
+                &format!("curl() {{ echo called >&2; }}\nimds() {{{function}\n}}\nimds identity"),
+            ])
+            .env("ACCEPT_PROXY_HOST", if container { "registry.npmjs.org" } else { "" })
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        assert_eq!(out.stderr.is_empty(), container);
+    }
+}

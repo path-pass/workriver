@@ -65,7 +65,7 @@ esac
 step "packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq python3-venv curl iptables xz-utils procps bubblewrap >/dev/null
+apt-get install -y -qq python3-venv curl iptables xz-utils procps bubblewrap git >/dev/null
 
 step "users"
 id wrrig >/dev/null 2>&1 || useradd --create-home --shell /bin/bash wrrig
