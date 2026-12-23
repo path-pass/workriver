@@ -100,7 +100,9 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
     let outcome = (|| -> Result<(), Stop> {
         let session = api.try_read("/api/session")?;
         let machine = session["machine"]["id"].as_str().ok_or("missing machine".to_owned())?;
-        let checked = product::add_harness(machine, harness.name(), bin, |route, body| api.try_post(route, body))?;
+        let checked = api.after_connection(machine, || {
+            product::add_harness(machine, harness.name(), bin, |route, body| api.try_post(route, body))
+        })?;
         report.summary["version_at_start"] = checked["programs"][0]["version"].clone();
         report.summary["harness_check"] = checked;
         if !product::ready(&session, &api.try_read("/api/projects")?, &api.try_read("/api/machines")?, harness.name(), bin) {

@@ -197,6 +197,60 @@ mod api;
 mod report;
 
 #[test]
+fn the_driver_adds_only_after_its_machine_shows_connected() {
+    use serde_json::json;
+    use std::{cell::Cell, io::Cursor, time::Duration};
+
+    let elapsed = Cell::new(Duration::ZERO);
+    let visible = Cell::new(false);
+    let mut states = [false, true].into_iter();
+    let stream = Cursor::new("event: stream\ndata: {}\n\n: keepalive\n\nevent: change\ndata: {\"kinds\":[\"projects\"]}\n\n");
+    let result = api::when_connected("here", Ok(stream), || elapsed.get(), |left| {
+        assert_eq!(left, api::CONNECT_WITHIN - elapsed.get());
+        let connected = states.next().unwrap();
+        visible.set(connected);
+        elapsed.set(Duration::from_secs(1));
+        Ok(json!({"items":[{"id":"other","connected":true},{"id":"here","connected":connected}]}))
+    }, || {
+        assert!(visible.get(), "added before connected");
+        Err::<(), _>("projects.no_answer".to_owned())
+    });
+    assert_eq!(result.unwrap_err(), "projects.no_answer");
+}
+
+#[test]
+fn no_registration_after_the_connection_deadline_or_a_failed_read() {
+    use serde_json::json;
+    use std::{cell::Cell, io::Cursor, time::Duration};
+
+    let elapsed = Cell::new(Duration::ZERO);
+    let run = |data: &str, read: &mut dyn FnMut(Duration) -> Result<serde_json::Value, String>| {
+        api::when_connected("here", Ok(Cursor::new(data)), || elapsed.get(), read,
+            || -> Result<(), String> { panic!("unexpected registration") }).unwrap_err()
+    };
+    assert_eq!(run("data: change\n", &mut |_| Err("read failed".into())), "read failed");
+    assert!(run("data: change\n", &mut |_| Ok(json!({"items":[{"id":"here","connected":false}]})))
+        .contains("subscription ended"));
+    assert_eq!(run("data: change\n", &mut |_| Ok(json!({"items":[{"id":"here"}]}))),
+        "missing machine connection state");
+    let stopped = "the machine did not show as connected";
+    assert_eq!(run("data: change\n", &mut |_| {
+        elapsed.set(api::CONNECT_WITHIN);
+        Ok(json!({"items":[{"id":"here","connected":true}]}))
+    }), stopped);
+    assert_eq!(run("data: change\n", &mut |_| panic!("read after the deadline")), stopped);
+}
+
+#[test]
+fn the_connection_budget_tracks_the_product_link() {
+    let link = include_str!("../../workriver/src/link/mod.rs");
+    let wire = include_str!("../../workriver/src/link/wire.rs");
+    assert!(link.contains("const RETRY_FIRST: std::time::Duration = std::time::Duration::from_secs(1);"));
+    assert!(wire.contains("const SILENCE: Duration = Duration::from_secs(30);"));
+    assert_eq!(api::CONNECT_WITHIN.as_secs(), 1 + 30 + 1);
+}
+
+#[test]
 fn the_wait_returns_the_read_error_or_early_end_to_the_driver() {
     use std::io::Cursor;
     let stream = Cursor::new("data: change\n");

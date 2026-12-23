@@ -652,8 +652,14 @@ The manager chose the bundle's own `workriver init` for the whole path.
 Preparation creates an empty private directory and runs `init` with the
 page port above. The data service registers its own machine at start.
 An anonymous pipe carries a disposable password to the driver. The driver
-sets it over the data socket and signs in through the page API. As the
-user it submits the program path to `POST /api/machines/{id}/harnesses`
+sets it over the data socket and signs in through the page API. It subscribes
+to `/api/changes` and reads `/api/machines` on the opening event and changes
+until its own machine shows `connected: true`. The product retries without
+end and promises no total startup time, so the manager chose one 32-second
+budget for the rig (first retry delay + one opening handshake + one second),
+after which it stops before a verdict.
+
+As the user it submits the program path to `POST /api/machines/{id}/harnesses`
 and confirms the matching check by its request id. The machine checks
 the program again. The driver requires the page's `added` response and
 the one installed harness before it creates the project. The rig never
