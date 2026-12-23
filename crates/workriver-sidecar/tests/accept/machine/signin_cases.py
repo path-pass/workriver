@@ -74,7 +74,8 @@ CLOSE_S = 10
 HOUR_MS = 3600 * 1000
 CASES = ["refresh_refused_before", "api401_then_refused", "running_refused", "return_in_place",
          "return_no_replace", "return_resume", "limit_429_plain", "limit_429_unified",
-         "repeat_failed", "rewind_failed", "rewind_plain", "usage_read", "limit_seven_day", "limit_xyz_week"]
+         "repeat_failed", "rewind_failed", "rewind_plain", "rewind_fresh", "rewind_resume",
+         "usage_read", "limit_seven_day", "limit_xyz_week"]
 CONTROLS = ["control_valid", "control_refresh", "control_no_login"]
 
 
@@ -284,7 +285,9 @@ class Proc:
         if unmatched is not None:
             u_got = self.frames[unmatched][2]
             t["unowned"] = {k: u_got.get(k) for k in fields if k in u_got} | {"raw": self.frames[unmatched][1]}
-        t["assistant_errors"] = [v.get("error") for v in span if v.get("type") == "assistant" and v.get("error")]
+        owned = [v for _, _, v in self.frames[start:last + 1] if v and v.get("type") == "assistant"] if start is not None else []
+        t["assistant_errors"] = [v["error"] for v in owned if v.get("error")]
+        t["assistant_uuids"] = [v["uuid"] for v in owned if v.get("uuid") and not v.get("error")]
         t["assistant_texts"] = [b.get("text") for v in span if v.get("type") == "assistant"
                                 for b in ((v.get("message") or {}).get("content") or []) if isinstance(b, dict) and b.get("type") == "text"]
         t["rate_limit_events"] = [v.get("rate_limit_info", v) for v in span if v.get("type") == "rate_limit_event"]
@@ -596,28 +599,40 @@ def api401_then_refused(c):
     return {"turns": [t1], "failed_turn": t1, "alive_after_failure": alive_after(c, p), "inconclusive": miss}
 
 
-def running_start(c):
-    """A conversation whose first turn is OK with A; then A is refused and so is its refresh.
-    Returns the process, the turns, and what of that was not seen (in order)."""
+def running_start(c, first=None):
+    """Refuse A and its refresh on MARK-2. Normally MARK-1 succeeds in the same process.
+    For a first-turn refusal, omit MARK-1 (fresh) or answer it in a previous process (resume)."""
     for lab in ("A", "C"):
         c.token(lab)
     for lab in ("R", "R3"):
         c.token(lab, True)
     c.fixture.set(access={c.tokens["A"]: "ok"}, refresh={c.tokens["R"]: "refuse"}, limit=None)
     c.write_creds("A", "R", now_ms() + 6 * HOUR_MS)
-    p = c.start()
-    init = p.initialize()
-    t1 = p.turn("MARK-1")
+    t1, miss = None, []
+    if first != "fresh":
+        p = c.start()
+        init = p.initialize()
+        t1 = p.turn("MARK-1")
+        miss = unmet((init, "initialize did not succeed"), (t1["ok"], f"MARK-1's own result is not OK ({t1['outcome']})"),
+                     (find(t1["requests"], "messages", 200, "A", "MARK-1") is not None, "no Messages 200 with A carrying MARK-1"))
+        if first == "resume":
+            p.close()
+            if p.alive():
+                miss.append("seed process still alive")
     c.fixture.set(access={c.tokens["A"]: "401"})
     c.event("the fixture now refuses A (401) and R (invalid_grant)")
+    if first:
+        p = c.start(resume=first == "resume")
+        if not p.initialize():
+            miss.append(f"{first} initialize did not succeed")
     t2 = p.turn("MARK-2")
     r2 = t2["requests"]
     m = find(r2, "messages", 401, "A", "MARK-2")
-    miss = unmet((init, "initialize did not succeed"), (t1["ok"], f"MARK-1's own result is not OK ({t1['outcome']})"),
-                 (find(t1["requests"], "messages", 200, "A", "MARK-1") is not None, "no Messages 200 with A carrying MARK-1"),
-                 (m is not None, "no Messages 401 with A carrying MARK-2"),
-                 (find(r2, "token", 400, refresh="R", after=-1 if m is None else m) is not None, "no refused refresh of R after that 401"),
-                 (t2["failed"], f"no terminal failure of MARK-2 ({t2['outcome']})"))
+    miss += unmet((m is not None, "no Messages 401 with A carrying MARK-2"),
+                  (find(r2, "token", 400, refresh="R", after=-1 if m is None else m) is not None, "no refused refresh of R after that 401"),
+                  (t2["failed"], f"no terminal failure of MARK-2 ({t2['outcome']})"))
+    if first == "resume" and m is not None and r2[m]["marks"].get("MARK-1") != 1:
+        miss.append("resumed request lost or duplicated MARK-1")
     return p, t1, t2, miss
 
 
@@ -780,6 +795,41 @@ def rewind_plain(c):
     return copies(c, "plain")
 
 
+def rewind_first(c, first):
+    p, seed, failed, miss = running_start(c, first)
+    out = {"turns": [seed, failed] if seed else [failed], "failed_turn": failed, "rewinds": [],
+           "alive_after_failure": p.alive(), "inconclusive": miss, "next": "inconclusive"}
+    if failed["result"].get("is_error") is not True or "authentication_failed" not in failed["assistant_errors"]:
+        miss.append("MARK-2 did not end in an authentication failure")
+    if miss:
+        return out
+    reply = p.control("rewind_conversation", target_message_uuid=failed["uuid"])
+    out["rewinds"].append(reply)
+    if reply["outcome"] != "reply" or not p.alive():
+        miss.append(f"rewind: {reply['outcome']}, alive={p.alive()}")
+        return out
+    the_return(c)
+    retry = p.turn("MARK-2")
+    out["turns"].append(retry)
+    index = find(retry["requests"], "messages", 200, "C")
+    if not retry["ok"] or index is None or not retry["requests"][index]["marks"].get("MARK-2"):
+        miss.append(f"no successful retry with C carrying MARK-2 ({retry['outcome']})")
+        return out
+    marks = retry["requests"][index]["marks"]
+    out.update(retry_copies=marks["MARK-2"], next="in place")
+    if seed:
+        out["seed_copies"] = marks.get("MARK-1", 0)
+    return out
+
+
+def rewind_fresh(c):
+    return rewind_first(c, "fresh")
+
+
+def rewind_resume(c):
+    return rewind_first(c, "resume")
+
+
 def usage_read(c):
     """No prompt, even for the initial refusal. A cached answer need not reflect the fixture."""
     for label in ("A", "C"):
@@ -897,7 +947,7 @@ def alive_after(c, p):
 FUNCS = {f.__name__: f for f in (control_valid, control_refresh, control_no_login, refresh_refused_before,
                                   api401_then_refused, running_refused, return_in_place, return_no_replace,
                                   return_resume, limit_429_plain, limit_429_unified, repeat_failed, rewind_failed,
-                                  rewind_plain, usage_read, limit_seven_day, limit_xyz_week)}
+                                  rewind_plain, rewind_fresh, rewind_resume, usage_read, limit_seven_day, limit_xyz_week)}
 
 
 # --- the driver ------------------------------------------------------------------------------
@@ -1072,6 +1122,18 @@ def observation(r):
         kept = {True: "yes", False: "no", None: "—"}[r.get("kept_answered")]
         return [[group, name, r.get("copies", "?"), r.get("retry_copies", "—"), kept, " / ".join(rewinds[:3]) or "—",
                  rewinds[3] if len(rewinds) > 3 else "—", r.get("next", "?"), note]]
+    if name in ("rewind_fresh", "rewind_resume"):
+        call = next(iter(r.get("rewinds", [])), {})
+        reply = call.get("response") or {}
+        body = reply.get("response") or {}
+        preceding = body.get("precedingAssistantUuid", "missing")
+        removed = body.get("removedUserMessageUuids")
+        seed = r["turns"][0]["assistant_uuids"] if name == "rewind_resume" and r.get("turns") else []
+        return [[group, name, "null" if preceding is None else preceding,
+                 ", ".join(removed) or "[]" if isinstance(removed, list) else "missing",
+                 json.dumps(body["rewound"]) if "rewound" in body else "missing",
+                 r.get("retry_copies", "?"), r.get("seed_copies", "?" if name == "rewind_resume" else "—"),
+                 ", ".join(seed) or "—", reply.get("subtype", call.get("outcome", "—")), note]]
     if name == "usage_read":
         result = []
         for stage, read in r.get("reads", {}).items():
@@ -1149,6 +1211,9 @@ def table(s):
             "Counts in the first successful MARK-3 request after replacement. The refusal is scripted. No model ran.")
     compare("M2. Conditional and plain rewind", ["rewind_failed", "rewind_plain"], copy_cols,
             "Same process and markers. Zero means no old copy before resending. Check replies and exits in case.json.")
+    compare("First-turn plain rewind", ["rewind_fresh", "rewind_resume"],
+            "group | case | precedingAssistantUuid | removedUserMessageUuids | rewound | MARK-2 copies | MARK-1 copies | seed assistant UUIDs | reply | missing evidence",
+            "Counts in the first successful retry request with C. Compare the full reply and target in case.json.")
     compare("M3. Usage without prompts", ["usage_read"],
             "group | step | usage requests (login, HTTP, %) | reply | missing evidence",
             "Guessed route and body. A cached reply or no request cannot establish current usage. Full replies in stdout.jsonl.")

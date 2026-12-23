@@ -167,6 +167,40 @@ def measurements(out, g):
         return [json.loads(row["line"]) for row in lines(name, file)]
 
     table = open(os.path.join(root, "summary.md")).read()
+    for name, resumed in (("rewind_fresh", False), ("rewind_resume", True)):
+        c = case(out, g, name)
+        inputs = lines(name, "stdin")
+        sent = frames(name, "stdin")
+        procs = ["p1", "p1"] if resumed else []
+        if [i["proc"] for i in inputs] != procs + ["p2" if resumed else "p1"] * 4 or len(c["procs"]) != 1 + resumed:
+            fail(f"{name}: wrong process for the seed, failure, rewind or retry")
+        if resumed and (sent[1]["message"]["content"].split()[0] != "MARK-1"
+                        or c["procs"][0]["exit"]["how"] != "exited after its input closed"):
+            fail(f"{name}: seed not sent and closed")
+        init, failed, control, retry = sent[-4:]
+        if init["request"]["subtype"] != "initialize" or failed["message"]["content"].split()[0] != "MARK-2" \
+                or retry["message"] != failed["message"] or retry["uuid"] == failed["uuid"] \
+                or control["request"] != {"subtype": "rewind_conversation", "target_message_uuid": failed["uuid"]}:
+            fail(f"{name}: need a first-turn failure, immediate plain rewind and one identical retry with a new UUID")
+        history = {"MARK-1": 1} if resumed else {}
+        seen = [(q["route"], q["status"], q.get("token") or q.get("refresh"), q.get("marks"))
+                for q in lines(name, "fixture") if q["route"] in ("messages", "token")]
+        expected = [("messages", 200, "A", history)] if resumed else []
+        marks = {**history, "MARK-2": 1}
+        if seen != expected + [("messages", 401, "A", marks), ("token", 400, "R", None), ("messages", 200, "C", marks)]:
+            fail(f"{name}: wrong request order or history: {seen}")
+        output = frames(name, "stdout")
+        replies = [v["response"] for v in output if v["type"] == "control_response"
+                   and v["response"]["request_id"] == control["request_id"]]
+        preceding = next(v["uuid"] for v in output if v["type"] == "assistant") if resumed else None
+        if len(replies) != 1 or replies[0] != c["rewinds"][0]["response"] or replies[0]["response"] != {
+                "rewound": True, "removedUserMessageUuids": [failed["uuid"]], "precedingAssistantUuid": preceding}:
+            fail(f"{name}: wrong rewind evidence: {replies}")
+        if c["inconclusive"] or c["retry_copies"] != 1 or c["failed_turn"]["assistant_errors"] != ["authentication_failed"] \
+                or not c["failed_turn"]["result"]["is_error"] or not c["turns"][-1]["ok"] \
+                or f"| {g} | {name} | {preceding or 'null'} | {failed['uuid']} | true | 1 | {'1' if resumed else '—'} |" not in table \
+                or (resumed and c["turns"][0]["assistant_uuids"] != [preceding]):
+            fail(f"{name}: incomplete evidence of failure, rewind or retry")
     for name, copies in (("repeat_failed", 3), ("rewind_failed", 0), ("rewind_plain", 0)):
         sent = frames(name, "stdin")
         prompts = [v for v in sent if v["type"] == "user"]
@@ -240,8 +274,11 @@ def main():
         if s["probe"] != {"platform.claude.com": "ok", "api.anthropic.com": "ok"}:
             fail(f"the probe: {s['probe']}")
         rw = rows(s)
-        if len(rw) != 34:
-            fail(f"{len(rw)} rows, 34 expected (17 a group)")
+        missing = {name for name in ("rewind_fresh", "rewind_resume") if ("9.9.1-quiet", name) not in rw}
+        if missing:
+            fail(f"no first-turn rewind evidence for {sorted(missing)}")
+        if len(rw) != 38:
+            fail(f"{len(rw)} rows, 38 expected (19 a group)")
         tv = case(out, "9.9.1-quiet", "control_valid")["turns"][0]
         if [(q["route"], q["after_start"]) for q in tv["requests"]] != [("messages", True)]:
             fail(f"a turn's requests are not its own window's, marked against its start: {tv['requests']}")
@@ -284,7 +321,7 @@ def main():
                 fail(f"{g} unified limit: {lu}")
         ok("each case's turns, refusals and next message, as the fake plays them")
 
-        if "api.anthropic.com GET /api/hello" not in s["unexpected"] or s["unexpected_routes"] != 18:  # 17 cases, the resume starting two processes
+        if "api.anthropic.com GET /api/hello" not in s["unexpected"] or s["unexpected_routes"] != 21:  # 19 cases, two resumes
             fail(f"the unexpected route: {s['unexpected_routes']} {s['unexpected']}")
         for c in ("control_valid", "return_resume"):
             quiet = [json.loads(x) for x in open(os.path.join(out, "accept-claude-signin", "cases", "9.9.1-quiet", c, "fixture.jsonl"))]
@@ -319,8 +356,8 @@ def main():
         ok("the report: a case's files, every frame timed, the table, nothing of a token or a path, root's scan passes")
 
         # 2. A CLI that reads its login once, at its start: not in place, after a resume.
-        r, s, out, _ = drive(d, "sticky", fb, ["FAKE_CLAUDE_STICKY=1"],
-                             ["--envs", "quiet", "--cases", "return_in_place,return_resume,repeat_failed,usage_read"])
+        r, s, out, _ = drive(d, "sticky", fb, ["FAKE_CLAUDE_STICKY=1", "FAKE_CLAUDE_OMIT_PRECEDING=1"],
+                             ["--envs", "quiet", "--cases", "return_in_place,return_resume,repeat_failed,usage_read,rewind_fresh"])
         rw = rows(s) if s else {}
         if r.returncode != 0 or rw.get(("9.9.1-quiet", "return_in_place"), {}).get("next") != "not in place" \
                 or rw.get(("9.9.1-quiet", "return_resume"), {}).get("next") != "after resume":
@@ -329,6 +366,9 @@ def main():
         sticky = open(os.path.join(out, "accept-claude-signin", "summary.md")).read()
         if "| 9.9.1-quiet | repeat_failed | ? |" not in sticky or "| 9.9.1-quiet | available | A 401" not in sticky:
             fail("a stale login must not yield a zero copy count or an apparent recovery")
+        fresh = case(out, "9.9.1-quiet", "rewind_fresh")
+        if "| 9.9.1-quiet | rewind_fresh | missing |" not in sticky or "retry_copies" in fresh or not fresh["inconclusive"]:
+            fail("a missing predecessor field is not null, nor a failed retry evidence of a count")
 
         # 3. A fake that never sends its token: no control passes, nothing else runs, exit 3.
         r, s, out, _ = drive(d, "broken", fb, ["FAKE_CLAUDE_BROKEN=1"], ["--envs", "quiet"])
