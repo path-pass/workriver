@@ -64,8 +64,11 @@ export class OutputReads {
     const h = g?.held
     if (g == null || h?.older === undefined || g.up || !h.items[0] || rowKey(h.items[0]) !== first) return
     g.up = this.ask(g, { before: h.older }, p => this.set(g, before(g.held!, p)))
-    await g.up
-    g.up = undefined
+    try {
+      await g.up
+    } finally {
+      g.up = undefined
+    }
   }
 
   /** The view closed: nothing on its way is used, and nothing more is read. */
@@ -84,7 +87,7 @@ export class OutputReads {
     }
     // An older snapshot already on its way may lack these late rows.
     // Let it extend the loaded range before filtering the forward reply.
-    if ('after' in way && g.up) await g.up
+    if ('after' in way && g.up) await g.up.catch(() => {})
     if (g === this.gen) use(p)
   }
 

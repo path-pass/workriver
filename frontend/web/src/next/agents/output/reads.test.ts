@@ -1,7 +1,7 @@
 // An output's reads (page.md 21.2 rule 4, 5.3): the last rows first, older above, catching up
 // page by page, and a failure that ends its list.
 import { describe, expect, it } from 'vitest'
-import { Refused, Unreachable } from '../../api/client'
+import { Refused, SessionMoved, Unreachable } from '../../api/client'
 import type { OutputWay } from '../../api/calls'
 import { ALWAYS } from '../../api/live'
 import type { OutputItem, OutputPage } from '../../api/wire'
@@ -72,6 +72,31 @@ describe("an output's reads", () => {
     await rest
     expect(seqs()).toEqual([4, 5, 6, 7, 8])
     expect(s.asked).toEqual([{}, { before: 'o8' }, { after: 'u8' }, { before: 'o6' }])
+  })
+
+  it('uses a waiting reply and keeps reading both ways after an unexpected older read error', async () => {
+    const s = service()
+    const { r, seqs } = reads(s)
+    const opened = r.read(ALWAYS)
+    await s.answer(page([8], { older: 'o8' }))
+    await opened
+
+    const moved = new SessionMoved('/output')
+    const replies = Promise.allSettled([r.older('a/1/8'), r.read(ALWAYS)])
+    await s.answer(page([9]), 1)
+    expect(seqs()).toEqual([8])
+    await s.answer(moved)
+    expect(await replies).toEqual([{ status: 'rejected', reason: moved }, { status: 'fulfilled', value: undefined }])
+    expect(seqs()).toEqual([8, 9])
+
+    const following = r.read(ALWAYS)
+    await s.answer(page([10]))
+    await following
+    const older = r.older('a/1/8')
+    expect(s.asked.slice(-2)).toEqual([{ after: 'u9' }, { before: 'o8' }])
+    await s.answer(page([7]))
+    await older
+    expect(seqs()).toEqual([7, 8, 9, 10])
   })
 
   it('keeps the stop at the end through older pages, replacing it on a forward read', async () => {

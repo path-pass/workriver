@@ -738,8 +738,15 @@ test('one_history inserts late rows above the reader and opens each first row by
     e.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }))
     e.scrollTop = e.scrollHeight * f
   }, fraction)
-  await up(0.55)
   const at = '[data-file="bbb"][data-generation="2"][data-seq="34"]'
+  await expect.poll(async () => {
+    await up(0.55)
+    return scroller.evaluate(async (e, at) => {
+      const top = e.scrollTop
+      for (let n = 0; n < 3; n++) await new Promise(r => requestAnimationFrame(r))
+      return e.scrollTop === top && e.querySelector(at) !== null
+    }, at)
+  }).toBe(true)
   // The processes above the list and the connection bar can move the
   // whole list. Measure against its scroller once the row is placed.
   const top = async () => {
