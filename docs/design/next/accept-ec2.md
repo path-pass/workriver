@@ -623,8 +623,8 @@ team in a fresh container. It runs `setup.sh path` and `run.sh dry` with the
 chosen harness and `cli_path`. All four roles use the same harness with a
 local scripted model. The manager chose to start the writer with the
 configured default and to pass `--model` for the reviewer. The driver
-checks the model reported by all four sessions and prints the prompt
-and approval counts with the verdict.
+checks the model reported by all four sessions. The archive summary
+holds the prompt and approval counts.
 
 The user asked for a direct API connection for Claude Code. For the whole
 path the manager chose ordinary DNS and outbound access for both harnesses.
@@ -678,7 +678,10 @@ The key travels by pipe to the launcher, which adds `ANTHROPIC_API_KEY`
 only to the machine service's environment. All four Claude processes inherit
 it. Their tools can read it. The product passes through the subprocess scrub
 setting if present and does not set it here. There is no request or money
-limit in the rig. Root keeps both child streams local, checks them and the
+limit in the rig.
+
+For both harnesses, the rehearsal and live run use the same checks.
+Root keeps both child streams local, checks them and the
 raw archive for known values, and checks member names and contents as in
 section 3. Only a fixed verdict or stop line and the archive receipt leave this step.
 If the driver stops before a verdict, the checked archive keeps the reason.

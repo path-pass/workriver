@@ -270,14 +270,11 @@ for p in sys.argv[1:]:
 fi
 
 echo "run: $mode $harness ${cases:-first batch}, model $model, run $run_id"
-if [ "$mode/$cases" = live/cli_path ]; then install -m 0600 /dev/null "$RT/child.log"; fi
+if [ "$cases" = cli_path ]; then install -m 0600 /dev/null "$RT/child.log"; fi
 set +e
-if [ "$mode/$cases" = live/cli_path ]; then
+if [ "$cases" = cli_path ]; then
   # No child writes to SSM. Root sees both streams before releasing a verdict.
   printf '%s\n' "$key" | python3 -I "$ROOT/machine/machine_port.py" "$RT" "$mode" "$harness" "$bin" "$model" "$cases" "$run_id" >"$RT/child.log" 2>&1
-  code=$?
-elif [ "$cases" = cli_path ]; then
-  printf '%s\n' "$key" | python3 -I "$ROOT/machine/machine_port.py" "$RT" "$mode" "$harness" "$bin" "$model" "$cases" "$run_id"
   code=$?
 else
 printf '%s\n' "$key" | as_rig /bin/bash -c '
@@ -316,7 +313,7 @@ if [ ! -e "$RT/rig/out/$archive" ] && [ ! -L "$RT/rig/out/$archive" ]; then
   exit "$code"
 fi
 install -d -o root -g root -m 0700 /var/lib/accept "$EVIDENCE"
-if [ "$mode/$cases" = live/cli_path ]; then
+if [ "$cases" = cli_path ]; then
   if ! KNOWN="$known_values" python3 -I "$ROOT/machine/scan.py" path "$RT/rig/out/$archive" "$EVIDENCE/$archive" "accept-$harness-$mode/" "$RT/child.log" 2>/dev/null; then
     echo "run: archive or output refused" >&2
     exit 4
@@ -328,13 +325,11 @@ then
 fi
 sha=$(sha256sum "$EVIDENCE/$archive" | cut -d' ' -f1)
 # The verdicts, read by root from its own copy (ec2.sh reads these lines).
-if [ "$mode/$cases" != live/cli_path ]; then
-python3 -I - "$EVIDENCE/$archive" "accept-$harness-$mode/summary.json" "$cases" <<'PY' || true
+if [ "$cases" != cli_path ]; then
+python3 -I - "$EVIDENCE/$archive" "accept-$harness-$mode/summary.json" <<'PY' || true
 import json, sys, tarfile
 with tarfile.open(sys.argv[1]) as t:
     s = json.load(t.extractfile(sys.argv[2]))
-if sys.argv[3] == "cli_path" and s["cases"] == [] and s.get("stopped"):
-    print("run: stopped cli_path before verdict")
 for c in s["cases"]:
     print("run: verdict", c["case"], c["verdict"])
 PY
