@@ -3816,13 +3816,27 @@ fn this_machine_s_own_row_is_not_removed_by_a_request() {
     assert_eq!(this["state"], json!("active"), "{this}");
 }
 
+// A denial has a retry option but holds no turn. Seed it directly so the test never races expiry.
+fn pending_denial(w: &World, a: &AgentId) {
+    use workriver::{agents, inputs};
+    let request = inputs::Request {
+        request: 1, turn: 1, source: None, kind: "denied".into(), summary: "retry".into(),
+        cwd: None, why: None, why_kind: None,
+        offer: inputs::Offer::Options(vec![inputs::Choice { id: "approve_retry".into(), label: None }]),
+    };
+    let g = w.n.row_of(a).generation;
+    w.n.b.write(|u| inputs::raise(w.n.b,u,a,g,request.clone(),|u,id,text|
+        agents::card(w.n.b,w.n.chat,u,a,id,text))).unwrap();
+}
+
 /// Read the offer before the write. Use a valid body even for a refused act.
-fn check_act(s: &Serve, user: &str, project: &str, id: &str, act: &str, body: Value, allowed: bool) {
+fn check_act(s: &Serve, user: &str, project: &str, id: &str, act: &str, body: Value, allowed: bool) -> Answer {
     let find = |path: &str| whole(s, &format!("/api/projects/{project}/{path}"), user).into_iter().find(|r| r["id"] == id);
     let line = find("sidebar").or_else(|| find("intents?state=ended")).unwrap();
     let answer = post(s.port, &format!("/api/intents/{id}/{}", act.replace('_', "-")), user, &body);
     assert_eq!(answer.status, if allowed { 200 } else { 422 }, "{act}: {}", answer.body);
     assert_eq!(line["acts"].as_array().map(|acts| acts.contains(&json!(act))), Some(allowed), "{act}: {line}");
+    answer
 }
 
 fn draft_act(act: &str, body: impl FnOnce(&Fx) -> Value, draft: bool, ended: bool) {
@@ -3868,9 +3882,40 @@ fn offer_done() {
     }
 }
 
+fn refused_done(prepare: impl FnOnce(&World, &AgentId), code: &str) {
+    let mut id = String::new();
+    let (fx, s, user) = serve_fx(Fx::with(|w, _, _| {
+        let team = w.team("finished but not ready");
+        w.work().finish_team(&team.tl, &team.intent, "handoff").unwrap();
+        prepare(w, &team.lead.id);
+        id = team.intent.to_string();
+    }));
+    let answer = check_act(&s, &user, fx.w.project.as_str(), &id, "done", json!({}), false);
+    assert_eq!(answer.code(), code);
+}
+
+#[test]
+fn offer_done_before_close() {
+    // X3 closes an idle teamlead. A stopped one stays open.
+    refused_done(|w, a| w.n.set_life(a, "stopped", false), "work.agent_not_closed");
+}
+
+#[test]
+fn offer_done_with_pending_approval() {
+    refused_done(|w, a| {
+        w.n.set_life(a, "closed", false);
+        pending_denial(w, a);
+    }, "work.approval_pending");
+}
+
 #[test]
 fn offer_start_again() {
     let (fx, s, user) = serve_fx(Fx::with(|w, team, _| w.n.set_life(&team.lead.id, "closed", true)));
+    let lead = agent_row(&s, &fx.manager, fx.team.lead.id.as_str());
+    let answer = post(s.port, &format!("/api/intents/{}/start-again", fx.team.intent), &fx.manager, &json!({}));
+    assert_eq!(answer.status, 422, "{}", answer.body);
+    assert_eq!(answer.code(), "work.teamlead_closed_by_user");
+    assert_eq!(lead["start_again"], json!(false));
     for (team, allowed) in [(&fx.finished, false), (&fx.team, true)] {
         let agent = agent_row(&s, &user, team.lead.id.as_str());
         check_act(&s, &user, fx.w.project.as_str(), team.intent.as_str(), "start_again", json!({}), allowed);
