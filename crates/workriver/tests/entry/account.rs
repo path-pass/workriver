@@ -16,7 +16,9 @@ pub(super) fn prepare(s: &Serve) {
 
 fn setup(s: &Serve, content: &str, body: &str) -> Answer {
     let mut stream = UnixStream::connect(s.data.join("api.sock")).unwrap();
-    write!(stream, "POST {PATH} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{content}Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+    // The service can reject the content type as soon as it sees the head.
+    let request = format!("POST {PATH} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{content}Content-Length: {}\r\n\r\n{body}", body.len());
+    stream.write_all(request.as_bytes()).unwrap();
     let mut response = Vec::new();
     stream.read_to_end(&mut response).unwrap();
     parse(&response)
