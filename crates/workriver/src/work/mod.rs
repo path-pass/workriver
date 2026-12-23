@@ -188,7 +188,7 @@ pub trait Posts<B: Backend>: Send + Sync {
     fn line_closed(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, line: &LineId, handoff: &str) -> Result<MessageId, Error>;
     /// A team's handoff, in the intent's channel, to the manager.
     fn team_finished(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, team: &TeamId, handoff: &str) -> Result<MessageId, Error>;
-    /// A gate that waits, in its thread, to the user.
+    /// A waiting gate's card in its thread.
     fn gate_waits(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId) -> Result<MessageId, Error>;
     /// The user's answer to a gate, in its thread, to the teamlead (W26).
     fn gate_answered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, text: &str) -> Result<MessageId, Error>;
@@ -1315,7 +1315,7 @@ impl<B: WorkStore> Work<'_, B> {
 
     /// X17, make a gate wait: a `todo` gate whose intent is delegated to this machine and
     /// whose team is `working`, every task it comes after delivered, all checked in the unit
-    /// that writes. Sets it `waiting` and posts to the user in its thread. A gate with a
+    /// that writes. Sets it `waiting` and posts its card in its thread. A gate with a
     /// dropped predecessor is left as it is: the read shows that. Safe to run again.
     fn make_gate_wait(&self, me: &MachineId, id: &TaskId) -> Result<(), Error> {
         self.b.write(|unit| {

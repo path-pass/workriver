@@ -96,16 +96,16 @@ impl<B: ChatStore + WorkStore + ProjectsStore> ChatPosts<'_, B> {
         Ok(routed.post(self.chat, unit, &by.scope, p.place.clone(), p.text, Some(record), None)?)
     }
 
-    /// A record card, to the user or to nobody: no delivery.
-    fn card(&self, unit: &mut B::Unit<'_>, by: &Poster, to: Quiet, p: Post<'_>) -> Result<MessageId, Error> {
+    /// A record card has no recipient or delivery.
+    fn card(&self, unit: &mut B::Unit<'_>, by: &Poster, p: Post<'_>) -> Result<MessageId, Error> {
         let record = p.kind.record(p.id);
-        Ok(self.chat.post_quiet(unit, &by.scope, p.place.clone(), p.text, to, Some(record), None)?)
+        Ok(self.chat.post_quiet(unit, &by.scope, p.place.clone(), p.text, Quiet::Nobody, Some(record), None)?)
     }
 }
 
 impl<B: ChatStore + WorkStore + ProjectsStore> Posts<B> for ChatPosts<'_, B> {
     fn task_made(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, task: &TaskId) -> Result<MessageId, Error> {
-        self.card(unit, by, Quiet::Nobody, Post { place: channel, agent: None, text: "A task was created.", kind: RecordKind::Task, id: task.to_string() })
+        self.card(unit, by, Post { place: channel, agent: None, text: "A task was created.", kind: RecordKind::Task, id: task.to_string() })
     }
 
     fn assigned(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, agent: &AgentRef) -> Result<MessageId, Error> {
@@ -117,7 +117,7 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Posts<B> for ChatPosts<'_, B> {
     }
 
     fn finding(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, _: &TaskId, finding: &Finding) -> Result<MessageId, Error> {
-        self.card(unit, by, Quiet::Nobody, Post { place: thread, agent: None, text: &finding.text, kind: RecordKind::Finding, id: finding.id.to_string() })
+        self.card(unit, by, Post { place: thread, agent: None, text: &finding.text, kind: RecordKind::Finding, id: finding.id.to_string() })
     }
 
     fn line_closed(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, line: &LineId, handoff: &str) -> Result<MessageId, Error> {
@@ -129,7 +129,7 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Posts<B> for ChatPosts<'_, B> {
     }
 
     fn gate_waits(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId) -> Result<MessageId, Error> {
-        self.card(unit, by, Quiet::Human, Post { place: thread, agent: None, text: "A gate waits for you.", kind: RecordKind::Gate, id: task.to_string() })
+        self.card(unit, by, Post { place: thread, agent: None, text: "A gate waits for you.", kind: RecordKind::Gate, id: task.to_string() })
     }
 
     fn gate_answered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, text: &str) -> Result<MessageId, Error> {
@@ -149,6 +149,6 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Posts<B> for ChatPosts<'_, B> {
     }
 
     fn todo_started(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, todo: &TodoId, text: &str) -> Result<MessageId, Error> {
-        self.card(unit, by, Quiet::Nobody, Post { place: channel, agent: None, text, kind: RecordKind::Todo, id: todo.to_string() })
+        self.card(unit, by, Post { place: channel, agent: None, text, kind: RecordKind::Todo, id: todo.to_string() })
     }
 }

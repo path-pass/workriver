@@ -714,7 +714,7 @@ fn x17_a_gate_waits_when_its_predecessors_are_delivered_and_x5_answers_it() {
     w.pass();
     w.pass();
     let posted = w.n.posted("gate_waits");
-    assert_eq!((posted.len(), posted[0].recipient.as_deref()), (1, Some("user")));
+    assert_eq!((posted.len(), posted[0].recipient.as_deref()), (1, None));
     assert_eq!(task_of(&w, &w.user, &gate).unwrap().task.state, TaskState::Waiting);
     // W26's part in `work`, in the unit `inputs` opens: waiting → answered, with the answer;
     // a second answer is not accepted and leaves the first.

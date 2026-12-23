@@ -294,12 +294,12 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
         ("delivered", review.as_str(), reviewer_author.clone(), Some(Recipient::Teamlead), true),
         ("finding", finding.as_str(), reviewer_author.clone(), None, false),
     ]);
-    // The gate's thread: it waits for the user, who is not prompted but has it unread.
+    // The gate's own row tells the user. Its card stays in the thread with no recipient.
     let gate_thread = replies(w, &intent, &t_gate.thread_root);
-    assert_eq!(gate_thread.iter().map(|m| card(w, m)).collect::<Vec<_>>(), vec![("gate", gate.as_str(), system.clone(), Some(Recipient::Human), false)]);
+    assert_eq!(gate_thread.iter().map(|m| card(w, m)).collect::<Vec<_>>(), vec![("gate", gate.as_str(), system.clone(), None, false)]);
     let user = user_scope(w);
     let unread = w.n.b.read(|v| w.n.chat.unread(v, &user, &std::collections::BTreeSet::from([w.project.clone()]))).unwrap();
-    assert_eq!(unread.iter().map(|u| (u.place.clone(), u.count)).collect::<Vec<_>>(), vec![(thread(&intent, &t_gate.thread_root), 1)]);
+    assert!(unread.is_empty());
     // Nothing in the project's channel.
     assert!(all(w, &Place::main(Channel::Project(w.project.clone()))).is_empty());
 
@@ -319,7 +319,7 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     let to_manager = handed(&k, &w.manager.id);
     assert_eq!(to_manager.iter().map(|(m, _)| m.clone()).collect::<Vec<_>>(), vec![main[4].id.clone(), main[5].id.clone(), main[7].id.clone()]);
     assert_eq!(to_manager[1].1, format!("[workriver] from agent {lead} (teamlead) · message {0} · about merge_request {request} · reply: --intent {intent} --thread {0} --to agent:{lead}\n\nMerge request: branch feat/x at {1}.", main[5].id, sha("aaa111")));
-    // Nothing more waits for anyone; the user's is not a delivery.
+    // Nothing more waits for anyone. The gate's card has no delivery.
     for a in [&lead, &worker.id, &reviewer.id, &w.manager.id] {
         assert!(hand_over(&k, a).is_none());
     }
