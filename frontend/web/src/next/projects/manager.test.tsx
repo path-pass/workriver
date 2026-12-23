@@ -77,6 +77,14 @@ it("the line where the manager is referred to draws its name as text", async () 
   expect(line.textContent).not.toContain(RLO)
 })
 
+it('a manager working on another machine has no restart button on its reference line', async () => {
+  const working: Agent = { ...manager, machine: 'north', state: 'working', situation: { row: 'working' }, start_again: true }
+  await draw(<ManagerLine project="p" manager={working} machines={machines} />)
+  const line = host.querySelector('[data-manager-line]')!
+  expect(line.textContent).toContain('working, turn 1')
+  expect(line.querySelector('button')).toBeNull()
+})
+
 it('keeps the file refusal on the manager’s line in the rail', async () => {
   await draw(<ManagerLine project="p" manager={{ ...manager, file_refusal: 'older' }} />)
   expect(host.querySelector('[data-manager-line]')!.textContent).toContain("this agent's file is older than what was stored from it")

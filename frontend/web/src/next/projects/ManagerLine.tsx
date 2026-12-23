@@ -32,7 +32,7 @@ export function ManagerLine({ project, manager, machines }: { project: string; m
           <span className="min-w-0 truncate text-rail-ink-2">{say('start', { n: manager.generation })}</span>
         )}
         {fact && <span className={cn('min-w-0 truncate', RAIL_TONE[fact.tone])}>{t('agent.beside', { fact: words(fact) })}</span>}
-        {manager.start_again && (
+        {l.acts.includes('startAgain') && (
           <button
             type="button"
             disabled={w.busy}
