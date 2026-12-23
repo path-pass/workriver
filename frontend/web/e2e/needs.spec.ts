@@ -2,7 +2,7 @@
 // as the service counts them, each row's action going to the service and the row leaving,
 // a head opening its row where it is, and a new row's sound and notification (a request the
 // fake harness raises, as the Codex adapter writes it, while the page is open).
-import type { Page, Request } from '@playwright/test'
+import type { Page } from '@playwright/test'
 import { expect, managersRestarted, rewrite, test } from './fixtures'
 import { project, signIn, type Daemon } from './daemon'
 
@@ -30,38 +30,6 @@ async function open(page: Page, d: Daemon) {
   await page.goto(`${new URL(page.url()).origin}/?right=needs`)
 }
 const rows = (page: Page, k: string) => page.locator(`[data-row="${k}"]`)
-
-/**
- * The page's errors from now on, its `goto` the only way to another document. Left out is only
- * what WebKit reports as a page error when a navigation cancels a read the earlier document had
- * sent ("Fetch API cannot load <url> due to access control checks."): one per such read that
- * failed, matched by its address. Every other error counts, one thrown while a new document
- * starts too.
- */
-function pageErrors(page: Page) {
-  const errors: Error[] = []
-  const reads: Request[] = []
-  let earlier: Request[] = []
-  page.on('pageerror', e => errors.push(e))
-  page.on('request', r => reads.push(r))
-  return {
-    goto: async (url: string) => {
-      earlier = [...reads]
-      await page.goto(url)
-    },
-    own: () => {
-      const cancelled = earlier.filter(r => r.failure() !== null).map(r => r.url())
-      return errors
-        .filter(e => {
-          const k = cancelled.findIndex(u => `${e.message}\n${e.stack ?? ''}`.includes(`cannot load ${u} due to access control checks`))
-          if (k < 0) return true
-          cancelled.splice(k, 1)
-          return false
-        })
-        .map(e => e.message)
-    },
-  }
-}
 
 test('the groups count what the service holds, in their order', async ({ page, d }) => {
   await managersRestarted(d)
@@ -355,10 +323,11 @@ test('a request and an output row of a kind the page has no drawing of are drawn
       return id
     })
     .not.toBe('')
+  // Stay in the same document: replacing it can make WebKit report its next reads as page errors.
+  const errors: Error[] = []
+  page.on('pageerror', e => errors.push(e))
   await signIn(page, d)
-  // The page's errors from before the page this case opens starts.
-  const errors = pageErrors(page)
-  await errors.goto(`${new URL(page.url()).origin}/?right=needs`)
+  await page.getByRole('tab', { name: 'Needs you' }).click()
   // The row of "needs you": its kind as the harness named it.
   const row = page.locator(`[data-row="approval"][data-id="${id}"]`)
   await expect(row.locator('[data-unknown-kind]')).toHaveText('hologram')
@@ -372,11 +341,12 @@ test('a request and an output row of a kind the page has no drawing of are drawn
   await expect(drawn.locator('[data-options] button')).toHaveCount(2)
   for (const b of await drawn.locator('[data-options] button').all()) await expect(b).toBeEnabled()
   // The agent's output: the row of that kind, its body the JSON it is, its markup never drawn.
-  await errors.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${lead!.intent}?view=agents&agent=${lead!.id}`)
+  await page.getByRole('tab', { name: 'Agents' }).click()
+  await page.locator(`li[data-agent="${lead!.id}"] [data-pick]`).click()
   const holo = page.locator('[data-output-list] [data-block][data-kind="hologram"]').last()
   await expect(holo).toContainText('hologram')
   await holo.locator('button[aria-expanded]').click()
   expect(JSON.parse((await holo.locator('[data-plain]').textContent())!)).toEqual({ beam: '<b>wide</b>', n: 2 })
   await expect(holo.locator('b')).toHaveCount(0)
-  expect(errors.own()).toEqual([])
+  expect(errors).toEqual([])
 })
