@@ -317,6 +317,29 @@ WebSocket. Each HTTP/1.1 POST asks for connection close. The client reads the
 whole answer with `http::response::Reader`. Only 200 with the body `ok` and
 the end of the stream confirms a report.
 
+O6 uses the machine's existing connection. After authorizing the caller
+the data service sends `Processes` with a fresh request id and one question.
+The machine reads its process table, the table with output file sizes,
+the load samples, one original frame or one page of originals. Only agent
+ids and page or row positions select files. No path crosses the link to
+select a file. Each machine samples every five seconds and keeps its last
+720 samples in memory. Originals are returned on demand and never copied
+into the data service's store.
+
+M9 answers on the binding that received the question. A cut ends its
+pending reads, even when the same service reconnects. A stale answer or
+one from another machine completes nothing. Original pages keep the row
+and byte bounds above. An encoded M9 reply over 64 MiB
+is replaced by a small failure naming the same request, so the card
+can say that the reply was too large to send.
+
+For W30 only, the selected processes go to their listed machine. Each
+entry must name that machine. It checks the boot, pid, start time and
+marker or harness record before signalling. Each binding pairs the
+durable order id with a fresh request id for the report. A reconnect
+reissues only that machine's outstanding orders, with new request ids.
+Automatic cleanup at close and the other orders stay local until part 8.
+
 For M6 the connection has 30 seconds and sending the header has its
 own 10 seconds. The sender and receiver use the business path for the
 body budget. A post with its files has 32 MiB and 60 seconds, other
@@ -1035,7 +1058,7 @@ meet, the thing is built once, in the slice named here:
 | The guide handed to a start | The one sentence of 3.5 | The command line's own unit, after L3 |
 | `projects/` | A machine's row: `heard_at` by 7.1; `machine add` and `machine remove`. A refusal's reason is no column (3.3) | L4 |
 | `views/needs.rs`, `http/needs.rs`, `http/projects.rs`, `views/agent.rs`, and the page | Everything of "cut off", which N4 left out by the user's decision | L4 |
-| `views/machine.rs`, `metrics/`, the `raw` read | O6/M9 carries process lists in L1. Load and `raw` follow in L4. There is no diff order | L1, L4 |
+| `views/machine.rs`, `metrics/`, the `raw` read | O6/M9 carries process lists, file sizes, load and originals (3.4). There is no diff order | L1, L4 |
 | `views/diff.rs`, `http/diff.rs` | **Unchanged until L5**: until then the diff is read at the repository's place on the data service's own computer, as built, and a line of another machine is `machine.elsewhere`. In L5 the place is the mirror and the branch and the base are the two refs; the paging and the snapshot stay | L5 |
 | `workriver-scan`, `merge_base` | Its step "the base or its upstream, whichever the branch forked from; `HEAD` with no base" is run by the machine service at the look (5.3). The data service's read meets the `base` ref, which has no upstream | L5 |
 | `workriver-sidecar` | A message's `files`; "its files are here" in "free"; the request to the machine service | L6 |

@@ -216,7 +216,7 @@ Agents here are managers.
 | W27 | answer an approval | approval.answer · the approval | user | — | — (the unit does not look at the request's state: [inputs.md](inputs.md) section 2.3) |
 | W28 | stop a turn | agent.order_stop · the agent, start, turn | user | — | — (what the writing unit does: [inputs.md](inputs.md) section 2.4) |
 | W29 | close an agent | agent.order_close · the agent, start | user | — | Also while the agent is `starting`: the close waits as a delivery, is given when the start binds, and the sidecar closes at once; if the launch fails the machine service carries it out ([delivery.md](delivery.md) R8; the user's decision 86; no refusal, and the page does not disable Close) |
-| W30 | end leftover processes | process.order_sweep · the machine and the named processes | user | — | the list is not empty; carried out by O4 |
+| W30 | end leftover processes | process.order_sweep · the machine and the named processes | user | — | every entry names this machine and the list is not empty; carried out by O4 |
 | W32 | `chat post --attach` (a manager) or the page | attachment.add · the message being posted | user; manager | as W22, W23 | in the post's transaction |
 | W33 | "add harness" (replaces `harness detect`, "detect again": the user's design of 2026-12-13, [runtime.md](runtime.md) section 9) | harness.detect · a machine | user | — | the machine registered and connected. O5 checks the selection and checks it again at confirmation. Only the user may do either |
 | W33a | Remove a harness | harness.remove · one machine and harness | user | — | In the write, check the session, the active machine and the registered path. The machine may be offline. Clear only that path |
@@ -367,7 +367,7 @@ What a machine sends:
 | M6 | An agent's command (L3) | the machine | Active local machine, registered table and an agent of that machine | Its own agent, under the row of sections 3 to 6 for the operation. The unit that applies it also records the position, mark and outcome. Only the same table, position and mark get the outcome again. A refusal of a command reported as kept tells its agent once ([services.md](services.md) section 7) |
 | M7 | A page of output | the machine | — | Kept by agent and file, appended in one transaction that moves the output's position ([services.md](services.md) 8.1) |
 | M8 | What came of an order | the machine | — | By the order's row below, found by the order's id. Check a reported start as at M1. A proof pauses work and M8 itself is refused during the pause (machines.md 7.3) |
-| M9 | The answer to a read | the machine | — | The reader's answer (O6), found by the read's id |
+| M9 | The answer to a read | the machine | — | The reader's answer (O6), found by the read's id on the binding that asked |
 
 What a machine is given (S4). An order is owed from the commit of the unit that makes it,
 is given on that machine's bound connection only, again at every connection while it is
@@ -381,7 +381,7 @@ owed, and is acted on there once per id ([services.md](services.md) 6.2):
 | O3 | Look at a start | At a connection's opening: an agent not closed whose start has no binding | None | M4. It is not this order's answer: the machine service sends the same by itself when something changes |
 | O4 | A sweep of leftover processes | W30 | The order's | Per process: ended, alive, not verifiable (the `sweep`'s receipt) |
 | O5 | Check only the selected programs (L1). Behaviour tests follow the cutover | W33, later W34 | A request id for this binding, lost on disconnect | M5 for W33. X22 belongs to W34 |
-| O6 | Read processes and leftovers (R19, L1). L4 adds a row's `raw` (R13) and load (R20) | The request, its reader authorized by that row first | A request id | M9, or that it failed |
+| O6 | Read processes and leftovers (R19), output file sizes and original frames (R13), or load (R20) | The request, its reader authorized by that row first | A request id | M9, or that it failed |
 
 ### 7.3 Reactions
 

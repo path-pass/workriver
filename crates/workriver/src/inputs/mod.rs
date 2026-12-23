@@ -238,6 +238,9 @@ pub fn sweep<B: InputsStore + ProjectsStore>(b: &B, c: &Caller<'_, B>, machine: 
         let p = c.principal(view)?;
         authorize(&p, Action::ProcessOrderSweep, &Target::none())?;
         projects::machine(b, view, machine)?.ok_or_else(|| Error::Missing(Why::new("not_found", format!("machine {machine}")).with("what", &"machine").with("id", machine)))?;
+        if row.processes.iter().any(|l| &l.machine != machine) {
+            return Err(Error::Invalid(Why::new("inputs.wrong_machine", "The processes must be listed on this machine.")))
+        }
         b.insert_sweep(O, unit, &row)?;
         Ok(row.clone())
     })

@@ -1133,3 +1133,23 @@ async fn a_post_body_can_outlive_the_report_deadline() {
     };
     tokio::try_join!(send, async { receive.await; Ok(()) }).unwrap();
 }
+
+#[test]
+fn read_the_right_machine_limits_the_encoded_snapshot_even_with_escaping() {
+    use crate::agents::{Seen,reads::Answer};
+    use workriver_sidecar::host::FRAME;
+    let mut snapshot = wire::Processes {
+        request: new_id(),
+        result: Ok(Answer::Processes(Seen { boot: "boot".into(), procs: vec![], dirs: vec![],
+            incomplete: vec!["字\n".into()], owners: vec![None] })),
+    };
+    let fill = FRAME - serde_json::to_vec(&snapshot).unwrap().len();
+    let Ok(Answer::Processes(seen)) = &mut snapshot.result else { unreachable!() };
+    seen.incomplete[0].push_str(&"a".repeat(fill));
+    assert_eq!(snapshot.encode().len(), FRAME);
+    let Ok(Answer::Processes(seen)) = &mut snapshot.result else { unreachable!() };
+    seen.incomplete[0].push('x');
+    let failure: wire::Processes = serde_json::from_slice(&snapshot.encode()).unwrap();
+    assert_eq!(failure.request, snapshot.request);
+    assert_eq!(failure.result.err().as_deref(), Some("too large to send"));
+}

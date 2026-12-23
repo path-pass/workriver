@@ -1,6 +1,6 @@
 //! The machine WebSocket (services.md 4.1, machines.md 3.4).
 use std::fmt;
-use crate::agents::{MachineOrder, Seen, Swept, Killed, ChildId, Fail, CloseOutcome};
+use crate::agents::{MachineOrder, reads::{Ask, Answer}, Swept, Killed, ChildId, Fail, CloseOutcome};
 use crate::ids::AgentId;
 use std::time::Duration;
 
@@ -297,7 +297,8 @@ pub(crate) enum Up {
 #[derive(Serialize, Deserialize)]
 pub(crate) enum Down {
     Order(MachineOrder),
-    Processes { request: String },
+    Selected { request: String, order: MachineOrder },
+    Processes { request: String, ask: Ask },
     Harnesses { request: String, programs: Vec<super::harnesses::Program> },
     Send { conn: u64, frame: workriver_sidecar::protocol::FromDaemon },
     HangUp { conn: u64 },
@@ -310,12 +311,29 @@ pub(crate) enum Outcome {
     Start { agent: AgentId, generation: u32, result: Result<ChildId, Fail>, before: CloseOutcome, left: Result<Option<Duration>, String> },
     End { agent: AgentId, generation: u32, result: Killed, not_started: bool },
     Sweep(Swept),
+    Selected { request: String, swept: Swept },
 }
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Processes {
     pub request: String,
-    pub result: Result<Seen, String>,
+    pub result: Result<Answer, String>,
+}
+
+pub(super) const TOO_LARGE: &str = "too large to send";
+
+impl Processes {
+    pub(super) fn failure(request: &str, reason: &str) -> Vec<u8> {
+        serde_json::to_vec(&Self { request: request.into(), result: Err(reason.into()) }).expect("a failure encodes")
+    }
+
+    pub(super) fn encode(&self) -> Vec<u8> {
+        match serde_json::to_vec(self) {
+            Ok(body) if body.len() <= FRAME => body,
+            Ok(_) => Self::failure(&self.request, TOO_LARGE),
+            Err(_) => Self::failure(&self.request, "read failed"),
+        }
+    }
 }
 
 /// M7. A file without a page asks where to start. A machine that cannot

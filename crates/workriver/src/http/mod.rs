@@ -46,7 +46,7 @@ use crate::node::Parts;
 pub struct Entry {
     pub parts: Parts,
     pub changes: Arc<changes::Changes>,
-    /// This machine's load, sampled on the listener's runtime.
+    /// Only the stand-in samples here. A linked machine has its own sampler.
     pub load: Arc<crate::metrics::Load>,
 }
 

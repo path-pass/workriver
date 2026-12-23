@@ -11,7 +11,7 @@ use std::fmt;
 use workriver_sidecar::protocol::{FromDaemon, Hello, ToDaemon};
 
 use crate::access::{Role, Secret};
-use crate::ids::{AgentId, IntentId, ProjectId, ThingId};
+use crate::ids::{MachineId, AgentId, IntentId, ProjectId, ThingId};
 
 /// An action id (sidecar.md 3.4): what a sidecar keeps its record by. Its text is the
 /// delivery's ([`crate::delivery::Delivery::action`]) or, for a user's sweep, `order:<id>`;
@@ -227,6 +227,7 @@ pub struct Entry {
 /// An entry as the list shows it: the entry, and the page's grouping of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed {
+    pub machine: MachineId,
     pub entry: Entry,
     pub listed: ListedAs,
 }
@@ -249,13 +250,14 @@ pub struct ListedForm {
     fence: Option<u32>,
     command: String,
     listed: ListedAs,
+    machine: String,
 }
 
 impl Listed {
     /// The entry's form, as the page shows it.
     pub fn form(&self) -> ListedForm {
         let e = &self.entry;
-        ListedForm { pid: e.pid, start: e.start, boot: e.boot.clone(), found: e.found.clone(), agent: e.agent.as_str().to_string(), sidecar: e.sidecar, fence: e.fence, command: e.command.clone(), listed: self.listed }
+        ListedForm { machine: self.machine.to_string(), pid: e.pid, start: e.start, boot: e.boot.clone(), found: e.found.clone(), agent: e.agent.as_str().to_string(), sidecar: e.sidecar, fence: e.fence, command: e.command.clone(), listed: self.listed }
     }
 
     /// The entry's form as a JSON value, as a sweep's row keeps it.
@@ -266,8 +268,11 @@ impl Listed {
     /// The entry [`Listed::value`] wrote; why not, for anything else.
     pub fn of_value(v: serde_json::Value) -> Result<Listed, String> {
         let f: ListedForm = serde_json::from_value(v).map_err(|e| e.to_string())?;
+        if let Found::Marker(m) = &f.found && m.split_once('=').map(|(name, _)| name) != Some(workriver_sidecar::launch::MARKER) {
+            return Err("invalid process marker".into());
+        }
         let agent = AgentId::parse(&f.agent).map_err(|e| e.to_string())?;
-        Ok(Listed { entry: Entry { pid: f.pid, start: f.start, boot: f.boot, found: f.found, agent, sidecar: f.sidecar, fence: f.fence, command: f.command }, listed: f.listed })
+        Ok(Listed { machine: MachineId::parse(&f.machine).map_err(|e| e.to_string())?, entry: Entry { pid: f.pid, start: f.start, boot: f.boot, found: f.found, agent, sidecar: f.sidecar, fence: f.fence, command: f.command }, listed: f.listed })
     }
 }
 
@@ -384,7 +389,7 @@ pub enum MachineOrder {
     Kill(AgentId, u32),
     Observe { agent: AgentId, generation: u32, starting: bool },
     Deadline { agent: AgentId, generation: u32 },
-    Sweep(ActionId, SweepTarget),
+    Sweep(ActionId, SweepTarget, String),
 }
 
 /// A local result travels through the same queue as an exit or a Swept.
@@ -450,6 +455,9 @@ pub trait Runtime: Send + Sync {
     /// sidecar left, read with the processes as one fact. `Err`: the boot or the table as a
     /// whole cannot be read (nothing is listed then).
     fn processes(&self) -> Result<Seen, String>;
+
+    /// Only the data service reads over a link. The stand-in has a local runtime.
+    fn machines(&self) -> Option<&dyn super::reads::Machines> { None }
 }
 
 /// Only the machine has these operations. The consumer has a Runtime.
@@ -490,7 +498,7 @@ pub trait Local: Send + Sync {
                 let left = self.deadline(&agent, generation);
                 (agent, generation, Report::Deadline { left })
             }
-            MachineOrder::Sweep(action, target) => return self.sweep(&action, &target),
+            MachineOrder::Sweep(action, target, _) => return self.sweep(&action, &target),
         };
         pending.push(Event::Report { agent, generation, report });
     }
@@ -573,7 +581,7 @@ mod tests {
         use serde_json::json;
         let agent = AgentId::new();
         let mut frame = json!({"boot": "b", "procs": [], "dirs": [], "incomplete": ["lock held", "unknown"]});
-        let read = |frame| crate::agents::listing(&[], serde_json::from_value(frame).unwrap()).incomplete;
+        let read = |frame| crate::agents::listing(&MachineId::parse(&workriver_unit::new_id()).unwrap(), &[], serde_json::from_value(frame).unwrap()).incomplete;
         let unknown = vec![(None, "lock held".to_string()), (None, "unknown".to_string())];
         assert_eq!(read(frame.clone()), unknown, "old machine");
         for owners in [json!([agent]), json!([agent, null, agent])] {

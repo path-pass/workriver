@@ -50,7 +50,7 @@ pub(super) fn fence(dir: &Path) -> Result<u32, String> {
 
 /// The marker's value as the sidecar writes it (`<agent id>/<generation>/<tag>`, 6.2), split;
 /// none for anything else.
-fn marker(value: &str) -> Option<(AgentId, u32, &str)> {
+pub(super) fn marker(value: &str) -> Option<(AgentId, u32, &str)> {
     let mut w = value.splitn(3, '/');
     let agent = AgentId::parse(w.next()?).ok()?;
     let generation = w.next()?.parse().ok()?;
@@ -169,6 +169,8 @@ impl Sidecars {
     /// instance directory.
     pub(crate) fn instance_dirs(&self) -> Result<Vec<AgentId>, String> {
         let agents = self.s.data.join("agents");
+        let directory = |path: &Path| crate::agents::output::directory(path).map_err(|e| e.to_string());
+        if !directory(&agents)? { return Ok(Vec::new()) }
         let entries = match std::fs::read_dir(&agents) {
             Ok(e) => e,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -177,7 +179,7 @@ impl Sidecars {
         let mut out = Vec::new();
         for e in entries {
             let e = e.map_err(|e| format!("{} cannot be read: {e}", agents.display()))?;
-            if let Some(id) = e.file_name().to_str().and_then(|n| AgentId::parse(n).ok()) {
+            if let Some(id) = e.file_name().to_str().and_then(|n| AgentId::parse(n).ok()) && directory(&e.path())? {
                 out.push(id);
             }
         }

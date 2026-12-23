@@ -1,6 +1,6 @@
 //! `metrics` (code.md 4.3): this machine's load, read in this process every [`STEP`] and kept
 //! in memory for the last hour; nothing stored, no alerts, no thresholds, no history file (the
-//! user, 2026-12-10). Another machine's load is read on it (N5).
+//! user, 2026-12-10). Each machine service samples independently.
 //!
 //! CPU, memory and swap come from the sysinfo crate, the filesystems from `statvfs`: no child
 //! process is spawned for a number the process can read itself.
@@ -23,7 +23,7 @@ pub const STEP: Duration = Duration::from_secs(5);
 pub const KEEP: usize = 720;
 
 /// A filesystem, in bytes, by the path it was read at.
-#[derive(Serialize, Clone, Debug, PartialEq, Eq, ts_rs::TS)]
+#[derive(Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq, ts_rs::TS)]
 #[ts(export_to = "wire.ts")]
 pub struct Disk {
     pub path: String,
@@ -45,7 +45,7 @@ pub struct Reading {
 }
 
 /// One sample, as the page draws it: a reading and when it was taken.
-#[derive(Serialize, Clone, Debug, PartialEq, ts_rs::TS)]
+#[derive(Serialize, serde::Deserialize, Clone, Debug, PartialEq, ts_rs::TS)]
 #[ts(export_to = "wire.ts")]
 pub struct Sample {
     /// When, in milliseconds since 1970.

@@ -64,7 +64,10 @@ const ja: OneForm<typeof en> = {
     rank_out_of_range: 'その位置はリストが持てる最も遠い位置を超えています。',
     projects_machine_registered: 'その id は登録されたことがあります。マシンは新しい id で参加します。',
     projects_machine_here: 'これは workriver が動いているマシンなので、削除できません。',
-    machine_elsewhere: 'そのマシンにあるものはそのマシン上で読みます。ここはそのマシンではありません。',
+    inputs_wrong_machine: 'このマシンに表示されたプロセスを選択してください。',
+    machine_cut_off: 'マシンが切断されています。',
+    machine_read_too_large: 'マシンでの読み取りに失敗しました。応答が大きすぎて送信できません。',
+    machine_read_failed: 'マシンでの読み取りに失敗しました。',
     http_bad_body: 'リクエストを理解できませんでした。',
   },
 }

@@ -62,7 +62,10 @@ const en = {
     rank_out_of_range: 'That place is beyond the farthest a list can hold.',
     projects_machine_registered: 'A machine with that id is or was registered; a machine joins with a new id.',
     projects_machine_here: 'This is the machine workriver runs on; it cannot be removed.',
-    machine_elsewhere: 'What that machine holds is read on it, and it is not this one.',
+    inputs_wrong_machine: 'Choose processes listed on this machine.',
+    machine_cut_off: 'The machine is cut off.',
+    machine_read_too_large: 'The machine could not complete the read. The reply is too large to send.',
+    machine_read_failed: 'The machine could not complete the read.',
     http_bad_body: 'The request was not understood.',
   },
 }

@@ -26,7 +26,7 @@ fn user_sweep(w: &World) -> inputs::Sweep {
         pid: 4242, start: 1_700_000_000, boot: "boot-1".into(), found: Found::Record,
         agent: w.manager.id.clone(), sidecar: false, fence: Some(1), command: "codex".into(),
     };
-    inputs::sweep(w.n.b, &w.user, &w.n.me, vec![Listed { entry, listed: ListedAs::HarnessLeft }]).unwrap()
+    inputs::sweep(w.n.b, &w.user, &w.n.me, vec![Listed { machine: w.n.me.clone(), entry, listed: ListedAs::HarnessLeft }]).unwrap()
 }
 
 #[test]

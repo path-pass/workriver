@@ -1,5 +1,5 @@
 //! R13 reads all starts in the data service's copy. Only an explicit frame read
-//! opens a local sidecar file. Both use the same positions (page.md 21.2).
+//! opens the owning machine's sidecar file. Both use the same positions (page.md 21.2).
 
 use std::path::{Path, PathBuf};
 
@@ -31,7 +31,7 @@ impl At {
 }
 
 /// Which page: after a position, before one, or the last rows.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Where {
     After(At),
     Before(At),
@@ -42,7 +42,7 @@ pub enum Where {
 /// when more remains that way, `upto` always: where the page was read up to forward, which a
 /// read to catch up goes on from. `file_changed`: the position named another file than the
 /// agent's present one, which was read from its start (or, read back, from its end).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct OutputPage {
     pub items: Vec<(At,Item)>,
     pub older: Option<At>,
@@ -125,36 +125,48 @@ pub fn row(data: &Path, agent: &AgentId, seq: u64) -> Result<Option<(At,Item)>, 
     Ok(got.items.into_iter().next().filter(|i| i.seq() == seq).map(|i| located(&id,i)))
 }
 
-/// `a` is read on this machine: its machine is this one, or it has none (a role's row never
-/// started, which nothing ran for).
-pub fn here(a: &super::Agent, me: &MachineId) -> Result<(), Error> {
-    match &a.machine {
-        Some(m) if m != me => Err(elsewhere(m)),
-        Some(_) | None => Ok(()),
-    }
-}
-
-/// A read a machine answers, of a machine that is not this one: on one machine it is not
-/// read (page.md 21.5; a machine cut off is N5's).
-pub fn elsewhere(machine: &MachineId) -> Error {
-    Error::Invalid(Why::new("machine.elsewhere", format!("machine {machine} is not this one: what it holds is read on it")).with("machine", machine))
+/// Before moves, all starts of an agent have the same owner. Resolve an
+/// original only after R13, never from a machine named by the caller.
+pub fn owner(a: &super::Agent) -> Result<&MachineId, Error> {
+    a.machine.as_ref().ok_or_else(unavailable)
 }
 
 fn file_of(data: &Path, agent: &AgentId) -> PathBuf {
     data.join("agents").join(agent.as_str()).join(OUTPUT_FILE)
 }
 
+fn metadata(path: &Path, directory: bool) -> Result<Option<u64>, Error> {
+    let failed = |why| Error::Fault(Fault::new(FaultKind::Unavailable, why));
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if (directory && m.is_dir()) || (!directory && m.is_file()) => Ok(Some(m.len())),
+        Ok(_) => Err(failed("output is not a regular file or its parent is not a directory".into())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(failed(format!("output metadata cannot be read: {e}"))),
+    }
+}
+
+pub(super) fn directory(path: &Path) -> Result<bool, Error> {
+    Ok(metadata(path, true)?.is_some())
+}
+
+/// Check the components as well as the final file. SQLite may open
+/// its journal and shared memory beside a read-only database.
+fn sizes(data: &Path, agent: &AgentId) -> Result<Option<u64>, Error> {
+    let dir = data.join("agents").join(agent.as_str());
+    if !directory(&dir)? { return Ok(None) }
+    let Some(bytes) = metadata(&dir.join(OUTPUT_FILE), false)? else { return Ok(None) };
+    let wal = metadata(&dir.join(format!("{OUTPUT_FILE}-wal")), false)?.unwrap_or(0);
+    metadata(&dir.join(format!("{OUTPUT_FILE}-shm")), false)?;
+    metadata(&dir.join(format!("{OUTPUT_FILE}-journal")), false)?;
+    Ok(Some(bytes + wal))
+}
+
 /// `agent`'s output file opened for reading, as every file a harness can write in the agent's
 /// directory is opened: a regular file only, never through a link (the reader's open follows
 /// none either, for the moment between the look and the open). None when it has none.
 fn open(data: &Path, agent: &AgentId) -> Result<Option<Reader>, Error> {
+    if !directory(&data.join("agents"))? || sizes(data,agent)?.is_none() { return Ok(None) }
     let path = file_of(data, agent);
-    match std::fs::symlink_metadata(&path) {
-        Ok(m) if m.is_file() => {}
-        Ok(_) => return Err(unreadable(agent, "it is not a regular file")),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(unreadable(agent, e)),
-    }
     Reader::open(&path).map(Some).map_err(|e| unreadable(agent, e))
 }
 
@@ -163,24 +175,16 @@ fn open(data: &Path, agent: &AgentId) -> Result<Option<Reader>, Error> {
 pub fn files(data: &Path) -> Result<Vec<(AgentId, u64)>, Error> {
     let dir = data.join("agents");
     let cannot = |e: std::io::Error| Error::Fault(Fault::new(FaultKind::Unavailable, format!("{} cannot be read: {e}", dir.display())));
+    if !directory(&dir)? { return Ok(Vec::new()) }
     let entries = match std::fs::read_dir(&dir) {
         Ok(e) => e,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(cannot(e)),
     };
-    let size = |path: &Path| match std::fs::symlink_metadata(path) {
-        Ok(m) => Ok(Some(m.len())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(Error::Fault(Fault::new(FaultKind::Unavailable, format!("{} cannot be read: {e}", path.display())))),
-    };
     let mut out = Vec::new();
     for e in entries {
         let Some(agent) = e.map_err(cannot)?.file_name().to_str().and_then(|n| AgentId::parse(n).ok()) else { continue };
-        let path = file_of(data, &agent);
-        let Some(main) = size(&path)? else { continue };
-        let mut wal = path.into_os_string();
-        wal.push("-wal");
-        out.push((agent, main + size(Path::new(&wal))?.unwrap_or(0)));
+        if let Some(bytes) = sizes(data,&agent)? { out.push((agent,bytes)); }
     }
     out.sort();
     Ok(out)
@@ -251,4 +255,36 @@ mod tests {
         let e = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("a pipe: no answer").unwrap_err();
         assert!(e.contains("not a regular file"), "a pipe: {e}");
     }
+}
+
+#[test]
+fn read_the_right_machine_rejects_links_above_the_file_and_in_its_journal() {
+    use crate::ids::Fresh;
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let agents = root.join("agents");
+    let elsewhere = root.join("other");
+    let agent = AgentId::new();
+    let dir = agents.join(agent.as_str());
+    std::fs::create_dir(&agents).unwrap();
+    std::fs::create_dir(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join(OUTPUT_FILE), b"private").unwrap();
+    symlink(&elsewhere, &dir).unwrap();
+    assert!(files(root).is_err(), "listed a linked directory");
+    assert!(row(root,&agent,1).is_err());
+    std::fs::remove_file(&dir).unwrap();
+    std::fs::create_dir(&dir).unwrap();
+    let db = dir.join(OUTPUT_FILE);
+    symlink(elsewhere.join(OUTPUT_FILE),&db).unwrap();
+    assert!(files(root).is_err());
+    std::fs::remove_file(&db).unwrap();
+    std::fs::write(&db, b"abc").unwrap();
+    let wal = dir.join(format!("{OUTPUT_FILE}-wal"));
+    symlink(elsewhere.join(OUTPUT_FILE),&wal).unwrap();
+    assert!(files(root).is_err());
+    assert!(row(root,&agent,1).is_err());
+    std::fs::remove_file(&wal).unwrap();
+    std::fs::write(&wal,b"abcd").unwrap();
+    assert_eq!(files(root).unwrap(), [(agent,7)]);
 }

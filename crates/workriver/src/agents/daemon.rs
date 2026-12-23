@@ -361,7 +361,7 @@ impl Handle {
     /// Return after the consumer handled this head and published its notices.
     #[cfg(feature = "stand-in")]
     pub async fn head_handled(&self, conn: Conn, head: u64) -> bool {
-        self.settle(Event::Frame { conn, frame: workriver_sidecar::protocol::ToDaemon::Head { head } }).await
+        self.settling(Event::Frame { conn, frame: workriver_sidecar::protocol::ToDaemon::Head { head } }).await == Ok(true)
     }
 
     /// The runtime owes a look at `agent` after `after` (sidecar.md 2.6): a timer of the
@@ -431,11 +431,12 @@ impl Handle {
 
     /// Only this handling can answer this HTTP call. A restart drops
     /// the sender, so an uncommitted result will be reported again.
-    pub(crate) async fn settle(&self, event: Event) -> bool {
+    /// Enqueue under the binding check. Never hold the binding while waiting.
+    pub(crate) fn settling(&self, event: Event) -> tokio::sync::oneshot::Receiver<bool> {
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.shared.lock().events.push_back(Queued { event, confirmed: Some(tx), _share: None });
         self.shared.ready.notify_one();
-        rx.await == Ok(true)
+        rx
     }
 
     /// Choose the link under the queue lock. A snapshot already taken can

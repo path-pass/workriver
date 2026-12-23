@@ -8,7 +8,7 @@ import '@/i18n'
 import '@/i18n/next'
 import { Refused } from '../../api/client'
 import type { Agent, Listed, Processes as Read } from '../../api/wire'
-import { Live } from '../../api/live'
+import { Live, READ_EVERY_MS } from '../../api/live'
 import { LiveContext } from '../../api/useLive'
 import { Processes } from './Processes'
 
@@ -34,7 +34,11 @@ const agent: Agent = {
   runs_model: null, runs_version: null, closed_generation: 2, blind: null, start_again: false, situation: { row: 'close_harness_runs' },
 }
 const proc = (pid: number, more: Partial<Listed> = {}): Listed => ({
-  pid, start: 1_700_000_000_000_000, boot: 'b', found: { marker: 'a1:2' }, agent: 'a1', sidecar: false, fence: 2, command: `cmd ${pid}`, listed: 'generation', ...more,
+  machine: 'm', pid, start: 1_700_000_000_000_000, boot: 'b', found: { marker: 'a1:2' }, agent: 'a1', sidecar: false, fence: 2, command: `cmd ${pid}`, listed: 'generation', ...more,
+})
+const ended = (machine = 'm', start = '1700000000000000', boot = 'b') => ({
+  id: 's1', machine, processes: [proc(5, { machine, boot })], progress: 'confirmed', word: 'took_effect',
+  report: { ended: [{ pid: 5, start, marker: 'a1:2' }], alive: [], unverifiable: [], incomplete: [] },
 })
 
 let root: Root, host: HTMLDivElement, live: Live
@@ -52,14 +56,51 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   host.remove()
+  vi.useRealTimers()
 })
 
-const show = async () => {
-  await act(async () => root.render(<LiveContext.Provider value={live}><Processes agent={agent} /></LiveContext.Provider>))
+const show = async (shown = agent) => {
+  await act(async () => root.render(<LiveContext.Provider value={live}><Processes agent={shown} /></LiveContext.Provider>))
 }
 const button = (text: string) => [...document.querySelectorAll('button')].find(b => b.textContent === text)!
 
 describe("an agent's processes", () => {
+  it('process_target discards a pending confirmation when the agent moves', async () => {
+    svc.reads = [
+      { items: [proc(5)], complete: true },
+      { items: [proc(5, { machine: 'far', command: 'remote' })], complete: true },
+    ]
+    await show()
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-act="sweep"]')!.click())
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+    await show({ ...agent, machine: 'far' })
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(host.textContent).toContain('remote')
+  })
+
+  it.each([
+    ['far', '1700000000000000', 'b'],
+    ['m', '1700000000000001', 'b'],
+    ['m', '1700000000000000', 'previous'],
+  ])('process_target ignores a receipt for the same pid on %s with start %s, boot %s', async (machine, start, boot) => {
+    const p = proc(5)
+    svc.reads = [{ items: [p], complete: true }]
+    svc.receipt = ended(machine, start, boot)
+    await show()
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-act="sweep"]')!.click())
+    await act(async () => button('End them').click())
+    expect(svc.swept).toEqual([['m', [p]]])
+    expect(svc.receipts).toBe(1)
+    expect(host.querySelector('[data-pid="5"] [data-said]')).toBeNull()
+  })
+
+  it('process_target refuses a process read from a different machine', async () => {
+    svc.reads = [{ items: [proc(5, { machine: 'far' })], complete: true }]
+    await show()
+    expect(host.querySelector('[data-act="sweep"]')).toBeNull()
+    expect(host.querySelector('[data-failed]')).not.toBeNull()
+  })
+
   it("lists one its harness left, found by its maker's record, with an end like every other", async () => {
     const left = proc(7319, { found: 'record', listed: 'harness_left', sidecar: false })
     svc.reads = [{ items: [left], complete: true }]
@@ -82,6 +123,7 @@ describe("an agent's processes", () => {
   })
 
   it("says why the sweep's receipt could not be read, and reads it again when asked", async () => {
+    vi.useFakeTimers()
     const p = proc(5)
     svc.reads = [{ items: [p], complete: true }]
     svc.refuse = new Refused(403, { kind: 'not_allowed', code: 'not_allowed', params: {}, message: 'no' })
@@ -92,28 +134,27 @@ describe("an agent's processes", () => {
     expect(failed).not.toBeNull()
     const read = svc.receipts
     svc.refuse = null
-    svc.receipt = { id: 's1', machine: 'm', processes: [p], progress: 'confirmed', report: { ended: [{ pid: 5 }], alive: [], unverifiable: [] }, word: 'took_effect' }
+    svc.receipt = ended()
     // Reads of one view are spaced (api/live.ts): past that, the read asked for runs.
-    await act(() => new Promise(r => setTimeout(r, 250)))
+    act(() => { vi.advanceTimersByTime(READ_EVERY_MS) })
     await act(async () => failed!.querySelector('button')!.click())
-    await act(() => new Promise(r => setTimeout(r, 50)))
     expect(svc.receipts).toBe(read + 1)
     expect(host.querySelector('[data-pid="5"] [data-said]')!.textContent).toBe('ended')
     expect(host.querySelector('[data-sweep-failed]')).toBeNull()
   })
 
   it("says each process's word from the sweep's report, and reads the receipt no more once its report came", async () => {
+    vi.useFakeTimers()
     const p = proc(5)
     svc.reads = [{ items: [p], complete: true }]
-    svc.receipt = { id: 's1', machine: 'm', processes: [p], progress: 'confirmed', report: { ended: [{ pid: 5 }], alive: [], unverifiable: [] }, word: 'took_effect' }
+    svc.receipt = ended()
     await show()
     await act(async () => host.querySelector<HTMLButtonElement>('[data-act="sweep"]')!.click())
     await act(async () => button('End them').click())
     expect(host.querySelector('[data-pid="5"] [data-said]')!.textContent).toBe('ended')
     const read = svc.receipts
-    await act(() => new Promise(r => setTimeout(r, 250)))
+    act(() => { vi.advanceTimersByTime(READ_EVERY_MS) })
     await act(async () => live.notice({ kinds: ['inputs'] }))
-    await act(() => new Promise(r => setTimeout(r, 50)))
     expect(svc.receipts).toBe(read)
     expect(host.querySelector('[data-pid="5"] [data-said]')!.textContent).toBe('ended')
   })

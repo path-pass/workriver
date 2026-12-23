@@ -350,7 +350,7 @@ impl Gen {
 fn leftover(machine: &str, w: &Agent, pid: u32, start: u64) -> (Listed, String) {
     let marker = format!("{}={}/{}/seed", workriver_sidecar::launch::MARKER, w.id, w.generation);
     let entry = Entry { pid, start, boot: format!("boot-{machine}"), found: Found::Marker(marker.clone()), agent: w.id.clone(), sidecar: false, fence: Some(w.generation), command: "codex".into() };
-    (Listed { entry, listed: ListedAs::Leftover }, marker)
+    (Listed { machine: w.machine.clone().expect("worker has a machine"), entry, listed: ListedAs::Leftover }, marker)
 }
 
 /// The intents of `project` in `phase`, as the user reads them.

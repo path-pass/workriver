@@ -4,9 +4,10 @@
 // found by its maker's record as much as one by its marker); the button counts them, asks once
 // with the list it was opened on, and is a sweep of that list (W30), whose receipt then says of
 // each "ended", "still running" or "could not be checked: not signalled".
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Button } from '@/ui/primitives/button'
 import * as calls from '../../api/calls'
+import { Broken } from '../../api/client'
 import type { Agent, Listed, Processes as Read, Sweep } from '../../api/wire'
 import { useLive } from '../../api/useLive'
 import { FailedRead, Placeholder } from '../../app/frames'
@@ -16,20 +17,51 @@ import { useAgentsText } from '../text'
 import { visible, visibleStrict } from '@/content/visible'
 
 export function Processes({ agent }: { agent: Agent }) {
+  return <AgentProcesses key={`${agent.id}:${agent.machine}`} agent={agent} />
+}
+
+// A start measured from boot can recur with the same pid after a restart.
+export const processKey = (p: Listed) => `${p.machine}:${p.boot}:${p.pid}:${p.start}`
+
+/** The machine card and the agent's output read once on open and on request only.
+ * Never offer a sweep if the answer names a different machine. */
+export function useProcessList<T extends Read>(id: string, machine: string | null, request: (id: string) => Promise<T>) {
+  const [got, setGot] = useState<{ list?: T; error?: unknown }>({})
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    let alive = true
+    const read = () => {
+      if (document.visibilityState === 'hidden') return
+      document.removeEventListener('visibilitychange', read)
+      request(id).then(
+        list => {
+          if (!alive) return
+          if (list.items.some(p => p.machine !== machine)) setGot({ error: new Broken('items[].machine') })
+          else setGot({ list })
+        },
+        error => { if (alive) setGot({ error }) },
+      )
+    }
+    if (document.visibilityState === 'hidden') document.addEventListener('visibilitychange', read)
+    else read()
+    return () => {
+      alive = false
+      document.removeEventListener('visibilitychange', read)
+    }
+  }, [id, machine, request, attempt])
+  const read = () => {
+    setGot({})
+    setAttempt(n => n + 1)
+  }
+  return { ...got, read }
+}
+
+function AgentProcesses({ agent }: { agent: Agent }) {
   const { t } = useAgentsText()
-  const [got, setGot] = useState<{ list?: Read; error?: unknown }>({})
+  const { list, error, read } = useProcessList(agent.id, agent.machine, calls.agentProcesses)
   // The list and machine the dialog was opened on: what is ended, whatever is read meanwhile.
   const [asking, setAsking] = useState<{ machine: string; items: Listed[] } | null>(null)
   const [sweep, setSweep] = useState<string | null>(null)
-  const read = useCallback(() => {
-    setGot({})
-    calls.agentProcesses(agent.id).then(
-      list => setGot({ list }),
-      error => setGot({ error }),
-    )
-  }, [agent.id])
-  useEffect(read, [read])
-  const { list, error } = got
   const dialog = asking && (
     <ActDialog
       open
@@ -42,7 +74,7 @@ export function Processes({ agent }: { agent: Agent }) {
     >
       <ul className="flex flex-col gap-0.5 text-xs">
         {asking.items.map(p => (
-          <One key={`${p.pid}:${p.start}`} p={p} />
+          <One key={processKey(p)} p={p} />
         ))}
       </ul>
     </ActDialog>
@@ -90,7 +122,7 @@ function Items({ id, items }: { id: string | null; items: Listed[] }) {
     <>
       <ul className="mt-1 flex flex-col gap-0.5">
         {items.map(p => (
-          <One key={`${p.pid}:${p.start}`} p={p} said={words.said(p)} />
+          <One key={processKey(p)} p={p} said={words.said(p)} />
         ))}
       </ul>
       <SweepFailed words={words} />
@@ -139,10 +171,10 @@ export function SweepFailed({ words }: { words: SweepWords }) {
 
 /** What `s` says of `p`: in progress until its report, then ended, still running or could not be checked; null when it did not take `p`. */
 export function sweepWord(s: Sweep, p: Listed, t: ReturnType<typeof useAgentsText>['t']): string | null {
-  if (!s.processes.some(x => x.pid === p.pid && x.start === p.start)) return null
+  if (s.machine !== p.machine || !s.processes.some(x => processKey(x) === processKey(p))) return null
   const r = s.report
   if (r === null) return t('proc.word.in_progress')
-  const of = (l: { pid: number }[]) => l.some(x => x.pid === p.pid)
+  const of = (l: { pid: number; start: string }[]) => l.some(x => x.pid === p.pid && x.start === String(p.start))
   return of(r.ended) ? t('proc.word.ended') : of(r.alive) ? t('proc.word.alive') : of(r.unverifiable) ? t('proc.word.unverifiable') : null
 }
 

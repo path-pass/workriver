@@ -140,7 +140,7 @@ pub struct Consumer {
     met: HashSet<(AgentId, u32)>,
     /// The sweeps asked whose `Swept` has not come back: not asked again meanwhile (its one
     /// end comes, sidecar.md 6.0 B7).
-    asked: HashSet<String>,
+    asked: HashMap<String, MachineId>,
     /// The sweeps whose last `Swept` failed, and until when: each is asked again only once the
     /// pause ([`PASS_AGAIN`], sidecar.md 14.1.2 W5) has passed, whatever pass comes before it.
     failed_sweeps: HashMap<String, Instant>,
@@ -180,7 +180,6 @@ impl Consumer {
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        self.asked.clear();
         self.met.clear();
         for id in ids {
             if self.bound(&id).is_some() { continue }
@@ -249,6 +248,11 @@ impl Consumer {
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let mut out = Handled::default();
+        // The previous binding can no longer answer, even if the opening's
+        // first database read fails and a later pass must give the order.
+        if let Event::LinkOpened { machine } = &event {
+            self.asked.retain(|_, m| m != machine);
+        }
         let pause = access::older(ag.b);
         if let Some(why) = &pause {
             // S1-S8 remain live. The next pass after removal looks again
@@ -276,6 +280,7 @@ impl Consumer {
                         self.failed(ag, id, r, &mut out);
                     }
                 }
+                self.asked.clear();
                 self.opened(ag, ids, now, &mut out);
             }
         }
@@ -300,6 +305,8 @@ impl Consumer {
                 if machine == *ag.me() && let Some(ids) = pass_agents(ag, &mut out) {
                     self.opened(ag, ids, now, &mut out);
                     self.pass(ag, &mut out);
+                } else if machine != *ag.me() {
+                    self.user_sweeps(ag, &machine, &mut out);
                 }
             }
             Event::LinkLost { conn } | Event::Disconnected { conn } => {
@@ -357,7 +364,7 @@ impl Consumer {
                 // and the next pass asks for it again, as a close not ended is of a
                 // start not accounted for (one execution per action id is the runtime's,
                 // sidecar.md 6.0 B4).
-                self.asked.remove(&s.action.0);
+                let machine = self.asked.remove(&s.action.0);
                 if s.failed.is_some() {
                     self.failed_sweeps.insert(s.action.0.clone(), now + PASS_AGAIN);
                 } else {
@@ -385,8 +392,13 @@ impl Consumer {
                 }
                 let Some((agent, generation)) = s.of.clone() else {
                     // A user's sweep (W30): its row confirmed with the machine's report.
+                    let Some(machine) = machine else { return out };
                     let report = s.as_close();
-                    if let Err(e) = ag.b.write(|unit| inputs::swept(ag.b, unit, ag.me(), &s.action, &report)) {
+                    if let Err(e) = ag.b.write(|unit| inputs::swept(ag.b, unit, &machine, &s.action, &report)) {
+                        // The link retries the same result until this write commits.
+                        if ag.runtime.machines().is_some() {
+                            self.asked.insert(s.action.0.clone(), machine);
+                        }
                         tracing::warn!(action = %s.action, error = %e, "a user's sweep's report was not recorded; the pass asks for it again");
                         out.failures.push(format!("a user's sweep {}: {e}", s.action));
                         out.pass_again = true;
@@ -662,19 +674,33 @@ impl Consumer {
     /// The one place the consumer asks for a sweep: one asked whose `Swept` has not come is not
     /// asked again; one whose last `Swept` failed is held back until the pause has passed
     /// since, and a pass comes again for it.
-    fn ask<B>(&mut self, ag: &Agents<'_, B>, action: ActionId, target: SweepTarget, out: &mut Handled)
+    fn ask<B>(&mut self, ag: &Agents<'_, B>, machine: &MachineId, action: ActionId, target: SweepTarget, out: &mut Handled)
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        if self.asked.contains(&action.0) {
+        if self.asked.contains_key(&action.0) {
             return;
         }
         if self.failed_sweeps.contains_key(&action.0) {
             self.held_back = true;
             return;
         }
-        self.asked.insert(action.0.clone());
-        self.order(ag, MachineOrder::Sweep(action, target), out);
+        self.asked.insert(action.0.clone(), machine.clone());
+        self.order(ag, MachineOrder::Sweep(action, target, machine.to_string()), out);
+    }
+
+    fn user_sweeps<B>(&mut self, ag: &Agents<'_, B>, machine: &MachineId, out: &mut Handled)
+    where
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+    {
+        match ag.b.read(|view| inputs::owed(ag.b, view, machine)) {
+            Ok(owed) => owed.into_iter().for_each(|(order, entries)| self.ask(ag, machine, order, SweepTarget::Processes(entries), out)),
+            Err(e) => {
+                tracing::warn!(%machine, error = %e, "the user's sweeps left for the next pass");
+                out.failures.push(format!("the user's sweeps: {e}"));
+                out.pass_again = true;
+            }
+        }
     }
 
     /// "Rows changed" (runtime.md 12.1 item 4), and once at the daemon's start: every reaction
@@ -720,12 +746,10 @@ impl Consumer {
                 AcceptInput | Dispatch | Reconcile | PostForRecord | CompleteLaunch | DetectHarnesses | MarkRequestsGone | RecordSidecarNotice | OpenSettleApproval | RecordCheck | CarryOutTeamleadOrder | SpawnLaunch => {}
             }
         }
-        // The user's sweeps this machine owes (W30): each asked until its report is recorded.
-        match ag.b.read(|view| inputs::owed(ag.b, view, ag.me())) {
-            Ok(owed) => owed.into_iter().for_each(|(order, entries)| self.ask(ag, order, SweepTarget::Processes(entries), out)),
-            Err(e) => {
-                tracing::warn!(pass = "the user's sweeps", error = %e, "left for the next pass");
-                out.failures.push(format!("the user's sweeps: {e}"));
+        self.user_sweeps(ag, ag.me(), out);
+        if let Some(link) = ag.runtime.machines() {
+            for machine in link.connected() {
+                if &machine != ag.me() { self.user_sweeps(ag, &machine, out) }
             }
         }
         out.pass_again |= out.failures.len() > failed_before;
@@ -765,7 +789,7 @@ impl Consumer {
         if matches!(a.state, AgentState::Stopped | AgentState::Closed) {
             for c in ag.b.read(|view| Ok::<_, Error>(delivery::closes_open(ag.b, view, id)?))? {
                 let generation = c.generation.ok_or_else(|| Error::Fault(Fault::new(FaultKind::Broken, format!("the close {} names no start", c.thing))))?;
-                self.ask(ag, ActionId(delivery::close_id(&c.thing)), SweepTarget::Marker { agent: id.clone(), generation }, out);
+                self.ask(ag, ag.me(), ActionId(delivery::close_id(&c.thing)), SweepTarget::Marker { agent: id.clone(), generation }, out);
             }
         }
         Ok(())

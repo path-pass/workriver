@@ -163,11 +163,14 @@ process of the same account" ([runtime.md](runtime.md) 4.1).
   and the heartbeat go by the one WebSocket.** Both are under `/api/v1/`.
 - **By HTTP**, from the machine: an agent's command, a page of output, the result of an
   order, an answer to a read. The result of an order names the machine, command
-  table and order. It belongs to no connection. A process list or the reason it
-  could not be read goes to `/api/v1/processes` with the machine, command table and a
-  request id unique across restarts. The data service checks the reader's right before it asks. The machine repeats
-  a process answer with the same backoff as an order result until confirmation or
-  a change of link. Losing the link fails its outstanding reads.
+  table and order. For the user's itemised sweep only, the reply must also
+  match the current binding's request id. Other order results belong to no connection.
+  A read answer or the reason it failed goes to `/api/v1/processes` with the machine,
+  command table and a request id unique across restarts. The data service checks
+  the reader's right before it asks. The machine retries a transient failure
+  with the same backoff as an order result until confirmation or a change of link.
+  A permanent refusal of the body goes back as a small failure for the same read.
+  Losing the link fails its outstanding reads.
   An answer about programs goes to `/api/v1/harnesses` with the same
   machine and command table headers. The body names the machine, the
   request and each selected program with its path and version or a reason.
@@ -456,8 +459,8 @@ off".
 | The read | Answered by |
 |---|---|
 | A line's diff | The data service reads locally, from the mirror in L5 (machines.md 5). No machine order |
-| A row's `raw`, the harness's own frame | The agent's machine (U22: this version) |
-| A machine's processes and leftovers; its load | That machine |
+| A row's original frame or a page of originals | The agent's recorded machine. Until part 9 introduces moves, one lookup (`output::owner`) serves every start. A row must match the file, start and sequence |
+| A machine's processes and leftovers, file sizes and load | That machine. Each size includes the database and its write-ahead log. The data service adds only sizes the caller may read under R13 |
 | An agent's output; an approval's whole request | **The data service** (U4): rows of its output file |
 | An attachment's bytes | **The data service** (U22) |
 

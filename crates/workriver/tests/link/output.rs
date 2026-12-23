@@ -160,7 +160,7 @@ pub(super) fn copy(data: &Path) -> Connection {
     Connection::open_with_flags(data.join("output.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap()
 }
 
-fn source(path: &Path, bodies: &[(&str, &str)]) -> String {
+pub(super) fn source(path: &Path, bodies: &[(&str, &str)]) -> String {
     let (_, loaded) = workriver_sidecar::file::Writer::open(path, 1).unwrap();
     let mut db = Connection::open(path).unwrap();
     let tx = db.transaction().unwrap();
@@ -205,9 +205,9 @@ pub fn approval_output() {
     use workriver::inputs::{self, Choice, Offer};
     use workriver::link::client::OutputSender;
     let (c, server) = api();
-    let table = workriver_unit::new_id();
+    let (root, _machine) = super::reads::machine(&c, node::A);
+    let table = c.until("machine registered", End::Input, || server.bound(&c.n.me)).command_table.clone();
     let agent = &c.users.as_ref().unwrap().manager;
-    let _ws = bind(&c, &server, node::A, &table, &workriver_unit::new_id(), json!([]));
     let request = inputs::Request { request: 1, turn: 2, kind: "file".into(), source: None, summary: "a change".into(),
         cwd: None, why: None, why_kind: None, offer: Offer::Options(vec![Choice { id: "decline".into(), label: None }]) };
     c.b().write(|u| inputs::raise(c.b(),u,agent,1,request.clone(),|u,id,text| agents::card(c.b(),c.n.chat,u,agent,id,text))).unwrap();
@@ -217,17 +217,13 @@ pub fn approval_output() {
     let text = "字".repeat(PAGE_BYTES / 3 + 1);
     let ask = json!({"kind":"file","item":"x","text":text}).to_string();
     let change = json!({"item":"x","diff":text}).to_string();
-    let dir = c.data.join("agents").join(agent.as_str());
-    use std::os::unix::fs::DirBuilderExt;
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).unwrap();
-    let path = dir.join("output.sqlite");
+    let machine = workriver::dev::instance(&root.path().join("machine"), agent).unwrap();
+    let path = machine.join("output.sqlite");
     source(&path, &[("request",&ask), ("tool",r#"{"item":"x","diff":"old"}"#), ("tool",&change),
         ("tool",r#"{"item":"x","diff":"another start"}"#)]);
     Connection::open(&path).unwrap().execute("UPDATE event SET generation=2 WHERE seq=4", []).unwrap();
     assert_eq!(c.ok("GET",&format!("/api/agents/{agent}/output?row=1"),&user,None)["item"]["large"]["body"],ask.len());
     assert_eq!(get().0,404,"no fallback to the request on this machine");
-    let machine = c.data.join("machine");
-    fs::rename(&dir,&machine).unwrap();
     let socket = c.data.join("api.sock");
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
         let mut sender = OutputSender::open(&machine.join("output.sqlite"),agent,1,&socket,&c.n.me,&table).await.unwrap().expect("the writer made the file");
@@ -281,11 +277,15 @@ pub fn output_pages() {
     let mut input: Vec<_> = bodies.iter().map(|s| ("delta", s.as_str())).collect();
     input.extend([("frame","{}"),("tool",exact.as_str()),("delta","{}"),("delta",large.as_str()),
         ("delta","{}"),("tool",tool.as_str()),("frame","{}")]);
-    let dir = c.data.join("agents").join(manager.as_str());
-    use std::os::unix::fs::DirBuilderExt;
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).unwrap();
-    let same = dir.join("output.sqlite");
-    let file = source(&same, &input);
+    let file = source(&path, &input);
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let before = rt.block_on(OutputSender::open(&path, manager, 1, &socket, &c.n.me, &table));
+    assert!(matches!(before, Err(OutputError::Unavailable(e)) if e.to_string().contains("registered")));
+    let (root, _machine) = super::reads::machine(&c, node::A);
+    let table = c.until("machine registered", End::Input, || server.bound(&c.n.me)).command_table.clone();
+    let original = workriver::dev::instance(&root.path().join("machine"), manager).unwrap().join("output.sqlite");
+    fs::rename(path, &original).unwrap();
+    let path = original;
     let events = log.clone();
     let data = c.data.clone();
     let owner = manager.clone();
@@ -303,9 +303,7 @@ pub fn output_pages() {
     assert_eq!(read("row=1")["item"]["body"]["text"], "delta-1");
     let empty = read("");
     assert_eq!(empty["items"].as_array().unwrap().len(), 0, "source leaked before send");
-    fs::rename(same, &path).unwrap();
     let db = copy(&c.data);
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(async {
         let listener = tokio::net::UnixListener::bind(&proxy).unwrap();
         let open = || OutputSender::open(&path, manager, 1, &proxy, &c.n.me, &table);
@@ -314,8 +312,6 @@ pub fn output_pages() {
             assert_eq!(query, json!({"agent":manager,"generation":1,"file":file}));
             sender
         };
-        assert!(matches!(start().await, Err(OutputError::Unavailable(e)) if e.to_string().contains("registered")));
-        let _ws = bind(&c, &server, node::A, &table, &workriver_unit::new_id(), json!([]));
         let items = vec![(manager.clone(),file.clone(),1,1);500];
         for tail in ["short","lost"] {
             let (answer, request) = capture(&socket,&listener,OutputSender::compare(&proxy,&c.n.me,&table,items.clone()),tail).await;
@@ -1378,11 +1374,13 @@ pub fn retry_output() {
 
 pub fn raw_source() {
     use workriver::store::output::{Page,Row};
-    let (c, _server) = api();
+    let (c, server) = api();
+    let (_root, _machine) = super::reads::machine(&c, node::A);
+    c.until("machine registered", End::Input, || server.bound(&c.n.me));
     let agent = &c.users.as_ref().unwrap().manager;
     let user = c.user_token();
     let get = |q: &str| c.http("GET",&format!("/api/agents/{agent}/output?{q}"),&user,None);
-    let dir = c.data.join("agents").join(agent.as_str());
+    let dir = _root.path().join("machine/agents").join(agent.as_str());
     use std::os::unix::fs::DirBuilderExt;
     fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).unwrap();
     let path = dir.join("output.sqlite");

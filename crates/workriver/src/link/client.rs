@@ -97,6 +97,7 @@ impl Client {
         link.exchange(reports, Frame::encode, async |down| {
             match down.decode()? {
                 Down::Order(order) => machine.submit(order).await?,
+                Down::Selected { request, order } => machine.selected(request, order).await?,
                 Down::Harnesses { request, programs } => {
                     let path = machine.socket.clone();
                     let search = machine.sidecars.search_path();
@@ -118,24 +119,40 @@ impl Client {
                         }
                     });
                 }
-                Down::Processes { request } => {
+                Down::Processes { request, ask } => {
+                    let data = machine.data.clone();
+                    let load = machine.load.clone();
                     let sidecars = machine.sidecars;
                     let path = machine.socket.clone();
                     let id = machine.id.clone();
                     let table = table.clone();
                     let mut link = machine.link.subscribe();
                     tokio::spawn(async move {
-                        let result = tokio::task::spawn_blocking(move || sidecars.processes()).await
-                            .unwrap_or_else(|_| Err("the process read panicked".into()));
-                        let answer = wire::Processes { request, result };
-                        let body = serde_json::to_vec(&answer).expect("a process answer encodes");
-                        let head = json_post("processes", &id, &table, body.len());
+                        let id_of_read = request.clone();
+                        let body = tokio::task::spawn_blocking(move || {
+                            let result = match ask.run(sidecars, &data, Some(&load)) {
+                                Ok(answer) => Ok(answer),
+                                Err(crate::access::Error::Missing(_)) => Ok(crate::agents::reads::Answer::Missing { unavailable: true }),
+                                Err(e) => {
+                                    tracing::warn!(error = %e, "machine read failed");
+                                    Err("read failed".into())
+                                }
+                            };
+                            wire::Processes { request: id_of_read, result }.encode()
+                        }).await.unwrap_or_else(|_| wire::Processes::failure(&request, "read failed"));
                         tokio::select! {
                             _ = link.changed() => {}
-                            _ = until_confirmed(&path, &head, &body) => {
+                            _ = async {
+                                let head = json_post("processes", &id, &table, body.len());
+                                if let Some(why) = read_reply(&path, &head, &body).await {
+                                    let failure = wire::Processes::failure(&request, why);
+                                    let head = json_post("processes", &id, &table, failure.len());
+                                    read_reply(&path, &head, &failure).await;
+                                }
+                            } => {
                                 #[cfg(feature = "stand-in")]
                                 if let Some(at) = sidecars.gates().sweep_at {
-                                    at("processes:confirmed", &crate::agents::ActionId(answer.request));
+                                    at("processes:confirmed", &crate::agents::ActionId(request));
                                 }
                             }
                         }
@@ -261,6 +278,35 @@ pub(crate) async fn password(path: &Path, name: &str, password: &str) -> anyhow:
     }
     anyhow::ensure!(answer.0 == 200, "the data service did not confirm the password change");
     Ok(serde_json::from_slice(&answer.1)?)
+}
+
+/// M9. Retry a lost confirmation, never a refused body. Bound idle
+/// time on the write, not the size that can travel in one interval.
+async fn read_reply(path: &Path, head: &str, body: &[u8]) -> Option<&'static str> {
+    let within = crate::http::HEAD_WITHIN;
+    let send = async || -> anyhow::Result<_> {
+        let mut stream = time::timeout(within, UnixStream::connect(path)).await??;
+        time::timeout(within, stream.write_all(head.as_bytes())).await??;
+        let mut rest = body;
+        while !rest.is_empty() {
+            let n = time::timeout(within, stream.write(rest)).await??;
+            anyhow::ensure!(n > 0, "the machine socket closed");
+            rest = &rest[n..];
+        }
+        response(&mut stream, SMALL, Some(within)).await
+    };
+    let mut retry = backoff();
+    loop {
+        if let Ok(reply) = send().await {
+            match reply.0 {
+                413 => return Some(wire::TOO_LARGE),
+                400 | 415 | 422 => return Some("read failed"),
+                _ if confirmation(reply) == StatusCode::OK => return None,
+                _ => {}
+            }
+        }
+        time::sleep(retry.after(Duration::ZERO)).await;
+    }
 }
 
 async fn post(path: &Path, request: &str, body: &[u8]) -> StatusCode {

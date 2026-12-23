@@ -261,7 +261,7 @@ impl From<&machine::MachineProcesses> for MachineProcesses {
             listing: (&m.listing).into(),
             incomplete_by_agent: m.incomplete_by_agent.as_ref().map(|by| by.iter().map(|(a, lines)| (a.to_string(), lines.clone())).collect()),
             files: m.files.iter().map(|(a, size)| OutputFile { agent: a.to_string(), size: *size }).collect(),
-            total: m.files.iter().map(|(_, size)| size).sum(),
+            total: m.total,
             names: m.names.iter().map(|(a, name)| (a.to_string(), name.clone())).collect(),
             sweeps: m.sweeps.as_ref().map(|s| s.iter().map(Sweep::from).collect()),
         }

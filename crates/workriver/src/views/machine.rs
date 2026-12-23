@@ -1,6 +1,6 @@
 //! What a machine shows of its processes (page.md 5.3 and 6.2): an agent's, read when its
 //! output view opens; a machine's, by agent and leftovers, with its output files and its
-//! sweeps not final. Read from this machine only (another is N5's), never stored.
+//! sweeps not final. Read from the named machine, never stored.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -9,7 +9,7 @@ use workriver_unit::Backend;
 
 use super::part;
 use crate::access::{Action, Caller, Error, Target, Who, authorize};
-use crate::agents::{self, Agent, Agents, Listed, output};
+use crate::agents::{self, Agent, Agents, Listed, reads};
 use crate::ids::{AgentId, MachineId};
 use crate::inputs::{self, Sweep};
 use crate::projects;
@@ -33,8 +33,10 @@ pub fn of_agent(ag: &Agents<'_, Sqlite>, c: &Caller<'_, Sqlite>, id: &AgentId) -
         authorize(&p, Action::ReadLeftovers, &Target::agent(agents::reference(&a)))?;
         Ok::<_, Error>((a, p.who()))
     })?;
-    output::here(&a, ag.me())?;
-    let mut all = ag.processes()?;
+    let Some(machine) = a.machine.as_ref() else {
+        return Ok(Shown { entries: vec![], complete: true, incomplete: (who == Who::User).then(Vec::new) })
+    };
+    let (mut all, _) = ag.on_machine(machine, false)?;
     let entries = all.entries.into_iter().filter(|l| &l.entry.agent == id).collect();
     let mut incomplete = all.incomplete_by_agent.remove(id).unwrap_or_default();
     incomplete.extend(all.incomplete.iter().filter(|(owner, _)| owner.as_ref() == Some(id)).map(|(_, why)| why.clone()));
@@ -49,6 +51,7 @@ pub struct MachineProcesses {
     pub listing: Shown,
     pub incomplete_by_agent: Option<BTreeMap<AgentId, Vec<String>>>,
     pub files: Vec<(AgentId, u64)>,
+    pub total: u64,
     pub sweeps: Option<Vec<Sweep>>,
     /// The name of each agent the listing and the files show, from the rows this read reads
     /// (page.md 6.2: whose processes are picked).
@@ -64,11 +67,7 @@ pub fn of_machine(ag: &Agents<'_, Sqlite>, c: &Caller<'_, Sqlite>, machine: &Mac
         authorize(&p, Action::ReadLeftovers, &p.agent().cloned().map_or_else(Target::none, Target::agent))?;
         Ok::<_, Error>(())
     })?;
-    if machine != ag.me() {
-        return Err(output::elsewhere(machine));
-    }
-    let all = ag.processes()?;
-    let files = output::files(ag.data)?;
+    let (all, files) = ag.on_machine(machine, true)?;
     b.read(|v| {
         let p = c.principal(v)?;
         let user = p.who() == Who::User;
@@ -99,6 +98,7 @@ pub fn of_machine(ag: &Agents<'_, Sqlite>, c: &Caller<'_, Sqlite>, machine: &Mac
                 shown.push((agent.clone(), *size));
             }
         }
+        let total = shown.iter().try_fold(0u64, |n, (_, size)| n.checked_add(*size)).ok_or_else(reads::failed)?;
         let sweeps = part(inputs::open_sweeps(b, v, c, machine))?;
         let named = incomplete_by_agent.iter().flat_map(|m| m.keys());
         let mut listed: Vec<&AgentId> = entries.iter().map(|l| &l.entry.agent).chain(shown.iter().map(|(a, _)| a)).chain(named).collect();
@@ -106,22 +106,23 @@ pub fn of_machine(ag: &Agents<'_, Sqlite>, c: &Caller<'_, Sqlite>, machine: &Mac
         listed.dedup();
         let names = listed.into_iter().filter_map(|a| rows.get(a).map(|r| (a.clone(), r.name.clone()))).collect();
         let listing = Shown { entries, complete, incomplete: user.then(|| all.incomplete.iter().map(|(_, why)| why.clone()).collect()) };
-        Ok(MachineProcesses { listing, incomplete_by_agent, files: shown, sweeps, names })
+        Ok(MachineProcesses { listing, incomplete_by_agent, files: shown, total, sweeps, names })
     })
 }
 
 /// `machines/{id}/load` (R20: the user, a manager): this machine's samples of the last hour,
 /// and why its last reading failed when it did.
-pub fn load(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, machine: &MachineId, load: &crate::metrics::Load) -> Result<(Vec<crate::metrics::Sample>, Option<String>), Error> {
+pub fn load(ag: &Agents<'_, Sqlite>, c: &Caller<'_, Sqlite>, machine: &MachineId, load: &crate::metrics::Load) -> Result<(Vec<crate::metrics::Sample>, Option<String>), Error> {
+    let b = ag.b;
     b.read(|v| {
         projects::show_machine(b, v, c, machine)?;
         authorize(&c.principal(v)?, Action::ReadLoad, &Target::none())?;
         Ok::<_, Error>(())
     })?;
-    if machine != me {
-        return Err(output::elsewhere(machine));
+    match ag.ask(machine, reads::Ask::Load, Some(load))? {
+        reads::Answer::Load { samples, error } => Ok((samples, error)),
+        _ => Err(reads::failed()),
     }
-    Ok(load.samples())
 }
 
 /// The target of what is read of `agent`: its row; none for an agent that is not there.

@@ -4,7 +4,7 @@ import type { Listed, Sample } from '../api/wire'
 import { path } from './Load'
 import { groups } from './Processes'
 
-const p = (pid: number, agent: string, listed: Listed['listed']): Listed => ({ pid, start: pid, boot: 'b', found: 'record', agent, sidecar: false, fence: null, command: 'x', listed })
+const p = (pid: number, agent: string, listed: Listed['listed']): Listed => ({ machine: 'here', pid, start: pid, boot: 'b', found: 'record', agent, sidecar: false, fence: null, command: 'x', listed })
 
 describe("a machine's processes", () => {
   it("its agents' runs by agent, in the order listed; the leftovers apart, whatever left them", () => {

@@ -728,7 +728,7 @@ impl Case {
         self.spy.panic_sweep.store(true, Ordering::SeqCst);
         let me = node::mid(node::A);
         let entry = agents::Entry { pid: 999_999, start: 1, boot: "not this boot".into(), found: agents::Found::Marker("WORKRIVER_AGENT=none".into()), agent: self.names.lead.clone(), sidecar: false, fence: None, command: "none".into() };
-        let listed = agents::Listed { entry, listed: agents::ListedAs::Leftover };
+        let listed = agents::Listed { machine: me.clone(), entry, listed: agents::ListedAs::Leftover };
         workriver::inputs::sweep(self.n.b, &self.n.user_of(), &me, vec![listed]).unwrap();
     }
 
@@ -6097,6 +6097,10 @@ const CASES: &[(&str, fn())] = &[
     ("link_output_turns", link::turns),
     ("link_output_live", link::live_rows),
     ("link_output_stopped", link::stopped_machine),
+    ("read_the_right_machine", link::reads::read_the_right_machine),
+    ("read_the_right_machine_binding", link::reads::read_the_right_machine_binding),
+    ("process_target_reconnect", link::reads::process_target_reconnect),
+    ("process_target", link::reads::process_target),
     ("link_raw_source", link::raw_source),
     ("link_approval_from_earlier_start", link::approval_from_earlier_start),
     ("link_approval_output", link::approval_output),
@@ -6108,8 +6112,9 @@ const CASES: &[(&str, fn())] = &[
     ("link_outcome_other_table", link::outcome_other_table),
     ("link_outcome_failed_commit", link::outcome_failed_commit),
     ("link_processes_other_table", link::processes_other_table),
-    ("link_processes_retry", || link::processes_retry(false)),
-    ("link_processes_confirmation_lost", || link::processes_retry(true)),
+    ("link_processes_retry", || link::processes_retry(503)),
+    ("link_processes_confirmation_lost", || link::processes_retry(200)),
+    ("read_the_right_machine_refused_body", || link::processes_retry(413)),
     ("link_replaced_during_check", link::replaced_during_check),
     ("link_removed_machine", link::removed_machine),
     ("link_different_command_table", link::different_command_table),

@@ -1,21 +1,21 @@
 // A machine's processes and output files (page.md 6.2, R19, R13, R24): read from that machine when
-// the card opens and by "read again", never polled. Two groups: its agents' processes, by agent,
+// the card opens, on connection changes and by "read again", never polled. Two groups: its agents' processes, by agent,
 // and the leftovers (a marker that names an agent not there, a start its row has left, or a
 // start stopped or closed). Select one or all, "end" asks once with the list (W30), then each
 // says "ended", "still running" or "could not be checked: not signalled" by the sweep's receipt
 // (P5's words). Each agent by its name, in the groups, the files and the dialog. The machine's
 // sweeps not final, each process with its word. Under the list, always, the one sentence
 // (decision 97). Its output files: each agent's, the service's total, a warning when the total
-// is above 10 GiB (sidecar.md). A refusal (another machine's, read on it): its own words and
+// is above 10 GiB (sidecar.md). A refusal: its own words and
 // "try again", never an empty list.
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Button } from '@/ui/primitives/button'
 import { visible } from '@/content/visible'
 import * as calls from '../api/calls'
 import type { Listed, MachineProcesses as Read } from '../api/wire'
 import { FailedRead, Placeholder } from '../app/frames'
 import { TONE } from '../app/roles'
-import { One, SweepFailed, sweepWord, useSweepWords } from '../agents/output/Processes'
+import { One, processKey as key, SweepFailed, sweepWord, useProcessList, useSweepWords } from '../agents/output/Processes'
 import { useAgentsText } from '../agents/text'
 import { ActDialog } from '../projects/forms'
 import { bytes } from './Load'
@@ -25,8 +25,6 @@ import { useText } from '@/i18n/next'
 
 /** Above this total the output files are warned of (page.md 6.2, sidecar.md). */
 const FILES_WARN = 10 * 1024 ** 3
-
-const key = (p: Listed) => `${p.pid}:${p.start}`
 
 /** Its agents' processes by agent, in the order listed, and the leftovers. */
 export function groups(items: Listed[], incomplete?: Read['incomplete_by_agent']): { agents: [string, Listed[]][]; leftovers: Listed[] } {
@@ -45,21 +43,12 @@ export function MachineProcesses({ machine }: { machine: string }) {
   const { t: say } = useAgentsText()
   // A sweep's own word is a receipt's (section 9), as the conversation says it.
   const { t: receipt } = useText<typeof chatEn>('chat')
-  const [got, setGot] = useState<{ list?: Read; error?: unknown }>({})
+  const { list, error, read } = useProcessList(machine, machine, calls.machineProcesses)
   const [picked, setPicked] = useState<Set<string>>(new Set())
   // The list the dialog was opened on: what is ended, whatever is read meanwhile.
   const [asking, setAsking] = useState<Listed[] | null>(null)
   const [sweep, setSweep] = useState<string | null>(null)
-  const read = useCallback(() => {
-    setGot({})
-    calls.machineProcesses(machine).then(
-      list => setGot({ list }),
-      error => setGot({ error }),
-    )
-  }, [machine])
-  useEffect(read, [read])
   const words = useSweepWords(sweep)
-  const { list, error } = got
   if (error !== undefined)
     return (
       <section aria-label={t('processes')} className="flex flex-col gap-1" data-machine-processes="">
