@@ -52,34 +52,50 @@ it('requires the long main channels and the large graph in the measured database
   const data = mkdtempSync(join(tmpdir(), 'year'))
   const db = new DatabaseSync(join(data, 'workriver.sqlite'))
   try {
+    // Keep the real year totals. Only the main channels need grouping, and moving
+    // one row crosses each boundary. This throwaway database needs no durable flush.
     db.exec(`
+      PRAGMA synchronous=OFF;
+      BEGIN;
       CREATE TABLE intent(id INTEGER PRIMARY KEY);
       CREATE TABLE task(id INTEGER PRIMARY KEY, intent_id);
       CREATE TABLE line(intent_id);
       CREATE TABLE finding(task_id);
       CREATE TABLE message(intent_id, thread_root);
-      CREATE TEMP TABLE series AS WITH RECURSIVE nums(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM nums WHERE n<500000) SELECT n FROM nums;
+      CREATE TEMP TABLE series AS WITH RECURSIVE nums(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM nums WHERE n<30000) SELECT n FROM nums;
       INSERT INTO intent SELECT n FROM series WHERE n<=100;
-      INSERT INTO task SELECT n, 1+n%100 FROM series WHERE n<=30000;
+      INSERT INTO task SELECT n, CASE WHEN n<1500 THEN 1 ELSE 2+n%99 END FROM series;
       INSERT INTO line SELECT 1 FROM series WHERE n<=120;
-      INSERT INTO finding SELECT 100 FROM series WHERE n<=4000;
-      INSERT INTO message SELECT 1+n%100, NULL FROM series;
+      INSERT INTO finding SELECT 1 FROM series WHERE n<=4000;
+      INSERT INTO message SELECT 1, NULL FROM series, series LIMIT 60000;
+      INSERT INTO message SELECT id, NULL FROM intent CROSS JOIN series WHERE id BETWEEN 2 AND 6 AND n<=10001 ORDER BY id;
+      INSERT INTO message SELECT 1, 1 FROM series, series LIMIT 500000 - (SELECT count(*) FROM message);
+      -- Move the last main message of channels 1 and 6 just outside each threshold.
+      UPDATE message SET intent_id=7 WHERE rowid IN (60000, 110005);
+      CREATE INDEX main_channels ON message(intent_id) WHERE thread_root IS NULL;
+      COMMIT;
     `)
     expect(yearData(data)).toBe(false)
-    db.exec('UPDATE task SET intent_id=1 WHERE id<=1500')
+    db.exec('UPDATE task SET intent_id=1 WHERE id=1500')
     expect(yearData(data)).toBe(false)
-    db.exec('UPDATE message SET intent_id=1 WHERE rowid<=60000')
+    db.exec('UPDATE message SET intent_id=1 WHERE rowid=60000')
     expect(yearData(data)).toBe(false)
-    db.exec('UPDATE message SET intent_id=2+(rowid%5) WHERE rowid BETWEEN 60001 AND 120000')
+    db.exec('UPDATE message SET intent_id=6 WHERE rowid=110005')
     expect(yearData(data)).toBe(true)
-    db.exec('UPDATE task SET intent_id=1+id%100')
+    // Leave the largest graph and the main channels intact while testing the totals.
+    db.exec('DELETE FROM task WHERE id=30000')
     expect(yearData(data)).toBe(false)
-    db.exec('UPDATE task SET intent_id=1 WHERE id<=1500')
-    db.exec('UPDATE message SET thread_root=1 WHERE intent_id=1')
+    db.exec('INSERT INTO task VALUES (30000, 2+30000%99); DELETE FROM message WHERE rowid=500000')
     expect(yearData(data)).toBe(false)
-    db.exec('UPDATE message SET thread_root=NULL; UPDATE line SET intent_id=2')
+    db.exec('INSERT INTO message VALUES (1, 1)')
+    db.exec('UPDATE task SET intent_id=2 WHERE id=1500')
     expect(yearData(data)).toBe(false)
-    db.exec('UPDATE line SET intent_id=1; UPDATE finding SET task_id=1501')
+    db.exec('UPDATE task SET intent_id=1 WHERE id=1500')
+    db.exec('UPDATE message SET thread_root=1 WHERE rowid=60000')
+    expect(yearData(data)).toBe(false)
+    db.exec('UPDATE message SET thread_root=NULL WHERE rowid=60000; UPDATE line SET intent_id=2 WHERE rowid=1')
+    expect(yearData(data)).toBe(false)
+    db.exec('UPDATE line SET intent_id=1 WHERE rowid=1; UPDATE finding SET task_id=1501 WHERE rowid=1')
     expect(yearData(data)).toBe(false)
   } finally {
     db.close()

@@ -70,4 +70,4 @@ it('next.html and its workers only reach shared or next modules, with identical 
     expect([...modules].filter(f => !f.startsWith('next/') && !SHARED.some(r => r.test(f)))).toEqual([])
   }
   expect(mock.files).toEqual(normal.files)
-}, 120_000)
+})

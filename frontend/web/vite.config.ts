@@ -33,6 +33,8 @@ const buildTxt = (id: string): Plugin => ({
 
 export default defineConfig(({ command }) => {
   const build = buildId(command)
+  // Like the browser suite, guard against a hung test or hook. This is no performance target.
+  const hangTimeout = 60_000
   return {
     define: { __WORKRIVER_BUILD__: JSON.stringify(build) },
     plugins: [react(), tailwindcss(), buildTxt(build)],
@@ -50,6 +52,11 @@ export default defineConfig(({ command }) => {
     // as a worker's is; as modules, so each kind of diagram stays a chunk loaded when needed.
     worker: { format: 'es', plugins: () => [noElk()] },
     // `pnpm test`: the page's logic and its safety-relevant views, in a DOM of happy-dom.
-    test: { environment: 'happy-dom', include: ['src/**/*.test.{ts,tsx}'] },
+    test: {
+      environment: 'happy-dom',
+      include: ['src/**/*.test.{ts,tsx}'],
+      testTimeout: hangTimeout,
+      hookTimeout: hangTimeout,
+    },
   }
 })
