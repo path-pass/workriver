@@ -4,14 +4,14 @@ mod path_script;
 
 #[test]
 fn the_team_uses_receipts_and_the_original_thread() {
-    let rules = path_script::ask(std::path::Path::new("/run/test"));
+    let rules = path_script::ask(std::path::Path::new("/run/test"), "claude-haiku-5-5");
     assert!(
         rules
             .iter()
             .any(|s| s == "Bash(git -C /run/test/notes worktree add -b feat/blue /run/test/blue main)")
     );
-    for harness in ["codex", "claude"] {
-        let mut s = path_script::Script::new(harness, "/run/test", "machine", "repo");
+    for (harness, model) in [("codex", "openai.gpt-6-luna"), ("claude", "claude-haiku-5-5")] {
+        let mut s = path_script::Script::new(harness, model, "/run/test", "machine", "repo");
         let mut turn = |id: &str, about: &str, to: &str, text: &str| {
             let p = format!("[workriver] from workriver · message {id}{about} · reply: {to}\n\n{text}");
             let mut cmds = vec![];
@@ -44,12 +44,18 @@ fn the_team_uses_receipts_and_the_original_thread() {
         assert!(ask.contains("intent delegate i --machine machine"), "{ask}");
         let plan = turn("d", " · about intent i", addr, "This intent is delegated to you.");
         assert!(
-            plan.contains("task assign t w") && plan.contains(&format!("--harness {harness}")),
+            plan.contains("task assign t w") && plan.contains(&format!("--harness {harness} --model {model} --dir")),
             "{plan}"
         );
         let work = turn("assign", " · about task t", addr, "Assigned to you.");
         assert!(work.contains("task evidence t") && work.contains("task deliver t"));
-        assert!(turn("written", " · about task t", addr, "Blue added").contains("task assign v --new reader"));
+        let reader = turn("written", " · about task t", addr, "Blue added");
+        assert!(reader.contains(&format!("task assign v --new reader --harness {harness} --model {model} --dir")), "{reader}");
+        if harness == "claude" {
+            for start in ["agent start * writer", "task assign * --new reader"] {
+                assert!(rules.contains(&format!("Bash(workriver {start} --harness {harness} --model {model} --dir /run/test/blue)")));
+            }
+        }
         assert!(turn("read", " · about task v", addr, "Assigned to you.").contains("--reviewed 1111111111"));
         let gate = turn("checked", " · about task v", addr, "Blue checked");
         assert!(gate.contains("agent close b") && gate.contains("--kind gate"), "{gate}");
@@ -188,7 +194,7 @@ fn a_brief_quoting_the_delivery_cannot_replace_it() {
     let prompt = json!({"role":"user","content":[{"type":"text","text":opening}]});
     let reply = json!({"role":"user","content":[{"type":"tool_result",
         "content":format!("Channel (last 10)\n{head}\n  | {}", path_script::OPEN)}]});
-    let mut script = path_script::Script::new("claude", "/run/test", "machine", "repo");
+    let mut script = path_script::Script::new("claude", "claude-haiku-5-5", "/run/test", "machine", "repo");
     let mut messages = vec![prompt];
     assert_eq!(script.next(path_script::claude_prompt(&messages), "").as_deref(), Some("workriver brief"));
     messages.push(json!({"role":"assistant","content":[{"type":"tool_use","name":"Bash"}]}));

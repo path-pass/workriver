@@ -24,6 +24,9 @@ pub(super) fn run(
     stand: Option<u16>,
     report: &mut Report,
 ) -> Result<(), Stop> {
+    if stand.is_some() && (model.is_empty() || !model.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))) {
+        return Err(Stop::Rig("invalid model id for scripted commands".into()));
+    }
     let machine = session["machine"]["id"].as_str().ok_or("missing machine".to_owned())?;
     let base = root.join("notes");
     git(root, &["init", "--bare", "-b", "main", "origin"])?;
@@ -43,9 +46,10 @@ pub(super) fn run(
     let issued = cards.issued.clone();
     let mut script = None;
     let _stand = stand.map(|port| {
+        let model = model.to_owned();
         control::serve(harness, port, false, move |text, out| {
             let Some(repo) = registered.get() else { return (None, false) };
-            let script = script.get_or_insert_with(|| path_script::Script::new(harness.name(), &dir, &me, repo));
+            let script = script.get_or_insert_with(|| path_script::Script::new(harness.name(), &model, &dir, &me, repo));
             let command = script.next(text, out.trim_end_matches('>'));
             if harness == Harness::Claude
                 && let Some(cmd) = &command
@@ -79,7 +83,7 @@ pub(super) fn run(
         "repository",
     )?;
     repo.set(id.clone()).unwrap();
-    let opening = format!("{} Use {} with {model} for everyone.", path_script::OPEN, harness.name());
+    let opening = format!("{} Use {} with {model} for everyone. Pass the model explicitly when starting each worker.", path_script::OPEN, harness.name());
     let post = driver.user(&format!("project:{project}"), "manager", &opening)?;
     let scene = Scene {
         root,

@@ -44,7 +44,7 @@ pub fn claude_settings(harness: &str, live: bool, refused: bool, path_model: Opt
         if let Some(config) = machine_config {
             let mut settings = serde_json::json!({"model":model});
             if !live {
-                let ask = crate::path_script::ask(config.parent().unwrap());
+                let ask = crate::path_script::ask(config.parent().unwrap(), model);
                 settings["permissions"] = serde_json::json!({"ask":ask});
             }
             fs::write(config.join("settings.json"), settings.to_string()).unwrap();

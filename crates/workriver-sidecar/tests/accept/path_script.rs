@@ -37,7 +37,7 @@ const TURNS: &[(&str, &[Step])] = &[
             (
                 "writer",
                 "agent ",
-                "workriver agent start {i} writer --harness {h} --dir {tree}",
+                "workriver agent start {i} writer --harness {h} --model {model} --dir {tree}",
             ),
             ("", "", "workriver task assign {t} {writer}"),
         ],
@@ -69,7 +69,7 @@ const TURNS: &[(&str, &[Step])] = &[
             (
                 "reader",
                 "assigned to agent ",
-                "workriver task assign {review} --new reader --harness {h} --dir {tree}",
+                "workriver task assign {review} --new reader --harness {h} --model {model} --dir {tree}",
             ),
         ],
     ),
@@ -131,7 +131,7 @@ const TURNS: &[(&str, &[Step])] = &[
 
 // Only receipts unknown before the run become wildcards. The page
 // checks the entire expanded command independently before answering.
-pub fn ask(root: &std::path::Path) -> Vec<String> {
+pub fn ask(root: &std::path::Path, model: &str) -> Vec<String> {
     let mut rules = std::collections::BTreeSet::new();
     for (_, steps) in TURNS {
         for (_, _, command) in *steps {
@@ -141,6 +141,7 @@ pub fn ask(root: &std::path::Path) -> Vec<String> {
                     "{base}" => root.join("notes").display().to_string(),
                     "{tree}" => root.join("blue").display().to_string(),
                     "{h}" => "claude".into(),
+                    "{model}" => model.into(),
                     s if s.starts_with('{') => "*".into(),
                     s => s.to_owned(),
                 })
@@ -164,9 +165,10 @@ pub struct Script {
 }
 
 impl Script {
-    pub fn new(harness: &str, root: &str, machine: &str, repo: &str) -> Self {
+    pub fn new(harness: &str, model: &str, root: &str, machine: &str, repo: &str) -> Self {
         let vars = HashMap::from([
             ("h", harness.into()),
+            ("model", model.into()),
             ("machine", machine.into()),
             ("repo", repo.into()),
             ("base", format!("{root}/notes")),
