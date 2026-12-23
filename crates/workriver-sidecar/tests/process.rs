@@ -73,7 +73,7 @@ struct Instance {
 impl Instance {
     /// An instance directory (mode 700) with its `launch.json` for `daemon`.
     fn new(generation: u32, daemon: &str) -> Instance {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = output_dir();
         let dir = tmp.path().join("agents").join(AGENT);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -379,12 +379,14 @@ fn kept(path: &Path, id: &str) -> Option<String> {
 
 /// Waits until the harness has said the echo of `id`: it read the message and ran it.
 fn echoed(i: &Instance, id: &str) {
+    use workriver_sidecar::file::Read;
+    let path = i.file();
+    let reader = Reader::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let said = || {
-        Reader::open(&i.file()).ok().and_then(|r| r.read(&workriver_sidecar::file::Read { raw: true, ..workriver_sidecar::file::Read::page(Page::After(0), 1000) }).ok()).is_some_and(|got| { let items = got.items;
-            items.iter().filter_map(|x| x.row()?.raw.as_ref()).any(|raw| {
-                let line = String::from_utf8_lossy(raw);
-                line.contains(r#""t":"echo""#) && line.contains(id)
-            })
+        let page = reader.read(&Read { raw: true, ..Read::page(Page::After(0), 1000) }).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        page.items.iter().filter_map(|x| x.row()?.raw.as_ref()).any(|raw| {
+            let line = String::from_utf8_lossy(raw);
+            line.contains(r#""t":"echo""#) && line.contains(id)
         })
     };
     let until = Instant::now() + WAIT;
@@ -739,11 +741,11 @@ fn a_new_generation_of_a_real_sidecar_sends_no_row_of_an_earlier_one() {
 /// (the writer says when it is there); a reader that holds no transaction open lets the
 /// writer's successor go on.
 fn the_file_is_read_after_its_writer_is_killed_mid_write() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = output_dir();
     let path = tmp.path().join("output.sqlite");
     for round in 0..3 {
         let barrier = tmp.path().join(format!("barrier{round}"));
-        let before = Reader::open(&path).map(|r| r.head().unwrap()).unwrap_or(0);
+        let before = if round == 0 { 0 } else { Reader::open(&path).unwrap().head().unwrap() };
         let mut child = Started::of(Command::new(std::env::current_exe().unwrap()).arg("--writer").arg(&path).arg(&barrier).stdout(Stdio::null()).spawn().unwrap());
         let until = Instant::now() + WAIT;
         while !barrier.exists() {

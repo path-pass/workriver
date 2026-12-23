@@ -721,7 +721,7 @@ pub struct Rig {
 
 impl Rig {
     pub fn new(generation: u32) -> Rig {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = output_dir();
         let path = dir.path().join("output.sqlite");
         let mut r = Rig::on(&path, generation);
         r._dir = Some(dir);
@@ -730,7 +730,7 @@ impl Rig {
 
     /// A rig on a file of its own, with this fake adapter.
     pub fn of(generation: u32, adapter: fake::Fake) -> Rig {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = output_dir();
         let path = dir.path().join("output.sqlite");
         let mut r = Rig::with(&path, generation, adapter);
         r._dir = Some(dir);
