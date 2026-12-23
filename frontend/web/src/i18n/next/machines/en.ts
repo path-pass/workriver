@@ -33,7 +33,7 @@ const en = {
     no_version: 'Version not recognized. Check the path.',
   },
   harnesses: 'Harnesses',
-  noHarness: 'No harness found on this machine.',
+  noHarness: 'No harness added yet.',
   col: { harness: 'harness', version: 'executable and version', test: 'behaviour test', quota: 'quota', signIn: 'sign-in' },
   noVersion: 'version unknown',
   notInstalled: 'not installed',

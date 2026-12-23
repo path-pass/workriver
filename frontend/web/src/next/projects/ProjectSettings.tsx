@@ -16,7 +16,7 @@ import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
 import { ActDialog, Choice, Field, ModelField, harnessNames } from './forms'
 import { useProjectsText } from './text'
 
-export function ProjectSettings({ project, machines, open, onOpenChange }: { project: Project; machines: Machine[]; open: boolean; onOpenChange: (o: boolean) => void }) {
+export function ProjectSettings({ project, machines, here, open, onOpenChange }: { project: Project; machines: Machine[]; here: string; open: boolean; onOpenChange: (o: boolean) => void }) {
   const { t } = useProjectsText()
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -26,7 +26,7 @@ export function ProjectSettings({ project, machines, open, onOpenChange }: { pro
         </DialogHeader>
         {open && (
           <div className="flex flex-col gap-5">
-            <General project={project} machines={machines} />
+            <General project={project} machines={machines} here={here} />
             <Repositories project={project} machines={machines} />
             <Archive project={project} onDone={() => onOpenChange(false)} />
           </div>
@@ -37,19 +37,20 @@ export function ProjectSettings({ project, machines, open, onOpenChange }: { pro
 }
 
 /** W2: title, the defaults of manager and teamleads. */
-function General({ project, machines }: { project: Project; machines: Machine[] }) {
+function General({ project, machines, here }: { project: Project; machines: Machine[]; here: string }) {
   const { t } = useProjectsText()
   const [title, setTitle] = useState(project.title)
   const [manager, setManager] = useState<Model>(project.manager)
   const [lead, setLead] = useState<Model>(project.lead)
   const w = useAct()
-  const hs = harnessNames(machines)
+  const local = harnessNames(machines.filter(m => m.id === here))
+  const all = harnessNames(machines)
   return (
     <section className="flex flex-col gap-3" aria-label={t('settings.general')}>
       <h3 className="text-sm font-[650]">{t('settings.general')}</h3>
       <Field label={t('form.title')} value={title} onChange={setTitle} required />
-      <ModelField label={t('form.manager')} value={manager} onChange={setManager} harnesses={hs} />
-      <ModelField label={t('form.lead')} value={lead} onChange={setLead} harnesses={hs} />
+      <ModelField label={t('form.manager')} value={manager} onChange={setManager} harnesses={local} />
+      <ModelField label={t('form.lead')} value={lead} onChange={setLead} harnesses={all} />
       {w.error !== null && <RefusalLine error={w.error} />}
       <div>
         <Button size="sm" disabled={w.busy || !title.trim()} onClick={() => void w.run(() => calls.editProject(project.id, { title: title.trim(), manager, lead }))}>

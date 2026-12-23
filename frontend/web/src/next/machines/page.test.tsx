@@ -5,6 +5,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import i18n from 'i18next'
 import '@/i18n'
 import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
@@ -88,6 +89,22 @@ const show = async (open?: string) => {
   await act(async () => {})
 }
 const card = (id: string) => host.querySelector<HTMLElement>(`[data-machine-card="${id}"]`)!
+
+it.each([
+  ['en', 'No harness added yet.', 'Add harness'],
+  ['zh-CN', '还没有添加 harness。', '添加 Harness'],
+  ['ja', 'まだ harness が追加されていません。', 'ハーネスを追加'],
+])('machine_card_says_none_added_yet (%s)', async (lang, empty, add) => {
+  const previous = i18n.language
+  try {
+    await i18n.changeLanguage(lang)
+    await show('far')
+    expect(card('far').textContent).toContain(add)
+    expect(card('far').textContent).toContain(empty)
+  } finally {
+    await act(async () => void (await i18n.changeLanguage(previous)))
+  }
+})
 
 it("draws what machines, harnesses and the load wrote as text, a direction control shown", async () => {
   await show()

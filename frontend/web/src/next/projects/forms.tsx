@@ -55,7 +55,7 @@ export function ActDialog({
         <form onSubmit={send} className="flex flex-col gap-3">
           <DialogHeader>
             <DialogTitle>{visible(title)}</DialogTitle>
-            {ask && <DialogDescription>{visible(ask)}</DialogDescription>}
+            {ask && <DialogDescription className="wrap-anywhere">{visible(ask)}</DialogDescription>}
           </DialogHeader>
           {children}
           {act.error !== null && <RefusalLine error={act.error} />}
@@ -136,10 +136,10 @@ export function Choice<V extends string>({
   )
 }
 
-/** The harnesses the machines found, by name, for a harness field. */
+/** The harnesses the active machines found, by name, for a harness field. */
 export function harnessNames(machines: Machine[]): string[] {
   const names = new Set<string>()
-  for (const m of machines) for (const h of m.harnesses) if (h.installed) names.add(h.harness)
+  for (const m of machines) if (m.state === 'active') for (const h of m.harnesses) if (h.installed) names.add(h.harness)
   return [...names].sort()
 }
 

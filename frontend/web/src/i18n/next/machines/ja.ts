@@ -35,7 +35,7 @@ const ja: OneForm<typeof en> = {
     no_version: 'バージョンを識別できません。パスを確認してください。',
   },
   harnesses: 'Harness',
-  noHarness: 'このマシンには harness が見つかりません。',
+  noHarness: 'まだ harness が追加されていません。',
   col: { harness: 'harness', version: '実行ファイルとバージョン', test: '動作テスト', quota: 'クォータ', signIn: 'サインイン' },
   noVersion: 'バージョン不明',
   notInstalled: '未インストール',

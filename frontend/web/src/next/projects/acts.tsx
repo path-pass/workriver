@@ -2,7 +2,7 @@
 // What the page shows after one is read again by the notice the write makes (live.ts); a
 // write that adds or makes a thing the user then looks at (a project, an intent, a superseding
 // or split intent) goes to it.
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import * as calls from '../api/calls'
 import { notRead, type Receipt } from '../api/client'
 import { useLive } from '../api/useLive'
@@ -27,22 +27,23 @@ function intentOf(r: Receipt<{ intent: Intent }>): string | null {
 export function AddProject({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const { t } = useProjectsText()
   const machines = useLive(open ? 'add-project:machines' : null, ['projects', 'agents'], calls.machines)
-  const hs = harnessNames(machines.data?.items ?? [])
   const [title, setTitle] = useState('')
-  const [manager, setManager] = useState<Model>({ harness: '', model: null })
-  const [lead, setLead] = useState<Model>({ harness: '', model: null })
-  // The first harness found, once the machines are read.
-  const first = hs[0] ?? ''
-  useEffect(() => {
-    if (!first) return
-    setManager(m => (m.harness ? m : { ...m, harness: first }))
-    setLead(m => (m.harness ? m : { ...m, harness: first }))
-  }, [first])
+  const [pickedManager, setManager] = useState<Model>()
+  const [pickedLead, setLead] = useState<Model>()
+  // The manager starts here. A teamlead may run on another machine at delegation (W12).
+  const items = machines.data?.items ?? []
+  const here = items.find(m => m.id === machines.data?.this)
+  const local = harnessNames(here ? [here] : [])
+  const all = harnessNames(items)
+  const first = { harness: local[0] ?? '', model: null }
+  const manager = pickedManager && local.includes(pickedManager.harness) ? pickedManager : first
+  const lead = pickedLead && all.includes(pickedLead.harness) ? pickedLead : first
   return (
     <ActDialog
       open={open}
       onOpenChange={onOpenChange}
       title={t('w1.title')}
+      ask={here && t(first.harness ? 'w1.ready' : 'w1.noHarness', { machine: here.name })}
       submit={t('w1.submit')}
       disabled={!title.trim() || !manager.harness || !lead.harness}
       onSubmit={async () => {
@@ -54,12 +55,12 @@ export function AddProject({ open, onOpenChange }: { open: boolean; onOpenChange
       <Field label={t('form.title')} value={title} onChange={setTitle} required />
       {machines.data === undefined ? (
         machines.error !== undefined ? <FailedRead error={machines.error} retry={machines.retry} /> : <Placeholder rows={2} />
-      ) : (
+      ) : first.harness ? (
         <>
-          <ModelField label={t('form.manager')} value={manager} onChange={setManager} harnesses={hs} />
-          <ModelField label={t('form.lead')} value={lead} onChange={setLead} harnesses={hs} />
+          <ModelField label={t('form.manager')} value={manager} onChange={setManager} harnesses={local} />
+          <ModelField label={t('form.lead')} value={lead} onChange={setLead} harnesses={all} />
         </>
-      )}
+      ) : null}
     </ActDialog>
   )
 }
