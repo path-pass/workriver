@@ -75,8 +75,8 @@ const en = {
   w1: {
     title: 'Add a project',
     submit: 'Add',
-    noHarness: 'No harness to pick yet: add one first under Machines → Add harness.',
-    ready: "Add starts the project's manager on this machine. Repositories can be added later.",
+    noHarness: 'No harness is available on “{{machine}}”. Open Machines and choose Add harness on that card.',
+    ready: 'Add starts the project’s manager on “{{machine}}”. Repositories can be added later.',
   },
   w3: {
     add: 'Add',
