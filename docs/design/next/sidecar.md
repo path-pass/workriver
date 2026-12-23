@@ -2123,12 +2123,14 @@ Match the reply by request id. Require success, `rewound: true` and
 a plain rewind removes the target and what follows it, as measured below.
 Give `Reverted` for the ended turn on that evidence. The reply determines
 whether to go on rewinding. It comes too late to prevent the removal.
-Hold the next prompt's write until
-the reply or the next minute of 8.2, whichever comes first. On any other
-reply to this request or no reply by then, log once in the host, disable
-rewinds for this generation and accept the cost of copies. A late reply does
-nothing. A prompt already begun is released once. Otherwise the usual minute
-rule applies. A stop of that prompt waits for its `started` as in 5B.1.
+The manager chose to hold the next prompt's write until the reply or the
+second minute tick after the request (8.2), whichever comes first. The first
+tick can follow the request immediately. On any other reply to this request
+or no reply by then, log in the host, disable rewinds for this generation
+and accept the cost of copies. A late reply only logs the rewind flag and
+the number of user messages removed. A prompt already begun is released once.
+Otherwise the usual minute rule applies. A stop of that prompt waits for
+its `started` as in 5B.1.
 
 **Measured** with Claude Code 2.1.346 and 2.1.354 in both launch modes against the
 Linux fixture ([accept-ec2.md](accept-ec2.md) section 9). A replacement login worked

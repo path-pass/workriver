@@ -27,16 +27,17 @@ pub(super) struct Turns {
     written: HashMap<String, String>,
     /// The turn begun and not yet ended.
     pub(super) open: Option<Turn>,
-    rewind: Option<Rewind>,
+    pub(super) rewind: Option<Rewind>,
     rewind_disabled: bool,
 }
 
 /// The failed prompt and the one write that can be due meanwhile.
 #[derive(Debug)]
-struct Rewind {
+pub(super) struct Rewind {
     turn: String,
     target: String,
     held: Option<Vec<u8>>,
+    pub(super) ticked: bool,
 }
 
 /// A turn of ours, from its `started` to its `result`.
@@ -140,7 +141,7 @@ impl Claude {
             if let Some(reason) = reason.filter(|_| !turn.spoke && !turn.interrupted) {
                 if !self.turns.rewind_disabled {
                     self.calls.call(json!({"subtype": "rewind_conversation", "target_message_uuid": turn.uuid}), Call::Rewind, out);
-                    self.turns.rewind = Some(Rewind { turn: turn.name.clone(), target: turn.uuid, held: None });
+                    self.turns.rewind = Some(Rewind { turn: turn.name.clone(), target: turn.uuid, held: None, ticked: false });
                 }
                 facts.push(Fact::Unusable { reason: reason.into(), text: text.clone(), of: UnusableOf::Turn { turn: turn.name.clone() } });
                 if self.marked == Some(reason) {
@@ -160,8 +161,8 @@ impl Claude {
         facts
     }
 
-    /// A reply or the next minute releases the write. A late reply finds
-    /// nothing pending. Only the user list says which prompts were removed.
+    /// A reply or the second minute tick releases the write. Only the user
+    /// list says which prompts were removed.
     pub(super) fn rewound(&mut self, reply: Option<&Value>, out: &mut Out) -> Vec<Fact> {
         let Some(rewind) = self.turns.rewind.take() else { return Vec::new() };
         let kept = reply.is_some_and(|r| r["rewound"] == true && r["removedUserMessageUuids"] == json!([rewind.target]));

@@ -102,6 +102,11 @@ impl Lines {
         self.line(json!({"type": "control_response", "response": {"subtype": "success", "request_id": id, "response": response}}))
     }
 
+    fn minute_after_rewind(&mut self) {
+        self.respond(REWIND, json!({"rewound": true, "removedUserMessageUuids": [self.uuid()]}));
+        self.r.step(Input::Timer(Timer::Minute));
+    }
+
     fn up(&mut self) {
         self.respond("initialize", hello());
     }
@@ -707,7 +712,7 @@ fn a_wordless_failure_keeps_the_retry_notice() {
     first[1]["result"] = json!("");
     replay(&mut x, &first);
     assert!(x.notices().is_empty());
-    x.r.step(Input::Timer(Timer::Minute));
+    x.minute_after_rewind();
     x.begins();
     replay(&mut x, &frames);
     assert_eq!(x.notices(), [json!({"level": "error", "show": true, "text": frames[1]["result"]})]);
@@ -722,12 +727,12 @@ fn a_wordless_change_of_reason_allows_the_previous_notice_again() {
     quota.remove(0);
     quota[2]["result"] = json!("");
     replay(&mut x, &sign_in);
-    x.r.step(Input::Timer(Timer::Minute));
+    x.minute_after_rewind();
     x.begins();
     replay(&mut x, &quota);
     let notice = json!({"level": "error", "show": true, "text": sign_in[1]["result"]});
     assert_eq!(x.notices(), [notice.clone()]);
-    x.r.step(Input::Timer(Timer::Minute));
+    x.minute_after_rewind();
     x.begins();
     replay(&mut x, &sign_in);
     assert_eq!(x.notices(), [notice.clone(), notice]);
@@ -744,7 +749,7 @@ fn one_notice_per_mark_until_model_output() {
         result_frame["result"] = json!("different words on retry");
         let raw = result_frame.to_string().into_bytes();
         for _ in 0..3 {
-            x.r.step(Input::Timer(Timer::Minute));
+            x.minute_after_rewind();
             x.begins();
             replay(&mut x, &retry);
         }
@@ -753,7 +758,7 @@ fn one_notice_per_mark_until_model_output() {
         assert_eq!(x.rows("unusable").len(), 1);
         let first = x.notices();
         assert_eq!(first.len(), 1);
-        x.r.step(Input::Timer(Timer::Minute));
+        x.minute_after_rewind();
         x.begins();
         x.message_start("m");
         x.text_block("m", 0, "back");
@@ -883,28 +888,69 @@ fn a_bad_rewind_reply_disables_rewind_for_this_generation() {
     }
 }
 
-/// Red if a silent CLI holds the queue past the next minute, a late reply
-/// releases the prompt twice or a later failure issues another rewind.
+/// The first tick could follow the request immediately. A reply after
+/// that tick releases the write and still permits the next rewind.
+#[test]
+fn a_rewind_reply_between_ticks_still_counts() {
+    let mut x = after_answer();
+    replay(&mut x, &rewind_frames("failure"));
+    let reply = rewind_reply(&x, 0);
+    x.r.step(Input::Timer(Timer::Minute));
+    assert_eq!(x.prompts().len(), 2);
+    x.respond(REWIND, reply);
+    assert_eq!(x.prompts().len(), 3);
+    x.begins();
+    replay(&mut x, &rewind_frames("failure"));
+    rewind_reply(&x, 1);
+    x.r.step(Input::Timer(Timer::Minute));
+    assert_eq!(x.prompts().len(), 3);
+}
+
+/// Red if a silent CLI releases the write early or holds it past the second
+/// tick, whether a new message or the minute began the retry.
 #[test]
 fn the_minute_releases_a_retry_once_without_a_rewind_reply() {
     for arrival in [false, true] {
         let mut x = after_answer();
         replay(&mut x, &rewind_frames("failure"));
-        let reply = rewind_reply(&x, 0);
+        rewind_reply(&x, 0);
         if arrival {
             x.r.give(vec![workriver_sidecar::testing::prompt("later", 3, "later")]);
         }
+        assert_eq!(x.prompts().len(), 2);
+        let first = x.r.step(Input::Timer(Timer::Minute));
+        assert!(!first.iter().any(|e| matches!(e, Effect::Log(_))));
         assert_eq!(x.prompts().len(), 2);
         let effects = x.r.step(Input::Timer(Timer::Minute));
         assert!(effects.iter().any(|e| matches!(e, Effect::Log(s) if s.contains("rewind"))));
         assert_eq!(x.prompts().len(), 3);
         assert_eq!(x.prompts()[2]["message"]["content"], "second");
-        x.respond(REWIND, reply);
-        assert_eq!(x.prompts().len(), 3);
         x.begins();
         replay(&mut x, &rewind_frames("failure"));
         assert_eq!(x.controls(REWIND).len(), 1);
     }
+}
+
+/// A late reply can reveal an extra removal. Keep only the flag and count.
+#[test]
+fn a_late_rewind_reply_only_logs_the_count() {
+    let mut x = after_answer();
+    replay(&mut x, &rewind_frames("failure"));
+    let mut reply = rewind_reply(&x, 0);
+    reply["removedUserMessageUuids"] = json!([x.uuid(), "other"]);
+    x.r.step(Input::Timer(Timer::Minute));
+    x.r.step(Input::Timer(Timer::Minute));
+    assert_eq!(x.prompts().len(), 3);
+    let effects = x.respond(REWIND, reply);
+    let logs: Vec<_> = effects.iter().filter_map(|e| match e {
+        Effect::Log(s) => Some(s.as_str()),
+        _ => None,
+    }).collect();
+    assert_eq!(logs, ["late Claude rewind reply: rewound=true, 2 user message(s) removed"]);
+    assert_eq!(x.prompts().len(), 3);
+    x.begins();
+    replay(&mut x, &rewind_frames("failure"));
+    assert_eq!(x.controls(REWIND).len(), 1);
 }
 
 /// Red if a stop of the held retry is lost, or the interrupted retry is put back.
@@ -1020,7 +1066,7 @@ fn only_unanswered_work_waits() {
         replay(&mut x, &frames);
         assert_eq!(x.r.states("p1"), ["begun", "todo"]);
         assert_eq!(x.prompts().len(), 1);
-        x.r.step(Input::Timer(Timer::Minute));
+        x.minute_after_rewind();
         assert_eq!(x.prompts()[1]["message"]["content"], "first");
         x.begins();
         assert!(x.rows("usable").is_empty());

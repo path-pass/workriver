@@ -64,6 +64,12 @@ impl Claude {
         match self.calls.answered(id) {
             Some(Call::Initialize) => self.initialized(result),
             Some(Call::Interrupt) => Vec::new(),
+            Some(Call::Rewind) if self.turns.rewind.is_none() => {
+                let reply = result.unwrap_or(&Value::Null);
+                let rewound = reply["rewound"].as_bool().map_or("unknown", |b| if b { "true" } else { "false" });
+                let removed = reply["removedUserMessageUuids"].as_array().map_or_else(|| "unknown".to_owned(), |ids| ids.len().to_string());
+                vec![Fact::Log(format!("late Claude rewind reply: rewound={rewound}, {removed} user message(s) removed"))]
+            }
             Some(Call::Rewind) => self.rewound(result.ok(), out),
             None => match result.map(|_| self.ended(id)) {
                 Ok(facts) if !facts.is_empty() => facts,
@@ -142,6 +148,11 @@ impl Adapter for Claude {
     }
 
     fn minute(&mut self, out: &mut Out) -> Vec<Fact> {
+        // The first tick can follow the request immediately.
+        if let Some(r) = self.turns.rewind.as_mut() && !r.ticked {
+            r.ticked = true;
+            return Vec::new();
+        }
         self.rewound(None, out)
     }
 }
