@@ -47,8 +47,8 @@ pub(super) fn run(
     let mut script = None;
     let _stand = stand.map(|port| {
         let model = model.to_owned();
-        control::serve(harness, port, false, move |text, out| {
-            let Some(repo) = registered.get() else { return (None, false) };
+        control::serve(harness, port, move |text, out| {
+            let repo = registered.get()?;
             let script = script.get_or_insert_with(|| path_script::Script::new(harness.name(), &model, &dir, &me, repo));
             let command = script.next(text, out.trim_end_matches('>'));
             if harness == Harness::Claude
@@ -56,7 +56,7 @@ pub(super) fn run(
             {
                 issued.lock().unwrap().push(cmd.clone());
             }
-            (command, false)
+            command
         })
     });
     let program = json!({"harness":harness.name(),"model":model});
@@ -66,18 +66,9 @@ pub(super) fn run(
     }
     let project = made["project"]["id"].as_str().ok_or("missing project id".to_owned())?;
     let measured = (|| -> Result<(), Stop> {
-        let up = started(api, project, None)?;
+        let up = started(api, project)?;
         let manager = up["id"].as_str().ok_or("missing manager".to_owned())?;
-        let mut driver = Driver {
-            api,
-            project,
-            manager,
-            machine,
-            users: vec![],
-            judged: vec![],
-            leads: vec![],
-            other_root: Arc::default(),
-        };
+        let driver = Driver { api, project };
         let id = driver.post(
             &format!("/api/projects/{project}/repositories"),
             json!({"name":"notes","source":{"kind":"local","path":base,"machine":machine}}),
@@ -96,9 +87,6 @@ pub(super) fn run(
         };
         report.summary["model"] = json!(model);
         report.summary["identity"] = json!("All user actions must match the driver's own receipts.");
-        for field in ["compaction_limit", "preparation_limit", "prompt_limit"] {
-            report.summary.as_object_mut().unwrap().remove(field);
-        }
         let mut record = json!({"case":"cli_path","project":project,"repository":id,"post":post,"first":scene.first});
         let result = driver.walk(&scene, harness.name(), model, &mut record, &mut cards);
         record["approvals"] = json!(cards.receipts);

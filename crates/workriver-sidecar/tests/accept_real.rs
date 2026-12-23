@@ -197,9 +197,6 @@ fn direct_path() -> bool {
 }
 
 fn main() {
-    if matches!(std::env::args().nth(1).as_deref(), Some("app-server" | "-p")) && std::env::var_os("WORKRIVER_AGENT").is_some() {
-        return lead::run();
-    }
     let Ok(mode) = std::env::var("ACCEPT") else {
         println!("accept: ACCEPT is not set (dry or live): nothing is run");
         return;
@@ -401,11 +398,5 @@ fn scripted_codex(base_url: &str, model: &str) -> String {
 mod path_script;
 #[path = "accept/path_verdict.rs"]
 mod path_verdict;
-#[path = "accept/judge.rs"]
-mod judge;
-#[path = "accept/lead.rs"]
-mod lead;
-#[path = "accept/script.rs"]
-mod script;
 #[path = "accept/control.rs"]
 mod control;
