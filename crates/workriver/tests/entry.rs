@@ -2702,7 +2702,7 @@ fn an_unreadable_answer_names_no_path_and_no_git_words() {
     let a = get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user);
     assert_eq!((a.status, a.code().as_str()), (422, "diff.unreadable"), "{}", a.body);
     let data = fx.data.to_string_lossy().into_owned();
-    for said in [data.as_str(), "fatal", "git ", "repos/"] {
+    for said in [data.as_str(), fx.data.canonicalize().unwrap().to_string_lossy().as_ref(), "fatal", "git ", "repos/"] {
         assert!(!a.body.contains(said), "{said:?} in {}", a.body);
     }
 }
