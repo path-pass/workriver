@@ -126,9 +126,28 @@ fi
 
 fail_rule() { echo "run: the rule does not hold: $*" >&2; exit 5; }
 if [ "$cases" = cli_path ]; then
-  uid_rig=$(id -u wrrig)
-  iptables -C OUTPUT -m owner --uid-owner "$uid_rig" -d 169.254.169.254 -j REJECT
-  ip6tables -C OUTPUT -m owner --uid-owner "$uid_rig" -d fd00:ec2::254 -j REJECT
+  uid_rig=$(id -u wrrig) || fail_rule "no rig user"
+  iptables -C OUTPUT -m owner --uid-owner "$uid_rig" -d 169.254.169.254 -j REJECT || fail_rule "missing IPv4 metadata rule"
+  ip6tables -C OUTPUT -m owner --uid-owner "$uid_rig" -d fd00:ec2::254 -j REJECT || fail_rule "missing IPv6 metadata rule"
+  echo "run: IPv4 and IPv6 metadata rules present"
+  if [ -z "${ACCEPT_CONTAINER:-}" ]; then
+    # Without a token IMDSv2 answers 401. Discard the body even on a misconfigured machine.
+    for family in IPv4 IPv6; do
+      host=169.254.169.254
+      [ "$family" = IPv4 ] || host='[fd00:ec2::254]'
+      probe=(curl -q -s --noproxy '*' --max-time 5 -o /dev/null -w '%{http_code}' "http://$host/latest/meta-data/")
+      rc=0
+      answer=$("${probe[@]}") || rc=$?
+      if [ "$family/$rc" = IPv6/7 ]; then
+        echo "run: no IPv6 metadata endpoint on this machine: root cannot reach it either"
+        continue
+      fi
+      [ "$rc/$answer" = 0/401 ] || fail_rule "$family metadata control did not answer 401"
+      as_rig "${probe[@]}" >/dev/null || rc=$?
+      [ "$rc" = 7 ] || fail_rule "$family metadata probe as wrrig returned $rc"
+      echo "run: $family metadata answers root with 401 and refuses wrrig (curl 7)"
+    done
+  fi
 else
   bash "$ROOT/machine/check.sh" "$RT" "$mode" "$harness" "$MANTLE" "$CONTROL_PORT"
 fi

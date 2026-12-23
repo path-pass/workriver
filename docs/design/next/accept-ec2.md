@@ -557,8 +557,16 @@ The user asked for a direct API connection for Claude Code. For the whole
 path the manager chose ordinary DNS and outbound access for both harnesses.
 No broker, CONNECT proxy, host list, resolver change or listener exception
 applies here. Root blocks the rig user's access to instance metadata over
-IPv4 and IPv6, since the role can read the secret store. The rehearsal checks those rules. It issues no
-certificate for `create`. The earlier rounds keep their original network.
+IPv4 and IPv6, since the role can read the secret store. Setup checks for
+each rule before inserting it. The container checks presence alone and
+issues no certificate for `create`. The earlier rounds keep their network.
+
+Before a whole path on EC2, root checks both rules and sends an unauthenticated
+GET to each metadata address. Root must see HTTP 401 and the same request as
+`wrrig` must fail to connect (curl 7). If root itself cannot connect over IPv6
+(curl 7), the record says so alongside the rule's presence. There is then no
+IPv6 endpoint against which to show the rule's effect. A missing rule or a
+failed probe stops the rig with exit 5 before it reads the model credential.
 
 The manager chose the bundle's own `workriver init` for the whole path.
 Preparation creates an empty private directory and runs `init` with the

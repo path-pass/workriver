@@ -150,6 +150,54 @@ fn a_container_queries_no_instance_identity() {
 }
 
 #[test]
+fn metadata_needs_a_root_control_and_a_refusal_for_each_reachable_address() {
+    let script = include_str!("accept/machine/run.sh");
+    let checks = script.split_once("fail_rule()").unwrap().1.split_once("# What root knows").unwrap().0;
+    let shell = format!(r#"
+cases=cli_path
+id() {{ echo 123; }}
+iptables() {{ [ "$fault" != no4 ]; }}
+ip6tables() {{ [ "$fault" != no6 ]; }}
+as_rig() {{ user=rig "$@"; }}
+curl() {{
+    local family=4
+    [[ "$*" == *fd00:ec2::254* ]] && family=6
+    echo "$user$family" >&2
+    case "$user$family:$fault" in
+        root4:control|root6:absent) return 7 ;;
+        root4:wrong) echo 200 ;;
+        root*:*) echo 401 ;;
+        rig4:leak4|rig6:leak6) echo 401 ;;
+        rig6:timeout) return 28 ;;
+        *) return 7 ;;
+    esac
+}}
+fail_rule(){checks}
+"#);
+    for (fault, code) in [("good",0),("absent",0),("container",0),("no4",5),("no6",5),
+        ("control",5),("wrong",5),("leak4",5),("leak6",5),("timeout",5)] {
+        let out = std::process::Command::new("/bin/bash").args(["-euc",&shell])
+            .env_clear().env("PATH","/nonexistent").env("fault",fault).env("user","root")
+            .env("ACCEPT_CONTAINER",if fault=="container" {"1"} else {""}).output().unwrap();
+        assert_eq!(out.status.code(),Some(code),"{fault}: {out:?}");
+        let probes = String::from_utf8(out.stderr).unwrap();
+        let record = String::from_utf8(out.stdout).unwrap();
+        match fault {
+            "good" => {
+                assert_eq!(probes,"root4\nrig4\nroot6\nrig6\n");
+                assert!(record.contains("IPv4") && record.contains("IPv6"));
+            }
+            "absent" => {
+                assert_eq!(probes,"root4\nrig4\nroot6\n");
+                assert!(record.contains("no IPv6 metadata endpoint on this machine: root cannot reach it either"));
+            }
+            "container" => assert!(probes.is_empty()),
+            _ => {}
+        }
+    }
+}
+
+#[test]
 fn direct_setup_blocks_only_instance_metadata_for_the_rig_user() {
     let script = include_str!("accept/machine/setup.sh");
     let rules = script
@@ -159,15 +207,25 @@ fn direct_setup_blocks_only_instance_metadata_for_the_rig_user() {
         .split_once("\nstep ")
         .unwrap()
         .0;
+    let state = tempfile::tempdir().unwrap();
     let out = std::process::Command::new("/bin/bash")
+        .current_dir(state.path())
         .args([
             "-euc",
             &format!(
                 r#"
 id() {{ echo 123; }}
-iptables() {{ echo "v4 $*"; }}
-ip6tables() {{ echo "v6 $*"; }}
+rule() {{
+    local family=$1; shift
+    if [ "$1" = -C ]; then [ -f "$family" ]; return; fi
+    echo "$family $*"
+    : > "$family"
+}}
+iptables() {{ rule v4 "$@"; }}
+ip6tables() {{ rule v6 "$@"; }}
+for pass in 1 2; do (
 {rules}
+); done
 "#
             ),
             "setup",

@@ -139,8 +139,10 @@ uid_rig=$(id -u wrrig)
 if [ "${1:-}" = path ]; then
   # The instance role can read the secret store. Its credentials must stay
   # beyond the reach of every harness, including over IPv6.
-  iptables -I OUTPUT -m owner --uid-owner "$uid_rig" -d 169.254.169.254 -j REJECT
-  ip6tables -I OUTPUT -m owner --uid-owner "$uid_rig" -d fd00:ec2::254 -j REJECT
+  iptables -C OUTPUT -m owner --uid-owner "$uid_rig" -d 169.254.169.254 -j REJECT 2>/dev/null ||
+    iptables -I OUTPUT -m owner --uid-owner "$uid_rig" -d 169.254.169.254 -j REJECT
+  ip6tables -C OUTPUT -m owner --uid-owner "$uid_rig" -d fd00:ec2::254 -j REJECT 2>/dev/null ||
+    ip6tables -I OUTPUT -m owner --uid-owner "$uid_rig" -d fd00:ec2::254 -j REJECT
   exit 0
 fi
 uid_proxy=$(id -u wrproxy)
