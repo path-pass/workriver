@@ -175,8 +175,8 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
         report.summary["user_messages"] = json!(driver.users);
         report.summary["leads"] = json!(driver.leads);
         // Closing a teamlead tells the manager. End the measured session first.
-        let closed = close(&api, manager).and_then(|()| {
-            driver.leads.iter().try_for_each(|(_, lead)| close(&api, lead))
+        let closed = close(&api, manager, 60).and_then(|()| {
+            driver.leads.iter().try_for_each(|(_, lead)| close(&api, lead, 60))
         });
         let saved = api.output(manager).map(|output| {
             report.summary["prompt_count"] = json!(output.iter().filter(|r| r["kind"] == "prompt").count());
@@ -408,11 +408,11 @@ fn last(rows: &[Value]) -> Result<u64, String> {
     rows.last().and_then(|r| r["seq"].as_u64()).ok_or_else(|| "INVALID missing starting rows".into())
 }
 
-fn close(api: &Api, agent: &str) -> Result<(), String> {
+fn close(api: &Api, agent: &str, seconds: u64) -> Result<(), String> {
     let path = format!("/api/agents/{agent}");
     let row = api.try_read(&path)?;
     if row["agent"]["state"] == "closed" { return Ok(()) }
     let (status, body) = api.try_post(&format!("{path}/close"), &json!({"generation":row["agent"]["generation"]}))?;
     if status != 200 { return Err(format!("INVALID closing agent: {body}")) }
-    api.wait(60, "the agent to close", || Ok((api.try_read(&path)?["agent"]["state"] == "closed").then_some(())))
+    api.wait(seconds, "the agent to close", || Ok((api.try_read(&path)?["agent"]["state"] == "closed").then_some(())))
 }

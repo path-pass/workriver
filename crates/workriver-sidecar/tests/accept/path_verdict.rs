@@ -372,3 +372,29 @@ pub fn approval_receipts(messages: &[Value], receipts: &std::collections::HashMa
     }
     check(owed.is_empty(), "INVALID approval card missing")
 }
+
+// A worker's close notifies the lead, and a lead's notifies the manager.
+// Close recipients first so cleanup cannot start another turn.
+pub fn close_team(mut agents: Vec<Value>, mut close: impl FnMut(&str) -> Result<(), String>) -> Result<(), String> {
+    agents.sort_by_key(|a| match a["role"].as_str() {
+        Some("manager") => 0,
+        Some("teamlead") => 1,
+        _ => 2,
+    });
+    let mut result = Ok(());
+    for a in agents.iter().filter(|a| a["state"] != "closed") {
+        let closed = a["id"].as_str().ok_or_else(|| "missing agent id".to_owned()).and_then(&mut close);
+        result = result.and(closed);
+    }
+    result
+}
+
+pub fn tool_refusal(row: &Value) -> Option<&str> {
+    let body = &row["body"];
+    if row["kind"] != "tool" || body["tool"] != "command" || body["phase"] != "completed"
+        || !(body["error"] == true || body["exit"].as_i64().is_some_and(|code| code != 0))
+    {
+        return None;
+    }
+    body["output"].as_str()?.lines().find(|s| s.starts_with("refused: ") || s.starts_with("refused ("))
+}

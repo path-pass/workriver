@@ -4,7 +4,7 @@ use crate::{
     Harness,
     api::Api,
     control, path_script,
-    path_verdict::{Scene, Wait, approval_receipts, check_request, git, models, pending, rows, settled},
+    path_verdict::{Scene, Wait, approval_receipts, check_request, close_team, git, models, pending, rows, settled, tool_refusal},
     report::{Report, Stop},
 };
 use serde_json::{Value, json};
@@ -65,97 +65,109 @@ pub(super) fn run(
         return Err(Stop::Rig(format!("create project: {made}")));
     }
     let project = made["project"]["id"].as_str().ok_or("missing project id".to_owned())?;
-    let up = started(api, project, None)?;
-    let manager = up["id"].as_str().ok_or("missing manager".to_owned())?;
-    let mut driver = Driver {
-        api,
-        project,
-        manager,
-        machine,
-        users: vec![],
-        judged: vec![],
-        leads: vec![],
-        other_root: Arc::default(),
-    };
-    let id = driver.post(
-        &format!("/api/projects/{project}/repositories"),
-        json!({"name":"notes","source":{"kind":"local","path":base,"machine":machine}}),
-        "repository",
-    )?;
-    repo.set(id.clone()).unwrap();
-    let opening = format!("{} Use {} with {model} for everyone. Pass the model explicitly when starting each worker.", path_script::OPEN, harness.name());
-    let post = driver.user(&format!("project:{project}"), "manager", &opening)?;
-    let scene = Scene {
-        root,
-        first: first.trim(),
-        project,
-        repo: &id,
-        manager,
-        post: &post,
-    };
-    report.summary["model"] = json!(model);
-    report.summary["identity"] = json!("All user actions must match the driver's own receipts.");
-    for field in ["compaction_limit", "preparation_limit", "prompt_limit"] {
-        report.summary.as_object_mut().unwrap().remove(field);
-    }
-    let mut record = json!({"case":"cli_path","project":project,"repository":id,"post":post,"first":scene.first});
-    let result = driver.walk(&scene, harness.name(), model, &mut record, &mut cards);
-    record["approvals"] = json!(cards.receipts);
-    report.summary["approval_count"] = json!(cards.receipts.len());
-    let (log, omitted) = api.log.lock().unwrap().case();
-    report.evidence.json("api.json", &json!({"exchanges":log,"omitted":omitted}));
-    let mut count = 0;
-    let agents = driver.agents("live")?.into_iter().chain(driver.agents("closed")?);
-    for a in agents {
-        let id = a["id"].as_str().ok_or("missing agent".to_owned())?;
-        let output = api.output(id)?;
+    let measured = (|| -> Result<(), Stop> {
+        let up = started(api, project, None)?;
+        let manager = up["id"].as_str().ok_or("missing manager".to_owned())?;
+        let mut driver = Driver {
+            api,
+            project,
+            manager,
+            machine,
+            users: vec![],
+            judged: vec![],
+            leads: vec![],
+            other_root: Arc::default(),
+        };
+        let id = driver.post(
+            &format!("/api/projects/{project}/repositories"),
+            json!({"name":"notes","source":{"kind":"local","path":base,"machine":machine}}),
+            "repository",
+        )?;
+        repo.set(id.clone()).unwrap();
+        let opening = format!("{} Use {} with {model} for everyone. Pass the model explicitly when starting each worker.", path_script::OPEN, harness.name());
+        let post = driver.user(&format!("project:{project}"), "manager", &opening)?;
+        let scene = Scene {
+            root,
+            first: first.trim(),
+            project,
+            repo: &id,
+            manager,
+            post: &post,
+        };
+        report.summary["model"] = json!(model);
+        report.summary["identity"] = json!("All user actions must match the driver's own receipts.");
+        for field in ["compaction_limit", "preparation_limit", "prompt_limit"] {
+            report.summary.as_object_mut().unwrap().remove(field);
+        }
+        let mut record = json!({"case":"cli_path","project":project,"repository":id,"post":post,"first":scene.first});
+        let result = driver.walk(&scene, harness.name(), model, &mut record, &mut cards);
+        record["approvals"] = json!(cards.receipts);
+        report.summary["approval_count"] = json!(cards.receipts.len());
+        let (log, omitted) = api.log.lock().unwrap().case();
+        report.evidence.json("api.json", &json!({"exchanges":log,"omitted":omitted}));
+        let mut count = 0;
+        let mut refusals = vec![];
+        let agents = driver.agents("live")?.into_iter().chain(driver.agents("closed")?);
+        for a in agents {
+            let id = a["id"].as_str().ok_or("missing agent".to_owned())?;
+            let output = api.output(id)?;
+            for row in &output {
+                if let Some(reason) = tool_refusal(row) {
+                    refusals.push(json!({"agent":id, "seq":row["seq"], "reason":reason}));
+                }
+            }
+            if stand.is_some() && harness == Harness::Claude {
+                let requests = output.iter().filter(|row| row["kind"] == "request").count();
+                let notices: Vec<_> = output
+                    .iter()
+                    .filter(|row| row["kind"] == "notice")
+                    .map(|row| &row["body"]["text"])
+                    .collect();
+                crate::evidence::say(&format!(
+                    "accept: Claude {} requests {requests}, notices {}",
+                    a["role"],
+                    json!(notices)
+                ));
+            }
+            count += output.iter().filter(|row| row["kind"] == "prompt").count();
+            report.evidence.json(&format!("output-{id}.json"), &Value::Array(output));
+        }
+        report.summary["delivered_prompts"] = json!(count);
         if stand.is_some() && harness == Harness::Claude {
-            let requests = output.iter().filter(|row| row["kind"] == "request").count();
-            let refusals: Vec<_> = output
-                .iter()
-                .filter(|row| row["kind"] == "notice")
-                .map(|row| &row["body"]["text"])
-                .collect();
             crate::evidence::say(&format!(
-                "accept: Claude {} requests {requests}, notices {}",
-                a["role"],
-                json!(refusals)
+                "accept: {} approvals. {}",
+                cards.receipts.len(),
+                report.summary["claude_settings"]
             ));
         }
-        count += output.iter().filter(|row| row["kind"] == "prompt").count();
-        report.evidence.json(&format!("output-{id}.json"), &Value::Array(output));
-    }
-    report.summary["delivered_prompts"] = json!(count);
-    if stand.is_some() && harness == Harness::Claude {
+        let verdict = match &result {
+            Ok(()) => "PASS",
+            Err(reason) if reason.starts_with("INVALID") => "INVALID",
+            Err(_) => "FAIL",
+        };
+        if !refusals.is_empty() {
+            record["tool_refusals"] = json!(refusals);
+            if stand.is_some() {
+                crate::evidence::say(&format!("accept: tool refusals {}", record["tool_refusals"]));
+            }
+        }
+        record["verdict"] = json!(verdict);
+        record["why"] = json!(result.err());
         crate::evidence::say(&format!(
-            "accept: {} approvals. {}",
-            cards.receipts.len(),
-            report.summary["claude_settings"]
+            "accept: cli_path {verdict}, {count} prompts, reason {}",
+            record["why"]
         ));
+        report.record(record);
+        Ok(())
+    })();
+    // Freeze the verdict and evidence before the user's cleanup actions.
+    let closed = api.try_read(&format!("/api/agents?project={project}&state=live")).and_then(|live| {
+        close_team(rows(&live, "items")?.to_vec(), |id| super::close(api, id, 8))
+    });
+    if let Err(why) = &closed {
+        report.summary["close_error"] = json!(why);
     }
-    let verdict = match &result {
-        Ok(()) => "PASS",
-        Err(reason) if reason.starts_with("INVALID") => "INVALID",
-        Err(_) => "FAIL",
-    };
-    record["verdict"] = json!(verdict);
-    record["why"] = json!(result.err());
-    crate::evidence::say(&format!(
-        "accept: cli_path {verdict}, {count} prompts, reason {}",
-        record["why"]
-    ));
-    report.record(record);
-    let (status, _) = api.try_post(
-        &format!("/api/agents/{manager}/close"),
-        &json!({"generation":up["generation"]}),
-    )?;
-    if status != 200 {
-        return Err(Stop::Rig("manager close refused".into()));
-    }
-    api.wait(8, "manager close", || {
-        Ok((api.try_read(&format!("/api/agents/{manager}"))?["agent"]["state"] == "closed").then_some(()))
-    })?;
-    Ok(())
+    measured.and(closed.map_err(Stop::Rig))
 }
 
 #[derive(Default)]

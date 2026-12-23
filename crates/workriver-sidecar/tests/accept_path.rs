@@ -234,3 +234,35 @@ fn a_card_requires_the_whole_command_and_one_delivered_answer_of_ours() {
         json!([{"id":"receipt","option":"accept","delivery":{"state":"effect"}},{"id":"other"}]);
     assert!(approval_receipts(&messages, &receipts).is_err());
 }
+
+#[test]
+fn a_failed_team_closes_the_manager_then_lead_then_workers_even_after_an_error() {
+    let agents = vec![
+        json!({"role":"worker","id":"w","state":"blocked"}),
+        json!({"role":"teamlead","id":"l","state":"idle"}),
+        json!({"role":"manager","id":"m","state":"idle"}),
+        json!({"role":"worker","id":"ended","state":"closed"}),
+    ];
+    let mut closed = vec![];
+    let result = close_team(agents, |id| {
+        closed.push(id.to_owned());
+        if id == "l" { Err("close refused".into()) } else { Ok(()) }
+    });
+    assert_eq!(closed, ["m", "l", "w"]);
+    assert_eq!(result.unwrap_err(), "close refused");
+}
+
+#[test]
+fn only_a_failed_command_reports_its_refusal() {
+    let reason = "refused: T1: an approval of the team's agents is pending";
+    let mut row = json!({"kind":"tool","body":{"tool":"command","phase":"completed","error":true,
+        "output":format!("Exit code 1\n{reason}")}});
+    assert_eq!(tool_refusal(&row), Some(reason));
+    row["body"]["error"] = json!(false);
+    assert_eq!(tool_refusal(&row), None);
+    row["body"]["exit"] = json!(1);
+    row["body"]["output"] = json!("refused (403)");
+    assert_eq!(tool_refusal(&row), Some("refused (403)"));
+    row["body"]["output"] = json!("unrelated error");
+    assert_eq!(tool_refusal(&row), None);
+}
