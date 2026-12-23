@@ -152,7 +152,7 @@ pub trait Others<B: Backend>: Send + Sync {
     /// `agents`, T6a: claims a worker of `intent` in the caller's unit, the claim `agent start`
     /// (T14) makes, made for the blind review `blind` (written with the row, never changed),
     /// started by `by`; `row` is the one that allowed the caller. Refused as T14 refuses: a
-    /// harness not installed on this machine (with the list), a name taken in the intent.
+    /// harness not registered on this machine (with the list), a name taken in the intent.
     /// Spawns nothing (X25). Returns its id.
     #[allow(clippy::too_many_arguments)]
     fn claim_worker(&self, unit: &mut B::Unit<'_>, row: &Row, project: &ProjectId, intent: &IntentId, new: &NewWorker, by: &AgentId, blind: &TaskId) -> Result<AgentId, Error>;
