@@ -9,7 +9,7 @@ import '@/i18n'
 import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Live } from '../api/live'
-import type { Agent } from '../api/wire'
+import type { Agent, Machine } from '../api/wire'
 import { LiveContext } from '../api/useLive'
 import { Manager } from './Manager'
 import { ManagerLine } from './ManagerLine'
@@ -23,15 +23,22 @@ const manager: Agent = {
   runs_model: `opus ${RLO}x`, runs_version: `2.1 ${RLO}beta`, closed_generation: null, blind: null, situation: { row: 'idle' },
 }
 
+const machines: Machine[] = [
+  { id: 'south', name: 'Desk', state: 'active', harnesses: [] },
+  { id: 'north', name: 'Studio', state: 'active', harnesses: [] },
+]
+let current = manager
 vi.mock('../api/calls', () => ({
-  project: async () => ({ project: { id: 'p' }, manager }),
+  project: async () => ({ project: { id: 'p' }, manager: current }),
   liveAgents: async () => [manager],
+  machines: async () => ({ items: machines }),
 }))
 vi.mock('../agents/output/Output', () => ({ Output: () => null }))
 vi.mock('../app/route', () => ({ go: () => {} }))
 
 let root: Root, host: HTMLDivElement
 beforeEach(() => {
+  current = manager
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -85,13 +92,20 @@ it.each([
     await i18n.changeLanguage(lang)
     for (const [code, expected] of [['not_added', absent], ['cannot_run', missing]] as const) {
       const stopped: Agent = { ...manager, machine: 'north', state: 'stopped', situation: { row: 'stopped' }, harness_error: code, start_error: 'fallback' }
-      await draw(<ManagerLine project="p" manager={stopped} />)
+      await draw(<ManagerLine project="p" manager={stopped} machines={machines} />)
       const words = host.querySelector('[data-manager-line] span.truncate')!.textContent
       expect(words).toContain(expected)
       expect(words).toContain('mgr ⟨U+202E⟩one')
-      expect(words).toContain('north')
+      expect(words).toContain('Studio')
+      expect(words).not.toContain('north')
     }
   } finally {
     await act(async () => void (await i18n.changeLanguage(previous)))
   }
+})
+
+it('names the failed machine in the manager view as well as the rail', async () => {
+  current = { ...manager, machine: 'north', state: 'stopped', situation: { row: 'stopped' }, harness_error: 'cannot_run' }
+  await draw(<Manager project="p" />)
+  expect(host.querySelector('[data-says]')!.textContent).toContain('Studio')
 })
