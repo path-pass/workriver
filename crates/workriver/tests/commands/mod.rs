@@ -65,7 +65,9 @@ impl Rig {
 
     fn begin_as(&self, h: &Value, media: &str, body: &str) -> UnixStream {
         let mut s = UnixStream::connect(self.w.n.data.join("api.sock")).unwrap();
-        write!(s,"POST /api/v1/command HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nx-workriver-command: {h}\r\nContent-Type: {media}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+        // An invalid command head can be refused before the body is read.
+        let request = format!("POST /api/v1/command HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nx-workriver-command: {h}\r\nContent-Type: {media}\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+        s.write_all(request.as_bytes()).unwrap();
         s
     }
 
