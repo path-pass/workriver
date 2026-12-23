@@ -35,36 +35,55 @@ async function signIn(page: Page) {
   await page.getByRole('button', { name: 'Sign in' }).click()
 }
 
-/**
- * What is drawn of a task's node: its border, its ground and the rings inside its border, each
- * by the theme's own name for its colour. A colour that is none of these stays as it is.
- */
-const drawn = (node: Locator) =>
-  node.evaluate(el => {
-    const probe = el.parentElement!.appendChild(document.createElement('i'))
-    const names = new Map<string, string>()
-    for (const name of ['--line-2', '--surface', '--water', '--water-bg', '--you', '--you-bg']) {
-      if (getComputedStyle(probe).getPropertyValue(name) === '') continue
-      probe.style.color = `var(${name})`
-      names.set(getComputedStyle(probe).color, name)
-    }
-    probe.remove()
-    const named = (colour: string) => names.get(colour) ?? colour
-    const s = getComputedStyle(el)
-    const border = el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && s.borderStyle === 'solid' && parseFloat(s.borderWidth) > 0
-    // A ring inside the border is an inset shadow with no offset and no blur; the one listed first lies over the next.
-    const rings = [...s.boxShadow.matchAll(/([a-z]+\([^)]*\)) 0px 0px 0px ([\d.]+)px inset/g)].map(m => ({ colour: named(m[1]!), to: Number(m[2]) }))
-    return { border: border ? named(s.borderColor) : 'none', ground: named(s.backgroundColor), rings: rings.filter((ring, i) => ring.to > (rings[i - 1]?.to ?? 0)).map(ring => ring.colour) }
-  })
-
-/** Whether a path of an edge is drawn: it has a length, a line with a width and a colour, and nothing hides it. */
-const pathDrawn = (edge: Locator) =>
-  edge.evaluate(el =>
-    [...el.querySelectorAll('path')].some(path => {
-      const s = getComputedStyle(path)
-      return path.getTotalLength() > 0 && path.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && s.stroke !== 'none' && parseFloat(s.strokeWidth) > 0 && parseFloat(s.strokeOpacity) > 0
+/** The theme's own name for a colour as the page computed it; a colour that is none of these stays as it is. */
+async function themed(page: Page) {
+  const names = new Map(
+    await page.evaluate(() => {
+      const probe = document.body.appendChild(document.createElement('i'))
+      const all = ['--line-2', '--surface', '--water', '--water-bg', '--you', '--you-bg'].map(name => {
+        probe.style.color = `var(${name}, transparent)`
+        return [getComputedStyle(probe).color, name] as const
+      })
+      probe.remove()
+      return all
     }),
   )
+  return (colour: string) => names.get(colour) ?? colour
+}
+
+/** What is drawn of a task's node: its border, its ground and the rings inside its border, each by its colour's name. */
+async function drawn(node: Locator) {
+  const named = await themed(node.page())
+  const s = await node.evaluate(el => {
+    const { borderStyle, borderWidth, borderColor, backgroundColor, boxShadow } = getComputedStyle(el)
+    const border = el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && borderStyle === 'solid' && parseFloat(borderWidth) > 0
+    return { border: border ? borderColor : 'none', ground: backgroundColor, shadow: boxShadow }
+  })
+  // A ring inside the border is an inset shadow with no offset and no blur; the one listed first lies over the next.
+  const rings = [...s.shadow.matchAll(/([a-z]+\([^)]*\)) 0px 0px 0px ([\d.]+)px inset/g)].map(m => ({ colour: named(m[1]!), to: Number(m[2]) }))
+  return { border: named(s.border), ground: named(s.ground), rings: rings.filter((ring, i) => ring.to > (rings[i - 1]?.to ?? 0)).map(ring => ring.colour) }
+}
+
+/**
+ * The colour's name of an edge's line, 'none' when nothing of it is seen. Its box may have no
+ * width, as a straight line down has none, which Playwright's own `toBeVisible` takes for hidden.
+ */
+async function lineOf(edge: Locator) {
+  const named = await themed(edge.page())
+  const stroke = await edge.locator('path.react-flow__edge-path').evaluate(path => {
+    const s = getComputedStyle(path)
+    const box = path.getBoundingClientRect()
+    const seen = Math.max(box.width, box.height) > 0 && path.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+    return seen && parseFloat(s.strokeWidth) > 0 && parseFloat(s.strokeOpacity) > 0 ? s.stroke : 'none'
+  })
+  return named(stroke)
+}
+
+/** A gate's double frame: its border, and inside it a line of the same colour. */
+const GATE = {
+  notStarted: { border: '--line-2', ground: '--surface', rings: ['--surface', '--line-2'] },
+  waiting: { border: '--you', ground: '--you-bg', rings: ['--you-bg', '--you'] }, // violet
+}
 
 test('the product path', async ({ page, beside, c }) => {
   const left = page.getByRole('complementary', { name: 'Projects and intents' })
@@ -245,9 +264,9 @@ test('the product path', async ({ page, beside, c }) => {
     c.release('L1')
     await expect(task('i1#1')).toContainText('Add the second line')
     await expect(task('i1#2')).toContainText('Read notes.txt')
-    // A double frame: the border, and inside it a line of the same colour.
-    await expect.poll(() => drawn(task('i1#2'))).toEqual({ border: '--line-2', ground: '--surface', rings: ['--surface', '--line-2'] })
-    await expect.poll(() => pathDrawn(middle.getByLabel('i1#2 comes after i1#1'))).toBe(true)
+    // The worker may have delivered by now: the gate then waits already, and the edge is in water.
+    await expect(async () => expect([GATE.notStarted, GATE.waiting]).toContainEqual(await drawn(task('i1#2')))).toPass()
+    await expect.poll(() => lineOf(middle.getByLabel('i1#2 comes after i1#1'))).toMatch(/^--(line-2|water)$/)
     await expect(middle.locator('[data-line]')).toContainText(/feat\/second-line\s*notes\s*open/)
     await expect(message('implement: Add the second line')).toContainText(/i1#1.*assigned to w-impl/)
   })
@@ -261,7 +280,7 @@ test('the product path', async ({ page, beside, c }) => {
 
   await step(13, 'the gate waits for the user', TURN, async () => {
     await expect(i1).toHaveAccessibleName('i1 Second line S 1 Needs you case-host')
-    await expect.poll(() => drawn(task('i1#2'))).toEqual({ border: '--you', ground: '--you-bg', rings: ['--you-bg', '--you'] }) // violet
+    await expect.poll(() => drawn(task('i1#2'))).toEqual(GATE.waiting)
     await openNeeds()
     await expect(right.getByRole('heading', { name: '1 gate' })).toBeVisible()
     await expect(right.getByRole('listitem')).toContainText(/i1#2\s*gate: Read notes\.txt/)

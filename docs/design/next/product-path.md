@@ -195,10 +195,10 @@ the design only in Chinese, or not at all, is marked [O8].
     line's right end (README 5.2; page.md 4) · 60 s · L1 (launch), RX (X1), R4 (notice), W1 (state).
     The consumer runs X1, X17 and X3. Their product-path checks still need this case.
 11. **Teamlead** · rule L1 · `i1`'s flow: nodes `i1#1` "Add the second line" and `i1#2`
-    "Read notes.txt" (a double frame), an edge between them; the line key
-    `feat/second-line`, `notes`, open (page.md 5.1); in the channel the card "i1#1
-    implement: Add the second line", "assigned to w-impl" (page.md 8.1) · 60 s · C2 slices
-    2 to 4 on L3.
+    "Read notes.txt" (a double frame), an edge between them, the gate and the edge each in
+    its colours of before or after the delivery of step 12; the line key `feat/second-line`,
+    `notes`, open (page.md 5.1); in the channel the card "i1#1 implement: Add the second
+    line", "assigned to w-impl" (page.md 8.1) · 60 s · C2 slices 2 to 4 on L3.
 12. **Worker** · rule W1 · the card "i1#1 delivered by w-impl" with its note; `i1#1` in
     water (page.md 8.1, 5.1) · 60 s · C2 slice 4.
 13. **workriver** · makes `i1#2` wait (X17) · `i1`: "Needs you" and the number 1, and 1 on
@@ -272,6 +272,10 @@ O1–O3 and O13 follow the L1 plan the user confirmed on 2026-12-14.
 | O15 | Steps 10, 16 and 18 check states that an agent's next command ends | Decided by the manager, 2026-12-23, as recommended: the stand-in holds at `teamlead`, `M1` and `M2` until the test has seen the state (section 3, Holds). The fourth hold, `L1`, for step 10's "Under way", was added in writing the case and accepted by the manager, 2026-12-23: the same kind |
 | O16 | The text of a turn that matched a rule, and what a failed command does | Decided by the manager, 2026-12-23, as recommended: the rule's name; an error result, stderr and exit 1. With it, by the manager, the stop at a line that says "stopped" (rule 7). That a start after the first counts as a stop was added in writing the case and accepted by the manager, 2026-12-23; the failure says which of the two it is |
 | O17 | Step 13's number. One waiting gate counts twice in the build: as the gate, and as its own card, an unread message to the user (`work/posts.rs` `gate_waits`, `views/needs.rs` `counts`); "needs you" lists it twice too. page.md 4 and 7.2 name both kinds and do not say whether a gate's own card is one | Decided by the manager, 2026-12-23: once, as the gate. The number is how many things wait for the user, and a gate's own card is not a second thing. The case expects 1 |
+
+Decided by the manager, 2026-12-23, on step 8: it is written the simpler way, with nothing
+less checked: the page on which the user's other browser signed in is itself the one that
+watches the manager, and both checks of "idle" stay.
 
 ## 7. Step, unit, state today
 
