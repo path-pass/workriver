@@ -1,17 +1,19 @@
 //! The product entry test's initial records, before either service starts.
 mod node;
 
-use std::{fs, path::Path};
-use workriver::{access, agents, projects, store::Sqlite};
+use std::{fs, os::unix::fs::DirBuilderExt, path::{Path, PathBuf}, process::Command};
+use workriver::{access, agents, projects, settings, store::Sqlite};
 use workriver_unit::Backend;
 
-fn prepare(root: &Path, data: &Path, port: u16, harness: &str, program: &str) -> anyhow::Result<()> {
+fn prepare(product: &str, root: &Path, data: &Path, port: u16, harness: &str, program: &str) -> anyhow::Result<()> {
     let root = root.canonicalize()?;
     anyhow::ensure!(!data.is_symlink() && data.canonicalize()? == root.join("data")
         && data.read_dir()?.next().is_none(), "expected the run's empty data directory");
     let data = root.join("data");
-    node::here(&data, &data, port);
-    let config = workriver::settings::for_serve(&data, &data)?;
+    let init = Command::new(product).args(["init", "--data"]).arg(&data)
+        .args(["--name", "here", "--page-port"]).arg(port.to_string()).output()?;
+    anyhow::ensure!(init.status.success(), "workriver init failed: {}", String::from_utf8_lossy(&init.stderr));
+    let config = settings::for_serve(&data, &data)?;
     let b = Sqlite::open(&data.join("workriver.sqlite"), &node::schema())?;
     projects::local_machine(&b, &config.machine_id, &config.machine_name)?;
     let programs = [agents::Detected {
@@ -27,38 +29,52 @@ fn initialise_round() -> anyhow::Result<()> {
     use std::env::var;
     let harness = var("ACCEPT_HARNESS")?;
     anyhow::ensure!(matches!(harness.as_str(), "codex" | "claude"));
-    prepare(Path::new(&var("ACCEPT_ROOT")?), Path::new(&var("ACCEPT_DATA")?),
+    prepare(&var("ACCEPT_PRODUCT")?, Path::new(&var("ACCEPT_ROOT")?), Path::new(&var("ACCEPT_DATA")?),
         var("ACCEPT_PAGE_PORT")?.parse()?, &harness, &var("ACCEPT_BIN")?)?;
     println!("prepared by the rig, not through the product's page: settings, local machine, {harness} program");
     Ok(())
 }
+
+const PRODUCT: &str = env!("CARGO_BIN_EXE_workriver");
 
 #[test]
 fn only_an_empty_directory_inside_the_run() {
     let root = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
     let data = root.path().join("data");
-    let attempt = |p: &Path| prepare(root.path(), p, 47900, "codex", "/bin/false");
+    let attempt = |p: &Path| prepare(PRODUCT, root.path(), p, 47900, "codex", "/bin/false");
     assert!(attempt(outside.path()).is_err(), "other directory");
     assert!(attempt(root.path()).is_err(), "root itself");
     std::os::unix::fs::symlink(outside.path(), &data).unwrap();
     assert!(attempt(&data).is_err(), "link outside");
     assert!(outside.path().read_dir().unwrap().next().is_none());
     fs::remove_file(&data).unwrap();
-    fs::create_dir(&data).unwrap();
+    fs::DirBuilder::new().mode(0o700).create(&data).unwrap();
     fs::write(data.join("existing"), "").unwrap();
     assert!(attempt(&data).is_err(), "nonempty");
     assert_eq!(data.read_dir().unwrap().count(), 1);
 }
 
-#[test]
-fn prepared_programs_have_no_project_account_or_session() {
+fn prepared(harness: &str) -> (tempfile::TempDir, PathBuf, settings::Settings) {
     let root = tempfile::tempdir().unwrap();
     let data = root.path().join("data");
-    fs::create_dir(&data).unwrap();
-    prepare(root.path(), &data, 47900, "claude", "/bin/false").unwrap();
+    fs::DirBuilder::new().mode(0o700).create(&data).unwrap();
+    prepare(PRODUCT, root.path(), &data, 47900, harness, "/bin/false").unwrap();
     let data = data.canonicalize().unwrap();
-    let config = workriver::settings::for_serve(&data, &data).expect("missing machine configuration");
+    let config = settings::for_serve(&data, &data).expect("missing machine configuration");
+    (root, data, config)
+}
+
+#[test]
+fn fresh_runs_have_distinct_machine_ids() {
+    let (_, _, first) = prepared("codex");
+    let (_, _, second) = prepared("codex");
+    assert_ne!(first.machine_id, second.machine_id);
+}
+
+#[test]
+fn prepared_programs_have_no_project_account_or_session() {
+    let (_root, data, config) = prepared("claude");
     assert_eq!(config.page_port, 47900);
     assert_eq!(config.socket, data.join("api.sock"));
     let b = Sqlite::open(&data.join("workriver.sqlite"), &node::schema()).unwrap();
@@ -79,12 +95,7 @@ fn prepared_programs_have_no_project_account_or_session() {
 
 #[test]
 fn a_whole_team_has_only_the_harness_under_test() {
-    let root = tempfile::tempdir().unwrap();
-    let data = root.path().join("data");
-    fs::create_dir(&data).unwrap();
-    prepare(root.path(), &data, 47900, "codex", "/bin/false").unwrap();
-    let data = data.canonicalize().unwrap();
-    let config = workriver::settings::for_serve(&data, &data).unwrap();
+    let (_root, data, config) = prepared("codex");
     let b = Sqlite::open(&data.join("workriver.sqlite"), &node::schema()).unwrap();
     let token = node::fixture_user(&b).unwrap();
     let facts = node::TestFacts::default();

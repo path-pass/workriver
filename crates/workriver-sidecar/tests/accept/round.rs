@@ -40,7 +40,7 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
         let mut helper = Command::new(packed.parent().unwrap().join("accept_prepare"));
         helper.args(["--ignored", "--exact", "initialise_round", "--nocapture"])
             .env_clear().env("HOME", &root).env("TMPDIR", &root)
-            .env("ACCEPT_ROOT", &root).env("ACCEPT_DATA", &data)
+            .env("ACCEPT_PRODUCT", &exe).env("ACCEPT_ROOT", &root).env("ACCEPT_DATA", &data)
             .env("ACCEPT_PAGE_PORT", page.to_string()).env("ACCEPT_HARNESS", harness.name()).env("ACCEPT_BIN", bin);
         return product::handoff(helper, &data, harness.name(), &mut std::io::stdout())
             .unwrap_or_else(|e| broken(format!("INVALID {e}")));

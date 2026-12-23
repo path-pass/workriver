@@ -558,14 +558,17 @@ configured default and to pass `--model` for the reviewer. The driver
 checks the model reported by all four sessions and prints the prompt
 and approval counts with the verdict.
 
-The user asked for a direct API connection for Claude Code. For the whole path the manager chose ordinary
-DNS and outbound access for both harnesses. No broker, CONNECT proxy, host
-list, resolver change or listener exception applies here. Root blocks the
-rig user's access to instance metadata over IPv4 and IPv6, since the role
-can read the secret store. The rehearsal checks those rules. It issues no
+The user asked for a direct API connection for Claude Code. For the whole
+path the manager chose ordinary DNS and outbound access for both harnesses.
+No broker, CONNECT proxy, host list, resolver change or listener exception
+applies here. Root blocks the rig user's access to instance metadata over
+IPv4 and IPv6, since the role can read the secret store. The rehearsal checks those rules. It issues no
 certificate for `create`. The earlier rounds keep their original network.
 
-Preparation creates neither an account nor a session. An anonymous pipe carries
+The manager chose the bundle's own `workriver init` for the whole path.
+Preparation checks the run's empty data directory first, runs `init` with
+the page port above, then records the local machine and the one harness.
+It creates neither an account nor a session. An anonymous pipe carries
 a disposable password to the driver. Once the service starts, the driver sets it
 over the data socket and signs in through the page API. No driver file is made.
 The product database holds the session bearer. The rig's user can read it, so
