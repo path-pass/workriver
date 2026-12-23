@@ -23,15 +23,15 @@ fn take_lock(given: &std::path::Path) -> anyhow::Result<fs::File> {
 #[test]
 fn a_process_answer_adds_attributed_failures_to_the_old_frame() {
     use serde_json::json;
-    let mut frame = json!({"request": new_id(), "result": {"Ok": {
+    let mut frame = json!({"request": new_id(), "result": {"Ok": {"Processes": {
         "boot": "b", "procs": [], "dirs": [], "incomplete": ["unknown"]
-    }}});
+    }}}});
     let old: wire::Processes = serde_json::from_value(frame.clone()).unwrap();
-    frame["result"]["Ok"]["owners"] = json!([]);
+    frame["result"]["Ok"]["Processes"]["owners"] = json!([]);
     assert_eq!(serde_json::to_value(old).unwrap(), frame);
 
-    frame["result"]["Ok"]["incomplete"] = json!(["unknown", "lock held"]);
-    frame["result"]["Ok"]["owners"] = json!([null, new_id()]);
+    frame["result"]["Ok"]["Processes"]["incomplete"] = json!(["unknown", "lock held"]);
+    frame["result"]["Ok"]["Processes"]["owners"] = json!([null, new_id()]);
     let new: wire::Processes = serde_json::from_value(frame.clone()).unwrap();
     assert_eq!(serde_json::to_value(new).unwrap(), frame);
 }
