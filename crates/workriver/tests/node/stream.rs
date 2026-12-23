@@ -39,7 +39,10 @@ impl Stream {
 
     /// Other writes, including startup deliveries, can reach the stream first.
     pub fn change(&mut self, kind: &str) -> Value {
-        let by = Instant::now() + Duration::from_secs(10);
+        self.change_by(kind, Instant::now() + Duration::from_secs(10))
+    }
+
+    pub fn change_by(&mut self, kind: &str, by: Instant) -> Value {
         loop {
             let event = self.next_by(Some(by)).expect("an event in time");
             if let Some(notice) = Self::changed(event, kind) { return notice }

@@ -86,9 +86,7 @@ struct Child {
 #[derive(Clone, Debug)]
 struct FailedLaunch {
     generation: u32,
-    why: String,
-    /// The harness is not installed: its row on this machine is updated too.
-    missing: bool,
+    why: Fail,
 }
 
 /// What a handling leaves for the daemon's loop.
@@ -853,7 +851,7 @@ impl Consumer {
                 // predecessor's launches at M1. This one died on this start.
                 if self.unsure.contains(&(id.clone(), g)) {
                     self.entry(id).failed_launch.get_or_insert(FailedLaunch {
-                        generation: g, why: "the sidecar exited before its harness came up".into(), missing: false,
+                        generation: g, why: Fail::Failed("the sidecar exited before its harness came up".into()),
                     });
                 }
                 if self.entry(id).failed_launch.as_ref().is_some_and(|f| f.generation == g) {
@@ -990,7 +988,7 @@ impl Consumer {
                     }
                     Err(f) if a.state == AgentState::Starting => {
                         entry.child = None;
-                        entry.failed_launch = Some(FailedLaunch { generation: g, why: f.to_string(), missing: f == Fail::HarnessMissing });
+                        entry.failed_launch = Some(FailedLaunch { generation: g, why: f });
                         self.fail_launch(ag, id)?;
                         self.observe(ag, id, now, out)?;
                     }
@@ -1011,7 +1009,7 @@ impl Consumer {
                     Err(why)
                 } else {
                     self.entry(id).child = None;
-                    self.entry(id).failed_launch = Some(FailedLaunch { generation: g, why: "the launch deadline passed before its sidecar was started".into(), missing: false });
+                    self.entry(id).failed_launch = Some(FailedLaunch { generation: g, why: Fail::Failed("the launch deadline passed before its sidecar was started".into()) });
                     self.fail_launch(ag, id)?;
                     return self.observe(ag, id, now, out);
                 }
@@ -1064,7 +1062,7 @@ impl Consumer {
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let Some(f) = self.entry(id).failed_launch.clone() else { return Ok(()) };
-        ag.fail_launch(id, f.generation, &f.why, f.missing)?;
+        ag.fail_launch(id, f.generation, &f.why)?;
         self.entry(id).failed_launch = None;
         Ok(())
     }
@@ -1083,7 +1081,7 @@ impl Consumer {
             && !ag.closes_now(&a)?.closed()
         {
             let why = error.unwrap_or_else(|| "the sidecar exited before its harness came up".to_string());
-            self.entry(id).failed_launch = Some(FailedLaunch { generation, why, missing: false });
+            self.entry(id).failed_launch = Some(FailedLaunch { generation, why: Fail::Failed(why) });
         }
         self.observe(ag, id, now, out)
     }
@@ -1310,17 +1308,22 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     }
 
     /// X11's failure, in its own unit, while the row is still `starting` for that generation
-    /// with no close owed. A missing harness's row is updated with it.
-    fn fail_launch(&self, id: &AgentId, generation: u32, why: &str, missing: bool) -> Result<(), Error> {
+    /// with no close owed. A failed start never changes a registration.
+    fn fail_launch(&self, id: &AgentId, generation: u32, why: &Fail) -> Result<(), Error> {
         self.b.write(|unit| {
-            let a = self.row(B::view(unit), id)?;
+            let mut a = self.row(B::view(unit), id)?;
             if a.state != AgentState::Starting || a.generation != generation || closes(self.b, B::view(unit), &a)?.closed() {
                 return Ok(());
             }
-            if missing && let Some(h) = self.b.harnesses(O, B::view(unit), self.me())?.into_iter().find(|h| a.start.as_ref().map(|s| &s.harness) == Some(&h.harness)) {
-                self.b.put_harness(O, unit, &Harness { path: None, version: None, seen_at: crate::ids::now(), ..h })?;
-            }
-            self.settle_launch(unit, a, Err(why.to_string()))
+            let reason = match why {
+                Fail::Failed(text) => text.clone(),
+                Fail::Harness(error) => {
+                    a.harness_error = Some(*error);
+                    let harness = &a.start.as_ref().expect("a starting row has its start").harness;
+                    format!("Cannot start {} on {}. {harness} {why}.", a.name, self.me())
+                }
+            };
+            self.settle_launch(unit, a, Err(reason))
         })
     }
 

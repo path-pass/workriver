@@ -26,6 +26,8 @@ const zhCN: OneForm<typeof en> = {
     harnessRuns: '它的 sidecar 已不在；它的 harness 进程仍在运行',
     lost: '自 {{since}} 起没有消息',
     stopped: '已停止',
+    not_added: '无法在 {{machine}} 启动 {{agent}}。还没添加 {{harness}}。',
+    cannot_run: '无法在 {{machine}} 启动 {{agent}}。找不到 {{harness}} 或无法执行。',
     stoppedWhy: '已停止：{{why}}',
     blocked: '在等你',
     workingTurn: '工作中，第 {{turn}} 轮',

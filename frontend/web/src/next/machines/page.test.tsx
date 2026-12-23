@@ -23,6 +23,7 @@ const GiB = 1024 ** 3
 
 const svc = vi.hoisted(() => ({ processes: null as unknown, refuse: null as unknown, processReads: 0 }))
 vi.mock('../api/calls', () => ({
+  removeHarness: vi.fn(async () => ({ machine: here })),
   harnesses: vi.fn(async () => ({ request: 'check', machine: 'here', programs: [
     { harness: 'claude', path: '/bin/claude', version: `2.1.340${RLO}<i>text</i>`, reason: null },
   ] })),
@@ -42,7 +43,7 @@ vi.mock('../api/calls', () => ({
 vi.mock('../app/route', () => ({ go: () => {} }))
 
 const harness = (over: Partial<Harness>): Harness => ({
-  harness: 'codex', installed: true, path: '/bin/codex', version: '1.0', models: null, seen_at_ms: 1, passed_version: null, check_result: null, check_summary: null,
+  harness: 'codex', path: '/bin/codex', version: '1.0', models: null, seen_at_ms: 1, passed_version: null, check_result: null, check_summary: null,
   checked_at_ms: null, quota_seen_at_ms: null, ...over,
 })
 const here: Machine = {
@@ -244,4 +245,62 @@ it('editing a missing path keeps the other program visible without confirming th
   expect(dialog.querySelector<HTMLInputElement>('[data-path="claude"]')!.value).toBe('/bin/claude')
   expect(dialog.textContent).toContain('2.1.340')
   expect(dialog.querySelector<HTMLButtonElement>('[data-confirm]')!.disabled).toBe(true)
+})
+
+it.each([
+  ['en', 'Remove harness', 'This won’t uninstall it or stop agents already using it.'],
+  ['zh-CN', '去掉 harness', '程序不会卸载，已经使用它的 agent 会继续运行。'],
+  ['ja', 'ハーネスを外す', 'プログラムはアンインストールされず、使用中の agent は動作を続けます。'],
+])('remove_one_harness asks once for the program on this machine (%s)', async (lang, label, effect) => {
+  const previous = i18n.language
+  const { removeHarness } = await import('../api/calls')
+  vi.mocked(removeHarness).mockClear()
+  try {
+    await i18n.changeLanguage(lang)
+    await show()
+    const row = card('here').querySelector('[data-harness="codex"]')!
+    const button = row.querySelector('button')
+    expect(button?.textContent).toBe(label)
+    await act(async () => button!.click())
+    const dialog = () => document.querySelector('[role="dialog"]')!
+    expect(dialog().textContent).toContain(effect)
+    expect(dialog().textContent).toContain('desk ⟨U+202E⟩top')
+    expect(dialog().textContent).toContain('codex')
+    expect(removeHarness).not.toHaveBeenCalled()
+    await act(async () => dialog().querySelector<HTMLButtonElement>('form button[type="button"]')!.click())
+    expect(removeHarness).not.toHaveBeenCalled()
+    await act(async () => button!.click())
+    await act(async () => dialog().querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
+    expect(removeHarness).toHaveBeenCalledTimes(1)
+    expect(removeHarness).toHaveBeenCalledWith('here', 'codex')
+    expect(dialog()).toBeNull()
+  } finally {
+    await act(async () => void (await i18n.changeLanguage(previous)))
+  }
+})
+
+it('remove_one_harness drops an open confirmation when the row leaves on refresh', async () => {
+  const { Card } = await import('./Card')
+  const { removeHarness } = await import('../api/calls')
+  vi.mocked(removeHarness).mockClear()
+  const draw = async (harnesses: Harness[], state: Machine['state'] = 'active') => {
+    const machine = { ...here, state, harnesses, sign_in: [{ harness: 'codex', agents: 1, since_ms: 1 }] }
+    await act(async () => root.render(
+      <LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}>
+        <TooltipProvider><Card machine={machine} /></TooltipProvider>
+      </LiveContext.Provider>,
+    ))
+  }
+  await draw(here.harnesses)
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-harness="codex"] button')!.click())
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+  await draw([])
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+  expect(host.querySelector('[data-harness]')).toBeNull()
+  expect(host.querySelector('[data-sign-in="codex"]')!.textContent).toContain('codex')
+  await draw(here.harnesses)
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+  expect(removeHarness).not.toHaveBeenCalled()
+  await draw(here.harnesses, 'removed')
+  expect(host.querySelector('[data-harness] button')).toBeNull()
 })

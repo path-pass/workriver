@@ -54,7 +54,18 @@ pub(super) fn reads() -> super::Operations {
 use crate::link::{harnesses::{HarnessRequest, Inspection}, server::Server};
 
 pub(super) fn harnesses(link: Arc<Server>) -> Router<Arc<Entry>> {
-    Router::new().route("/api/machines/{id}/harnesses", post(add_harnesses).layer(axum::Extension(link)))
+    Router::new()
+        .route("/api/machines/{id}/harnesses", post(add_harnesses).layer(axum::Extension(link)))
+        .route("/api/machines/{id}/harnesses/{harness}/remove", post(remove_harness))
+}
+
+/// W33a, on the data service alone. No connection to the machine is needed.
+async fn remove_harness(State(e): State<Arc<Entry>>, called: Called, Path((id, name)): Path<(String, String)>) -> Answer<Receipt<MachineNow>> {
+    let id = machine_id(&id)?;
+    blocking(move || {
+        agents::remove_harness(e.parts.b, &called.caller, &id, &name)?;
+        machine_now(&e, &called, &id)
+    }).await
 }
 
 #[derive(Serialize, TS)]

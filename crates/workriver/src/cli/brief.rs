@@ -44,7 +44,7 @@ struct Approval { id: String, agent: String }
 #[derive(Deserialize)]
 struct Machine { id: String, name: String, state: String, cut_off: bool }
 #[derive(Deserialize)]
-struct Harness { machine: String, harness: String, installed: bool, version: Option<String>, quota_seen_at_ms: Option<u64> }
+struct Harness { machine: String, harness: String, version: Option<String>, quota_seen_at_ms: Option<u64> }
 #[derive(Deserialize)]
 struct Message { head: String, #[serde(flatten)] preview: Preview }
 #[derive(Deserialize)]
@@ -101,8 +101,7 @@ pub(super) fn merge(m: Merge, list: bool) -> String {
 }
 
 fn harness(h: Harness) -> String {
-    let installed = if h.installed { "installed" } else { "not installed" };
-    let mut row = format!("{} {} {installed}{}", h.machine, short(h.harness), optional(h.version));
+    let mut row = format!("{} {}{}", h.machine, short(h.harness), optional(h.version));
     if let Some(ms) = h.quota_seen_at_ms {
         let at = humantime::format_rfc3339_seconds(UNIX_EPOCH + Duration::from_millis(ms)).to_string();
         row += &format!(" Quota {}Z", &at[..16]);

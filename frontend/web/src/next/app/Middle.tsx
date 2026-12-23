@@ -205,7 +205,7 @@ function IntentMiddle({ address }: { address: Extract<Address, { kind: 'intent' 
       ) : view === 'flow' ? (
         <Flow key={address.intent} address={address} parts={d.parts} />
       ) : view === 'agents' ? (
-        <AgentsView key={address.intent} address={address} parts={d.parts} />
+        <AgentsView key={address.intent} address={address} parts={d.parts} machines={d.machines} />
       ) : (
         <CodeView key={address.intent} address={address} parts={d.parts} />
       )}

@@ -5,7 +5,7 @@
 // any row: what waits for it, the user's stops and closes, its previous run's leftovers.
 // Words are keys of the `next.agents` dictionary; a time value is milliseconds, written out
 // where it is drawn.
-import type { Agent, Order, TaskRow, TeamState } from '../api/wire'
+import type { Agent, Machine, Order, TaskRow, TeamState } from '../api/wire'
 import type { Tone } from '../projects/words'
 
 export interface Words {
@@ -47,7 +47,7 @@ export type NameOf = (agent: string) => string
 const teamAllows = (team: TeamState | null | undefined) => team !== 'finished' && team !== 'stopped'
 
 /** The line of `a` (5.3's first table), its team's state for a teamlead's "start again" (the manager's needs none). */
-export function line(a: Agent, team: TeamState | null | undefined, nameOf: NameOf): Line {
+export function line(a: Agent, team: TeamState | null | undefined, nameOf: NameOf, machines?: Machine[]): Line {
   const s = a.situation
   const base = { note: null, closing: null }
   // A teamlead's (W13) while its team allows it; the manager's (W6) on its own line, closed or stopped.
@@ -94,7 +94,9 @@ export function line(a: Agent, team: TeamState | null | undefined, nameOf: NameO
     case 'stopped':
       return {
         ...base,
-        says: a.start_error ? { key: 'row.stoppedWhy', values: { why: a.start_error } } : { key: 'row.stopped' },
+        says: a.harness_error
+          ? { key: `row.${a.harness_error}`, values: { agent: a.name, machine: machines?.find(m => m.id === a.machine)?.name ?? a.machine!, harness: a.harness! } }
+          : a.start_error ? { key: 'row.stoppedWhy', values: { why: a.start_error } } : { key: 'row.stopped' },
         tone: 'neutral',
         acts: [...(a.role === 'worker' ? [] : startAgain()), 'close'],
         note: a.role === 'worker' ? { key: 'note.leadCanResume' } : null,

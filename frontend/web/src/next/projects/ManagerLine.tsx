@@ -6,7 +6,7 @@ import { Crown } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useAct } from '../api/act'
 import * as calls from '../api/calls'
-import type { Agent } from '../api/wire'
+import type { Agent, Machine } from '../api/wire'
 import { RefusalLine } from '../app/frames'
 import { RAIL_ACT, RAIL_TONE } from '../app/roles'
 import { line, timed, unusable, type Words } from '../agents/line'
@@ -14,12 +14,12 @@ import { useAgentsText } from '../agents/text'
 import { useProjectsText } from './text'
 import { managerStartable } from './words'
 
-export function ManagerLine({ project, manager }: { project: string; manager: Agent }) {
+export function ManagerLine({ project, manager, machines }: { project: string; manager: Agent; machines?: Machine[] }) {
   const { t, lang } = useProjectsText()
   const { t: say } = useAgentsText()
   const w = useAct()
   const words = (x: Words) => visible(say(x.key as never, timed(x.values, lang)))
-  const l = line(manager, undefined, id => id.slice(0, 8))
+  const l = line(manager, undefined, id => id.slice(0, 8), machines)
   const fact = unusable(manager)
   return (
     <div className="flex flex-col gap-1" data-manager-line="">
