@@ -91,6 +91,12 @@ impl Claude {
     /// An `assistant` frame of the open turn: the open block, as its row. One with `error`
     /// keeps the class for the turn's end. Only the `result` says its words.
     pub(super) fn assistant(&mut self, frame: &Value) -> Vec<Fact> {
+        // Include the CLI's own turns. An assistant inside our turn without
+        // its block start is unplaced: no preceding answer is known then.
+        if frame["error"].is_null() {
+            let placed = self.turns.open.as_ref().is_none_or(|t| t.spoke);
+            self.turns.answer = frame["uuid"].as_str().filter(|s| placed && !s.is_empty()).map(str::to_owned);
+        }
         let Some(turn) = self.turns.open.as_mut() else { return vec![other(frame.clone())] };
         if !frame["error"].is_null() {
             turn.error = frame["error"].as_str().map(str::to_owned);

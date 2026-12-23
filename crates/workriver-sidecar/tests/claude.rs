@@ -766,6 +766,159 @@ fn one_notice_per_mark_until_model_output() {
     }
 }
 
+/// Reduced frames of the 2.1.354 plain rewind run. The names stand for UUIDs.
+/// Substitute each new write's UUID where the CLI returned the target.
+fn rewind_frames(name: &str) -> Vec<Value> {
+    let mut frames: std::collections::HashMap<String, Vec<Value>> = serde_json::from_str(include_str!("__fixtures__/claude-rewind.json")).unwrap();
+    frames.remove(name).unwrap()
+}
+
+fn after_answer() -> Lines {
+    let (mut x, _) = recorded("api401_then_refused");
+    x.message_start("message");
+    x.line(ev(json!({"type":"content_block_start", "index":0})));
+    replay(&mut x, &rewind_frames("answer"));
+    x.r.give(vec![workriver_sidecar::testing::prompt("p2", 2, "second")]);
+    x.begins();
+    x
+}
+
+const REWIND: &str = "rewind_conversation";
+
+fn rewind_reply(x: &Lines, index: usize) -> Value {
+    let mut reply = rewind_frames("replies").remove(index);
+    let uuid = x.uuid();
+    assert_eq!(x.controls(REWIND).len(), index + 1, "expected a rewind of the unanswered prompt");
+    assert_eq!(x.controls(REWIND)[index]["request"], json!({"subtype": REWIND, "target_message_uuid": uuid}));
+    reply["targetMessageUuid"] = json!(uuid);
+    reply["removedUserMessageUuids"][0] = json!(uuid);
+    reply["firstRemovedUuids"][0] = json!(uuid);
+    reply
+}
+
+/// Red if the error's UUID replaces the answer, a secondary ID counts as a user,
+/// a retry passes the rewind, or a reply for another request releases the write.
+#[test]
+fn a_failed_unanswered_prompt_is_rewound_and_checked() {
+    let mut x = after_answer();
+    for i in 0..2 {
+        let failure = rewind_frames("failure");
+        replay(&mut x, &failure[..2]);
+        assert_eq!(x.turn_rows().last().unwrap()["why"], "failed");
+        let reply = rewind_reply(&x, i);
+        x.line(failure[2].clone());
+        x.r.give(vec![workriver_sidecar::testing::prompt(&format!("later{i}"), 3 + i as i64, "later")]);
+        x.line(json!({"type":"control_response","response":{"subtype":"success","request_id":"unknown","response":reply}}));
+        assert_eq!(x.prompts().len(), 2 + i);
+        let effects = x.respond(REWIND, reply);
+        assert!(!effects.iter().any(|e| matches!(e, Effect::Log(_))));
+        assert_eq!(x.prompts().len(), 3 + i);
+        assert_eq!(x.prompts().last().unwrap()["message"]["content"], "second");
+        x.begins();
+    }
+    x.message_start("back");
+    x.line(ev(json!({"type":"content_block_start", "index":0})));
+    replay(&mut x, &rewind_frames("failure"));
+    assert_eq!(x.controls(REWIND).len(), 2);
+    assert_eq!(x.r.states("p2").last().unwrap(), "effect");
+}
+
+/// Red if the current turn's assistant UUID can stand in for a preceding
+/// answer when the block start was missing (an other row, 5B.3).
+#[test]
+fn an_assistant_inside_the_failed_turn_is_not_a_preceding_answer() {
+    let (mut x, failure) = recorded("api401_then_refused");
+    x.line(rewind_frames("answer").remove(0));
+    replay(&mut x, &failure);
+    assert!(x.controls(REWIND).is_empty());
+}
+
+/// Red if a refusal, an extra or different user, or a different answer lets
+/// another rewind through, adds a page notice or leaves a waiting retry stuck.
+#[test]
+fn a_bad_rewind_reply_disables_rewind_for_this_generation() {
+    for bad in ["refused", "other", "extra", "answer", "error"] {
+        let mut x = after_answer();
+        replay(&mut x, &rewind_frames("failure"));
+        let mut reply = rewind_reply(&x, 0);
+        match bad {
+            "refused" => reply["rewound"] = json!(false),
+            "other" => reply["removedUserMessageUuids"] = json!(["other"]),
+            "extra" => reply["removedUserMessageUuids"] = json!([x.uuid(), "other"]),
+            "answer" => reply["precedingAssistantUuid"] = json!("error"),
+            _ => {}
+        }
+        x.r.give(vec![workriver_sidecar::testing::prompt("later", 3, "later")]);
+        let effects = if bad == "error" {
+            x.line(json!({"type":"control_response","response":{"subtype":"error","request_id":x.controls(REWIND)[0]["request_id"],"error":"no"}}))
+        } else {
+            x.respond(REWIND, reply)
+        };
+        assert!(effects.iter().any(|e| matches!(e, Effect::Log(s) if s.contains("rewind"))), "{bad}");
+        assert_eq!(x.prompts().len(), 3);
+        x.begins();
+        replay(&mut x, &rewind_frames("failure"));
+        assert_eq!(x.controls(REWIND).len(), 1, "{bad}");
+        assert_eq!(x.notices().len(), 1);
+    }
+}
+
+/// Red if a silent CLI holds the queue past the next minute, a late reply
+/// releases the prompt twice or a later failure issues another rewind.
+#[test]
+fn the_minute_releases_a_retry_once_without_a_rewind_reply() {
+    for arrival in [false, true] {
+        let mut x = after_answer();
+        replay(&mut x, &rewind_frames("failure"));
+        let reply = rewind_reply(&x, 0);
+        if arrival {
+            x.r.give(vec![workriver_sidecar::testing::prompt("later", 3, "later")]);
+        }
+        assert_eq!(x.prompts().len(), 2);
+        let effects = x.r.step(Input::Timer(Timer::Minute));
+        assert!(effects.iter().any(|e| matches!(e, Effect::Log(s) if s.contains("rewind"))));
+        assert_eq!(x.prompts().len(), 3);
+        assert_eq!(x.prompts()[2]["message"]["content"], "second");
+        x.respond(REWIND, reply);
+        assert_eq!(x.prompts().len(), 3);
+        x.begins();
+        replay(&mut x, &rewind_frames("failure"));
+        assert_eq!(x.controls(REWIND).len(), 1);
+    }
+}
+
+/// Red if a stop of the held retry is lost, or the interrupted retry is put back.
+#[test]
+fn a_stop_of_the_retry_held_for_rewind_still_interrupts_it() {
+    let mut x = after_answer();
+    replay(&mut x, &failure_frames("limit_seven_day")[1..]);
+    let reply = rewind_reply(&x, 0);
+    x.r.give(vec![workriver_sidecar::testing::prompt("later", 3, "later")]);
+    x.r.give(vec![workriver_sidecar::testing::stop("stop", 1, 3)]);
+    x.respond(REWIND, reply);
+    assert!(x.controls("interrupt").is_empty());
+    x.begins();
+    assert_eq!(x.controls("interrupt").len(), 1);
+    replay(&mut x, &rewind_frames("failure"));
+    assert_eq!(x.r.states("p2"), ["begun", "todo", "begun", "not_done:no_output"]);
+    assert_eq!(x.controls(REWIND).len(), 1);
+}
+
+/// Red if an earlier process's unseen answer, or no answer, suffices.
+#[test]
+fn rewind_needs_a_preceding_answer_seen_by_this_process() {
+    for resume in [None, Some("session")] {
+        let mut x = rig(launch(resume, None, None));
+        x.respond("initialize", failure_frames("api401_then_refused").remove(0));
+        x.prompt("p", "first");
+        x.begins();
+        replay(&mut x, &rewind_frames("failure"));
+        assert!(x.controls(REWIND).is_empty());
+        x.r.step(Input::Timer(Timer::Minute));
+        assert_eq!(x.prompts().len(), 2);
+    }
+}
+
 /// Red if the lifecycle adds a second output row for the CLI's own failure.
 #[test]
 fn cancelled_after_result_is_silent() {

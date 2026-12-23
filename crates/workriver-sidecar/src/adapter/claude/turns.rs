@@ -22,17 +22,31 @@ use crate::launch::Guide;
 pub(super) struct Turns {
     /// The last turn named: `c<last>`.
     last: u32,
-    /// Each prompt written and not yet begun: its UUID, its entry. A UUID is one write's
+    /// Each prompt prepared and not yet begun: its UUID, its entry. A UUID is one write's
     /// (Claude does not run a UUID it has seen again: 5A.3 row 3).
     written: HashMap<String, String>,
     /// The turn begun and not yet ended.
     pub(super) open: Option<Turn>,
+    /// The latest non-error assistant UUID seen in this process.
+    pub(super) answer: Option<String>,
+    rewind: Option<Rewind>,
+    rewind_disabled: bool,
+}
+
+/// The history we expect to keep and the one write that can be due meanwhile.
+#[derive(Debug)]
+struct Rewind {
+    turn: String,
+    target: String,
+    answer: String,
+    held: Option<Vec<u8>>,
 }
 
 /// A turn of ours, from its `started` to its `result`.
 #[derive(Debug, Default)]
 pub(super) struct Turn {
     pub(super) name: String,
+    uuid: String,
     /// An interrupt was written while it ran.
     interrupted: bool,
     pub(super) items: Items,
@@ -63,7 +77,12 @@ impl Claude {
             None => text.to_owned(),
         };
         let uuid = Uuid::now_v7().to_string();
-        out.write(line(&json!({"type": "user", "uuid": uuid, "session_id": "", "parent_tool_use_id": null, "message": {"role": "user", "content": text}, "priority": "later"})));
+        let prompt = line(&json!({"type": "user", "uuid": uuid, "session_id": "", "parent_tool_use_id": null, "message": {"role": "user", "content": text}, "priority": "later"}));
+        if let Some(rewind) = &mut self.turns.rewind {
+            rewind.held = Some(prompt);
+        } else {
+            out.write(prompt);
+        }
         self.turns.written.insert(uuid, entry.to_owned());
     }
 
@@ -76,17 +95,17 @@ impl Claude {
             Some("queued" | "completed" | "cancelled") => return Vec::new(),
             _ => return vec![other(frame.clone())],
         }
-        let Some(entry) = frame.get("command_uuid").and_then(Value::as_str).and_then(|u| self.turns.written.remove(u)) else { return Vec::new() };
+        let Some((uuid, entry)) = frame.get("command_uuid").and_then(Value::as_str).and_then(|u| self.turns.written.remove_entry(u)) else { return Vec::new() };
         self.turns.last += 1;
         let name = format!("c{}", self.turns.last);
-        self.turns.open = Some(Turn { name: name.clone(), ..Turn::default() });
+        self.turns.open = Some(Turn { name: name.clone(), uuid, ..Turn::default() });
         vec![Fact::TurnStarted { turn: name.clone() }, Fact::Echo { entry, turn: name }]
     }
 
     /// The core stops only a turn the adapter named, so one is open; when its `result` came
     /// meanwhile, the interrupt stops nothing (`s14`) and marks nothing.
     pub(super) fn interrupt(&mut self, out: &mut Out) {
-        self.calls.call("interrupt", Call::Interrupt, out);
+        self.calls.call(json!({"subtype": "interrupt"}), Call::Interrupt, out);
         self.interrupted();
     }
 
@@ -105,7 +124,7 @@ impl Claude {
     /// every failed turn measured the result holds them: `s6`'s four errors and `p5` in
     /// `result`, the same text as the CLI's error frame before it; `sa` in `errors`. Its usage
     /// as it came. With no turn open it says nothing.
-    pub(super) fn result(&mut self, frame: &Value) -> Vec<Fact> {
+    pub(super) fn result(&mut self, frame: &Value, out: &mut Out) -> Vec<Fact> {
         let Some(turn) = self.turns.open.take() else { return Vec::new() };
         let mut facts = Vec::new();
         let how = if turn.interrupted && frame["subtype"] == "error_during_execution" {
@@ -122,6 +141,15 @@ impl Claude {
             };
             let mut text = (!words.trim().is_empty()).then_some(words);
             if let Some(reason) = reason.filter(|_| !turn.spoke && !turn.interrupted) {
+                // No later prompt written. The conditional flag let 2.1.346
+                // remove even an answered prompt (5B.4).
+                if !self.turns.rewind_disabled
+                    && self.turns.written.is_empty()
+                    && let Some(answer) = self.turns.answer.clone()
+                {
+                    self.calls.call(json!({"subtype": "rewind_conversation", "target_message_uuid": turn.uuid}), Call::Rewind, out);
+                    self.turns.rewind = Some(Rewind { turn: turn.name.clone(), target: turn.uuid, answer, held: None });
+                }
                 facts.push(Fact::Unusable { reason: reason.into(), text: text.clone(), of: UnusableOf::Turn { turn: turn.name.clone() } });
                 if self.marked == Some(reason) {
                     text = None;
@@ -138,5 +166,25 @@ impl Claude {
         };
         facts.push(Fact::TurnEnded { turn: turn.name, how, usage: usage(frame), diff: None });
         facts
+    }
+
+    /// A reply or the next minute releases the write. A late reply finds
+    /// nothing pending. Only the user list says which prompts were removed.
+    pub(super) fn rewound(&mut self, reply: Option<&Value>, out: &mut Out) -> Vec<Fact> {
+        let Some(rewind) = self.turns.rewind.take() else { return Vec::new() };
+        let ok = reply.is_some_and(|r| {
+            r["rewound"] == true
+                && r["removedUserMessageUuids"] == json!([rewind.target])
+                && r["precedingAssistantUuid"] == rewind.answer
+        });
+        if let Some(prompt) = rewind.held {
+            out.write(prompt);
+        }
+        if ok {
+            vec![Fact::Reverted { turn: rewind.turn }]
+        } else {
+            self.turns.rewind_disabled = true;
+            vec![Fact::Log(format!("Claude rewind of {} unconfirmed, disabling rewind for this generation", rewind.turn))]
+        }
     }
 }

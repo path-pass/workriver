@@ -1969,8 +1969,8 @@ table is not taken, and the kind `tool` and a question's `multi` are in 5.5.
 
 `crates/workriver-sidecar/src/adapter/claude/` (`wire.rs`, `session.rs`, `turns.rs`,
 `items.rs`, `requests.rs`, `mod.rs`), in the adapters' table under `claude`. Every rule here rests on a
-verdict of 5A on 2.1.340, on the vendor's schema where it says so, or on a product case of
-5B.6; nothing else. Requests (approvals, questions, refusals, denials) are 5B.7, built by
+verdict of 5A on 2.1.340, on the vendor's schema where it says so, on the sign-in
+measurements of 5B.4 or on a product case of 5B.6. Requests (approvals, questions, refusals, denials) are 5B.7, built by
 N3.2. Under `--permission-mode auto` the CLI asked a request in what 5A measured only for a
 rule's `ask`, an MCP server's form and a question (5A.3 rows 8 and 9).
 
@@ -2108,9 +2108,37 @@ At the minute or a message's arrival the sidecar tries the oldest waiting messag
 Its first model output clears this agent's mark alone. With no message it tries
 nothing. While Claude retries internally there is no failed result yet and no mark.
 
+**Taking back the failed prompt.** The manager chose the following rule for both
+reasons. At the failed result, before giving `TurnEnded`, send `rewind_conversation`
+with just `target_message_uuid` of that write. Do this only in the two cases above,
+with no interrupt, no model output and no later prompt written, and only when
+this process saw the preceding answer. Keep the UUID of the last non-error
+`assistant`, including one from a turn the CLI started itself. An assistant
+without its block start in our turn cannot supply a preceding answer. With
+no answer known, including at a fresh start or just after resume, skip the
+rewind. The failed turn and the message's return to the queue stand either way.
+
+Match the reply by request id. Require success, `rewound: true`,
+`removedUserMessageUuids` exactly the one target and `precedingAssistantUuid`
+equal to that answer. Give `Reverted` for the ended turn on that evidence.
+Ignore the length of `firstRemovedUuids`. Hold the next prompt's write until
+the reply or the next minute of 8.2, whichever comes first. On any other
+reply to this request or no reply by then, log once in the host, disable
+rewinds for this generation and accept the cost of copies. A late reply does
+nothing. A prompt already begun is released once. Otherwise the usual minute
+rule applies. A stop of that prompt waits for its `started` as in 5B.1.
+
 **Measured** with Claude Code 2.1.346 and 2.1.354 in both launch modes against the
 Linux fixture ([accept-ec2.md](accept-ec2.md) section 9). A replacement login worked
-in the same process. Three failed writes left three copies in the next request.
+in the same process. Without rewind three failed writes left three copies in
+the next request. With `if_unanswered: true`, 2.1.354 refused every rewind and
+2.1.346 removed even an answered prompt. After an answer in the same process,
+all twelve plain rewinds of authentication failures passed the checks above.
+The first in each group listed an extra internal UUID in `firstRemovedUuids`.
+The next request had no old copy and the retry had one. This run did not
+measure a first prompt, a resume, quota, a failure after output, an answer
+with several blocks or tools, or an intervening turn started by the CLI.
+
 The stand-in supplied `five_hour`, `seven_day` and an invented `xyz_week`, the
 reset times and "scripted limit". Each name came through as supplied. The real
 server's names and words were not seen. Plain 429s gave the same error class
@@ -3479,6 +3507,8 @@ pub trait Adapter {
     /// the harness's own read for that reason and return true; `Usable` comes back as a
     /// fact. False, the default: there is none, and the core tries with the message.
     fn ask(&mut self, reason: &str, out: &mut Out) -> bool;
+    /// Before the minute's try, even when a message has already begun (5B.4).
+    fn minute(&mut self, out: &mut Out) -> Vec<Fact>;
     /// One line of the harness's output, as facts. The core keeps the line itself with
     /// the first row those facts give, unless that row is a `delta`, or with a `frame`
     /// row when they give none (4.1).
@@ -3492,6 +3522,7 @@ pub enum Fact {
                                     // guide: the hash of the guide a new session was given
     TurnStarted { turn }, TurnEnded { turn, how, usage, diff },
     Reverted { turn },              // a revert the harness took removed that ended turn
+    Log(String),                    // host diagnostic only
     Echo { entry, turn },           // the harness names a prompt's turn; it ends nothing (5.2)
     Refused { entry, error },       // the write answered with an error that is not Unusable
     ModelOutput { turn },           // the model began an item of output in that turn

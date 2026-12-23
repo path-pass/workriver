@@ -1,0 +1,15 @@
+{
+  "answer": [
+    {"type": "assistant", "uuid": "answer", "message": {"role": "assistant", "content": [{"type": "text", "text": "OK"}], "id": "message"}},
+    {"type": "result", "subtype": "success", "is_error": false, "result": "OK"}
+  ],
+  "failure": [
+    {"type": "assistant", "error": "authentication_failed", "uuid": "error"},
+    {"type": "result", "subtype": "success", "terminal_reason": "api_error", "is_error": true, "result": "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs"},
+    {"type": "command_lifecycle", "state": "cancelled"}
+  ],
+  "replies": [
+    {"rewound": true, "targetMessageUuid": "prompt", "prefillText": "MARK-2 Reply with the word OK.", "precedingAssistantUuid": "answer", "removedUserMessageUuids": ["prompt"], "firstRemovedUuids": ["prompt", "internal", "error"], "lastKeptUuids": ["prior", "answer"]},
+    {"rewound": true, "targetMessageUuid": "retry", "prefillText": "MARK-2 Reply with the word OK.", "precedingAssistantUuid": "answer", "removedUserMessageUuids": ["retry"], "firstRemovedUuids": ["retry", "retry-error"], "lastKeptUuids": ["prior", "answer"]}
+  ]
+}
