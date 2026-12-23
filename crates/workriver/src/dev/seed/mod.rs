@@ -310,17 +310,18 @@ pub fn harnesses(args: &[String], exe: &Path) -> anyhow::Result<Vec<Detected>> {
 pub fn run(data: &Path, p: Profile, seed: u64, local: &[Detected]) -> anyhow::Result<Report> {
     let began = Instant::now();
     p.check().map_err(|e| anyhow!("{e}"))?;
-    // The records name the directory (an agent's place is under it): named whole.
-    let data = &std::path::absolute(data).with_context(|| format!("{} cannot be made absolute", data.display()))?;
-    if data.join("workriver.sqlite").exists() {
+    let given = std::path::absolute(data).with_context(|| format!("{} cannot be made absolute", data.display()))?;
+    let checked = crate::node::data_dir(&given)?;
+    let data = checked.path();
+    if data.join("workriver.sqlite").try_exists()? {
         bail!("{} holds a store already: seed writes a new data directory", data.display());
     }
     let at = UNIX_EPOCH + Duration::from_secs(BEGIN);
     workriver_unit::seeded::start(seed, at);
     // The directory and its machine (the seed's first id), held until the run ends: no daemon
     // opens it meanwhile.
-    let result = super::claim(data).and_then(|claim| {
-        claim.seeded(data)?;
+    let result = super::claim(&checked, &given).and_then(|claim| {
+        super::publish(&data.join(super::SEEDED), data.as_os_str().as_encoded_bytes())?;
         generate(data, claim.settings, p, seed, at, local)
     });
     workriver_unit::seeded::stop();

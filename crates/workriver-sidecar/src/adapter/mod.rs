@@ -142,6 +142,8 @@ pub enum Fact {
     /// The harness is up: its session, the model it runs, its version; `guide`: the hash of
     /// the guide a new session was given at its start, none for a resumed one.
     Up { session: String, model: Option<String>, version: Option<String>, guide: Option<String> },
+    /// The session names its model after the harness is up.
+    Model(String),
     /// It refused its handshake or its session's start.
     Failed { reason: String },
     /// A harness turn runs. It is no prompt's turn: only `Echo` says which turn a prompt is in.

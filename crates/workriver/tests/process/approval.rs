@@ -34,11 +34,13 @@ pub fn run() -> anyhow::Result<()> {
         use std::os::unix::process::CommandExt;
         return Err(std::process::Command::new(binary).args(&args[1..]).exec().into())
     }
-    let data = PathBuf::from(&args[3]);
+    let given = PathBuf::from(&args[3]);
+    let checked = node::data_dir(&given)?;
+    let data = checked.path();
     let dir = DIR.get_or_init(|| data.join("measure"));
     // SAFETY: called directly at entry before starting any thread.
     unsafe { workriver::node::clear_environment() };
-    dev::where_seeded(&data)?;
+    dev::where_seeded(data)?;
     let timing = dir.join("timing").exists();
     let control = dir.join("control").exists();
     // Exclude the card's preparation service, which also opens these files.
@@ -47,7 +49,7 @@ pub fn run() -> anyhow::Result<()> {
     }
     if args[1] == "machine" {
         let port = env::var("SAMPLE_PORT")?.parse()?;
-        let machine = Machine::open_with(&data, port, vec![binary, "host".into()])?;
+        let machine = Machine::open_with(&checked, port, vec![binary, "host".into()])?;
         machine.sidecars.gate(Gates {
             output: (!control).then(|| Arc::new(move |event: &str| {
                 mark(dir, timing, event);
@@ -60,11 +62,11 @@ pub fn run() -> anyhow::Result<()> {
         });
         return machine.run()
     }
-    let lock = node::serve_lock(&data)?;
-    let held = fs::File::open(&data)?;
+    let lock = node::serve_lock(&checked)?;
+    let held = fs::File::open(data)?;
     held.lock()?;
-    dev::user::forget_earlier_start(&data)?;
-    let opened = node::Node::data(&data, lock, Some(args[5].parse()?))?;
+    dev::user::forget_earlier_start(data)?;
+    let opened = node::Node::data(&checked, &given, lock, Some(args[5].parse()?))?;
     if dir.join("resend").exists() {
         let p = opened.parts();
         p.b.on_commit(move |_, raised| {
@@ -112,7 +114,7 @@ pub fn run() -> anyhow::Result<()> {
         });
     }
     let mut node = opened.start()?;
-    dev::user::write_serving(&data, node.addr().port(), &workriver_unit::new_id().replace('-', ""))?;
+    dev::user::write_serving(data, node.addr().port(), &workriver_unit::new_id().replace('-', ""))?;
     println!("serving {} on {}", data.display(), node.addr());
     node.run().map_err(anyhow::Error::msg)
 }

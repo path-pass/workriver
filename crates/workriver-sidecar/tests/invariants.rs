@@ -273,7 +273,7 @@ impl History {
     fn new(trace: Trace) -> History {
         let seed = trace.seed;
         let mut rng = fastrand::Rng::with_seed(seed);
-        let dir = tempfile::tempdir().unwrap();
+        let dir = output_dir();
         let path = dir.path().join("output.sqlite");
         let generation = if rng.u8(..3) == 0 {
             let mut old = Rig::on(&path, 1);
@@ -284,17 +284,16 @@ impl History {
         } else {
             1
         };
-        let before = Reader::open(&path).map(|r| r.head().unwrap()).unwrap_or(0);
+        let before = if generation == 1 { 0 } else { Reader::open(&path).unwrap().head().unwrap() };
         let join = rng.u8(..3) == 0;
         // The file's entries as an earlier start left them.
         let (mut kinds, mut ended) = (HashMap::new(), HashMap::new());
-        if let Ok((_, loaded)) = workriver_sidecar::file::Writer::open(&path, generation) {
-            for e in loaded.entries {
-                if let workriver_sidecar::file::EntryState::Ended(r) = e.state {
-                    ended.insert(e.id.clone(), r);
-                }
-                kinds.insert(e.id, e.kind);
+        let (_, loaded) = workriver_sidecar::file::Writer::open(&path, generation).unwrap();
+        for e in loaded.entries {
+            if let workriver_sidecar::file::EntryState::Ended(r) = e.state {
+                ended.insert(e.id.clone(), r);
             }
+            kinds.insert(e.id, e.kind);
         }
         let mut adapter = if join { Fake::joining() } else { Fake::default() };
         // Half answer with a reply to come (rule E); half have a read of "cannot be used now".
@@ -778,7 +777,7 @@ impl History {
         }
         let clean = group.alive.is_empty() && group.unverifiable.is_empty();
         let incomplete = !group.incomplete.is_empty();
-        let head = Reader::open(&self.r.path).map(|r| r.head().unwrap()).unwrap_or(0);
+        let head = Reader::open(&self.r.path).unwrap().head().unwrap();
         // As the loop knows it, by the child's state: none started, its exit seen, or reaped.
         let leader_gone = !self.started_harness || self.reaped || f.leader.is_some();
         self.unconfirmed |= !leader_gone;
@@ -883,7 +882,7 @@ impl History {
         let set = self.not_ended();
         self.bound_with = set.iter().map(|d| d.id.clone()).collect();
         self.give(set);
-        let head = Reader::open(&self.r.path).map(|r| r.head().unwrap()).unwrap_or(0);
+        let head = Reader::open(&self.r.path).unwrap().head().unwrap();
         let after = if head == 0 { 0 } else { self.rng.u64(0..=head) };
         self.after = Some(after);
         self.cursor = Some(after.max(self.floor()));
@@ -1328,7 +1327,7 @@ impl History {
 
     /// `hello.head` is the file's head.
     fn check_hello(&self) {
-        let head = Reader::open(&self.r.path).map(|r| r.head().unwrap()).unwrap_or(0);
+        let head = Reader::open(&self.r.path).unwrap().head().unwrap();
         match self.r.sent.last() {
             Some(ToDaemon::Hello(h)) if h.head == head => {}
             Some(ToDaemon::Hello(h)) => self.violate("head", &format!("hello says head {} where the file's is {head}", h.head)),

@@ -2,6 +2,40 @@
 
 [中文](getting-started.zh-CN.md)
 
+## First run with the two services
+
+1. Download the release and put `workriver` on your `PATH`. If switching from
+   the older version, stop its service first and move its files aside as a backup.
+   Choose a new data directory. Its parent must already exist. Run once:
+
+   ```sh
+   workriver init --data "$HOME/river" --name desk
+   ```
+
+   Check the printed location of `workriver.json`. The next line gives the command
+   for the first terminal. Keep the same spelling of the directory, even if a parent
+   is a symbolic link. To choose another page port, pass `--page-port N` at setup.
+2. In the first terminal, run `workriver serve --data "$HOME/river"` and wait for
+   the listening address. If the port is busy, free it and rerun this same command.
+3. In a second terminal, run `workriver machine --data "$HOME/river"`. Keep both
+   terminals open. In a third terminal, run
+   `workriver account password case --data "$HOME/river"` and enter a password
+   of at least 15 characters twice. Resetting it for the same name ends all page sessions.
+4. Open <http://127.0.0.1:47820/> and sign in as `case`. To use a browser on another
+   computer, first run `ssh -N -L 47820:127.0.0.1:47820 desk-host` there, replacing
+   `desk-host` with the server's SSH name. If you chose another port, use it throughout.
+5. On `desk`, install and sign in to Claude Code or Codex. Open **Machines** and choose
+   **Add harness** on the **desk** card. Select a trusted program such as Claude Code.
+   Selecting it runs `--version`. If it isn't found, enter its absolute path and choose
+   **Check paths**. Check the path and version, then confirm. Check again if either changes.
+6. Click **＋** next to **Projects**, enter `Notes` and choose `claude` for Manager
+   and Teamlead if you added Claude Code. You can leave the models blank. **Add** opens
+   the project and starts its manager. You can add a repository later in project settings.
+
+## Earlier releases with Herdr
+
+The rest of this guide applies only to the older version.
+
 This takes a Mac with [mise](https://mise.jdx.dev), git and the agent runtime
 ([Herdr](https://herdr.dev); what it needs: [runtimes/herdr.md](runtimes/herdr.md)) to a
 running workriver with a manager agent seated in each workspace.

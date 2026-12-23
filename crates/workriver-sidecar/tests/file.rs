@@ -24,7 +24,7 @@ fn rows(items: Vec<Item>) -> Vec<Row> {
 fn a_file_of_another_format_is_unreadable_to_every_reader() {
     // A file of an earlier format (format 1, with its `action` table) is another format: no
     // writer opens it and no reader reads it.
-    let dir = tempfile::tempdir().unwrap();
+    let dir = output_dir();
     let path = dir.path().join("output.sqlite");
     {
         let c = rusqlite::Connection::open(&path).unwrap();
@@ -51,7 +51,7 @@ fn a_file_of_another_format_is_unreadable_to_every_reader() {
 
 #[test]
 fn a_reader_holds_no_transaction_open() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = output_dir();
     let path = dir.path().join("output.sqlite");
     let (mut w, _) = Writer::open(&path, 1).unwrap();
     w.commit(&Tx { entries: vec![], rows: (1..=10).map(|s| row(s, "message", json!({"text": "x"}))).collect() }).unwrap();
@@ -68,7 +68,7 @@ fn a_reader_holds_no_transaction_open() {
 
 #[test]
 fn a_file_of_a_format_this_version_does_not_know_is_not_touched() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = output_dir();
     let path = dir.path().join("output.sqlite");
     {
         // A later version's file, in its own journal mode.
@@ -77,7 +77,7 @@ fn a_file_of_a_format_this_version_does_not_know_is_not_touched() {
     }
     let before = std::fs::read(&path).unwrap();
     assert!(matches!(Writer::open(&path, 1), Err(OpenError::Format(f)) if f == "4"));
-    assert!(Reader::open(&path).is_err());
+    assert!(matches!(Reader::open(&path), Err(OpenError::Format(f)) if f == "4"));
     assert_eq!(std::fs::read(&path).unwrap(), before, "the file was written to");
     let mode: String = rusqlite::Connection::open(&path).unwrap().query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
     assert_eq!(mode, "delete");
@@ -86,7 +86,7 @@ fn a_file_of_a_format_this_version_does_not_know_is_not_touched() {
 
 #[test]
 fn pages_are_bounded_and_read_from_either_end() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = output_dir();
     let path = dir.path().join("output.sqlite");
     let (mut w, _) = Writer::open(&path, 1).unwrap();
     let big = "y".repeat(300 * 1024);
@@ -104,7 +104,7 @@ fn pages_are_bounded_and_read_from_either_end() {
 
 #[test]
 fn a_cursor_beyond_every_row_is_read_as_such() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = output_dir();
     let path = dir.path().join("output.sqlite");
     let (mut w, _) = Writer::open(&path, 1).unwrap();
     w.commit(&Tx { entries: vec![], rows: (1..=5).map(|s| row(s, "message", json!({}))).collect() }).unwrap();
@@ -116,7 +116,7 @@ fn a_cursor_beyond_every_row_is_read_as_such() {
 
 #[test]
 fn a_row_larger_than_a_page_comes_as_its_size_and_is_read_in_parts() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = output_dir();
     let path = dir.path().join("output.sqlite");
     let (mut w, _) = Writer::open(&path, 1).unwrap();
     let text = "z".repeat(5 * 1024 * 1024);
@@ -140,7 +140,7 @@ fn a_row_larger_than_a_page_comes_as_its_size_and_is_read_in_parts() {
 
 #[test]
 fn frames_and_frame_rows_are_read_only_when_asked_and_count_toward_the_bound() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = output_dir();
     let path = dir.path().join("output.sqlite");
     let (mut w, _) = Writer::open(&path, 1).unwrap();
     let frame = |n: usize| Some(vec![b'f'; n]);
@@ -172,7 +172,7 @@ fn frames_and_frame_rows_are_read_only_when_asked_and_count_toward_the_bound() {
 /// row the read selects once, in order, and a stretch of rows a page leaves out is passed.
 #[test]
 fn a_read_says_how_far_it_looked_and_a_stretch_of_frames_moves_it() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = output_dir();
     let path = dir.path().join("output.sqlite");
     let (mut w, _) = Writer::open(&path, 1).unwrap();
     // 1 to 3 messages, 4 to 9 frame rows, 10 a message, 11 to 12 frame rows.
@@ -222,7 +222,7 @@ fn a_read_says_how_far_it_looked_and_a_stretch_of_frames_moves_it() {
 /// A page stopped by its bytes looked up to the last row it took, never past the one it left.
 #[test]
 fn a_page_stopped_by_its_bytes_goes_on_at_the_row_it_left() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = output_dir();
     let path = dir.path().join("output.sqlite");
     let (mut w, _) = Writer::open(&path, 1).unwrap();
     let big = "b".repeat(PAGE_BYTES / 3);
@@ -269,7 +269,7 @@ fn a_new_start_loads_no_body_of_an_ended_entry() {
 
 #[test]
 fn positions_beyond_the_signed_range_neither_alias_nor_omit_a_row() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = output_dir();
     let path = dir.path().join("output.sqlite");
     let (mut w, _) = Writer::open(&path, 1).unwrap();
     let top = i64::MAX as u64;
@@ -302,7 +302,7 @@ fn put(path: &std::path::Path, rows: &[(u64, u32, &str, &str)]) {
 #[test]
 fn a_row_that_cannot_be_decoded_whole_gives_no_notice() {
     // One decoding of a row (B3): a whole typed record, or nothing.
-    let dir = tempfile::tempdir().unwrap();
+    let dir = output_dir();
     let path = dir.path().join("output.sqlite");
     dead_generation(&path, 1, |r| {
         r.give(vec![prompt("prompt:m1/human", 1, "quick")]);
@@ -342,7 +342,7 @@ fn a_row_whose_header_cannot_be_read_gives_nothing_and_the_position_moves_past_i
     // An unreadable record is one whose body or whose header cannot be read (B3): it gives
     // nothing, and the readable rows around it are read. A failure of the read itself is
     // another thing, and stays an error.
-    let dir = tempfile::tempdir().unwrap();
+    let dir = output_dir();
     let path = dir.path().join("output.sqlite");
     dead_generation(&path, 1, |r| {
         r.give(vec![prompt("prompt:m1/human", 1, "quick")]);
@@ -380,7 +380,7 @@ fn a_row_whose_header_cannot_be_read_gives_nothing_and_the_position_moves_past_i
 fn a_file_keeps_its_identity_and_a_file_made_again_in_its_place_has_another() {
     // A `seq` is a position in one file (3.5): the identity is made with the file, kept by
     // every later open and given by every read; a file made again where it was is another.
-    let dir = tempfile::tempdir().unwrap();
+    let dir = output_dir();
     let path = dir.path().join("output.sqlite");
     let first = Writer::open(&path, 1).unwrap().1.file;
     assert_eq!(first.len(), 32, "128 random bits, in hex: {first}");
@@ -401,7 +401,7 @@ fn a_file_keeps_its_identity_and_a_file_made_again_in_its_place_has_another() {
 #[test]
 fn the_launch_and_tool_rows_are_read_as_written() {
     use workriver_sidecar::process::{System, Table};
-    let dir = tempfile::tempdir().unwrap();
+    let dir = output_dir();
     let path = dir.path().join("output.sqlite");
     {
         let mut r = Rig::on(&path, 1);
@@ -444,7 +444,7 @@ fn the_launch_and_tool_rows_are_read_as_written() {
 /// what could not be looked for; an older row without the numbers is not.
 #[test]
 fn a_damaged_tool_row_is_incomplete_never_skipped() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = output_dir();
     let path = dir.path().join("output.sqlite");
     {
         let mut r = Rig::on(&path, 1);
@@ -472,7 +472,7 @@ fn a_damaged_tool_row_is_incomplete_never_skipped() {
 /// row of the item; a row of another generation; an insert refused by the index.
 #[test]
 fn an_item_s_latest_tool_row_is_found_in_its_generation() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = output_dir();
     let path = dir.path().join("output.sqlite");
     let tool = |item: &str, phase: &str| json!({"t": "tool", "item": item, "phase": phase, "title": "t"});
     {

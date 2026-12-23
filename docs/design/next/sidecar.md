@@ -105,6 +105,9 @@ flowchart LR
   (the manager, 2026-12-15). One that is there is used only when it is a directory (not a link),
   owned by the machine service's effective user, with no group or other permission bit; anything else is refused
   before its lock or its store is opened, and the refusal says how to fix it (`chmod 700`).
+  Both services use one function at startup to resolve the parent and check the
+  directory under its last name, then use that path for every open except the
+  socket, which keeps its configured spelling (the manager, 2026-12-23).
   **That is all that is checked**: what is in the directory (the store's files among it) is
   not refused for its own mode, since the directory keeps every other account out of it;
   and the machine service sets no file mode creation mask of its own, which the sidecar and the
@@ -293,7 +296,7 @@ sets it, and no read: after a restart the runtime keeps none, and the look reads
    it: no harness is started, the close is carried out on nothing (section 6.1) and
    `closed` reported.
 4. Otherwise starts the harness (2.4), and on the adapter's "up" reports the first `state`
-   with the session, the model and the version (X11 completes the launch on it).
+   with the session and whatever model and version are known (X11 completes the launch on it).
 
 The sidecar finds its machine service by `launch.json`'s `daemon`, at every connection.
 
@@ -637,7 +640,7 @@ input settled (a limit passed while the connection was down, 4.5). Fields beyond
 | Method | Params | Notes |
 |---|---|---|
 | `hello` | `protocol`, `agent`, `generation`, `harness`, `state?` (`idle` / `working` / `blocked`; absent before the harness is up), `turn`, `session?`, `runs_model?`, `runs_version?`, `head` (+: its last `seq`), `file` (+: the file's identity, 3.5), `unusable?` (+: the reason, present while the sidecar's note "the harness cannot be used" stands; **what a `hello` states of it is what holds**: present, the fact is set; absent, it is emptied; section 8.2) | The first frame of every connection. `agent` and `generation` decide nothing: the token does |
-| `state` | `seq`, `state`, `turn`, `session?`, `runs_model?`, `runs_version?`, `runs_mode?` | The first after "up" carries the three (X11). `runs_mode`: the session mode the harness itself reports, where it reports one (10.2); recorded and shown, never set or checked |
+| `state` | `seq`, `state`, `turn`, `session?`, `runs_model?`, `runs_version?`, `runs_mode?` | The first after "up" carries the session and any model and version reported (X11). A later one carries `runs_model` when the session first names its model or changes it (5B.1). `runs_mode`: the session mode the harness itself reports, where it reports one (10.2); recorded and shown, never set or checked |
 | `stopped` | `seq`, `reason?` | The harness died or never came up |
 | `unusable` (+) | `seq`, `reason`, `text?` | The note is set: a turn failed, or a write was answered, with an error that means the harness cannot be used now. `reason`: `quota`, `sign_in`; the adapter's list (8.2) |
 | `usable` (+) | `seq` | The note ended (8.2) |
@@ -1005,7 +1008,7 @@ change. The frame itself is beside the body, in `raw` (4.1).
 | Kind | Body | Its notice |
 |---|---|---|
 | `launch` | `harness`, `version?`, `model?`, `session`, `resumed`, `guide?` (the hash of the session's recorded guide, 5.1), `pid`, `start` (null when it could not be read), `pgid`, `sid`, **`boot`** (2.4; absent when it could not be read) | — (the first `state` carries what X11 needs) |
-| `state` | `state`; on the first after "up" also `session`, `runs_model?`, `runs_version?`, so that a replay gives the notice X11 needs | `state` |
+| `state` | `state`; on the first after "up" also `session`, `runs_model?`, `runs_version?`, so that a replay gives the notice X11 needs. A model reported later goes in `runs_model` with the current state and turn | `state` |
 | `prompt` | `id` (the delivery's), `text`, `guide?` (the hash of the guide put before the text, 5.1) | — |
 | `message` | `item`, `text`, `phase?` | — |
 | `delta` | `item`, `of`: what its text is a piece of (`message`: a message's or a plan's text; `reasoning`: a reasoning's; `output`: a tool's output, for Codex a command's or a file change's; `input`: a tool's input, for Claude a tool use's, as JSON), `text`: what was added since this item's last row | — |
@@ -1614,8 +1617,9 @@ the `seq` of its `request` event** **[one-way]** (it is in `approval.request`).
 
   **So the last open request of an agent is over at its answer's write**, not at a
   later frame: the agent is not `blocked` while what was approved runs, the card
-  folds, and what the data service holds back for a pending request (inputs.md 2.3: a
-  team's finish, `intent done`, the idle reminder) is held back no longer. That is
+  folds on the report, and the data service no longer holds back `intent done`, the
+  teamlead's close or the idle reminder for it. A team's finish can come before
+  that report: it waits for the user's answer (inputs.md 2.3). That is
   earlier than in the text before the decision of 2026-12-06 on answers, and it is meant: nothing waits for
   what the harness does with an answer.
 
@@ -1738,7 +1742,7 @@ on. No request of Codex's is open.
   under "needs you", one answer in flight, X9's message to the user. **Everything that
   reads "an approval is pending" holds for it, for at most the limit**, and none of it
   is special-cased: its agent gets no idle reminder (runtime.md 6), `team finish` is
-  refused (README 9.1 item 9), a finished team's teamlead is not closed (permissions.md
+  refused while it needs the user (README 9.1 item 9), a finished team's teamlead is not closed (permissions.md
   X3), `intent done` is refused (README 9.1 item 11). The agent itself is not `blocked`
   and goes on. After the limit each of these is free again without anybody's click.
 - **A review that timed out** (measured: `timedOut` after 90 s, the command `failed`,
@@ -1894,7 +1898,7 @@ version has its own reviewed list (rule M, as 14.1.3 for Codex).
 | Plan row | MEASURED, 2.1.340 | What it changes in the row | Not shown |
 |---|---|---|---|
 | 1, the command | The whole line is taken: the handshake answers with `current_permission_mode: "auto"` and `apiKeySource: "ANTHROPIC_API_KEY"` (f1, and live l0). **The removal list, measured** (s10): the Bash tool's shell, at a start and at a resume, holds 22 names the CLI added: `AI_AGENT`, `CLAUDECODE`, `CLAUDE_CODE_CHILD_NOTES_DIR`, `CLAUDE_CODE_CHILD_SESSION`, `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_EXECPATH`, `CLAUDE_CODE_MESSAGING_SOCKET`, `CLAUDE_CODE_MESSAGING_TOKEN`, `CLAUDE_CODE_SESSION_ATTENDED`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS`, `CLAUDE_EFFORT`, `CLAUDE_PID`, `COREPACK_ENABLE_AUTO_PIN`, `GIT_EDITOR`, `LOGNAME`, `NoDefaultCurrentDirectoryInExePath`, `OLDPWD`, `PWD`, `SHELL`, `SHLVL`, `_` (the last four are the shell's own). The four `WORKRIVER_*` of 2.4 reach it at a start and a resume. It also holds the names `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` (their values were not read). **Inherited per-session names** (f4): five names differ per session (`CLAUDE_CODE_CHILD_NOTES_DIR`, `CLAUDE_CODE_MESSAGING_SOCKET`, `CLAUDE_CODE_MESSAGING_TOKEN`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_PID`); started with another session's values, the CLI replaced each by its own, added no name, and the turn completed. **Outside traffic** (r8, scripted): without `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` the CLI asked the stand-in's host for `/api/hello` with no key and was then killed at an outside lookup. Live (l1): without the rig's three, the CLI asked a host other than the API (refused by the proxy); with them (l0), no host but the API | The removal list is no longer "not yet measured": it is s10's 22 names for this version. That an inherited per-session value misbehaves: MEASURED not to, in what f4 looked at. Which names 2.4 removes, and whether `ANTHROPIC_API_KEY` is kept from the tool's shell, are design decisions: not taken here (a proposal of the N3 plan) | A child `claude` started from the tool's shell. Linux. A subscription's variables |
-| 2, `begin` and "up" | The handshake's answer comes before any input, with `claude_code_version` and five `models`; nothing else comes while idle; an idle close ends with status 0 within 1 s (f1). **Session ids** (f2): `--session-id` of no UUID is refused at once; an id already used by a session that took an input is refused ("already in use"); `--session-id` with `--resume` needs `--fork-session`; **a session that took no input leaves no file, and its resume fails before the handshake** (status 1). Live (l0): the `--model` asked for is the one `system/init` names | Confirms on 2.1.340 the plan's finding that a session given no input cannot be resumed; what N3.1 does about it is N3.1's condition. The model at "up": the handshake has the list, `system/init` the model, and `system/init` comes only with an input (plan row 2): which one "up" takes stays open | A resume failing after its first input: not seen; every failed resume failed before the handshake |
+| 2, `begin` and "up" | The handshake's answer comes before any input, with `claude_code_version` and five `models`; nothing else comes while idle; an idle close ends with status 0 within 1 s (f1). **Session ids** (f2): `--session-id` of no UUID is refused at once; an id already used by a session that took an input is refused ("already in use"); `--session-id` with `--resume` needs `--fork-session`; **a session that took no input leaves no file, and its resume fails before the handshake** (status 1). Live (l0): the `--model` asked for is the one `system/init` names | Confirms on 2.1.340 the plan's finding that a session given no input cannot be resumed; what N3.1 does about it is N3.1's condition. The model at "up": the handshake has the list, `system/init` the model, and `system/init` comes only with an input (plan row 2): which one "up" takes stays open (decided: "up" takes the launch's model resolved by the list, none when the launch names none; `system/init` gives the session's model, 5B.1 "The session's model") | A resume failing after its first input: not seen; every failed resume failed before the handshake |
 | 3, `prompt` | **A `uuid` that is no UUID runs** (s2: the plan's ASSUMED "must be a UUID" is wrong for this version). `priority: "later"` on an idle session runs. **A repeated `uuid` of a prompt already run is not run again**: no model request, no result (s2). **A prompt written while a tool runs** (s7): without `priority` its echo came before the running turn's result and the two ended in one result (it joined the turn); with `priority: "later"` it had its own turn and result after. A guide put before the text reaches the model in that user message (s3) | `priority`: from DOC to MEASURED: without it a prompt joins a running turn, with `later` it waits for its own. The plan's hazard of a repeated `uuid` is MEASURED on 2.1.340: one UUID per write stands | A sub-agent's request open when a prompt is written |
 | 4, turns | The order of a turn, with partial messages, as 2.5 measured, byte for byte (s1: three turns; usage 11/7, then 22/14). Live (l1): the same order (queued, started, init, echo, message_start, result, completed) and a text block's deltas joined to its `assistant` frame's text. **A turn the CLI starts by itself** (s9): a background Bash ending after the result gave a model request with no prompt of ours, a `result` of its own, and no echo carrying our prompt's `uuid` | The plan's "a turn Claude starts by itself opens nothing until a probe shows its first frame and its own `result`": shown, once, for a background Bash. What the adapter does with it is N3.1's | A sub-agent's notice. A self-started turn while one of ours runs |
 | 5, `ModelOutput` | **A failed API call's frames** (s6, four errors scripted: 429, 401, 529, a 200 whose stream ends in an error event): an `assistant` frame carrying `error` (`rate_limit`, `authentication_failed`, `server_error`, `server_error`) | The plan's highest-cost assumption becomes MEASURED for these four: such a frame is the CLI's, not the model's, and carries `error` | Any other error. `billing_error`. A subscription |
@@ -1981,7 +1985,8 @@ rule's `ask`, an MCP server's form and a question (5A.3 rows 8 and 9).
 | The command | `<harness_path> -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages --permission-prompt-tool stdio --permission-mode auto`, then `--model <m>` when the launch names one. A start: `--append-system-prompt <the guide's text>` (when the launch has a guide) and `--session-id <id>`. A resume: `--resume <launch.resume>` alone: no guide argument (s3: a changed one is sent nowhere) and no `--session-id` (f2: it needs `--fork-session` with `--resume`). The mode is `auto` always, with no per-project setting (the user's decision) | 5A.3 rows 1, 2, 17 |
 | What `command` removes | Nothing (`remove` is empty). The CLI replaces each of the five per-session names it inherits with its own (f4: started with another session's values, the turn completed); the 22 names s10 found in the tool's shell are the CLI's own additions, not inherited; 2.4's four `WORKRIVER_*` and `PATH` must reach the tool's shell, and do (s10). There is nothing whose removal a measurement asks for | 5A.3 row 1 |
 | The session id | At a start a new UUID (`uuid::Uuid::now_v7`, the crate and feature already in the lock), made once with the adapter; at a resume `launch.resume`. The CLI refuses an id that is no UUID (f2) | 5A.3 row 2 |
-| `begin`, "up" | `begin` writes `initialize` (`control_request`, the id `wr-<n>` of ours). Its success answer is "up", before any input (f1): the session given, the version `claude_code_version`, the guide's hash at a start (none at a resume), and the model: the `resolvedModel` of the handshake's `models` entry whose `value` is the launch's model; with no model in the launch, `default`'s; a model no entry names (a full name) as the launch gives it. `system/init` is read for nothing: it comes only with an input. **An error answer** (`ControlErrorResponse {subtype: "error", request_id, error}` of the vendor's schema, `@anthropic-ai/claude-agent-sdk` 0.3.337, quoted in `wire.rs`; never seen) is `Failed` with its `error` as the reason | 5A.3 row 2; 5A.4 item 4 |
+| `begin`, "up" | `begin` writes `initialize` (`control_request`, the id `wr-<n>` of ours). Its success answer is "up", before any input (f1): the session given, the version `claude_code_version`, the guide's hash at a start (none at a resume), and, if the launch names a model, its `resolvedModel` in the list of `models` (matched by `value`) or the full name as given. With no model in the launch, the model is unknown at this point. **An error answer** (`ControlErrorResponse {subtype: "error", request_id, error}` of the vendor's schema, `@anthropic-ai/claude-agent-sdk` 0.3.337, quoted in `wire.rs`; never seen) is `Failed` with its `error` as the reason | 5A.3 row 2; 5A.4 item 4 |
+| The session's model | With each input, `system/init` names the session's `model`. When it first becomes known or changes, the sidecar records a `state` with `runs_model` and includes that model in the next `hello`. Before the first input an unnamed model shows as "not reported". A turn retried on another model (`system` `model_refusal_fallback`, an `other` row) does not change it; the next input's `system/init` names the session's model. The list's `default` can differ from the model Claude Code takes from its settings. A result's `modelUsage` accounts for calls by model and does not select one for the session | 5A.3 row 2, s1, p1 on 2.1.354 |
 | A prompt | One `user` frame `{type: "user", uuid, session_id: "", parent_tool_use_id: null, message: {role: "user", content}, priority: "later"}`: a new UUID for each write, kept with its entry until its turn starts; when the core asks (5.1's table, third row), the guide's text, a blank line, then the text. `later` gives it a turn of its own when one runs (s7: never into a running turn, 5.3) | 5A.3 rows 3, 17 |
 | The turn begun | At `command_lifecycle` `state: "started"` whose `command_uuid` is a write of ours: `TurnStarted` of a name of the adapter's own (`c1`, `c2`, ... for the adapter's life) and the message's `Echo` with it. Not at the replay echo (`user` with `isReplay`), which gives nothing: the turn starts before the model is asked (f6), and a stop then ends it before the model replies, with no echo ever (s5). `queued`, `completed`, `cancelled` (5B.4), and `started` of a UUID not ours, give nothing; a lifecycle of any other state is an `other` row | 5A.3 rows 3, 4, 11 |
 | A turn the CLI starts by itself (s9: a background command ending after the answer) | Opens nothing: no prompt of ours names it, and its first frame is not pinned. Its `result` finds no turn of ours open and gives nothing; its frames are `other` rows (no turn of ours is open to name them, 5B.3). **The manager's decision (N3.1)**: accepted as it is; the agent shows idle while that turn runs, what it writes is in the agent's output, no message counts it as its effect. **It cannot be stopped**: no span names it, and an interrupt meeting it is not shown (5A.3 row 11). A span for it waits for a case that pins its first frame | 5A.3 rows 4, 11 |
@@ -2061,7 +2066,7 @@ with it at its `result`.
   | p5, 529 | `server_error`: the same as s6's | the same |
   | sa, three actions | none | `is_error`, `errors` ["Auto mode could not check some actions Claude tried, so they did not run: Bash. … [auto_mode_unchecked]"], `result` the model's last text |
 
-- **Read for nothing**, each kept as its frame's row: `system` `init`, `status`,
+- **Read for nothing**, each kept as its frame's row: `system` `status`,
   `api_retry`; `stream_event` `message_delta`, `message_stop`; the receipts of `interrupt`.
 - **What the adapter does not know**: any other frame, type or subtype is an `other` row
   `{native: the frame}`; a line that is not JSON is one with its text. So is a frame that
@@ -2215,6 +2220,9 @@ No product start runs an adapter before the cutover.
   Claude's words, no request, and the denial a shown notice; p7 an ask rule's request
   answered accept, decline and cancel; p8 a question of two, one a multi-select; p9 a
   request open at a stop (5B.7).
+  On 2.1.354, p1 also checks a start without `--model` with Haiku in Claude Code's
+  settings. The list's default was Opus. The launch names no model and the state at
+  `system/init` names Haiku.
 
 ### 5B.7 Requests (N3.2)
 
@@ -2423,6 +2431,11 @@ seems to need a rule of its own shows that one of these is read wrongly.
      same count). The process has ended when it is `X`, or `Z` with no other thread; a `Z`
      leader with other threads is a live process (listed, never "ended"). The count is read
      from the `stat` record the row is read from, whatever bytes the name holds.
+     A record that cannot be read (Linux prints one with parent `0`, group and session
+     `-1` and zero threads during [task release](https://github.com/torvalds/linux/blob/v6.8/fs/proc/array.c#L467-L611),
+     a behaviour the manual does not promise) is checked against the process directory
+     once: the process is gone only if the directory is, since [another thread can take
+     over the same pid on exec](https://github.com/torvalds/linux/blob/v6.8/fs/exec.c#L1100-L1172).
    - **macOS**: `KERN_PROCARGS2`, read in one call into a buffer larger than the system's
      bound (`kern.argmax`), so that one cut short (the system then gives the end of the
      region and loses its start) is known. **Complete only when the environment's end is in
@@ -3535,6 +3548,7 @@ pub fn make(harness: &str, launch: &Launch, environment: &Environment) -> Result
 pub enum Fact {
     Up { session, model, version, guide }, Failed { reason },
                                     // guide: the hash of the guide a new session was given
+    Model(String),                  // the session reports its model after "up"
     TurnStarted { turn }, TurnEnded { turn, how, usage, diff },
     Reverted { turn },              // a revert the harness took removed that ended turn
     Log(String),                    // host diagnostic only
@@ -3683,10 +3697,10 @@ nothing of a model's success.
 
 #### The session at "up"
 
-What the design says now, and it stands: X11 completes a launch on the first report that
-the harness is up, "with its session, model and version" (runtime.md 12.1; 2.3 here), and
-`agent.session` is "the harness's own session id" (data.md). runtime.md 8 lists the session among
-what the handshake can check, in `system/init`, and its command names no `--session-id`.
+At the time of the probe, X11 completed a launch on the first report that
+the harness was up, "with its session, model and version" (see 5B.1 for the later model rule), and
+`agent.session` is "the harness's own session id" (data.md). runtime.md 8 then listed the session among
+what the handshake could check, in `system/init`, and its command named no `--session-id`.
 
 What row 7 adds is one fact: in two starts, 2 s each, the session id the caller chose
 was in no frame before an input. The probe looked for that value; a frame that held
@@ -3844,7 +3858,7 @@ above, and no rule of [delivery.md](delivery.md) rests on any of them.
 | D1 | One sidecar process per start; a dead sidecar is a dead start; no reattaching to a harness (section 1) | "Begun, and the harness process gone, is `unknown`" ([delivery.md](delivery.md) R5), `turn_ended` `unknown` and every recovery path are built on it. Reattaching later would need a harness that survives its pipes and a new meaning for an entry found begun at a start |
 | D2 | The spelling of `how`, of an entry's result and reason and of a delivery's `what` (3.3, 3.4) | They are kept in the file (4.1), which every later version reads (D4). Between a sidecar and its machine service the frames are no door: a sidecar is never served by another version of its machine service. What travels on to the data service is `/api/v1/`'s, and changes as that API does: a field not known ignored, any other difference a new protocol refused at `hello` (a frame that does not decode ends its connection), and a delivery whose `what` is of a kind the sidecar does not know ended `not_done`, `cannot_read` (3.2) |
 | D3 | The instance directory's lock and `harness.json` are what `dead` is (2.6) | A later version that observed otherwise would call a living old sidecar dead and start a second harness on the same session |
-| D4 | The file: `output.sqlite`'s events and entries, `format`, **`event.raw` holding each frame of the harness as received, a streamed delta's excepted**, and the event kinds with the bodies 4.3 lists, the first `state` after "up" with its session, model and version among them (4.1, 4.3) | Nothing is deleted, so every later version reads every earlier file |
+| D4 | The file: `output.sqlite`'s events and entries, `format`, **`event.raw` holding each frame of the harness as received, a streamed delta's excepted**, and the event kinds with the bodies 4.3 lists, the first `state` after "up" with its session and any model and version reported (4.1, 4.3) | Nothing is deleted, so every later version reads every earlier file |
 | D5 | A delivery's id as text (3.4); and `launch:<agent id>/<generation>` in `machine.sqlite` (6.4) | It is in files and in the machine service's parsing of them |
 | D6 | A turn is the sidecar's span of activity (4.5) | `agent.turn`, `delivery.turn` and a stop's target are stored |
 | D7 | A request's id is its event's `seq`. Its known option ids are `accept`, `accept_session`, `decline`, `cancel`, `amend_exec_policy`, `amend_network_allow`, `amend_network_deny`, `grant_turn`, `grant_session`, `deny`, `approve_retry`; an option with no id of ours is `other:<n>` (5.5) | `approval.request` is stored. The option ids are in stored requests, notices and answers. The page uses them for its labels |
@@ -5341,7 +5355,7 @@ before the commit is delivered, and the case seen red.
 | A10 | Lines | **One harness's id, two requests of one start** (K5's histories on the Codex adapter): the first answered and resolved, a second with the same id answered, then a `resolved` of it; two of one id with neither resolved, then a `resolved` of that id; two calls of one id, neither answered, and an answer for the second | `Resolved` carries the second's number, and no word is said of the first. No word at a `resolved` that two are owed. No write for an answer whose reply could not name one call: `not_done`, `cannot_read`, no mark | A request found by the harness's id; a reply written when two calls of its id await one |
 | A11 | Real (M14's given) | A file approval | The `request` row names its `fileChange` item, and that item's `tool` row holds the diff; the `request` row has no diff of its own | The request naming another item; a diff of the request row's own |
 | **The two tables of 5.5** | Core and Lines | **The answer's table** of 5.5, each row through the real core: the write done, `Resolved` for a call's reply, `AnswerRefused`, a close and the harness's end. **Between the mark and the write done**, a death: the mark alone. **The request's table**, apart: each of its four states from what settles it | The answer's result is its entry's; the request's state is its own row, whatever the answer's result was. A refused answer's request is `withdrawn` and no card is pending. At a death: an answer begun is `unknown`, its request `gone` | A request's state taken from the answer's result; `withdrawn` written over `gone`, or `gone` over `answered` |
-| **The last request, across the layers** (inputs.md 2.3) | Machine service (14.1.2's kind), the fake harness | (1) One agent, one pending request, the only one of its intent; the user's answer is delivered and written. (2) The same with a second request pending for the same intent | (1) At the answer's `entry`, with no further line of the harness: the request's row `answered`, the card closed, "needs you" without it; a team's finish and `intent done`, refused until then for the pending request, are accepted; the agent's row is not `blocked`. (2) The first card closes the same way; the finish and `intent done` are still refused, and the agent still `blocked`, until the second is settled | A request that stays pending until a later frame of the harness; one request's settling releasing what another holds back |
+| **The last request, across the layers** (inputs.md 2.3) | Machine service (14.1.2's kind), the fake harness | (1) The user approves the team's finish. The harness gets the answer and the command arrives before the consumer applies the report. (2) The same with a second blocking request unanswered | (1) The finish goes through. On the report, with no further line of the harness, the request is `answered`, the card closed, "needs you" without it and the agent no longer `blocked`. (2) The first card closes the same way. The second holds back the finish while it needs the user and keeps the agent `blocked` until it settles | An approved command refused for its own request, or one answer releasing what another request holds back |
 | R1 | Lines | Each of the six refused kinds, and a method not in the schema | **What they have in common**: a reply is written before the next line is read; an `other` row; a notice with `show`; no request opened, the state not `blocked` | A refused request opened; no reply written |
 | R2 | Real (M8's given) | An MCP form; a call of a tool the test registered | The form: the result `{action: "decline"}`, its server gets the decline, the turn completes. The tool: a JSON-RPC error, its item fails, the turn completes | An error written to an MCP form |
 | R3 | Lines (shapes: Q1's, `isSecret` set) | A question with one question marked secret | Refused as R1, by an error. No `request` row. The model's call still ends the message in its turn with `effect` | A secret question shown |

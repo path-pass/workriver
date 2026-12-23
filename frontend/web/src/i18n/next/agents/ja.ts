@@ -133,6 +133,7 @@ const ja: OneForm<typeof en> = {
     closed: '終了',
     launch: '{{harness}} {{version}} {{model}} を起動',
     state: '状態：{{state}}',
+    model: 'モデル：{{model}}',
     other: 'workriver に種類のないフレーム',
     turnStarted: 'ターン {{turn}} 開始',
     turnEnded: 'ターン {{turn}} 終了：{{how}}',

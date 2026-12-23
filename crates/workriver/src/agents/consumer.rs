@@ -507,7 +507,7 @@ impl Consumer {
             // harness is up (12.1 item 5).
             if running(&a) {
                 if let Some(state) = hello.state {
-                    s2(&mut a, state, hello.turn);
+                    s2(&mut a, state, hello.turn, None);
                 }
                 // sidecar.md 8.2: what a `hello` states of the note is what holds (decision
                 // 182). Stated: the fact is set as `unusable` sets it, kept when already set,
@@ -1162,7 +1162,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                     self.settle_launch(unit, a.clone(), Ok(()))?;
                     a = self.row(B::view(unit), &a.id)?;
                 }
-                if running(&a) && s2(&mut a, *state, *turn) {
+                if running(&a) && s2(&mut a, *state, *turn, runs_model.as_deref()) {
                     self.b.update_agent(O, unit, &a)?;
                 }
             }
@@ -1527,7 +1527,7 @@ where
 /// S2's rule for a state of a running row (runtime.md 12.3): the frame's turn is not below
 /// the row's; with the row's own turn, `working` or `blocked` only while the row does not say
 /// that turn ended. Returns whether the row changed.
-fn s2(a: &mut Agent, state: Live, turn: u32) -> bool {
+fn s2(a: &mut Agent, state: Live, turn: u32, model: Option<&str>) -> bool {
     if turn < a.turn {
         return false;
     }
@@ -1541,7 +1541,10 @@ fn s2(a: &mut Agent, state: Live, turn: u32) -> bool {
         return false;
     }
     let ended = if to == AgentState::Idle { Some(turn) } else { a.ended_turn };
-    if (a.state, a.turn, a.ended_turn) == (to, turn, ended) {
+    // A harness can first report its model during a turn, with no state change.
+    if let Some(model) = model && a.runs_model.as_deref() != Some(model) {
+        a.runs_model = Some(model.to_owned());
+    } else if (a.state, a.turn, a.ended_turn) == (to, turn, ended) {
         return false;
     }
     if a.state != to {

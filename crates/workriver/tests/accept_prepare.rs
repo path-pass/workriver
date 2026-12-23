@@ -11,7 +11,7 @@ fn prepare(root: &Path, data: &Path, port: u16, harness: &str, program: &str) ->
         && data.read_dir()?.next().is_none(), "expected the run's empty data directory");
     let data = root.join("data");
     node::here(&data, &data, port);
-    let config = workriver::settings::for_serve(&data)?;
+    let config = workriver::settings::for_serve(&data, &data)?;
     let b = Sqlite::open(&data.join("workriver.sqlite"), &node::schema())?;
     projects::local_machine(&b, &config.machine_id, &config.machine_name)?;
     let programs = [agents::Detected {
@@ -57,9 +57,10 @@ fn prepared_programs_have_no_project_account_or_session() {
     let data = root.path().join("data");
     fs::create_dir(&data).unwrap();
     prepare(root.path(), &data, 47900, "claude", "/bin/false").unwrap();
-    let config = workriver::settings::for_serve(&data).expect("missing machine configuration");
+    let data = data.canonicalize().unwrap();
+    let config = workriver::settings::for_serve(&data, &data).expect("missing machine configuration");
     assert_eq!(config.page_port, 47900);
-    assert_eq!(config.socket, data.canonicalize().unwrap().join("api.sock"));
+    assert_eq!(config.socket, data.join("api.sock"));
     let b = Sqlite::open(&data.join("workriver.sqlite"), &node::schema()).unwrap();
     assert!(!data.join("driver").exists());
     let db = workriver::store::rusqlite::Connection::open(data.join("workriver.sqlite")).unwrap();
@@ -82,7 +83,8 @@ fn a_whole_team_has_only_the_harness_under_test() {
     let data = root.path().join("data");
     fs::create_dir(&data).unwrap();
     prepare(root.path(), &data, 47900, "codex", "/bin/false").unwrap();
-    let config = workriver::settings::for_serve(&data).unwrap();
+    let data = data.canonicalize().unwrap();
+    let config = workriver::settings::for_serve(&data, &data).unwrap();
     let b = Sqlite::open(&data.join("workriver.sqlite"), &node::schema()).unwrap();
     let token = node::fixture_user(&b).unwrap();
     let facts = node::TestFacts::default();

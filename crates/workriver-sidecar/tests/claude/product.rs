@@ -133,13 +133,14 @@ const P1_TEXT: &str = "SAID IN P1, ÜBER ✓";
 
 /// P1, Real. A start, then one message whose answer is one model message of three blocks
 /// (thinking, text, a `Read`), then a text. Expected (5B.1, 5B.3): up at the handshake on the
-/// session of the command line, with the version and the model the handshake gives; the turn
+/// session of the command line, with the version, then the model at system/init; the turn
 /// begun at `command_lifecycle` `started` of the prompt's UUID and ended at its `result` with
 /// the usage; the message's `effect` once; each block one item row with its text; the deltas
 /// rows of their block, with no frame, that join to its text.
 pub fn p1_message(case: &Case) {
     let q = Queue::new();
     let (s, home) = started(case, q.script());
+    std::fs::write(home.config.join("settings.json"), r#"{"model":"claude-haiku-5-5"}"#).unwrap();
     std::fs::write(home.project.join("a.txt"), "the file of P1\n").unwrap();
     q.push(stream::message(vec![Block::Thinking(P1_THINKING.into()), text(P1_TEXT), tool("toolu_p1", "Read", json!({"file_path": home.project.join("a.txt")}))]));
     q.push(says("DONE P1"));
@@ -151,7 +152,7 @@ pub fn p1_message(case: &Case) {
     crate::common(case, &s);
 }
 
-const P1_UP: &str = "P1 up at the handshake: the session of the command line, the version and the model the handshake gives, the guide";
+const P1_UP: &str = "P1 up with the session, version and guide, then the configured model at system/init";
 const P1_TURN: &str = "P1 the prompt's turn, started at command_lifecycle of its UUID, ends at its result, finished, with the usage";
 const P1_EFFECT: &str = "P1 the message takes effect once";
 const P1_ITEMS: &str = "P1 each block is one item row with its text, and the tool's result completes its row";
@@ -162,11 +163,14 @@ pub fn judge_p1(g: &Got) -> Vec<Point> {
     let up = Point::new(P1_UP);
     let up = match (hello(g), launch_row(g)) {
         (Some(h), Some(l)) => {
-            let default = h["models"].as_array().into_iter().flatten().find(|m| m["value"] == "default").map(|m| m["resolvedModel"].clone());
+            let init = g.frames.iter().find(|f| ty(f) == "system" && f["subtype"] == "init");
+            let model = init.and_then(|f| rows_of(g, f).into_iter().find(|r| r.kind == "state"));
             up.trigger("the handshake answered", Seen::Yes(String::new()))
                 .part("the session", Seen::eq(l["session"].as_str(), flag(&a, "--session-id").unwrap_or("-")))
                 .part("the version", Seen::eq(Some(&l["version"]), &h["claude_code_version"]))
-                .part("the model", Seen::eq(Some(l["model"].clone()), default.unwrap_or(Value::Null)))
+                .part("no model at the handshake", Seen::eq(Some(&l["model"]), &Value::Null))
+                .part("the configured model", Seen::eq(init.and_then(|f| f["model"].as_str()), "claude-haiku-5-5"))
+                .part("the state at init", Seen::eq(model.and_then(|r| r.body["runs_model"].as_str()), "claude-haiku-5-5"))
                 .part("the guide", Seen::eq(l["guide"].as_str(), "g-product"))
                 .part("not resumed", Seen::eq(l["resumed"].as_bool(), false))
         }
@@ -653,25 +657,27 @@ pub fn counters() -> Vec<crate::Counter> {
     let used = json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "toolu_p1", "name": "Read"}]}});
     let delta = json!({"type": "stream_event", "event": {"type": "content_block_delta", "index": 1}});
     let result = json!({"type": "result", "subtype": "success", "is_error": false, "usage": {"input_tokens": 3}});
-    let frames = vec![hello.clone(), started.clone(), delta.clone(), think.clone(), said.clone(), used.clone(), result.clone()];
+    let session = json!({"type": "system", "subtype": "init", "model": "claude-haiku-5-5"});
+    let frames = vec![hello.clone(), started.clone(), session.clone(), delta.clone(), think.clone(), said.clone(), used.clone(), result.clone()];
     let rows = |launch: Value, end: Value, deltas: Vec<Row>, items: Vec<Row>| {
         let mut r = vec![row(1, "launch", launch, Some(&hello)), row(2, "turn", json!({"phase": "started"}), None)];
+        r.push(row(3, "state", json!({"state": "working", "runs_model": "claude-haiku-5-5"}), Some(&session)));
         r.extend(deltas);
         r.extend(items);
-        r.push(row(9, "turn", end, Some(&result)));
+        r.push(row(10, "turn", end, Some(&result)));
         r
     };
-    let launch_ok = json!({"session": "s-1", "version": "2.1.340", "model": "m-1", "guide": "g-product", "resumed": false});
+    let launch_ok = json!({"session": "s-1", "version": "2.1.340", "model": null, "guide": "g-product", "resumed": false});
     let end_ok = json!({"phase": "ended", "how": "finished", "usage": {"usage": {"input_tokens": 3}}});
     let deltas_ok = || {
         let (a, b) = P1_TEXT.split_at(4);
-        vec![row(3, "delta", json!({"item": "m:1", "text": a}), None), row(4, "delta", json!({"item": "m:1", "text": b}), None)]
+        vec![row(4, "delta", json!({"item": "m:1", "text": a}), None), row(5, "delta", json!({"item": "m:1", "text": b}), None)]
     };
     let items_ok = || vec![
-        row(5, "reasoning", json!({"item": "m:0", "text": P1_THINKING}), Some(&think)),
-        row(6, "message", json!({"item": "m:1", "text": P1_TEXT}), Some(&said)),
-        row(7, "tool", json!({"item": "m:2", "call": "toolu_p1", "phase": "started"}), Some(&used)),
-        row(8, "tool", json!({"item": "m:2", "call": "toolu_p1", "phase": "completed"}), None),
+        row(6, "reasoning", json!({"item": "m:0", "text": P1_THINKING}), Some(&think)),
+        row(7, "message", json!({"item": "m:1", "text": P1_TEXT}), Some(&said)),
+        row(8, "tool", json!({"item": "m:2", "call": "toolu_p1", "phase": "started"}), Some(&used)),
+        row(9, "tool", json!({"item": "m:2", "call": "toolu_p1", "phase": "completed"}), None),
     ];
     let p1 = |launch: Value, end: Value, deltas: Vec<Row>, items: Vec<Row>, st: &[&str]| {
         let mut g = made(frames.clone(), vec![init.clone(), user.clone()], rows(launch, end, deltas, items), stated("act-p1", st));
@@ -682,8 +688,8 @@ pub fn counters() -> Vec<crate::Counter> {
     let v = |g: &Got, n: &str| judge_p1(g).into_iter().find(|p| p.name == n).unwrap().verdict();
     let m = |n: &str| v(&base(), n);
     let mut changed = |n: &'static str, what: &str, g: Got, becomes: Verdict| c("p1", n, what, m(n), v(&g, n), becomes);
-    changed(P1_UP, "up on a session of its own", p1(json!({"session": "s-2", "version": "2.1.340", "model": "m-1", "guide": "g-product", "resumed": false}), end_ok.clone(), deltas_ok(), items_ok(), &["begun", "effect"]), NotFound);
-    changed(P1_UP, "the model alias, not resolved", p1(json!({"session": "s-1", "version": "2.1.340", "model": "default", "guide": "g-product", "resumed": false}), end_ok.clone(), deltas_ok(), items_ok(), &["begun", "effect"]), NotFound);
+    changed(P1_UP, "up on a session of its own", p1(json!({"session": "s-2", "version": "2.1.340", "model": null, "guide": "g-product", "resumed": false}), end_ok.clone(), deltas_ok(), items_ok(), &["begun", "effect"]), NotFound);
+    changed(P1_UP, "the list default at the handshake", p1(json!({"session": "s-1", "version": "2.1.340", "model": "m-1", "guide": "g-product", "resumed": false}), end_ok.clone(), deltas_ok(), items_ok(), &["begun", "effect"]), NotFound);
     changed(P1_TURN, "the usage lost", p1(launch_ok.clone(), json!({"phase": "ended", "how": "finished"}), deltas_ok(), items_ok(), &["begun", "effect"]), NotFound);
     changed(P1_TURN, "the end taken for a failure", p1(launch_ok.clone(), json!({"phase": "ended", "how": "finished", "why": "failed", "usage": {"usage": {"input_tokens": 3}}}), deltas_ok(), items_ok(), &["begun", "effect"]), NotFound);
     changed(P1_TURN, "the end taken for an interruption", p1(launch_ok.clone(), json!({"phase": "ended", "how": "interrupted", "usage": {"usage": {"input_tokens": 3}}}), deltas_ok(), items_ok(), &["begun", "effect"]), NotFound);

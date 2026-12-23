@@ -223,6 +223,18 @@ describe('the harness text drawn as text', () => {
     for (const code of ['nope', 'zzz', 'odd', 'other']) expect(host.textContent).toContain(code)
   })
 
+  it('shows the reported model in place of a second working line', () => {
+    draw([
+      row('state', { state: 'idle', session: 's1', runs_model: 'm1' }),
+      row('state', { state: 'idle', runs_model: null }),
+      row('state', { state: 'working' }),
+      row('state', { state: 'working', runs_model: 'claude-haiku-5-5\u202e' }),
+    ])
+    expect([...host.querySelectorAll('[data-kind="state"] p')].map(p => p.textContent)).toEqual([
+      'state: idle', 'state: idle', 'state: working', 'model: claude-haiku-5-5⟨U+202E⟩',
+    ])
+  })
+
   it('shows a compaction as one quiet line and hides the surrounding frames', () => {
     draw([row('frame', {}), row('compacted', {}), row('frame', {})])
     expect(host.querySelectorAll('[data-block]')).toHaveLength(1)

@@ -46,6 +46,8 @@ impl std::fmt::Display for Refused {
 /// [`Policy::Repair`] gives back the directory's handle. Nothing is changed in a path that
 /// is not a directory of this account.
 pub fn private(path: &Path, policy: Policy) -> Result<Option<File>, Refused> {
+    // A trailing slash makes even symlink_metadata follow a final link.
+    let path = path.components().as_path();
     if matches!(policy, Policy::Check { create: true } | Policy::Repair) {
         match DirBuilder::new().mode(0o700).create(path) {
             Ok(()) => {}
@@ -82,5 +84,24 @@ pub fn private(path: &Path, policy: Policy) -> Result<Option<File>, Refused> {
         ))),
         Policy::Exact if !mine || m.mode() & 0o777 != 0o700 => Err(Refused::Other(format!("{} must be a directory of this account with mode 700", path.display()))),
         _ => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_policy_refuses_a_link_even_with_a_trailing_slash_or_dot() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("dir");
+        private(&dir, Policy::Repair).unwrap();
+        let link = root.path().join("link");
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        for policy in [Policy::Check { create: true }, Policy::Exact, Policy::Repair] {
+            for path in [link.join(""), link.join(".")] {
+                assert!(private(&path, policy).is_err(), "{policy:?} followed {}", path.display());
+            }
+        }
     }
 }

@@ -772,7 +772,7 @@ fn t1_team_finish_is_refused_until_everything_is_settled() {
     let line = w.line(&t, None);
     invalid(w.work().finish_team(&t.tl, &t.intent, "h"), "is open");
     w.work().drop_line(&t.tl, &line).unwrap();
-    // Two pending requests of the teamlead: the finish waits until both are settled.
+    // Two pending requests of the teamlead: the finish waits until neither needs the user's answer.
     w.n.ask(&t.lead.id, 1);
     w.n.ask(&t.lead.id, 2);
     invalid(w.work().finish_team(&t.tl, &t.intent, "h"), "pending");

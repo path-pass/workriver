@@ -133,6 +133,7 @@ const zhCN: OneForm<typeof en> = {
     closed: '已关闭',
     launch: '已启动 {{harness}} {{version}} {{model}}',
     state: '状态：{{state}}',
+    model: '模型：{{model}}',
     other: 'workriver 没有对应类型的帧',
     turnStarted: '第 {{turn}} 轮开始',
     turnEnded: '第 {{turn}} 轮结束：{{how}}',

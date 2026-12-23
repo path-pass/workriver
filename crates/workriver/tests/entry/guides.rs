@@ -179,9 +179,11 @@ fn all_guides_parse() {
 fn guide_responsibilities() {
     let plan = run(&mut cli(&["guide","plan"]),0);
     let worker = run(&mut cli(&["guide","worker"]),0);
+    let merge = run(&mut cli(&["guide","merge"]),0);
     assert!(plan.contains("git worktree add from its base; line add only records them"));
     assert!(plan.contains("run a command only in a gate with the command in a code block with full paths"));
     assert!(worker.contains("Do only what your task asks; your teamlead merges and pushes"));
+    assert!(merge.contains("wait for the user to answer the pending approvals"));
 }
 
 #[test]

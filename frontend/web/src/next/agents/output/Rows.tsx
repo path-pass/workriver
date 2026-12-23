@@ -122,7 +122,9 @@ function One({ row, onMessage }: { row: OwnRow; onMessage: (message: string) => 
     case 'launch':
       return quiet(t('out.launch', { harness: shownText(b.harness), version: shownText(b.version), model: shownText(b.model) }))
     case 'state':
-      return quiet(t('out.state', { state: shownText(b.state) }))
+      return typeof b.runs_model === 'string' && b.session === undefined
+        ? quiet(t('out.model', { model: shownText(b.runs_model) }))
+        : quiet(t('out.state', { state: shownText(b.state) }))
     case 'other':
       return (
         <Folded label={t('out.other')}>

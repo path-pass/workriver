@@ -399,7 +399,7 @@ fn a_restart_resumes_only_after_a_prompt_result_proves_input() {
         ("turn ended without output", "not_done:no_output"),
     ] {
         let used = outcome != "unknown";
-        let dir = tempfile::tempdir().unwrap();
+        let dir = output_dir();
         let path = dir.path().join("output.sqlite");
         let hosted = |generation, requested: &str, expected: Option<&str>| {
             let mut launch = workriver_sidecar::testing::launch(generation, std::path::Path::new("/nonexistent"), "ws://127.0.0.1:1/api/sidecar", dir.path());
@@ -1536,7 +1536,7 @@ fn an_unauthorized_sidecar_with_no_harness_exits_and_one_with_a_harness_stays() 
 
 #[test]
 fn a_new_generation_sends_no_row_of_an_earlier_one() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = output_dir();
     let path = dir.path().join("output.sqlite");
     // Generation 1: up, a message, its harness dies (`stopped`); then a file of a
     // generation that closed (`closed`).
@@ -2263,7 +2263,7 @@ fn prompted(r: &mut Rig, id: &str, h: &str) {
 fn g1_a_session_is_given_the_guide_it_does_not_hold_until_a_message_with_it_takes_effect() {
     let text = |h: &str| format!("the guide {h}");
     // A new session: the harness was given it at its start.
-    let dir = tempfile::tempdir().unwrap();
+    let dir = output_dir();
     let path = dir.path().join("output.sqlite");
     let mut r = guided(&path, 1, Some("g1"), None);
     up_on(&mut r, "s1", Some("g1"));
@@ -2314,7 +2314,7 @@ fn g1_a_session_is_given_the_guide_it_does_not_hold_until_a_message_with_it_take
     prompted(&mut r, "prompt:m9/human", "h9");
     assert_eq!(prompt_guide(&r, "prompt:m9/human"), (Some(text("g2")), Some("g2".into())));
     // One with no file.
-    let dir = tempfile::tempdir().unwrap();
+    let dir = output_dir();
     let mut r = guided(&dir.path().join("output.sqlite"), 1, Some("g1"), Some("s1"));
     up_on(&mut r, "s1", None);
     prompted(&mut r, "prompt:m1/human", "h1");
@@ -2323,7 +2323,7 @@ fn g1_a_session_is_given_the_guide_it_does_not_hold_until_a_message_with_it_take
 
 #[test]
 fn g2_no_guide_is_given_and_no_row_has_one() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = output_dir();
     let mut r = guided(&dir.path().join("output.sqlite"), 1, None, None);
     up_on(&mut r, "s1", None);
     prompted(&mut r, M1, "h1");

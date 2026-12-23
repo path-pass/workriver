@@ -933,7 +933,7 @@ mod tests {
     #[test]
     fn sizing_large_bodies_and_frames_skips_overflow_pages() {
         use rusqlite::ffi;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::testing::output_dir();
         let path = dir.path().join("output.sqlite");
         let (writer, _) = Writer::open(&path, 1).unwrap();
         // Keep overflow pages in the WAL. A direct read from the main file can bypass the cache.

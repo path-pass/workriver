@@ -4,7 +4,7 @@ use workriver_sidecar::protocol::ToDaemon;
 
 // A real child, held until the machine ends it. No harness or live account.
 fn open(r: &Rig) -> Arc<Machine> {
-    Machine::open_with(&r.w.n.data, 0, vec!["/bin/sh".into(), "-c".into(), "kill -STOP $$".into(), "sh".into()]).unwrap()
+    Machine::open_with(&r.data, 0, vec!["/bin/sh".into(), "-c".into(), "kill -STOP $$".into(), "sh".into()]).unwrap()
 }
 
 struct Child(Arc<Machine>, Launch);
@@ -39,7 +39,7 @@ fn launch(r: &Rig, generation: u32, who: &access::AgentRef) -> Launch {
 fn a_failed_spawn_never_grants_the_agent_a_local_write() {
     let r = Rig::new();
     let missing = r.w.n.data.join("absent");
-    let m = Machine::open_with(&r.w.n.data,0,vec![missing.into_os_string()]).unwrap();
+    let m = Machine::open_with(&r.data,0,vec![missing.into_os_string()]).unwrap();
     let l = launch(&r,1,&r.w.manager);
     m.sidecars.start(l.clone(),&mut Vec::new());
     assert!(matches!(m.queue.next_report(),Event::Report { report:Report::Spawned(Err(_),_),.. }));
@@ -121,7 +121,7 @@ fn a_later_start_revokes_the_still_live_child() {
     let ready = r.w.n.data.join("ready");
     assert!(std::process::Command::new("mkfifo").arg(&ready).status().unwrap().success());
     // Drop the marker and close --lock-fd, but stay alive through the next spawn.
-    let m = Machine::open_with(&r.w.n.data,0,vec![
+    let m = Machine::open_with(&r.data,0,vec![
         "/usr/bin/env".into(), "-i".into(), "/bin/bash".into(), "-c".into(),
         r#"eval "exec $3>&-" && : > "$1"; kill -STOP $$"#.into(), "sh".into(), ready.clone().into(),
     ]).unwrap();
