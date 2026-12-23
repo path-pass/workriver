@@ -870,6 +870,8 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     ("machine", "command_outcome"),
     // An agent's machine as a column (data.md 2; services.md 11.3 step 1).
     ("agent", "machine_id"),
+    // The reason a harness failed to start (data.md 6.1).
+    ("agent", "harness_error"),
     // A message's place in its channel, given at the post (services.md 11.3 step 2).
     ("message", "pos"),
     // The page's draft id of the user's post (chat.md 2; page.md P5).

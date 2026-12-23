@@ -171,6 +171,9 @@ export const harnesses = (machine: string, body: HarnessRequest) =>
   http().post<HarnessAnswer>(`/api/machines/${enc(machine)}/harnesses`, body) as Promise<HarnessAnswer>
 
 type MachineReceipt = Receipt<MachineNow>
+export const removeHarness = (machine: string, harness: string): Promise<MachineReceipt> =>
+  http().post(`/api/machines/${enc(machine)}/harnesses/${enc(harness)}/remove`)
+
 /** W7: a machine registered under the id the page made. */
 export const addMachine = (m: MachineIn): Promise<MachineReceipt> => http().post('/api/machines', m)
 export const removeMachine = (id: string): Promise<MachineReceipt> => http().post(`/api/machines/${enc(id)}/remove`)

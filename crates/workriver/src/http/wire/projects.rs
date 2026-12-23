@@ -74,7 +74,6 @@ impl From<&projects::Repository> for Repository {
 #[ts(export_to = "wire.ts")]
 pub struct Harness {
     pub harness: String,
-    pub installed: bool,
     pub path: Option<String>,
     pub version: Option<String>,
     /// JSON text, as the harness said it.
@@ -91,7 +90,6 @@ impl From<&crate::agents::Harness> for Harness {
     fn from(h: &crate::agents::Harness) -> Harness {
         Harness {
             harness: h.harness.clone(),
-            installed: h.installed(),
             path: h.path.clone(),
             version: h.version.clone(),
             models: h.models.clone(),

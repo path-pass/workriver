@@ -18,8 +18,8 @@ import { Middle } from './Middle'
 
 vi.mock('../api/calls', () => ({ machines: vi.fn(), addProject: vi.fn() }))
 
-const harness = (name: string, installed = true): Harness => ({
-  harness: name, installed, path: installed ? `/bin/${name}` : null, version: installed ? '1.0' : null, models: null,
+const harness = (name: string): Harness => ({
+  harness: name, path: `/bin/${name}`, version: '1.0', models: null,
   seen_at_ms: 1, passed_version: null, check_result: null, check_summary: null, checked_at_ms: null, quota_seen_at_ms: null,
 })
 
@@ -27,9 +27,9 @@ const disconnected = { version: null, heard_at_ms: 1, connected: false, ever_con
 const fleet = (local: string[] = [], away: string[] = ['claude']) => ({
   this: 'here', socket: '/data/api.sock',
   items: [
-    { ...disconnected, id: 'away', name: 'server', state: 'active' as const, sign_in: [], harnesses: away.map(name => harness(name)) },
+    { ...disconnected, id: 'away', name: 'server', state: 'active' as const, sign_in: [], harnesses: away.map(harness) },
     { ...disconnected, id: 'gone', name: 'old', state: 'removed' as const, sign_in: [], harnesses: [harness('retired')] },
-    { ...disconnected, id: 'here', name: 'desk\u202e', state: 'active' as const, sign_in: [], harnesses: [harness('absent', false), ...local.map(name => harness(name))] },
+    { ...disconnected, id: 'here', name: 'desk\u202e', state: 'active' as const, sign_in: [], harnesses: local.map(harness) },
   ],
 })
 

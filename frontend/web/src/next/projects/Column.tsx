@@ -105,6 +105,7 @@ function LevelOne({ setLevel }: { setLevel: (p: string) => void }) {
   const f = useFilter()
   const all: ProjectRow[] | undefined = projects.data?.items.map(project => ({ project, manager: project.manager_agent, underWay: project.under_way, needs: project.needs }))
   const rows = all?.filter(r => f.match('', r.project.title))
+  const machines = useLive(rows?.some(r => r.manager.harness_error) ? 'projects:machines' : null, ['projects'], () => calls.machines())
   // A failed read with nothing to show.
   const failed = projects.error !== undefined && projects.data === undefined ? projects : null
   useEffect(() => {
@@ -153,7 +154,7 @@ function LevelOne({ setLevel }: { setLevel: (p: string) => void }) {
                 {r.underWay !== undefined && <span className="text-xs text-rail-ink-2">{t('underWay', { count: r.underWay })}</span>}
               </button>
               <div className="px-2 pb-1.5">
-                <ManagerLine project={r.project.id} manager={r.manager} />
+                <ManagerLine project={r.project.id} manager={r.manager} machines={machines.data?.items} />
               </div>
             </div>
           ))
@@ -206,7 +207,7 @@ function LevelTwo({ project, address, back }: { project: string; address: Addres
               </button>
             </div>
             <div className="px-2 pt-0.5">
-              <ManagerLine project={project} manager={d.manager} />
+              <ManagerLine project={project} manager={d.manager} machines={d.machines} />
             </div>
             <button
               type="button"

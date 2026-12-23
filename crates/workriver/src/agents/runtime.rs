@@ -67,7 +67,7 @@ pub struct Launch {
     pub name: String,
     pub harness: String,
     /// The harness's executable on this machine (`machine_harness.path`), read in the unit that
-    /// issues the tokens: the runtime reads no store (sidecar.md 12.1). None: not installed.
+    /// issues the tokens: the runtime reads no store (sidecar.md 12.1). None: not registered.
     pub harness_path: Option<String>,
     pub model: Option<String>,
     pub dir: String,
@@ -85,8 +85,8 @@ pub struct Launch {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[derive(serde::Serialize, serde::Deserialize)]
 pub enum Fail {
-    /// The harness is not installed on this machine.
-    HarnessMissing,
+    /// No path was registered, or the one on this launch cannot be run.
+    Harness(super::HarnessError),
     /// The child did not start, with why.
     Failed(String),
 }
@@ -94,7 +94,8 @@ pub enum Fail {
 impl fmt::Display for Fail {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Fail::HarnessMissing => f.write_str("the harness is not installed on this machine"),
+            Fail::Harness(super::HarnessError::NotAdded) => f.write_str("has not been added"),
+            Fail::Harness(super::HarnessError::CannotRun) => f.write_str("was not found or cannot be run"),
             Fail::Failed(e) => f.write_str(e),
         }
     }

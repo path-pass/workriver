@@ -48,6 +48,7 @@ const CASES: &[(&str, &[Action], &str)] = &[
     ("W30", &[A::ProcessOrderSweep], "user"),
     ("W32", &[A::AttachmentAdd], "user; manager:channels"),
     ("W33", &[A::HarnessDetect], "user"),
+    ("W33a", &[A::HarnessRemove], "user"),
     ("W34", &[A::HarnessCheck], "user"),
     ("T1", &[A::TeamFinish], "teamlead:intent"),
     ("T2", &[A::LineWrite], "teamlead:intent; second:project"),

@@ -19,7 +19,7 @@ unusable_reason: string | null, unusable_since_ms: number | null,
 /**
  * None for a role's row never started (data.md 6.1).
  */
-started_by: By | null, closed_generation: number | null, start_error: string | null, blind: string | null, };
+started_by: By | null, closed_generation: number | null, start_error: string | null, harness_error?: HarnessError, blind: string | null, };
 
 /**
  * An agent after a write (R12, with R19's part as the caller may read it).
@@ -131,7 +131,7 @@ export type BriefFinding = { id: string, task: TaskId, level: FindingLevel, body
 
 export type BriefGate = { id: TaskId, intent: string, title: Short, };
 
-export type BriefHarness = { machine: string, harness: Short, installed: boolean, version: Short | null, quota_seen_at_ms?: number, };
+export type BriefHarness = { machine: string, harness: Short, version: Short | null, quota_seen_at_ms?: number, };
 
 export type BriefIntent = { id: string, title: Short, state: IntentState, machine: string | null, cut_off: boolean | null, };
 
@@ -364,13 +364,15 @@ export type HandoffIn = { handoff: string, };
  * A harness row of a machine (R3): what was found, its version, the behaviour test's result
  * and when its quota was last seen used up.
  */
-export type Harness = { harness: string, installed: boolean, path: string | null, version: string | null, 
+export type Harness = { harness: string, path: string | null, version: string | null, 
 /**
  * JSON text, as the harness said it.
  */
 models: string | null, seen_at_ms: number, passed_version: string | null, check_result: string | null, check_summary: string | null, checked_at_ms: number | null, quota_seen_at_ms: number | null, };
 
 export type HarnessAnswer = "added" | Inspection;
+
+export type HarnessError = "not_added" | "cannot_run";
 
 export type HarnessRequest = { "programs": Array<Program> } | { "confirm": string };
 

@@ -59,7 +59,7 @@ pub fn ready(session: &serde_json::Value, projects: &serde_json::Value, machines
         && machines["items"].as_array().is_some_and(|items| matches!(items.as_slice(), [m]
             if m["id"] == machines["this"] && m["state"] == "active"
                 && m["harnesses"].as_array().is_some_and(|list| list.iter().any(|h|
-                    h["installed"] == true && h["harness"] == harness
+                    h["harness"] == harness
                     && h["path"].as_str().map(Path::new) == Some(program)))))
 }
 

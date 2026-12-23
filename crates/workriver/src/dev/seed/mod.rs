@@ -489,6 +489,7 @@ impl Gen {
             closed_generation: None,
             close_outcome: None,
             start_error: None,
+            harness_error: None,
             launch_try: None,
             blind: blind.cloned(),
         };
@@ -1175,6 +1176,7 @@ impl Gen {
                 closed_generation: None,
                 close_outcome: None,
                 start_error: None,
+                harness_error: None,
                 launch_try: None,
                 blind: None,
             };

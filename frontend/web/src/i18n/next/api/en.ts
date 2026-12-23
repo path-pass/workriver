@@ -44,6 +44,7 @@ const en = {
     link_old_start: 'invalid old start',
     link_command_mark: 'another mark for command {{n}}',
     link_command_gap: 'command gap from {{last}} to {{n}}',
+    agents_harness_not_added: 'This harness has not been added on this machine.',
     projects_machine_not_registered: 'That machine is not registered.',
     diff_no_code: 'This line produces no code.',
     diff_not_in_line: 'That commit is not one of this line’s.',

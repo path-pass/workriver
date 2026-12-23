@@ -46,6 +46,7 @@ const ja: OneForm<typeof en> = {
     link_old_start: '以前の起動番号が無効です',
     link_command_mark: 'コマンド {{n}} の印が異なります',
     link_command_gap: '{{last}} 番と {{n}} 番の間のコマンドが抜けています',
+    agents_harness_not_added: 'このマシンにこのハーネスは追加されていません。',
     projects_machine_not_registered: 'そのマシンは登録されていません。',
     diff_no_code: 'このラインはコードを生みません。',
     diff_not_in_line: 'そのコミットはこのラインのものではありません。',

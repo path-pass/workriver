@@ -35,6 +35,7 @@ All require the state "page machine, serving". Agents here are managers.
 | W30 | end leftover processes | process.order_sweep · the machine and the named processes | user | — | the list is not empty |
 | W32 | attach a file to a post | attachment.add · the message being posted | user; manager | as W22, W23 | in the post's transaction |
 | W33 | `harness detect` ("detect again") | harness.detect · a machine | user | — | the machine registered; nothing carries it out yet |
+| W33a | Remove a harness | harness.remove · one machine and harness | user | — | active machine, registered harness |
 | W34 | `harness check` (the behaviour test) | harness.check · a machine and a harness | user | — | that harness is installed there; nothing carries it out yet |
 
 ## 4. Local entries of the user, on any machine

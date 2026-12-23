@@ -26,6 +26,8 @@ const en = {
     harnessRuns: 'its sidecar is gone; its harness process is still running',
     lost: 'not heard from since {{since}}',
     stopped: 'stopped',
+    not_added: 'Cannot start {{agent}} on {{machine}}. {{harness}} has not been added.',
+    cannot_run: 'Cannot start {{agent}} on {{machine}}. {{harness}} was not found or cannot be run.',
     stoppedWhy: 'stopped: {{why}}',
     blocked: 'waiting for you',
     workingTurn: 'working, turn {{turn}}',

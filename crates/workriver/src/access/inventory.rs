@@ -46,6 +46,7 @@ pub enum Action {
     ProcessOrderSweep,
     AttachmentAdd,
     HarnessDetect,
+    HarnessRemove,
     HarnessCheck,
     // Section 5: writes on a team's machine.
     TeamFinish,
@@ -135,6 +136,7 @@ impl Action {
             ProcessOrderSweep => "process.order_sweep",
             AttachmentAdd => "attachment.add",
             HarnessDetect => "harness.detect",
+            HarnessRemove => "harness.remove",
             HarnessCheck => "harness.check",
             TeamFinish => "team.finish",
             LineWrite => "line.write",
@@ -534,6 +536,7 @@ static INVENTORY: &[Row] = &[
     row("W30", UserAndManagers, &[A::ProcessOrderSweep], USER),
     row("W32", UserAndManagers, &[A::AttachmentAdd], &[(User, ANY), (Manager, POSTS)]),
     row("W33", UserAndManagers, &[A::HarnessDetect], USER),
+    row("W33a", UserAndManagers, &[A::HarnessRemove], USER),
     row("W34", UserAndManagers, &[A::HarnessCheck], USER),
     // Section 5: writes on a team's machine (that machine's stream).
     row("T1", TeamMachine, &[A::TeamFinish], TEAMLEAD),
