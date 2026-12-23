@@ -407,9 +407,22 @@ pub fn gone<B: InputsStore>(b: &B, unit: &mut B::Unit<'_>, agent: &AgentId, thro
     Ok(())
 }
 
-/// Whether a request of `agent` is pending (runtime.md 6: it waits on the user).
+/// A request still open at the sidecar, including one whose answer is on its way.
 pub fn pending_of<B: InputsStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault> {
     Ok(!b.pending_of(O, view, agent)?.is_empty())
+}
+
+/// Does any open request still need the user's decision? W27 records the answer before
+/// the harness can run the command. A failed answer leaves the user to answer again.
+pub(crate) fn unanswered_of<B: InputsStore + DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault> {
+    use delivery::State;
+    for request in b.pending_of(O, view, agent)? {
+        let answers = with_answers(b, view, request)?.answers;
+        if !answers.iter().any(|(_, d)| matches!(d.state, State::Waiting | State::Begun | State::Effect)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Calls `f` after every committed change to `inputs`' records, outside the unit: `node`

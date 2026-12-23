@@ -204,17 +204,20 @@ An answer is a delivery of kind `answer` ([delivery.md](delivery.md)); there is 
   (its answer's exchange with the harness is complete: for a reply, the write is done),
   `withdrawn` or `gone`. The card closes by that report, never by the answer's
   delivery alone.
-- **So a request is over when it is answered, not when the harness has finished with
-  the answer**, and everything that reads "a pending request" stops reading it then:
-  the agent is no longer `blocked` and may get its idle reminder
-  ([runtime.md](runtime.md) section 6), `team finish` and `intent done` are no longer
-  refused for it, a finished team's teamlead may be closed, and the card folds, all
-  while what was approved may still run. This is earlier than a design that waited
-  for a later frame of the harness, and it is meant (the decision of 2026-12-06 on answers: what follows an
-  answer is the agent's output). Two cases hold it across the layers (sidecar.md
-  14.1.3, "the last request, across the layers"): the last pending request of an
-  intent releases these when its answer ends; with another request still
-  pending, each of them is still held back until that one is settled.
+- **`team finish` waits for the user's decision** (the manager, 2026-12-23). For each
+  pending request of the team, does any of its answers have a delivery `waiting`,
+  `begun` or `effect`? If none does, the request still needs the user and refuses
+  the finish. This includes a request whose only answer failed (`cannot_read`, for
+  example). The user alone writes an answer, with its delivery, before the harness
+  can run the approved command. That command can itself be `team finish` and reach
+  the data service before the sidecar's report. The same reading applies to every
+  agent and every kind of request.
+- **Settlement still ends the wait everywhere that needs the exchange to be over.**
+  The sidecar releases the agent if this was its last blocking request. When the data
+  service records settlement the card folds, the request leaves "needs you" and the
+  briefs, and it no longer holds back an idle reminder, the close of a finished
+  team's teamlead or `intent done`. What was approved may still run (the user's
+  decision of 2026-12-06 on answers).
 - **A request opened by a turn that was already running when its team finished is still a
   request**: it is opened, shown and answered as any other, and blocks `intent done` until
   it settles. A notice of a new request for a start that is closed is dropped.
@@ -238,7 +241,8 @@ An answer is a delivery of kind `answer` ([delivery.md](delivery.md)); there is 
     request of a `lost` agent does.
   - **While it is `pending` it is a pending approval in every rule that reads one, with
     no exception by kind**: it is under "needs you" and posted to the user; its agent
-    gets no idle reminder ([runtime.md](runtime.md) section 6); `team finish` is refused;
+    gets no idle reminder ([runtime.md](runtime.md) section 6); `team finish` is refused
+    while it needs the user's answer;
     a finished team's teamlead is not closed ([permissions.md](permissions.md) X3);
     `intent done` is refused ([README.md](README.md) 9.1 items 9 and 11). Each lasts at
     most the limit and ends without anybody's click.

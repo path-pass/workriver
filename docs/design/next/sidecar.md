@@ -1617,8 +1617,9 @@ the `seq` of its `request` event** **[one-way]** (it is in `approval.request`).
 
   **So the last open request of an agent is over at its answer's write**, not at a
   later frame: the agent is not `blocked` while what was approved runs, the card
-  folds, and what the data service holds back for a pending request (inputs.md 2.3: a
-  team's finish, `intent done`, the idle reminder) is held back no longer. That is
+  folds on the report, and the data service no longer holds back `intent done`, the
+  teamlead's close or the idle reminder for it. A team's finish can come before
+  that report: it waits for the user's answer (inputs.md 2.3). That is
   earlier than in the text before the decision of 2026-12-06 on answers, and it is meant: nothing waits for
   what the harness does with an answer.
 
@@ -1741,7 +1742,7 @@ on. No request of Codex's is open.
   under "needs you", one answer in flight, X9's message to the user. **Everything that
   reads "an approval is pending" holds for it, for at most the limit**, and none of it
   is special-cased: its agent gets no idle reminder (runtime.md 6), `team finish` is
-  refused (README 9.1 item 9), a finished team's teamlead is not closed (permissions.md
+  refused while it needs the user (README 9.1 item 9), a finished team's teamlead is not closed (permissions.md
   X3), `intent done` is refused (README 9.1 item 11). The agent itself is not `blocked`
   and goes on. After the limit each of these is free again without anybody's click.
 - **A review that timed out** (measured: `timedOut` after 90 s, the command `failed`,
@@ -5354,7 +5355,7 @@ before the commit is delivered, and the case seen red.
 | A10 | Lines | **One harness's id, two requests of one start** (K5's histories on the Codex adapter): the first answered and resolved, a second with the same id answered, then a `resolved` of it; two of one id with neither resolved, then a `resolved` of that id; two calls of one id, neither answered, and an answer for the second | `Resolved` carries the second's number, and no word is said of the first. No word at a `resolved` that two are owed. No write for an answer whose reply could not name one call: `not_done`, `cannot_read`, no mark | A request found by the harness's id; a reply written when two calls of its id await one |
 | A11 | Real (M14's given) | A file approval | The `request` row names its `fileChange` item, and that item's `tool` row holds the diff; the `request` row has no diff of its own | The request naming another item; a diff of the request row's own |
 | **The two tables of 5.5** | Core and Lines | **The answer's table** of 5.5, each row through the real core: the write done, `Resolved` for a call's reply, `AnswerRefused`, a close and the harness's end. **Between the mark and the write done**, a death: the mark alone. **The request's table**, apart: each of its four states from what settles it | The answer's result is its entry's; the request's state is its own row, whatever the answer's result was. A refused answer's request is `withdrawn` and no card is pending. At a death: an answer begun is `unknown`, its request `gone` | A request's state taken from the answer's result; `withdrawn` written over `gone`, or `gone` over `answered` |
-| **The last request, across the layers** (inputs.md 2.3) | Machine service (14.1.2's kind), the fake harness | (1) One agent, one pending request, the only one of its intent; the user's answer is delivered and written. (2) The same with a second request pending for the same intent | (1) At the answer's `entry`, with no further line of the harness: the request's row `answered`, the card closed, "needs you" without it; a team's finish and `intent done`, refused until then for the pending request, are accepted; the agent's row is not `blocked`. (2) The first card closes the same way; the finish and `intent done` are still refused, and the agent still `blocked`, until the second is settled | A request that stays pending until a later frame of the harness; one request's settling releasing what another holds back |
+| **The last request, across the layers** (inputs.md 2.3) | Machine service (14.1.2's kind), the fake harness | (1) The user approves the team's finish. The harness gets the answer and the command arrives before the consumer applies the report. (2) The same with a second blocking request unanswered | (1) The finish goes through. On the report, with no further line of the harness, the request is `answered`, the card closed, "needs you" without it and the agent no longer `blocked`. (2) The first card closes the same way. The second holds back the finish while it needs the user and keeps the agent `blocked` until it settles | An approved command refused for its own request, or one answer releasing what another request holds back |
 | R1 | Lines | Each of the six refused kinds, and a method not in the schema | **What they have in common**: a reply is written before the next line is read; an `other` row; a notice with `show`; no request opened, the state not `blocked` | A refused request opened; no reply written |
 | R2 | Real (M8's given) | An MCP form; a call of a tool the test registered | The form: the result `{action: "decline"}`, its server gets the decline, the turn completes. The tool: a JSON-RPC error, its item fails, the turn completes | An error written to an MCP form |
 | R3 | Lines (shapes: Q1's, `isSecret` set) | A question with one question marked secret | Refused as R1, by an error. No `request` row. The model's call still ends the message in its turn with `effect` | A secret question shown |

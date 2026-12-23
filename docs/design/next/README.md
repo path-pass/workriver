@@ -233,7 +233,7 @@ In the user's words. The numbers are the ones the decisions were recorded under.
 | 97 (2026-12-01) | «codex的事件不是记录在sqllite里吗？»; «那就做办法1 办法二那个不要» | **Its crash sweep is set aside on 2026-12-06** (below, the user's «b»). It was: the recorded `tool` event keeps the command's process; a crash sweep also takes the session of each recorded command process. Nothing is listed by working directory; the page says what is left can be ended by hand or by restarting the machine | [sidecar.md](sidecar.md) §4.3, §6.3, §6.4 |
 | 98 (2026-12-01) | «sqllite不要删字段 返回的全部都保存下来» | The sidecar's file keeps what the harness returns whole: each frame as received, beside the mapped fields | [sidecar.md](sidecar.md) §4.1, §4.3, §7 |
 | 99 (2026-12-01) | «我要的就是完整的输出 结果上是完整的原始帧就可以» | What is kept whole is the complete output: the completed item's frame. A streamed delta keeps its mapped text and no raw frame | [sidecar.md](sidecar.md) §4.1, §7 |
-| 100 (2026-12-01) | «他也应该走审批一条路吧 只不过是带有时限的审批 不然还得造一条单独的路径？»; «加个timeout 过期就自动作为拒绝记录» | The card of a denial goes the same path as every approval, with a time limit: unanswered at the limit it is settled as declined by the sidecar, and nothing is sent to the harness. **1 minute** in the first version, adjustable in one place. While it is open it is a pending approval like any other, so "needs you", no idle reminder for its agent, and the refusals of `team finish`, of closing a finished team's teamlead and of `intent done` last at most that minute. It never holds its agent | [sidecar.md](sidecar.md) §4.5, §5.5, §14.5; [inputs.md](inputs.md) §2.3 |
+| 100 (2026-12-01) | «他也应该走审批一条路吧 只不过是带有时限的审批 不然还得造一条单独的路径？»; «加个timeout 过期就自动作为拒绝记录» | The card of a denial goes the same path as every approval, with a time limit: unanswered at the limit it is settled as declined by the sidecar, and nothing is sent to the harness. **1 minute** in the first version, adjustable in one place. While it is open it is a pending approval like any other, under "needs you", with no idle reminder for its agent, no close of a finished team's teamlead and no `intent done`. It holds back `team finish` while it needs the user (§5.2). It never holds its agent | [sidecar.md](sidecar.md) §4.5, §5.5, §14.5; [inputs.md](inputs.md) §2.3 |
 | 82 | «这种情况task drop掉 然后新建task的流程是不是更简单？» | A blind review is assigned once. To change reviewers, drop the task and make a new blind review with its own thread and a new worker | section 5.4; [permissions.md](permissions.md) T6a |
 | 102 | «为什么要看agent空闲？？»; «sidecar里不是有queue？»; «实装暂停 fable完整查看设计 审查有没有不符合新的投递模型的旧设计残留» | **"When it asks" is set aside by decision 170 (2026-12-07)**: the sidecar judges it itself and asks nobody. The data service does not wait for an agent to be idle and does not choose by an agent's state. That a message is given between turns is the sidecar's to state, when it asks (decisions 103 to 106; and 116: it is a condition, not a principle) | [delivery.md](delivery.md) §3; [runtime.md](runtime.md) §12.1, §12.5 |
 | 103 | «整个消息投递没有明确的状态管理才是问题»; «我希望按照message的生命周期追溯整理，不要基于现在的系统设计是怎么样的» | Delivery gets explicit state management, built from one message's life traced from first principles, not from the design as it was. Who queues and who waits follows from the states | [delivery.md](delivery.md) §4 |
@@ -436,7 +436,9 @@ unless all hold:
 1. Every task of the intent is `delivered`, `dropped` or `answered`. A gate `waiting` or
    `todo` refuses it.
 2. Every line is `closed` or `dropped`.
-3. No approval of the team's agents is `pending`.
+3. No approval of the team's agents still needs the user's answer
+   ([inputs.md](inputs.md) section 2.3). The user may have just approved this very
+   command, with the sidecar's report still on its way.
 4. Every worker of the intent is `closed`.
 5. Every merge request of the intent has a result or is withdrawn. (The team merges, so a
    team that ended with a request still open could never merge it.)
@@ -892,7 +894,7 @@ each port method takes its owner's witness and, where it leans on the backend, h
    cannot be used here, and `.local/` at the project's level.
 9. Mechanism refusals: a delivery without a note; a line's close and a team's finish without
    a handoff; a merge request on an open line; `team finish` with a waiting gate, an open
-   task, a pending approval (the card of a denial under `auto` is one for at most its 1
+   task, an approval awaiting the user (the card of a denial under `auto` is one for at most its 1
    minute, decision 100), a live worker, a launch under way, a merge request with no
    result and not withdrawn; no command accepts an
    existing message's id as a handoff.

@@ -134,8 +134,10 @@ pub trait Others<B: Backend>: Send + Sync {
     fn teamlead(&self, view: &B::View<'_>, project: &ProjectId, intent: &IntentId) -> Result<AgentFacts, Fault>;
     /// `agents`: every agent of an intent whose row is here, of any role.
     fn agents_of(&self, view: &B::View<'_>, intent: &IntentId) -> Result<Vec<AgentFacts>, Fault>;
-    /// `inputs`: an approval of an agent of the intent is `pending`.
-    fn pending_approval(&self, view: &B::View<'_>, intent: &IntentId) -> Result<bool, Fault>;
+    /// `inputs`: a request has yet to settle.
+    fn pending_approval(&self, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault>;
+    /// `inputs`: a request still needs the user's answer.
+    fn unanswered_approval(&self, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault>;
     /// The chat crate, under the reader's `scope`: the texts of those of `messages` that are
     /// here and that it may read, as a page of a channel gives them, a long one as its
     /// beginning (`beginnings`, in batches of its bound).
@@ -646,11 +648,14 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 return Err(Error::Invalid(Why::new("work.team_not_finished", format!("{row}: the team of intent {id} has not finished")).with("row", row.id).with("intent", &id)));
             };
             team.handoff.as_ref().ok_or_else(|| broken(format!("a finished team of intent {id} without a handoff")))?;
-            if let Some(a) = self.others.agents_of(view, id)?.iter().find(|a| !a.closed()) {
+            let agents = self.others.agents_of(view, id)?;
+            if let Some(a) = agents.iter().find(|a| !a.closed()) {
                 return Err(Error::Invalid(Why::new("work.agent_not_closed", format!("{row}: agent {} of the intent is not closed", a.agent.id)).with("row", row.id).with("agent", &a.agent.id)));
             }
-            if self.others.pending_approval(view, id)? {
-                return Err(Error::Invalid(Why::new("work.approval_pending", format!("{row}: an approval of the intent's agents is pending")).with("row", row.id)));
+            for a in &agents {
+                if self.others.pending_approval(view, &a.agent.id)? {
+                    return Err(Error::Invalid(Why::new("work.approval_pending", format!("{row}: an approval of the intent's agents is pending")).with("row", row.id)));
+                }
             }
             intent.state = IntentState::Done;
             intent.close_note = note.map(str::to_string);
@@ -663,7 +668,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
     /// T1 `team finish --handoff-file` (README 5.2): the teamlead; the team working; every
     /// task delivered, dropped or answered; every line closed or dropped; no approval of its
-    /// agents pending; every worker closed (a launch under way counts as a live worker);
+    /// agents awaiting the user; every worker closed (a launch under way counts as a live worker);
     /// every merge request with a result or withdrawn; a handoff. Writes the handoff in the
     /// intent's channel to the manager and finishes the team, in one unit. Returns the
     /// handoff.
@@ -683,10 +688,13 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if let Some(l) = self.b.open_line(O, view, id)? {
                 return Err(Error::Invalid(format!("{row}: line {} is open", l.no).into()));
             }
-            if self.others.pending_approval(view, id)? {
-                return Err(Error::Invalid(format!("{row}: an approval of the team's agents is pending").into()));
+            let agents = self.others.agents_of(view, id)?;
+            for a in &agents {
+                if self.others.unanswered_approval(view, &a.agent.id)? {
+                    return Err(Error::Invalid(format!("{row}: a pending approval of the team's agents awaits the user's answer").into()));
+                }
             }
-            if let Some(a) = self.others.agents_of(view, id)?.iter().find(|a| a.agent.role == Role::Worker && !a.closed()) {
+            if let Some(a) = agents.iter().find(|a| a.agent.role == Role::Worker && !a.closed()) {
                 return Err(Error::Invalid(format!("{row}: worker {} is not closed ({:?})", a.agent.id, a.life).into()));
             }
             if merges::unsettled(self.b, view, id)? {
