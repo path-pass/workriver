@@ -72,7 +72,12 @@ const en = {
     machine: 'Machine',
     pickMachine: 'Pick a machine',
   },
-  w1: { title: 'Add a project', submit: 'Add' },
+  w1: {
+    title: 'Add a project',
+    submit: 'Add',
+    noHarness: 'No harness to pick yet: add one first under Machines → Add harness.',
+    ready: "Add starts the project's manager on this machine. Repositories can be added later.",
+  },
   w3: {
     add: 'Add',
     addTitle: 'Add a repository',

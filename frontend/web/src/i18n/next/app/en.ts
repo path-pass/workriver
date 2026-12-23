@@ -14,9 +14,8 @@ const en = {
   views: { flow: 'Flow', code: 'Code', agents: 'Agents', merges: 'Merges', todos: 'To-dos', manager: 'Manager' },
   first: {
     title: 'Add your first project',
-    lead: 'A project holds its repositories, its manager and its intents. Add one here or from the command line.',
+    lead: "A project holds its repositories, its manager and its intents. With no harness yet, first open Machines and choose Add harness on this machine's card.",
     add: 'Add a project',
-    command: 'Or, from your terminal:',
   },
   project: 'project',
   on: 'on {{machine}}',

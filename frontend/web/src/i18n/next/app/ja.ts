@@ -16,9 +16,8 @@ const ja: OneForm<typeof en> = {
   views: { flow: 'フロー', code: 'コード', agents: 'Agents', merges: 'マージ', todos: 'ToDo', manager: 'Manager' },
   first: {
     title: '最初のプロジェクトを追加',
-    lead: 'プロジェクトはリポジトリ、manager、intent をまとめます。ここかコマンドラインで追加します。',
+    lead: 'プロジェクトはリポジトリ、manager、intent をまとめます。harness がまだなければ、先に「マシン」を開き、このマシンのカードで「ハーネスを追加」を選びます。',
     add: 'プロジェクトを追加',
-    command: 'またはターミナルで：',
   },
   project: 'プロジェクト',
   on: '{{machine}} 上',

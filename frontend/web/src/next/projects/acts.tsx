@@ -43,6 +43,7 @@ export function AddProject({ open, onOpenChange }: { open: boolean; onOpenChange
       open={open}
       onOpenChange={onOpenChange}
       title={t('w1.title')}
+      ask={machines.data === undefined ? undefined : hs.length === 0 ? t('w1.noHarness') : t('w1.ready')}
       submit={t('w1.submit')}
       disabled={!title.trim() || !manager.harness || !lead.harness}
       onSubmit={async () => {

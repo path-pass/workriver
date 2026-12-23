@@ -71,7 +71,12 @@ const ja: OneForm<typeof en> = {
     machine: 'マシン',
     pickMachine: 'マシンを選択',
   },
-  w1: { title: 'プロジェクトを追加', submit: '追加' },
+  w1: {
+    title: 'プロジェクトを追加',
+    submit: '追加',
+    noHarness: '選べる harness がまだありません。先に「マシン」→「ハーネスを追加」で追加してください。',
+    ready: '「追加」でこのマシン上にプロジェクトの manager が起動します。リポジトリは後から追加できます。',
+  },
   w3: {
     add: '追加',
     addTitle: 'リポジトリを追加',

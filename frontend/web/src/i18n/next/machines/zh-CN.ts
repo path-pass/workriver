@@ -35,7 +35,7 @@ const zhCN: OneForm<typeof en> = {
     no_version: '无法识别版本，请检查路径。',
   },
   harnesses: 'Harness',
-  noHarness: '这台机器上没有找到 harness。',
+  noHarness: '还没有添加 harness。',
   col: { harness: 'harness', version: '可执行文件与版本', test: '行为测试', quota: '额度', signIn: '登录' },
   noVersion: '版本不明',
   notInstalled: '未安装',

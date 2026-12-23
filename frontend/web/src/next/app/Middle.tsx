@@ -10,7 +10,6 @@ import { contentLang } from '@/i18n'
 import { remember } from '@/lib/storage'
 import { keptText } from './kept'
 import { Button } from '@/ui/primitives/button'
-import { Steps } from '@/ui/Steps'
 import * as calls from '../api/calls'
 import { useLive } from '../api/useLive'
 import { AgentsView } from '../agents/View'
@@ -114,7 +113,6 @@ function Home() {
       <div>
         <Button onClick={() => setAdding(true)}>{t('first.add')}</Button>
       </div>
-      <Steps steps={[{ text: t('first.command'), command: 'workriver project add "<title>"' }]} />
       {adding && <AddProject open onOpenChange={o => !o && setAdding(false)} />}
     </div>
   )
