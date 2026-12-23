@@ -73,9 +73,10 @@ pub fn free_port() -> u16 {
 /// (seen: under the rule each command failed to open, "recorded sandbox violation ...
 /// operation_not_permitted"); the run's environment then points every proxy variable at a
 /// closed port, as the Codex tests start it (`codex/client.rs`). On a Linux machine that
-/// holds the rule (its firewall and proxy, seen once): as it is. Refused anywhere else.
+/// holds the rule (its firewall and proxy, seen once): as it is. The whole path has
+/// direct networking with instance metadata blocked by root. Refused anywhere else.
 pub(super) fn command(next: &Path, codex: bool) -> Command {
-    if cfg!(target_os = "macos") && codex {
+    if crate::direct_path() || (cfg!(target_os = "macos") && codex) {
         return Command::new(next);
     }
     let (_, home) = crate::shim::account();

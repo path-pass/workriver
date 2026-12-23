@@ -1,5 +1,5 @@
 """Root's part of the CLI round. Only the kernel supplies the machine port."""
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import subprocess
 import sys
@@ -121,9 +121,10 @@ def run():
                ACCEPT_ROOT=str(rig), ACCEPT_PAGE_PORT="47900", ACCEPT_STAND_PORT="47901",
                ACCEPT=mode, ACCEPT_HARNESS=harness, ACCEPT_BIN=binary, ACCEPT_MODEL=model,
                ACCEPT_CASES=cases, ACCEPT_RUN_ID=run_id, ACCEPT_OUT=str(rig / "out"),
-               ACCEPT_PATH=str(root / "node/bin"), ACCEPT_PRODUCT=str(root / "bin/workriver"),
-               CLAUDE_MACHINE_RULE="1", HTTPS_PROXY="http://127.0.0.1:8899",
-               NO_PROXY="127.0.0.1,localhost")
+               ACCEPT_PATH=str(root / "node/bin"), ACCEPT_PRODUCT=str(root / "bin/workriver"))
+    direct = cases == "cli_path"
+    if not direct:
+        env.update(CLAUDE_MACHINE_RULE="1", HTTPS_PROXY="http://127.0.0.1:8899", NO_PROXY="127.0.0.1,localhost")
     opts = dict(user=user.pw_uid, group=user.pw_gid, extra_groups=[], cwd=rig,
                 stdin=subprocess.DEVNULL, env=env)
     exe = root / "bin/accept_real"
@@ -142,8 +143,8 @@ def run():
         machine = subprocess.Popen([exe, "machine"], **opts)
         try:
             port = listening(machine, user.pw_uid, before)
-            with opened(user.pw_uid, port):
-                if not 47900 <= port <= 47999:
+            with nullcontext() if direct else opened(user.pw_uid, port):
+                if not direct and not 47900 <= port <= 47999:
                     control = 47898 if port == 47899 else 47899
                     subprocess.run(["bash", root / "machine/check.sh", rt, mode, harness, proxy_host, str(control)], check=True)
                 if machine.poll() is not None:

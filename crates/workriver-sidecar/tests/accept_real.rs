@@ -189,6 +189,13 @@ fn environment(run: &Path, harness: Harness, live: bool) -> (Vec<(String, String
     (env, data, codex_home, config, tmp)
 }
 
+// For this round root checked only the metadata block. Neither the
+// proxy nor the no-DNS probe belongs to a directly connected machine.
+fn direct_path() -> bool {
+    cfg!(target_os = "linux") && std::env::args().nth(1).is_some()
+        && std::env::var("ACCEPT_CASES").as_deref() == Ok("cli_path")
+}
+
 fn main() {
     if matches!(std::env::args().nth(1).as_deref(), Some("app-server" | "-p")) && std::env::var_os("WORKRIVER_AGENT").is_some() {
         return lead::run();
@@ -212,7 +219,7 @@ fn main() {
     };
     let bin = absolute("ACCEPT_BIN");
     // The rule first, before anything runs a binary: seen on Linux, sandbox-exec on macOS.
-    if cfg!(target_os = "linux") && !claude::home::machine_rule() {
+    if cfg!(target_os = "linux") && !direct_path() && !claude::home::machine_rule() {
         broken("this Linux machine does not hold the rule (CLAUDE_MACHINE_RULE=1, set by the run script after it set the rule up)");
     }
 

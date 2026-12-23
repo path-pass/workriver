@@ -107,7 +107,7 @@ eval "$source_text"
     assert!(output.status.success(), "{output:?}");
     let actions = fs::read_to_string(dir.join("actions")).unwrap();
     assert!(
-        actions.contains("run.sh dry codex cli_path") && !actions.contains("claude"),
+        actions.contains("setup.sh path") && actions.contains("run.sh dry codex cli_path") && !actions.contains("claude"),
         "{actions}"
     );
     assert!(!dir.join(format!("{stem}.proved")).exists());
@@ -123,10 +123,48 @@ fn a_container_queries_no_instance_identity() {
                 "-c",
                 &format!("curl() {{ echo called >&2; }}\nimds() {{{function}\n}}\nimds identity"),
             ])
-            .env("ACCEPT_PROXY_HOST", if container { "registry.npmjs.org" } else { "" })
+            .env("ACCEPT_CONTAINER", if container { "1" } else { "" })
             .output()
             .unwrap();
         assert!(out.status.success());
         assert_eq!(out.stderr.is_empty(), container);
     }
+}
+
+#[test]
+fn direct_setup_blocks_only_instance_metadata_for_the_rig_user() {
+    let script = include_str!("accept/machine/setup.sh");
+    let rules = script
+        .split_once("step \"the rule\"")
+        .unwrap()
+        .1
+        .split_once("\nstep ")
+        .unwrap()
+        .0;
+    let out = std::process::Command::new("/bin/bash")
+        .args([
+            "-euc",
+            &format!(
+                r#"
+id() {{ echo 123; }}
+iptables() {{ echo "v4 $*"; }}
+ip6tables() {{ echo "v6 $*"; }}
+{rules}
+"#
+            ),
+            "setup",
+            "path",
+        ])
+        .env_clear()
+        .env("PATH", "/nonexistent")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        concat!(
+            "v4 -I OUTPUT -m owner --uid-owner 123 -d 169.254.169.254 -j REJECT\n",
+            "v6 -I OUTPUT -m owner --uid-owner 123 -d fd00:ec2::254 -j REJECT\n"
+        )
+    );
 }

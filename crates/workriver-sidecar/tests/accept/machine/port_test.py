@@ -29,6 +29,24 @@ with patch.dict(os.environ, ACCEPT_COMPACT_LIMIT="3", ACCEPT_PREPARE_MAX="2"), \
     assert machine.kwargs["env"]["AWS_BEARER_TOKEN_BEDROCK"] == "sample"
     assert "AWS_BEARER_TOKEN_BEDROCK" not in driver.kwargs["env"]
 
+# The whole path neither uses the proxy nor opens a listener exception.
+with patch.object(sys, "argv", ["run", "/tmp", "dry", "codex", "bin", "model", "cli_path", "run", "", ""]), \
+        patch("pwd.getpwnam"), patch("signal.signal"), patch.object(port, "prepared", return_value=nullcontext(None)), \
+        patch.object(port, "listeners"), patch.object(port, "listening", return_value=43210), \
+        patch.object(port, "opened") as opened, patch.object(subprocess, "run") as check, patch.object(subprocess, "Popen") as launch:
+    launch.side_effect = [Mock(**{"poll.return_value":None}), InterruptedError("drive")]
+    try:
+        port.run()
+    except InterruptedError as err:
+        assert str(err) == "drive"
+    machine, driver = launch.call_args_list
+    for call in (machine, driver):
+        assert "CLAUDE_MACHINE_RULE" not in call.kwargs["env"]
+        assert not any(k.lower().endswith("_proxy") for k in call.kwargs["env"])
+    opened.assert_not_called()
+    check.assert_not_called()
+
+
 def row(number, inode, uid=123, state="0A"):
     return f"0: 0100007F:{number:04X} 00000000:0000 {state} 0:0 0:0 0 {uid} 0 {inode}\n"
 

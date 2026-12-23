@@ -5,13 +5,15 @@
 #   bash /opt/accept/machine/setup.sh
 #
 # What it does, and nothing more:
+# With the argument path, use a fresh machine with ordinary networking.
+# Only instance metadata is off limits to the rig user. Otherwise:
 # - three users: `wrrig` runs the rig and the harnesses (no sudo, no group of root's); `wrproxy`
 #   runs the proxy; `wrbroker` runs the Claude half's key broker (broker.py, which run.sh starts
 #   for a live Claude run only: accept-ec2.md section 2.2);
 # - everything of the run under /opt/accept (the bundle's binaries; Node, the two harnesses at
 #   their pinned versions, and a Python venv with boto3 and AWS's token generator, all there;
 #   nothing installed system-wide but the distribution's python3-venv, curl, iptables, xz, procps
-#   and bubblewrap);
+#   Git and bubblewrap);
 # - the rule (iptables and ip6tables, by user): `wrrig` reaches its loopback on the rig's port
 #   range (RIG_PORTS), the proxy's port and the broker's alone: no other local service, no name
 #   lookup, no metadata service, no address outside; `wrproxy` and `wrbroker` each reach port 443
@@ -72,8 +74,10 @@ id wrrig >/dev/null 2>&1 || useradd --create-home --shell /bin/bash wrrig
 if id -nG wrrig | tr ' ' '\n' | grep -qxE 'sudo|admin|root|wheel'; then
   echo "setup: wrrig is in a privileged group" >&2; exit 2
 fi
-id wrproxy >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin wrproxy
-id wrbroker >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin wrbroker
+if [ "${1:-}" != path ]; then
+  id wrproxy >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin wrproxy
+  id wrbroker >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin wrbroker
+fi
 
 step "node $NODE_VERSION"
 if [ ! -x "$ROOT/node/bin/node" ]; then
@@ -114,8 +118,31 @@ for f in /etc/cron.deny /etc/at.deny; do
   grep -qx wrrig "$f" 2>/dev/null || echo wrrig >> "$f"
 done
 
+step "user namespaces for the harness's own sandbox"
+# Codex runs each command in its sandbox (bubblewrap), which needs an unprivileged user
+# namespace; Ubuntu 24.04 refuses one to unconfined programs by default
+# (kernel.apparmor_restrict_unprivileged_userns=1). On this throwaway machine the restriction is
+# lifted, then checked as the rig's user.
+if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+  sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+fi
+runuser -u wrrig -- unshare --user --map-root-user true \
+  || { echo "setup: wrrig cannot make a user namespace: Codex's sandbox would fail every command" >&2; exit 2; }
+# Codex "uses the first bwrap executable it finds on PATH" and otherwise falls back to its bundled
+# helper (developers.openai.com/codex/concepts/sandboxing, Prerequisites): the distribution's.
+[ "$(command -v bwrap)" = /usr/bin/bwrap ] || { echo "setup: bwrap is not the distribution's /usr/bin/bwrap" >&2; exit 2; }
+runuser -u wrrig -- bwrap --ro-bind / / --unshare-net --dev /dev --proc /proc true \
+  || { echo "setup: wrrig cannot run bwrap: Codex's sandbox would fail every command" >&2; exit 2; }
+
 step "the rule"
 uid_rig=$(id -u wrrig)
+if [ "${1:-}" = path ]; then
+  # The instance role can read the secret store. Its credentials must stay
+  # beyond the reach of every harness, including over IPv6.
+  iptables -I OUTPUT -m owner --uid-owner "$uid_rig" -d 169.254.169.254 -j REJECT
+  ip6tables -I OUTPUT -m owner --uid-owner "$uid_rig" -d fd00:ec2::254 -j REJECT
+  exit 0
+fi
 uid_proxy=$(id -u wrproxy)
 uid_broker=$(id -u wrbroker)
 for t in iptables ip6tables; do
@@ -143,22 +170,6 @@ for t in iptables ip6tables; do
   $t -A ACCEPT_RULE -m owner --uid-owner "$uid_broker" -p tcp --dport 443 -j RETURN
   $t -A ACCEPT_RULE -m owner --uid-owner "$uid_broker" -j REJECT
 done
-
-step "user namespaces for the harness's own sandbox"
-# Codex runs each command in its sandbox (bubblewrap), which needs an unprivileged user
-# namespace; Ubuntu 24.04 refuses one to unconfined programs by default
-# (kernel.apparmor_restrict_unprivileged_userns=1). On this throwaway machine the restriction is
-# lifted, then checked as the rig's user.
-if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
-  sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
-fi
-runuser -u wrrig -- unshare --user --map-root-user true \
-  || { echo "setup: wrrig cannot make a user namespace: Codex's sandbox would fail every command" >&2; exit 2; }
-# Codex "uses the first bwrap executable it finds on PATH" and otherwise falls back to its bundled
-# helper (developers.openai.com/codex/concepts/sandboxing, Prerequisites): the distribution's.
-[ "$(command -v bwrap)" = /usr/bin/bwrap ] || { echo "setup: bwrap is not the distribution's /usr/bin/bwrap" >&2; exit 2; }
-runuser -u wrrig -- bwrap --ro-bind / / --unshare-net --dev /dev --proc /proc true \
-  || { echo "setup: wrrig cannot run bwrap: Codex's sandbox would fail every command" >&2; exit 2; }
 
 step "name lookups only through packets the rule sees (the resolver $RESOLVER)"
 # systemd-resolved answers over Unix sockets and the system bus, which no packet rule stops: it

@@ -121,12 +121,19 @@ fi
 [ -z "$left" ] || { echo "run: the rig's user left something to run after its step:$left" >&2; exit 2; }
 
 fail_rule() { echo "run: the rule does not hold: $*" >&2; exit 5; }
-bash "$ROOT/machine/check.sh" "$RT" "$mode" "$harness" "$MANTLE" "$CONTROL_PORT"
+if [ "$cases" = cli_path ]; then
+  [ "$mode" = dry ] || { echo "run: only the rehearsal is built" >&2; exit 6; }
+  uid_rig=$(id -u wrrig)
+  iptables -C OUTPUT -m owner --uid-owner "$uid_rig" -d 169.254.169.254 -j REJECT
+  ip6tables -C OUTPUT -m owner --uid-owner "$uid_rig" -d fd00:ec2::254 -j REJECT
+else
+  bash "$ROOT/machine/check.sh" "$RT" "$mode" "$harness" "$MANTLE" "$CONTROL_PORT"
+fi
 
 # What root knows by value, for the evidence's scan: the machine's ids (IMDSv2, root only).
 imds() {
   # The container proof has no instance identity.
-  [ -z "${ACCEPT_PROXY_HOST:-}" ] || return 0
+  [ -z "${ACCEPT_CONTAINER:-}" ] || return 0
   local t
   t=$(curl -s --max-time 2 -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token) || return 0
   curl -s --max-time 2 -H "X-aws-ec2-metadata-token: $t" "http://169.254.169.254/latest/$1" || true

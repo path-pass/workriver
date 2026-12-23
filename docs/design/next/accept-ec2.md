@@ -683,6 +683,16 @@ refusal. Only when all controls pass does it write the digest it proved
 `create`. **This proof starts the real Codex and Claude Code CLIs** in the container (installed
 by `setup.sh`; dry, against the stand-ins: no key, no account, no model).
 
+`container.sh BUNDLE_DIR arm64 path-codex` rehearses one team in a fresh
+container. It runs `setup.sh path` and `run.sh dry codex cli_path`. All four
+roles use Codex with a local scripted model. The user asked for a direct API
+connection for Claude Code. For the whole path the manager chose ordinary
+DNS and outbound access for both harnesses. No broker, CONNECT proxy, host
+list, resolver change or listener exception applies here. Root blocks the
+rig user's access to instance metadata over IPv4 and IPv6, since the role
+can read the secret store. The rehearsal checks those rules. It issues no
+certificate for `create` and enables no paid run.
+
 `bundle signin` (`container.sh BUNDLE_DIR arm64 signin`) is the signin mode's proof, for a
 manager who starts no real CLI locally: the same bundle unpacked in the same container, python3
 and openssl installed from Ubuntu's archive, then the bundle's own `signin_test.py` (the driver

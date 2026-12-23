@@ -60,16 +60,18 @@ docker run --rm --platform "linux/$arch" --cap-add NET_ADMIN --security-opt secc
   "$image" bash -euo pipefail -c '
     echo "$SHA  /bundle/$B" | sha256sum -c - >/dev/null
     tar -xzf "/bundle/$B" -C /opt
-    export ACCEPT_PROXY_HOST=registry.npmjs.org
-    # No VPC here: the container'"'"'s own resolver stands in for it.
-    ACCEPT_RESOLVER=$(awk '"'"'/^nameserver/ {print $2; exit}'"'"' /etc/resolv.conf); export ACCEPT_RESOLVER
-    bash /opt/accept/machine/setup.sh
+    export ACCEPT_CONTAINER=1
     if [[ "$PROOF" == path-* ]]; then
+      bash /opt/accept/machine/setup.sh path
       h=${PROOF#path-}
       ACCEPT_RUN_ID="container-$PROOF" bash /opt/accept/machine/run.sh dry "$h" cli_path | tee path.log
       grep -qx "run: verdict cli_path PASS" path.log
       exit 0
     fi
+    export ACCEPT_PROXY_HOST=registry.npmjs.org
+    # No VPC here: the container'"'"'s own resolver stands in for it.
+    ACCEPT_RESOLVER=$(awk '"'"'/^nameserver/ {print $2; exit}'"'"' /etc/resolv.conf); export ACCEPT_RESOLVER
+    bash /opt/accept/machine/setup.sh
     code=0
     for h in codex claude; do
       for cases in "" cli_dry cli_faults cli_refused; do
