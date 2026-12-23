@@ -694,6 +694,15 @@ rig user's access to instance metadata over IPv4 and IPv6, since the role
 can read the secret store. The rehearsal checks those rules. It issues no
 certificate for `create`. The earlier rounds keep their original network.
 
+With the local model and ordinary settings Claude Code 2.1.354 refused both
+initial commands with "Classifier unavailable" and sent no approval request.
+The manager decided to use temporary `ask` rules made from the script for
+this rehearsal alone. The driver checks the full request against an issued
+command, answers through the page API and checks the answer receipt on the
+card. This exercises approval delivery, leaving the automatic check untested.
+There is no `allow` rule. A live run gets neither kind of rule. Without a
+scripted command to verify, the driver stops on an approval and reports it.
+
 For `live claude cli_path` root reads the same secret with the instance role.
 The key travels by pipe to the launcher, which adds `ANTHROPIC_API_KEY`
 only to the machine service's environment. All four Claude processes inherit

@@ -454,3 +454,28 @@ fn the_path_sets_the_default_model_even_for_a_worker_started_without_one() {
     let settings:serde_json::Value=serde_json::from_slice(&fs::read(root.path().join("settings.json")).unwrap()).unwrap();
     assert_eq!(settings["model"],"claude-haiku-5-5");
 }
+
+#[allow(dead_code)]
+#[path="accept/path_script.rs"]
+mod path_script;
+
+#[test]
+fn only_the_claude_stand_in_asks_for_the_script_actions() {
+    let root=tempfile::tempdir().unwrap();
+    for live in [true,false] {
+        let line=product::claude_settings("claude",live,false,Some("claude-haiku-5-5"),Some(root.path())).unwrap();
+        let settings:serde_json::Value=serde_json::from_slice(&fs::read(root.path().join("settings.json")).unwrap()).unwrap();
+        if live {
+            assert_eq!(settings,serde_json::json!({"model":"claude-haiku-5-5"}));
+        } else {
+            let rules=&settings["permissions"];
+            assert!(rules.get("allow").is_none());
+            let ask=rules["ask"].as_array().expect("expected ask rules for the scripted calls");
+            for action in ["Bash(workriver brief)","Bash(workriver task start *)","Bash(git rev-parse HEAD)","Bash(echo blue >> notes.txt)"] {
+                assert!(ask.iter().any(|s|s==action),"{action} missing");
+            }
+            assert!(!ask.iter().any(|s|matches!(s.as_str(), Some("Bash"|"Bash(*)"|"Bash(workriver *)"|"Bash(git *)"))));
+            assert!(line.contains("ask") && line.contains("automatic check"));
+        }
+    }
+}

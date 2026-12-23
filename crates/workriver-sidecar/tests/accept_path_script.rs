@@ -4,6 +4,12 @@ mod path_script;
 
 #[test]
 fn the_team_uses_receipts_and_the_original_thread() {
+    let rules = path_script::ask(std::path::Path::new("/run/test"));
+    assert!(
+        rules
+            .iter()
+            .any(|s| s == "Bash(git -C /run/test/notes worktree add -b feat/blue /run/test/blue main)")
+    );
     for harness in ["codex", "claude"] {
         let mut s = path_script::Script::new(harness, "/run/test", "machine", "repo");
         let mut turn = |id: &str, about: &str, to: &str, text: &str| {

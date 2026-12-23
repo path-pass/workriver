@@ -42,9 +42,18 @@ pub fn claude_settings(harness: &str, live: bool, refused: bool, path_model: Opt
     }
     if let Some(model) = path_model {
         if let Some(config) = machine_config {
-            fs::write(config.join("settings.json"), serde_json::json!({"model":model}).to_string()).unwrap();
+            let mut settings = serde_json::json!({"model":model});
+            if !live {
+                let ask = crate::path_script::ask(config.parent().unwrap());
+                settings["permissions"] = serde_json::json!({"ask":ask});
+            }
+            fs::write(config.join("settings.json"), settings.to_string()).unwrap();
         }
-        return Some("The path sets the default model for every member of the team.");
+        return Some(if live {
+            "The path sets the default model for every member of the team."
+        } else {
+            "The rehearsal uses ask rules for the scripted commands. It tests the driver, verdict and Claude adapter approval cards, not the automatic check."
+        });
     }
     if let Some(config) = machine_config {
         let allow = ["Bash(workriver brief)", "Bash(workriver chat post:*)"];
