@@ -1,17 +1,17 @@
 # The acceptance machine on EC2: runbook
 
 For the manager, who alone creates and destroys these resources and starts any paid run. The
-cases and the rig are in [accept.md](accept.md). Every AWS call of a run is in one script,
+cases and the rig are in [accept.md](accept.md). Every AWS call the manager makes for a run is in one script,
 `crates/workriver-sidecar/tests/accept/machine/ec2.sh`, run step by step (section 4): no
 command is typed by hand. Everything it makes carries one tag, `wr-accept=<run>`, and is
 recorded in a manifest as it is made; it destroys from the manifest, after checking the tag.
 
 A run has one mode, given to `create`: **the Codex half** (Codex on Bedrock Mantle, which needs
 no secret; run, section 3.1 of accept.md), **the Claude half** (Claude Code on Anthropic's API
-through the key broker of section 2.2: built, not yet run), or **signin** (what the Claude CLI
+through the key broker of section 2.2: built, not yet run), **path-codex** and **path-claude** (one whole path each, direct network, section 4.2), or **signin** (what the Claude CLI
 does when its subscription sign-in expires and comes back, measured offline against a local
 fixture with made-up logins: no key, no secret, no model; section 9: run on 2026-12-13 (2.1.340, 2.1.346) and 2026-12-22 (2.1.354, 2.1.346): accept.md, pin item 3).
-Section 4 is the Codex half's run, 4.1 the Claude half's, 9.2 signin's.
+Section 4 is the Codex half's run, 4.1 the Claude half's, 4.2 the two whole paths, 9.2 signin's.
 `setup.sh` pins Codex 0.179.0 and Claude Code 2.1.354. First follow
 [Before the next cloud run on these pins](accept.md#before-the-next-cloud-run-on-these-pins).
 **Build** (section 10) runs a local commit without a bundle. Its instance, disk, lifetime,
@@ -240,7 +240,9 @@ alone), and the proxy does not open `api.anthropic.com`.
 
 So: about $0.07 plus three hours of `t4g.small`. A first batch is cents.
 
-### 2.4 The way out
+### 2.4 The way out for the earlier rounds
+
+For the two whole paths see section 7. Neither uses this network.
 
 The rig's user `wrrig` reaches its loopback on the rig's ports (47900 to 47999: the daemon and a
 dry run's stand-ins, `ACCEPT_PORTS`), the proxy's port (8899) and the key broker's (8898, section
@@ -319,6 +321,8 @@ fails `setup` with the instance never online, no cost but the instance's minutes
 
 ## 3. What root does on the machine
 
+This section describes the earlier rounds. For the whole path see sections 4.2 and 7.
+
 - `setup` (ec2.sh) fetches the bundle with the role (`s3:GetObject` on the one object), checks
   its SHA-256 against the one `bundle` wrote (`sha256sum -c`) before unpacking it, and runs
   `setup.sh`. Besides the users, the harnesses, the rule and the proxy, it installs the
@@ -394,12 +398,11 @@ What each part does, and refuses:
   Cancelled, TimedOut), with a deadline (the step's time and five minutes; past it, the command
   is cancelled). Its id is recorded (`command=` in `$W/steps/STEP.rec`) before polling, then its
   status, exit code and verdicts; its output is kept (`$W/steps/STEP.out`). If the script dies
-  while polling, the result is read by hand by that id
-  (`aws ssm get-command-invocation --command-id ID --instance-id INSTANCE`); nothing reconciles
-  it.
+  while polling, the recorded id remains. The result is unknown and the paid step stays spent.
 - **Nothing free-form is taken from the machine's output.** A verdict line must be
   `run: verdict CASE WORD` for an asked case, once, with one of `PASS`, `FAIL`, `NOT_TRIGGERED`,
-  `STOPPED`. An evidence line must name the archive derived from the run and the step, with a
+  `STOPPED`. For `cli_path` the only verdicts are `PASS`, `FAIL` and `INVALID`.
+  An evidence line must name the archive derived from the run and the step, with a
   digest of 64 hex digits. Any other line of these two kinds marks the step broken
   (`broken=` in its record): it neither passes nor ends, and no later step runs on it. No value
   from the output reaches a command or a local path; `collect` and `open` take a known step only.
@@ -465,9 +468,79 @@ most 193 forwarded in all (31 + 31 + 131), each carrying Claude Code's system pr
 (about 20 k input tokens, mostly a cache hit after the first: accept.md section 2), and the
 machine's lifetime.
 
+### 4.2 One whole path per harness
+
+The user chose a single happy path before a large merge or release, once
+per harness before cutover. The manager runs the two separately. Use a
+fresh scratch folder for each. For Claude the user provides the secret
+of section 4.1. The user chose direct API access. Section 7 describes
+the machine environment, approvals and evidence for this path.
+
+Run one command at a time. Stop on an error. Read the step record and
+the checked archive before going on. The shell command can succeed
+when the verdict is FAIL or INVALID.
+
+```bash
+E=crates/workriver-sidecar/tests/accept/machine/ec2.sh
+W=$(mktemp -d)
+bash "$E" "$W" bundle
+ACCEPT_INSTANCE_TYPE=t4g.medium bash "$E" "$W" create path-claude
+bash "$E" "$W" run setup
+bash "$E" "$W" run rehearse
+bash "$E" "$W" open rehearse
+bash "$E" "$W" status
+```
+
+- `bundle` builds the committed tree locally and requires the full
+  container proof of section 7. No cloud resources yet.
+- `create` makes section 1's resources, including a 4 GiB instance to
+  run the four roles, its 16 GiB disk and public address, the bucket,
+  role, instance profile and security group. It describes the secret
+  for its exact ARN. Budget up to three hours at the us-east-1 on-demand
+  rate for one `t4g.medium`, plus disk, address, storage and requests.
+  Charges start with the resources and continue while they exist.
+- `setup` fetches and checks the bundle and runs `setup.sh path`.
+  `rehearse` runs `run.sh dry claude cli_path` on that machine.
+  Neither reads the model key or spends model tokens. `open` extracts
+  local evidence. `status` reads the run state and checks the account
+  and role.
+
+Only after a collected PASS and the user's approval for the paid run:
+
+```bash
+bash "$E" "$W" run live
+bash "$E" "$W" open live
+```
+
+`live` sends `run.sh live claude cli_path` once. Root reads the secret
+once with the machine role. Claude Code uses `claude-haiku-5-5` at the
+provider's token rates. There is no request or money cap here. The
+SSM execution budgets for setup, rehearsal and live are 25, 40 and 60
+minutes. Each step must fit before shutdown with five minutes to spare.
+On a model failure report the result to the user. Do not change models.
+
+For Codex use `create path-codex` in its own run. The same steps send
+`run.sh dry codex cli_path` and `run.sh live codex cli_path`. The role
+is section 2.1's, with a short-term key and no secret. Mantle charges
+for real inference including any automatic reviews.
+
+After success, failure or interruption, clean up and check the result:
+
+```bash
+bash "$E" "$W" destroy
+bash "$E" "$W" verify
+```
+
+If an archive receipt exists but transfer failed, use
+`bash "$E" "$W" collect STEP` before destroy. If polling was interrupted,
+keep the recorded command id and report the missing result. Never
+repeat live. Destroy removes the role policy first. It cannot revoke
+an Anthropic key already read. Verify checks for remaining resources.
+Keep the manifest and collected evidence until verification succeeds.
+
 ## 5. Create, destroy, verify
 
-- **Create** in the three bundle modes requires the bundle's proof (`accept-bundle-arm64.proved`, written by
+- **Create** in all five bundle modes requires the bundle's proof (`accept-bundle-arm64.proved`, written by
   `container.sh` only when both dry runs passed, holding the digest it proved, which must be the
   bundle's; for `create signin` also `accept-bundle-arm64.proved-signin`, the signin mode's own
   proof, section 7, which the other modes refuse); a bundle left by a failed proof is refused,
@@ -485,7 +558,7 @@ machine's lifetime.
   chose the same tag checks for all modes, at create and before deletion. Between them the
   script uses the recorded instance id and supplies the expected bucket owner on transfers.
 - **Destroy** first removes the role's inline policy (the role must carry the run's tag), before
-  anything that can stop it: that is what ends the key's use (section 2.1). Then it refuses
+  anything that can stop it: that is what ends the key's use (section 2.1, Bedrock only). Then it refuses
   while an archive is not collected (`ACCEPT_DESTROY_UNCOLLECTED=1` gives it up; with the policy
   gone the archive can no longer be uploaded). It works from the manifest and checks the tag
   before each deletion: a thing without `wr-accept=<run>` is not touched (the script stops and
@@ -513,9 +586,9 @@ region, account or name, under a KMS key of its own, or missing.
 ## 6. Not touched
 
 - Anything without the tag `wr-accept=<run>`: other instances, groups, roles, buckets.
-- No secret but the Claude half's one (`workriver/accept/anthropic-key`): its value is read on
+- Only the two Claude modes use the secret (`workriver/accept/anthropic-key`): its value is read on
   the machine by root, never by `ec2.sh`, and no secret is made, changed or deleted. The Codex
-  half and the signin mode read none.
+  modes and the signin mode read none.
 - The default VPC, its subnets and routes; no other region; no key pair; no account setting;
   no Bedrock model access or quota setting (if the first prompt is refused for access, that is
   the user's decision, not the run's).

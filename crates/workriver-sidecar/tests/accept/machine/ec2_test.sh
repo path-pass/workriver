@@ -39,6 +39,70 @@ bundle() {  # a bundle of made-up bytes, where `bundle` would put one
   esac
 }
 
+# The whole path uses the same proof and role, with its own setup and steps.
+whole_path() (
+  h=$1 result=$2
+  W=$t/path-$h-$result
+  export FAKE_AWS_STATE=$W.json FAKE_AWS_LOG=$W.log
+  bundle "$W" signin
+  refused "has not passed its proof" "$W" create "path-$h"
+  bundle "$W"
+  ec2 "$W" create "path-$h" >/dev/null
+  run=$(sed -n 's/^run=//p' "$W/manifest")
+  if [ "$h" = claude ]; then
+    grep -q '^secretsmanager describe-secret ' "$W.log" || fail "no secret description"
+    grep -q 'secretsmanager:GetSecretValue' "$W.log" || fail "no key in the role"
+    if grep -q 'bedrock-mantle:' "$W.log"; then fail "Bedrock on the Claude role"; fi
+  else
+    grep -q 'bedrock-mantle:CreateInference' "$W.log" || fail "no inference grant"
+    if grep -q secretsmanager "$W.log"; then fail "Codex touched the secret"; fi
+  fi
+  refused "no step" "$W" run paid-1
+  refused "may not run" "$W" run rehearse
+  ec2 "$W" run setup >/dev/null
+  refused "may not run" "$W" run live
+  grep -F -- "--comment wr-accept $run setup " "$W.log" | grep -Fq '"bash /opt/accept/machine/setup.sh path"' || fail "wrong setup"
+  steps="rehearse live"
+  if [ "$result" = FAIL ]; then steps=rehearse; fi
+  for step in $steps; do
+    mode=dry verdict=PASS
+    if [ "$step" = live ]; then mode=live; verdict=$result; fi
+    if [ "$result" = FAIL ]; then verdict=FAIL; fi
+    if [ "$verdict" = interrupt ]; then
+      FAKE_FAIL='ssm get-command-invocation=Interrupt' refused 'cannot be read' "$W" run live
+      grep -q '^command=' "$W/steps/live.rec" || fail "lost the command id on interrupt"
+    else
+      out=$(FAKE_VERDICTS="cli_path=$verdict" ec2 "$W" run "$step")
+      rec=$W/steps/$step.rec
+      grep -qx "verdict.cli_path=$verdict" "$rec" || fail "$out"
+      if grep -q '^broken=' "$rec"; then fail "$out"; fi
+      if [ "$verdict" = PASS ]; then
+        grep -q "$step: passed" <<<"$out" || fail "$out"
+      else
+        grep -q "$step: not passed" <<<"$out" || fail "$out"
+        grep -qx 'code=1' "$rec" || fail "$out"
+      fi
+      archive=accept-$h-$mode-$run-$step.tar.gz
+      grep -F -- "--comment wr-accept $run collect-$step " "$W.log" | grep -Fq "upload.py wr-accept-$run $run $archive " || fail "wrong upload"
+      grep '^s3api get-object ' "$W.log" | grep -Fq -- "--key out/$run/$archive " || fail "wrong download"
+      [ -f "$W/out/$archive" ] || fail "missing $archive"
+    fi
+    grep -F -- "--comment wr-accept $run $step " "$W.log" | grep -Fq "ACCEPT_RUN_ID=$run-$step bash /opt/accept/machine/run.sh $mode $h cli_path " || fail "wrong $step"
+  done
+  if [ "$result" = FAIL ]; then
+    refused "PASS needed" "$W" run live
+  else
+    refused "runs once" "$W" run live
+  fi
+  ec2 "$W" destroy >/dev/null
+  ec2 "$W" verify >/dev/null
+  ok "path-$h: $result, destroy and verify"
+)
+whole_path claude PASS
+whole_path codex INVALID
+whole_path claude FAIL
+whole_path codex interrupt
+
 # Build a branch that exists only here. The staged, unstaged and untracked bytes stay here.
 build_test() {
   local W FAKE_AWS_STATE FAKE_AWS_LOG
