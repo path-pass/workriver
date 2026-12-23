@@ -226,7 +226,7 @@ pub fn settled(live: &[Value]) -> Result<bool, String> {
     for a in live {
         if !a["start_error"].is_null()
             || !a["unusable_reason"].is_null()
-            || matches!(a["state"].as_str(), Some("stopped" | "blocked" | "lost"))
+            || matches!(a["state"].as_str(), Some("stopped" | "lost"))
         {
             return Err(format!("INVALID agent cannot proceed: {a}"));
         }
@@ -338,4 +338,37 @@ pub fn pending(live: &[Value], r: &Value) -> Result<Option<Wait>, String> {
         }
     }
     Ok(None)
+}
+
+pub fn check_request(card: &Value, request: &Value, expected: &str) -> Result<(), String> {
+    let tool = &request["body"]["native"]["request"];
+    check(
+        card["kind"] == "tool"
+            && card["state"] == "pending"
+            && rows(card, "answers")?.is_empty()
+            && request["approval"] == card["id"]
+            && request["generation"] == card["generation"]
+            && request["seq"] == card["request"]
+            && card["summary"] == expected
+            && tool["subtype"] == "can_use_tool"
+            && tool["tool_name"] == "Bash"
+            && tool["input"] == json!({"command":expected}),
+        "INVALID approval does not match the requested action",
+    )
+}
+
+pub fn approval_receipts(messages: &[Value], receipts: &std::collections::HashMap<String, String>) -> Result<(), String> {
+    let mut owed = receipts.clone();
+    for m in messages.iter().filter(|m| m["record"]["kind"] == "approval") {
+        let card = &m["record"]["approval"];
+        let id = card["id"].as_str().ok_or("INVALID missing approval")?;
+        let answer = owed.remove(id).ok_or_else(|| format!("INVALID unexpected approval {id}"))?;
+        check(
+            card["state"] == "settled"
+                && card["settled_how"] == "answered"
+                && matches!(rows(card,"answers")?,[a] if a["id"]==answer && a["option"]=="accept" && a["delivery"]["state"]=="effect"),
+            "INVALID approval answer or delivery",
+        )?;
+    }
+    check(owed.is_empty(), "INVALID approval card missing")
 }

@@ -1,17 +1,18 @@
-//! A single project, using the page identity only for setup, one post and the gate.
+//! A single project, using the page identity for setup, one post, approvals and the gate.
 use super::{Driver, started};
 use crate::{
     Harness,
     api::Api,
     control, path_script,
-    path_verdict::{Scene, Wait, git, models, pending, rows, settled},
+    path_verdict::{Scene, Wait, approval_receipts, check_request, git, models, pending, rows, settled},
     report::{Report, Stop},
 };
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     fs,
     path::Path,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 pub(super) fn run(
@@ -38,12 +39,20 @@ pub(super) fn run(
     let repo = Arc::new(OnceLock::<String>::new());
     let registered = repo.clone();
     let (dir, me) = (root.display().to_string(), machine.to_owned());
+    let mut cards = Cards::default();
+    let issued = cards.issued.clone();
     let mut script = None;
     let _stand = stand.map(|port| {
         control::serve(harness, port, false, move |text, out| {
             let Some(repo) = registered.get() else { return (None, false) };
             let script = script.get_or_insert_with(|| path_script::Script::new(harness.name(), &dir, &me, repo));
-            (script.next(text, out.trim_end_matches('>')), false)
+            let command = script.next(text, out.trim_end_matches('>'));
+            if harness == Harness::Claude
+                && let Some(cmd) = &command
+            {
+                issued.lock().unwrap().push(cmd.clone());
+            }
+            (command, false)
         })
     });
     let program = json!({"harness":harness.name(),"model":model});
@@ -86,7 +95,9 @@ pub(super) fn run(
         report.summary.as_object_mut().unwrap().remove(field);
     }
     let mut record = json!({"case":"cli_path","project":project,"repository":id,"post":post,"first":scene.first});
-    let result = driver.walk(&scene, harness.name(), model, &mut record);
+    let result = driver.walk(&scene, harness.name(), model, &mut record, &mut cards);
+    record["approvals"] = json!(cards.receipts);
+    report.summary["approval_count"] = json!(cards.receipts.len());
     let (log, omitted) = api.log.lock().unwrap().case();
     report.evidence.json("api.json", &json!({"exchanges":log,"omitted":omitted}));
     let mut count = 0;
@@ -111,6 +122,13 @@ pub(super) fn run(
         report.evidence.json(&format!("output-{id}.json"), &Value::Array(output));
     }
     report.summary["delivered_prompts"] = json!(count);
+    if stand.is_some() && harness == Harness::Claude {
+        crate::evidence::say(&format!(
+            "accept: {} approvals. {}",
+            cards.receipts.len(),
+            report.summary["claude_settings"]
+        ));
+    }
     let verdict = match &result {
         Ok(()) => "PASS",
         Err(reason) if reason.starts_with("INVALID") => "INVALID",
@@ -136,7 +154,52 @@ pub(super) fn run(
     Ok(())
 }
 
+#[derive(Default)]
+struct Cards {
+    issued: Arc<Mutex<Vec<String>>>,
+    receipts: HashMap<String, String>,
+}
+
 impl Driver<'_> {
+    fn approvals(&self, cards: &mut Cards) -> Result<(), String> {
+        let needs = self.api.try_read("/api/needs")?;
+        for item in rows(&needs, "approvals")? {
+            let id = item["approval"]["id"].as_str().ok_or("INVALID approval id")?;
+            if cards.receipts.contains_key(id) {
+                continue;
+            }
+            let path = format!("/api/approvals/{id}");
+            let card = &self.api.try_read(&path)?["approval"];
+            let (status, v) = self.api.try_get(&format!("{path}/request"))?;
+            // The page's full request comes from the output copy; it can trail the card.
+            if status == 404 && v["refused"]["code"] == "inputs.request_not_here" {
+                continue;
+            }
+            if status != 200 {
+                return Err(format!("INVALID reading approval {status}"));
+            }
+            let command = card["summary"].as_str().ok_or("INVALID missing command")?;
+            // A card cannot authorize itself. Only a command actually issued by
+            // the scripted client has an independent copy for comparison.
+            let expected = {
+                let mut issued = cards.issued.lock().unwrap();
+                let index = issued
+                    .iter()
+                    .position(|c| c == command)
+                    .ok_or_else(|| format!("unverified approval {id}"))?;
+                issued.swap_remove(index)
+            };
+            check_request(card, &v["request"], &expected)?;
+            let (status, given) = self.api.try_post(&format!("{path}/answer"), &json!({"option":"accept"}))?;
+            if status != 200 {
+                return Err(format!("INVALID approval answer {status}"));
+            }
+            let receipt = given["answer"].as_str().ok_or("INVALID missing approval receipt")?;
+            cards.receipts.insert(id.into(), receipt.into());
+        }
+        Ok(())
+    }
+
     fn list(&self, path: &str) -> Result<Vec<Value>, String> {
         Ok(rows(&self.api.try_read(path)?, "items")?.to_vec())
     }
@@ -147,12 +210,15 @@ impl Driver<'_> {
 
     // A new subscription begins with a notice. Switch its deadline only when
     // the step changes, never on a stream event or a model tool call.
-    fn snapshot(&self) -> Result<Value, String> {
+    fn snapshot(&self, cards: &mut Cards) -> Result<Value, String> {
         let mut waiting = Wait::Model;
         let (mut agents, mut r) = loop {
             let limit = waiting.seconds().map(std::time::Duration::from_secs);
             let (next, live, r) = self.api.observe(limit, "team", || {
                 let live = self.agents("live")?;
+                if live.iter().any(|a| a["state"] == "blocked") {
+                    self.approvals(cards)?;
+                }
                 let r = if settled(&live)? { self.records()? } else { Value::Null };
                 let next = pending(&live, &r)?;
                 Ok((next.as_ref() != Some(&waiting)).then_some((next, live, r)))
@@ -170,6 +236,7 @@ impl Driver<'_> {
         r["agents"] = Value::Array(agents);
         r["projects"] = Value::Array(self.list("/api/projects")?);
         r["repositories"] = Value::Array(self.list(&format!("/api/projects/{p}/repositories"))?);
+        approval_receipts(&messages, &cards.receipts)?;
         r["messages"] = Value::Array(messages);
         Ok(r)
     }
@@ -196,8 +263,8 @@ impl Driver<'_> {
         Ok(r)
     }
 
-    fn walk(&self, scene: &Scene<'_>, harness: &str, model: &str, record: &mut Value) -> Result<(), String> {
-        record["before"] = self.snapshot()?;
+    fn walk(&self, scene: &Scene<'_>, harness: &str, model: &str, record: &mut Value, cards: &mut Cards) -> Result<(), String> {
+        record["before"] = self.snapshot(cards)?;
         let before = &record["before"];
         scene.user(before, None)?;
         let checked = scene.reviewed(before)?.to_owned();
@@ -214,7 +281,7 @@ impl Driver<'_> {
         }
         let answer = self.post(&format!("/api/tasks/{gate}/answer"), json!({"result":"pass"}), "answer")?;
         record["answer"] = json!(answer);
-        record["after"] = self.snapshot()?;
+        record["after"] = self.snapshot(cards)?;
         let after = &record["after"];
         scene.finish(after, &answer)?;
         scene.controls(after, &answer)?;

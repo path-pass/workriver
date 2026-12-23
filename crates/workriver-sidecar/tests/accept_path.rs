@@ -145,6 +145,7 @@ fn only_idle_members_with_no_deliveries_end_a_model_step() {
     assert!(settled(std::slice::from_ref(&idle)).unwrap());
     for patch in [
         json!({"state":"working"}),
+        json!({"state":"blocked"}),
         json!({"waits":{"held":{"message":"m"},"waiting":0}}),
         json!({"waits":{"held":null,"waiting":1}}),
         json!({"situation":{"row":"closing"}}),
@@ -205,4 +206,31 @@ fn only_the_product_transitions_have_deadlines() {
     assert_eq!(pending(&live, &r).unwrap().unwrap().seconds(), Some(8));
     assert_eq!(pending(one, &r).unwrap(), None);
     assert!(pending(&live[1..], &r).is_err());
+}
+
+#[test]
+fn a_card_requires_the_whole_command_and_one_delivered_answer_of_ours() {
+    let card = json!({"id":"c","kind":"tool","state":"pending","agent":"a","generation":1,"request":7,"summary":"workriver brief","answers":[]});
+    let request = json!({"approval":"c","generation":1,"seq":7,"body":{"native":{"request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"workriver brief"}}}}});
+    assert!(check_request(&card, &request, "workriver brief").is_ok());
+    let mut forged = request.clone();
+    forged["body"]["native"]["request"]["input"]["command"] = json!("workriver brief && echo unrelated");
+    assert!(check_request(&card, &forged, "workriver brief").is_err());
+    assert!(check_request(&card, &request, "git status").is_err());
+    let mut answered = card.clone();
+    answered["answers"] = json!([{"id":"receipt","option":"accept","delivery":{"state":"effect"}}]);
+    assert!(check_request(&answered, &request, "workriver brief").is_err());
+    answered["state"] = json!("settled");
+    answered["settled_how"] = json!("answered");
+    let mut messages = vec![json!({"record":{"kind":"approval","approval":answered}})];
+    let receipts = std::collections::HashMap::from([("c".to_string(), "receipt".to_string())]);
+    assert!(approval_receipts(&messages, &receipts).is_ok());
+    assert!(approval_receipts(&messages, &Default::default()).is_err());
+    assert!(approval_receipts(&[], &receipts).is_err());
+    let answers = &mut messages[0]["record"]["approval"]["answers"];
+    answers[0]["delivery"]["state"] = json!("not_done");
+    assert!(approval_receipts(&messages, &receipts).is_err());
+    messages[0]["record"]["approval"]["answers"] =
+        json!([{"id":"receipt","option":"accept","delivery":{"state":"effect"}},{"id":"other"}]);
+    assert!(approval_receipts(&messages, &receipts).is_err());
 }
