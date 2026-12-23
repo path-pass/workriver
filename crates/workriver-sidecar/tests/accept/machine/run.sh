@@ -329,10 +329,12 @@ fi
 sha=$(sha256sum "$EVIDENCE/$archive" | cut -d' ' -f1)
 # The verdicts, read by root from its own copy (ec2.sh reads these lines).
 if [ "$mode/$cases" != live/cli_path ]; then
-python3 -I - "$EVIDENCE/$archive" "accept-$harness-$mode/summary.json" <<'PY' || true
+python3 -I - "$EVIDENCE/$archive" "accept-$harness-$mode/summary.json" "$cases" <<'PY' || true
 import json, sys, tarfile
 with tarfile.open(sys.argv[1]) as t:
     s = json.load(t.extractfile(sys.argv[2]))
+if sys.argv[3] == "cli_path" and s["cases"] == [] and s.get("stopped"):
+    print("run: stopped cli_path before verdict")
 for c in s["cases"]:
     print("run: verdict", c["case"], c["verdict"])
 PY

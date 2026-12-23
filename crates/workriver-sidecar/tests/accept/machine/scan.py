@@ -74,7 +74,7 @@ def archive(src, dst, top, log=None):
         output = read_plain(log, 64 << 20)
         if any(v in data or v in output for v in values):
             sys.exit("refused: archive bytes or output")
-    verdict = None
+    line = None
     try:
         with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
             for m in t.getmembers():
@@ -90,21 +90,27 @@ def archive(src, dst, top, log=None):
                     if why:
                         raise SystemExit("a member holds " + why)
                     if log is not None and n == top + "summary.json":
-                        if verdict is not None:
+                        if line is not None:
                             raise ValueError("duplicate summary")
-                        case, = json.loads(contents)["cases"]
-                        verdict = case["verdict"]
-                        if case["case"] != "cli_path" or verdict not in ("PASS", "FAIL", "INVALID"):
-                            raise ValueError("invalid verdict")
-        if log is not None and not verdict:
-            raise ValueError("missing verdict")
+                        summary = json.loads(contents)
+                        reason = summary.get("stopped")
+                        if summary["cases"] == [] and isinstance(reason, str) and reason.strip():
+                            line = "run: stopped cli_path before verdict"
+                        else:
+                            case, = summary["cases"]
+                            verdict = case["verdict"]
+                            if case["case"] != "cli_path" or verdict not in ("PASS", "FAIL", "INVALID"):
+                                raise ValueError("invalid verdict")
+                            line = "run: verdict cli_path " + verdict
+        if log is not None and line is None:
+            raise ValueError("missing summary")
     except BaseException:
         sys.exit("refused: archive")
     # Only publish the same bytes that passed all checks.
     with os.fdopen(os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
         out.write(data)
-    if verdict:
-        print("run: verdict cli_path", verdict)
+    if line:
+        print(line)
 
 
 # The broker's lines (broker.py): "HH:MM:SS forwarded n=N path=P status=S ...", "HH:MM:SS refused

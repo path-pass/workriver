@@ -605,7 +605,10 @@ it. Their tools can read it. The product passes through the subprocess scrub
 setting if present and does not set it here. There is no request or money
 limit in the rig. Root keeps both child streams local, checks them and the
 raw archive for known values, and checks member names and contents as in
-section 3. Only a fixed verdict and the archive receipt leave this step.
+section 3. Only a fixed verdict or stop line and the archive receipt leave this step.
+If the driver stops before a verdict, the checked archive keeps the reason.
+The script prints `run: stopped cli_path before verdict` and exits 7.
+A secret hit still drops the archive and returns only a refusal (exit 4).
 The upload still checks the digest. This does not detect every encoding
 of a secret or prevent a tool from sending it over the network.
 
