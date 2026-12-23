@@ -347,6 +347,8 @@ test('a_task_thread_has_its_head_and_a_name_typed_is_sent_as_its_id', async ({ p
 test('a service of another build stops the page: what is on screen and the draft stay, nothing more is sent, one line says so, and only its reload loads the page again (wire.md 3)', async ({ page, d }) => {
   const b = await idleTeamlead(d)
   await open(page, d, `/p/${b.project}/i/${b.intent}`)
+  const flow = page.locator('[data-flow]')
+  await expect(flow).toBeVisible()
   await box(page).fill('a draft the stop keeps')
   const rows = await page.locator('[data-conversation-list] [data-message]').count()
   expect(rows).toBeGreaterThan(0)
@@ -374,16 +376,19 @@ test('a service of another build stops the page: what is on screen and the draft
   await expect(box(page)).toHaveValue('a draft the stop keeps')
   expect(await page.locator('[data-conversation-list] [data-message]').count()).toBe(rows)
   const before = sent.length
+  // Code reads on mount. Leave it again so its effect has run, even though a stopped read never settles.
   await tabs.nth(1).click()
-  await page.waitForTimeout(1500)
+  await expect(page.locator('[data-code], [data-no-code]')).toBeVisible()
+  await tabs.nth(0).click()
+  await expect(flow).toBeVisible()
   expect(sent.slice(before)).toEqual([])
   expect(loads).toBe(0)
   // The user's reload: the service is this page's build again, and the page goes on.
   await page.unroute(other)
-  await line.getByRole('button').click()
+  // The list is visible in the old document too. Check both assertions after the new one loads.
+  await Promise.all([page.waitForEvent('load'), line.getByRole('button').click()])
   await expect(page.locator('[data-conversation-list]')).toBeVisible()
-  await expect(page.locator('[data-connection="updated"]')).toHaveCount(0)
-  expect(loads).toBeGreaterThan(0)
+  await expect(line).toHaveCount(0)
 })
 
 test('sending clears the unknown id hint together with the box', async ({ page, d }) => {
