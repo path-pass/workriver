@@ -286,17 +286,28 @@ fn the_session_reports_its_configured_model_with_the_first_input() {
     assert!(matches!(x.r.sent.last(), Some(ToDaemon::Hello(h)) if h.runs_model.as_deref() == Some("claude-haiku-5-5")));
 }
 
-/// Red: suppressing the second input's model because it repeats the first one.
+/// Red: drawing a model line on every input, or missing a change of model.
 #[test]
-fn each_input_reports_its_model_even_when_it_repeats() {
+fn only_a_new_or_changed_model_writes_a_state_and_reports_it() {
     let mut x = rig(launch(None, None, None));
     x.up();
     let session = x.rows("launch")[0].body["session"].clone();
-    for (id, model) in [("p1", "claude-haiku-5-5"), ("p2", "claude-haiku-5-5"), ("p3", "claude-sonnet-5-5")] {
+    for (id, model, changed) in [("p1", "claude-haiku-5-5", true), ("p2", "claude-haiku-5-5", false), ("p3", "claude-sonnet-5-5", true)] {
         x.prompt(id, "hello");
         x.lifecycle("started", &x.uuid());
         let effects = x.line(json!({"type": "system", "subtype": "init", "session_id": session, "model": model, "permissionMode": "auto"}));
-        assert!(effects.iter().any(|e| matches!(e, Effect::Send(ToDaemon::State { runs_model: Some(m), .. }) if m == model)), "{id}: {model}");
+        let mut rows = Vec::new();
+        let mut reports = Vec::new();
+        for effect in &effects {
+            match effect {
+                Effect::Commit(tx) => rows.extend(tx.rows.iter().filter(|r| r.kind == "state").map(|r| r.body["runs_model"].as_str())),
+                Effect::Send(ToDaemon::State { runs_model, .. }) => reports.push(runs_model.as_deref()),
+                _ => {}
+            }
+        }
+        let expected = if changed { vec![Some(model)] } else { vec![] };
+        assert_eq!(rows, expected, "{id} rows");
+        assert_eq!(reports, expected, "{id} reports");
         x.line(result("success", false, json!([])));
     }
 }

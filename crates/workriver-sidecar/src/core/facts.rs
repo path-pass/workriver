@@ -20,7 +20,7 @@ impl Core {
             Fact::Log(text) => self.log(text),
             Fact::Up { session, model, version, guide } => self.up(session, model, version, guide),
             Fact::Model(model) => {
-                if let Some(state) = self.state {
+                if let Some(state) = self.state && self.model.as_ref() != Some(&model) {
                     self.model = Some(model);
                     self.row("state", json!({"state": state, "runs_model": self.model}));
                 }
