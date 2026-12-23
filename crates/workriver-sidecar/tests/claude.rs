@@ -766,7 +766,8 @@ fn one_notice_per_mark_until_model_output() {
     }
 }
 
-/// Reduced frames of the 2.1.354 plain rewind run. The names stand for UUIDs.
+/// Reduced frames of the 2.1.354 plain rewind run and both versions' first
+/// prompt runs. The names stand for UUIDs.
 /// Substitute each new write's UUID where the CLI returned the target.
 fn rewind_frames(name: &str) -> Vec<Value> {
     let mut frames: std::collections::HashMap<String, Vec<Value>> = serde_json::from_str(include_str!("__fixtures__/claude-rewind.json")).unwrap();
@@ -786,7 +787,10 @@ fn after_answer() -> Lines {
 const REWIND: &str = "rewind_conversation";
 
 fn rewind_reply(x: &Lines, index: usize) -> Value {
-    let mut reply = rewind_frames("replies").remove(index);
+    targeted(x, index, rewind_frames("replies").remove(index))
+}
+
+fn targeted(x: &Lines, index: usize, mut reply: Value) -> Value {
     let uuid = x.uuid();
     assert_eq!(x.controls(REWIND).len(), index + 1, "expected a rewind of the unanswered prompt");
     assert_eq!(x.controls(REWIND)[index]["request"], json!({"subtype": REWIND, "target_message_uuid": uuid}));
@@ -833,6 +837,19 @@ fn an_assistant_inside_the_failed_turn_is_not_a_preceding_answer() {
     assert!(x.controls(REWIND).is_empty());
 }
 
+/// Red if a blockless assistant after output supplies the next turn's anchor.
+#[test]
+fn an_unplaced_assistant_leaves_the_next_predecessor_unknown() {
+    let (mut x, failure) = recorded("api401_then_refused");
+    x.message_start("message");
+    x.text_block("message", 0, "OK");
+    replay(&mut x, &rewind_frames("answer"));
+    x.prompt("p2", "second");
+    x.begins();
+    replay(&mut x, &failure);
+    assert!(x.controls(REWIND).is_empty());
+}
+
 /// Red if a refusal, an extra or different user, or a different answer lets
 /// another rewind through, adds a page notice or leaves a waiting retry stuck.
 #[test]
@@ -857,9 +874,13 @@ fn a_bad_rewind_reply_disables_rewind_for_this_generation() {
         assert!(effects.iter().any(|e| matches!(e, Effect::Log(s) if s.contains("rewind"))), "{bad}");
         assert_eq!(x.prompts().len(), 3);
         x.begins();
+        x.message_start("message");
+        x.line(ev(json!({"type":"content_block_start", "index":0})));
+        replay(&mut x, &rewind_frames("answer"));
+        x.begins();
         replay(&mut x, &rewind_frames("failure"));
         assert_eq!(x.controls(REWIND).len(), 1, "{bad}");
-        assert_eq!(x.notices().len(), 1);
+        assert_eq!(x.notices().len(), 2);
     }
 }
 
@@ -904,18 +925,76 @@ fn a_stop_of_the_retry_held_for_rewind_still_interrupts_it() {
     assert_eq!(x.controls(REWIND).len(), 1);
 }
 
-/// Red if an earlier process's unseen answer, or no answer, suffices.
+fn first_failure(mode: &str, frame: &Value) -> Lines {
+    let mut x = rig(launch((mode == "resume").then_some("session"), None, None));
+    x.respond("initialize", frame["hello"].clone());
+    x.prompt("p", "first");
+    x.begins();
+    replay(&mut x, &rewind_frames("failure"));
+    x
+}
+
+/// Red if the first failed write stays, a confirmed empty history cannot be
+/// rewound again, or a different answer can replace the one learned on resume.
 #[test]
-fn rewind_needs_a_preceding_answer_seen_by_this_process() {
+fn the_first_prompt_is_rewound_on_start_and_resume() {
+    for mode in ["fresh", "resume"] {
+        for frame in rewind_frames(mode) {
+            let mut x = first_failure(mode, &frame);
+            let reply = targeted(&x, 0, frame["reply"].clone());
+            assert!(!x.respond(REWIND, reply).iter().any(|e| matches!(e, Effect::Log(_))));
+            x.r.step(Input::Timer(Timer::Minute));
+            x.begins();
+            replay(&mut x, &rewind_frames("failure"));
+            let mut next = targeted(&x, 1, frame["reply"].clone());
+            if mode == "resume" {
+                next["precedingAssistantUuid"] = json!("changed");
+                next["lastKeptUuids"] = json!(["seed", "changed"]);
+            }
+            let effects = x.respond(REWIND, next);
+            assert_eq!(effects.iter().any(|e| matches!(e, Effect::Log(_))), mode == "resume");
+        }
+    }
+}
+
+/// Red if a missing field counts as empty or an inconsistent resume is accepted.
+#[test]
+fn the_first_rewind_checks_what_was_kept() {
+    for (mode, bad) in [("fresh", "answer"), ("fresh", "kept"), ("fresh", "missing"), ("resume", "other"), ("resume", "empty")] {
+        let frame = rewind_frames(mode).remove(0);
+        let mut x = first_failure(mode, &frame);
+        let mut reply = targeted(&x, 0, frame["reply"].clone());
+        match bad {
+            "answer" => reply["precedingAssistantUuid"] = json!("answer"),
+            "kept" => reply["lastKeptUuids"] = json!(["prior"]),
+            "missing" => { reply.as_object_mut().unwrap().remove("precedingAssistantUuid"); }
+            "other" => reply["lastKeptUuids"] = json!([reply["precedingAssistantUuid"], "other"]),
+            _ => {
+                reply["precedingAssistantUuid"] = json!("");
+                reply["lastKeptUuids"] = json!([""]);
+            }
+        }
+        assert!(x.respond(REWIND, reply).iter().any(|e| matches!(e, Effect::Log(_))), "{bad}");
+        x.r.step(Input::Timer(Timer::Minute));
+        x.begins();
+        replay(&mut x, &rewind_frames("failure"));
+        assert_eq!(x.controls(REWIND).len(), 1);
+    }
+}
+
+/// Red if no answer after an ordinary failure is mistaken for the initial history.
+#[test]
+fn an_earlier_failure_is_not_a_fresh_history() {
     for resume in [None, Some("session")] {
         let mut x = rig(launch(resume, None, None));
         x.respond("initialize", failure_frames("api401_then_refused").remove(0));
         x.prompt("p", "first");
         x.begins();
+        x.line(result("success", true, json!([])));
+        x.prompt("p2", "second");
+        x.begins();
         replay(&mut x, &rewind_frames("failure"));
         assert!(x.controls(REWIND).is_empty());
-        x.r.step(Input::Timer(Timer::Minute));
-        assert_eq!(x.prompts().len(), 2);
     }
 }
 

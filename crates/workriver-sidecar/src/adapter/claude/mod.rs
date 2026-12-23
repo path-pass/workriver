@@ -50,7 +50,7 @@ impl Claude {
             calls: wire::Calls::default(),
             subscription: false,
             marked: None,
-            turns: turns::Turns::default(),
+            turns: turns::Turns::new(launch.resume.is_some()),
             requests: Requests::default(),
         }
     }

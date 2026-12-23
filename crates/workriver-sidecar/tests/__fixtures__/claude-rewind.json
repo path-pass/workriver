@@ -11,5 +11,13 @@
   "replies": [
     {"rewound": true, "targetMessageUuid": "prompt", "prefillText": "MARK-2 Reply with the word OK.", "precedingAssistantUuid": "answer", "removedUserMessageUuids": ["prompt"], "firstRemovedUuids": ["prompt", "internal", "error"], "lastKeptUuids": ["prior", "answer"]},
     {"rewound": true, "targetMessageUuid": "retry", "prefillText": "MARK-2 Reply with the word OK.", "precedingAssistantUuid": "answer", "removedUserMessageUuids": ["retry"], "firstRemovedUuids": ["retry", "retry-error"], "lastKeptUuids": ["prior", "answer"]}
+  ],
+  "fresh": [
+    {"hello": {"claude_code_version": "2.1.346", "account": {"apiProvider": "firstParty"}}, "reply": {"rewound": true, "targetMessageUuid": "prompt", "precedingAssistantUuid": null, "removedUserMessageUuids": ["prompt"], "firstRemovedUuids": ["prompt", "internal", "error"], "lastKeptUuids": []}},
+    {"hello": {"claude_code_version": "2.1.354", "account": {"apiProvider": "firstParty"}}, "reply": {"rewound": true, "targetMessageUuid": "prompt", "precedingAssistantUuid": null, "removedUserMessageUuids": ["prompt"], "firstRemovedUuids": ["prompt", "internal", "error"], "lastKeptUuids": []}}
+  ],
+  "resume": [
+    {"hello": {"claude_code_version": "2.1.346", "account": {"apiProvider": "firstParty"}}, "reply": {"rewound": true, "targetMessageUuid": "prompt", "precedingAssistantUuid": "answer-2.1.346", "removedUserMessageUuids": ["prompt"], "firstRemovedUuids": ["prompt", "internal", "error"], "lastKeptUuids": ["seed", "answer-2.1.346"]}},
+    {"hello": {"claude_code_version": "2.1.354", "account": {"apiProvider": "firstParty"}}, "reply": {"rewound": true, "targetMessageUuid": "prompt", "precedingAssistantUuid": "answer-2.1.354", "removedUserMessageUuids": ["prompt"], "firstRemovedUuids": ["prompt", "internal", "error"], "lastKeptUuids": ["seed", "answer-2.1.354"]}}
   ]
 }

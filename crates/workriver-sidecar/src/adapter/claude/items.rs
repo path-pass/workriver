@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use serde_json::{Value, json};
 
 use super::Claude;
-use super::turns::Turn;
+use super::turns::{Previous, Turn};
 use crate::adapter::{Fact, other, row};
 
 #[derive(Debug, Default)]
@@ -93,19 +93,24 @@ impl Claude {
     pub(super) fn assistant(&mut self, frame: &Value) -> Vec<Fact> {
         // Include the CLI's own turns. An assistant inside our turn without
         // its block start is unplaced: no preceding answer is known then.
-        if frame["error"].is_null() {
-            let placed = self.turns.open.as_ref().is_none_or(|t| t.spoke);
-            self.turns.answer = frame["uuid"].as_str().filter(|s| placed && !s.is_empty()).map(str::to_owned);
-        }
-        let Some(turn) = self.turns.open.as_mut() else { return vec![other(frame.clone())] };
+        let answer = || frame["uuid"].as_str().filter(|s| !s.is_empty()).map(|s| Previous::Answer(s.to_owned()));
+        let Some(turn) = self.turns.open.as_mut() else {
+            if frame["error"].is_null() {
+                self.turns.previous = answer();
+            }
+            return vec![other(frame.clone())];
+        };
         if !frame["error"].is_null() {
             turn.error = frame["error"].as_str().map(str::to_owned);
             return Vec::new();
         }
+        turn.previous = None;
         let items = &mut turn.items;
         let (Some(item), Some([b])) = (items.open(), frame.pointer("/message/content").and_then(Value::as_array).map(Vec::as_slice)) else {
+            self.turns.previous = None;
             return vec![other(frame.clone())];
         };
+        self.turns.previous = answer();
         match b.get("type").and_then(Value::as_str) {
             Some("text") => vec![row("message", json!({"item": item, "text": b.get("text")}))],
             Some("thinking") => vec![row("reasoning", json!({"item": item, "text": b.get("thinking")}))],
