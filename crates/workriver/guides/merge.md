@@ -1,4 +1,4 @@
-Close the line with a handoff and request a merge of the candidate commit. On “merge now”, fetch the target branch, merge that commit and push. Record the actual commit and method on success. If the push fails, report the failure instead. To finish, settle the tasks, close or drop open lines, clear pending approvals, close workers, resolve or withdraw merge requests and provide a handoff. If a denial card still waits, try again at the next prompt.
+Close the line with a handoff and request a merge of the candidate commit. On “merge now”, fetch the target branch, merge that commit and push. Record the actual commit and method on success. If the push fails, report the failure instead. To finish, settle the tasks, close or drop open lines, wait for the user to answer the pending approvals, close workers, resolve or withdraw merge requests and provide a handoff. If a denial card still waits, try again at the next prompt.
 
 ```sh
 workriver line close "$L" --file "$HANDOFF"

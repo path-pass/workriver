@@ -200,7 +200,7 @@ are exercised at the client until the first write command in slice 3.
 | Outcome | Printed | Exit |
 |---|---|---|
 | Recorded | Rule 1's line. A write whose row could not be read back (`{written, not_read}`): `task ID written`, the same exit | 0 |
-| Refused (any 4xx) | Standard error: `refused (invalid, work.approval_pending): T1: an approval of the intent's agents is pending`: the service's kind, code and sentence, nothing added. Nothing was written | 1 |
+| Refused (any 4xx) | Standard error: `refused (not_found, kept.unknown): no command N of yours is kept on this machine`: the service's kind, code and sentence, nothing added. Nothing was written | 1 |
 | `not_authenticated` | `refused (not_authenticated)`, then `your token ended: stop.` (never the service's "sign in", which is for the page) | 1 |
 | The command could not be read; or no token in the environment | The argument parser's message; `this command is for an agent workriver started; the user acts on the page` | 2 |
 | This machine's service not reached | `not reached: nothing was sent. If your shell is sandboxed, run workriver commands outside the sandbox.` | 3 |
@@ -219,6 +219,8 @@ the same exit and sentence as a missing token. A malformed token or 401
 gives `refused (not_authenticated)` and the stop line. Other 4xx answers
 without a structured reason give `refused (STATUS)`. A write refused in a
 saved decision gives `refused: REASON` and exit 1 even though HTTP succeeded.
+For example, if a teamlead tries to finish while an approval still needs the user,
+the CLI prints `refused: T1: a pending approval of the team's agents awaits the user's answer`.
 The client sets no deadline of its own on an answer; a write that is the
 head waits for the machine's one attempt, which has its own limits.
 

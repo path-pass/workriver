@@ -103,6 +103,7 @@ fn pending_approval() {
     for t in [&fx.implement,&fx.blind_task,&fx.gate] { call(&["task","drop",t.as_str()],0); }
     let error = call(&["team","finish",fx.team.intent.as_str(),"--text","handoff"],1);
     assert!(error.contains("approval") && error.contains("pending"),"{error}");
+    assert!(error.contains("awaits the user's answer"),"{error}");
 }
 
 #[test]

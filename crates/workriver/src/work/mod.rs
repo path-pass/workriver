@@ -691,7 +691,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let agents = self.others.agents_of(view, id)?;
             for a in &agents {
                 if self.others.unanswered_approval(view, &a.agent.id)? {
-                    return Err(Error::Invalid(format!("{row}: an approval of the team's agents is pending").into()));
+                    return Err(Error::Invalid(format!("{row}: a pending approval of the team's agents awaits the user's answer").into()));
                 }
             }
             if let Some(a) = agents.iter().find(|a| a.agent.role == Role::Worker && !a.closed()) {
