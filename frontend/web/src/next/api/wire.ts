@@ -1042,8 +1042,6 @@ export type TeamState = "starting" | "working" | "finished" | "stopped" | "faile
 export type TextIn = { text: string, };
 
 /**
- * `GET /api/session`: the user, this machine, the version. What the sign-in page shows is
- * not here: it is the page's own.
  * This machine, by its id and name.
  */
 export type ThisMachine = { id: string, name: string | null, };

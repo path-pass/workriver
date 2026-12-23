@@ -355,7 +355,7 @@ fn an_incomplete_or_inconsistent_binding_is_refused_at_binding() {
 fn a_malformed_stored_agent_id_is_broken_storage_not_an_absent_one() {
     let n = Node::new(A);
     n.raw()
-        .execute("INSERT INTO token(secret, kind, agent_id, generation, created_at) VALUES (?1, 'user', 'not an id', NULL, '2026-12-01T00:00:00.000Z')", [&"a".repeat(64)])
+        .execute("INSERT INTO token(secret, kind, agent_id, generation, created_at) VALUES (?1, 'agent', 'not an id', 1, '2026-12-01T00:00:00.000Z')", [&"a".repeat(64)])
         .unwrap();
     let r = access::authenticate(n.b, &"a".repeat(64));
     assert!(matches!(&r, Err(Error::Fault(f)) if f.kind == workriver_unit::FaultKind::Broken), "{r:?}");

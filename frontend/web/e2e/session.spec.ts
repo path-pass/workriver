@@ -96,7 +96,11 @@ test('a refused token goes to the one sign-in path', async ({ page, d }) => {
 
 // Navigate only once the page has stored the session.
 test('fixture_waits_for_stored_session', async ({ page, d }) => {
+  let posts = 0
+  page.on('request', r => { if (r.url().endsWith('/api/sign-in')) posts++ })
+  await signIn(page, d)
   await signIn(page, d, { path: '/?perf=1' })
+  expect(posts).toBe(1)
   expect(await page.evaluate(() => localStorage.getItem('workriver.session') !== null)).toBe(true)
   expect(new URL(page.url()).search).toBe('?perf=1')
   await page.goto(`${d.origin}/`)

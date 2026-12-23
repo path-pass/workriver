@@ -437,22 +437,26 @@ export async function project(d: Daemon, title: string) {
 export async function signIn(page: Page, d: Pick<Daemon, 'origin' | 'account'>, { port, path = '/' }: { port?: number; path?: string } = {}) {
   const origin = port ? 'http://127.0.0.1:' + port : d.origin
   await page.goto(origin + '/sign-in')
-  await page.locator('input[autocomplete=username]').fill(d.account.name)
-  const password = page.locator('input[autocomplete=current-password]')
-  const answered = page.waitForResponse(r => new URL(r.url()).pathname === '/api/sign-in')
-  // Even on failure, the runner's diagnostic snapshot must never see a filled password.
-  await password.evaluate((el: HTMLInputElement, value) => {
-    try {
-      el.value = value
-      el.form!.requestSubmit()
-    } finally {
-      el.value = ''
-    }
-  }, d.account.password)
-  const r = await answered
-  if (!r.ok()) throw new Error(`the sign-in was answered ${r.status()}`)
-  const { token } = (await r.json()) as { token: string }
-  // The token is compared in the page, never printed.
-  await page.waitForFunction(t => localStorage.getItem('workriver.session') === t, token)
+  // A second visit in the same browser already went home with its session.
+  const signedIn = await page.evaluate(() => !!localStorage.getItem('workriver.session'))
+  if (!signedIn) {
+    await page.locator('input[autocomplete=username]').fill(d.account.name)
+    const password = page.locator('input[autocomplete=current-password]')
+    const answered = page.waitForResponse(r => new URL(r.url()).pathname === '/api/sign-in')
+    // Even on failure, the runner's diagnostic snapshot must never see a filled password.
+    await password.evaluate((el: HTMLInputElement, value) => {
+      try {
+        el.value = value
+        el.form!.requestSubmit()
+      } finally {
+        el.value = ''
+      }
+    }, d.account.password)
+    const r = await answered
+    if (!r.ok()) throw new Error(`the sign-in was answered ${r.status()}`)
+    const { token } = (await r.json()) as { token: string }
+    // The token is compared in the page, never printed.
+    await page.waitForFunction(t => localStorage.getItem('workriver.session') === t, token)
+  }
   if (path !== '/') await page.goto(origin + path)
 }
