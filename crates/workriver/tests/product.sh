@@ -46,4 +46,4 @@ echo "product checked: $product"
 export PRODUCT_NODE
 PRODUCT_NODE=$(node -p 'process.execPath')
 WORKRIVER_PRODUCT="$product" cargo test --locked -p workriver --test entry -- --ignored product:: --test-threads=1 | tee "$target/result"
-grep -Fq 'test result: ok. 11 passed;' "$target/result"
+grep -Fq 'test result: ok. 12 passed;' "$target/result"

@@ -31,10 +31,12 @@ fn the_agent_commands_and_the_two_services_are_public_and_host_needs_its_lock() 
     }
     for role in ["serve", "machine"] {
         assert!(run(&[role], 2).contains("--data"));
-        let missing = tmp.path().join(role).join("missing");
-        let why = run(&[role, "--data", missing.to_str().unwrap()], 1);
-        assert!(!missing.parent().unwrap().exists(), "{why}");
-        assert_eq!(why.trim(), format!("the data directory {} does not exist", missing.display()));
+        let parent = tmp.path().canonicalize().unwrap().join(role);
+        for missing in [parent.join("missing"), parent.clone()] {
+            let why = run(&[role, "--data", missing.to_str().unwrap()], 1);
+            assert!(!parent.exists(), "{why}");
+            assert_eq!(why.trim(), format!("the data directory {} does not exist; run `workriver init --data DIR --name NAME` once", missing.display()));
+        }
         for arg in ["--harness", "--seed-older", "--port"] {
             assert!(run(&[role, "--data", ".", arg, "1"], 2).contains(arg));
         }
@@ -65,7 +67,7 @@ fn initialize(data: &Path, port: u16) -> String {
     assert!(out.status.success(), "{out:?}");
     let real = data.canonicalize().unwrap();
     assert_eq!(String::from_utf8(out.stdout).unwrap(),
-        format!("{}/workriver.json\nnext: workriver serve --data \"{}\"\n", real.display(), data.display()));
+        format!("{}/workriver.json\nnext: workriver serve --data '{}'\n", real.display(), data.display()));
     let file = settings::for_serve(&real, data).unwrap();
     assert_eq!(file.machine_name, "case-host");
     assert_eq!(file.page_port, port);
@@ -101,15 +103,18 @@ fn init_writes_only_private_settings() {
 fn init_prints_a_literal_shell_argument() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();
-    let data = root.join("desk \"$HOME`pwd`\\");
+    let data = root.join("desk!! '\"$HOME`pwd`\\");
     let out = init(root, &data, "desk", 0).output().unwrap();
     assert!(out.status.success(), "{out:?}");
     let text = String::from_utf8(out.stdout).unwrap();
     let next = text.lines().nth(1).unwrap().strip_prefix("next: workriver serve --data ").unwrap();
-    let arg = Command::new("/bin/sh").env_clear().env("HOME", root).current_dir(root)
-        .arg("-c").arg(format!("printf %s {next}")).output().unwrap();
+    let mut shell = Command::new("/bin/bash").env_clear().env("HOME", root).current_dir(root)
+        .args(["--norc", "--noprofile", "-i"])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    writeln!(shell.stdin.take().unwrap(), "echo first\nprintf %s {next}").unwrap();
+    let arg = shell.wait_with_output().unwrap();
     assert!(arg.status.success());
-    assert_eq!(arg.stdout, data.as_os_str().as_bytes());
+    assert_eq!(arg.stdout.strip_prefix(b"first\n").unwrap(), data.as_os_str().as_bytes());
 }
 
 #[test]
@@ -131,7 +136,8 @@ fn init_refuses_unsafe_or_existing_target() {
     }
     assert_eq!(fs::metadata(&data).unwrap().permissions().mode() & 0o777, 0o755);
     let missing = root.join("missing/data");
-    assert!(refused(&mut init(root, &missing, "desk", 0)).contains("does not exist"));
+    assert_eq!(refused(&mut init(root, &missing, "desk", 0)),
+        format!("the parent {} of the data directory must exist\n", missing.parent().unwrap().display()));
     assert!(!missing.parent().unwrap().exists());
 }
 
@@ -155,11 +161,14 @@ fn init_twice_keeps_the_first_file() {
 fn init_validates_settings_before_publication() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();
+    fs::create_dir(root.join("hidden\nline")).unwrap();
+    symlink("hidden\nline", root.join("alias")).unwrap();
     for (dir, name, why) in [("data", "  ", "machine_name"), (&"d".repeat(110), "desk", "socket"),
-        ("large", &"n".repeat(65536), "65536")] {
+        ("large", &"n".repeat(65536), "65536"), ("two\nlines", "desk", "control character"),
+        ("alias/data", "desk", "control character")] {
         let data = root.join(dir);
         assert!(refused(&mut init(root, &data, name, 0)).contains(why));
-        assert!(!data.join(settings::FILE).exists());
+        assert!(!data.exists(), "{}", data.display());
     }
 }
 
@@ -315,6 +324,22 @@ fn init_through_a_linked_parent() {
     s.start_both(&machine);
     s.account();
     s.check();
+}
+
+#[test]
+#[ignore = "tests/product.sh runs the isolated release build"]
+fn serve_names_the_spelling_used_by_init() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let link = root.join("alias");
+    symlink(root, &link).unwrap();
+    let data = link.join("desk's data");
+    assert!(init(root, &data, "desk", 0).output().unwrap().status.success());
+    let real = data.canonicalize().unwrap();
+    let why = refused(command(root).args(["serve", "--data"]).arg(&real));
+    assert!(why.contains(data.join("api.sock").to_str().unwrap()), "{why}");
+    assert!(why.contains(&format!("workriver serve --data '{}/desk'\\''s data'", link.display())), "{why}");
+    assert_eq!(list(&real), BTreeSet::from(["workriver.json".into(), "serve.lock".into()]));
 }
 
 #[test]

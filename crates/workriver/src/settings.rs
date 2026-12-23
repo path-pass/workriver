@@ -9,7 +9,13 @@ use crate::ids::MachineId;
 
 pub const FILE: &str = "workriver.json";
 pub const PAGE_PORT: u16 = 47820;
+pub(crate) const INIT_HINT: &str = "run `workriver init --data DIR --name NAME` once";
 const MAX_BYTES: u64 = 64 * 1024;
+
+/// Single quotes also prevent history expansion in an interactive shell.
+pub fn serve_command(dir: &Path) -> String {
+    format!("workriver serve --data '{}'", dir.to_string_lossy().replace('\'', "'\\''"))
+}
 
 /// The socket keeps the spelling serve will compare. Only the checked
 /// directory is used to publish the file.
@@ -25,18 +31,16 @@ pub fn init(given: &Path, name: &str, page_port: u16) -> anyhow::Result<PathBuf>
     parse(&bytes)?;
     let data = crate::node::checked_data_dir(given, true)?;
     let file = data.path().join(FILE);
-    let exists = || anyhow::anyhow!("{} exists: start `workriver serve --data DIR`", file.display());
-    match file.symlink_metadata() {
-        Ok(_) => return Err(exists()),
-        Err(e) if e.kind() == ErrorKind::NotFound => {}
-        Err(e) => return Err(e).with_context(|| file.display().to_string()),
-    }
     let mut tmp = tempfile::NamedTempFile::new_in(data.path()).with_context(|| file.display().to_string())?;
     tmp.write_all(&bytes).with_context(|| file.display().to_string())?;
+    tmp.as_file().sync_all()?;
     if let Err(e) = tmp.persist_noclobber(&file) {
-        if e.error.kind() == ErrorKind::AlreadyExists { return Err(exists()) }
+        if e.error.kind() == ErrorKind::AlreadyExists {
+            anyhow::bail!("{} exists: start `workriver serve --data DIR`", file.display());
+        }
         return Err(e.error).with_context(|| file.display().to_string());
     }
+    std::fs::File::open(data.path())?.sync_all()?;
     Ok(file)
 }
 
@@ -62,7 +66,7 @@ pub fn read(data: &Path) -> anyhow::Result<Settings> {
     let file = data.join(FILE);
     let bytes = workriver_sidecar::launch::read_file(&file, MAX_BYTES, true, || Ok(()))
         .map_err(|why| anyhow::anyhow!("{} {why}", file.display()))?
-        .with_context(|| format!("{} cannot be read: file not found; run `workriver init --data DIR --name NAME` once", file.display()))?;
+        .with_context(|| format!("{} cannot be read: file not found; {INIT_HINT}", file.display()))?;
     parse(&bytes).with_context(|| file.display().to_string())
 }
 
@@ -85,7 +89,11 @@ fn parse(bytes: &[u8]) -> anyhow::Result<Settings> {
 pub fn for_serve(data: &Path, socket_dir: &Path) -> anyhow::Result<Settings> {
     let settings = read(data)?;
     let socket = socket_dir.join("api.sock");
-    ensure!(settings.socket == socket, "{}: socket must be {}", data.join(FILE).display(), socket.display());
+    if settings.socket != socket {
+        let dir = settings.socket.parent().context("socket has no parent directory")?;
+        anyhow::bail!("{} was written by init for socket {}: start with `{}`",
+            data.join(FILE).display(), settings.socket.display(), serve_command(dir));
+    }
     Ok(settings)
 }
 

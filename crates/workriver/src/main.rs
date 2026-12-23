@@ -64,9 +64,7 @@ fn run(command: Command) -> anyhow::Result<()> {
         Command::Init { data, name, page_port } => {
             let given = std::path::absolute(data)?;
             let file = settings::init(&given, &name, page_port)?;
-            let dir = given.display().to_string().replace('\\', "\\\\").replace('"', "\\\"")
-                .replace('$', "\\$").replace('`', "\\`");
-            println!("{}\nnext: workriver serve --data \"{dir}\"", file.display());
+            println!("{}\nnext: {}", file.display(), settings::serve_command(&given));
             Ok(())
         }
         Command::Account(account) => account.run(),

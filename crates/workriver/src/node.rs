@@ -147,11 +147,25 @@ pub(crate) fn checked_data_dir(given: &Path, init: bool) -> anyhow::Result<DataD
     }
     let real = match parent.canonicalize() {
         Ok(p) => p.join(name),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => anyhow::bail!("the data directory {} does not exist", given.display()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if init { anyhow::bail!("the parent {} of the data directory must exist", parent.display()) }
+            return Err(missing_data(given));
+        }
         Err(e) => return Err(e).with_context(|| format!("the data directory's parent {} cannot be named", parent.display())),
     };
+    if init {
+        // Init prints both paths, each on one line. A link can hide a control character.
+        for path in [given, &real] {
+            anyhow::ensure!(!path.to_string_lossy().chars().any(char::is_control),
+                "the data directory must not contain a control character");
+        }
+    }
     private_data(&real, init || cfg!(feature = "dev"))?;
     Ok(DataDir(real))
+}
+
+fn missing_data(data: &Path) -> anyhow::Error {
+    anyhow!("the data directory {} does not exist; {}", data.display(), crate::settings::INIT_HINT)
 }
 
 /// Both builds refuse the directory
@@ -161,7 +175,7 @@ pub(crate) fn checked_data_dir(given: &Path, init: bool) -> anyhow::Result<DataD
 fn private_data(data: &Path, create: bool) -> anyhow::Result<()> {
     use workriver_sidecar::dir::{self, Policy, Refused};
     dir::private(data, Policy::Check { create }).map_err(|r| match r {
-        Refused::Unread(e) if e.kind() == std::io::ErrorKind::NotFound => anyhow!("the data directory {} does not exist", data.display()),
+        Refused::Unread(e) if !create && e.kind() == std::io::ErrorKind::NotFound => missing_data(data),
         // The system's error stays the source, under the words this place gives it.
         Refused::Unread(e) => anyhow::Error::new(e).context(format!("the data directory {} cannot be read", data.display())),
         Refused::Other(why) => anyhow!("the data directory {why}"),
