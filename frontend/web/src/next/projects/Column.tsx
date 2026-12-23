@@ -302,6 +302,7 @@ function Intents({ level, picked, add }: { level: ProjectLevel; picked: string |
                 intent={i}
                 machine={machine(i.machine)}
                 machines={level.machines}
+                here={level.here}
                 picked={i.id === picked}
                 draggable={!f.q}
                 dragOver={dragging !== null && dragging !== i.id}
@@ -340,13 +341,13 @@ function EndedFold({ context: c }: { context?: FoldContext }) {
       <button type="button" aria-expanded={c.ended} className="mx-4 my-1 text-xs text-rail-ink-2 hover:text-rail-ink" onClick={() => c.setEnded(!c.ended)}>
         {c.ended ? '▾' : '›'} {c.level.ended !== undefined ? t('endedCount', { count: c.level.ended }) : t('ended')}
       </button>
-      {c.ended && <Ended project={c.level.project.id} machines={c.level.machines} picked={c.picked} />}
+      {c.ended && <Ended here={c.level.here} project={c.level.project.id} machines={c.level.machines} picked={c.picked} />}
     </div>
   )
 }
 
 /** The ended intents (done, abandoned), read whole when unfolded (page.md 4; services.md 4.3). */
-function Ended({ project, machines, picked }: { project: string; machines: Machine[]; picked: string | null }) {
+function Ended({ project, machines, picked, here }: { here: string; project: string; machines: Machine[]; picked: string | null }) {
   const { t } = useProjectsText()
   const live = useLive(`ended:${project}`, ['work'], () => calls.endedIntents(project))
   return (
@@ -359,7 +360,7 @@ function Ended({ project, machines, picked }: { project: string; machines: Machi
         <>
           {live.data.length === 0 && <p className="px-4 py-1 text-xs text-rail-ink-2">{t('noEnded')}</p>}
           {live.data.map(i => (
-            <IntentRow key={i.id} intent={i} machine={machines.find(m => m.id === i.machine)} machines={machines} picked={i.id === picked} />
+            <IntentRow here={here} key={i.id} intent={i} machine={machines.find(m => m.id === i.machine)} machines={machines} picked={i.id === picked} />
           ))}
         </>
       )}

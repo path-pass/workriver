@@ -534,6 +534,10 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 Some(m) if m.state == MachineState::Active => {}
                 _ => return Err(Error::Invalid(Why::new("work.machine_not_active", format!("{row}: machine {machine} is not registered and active")).with("row", row.id).with("machine", &machine))),
             }
+            // Until the consumer can start a team on a second machine.
+            if machine != &self.here.me {
+                return Err(Error::Invalid(Why::new("work.always_on_only", "Only the always-on machine can run this intent.")));
+            }
             if let Some(lead) = lead {
                 model(lead)?;
                 intent.lead = lead.clone();
