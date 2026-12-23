@@ -120,7 +120,7 @@ impl Drop for Writers {
     }
 }
 
-/// A data directory checked by [`data_dir`] before a service takes its lock or opens its store.
+/// A data directory checked before init writes or a service takes its lock or opens its store.
 pub struct DataDir(PathBuf);
 
 impl DataDir {
@@ -129,30 +129,38 @@ impl DataDir {
     }
 }
 
-/// Resolve the parent once. Keep the last name so the check refuses a link there.
+/// The directory for a service or development command.
 pub fn data_dir(given: &Path) -> anyhow::Result<DataDir> {
+    checked_data_dir(given, false)
+}
+
+/// Resolve the parent once. Keep the last name so the check refuses a link there.
+/// Only init can create that name in a product build.
+pub(crate) fn checked_data_dir(given: &Path, init: bool) -> anyhow::Result<DataDir> {
     let given = given.components().as_path();
     let (Some(parent), Some(name)) = (given.parent(), given.file_name()) else {
         anyhow::bail!("the data directory {} must end in a name", given.display());
     };
     #[cfg(feature = "dev")]
-    std::fs::create_dir_all(parent).with_context(|| format!("the data directory's parent {} cannot be made", parent.display()))?;
+    if !init {
+        std::fs::create_dir_all(parent).with_context(|| format!("the data directory's parent {} cannot be made", parent.display()))?;
+    }
     let real = match parent.canonicalize() {
         Ok(p) => p.join(name),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => anyhow::bail!("the data directory {} does not exist", given.display()),
         Err(e) => return Err(e).with_context(|| format!("the data directory's parent {} cannot be named", parent.display())),
     };
-    private_data(&real)?;
+    private_data(&real, init || cfg!(feature = "dev"))?;
     Ok(DataDir(real))
 }
 
-/// Only the development build makes the directory. Both builds refuse it
+/// Both builds refuse the directory
 /// before its lock or its store is opened unless it is a
 /// directory (not a link), owned by the effective user, with no group or other permission bit.
 /// What is in it is not checked: the directory keeps everyone else out of it.
-fn private_data(data: &Path) -> anyhow::Result<()> {
+fn private_data(data: &Path, create: bool) -> anyhow::Result<()> {
     use workriver_sidecar::dir::{self, Policy, Refused};
-    dir::private(data, Policy::Check { create: cfg!(feature = "dev") }).map_err(|r| match r {
+    dir::private(data, Policy::Check { create }).map_err(|r| match r {
         Refused::Unread(e) if e.kind() == std::io::ErrorKind::NotFound => anyhow!("the data directory {} does not exist", data.display()),
         // The system's error stays the source, under the words this place gives it.
         Refused::Unread(e) => anyhow::Error::new(e).context(format!("the data directory {} cannot be read", data.display())),

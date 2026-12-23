@@ -1,4 +1,5 @@
-//! Both services read the settings in their own directory (services.md 10).
+//! Init writes the settings once. Both services read them (services.md 10).
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, ensure};
@@ -7,6 +8,37 @@ use serde_json::Value;
 use crate::ids::MachineId;
 
 pub const FILE: &str = "workriver.json";
+pub const PAGE_PORT: u16 = 47820;
+const MAX_BYTES: u64 = 64 * 1024;
+
+/// The socket keeps the spelling serve will compare. Only the checked
+/// directory is used to publish the file.
+pub fn init(given: &Path, name: &str, page_port: u16) -> anyhow::Result<PathBuf> {
+    let socket = given.join("api.sock");
+    let bytes = serde_json::to_vec_pretty(&serde_json::json!({
+        "machine_id": workriver_unit::new_id(),
+        "machine_name": name,
+        "socket": socket.to_str().context("socket must be a UTF-8 path")?,
+        "page_port": page_port,
+    }))?;
+    ensure!(bytes.len() as u64 <= MAX_BYTES, "{FILE} exceeds the limit of {MAX_BYTES} bytes");
+    parse(&bytes)?;
+    let data = crate::node::checked_data_dir(given, true)?;
+    let file = data.path().join(FILE);
+    let exists = || anyhow::anyhow!("{} exists: start `workriver serve --data DIR`", file.display());
+    match file.symlink_metadata() {
+        Ok(_) => return Err(exists()),
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(e).with_context(|| file.display().to_string()),
+    }
+    let mut tmp = tempfile::NamedTempFile::new_in(data.path()).with_context(|| file.display().to_string())?;
+    tmp.write_all(&bytes).with_context(|| file.display().to_string())?;
+    if let Err(e) = tmp.persist_noclobber(&file) {
+        if e.error.kind() == ErrorKind::AlreadyExists { return Err(exists()) }
+        return Err(e.error).with_context(|| file.display().to_string());
+    }
+    Ok(file)
+}
 
 pub struct Settings {
     pub machine_id: MachineId,
@@ -28,9 +60,9 @@ struct Fields {
 
 pub fn read(data: &Path) -> anyhow::Result<Settings> {
     let file = data.join(FILE);
-    let bytes = workriver_sidecar::launch::read_file(&file, 64 * 1024, true, || Ok(()))
+    let bytes = workriver_sidecar::launch::read_file(&file, MAX_BYTES, true, || Ok(()))
         .map_err(|why| anyhow::anyhow!("{} {why}", file.display()))?
-        .with_context(|| format!("{} cannot be read: file not found", file.display()))?;
+        .with_context(|| format!("{} cannot be read: file not found; run `workriver init --data DIR --name NAME` once", file.display()))?;
     parse(&bytes).with_context(|| file.display().to_string())
 }
 
