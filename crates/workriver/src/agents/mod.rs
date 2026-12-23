@@ -135,13 +135,12 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + DeliveryStore + Ch
         role_facts(self.b, view, project, Some(intent))
     }
 
-    fn pending_approval(&self, view: &B::View<'_>, intent: &IntentId) -> Result<bool, Fault> {
-        for f in facts_of(self.b, view, intent)? {
-            if inputs::pending_of(self.b, view, &f.agent.id)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+    fn pending_approval(&self, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault> {
+        inputs::pending_of(self.b, view, agent)
+    }
+
+    fn unanswered_approval(&self, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault> {
+        inputs::unanswered_of(self.b, view, agent)
     }
 
     fn texts(&self, view: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<(MessageId, (String, bool))>, Fault> {

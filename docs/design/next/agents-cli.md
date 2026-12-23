@@ -400,7 +400,7 @@ approval's message says only that one waits.
 (the user, 2026-12-12; unit R4): at its start its brief lists each of its agents' present
 state (section 6). Messages of the user and of agents still wait for it.
 
-One refusal still clears with no prompt: `team finish` while a denied card is pending (a
+One refusal still clears with no prompt: `team finish` while a denied card awaits the user (a
 minute). The `merge` recipe names it: try again at the next prompt (the idle reminder).
 
 ### 5.3 After a restart, a compaction, an upgrade
