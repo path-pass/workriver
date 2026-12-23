@@ -172,8 +172,10 @@ fn check_the_model_the_harness_reports() {
     team.push(team[0].clone());
     assert_eq!(judge(&team).unwrap_err(), "unexpected team");
     team.pop();
-    team[0]["role"] = json!("manager");
-    assert_eq!(judge(&team).unwrap_err(), "unexpected team");
+    for role in ["manager", "unknown"] {
+        team[0]["role"] = json!(role);
+        assert_eq!(judge(&team).unwrap_err(), "unexpected team");
+    }
     team[0]["role"] = json!("worker");
     for field in ["runs_model", "harness", "runs_version"] {
         let mut wrong = team.clone();
@@ -236,7 +238,9 @@ fn a_card_requires_the_whole_command_and_one_delivered_answer_of_ours() {
     assert!(dry.into_inner().unwrap().is_empty());
     let mut forged = request.clone();
     forged["body"]["native"]["request"]["input"]["command"] = json!("workriver brief && echo unrelated");
-    assert!(check_request(&card, &forged, "workriver brief").is_err());
+    let dry = std::sync::Mutex::new(vec!["workriver brief".to_owned()]);
+    let why = answer_issued::<()>(&dry, "c", &card, &forged, || panic!("answered a forged request")).unwrap_err();
+    assert_eq!(why, "INVALID approval does not match the requested action");
     assert!(check_request(&card, &request, "git status").is_err());
     let mut answered = card.clone();
     answered["answers"] = json!([{"id":"receipt","option":"accept","delivery":{"state":"effect"}}]);
