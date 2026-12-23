@@ -74,7 +74,7 @@ const zhCN: OneForm<typeof en> = {
   w1: {
     title: '添加项目',
     submit: '添加',
-    noHarness: '「{{machine}}」上还没有可选的 harness。先到「机器」，在这张卡片上点「添加 Harness」并确认。',
+    noHarness: '「{{machine}}」上还没有可选的 harness。先到「机器」，在它的卡片上点「添加 Harness」并确认。',
     ready: '点「添加」后，workriver 会在「{{machine}}」上启动项目的 manager。仓库可以稍后再加。',
   },
   w3: {

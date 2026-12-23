@@ -1465,8 +1465,8 @@ seven, a receipt's three), or the answer comes back at once and a refusal shows 
 
 | Row | Action | Where | Asks | States |
 |---|---|---|---|---|
-| W1 | Add a project | Left, level one, "＋" on the project list's head | — | In place |
-| W2 | Edit a project | Left, level two's head, "⋯" → settings | — | In place |
+| W1 | Add a project | Left, level one, "＋" on the project list's head. The manager starts on the machine that serves the page (`this` in `GET /api/machines`). The form offers the manager the harnesses installed there and the teamlead those installed on any active machine. If none is installed here, the dialog names the machine and disables Add. When a later read no longer offers a pick, the form shows and sends the first harness installed here with the model cleared (the manager, 2026-12-23). | — | In place |
+| W2 | Edit a project | Left, level two's head, "⋯" → settings. The same choices as W1, but settings keep showing and sending the saved harness and model unless the user changes them. If the machine lacks the saved harness, the start fails and the agent's line shows why (the manager, 2026-12-23). | — | In place |
 | W2a | Where the manager runs; only while the manager is closed or stopped | The same settings | — | In place |
 | W3 | Repositories: add, edit the source, remove | Project settings | remove: once | In place |
 | W5 | Archive | Project settings | once | In place |

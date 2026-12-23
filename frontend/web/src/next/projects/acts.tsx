@@ -31,10 +31,10 @@ export function AddProject({ open, onOpenChange }: { open: boolean; onOpenChange
   const [pickedManager, setManager] = useState<Model>()
   const [pickedLead, setLead] = useState<Model>()
   // The manager starts here. A teamlead may run on another machine at delegation (W12).
-  const active = machines.data?.items.filter(m => m.state === 'active') ?? []
-  const here = active.find(m => m.id === machines.data?.this)
+  const items = machines.data?.items ?? []
+  const here = items.find(m => m.id === machines.data?.this)
   const local = harnessNames(here ? [here] : [])
-  const all = harnessNames(active)
+  const all = harnessNames(items)
   const first = { harness: local[0] ?? '', model: null }
   const manager = pickedManager && local.includes(pickedManager.harness) ? pickedManager : first
   const lead = pickedLead && all.includes(pickedLead.harness) ? pickedLead : first
