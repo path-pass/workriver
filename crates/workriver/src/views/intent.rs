@@ -1,5 +1,8 @@
 //! An intent's state in the left column, in the order of README 5.2.
 
+use super::{Sqlite, View};
+use crate::access::{Action, Error, Principal, Target, authorize};
+use crate::{agents, work};
 use crate::agents::{Agent, AgentState, By, Closes};
 use crate::work::{Intent, IntentState, Team, TeamState};
 use workriver_unit::{Fault, FaultKind};
@@ -57,6 +60,66 @@ pub fn shown(intent: &Intent, team: Option<&Team>, lead: Option<(&Agent, &Closes
         return Ok(WaitingForQuota { since_ms: since.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64 });
     }
     Ok(if team.state == TeamState::Finished { Finished } else { UnderWay })
+}
+
+#[derive(Clone, Copy, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
+pub enum IntentAct {
+    Edit, Lead, Delegate, StartAgain, Abandon, Supersede, Split, Done,
+}
+
+pub struct Line {
+    pub intent: Intent,
+    pub needs: u32,
+    pub shown: Shown,
+    pub acts: Vec<IntentAct>,
+}
+
+impl Line {
+    pub fn ended(intent: Intent) -> Result<Self, Fault> {
+        Ok(Self { shown: shown(&intent, None, None, 0)?, intent, needs: 0, acts: vec![] })
+    }
+}
+
+// A state refusal removes the act. A failed read fails the view.
+fn allowed(result: Result<(), Error>) -> Result<bool, Error> {
+    match result {
+        Ok(()) => Ok(true),
+        Err(Error::Invalid(_)) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+pub(super) fn restart(p: &Principal<'_>, i: &Intent, team: Option<&Team>, a: &Agent, c: &Closes) -> Result<bool, Error> {
+    let row = authorize(p, Action::IntentStartTeam, &Target::intent(&i.project, &i.id))?;
+    allowed(work::delegated(row, i).and_then(|()| work::restart(row, &i.id, team, p.agent().is_some(), || Ok(agents::work_facts(a, c)))))
+}
+
+/// R1 has already authorized the user. W9, W14 and W15 share one test, as do W10 and W12.
+pub(super) fn line(view: &View<'_>, others: &dyn work::Others<Sqlite>, p: &Principal<'_>, i: Intent, team: Option<&Team>, lead: Option<(&Agent, &Closes)>, needs: u32) -> Result<Line, Error> {
+    use IntentAct::*;
+    let shown = shown(&i, team, lead, needs)?;
+    let target = Target::intent(&i.project, &i.id);
+    let mut acts = vec![];
+    if allowed(work::open(authorize(p, Action::IntentEdit, &target)?, &i))? {
+        acts.push(Edit);
+        if allowed(work::draft(authorize(p, Action::IntentLeadModel, &target)?, &i))? {
+            acts.extend([Lead, Delegate]);
+        }
+        if let Some((a, c)) = lead && restart(p, &i, team, a, c)? {
+            acts.push(StartAgain);
+        }
+        acts.extend([Abandon, Supersede]);
+        let split = Target::project(&i.project).and(Target::intent(&i.project, &i.id));
+        if allowed(work::delegated(authorize(p, Action::IntentSplit, &split)?, &i))? {
+            acts.push(Split);
+            if allowed(work::finishable(authorize(p, Action::IntentDone, &target)?, &i.id, team, others, view))? {
+                acts.push(Done);
+            }
+        }
+    }
+    Ok(Line { intent: i, needs, shown, acts })
 }
 
 #[cfg(test)]

@@ -11,7 +11,7 @@ export type AddedBy = { "kind": "user" } | { "kind": "agent", agent: string, };
  * R19's part, what its last close found (null when no close was accounted for), present only
  * when R19 allows the caller; the user's receipts (its orders, what waits for it).
  */
-export type Agent = { situation: Situation, file_refusal?: FileRefusal, close_outcome?: CloseOutcome | null, leftovers?: number, waits?: Waits, orders?: Array<Order>, id: string, machine: string | null, project: string, intent: string | null, role: Role, name: string, harness: string | null, model: string | null, runs_model: string | null, runs_version: string | null, generation: number, turn: number, state: AgentState, state_since_ms: number, 
+export type Agent = { situation: Situation, start_again: boolean, file_refusal?: FileRefusal, close_outcome?: CloseOutcome | null, leftovers?: number, waits?: Waits, orders?: Array<Order>, id: string, machine: string | null, project: string, intent: string | null, role: Role, name: string, harness: string | null, model: string | null, runs_model: string | null, runs_version: string | null, generation: number, turn: number, state: AgentState, state_since_ms: number, 
 /**
  * As its harness said it: shown as itself (wire.md 3).
  */
@@ -403,9 +403,13 @@ export type Inspection = { machine: string, request: string, programs: Array<Can
 
 export type Intent = { id: string, project: string, no: number, title: string, goal: string, state: IntentState, rank: number, size: Size | null, machine: string | null, brief: string | null, lead: Model, supersedes: string | null, split_from: string | null, close_note: string | null, };
 
+export type IntentAct = "edit" | "lead" | "delegate" | "start_again" | "abandon" | "supersede" | "split" | "done";
+
 export type IntentEditIn = { title?: string | null, goal?: string | null, brief?: string | null, size?: string | null, };
 
 export type IntentIn = { title: string, goal: string, lead?: ModelIn | null, note?: string | null, size?: string | null, };
+
+export type IntentLine = { needs: number, shown: Shown, acts: Array<IntentAct>, id: string, project: string, no: number, title: string, goal: string, state: IntentState, rank: number, size: Size | null, machine: string | null, brief: string | null, lead: Model, supersedes: string | null, split_from: string | null, close_note: string | null, };
 
 export type IntentNoteIn = { note?: string | null, };
 
@@ -890,6 +894,8 @@ export type SettledHow = "answered" | "withdrawn" | "gone";
 
 export type Short = string;
 
+export type Shown = { "word": "abandoned" } | { "word": "done" } | { "word": "draft" } | { "word": "close_in_progress" } | { "word": "start_failed", reason: string, } | { "word": "waiting_to_start" } | { "word": "needs_you" } | { "word": "teamlead_closed", by: By, } | { "word": "stuck", lead: AgentState, reason: string | null, } | { "word": "waiting_for_quota", since_ms: number, } | { "word": "finished" } | { "word": "under_way" };
+
 /**
  * What a request shows (page.md 6.1): its line's implementation tasks and reviews, and the
  * reviews' findings counted.
@@ -900,12 +906,7 @@ export type Shows = { implementations: Array<Ran>, reviews: Array<Ran>, findings
  * The sidebar: the intents under way, how many have ended, the other projects' needs-you
  * number.
  */
-export type Sidebar = { items: Array<SidebarIntent>, ended: number, others_need: number, };
-
-/**
- * An intent under way as the sidebar lists it: its row and its needs-you number.
- */
-export type SidebarIntent = { needs: number, id: string, project: string, no: number, title: string, goal: string, state: IntentState, rank: number, size: Size | null, machine: string | null, brief: string | null, lead: Model, supersedes: string | null, split_from: string | null, close_note: string | null, };
+export type Sidebar = { items: Array<IntentLine>, ended: number, others_need: number, };
 
 /**
  * A harness of a machine whose sign-in expired, while an agent there is not closed.

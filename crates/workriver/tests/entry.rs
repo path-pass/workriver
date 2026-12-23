@@ -1204,7 +1204,7 @@ fn each_response_with_parts_is_read_whole_by_each_principal() {
     let manager = get(s.port, &format!("/api/projects/{p}"), &fx.manager);
     if manager.status == 200 {
         let m = manager.json();
-        let parts = fx.w.n.b.read(|v| views::project(fx.w.n.b, v, &fx.w.mc, &workriver::agents::looks::Looks::default(), std::time::Instant::now(), &fx.w.project)).unwrap();
+        let parts = fx.w.n.b.read(|v| views::project(fx.w.n.b, v, &fx.w.mc, &fx.w.n.me, &workriver::agents::looks::Looks::default(), std::time::Instant::now(), &fx.w.project)).unwrap();
         assert_eq!(m.get("repositories").is_some(), parts.repositories.is_some());
     }
     // `tasks/{id}`: the user and a worker read R7; the blind reviewer its own task by R8,
@@ -3814,6 +3814,77 @@ fn this_machine_s_own_row_is_not_removed_by_a_request() {
     let m = ok(get(s.port, "/api/machines", &user));
     let this = m["items"].as_array().unwrap().iter().find(|m| m["id"] == json!(me)).unwrap().clone();
     assert_eq!(this["state"], json!("active"), "{this}");
+}
+
+/// Read the offer before the write. Use a valid body even for a refused act.
+fn check_act(s: &Serve, user: &str, project: &str, id: &str, act: &str, body: Value, allowed: bool) {
+    let find = |path: &str| whole(s, &format!("/api/projects/{project}/{path}"), user).into_iter().find(|r| r["id"] == id);
+    let line = find("sidebar").or_else(|| find("intents?state=ended")).unwrap();
+    let answer = post(s.port, &format!("/api/intents/{id}/{}", act.replace('_', "-")), user, &body);
+    assert_eq!(answer.status, if allowed { 200 } else { 422 }, "{act}: {}", answer.body);
+    assert_eq!(line["acts"].as_array().map(|acts| acts.contains(&json!(act))), Some(allowed), "{act}: {line}");
+}
+
+fn draft_act(act: &str, body: impl FnOnce(&Fx) -> Value, draft: bool, ended: bool) {
+    let (fx, s, user) = served();
+    let p = fx.w.project.as_str();
+    let made = ok(post(s.port, &format!("/api/projects/{p}/intents"), &user, &json!({"title":"draft","goal":"g"})));
+    let id = made["intent"]["id"].as_str().unwrap();
+    let body = body(&fx);
+    check_act(&s, &user, p, id, act, body.clone(), draft);
+    let other = if ended {
+        let id = fx.finished.intent.as_str();
+        ok(post(s.port, &format!("/api/intents/{id}/done"), &user, &json!({})));
+        id
+    } else {
+        fx.team.intent.as_str()
+    };
+    check_act(&s, &user, p, other, act, body, !draft);
+}
+
+#[test]
+fn offer_edit() { draft_act("edit", |_| json!({"title":"better"}), true, true); }
+
+#[test]
+fn offer_lead() { draft_act("lead", |_| json!({"harness":"claude"}), true, false); }
+
+#[test]
+fn offer_delegate() { draft_act("delegate", |fx| json!({"machine":fx.w.n.me.as_str()}), true, false); }
+
+#[test]
+fn offer_abandon() { draft_act("abandon", |_| json!({}), true, true); }
+
+#[test]
+fn offer_supersede() { draft_act("supersede", |_| json!({"title":"new","goal":"g"}), true, true); }
+
+#[test]
+fn offer_split() { draft_act("split", |_| json!({"title":"part","goal":"g"}), false, false); }
+
+#[test]
+fn offer_done() {
+    let (fx, s, user) = served();
+    for (team, allowed) in [(&fx.team, false), (&fx.finished, true)] {
+        check_act(&s, &user, fx.w.project.as_str(), team.intent.as_str(), "done", json!({}), allowed);
+    }
+}
+
+#[test]
+fn offer_start_again() {
+    let (fx, s, user) = serve_fx(Fx::with(|w, team, _| w.n.set_life(&team.lead.id, "closed", true)));
+    for (team, allowed) in [(&fx.finished, false), (&fx.team, true)] {
+        let agent = agent_row(&s, &user, team.lead.id.as_str());
+        check_act(&s, &user, fx.w.project.as_str(), team.intent.as_str(), "start_again", json!({}), allowed);
+        assert_eq!(agent["start_again"], json!(allowed));
+    }
+}
+
+#[test]
+fn offer_manager_start_again() {
+    let (fx, s, user) = served();
+    let id = &fx.ended_project;
+    let m = agent_row(&s, &user, fx.ended_manager.as_str());
+    ok(post(s.port, &format!("/api/projects/{id}/start-again"), &user, &json!({})));
+    assert_eq!(m["start_again"], json!(true));
 }
 
 /// The left column's numbers: each project's under-way count and needs-you number (gates

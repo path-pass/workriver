@@ -142,6 +142,7 @@ pub struct Agent {
     #[serde(flatten)]
     pub row: AgentRow,
     pub situation: Situation,
+    pub start_again: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub file_refusal: Option<FileRefusal>,
@@ -164,6 +165,7 @@ impl From<&AgentParts> for Agent {
         Agent {
             row: (&a.agent).into(),
             situation: a.situation.clone(),
+            start_again: a.start_again,
             file_refusal: a.file_refusal,
             close_outcome: a.close_outcome.clone(),
             leftovers: a.leftovers,

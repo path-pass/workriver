@@ -638,6 +638,11 @@ impl<B: AgentsStore> projects::Roles<B> for RoleRows<'_, B> {
     }
 }
 
+/// W6 only waits for a running manager on this machine.
+pub(crate) fn manager_ended(manager: &Agent, me: &MachineId) -> bool {
+    manager.machine.as_ref() != Some(me) || matches!(manager.state, AgentState::Closed | AgentState::Stopped)
+}
+
 /// R12 a project's manager: its role's row, made with the project (data.md 6.1), whether it
 /// runs or is closed: the project's reads carry its line (page.md 14.1).
 pub fn manager_of<B: AgentsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId) -> Result<Agent, Error> {
@@ -861,6 +866,14 @@ pub fn unusable_on<B: AgentsStore>(b: &B, view: &B::View<'_>, machine: &MachineI
 /// caller it authorized (R24, the user's).
 pub fn agents_in<B: AgentsStore>(b: &B, view: &B::View<'_>, ids: &[AgentId]) -> Result<Vec<Agent>, Fault> {
     b.agents_in(O, view, ids)
+}
+
+/// The current starts and closes of a sidebar's teamleads, read together.
+pub(crate) fn teamleads_of<B: AgentsStore>(b: &B, view: &B::View<'_>, ids: &[IntentId]) -> Result<Vec<(Agent, Closes)>, Fault> {
+    Ok(b.teamleads_of(O, view, ids)?.into_iter().map(|(a, arrived)| {
+        let closes = Closes { arrived, accounted: a.accounted() };
+        (a, closes)
+    }).collect())
 }
 
 /// R12 `agent list`: a project's agents (`intent` none) or an intent's, the live ones or the

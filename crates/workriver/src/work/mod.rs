@@ -561,23 +561,10 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     pub fn start_team_again(&self, c: &Caller<'_, B>, id: &IntentId) -> Result<i64, Error> {
         self.intent_write(c, id, Action::IntentStartTeam, |unit, by, row, mut intent| {
             let view = B::view(unit);
-            if intent.state != IntentState::Delegated {
-                return Err(Error::Invalid(Why::new("work.intent_not_delegated", format!("{row}: intent {id} is {:?}, not delegated", intent.state)).with("row", row.id).with("intent", &id)));
-            }
+            delegated(row, &intent)?;
             let machine = intent.machine.clone().ok_or_else(|| broken(format!("intent {id} is delegated to no machine")))?;
-            let team = self.b.team(O, view, id, &machine)?.ok_or_else(|| Error::Invalid(Why::new("work.no_team_yet", format!("{row}: intent {id} has no team yet")).with("row", row.id).with("intent", &id)))?;
-            if matches!(team.state, TeamState::Finished | TeamState::Stopped) {
-                return Err(Error::Invalid(Why::new("work.team_ended", format!("{row}: the team of intent {id} is {:?}; nothing starts it again", team.state)).with("row", row.id).with("intent", &id)));
-            }
-            let lead = self.others.teamlead(view, &intent.project, id)?;
-            if by.agent.is_some() && lead.closed_by_human() {
-                return Err(Error::Invalid(Why::new("work.teamlead_closed_by_user", format!("{row}: the user closed the teamlead; only the user starts it again")).with("row", row.id)));
-            }
-            // A close that arrived decides it, whatever the state says meanwhile (runtime.md 12.4).
-            let lead_ended = matches!(lead.life, Life::Closed | Life::Stopped) || lead.close.is_some();
-            if team.state != TeamState::Failed && !lead_ended {
-                return Err(Error::Invalid(Why::new("work.teamlead_not_ended", format!("{row}: the team is {:?} and its teamlead is neither closed nor stopped", team.state)).with("row", row.id)));
-            }
+            let team = self.b.team(O, view, id, &machine)?;
+            restart(row, id, team.as_ref(), by.agent.is_some(), || self.others.teamlead(view, &intent.project, id))?;
             intent.start_try = next(Some(intent.start_try), "the intent's start_try")?;
             intent.start_by = Some(match by.agent {
                 Some(a) => StartBy::Agent(a),
@@ -626,9 +613,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let from = self.intent(view, source)?;
             let target = Target::project(&from.project).and(Target::intent(&from.project, source));
             let row = authorize(&p, Action::IntentSplit, &target)?;
-            if from.state != IntentState::Delegated {
-                return Err(Error::Invalid(Why::new("work.intent_not_delegated", format!("{row}: intent {source} is {:?}, not delegated", from.state)).with("row", row.id).with("intent", &source)));
-            }
+            delegated(row, &from)?;
             let mut intent = self.make(view, &from.project, new, None)?;
             intent.split_from = Some(source.clone());
             self.b.insert_intent(O, unit, &intent)?;
@@ -643,24 +628,10 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     pub fn done(&self, c: &Caller<'_, B>, id: &IntentId, note: Option<&str>) -> Result<(), Error> {
         self.intent_write(c, id, Action::IntentDone, |unit, _, row, mut intent| {
             let view = B::view(unit);
-            if intent.state != IntentState::Delegated {
-                return Err(Error::Invalid(Why::new("work.intent_not_delegated", format!("{row}: intent {id} is {:?}, not delegated", intent.state)).with("row", row.id).with("intent", &id)));
-            }
+            delegated(row, &intent)?;
             let machine = intent.machine.clone().ok_or_else(|| broken(format!("intent {id} is delegated to no machine")))?;
             let team = self.b.team(O, view, id, &machine)?;
-            let Some(team) = team.filter(|t| t.state == TeamState::Finished) else {
-                return Err(Error::Invalid(Why::new("work.team_not_finished", format!("{row}: the team of intent {id} has not finished")).with("row", row.id).with("intent", &id)));
-            };
-            team.handoff.as_ref().ok_or_else(|| broken(format!("a finished team of intent {id} without a handoff")))?;
-            let agents = self.others.agents_of(view, id)?;
-            if let Some(a) = agents.iter().find(|a| !a.closed()) {
-                return Err(Error::Invalid(Why::new("work.agent_not_closed", format!("{row}: agent {} of the intent is not closed", a.agent.id)).with("row", row.id).with("agent", &a.agent.id)));
-            }
-            for a in &agents {
-                if self.others.pending_approval(view, &a.agent.id)? {
-                    return Err(Error::Invalid(Why::new("work.approval_pending", format!("{row}: an approval of the intent's agents is pending")).with("row", row.id)));
-                }
-            }
+            finishable(row, id, team.as_ref(), self.others, view)?;
             intent.state = IntentState::Done;
             intent.close_note = note.map(str::to_string);
             self.b.update_intent(O, unit, &intent)?;
@@ -1391,14 +1362,63 @@ pub fn launched<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineId, int
     Ok(())
 }
 
-fn open(row: &Row, intent: &Intent) -> Result<(), Error> {
+/// The teams of the intents the sidebar has read.
+pub(crate) fn teams_of<B: WorkStore>(b: &B, view: &B::View<'_>, ids: &[IntentId]) -> Result<Vec<Team>, Fault> {
+    b.teams_of(O, view, ids)
+}
+
+pub(crate) fn delegated(row: &Row, intent: &Intent) -> Result<(), Error> {
+    let id = &intent.id;
+    if intent.state != IntentState::Delegated {
+        return Err(Error::Invalid(Why::new("work.intent_not_delegated", format!("{row}: intent {id} is {:?}, not delegated", intent.state)).with("row", row.id).with("intent", &id)));
+    }
+    Ok(())
+}
+
+/// W13. The write reads the lead only after checking the team.
+pub(crate) fn restart(row: &Row, id: &IntentId, team: Option<&Team>, by_agent: bool, lead: impl FnOnce() -> Result<AgentFacts, Fault>) -> Result<(), Error> {
+    let team = team.ok_or_else(|| Error::Invalid(Why::new("work.no_team_yet", format!("{row}: intent {id} has no team yet")).with("row", row.id).with("intent", &id)))?;
+    if matches!(team.state, TeamState::Finished | TeamState::Stopped) {
+        return Err(Error::Invalid(Why::new("work.team_ended", format!("{row}: the team of intent {id} is {:?}; nothing starts it again", team.state)).with("row", row.id).with("intent", &id)));
+    }
+    let lead = lead()?;
+    if by_agent && lead.closed_by_human() {
+        return Err(Error::Invalid(Why::new("work.teamlead_closed_by_user", format!("{row}: the user closed the teamlead; only the user starts it again")).with("row", row.id)));
+    }
+    // A close that arrived decides it, whatever the state says meanwhile (runtime.md 12.4).
+    let lead_ended = matches!(lead.life, Life::Closed | Life::Stopped) || lead.close.is_some();
+    if team.state != TeamState::Failed && !lead_ended {
+        return Err(Error::Invalid(Why::new("work.teamlead_not_ended", format!("{row}: the team is {:?} and its teamlead is neither closed nor stopped", team.state)).with("row", row.id)));
+    }
+    Ok(())
+}
+
+/// W17. Only a finished team needs the agent and approval reads.
+pub(crate) fn finishable<B: Backend>(row: &Row, id: &IntentId, team: Option<&Team>, others: &dyn Others<B>, view: &B::View<'_>) -> Result<(), Error> {
+    let Some(team) = team.filter(|t| t.state == TeamState::Finished) else {
+        return Err(Error::Invalid(Why::new("work.team_not_finished", format!("{row}: the team of intent {id} has not finished")).with("row", row.id).with("intent", &id)));
+    };
+    team.handoff.as_ref().ok_or_else(|| broken(format!("a finished team of intent {id} without a handoff")))?;
+    let agents = others.agents_of(view, id)?;
+    if let Some(a) = agents.iter().find(|a| !a.closed()) {
+        return Err(Error::Invalid(Why::new("work.agent_not_closed", format!("{row}: agent {} of the intent is not closed", a.agent.id)).with("row", row.id).with("agent", &a.agent.id)));
+    }
+    for a in &agents {
+        if others.pending_approval(view, &a.agent.id)? {
+            return Err(Error::Invalid(Why::new("work.approval_pending", format!("{row}: an approval of the intent's agents is pending")).with("row", row.id)));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn open(row: &Row, intent: &Intent) -> Result<(), Error> {
     match intent.state {
         IntentState::Draft | IntentState::Delegated => Ok(()),
         s => Err(Error::Invalid(Why::new("work.intent_not_open", format!("{row}: intent {} is {s:?}", intent.id)).with("row", row.id).with("intent", &intent.id))),
     }
 }
 
-fn draft(row: &Row, intent: &Intent) -> Result<(), Error> {
+pub(crate) fn draft(row: &Row, intent: &Intent) -> Result<(), Error> {
     match intent.state {
         IntentState::Draft => Ok(()),
         s => Err(Error::Invalid(Why::new("work.intent_not_draft", format!("{row}: intent {} is {s:?}, not a draft", intent.id)).with("row", row.id).with("intent", &intent.id))),
