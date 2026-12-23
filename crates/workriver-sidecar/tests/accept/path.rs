@@ -14,13 +14,13 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-pub(super) fn rehearse(
+pub(super) fn run(
     api: &Api,
     session: &Value,
     root: &Path,
     harness: Harness,
     model: &str,
-    port: u16,
+    stand: Option<u16>,
     report: &mut Report,
 ) -> Result<(), Stop> {
     let machine = session["machine"]["id"].as_str().ok_or("missing machine".to_owned())?;
@@ -39,10 +39,12 @@ pub(super) fn rehearse(
     let registered = repo.clone();
     let (dir, me) = (root.display().to_string(), machine.to_owned());
     let mut script = None;
-    let _stand = control::serve(harness, port, false, move |text, out| {
-        let Some(repo) = registered.get() else { return (None, false) };
-        let script = script.get_or_insert_with(|| path_script::Script::new(harness.name(), &dir, &me, repo));
-        (script.next(text, out.trim_end_matches('>')), false)
+    let _stand = stand.map(|port| {
+        control::serve(harness, port, false, move |text, out| {
+            let Some(repo) = registered.get() else { return (None, false) };
+            let script = script.get_or_insert_with(|| path_script::Script::new(harness.name(), &dir, &me, repo));
+            (script.next(text, out.trim_end_matches('>')), false)
+        })
     });
     let program = json!({"harness":harness.name(),"model":model});
     let (status, made) = api.try_post("/api/projects", &json!({"title":"notes","manager":program,"lead":program}))?;
@@ -92,6 +94,19 @@ pub(super) fn rehearse(
     for a in agents {
         let id = a["id"].as_str().ok_or("missing agent".to_owned())?;
         let output = api.output(id)?;
+        if stand.is_some() && harness == Harness::Claude {
+            let requests = output.iter().filter(|row| row["kind"] == "request").count();
+            let refusals: Vec<_> = output
+                .iter()
+                .filter(|row| row["kind"] == "notice")
+                .map(|row| &row["body"]["text"])
+                .collect();
+            crate::evidence::say(&format!(
+                "accept: Claude {} requests {requests}, notices {}",
+                a["role"],
+                json!(refusals)
+            ));
+        }
         count += output.iter().filter(|row| row["kind"] == "prompt").count();
         report.evidence.json(&format!("output-{id}.json"), &Value::Array(output));
     }

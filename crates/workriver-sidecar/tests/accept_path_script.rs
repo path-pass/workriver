@@ -97,20 +97,25 @@ eval "$source_text"
     .unwrap();
     fs::set_permissions(&docker, fs::Permissions::from_mode(0o700)).unwrap();
     let machine = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/accept/machine");
-    let output = Command::new("bash")
-        .arg(machine.join("container.sh"))
-        .args([".", "arm64", "path-codex"])
-        .current_dir(dir)
-        .env("PATH", format!("{}:/usr/bin:/bin", dir.display()))
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let actions = fs::read_to_string(dir.join("actions")).unwrap();
-    assert!(
-        actions.contains("setup.sh path") && actions.contains("run.sh dry codex cli_path") && !actions.contains("claude"),
-        "{actions}"
-    );
-    assert!(!dir.join(format!("{stem}.proved")).exists());
+    for harness in ["codex", "claude"] {
+        fs::write(dir.join("actions"), "").unwrap();
+        let output = Command::new("bash")
+            .arg(machine.join("container.sh"))
+            .args([".", "arm64", &format!("path-{harness}")])
+            .current_dir(dir)
+            .env("PATH", format!("{}:/usr/bin:/bin", dir.display()))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let actions = fs::read_to_string(dir.join("actions")).unwrap();
+        assert!(
+            actions.contains("setup.sh path")
+                && actions.contains(&format!("run.sh dry {harness} cli_path"))
+                && actions.lines().count() == 2,
+            "{actions}"
+        );
+        assert!(!dir.join(format!("{stem}.proved")).exists());
+    }
 }
 
 #[test]

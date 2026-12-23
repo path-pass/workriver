@@ -37,7 +37,7 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
         broken("INVALID run name");
     }
     let cases = var("ACCEPT_CASES");
-    let whole = cases == "cli_path" && !live;
+    let whole = cases == "cli_path";
     if stage == "prepare" {
         fs::DirBuilder::new().mode(0o700).create(&data).unwrap_or_else(|_| broken("INVALID expected a fresh run"));
         let mut helper = Command::new(packed.parent().unwrap().join("accept_prepare"));
@@ -54,10 +54,10 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
     let refused = cases == "cli_refused";
     let faults = match (live, cases.as_str()) {
         (false, "cli_faults") => true,
-        (false, "cli_dry" | "cli_refused" | "cli_path") | (true, "cli_live") => false,
+        (false, "cli_dry" | "cli_refused" | "cli_path") | (true, "cli_live" | "cli_path") => false,
         _ => broken("INVALID CLI case"),
     };
-    let limit = if live {
+    let limit = if live && !whole {
         var("ACCEPT_COMPACT_LIMIT").parse::<u32>().ok().filter(|n| *n > 0)
             .unwrap_or_else(|| broken("INVALID compaction parameter"))
     } else if harness == Harness::Codex { 32768 } else { 3 };
@@ -88,7 +88,7 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
             }
             Harness::Claude => {
                 if std::env::var_os("ANTHROPIC_API_KEY").is_none() {
-                    broken("INVALID broker placeholder missing");
+                    broken("INVALID Claude key missing");
                 }
             }
         }
@@ -116,7 +116,7 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
     let scrub = evidence::Scrub::new(&root, &[password, api.secret().to_owned()]);
     evidence::set(&scrub);
     let mode = var("ACCEPT");
-    let max = if live { var("ACCEPT_PREPARE_MAX").parse::<u32>().unwrap() } else { 3 };
+    let max = if live && !whole { var("ACCEPT_PREPARE_MAX").parse::<u32>().unwrap() } else { 3 };
     let dir = format!("accept-{}-{mode}", harness.name());
     let ev = evidence::Evidence::new(root.join(&dir), scrub);
     let mut report = Report::new(ev, json!({
@@ -136,7 +136,7 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
             return Err(Stop::Rig("unexpected driver file before manager start".into()));
         }
         if let Some(name) = &model {
-            return path::rehearse(&api, &session, &root, harness, name, stand_port, &mut report);
+            return path::run(&api, &session, &root, harness, name, (!live).then_some(stand_port), &mut report);
         }
         let initial = "prepared by the rig, not through the product's page: settings, local machine, program, test teamlead; driver set a password through the data socket and signed in over HTTP";
         evidence::say(&format!("{initial}; driver file absent before manager start; bin/workriver {} commit {commit} sha256 {digest}", session["version"]));

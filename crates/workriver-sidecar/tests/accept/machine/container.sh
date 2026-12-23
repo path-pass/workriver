@@ -6,7 +6,7 @@
 # a live run is refused with it. Needs docker; the container gets NET_ADMIN for the rule, IPv6 on
 # its loopback for the rule's checks, and no seccomp filter (below).
 #
-#   bash crates/workriver-sidecar/tests/accept/machine/container.sh BUNDLE_DIR [arm64|amd64] [signin|path-codex]
+#   bash crates/workriver-sidecar/tests/accept/machine/container.sh BUNDLE_DIR [arm64|amd64] [signin|path-codex|path-claude]
 #
 # BUNDLE_DIR: bundle.sh's output (accept-bundle-<arch>.tar.gz and its .sha256). Prints each run's
 # verdict lines and exit, the time taken, and the container's peak memory (cgroup v2). Only when
@@ -26,7 +26,7 @@ dir=$(cd "${1:?the bundle folder}" && pwd)
 arch=${2:-arm64}
 proof=${3:-}
 case "$arch" in arm64|amd64) ;; *) echo "container: arm64 or amd64" >&2; exit 2 ;; esac
-case "$proof" in ""|signin|path-codex) ;; *) echo "container: the third argument is signin, path-codex or nothing" >&2; exit 2 ;; esac
+case "$proof" in ""|signin|path-codex|path-claude) ;; *) echo "container: the third argument is signin, path-codex, path-claude or nothing" >&2; exit 2 ;; esac
 b=accept-bundle-$arch.tar.gz
 [ -f "$dir/$b" ] && [ -f "$dir/accept-bundle-$arch.sha256" ] || { echo "container: no bundle in $dir" >&2; exit 2; }
 # Ubuntu 24.04 as pulled for this proof (its index digest).
