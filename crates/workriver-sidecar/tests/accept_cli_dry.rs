@@ -116,23 +116,27 @@ fn a_different_commit_binary_or_launch_path_invalidates_the_product() {
 }
 
 #[test]
-fn only_the_driver_gets_the_prepared_user() {
+fn only_the_driver_gets_the_disposable_password() {
     let root = tempfile::tempdir().unwrap();
     let data = root.path().join("data");
     fs::create_dir(&data).unwrap();
     let driver = data.join("driver");
     let helper = |inventory: &str| {
         let mut cmd = Command::new("sh");
-        cmd.current_dir(&data).arg("-c").arg("printf sample > driver; echo \"$1\"").arg("prepare").arg(inventory);
+        cmd.current_dir(&data).arg("-c").arg("echo \"$1\"").arg("prepare").arg(inventory);
         cmd
     };
     let mut pipe = Vec::new();
     assert!(product::handoff(helper("no inventory"), &data, "codex", &mut pipe).is_err());
     assert!(pipe.is_empty());
-    let inventory = "prepared by the rig, not through the product's page: settings, local machine, codex program, test teamlead, standing user";
+    let inventory = "prepared by the rig, not through the product's page: settings, local machine, codex program, test teamlead";
     product::handoff(helper(inventory), &data, "codex", &mut pipe).unwrap();
     assert!(!driver.try_exists().unwrap());
-    assert_eq!(pipe, b"sample");
+    assert!(pipe.len() >= 15);
+    let mut second = Vec::new();
+    product::handoff(helper(inventory), &data, "codex", &mut second).unwrap();
+    assert!(pipe != second);
+
 }
 
 #[test]

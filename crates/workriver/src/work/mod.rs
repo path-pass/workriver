@@ -139,7 +139,7 @@ pub trait Others<B: Backend>: Send + Sync {
     /// The chat crate, under the reader's `scope`: the texts of those of `messages` that are
     /// here and that it may read, as a page of a channel gives them, a long one as its
     /// beginning (`beginnings`, in batches of its bound).
-    fn texts(&self, view: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<(MessageId, String)>, Fault>;
+    fn texts(&self, view: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<(MessageId, (String, bool))>, Fault>;
     /// `agents`, X1: claims the launch of an intent's teamlead, in the caller's unit: the row
     /// made with the intent, `starting` with a new generation. Spawns nothing:
     /// `agents` finds the claim (X25). Returns its id.
@@ -216,6 +216,19 @@ fn found<T>(what: &str, id: &impl std::fmt::Display, t: Option<T>) -> Result<T, 
 
 fn nonempty(what: &str, s: &str) -> Result<(), Error> {
     if s.trim().is_empty() { Err(Error::Invalid(Why::new("empty", format!("{what} is empty")).with("what", &what))) } else { Ok(()) }
+}
+
+/// Git's full id in lowercase. A review and a merge request match by exact text.
+pub(crate) fn is_commit_id(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+pub(crate) fn require_commit(what: &str, s: &str) -> Result<(), Error> {
+    nonempty(what, s)?;
+    if !is_commit_id(s) {
+        return Err(Error::Invalid(Why::new("work.bad_commit", format!("{what} must be a full id (40 or 64 lowercase hex digits)")).with("what", what)));
+    }
+    Ok(())
 }
 
 fn model(m: &Model) -> Result<(), Error> {
@@ -485,7 +498,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         })
     }
 
-    /// W10 `intent edit --lead-harness/--lead-model`: draft.
+    /// W10 `intent lead --harness H [--model M]`: draft.
     pub fn set_lead(&self, c: &Caller<'_, B>, id: &IntentId, lead: &Model) -> Result<(), Error> {
         self.intent_write(c, id, Action::IntentLeadModel, |unit, _, row, mut intent| {
             draft(row, &intent)?;
@@ -1075,7 +1088,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             }
             nonempty("the delivery note", &d.note)?;
             match task.kind {
-                Kind::Review => nonempty("the reviewed commit", d.reviewed_sha.as_deref().unwrap_or(""))?,
+                Kind::Review => require_commit("the reviewed commit", d.reviewed_sha.as_deref().unwrap_or(""))?,
                 _ if !d.findings.is_empty() || d.reviewed_sha.is_some() => {
                     return Err(Error::Invalid(format!("{row}: only a review delivers findings and a reviewed commit").into()));
                 }
@@ -1503,6 +1516,7 @@ pub struct TaskDetail {
     pub after: Vec<TaskId>,
     /// The delivery note's text, when it is here.
     pub delivery_note: Option<String>,
+    pub delivery_long: bool,
     pub evidence: Vec<Evidence>,
     pub findings: Vec<Finding>,
     pub notes: Vec<Note>,
@@ -1565,13 +1579,15 @@ fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn
         let evidence = evidence.remove(&task.id).unwrap_or_default();
         let findings = findings.remove(&task.id).unwrap_or_default();
         let notes = notes.remove(&task.id).unwrap_or_default();
-        let delivery_note = task.delivery.as_ref().and_then(|m| texts.get(m).cloned());
+        let delivery = task.delivery.as_ref().and_then(|m| texts.get(m));
+        let delivery_note = delivery.map(|(text, _)| text.clone());
+        let delivery_long = delivery.is_some_and(|(_, long)| *long);
         if blind {
             task.asked = None;
             task.ran_model = None;
             task.delivery = None;
         }
-        out.push(TaskDetail { task, after, delivery_note, evidence, findings, notes, predecessor_dropped });
+        out.push(TaskDetail { task, after, delivery_note, delivery_long, evidence, findings, notes, predecessor_dropped });
     }
     Ok(out)
 }
@@ -1604,6 +1620,16 @@ pub fn tasks<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller
             TaskRow { task, after }
         })
         .collect())
+}
+
+/// The lead's R7 tasks also give its own notes and open findings across the whole intent.
+pub(crate) fn for_lead<B: WorkStore>(b: &B, view: &B::View<'_>, intent: &IntentId, by: &AgentId, tasks: &[TaskRow]) -> Result<(Vec<Finding>, Vec<Note>), Fault> {
+    let ids: Vec<_> = tasks.iter().map(|r| r.task.id.clone()).collect();
+    let mut groups = by_task(b.findings_of(O, view, &ids)?, |f| Some(&f.task));
+    let findings = ids.iter().flat_map(|id| groups.remove(id).unwrap_or_default()).filter(|f| f.state == FindingState::Open).collect();
+    let mut notes = b.latest_notes(O, view, intent, by, 5)?;
+    notes.reverse();
+    Ok((findings, notes))
 }
 
 /// R7 one task; R8 for a blind worker, its blind task.
@@ -1799,13 +1825,14 @@ pub fn take_tried_up<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, intent: &Inten
     Ok(())
 }
 
-/// The tasks `agent` holds that are `doing` (`agents`' idle reminders).
+/// The tasks `agent` holds that are `doing`, by number (the first one's thread
+/// gets system messages about the agent).
 pub fn doing_of<B: WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault> {
     b.doing_of(O, view, agent)
 }
 
-/// The tasks these agents hold that are `doing`, by id ("needs you": each request's agent's
-/// task, read together).
+/// The tasks these agents hold that are `doing`, by number then id. "Needs you"
+/// takes the first task of each agent.
 pub fn doing_in<B: WorkStore>(b: &B, view: &B::View<'_>, agents: &[AgentId]) -> Result<Vec<Task>, Fault> {
     b.doing_in(O, view, agents)
 }
@@ -1831,8 +1858,8 @@ pub fn gate_target<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId) -> Resu
     Ok(task_target(&intent, &task))
 }
 
-/// `agents`' read for the idle reminders (runtime.md 6): the tasks `agent` holds that are
-/// `todo` or `doing`, by id.
+/// The tasks `agent` holds that are `todo` or `doing`, by number, for idle
+/// reminders (runtime.md 6) and the restart notice (sidecar.md 9).
 pub fn held_by<B: WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault> {
     b.held_by(O, view, agent)
 }

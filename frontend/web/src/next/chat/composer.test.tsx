@@ -8,12 +8,16 @@ import '@/i18n/next'
 // The parse the box loads when it first reads its text, loaded here: the waits below are for the box.
 import '@/content/proseSpans'
 import type { Post } from '../api/conversation'
+import * as api from '../api/conversation'
+import { RowContext } from './Message'
 import { Live } from '../api/live'
 import type { Agent } from '../api/wire'
 import { LiveContext } from '../api/useLive'
 import { Composer, type Place } from './Composer'
 import { Outbox } from './outbox'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+vi.mock('../api/conversation', () => ({ post: vi.fn() }))
 
 const T = 'aaaaaaaa-0000-7000-8000-000000000001'
 const asked = vi.hoisted(() => ({ agents: 0, agentsDown: false, names: [] as string[][], late: null as Promise<void> | null, intents: null as Promise<void> | null, sidebar: 0 }))
@@ -68,11 +72,13 @@ afterEach(() => {
 })
 
 const live = new Live({ hidden: () => false }, () => 0)
-const draw = (p: Place = place, read = true) =>
+const draw = (p: Place = place, read = true, openThread?: (id: string) => void) =>
   act(async () =>
     root.render(
       <LiveContext.Provider value={live}>
-        <Composer place={p} agents={{ byId: read ? new Map(byId) : undefined, error: undefined, retry: () => void retried++ }} outbox={outbox} />
+        <RowContext.Provider value={{ openThread }}>
+          <Composer place={p} agents={{ byId: read ? new Map(byId) : undefined, error: undefined, retry: () => void retried++ }} outbox={outbox} />
+        </RowContext.Provider>
       </LiveContext.Provider>,
     ),
   )
@@ -99,6 +105,59 @@ async function typeAtCaret(s: string) {
   })
 }
 const key = (k: string, o: KeyboardEventInit = {}) => act(async () => void box().dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o })))
+
+describe('opening a new channel post', () => {
+  const opened: string[] = []
+  const enter = (id: string) => void opened.push(id)
+  const receipt = (id: string) => ({ message: { id } } as Awaited<ReturnType<typeof api.post>>)
+  const pending = () => {
+    let resolve!: (v: ReturnType<typeof receipt>) => void
+    let reject!: (e: Error) => void
+    const promise = new Promise<ReturnType<typeof receipt>>((ok, no) => { resolve = ok; reject = no })
+    vi.mocked(api.post).mockReturnValueOnce(promise)
+    return { resolve, reject }
+  }
+  beforeEach(() => {
+    vi.mocked(api.post).mockReset()
+    opened.length = 0
+    outbox = new Outbox()
+  })
+
+  it.each(['post', 'list', 'receipt without a read'])('opens once at the first confirmation from the %s', async first => {
+    const reply = pending()
+    await draw(place, true, enter)
+    await type('new topic')
+    await key('Enter')
+    expect(opened).toEqual([])
+    const { message, draft } = outbox.snapshot()[0]!
+    const list = () => act(async () => outbox.written([{ ...message, draft, id: 'written' }]))
+    const post = () => act(async () => reply.resolve(first === 'receipt without a read'
+      ? { written: { message: 'written' }, not_read: { refused: { kind: 'fault', code: 'fault', message: 'read failed', params: {} } } }
+      : receipt('written')))
+    await (first === 'list' ? list() : post())
+    expect(opened).toEqual(['written'])
+    await (first === 'list' ? post() : list())
+    expect(opened).toEqual(['written'])
+  })
+
+  it.each(['typing', 'leaving', 'thread', 'failure', 'newer'])('does not take the reader away after %s', async why => {
+    const reply = pending()
+    vi.mocked(api.post).mockResolvedValue(receipt('next'))
+    await draw(why === 'thread' ? { ...place, root: 'root' } : place, true, enter)
+    await type('first')
+    await key('Enter')
+    if (why === 'typing' || why === 'newer') await type('second')
+    if (why === 'newer') await key('Enter')
+    if (why === 'leaving') await act(async () => root.render(null))
+    await act(async () => {
+      if (why === 'failure') reply.reject(new Error('refused'))
+      else reply.resolve(receipt('first'))
+    })
+    expect(opened).toEqual(why === 'newer' ? ['next'] : [])
+    if (why === 'typing') expect(box().value).toBe('second')
+    if (why === 'failure') expect(outbox.snapshot()[0]!.state).toBe('refused')
+  })
+})
 
 describe('the input box', () => {
   it('reading the same agents again does not postpone the hints for the draft', async () => {

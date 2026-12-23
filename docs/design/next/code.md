@@ -129,7 +129,7 @@ new structure; where it does not fit, it is rewritten.
 | `server/http/{guard,assets,error,drain}.rs`, `access/auth.rs` | The entry and the page service |
 | `server/machines/metrics/`, the page's load views | The machine load module, kept as a module of its own. **Its probe is not carried over** (A4): `metrics` reads this machine in its own process (sysinfo, `statvfs`), so no child is spawned every few seconds; the probe's alerts and history file are not kept (the user, 2026-12-10) |
 | `server/http/page_load.rs`, `api/initial-requests.ts`, `common/diagnostics/`, `workriver perf` | The page performance log ([perf.md](perf.md) section 5) |
-| `cli/{client,guide}.rs`, `skills/`'s structure | The command line's client and embedded guides |
+| `cli/{client,guide}.rs`, the old recipes | The command line's client and the guides embedded from `crates/workriver/guides/` |
 | `frontend/web/src/{ui,content,lib,i18n,theme.ts}`, `code/`, `attachments/`, `session/` | As they are, with new read calls |
 | `frontend/web/src/work/{Activity,Nodes,layout}.tsx`, `TaskDetail`, `Findings`, `GateForm` | The workflow and the task detail |
 | `frontend/web/src/conversations/` (`Box`, the bubbles, `Step`) | Channels |
@@ -146,7 +146,7 @@ new structure; where it does not fit, it is rewritten.
 | `server/app/` (`App` and its 51 fields, the poll, `progress.rs`'s merge reminder) | Rows and each module's reactions replace them. The merge reminder is workflow ([runtime.md](runtime.md) section 6) |
 | `workriver ask`, threads of questions, discussions, ratings, `choices/` | Not in this version; chat is channels |
 | `server/commands/`, the page's `commands/` | No "Run a command" |
-| `work/chores.rs`, backlog findings, `skills/workriver-backlog-import/` | An agent asks the user by @; a finding not done is `deferred` |
+| `work/chores.rs`, backlog findings, the backlog import skill | An agent asks the user by @; a finding not done is `deferred` |
 | `server/views/cache.rs`'s whole-database snapshot, `/api/workspace` | Each view reads its own tables |
 | `runtime/acp/journal.rs` (the JSONL journal) | The output log is a SQLite file |
 | The spike `spikes/n1-proto` (branch `spike/n1-proto`) | Evidence for rules of this design, not a base to build on: its code is not carried over |
@@ -242,7 +242,7 @@ the page service, and the machine service on every machine. Every module below b
 | `node` | None | Assembly only: opens the store, wires the modules, starts them and closes both writers on stop | `main` |
 
 - `cli` speaks only to the API: an agent's command to its machine's service, and
-  `workriver account password` to the data service's listener on `127.0.0.1`
+  `workriver account password` to the data service's socket file `api.sock`
   ([services.md](services.md) 4.2). The `host` entry is excepted.
 - `node` assembles and holds no business decision and no recovery logic.
 - A route handler does three things: takes the parameters, calls one module function, turns
@@ -275,9 +275,10 @@ notice says the kind of what changed, and each view that cares about that kind r
 **Until the cutover the new page is `frontend/web/src/next/`**, in the same package as the
 old one, with an entry of its own; what both use (`ui/`, `content/`, `lib/`, `i18n/`,
 `attachments/`, `session/`) is one copy. At the cutover the old folders go and `src/next/*`
-moves up one level ([page.md](page.md) 21.4). **The desktop client is `frontend/desktop/`**,
-a Tauri 2 application in a Cargo workspace of its own: the repository's workspace does not
-build it, and it depends on none of the crates of 4.2. It is a window given the page
+moves up one level ([page.md](page.md) 21.4). At the user's decision, **`frontend/desktop/`**
+is written anew after the cutover ([client.md](client.md)) and stays out of the tree until
+then. It will have its own Cargo workspace and depend on none of the crates of 4.2.
+It is a window given the page
 service's URL in its settings and runs no workriver command (U20; [client.md](client.md)).
 
 ### 4.5 Storage behind ports **[one-way]**
@@ -520,10 +521,10 @@ After the page and development build, `bash crates/workriver/tests/product.sh`
 checks the development symbols as a control, checks the product's dependency tree
 and builds `workriver` in its own empty target with no default features. It checks
 the unstripped file's symbols and strings and runs that file by absolute path.
-The internal restart case prepares a user, a scripted Claude program and a worker
-claim through the owners' functions. It uses the page API for project creation,
-delegation and the agents' states. The full browser case in product-path.md
-still needs the password form from C3.
+The internal restart case supplies a scripted Claude program and a worker
+claim through the owners' functions. It sets the password on a pseudo-terminal
+and uses the page API for sign-in, project creation, delegation and the agents'
+states. See product-path.md section 7 for the separate browser case.
 
 Reading a run with `gh`:
 

@@ -72,9 +72,9 @@ the user's decisions hold over both.
 - **workriver starts and holds every agent**: a Rust sidecar per agent, on the local `claude`
   or `codex`, started by its machine's machine service. An agent's command goes to its own
   machine's machine service, which passes it on; one that writes is kept there first
-  ([services.md](services.md) section 7). **A sidecar that died is replaced by a new start
-  that resumes the session, and an old one that appears is refused; what was sent to
-  the agent belongs to the agent, not to a start ([delivery.md](delivery.md) R7).**
+  ([services.md](services.md) section 7). **A new start replaces a dead sidecar and tries
+  to resume the session unless it is fresh ([sidecar.md](sidecar.md) 5.1). An old sidecar
+  that appears is refused. What was sent to the agent belongs to the agent, not to a start ([delivery.md](delivery.md) R7).**
 - **Code travels by git only, and there are no sites.** A project has a list of
   repositories, each with a name and its own code source: a remote URL (then any machine can
   work in it, and on each machine it has a fixed place under workriver's data directory) or
@@ -340,7 +340,7 @@ questions on [delivery.md](delivery.md).
 | 177 | «不需要特殊的规则，agent api error（额度用完，api认证失效等等） 都直接每分钟查一次不就行了？ 又不用额度 sidevar反正也没事做？»; «第7条，sidecar知道文件里有没有没处理的消息，sidecar除了有事件 1分钟定时读文件，有消息就尝试唤醒agent呢»; «主要是 看文件尝试唤醒 能对应：。如果某种错误没有"问一句"的办法，那一种就只能靠别的方式恢复 而且也不会发送莫名其妙的系统消息»; «那就是falllback的逻辑。 有接口问接口，没接口发消息试» | One rule for every error of a harness that means it cannot be used now, the quota used up and an expired sign-in alike. Besides its events the sidecar looks at its file once a minute; when a message is to do it asks the harness by the harness's own read where there is one, and where there is none it tries with the waiting message. workriver sends nothing of its own making. The manager's reading, told to the user: the message whose turn failed so is not done and stays to do; the reset time and the 30 minutes go | [delivery.md](delivery.md) §5, §10; [sidecar.md](sidecar.md) §8.2; [runtime.md](runtime.md) §6 |
 | 178 | Of ended entries in the file: «sqllite不会膨胀？»; to "an ended entry keeps its id and result, its text is cleared": «可以» | An ended entry keeps its id and its result and loses its content | [delivery.md](delivery.md) §4 |
 | 179 | «都是系统内，不需要考虑和数据服务的数据不一致？» The manager's answer, which the user did not dispute | (The manager's answer, not disputed.) Nothing compares the database with an agent's file and nothing repairs one from the other: the database only lags. On 2026-12-13 the user let this go on as it is for now («14条 先这么推进») | [delivery.md](delivery.md) R6 |
-| 180 | Of when a message took effect, asked with the rule of decision 177 given as its reason: «这个和第7条完全是不同的问题，完全是codex的问题，不要硬凑到一起。 按照第一段输出» | A message took effect at the model's first output after it: not at the harness's echo, not at the return of the call that wrote it. This is a rule of its own and does not rest on decision 177; that Codex echoes a prompt and then fails the turn is a fact of that adapter ([sidecar.md](sidecar.md) 8.2). The manager's reading of his words, as decision 107 had it: nor at the end of the turn, so a turn that ends with no output did not take effect. Changes the decision of 2026-12-06 (the echo or the model's first output, whichever comes first) | [delivery.md](delivery.md) §5 |
+| 180 | Of when a message took effect, asked with the rule of decision 177 given as its reason: «这个和第7条完全是不同的问题，完全是codex的问题，不要硬凑到一起。 按照第一段输出» | A message took effect at the model's first output after it: not at the harness's echo, not at the return of the call that wrote it. This is a rule of its own and does not rest on decision 177; that Codex echoes a prompt and then fails the turn is a fact of that adapter ([sidecar.md](sidecar.md) 8.2). The manager's reading of his words, as decision 107 had it: nor at the end of the turn, so a turn that ends with no output did not take effect. In the manager's reading of 2026-12-23 (not confirmed by the user), a tool call of the model that the harness shows only as a request to the user is the model's output too. Changes the decision of 2026-12-06 (the echo or the model's first output, whichever comes first) | [delivery.md](delivery.md) §5 |
 | 181 | Of an agent out of quota with nothing to do, which stays shown as waiting until a message comes: «可以» | No second rule: nothing is asked while no message is to do | [delivery.md](delivery.md) §8 |
 | 182 | Of clearing an agent's "cannot be used" mark when another agent of that machine and harness finishes a turn: «现在sidecar知道每个agent的状态了，完全能做到每个agent状态单独显示。 而且现在即使额度没了 认证没了 也能继续接受消息，回复之后sidecar会让harness继续。 理解有问题？» | The manager's reading, told to the user: the rule goes whole, for the quota and for an expired sign-in. An agent's mark is set and ended by its own sidecar alone; each agent's state is shown by itself; nothing of one agent is concluded from another. An agent with nothing to do stays shown as it was until a message comes. Changes the user's «a» of 2026-12-06 on one success clearing all ([services.md](services.md) U26). On 2026-12-13 the user let this go on as it is for now («14条 先这么推进») | [runtime.md](runtime.md) §6; [delivery.md](delivery.md) §8 |
 | 183 | Of the four places the designer listed where a state comes from elsewhere than the agent's own sidecar: «4条都可以» | The four stay. A machine that is cut off shows its agents lost ([services.md](services.md) §6.3). An expired sign-in is one "needs you" line per machine and harness, with how many agents carry it ([page.md](page.md) §7.2; services.md U26). A machine's harness is shown out of quota while an agent there is ([data.md](data.md) `machine_harness`). The idle reminders look at the team's state ([runtime.md](runtime.md) §6). (The designer's note:) the first is a state taken from the machine's connection; the other three are sums or conditions and conclude nothing of one agent from another, so decision 182 stands beside them | As named |
@@ -362,6 +362,7 @@ row above says otherwise, these hold.
 | 2026-12-12, «a» | The left column's twelve words for an intent's state are all built before the cutover, computed by the data service | section 5.2 |
 | 2026-12-12, «a», after asking what the rule adds | A role that is closed is not written the system's "an agent stopped" notices of that time; at its start its brief lists each of its agents' present state | [chat.md](chat.md) §7; [permissions.md](permissions.md) §1.1 |
 | 2026-12-13, «a» | A system message is a fixed sentence and carries no text an agent wrote; the message of an approval says only that one waits, and the page draws the command from the approval's row | [chat.md](chat.md) §7; [permissions.md](permissions.md) §1.1 |
+| 2026-12-13, «b» (the designer's account, original question missing) | Show Claude's expired sign-in or used-up limit and let the stopped agents go on after sign-in. The manager kept the existing sign-in row, quota message and decision 177 for unanswered work. A quota row of its own and the case after model output remain open | [sidecar.md](sidecar.md) §5B.4 |
 
 ## 4. Architecture
 
@@ -587,7 +588,9 @@ stateDiagram-v2
   the task's thread (`task.thread_root`).
 - **`task deliver --note`** writes the note as a message in the task's thread to the
   teamlead and stores its id. Refused without a note. A review's delivery carries its
-  findings (possibly none) and the commit it reviewed.
+  findings (possibly none) and the full id of the commit it reviewed. The manager
+  chose the same spelling as for a merge request (section 5.6) because the two ids
+  are compared as text.
 - A gate: `todo` → `waiting` (every task it comes after is delivered) → `answered` (the
   user's answer); the teamlead may drop it at any time. When a task it waits on was dropped,
   the workflow marks the gate "its predecessor was dropped"; the teamlead deals with it.
@@ -653,10 +656,11 @@ remote, and the teamlead records what happened.
   has nothing to merge and is closed; [data.md](data.md) `line`, not built yet), **is not a spike**
   (section 5.3; refused with "a spike is never merged: close the line with what was
   learned; work that is to be merged goes on a line whose branch is `feat/`, `fix/` or
-  `chore/`"), and the team is working. Nothing else is required.
+  `chore/`"), and the team is working.
 - **A merge request names an exact candidate commit** (`head_sha`).
   `merge_result.request_sha` is the one the team merged or tried; `merged_sha` and `how`
-  are what resulted. A line that moved (after taking the new trunk in) is a new request.
+  are what resulted. The teamlead gives the full id for each commit, 40 or 64
+  lowercase hex digits. A line that moved (after taking the new trunk in) is a new request.
 - **Every step is one message with its one recipient**, written in the same transaction as
   its row: a request, and a result, to the manager. In the intent's channel.
 - **On a conflict between intents** the manager says in the channel what the later team

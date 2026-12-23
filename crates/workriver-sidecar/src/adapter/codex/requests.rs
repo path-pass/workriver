@@ -112,6 +112,19 @@ struct Choice<'a> {
 impl Codex {
     /// A request of Codex's (`id`, `method`): one of the four kinds opened, or refused at once.
     pub(super) fn request(&mut self, id: &Value, method: &str, params: &Value, native: &Value, out: &mut Out) -> Vec<Fact> {
+        // Codex reports these model calls only as requests, even when we cannot
+        // show the question. Commands and file changes have their own item/started (5.2).
+        let mut facts = Vec::new();
+        if matches!(method, "item/tool/requestUserInput" | "item/permissions/requestApproval")
+            && let Some(turn) = text(params, "turnId").filter(|t| !t.is_empty())
+        {
+            facts.push(Fact::ModelOutput { turn });
+        }
+        facts.extend(self.open_or_refuse(id, method, params, native, out));
+        facts
+    }
+
+    fn open_or_refuse(&mut self, id: &Value, method: &str, params: &Value, native: &Value, out: &mut Out) -> Vec<Fact> {
         // `cwd` where the frame has it: a command's (M1, M13), a permissions request's (M15). A
         // file approval's (M14) and a question's name none.
         let (kind, options, form, summary, why, cwd) = match method {

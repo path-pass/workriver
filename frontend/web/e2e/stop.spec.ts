@@ -17,7 +17,7 @@ function shared(): { dir: string; data: string } {
   const dir = mkdtempSync(join(TEMP, 'perf-'))
   const home = join(dir, 'home')
   mkdirSync(home, { mode: 0o700 })
-  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, WORKRIVER_USER: '1' }
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home }
   delete env.WORKRIVER_TOKEN
   const data = join(dir, 'data')
   execFileSync(BINARY, ['seed', '--data', data, '--profile', 'small', '--seed', '1'], { env, stdio: 'ignore' })

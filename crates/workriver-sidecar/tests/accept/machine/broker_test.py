@@ -224,6 +224,8 @@ def main():
             else:
                 fail("the broker did not start: %r" % open(log_path, "rb").read())
             run(port, up, d)
+            # A streamed response can reach the client before its byte counts are logged.
+            held_slots(d, 0)
         finally:
             p.terminate()
             p.wait(timeout=10)

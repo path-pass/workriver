@@ -45,12 +45,12 @@ impl Message {
     /// to reply to as `chat post` takes them), a blank line, then the text as it is, line
     /// breaks kept. For an agent author, `role` comes from workriver's records, never from
     /// what the author claims.
-    pub fn form(&self, role: Option<Role>) -> String {
-        format!("{}\n\n{}", self.head(role), self.text)
+    pub fn form(&self, role: Option<Role>, blind: bool) -> String {
+        format!("{}\n\n{}", self.head(role, blind), self.text)
     }
 
     /// The same reply line in a delivery and in the recipient's brief.
-    pub fn head(&self, role: Option<Role>) -> String {
+    pub fn head(&self, role: Option<Role>, blind: bool) -> String {
         let (who, to) = match &self.author {
             Author::Human => ("the user".to_string(), " --to human".to_string()),
             Author::System => ("workriver".to_string(), String::new()),
@@ -62,13 +62,15 @@ impl Message {
                 (who, format!(" --to agent:{id}"))
             }
         };
+        // A blind reviewer can only reply in this thread to its teamlead.
+        let to = if blind && role != Some(Role::Teamlead) { " --to teamlead".to_string() } else { to };
         let channel = match &self.place.channel {
             Channel::Project(p) => format!("--project {p}"),
             Channel::Intent(i) => format!("--intent {i}"),
         };
         let thread = match (&self.place.root, &self.author) {
             (Some(root), _) => format!(" --thread {root}"),
-            (None, Author::System) => String::new(),
+            (None, Author::System) if !blind => String::new(),
             (None, _) => format!(" --thread {}", self.id),
         };
         let mut about = String::new();

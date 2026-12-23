@@ -176,6 +176,19 @@ impl World {
         self.check();
     }
 
+    /// The restart notice runs ahead of a waiting agent message (sidecar.md 9).
+    fn restart_before(&self, waiting: &str) {
+        self.next();
+        let [notice]: [_; 1] = self.t.k.w.n.restarts(&self.a).try_into().expect("one restart notice");
+        let notice = node::deliver::thing(&notice.id);
+        assert_eq!(self.t.row(&notice).state, Begun);
+        assert_eq!((self.state(waiting), self.writes(waiting)), (Waiting, 0));
+        started(self, "restart");
+        output(self, "restart");
+        ended(self, "restart", "completed");
+        assert_eq!(self.t.row(&notice).state, Effect);
+    }
+
     /// The `seq` of the last request the harness opened.
     fn request(&self, req: u64, h: &str) -> u64 {
         self.line(json!({"t": "request", "req": req, "turn": h, "kind": "command", "options": ["accept", "decline"]}));
@@ -230,7 +243,7 @@ fn a_delivery_whose_entry_never_reached_the_file_is_given_to_the_next_start() {
     w.dead();
     w.hold(false);
     assert_eq!(w.state("m"), Waiting);
-    w.next();
+    w.restart_before("m");
     assert_eq!((w.state("m"), w.writes("m")), (Begun, 1));
 }
 
@@ -241,7 +254,7 @@ fn an_entry_to_do_goes_on_at_the_next_start() {
     w.message("m", 3);
     assert_eq!((w.state("m"), w.writes("m")), (Waiting, 0), "to do while the turn runs");
     w.dead();
-    w.next();
+    w.restart_before("m");
     assert_eq!((w.state("m"), w.writes("m")), (Begun, 1));
 }
 
@@ -292,7 +305,7 @@ fn the_harness_dies_with_the_sidecar_living_and_what_is_to_do_waits_for_the_next
     w.harness_ends();
     assert_eq!(w.state("a"), Unknown, "begun with no evidence, its process gone");
     assert_eq!(w.state("b"), Waiting, "to do");
-    w.next();
+    w.restart_before("b");
     assert_eq!((w.state("b"), w.writes("b")), (Begun, 1));
     assert_eq!(w.writes("a"), 1);
 }

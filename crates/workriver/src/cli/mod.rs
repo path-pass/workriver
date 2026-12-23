@@ -1,8 +1,16 @@
-//! Commands for an agent started on this machine.
+//! The account command and the commands for an agent started on this machine.
+mod account;
+pub use account::{Account, parse};
 mod brief;
 mod chat;
 pub(crate) mod client;
 mod guide;
+mod manager;
+mod records;
+mod task;
+mod plan;
+mod agent;
+mod finish;
 use std::io::{self, Write};
 use serde_json::Value;
 use crate::access::Secret;
@@ -17,12 +25,37 @@ struct Receipt {
     blocked: Option<String>,
 }
 
+/// `intent`: one group for the manager's commands and the team's read.
+#[derive(clap::Subcommand)]
+pub enum Intent {
+    #[command(flatten)]
+    Manager(manager::Intent),
+    #[command(flatten)]
+    Team(plan::Intent),
+}
+
 #[derive(clap::Subcommand)]
 pub enum Command {
-    Brief,
+    Brief { #[arg(long)] handoff: bool },
     Guide { name: Option<guide::Name> },
     #[command(subcommand)]
     Chat(chat::Command),
+    #[command(subcommand)]
+    Todo(manager::Todo),
+    #[command(subcommand)]
+    Intent(Intent),
+    #[command(subcommand)]
+    Task(task::Command),
+    #[command(subcommand)]
+    Line(plan::Line),
+    #[command(subcommand)]
+    Agent(agent::Command),
+    #[command(subcommand)]
+    Finding(finish::Finding),
+    #[command(subcommand)]
+    Merge(finish::Merge),
+    #[command(subcommand)]
+    Team(finish::Team),
     /// Show your commands kept on this machine.
     Kept {
         #[arg(value_parser = clap::value_parser!(i64).range(1..))]
@@ -35,19 +68,32 @@ impl Command {
         let mut out = io::stdout().lock();
         match self {
             Self::Guide { name } => out.write_all(guide::text(name).as_bytes()).or_else(output_error),
-            Self::Brief => brief::print(request("/api/brief", None)?, &mut out),
+            Self::Brief { handoff } => brief::print(request(if handoff { "/api/brief?handoff=true" } else { "/api/brief" }, None)?, &mut out),
             Self::Chat(command) => command.run(&mut out),
+            Self::Todo(command) => command.run(&mut out),
+            Self::Intent(Intent::Manager(command)) => command.run(&mut out),
+            Self::Intent(Intent::Team(command)) => records::print(command.run()?, &mut out),
+            Self::Task(command) => records::print(command.run()?, &mut out),
+            Self::Line(command) => records::print(command.run()?, &mut out),
+            Self::Agent(command) => records::print(command.run()?, &mut out),
+            Self::Finding(command) => records::print(command.run()?, &mut out),
+            Self::Merge(command) => records::print(command.run()?, &mut out),
+            Self::Team(command) => records::print(command.run()?, &mut out),
             Self::Kept { n } => kept(n, &mut out),
         }
     }
 }
 
 fn request(path: &str, body: Option<&[u8]>) -> Result<Value,client::Failure> {
+    request_with_type(path, "application/json", body)
+}
+
+fn request_with_type(path: &str, media: &str, body: Option<&[u8]>) -> Result<Value,client::Failure> {
     let missing = || (2, "this command is for an agent workriver started; the user acts on the page".to_string());
     let token = std::env::var("WORKRIVER_TOKEN").ok().filter(|t| !t.is_empty()).ok_or_else(missing)?;
     let token = Secret::read(token).ok_or_else(client::ended)?;
     let port = std::env::var("WORKRIVER_PORT").ok().and_then(|s| s.parse().ok()).ok_or_else(missing)?;
-    client::request(port, &token, path, body)
+    client::request(port, &token, path, media, body)
 }
 
 fn kept(n: Option<i64>, out: &mut impl Write) -> Result<(),client::Failure> {
@@ -55,15 +101,11 @@ fn kept(n: Option<i64>, out: &mut impl Write) -> Result<(),client::Failure> {
         let row: Receipt = serde_json::from_value(request(&format!("/api/kept/{n}"), None)?).map_err(|_|client::failed())?;
         return row.write(out,n).or_else(output_error)
     }
-    let mut after = 0;
-    loop {
-        let rows: Vec<(i64,String)> = serde_json::from_value(request(&format!("/api/kept?after={after}"), None)?).map_err(|_|client::failed())?;
-        if rows.is_empty() { return Ok(()) }
-        for (seq,operation) in rows {
-            if let Err(e) = writeln!(out,"{seq} {operation}") { return output_error(e) }
-            after = seq;
-        }
+    let rows: Vec<(i64,String)> = serde_json::from_value(request("/api/kept", None)?).map_err(|_|client::failed())?;
+    for (seq,operation) in rows {
+        if let Err(e) = writeln!(out,"{seq} {operation}") { return output_error(e) }
     }
+    Ok(())
 }
 
 fn output_error(e: io::Error) -> Result<(),client::Failure> {

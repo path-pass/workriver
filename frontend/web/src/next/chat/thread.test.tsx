@@ -7,23 +7,33 @@ import '@/i18n'
 import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Refused } from '../api/client'
-import { Live } from '../api/live'
-import type { Agent, ChatPage, TaskDetail, TaskRow } from '../api/wire'
+import type { Way } from '../api/calls'
+import { Live, READ_EVERY_MS } from '../api/live'
+import type { Agent, ChatPage, Message, TaskDetail, TaskRow } from '../api/wire'
 import { LiveContext } from '../api/useLive'
-import { Outboxes } from './outbox'
+import { Outboxes, pendingId } from './outbox'
 import { TaskThread, Thread, type Talk } from './Thread'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const got = vi.hoisted(() => ({ task: undefined as unknown, chat: [] as unknown[] }))
+const got = vi.hoisted(() => ({ task: undefined as unknown, chat: [] as unknown[], rows: [] as Message[] }))
 vi.mock('../api/calls', () => ({
   task: async () => {
     if (got.task instanceof Error) throw got.task
     return got.task
   },
   tasks: async () => [dep],
-  chat: async (c: unknown) => (got.chat.push(c), { messages: [], upto: 'u' } satisfies ChatPage),
+  chat: async (c: unknown, way: Way): Promise<ChatPage> => {
+    got.chat.push(c)
+    return { messages: got.rows.slice(Number(way.after ?? 0)), upto: String(got.rows.length) }
+  },
   unread: async () => ({ items: [] }),
-  beginnings: async () => [],
+  beginnings: async (ids: string[]) => got.rows.filter(m => ids.includes(m.id)),
+  takeBack: async (id: string) => {
+    const i = got.rows.findIndex(m => m.id === id)
+    const m = got.rows[i]!
+    got.rows[i] = { ...m, delivery: { ...m.delivery!, word: 'taken_back', take_back: null } }
+    return { message: got.rows[i] }
+  },
 }))
 
 const dep: TaskRow = { id: 'dep', intent: 'i1', no: 3, line: 'l1', kind: 'implement', title: 'the schema', state: 'delivered', agent: null, blind: false, after: [] }
@@ -47,10 +57,13 @@ beforeEach(() => {
   root = createRoot(host)
   live = new Live({ hidden: () => false }, () => 0)
   got.chat.splice(0)
+  got.rows.splice(0)
 })
 afterEach(() => {
   act(() => root.unmount())
   host.remove()
+  vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 const show = (n: React.ReactNode) =>
   act(async () =>
@@ -63,6 +76,45 @@ const show = (n: React.ReactNode) =>
 const flush = () => act(async () => await new Promise(r => setTimeout(r, 0)))
 
 describe('a thread', () => {
+  it('shows a take-back after a written reply replaces its draft in place without a scroll or resize', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute('data-row')) return new DOMRect(0, this.dataset.row === 'root' ? 0 : 40, 320, 40)
+      return new DOMRect(0, 0, 320, 240)
+    })
+    const notice = (kind: 'chat' | 'deliveries') => act(async () => {
+      live.notice({ kinds: [kind] })
+      await vi.advanceTimersByTimeAsync(READ_EVERY_MS)
+    })
+    const first: Message = {
+      id: 'root', project: 'p', place: { channel: { kind: 'intent', id: 'i1' }, root: null }, author: { kind: 'user' },
+      kind: 'text', text: 'start', long: false, record: null, recipient: 'teamlead', created_at: '2026-12-10T08:00:00Z',
+      pos: 1, replies: null, draft: null, attachments: [],
+    }
+    got.rows.push(first)
+    const draft = 'd'
+    const message: Message = {
+      ...first, id: pendingId(draft), draft, pos: 0, text: 'reply', place: { ...first.place, root: first.id },
+      delivery: { kind: 'message', agent: '', word: 'not_delivered', reason: null, beside: null, since: null, take_back: null },
+    }
+    const outboxes = new Outboxes(async () => {
+      got.rows.push({ ...message, id: 'reply', pos: 2, delivery: { ...message.delivery!, agent: 'lead', take_back: 'offered' } })
+      return 'reply'
+    })
+    const of = { project: 'p', intent: 'i1', root: first.id }
+    await show(<Thread of={of} root={first.id} back={{ go: () => {} }} talk={{ ...talk(), outboxes }} />)
+    await act(async () => outboxes.of(of).add({
+      draft, message, post: async () => ({ to: { channel: 'intent', id: of.intent, root: of.root }, text: message.text, draft, files: [] }),
+    }))
+    const row = host.querySelector('[data-row="draft:d"]')
+    expect(row).not.toBeNull()
+    await notice('chat')
+    expect(host.querySelector('[data-row="reply"]')).toBe(row)
+    await act(async () => row!.querySelector<HTMLButtonElement>('[data-take-back="offered"]')!.click())
+    await notice('deliveries')
+    expect(row!.querySelector('[data-state]')?.getAttribute('data-state')).toBe('taken_back')
+  })
+
   it('replaces the channel: "← i14 channel" on top, the list on its root; Esc goes back, but not from a field', async () => {
     const back = vi.fn()
     await show(<Thread of={{ project: 'p', intent: 'i1' }} root="r1" back={{ intent: 'i14', go: back }} talk={talk()} />)

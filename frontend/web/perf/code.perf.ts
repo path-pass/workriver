@@ -5,6 +5,7 @@
 // byte and to the last, its size), the time from the press until every line of the file is a
 // row and drawn, the time to draw its last line after a jump to its end, and in Chromium the
 // longest task meanwhile. The machine's load is reported with each.
+import { signIn } from '../e2e/daemon'
 import { loadavg } from 'node:os'
 import { expect, test } from '@playwright/test'
 import { BIG, MID, codeLine, makeRepository } from '../e2e/code'
@@ -21,7 +22,7 @@ for (const { path, file } of FILES)
     try {
       const c = await codeLine(t.d, t.dir)
       makeRepository(c)
-      await page.goto(t.d.code())
+      await signIn(page, t.d)
       await expect(page.locator('[data-level="one"]')).toBeVisible()
       await page.goto(`${new URL(page.url()).origin}/p/${c.project}/i/${c.intent}?view=code`)
       await expect(page.locator('[data-diff-file]').first()).toBeVisible()

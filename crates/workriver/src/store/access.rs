@@ -1,22 +1,35 @@
 //! The SQLite adapter of `access`'s port, in the store (code.md 4.1 rule 2): what of `access`
-//! names SQL, a table or a column. Its one table, `token` (data.md 6.1), is created here and is not
-//! registered.
+//! names SQL, a table or a column. It registers the account and page sessions. Other tokens are local.
 
 use rusqlite::{Connection, OptionalExtension, Result as SqlResult, params};
 use crate::store::{NOW, Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use crate::access::{Secret, Why};
-use crate::access::store::{AccessChanged, Bound, Change, Own, Port, Restart, Standing, Token};
+use crate::access::store::{AccessChanged, Bound, Change, Own, Port, Restart, Token};
 use crate::ids::{AgentId, MachineId};
 
-/// The tables `access` registers at schema version 1: none.
-pub const V1: &[Table] = &[];
+/// The tables `access` registers at schema version 1.
+pub const V1: &[Table] = &[Table {
+    name: "account",
+    columns: &["id", "created_at", "name", "password_hash"],
+    key: &["id"],
+}, Table {
+    name: "session",
+    columns: &["id", "created_at", "used_at", "ended_at", "end_reason"],
+    key: &["id"],
+}];
 
 /// Schema version 1 of `access`'s tables.
 pub fn v1(conn: &Connection) -> SqlResult<()> {
     conn.execute_batch(
-        "CREATE TABLE token(
+        "CREATE TABLE account(
+            id TEXT NOT NULL PRIMARY KEY CHECK(id='user'), created_at TEXT NOT NULL,
+            name TEXT NOT NULL, password_hash TEXT NOT NULL);
+         CREATE TABLE session(
+            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, used_at TEXT NOT NULL,
+            ended_at TEXT, end_reason TEXT);
+         CREATE TABLE token(
             secret TEXT NOT NULL PRIMARY KEY,
             kind TEXT NOT NULL,
             agent_id TEXT,
@@ -30,8 +43,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
 
 fn kind(bound: &Bound) -> (&'static str, Option<&str>, Option<u32>) {
     match bound {
-        Bound::User => ("user", None, None),
-        Bound::Session => ("session", None, None),
+        Bound::Session => unreachable!("sessions have their own rows"),
         Bound::Agent { agent, generation } => ("agent", Some(agent.as_str()), Some(*generation)),
         Bound::Sidecar { agent, generation } => ("sidecar", Some(agent.as_str()), Some(*generation)),
     }
@@ -90,6 +102,20 @@ impl Port for Sqlite {
         unit.raise(change);
     }
 
+    fn account(&self, _: Own, view: &View<'_>) -> Result<Option<(String, String)>, Fault> {
+        view.conn().query_row("SELECT name, password_hash FROM account WHERE id='user'", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        }).optional().map_err(fault)
+    }
+
+    fn save_password(&self, _: Own, unit: &mut Unit<'_>, name: &str, hash: &str) -> Result<(), Fault> {
+        unit.conn().execute(&format!(
+            "INSERT INTO account(id, created_at, name, password_hash) VALUES ('user', {NOW}, ?1, ?2)
+             ON CONFLICT(id) DO UPDATE SET password_hash=excluded.password_hash"
+        ), params![name, hash]).map_err(fault)?;
+        Ok(())
+    }
+
     fn put_token(&self, _: Own, unit: &mut Unit<'_>, secret: &str, bound: &Bound) -> Result<(), Fault> {
         let (kind, agent, generation) = kind(bound);
         unit.conn()
@@ -98,27 +124,37 @@ impl Port for Sqlite {
         Ok(())
     }
 
-    fn token(&self, _: Own, view: &View<'_>, secret: &str) -> Result<Option<Token>, Fault> {
+    fn new_session(&self, _: Own, unit: &mut Unit<'_>, id: &str, now: &str) -> Result<(), Fault> {
+        unit.conn().execute("INSERT INTO session(id, created_at, used_at) VALUES (?1, ?2, ?2)", [id, now]).map_err(fault)?;
+        Ok(())
+    }
+
+    fn used(&self, _: Own, unit: &mut Unit<'_>, id: &str, now: &str) -> Result<(), Fault> {
+        unit.conn().execute("UPDATE session SET used_at=?2 WHERE id=?1", [id, now]).map_err(fault)?;
+        Ok(())
+    }
+
+    fn token(_: Own, view: &View<'_>, secret: &str, cutoff: &str) -> Result<Option<Token>, Fault> {
         let row = view
             .conn()
-            .query_row("SELECT kind, agent_id, generation, end_reason, ended_at FROM token WHERE secret = ?1", [secret], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<u32>>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?))
+            .query_row("SELECT 'session', NULL, NULL, end_reason, ended_at, used_at FROM session WHERE id=?1 AND used_at > ?2
+                        UNION ALL SELECT kind, agent_id, generation, end_reason, ended_at, NULL FROM token WHERE secret=?1 AND kind IN ('agent','sidecar')", [secret, cutoff], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<u32>>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?, r.get::<_, Option<String>>(5)?))
             })
             .optional()
             .map_err(fault)?;
-        let Some((kind, agent, generation, reason, ended_at)) = row else { return Ok(None) };
+        let Some((kind, agent, generation, reason, ended_at, used_at)) = row else { return Ok(None) };
         let broken = || Fault::new(FaultKind::Broken, format!("a token row of kind {kind:?} that access does not write"));
         // A stored id that does not parse is damage, never an absent id.
         let agent = agent.map(|a| AgentId::parse(&a).map_err(|_| broken())).transpose()?;
         let bound = match (kind.as_str(), agent, generation) {
-            ("user", None, None) => Bound::User,
             ("session", None, None) => Bound::Session,
             ("agent", Some(agent), Some(generation)) => Bound::Agent { agent, generation },
             ("sidecar", Some(agent), Some(generation)) => Bound::Sidecar { agent, generation },
             _ => return Err(broken()),
         };
         let ended = ended_at.map(|_| reason.unwrap_or_default());
-        Ok(Some(Token { bound, ended }))
+        Ok(Some(Token { bound, ended, used_at }))
     }
 
     fn launch_tokens(&self, _: Own, view: &View<'_>, agent: &AgentId, generation: u32) -> Result<Option<(Secret, Secret)>, Fault> {
@@ -146,16 +182,6 @@ impl Port for Sqlite {
         }
     }
 
-    fn standing(&self, _: Own, view: &View<'_>, kind: Standing) -> Result<Option<String>, Fault> {
-        let kind = match kind {
-            Standing::User => "user",
-        };
-        view.conn()
-            .query_row("SELECT secret FROM token WHERE kind = ?1 AND ended_at IS NULL ORDER BY created_at, secret LIMIT 1", [kind], |r| r.get(0))
-            .optional()
-            .map_err(fault)
-    }
-
     fn end_tokens(&self, _: Own, unit: &mut Unit<'_>, agent: &AgentId, why: crate::access::End) -> Result<usize, Fault> {
         use crate::access::End;
         let (before, only) = match why {
@@ -178,13 +204,13 @@ impl Port for Sqlite {
     fn end_session(&self, _: Own, unit: &mut Unit<'_>, secret: &str, reason: &str) -> Result<bool, Fault> {
         let n = unit
             .conn()
-            .execute(&format!("UPDATE token SET ended_at = {NOW}, end_reason = ?2 WHERE secret = ?1 AND kind = 'session' AND ended_at IS NULL"), params![secret, reason])
+            .execute(&format!("UPDATE session SET ended_at = {NOW}, end_reason = ?2 WHERE id = ?1 AND ended_at IS NULL"), params![secret, reason])
             .map_err(fault)?;
         Ok(n == 1)
     }
 
     fn end_sessions(&self, _: Own, unit: &mut Unit<'_>, reason: &str) -> Result<usize, Fault> {
-        unit.conn().execute(&format!("UPDATE token SET ended_at = {NOW}, end_reason = ?1 WHERE kind = 'session' AND ended_at IS NULL"), [reason]).map_err(fault)
+        unit.conn().execute(&format!("UPDATE session SET ended_at = {NOW}, end_reason = ?1 WHERE ended_at IS NULL"), [reason]).map_err(fault)
     }
 
     fn watch(&self, _: Own, f: Box<dyn Fn(AccessChanged) + Send + Sync>) {
@@ -198,5 +224,8 @@ impl Port for Sqlite {
 
 /// The one mapping from changed tables to `access`'s notice.
 fn notice(tables: &[&str]) -> Option<AccessChanged> {
-    tables.iter().any(|t| t.eq_ignore_ascii_case("token")).then_some(AccessChanged { tokens: true })
+    let changed = |name| tables.iter().any(|t| t.eq_ignore_ascii_case(name));
+    let tokens = changed("token") || changed("session");
+    let account = changed("account");
+    (tokens || account).then_some(AccessChanged { tokens, account })
 }

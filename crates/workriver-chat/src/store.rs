@@ -96,6 +96,9 @@ pub trait Port: Backend {
     #[allow(clippy::too_many_arguments)]
     fn forward(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: Option<&MessageId>, after: Pos, n: u32, cut: Cut) -> Result<Vec<Message>, Fault>;
 
+    /// The latest messages across these threads, roots included, newest first.
+    fn threads(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, roots: &[MessageId], n: u32, cut: Cut) -> Result<Vec<Message>, Fault>;
+
     /// For each root of the channel among `roots`, how many replies its thread has; roots
     /// with none are left out. One read for the batch.
     fn replies(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, roots: &[MessageId]) -> Result<Vec<(MessageId, u32)>, Fault>;

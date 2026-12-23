@@ -1,0 +1,203 @@
+//! The task and the parts its reader may see.
+use std::path::PathBuf;
+use serde::Deserialize;
+use serde_json::json;
+use super::{client, quoted};
+use super::{client::Failure, records::*};
+
+#[derive(clap::Subcommand)]
+pub enum Command {
+    List {
+        intent: Id,
+        #[arg(long, value_parser = ["todo","doing","delivered","dropped","waiting","answered"])]
+        state: Option<String>,
+    },
+    Show { task: Id, #[arg(long)] full: bool },
+    Start { task: Id },
+    #[command(group(clap::ArgGroup::new("body").required(true).args(["text","file"])))]
+    Deliver {
+        task: Id,
+        #[command(flatten)] body: Text,
+        #[arg(long)] reviewed: Option<String>,
+        #[arg(long)] finding: Vec<String>,
+        #[arg(long)] finding_file: Vec<PathBuf>,
+    },
+    Evidence { task: Id, #[arg(long)] command: String, #[arg(long)] result: String },
+    #[command(group(clap::ArgGroup::new("body").required(true).args(["text","file"])))]
+    Note { task: Id, #[command(flatten)] body: Text },
+    #[command(group(clap::ArgGroup::new("body").required(true).args(["text","file"])))]
+    Add {
+        intent: Id,
+        #[arg(long, value_parser=["implement","research","gate","review"])] kind: String,
+        #[arg(long)] title: String,
+        #[command(flatten)] body: Text,
+        #[arg(long)] line: Option<String>,
+        #[arg(long)] after: Vec<String>,
+        #[arg(long)] blind: bool,
+        #[arg(long)] reviews: Option<String>,
+        #[arg(long)] cause: Option<String>,
+    },
+    Edit { task: Id, #[arg(long)] title: Option<String>, #[command(flatten)] body: Text },
+    Assign {
+        task: Id,
+        #[arg(required_unless_present="new",conflicts_with="new")] agent: Option<Id>,
+        #[arg(long,requires="harness")] new: Option<String>,
+        #[arg(long,requires="new")] harness: Option<String>,
+        #[arg(long,requires="new")] model: Option<String>,
+        #[arg(long,requires="new")] dir: Option<String>,
+    },
+    Drop { task: Id },
+}
+
+#[derive(Deserialize)]
+struct Row {
+    id: String, state: String, kind: String, title: String,
+    agent: Option<String>, line: Option<String>, blind: bool,
+}
+
+impl Row {
+    fn line(self, result: Option<String>, detail: bool) -> String {
+        let result = result.map(|r| format!(" {r}")).unwrap_or_default();
+        let mut row = format!("task {} {}{result} {}",self.id,self.state,self.kind);
+        if self.blind { row += " blind"; }
+        if let Some(l) = self.line { row += &format!(" line {l}"); }
+        if let Some(a) = self.agent { row += &format!(" agent {a}"); }
+        format!("{row} {}",if detail { quoted(self.title) } else { short(self.title) })
+    }
+}
+
+impl Command {
+    pub(super) fn run(self) -> Result<String,Failure> {
+        match self {
+            Self::List { intent, state } => {
+                let rows: Items<Row> = get(&format!("/api/intents/{intent}/tasks"))?;
+                Ok(rows.items.into_iter().filter(|r| state.as_ref().is_none_or(|s| *s == r.state))
+                    .map(|r|r.line(None,false)).collect::<Vec<_>>().join("\n"))
+            }
+            Self::Edit { task,title,body } => {
+                post(&format!("/api/tasks/{task}/edit"),json!({"title":title,"text":body.optional()?}))?;
+                Ok(format!("task {task} edited"))
+            }
+            Self::Assign { task,agent,new,harness,model,dir } => {
+                let id = if let Some(a) = agent {
+                    post(&format!("/api/tasks/{task}/assign"),json!({"agent":a.to_string()}))?;
+                    a.to_string()
+                } else {
+                    let id = post(&format!("/api/tasks/{task}/assign-new"),
+                        json!({"name":new,"harness":harness,"model":model,"dir":dir}))?;
+                    string(&id)?.to_owned()
+                };
+                Ok(format!("task {task} assigned to agent {id}"))
+            }
+            Self::Drop { task } => {
+                post(&format!("/api/tasks/{task}/drop"),json!({}))?;
+                Ok(format!("task {task} dropped"))
+            }
+            Self::Show { task, full } => {
+                #[derive(Deserialize)]
+                struct One { task: Detail }
+                Ok(get::<One>(&format!("/api/tasks/{task}"))?.task.show(full))
+            }
+            Self::Start { task } => {
+                post(&format!("/api/tasks/{task}/start"),json!({}))?;
+                Ok(format!("task {task} doing"))
+            }
+            Self::Deliver { task, body, reviewed, finding, finding_file } => {
+                body.check_stdin(&finding_file)?;
+                let mut findings = Vec::new();
+                for raw in finding.into_iter().map(Ok).chain(finding_file.iter().map(|f| read(f))) {
+                    let raw = raw?;
+                    let (level,text) = raw.trim_start().split_once(char::is_whitespace).unwrap_or_default();
+                    if !matches!(level,"P1"|"P2"|"P3") || text.trim().is_empty() {
+                        return Err((2,"a finding starts with P1, P2 or P3 and needs text".into()))
+                    }
+                    findings.push(json!({"level":level.to_ascii_lowercase(),"text":text.trim_start()}));
+                }
+                let ids = post(&format!("/api/tasks/{task}/deliver"),
+                    json!({"note":body.read()?,"reviewed_sha":reviewed,"findings":findings}))?;
+                let ids: Vec<_> = ids.as_array().ok_or_else(client::failed)?.iter().map(string).collect::<Result<_,_>>()?;
+                let mut line = format!("task {task} delivered");
+                if !ids.is_empty() { line += &format!("; findings {}",ids.join(" ")); }
+                Ok(line)
+            }
+            Self::Evidence { task, command, result } => {
+                let id = post(&format!("/api/tasks/{task}/evidence"),json!({"command":command,"result":result}))?;
+                Ok(format!("task {task} evidence {}",string(&id)?))
+            }
+            Self::Note { task, body } => {
+                let id = post(&format!("/api/tasks/{task}/notes"),json!({"text":body.read()?}))?;
+                Ok(format!("task {task} note {}",string(&id)?))
+            }
+            Self::Add { intent, kind, title, body, line, after, blind, reviews, cause } => {
+                let id = post(&format!("/api/intents/{intent}/tasks"),json!({"kind":kind,"title":title,"text":body.read()?,
+                    "line":line,"after":after,"blind":blind,"reviews":reviews,"cause":cause}))?;
+                Ok(format!("task {} todo",string(&id)?))
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Detail {
+    #[serde(flatten)] row: Row,
+    text: String, thread_root: String, after: Vec<String>, predecessor_dropped: bool,
+    cause: Option<String>, reviews: Option<String>, reviewed_sha: Option<String>,
+    delivery: Option<String>, delivery_note: Option<String>, #[serde(default)] delivery_long: bool, result: Option<String>,
+    asked: Option<Model>, ran_model: Option<String>,
+    evidence: Vec<Evidence>, findings: Vec<Finding>, notes: Vec<Note>,
+}
+#[derive(Deserialize)]
+struct Model { harness: String, model: Option<String> }
+#[derive(Deserialize)]
+struct Evidence { id: String, by: String, command: String, result: String }
+#[derive(Deserialize)]
+struct Finding {
+    id: String, level: String, state: String, text: String,
+    decided_note: Option<String>, fix_task: Option<String>,
+}
+#[derive(Deserialize)]
+struct Note { id: String, by: String, text: String }
+
+impl Detail {
+    fn show(self, full: bool) -> String {
+        let cmd = format!("task show {}",self.row.id);
+        let mut out = self.row.line(self.result,true);
+        out += &format!("\nThread: {}",self.thread_root);
+        for t in self.after { out += &format!("\nAfter task {t}"); }
+        if self.predecessor_dropped { out += "\nPredecessor dropped"; }
+        if let Some(t) = self.reviews { out += &format!("\nReviews task {t}"); }
+        if let Some(f) = self.cause { out += &format!("\nCause: finding {f}"); }
+        if let Some(s) = self.reviewed_sha { out += &format!("\nReviewed commit: {}",quoted(s)); }
+        if let Some(m) = self.asked {
+            out += &format!("\nModel settings: {}",quoted(m.harness));
+            if let Some(s) = m.model { out += &format!(" {}",quoted(s)); }
+        }
+        if let Some(s) = self.ran_model { out += &format!("\nRan model: {}",quoted(s)); }
+        let mut budget = Budget::new(full);
+        budget.body(&mut out,&self.text);
+        if let Some(m) = self.delivery {
+            out += &format!("\nDelivery: {m}");
+            if let Some(note) = self.delivery_note { preview(&mut out,&note,self.delivery_long,Some(&format!("chat show {m}"))); }
+        }
+        for e in self.evidence {
+            out += &format!("\nEvidence: {} by {}",e.id,e.by);
+            budget.body(&mut out,&e.command);
+            budget.body(&mut out,&e.result);
+        }
+        for n in self.notes {
+            out += &format!("\nNotes: {} by {}",n.id,n.by);
+            budget.body(&mut out,&n.text);
+        }
+        for f in self.findings {
+            out += &format!("\nFindings: {} {} {}",f.id,f.level.to_uppercase(),f.state);
+            if let Some(t) = f.fix_task { out += &format!(" fix task {t}"); }
+            budget.body(&mut out,&f.text);
+            if let Some(note) = f.decided_note {
+                out += "\nDecision:";
+                budget.body(&mut out,&note);
+            }
+        }
+        budget.finish(&mut out,&cmd);
+        out
+    }
+}

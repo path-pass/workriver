@@ -53,7 +53,8 @@ and is named where it changes a sentence here.
   on ([delivery.md](delivery.md) section 8).
 - A restart of the data service, for an upgrade or any reason, stops no sidecar or agent:
   the machine services connect again. From L3 they also keep commands. A restart of a
-  machine service restarts its sidecars, which resume their sessions ([services.md](services.md) 5.3).
+  machine service restarts its sidecars ([services.md](services.md) 5.3), which try to resume
+  all but fresh sessions ([sidecar.md](sidecar.md) 5.1).
   (Acceptance items of N2: the data service restarted, the same sidecars and harnesses and
   nothing applied twice; the machine service restarted, every sidecar of before ended by
   KILL, each agent that may be started started once, kept commands applied (L3).)
@@ -325,13 +326,16 @@ The product records and shows:
   or tried at once (decisions 181, 182); it gets no idle reminder
   meanwhile. When the fact is cleared its reminders are as before (an idle one's counted
   from the clearing, above).
-- Not measured: whether a harness picks up a new authentication without a restart. What is to be measured before
-  this is built is [delivery.md](delivery.md) section 10.
+- Claude sets the fact only before model output. Its two measured versions took
+  a replaced login without a restart against the Linux fixture. This has not been
+  checked with the user's authentication ([sidecar.md](sidecar.md) 5B.4).
 
 ## 7. Recovery (direction, N2)
 
-1. First the harness's own resume: a new start that resumes `agent.session`.
-2. If that fails, a new session. The mechanism guide is given at that session's start
+1. A new start asks the harness to resume `agent.session` unless it is fresh
+   ([sidecar.md](sidecar.md) 5.1).
+2. For a fresh session or a resume that Codex refused, it starts a new session.
+   The mechanism guide is given at that session's start
    and tells the agent to run `workriver brief`; the agent is told of the restart by an
    ordinary message, and no prompt is written to a harness that is not a delivery
    ([sidecar.md](sidecar.md) 5.1 and section 9).
@@ -341,9 +345,11 @@ N3's: ahead of N3, in three resumes the answers did not follow a guide given wit
 resume (sidecar.md 10.1, row 8).
 
 Before the new start, what the dead one left running is ended (the user's decision 94).
-Leftovers are found by workriver's marker, or by the `harness.json` record (section 5). When it is up, the agent is told by one system message in its place
-that it was restarted and that what it had left running was ended where workriver could
-find it (decisions 90, 94). [sidecar.md](sidecar.md) section 9 has both. **The new start opens the agent's
+Leftovers are found by workriver's marker, or by the `harness.json` record (section 5).
+With the first accepted `hello` of the new start (its harness need not be up), the agent
+is given one system message in its place: it was restarted, and workriver tried to end
+what it had left running (decisions 90, 94). [sidecar.md](sidecar.md) section 9 has the
+text. **The new start opens the agent's
 file**: what the dead one had begun without evidence it states `unknown`, and the sender
 is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
 
@@ -400,9 +406,9 @@ is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
 
   | Role | Holds |
   |---|---|
-  | Teamlead | **The project's repositories: each one's name, its base on this machine (the fixed clone, or the local path), the place for its worktrees (`<repository name>.worktrees/`), the project's `.local/`, and which repositories cannot be used here (a local path on another machine)**; the intent's goal, delegation note and model settings; the handoff of the intent it supersedes or was split from; each line's state and handoff; each task's state, agent and delivery note; undecided findings; waiting gates and pending approvals; **its merge requests, each with its candidate commit and its result if it has one (it merges when the manager or the user says so in the channel: fetch the trunk, merge the candidate commit, push, record the result)**; each of its agents' state; messages that @ it and it has not answered, and the latest of its channel; its latest notes |
+  | Teamlead | **The project's repositories: each one's name, its base on this machine (the fixed clone, or the local path), the place for its worktrees (`<repository name>.worktrees/`), the project's `.local/`, and which repositories cannot be used here (a local path on another machine)**; the intent's goal, delegation note and model settings; the handoff of the intent it supersedes or was split from; each line's state and handoff; each task's state, agent and delivery note; undecided findings; waiting gates and pending approvals; **its merge requests, each with its candidate commit and its result if it has one (it merges when the manager or the user says so in the channel: fetch the trunk, merge the candidate commit, push, record the result)**; each of its agents' state; unfinished message deliveries to it and the latest ten messages of its channel, and its latest five task notes |
   | Manager | Each intent under way with its state, machine and whether that machine is cut off. Every request of the intents under way with its intent, repository, candidate commit and result, subject to the list limit. The manager tells each teamlead in its channel to wait or to merge now and never merges. Also the project's model settings, each repository's source and machine, open to-dos, waiting gates and pending approvals, machines with harnesses and quota, unfinished message deliveries to the manager and the project channel's latest ten messages |
-  | Worker | Its task's text; the delivery notes of the tasks it comes after; its thread |
+  | Worker | Its assigned todo and doing tasks, their predecessors’ deliveries, the latest ten messages across their threads, and its unfinished message deliveries |
   | Blind worker | Its task's text and its thread, and **nothing else**: not the delivery notes of the tasks its task comes after. The same before its delivery and after |
 - A manager whose launch failed stays `stopped` with the reason. Its row keeps the
   project's start try for that launch. Only a newer `project start-again` retries it,
@@ -411,9 +417,9 @@ is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
   restart, and is started again after its machine service's restart by X10, from the row
   as it then is ([services.md](services.md) 5.3).
 - The user chose to leave where long-term rules are kept out of the guide.
-  The machine service writes the manager's start guide and the SHA-256 of its exact
-  bytes to `launch.json`. It tells the manager to put the team's rules in the
-  intent brief. Other roles get no guide until their commands are available.
+  The machine service writes each role's start guide and the SHA-256 of its exact
+  bytes to `launch.json`. The manager puts the team's rules in the intent brief.
+  A blind reviewer gets the worker guide. Its brief gives the restriction.
 
 ## 8. Claude and Codex (direction, N3)
 
@@ -430,8 +436,9 @@ Kept from revision 2, with the review's narrowing (P2-7):
   input and is read for nothing; no capability is read. **It cannot check** that
   `can_use_tool` callbacks come, that hook and rule asks reach the host, that the
   classifier falls back to asking, or that resume works. No version allow-list. A session
-  never given an input cannot be resumed (its resume fails before the handshake): the
-  sidecar does not resume one it started and never prompted (sidecar.md 5B.2).
+  never given an input cannot be resumed (its resume fails before the handshake). The
+  sidecar starts a new session if it created the old one and no prompt result proves
+  input ([sidecar.md](sidecar.md) 5.1 and 5B.2).
 - **A `result` is not quiet**: an approval may come after it, the harness may start a turn
   by itself, an empty result may come while input closes. The sidecar keeps reading, keeps
   several requests pending at once, and counts turns itself.
@@ -548,16 +555,17 @@ workriver brief
 workriver chat post [--project ID | --intent ID] [--thread MESSAGE] [--to RECIPIENT] --text …
 workriver chat read (--project ID | --intent ID) [--thread MESSAGE] [--before POS] [--limit N]
 workriver intent add | edit | rank | delegate --machine M | start-again | abandon | supersede | split | done   # the manager
-workriver team finish --handoff-file F                                       # the teamlead
-workriver line add [--repository R] | edit | close --handoff-file F | reopen | drop   # the teamlead
-workriver task add | edit | assign TASK AGENT | start | deliver --note … | drop | show | list
+workriver team finish INTENT TEXT                                       # the teamlead
+workriver line add INTENT --title T [--repository R] | edit | close LINE TEXT | reopen | drop   # the teamlead
+workriver task add | edit | assign TASK AGENT | start | deliver TASK TEXT | drop | show | list
+workriver task evidence TASK --command C --result R | note TASK TEXT
 workriver task assign TASK --new NAME --harness H [--model M] [--dir D]      # the teamlead, for a blind review: makes its worker
-workriver finding decide ID accept|reject|defer --note …                     # the teamlead
+workriver finding decide ID accept|reject|defer [TEXT]                     # the teamlead
 workriver merge request LINE --branch B --sha S | withdraw ID                # the teamlead
-workriver merge done ID --sha S --how H | failed ID --note …                 # the teamlead, after merging
-workriver agent start NAME --harness H [--model M] [--dir D]                 # the teamlead; a task is given with `task assign`
-workriver agent status | read | stop --generation G --turn N | close --generation G | resume | list
-workriver note …     workriver todo …
+workriver merge done ID --sha S --how H | failed ID TEXT                 # the teamlead, after merging
+workriver agent start INTENT NAME --harness H [--model M] [--dir D]                 # the teamlead; a task is given with `task assign`
+workriver agent show | read | stop --generation G --turn N | close --generation G | resume | list
+workriver todo …
 workriver kept [N]                                                           # list this agent's commands or show one receipt (L3)
 ```
 
@@ -903,7 +911,7 @@ sidecar states each entry again. Then, per kind:
 
 | # | Notice | May change | Must match, besides 7.1 | Never |
 |---|---|---|---|---|
-| S1 | `hello` | The binding. `session`, `runs_model`, `runs_version`, each only when it states one. A row `starting` stays so. Every bound sidecar gets its `give`. Every running row (`idle`, `working`, `blocked`, `lost`) takes the reported state and turn as S2 allows. **The "cannot be used" fact is taken as stated**: a `hello` that says `unusable` sets it with that reason (`unusable_since` kept when it is already set with it, and nothing is posted then); one that does not empties it ([sidecar.md](sidecar.md) section 8.2) | — | Moves a row `stopped`: a start known dead is left only by a new one. Such a `hello` is refused and logged |
+| S1 | `hello` | The binding. On a restart the first binding outside a pause records the starting position and the restart message with its delivery (sidecar.md 9). `session`, `runs_model`, `runs_version`, each only when it states one. A row `starting` stays so. Every bound sidecar gets its `give`. Every running row (`idle`, `working`, `blocked`, `lost`) takes the reported state and turn as S2 allows. **The "cannot be used" fact is taken as stated**: a `hello` that says `unusable` sets it with that reason (`unusable_since` kept when it is already set with it, and nothing is posted then); one that does not empties it ([sidecar.md](sidecar.md) section 8.2) | — | Moves a row `stopped`: a start known dead is left only by a new one. Such a `hello` is refused and logged |
 | S2 | First `state` reporting the harness up after the first `give`, with session, model and version | X11 settles the launch and records what the harness reports | Still `starting` in that start, no close of it that is not ended | Completes a launch with a close of it written |
 | S2 | `state` `idle` / `working` / `blocked`, with its turn | `state`, `state_since`, `turn` | The row is `idle`, `working`, `blocked` or `lost`. The notice's turn is not below the row's. With the row's own turn: `working` or `blocked` only while the row does not say that turn has ended (it is not `idle`) | Completes a launch (a row `starting` is X11's alone); revives a row `stopped` |
 | S2 | `state` `stopped`: the harness died and the sidecar knows | `state` to `stopped` | The row is `idle`, `working`, `blocked` or `lost`, with no close written for the start. With one, the close follows 12.2's sweep and records its outcome on `Swept`. A row `starting`: X11 fails the launch | |
@@ -930,9 +938,9 @@ sidecar states each entry again. Then, per kind:
 
 ### 12.4 One start at a time, and the closes
 
-**A sidecar that died is replaced by a new start that resumes the session, and an old one
-that appears is refused; what was given to an agent belongs to the agent, not to one
-start of it** ([services.md](services.md) section 2; [delivery.md](delivery.md) R7). A start is a number
+**A new start replaces a dead sidecar and tries to resume the session unless it is fresh
+([sidecar.md](sidecar.md) 5.1). An old sidecar that appears is refused. What was given to an
+agent belongs to the agent, not to one start of it** ([services.md](services.md) section 2; [delivery.md](delivery.md) R7). A start is a number
 and has no rules of its own: its tokens, the marker on its processes and the once of its
 order to start name it.
 
@@ -954,7 +962,8 @@ order to start name it.
   derived there from that machine's data directory and the project (section 7), never kept
   from a start on another machine. It sets `turn` to 0, empties `runs_model`, `runs_version`, `start_error`,
   `unusable_reason` and `unusable_since` (they are what that start's harness said), ends the earlier start's
-  tokens for new requests (section 4.1), and keeps `session`, which the launch resumes. The
+  tokens for new requests (section 4.1), and keeps `session` for the launch to request.
+  The sidecar tries to resume it unless it is fresh ([sidecar.md](sidecar.md) 5.1). The
   record of the last close (`closed_generation`, `close_outcome`) stays in the row until
   the next close is accounted for; it is that start's and says nothing of the new one.
 - **There is no fence** (the manager's decision from the base rules, 2026-12-03;

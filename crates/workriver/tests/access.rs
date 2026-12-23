@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use node::*;
 use workriver::access::chat::{self, Addressee, Channel, Place, PlaceFacts, Places, Quiet, Recipient, Routed, Scope};
-use workriver::access::{self, AccessChanged, AgentRow, BlindTask, Bound, Caller, Connection, End, Error, Principal, Role, Sight, Standing, Thing, Who};
+use workriver::access::{self, AccessChanged, AgentRow, BlindTask, Bound, Caller, Connection, End, Error, Principal, Role, Sight, Thing, Who};
 use workriver::ids::{AgentId, Fresh, IntentId, ProjectId, TaskId};
 use workriver_unit::Backend;
 
@@ -20,28 +20,14 @@ fn not_authenticated<T: std::fmt::Debug>(r: Result<T, Error>, says: &str) {
 }
 
 #[test]
-fn the_user_s_standing_token_is_made_once_and_gives_the_user() {
-    let n = Node::new(A);
-    let first = access::standing(n.b, Standing::User).unwrap();
-    let again = access::standing(n.b, Standing::User).unwrap();
-    assert_eq!(first, again);
-    assert_eq!(first.expose().len(), 64);
-    // Never printed: its Debug shows nothing of it.
-    assert!(!format!("{first:?}").contains(first.expose()));
-    let c = access::authenticate(n.b, first.expose()).unwrap();
-    assert_eq!(c.bound(), &Bound::User);
-    assert_eq!(n.bind(&Caller::new(c, Connection::default(), n.facts)), Ok(Who::User));
-}
-
-#[test]
 fn tokens_are_local_records_and_are_noticed() {
     let n = Node::new(A);
     let seen = Arc::new(Mutex::new(Vec::new()));
     let s = Arc::clone(&seen);
     access::watch(n.b, Box::new(move |c: AccessChanged| s.lock().unwrap().push(c)));
-    access::standing(n.b, Standing::User).unwrap();
+    access::sign_in(n.b).unwrap();
     n.agent_token(&agent(Role::Worker, &ProjectId::new(), Some(&IntentId::new()), &n.me));
-    assert_eq!(*seen.lock().unwrap(), vec![AccessChanged { tokens: true }; 2]);
+    assert_eq!(*seen.lock().unwrap(), vec![AccessChanged { tokens: true, account: false }; 2]);
 }
 
 #[test]
@@ -102,10 +88,8 @@ fn a_new_generation_or_a_close_ends_the_tokens_with_the_reason() {
 #[test]
 fn only_an_agent_s_or_a_sidecar_s_token_is_issued_per_generation() {
     let n = Node::new(A);
-    for bound in [Bound::User, Bound::Session] {
-        let r = n.b.write(|u| access::issue(n.b, u, &bound));
-        assert!(matches!(r, Err(Error::Invalid(_))), "{r:?}");
-    }
+    let r = n.b.write(|u| access::issue(n.b, u, &Bound::Session));
+    assert!(matches!(r, Err(Error::Invalid(_))), "{r:?}");
 }
 
 #[test]
@@ -371,7 +355,7 @@ fn an_incomplete_or_inconsistent_binding_is_refused_at_binding() {
 fn a_malformed_stored_agent_id_is_broken_storage_not_an_absent_one() {
     let n = Node::new(A);
     n.raw()
-        .execute("INSERT INTO token(secret, kind, agent_id, generation, created_at) VALUES (?1, 'user', 'not an id', NULL, '2026-12-01T00:00:00.000Z')", [&"a".repeat(64)])
+        .execute("INSERT INTO token(secret, kind, agent_id, generation, created_at) VALUES (?1, 'agent', 'not an id', 1, '2026-12-01T00:00:00.000Z')", [&"a".repeat(64)])
         .unwrap();
     let r = access::authenticate(n.b, &"a".repeat(64));
     assert!(matches!(&r, Err(Error::Fault(f)) if f.kind == workriver_unit::FaultKind::Broken), "{r:?}");
@@ -385,28 +369,42 @@ fn ids_made_one_after_another_sort_in_that_order() {
     assert_eq!(ids, sorted);
 }
 
-/// page.md 21.2 rule 2 point 4: the page's session is a row of the `token` table bound to the
-/// user, ended by signing out; it is never the standing token, and a signed-out one is
-/// nobody.
 #[test]
 fn a_session_is_the_user_until_it_is_signed_out() {
     let n = Node::new(A);
-    let standing = access::standing(n.b, Standing::User).unwrap();
     let session = access::sign_in(n.b).unwrap();
-    assert_ne!(session, standing);
-    assert_ne!(access::sign_in(n.b).unwrap(), session, "each sign-in is its own session");
+    assert_eq!(session.expose().len(), 64);
+    assert!(!format!("{session:?}").contains(session.expose()));
+    let other = access::sign_in(n.b).unwrap();
+    assert_ne!(other, session, "each sign-in is its own session");
     let c = access::authenticate(n.b, session.expose()).unwrap();
     assert_eq!(c.bound(), &Bound::Session);
     assert_eq!(n.bind(&Caller::new(c, Connection::default(), n.facts)), Ok(Who::User));
-    // The standing token stays the oldest standing one, whatever sessions there are.
-    assert_eq!(access::standing(n.b, Standing::User).unwrap(), standing);
     // Signing out ends that session and no other token.
     assert!(access::sign_out(n.b, session.expose()).unwrap());
     not_authenticated(access::authenticate(n.b, session.expose()), "signed out");
-    assert!(access::authenticate(n.b, standing.expose()).is_ok());
-    // The standing token is not a session: it is not signed out.
-    assert!(matches!(access::sign_out(n.b, standing.expose()), Err(Error::Invalid(_))));
-    assert!(access::authenticate(n.b, standing.expose()).is_ok());
-    // A session already ended, or none, ends nothing.
+    assert!(access::authenticate(n.b, other.expose()).is_ok());
     assert!(!access::sign_out(n.b, session.expose()).unwrap());
+}
+
+#[test]
+fn logout_before_write_refuses() {
+    let n = Node::new(A);
+    let session = access::sign_in(n.b).unwrap();
+    let caller = Caller::new(access::authenticate(n.b, session.expose()).unwrap(), Connection::default(), n.facts);
+    assert_eq!(n.bind(&caller), Ok(Who::User));
+    access::sign_out(n.b, session.expose()).unwrap();
+    let write = n.b.write(|u| caller.principal(workriver::store::Sqlite::view(u)).map(|_| ()));
+    assert!(matches!(write, Err(Error::NotAuthenticated(_))));
+}
+
+#[test]
+fn different_browsers_end_independently() {
+    let n = Node::new(A);
+    let a = fixture_user(n.b).unwrap();
+    let b = fixture_user(n.b).unwrap();
+    assert_ne!(a, b);
+    assert!(access::sign_out(n.b, a.expose()).unwrap());
+    not_authenticated(access::authenticate(n.b, a.expose()), "signed out");
+    assert_eq!(access::authenticate(n.b, b.expose()).unwrap().bound(), &Bound::Session);
 }

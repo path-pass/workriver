@@ -7,7 +7,6 @@
 // one that refuses or cancels never waits.
 import { useState, type ReactNode } from 'react'
 import { visible, visibleStrict } from '@/content/visible'
-import { cn } from '@/lib/utils'
 import { Button } from '@/ui/primitives/button'
 import { Diff } from '../../agents/output/Diff'
 import { LARGE } from '../../agents/output/text'
@@ -24,6 +23,7 @@ import { useOpened } from '../opened'
 import { useChatText } from '../text'
 import type { Carded } from './Card'
 import { AgentName } from './Records'
+import { Marked, MarkNote, Original, type OriginalOf } from './Marked'
 import { QuestionForm } from './Question'
 import { useWritten, type Written } from './written'
 
@@ -166,6 +166,8 @@ function Pending({ m, a, w }: { m: Carded; a: Approval; w: Written<Approval> }) 
   const request = useRequest(a.id, kind === 'file' || kind === 'tool' || kind === null || terms || open)
   const answering = a.answers.some(x => OPEN.includes(x.delivery.state))
   const whole = shownWhole(a, request)
+  const details = !answering && terms && request.data ? optionTerms(a, request.data) : []
+  const summary = kind === 'command' || kind === 'denied' || kind === 'tool' || kind === 'permissions'
   return (
     <>
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-xs text-ink-2" data-ask={a.kind}>
@@ -176,6 +178,7 @@ function Pending({ m, a, w }: { m: Carded; a: Approval; w: Written<Approval> }) 
         <span className={TONE.you}>· {t('head.states.waiting')}</span>
       </div>
       <Body a={a} kind={kind} request={request} />
+      <MarkNote texts={[a.cwd ?? '', summary ? a.summary : '', ...details.map(d => d.text)]} />
       {a.why !== null && kind !== 'denied' && <p className="text-xs whitespace-pre-wrap text-ink-2">{t('ask.why', { why: visible(a.why) })}</p>}
       {kind === 'question' && <p className="text-xs text-ink-2">{t('ask.stored')}</p>}
       {kind !== null && (
@@ -190,7 +193,7 @@ function Pending({ m, a, w }: { m: Carded; a: Approval; w: Written<Approval> }) 
       {a.answers.length > 0 && <Answers m={m} a={a} />}
       {!answering && <Controls id={m.id} a={a} w={w} whole={whole} />}
       {!answering && !whole && request.data !== undefined && <p className="text-xs text-ink-2" data-not-whole="">{t('ask.notWhole')}</p>}
-      {!answering && terms && <Terms a={a} read={request} />}
+      {details.length > 0 && <Terms details={details} />}
     </>
   )
 }
@@ -199,16 +202,17 @@ function Body({ a, kind, request }: { a: Approval; kind: ApprovalKind | null; re
   const { t } = useChatText()
   switch (kind) {
     case 'command':
+    case 'permissions':
       return (
         <>
-          <Code text={a.summary} />
+          <Code text={a.summary} mark={kind} />
           <Where a={a} />
         </>
       )
     case 'tool':
       return (
         <>
-          <Code text={a.summary} />
+          <Code text={a.summary} mark="tool" />
           <Where a={a} />
           <Tool read={request} />
         </>
@@ -220,19 +224,12 @@ function Body({ a, kind, request }: { a: Approval; kind: ApprovalKind | null; re
           <Change read={request} />
         </>
       )
-    case 'permissions':
-      return (
-        <>
-          <p className="text-sm">{visible(a.summary)}</p>
-          <Where a={a} />
-        </>
-      )
     case 'question':
       return null
     case 'denied':
       return (
         <>
-          <Code text={a.summary} />
+          <Code text={a.summary} mark="command" />
           <Where a={a} />
           <p className="text-xs whitespace-pre-wrap text-ink-2">{a.why === null ? t('ask.noReason') : t('ask.rationale', { why: visible(a.why) })}</p>
           <p className="text-xs text-ink-2">{t('ask.retryLead')}</p>
@@ -263,13 +260,24 @@ function Where({ a }: { a: Approval }) {
   if (a.cwd === null) return null
   return (
     <p className="text-xs text-ink-2" data-cwd="">
-      {t('ask.cwd')} <span className="font-mono wrap-anywhere text-ink">{visibleStrict(a.cwd)}</span>
+      {t('ask.cwd')} <span className="font-mono wrap-anywhere text-ink"><Marked text={a.cwd} /></span>
+      <Original text={a.cwd} what="folder" />
     </p>
   )
 }
 
-function Code({ text }: { text: string }) {
-  return <pre className="rounded-sm border border-line px-2 py-1 font-mono text-xs whitespace-pre-wrap wrap-anywhere">{visibleStrict(text)}</pre>
+function Code({ text, mark }: { text: string; mark?: OriginalOf }) {
+  return (
+    <>
+      <pre className="rounded-sm border border-line px-2 py-1 font-mono text-xs whitespace-pre-wrap wrap-anywhere">{mark ? <Marked text={text} /> : visibleStrict(text)}</pre>
+      {mark && <Original text={text} what={mark} />}
+    </>
+  )
+}
+
+const paths = {
+  draw: (path: string) => <><Marked text={path} /><Original text={path} what="path" /></>,
+  note: (names: string[]) => <MarkNote texts={names} />,
 }
 
 /** A file request's change: its item's tool row (R11, R13), never guessed; none yet until it is recorded. */
@@ -281,7 +289,7 @@ function Change({ read }: { read: LiveRead<RequestWhole> }) {
   if (item === undefined) return null
   if (item === null) return <p className="text-xs text-ink-2" data-change="not_recorded">{t('ask.notRecorded')}</p>
   const diff = fieldsOf(item.body).diff
-  return <div data-change="">{typeof diff === 'string' ? <Diff text={diff} /> : <p className="text-xs text-ink-2">{t('ask.noDiff')}</p>}</div>
+  return <div data-change="">{typeof diff === 'string' ? <Diff text={diff} paths={paths} /> : <p className="text-xs text-ink-2">{t('ask.noDiff')}</p>}</div>
 }
 
 /** The whole request as the data service holds it (R11), as text. */
@@ -307,25 +315,26 @@ function Tool({ read }: { read: LiveRead<RequestWhole> }) {
 }
 
 /** The terms of each option that has them, as the harness offered them (R11's request row), under the options. */
-function Terms({ a, read }: { a: Approval; read: LiveRead<RequestWhole> }) {
+function optionTerms(a: Approval, r: RequestWhole) {
+  return (a.options ?? []).filter(withTerms).flatMap(option => {
+    const terms = termsOf(r, option.id)
+    if (!terms) return []
+    return [{ option, text: JSON.stringify(terms.payload, null, 2) ?? String(terms.payload) }]
+  })
+}
+
+function Terms({ details }: { details: ReturnType<typeof optionTerms> }) {
   const words = useOptionWords()
-  if (read.data === undefined) return null
-  const r = read.data
   return (
     <dl className="flex flex-col gap-1 text-xs" data-terms="">
-      {(a.options ?? []).filter(withTerms).map(o => {
-        const terms = termsOf(r, o.id)
-        return (
-          terms && (
-            <div key={o.id}>
-              <dt className="text-ink-2">{words(o)}</dt>
-              <dd>
-                <Code text={JSON.stringify(terms.payload, null, 2) ?? String(terms.payload)} />
-              </dd>
-            </div>
-          )
-        )
-      })}
+      {details.map(({ option, text }) => (
+        <div key={option.id}>
+          <dt className="text-ink-2">{words(option)}</dt>
+          <dd>
+            <Code text={text} mark={{ terms: words(option) }} />
+          </dd>
+        </div>
+      ))}
     </dl>
   )
 }
@@ -367,8 +376,13 @@ function Controls({ id, a, w, whole }: { id: string; a: Approval; w: Written<App
   else
     controls = (
       <div className="flex flex-wrap gap-1.5" data-options="">
-        {(a.options ?? []).filter(o => whole || !withTerms(o)).map((o, k) => (
-          <Button key={o.id} data-option={o.id} size="sm" variant={k === 0 ? 'default' : 'outline'} disabled={off || (!whole && !REFUSING.includes(o.id))} className={cn(!known(o) && o.label == null && 'font-mono')} onClick={() => send({ option: o.id })}>
+        {(a.options ?? []).filter(o => whole || !withTerms(o)).map(o => (
+          <Button
+            key={o.id} data-option={o.id} type="button" size="sm" variant="outline"
+            disabled={off || (!whole && !REFUSING.includes(o.id))}
+            onKeyDown={e => { if (e.key === 'Enter') e.preventDefault() }}
+            onClick={() => send({ option: o.id })}
+          >
             {words(o)}
           </Button>
         ))}

@@ -431,6 +431,36 @@ fn sql_of(text: &str) -> Vec<String> {
     literals(&text).into_iter().map(|l| consts.iter().fold(l, |l, (name, value)| l.replace(&format!("{{{name}}}"), value))).collect()
 }
 
+/// data.md section 3: check for LIMIT 1 in the same literal as ORDER BY
+/// starting with a bare id, created_at or updated_at. This misses qualified
+/// columns, other first keys, split literals and rows picked in Rust. It cannot
+/// tell what a bound limit is (the words of LIMIT ?1 look like LIMIT 1).
+#[test]
+fn no_clock_or_id_leads_a_store_order_with_limit_one() {
+    // Goes with the standing token.
+    const STANDING: &str = "SELECT secret FROM token WHERE kind = ?1 AND ended_at IS NULL ORDER BY created_at, secret LIMIT 1";
+    let store = root().join("crates/workriver/src/store");
+    let mut found = Vec::new();
+    for path in sources(&store, &["rs"]) {
+        let file = path.strip_prefix(&store).unwrap();
+        let source = std::fs::read_to_string(&path).unwrap();
+        for sql in sql_of(&source) {
+            if file == Path::new("access.rs") && sql == STANDING {
+                continue;
+            }
+            let w = words(&sql);
+            for (n, pair) in w.windows(2).enumerate() {
+                if pair == ["limit", "1"] && let Some(order) = w[..n].windows(2).rposition(|p| p == ["order", "by"])
+                    && matches!(w[order + 2].as_str(), "id" | "created_at" | "updated_at")
+                {
+                    found.push(format!("{}: {sql}", file.display()));
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "ordered picks:\n{}", found.join("\n"));
+}
+
 /// The tables `sql` creates.
 fn created(sql: &[String]) -> Vec<String> {
     sql.iter()

@@ -37,8 +37,8 @@ pub mod fake {
     use crate::adapter::{Adapter, Asked, Command, Environment, Event, Fact, HarnessEnd, HarnessRequest, Offer, Out, Requests, Span, UnusableOf};
     use crate::launch::{Guide, Launch};
 
-    fn line(v: Value) -> Vec<u8> {
-        let mut b = v.to_string().into_bytes();
+    fn line(v: impl serde::Serialize) -> Vec<u8> {
+        let mut b = serde_json::to_vec(&v).expect("a test harness line");
         b.push(b'\n');
         b
     }
@@ -95,10 +95,16 @@ pub mod fake {
         }
 
         fn prompt(&mut self, entry: &str, text: &str, guide: Option<&Guide>, out: &mut Out) {
-            match guide {
-                Some(g) => out.write(line(json!({"t": "prompt", "id": entry, "text": text, "guide": g.text}))),
-                None => out.write(line(json!({"t": "prompt", "id": entry, "text": text}))),
+            // process::x1_delegated reads id and t in the first 200 bytes of the fake harness log.
+            #[derive(serde::Serialize)]
+            struct Prompt<'a> {
+                id: &'a str,
+                t: &'static str,
+                text: &'a str,
+                #[serde(skip_serializing_if = "Option::is_none")]
+                guide: Option<&'a str>,
             }
+            out.write(line(Prompt { id: entry, t: "prompt", text, guide: guide.map(|g| g.text.as_str()) }));
         }
 
         fn stop(&mut self, span: &Span, out: &mut Out) {

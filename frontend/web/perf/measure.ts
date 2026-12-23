@@ -3,19 +3,19 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { appendFileSync, mkdirSync, openSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { join, resolve } from 'node:path'
-import { BINARY, daemon, freePort, served, type Daemon } from '../e2e/daemon'
+import { BINARY, daemon, freePort, pageClient, served, type Daemon } from '../e2e/daemon'
 
 export const OUT = resolve(import.meta.dirname, '../../../.local/perf')
 
 /** The daemon to measure: `data` (PERF_DATA) served as it is, or a copy of `small`; `stop` ends all it started. */
-export async function target(data = process.env.PERF_DATA, port?: number): Promise<{ d: Pick<Daemon, 'origin' | 'code' | 'api'>; stop: () => Promise<void>; data: string; dir: string; pids?: number[]; exited?: Promise<never> }> {
+export async function target(data = process.env.PERF_DATA, port?: number): Promise<{ d: Pick<Daemon, 'origin' | 'account' | 'api'>; stop: () => Promise<void>; data: string; dir: string; pids?: number[]; exited?: Promise<never> }> {
   if (!data) {
     const d = await daemon('small')
     return { d, stop: d.stop, data: 'small (seed 1)', dir: d.data }
   }
   const binary = process.env.PERF_BINARY ?? BINARY
   const home = join(resolve(data, '..'), 'home')
-  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, WORKRIVER_USER: '1' }
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home }
   delete env.WORKRIVER_TOKEN
   if (port === undefined) {
     port = await freePort()
@@ -26,24 +26,12 @@ export async function target(data = process.env.PERF_DATA, port?: number): Promi
   // The run owns `data` from before its daemon starts until its stop has ended every host
   // there; a start that fails or is refused ends its own process alone (`served`).
   const run = await served(binary, data, port, env, openSync(join(OUT, 'serve.log'), 'a'), 120_000)
-  const code = () => execFileSync(binary, ['open', '--data', data, '--print'], { env, encoding: 'utf8' }).trim()
-  let token: string | null = null
-  const auth = async () => {
-    if (token) return token
-    const c = /#code=([0-9a-f]{64})$/.exec(code())![1]
-    const r = await fetch(`${origin}/api/sign-in`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: c }) })
-    token = ((await r.json()) as { token: string }).token
-    return token
-  }
-  const api: Daemon['api'] = {
-    get: async path => (await fetch(`${origin}${path}`, { headers: { authorization: `Bearer ${await auth()}` } })).json(),
-    post: async (path, body) => {
-      const r = await fetch(`${origin}${path}`, { method: 'POST', headers: { authorization: `Bearer ${await auth()}`, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
-      return { status: r.status, body: await r.json() }
-    },
-  }
+  const d = await pageClient(data, origin).catch(async error => {
+    await run.stop()
+    throw error
+  })
   return {
-    d: { origin, code, api },
+    d,
     data,
     dir: data,
     stop: run.stop, exited: run.exited, pids: [run.child.pid!, run.machine.pid!],

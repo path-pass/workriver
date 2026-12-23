@@ -392,11 +392,11 @@ pub trait Port: Backend {
     fn implementations_of(&self, own: Own, view: &Self::View<'_>, lines: &[LineId]) -> Result<Vec<Task>, Fault>;
     /// Needs: serial with every other taker of a number in that intent.
     fn last_task_no(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Option<i64>, Fault>;
-    /// The tasks `agent` holds that are `doing`, by id.
+    /// The tasks `agent` holds that are `doing`, by task number.
     fn doing_of(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault>;
-    /// The tasks these agents hold that are `doing`, by id.
+    /// The tasks these agents hold that are `doing`, by task number then id.
     fn doing_in(&self, own: Own, view: &Self::View<'_>, agents: &[AgentId]) -> Result<Vec<Task>, Fault>;
-    /// The tasks `agent` holds that are `todo` or `doing`, by id.
+    /// The tasks `agent` holds that are `todo` or `doing`, by task number.
     fn held_by(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault>;
     /// Records that `task` comes after `after`.
     fn put_dep(&self, own: Own, unit: &mut Self::Unit<'_>, task: &TaskId, after: &TaskId) -> Result<(), Fault>;
@@ -424,6 +424,7 @@ pub trait Port: Backend {
     fn insert_note(&self, own: Own, unit: &mut Self::Unit<'_>, note: &Note) -> Result<(), Fault>;
     /// The notes of `tasks`, each task's in the order added (by id).
     fn notes_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<Note>, Fault>;
+    fn latest_notes(&self, own: Own, view: &Self::View<'_>, intent: &IntentId, by: &AgentId, limit: u32) -> Result<Vec<Note>, Fault>;
 
     /// Calls `f` after every commit that changed one of these tables, outside the unit.
     fn watch(&self, own: Own, f: Box<dyn Fn() + Send + Sync>);

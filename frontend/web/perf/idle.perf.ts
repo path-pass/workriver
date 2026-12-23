@@ -3,6 +3,7 @@
 // process and its web content, network and GPU processes, found by their path), read twice
 // with `ps`, over the wall time between. Two controls beside it, in the same way: a blank page
 // (the floor of the method) and a page that runs an animation (that the method sees work).
+import { signIn } from '../e2e/daemon'
 import { expect, test } from '@playwright/test'
 import { codeLine, makeRepository } from '../e2e/code'
 import { idleShare, report, settledPage, target, yearData, yearRequired } from './measure'
@@ -25,7 +26,7 @@ test('control: a page that animates', async ({ page }) => {
 test('the page left idle (level two, an intent picked)', async ({ page }) => {
   const t = await target()
   try {
-    await page.goto(t.d.code())
+    await signIn(page, t.d)
     await page.locator('[data-level="one"] [data-project] .row-main').first().click()
     await page.locator('[data-level="two"] [data-intent] .row-main').first().click()
     await expect(page.locator('[data-level="two"] .picked')).toBeVisible()
@@ -48,7 +49,7 @@ test('"needs you" left open with the sound and the notification on (its read run
       localStorage.setItem('workriver.sound', '1')
       localStorage.setItem('workriver.notify', '1')
     })
-    await page.goto(t.d.code())
+    await signIn(page, t.d)
     await expect(page.locator('[data-level="one"]')).toBeVisible()
     await page.goto(`${new URL(page.url()).origin}/?right=needs`)
     await expect(page.locator('[data-needs]')).toBeVisible()
@@ -70,7 +71,7 @@ test("the code view left idle (a file alone, shown whole and coloured, lines pic
     // A repository made for one line at its place in the run's data (e2e/code.ts); kept for the next run.
     const c = await codeLine(t.d, t.dir)
     makeRepository(c)
-    await page.goto(t.d.code())
+    await signIn(page, t.d)
     await expect(page.locator('[data-level="one"]')).toBeVisible()
     await page.goto(`${new URL(page.url()).origin}/p/${c.project}/i/${c.intent}?view=code`)
     await expect(page.locator('[data-diff-file]').first()).toBeVisible()

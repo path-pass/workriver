@@ -325,6 +325,7 @@ pub fn machine(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &Machine
 /// section 9): absent for anyone else and for a message with no delivery. A2 adds a gate's
 /// answers (R24).
 pub struct MessageParts {
+    pub head: Option<String>,
     pub message: Message,
     /// The kind of the record a card shows, as read (none for a message that is no card).
     pub kind: Option<RecordKind>,
@@ -372,6 +373,28 @@ pub struct Messages {
     pub names: Option<BTreeMap<String, names::Named>>,
 }
 
+// Resolve the senders in one batch for the brief and the agent's message reads.
+struct Heads { roles: HashMap<AgentId, workriver_chat::Role>, blind: bool }
+
+fn heads<'a>(b: &Sqlite, view: &View<'_>, messages: impl Iterator<Item = &'a Message>, blind: bool)
+    -> Result<Heads, Fault> {
+    let ids: Vec<_> = messages.filter_map(|m| match &m.author {
+        Author::Agent(id) => Some(id.clone()), _ => None,
+    }).collect();
+    let roles: HashMap<_,_> = agents::agents_in(b,view,&ids)?.into_iter().map(|a| (a.id.clone(),a.role())).collect();
+    Ok(Heads { roles, blind })
+}
+
+impl Heads {
+    fn of(&self, m: &Message) -> Result<String, Fault> {
+        let role = match &m.author {
+            Author::Agent(id) => Some(*self.roles.get(id).ok_or_else(|| Fault::new(FaultKind::Broken, "message author is missing"))?),
+            _ => None,
+        };
+        Ok(m.head(role, self.blind))
+    }
+}
+
 pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, messages: Vec<Message>) -> Result<Messages, Error> {
     // The ids in the texts, and each agent that wrote one and each intent whose conversation
     // holds one: a list over several places ("needs you") has no conversation to name them by.
@@ -389,6 +412,8 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
             author.into_iter().chain(intent)
         })
         .collect();
+    let p = c.principal(view)?;
+    let head = p.agent().map(|_| heads(b, view, messages.iter(), p.blind().is_some())).transpose()?;
     let said = deliveries(b, view, c, &messages)?;
     let failed = failures(b, view, c, &messages)?;
     let files = files::of_messages(b, view, &messages.iter().map(|m| m.id.clone()).collect::<Vec<_>>())?;
@@ -427,7 +452,8 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
             let failed = failed.get(message.id.as_str()).cloned();
             // A message named twice is answered twice, each with its files.
             let attachments = files.get(&message.id).cloned().unwrap_or_default();
-            Ok(MessageParts { message, kind, attachments, task, finding, todo, approval, delivery, failed })
+            let head = head.as_ref().map(|heads| heads.of(&message)).transpose()?;
+            Ok(MessageParts { message, head, kind, attachments, task, finding, todo, approval, delivery, failed })
         })
         .collect::<Result<Vec<_>, Error>>()?;
     // And the texts a card draws from its record by the Markdown renderer: a gate's text (its

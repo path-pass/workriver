@@ -260,8 +260,8 @@ impl<B: ChatStore, P> Chat<B, P> {
     /// Workriver writes a head line (sender with `role` from the records, message id, the
     /// record a notice is about, reply place and recipient), a blank line and the text as
     /// it is (chat.md 3.2). None when the message is not here.
-    pub fn form(&self, read: &B::View<'_>, message: &MessageId, role: Option<Role>) -> Result<Option<String>> {
-        Ok(self.b.message(OWN, read, message)?.map(|m| m.form(role)))
+    pub fn form(&self, read: &B::View<'_>, message: &MessageId, role: Option<Role>, blind: bool) -> Result<Option<String>> {
+        Ok(self.b.message(OWN, read, message)?.map(|m| m.form(role, blind)))
     }
 
     /// A message's place, when `scope` may read the message: whether a recipient may see the
@@ -298,11 +298,32 @@ impl<B: ChatStore, P> Chat<B, P> {
         Ok(got)
     }
 
+    /// Both directions from a named message require that very conversation.
+    fn anchor(&self, read: &B::View<'_>, scope: &Scope, key: &ChannelKey, place: &Place, at: MessageId) -> Result<Message> {
+        let Some(m) = self.b.messages_in(OWN, read, std::slice::from_ref(&at), CUT)?.pop() else { return refuse(Refusal::NoSuchMessage) };
+        let in_place = m.place == *place || (place.root.as_ref() == Some(&m.id) && m.place == Place::main(place.channel.clone()));
+        if !in_place || m.project != key.project || !Self::holds(&scope.read, key, Holds::Message(&m.id, &m.place)) {
+            return refuse(Refusal::NoSuchMessage);
+        }
+        Ok(m)
+    }
+
+    /// Strictly before a message, with the same paging rules as an older cursor.
+    pub fn read_older_than(&self, read: &B::View<'_>, scope: &Scope, place: Place, at: MessageId, limit: u32) -> Result<Page> {
+        let key = self.open(read, scope, &place)?;
+        let m = self.anchor(read, scope, &key, &place, at)?;
+        self.back(read, key, place, Some(Cursor(Mark::Back(m.pos))), limit)
+    }
+
     /// One page of a place, oldest first: at most `limit` messages before `before` by `pos`
     /// (none: back from the newest). A long text comes with its beginning only. `before` is an
     /// `older` a page gave; a forward cursor is refused.
     pub fn read(&self, read: &B::View<'_>, scope: &Scope, place: Place, before: Option<Cursor>, limit: u32) -> Result<Page> {
         let key = self.open(read, scope, &place)?;
+        self.back(read, key, place, before, limit)
+    }
+
+    fn back(&self, read: &B::View<'_>, key: ChannelKey, place: Place, before: Option<Cursor>, limit: u32) -> Result<Page> {
         let limit = limit.clamp(1, MOST_PER_PAGE);
         let upto = match &before {
             None => Pos::MAX,
@@ -327,11 +348,7 @@ impl<B: ChatStore, P> Chat<B, P> {
         let key = self.open(read, scope, &place)?;
         let limit = limit.clamp(1, MOST_PER_PAGE);
         let root = place.root.as_ref();
-        let Some(m) = self.b.messages_in(OWN, read, std::slice::from_ref(&at), CUT)?.pop() else { return refuse(Refusal::NoSuchMessage) };
-        let in_place = m.place == place || (place.root.as_ref() == Some(&m.id) && m.place == Place::main(place.channel.clone()));
-        if !in_place || m.project != key.project || !Self::holds(&scope.read, &key, Holds::Message(&m.id, &m.place)) {
-            return refuse(Refusal::NoSuchMessage);
-        }
+        let m = self.anchor(read, scope, &key, &place, at)?;
         let older = self.b.back(OWN, read, &key, root, m.pos - 1, limit, CUT)?;
         let newer = self.b.forward(OWN, read, &key, root, m.pos, limit, CUT)?;
         let room = limit as usize - 1;
@@ -362,6 +379,20 @@ impl<B: ChatStore, P> Chat<B, P> {
         Ok(Page { messages: self.finish(read, &key, got)?, older, newer: more.then(|| upto.clone()), upto })
     }
 
+    /// The last messages of several threads of one channel in publication order.
+    pub fn threads(&self, read: &B::View<'_>, scope: &Scope, channel: Channel, roots: &[MessageId], limit: u32) -> Result<Vec<Message>> {
+        if roots.is_empty() { return Ok(Vec::new()) }
+        let Some(key) = self.info(read, &channel)? else { return refuse(Refusal::OutOfScope) };
+        for root in roots {
+            if !scope.read.holds(Some(&key.project), &Place::thread(channel.clone(), root.clone()), None) {
+                return refuse(Refusal::OutOfScope);
+            }
+        }
+        let mut got = self.b.threads(OWN, read, &key, roots, limit.clamp(1, MOST_PER_PAGE), CUT)?;
+        got.reverse();
+        self.finish(read, &key, got)
+    }
+
     /// One message, whole.
     pub fn full(&self, read: &B::View<'_>, scope: &Scope, message: MessageId) -> Result<Message> {
         let Some(m) = self.b.message(OWN, read, &message)? else { return refuse(Refusal::NoSuchMessage) };
@@ -378,6 +409,15 @@ impl<B: ChatStore, P> Chat<B, P> {
     /// In the order asked. One read for the batch, and `team_of` and the count of replies once
     /// per channel; at most [`MOST_PER_PAGE`] ids.
     pub fn beginnings(&self, read: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<Message>> {
+        self.batch(read, scope, messages, CUT)
+    }
+
+    /// Like beginnings, without the page's cut for a long message.
+    pub fn whole(&self, read: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<Message>> {
+        self.batch(read, scope, messages, Cut { whole_up_to: i64::MAX as usize, prefix: 0 })
+    }
+
+    fn batch(&self, read: &B::View<'_>, scope: &Scope, messages: &[MessageId], cut: Cut) -> Result<Vec<Message>> {
         if messages.len() > MOST_PER_PAGE as usize {
             return refuse(Refusal::TooMany);
         }
@@ -386,7 +426,7 @@ impl<B: ChatStore, P> Chat<B, P> {
         }
         let mut channels: Vec<(Channel, Option<ChannelKey>)> = Vec::new();
         let mut kept: Vec<(ChannelKey, Vec<Message>)> = Vec::new();
-        for m in self.b.messages_in(OWN, read, messages, CUT)? {
+        for m in self.b.messages_in(OWN, read, messages, cut)? {
             let key = match channels.iter().find(|(c, _)| *c == m.place.channel) {
                 Some((_, key)) => key.clone(),
                 None => {

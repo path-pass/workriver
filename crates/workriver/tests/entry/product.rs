@@ -22,7 +22,7 @@ fn the_agent_commands_and_the_two_services_are_public_and_host_needs_its_lock() 
     let help = run(&["--help"], 0);
     let commands: Vec<_> = help.split_once("Commands:").unwrap().1.lines()
         .take_while(|line| !line.starts_with("Options:")).filter_map(|line| line.split_whitespace().next()).collect();
-    assert_eq!(commands, ["brief", "guide", "chat", "kept", "serve", "machine"]);
+    assert_eq!(commands, ["brief", "guide", "chat", "todo", "intent", "task", "line", "agent", "finding", "merge", "team", "kept", "account", "serve", "machine"]);
     assert!(run(&["kept"], 2).contains("this command is for an agent workriver started"));
     for arg in ["seed", "--fake-harness", "open", "status"] {
         assert!(run(&[arg], 2).contains(arg));
@@ -186,7 +186,7 @@ fn the_release_starts_three_agents_and_replaces_them_once_on_machine_restart() {
     }
     Services::stop(&mut s.serve);
 
-    // The internal restart control supplies the user and program records.
+    // The internal restart control supplies the program record.
     // No development entry runs here.
     let db = || Sqlite::open(&store, &workriver::store::schema()).unwrap();
     let me = node::mid(machine);
@@ -194,15 +194,19 @@ fn the_release_starts_three_agents_and_replaces_them_once_on_machine_restart() {
     let node = std::env::var("PRODUCT_NODE").unwrap();
     fs::write(&program, format!("#!{node}\n{}", include_str!("__fixtures__/claude.cjs"))).unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
-    let user = {
+    {
         let b = db();
         agents::record_harnesses(&b, &me, &[agents::Detected { harness: "claude".into(), path: program.display().to_string(),
             version: Some("2.1.340".into()), models: None }]).unwrap();
-        access::standing(&b, access::Standing::User).unwrap()
-    };
-    let user = user.expose();
+    }
     fs::write(data.join("end"), "").unwrap();
     s.start("serve");
+    let mut setup = command(root);
+    setup.args(["account", "password", "case", "--data"]).arg(&data);
+    let line = format!("{}\n", account::PASSWORD);
+    assert!(account::terminal(setup, &[&line, &line]).status.success());
+    let login = ok(request(s.port, "POST", "/api/sign-in", &[], Some(&account::body())));
+    let user = login["token"].as_str().unwrap();
     let model = json!({"harness":"claude"});
     let made = ok(post(s.port, "/api/projects", user, &json!({"title":"notes", "manager":model, "lead":model})));
     let p = made["project"]["id"].as_str().unwrap();

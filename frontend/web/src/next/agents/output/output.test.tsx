@@ -348,6 +348,23 @@ it.each([
   })
 })
 
+it('keeps the first index when a live block that began before a notice keeps growing after it', async () => {
+  const delta = (seq: number) => row(seq, 'delta', { item: 'run', of: 'output', text: String(seq) })
+  pages.push({ items: [delta(1), row(2, 'notice', { text: 'waiting', level: 'info' })], upto: '2' })
+  await withOutput(async ({ host, live, drain, scroll }) => {
+    const index = () => host.querySelector('[data-kind="notice"]')!.closest('[data-item-index]')!.getAttribute('data-item-index')
+    const first = index()
+    for (const seq of [3, 4, 5]) {
+      pages.push({ items: [delta(seq)], upto: String(seq) })
+      await act(async () => live.notice({ kinds: ['output'] }))
+      drain()
+      scroll(0)
+      expect(host.querySelector('[data-tool] [data-output]')!.textContent).toContain(String(seq))
+      expect(index()).toBe(first)
+    }
+  })
+})
+
 it('keeps a reasoning block open when an older page supplies its first row', async () => {
   const delta = (seq: number, text: string) => row(seq, 'delta', { item: 'r1', of: 'reasoning', text })
   const items = [

@@ -701,7 +701,7 @@ fn t11_the_look_once_a_minute_on_codex() {
 /// (5.2; decision 180). The `turn/start` reply, `turn/started` and the echo, then the turn
 /// completes with no item of the model: `not_done`, `no_output`. The same, then an item starts:
 /// `effect` at the item's start, with the turn. An item of each kind the adapter counts; the
-/// `userMessage` item and a request of the harness, which it does not. Red: a result at the
+/// `userMessage` item and an approval for a command, which it does not. Red: a result at the
 /// echo or at the reply; `effect` at the turn's end; the `userMessage` item counted.
 #[test]
 fn t12_what_ends_a_message() {
@@ -730,11 +730,86 @@ fn t12_what_ends_a_message() {
         l.started_as("t1");
         l.line(echo("started", "p1", "t1"));
         l.line(item("started", "t1", json!({"type": "userMessage", "id": "u-other", "content": []})));
-        l.line(json!({"id": 77, "method": "item/commandExecution/requestApproval", "params": {"threadId": "th1", "turnId": "t1", "itemId": "c"}}));
-        assert_eq!(l.state("p1"), "begun", "{kind}: not the user's item nor a request");
+        l.line(command_rq(77, "t1", None));
+        assert_eq!(l.state("p1"), "begun", "{kind}: neither the user's item nor a command approval");
         l.line(item("started", "t1", kind.clone()));
         assert_eq!(l.state("p1"), "effect", "{kind}: at the item's start");
         assert_eq!(l.r.last("p1").unwrap().turn, Some(1));
+    }
+}
+
+fn tool_requests() -> [Value; 2] {
+    [
+        rq(8, "item/permissions/requestApproval", json!({"threadId": "th1", "turnId": "t1", "itemId": "call_perm", "cwd": "/work", "permissions": {"file_system": {"read": ["/work"]}}})),
+        question_rq(7, "t1", false),
+    ]
+}
+
+#[test]
+fn t12_a_tool_request_reports_model_output_before_the_request_only_with_a_turn() {
+    use workriver_sidecar::adapter::{Adapter, Fact, Out};
+
+    for request in tool_requests() {
+        for turn in [Some("t1"), None, Some("")] {
+            let mut request = request.clone();
+            if let Some(id) = turn {
+                request["params"]["turnId"] = json!(id);
+            } else {
+                request["params"].as_object_mut().unwrap().remove("turnId");
+            }
+            let mut adapter = Codex::new(&launch(None, None), &environment());
+            let facts = adapter.read(&serde_json::to_vec(&request).unwrap(), &mut Out::default());
+            let asked = match (&facts[..], turn) {
+                ([Fact::ModelOutput { turn }, Fact::Request(asked)], Some("t1")) if turn == "t1" => asked,
+                ([Fact::Request(asked)], None | Some("")) => asked,
+                _ => panic!("{request}: {facts:?}"),
+            };
+            assert_eq!(asked.turn.as_deref(), turn);
+            assert_eq!(asked.id.as_ref(), request.get("id"));
+        }
+    }
+
+    let mut adapter = Codex::new(&launch(None, None), &environment());
+    let secret = question_rq(9, "t1", true);
+    let facts = adapter.read(&serde_json::to_vec(&secret).unwrap(), &mut Out::default());
+    assert!(matches!(facts.first(), Some(Fact::ModelOutput { turn }) if turn == "t1"), "{facts:?}");
+}
+
+#[test]
+fn t12_a_tool_request_ends_its_turns_prompt_once_even_without_a_later_item() {
+    for request in tool_requests() {
+        let mut wrong_turn = rig(launch(None, None));
+        wrong_turn.running("t1");
+        let mut other = request.clone();
+        other["params"]["turnId"] = json!("other");
+        wrong_turn.line(other);
+        assert_eq!(wrong_turn.state("m1"), "begun");
+
+        for later_item in [false, true] {
+            let mut l = rig(launch(None, None));
+            l.running("t1");
+            l.line(request.clone());
+            assert_eq!(l.r.states("m1"), ["begun", "effect"], "{request}");
+            l.line(resolved_of(request["id"].as_u64().unwrap()));
+            if later_item {
+                l.line(spoke("t1"));
+            }
+            l.line(completed("t1", "completed"));
+            assert_eq!(l.r.states("m1"), ["begun", "effect"], "{request}");
+        }
+    }
+}
+
+#[test]
+fn t12_command_file_and_denied_cards_supply_no_model_output() {
+    use workriver_sidecar::adapter::{Adapter, Fact, Out};
+
+    let file = rq(3, "item/fileChange/requestApproval", json!({"threadId": "th1", "turnId": "t1", "itemId": "patch", "reason": "write approved.txt"}));
+    for (request, kind) in [(command_rq(2, "t1", None), "command"), (file, "file"), (review("denied", "t1"), "denied")] {
+        let mut adapter = Codex::new(&launch(None, None), &environment());
+        let facts = adapter.read(&serde_json::to_vec(&request).unwrap(), &mut Out::default());
+        assert!(facts.iter().any(|f| matches!(f, Fact::Request(a) if a.kind == kind)), "{facts:?}");
+        assert!(!facts.iter().any(|f| matches!(f, Fact::ModelOutput { .. })), "{facts:?}");
     }
 }
 
@@ -1670,6 +1745,8 @@ fn r3_a_secret_question_is_refused() {
     assert!(effects.iter().any(|e| matches!(e, Effect::Write { bytes, .. } if serde_json::from_slice::<Value>(bytes).unwrap()["error"].is_object())));
     assert!(l.requests().is_empty());
     assert_eq!(l.last_state(), "working");
+    l.line(completed("t1", "completed"));
+    assert_eq!(l.r.states("m1"), ["begun", "effect"]);
 }
 
 /// A form without an answer the service could accept gets an error at once.

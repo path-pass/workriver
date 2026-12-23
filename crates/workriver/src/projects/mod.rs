@@ -314,7 +314,11 @@ pub struct Places {
 /// A repository's places on machine `on`, under workriver's data directory `data`; none
 /// when it cannot be used there (a local path of another machine).
 pub fn places(data: &Path, r: &Repository, on: &MachineId) -> Option<Places> {
-    let project = project_dir(data, &r.project);
+    places_in(&project_dir(data, &r.project),r,on)
+}
+
+/// The same layout when the machine has already recorded the project directory.
+pub(crate) fn places_in(project: &Path, r: &Repository, on: &MachineId) -> Option<Places> {
     let base = match &r.source {
         Source::Remote { .. } => project.join(&r.name),
         Source::Local { path, machine } if machine == on => PathBuf::from(path),

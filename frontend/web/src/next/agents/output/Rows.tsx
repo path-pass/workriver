@@ -190,35 +190,31 @@ function Thinking({ text }: { text: string }) {
 /** What a harness gave a tool: a text as it is, anything else as its JSON text. */
 const shown = (v: unknown): string | null => (v === undefined || v === null || v === '' ? null : typeof v === 'string' ? v : JSON.stringify(v, null, 2))
 
-/**
- * A tool's item: its kind, title, started → completed with its exit; its input; its output
- * folded (as it streams until its end gives it whole); a file's diff.
- */
-function Tool({ b: { started, last, streamed, open } }: { b: Extract<Block, { kind: 'tool' }> }) {
+/** A tool's start and result, each with its own record and frame. */
+function Tool({ b: { row, start, text: streamed, state, diff } }: { b: Extract<Block, { kind: 'tool' }> }) {
   const { t } = useAgentsText()
   const code = useCode()
-  // A tool's block has a row once its first came; a delta of it alone has none yet.
-  const first = started ?? last
-  const b = last?.fields ?? {}
-  const done = b.phase === 'completed'
+  const b = row?.fields ?? {}
+  const result = state === 'completed' || state === 'output'
   const exit = num(b.exit)
-  const input = shown(b.input ?? started?.fields.input) ?? (streamed.input || null)
-  const output = shown(b.output) ?? (streamed.output || null)
-  const kind = str(b.tool ?? started?.fields.tool)
+  // A page starting at a result can still give its input.
+  const input = result ? (start ? null : shown(b.input)) : shown(b.input) ?? streamed
+  const output = result && (shown(b.output) ?? streamed)
+  const kind = str(b.tool ?? start?.fields.tool)
   return (
     <div className="flex flex-col gap-1 rounded-sm border border-line px-2.5 py-1.5" data-tool={kind}>
       <p className="flex flex-wrap items-baseline gap-x-2 text-xs">
         <span className="text-ink-2">{code('out.tool', kind)}</span>
-        <span className="min-w-0 font-mono break-all">{shownText(b.title) || shownText(started?.fields.title)}</span>
-        {done ? (
+        <span className="min-w-0 font-mono break-all">{shownText(b.title) || shownText(start?.fields.title)}</span>
+        {state === 'completed' ? (
           <span className={cn(exit !== null && exit !== 0 ? TONE.hold : 'text-ink-2')} data-exit={exit ?? undefined}>
             {exit !== null ? t('out.exit', { code: exit }) : t('out.completed')}
           </span>
-        ) : !open ? (
-          <span className="text-ink-2">{t('out.noEnd')}</span>
-        ) : (
-          first && <Running since={Date.parse(first.at)} />
-        )}
+        ) : state === 'running' && row ? (
+          <Running since={Date.parse(row.at)} />
+        ) : state === 'started' || state === 'noEnd' ? (
+          <span className="text-ink-2">{t(`out.${state}`)}</span>
+        ) : null}
       </p>
       {input && (
         <div data-input="">
@@ -230,7 +226,7 @@ function Tool({ b: { started, last, streamed, open } }: { b: Extract<Block, { ki
           <Plain text={output} lines={OUTPUT_LINES} part="output" />
         </div>
       )}
-      {typeof b.diff === 'string' && b.diff && <Diff text={b.diff} />}
+      {diff && <Diff text={diff} />}
     </div>
   )
 }

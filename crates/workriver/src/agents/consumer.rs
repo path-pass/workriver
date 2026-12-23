@@ -463,8 +463,8 @@ impl Consumer {
     /// it, sidecar.md 3.2) binds its connection, in one unit with what it says of
     /// the agent (whether its harness can be used: what a `hello` states is what holds,
     /// sidecar.md 8.2); then one `give` of every delivery of the agent not ended (delivery.md
-    /// R2) and `events` from the position in this file (0 when it names another: no position
-    /// is written here). A later `hello` of the agent,
+    /// R2) and `events` from the position in this file (0 when it names another). The first hello of
+    /// a restart records that zero with the restart message. A later `hello` of the agent,
     /// once taken, ends the binding of an earlier connection, normally; one that fails before
     /// it is taken ends its own connection only (a failure in `out`, no binding's end).
     #[allow(clippy::too_many_arguments)]
@@ -483,8 +483,15 @@ impl Consumer {
             if a.state == AgentState::Stopped {
                 return Ok(Err(format!("generation {generation} of agent {id} is known dead")));
             }
-            if hello.head < at(ag, B::view(unit), id, generation, &hello.file)? {
+            let position = ag.b.position(O, B::view(unit), id)?;
+            if position.as_ref().is_some_and(|p| hello.head < p.in_file(generation, &hello.file)) {
                 return Ok(Ok(false));
+            }
+            // The first give must already contain this start's message. Even
+            // before an event advances the position, its generation remembers it.
+            if generation > 1 && position.is_none_or(|p| p.generation != generation) && access::older(ag.b).is_none() {
+                ag.b.put_position(O, unit, id, &Position { generation, file: hello.file.clone(), seq: 0 })?;
+                ag.restarted(unit, &a)?;
             }
             let was = a.clone();
             if hello.session.is_some() {

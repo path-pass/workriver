@@ -50,7 +50,7 @@ const TAG: usize = 16;
 
 /// The key positions are tagged with: 32 random bytes this process makes at its first
 /// position and never writes anywhere. A position of an earlier process is then not one this
-/// service gave; its sessions ended with it too (rule 2), and the page reads its lists again.
+/// service gave. Its sessions survive, so the page reads its lists again on reconnect.
 fn position_key() -> &'static [u8; 32] {
     static KEY: OnceLock<[u8; 32]> = OnceLock::new();
     KEY.get_or_init(|| {

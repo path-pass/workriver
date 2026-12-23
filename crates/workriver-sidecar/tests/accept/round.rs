@@ -92,19 +92,19 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
     if stage != "drive" {
         broken("INVALID unknown stage");
     }
-    let mut token = String::new();
-    std::io::stdin().take(4096).read_to_string(&mut token).unwrap();
-    if token.is_empty() || token.len() == 4096 {
-        broken("INVALID missing prepared user");
-    }
-    let api = Api::prepared(page, token);
-    let scrub = evidence::Scrub::new(&root, &[api.secret().to_owned()]);
-    evidence::set(&scrub);
+    let mut password = String::new();
+    std::io::stdin().take(4096).read_to_string(&mut password).unwrap();
+    if uuid::Uuid::parse_str(&password).is_err() { broken("INVALID missing setup password"); }
+    evidence::set(&evidence::Scrub::new(&root, std::slice::from_ref(&password)));
     let id = Arc::new(OnceLock::new());
     let other_root = Arc::new(OnceLock::new());
     let _stand = (!live).then(|| control::start(harness, stand_port, faults, refused, id.clone(), other_root.clone()));
     env.retain(|(k, _)| !evidence::SECRET_VARS.contains(&k.as_str()));
     let server = daemon::Daemon::serve(&exe, &data, &env, Some(harness), &root.join("serve.log"), Some(page));
+    Api::setup(&data, &password);
+    let api = Api::sign_in(page, &password);
+    let scrub = evidence::Scrub::new(&root, &[password, api.secret().to_owned()]);
+    evidence::set(&scrub);
     let mode = var("ACCEPT");
     let max = if live { var("ACCEPT_PREPARE_MAX").parse::<u32>().unwrap() } else { 3 };
     let dir = format!("accept-{}-{mode}", harness.name());
@@ -123,9 +123,9 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
             return Err(Stop::Rig("unexpected initial records or product version".into()));
         }
         if !matches!(data.join("driver").try_exists(), Ok(false)) {
-            return Err(Stop::Rig("user file not removed before manager start".into()));
+            return Err(Stop::Rig("unexpected driver file before manager start".into()));
         }
-        let initial = "prepared by the rig, not through the product's page: settings, local machine, program, test teamlead, standing user";
+        let initial = "prepared by the rig, not through the product's page: settings, local machine, program, test teamlead; driver set a password through the data socket and signed in over HTTP";
         evidence::say(&format!("{initial}; driver file absent before manager start; bin/workriver {} commit {commit} sha256 {digest}", session["version"]));
         report.summary["initial"] = json!(initial);
         report.summary["version"] = session["version"].clone();

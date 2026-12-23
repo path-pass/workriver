@@ -113,12 +113,12 @@ def handler(broker):
             # The connections' bound, before anything is read.
             if not broker.slots.acquire(blocking=False):
                 body = refusal("busy")
+                log("refused", "busy")
                 try:
                     self.wfile.write(b"HTTP/1.1 503 Busy\r\ncontent-type: application/json\r\ncontent-length: %d\r\n"
                                      b"connection: close\r\n\r\n%s" % (len(body), body))
                 except OSError:
                     pass
-                log("refused", "busy")
                 return
             try:
                 super().handle()
@@ -149,6 +149,7 @@ def handler(broker):
         def refuse(self, reason, status=403):
             body = refusal(reason)
             self.close_connection = True
+            log("refused", reason)
             try:
                 self.send_response(status)
                 self.send_header("content-type", "application/json")
@@ -158,7 +159,6 @@ def handler(broker):
                 self.wfile.write(body)
             except OSError:
                 pass
-            log("refused", reason)
 
         def do_POST(self):
             path, _, query = self.path.partition("?")

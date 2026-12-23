@@ -157,9 +157,13 @@ impl Sidecars {
             port: self.s.port,
             path: self.s.path.clone(),
             marker: self.marker(l),
-            guide: (l.role == Role::Manager).then(|| {
+            guide: Some({
                 use sha2::{Digest, Sha256};
-                let text = crate::guides::MANAGER;
+                let text = match l.role {
+                    Role::Manager => crate::guides::MANAGER,
+                    Role::Teamlead => crate::guides::TEAMLEAD,
+                    Role::Worker => crate::guides::WORKER,
+                };
                 wl::Guide { hash: crate::ids::hex(&Sha256::digest(text)), text: text.into() }
             }),
         };

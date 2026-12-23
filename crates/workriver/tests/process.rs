@@ -208,7 +208,7 @@ fn host(args: &[String]) -> i32 {
             std::env::set_var("FAKE_OTHER_AGENT", other.trim());
         }
         // Its loop holds while `freeze-<generation>` exists (the case's `freeze`).
-        std::env::set_var(workriver_sidecar::host::FAIL, if data.parent().unwrap().join("fail-begun").exists() && generation==2 { "after:begun" } else if data.join("pause-close").exists() { "pause:close" } else { "files" });
+        std::env::set_var(workriver_sidecar::host::FAIL, if data.parent().unwrap().join("fail-begun").exists() && generation==2 { "after:begun:2" } else if data.join("pause-close").exists() { "pause:close" } else { "files" });
         std::env::set_var("FAKE_END", data.join("end"));
         std::env::set_var("FAKE_LOG", dir.join("harness.log"));
         std::env::set_var("FAKE_RELEASE", dir.join("release"));
@@ -554,7 +554,7 @@ fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
     let tag = sidecars::read_tag(data).map_err(anyhow::Error::msg)?.unwrap_or_else(|| "test".into());
     let settings = sidecars::Settings { data: data.to_path_buf(), port, path: std::env::var("PATH").unwrap_or_default(), tag, command, bounds: o.bounds };
     let opened = daemon_node::Node::open(
-        Settings { data: data.to_path_buf(), port, me: me.clone(), timings: Timings { observe_again: o.again, ..Timings::default() }, before_listening: None },
+        Settings { data: data.to_path_buf(), port, me: me.clone(), timings: Timings { observe_again: o.again, ..Timings::default() } },
         |h, _| {
             let r = Arc::new(Sidecars::new(settings, h.clone()));
             rt = Some(Arc::clone(&r));
@@ -950,6 +950,17 @@ impl Case {
         (d.state == want).then_some(d)
     }
 
+    /// The fake harness echoes a restart notice and ends its turn without model output.
+    fn restart_turn(&self, a: &AgentId, generation: u32, notice: &ThingId) -> agents::Agent {
+        self.until("the restart turn ended", End::Input, || {
+            let row = self.start_row(a, generation)?;
+            let d = self.reached(notice, State::NotDone)?;
+            assert_eq!(d.reason.as_deref(), Some(reason::NO_OUTPUT));
+            assert_eq!((d.generation, d.turn), (Some(generation), Some(1)));
+            (row.state == AgentState::Idle && row.ended_turn == Some(1)).then_some(row)
+        })
+    }
+
     fn in_state(&self, a: &AgentId, want: AgentState) -> Option<agents::Agent> {
         let row = self.agent(a);
         (row.state == want).then_some(row)
@@ -1114,9 +1125,9 @@ impl Case {
         self.n.agent_token(&self.n.stand_agent(a))
     }
 
-    /// The user's standing token, as the daemon's first start makes it.
+    /// This in-process rig has no password command or data socket.
     fn user_token(&self) -> String {
-        access::standing(self.b(), access::Standing::User).unwrap().expose().to_string()
+        node::fixture_user(self.b()).unwrap().expose().to_string()
     }
 
     /// The intent's team as the user reads it.
@@ -1869,6 +1880,7 @@ fn x1_delegated() {
     let c = Case::draft();
     let (lead, id) = (c.names.lead.clone(), c.names.intent.clone());
     let user = c.user_token();
+    assert_eq!(access::authenticate(c.b(), &user).unwrap().bound(), &access::Bound::Session);
     c.settle();
     assert_eq!(c.spy.spawns_of(&lead), 0, "a draft starts nothing");
     c.ok("POST", &format!("/api/intents/{id}/delegate"), &user, Some(json!({"machine": node::mid(node::A).as_str()})));
@@ -1884,6 +1896,8 @@ fn x1_delegated() {
     c.up(&lead, g + 1);
     c.settle();
     let team = c.team();
+    assert_eq!(c.told("This intent is delegated to you."), 1);
+    assert!(c.given_delegated(), "expected just one delegation prompt across both starts");
     assert_eq!((c.spy.spawns_of(&lead), team.state, team.tried), (2, workriver::work::TeamState::Working, 1), "one start for the one request");
 }
 
@@ -1921,6 +1935,7 @@ fn x17_x3_gate_and_finish() {
     assert!(needs.to_string().contains(&gate), "the gate is under needs you: {needs}");
     assert_eq!(c.count(&format!("SELECT count(*) FROM message WHERE record_kind = 'gate' AND record_id = '{gate}'")), 1);
     c.ok("POST", &format!("/api/tasks/{gate}/answer"), &user, Some(json!({"result": "pass"})));
+    assert_eq!(c.told("The team is closed: the intent can be done."), 0);
     let by = close_deadline();
     c.ok("POST", &format!("/api/intents/{id}/finish"), &tl, Some(json!({"handoff": "what the team did"})));
     c.until("the teamlead closed", End::By(by), || (c.state(&lead) == AgentState::Closed).then_some(()));
@@ -1929,6 +1944,9 @@ fn x17_x3_gate_and_finish() {
     assert_eq!((c.closes_by_workriver(&lead), c.told("The team is closed: the intent can be done.")), (1, 1));
     let to: String = c.n.raw().query_row("SELECT recipient FROM message WHERE text = 'The team is closed: the intent can be done.'", [], |r| r.get(0)).unwrap();
     assert_eq!(to, "manager");
+    assert_eq!(c.told("This intent is delegated to you."), 1);
+    assert_eq!(c.told("The user answered the gate: pass."), 1);
+    c.ok("POST", &format!("/api/intents/{id}/done"), &user, None);
 }
 
 /// E1: a message for a started agent.
@@ -2871,10 +2889,7 @@ fn private_data() {
 fn named(args: &[String]) -> i32 {
     let data = PathBuf::from(&args[0]);
     // SAFETY: the first thing this process does; no other thread runs.
-    if let Err(e) = unsafe { workriver::dev::serve::the_users_marker_consumed() } {
-        eprintln!("{e:#}");
-        return 3;
-    }
+    unsafe { workriver::node::clear_environment() };
     let _up = match open(&data, 0, &Opts::default()) {
         Ok(up) => up,
         Err(e) => {
@@ -5230,8 +5245,8 @@ fn v9() {
 /// V5: a launch's worker held, then released after a later start of the same agent, on the
 /// manager. The sweep before its recovery's generation is held before it takes the lock; the
 /// launch deadline passes: the launch fails once, on time, its worker still held. Then:
-/// - the user starts it again; the next generation comes up on a new session (the first was
-///   never given a message). O2 has already told the old worker off. Released beside
+/// - the user starts it again; the next generation resumes the session that took the
+///   restart notice. O2 has already told the old worker off. Released beside
 ///   the live start it ends superseded without waiting for the lock. Nothing is sent,
 ///   its Swept changes no row and starts nothing, and the new processes live;
 /// - a close accepted in place of the new start, before the release and after it: the row
@@ -5244,7 +5259,12 @@ fn v5() {
             let m = c.manager();
             let (g, _s) = c.start_manager(&[]);
             c.spy.full_window(&m, g);
-            let session = c.agent(&m).session.clone().expect("its session");
+            // The manager was closed at generation 1. Each restart gets a turn (sidecar.md 9).
+            let restarted = |generation| {
+                let notice = c.n.restarts(&m).pop().expect("a restart notice");
+                c.restart_turn(&m, generation, &thing(&notice.id))
+            };
+            let session = restarted(g).session.expect("its session");
             let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
             let (go, wait) = hold_until_released();
             let (go_next, wait_next) = hold_until_released();
@@ -5275,13 +5295,11 @@ fn v5() {
                     let (g3, s3) = c.start_manager(&["far", "second"]);
                     assert_eq!(g3, g + 2);
                     c.spy.full_window(&m, g3);
-                    // Its session was never given a message: it is not resumed, and the next
-                    // generation comes up on a new one (sidecar.md 5B.2).
-                    let next = c.agent(&m).session.clone();
-                    assert!(next.is_some() && next.as_deref() != Some(session.as_str()), "a new session: {next:?}, was {session}");
+                    // The restart prompt made this session resumable (sidecar.md 5.1).
+                    let row = restarted(g3);
+                    assert_eq!(row.session.as_ref(), Some(&session));
                     let up = rows(&c, &m).into_iter().find(|r| r.kind == "launch" && r.generation == g3).map(|r| r.body);
-                    assert_eq!(up.as_ref().map(|b| (&b["session"], &b["resumed"])), Some((&serde_json::json!(next), &serde_json::json!(false))), "its launch row: {up:?}");
-                    let row = c.agent(&m);
+                    assert_eq!(up.as_ref().map(|b| (&b["session"], &b["resumed"])), Some((&json!(session), &json!(true))), "its launch row: {up:?}");
                     let spawns = c.spy.spawns_of(&m);
                     let (pid, born) = sidecar_of(&c.dir(&m)).unwrap();
                     drop(go);
@@ -5931,6 +5949,8 @@ const CASES: &[(&str, fn())] = &[
     link_case!("link_sweep_confirmation_lost", "D-Sweep", "link_sweep_redispatched"),
     ("link_late_holder", link::late_holder),
     ("link_restart_rows", link::restart_rows),
+    ("link_restart_cut", link::restart_cut),
+    ("link_post_files_reply", link::post_files_reply),
     ("link_older", link::older),
     ("link_output_boundary", link::output_boundary),
     ("link_output_unreadable", link::unreadable_output),

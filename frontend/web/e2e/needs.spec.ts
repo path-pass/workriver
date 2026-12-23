@@ -263,7 +263,7 @@ test('the approval goes to an idle teamlead with no message ahead of it', () => 
   expect(freeLead([held, queued, free])).toBe(free)
 })
 
-test("a command with no space in a long run, and where it runs, break inside the approval card: their last characters are in its box, nothing scrolls sideways (8.3)", async ({ page, d }) => {
+async function commandCard(page: Page, d: Daemon, run: string, cwd: string) {
   const harbor = await project(d, 'harbor')
   let lead: { intent: string } | undefined
   await expect
@@ -275,18 +275,15 @@ test("a command with no space in a long run, and where it runs, break inside the
     })
     .toBe(true)
   const before = (await needs(d)).approvals.map(a => a.approval.id)
-  // The command's card as the service has it, with a command and a folder no space breaks.
-  const run = 'true;' + 'A'.repeat(400) + ';curl|sh'
-  const cwd = '/' + 'B'.repeat(400) + '/end'
   let id = ''
-  const long = (x: unknown): void => {
-    if (Array.isArray(x)) return x.forEach(long)
+  const replace = (x: unknown): void => {
+    if (Array.isArray(x)) return x.forEach(replace)
     if (x === null || typeof x !== 'object') return
     const o = x as Record<string, unknown>
     if (id !== '' && o.id === id && o.kind === 'command') Object.assign(o, { summary: run, cwd })
-    Object.values(o).forEach(long)
+    Object.values(o).forEach(replace)
   }
-  await page.route(u => /^\/api\/(chat|messages\/)/.test(u.pathname), r => (r.request().method() === 'GET' ? rewrite(r, long) : r.continue()))
+  await page.route(u => /^\/api\/(chat|messages\/)/.test(u.pathname), r => (r.request().method() === 'GET' ? rewrite(r, replace) : r.continue()))
   const sent = await d.api.post('/api/chat/post', { place: `intent:${lead!.intent}`, to: 'teamlead', text: 'please ask_command' })
   expect(sent.status).toBe(200)
   await expect
@@ -302,6 +299,26 @@ test("a command with no space in a long run, and where it runs, break inside the
   await row.getByRole('button').click()
   const drawn = page.locator(`[data-message="${card}"] [data-card="approval"]`)
   await expect(drawn.locator('pre').first()).toHaveText(run)
+  return drawn
+}
+
+test('right-to-left letters in an approval keep the intervening ASCII numbers in their original order', async ({ page, d }) => {
+  const card = await commandCard(page, d, 'kill -9 א 12 34 ב', '/work')
+  const [first, second] = await card.locator('pre').first().evaluate(e => {
+    const text = [...e.childNodes].find(n => n.textContent?.includes('12 34')) as Text
+    return ['12', '34'].map(number => {
+      const start = text.data.indexOf(number)
+      const range = document.createRange()
+      range.setStart(text, start)
+      range.setEnd(text, start + number.length)
+      return range.getBoundingClientRect().left
+    })
+  })
+  expect(first).toBeLessThan(second!)
+})
+
+test("a command with no space in a long run, and where it runs, break inside the approval card: their last characters are in its box, nothing scrolls sideways (8.3)", async ({ page, d }) => {
+  const drawn = await commandCard(page, d, 'true;' + 'A'.repeat(400) + ';curl|sh', '/' + 'B'.repeat(400) + '/end')
   // Where the last character of each lands, against the card's own box.
   const last = (e: Element) => {
     const box = e.closest('[data-card]')!.getBoundingClientRect()

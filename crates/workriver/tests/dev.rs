@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use node::TestFacts;
 use tempfile::TempDir;
-use workriver::access::{self, Caller, Connection, Standing};
+use workriver::access::{self, Caller, Connection};
 use workriver::ids::IntentId;
 use workriver::dev::seed::profile::{self, Profile};
 use workriver::projects::{self, Here, Model, NewProject};
@@ -59,7 +59,7 @@ impl Serve {
     fn command(data: &Path, port: u16) -> Command {
         let mut cmd = Command::new(EXE);
         cmd.args(["serve", "--data"]).arg(data).args(["--port", &port.to_string()]);
-        cmd.env("RUST_LOG", "info").env("WORKRIVER_USER", "1").env_remove("WORKRIVER_TOKEN");
+        cmd.env("RUST_LOG", "info").env_remove("WORKRIVER_TOKEN");
         cmd.env("SHELL", node::login_shell(data.parent().unwrap(), ""));
         cmd
     }
@@ -129,7 +129,7 @@ fn open(data: &Path) -> Sqlite {
 }
 
 fn user<'a>(b: &Sqlite, facts: &'a TestFacts) -> Caller<'a, Sqlite> {
-    let secret = access::standing(b, Standing::User).unwrap();
+    let secret = node::fixture_user(b).unwrap();
     Caller::new(access::authenticate(b, secret.expose()).unwrap(), Connection::default(), facts)
 }
 
@@ -167,7 +167,7 @@ fn both_entries_report_the_file_and_the_bad_field_without_rewriting_it() {
     let path = data.join("workriver.json");
     let reject = |role: &str, field: &str| {
         let mut child = Command::new(EXE).args([role, "--data"]).arg(&data)
-            .env("WORKRIVER_USER", "1").env_remove("WORKRIVER_TOKEN").env("SHELL", node::login_shell(tmp.path(), ""))
+            .env_remove("WORKRIVER_TOKEN").env("SHELL", node::login_shell(tmp.path(), ""))
             .stderr(std::process::Stdio::piped()).spawn().unwrap();
         let by = Instant::now() + Duration::from_secs(10);
         while child.try_wait().unwrap().is_none() {
@@ -235,7 +235,7 @@ fn the_first_start_in_either_order_and_reopening_use_one_local_row() {
             if separate { configure(&machine, &file); }
             for start in 1..=2 {
                 let mut cmd = Command::new(EXE);
-                cmd.args(["serve", "--data"]).arg(&data).env("WORKRIVER_USER", "1").env_remove("WORKRIVER_TOKEN").env("SHELL", node::login_shell(tmp.path(), ""));
+                cmd.args(["serve", "--data"]).arg(&data).env_remove("WORKRIVER_TOKEN").env("SHELL", node::login_shell(tmp.path(), ""));
                 let s = Serve::start_pair(cmd, &data, &tmp.path().join("log"), Duration::from_secs(10), None, &machine, first && start == 1).unwrap();
                 assert_eq!(s.port, port);
                 assert!(data.join("output.sqlite").is_file());
@@ -836,8 +836,8 @@ const NOT_RECORDS: &[&str] = &["agent_position", "meta", "token"];
 /// the rows it pins were made, and the columns added since. A slice that adds a kind adds
 /// its rows here (a whole table, or a filter on a table that existed) and its new columns;
 /// the pinned digests never change.
-// The inputs' tables (A2); the attachments' (A5b).
-const LATER_TABLES: &[&str] = &["todo", "approval", "approval_answer", "gate_answer", "sweep", "attachment"];
+// The inputs' tables (A2), attachments (A5b) and page accounts and sessions.
+const LATER_TABLES: &[&str] = &["todo", "approval", "approval_answer", "gate_answer", "sweep", "attachment", "account", "session"];
 const LATER_COLUMNS: &[(&str, &str)] = &[
     ("intent", "size"),
     // The command table bound at the first machine opening (machines.md 3.3).
@@ -1122,6 +1122,9 @@ fn a_kind_added_to_the_generator_moves_no_earlier_row() {
     let differ: Vec<String> = before.keys().chain(now.keys()).collect::<std::collections::BTreeSet<_>>().into_iter().filter(|k| before.get(*k) != now.get(*k)).map(|k| format!("{k}: {:?} then, {:?} now", before.get(k), now.get(k))).collect();
     assert!(differ.is_empty(), "{}", differ.join("\n"));
     let c = peek(&data);
+    assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM account"), 0);
+    assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM session"), 0);
+    assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM token WHERE kind NOT IN ('agent', 'sidecar')"), 0);
     assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM machine WHERE command_seq = 0 AND command_mark IS NULL AND command_outcome IS NULL"), 2);
     // The next written number, left out of the pin, is one above the last written: no later
     // delivery can take a number one has.
@@ -1371,6 +1374,16 @@ fn the_demo_has_inputs_of_every_kind() {
     let c = peek(&data);
     let rows = |sql: &str| -> Vec<String> { c.prepare(sql).unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect() };
     let n = |sql: &str| one::<i64>(&c, sql);
+    // Several intents would do. The three workers with unusable harnesses share
+    // one delegated intent on the first machine.
+    assert!(n("SELECT count(*) FROM intent i JOIN machine m ON i.machine_id=m.id WHERE m.local=1 AND i.state='delegated'") > 1);
+    assert_eq!(n("SELECT count(*) FROM (SELECT i.id FROM agent a JOIN intent i ON i.id=a.intent_id AND i.project_id=a.project_id
+        JOIN machine m ON m.id=i.machine_id WHERE m.local=1 AND i.state='delegated' AND a.machine_id=m.id
+        AND a.role='worker' AND a.unusable_reason IS NOT NULL GROUP BY i.id HAVING count(*)=3)"), 1);
+    // Only one worker restarted without a close. The user's close settled its earlier start.
+    assert_eq!(n("SELECT count(*) FROM agent WHERE role='worker' AND generation>1 AND closed_generation IS NULL"), 1);
+    assert_eq!(n("SELECT count(*) FROM delivery d JOIN agent a ON d.agent_id=a.id WHERE a.role='worker'
+        AND a.closed_generation IS NULL AND d.generation=a.generation-1 AND d.by='human' AND d.kind='close' AND d.state='effect'"), 1);
     // Requests: every kind; pending, answered, withdrawn, gone; each with its card.
     assert_eq!(rows("SELECT DISTINCT kind FROM approval ORDER BY kind"), ["command", "denied", "file", "permissions", "question"]);
     assert_eq!(rows("SELECT DISTINCT coalesce(settled_how, state) FROM approval ORDER BY 1"), ["answered", "gone", "pending", "withdrawn"]);
@@ -1804,8 +1817,8 @@ fn a_lock_that_is_no_regular_file_is_refused_at_once_with_nothing_written() {
 /// profile gives each long thread its own intent, so that page is made for the measurement,
 /// last, on the directory itself: the twenty roots and their replies are written into the
 /// longest thread's channel right after its root, and the page is read around that root.
-/// `A3A_SEEDED` names a seeded directory to read and change so (it gets the
-/// user's standing token); without it `year/10` is seeded into a temporary one. Run in a release build: `A3A_SEEDED=<dir> cargo test --release -p
+/// `A3A_SEEDED` names a seeded directory to read and change so (it gets a
+/// page session); without it `year/10` is seeded into a temporary one. Run in a release build: `A3A_SEEDED=<dir> cargo test --release -p
 /// workriver --test dev -- --ignored --nocapture chats_reads_on_the_longest_channel`.
 #[test]
 #[ignore = "a measurement: run in a release build (see the comment)"]
@@ -1973,18 +1986,10 @@ fn long_threads_beside(data: &Path, root: &str, roots: u32, each: u32) {
 
 /// The machine entry is for the user's own launch. It owns no public command yet.
 #[test]
-fn the_hidden_machine_entry_checks_the_user_before_touching_the_directory() {
-    let root = TempDir::new().unwrap();
-    let data = root.path().join("machine");
+fn the_machine_entry_is_hidden() {
     let help = Command::new(EXE).arg("--help").output().unwrap();
     assert!(help.status.success());
     assert!(!String::from_utf8(help.stdout).unwrap().lines().any(|l| l.trim_start().starts_with("machine ")));
-    let denied = Command::new(EXE).args(["machine", "--data"]).arg(&data)
-        .args(["--port", "0"])
-        .env_remove("WORKRIVER_USER").env_remove("WORKRIVER_TOKEN").output().unwrap();
-    assert!(!denied.status.success());
-    assert!(String::from_utf8(denied.stderr).unwrap().contains("WORKRIVER_USER"));
-    assert!(!data.exists());
 }
 #[test]
 fn seeded_output_matches_each_local_file_except_one_unsent_history() {

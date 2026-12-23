@@ -71,7 +71,7 @@ pub fn look_for(me: u32, daemon: Daemon, marker: &str, leader: Option<(ChildHold
 /// `unkillable-<generation>` is in the instance directory `dir` ([`Unkillable`]). Nothing of
 /// that is in a build of the product.
 pub fn table(launch: &Launch, dir: &std::path::Path, by: Instant) -> Box<dyn Table> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     if let Some(make) = tests::table_for(&launch.home) {
         return make(by);
     }
@@ -126,13 +126,18 @@ pub fn snapshot(table: &dyn Table, look: Look, until: Option<Instant>) -> Set {
     Set::snapshot(table, look, until)
 }
 
-#[cfg(test)]
+#[cfg(feature = "testing")]
+pub use tests::table_by;
+
+#[cfg(any(test, feature = "testing"))]
 pub(crate) mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
 
+    #[cfg(test)]
     use crate::process::Identity;
 
+    #[cfg(test)]
     type Read = Arc<dyn Fn() -> Result<Identity, String> + Send + Sync>;
 
     /// Makes the table of an end, given the end's deadline.
@@ -144,7 +149,7 @@ pub(crate) mod tests {
 
     /// From now on an end of a launch whose home is `home` reads and signals through the table
     /// `make` gives.
-    pub(crate) fn table_by(home: &Path, make: MakeTable) {
+    pub fn table_by(home: &Path, make: MakeTable) {
         TABLES.lock().unwrap().push((home.to_path_buf(), make));
     }
 
@@ -154,14 +159,17 @@ pub(crate) mod tests {
 
     /// What a test reads in place of a lock's file, by the file's path (tests run in parallel:
     /// each names its own directory's).
+    #[cfg(test)]
     static READS: Mutex<Vec<(PathBuf, Read)>> = Mutex::new(Vec::new());
 
     /// From now on the file `lock` is read by `read` (only the file's read is replaced: the
     /// reader and its guard are the product's).
+    #[cfg(test)]
     pub(crate) fn read_file_by(lock: &Path, read: Read) {
         READS.lock().unwrap().push((lock.to_path_buf(), read));
     }
 
+    #[cfg(test)]
     pub(super) fn file_read(lock: &Path) -> Option<Read> {
         READS.lock().unwrap().iter().find(|(p, _)| p == lock).map(|(_, r)| Arc::clone(r))
     }

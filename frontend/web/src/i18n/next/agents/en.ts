@@ -147,6 +147,7 @@ const en = {
     turnDiff: 'the turn’s diff',
     tool: { command: 'command', file: 'file', mcp: 'MCP', web: 'web', other: 'other' },
     exit: 'exit {{code}}',
+    started: 'started',
     completed: 'completed',
     running: 'running for {{time}}',
     noEnd: 'its end was not reported',

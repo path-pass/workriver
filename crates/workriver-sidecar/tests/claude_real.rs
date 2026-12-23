@@ -52,6 +52,24 @@ use serde_json::{Value, json};
 
 type Test = fn(&Case);
 
+fn compare_run(name: &str, mut expected: Vec<(&str, Verdict)>, found: &[(String, Verdict, String)]) -> (&'static str, Vec<String>) {
+    // Both points have the same trigger. Compare this run against the missed
+    // window only when both say so. Keep the actual findings for the report.
+    let pair = [KILLED_FILE, KILLED_RESUME];
+    let missed = name == "f7_session_file_at_start" && pair.iter().all(|&p| {
+        expected.contains(&(p, Found)) && found.iter().any(|(q, v, _)| q == p && *v == NotTriggered)
+    });
+    if missed {
+        for (p, v) in &mut expected {
+            if pair.contains(p) {
+                *v = NotTriggered;
+            }
+        }
+    }
+    let summary = if missed { "not triggered: the file was written before the kill; nothing learned in this run" } else { "ok" };
+    (summary, claude::expected::compare(&expected, found))
+}
+
 /// Runs a case: its points, compared with its version's list; prints its findings; fails on a
 /// panic of the run or a difference. Every message goes out scrubbed and scanned.
 fn verify(name: &str, test: Test) {
@@ -67,10 +85,10 @@ fn verify(name: &str, test: Test) {
     // `CLAUDE_COLLECT=1`: the findings printed as the version's list would hold them, and the
     // case fails as collected, never verified.
     let collect = std::env::var_os("CLAUDE_COLLECT").is_some();
-    let differs = match (collect, claude::expected::expected(&case.version, name)) {
-        (true, _) => vec!["collected, not verified".to_string()],
-        (false, Some(e)) => claude::expected::compare(&e, &case.findings()),
-        (false, None) => vec![format!("no expectations for claude {}", case.version)],
+    let (summary, differs) = match (collect, claude::expected::expected(&case.version, name)) {
+        (true, _) => ("FAILED", vec!["collected, not verified".to_string()]),
+        (false, Some(e)) => compare_run(name, e, &case.findings()),
+        (false, None) => ("FAILED", vec![format!("no expectations for claude {}", case.version)]),
     };
     if collect && panicked.is_none() {
         let lines: String = case
@@ -90,7 +108,7 @@ fn verify(name: &str, test: Test) {
     println!(
         "claude {} {name} ... {}\n{text}",
         case.version,
-        if ok { "ok" } else { "FAILED" }
+        if ok { summary } else { "FAILED" }
     );
     if !ok {
         panic!("{name} failed");
@@ -779,7 +797,7 @@ fn counter_f1() -> Vec<Counter> {
     )
 }
 
-// ---- F2, F3, F6: session ids ----------------------------------------------------------------
+// ---- F2, F3, F6, F7: session ids ----------------------------------------------------------------
 
 /// What one start of a session run showed.
 #[derive(Clone, Debug)]
@@ -890,6 +908,30 @@ fn init_session(run: &SRun) -> Option<&str> {
         .and_then(Value::as_str)
 }
 
+fn failed_resume(name: &str, run: &SRun) -> Point {
+    let res = result_of(run);
+    Point::new(name)
+        .part(
+            "no handshake answer",
+            Seen::is(Some(!run.hello), format!("answered {}", run.hello)),
+        )
+        .part(
+            "a result error_during_execution",
+            Seen::eq(res.map(sub), "error_during_execution"),
+        )
+        .part(
+            "its errors: no conversation found",
+            Seen::is(
+                res.map(|r| {
+                    r.get("errors")
+                        .is_some_and(|e| e.to_string().contains("No conversation found"))
+                }),
+                format!("{:?}", res.and_then(|r| r.get("errors"))),
+            ),
+        )
+        .part("status 1", Seen::eq(run.exit.code, 1))
+}
+
 fn judge_f2(x: &str, runs: &[SRun]) -> Vec<Point> {
     let [
         never,
@@ -904,29 +946,6 @@ fn judge_f2(x: &str, runs: &[SRun]) -> Vec<Point> {
     ] = runs
     else {
         panic!("nine runs")
-    };
-    let failed_resume = |name: &str, run: &SRun| {
-        let res = result_of(run);
-        Point::new(name)
-            .part(
-                "no handshake answer",
-                Seen::is(Some(!run.hello), format!("answered {}", run.hello)),
-            )
-            .part(
-                "a result error_during_execution",
-                Seen::eq(res.map(sub), "error_during_execution"),
-            )
-            .part(
-                "its errors: no conversation found",
-                Seen::is(
-                    res.map(|r| {
-                        r.get("errors")
-                            .is_some_and(|e| e.to_string().contains("No conversation found"))
-                    }),
-                    format!("{:?}", res.and_then(|r| r.get("errors"))),
-                ),
-            )
-            .part("status 1", Seen::eq(run.exit.code, 1))
     };
     let refused = |name: &str, run: &SRun, words: &str| {
         Point::new(name)
@@ -1153,6 +1172,109 @@ fn counter_f2() -> Vec<Counter> {
             ),
         ],
     )
+}
+
+/// On 2.1.354, started can precede the session file (5B.2). Check the file in
+/// the stand-in itself, before it answers the first model request. On a second
+/// session kill at the matching started, with the model reply held.
+fn f7_session_file_at_start(case: &Case) {
+    let home = Arc::new(Home::new(&case.rec, "f7"));
+    let live = new_session();
+    let at_request = Arc::new(std::sync::OnceLock::new());
+    let gate = stream::Gate::new();
+    let hold = gate.clone();
+    let (dir, session, seen) = (home.clone(), live.clone(), at_request.clone());
+    let stream = Stream::start(case.rec.clone(), Box::new(move |call| {
+        if call.main() && seen.set(dir.session_file(&session)).is_err() {
+            return Reply::Held(hold.clone(), Box::new(says("NEVER SENT")));
+        }
+        says("OK")
+    }));
+    let start = |args: &[String]| Claude::start(&case.binary, &home, &stream, &case.rec, args, &[]);
+    let up = |id: &str| {
+        let mut c = start(&product(id));
+        c.initialize().unwrap_or_else(|| claude::point::broken("no handshake"));
+        let from = c.mark();
+        let uuid = c.prompt("Say anything.");
+        c.wait(from, STEP, lifecycle("started", &uuid))
+            .unwrap_or_else(|| claude::point::broken("no started for the prompt"));
+        (c, from)
+    };
+    let (mut c, from) = up(&live);
+    c.result(from, STEP, &mut allow).unwrap_or_else(|| claude::point::broken("no result"));
+    c.close(STEP);
+    let file_at_request = *at_request.get().unwrap_or_else(|| claude::point::broken("no model request"));
+
+    let x = new_session();
+    let (mut c, _) = up(&x);
+    let before_kill = home.session_file(&x);
+    let killed = c.kill();
+    gate.release();
+    if killed.signal != Some(libc::SIGKILL) {
+        claude::point::broken("the CLI was not killed at started");
+    }
+    let file = home.session_file(&x);
+    let mut c = start(&product_resume(&x));
+    let hello = c.initialize().is_some();
+    let exit = c.close(STEP);
+    let resume = SRun { hello, exit, frames: c.frames(), stderr: c.stderr(), file: home.session_file(&x) };
+    case.points(judge_f7(file, &resume, file_at_request, before_kill));
+    common(case, &stream);
+}
+
+const KILLED_FILE: &str = "killed at started leaves no session file";
+const KILLED_RESUME: &str = "resume after the kill reports no conversation";
+const REQUEST_FILE: &str = "the session file exists at the first model request";
+
+fn judge_f7(file: bool, resume: &SRun, at_request: bool, before_kill: bool) -> Vec<Point> {
+    let window = if before_kill { Seen::No("the file was written before the kill".into()) } else { Seen::Yes("no file yet".into()) };
+    vec![
+        Point::new(KILLED_FILE).trigger("file absent before kill", window.clone()).part("no file", Seen::eq(Some(file), false)),
+        failed_resume(KILLED_RESUME, resume).trigger("file absent before kill", window),
+        Point::new(REQUEST_FILE).part("file present", Seen::eq(Some(at_request), true)),
+    ]
+}
+
+fn counter_f7() -> Vec<Counter> {
+    type B = (bool, SRun, bool, bool);
+    let base = || (false, SRun {
+        hello: false,
+        frames: vec![fr_result("error_during_execution", true, json!(["No conversation found"]), None, (0, 0))],
+        stderr: String::new(),
+        exit: Exit { code: Some(1), signal: None, ms: 0, by_test: false },
+        file: false,
+    }, true, false);
+    rows_of("f7", base, |b| judge_f7(b.0, &b.1, b.2, b.3), vec![
+        ch(KILLED_FILE, "file present when started was seen", NotTriggered, |b: &mut B| { b.3 = true; b.0 = true; }),
+        ch(KILLED_RESUME, "file present when started was seen", NotTriggered, |b: &mut B| { b.3 = true; b.1.hello = true; }),
+        ch(KILLED_FILE, "file already written", NotFound, |b: &mut B| b.0 = true),
+        ch(KILLED_RESUME, "handshake answered", NotFound, |b: &mut B| b.1.hello = true),
+        ch(REQUEST_FILE, "no file yet", NotFound, |b: &mut B| b.2 = false),
+    ])
+}
+
+#[test]
+fn only_the_two_missed_f7_points_together_are_not_a_version_difference() {
+    let name = "f7_session_file_at_start";
+    let expected = vec![(KILLED_FILE, Found), (KILLED_RESUME, Found), (REQUEST_FILE, Found)];
+    let compare = |case, found: &[(&str, Verdict)]| {
+        let findings = found.iter().map(|(p, v)| (p.to_string(), *v, String::new())).collect::<Vec<_>>();
+        compare_run(case, expected.clone(), &findings)
+    };
+    let missed = [(KILLED_FILE, NotTriggered), (KILLED_RESUME, NotTriggered), (REQUEST_FILE, Found)];
+    assert_eq!(compare(name, &missed), ("not triggered: the file was written before the kill; nothing learned in this run", vec![]));
+    assert_eq!(compare(name, &expected), ("ok", vec![]));
+    assert_eq!(compare("other", &missed).1.len(), 2);
+    assert!(!compare(name, &missed[1..]).1.is_empty());
+    assert!(!compare(name, &missed[..2]).1.is_empty());
+    for i in 0..2 {
+        let mut one = missed;
+        one[i].1 = Found;
+        assert_eq!(compare(name, &one).1.len(), 1);
+    }
+    let mut changed = missed;
+    changed[2].1 = NotFound;
+    assert_eq!(compare(name, &changed).1.len(), 1);
 }
 
 // ---- S1: the order of a turn ------------------------------------------------------------------
@@ -6429,6 +6551,7 @@ mod run {
         c0_the_rule_kills,
         f1_handshake_and_idle,
         f2_session_ids,
+        f7_session_file_at_start,
         s0_auto_line,
         s1_turn_order,
         sa_auto_unchecked,
@@ -6915,6 +7038,7 @@ fn counters() -> Vec<Counter> {
         counter_c0(),
         counter_f1(),
         counter_f2(),
+        counter_f7(),
         counter_s1(),
         counter_s0(),
         counter_sa(),

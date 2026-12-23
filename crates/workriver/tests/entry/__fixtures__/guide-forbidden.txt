@@ -1,5 +1,3 @@
-manager-work
---attach
 workspace
 unit
 seat
@@ -13,3 +11,10 @@ merge return
 resend
 codex
 claude
+memriver
+pending messages
+reviews before
+two reviews
+review rounds
+always ask the user
+always merge

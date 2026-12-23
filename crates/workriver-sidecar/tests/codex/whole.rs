@@ -381,7 +381,8 @@ fn guide(name: &str) -> Guide {
 /// sidecar is killed with the question open; the harness, its input ended, exits. Start 2 on
 /// the same file and session, guide B; a prompt whose turn runs the command of M19 and
 /// completes; then another prompt. Expected: the thread resumed (`resumed: true`, the same
-/// session); up to the end of that turn no request of start 2 (the old question not asked
+/// session), the first model request carries an output after the old question's call;
+/// up to the end of that turn no request of start 2 (the old question not asked
 /// again); the model's input for that turn ends with one user message, guide B then the
 /// delivery's text unchanged; the next prompt's input carries no guide; the command's output
 /// has the five of start 2. Red: the environment not set at a resume; the guide not given,
@@ -444,6 +445,12 @@ pub fn judge_x3(rows: &[Row], session: &str, turn_b: &[Value], after: &[Value], 
     let asked_again = rows.iter().any(|r| r.generation == 2 && r.kind == "request");
     let b = guide("B");
     let first = turn_b.first().map(user_texts);
+    let answered = turn_b.first().and_then(|b| b["input"].as_array()).map(|input| {
+        // An output after the last such call covers every occurrence of call_q.
+        input.iter().rposition(|i| i["type"] == "function_call" && i["call_id"] == "call_q").is_some_and(|at| {
+            input[at + 1..].iter().any(|i| i["type"] == "function_call_output" && i["call_id"] == "call_q")
+        })
+    });
     let last = first.as_ref().and_then(|t| t.last().cloned());
     let with_guide = first.as_ref().map(|t| t.iter().filter(|x| x.contains(&b.text)).count());
     let next = after.first().map(user_texts).and_then(|t| t.last().cloned());
@@ -452,6 +459,7 @@ pub fn judge_x3(rows: &[Row], session: &str, turn_b: &[Value], after: &[Value], 
     Point::new("X3 a killed sidecar's session resumed: the old question not asked again, the new guide in one user message, the five")
         .trigger("start 2's turn reached the model", S::is(Some(first.is_some()), ""))
         .part("resumed, the same session", S::is(resumed, format!("{:?}", launch.map(|r| &r.body))))
+        .part("the old question's call has its output in start 2's first request", S::eq(answered, true))
         .part("no request of start 2 up to that turn's end", S::is(Some(!asked_again), ""))
         .part("one user message, guide B then the text", S::is(Some(with_guide == Some(1) && last.as_deref() == Some(&*format!("{}\n\nnext", b.text))), format!("{last:?}")))
         .part("the next prompt without a guide", S::eq(next, "again".to_string()))
@@ -729,20 +737,32 @@ pub fn counters() -> Vec<crate::Counter> {
     l2.path = "/usr/bin:/bin".into();
     let five = format!("WORKRIVER_TOKEN={AGENT}\nWORKRIVER_AGENT=a7/2/0\nWORKRIVER_HOME=/w\nWORKRIVER_PORT=1\nPATH=/codex:/s:/usr/bin:/bin\n");
     let g = guide("B").text;
-    let x3 = |resumed: bool, request: bool, first: &[(&str, &str)], next: &str, out: &str| {
+    let history = |messages: &[(&str, &str)]| {
+        let mut first = body(&[("user", "go")]);
+        let input = first["input"].as_array_mut().unwrap();
+        input.push(crate::question_call("call_q", crate::shade_question()));
+        input.push(json!({"type": "function_call_output", "call_id": "call_q", "output": "aborted"}));
+        input.extend(body(messages)["input"].as_array().unwrap().iter().cloned());
+        first
+    };
+    let x3 = |resumed: bool, request: bool, first: &Value, next: &str, out: &str| {
         let mut rows = vec![row(2, 2, "launch", json!({"resumed": resumed, "session": "s1"}), None), row(5, 2, "tool", json!({"item": "call_x3", "phase": "completed", "output": out}), None)];
         if request {
             rows.push(row(6, 2, "request", json!({}), None));
         }
-        judge_x3(&rows, "s1", &[body(first)], &[body(&[("user", next)])], &l2).verdict()
+        judge_x3(&rows, "s1", std::slice::from_ref(first), &[body(&[("user", next)])], &l2).verdict()
     };
     let joined = format!("{g}\n\nnext");
-    let base = x3(true, false, &[("user", "go"), ("user", &joined)], "again", &five);
-    add("x3", n, "a new session", base, x3(false, false, &[("user", &joined)], "again", &five));
-    add("x3", n, "the question asked again", base, x3(true, true, &[("user", &joined)], "again", &five));
-    add("x3", n, "the guide a message of its own", base, x3(true, false, &[("user", &g), ("user", "next")], "again", &five));
-    add("x3", n, "the guide given again", base, x3(true, false, &[("user", &joined)], &format!("{g}\n\nagain"), &five));
-    add("x3", n, "the five lost at the resume", base, x3(true, false, &[("user", &joined)], "again", &five.replace(AGENT, "")));
+    let first = history(&[("user", &joined)]);
+    let base = x3(true, false, &first, "again", &five);
+    let mut missing = first.clone();
+    missing["input"].as_array_mut().unwrap().retain(|i| i["type"] != "function_call_output");
+    add("x3", n, "the old question has no output in the resumed history", base, x3(true, false, &missing, "again", &five));
+    add("x3", n, "a new session", base, x3(false, false, &first, "again", &five));
+    add("x3", n, "the question asked again", base, x3(true, true, &first, "again", &five));
+    add("x3", n, "the guide a message of its own", base, x3(true, false, &history(&[("user", &g), ("user", "next")]), "again", &five));
+    add("x3", n, "the guide given again", base, x3(true, false, &first, &format!("{g}\n\nagain"), &five));
+    add("x3", n, "the five lost at the resume", base, x3(true, false, &first, "again", &five.replace(AGENT, "")));
 
     // X4.
     let n = "X4 a card nobody answers: open while the turn goes on, never blocked, withdrawn at its minute";

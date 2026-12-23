@@ -21,9 +21,7 @@ Each decision is marked **[one-way]** (hard to reverse once built on) or **[two-
 - **Every row has one writer** ([services.md](services.md) S1). **[one-way]** Only the data
   service opens the two files, and all their SQL is in its store package (U6). A
   sidecar's own SQL is in the sidecar's package (U6).
-- **A row ends by a state; none is deleted** in this version. **[one-way]** A `session`
-  is not such a record: it is the sign-in library's credential, and the library ends it
-  (section 6.1).
+- **A row ends by a state; none is deleted** in this version. **[one-way]**
 - An attachment's bytes are in a directory beside the two files (services.md U22).
 
 ## 2. What a row says of its machine
@@ -69,19 +67,29 @@ names it. **[one-way]**
   given when the row is written: `pos` for messages ([chat.md](chat.md) section 3.1); for
   deliveries the order number and the written number ([delivery.md](delivery.md) section
   5); for an agent's output the order of its files and the `seq` in each (section 6.2).
-  There is no tie-break by `created_at` or `id` anywhere. **[one-way]**
+  **[one-way]**
 
-  **Open, the user's to decide; the rule above stands until then.** As built the rule is
-  not held: 43 `ORDER BY` in the store's SQL name `created_at`, `updated_at` or `id`.
-  Eight of them end in `LIMIT 1`. In two of those a stored number leads (`ORDER BY no,
-  id`): the number picks the row and `id` only breaks a tie between equal numbers. In the other six the clock or the id picks the row (`created_at, id`;
-  `id`; `created_at DESC, id DESC`; `created_at, secret`). The rule was
-  written for several writers, and there is one now (section 4). Two readings:
+  **Held, the user's decision of 2026-12-13 («a»).** Even with one writer, an id
+  or a clock must never decide which row to use. Display orders stand.
+  `gate_answer.no` and `sweep.no` stay.
+  The manager reads “display orders stand” as including the five latest task
+  notes in a teamlead's brief, since nothing acts on which five appear.
 
-  | Reading | What it says | What follows |
-  |---|---|---|
-  | **Held** | As written: an order that matters is a stored integer, and neither an id nor a clock orders anything | Each of those reads gets a stored number or is shown not to matter; `gate_answer.no` and `sweep.no` stay |
-  | **Relaxed** | With one writer, the order of ids is the order of writing, and a read may order by `id` | The reads stand as built; `gate_answer.no` and `sweep.no` can go. The first bullet's limit then matters: across a restart of the data service while the clock steps back, an id made later can sort before an earlier one. `created_at` and `updated_at` are clocks under either reading |
+  The three lists used to pick an agent's task for system messages, restart
+  notices and “needs you” are ordered by `task.no`.
+
+  Of the six `LIMIT 1` reads that picked a row by id or time:
+
+  - A waiting gate names its card by `task.card_message_id`.
+  - A worker claim asks only whether the name is taken in the intent. The check
+    and the insert share one write unit (T14 and T6a). A closed agent keeps its
+    name. There is no such check for a manager, one per project by a unique index.
+  - The development generator can put its three workers with unusable harnesses
+    in any live intent on the first machine. It reuses the one whose teamlead
+    received `HOLD`. Only one worker has restarted without a close. The generator
+    finds it among the live workers it already has.
+  - The read of the user's standing token still orders by creation time and
+    secret. It goes with the standing token.
 
 ## 4. Transactions
 
@@ -136,14 +144,16 @@ something else says so. `+u` marks a table with `updated_at`. Types are `TEXT` u
 Chat's tables ([chat.md](chat.md)) and the inputs' ([inputs.md](inputs.md)) are in it too.
 
 **`account`** — the user's account ([services.md](services.md) 4.2). One row: `name`,
-`password_hash` (made by the sign-in library). It is made, and its password set, by
-`workriver account password` on the always-on machine, through the data service.
+`password_hash` (the PHC string, including a fresh salt). Its fixed key is `user`.
+The data service makes it and sets its password through `workriver account password`
+on the always-on machine. A replacement keeps the name and creation time.
 
-**`session`** — a sign-in to the page (services.md 4.2): `account_id`, `used_at` (when it
-was last used). It is the sign-in library's credential, not a record, and the library ends
-it: after 30 days without use, at a sign-out and when the password changes; a restart ends
-none. What else the library keeps of a session is the library's, which is not chosen yet
-(services.md section 12).
+**`session`** — one sign-in to the page (services.md 4.2). The manager chose a
+record like the others. Its `id` is the bearer, 32 random bytes in lower-case hex.
+There is only one account. `used_at` starts at creation and advances on use at most
+once an hour. Sign-out and password change set `ended_at`? and `end_reason`?.
+Thirty days of inactivity end it on read without writing a state. A session is
+never deleted. Neither a restart nor another sign-in ends it.
 
 **`machine`** `+u` — made by the user's act (services.md 5.1); the always-on machine's
 row is made by the data service at its first start, with the id it reads from its
@@ -299,7 +309,7 @@ line whose branch is `spike/…` is a spike. No column says either.
 | `agent_id?` | An agent of the intent's team; empty for a gate. A blind review's: set once, to the worker made for it (`agent.blind_task_id` is this task), and kept after close or drop |
 | `blind` INTEGER | Set when the task is made and fixed thereafter. It decides which form of `task assign` the task takes ([permissions.md](permissions.md) T6, T6a) |
 | `thread_root` | The system message posted when the task was made; its thread is the task's thread |
-| `reviews?`, `reviewed_sha?` | A review: which task, which commit |
+| `reviews?`, `reviewed_sha?` | A review: which task and the full id of the reviewed commit (40 or 64 lowercase hex digits) |
 | `cause?` | The finding that led to it |
 | `asked_harness?`, `asked_model?`, `ran_model?` | Copied from its agent at delivery: what it was started with, and what the harness reported it ran (empty when not reported) |
 | `delivery_message_id?` | Set by `task deliver` only |
@@ -340,7 +350,8 @@ changes: a project's requests are read without the intent), **`repository_id`** 
 candidate that was merged or tried),
 `outcome`: `merged` / `failed`, `merged_sha?` (the resulting commit), `how?`
 (`fast-forward` / `merge-commit` / `other`), `note?` (why it failed). At most one per
-request.
+request. `request_sha` copies `head_sha`. Both the candidate and the resulting commit
+are named by their full ids (40 or 64 lowercase hex digits).
 
 **`delivery`** `+u` — one row per thing sent to an agent: its whole state
 ([delivery.md](delivery.md)). Key: `thing_id`. **[one-way]** for: one row per thing, one

@@ -6,7 +6,7 @@ import { writeFile } from 'node:fs/promises'
 import { arch, cpus, platform, release, tmpdir, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { writeSettings, prepare, feed, outcomes, one, start, leads } from './approvalLoad'
-import { BINARY } from '../e2e/daemon'
+import { BINARY, signIn } from '../e2e/daemon'
 import { OUT } from './measure'
 import { card } from './copyTrace'
 import { check } from './approvalCheck'
@@ -35,8 +35,7 @@ async function sample(page: Page, data: string, out: string, decline: boolean) {
     const scanned = new Set(events().filter(e => e[1] === 'scanned').map(e => e[2]))
     for (const id of heads.keys()) expect(scanned.has(id), 'missing start ' + id).toBeTruthy()
     await leads(t, [a.id, writer.id])
-    const u = new URL(t.d.code())
-    await page.goto(u.origin + '/p/' + a.project + '/i/' + a.intent + '?perf=1' + u.hash)
+    await signIn(page, t.d, { path: '/p/' + a.project + '/i/' + a.intent + '?perf=1' })
     await expect(page.locator('[data-conversation-list] [data-message]').last()).toBeVisible()
     const source = join(data, 'agents', a.id, 'output.sqlite')
     const { head, file } = one(source, "SELECT (SELECT max(seq) FROM event) AS head,value AS file FROM meta WHERE key='file'")

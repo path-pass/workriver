@@ -93,6 +93,8 @@ export type ApprovalOne = { approval: Approval, };
 
 export type AssignIn = { agent: string, };
 
+export type AssignedTask = { id: TaskId, title: Short, kind: TaskKind, state: TaskState, thread: string, text: string, cut: boolean, };
+
 /**
  * A file of a message, its row (R16 by its message's): what the page shows and asks
  * `attachments/{id}` for.
@@ -115,9 +117,17 @@ export type Author = { "kind": "user" } | { "kind": "agent", agent: string, } | 
  */
 export type Beside = { "kind": "agent", state: AgentState, started: boolean, } | { "kind": "unusable", reason: string, since_ms: number, } | { "kind": "place", place: number, };
 
+export type Brief = ManagerBrief | LeadBrief | WorkerBrief | { handoff: string, };
+
 export type BriefAgent = { id: string, name: Short, generation: number, turn: number, };
 
 export type BriefApproval = { id: ApprovalId, agent: string, };
+
+export type BriefBody = { text: string, cut: boolean, };
+
+export type BriefDependency = { task: TaskId, after: TaskId, message: string, text: string, cut: boolean, };
+
+export type BriefFinding = { id: string, task: TaskId, level: FindingLevel, body: BriefBody, };
 
 export type BriefGate = { id: TaskId, intent: string, title: Short, };
 
@@ -125,17 +135,27 @@ export type BriefHarness = { machine: string, harness: Short, installed: boolean
 
 export type BriefIntent = { id: string, title: Short, state: IntentState, machine: string | null, cut_off: boolean | null, };
 
+export type BriefLine = { id: LineId, title: Short, state: LineState, repository: RepositoryId | null, branch: Short | null, handoff: BriefPreview | null, };
+
 export type BriefList<T> = { items: Array<T>, more: number, };
 
 export type BriefMachine = { id: string, name: Short, state: MachineState, cut_off: boolean, };
 
+export type BriefMember = { state: AgentState, id: string, name: Short, generation: number, turn: number, };
+
 export type BriefMerge = { id: MergeRequestId, intent: string, repository: RepositoryId, line: LineId, branch: Short, head_sha: Short, state: MergeRequestState, result: BriefResult | null, };
 
-export type BriefMessage = { head: Head, text: Short, };
+export type BriefMessage = { id: string, head: Head, text: Short, cut: boolean, };
 
 export type BriefModel = { harness: Short, model: Short | null, };
 
+export type BriefNote = { task: TaskId, text: Short, };
+
 export type BriefOutcome = { "merged": { sha: Short, how: MergeHow, } } | { "failed": { note: Short, } };
+
+export type BriefPaths = { id: RepositoryId, name: Short, base: Short | null, worktrees: Short | null, };
+
+export type BriefPreview = { id: string, text: Short, cut: boolean, };
 
 export type BriefProject = { id: string, title: Short, manager: BriefModel, lead: BriefModel, };
 
@@ -144,6 +164,8 @@ export type BriefRepository = { id: RepositoryId, name: Short, source: BriefSour
 export type BriefResult = { request_sha: Short, outcome: BriefOutcome, };
 
 export type BriefSource = { "kind": "remote", url: Short, } | { "kind": "local", path: Short, machine: string, };
+
+export type BriefTask = { id: TaskId, title: Short, kind: TaskKind, state: TaskState, agent: string | null, blind: boolean, line: LineId | null, delivery: BriefPreview | null, };
 
 export type BriefTodo = { id: TodoId, title: Short, };
 
@@ -198,14 +220,6 @@ alive: Array<Process>,
 unverifiable: Array<Process>, incomplete: Array<string>, };
 
 /**
- * `POST /api/codes`: a one-time code for the page, asked by the user's command line
- * (`open`, as the user by rule 2 point 3), with the standing token alone: a page's session
- * cannot make another.
- * A one-time code and how many seconds it lives.
- */
-export type Code = { code: string, seconds: number, };
-
-/**
  * A commit as it is named, without its content.
  */
 export type Commit = { hash: string, subject: string, author: string, date: string, 
@@ -254,8 +268,6 @@ export type Evidence = { id: EvidenceId, task: TaskId, by: string, command: stri
 export type EvidenceId = string;
 
 export type EvidenceIn = { command: string, result: string, };
-
-export type Exchange = { code: string, };
 
 /**
  * What did not get through, on its `delivery_failed` card: its words, and the card of the
@@ -423,6 +435,8 @@ export type Items<T> = { items: Array<T>, };
  */
 export type LargeSizes = { body: number, raw: number, };
 
+export type LeadBrief = { agent: BriefAgent, state: AgentState, project: string, project_title: Short, intent: string, title: Short, goal: BriefBody, brief: BriefBody | null, model: BriefModel, source: BriefBody | null, supersedes: string | null, split_from: string | null, repositories: BriefList<BriefPaths>, local: Short, harnesses: BriefList<BriefHarness>, team: TeamState, lines: BriefList<BriefLine>, tasks: BriefList<BriefTask>, findings: BriefList<BriefFinding>, finding_tasks: BriefList<TaskId>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, merges: BriefList<BriefMerge>, agents: BriefList<BriefMember>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, notes: Array<BriefNote>, };
+
 export type Line = { id: LineId, intent: string, no: number, title: string, repository: string | null, branch: string | null, base: string | null, worktree: string | null, state: LineState, handoff: string | null, };
 
 /**
@@ -568,7 +582,7 @@ export type Message = { id: string, project: string, place: Place, author: Autho
 /**
  * `human`, `manager`, `teamlead` or `agent:<id>`.
  */
-recipient: string | null, created_at: string, pos: number, replies: number | null, draft: string | null, attachments: Array<Attachment>, delivery?: Said, };
+recipient: string | null, created_at: string, pos: number, replies: number | null, draft: string | null, attachments: Array<Attachment>, delivery?: Said, head?: string, };
 
 /**
  * A list of messages with the names its texts use.
@@ -678,6 +692,8 @@ export type OutputRow = { item: OutputItem, };
  */
 export type Page<T> = { items: Array<T>, next?: string, };
 
+export type PasswordLogin = { name: string, password: string, };
+
 /**
  * A path the line changed, and git's letter for the change.
  */
@@ -743,13 +759,6 @@ export type ProjectNow = { project: Project, start_try?: number, };
 export type ProjectOne = { project: Project, manager: Agent, repositories?: Array<Repository>, };
 
 export type ProjectState = "open" | "archived";
-
-/**
- * `GET /api/instance?nonce=<64 hex>` (public): this start's [`proof`] for the nonce, at the
- * port this listener serves on. It carries no secret.
- * This start's proof for a nonce.
- */
-export type Proof = { proof: string, };
 
 /**
  * A task of the request's line: its number, what it was started with and what it ran.
@@ -868,7 +877,7 @@ at: number, cpu: number | null, mem_used: number, mem_total: number, swap_used: 
 /**
  * The session: it is the user's, on this machine, of this version.
  */
-export type Session = { user: boolean, machine: ThisMachine, version: string, };
+export type Session = { user: boolean, name: string, machine: ThisMachine, version: string, };
 
 /**
  * How a request ended (X19, X16).
@@ -969,7 +978,7 @@ export type TaskDetail = { text: string, thread_root: string, reviews: TaskId | 
 /**
  * A gate's answers, each with its receipt, when they are its part (R24).
  */
-answers?: Array<GateAnswer>, id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, title: string, state: TaskState, agent: string | null, blind: boolean, 
+answers?: Array<GateAnswer>, delivery_long?: boolean, id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, title: string, state: TaskState, agent: string | null, blind: boolean, 
 /**
  * The tasks it comes after.
  */
@@ -1033,11 +1042,11 @@ export type TeamState = "starting" | "working" | "finished" | "stopped" | "faile
 export type TextIn = { text: string, };
 
 /**
- * `GET /api/session`: the user, this machine, the version. What the sign-in page shows is
- * not here: it is the page's own.
  * This machine, by its id and name.
  */
 export type ThisMachine = { id: string, name: string | null, };
+
+export type ThreadMessage = { task: TaskId, message: BriefMessage, };
 
 /**
  * A to-do as R21 returns it: who added it, when it was made and last written (an archived
@@ -1073,9 +1082,6 @@ export type TodoState = "open" | "started" | "archived";
 export type Todos = { items: Array<Todo>, archived?: number, };
 
 /**
- * `POST /api/sign-in` (public): a code given and not used, within its life, for a new
- * session's token, in the answer's body. Any other code is refused, and a code is used up
- * by its first exchange whatever it answers.
  * A new session's token.
  */
 export type Token = { token: string, };
@@ -1101,5 +1107,7 @@ export type WholeFile = { line: LineId, from: string, to: string, file: FilePatc
  * Section 9's words, one per state of a delivery.
  */
 export type Word = "not_delivered" | "not_delivered_ended" | "in_progress" | "took_effect" | "did_not_take_effect" | "cannot_be_confirmed" | "taken_back";
+
+export type WorkerBrief = { agent: BriefAgent, intent: string, project?: string, tasks: BriefList<AssignedTask>, dependencies?: BriefList<BriefDependency>, waiting?: BriefList<BriefMessage>, recent: Array<ThreadMessage>, };
 
 export type WorkerIn = { name: string, harness: string, model?: string | null, dir?: string | null, };

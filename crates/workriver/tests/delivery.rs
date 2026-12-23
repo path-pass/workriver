@@ -129,6 +129,16 @@ fn a_message_its_recipient_may_not_read_is_written_not_visible_and_its_sender_to
     let given = k.w.n.b.read(|v| k.d().given(v, &reviewer)).unwrap();
     assert!(given.iter().all(|g| g.id != msg_id(&m, &Recipient::Agent(reviewer.clone()))), "an ended row is given to nobody: {given:?}");
     assert_eq!(given.len(), 1, "its assignment, in its thread: {given:?}");
+    let What::Prompt { text } = &given[0].what else { panic!("{given:?}") };
+    let head = text.lines().next().unwrap();
+    let root = head.split(" --thread ").nth(1).unwrap().split(' ').next().unwrap();
+    let root = workriver::ids::MessageId::parse(root).unwrap();
+    let to = Recipient::Agent(reviewer.clone());
+    let m = k.post_at(&c.team.intent, Some(&root), Who::Human, to.clone(), "from the user");
+    let given = k.w.n.b.read(|v| k.d().given(v, &reviewer)).unwrap();
+    let g = given.iter().find(|g| g.id == msg_id(&m, &to)).expect("given");
+    let What::Prompt { text } = &g.what else { panic!("{g:?}") };
+    assert!(text.lines().next().unwrap().ends_with(&format!(" --thread {root} --to teamlead")), "{text}");
 }
 
 // R2: what a `give` carries.

@@ -44,7 +44,7 @@ All of 2026-12-06. The words are the user's; the right column is what they decid
 | U23 | «默认常开机器»; «不成立。本身repo默认通过远程交换，intent设计上也是同一个repo可以分散在不同的机器» | **Changed by decision 185 (2026-12-07) in where it is held**: the machine is a field of the manager's own row, not of the project; a project is on no machine. The default and the rest stand. It was: The machine of a project's manager is a field of the project, the always-on machine by default. It does not decide where a repository lives: repositories are exchanged through their remote, and one repository's work can be on several machines |
 | U24 | «实际工作机器上，ssh和harness使用的认证有效期是20小时，每20小时需要人进行一次认证»; of a reminder before it expires, no: «可以 我只需要知道有问题，需要我自己去处理认证» | A fact of the working machines: the authentication ssh and the harness use lasts 20 hours and a person renews it. workriver reminds of nothing beforehand and does not authenticate; it shows that there is a problem, and the user deals with it |
 | U25 | «现在的构成是 页面在远程，应用程序在mac，mac到远程的那台机器的ssh的认证本身也会20小时过期»; «a» | The ssh forward from the user's computer to the page service is opened by the user. The client says in its own text when it cannot reach the page service. While the page is loaded it says so in its own bar and neither replaces nor reloads the page, which recovers by itself; when the page did not load, it tries again by itself and loads the page when the page service answers |
-| U26 | «可以»; «"已认证，继续" -》 下一条消息就能直接回复吧？»; of the idle reminder while it is expired «a»; of one success clearing it on all the agents there «a» | **Changed by decisions 177 and 182 (2026-12-07)**: an expired sign-in falls under the one rule for a harness that cannot be used now ([delivery.md](delivery.md) section 5), and while a message is to do the sidecar tries once a minute. (The manager's readings, told to the user:) the message whose turn failed so is to do again; the fact is ended by the agent's own sidecar alone, and no longer on every agent there by one agent's success. The "needs you" line, no message to the teamlead, and no idle reminder stand. It was: When a harness's sign-in has expired, a turn that fails for it leaves its agent `idle`, with the fact beside it that its sign-in expired, since when. There is no control: after authenticating, the next thing handed to the agent is tried as usual, and the fact is cleared on every agent of that machine and harness, closed ones too, when a turn of any of them next ends normally. While the fact is set the agent gets no idle reminder, as when its quota is used up. One line per machine and harness under "needs you" while an agent there, not closed, carries the fact. An error not recognized as that stays an ordinary failed turn |
+| U26 | «可以»; «"已认证，继续" -》 下一条消息就能直接回复吧？»; of the idle reminder while it is expired «a»; of one success clearing it on all the agents there «a» | **Changed by decisions 177 and 182 (2026-12-07)**: an expired sign-in falls under the one rule for a harness that cannot be used now ([delivery.md](delivery.md) section 5), and while a message is to do the sidecar tries once a minute. (The manager's readings, told to the user:) the message whose turn failed so is to do again; the fact is ended by the agent's own sidecar alone, and no longer on every agent there by one agent's success. The "needs you" line, no message to the teamlead, and no idle reminder stand. Claude recognizes an expired or missing login only before model output ([sidecar.md](sidecar.md) 5B.4). It was: When a harness's sign-in has expired, a turn that fails for it leaves its agent `idle`, with the fact beside it that its sign-in expired, since when. There is no control: after authenticating, the next thing handed to the agent is tried as usual, and the fact is cleared on every agent of that machine and harness, closed ones too, when a turn of any of them next ends normally. While the fact is set the agent gets no idle reminder, as when its quota is used up. One line per machine and harness under "needs you" while an agent there, not closed, carries the fact. An error not recognized as that stays an ordinary failed turn |
 
 The user also confirmed that the machines can open ssh to the always-on machine, between
 the two remote ones included.
@@ -231,23 +231,55 @@ password and no other way.** The user has no token.
 
 | | Is |
 |---|---|
-| Where sign-in lives | The page service: the form, the check of the password, the session, through a ready-made library. Which library is open (section 12) |
+| Where sign-in lives | The page service: the form, the check of the password, the session. The manager chose the RustCrypto argon2 library for passwords and the service’s own session rows ([data.md](data.md) 6.1) |
 | The account | One row of the main file: its name and the password's hash, made by the library. It is made, and its password set, by `workriver account password` **(manager)**, run by the user logged in to the always-on machine. The command asks the data service to do it, through its socket file (C3); it opens no file itself (S1) |
 | A session | A row of the main file. It ends after 30 days without use, at a sign-out, and when the password changes. A restart ends none |
 | The client | A window that loads the URL in its settings and shows the page's sign-in form, like a browser |
 | The command line | Carries nothing of the user's, on any machine. Everything only the user may do is done on the page |
 | A password reset | For now the same command, which asks for the new password on that terminal. It ends every session. A reset as a feature is considered after the cutover to main |
 
-What goes: the user's standing token and its file, `workriver open` and its one-time
-code, the instance secret and its challenge, sessions that end with the process,
-`WORKRIVER_USER`, and everything of the client that found and ran the workriver
-executable or signed in by itself.
+The same rule holds in the development and product builds. The public start tag
+in development status identifies a start and grants no access.
 
-**Built before the cutover** (the user, 2026-12-12, «a»). As built on this branch the
-password is not there and what "goes" still is: a standing token, a one-time code and its
-exchange, sessions that end at each start. The change that builds the password removes
-them, the development build signing in with the password like the product, so that there
-is never a second way in.
+**Account setup (manager).** Run `workriver account password NAME --data DIR` on
+the always-on machine. Before asking for the password the command refuses an empty
+name, a name of white space alone or one with a control character. Otherwise the
+name is kept and compared exactly as typed, including case, spacing and Unicode
+spelling. The user set no name rule. The command asks twice on the terminal with echo
+off. It accepts no password argument, environment variable or pipe. It connects to
+`DIR/api.sock` and reports the directory if no service is listening. Before writing
+anything it checks that the connected peer runs under the command's own account.
+It sends the name and password once as JSON to `POST /api/v1/account/password`.
+The data service checks the name and the minimum password length. The minimum is
+one constant, currently 15 characters. Its value awaits the user's decision. It computes Argon2id on a blocking thread before taking
+the writer. The name cannot change. A successful change ends every session in the same
+transaction. Each stream ends by the next 15-second check or before its next notice,
+whichever comes first. The command reports the name and
+whether it created the account or replaced its password. For a replacement it gives
+the number of page sessions ended. If the name differs, the refusal shows the stored
+name between « » so that spaces at either end are visible. The command gets no session.
+
+**Session use (manager).** A browser sends its session in the Authorization header.
+The browser sends no credential automatically, including to requests from a site
+on another local port. On a page request, advance last use only if at least an
+hour has passed. Check again in the transaction that advances it. Background reads
+count. The check before reading a chat upload and the stream's own checks do not.
+The service computes the cutoff on its clock in Rust. Last use must be strictly
+later than that cutoff, including in the operation's own view or transaction.
+An expired or ended session gives no access, even to a cached answer.
+
+**Password sign-in** (the user, 2026-12-12, «a»). The page service accepts
+`POST /api/sign-in` with JSON `{name, password}`. It rejects any other media type
+before reading the body. A missing account, a different name and a wrong
+password give the same 401. Hashing and verification share one permit. Only
+the local password command waits for it. A busy sign-in returns 503 at once.
+Anything that reaches the page's port can keep sign-in busy, but the password
+command is never queued behind it, and stopping the flood is up to the machine
+owner.
+The service reads the account and verifies the password on a blocking thread
+outside the writer. In one write transaction it checks that the hash is still
+the one verified and inserts a fresh session. A concurrent password change
+therefore either prevents the sign-in or ends the session it made.
 
 ### 4.3 Lists and change notices (U8, U21)
 
@@ -590,8 +622,10 @@ a lost refusal. A success never needs one.
   cut off is applied after an upgrade or a restart of its machine like anything else.
   Whether the agent may do it is judged as it is then: a command of an agent closed since
   is refused as any command of a closed agent is.
-- `workriver kept` lists only the caller's commands, across starts on this
-  machine. `workriver kept N` shows the receipt and the whole saved result
+- `workriver kept` lists the caller's newest 20 commands across starts on
+  this machine, highest number first. The machine indexes `command` by
+  agent id and number. `workriver kept N` shows any one of the caller's
+  receipts, even an older one, and the whole saved result
   or the absence of an answer. Neither read returns the request body.
   See [R25](permissions.md#6-reads) for a missing receipt and
   [agents-cli.md section 3](agents-cli.md#3-what-a-command-prints) for wording and exits.
@@ -686,9 +720,9 @@ output of every agent of every machine.
 | A laptop closes that only shows the page, or its ssh forward ends | Nothing. Agents work on; what needs the user gathers. The client says in its own bar that it cannot reach the page service; the page stays and recovers by itself when it can (U25) | Nothing |
 | A machine with agents is cut off (a laptop closed, a network gone) | Section 6.3 for the data service, section 5.3 for its sidecars, section 7 for its agents. When it is back: notices from their position, kept commands in order alternating with output (sections 7 and 8.1) | Nothing recorded. Agents on that machine do not reach each other meanwhile |
 | A machine restarts while cut off | Its sidecars and harnesses end with it. Its files stay. From L3 these include kept commands, applied when it is back. When its machine service is back it is a machine service that started again (section 5.3) | The turns that were running there; an entry begun and without its evidence ends `unknown` when the agent's next start opens the file |
-| A machine service restarts (an upgrade, a crash) | Its sidecars restart with it and resume their sessions (U15). From L3 commands kept before the restart are applied as before | The turns that were running there; an entry begun and without its evidence ends `unknown` when the agent's next start opens the file |
+| A machine service restarts (an upgrade, a crash) | Its sidecars restart with it (U15). Each tries to resume its session unless it is fresh, in which case it starts a new one ([sidecar.md](sidecar.md) 5.1). From L3 commands kept before the restart are applied as before | The turns that were running there; an entry begun and without its evidence ends `unknown` when the agent's next start opens the file |
 | **A machine's ssh authentication has expired** (every 20 hours on the working machines, U24) | Its machine service cannot open a new connection: it is a machine cut off, the row above, and after 2 minutes a line under "needs you". The user authenticates on that machine; the machine service's next try connects. Whether a connection already open outlives the expiry is not known | Nothing recorded |
-| **A harness's authentication has expired** (U26) | The harness's next request fails; one under way is not cut (as the user told it; not seen live). A turn the adapter sees fail with an error it recognizes as an expired sign-in is "cannot be used now", reason `sign_in` ([delivery.md](delivery.md) section 5): the message that started it is to do again unless the model had answered it, the agent's row carries the fact and since when, and while a message is to do the sidecar tries once a minute. Nothing goes to its teamlead for it. One line per machine and harness under "needs you", with since when, and no control. The user authenticates there and presses nothing; the agent goes on with the same message by itself, within a minute. No idle reminder while the fact is set. Whether a harness takes the new authentication without a restart is not measured. An error not recognized as that is an ordinary failed turn | The turn that failed |
+| **A harness's authentication has expired** (U26) | The harness's next request fails; one under way is not cut (as the user told it; not seen live). A turn the adapter sees fail with an error it recognizes as an expired sign-in is "cannot be used now", reason `sign_in` ([delivery.md](delivery.md) section 5): the message that started it is to do again unless the model had answered it, the agent's row carries the fact and since when, and while a message is to do the sidecar tries once a minute. Nothing goes to its teamlead for it. One line per machine and harness under "needs you", with since when, and no control. The user authenticates there and presses nothing. The agent tries the waiting message at the next minute. No idle reminder while the fact is set. Claude took a replacement login without a restart in the Linux fixture. The user's own login remains unverified. An error not recognized as that is an ordinary failed turn | The turn that failed |
 | The data service restarts (an upgrade, a crash) | Every machine service is cut off for that long, the one beside it included, and keeps commands from L3. The page shows "not reachable". Sessions stay | Nothing that was committed |
 | The always-on machine restarts | The same, and its own agents are a machine that restarted. systemd starts both services (L7, section 10) | The turns that were running on it |
 | **The always-on machine's disk is lost** | **Everything workriver recorded is lost: there is no backup in this version (U19).** Code committed on the machines is not affected | Everything recorded |
@@ -777,7 +811,7 @@ lines that name a thing is not a count of lines that will be deleted.
 | The runtime's seam as orders and reports | 23 call sites; `sweep` and `Swept` |
 | The command table, "kept", the one outcome beside the position, the notice of a refusal, `workriver kept` (L3) | The position rule of sidecar.md 3.5 |
 | The output's table, its sending, the files of an agent in order | The reader of `workriver-sidecar` |
-| Sign-in by password and stored sessions | A library, not yet chosen |
+| Sign-in by password and stored sessions | RustCrypto argon2 for the password, workriver for the sessions (4.2) |
 | The store package holding all SQL: `store/`, a module tree of the binary | `workriver-store`, folded in; the modules' `sqlite.rs` files |
 
 ### 11.3 The order of work
@@ -880,7 +914,6 @@ is an administrator of the data (U9); no command line is the user (U7).
 |---|---|---|
 | A password reset as a feature; the sidecar's connection as an API; placing work by what tools a machine has | The user's, deferred until after the cutover to main | — |
 | Heartbeat and reconnect numbers; one read per 0.2 s | The manager's first values | Tuned by measurement |
-| The sign-in library | The manager's | Licence, maintenance, whether its session store sits behind the store package. **One condition on the choice**: the credential is carried in a request header and is not sent by the browser on its own. The adversary is another site open in the user's browser, or a program on another local port |
 | How the two processes are started on a machine used alone that is not Linux | The manager's | U17 settles the always-on machine only |
 | The names of the two entries; a machine's id given at the join; how a piece and an unreadable row of output are stored | The designer's | Proposed here, not confirmed |
 

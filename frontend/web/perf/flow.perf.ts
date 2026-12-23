@@ -11,6 +11,7 @@
 // Memory: the resident size of the measured page's own content processes (checked by pid:
 // `ownPage`), over 53 layouts of the large intent and over the same visits to a view without the
 // flow; in Chromium also the JS heap and the DOM's node count after a forced collection.
+import { signIn } from '../e2e/daemon'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { expect, test, type Browser, type Page, type Request } from '@playwright/test'
@@ -45,8 +46,7 @@ async function largest(): Promise<typeof large> {
 }
 
 async function open(page: Page, path: string) {
-  const u = new URL(t.d.code())
-  await page.goto(`${u.origin}${path}${path.includes('?') ? '&' : '?'}perf=1${u.hash}`)
+  await signIn(page, t.d, { path: `${path}${path.includes('?') ? '&' : '?'}perf=1` })
 }
 
 /** In the page: goes to `path` (as a link of the page does) and times the flow's first picture. */

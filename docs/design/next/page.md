@@ -71,7 +71,7 @@ The present page is `frontend/web` ([DESIGN.md](../../../DESIGN.md), `docs/desig
 | `attachments/` (Thumbs, Viewer) | **Not kept**: the page's own `next/attachments/` (a message's files, the viewer) reads through R16 and runs nothing it holds (the row of `GET /api/attachments/{id}`, section 14); its viewer has no "open in a new tab" and no "ask" | A file belongs to its message; the old viewer opens a document from a blob of the stored type |
 | `i18n/` with English, Chinese, Japanese | **Kept**, all three in step (CLAUDE.md) | Rule |
 | `lib/` (`useResize`, `storage`, `text-drafts`) | **Kept** | Column widths; drafts survive a reload |
-| `session/` (sign-in) | **Kept**, as the page's sign-in form: an account and a password ([services.md](services.md) 4.2; 21.2 rule 2) | The user signs in on the page only |
+| `session/` (sign-in) | Replaced in the new entry by `next/app/SignInPage.tsx` and `next/api/session.ts` ([services.md](services.md) 4.2; 21.2 rule 2) | The user signs in on the page only |
 | `api/http.ts`, the page-load performance log | **Kept and re-pointed** to the new calls (perf.md section 5) | The mechanism stays |
 | `code/` (CodeLayer: the file tree beside the diff, "only show changed", the filter; FileDiff with diff2html) | **Its parts kept as the middle's code view** (section 5.2), written anew in `src/next/code/` (the tree, the diff as text rows from git's patch read by the page's own reader, `lib/patch.ts`), fed by R17 per line; the whole repository's tree (the switch "only show changed" off) is not in N4 | The user asked for code in the middle; R17 gives a diff, not a tree |
 | `conversations/Turns.tsx` (bubbles, the status line under a message), the input box | **Replaced** by `chat/`, built new (the old page keeps its own until Z): the right column's conversation, a list of real rows scrolled by shadcn's message scroller (section 7.1), the @ picker in the existing `popover`; the status line draws a delivery's state (section 9) | One mechanism for all conversation |
@@ -731,9 +731,9 @@ the message's own place are how it shows.
   | Row kind | Drawn as |
   |---|---|
   | `prompt` | "prompt", its text folded to its first lines, and the message it came from (a link) |
-  | `message`, `delta` | The agent's text as Markdown, as it wrote it: a full id stays a full id, never a chip (section 3.4: the output is the record); deltas of one item joined into one growing block. A delta joins the block, and the part of it, its text is a piece of ([sidecar.md](sidecar.md) 4.3, `of`): a message's, a reasoning's (folded), a tool's output or a tool's input (plain; a tool's input as it streams until its started row gives it whole). An item is the harness's name and is not taken to be unique beyond its turn: a block is one item of one turn of one start. `of` is our own record, one of four (the page's `DeltaOf`); a delta of none or of another fails at once, and each producer's test (both adapters, the fake harness, the seed) reads the page's type |
+  | `message`, `delta` | The agent's text as Markdown, as it wrote it: a full id stays a full id, never a chip (section 3.4: the output is the record); deltas of one item joined into one growing block. A delta joins the block, and the part of it, its text is a piece of ([sidecar.md](sidecar.md) 4.3, `of`): a message's, a reasoning's (folded), a tool's output or a tool's input (plain; a tool's input as it streams until its started row gives it whole). An item is the harness's name and is not taken to be unique beyond its turn: the rows of an item belong to one turn of one start. `of` is our own record, one of four (the page's `DeltaOf`); a delta of none or of another fails at once, and each producer's test (both adapters, the fake harness, the seed) reads the page's type |
   | `reasoning` | "thinking", folded, its deltas joined |
-  | `tool` | **Two rows in time order, its start and its result, each where its record lies**; the live text of a reply being written is kept, shown at the newest (the user, 2026-12-12: «a（两行，保留逐字显示）», after seeing both; it replaces the mock of 2026-12-02 with one box per tool). **Built on a branch not merged: not on next yet.** Until it is, as on next, one block per item: its kind (command, file, MCP, web, other), its title, `started` → `completed` with the exit code; its input (a command line as the harness gives it; any input that is not a text as its JSON text); the output folded to 12 lines with "show all", as it streams until its end gives it whole (an output that is not a text as its JSON text); a file change's diff read by the page's own reader (`lib/patch.ts`, as the code view's: cut at line feeds alone, each hunk as many lines as its head counts, so a file's text never becomes the diff's structure; each file under its names, decoded from git's C-quoting, with git's lines about it as written: a mode, a rename or a copy and its similarity, a binary file), or as raw text when it cannot be drawn (the user's decision of 2026-11-29). **The reader accounts for every line of the patch or reads none of it**: a row beyond what a hunk counts, a backslash line that is not git's "No newline" right after a line (git's is drawn after its line, on its side), a line of no kind, names git's lines of one file disagree on (a binary file's line among them), a quoted name whose bytes are not UTF-8, a binary patch's data, a patch framed with CR LF: the whole patch is plain text, so nothing of it is left out on a card the user approves on (a property test on git's own patches of hostile text and of every kind of change, `lib/patch.git.test.tsx`); a running command: "running for 2 min" ("less than a minute" under one), counted on the page's one minute clock (the manager's decision D: no seconds timer); one whose turn ended without its end: "its end was not reported" |
+  | `tool` | **Two rows in time order, its start and its result, each where its record lies**; the live text of a reply being written is kept, shown at the newest (the user, 2026-12-12: «a（两行，保留逐字显示）», after seeing both; it replaces the mock of 2026-12-02 with one box per tool). The start shows its kind (command, file, MCP, web, other), title and input (a command line as the harness gives it; any input that is not a text as its JSON text). **The manager's reading** is that a file change's diff supplied at the start stays on the start row while there is no result, even while awaiting approval or after an interruption. Once the result arrives, only its row shows the diff, using its own patch if supplied and the start's otherwise. The result gives its title, exit code or “completed”, and the output folded to 12 lines with "show all", as it streams until its end gives it whole (an output that is not a text as its JSON text); a file change's diff read by the page's own reader (`lib/patch.ts`, as the code view's: cut at line feeds alone, each hunk as many lines as its head counts, so a file's text never becomes the diff's structure; each file under its names, decoded from git's C-quoting, with git's lines about it as written: a mode, a rename or a copy and its similarity, a binary file), or as raw text when it cannot be drawn (the user's decision of 2026-11-29). **The reader accounts for every line of the patch or reads none of it**: a row beyond what a hunk counts, a backslash line that is not git's "No newline" right after a line (git's is drawn after its line, on its side), a line of no kind, names git's lines of one file disagree on (a binary file's line among them), a quoted name whose bytes are not UTF-8, a binary patch's data, a patch framed with CR LF: the whole patch is plain text, so nothing of it is left out on a card the user approves on (a property test on git's own patches of hostile text and of every kind of change, `lib/patch.git.test.tsx`); at the start of a running command: "running for 2 min" ("less than a minute" under one), counted on the page's one minute clock (the manager's decision D: no seconds timer); one whose turn ended without its end: "its end was not reported". With a result or while catching up the start says “started”. Each row has its own frame. The manager's reading: live input, output and reply text follow the newest record until their own record arrives. Only the turn that ends closes its open tools and keeps its interrupted fragments before its end. If the start died without a turn end, its unfinished tools show no end and its fragments stay before the next start's first row (the manager's reading) |
   | `request`, `settled` | One line: the request's kind and summary, its state, a link to its card in the conversation (**as built, P5**: no link yet, the manager's decision 3) |
   | `turn` | A divider: "turn 7 started" / "turn 7 ended: finished / interrupted (stopped by you)"; with `why` `failed`, "turn 7 ended: failed" (the error stays in its notice row); the usage when given, and "the turn's diff" when given (**as built, P5**: "interrupted" alone; whose stop it was is not drawn, as the line holds only the last stop) |
   | `unusable`, `usable` | "quota used up" / "the harness's sign-in has expired", by the reason; "the harness can be used again" |
@@ -790,7 +790,7 @@ the message's own place are how it shows.
   `file_changed` replaces the list. Each list remembers every fold choice for its lifetime,
   across scrolling and reads of older and newer rows. The key combines the part's name with
   the block's identity. For text, thinking and tools, the identity uses the block kind,
-  generation, turn and item. A standalone row uses its sequence number. Closing or replacing
+  generation, turn and item, and for tools the part (start or result). A standalone row uses its sequence number. Closing or replacing
   the list discards its choices.
   Its reads are their own module, beside the conversation's (the manager's decision 2).
   The list opens at its end and holds it. Whenever its rows or its view change size,
@@ -959,9 +959,9 @@ conversation stays the one that was open.
   caller cannot read, or one of another intent, has a head that says "not here" and nothing
   of it. Then the root (the task made), and the
   replies: the worker's questions, the delivery card, the findings' cards, the gate's card,
-  the approvals' cards. Before the cutover the thread must show the **whole delivery note
-  by default** (the user, 2026-12-13, «a», and perf.md 3.4). **Not built yet.** Today a
-  long note shows only its beginning until the reader presses "show all". A blind review's
+  the approvals' cards. The thread shows the **whole delivery note by default**
+  (the user, 2026-12-13, «a», and perf.md 3.4). A long note reads its own message
+  whole (R14) when drawn, with the same retry as "show all". A blind review's
   head names the worker made for it.
 - **Messages** are real rows: each one the list holds is in the DOM at its real size, with
   no virtual list and no `content-visibility` (the scroller's wrapper sets it on its items;
@@ -1042,7 +1042,7 @@ conversation stays the one that was open.
   seen as such ([delivery.md](delivery.md) section 9: a message the system wrote only shows its state), and the channel is
   not filled with "took effect".
 - **A long message** (over 4 KB): its beginning, at most 12 lines or 1,200 characters, and
-  "show all" (perf.md 3.4).
+  "show all" (perf.md 3.4), except for a delivery note in its thread (above).
 - **System messages** are cards (section 8). A notice of a record whose one place is
   elsewhere is one line with a link: "feat/offline-core asks to merge a91e3b4 → merges".
 - **New messages** arrive at the bottom; at the bottom the list follows. **While the list
@@ -1084,6 +1084,10 @@ conversation stays the one that was open.
   held while the service cannot be reached ("not sent yet") or refused (its refusal) offers
   the same two acts: send again, remove. An unsent post does not survive a reload; the
   browser's leave warning asks first (section 11).
+- **A new message in a channel** opens its thread in the right column (the user,
+  2026-12-13). The manager's reading: enter when the post's answer or the list first
+  shows the user's own new message written. Do not enter on a failed send, after the
+  user has left that conversation or started another draft, or for a reply in a thread.
 - **Several messages in a row** (the user's input of 2026-12-02). Sending never waits for
   an earlier message: the box is free again at once, and the user can send the next. Each
   message shows at once at the bottom with its own state line. They are handled **one per
@@ -1112,7 +1116,9 @@ conversation stays the one that was open.
 - **Adding to a message by clicking the place** (the user, 2026-12-02: «能不能做成默认没有chip，
   点击对应的地方追加», then «文件引用太复杂了 代码比如说选中之后可以直接贴到对话里这样？»). **The
   input box starts empty, and nothing is added from what is on screen.** The user adds by
-  clicking the thing itself, **in the code view only**, where nothing else names lines:
+  clicking the thing itself, **in the code view only**, where nothing else names lines.
+  It goes to the box open in the right column at that moment, the thread's when a thread
+  is open, the channel's when the channel is open (the user, 2026-12-13).
 
   | Where | "Add to message" puts into the box | After that |
   |---|---|---|
@@ -1155,7 +1161,7 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
 | An approval | An approval `pending` of any kind (command, file, permissions, question, denied): the agent, the task's name, since when; a denied card leaves by itself when the sidecar settles it at its limit ("not approved in time") | `approval` (the pending index) | Its thread at the card |
 | A message to you | A message that @s the user, unread: first line, author, place; "mark read". **This includes the notice that something you sent did not get through** (7.1): it is a message to you like any other | Chat's unread list (section 14.1) | Its place at the message |
 | A machine cut off | A machine cut off for more than 2 minutes with agents not closed: its name, "cut off since 14:02" (the time it was last heard), how many of its agents are not closed. workriver cannot know why and says nothing of it | The machines' connection and when each was last heard (section 14.1). Decided by the user 2026-12-09: nothing of a machine being cut off is built before N5; it is built with the connection record in N5. | The machine's card (6.2) |
-| A sign-in expired | One row per machine and harness while some agent there, not closed, carries `unusable_reason` `sign_in` (a turn of it failed for an expired sign-in): the machine, the harness, since when (the earliest), how many agents carry it. **No control**: the user authenticates on that machine. The row leaves when no agent there carries the fact; each agent's is ended by its own sidecar ([runtime.md](runtime.md) section 6) | Agents not closed with `unusable_reason` `sign_in`, by machine and harness (section 14.1) | The machine's card (6.2) |
+| A sign-in expired | One row per machine and harness while some agent there, not closed, carries `unusable_reason` `sign_in` (for Claude this includes a missing login before model output): the machine, the harness, since when (the earliest), how many agents carry it. **No control**: the user authenticates on that machine. The row leaves when no agent there carries the fact; each agent's is ended by its own sidecar ([runtime.md](runtime.md) section 6) | Agents not closed with `unusable_reason` `sign_in`, by machine and harness (section 14.1) | The machine's card (6.2) |
 
 - **Only the open projects' things are rows** (decided by the user 2026-12-09): a gate of an
   intent under way in an open project, an approval of a manager of an open project or of an
@@ -1173,8 +1179,10 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
   so after the user signs in again the agent goes on with that message by itself. With
   nothing waiting it goes on when a message reaches it; it gets no idle reminder while
   the fact is on its row. The row stays while an agent there carries the fact, so also for one with nothing
-  waiting, until a message reaches it and the model gives its first output for it. Whether a harness picks up the new authentication
-  without a restart has not been measured.
+  waiting, until a message reaches it and the model gives its first output for it. Claude sets this mark only before model output.
+  Both measured versions took a replacement login in place against a fixture
+  ([sidecar.md](sidecar.md) 5B.4). Quota keeps the message of [chat.md](chat.md)
+  section 7. A separate quota row awaits the user.
 - **Nothing else is a row.** What only the user can resolve and is none of the five is
   shown where its object is, by section 3.2: a manager stopped after a failed launch, on
   its project's line on the left and on its own line; an agent whose close cannot complete
@@ -1249,7 +1257,7 @@ through is read when it is seen, as any message to the user (7.1); "mark read" i
 | Record | The card |
 |---|---|
 | A task made (a thread's root) | "i14#12 implement: <title>" and "assigned to worker-3" or "not assigned"; the facts are in the thread's head |
-| A task's delivery | "i14#12 delivered by worker-3", the note and, for a review, the commit and the findings' count. Today a long note shows its beginning and "show all" even in the thread. Showing it whole by default in the thread is due before the cutover and not built yet. |
+| A task's delivery | "i14#12 delivered by worker-3", the note (whole by default in the thread, 7.1) and, for a review, the commit and the findings' count. |
 | A finding | Its level, text, state, the teamlead's decision |
 | A line's handoff, the team's handoff | The handoff text, its beginning, "show all" |
 | A merge request, its result | One line with a link to the project's merges (section 6.1) |
@@ -1289,9 +1297,22 @@ still answerable.
   (not the agent's working directory): Codex's command, permissions request and denied
   command carry it; a file approval, a question and every Claude request carry none and
   show none. **The command and its cwd are drawn whole**: broken anywhere, never a box that
-  scrolls sideways (a run with no space is no exception), and through the strict form of
-  `visible` (`visibleStrict`: no emoji exception, every joiner and presentation selector
-  shown), as a tool's input, an option's terms and the whole request are; the reason when given; "show the whole
+  scrolls sideways (a run with no space is no exception). **On approval cards only**, the
+  command, its working directory and file paths (including each name above a diff) mark
+  every character outside ASCII (the user, 2026-12-13, «a»). A visible run has a light
+  background and its code points on hover. An invisible or direction-changing character
+  is a red label such as `[U+200B]`, even in emoji. The manager's reading: a combining
+  mark without a visible base in the highlighted run (for example, after an ASCII
+  letter) has the same red label. Each run and label is isolated for direction so
+  the text around it stays in order. One line explains the marks when
+  present. Copy gives the original. The manager's reading: each copy button's
+  accessible name says what it copies, naming the path or option when there are several.
+  Nothing is blocked. The diff body stays as in 5.3.
+  The manager reads the user's rule for commands and paths to include the permissions
+  summary and each option's terms. Both show the same marks and count toward the
+  card's one line, even when a command or path appears only in the terms.
+  A tool's JSON input and the whole request use `visibleStrict`
+  (no emoji exception). The reason when given; "show the whole
   request" (R11, as text, from the data service; "not arrived yet" until the output row
   that holds it has come, [services.md](services.md) 8.1). **A file's diff is never
   guessed**: R11 answers a file request with its item's `tool` row (by R13, the output's
@@ -1306,7 +1327,8 @@ still answerable.
   workriver's ids (accept, accept for this session, decline, cancel, amend the exec policy,
   allow this host from now on, deny this host from now on, grant for this turn, grant for
   this session, deny; sidecar.md 5.5: an id says what its payload does); an
-  `other:<n>` with the harness's own label. **An option the page does not understand** (an
+  `other:<n>` with the harness's own label. **No main button** (the user, 2026-12-13,
+  «a»): all the options are drawn alike and Enter chooses none. **An option the page does not understand** (an
   `other:<n>`, or an id not in the list above) **is enabled**: it is drawn with the
   harness's own label (or its id) and its terms as they came, and can be chosen, as when the
   harness is used directly (the user, 2026-12-13, «b», against the manager's rule of
@@ -1572,10 +1594,11 @@ not designs of this file.
 
 | Call | R-row | Returns | Bound | Served by |
 |---|---|---|---|---|
-| `GET /api/session` | — | The account signed in, the version | — | The page service's sign-in (21.2 rule 2) |
+| `GET /api/session` | — | The account name, user flag, machine and version | — | The page service's sign-in (21.2 rule 2) |
 | `GET /api/projects` | R1, R15 | Level one: open projects with their manager's line, their count of intents under way and their needs-you count. **As built (P7)**: `manager_agent` (R12, as `agents/{id}` has it: the project's own `manager` is its model) and `ended` beside `under_way`; archived count; whether a harness's sign-in on a machine has expired (the footer's words, section 4: `signed_out_machines`, how many machines); `older`, the proof shown on every view while work is paused (machines.md 7.3), otherwise null; a machine cut off not before N5 (decided by the user 2026-12-09) | All open projects | `projects`; the needs-you count from the gates' and approvals' indexes (a manager's approval, which has no intent, for its project) and the unread index of `message` (chat.md 3.3), per project: **requirement**, a count by project (19, item 11) |
 | `GET /api/projects/{id}/sidebar` | R1, R15 | Level two: one project's intents under way (draft, delegated) in rank order: name, title, size, machine and its connection, README 5.2's state, needs-you count; ended count; the other projects' needs-you count for "← 所有项目" | Whole | `intent(project_id, rank)`; unread from the unread index of `message` (chat.md 3.3) |
 | `GET /api/projects/{id}/intents?state=ended` | R4 | Ended intents | Whole | `intent` |
+| `GET /api/projects/{id}/intents?state=under_way` | R4 | Intents under way (draft, delegated) in rank order, without needs-you numbers: the agents' `intent list` ([agents-cli.md](agents-cli.md) 2.3); the page reads the sidebar | Whole | `intent` |
 | `GET /api/projects/{id}` | R2, R2a | The project, its repositories. **As built (P7)**: and `manager`, its manager's line (R12: an R2 reader reads its project's agents) | — | `projects`, `agents` |
 | `GET /api/projects/{id}/todos` | R21 | The `open` to-dos in rank order: title, text, size, `added_by`, when; the count of `archived` ones | Whole | `todo(project_id, rank)` where `open` |
 | `GET /api/projects/{id}/todos?state=archived` | R21 (decision 135) | The `archived` to-dos, newest first, each with when it was archived | Whole | `todo(project_id, state, updated_at)` (data.md 6.1) |
@@ -1599,7 +1622,7 @@ not designs of this file.
 | `GET /api/agents/{id}` | R12 | One line, as above | — | As above |
 | `GET /api/agents/{id}/output?before=\|after=&limit=&raw=`, `…?row=<seq>` | R13 | A page of output rows and the position read up to (the file and its `seq`, [services.md](services.md) 8.1); `raw` on request. **As built (A4)**: rule 4's one protocol, as a conversation's: no position is the last rows; `older`, `newer` and `upto` are positions the service gave (tagged; the file and `seq` inside, the reader works nothing out of them), `older` and `newer` only when more remains that way, `upto` always; `limit=` as every list's; `file_changed` when the position named another file than the present one; a row too large for a page is `large`, its header and the sizes of its body and its frame, one that cannot be read is `unreadable`. One row's frame is asked by the `seq` its item carries (`row=`, the row with its frame; none there is `output.no_row`); a row whose body and frame together are over the bound is answered there too as `large`, its header and sizes, and no bytes of it: the user deferred opening these rows on 2026-12-16. No file yet is an empty page; the file the agent comes to have is read from its start. Only `raw=1` and `row=` open the regular file on this machine. Ordinary pages always read the data service’s copy. Pages include `stopped` only while there is a reason (5.3) | 500 rows or 4 MiB | The rows: the data service's output file. `raw`: the agent's machine, while it can be reached, else "the machine is cut off" ([services.md](services.md) 6.4) |
 | `GET /api/agents/{id}/processes` | R19 | Its live processes, when its output view opens. **As built (A4)**: `items` (each entry whole, as a sweep takes it), `complete` (whether the read found no failure for this agent or of unknown ownership) and, for the user alone, `incomplete` (the failures for this agent, line by line) | One agent | The agent's machine, while it can be reached ([services.md](services.md) 6.4) |
-| `GET /api/lines/{id}/diff?commit=` | R17 | The line's change against its base, or one commit's, in its repository: changed files and their diffs; the line's commits. **As built (A5a)**: `from` (where the branch meets its base: `base...head`, where **the base is the line's base or its upstream, whichever the branch forked from**, so the commits a stale local base lacks of its upstream are the base's, not the line's; a line with no base is against its repository's `HEAD`), `to` (the branch's tip), `commit` when asked (a full id), `commits` (`from..to`, first parent, newest first, the newest 200; `more_commits` says older ones are not listed; any of the line's commits can be asked for, however old: its range decides, read as a stream), `paths` (the reading's changed files, in its order, `{path, status}`, from the first as many as make 1,000 rows of the tree (a file and each folder it opens a row each: the tree is drawn whole, and 1,000 rows took 31 ms to build and lay out in Chromium, 100 ms in WebKit, 10 cores at load 158), and `more_paths`, how many after them are not listed, which the tree says ("N more files not listed"); the code view's tree is whole from the first page up to that bound, its texts come by pages, a file not listed in the tree still in the list of every file; the list is the one the window is cut from, no git call more), `reading` (the first page's: a position naming the reading's two commits, for a file read whole in it), **`commits`, `more_commits`, `paths`, `more_paths` and `reading` on the first page only: a page read on from a position (`after=`) gives its files alone** (P4), `files` as `{ items, next }`, **each file with git's own patch of it** (`patch`: its `diff --git` head, its extended heads (modes, index, `Binary files … differ`), its hunks, `\ No newline at end of file` as git writes it; one `git diff-tree -p` for the page's files (two when the page holds a file and files under its name), no renames found, no external diff or text conversion, each name a literal pathspec (`:(literal)`) and what the reading holds under it excluded by the folders and files right under it, a path under another asked one asked in the second call (a pathspec names a folder's files too, and git's exclusion wins over a name asked: a file deleted and a folder of its name added; 4,000 files of long names under one name, each excluded by its own name, made an argument list over the system's bound; `f/` is not used, it names a submodule `f` too), so git writes exactly the files asked, names never read back out of the patch) and `add`/`del` counted in its hunks (what is shown is what is counted; no line diff runs anywhere else; the page reads the patch with its own reader, `lib/patch.ts`: cut at line feeds alone, a CR a character of its line, each hunk exactly the lines its head counts, each by its first character, an empty one a blank context line, so nothing a file holds becomes the patch's structure; diff2html's `parse()` was turned down: it makes every CR a line break and deletes git's "No newline" words anywhere before it reads), or `omitted` (no patch, no counts) when a side is over the size limit of a text (512 KiB), its patch is not UTF-8 (a patch is shown as it is or not at all) or its path is not, or an entry's under it (it is shown with the bytes it cannot read replaced, and so never named to git again, nor left out by name); a commit's own change is against its first parent, a root commit's as git reads a root. A file moved is its old path deleted and its new one added. A type change (a file made a symlink or a submodule, or back: git's `T`) is git's two sections for its one entry, the old kind deleted and the new added (how many is known from the entry's two modes before git runs); the page draws both, each with git's line of its mode, and no lines between. A commit that is not of the line's range is not here (`diff.not_in_line`); a `commit=` that is not a full id is `http.bad_commit`; a line with no repository and branch has none (`diff.no_code`); while the machine that holds the checkout is cut off it is not read ("the machine is cut off"); a branch that never meets its base, `diff.no_base`; if Git rejects `--no-lazy-fetch`, every page, one commit and a file read whole give `diff.git_too_old` (422, `found` from `git --version`, `required` `2.45`, [machines.md](machines.md) section 4). Otherwise what git cannot read there, an object a change names that the repository lacks included, is `diff.unreadable`, in the service's words (git's go to the log). Git reads in the repository's place and nowhere above it (bound to the place: its own `.git`, or the place itself when bare; anything else is no repository), objects as they are (replacement refs off), and a stored branch or base reaches git only as the commit id it resolves to, the name used for nothing after | Paged by file in one snapshot: at most 50 files a page whose texts, which git compares, are at most 4 MiB together (one file at least), each blob's size asked before git reads it, a side over 512 KiB not read at all; so a page's patch is at most about its texts' bytes and a byte a line. The files are listed first without texts. What is counted is what is returned. A position carries `from`, `to` and how many files were given, so going on reads the same list however the branch moved | The machine that holds the checkout, while it can be reached ([services.md](services.md) 6.4). **Requirement**: the commits' list of a line |
+| `GET /api/lines/{id}/diff?commit=` | R17 | The line's change against its base, or one commit's, in its repository: changed files and their diffs; the line's commits. **As built (A5a)**: `from` (where the branch meets its base: `base...head`, where **the base is the line's base or its upstream, whichever the branch forked from**, so the commits a stale local base lacks of its upstream are the base's, not the line's; a line with no base is against its repository's `HEAD`), `to` (the branch's tip), `commit` when asked (a full id, 40 or 64 lowercase hex digits), `commits` (`from..to`, first parent, newest first, the newest 200; `more_commits` says older ones are not listed; any of the line's commits can be asked for, however old: its range decides, read as a stream), `paths` (the reading's changed files, in its order, `{path, status}`, from the first as many as make 1,000 rows of the tree (a file and each folder it opens a row each: the tree is drawn whole, and 1,000 rows took 31 ms to build and lay out in Chromium, 100 ms in WebKit, 10 cores at load 158), and `more_paths`, how many after them are not listed, which the tree says ("N more files not listed"); the code view's tree is whole from the first page up to that bound, its texts come by pages, a file not listed in the tree still in the list of every file; the list is the one the window is cut from, no git call more), `reading` (the first page's: a position naming the reading's two commits, for a file read whole in it), **`commits`, `more_commits`, `paths`, `more_paths` and `reading` on the first page only: a page read on from a position (`after=`) gives its files alone** (P4), `files` as `{ items, next }`, **each file with git's own patch of it** (`patch`: its `diff --git` head, its extended heads (modes, index, `Binary files … differ`), its hunks, `\ No newline at end of file` as git writes it; one `git diff-tree -p` for the page's files (two when the page holds a file and files under its name), no renames found, no external diff or text conversion, each name a literal pathspec (`:(literal)`) and what the reading holds under it excluded by the folders and files right under it, a path under another asked one asked in the second call (a pathspec names a folder's files too, and git's exclusion wins over a name asked: a file deleted and a folder of its name added; 4,000 files of long names under one name, each excluded by its own name, made an argument list over the system's bound; `f/` is not used, it names a submodule `f` too), so git writes exactly the files asked, names never read back out of the patch) and `add`/`del` counted in its hunks (what is shown is what is counted; no line diff runs anywhere else; the page reads the patch with its own reader, `lib/patch.ts`: cut at line feeds alone, a CR a character of its line, each hunk exactly the lines its head counts, each by its first character, an empty one a blank context line, so nothing a file holds becomes the patch's structure; diff2html's `parse()` was turned down: it makes every CR a line break and deletes git's "No newline" words anywhere before it reads), or `omitted` (no patch, no counts) when a side is over the size limit of a text (512 KiB), its patch is not UTF-8 (a patch is shown as it is or not at all) or its path is not, or an entry's under it (it is shown with the bytes it cannot read replaced, and so never named to git again, nor left out by name); a commit's own change is against its first parent, a root commit's as git reads a root. A file moved is its old path deleted and its new one added. A type change (a file made a symlink or a submodule, or back: git's `T`) is git's two sections for its one entry, the old kind deleted and the new added (how many is known from the entry's two modes before git runs); the page draws both, each with git's line of its mode, and no lines between. A commit that is not of the line's range is not here (`diff.not_in_line`); a `commit=` that is not a full id is `http.bad_commit`; a line with no repository and branch has none (`diff.no_code`); while the machine that holds the checkout is cut off it is not read ("the machine is cut off"); a branch that never meets its base, `diff.no_base`; if Git rejects `--no-lazy-fetch`, every page, one commit and a file read whole give `diff.git_too_old` (422, `found` from `git --version`, `required` `2.45`, [machines.md](machines.md) section 4). Otherwise what git cannot read there, an object a change names that the repository lacks included, is `diff.unreadable`, in the service's words (git's go to the log). Git reads in the repository's place and nowhere above it (bound to the place: its own `.git`, or the place itself when bare; anything else is no repository), objects as they are (replacement refs off), and a stored branch or base reaches git only as the commit id it resolves to, the name used for nothing after | Paged by file in one snapshot: at most 50 files a page whose texts, which git compares, are at most 4 MiB together (one file at least), each blob's size asked before git reads it, a side over 512 KiB not read at all; so a page's patch is at most about its texts' bytes and a byte a line. The files are listed first without texts. What is counted is what is returned. A position carries `from`, `to` and how many files were given, so going on reads the same list however the branch moved | The machine that holds the checkout, while it can be reached ([services.md](services.md) 6.4). **Requirement**: the commits' list of a line |
 | `GET /api/lines/{id}/whole?commit=&reading=&path=` | R17, as the diff | One changed file of a reading, shown whole or between its hunks (5.2's "show" and "whole file"): `from`, `to` (the reading's, from `reading`: a branch that moved since changes nothing), `commit` when asked, `file`: the file as a page's file is, with **git's patch of it in which every line is context** (`git diff-tree -p -U<n>` for the one path, n the larger side's size in bytes and one, never fewer than its lines: one hunk of the whole file, its changes marked as in its patch, counted the same), or `omitted` over the size limit of a text. A path that is not one of the reading's changed files is not read (`diff.not_changed`), the file found among the names that are git's bytes as they are (a name not UTF-8, shown with its bytes replaced, may read as another file's, and is never asked by: its file has no patch to show more of); no `reading` is `http.no_reading`, one of another reading or commit `position.invalid` | Three git calls (four with `commit=`: first whether the commit is of the line's range, `rev-list`), bounded before git runs: the reading's entries (to find the file among them, by its place), the sides' sizes, then the one file's patch; a side over 512 KiB is not read; the patch is at most about the file's bytes twice and a byte a line. Asked once per file, when the user first shows more of it | As the diff |
 | `GET /api/attachments/{id}` | R16 | **As built (A5b)**: the bytes, with the row's `mime` as `Content-Type`, its size as `Content-Length`, `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`; `Cache-Control: private, no-cache` and `ETag` the bytes' SHA-256, quoted (P2b: the browser's own cache keeps what the page read, no cache of the page's own, but never uses it without asking; a read whose `If-None-Match` names the tag is answered `304` with no body, **only after the reader's right was checked** as for the bytes, so a session that ended or a right that went gets no bytes and no `304`); no name (the page has the row from the message's page, and makes a download from the bytes and the row's name: it fetches with its credential, so it never opens the route as a link). The row's message is read through the caller's chat scope first (R14), and a message the caller may not read refuses as that read does; an id of no row is not here (`files.not_here`). **For P2b**: the route never runs a stored file with the page's session (no credential the browser sends by itself), so the page, which fetches the bytes with its token and holds them, keeps them from running: a `blob:` URL has the page's origin and none of the route's headers. A picture is shown only in `<img>` (an SVG there runs nothing), **and its URL is let go as soon as the image has loaded or failed** (the picture stays drawn): a URL of the stored type that lived on could be opened by the browser itself ("open image in a new tab") as a document of the page's origin, an SVG's script with the user's session. The rule for every blob, a `Content-Security-Policy` on the page itself, is the service's; the text kinds are shown as text the page renders itself; anything opened or downloaded is a blob of type `application/octet-stream` with `download`; never a document from a blob of the stored type | — | The data service ([services.md](services.md) 6.4, U22) |
 | `GET /api/machines` | R3 | Machines, versions, connection (cut off since when), harness rows, quota, and per harness the agents whose sign-in expired (`unusable_reason` `sign_in`), since when. **As built (P7)**: `sign_in` only in the user's answer (R1's, as `needs`), read in one statement over every machine; a write's receipt reads only its machine's | Whole | `projects`, `agents` |
@@ -1941,16 +1964,25 @@ approval through the thread is what it gets by asking for the approval, nothing.
 holds a session of the page; a session is got with the account's password and no other
 way.** The user has no token.
 
-- **Where it lives**: the page service holds the form, the check of the password and the
-  session, through a ready-made library (which one: [services.md](services.md) 12). The
-  account is one row of the main file, its name and the password's hash, made by the
-  library; `workriver account password`, run by the user logged in to the always-on
-  machine, makes it and sets its password, through the data service.
+- **Where it lives**. The page service checks the account name and password
+  with RustCrypto argon2 and keeps its own sessions ([services.md](services.md) 4.2).
+  The terminal command sets the password through the data service.
+- **The form**. At `/sign-in` show “Account name”, “Password” and “Sign in” with
+  labels, keyboard submission and `username` and `current-password` autocomplete.
+  Show the setup command. Only the script sends the two values, once as JSON to
+  `POST /api/sign-in`. The form has no action and the shell forbids native submission.
+  Keep the name and clear the password immediately. On a refusal focus the password.
+  The same message covers a missing account, wrong name and wrong password.
+  A network, service or storage failure has its own message. On success keep the
+  returned token in this origin's local storage and open the home view.
 - **A session** is a row of the main file. It ends after 30 days without use, at a
   sign-out, and when the password changes. A restart ends none. **A session's end ends its
   streams**, and standing is read in the unit that acts: a request whose session ended
   before its write is refused. A stream is registered first and its session read live
   after, in one step, so a stream and its session's end cannot miss each other.
+  Before each pending notice and at each 15-second keepalive the service reads the
+  session again without renewing it. An idle stream ends by the next check. A read
+  failure ends the stream too. A request from another tab can keep the session live.
 - **The command line carries nothing of the user's**, on any machine. Everything only the
   user may do is done on the page.
 - **Not signed in**: every route but the public ones answers "not authenticated", and the
@@ -1958,7 +1990,7 @@ way.** The user has no token.
   ([client.md](client.md)): the page knows nothing of it.
 - **How the session travels** between a browser and the page service: **the credential
   is carried in a request header the page's script sets, and the browser does not send it
-  on its own**. The sign-in library is chosen for that ([services.md](services.md) 12).
+  on its own**.
   The adversary is another site open in the user's browser, or a program on another local
   port. No address ever carries it.
 
@@ -2139,20 +2171,16 @@ half would be copied and drift for weeks); rewriting in place (the old page's te
 the old binary's page would break on `next` before the cutover removes them).
 
 **What is kept imports nothing of the old page.** A kept folder may import kept folders
-only. Two do not hold that today: `session/Session.tsx` reads `MOCK` from
-`workspace/source` and, when it is set, is signed in without asking the service; and
-`content/Chips.tsx` reads `planning/` and `commands/`. P1's first commit turns both
-around: the session's source and the chips' lookups are given by the caller, the old
-`App` gives its present ones (its mock included), the new entry gives `/api/session` and
-nothing else. So "no mock mode" (decision 141) is a property of the new entry's module
-graph, tested there, and deleting the old folders breaks no build.
+only. The old session component and its mock login stay with the old entry.
+The new page uses its own form and API. The caller supplies the chips' lookups.
+The new entry's module graph is tested for the absence of mock mode (decision 141).
 
 **Reused, adapted, dropped**: section 2's table stands. What it does not say:
 
 | | |
 |---|---|
 | As is | `ui/`, `lib/`, `theme.ts`, `index.css`'s tokens, `attachments/`, `content/diagram/`, `agents/Mark.tsx`, `attention/{sound,notice}.ts`, `machines/format.tsx`, `api/http.ts` and the load log |
-| Adapted | `session/` and `content/Chips` (above); `content/{Markdown,Prose}` (the chips of 3.4; the bare URL, below), `work/{Nodes,layout,Findings,GateForm}` → `intents/` and `chat/cards/`, `agents/Agents.tsx`, `machines/{Machines,Settings}`, `attention/NeedsBar` |
+| Adapted | `content/Chips` (above); `content/{Markdown,Prose}` (the chips of 3.4; the bare URL, below), `work/{Nodes,layout,Findings,GateForm}` → `intents/` and `chat/cards/`, `agents/Agents.tsx`, `machines/{Machines,Settings}`, `attention/NeedsBar` |
 | Dropped at the cutover | Section 2's list, and `mock/`, `api/{actions,terminal,session}.ts`'s old calls, `app/App.tsx`, every `select.ts` over the old whole-state snapshot, and the old `code/` whole (P4 wrote `src/next/code/` anew: the old one reads the old page and draws diff2html's HTML). `@xterm/xterm` leaves this package: it is the client's ([client.md](client.md)) |
 | New dependencies | `react-virtuoso` 4.18.24 (MIT; chat.md 9; for the agent's output, the left column and the code view's diff list; as published, with no patch: the user's decision of 2026-12-13, which accepts that the output may move some pixels when an older page is put above); `@shadcn/react` 0.3.1 (MIT, no dependencies, its message scroller 20 KB minified, 6.4 KB gzip; chat.md 9; the conversation's list scrolls with it, the user's decision of 2026-12-13; its registry wrapper `ui/primitives/message-scroller.tsx` as shadcn adds it, less its button (unused; its texts were literals, not the dictionaries'), with the items' `content-visibility: auto` turned off where the list draws them: with it a jump to an old message ended out of view in Chromium, and the way back down read a page twice); `linkify-it` 6.1.0 (MIT, +4.4 KB gzip; decision 147); `eventsource-parser` (MIT; the stream is read by `fetch` with the session's request header (21.2 rule 2), since the browser's `EventSource` sets no header); `@playwright/test` (Apache-2.0, development only). **`package.json` and the lock file have one writer at a time**: P1's first commit adds them; P0's result, if it is another layout library, is added by P3 |
 
@@ -2222,8 +2250,9 @@ a write, a delivery or an effect**, and no acceptance here counts it as that.
 
 ### 21.6 The client's slices
 
-[client.md](client.md) has the rules; the client is `frontend/desktop/`, its own Cargo
-workspace. C1 makes its manifest, its Tauri configuration and its entry, and C2 comes
+The user chose the browser alone at cutover. The client in `frontend/desktop/` is
+written anew after the cutover ([client.md](client.md)) and stays out of the tree until
+then. C1 makes its manifest, its Tauri configuration and its entry, and C2 comes
 after it: the two are never built beside each other.
 
 | # | Builds | Written from · merges after | Size |
@@ -2362,11 +2391,9 @@ only (153).
 - **The page**: "copy" on every code block (P2b, in `content/Markdown`); the gate's card
   as section 8.2 has it (P6). Nothing new in the service: the gate is the existing one,
   it is under "needs you", and what depends on it waits.
-- **The agents' guide**: the recipe for a gate (today `skills/workriver-howto/references/decisions/gates-chores.md`,
-  and the guide the new command line embeds at the cutover) says: what only the user can
-  run is asked by **opening a gate for the user**, the command in a code block with full
-  paths, never by only naming the user in a message. Written by the slice that writes the
-  new guides, the cutover's; N4 writes no guide.
+- **The agents' guide**: the manager kept decision 150 in `workriver guide plan`.
+  For a command only the user can run, the agent opens a gate with the command in a
+  code block with full paths. Naming the user in a message does not open a gate.
 - **Not confirmed in detail** (the manager's reading): that the gate's text carries the
   command, and that the user decides the gate after running it.
 

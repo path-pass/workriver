@@ -144,11 +144,11 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + DeliveryStore + Ch
         Ok(false)
     }
 
-    fn texts(&self, view: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<(MessageId, String)>, Fault> {
+    fn texts(&self, view: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<(MessageId, (String, bool))>, Fault> {
         let mut out = Vec::new();
         for batch in messages.chunks(workriver_chat::MOST_PER_PAGE as usize) {
             match self.chat.beginnings(view, scope, batch) {
-                Ok(got) => out.extend(got.into_iter().map(|m| (m.id, m.text))),
+                Ok(got) => out.extend(got.into_iter().map(|m| (m.id, (m.text, m.long)))),
                 Err(workriver_chat::Error::Refused(r)) => return Err(Fault::new(FaultKind::Refused, r.to_string())),
                 Err(workriver_chat::Error::Fault(f)) => return Err(f),
             }
@@ -682,7 +682,7 @@ pub fn claim_worker<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineI
         let list = if installed.is_empty() { "none".to_string() } else { installed.join(", ") };
         return Err(Error::Invalid(format!("{row}: harness {} is not installed on this machine; installed: {list}", new.harness).into()));
     }
-    if b.named(O, view, project, Some(intent), &new.name)?.is_some() {
+    if b.name_taken(O, view, intent, &new.name)? {
         return Err(Error::Invalid(format!("{row}: the name {} is taken in intent {intent}", new.name).into()));
     }
     let dir = new.dir.clone().unwrap_or_else(|| projects::project_dir(data, project).display().to_string());
@@ -741,7 +741,7 @@ impl<B: AgentsStore + WorkStore + ProjectsStore + AccessStore> access::Facts<B> 
     }
 
     fn live_token(&self, view: &B::View<'_>, secret: &str) -> Result<bool, Fault> {
-        access::live_token(self.b, view, secret)
+        access::live_token::<B>(view, secret)
     }
 }
 
@@ -1280,6 +1280,23 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             frame => Event::Frame { conn, frame },
         };
         Ok((agent, event))
+    }
+
+    fn restarted(&self, unit: &mut B::Unit<'_>, a: &Agent) -> Result<(), Error> {
+        let view = B::view(unit);
+        let place = match &a.scope {
+            RoleScope::Teamlead(i) => Place::main(Channel::Intent(i.clone())),
+            RoleScope::Worker(i) if a.blind.is_none() => {
+                let channel = Channel::Intent(i.clone());
+                match work::held_by(self.b, view, &a.id)?.into_iter().min_by_key(|t| t.state != work::TaskState::Doing) {
+                    Some(t) => Place::thread(channel, t.thread_root),
+                    None => Place::main(channel),
+                }
+            }
+            _ => notice_place(self.b, view, a)?,
+        };
+        self.post(unit, &place, Recipient::Agent(a.id.clone()),
+            "You were restarted: run `workriver brief`. workriver tried to end what your previous start left running: check what is still running and start again what you need.", a)
     }
 
     /// A kept refusal goes to the sender itself, even after a close.

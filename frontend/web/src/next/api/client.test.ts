@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Stop } from './build'
 import { client, SessionMoved, SignedOut, type Deps } from './client'
-import { exchange, TOKEN_KEY } from './session'
+import { signIn, TOKEN_KEY } from './session'
 import { connect, type StreamDeps } from './stream'
 
 const tick = () => new Promise(r => setTimeout(r, 0))
@@ -15,8 +15,6 @@ function rig(first: string | null, build = 'dev') {
   const sent: { path: string; method: string; token: string | null }[] = []
   const waiting: ((r: Response) => void)[] = []
   const d: Deps = {
-    location: { hash: '', pathname: '/', search: '' },
-    replace: () => {},
     storage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: k => void store.delete(k) },
     navigate: p => void nav.push(p),
     build,
@@ -34,7 +32,7 @@ function rig(first: string | null, build = 'dev') {
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
 
 describe('a 401 acts only on the session it was sent with (page.md 21.2 rule 2)', () => {
-  it('a late 401 of an older session leaves the newer one, and a read goes on under it', async () => {
+  it('late_401_preserves_new_login', async () => {
     const t = rig('old fixture')
     const read = t.c.get<{ ok: boolean }>('/api/projects')
     t.store.set(TOKEN_KEY, 'new fixture')
@@ -190,20 +188,18 @@ describe('one build (wire.md 3): an answer of another build stops the page; it n
     expect(t.stop.stopped).toBe(false)
   })
 
-  it("a sign-in answered by another build stops the page and keeps the session it gave: the code is spent", async () => {
+  it("other_build_keeps_login_and_stops", async () => {
     const store = new Map<string, string>()
     const stop = new Stop()
     const d = {
-      location: { hash: '', pathname: '/', search: '' },
-      replace: () => {},
       storage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) },
       fetch: () => Promise.resolve(of('b2', 200, { token: 'given' })),
     }
-    expect(await exchange(d, 'c'.repeat(64), { build: 'b1', stop })).toEqual({ stopped: true })
+    expect(await signIn(d, { name: 'case', password: 'synthetic fixture phrase' }, { build: 'b1', stop })).toBe('stopped')
     expect(stop.stopped).toBe(true)
     expect(store.get(TOKEN_KEY)).toBe('given')
     const refused = new Stop()
-    expect(await exchange({ ...d, fetch: () => Promise.resolve(of('b2', 403, {})) }, 'c'.repeat(64), { build: 'b1', stop: refused })).toEqual({ stopped: true })
+    expect(await signIn({ ...d, fetch: () => Promise.resolve(of('b2', 403, {})) }, { name: 'case', password: 'synthetic fixture phrase' }, { build: 'b1', stop: refused })).toBe('stopped')
     expect(refused.stopped).toBe(true)
   })
 

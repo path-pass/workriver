@@ -128,13 +128,11 @@ the design only in Chinese, or not at all, is marked [O8].
    in either order. Each reads the file. `serve` registers `case-host` once (services.md 10)
    · the page's address shows the sign-in form (page.md 11) · 10 s · L1 (the two services),
    C3 (the password form).
-3. **User, on a terminal** · `workriver account password`, given `case` and
-   `river-case-2026` (services.md 4.2; O4) · exits 0 · 10 s · C3 · *today*: no password
-   anywhere; sign-in takes a one-time code (`http/session.rs:164`).
+3. **User, on a terminal** · `workriver account password case --data T/data`,
+   typing `river-case-2026` twice (services.md 4.2, O4) · exits 0 · 10 s · C3.
 4. **User** · on the sign-in form types `case` and `river-case-2026` into the account's
    name and password and signs in (page.md 11; [O7]) · middle "Add your first project",
-   right "pick a project" (page.md 11) · 10 s · C3, Z0 · *today*: the page shows only the
-   command `workriver open` (`SignInPage.tsx:38`).
+   right "Pick a project on the left." (page.md 11) · 10 s · C3, Z0.
 5. **User** · the footer's "machines" (page.md 4, "机器" [O8]) · one card, `case-host`.
    No harness is named in a configuration file or registered at start. On that card the
    user opens "add harness" and ticks Claude Code, leaving Codex unticked. The
@@ -234,7 +232,7 @@ O1–O3 and O13 follow the L1 plan the user confirmed on 2026-12-14.
 | O4 | `workriver account password`: how the name is given; services.md 4.2 asks "on that terminal", which a test has only through a pseudo-terminal | A name argument; the test drives it through a pseudo-terminal |
 | O5 | The brief's first line for the manager and the worker; where it prints the project's id, a repository's base and worktrees, a merge request's id and commit (agents-cli.md 6 gives the teamlead's skeleton only) | C2 fixes the four first lines; the script reads them |
 | O6 | What an agent is given for a merge request (its `about` kind's spelling), for a gate answered, and what `task show` prints of a gate's answer (agents-cli.md 5.2 fixes the notices of steps 10 and 19, not these details) | C2 slice 1 fixes the three sentences |
-| O7 | The sign-in form's words (page.md 11: "the account's name and password") | C3 |
+| O7 | The sign-in form's words (page.md 11: "the account's name and password") | “Account name”, “Password”, “Sign in” |
 | O8 | English words the design gives only in Chinese or not at all: "添加项目", "机器", "还没有机器", the intent list's "＋", the row's "⋯", W12's confirmation, and the fields of W1 (none in page.md; data.md 6.1 needs a title and two harnesses) and of W8 | The en dictionary's words today: "Add a project" (Title, Manager, Teamlead, Harness, Model, "Add"), "Machines", "New intent", "Actions of i1", "Delegate…", "Delegate" |
 | O9 | The repository form's words and where a local path's machine is picked | Today's: "Add a repository", "A folder on a machine", "Machine", "Folder" |
 | O10 | No unit names X12 for the product: RX is X1, X2, X17, X3 | It runs already; RX's acceptance includes step 8 |
@@ -245,16 +243,20 @@ O1–O3 and O13 follow the L1 plan the user confirmed on 2026-12-14.
 
 ## 7. Step, unit, state today
 
-**Step 1 passes. Step 2 has both processes up and awaits the password form (C3).**
+**Steps 2–4 reached the first empty project screen.** A local check on a fresh
+directory started both release services, ran the account command on a real
+pseudo-terminal and signed in through Chromium. Only the version response of
+the harness stand-in was provided. No harness was started. Step 5 and the rest
+of the browser case remain unverified here.
 The three-agent restart with the product binary is an internal control. It
 supplies records directly and does not count as step 8 or step 10.
 
 | Step | Unit | Implementation, independent of progress through the case |
 |---|---|---|
 | 1 fixture, configuration | L1 | Section 2 |
-| **2 the product's entries and sign-in form** | **L1, C3** | Both entries built, password form pending |
-| 3 account password | C3 | Not built |
-| 4 sign in | C3, Z0 | Not built (a code) |
+| **2 the product's entries and sign-in form** | **L1, C3** | Both services running and form visible |
+| 3 account password | C3 | Created on the terminal |
+| 4 sign in | C3, Z0 | Signed in through the form |
 | 5 the machine and its harness | L1, O13 | Local row and W33 confirmation built |
 | 6 add a project | page W1 | Built |
 | 7 add the repository | page W3 | Uses the local row |

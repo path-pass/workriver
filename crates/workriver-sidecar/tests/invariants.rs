@@ -217,6 +217,8 @@ struct History {
     bound_with: Vec<String>,
     // What was checked.
     close_read: bool,
+    /// A close by entry, signal or refusal. A broken pipe also ends the harness, without a close.
+    close_begun: bool,
     /// Each entry's kind, as made.
     kinds: HashMap<String, EntryKind>,
     /// The entries ended, with their result.
@@ -352,6 +354,7 @@ impl History {
             refused_here: false,
             bound_with: Vec::new(),
             close_read: false,
+            close_begun: false,
             kinds,
             ended,
             unwritten: HashSet::new(),
@@ -400,6 +403,7 @@ impl History {
     /// Gives the core one input and performs what it returns, one effect after the other, as
     /// the loop does; between two of them the harness may read. Whether a frame was sent.
     fn one(&mut self, i: Input) -> bool {
+        self.close_begun |= matches!(i, Input::Signal | Input::Frame(FromDaemon::Refused { .. }));
         let flush = matches!(i, Input::Timer(Timer::Flush));
         self.word = match &i {
             Input::Written { entry } => Word::Written(entry.clone()),
@@ -1215,7 +1219,10 @@ impl History {
                                 self.violate("once", &format!("{id} begun after it ended"));
                             }
                             match self.kinds.get(id) {
-                                Some(EntryKind::Close) => self.close_read = true,
+                                Some(EntryKind::Close) => {
+                                    self.close_read = true;
+                                    self.close_begun = true;
+                                }
                                 Some(EntryKind::Prompt) => {
                                     // Free (delivery.md section 5): one message at a time.
                                     if let Some(m) = self.message.replace(id.clone())
@@ -1459,9 +1466,8 @@ impl History {
     }
 
     /// Both sides quiet: a compatible daemon comes back and gives what is not ended; then a
-    /// close, on a connection that takes what it is handed; then no entry is begun, what was
-    /// last stated of each delivery of that binding is what the file holds, and every
-    /// request of the harness is settled.
+    /// close, on a connection that takes what it is handed. A confirmed exit leaves no
+    /// entry begun. What was last stated of each delivery of that binding is what the file holds.
     fn finish(&mut self) {
         if self.r.exited.is_none() && self.connected {
             // An exit that waited for the connection completes as it ends.
@@ -1503,14 +1509,14 @@ impl History {
         }
         let conn = rusqlite::Connection::open(&self.r.path).unwrap();
         let begun: Vec<String> = conn.prepare("SELECT id FROM entry WHERE state = 'begun'").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        let rows = all_rows(&self.r);
+        let mine = || rows.iter().filter(|r| r.generation == self.generation);
         if self.unconfirmed {
             // Not known gone: this start's record says so, and says neither closed nor stopped.
-            let all = all_rows(&self.r);
-            let rows = &all[all.iter().rposition(|r| r.kind == "launch").unwrap_or(0)..];
-            if rows.iter().any(|r| r.kind == "closed" || r.kind == "stopped") {
+            if mine().any(|r| r.kind == "closed" || r.kind == "stopped") {
                 self.violate("settled", "an end whose leader is not known gone is recorded closed or stopped");
             }
-            if !rows.iter().any(|r| r.kind == "notice" && r.body["level"] == "warning" && r.body["text"].as_str().is_some_and(|t| t.contains("not confirmed"))) {
+            if !mine().any(|r| r.kind == "notice" && r.body["level"] == "warning" && r.body["text"].as_str().is_some_and(|t| t.contains("not confirmed"))) {
                 self.violate("settled", "an end whose leader is not known gone says nothing of it");
             }
         } else if !begun.is_empty() {
@@ -1528,10 +1534,13 @@ impl History {
                 }
             }
         }
-        let rows = all_rows(&self.r);
-        let settled: HashSet<u64> = rows.iter().filter(|r| r.kind == "settled").filter_map(|r| r.body["request"].as_u64()).collect();
-        if let Some(r) = rows.iter().find(|r| r.generation == self.generation && r.kind == "request" && !settled.contains(&r.seq)) {
-            self.violate("settled", &format!("request {} is still open in a generation that closed", r.seq));
+        // A close settles every request when it begins (6.1 step 2). Without a close,
+        // an unconfirmed exit gives only a warning (6.1.1). The service handles X16.
+        if self.close_begun || !self.unconfirmed {
+            let settled: HashSet<u64> = mine().filter(|r| r.kind == "settled").filter_map(|r| r.body["request"].as_u64()).collect();
+            if let Some(r) = mine().find(|r| r.kind == "request" && !settled.contains(&r.seq)) {
+                self.violate("settled", &format!("request {} is still open after a close began or the harness was confirmed gone", r.seq));
+            }
         }
     }
 
@@ -1654,6 +1663,16 @@ fn a_recorded_pipe_history_replays_every_core_input() {
         .output().unwrap();
     let report = String::from_utf8_lossy(&replay.stdout);
     assert!(replay.status.success() && report.contains("1 passed"), "{report}");
+}
+
+#[test]
+fn an_unconfirmed_exit_without_a_close_leaves_a_request_open() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/__fixtures__/unconfirmed-exit.json");
+    let mut h = History::new(Trace::load(&path));
+    exercise(&mut h);
+    assert!(h.unconfirmed);
+    assert!(!h.close_begun);
+    assert!(!h.holding().is_empty());
 }
 
 #[test]

@@ -1,13 +1,11 @@
-//! The generator's SQL (page.md 21.3, A0; the feature `dev`): its counts of what a run wrote,
-//! checked against the profile, and the reads it takes ids from. Nothing of the product calls
-//! it.
+//! The generator's SQL (page.md 21.3, A0, feature `dev`) counts what a run wrote
+//! and checks it against the profile. Nothing of the product calls it.
 
 use anyhow::bail;
 use workriver_unit::Backend;
 
 use super::Sqlite;
 use crate::dev::seed::Profile;
-use crate::ids::MachineId;
 
 /// The messages of the receipts' kind (the generator's `Gen::receipts`) and the notices of their ends are
 /// beside the profile's messages: a message whose row ended so, and the notice whose record
@@ -24,25 +22,9 @@ pub const NOT_AN_INPUT: &str = "record_kind IS NOT 'approval' AND coalesce(recor
 /// The posts of the attachments' kind (`dev/seed/attachments.rs`) are beside the profile's messages.
 pub const NOT_WITH_FILES: &str = "id NOT IN (SELECT message_id FROM attachment)";
 
-/// The first intent under way on machine `me` (by id): its project and its id.
-pub fn first_delegated(b: &Sqlite, me: &MachineId) -> Result<(String, String), workriver_unit::Fault> {
-    b.read(|v| -> Result<(String, String), workriver_unit::Fault> {
-        v.conn().query_row("SELECT project_id, id FROM intent WHERE state = 'delegated' AND machine_id = ?1 ORDER BY id LIMIT 1", [me.as_str()], |r| Ok((r.get(0)?, r.get(1)?))).map_err(crate::store::fault)
-    })
-}
-
 /// How many messages the store holds.
 pub fn messages(b: &Sqlite) -> Result<i64, workriver_unit::Fault> {
     b.read(|v| -> Result<i64, workriver_unit::Fault> { v.conn().query_row("SELECT COUNT(*) FROM message", [], |r| r.get(0)).map_err(crate::store::fault) })
-}
-
-/// A worker on a later start whose close is not written (the first by id).
-pub fn a_restarted_worker(b: &Sqlite) -> Result<String, workriver_unit::Fault> {
-    b.read(|v| -> Result<String, workriver_unit::Fault> {
-        v.conn()
-            .query_row("SELECT id FROM agent WHERE role = 'worker' AND generation > 1 AND closed_generation IS NULL ORDER BY id LIMIT 1", [], |r| r.get(0))
-            .map_err(crate::store::fault)
-    })
 }
 
 /// Rows per table of a store, by name.

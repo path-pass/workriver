@@ -2,11 +2,13 @@
 //! `workriver-next serve` process on a temporary data directory with made-up records, every
 //! request a plain HTTP/1.1 exchange on loopback, so that each header sent and answered is
 //! the test's own. The records are written before the daemon starts, through the owners'
-//! functions (tests/node/world.rs); the callers are the user (the standing token in the
-//! daemon's file, or a page's session), the project's manager, a worker of an intent and a
+//! functions (tests/node/world.rs); the callers are the user (a page's session),
+//! the project's manager, a worker of an intent and a
 //! blind reviewer, each by its own token.
 
 mod node;
+#[path = "entry/account.rs"]
+mod account;
 #[path = "entry/product.rs"]
 mod product;
 #[path = "entry/harnesses.rs"]
@@ -86,20 +88,21 @@ impl Serve {
     fn command(data: &Path) -> Command {
         let mut cmd = Command::new(EXE);
         cmd.args(["serve", "--data"]).arg(data).args(["--port", "0"]);
-        cmd.env("RUST_LOG", "debug").env_remove("WORKRIVER_USER").env_remove("WORKRIVER_TOKEN");
+        cmd.env("RUST_LOG", "debug").env_remove("WORKRIVER_TOKEN");
         cmd.env("SHELL", node::login_shell(data.parent().unwrap(), ""));
         cmd
     }
 
     /// `serve` on `data` as the user, once it says it serves.
     fn start(data: &Path) -> Serve {
-        Serve::with(data, &[("WORKRIVER_USER", "1")]).unwrap_or_else(|e| panic!("serve did not start: {e}"))
+        Serve::with(data, &[]).unwrap_or_else(|e| panic!("serve did not start: {e}"))
     }
 
-    /// `serve` on `data` with `env` (and none of this process's markers), or what it said
-    /// when it ended first.
+    /// Prepare the account after the service starts. Restarts use with_log directly.
     fn with(data: &Path, env: &[(&str, &str)]) -> Result<Serve, String> {
-        Self::with_log(data, env, None)
+        let s = Self::with_log(data, env, None)?;
+        account::prepare(&s);
+        Ok(s)
     }
 
     fn with_log(data: &Path, env: &[(&str, &str)], lines: Option<std::sync::mpsc::Sender<String>>) -> Result<Serve, String> {
@@ -112,11 +115,6 @@ impl Serve {
             Some(lines) => served::Pair::with_log(cmd, data, &log, deadline, None, data, false, Some(lines)),
         }?;
         Ok(Serve { pair, stopped: None })
-    }
-
-    /// The user's standing token, as the daemon wrote it.
-    fn standing(&self) -> String {
-        std::fs::read_to_string(self.data.join("user/token")).unwrap().trim().to_string()
     }
 }
 
@@ -137,7 +135,7 @@ impl Drop for Serve {
 /// `workriver-next <args>` with `env` and none of this process's markers: its exit, stdout
 /// and stderr.
 fn run(args: &[&str], env: &[(&str, &str)]) -> (bool, String, String) {
-    let out = Command::new(EXE).args(args).env_remove("WORKRIVER_USER").env_remove("WORKRIVER_TOKEN").envs(env.iter().copied()).output().unwrap();
+    let out = Command::new(EXE).args(args).env_remove("WORKRIVER_TOKEN").envs(env.iter().copied()).output().unwrap();
     (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
@@ -297,10 +295,10 @@ impl Fx {
         let (worker_row, worker_caller) = w.worker(&team, &model("codex", None));
         let (blind_row, blind_caller) = w.blind_worker(&team, &blind_task, &model("claude", None));
         let _ = w.work().close_line(&team.tl, &line, "the line's handoff").unwrap();
-        let a = w.merges().request(&team.tl, &line, "feat/a", "a1").unwrap();
+        let a = w.merges().request(&team.tl, &line, "feat/a", &sha("a1")).unwrap();
         let other_line = w.line(&other, Some(&w.remote));
         let _ = w.work().close_line(&other.tl, &other_line, "handoff").unwrap();
-        let q = w.merges().request(&other.tl, &other_line, "feat/q", "q1").unwrap();
+        let q = w.merges().request(&other.tl, &other_line, "feat/q", &sha("q1")).unwrap();
         let (other_row, _) = w.worker(&other, &model("codex", None));
         let gate = w.task(&team, Kind::Gate, None);
         // X17, in a pass.
@@ -335,7 +333,7 @@ impl Fx {
     }
 }
 
-/// A served directory of [`Fx`], and the user's standing token.
+/// A served directory of [`Fx`], and a signed-in page's session.
 fn served() -> (Fx, Serve, String) {
     serve_fx(Fx::new())
 }
@@ -347,7 +345,7 @@ fn serve_fx(fx: Fx) -> (Fx, Serve, String) {
 }
 
 fn settled_fx(mut fx: Fx, s: Serve) -> (Fx, Serve, String) {
-    let user = s.standing();
+    let user = session(&s);
     let tokens: Vec<String> = fx.agents.iter().map(|id| settled(&s, &user, id, fx.w.n.row_of(id).generation)).collect();
     [fx.manager, fx.teamlead, fx.worker, fx.blind, fx.other_worker, fx.other_teamlead] = [tokens[0].clone(), tokens[1].clone(), tokens[2].clone(), tokens[3].clone(), tokens[4].clone(), tokens[5].clone()];
     (fx, s, user)
@@ -393,12 +391,8 @@ fn settled(s: &Serve, user: &str, id: &AgentId, recorded: u32) -> String {
     }
 }
 
-/// A page's session: a code from `open`, exchanged.
 fn session(s: &Serve) -> String {
-    let (good, out, err) = run(&["open", "--data", s.data.to_str().unwrap(), "--print"], &[("WORKRIVER_USER", "1")]);
-    assert!(good, "{err}");
-    let code = out.trim().split("#code=").nth(1).unwrap().to_string();
-    let a = request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string()));
+    let a = request(s.port, "POST", "/api/sign-in", &[], Some(&account::body()));
     ok(a)["token"].as_str().unwrap().to_string()
 }
 
@@ -453,25 +447,6 @@ fn keys(v: &Value) -> BTreeSet<String> {
     v.as_object().unwrap().keys().cloned().collect()
 }
 
-// --- rule 2: the user's standing ---
-
-#[test]
-fn the_first_start_makes_the_users_token_and_its_file() {
-    let dir = TempDir::new().unwrap();
-    let data = dir.path().join("data");
-    empty(&data);
-    let s = Serve::start(&data);
-    let file = data.join("user/token");
-    let token = s.standing();
-    assert_eq!(token.len(), 64);
-    assert!(token.bytes().all(|b| b.is_ascii_hexdigit()));
-    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
-    assert_eq!(std::fs::metadata(data.join("user")).unwrap().permissions().mode() & 0o777, 0o700);
-    // It is the table's: it is the user.
-    let me = ok(get(s.port, "/api/session", &token));
-    assert_eq!(me["user"], json!(true));
-}
-
 #[test]
 fn a_token_not_in_the_table_is_nobody() {
     let (_fx, s, _) = served();
@@ -488,136 +463,15 @@ fn a_token_not_in_the_table_is_nobody() {
     }
 }
 
-#[test]
-fn the_command_line_reads_it_only_with_the_marker() {
-    let (_fx, s, _) = served();
-    let data = s.data.to_str().unwrap();
-    let open = |env: &[(&str, &str)]| run(&["open", "--data", data, "--print"], env);
-    let (good, out, _) = open(&[("WORKRIVER_USER", "1")]);
-    assert!(good);
-    assert!(out.trim().starts_with(&format!("http://127.0.0.1:{}/#code=", s.port)), "{out}");
-    for env in [&[][..], &[("WORKRIVER_USER", "0")][..], &[("WORKRIVER_USER", "yes")][..]] {
-        let (good, out, err) = open(env);
-        assert!(!good && out.is_empty(), "{env:?}: {out}");
-        assert!(err.contains("not the user's shell"), "{env:?}: {err}");
-    }
-}
-
-#[test]
-fn with_an_agents_token_nothing_of_the_users_is_tried() {
-    let (fx, s, _) = served();
-    let data = s.data.to_str().unwrap();
-    // Unreadable, the file would say so if it were tried.
-    let file = fx.data.join("user/token");
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
-    for env in [&[("WORKRIVER_TOKEN", fx.worker.as_str())][..], &[("WORKRIVER_TOKEN", fx.worker.as_str()), ("WORKRIVER_USER", "1")][..]] {
-        let (good, out, err) = run(&["open", "--data", data, "--print"], env);
-        assert!(!good && out.is_empty());
-        assert!(err.contains("agent's") && !err.contains("cannot be read"), "{err}");
-    }
-    let (_, _, err) = run(&["open", "--data", data, "--print"], &[("WORKRIVER_TOKEN", "x"), ("WORKRIVER_USER", "1")]);
-    assert!(err.contains("this shell is an agent's"), "both set: {err}");
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
-}
-
-#[test]
-fn a_code_is_used_once_and_ends_in_a_minute() {
-    // The minute is the unit test's (`http::session`, a code past 60 s on a set clock); here,
-    // once, through the daemon.
-    let (_fx, s, user) = served();
-    let code = ok(post(s.port, "/api/codes", &user, &json!({})))["code"].as_str().unwrap().to_string();
-    let exchange = || request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string()));
-    assert_eq!(exchange().status, 200);
-    let again = exchange();
-    assert_eq!((again.status, again.code().as_str()), (401, "http.bad_code"));
-}
-
-#[test]
-fn the_code_is_in_no_request_line_and_no_log() {
-    let (_fx, s, _) = served();
-    let (_, out, _) = run(&["open", "--data", s.data.to_str().unwrap(), "--print"], &[("WORKRIVER_USER", "1")]);
-    let address = out.trim();
-    let (before, code) = address.split_once("#code=").unwrap();
-    // Only in the fragment, which a browser never sends: the request line is the path.
-    assert_eq!(before, format!("http://127.0.0.1:{}/", s.port));
-    let token = ok(request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string())))["token"].as_str().unwrap().to_string();
-    ok(get(s.port, "/api/session", &token));
-    // The sidecar's route belongs to the machine listener alone.
-    let refused = get(s.port, "/api/sidecar", &token);
-    assert_eq!(refused.status, 404, "{}", refused.body);
-    let log = s.log();
-    assert!(!log.is_empty(), "the daemon logs at debug");
-    for secret in [code, token.as_str(), s.standing().as_str()] {
-        assert!(!log.contains(secret), "a secret in the log");
-    }
-}
-
-#[test]
-fn a_first_serve_on_a_new_directory_makes_the_token_then_serves() {
-    let dir = TempDir::new().unwrap();
-    let data = dir.path().join("new");
-    empty(&data);
-    let s = Serve::start(&data);
-    // Made, written, and the daemon listens with it.
-    let token = s.standing();
-    let me = ok(get(s.port, "/api/session", &token));
-    assert_eq!(me["user"], json!(true));
-    // The user, this machine and the version: nothing names a machine that serves the page.
-    assert_eq!(keys(&me), BTreeSet::from(["machine".to_string(), "user".to_string(), "version".to_string()]));
-    assert_eq!(keys(&me["machine"]), BTreeSet::from(["id".to_string(), "name".to_string()]));
-    assert!(s.log().contains("serving") || s.port != 0);
-}
-
-#[test]
-fn on_an_old_one_the_same() {
-    let dir = TempDir::new().unwrap();
-    let data = dir.path().join("old");
-    empty(&data);
-    let first = Serve::start(&data);
-    let token = first.standing();
-    drop(first);
-    let again = Serve::start(&data);
-    assert_eq!(again.standing(), token, "the table's standing token, written again");
-    assert_eq!(ok(get(again.port, "/api/session", &token))["user"], json!(true));
-}
-
-#[test]
-fn in_an_agents_environment_it_touches_nothing() {
-    let dir = TempDir::new().unwrap();
-    for (n, env) in [&[("WORKRIVER_TOKEN", "x"), ("WORKRIVER_USER", "1")][..], &[("WORKRIVER_TOKEN", "x")][..], &[][..]].into_iter().enumerate() {
-        let data = dir.path().join(format!("d{n}"));
-        let err = Serve::with(&data, env).err().expect("refused");
-        assert!(err.contains("agent's") || err.contains("not the user's shell"), "{err}");
-        assert!(!data.exists(), "{env:?}: the directory was touched");
-    }
-}
-
-#[test]
-fn the_exchange_answers_the_sessions_token_once() {
-    let (_fx, s, user) = served();
-    let code = ok(post(s.port, "/api/codes", &user, &json!({})))["code"].as_str().unwrap().to_string();
-    let first = request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string()));
-    let body = ok(first);
-    assert_eq!(keys(&body), BTreeSet::from(["token".to_string()]));
-    let token = body["token"].as_str().unwrap();
-    assert_ne!(token, user, "a session is its own token");
-    assert_eq!(ok(get(s.port, "/api/session", token))["user"], json!(true));
-    let second = request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string()));
-    assert_eq!(second.status, 401);
-    assert!(second.json().get("token").is_none());
-    // A body that is not one code is refused as not valid.
-    assert_eq!(request(s.port, "POST", "/api/sign-in", &[], Some("{\"code\": 1}")).status, 422);
-}
-
-/// Every route but the shell and the exchange, as a request with no session.
+/// Every protected page route, as a request with no session.
 fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
     let (p, i, t, m, a) = (fx.w.project.as_str(), fx.team.intent.as_str(), fx.implement.as_str(), fx.w.n.me.as_str(), fx.w.manager.id.as_str());
     let r = fx.w.remote.as_str();
+    let (line, merge) = (fx.line.as_str(), fx.requests[0].as_str());
     let todo = TodoId::new();
     vec![
         ("GET", "/api/session".into()),
         ("GET", "/api/brief".into()),
-        ("POST", "/api/codes".into()),
         ("POST", "/api/sign-out".into()),
         ("GET", "/api/projects".into()),
         ("POST", "/api/projects".into()),
@@ -671,7 +525,33 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("GET", format!("/api/messages/{i}")),
         ("GET", format!("/api/chat?place=intent:{i}&around={i}")),
         ("GET", "/api/unread".into()),
-        ("GET", format!("/api/lines/{}/diff", fx.line.as_str())),
+        ("GET", format!("/api/attachments/{}", workriver::ids::AttachmentId::new())),
+        ("GET", format!("/api/lines/{line}/diff")),
+        ("GET", format!("/api/lines/{line}/whole")),
+        ("POST", format!("/api/intents/{i}/finish")),
+        ("POST", format!("/api/intents/{i}/lines")),
+        ("POST", format!("/api/lines/{line}/edit")),
+        ("POST", format!("/api/lines/{line}/close")),
+        ("POST", format!("/api/lines/{line}/drop")),
+        ("POST", format!("/api/lines/{line}/reopen")),
+        ("POST", format!("/api/intents/{i}/tasks")),
+        ("POST", format!("/api/tasks/{t}/edit")),
+        ("POST", format!("/api/tasks/{t}/assign")),
+        ("POST", format!("/api/tasks/{t}/assign-new")),
+        ("POST", format!("/api/tasks/{t}/drop")),
+        ("POST", format!("/api/tasks/{t}/start")),
+        ("POST", format!("/api/tasks/{t}/deliver")),
+        ("POST", format!("/api/tasks/{t}/evidence")),
+        ("POST", format!("/api/tasks/{t}/notes")),
+        ("POST", format!("/api/findings/{}/decide", workriver::ids::FindingId::new())),
+        ("POST", format!("/api/lines/{line}/merge-requests")),
+        ("POST", format!("/api/merge-requests/{merge}/withdraw")),
+        ("POST", format!("/api/merge-requests/{merge}/done")),
+        ("POST", format!("/api/merge-requests/{merge}/failed")),
+        ("POST", format!("/api/intents/{i}/agents")),
+        ("POST", format!("/api/agents/{a}/stop")),
+        ("POST", format!("/api/agents/{a}/close")),
+        ("POST", format!("/api/agents/{a}/resume")),
         ("GET", "/api/changes".into()),
         ("POST", format!("/api/tasks/{}/answer", fx.gate.as_str())),
         ("POST", "/api/chat/post".into()),
@@ -688,32 +568,31 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
 
 #[test]
 fn no_session_no_answer() {
-    let (fx, s, _) = served();
+    let (fx, s, user) = served();
+    assert_eq!(ok(get(s.port, "/api/session", &user))["user"], json!(true));
     for (method, path) in every_route(&fx) {
         let a = request(s.port, method, &path, &[], if method == "POST" { Some("{}") } else { None });
         assert_eq!(a.status, 401, "{method} {path}: {}", a.body);
         assert_eq!(a.json()["refused"]["kind"], json!("not_authenticated"), "{method} {path}");
     }
-    // Public: the shell and the exchange (which refuses a code it did not give, not the caller).
     assert_eq!(request(s.port, "GET", "/", &[], None).status, 200);
-    assert_eq!(request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": "0".repeat(64)}).to_string())).code(), "http.bad_code");
+    assert_eq!(request(s.port, "POST", "/api/sign-in", &[], Some(&account::body())).status, 200);
 }
 
 #[test]
 fn no_answer_sets_a_cookie_and_none_is_read() {
-    let (fx, s, user) = served();
-    let token = session(&s);
+    let (fx, s, token) = served();
+    let user = session(&s);
     // A cookie carrying a good token is nobody: only the header is read.
     for cookie in [format!("session={token}"), format!("workriver={user}"), token.clone()] {
         let a = request(s.port, "GET", "/api/session", &[("Cookie", &cookie)], None);
         assert_eq!(a.status, 401, "{cookie}");
     }
-    let mut answers = vec![request(s.port, "GET", "/", &[], None), request(s.port, "POST", "/api/sign-in", &[], Some("{\"code\":\"x\"}"))];
+    let mut answers = vec![request(s.port, "GET", "/", &[], None), request(s.port, "POST", "/api/sign-in", &[], Some("{\"name\":\"case\",\"password\":\"wrong\"}"))];
     for (method, path) in every_route(&fx).into_iter().filter(|(m, p)| *m == "GET" && p != "/api/changes") {
         answers.push(request(s.port, method, &path, &[("Authorization", &format!("Bearer {token}"))], None));
     }
-    let code = ok(post(s.port, "/api/codes", &user, &json!({})))["code"].as_str().unwrap().to_string();
-    answers.push(request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string())));
+    answers.push(request(s.port, "POST", "/api/sign-in", &[], Some(&account::body())));
     for a in answers {
         assert!(a.header("set-cookie").is_none(), "{} {}", a.status, a.body);
     }
@@ -721,28 +600,21 @@ fn no_answer_sets_a_cookie_and_none_is_read() {
 
 #[test]
 fn a_signed_out_token_is_nobody() {
-    let (_fx, s, user) = served();
-    let token = session(&s);
+    let (_fx, s, token) = served();
     let out = ok(post(s.port, "/api/sign-out", &token, &json!({})));
     assert_eq!(out["signed_out"], json!(true));
     let a = get(s.port, "/api/session", &token);
     assert_eq!(a.status, 401);
-    // The user's standing token is not a session and stays.
-    assert_eq!(ok(get(s.port, "/api/session", &user))["user"], json!(true));
 }
 
 #[test]
-fn a_forwarded_port_signs_in_by_its_own_code() {
+fn a_forwarded_port_signs_in_by_password() {
     let (_fx, s, _) = served();
     let forward = 50_123u16;
-    let (good, out, err) = run(&["open", "--data", s.data.to_str().unwrap(), "--print", "--port", &forward.to_string()], &[("WORKRIVER_USER", "1")]);
-    assert!(good, "{err}");
-    let (address, code) = out.trim().split_once("#code=").unwrap();
-    assert_eq!(address, format!("http://127.0.0.1:{forward}/"));
     // Through the forward the browser names its local port: the daemon answers any loopback
     // port in `Host`.
     let host = format!("127.0.0.1:{forward}");
-    let a = request(s.port, "POST", "/api/sign-in", &[("Host", &host)], Some(&json!({"code": code}).to_string()));
+    let a = request(s.port, "POST", "/api/sign-in", &[("Host", &host)], Some(&account::body()));
     let token = ok(a)["token"].as_str().unwrap().to_string();
     assert_eq!(ok(request(s.port, "GET", "/api/session", &[("Host", &host), ("Authorization", &format!("Bearer {token}"))], None))["user"], json!(true));
 }
@@ -770,7 +642,7 @@ fn no_cross_origin_header_is_sent() {
     let mut answers = vec![
         request(s.port, "OPTIONS", "/api/session", &[("Origin", "http://evil.example"), ("Access-Control-Request-Method", "GET"), ("Access-Control-Request-Headers", "authorization")], None),
         request(s.port, "GET", "/", &origin, None),
-        request(s.port, "POST", "/api/sign-in", &origin, Some("{\"code\":\"x\"}")),
+        request(s.port, "POST", "/api/sign-in", &origin, Some("{\"name\":\"case\",\"password\":\"wrong\"}")),
     ];
     for (method, path) in every_route(&fx).into_iter().filter(|(m, p)| *m == "GET" && p != "/api/changes") {
         answers.push(request(s.port, method, &path, &origin, None));
@@ -806,15 +678,15 @@ fn every_api_answer_names_the_build_the_stream_names() {
 }
 
 #[test]
-fn status_says_only_what_the_sign_in_page_shows() {
-    let (_fx, s, user) = served();
+fn status_reports_the_address_and_start_tag() {
+    let (_fx, s, _) = served();
+    let user = session(&s);
     let data = s.data.to_str().unwrap().to_string();
     let data = data.as_str();
-    // No marker needed: it reads no credential.
     let (good, out, err) = run(&["status", "--data", data], &[]);
     assert!(good, "{err}");
     let v: Value = serde_json::from_str(out.trim()).unwrap();
-    assert_eq!(keys(&v), BTreeSet::from(["address".to_string(), "instance".to_string(), "serving".to_string(), "sign_in".to_string(), "starting".to_string()]));
+    assert_eq!(keys(&v), BTreeSet::from(["address".to_string(), "instance".to_string(), "serving".to_string(), "starting".to_string()]));
     assert_eq!((v["serving"].clone(), v["starting"].clone()), (json!(true), json!(false)));
     assert_eq!(v["address"], json!(format!("http://127.0.0.1:{}/", s.port)));
     // The tag of this start: 16 bytes, in hex.
@@ -1090,7 +962,7 @@ fn never_an_empty_list() {
     let p = fx.w.project.as_str();
     let c = store(&fx);
     c.execute_batch("DROP TABLE intent; DROP TABLE todo").unwrap();
-    for path in [format!("/api/projects/{p}/sidebar"), format!("/api/projects/{p}/intents?state=ended"), format!("/api/projects/{p}/merges"), format!("/api/projects/{p}/todos"), format!("/api/projects/{p}/todos?state=archived")] {
+    for path in [format!("/api/projects/{p}/sidebar"), format!("/api/projects/{p}/intents?state=ended"), format!("/api/projects/{p}/intents?state=under_way"), format!("/api/projects/{p}/merges"), format!("/api/projects/{p}/todos"), format!("/api/projects/{p}/todos?state=archived")] {
         let a = get(s.port, &path, &user);
         assert!(a.status >= 500, "{path}: {} {}", a.status, a.body);
         assert!(a.json().get("items").is_none(), "{path}: a failed read is not an empty list");
@@ -1186,9 +1058,9 @@ fn posted_answer(port: u16, token: &str, intent: &str) -> Answer {
 
 #[test]
 fn nothing_is_written_into_the_html() {
-    let (_fx, s, user) = served();
+    let (_fx, s, token) = served();
     let before = request(s.port, "GET", "/", &[], None).body;
-    let token = session(&s);
+    let user = session(&s);
     let with = request(s.port, "GET", "/", &[("Authorization", &format!("Bearer {token}"))], None).body;
     assert_eq!(before, with, "the same bytes to everyone");
     let built = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../frontend/web/dist/next.html"));
@@ -1356,6 +1228,7 @@ fn each_read_route_answers_its_rows_principals() {
         ("/api/projects".into(), [200, 403, 403, 403]),
         (format!("/api/projects/{p}/sidebar"), [200, 403, 403, 403]),
         (format!("/api/projects/{p}/intents?state=ended"), [200, 200, 403, 403]),
+        (format!("/api/projects/{p}/intents?state=under_way"), [200, 200, 403, 403]),
         (format!("/api/projects/{p}/repositories"), [200, 200, 200, 403]),
         (format!("/api/projects/{p}/merges"), [200, 200, 403, 403]),
         (format!("/api/intents/{i}"), [200, 200, 200, 403]),
@@ -1541,186 +1414,23 @@ fn card_of(fx: &Fx, t: &TaskId) -> String {
     store(fx).query_row("SELECT id FROM message WHERE record_kind = 'task' AND record_id = ?1 ORDER BY created_at LIMIT 1", [t.as_str()], |r| r.get(0)).unwrap_or_else(|e| panic!("no card of task {}: {e}", t.as_str()))
 }
 
-// --- rule 2: the user's credential ---
-
 #[test]
-fn the_command_line_goes_to_the_daemon_directly_and_logs_nothing_of_it() {
-    let (_fx, s, _) = served();
-    let proxy = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    proxy.set_nonblocking(true).unwrap();
-    let url = format!("http://127.0.0.1:{}", proxy.local_addr().unwrap().port());
-    let mut env: Vec<(&str, &str)> = vec![("WORKRIVER_USER", "1"), ("RUST_LOG", "trace"), ("NO_PROXY", ""), ("no_proxy", "")];
-    for k in ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"] {
-        env.push((k, url.as_str()));
-    }
-    let (good, out, err) = run(&["open", "--data", s.data.to_str().unwrap(), "--print"], &env);
-    assert!(good, "{err}");
-    assert!(matches!(proxy.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock), "the proxy the environment names was asked");
-    let code = out.trim().split("#code=").nth(1).unwrap();
-    for secret in [code, s.standing().as_str()] {
-        assert!(!err.contains(secret), "a secret on the command line's log: {err}");
-    }
-}
-
-/// A listener on its own port that keeps every byte a client sent it; `answer` is given each
-/// read and may write back.
-fn listener(answer: impl Fn(&[u8], &mut TcpStream) + Send + Sync + 'static) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<u8>>>) {
-    let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let port = l.local_addr().unwrap().port();
-    let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let kept = std::sync::Arc::clone(&heard);
-    let answer = std::sync::Arc::new(answer);
-    std::thread::spawn(move || {
-        for c in l.incoming().map_while(Result::ok) {
-            let (kept, answer) = (std::sync::Arc::clone(&kept), std::sync::Arc::clone(&answer));
-            std::thread::spawn(move || {
-                let mut c = c;
-                c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-                let mut b = [0u8; 4096];
-                while let Ok(n) = c.read(&mut b) {
-                    if n == 0 {
-                        break;
-                    }
-                    kept.lock().unwrap().extend_from_slice(&b[..n]);
-                    answer(&b[..n], &mut c);
-                }
-            });
-        }
-    });
-    (port, heard)
-}
-
-#[test]
-fn the_token_goes_only_to_the_listener_that_proved_this_start() {
-    let (_fx, s, _) = served();
-    let token = s.standing();
-    let data = s.data.to_str().unwrap().to_string();
-    let file = workriver::dev::user::serving_file(&s.data);
-    let open = || run(&["open", "--data", &data, "--print"], &[("WORKRIVER_USER", "1")]);
-    let heard_nothing = |heard: &std::sync::Arc<std::sync::Mutex<Vec<u8>>>| {
-        let text = String::from_utf8_lossy(&heard.lock().unwrap()).into_owned();
-        assert!(text.contains("/api/instance"), "the listener was asked to prove itself: {text}");
-        assert!(!text.contains(&token) && !text.contains("Authorization") && !text.contains("/api/codes"), "{text}");
-    };
-    // A relay to the daemon, on another port: what it passes on proves the daemon's port, not
-    // its own.
-    let daemon = s.port;
-    let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    // A plain forward: one upstream per client connection.
-    let relay = {
-        let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let port = l.local_addr().unwrap().port();
-        let kept = std::sync::Arc::clone(&heard);
-        std::thread::spawn(move || {
-            for c in l.incoming().map_while(Result::ok) {
-                let kept = std::sync::Arc::clone(&kept);
-                let up = TcpStream::connect(("127.0.0.1", daemon)).unwrap();
-                let (mut down_w, mut up_r) = (c.try_clone().unwrap(), up.try_clone().unwrap());
-                std::thread::spawn(move || {
-                    let _ = std::io::copy(&mut up_r, &mut down_w);
-                });
-                std::thread::spawn(move || {
-                    let (mut c, mut up) = (c, up);
-                    let mut b = [0u8; 4096];
-                    while let Ok(n) = c.read(&mut b) {
-                        if n == 0 || up.write_all(&b[..n]).is_err() {
-                            break;
-                        }
-                        kept.lock().unwrap().extend_from_slice(&b[..n]);
-                    }
-                });
-            }
-        });
-        port
-    };
-    std::fs::write(&file, relay.to_string()).unwrap();
-    let (good, out, err) = open();
-    assert!(!good && out.is_empty(), "{out}");
-    assert!(err.contains("not the daemon"), "{err}");
-    heard_nothing(&heard);
-    // A listener that answers a proof of its own making.
-    let (fake, heard) = listener(|got, c| {
-        if got.windows(4).any(|w| w == b"\r\n\r\n") {
-            let body = json!({"proof": "0".repeat(64)}).to_string();
-            let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
-        }
-    });
-    std::fs::write(&file, fake.to_string()).unwrap();
-    let (good, _, err) = open();
-    assert!(!good && err.contains("not the daemon"), "{err}");
-    heard_nothing(&heard);
-    // The daemon's own port: it proves this start, and gives a code.
-    std::fs::write(&file, s.port.to_string()).unwrap();
-    let (good, out, err) = open();
-    assert!(good && out.contains("#code="), "{err}");
-    // Once the daemon ended, its address file names nobody: a listener on that port hears
-    // nothing.
-    let port = s.port;
-    drop(s);
-    let after = TcpListener::bind(("127.0.0.1", port)).unwrap();
-    after.set_nonblocking(true).unwrap();
-    let (good, _, err) = open();
-    assert!(!good && err.contains("no daemon serves"), "{err}");
-    assert!(matches!(after.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock), "the old port was asked");
-}
-
-#[test]
-fn a_session_lives_no_longer_than_the_daemon_that_issued_it() {
+fn a_session_survives_a_restart() {
     let dir = TempDir::new().unwrap();
     let data = dir.path().join("data");
     empty(&data);
     let first = Serve::start(&data);
     let page = session(&first);
     ok(get(first.port, "/api/session", &page));
-    let standing = first.standing();
     drop(first);
-    let again = Serve::start(&data);
-    let a = get(again.port, "/api/session", &page);
-    assert_eq!((a.status, a.json()["refused"]["kind"].clone()), (401, json!("not_authenticated")), "{}", a.body);
-    assert_eq!(ok(get(again.port, "/api/session", &standing))["user"], json!(true));
-    // The page signs in again by a new code.
+    let again = Serve::with_log(&data, &[], None).unwrap();
+    assert_eq!(ok(get(again.port, "/api/session", &page))["user"], json!(true));
     ok(get(again.port, "/api/session", &session(&again)));
 }
 
-/// Each `open` has its own page, kept until its code is used: a second `open` leaves the
-/// first's page for a browser that has not read it yet; the exchange of a code removes its
-/// page, and only its.
 #[test]
-fn each_open_has_its_own_page_until_its_code_is_used() {
-    let (_fx, s, _) = served();
-    let bin = TempDir::new().unwrap();
-    let log = bin.path().join("opened");
-    for name in ["open", "xdg-open"] {
-        let f = bin.path().join(name);
-        std::fs::write(&f, format!("#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{}'\n", log.display())).unwrap();
-        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o700)).unwrap();
-    }
-    let path = format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap());
-    for _ in 0..2 {
-        let (good, _, err) = run(&["open", "--data", s.data.to_str().unwrap()], &[("WORKRIVER_USER", "1"), ("PATH", &path)]);
-        assert!(good, "{err}");
-    }
-    let pages: Vec<PathBuf> = std::fs::read_to_string(&log).unwrap().lines().map(PathBuf::from).collect();
-    assert_eq!(pages.len(), 2);
-    assert!(pages[0] != pages[1] && pages.iter().all(|p| p.exists()), "an open removed another's page: {pages:?}");
-    let text = std::fs::read_to_string(&pages[0]).unwrap();
-    let code = text.split("#code=").nth(1).and_then(|c| c.split('"').next()).unwrap().to_string();
-    ok(request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string())));
-    assert!(!pages[0].exists(), "the used code's page stays");
-    assert!(pages[1].exists(), "another code's page went with it");
-}
-
-#[test]
-fn only_the_standing_token_issues_a_code() {
-    let (fx, s, user) = served();
-    let page = session(&s);
-    let a = post(s.port, "/api/codes", &page, &json!({}));
-    assert_eq!((a.status, a.code().as_str()), (403, "http.only_the_standing_token"));
-    for agent in [&fx.manager, &fx.worker] {
-        assert_eq!(post(s.port, "/api/codes", agent, &json!({})).status, 403);
-    }
-    assert!(ok(post(s.port, "/api/codes", &user, &json!({})))["code"].is_string());
-    // Signed out, a session's write is refused too.
+fn logout_before_write_refuses() {
+    let (fx, s, page) = served();
     ok(post(s.port, "/api/sign-out", &page, &json!({})));
     let a = post(s.port, &format!("/api/projects/{}/edit", fx.w.project.as_str()), &page, &json!({"title": "late"}));
     assert_eq!(a.status, 401, "{}", a.body);
@@ -1728,17 +1438,17 @@ fn only_the_standing_token_issues_a_code() {
 
 // --- the change stream ---
 
-/// Whether the stream ends (its last chunk, or the connection) within `within`.
-fn ends(stream: &mut Stream, within: Duration) -> bool {
-    let until = Instant::now() + within;
-    stream.reader.get_ref().set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+/// Whether the stream ends (its last chunk, or the connection) by the deadline.
+fn ends(stream: &mut Stream, until: Instant) -> bool {
     loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() { return false }
+        stream.reader.get_ref().set_read_timeout(Some(left)).unwrap();
         let mut line = String::new();
         match stream.reader.read_line(&mut line) {
             Ok(0) => return true,
             Ok(_) if line == "0\r\n" => return true,
             Ok(_) => {}
-            Err(_) if Instant::now() < until => {}
             Err(_) => return false,
         }
     }
@@ -1753,7 +1463,7 @@ fn a_session_that_ends_ends_its_streams() {
     let mut sb = Stream::open(s.port, &b).ok().unwrap();
     sb.next();
     ok(post(s.port, "/api/sign-out", &a, &json!({})));
-    assert!(ends(&mut sa, Duration::from_secs(5)), "the signed-out session's stream goes on");
+    assert!(ends(&mut sa, Instant::now() + Duration::from_secs(5)), "the signed-out session's stream goes on");
     drain(&mut sb, Duration::from_millis(500));
     ok(post(s.port, &format!("/api/projects/{}/edit", fx.w.project.as_str()), &user, &json!({"title": "b"})));
     let got = drain(&mut sb, Duration::from_millis(1500));
@@ -1850,7 +1560,7 @@ fn an_intents_tasks_come_whole_with_every_nested_list() {
         let _ = w.work().assign(&team.tl, &r, &worker.id).unwrap();
         let _ = w.work().start_task(wc, &r).unwrap();
         let findings = (0..51).map(|n| NewFinding { level: Level::P3, text: format!("finding {n}") }).collect();
-        let _ = w.work().deliver(wc, &r, &Delivery { note: "found".into(), findings, reviewed_sha: Some("abc".into()) }).unwrap();
+        let _ = w.work().deliver(wc, &r, &Delivery { note: "found".into(), findings, reviewed_sha: Some(sha("abc")) }).unwrap();
         for _ in 0..500 {
             w.task(team, Kind::Implement, None);
         }
@@ -2110,15 +1820,18 @@ fn a3a_pages_are_read_part_by_part_by_each_principal() {
             assert_eq!(m, &alone, "a message of a page is the message read alone");
         }
     }
-    // The same parts for the user and the intent's worker, but R24's, the user's alone (page.md
-    // 21.2 rule 1): what became of a message sent to an agent, and a gate card's answers.
+    // Only the worker gets the reply head. Only the user gets R24's delivery
+    // outcome and a gate card's answers (page.md 21.2 rule 1).
     let mut users = ok(get(s.port, &around, &user))["messages"].clone();
-    let workers = ok(get(s.port, &around, &fx.worker))["messages"].clone();
+    let mut workers = ok(get(s.port, &around, &fx.worker))["messages"].clone();
     let delivered = users.as_array_mut().unwrap().iter_mut().filter_map(|m| m.as_object_mut().unwrap().remove("delivery")).count();
     assert!(delivered > 0, "the page holds a message sent to an agent");
     assert!(workers.as_array().unwrap().iter().all(|m| m.get("delivery").is_none()));
     let mut gates = 0;
-    for (u, w) in users.as_array_mut().unwrap().iter_mut().zip(workers.as_array().unwrap()) {
+    for (u, w) in users.as_array_mut().unwrap().iter_mut().zip(workers.as_array_mut().unwrap()) {
+        assert!(u.get("head").is_none());
+        let head = w.as_object_mut().unwrap().remove("head").unwrap();
+        assert!(head.as_str().unwrap().contains(&format!(" · message {} · ", w["id"].as_str().unwrap())));
         if u["record"]["task"]["kind"] == json!("gate") {
             gates += 1;
             assert!(u["record"]["task"]["answers"].is_array() && w["record"]["task"].get("answers").is_none(), "{u} {w}");
@@ -2288,7 +2001,9 @@ fn the_card_has_no_recipient_and_no_delivery() {
     assert_eq!(chat["names"][intent]["title"], "share notes");
     let deliveries: i64 = store(&fx).query_row("SELECT count(*) FROM delivery WHERE thing_id = ?1", [card.as_str()], |r| r.get(0)).unwrap();
     assert_eq!(deliveries, 0, "no delivery of the card");
-    let manager = ok(get(s.port, &format!("/api/messages/{card}"), &fx.manager))["message"].clone();
+    let mut manager = ok(get(s.port, &format!("/api/messages/{card}"), &fx.manager))["message"].clone();
+    let head = manager.as_object_mut().unwrap().remove("head").unwrap();
+    assert_eq!(head, format!("[workriver] from workriver · message {card} · about todo {t} · reply: --project {p}"));
     assert_eq!(manager, m, "the manager reads the same, its to-do part included");
     for (who, token) in [("the teamlead", fx.teamlead.as_str()), ("a worker", fx.worker.as_str()), ("a blind reviewer", fx.blind.as_str()), ("a worker of another intent", fx.other_worker.as_str())] {
         let a = get(s.port, &format!("/api/messages/{card}"), token);
@@ -2474,7 +2189,7 @@ fn one_commits_diff() {
         assert_eq!((a.status, a.code().as_str()), (404, "diff.not_in_line"), "{other}: {}", a.body);
     }
     // A commit is named by its full id: anything else, an empty one too, is no parameter.
-    for bad in ["", "main", "--all", &r.c1[..9]] {
+    for bad in ["", "main", "--all", &r.c1[..9], &"A".repeat(40), &"a".repeat(41)] {
         let a = get(s.port, &format!("{path}?commit={bad}"), &user);
         assert_eq!((a.status, a.code().as_str()), (422, "http.bad_commit"), "{bad:?}: {}", a.body);
     }
@@ -2937,8 +2652,8 @@ fn check_old_git(version: &str, unknown: &str) {
     let r = repo(&fx);
     let home = TempDir::new().unwrap();
     let path = format!("{}:{}", home.path().display(), std::env::var("PATH").unwrap());
-    let s = Serve::with(&fx.data, &[("WORKRIVER_USER", "1"), ("HOME", home.path().to_str().unwrap()), ("PATH", &path), ("LC_ALL", "zh_CN.UTF-8")]).unwrap();
-    let user = s.standing();
+    let s = Serve::with(&fx.data, &[("HOME", home.path().to_str().unwrap()), ("PATH", &path), ("LC_ALL", "zh_CN.UTF-8")]).unwrap();
+    let user = session(&s);
     let line = format!("/api/lines/{}", fx.line.as_str());
     let first = ok(get(s.port, &format!("{line}/diff?limit=1"), &user));
     let next = first["files"]["next"].as_str().unwrap();
@@ -3170,7 +2885,7 @@ fn t8_to_t11_a_tasks_work_through_http() {
     // The blind reviewer starts and delivers its review, with a finding.
     let b = fx.blind_task.as_str();
     assert_eq!(ok(post(s.port, &format!("/api/tasks/{b}/start"), &fx.blind, &json!({})))["task"]["state"], json!("doing"));
-    let a = ok(post(s.port, &format!("/api/tasks/{b}/deliver"), &fx.blind, &json!({"note": "seen", "findings": [{"level": "p1", "text": "it breaks"}], "reviewed_sha": "a1"})));
+    let a = ok(post(s.port, &format!("/api/tasks/{b}/deliver"), &fx.blind, &json!({"note": "seen", "findings": [{"level": "p1", "text": "it breaks"}], "reviewed_sha": sha("a1")})));
     let finding = a["findings_made"][0].as_str().unwrap().to_string();
     assert_eq!(a["task"]["state"], json!("delivered"), "{a}");
     // T11 finding decide.
@@ -3195,26 +2910,26 @@ fn t12_to_t13a_merges_through_http() {
     refused_in_state(post(s.port, &path, tl, &json!({})), "is withdrawn");
     // T12 merge request: the closed line again; never an open line.
     let path = format!("/api/lines/{}/merge-requests", fx.line.as_str());
-    let new = json!({"branch": "feat/a", "head_sha": "a2"});
+    let new = json!({"branch": "feat/a", "head_sha": sha("a2")});
     refused_but(&fx, &s, &user, &path, &new, &lead, "T12");
     let r = ok(post(s.port, &path, tl, &new));
     let b = r["merge_request"]["id"].as_str().unwrap().to_string();
-    assert_eq!((r["merge_request"]["state"].clone(), r["merge_request"]["head_sha"].clone(), r["merge_request"]["line"].clone()), (json!("requested"), json!("a2"), json!(fx.line.as_str())), "{r}");
+    assert_eq!((r["merge_request"]["state"].clone(), r["merge_request"]["head_sha"].clone(), r["merge_request"]["line"].clone()), (json!("requested"), json!(sha("a2")), json!(fx.line.as_str())), "{r}");
     let open = ok(post(s.port, &format!("/api/intents/{}/lines", fx.team.intent.as_str()), tl, &json!({"title": "open"})))["line"]["id"].as_str().unwrap().to_string();
     refused_in_state(post(s.port, &format!("/api/lines/{open}/merge-requests"), tl, &new), "not closed");
     // T13a merge done, merge failed.
     let path = format!("/api/merge-requests/{b}/done");
-    let done = json!({"sha": "m1", "how": "fast_forward"});
+    let done = json!({"sha": sha("m1"), "how": "fast_forward"});
     refused_but(&fx, &s, &user, &path, &done, &lead, "T13a");
     let r = ok(post(s.port, &path, tl, &done));
-    assert_eq!(r["merge_request"]["result"]["outcome"], json!({"merged": {"sha": "m1", "how": "fast_forward"}}), "{r}");
+    assert_eq!(r["merge_request"]["result"]["outcome"], json!({"merged": {"sha": sha("m1"), "how": "fast_forward"}}), "{r}");
     // The same result again records nothing more; another is refused.
     assert_eq!(ok(post(s.port, &path, tl, &done))["merge_request"]["result"], r["merge_request"]["result"]);
-    refused_in_state(post(s.port, &path, tl, &json!({"sha": "m9", "how": "fast_forward"})), "has a result already");
+    refused_in_state(post(s.port, &path, tl, &json!({"sha": sha("m9"), "how": "fast_forward"})), "has a result already");
     let path = format!("/api/merge-requests/{a}/failed");
     refused_but(&fx, &s, &user, &path, &json!({"text": "conflict"}), &lead, "T13a");
     refused_in_state(post(s.port, &path, tl, &json!({"text": "conflict"})), "is withdrawn");
-    assert_eq!(post(s.port, &format!("/api/merge-requests/{b}/done"), tl, &json!({"sha": "m1", "how": "squash"})).code(), "http.bad_body");
+    assert_eq!(post(s.port, &format!("/api/merge-requests/{b}/done"), tl, &json!({"sha": sha("m1"), "how": "squash"})).code(), "http.bad_body");
 }
 
 #[test]
@@ -3287,7 +3002,7 @@ fn t14_to_t17_and_t1_a_teamleads_agents_and_its_finish_through_http() {
         std::thread::sleep(Duration::from_millis(100));
     }
     refused_in_state(post(s.port, &path, otl, &json!({"handoff": "all done"})), "has no result");
-    ok(post(s.port, &format!("/api/merge-requests/{}/done", fx.requests[1].as_str()), otl, &json!({"sha": "q2", "how": "merge_commit"})));
+    ok(post(s.port, &format!("/api/merge-requests/{}/done", fx.requests[1].as_str()), otl, &json!({"sha": sha("q2"), "how": "merge_commit"})));
     let f = ok(post(s.port, &path, otl, &json!({"handoff": "all done"})));
     assert_eq!((f["team"]["state"].clone(), f["team"]["intent"].clone(), f["handoff"].is_string()), (json!("finished"), json!(o), true), "{f}");
     // A finished team: nothing of T1, T2, T5, T12 or T14 is done for it any more.
@@ -3346,30 +3061,33 @@ fn kept(port: u16, token: &str, number: &[&str], exit: i32) -> String {
 }
 
 #[test]
-fn kept_stops_when_the_reader_closes_after_one_line() {
-    use std::process::Stdio;
-    let listener = TcpListener::bind(("127.0.0.1",0)).unwrap();
-    let page = |body: &str| {
-        let mut stream = listener.accept().unwrap().0;
-        for line in std::io::BufReader::new(&stream).lines() {
-            if line.unwrap().is_empty() { break }
+fn kept_recent_requests_once_and_stops_on_a_closed_pipe() {
+    for closed in [false,true] {
+        let listener = TcpListener::bind(("127.0.0.1",0)).unwrap();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_workriver"));
+        cmd.arg("kept").env("WORKRIVER_PORT",listener.local_addr().unwrap().port().to_string())
+            .env("WORKRIVER_TOKEN",workriver::access::Secret::sample().expose())
+            .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+        if closed {
+            let (reader, writer) = std::io::pipe().unwrap();
+            drop(reader);
+            cmd.stdout(writer);
         }
+        let child = cmd.spawn().unwrap();
+        let mut stream = listener.accept().unwrap().0;
+        let mut lines = std::io::BufReader::new(&stream).lines();
+        let request = lines.next().unwrap().unwrap();
+        for line in lines { if line.unwrap().is_empty() { break } }
+        let body = r#"[[2,"/api/chat/post"],[1,"/api/chat/post"]]"#;
         write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
-    };
-    let mut child = Command::new(env!("CARGO_BIN_EXE_workriver")).arg("kept")
-        .env("WORKRIVER_PORT",listener.local_addr().unwrap().port().to_string())
-        .env("WORKRIVER_TOKEN",workriver::access::Secret::sample().expose())
-        .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-    page(r#"[[1,"/api/chat/post"]]"#);
-    // Drop the only reader before the next page can be printed.
-    let mut line = String::new();
-    std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
-    assert_eq!(line,"1 /api/chat/post\n");
-    page(r#"[[2,"/api/chat/post"]]"#);
-    drop(listener);
-    let out = child.wait_with_output().unwrap();
-    assert_eq!(out.status.code(),Some(0),"{}",String::from_utf8_lossy(&out.stderr));
-    assert!(out.stderr.is_empty());
+        drop(stream);
+        drop(listener);
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(request, "GET /api/kept HTTP/1.1");
+        assert_eq!(out.status.code(),Some(0),"{}",String::from_utf8_lossy(&out.stderr));
+        assert!(out.stderr.is_empty());
+        if !closed { assert_eq!(out.stdout,b"2 /api/chat/post\n1 /api/chat/post\n"); }
+    }
 }
 
 #[test]
@@ -3417,12 +3135,52 @@ fn kept_needs_its_own_credential_and_distinguishes_a_failed_connection() {
     assert!(kept(port,&fx.teamlead,&["1"],1).contains("refused"));
     kept(port,&fx.teamlead,&["0"],2);
     let out = Command::new(env!("CARGO_BIN_EXE_workriver")).arg("kept")
-        .env_remove("WORKRIVER_TOKEN").env("WORKRIVER_USER","1").env("WORKRIVER_HOME",&fx.data)
+        .env_remove("WORKRIVER_TOKEN").env("WORKRIVER_HOME",&fx.data)
         .env("WORKRIVER_PORT",s.port.to_string()).output().unwrap();
     assert_eq!(out.status.code(),Some(2));
     assert!(String::from_utf8(out.stderr).unwrap().contains("this command is for an agent workriver started; the user acts on the page"));
     let unused = std::net::TcpListener::bind(("127.0.0.1",0)).unwrap().local_addr().unwrap().port();
     assert!(kept(unused,&fx.teamlead,&[],3).contains("not reached: nothing was sent."));
+}
+
+#[test]
+fn kept_recent_across_starts() {
+    let (fx,s,user) = served_up();
+    let port = machine_port(&fx,&s);
+    let id = &fx.team.lead.id;
+    let first = agent_row(&s,&user,id.as_str())["generation"].as_u64().unwrap() as u32;
+    assert_eq!(kept(port,&fx.teamlead,&[],0),"");
+    let path = "/api/chat/post";
+    let mine = json!({"place":format!("intent:{}",fx.team.intent),"to":"human","text":"not in the receipt"});
+    let other = json!({"place":format!("intent:{}",fx.other.intent),"to":"human","text":"another"});
+    for n in 1..=11 {
+        assert_eq!(ok(post(port,path,&fx.teamlead,&mine))["seq"],2*n-1);
+        assert_eq!(ok(post(port,path,&fx.other_teamlead,&other))["seq"],2*n);
+    }
+    drop(s);
+    let s = Serve::start(&fx.data);
+    let token = settled(&s,&session(&s),id,first);
+    let port = machine_port(&fx,&s);
+    for n in 12..=22 {
+        assert_eq!(ok(post(port,path,&token,&mine))["seq"],n+11);
+    }
+    let expected: Vec<_> = (23..=33).rev().chain((5..=21).rev().step_by(2)).map(|n| (n,path)).collect();
+    assert_eq!(kept(port,&token,&[],0),expected.iter().map(|(n,p)| format!("{n} {p}\n")).collect::<String>());
+    assert_eq!(ok(get(port,"/api/kept",&token)),json!(expected));
+    assert_eq!(ok(get(port,"/api/kept?after=999",&token)),json!(expected));
+    let old = kept(port,&token,&["1"],0);
+    assert!(old.starts_with(&format!("1 {path} start {first} ")) && !old.contains("not in the receipt"));
+    assert_eq!(get(port,"/api/kept/2",&token).status,404);
+}
+
+#[test]
+fn kept_recent_index() {
+    use workriver::store::rusqlite::{Connection, OpenFlags};
+    let (fx,_s,_) = served_up();
+    let db = Connection::open_with_flags(fx.data.join("agents/machine.sqlite"),OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let names: Vec<String> = db.prepare("SELECT name FROM pragma_index_info('command_agent') ORDER BY seqno").unwrap()
+        .query_map([],|r|r.get(0)).unwrap().collect::<Result<_,_>>().unwrap();
+    assert_eq!(names,["agent_id","seq"]);
 }
 
 #[test]
@@ -3434,7 +3192,7 @@ fn kept_lists_only_my_numbers_and_reads_the_whole_saved_result() {
     let b = review["task"]["id"].as_str().unwrap();
     let start = format!("/api/tasks/{b}/start");
     assert_eq!(ok(post(port,&start,&fx.teamlead,&json!({})))["seq"],1);
-    let body = json!({"note":"private note","reviewed_sha":"a1","findings":vec![json!({"level":"p1","text":"x"});2000]});
+    let body = json!({"note":"private note","reviewed_sha":sha("a1"),"findings":vec![json!({"level":"p1","text":"x"});2000]});
     let answer = ok(post(port,&format!("/api/tasks/{b}/deliver"),&fx.teamlead,&body));
     let ids: Vec<String> = store(&fx).prepare("SELECT id FROM finding WHERE task_id=?1 ORDER BY no").unwrap()
         .query_map([b],|r| r.get(0)).unwrap().collect::<Result<_,_>>().unwrap();
@@ -3455,7 +3213,7 @@ fn kept_lists_only_my_numbers_and_reads_the_whole_saved_result() {
     }
     let list = kept(port,&fx.teamlead,&[],0);
     assert_eq!(list.lines().map(|l|l.split_whitespace().next().unwrap().parse::<i64>().unwrap()).collect::<Vec<_>>(),
-        (1..=23).filter(|n| *n!=3).collect::<Vec<_>>());
+        (4..=23).rev().collect::<Vec<_>>());
     assert!(kept(port,&fx.teamlead,&["4"],0).contains("refused"));
     assert_eq!(get(port,"/api/kept/3",&fx.teamlead).status,404);
     assert_eq!(get(port,"/api/kept",&user).status,401);
@@ -3494,7 +3252,7 @@ fn a_scripted_agents_call_is_authorized_as_that_agent() {
     assert_eq!((t["state"].clone(), t["agent"].clone(), t["evidence"][0]["by"].clone()), (json!("doing"), json!(lead), json!(lead)), "{t}");
     // The evidence can be visible before its answer reaches the machine. The
     // preceding call has already returned to the harness by then.
-    assert_eq!(kept(port, tl, &[], 0), "1 /api/tasks/{id}/start\n2 /api/tasks/{id}/evidence\n");
+    assert_eq!(kept(port, tl, &[], 0), "2 /api/tasks/{id}/evidence\n1 /api/tasks/{id}/start\n");
     assert!(kept(port, tl, &["1"], 0).ends_with(" recorded\n"));
 }
 
@@ -4273,7 +4031,7 @@ fn a_task_s_card_names_its_event_and_a_finding_s_card_carries_the_finding() {
     let review = w.task(&team, Kind::Review, None);
     let _ = w.work().assign(&team.tl, &review, &worker.id).unwrap();
     let _ = w.work().start_task(&worker_caller, &review).unwrap();
-    let _ = w.work().deliver(&worker_caller, &review, &Delivery { note: "seen".into(), findings: vec![NewFinding { level: Level::P1, text: "it breaks".into() }], reviewed_sha: Some("a1".into()) }).unwrap();
+    let _ = w.work().deliver(&worker_caller, &review, &Delivery { note: "seen".into(), findings: vec![NewFinding { level: Level::P1, text: "it breaks".into() }], reviewed_sha: Some(sha("a1")) }).unwrap();
     let gate = w.task(&team, Kind::Gate, None);
     w.pass();
     let _ = workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Pass).unwrap();
@@ -4540,7 +4298,8 @@ fn an_agents_output_is_r13s_the_user_and_its_intents_teamlead() {
 fn observed() -> (Fx, Serve, String, std::sync::mpsc::Receiver<String>) {
     let fx = with_dirs();
     let (tx, rx) = std::sync::mpsc::channel();
-    let s = Serve::with_log(&fx.data, &[("WORKRIVER_USER", "1")], Some(tx)).unwrap();
+    let s = Serve::with_log(&fx.data, &[], Some(tx)).unwrap();
+    account::prepare(&s);
     let (fx, s, user) = settled_fx(fx, s);
     rx.try_iter().for_each(drop);
     (fx, s, user, rx)
@@ -5419,3 +5178,5 @@ fn every_read_of_messages_carries_their_files() {
 
 #[path = "entry/cli.rs"]
 mod cli;
+#[path = "entry/command_inventory.rs"]
+mod command_inventory;

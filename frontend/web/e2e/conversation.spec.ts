@@ -58,8 +58,10 @@ test('W22_and_W25_a_post_shows_at_once_waits_its_turn_and_is_taken_back', async 
   await box(page).press('Enter')
   // The box is free at once, and the message is drawn from the draft before the service answers.
   await expect(box(page)).toHaveValue('')
+  await expect(page.locator('[data-back]')).toBeVisible()
   const held = row(page, 'keep this turn open')
   await expect(held.locator('[data-state="in_progress"]')).toBeVisible()
+  const root = (await held.getAttribute('data-message'))!
   await box(page).fill('first of two')
   await box(page).press('Enter')
   await box(page).fill('second of two')
@@ -72,7 +74,7 @@ test('W22_and_W25_a_post_shows_at_once_waits_its_turn_and_is_taken_back', async 
   await expect(first.locator('[data-state]')).toContainText('not delivered · 1st in line')
   await expect(second.locator('[data-state]')).toContainText('not delivered · 2nd in line')
   // Sent once each, under its draft id.
-  const sent = (await newest(d, `intent:${b.intent}`)).filter(m => m.text.endsWith('of two'))
+  const sent = (await newest(d, `intent:${b.intent}`, root)).filter(m => m.text.endsWith('of two'))
   expect(sent.map(m => [m.text, m.draft !== null])).toEqual([
     ['first of two', true],
     ['second of two', true],
@@ -92,6 +94,13 @@ test('the_users_own_message_sent_while_the_list_puts_itself_at_its_bottom_is_dra
   // is sent as the list measures its first row, while it is putting itself at its bottom. It ends
   // in "hold": the turn it starts stays open, so nothing comes after it to move the list again.
   const sent = await atFirstMeasured(page, '[data-conversation-list]', { enter: '[data-box]' })
+  // Keep this channel open for the measurement by starting the next draft before confirmation.
+  let post!: () => void
+  const nextDraft = new Promise<void>(ok => (post = ok))
+  await page.route('**/api/chat/post', async r => {
+    await nextDraft
+    await r.continue()
+  })
   let release!: () => void
   const held = new Promise<void>(ok => (release = ok))
   let first = true
@@ -108,11 +117,14 @@ test('the_users_own_message_sent_while_the_list_puts_itself_at_its_bottom_is_dra
   await box(page).fill(text)
   release()
   await sent.measured
+  await box(page).fill('next topic')
+  post()
   // The message as written, by its id: its row is in the list.
   let id: string | undefined
   await expect.poll(async () => (id = (await newest(d, `intent:${b.intent}`)).find(m => m.text === text)?.id)).toBeDefined()
   const at = `[data-message="${id}"]`
   await expect(page.locator(`[data-conversation-list] ${at}`)).toHaveCount(1)
+  await expect(box(page)).toHaveValue('next topic')
   // Once the list has put itself in place with that row in it: the row whole in view, the view at
   // the bottom of a list longer than the view.
   await positioned(page, '[data-conversation-list]', at)
@@ -139,6 +151,7 @@ test('W32_files_go_with_their_message_and_open_without_running', async ({ page, 
   await expect(page.locator('[data-problem="noText"]')).toBeVisible()
   await box(page).fill('two files')
   await box(page).press('Enter')
+  await expect(page.locator('[data-back]')).toBeVisible()
   const r = row(page, 'two files')
   await expect(r).not.toHaveAttribute('data-message', /^draft:/)
   await expect(r.locator('[data-files] img')).toHaveAttribute('src', /^blob:/)
@@ -162,6 +175,7 @@ test("a_picture's_URL_opens_nothing_once_it_has_loaded", async ({ page, d }) => 
   await page.locator('[data-attach]').setInputFiles([{ name: 'mark.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(svg) }])
   await box(page).fill('a picture')
   await box(page).press('Enter')
+  await expect(page.locator('[data-back]')).toBeVisible()
   const img = row(page, 'a picture').locator('[data-files] img')
   await expect(img).toHaveAttribute('src', /^blob:/)
   await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBe(8)
@@ -265,7 +279,7 @@ test.describe('a row taller than the list', () => {
   })
 })
 
-test('a_thread_replaces_the_channel_and_Esc_goes_back', async ({ page, d }) => {
+test('a new channel post opens its thread and Esc goes back', async ({ page, d }) => {
   const b = await idleTeamlead(d)
   await open(page, d, `/p/${b.project}/i/${b.intent}`)
   // Each message ends in "reply": the fake harness's turn says something, so its delivery takes
@@ -273,10 +287,11 @@ test('a_thread_replaces_the_channel_and_Esc_goes_back', async ({ page, d }) => {
   // it was sent (page.md 7.1): a second reply in the thread, at a time no step here waits for.
   await box(page).fill('a root for a thread: reply')
   await box(page).press('Enter')
+  await expect(page.locator('[data-back]')).toBeVisible()
   const root = row(page, 'a root for a thread')
   await expect(root).not.toHaveAttribute('data-message', /^draft:/)
   const id = (await root.getAttribute('data-message'))!
-  await root.locator('[data-reply]').click()
+  // The written root opens its own thread, without a second click.
   await expect(page).toHaveURL(new RegExp(`thread=${id}`))
   await expect(page.locator('[data-back]')).toHaveText(/^← i\d+ channel$/)
   await expect(page.locator('[data-conversation-list] [data-message]').first()).toHaveAttribute('data-message', id)
@@ -293,6 +308,8 @@ test('a_thread_replaces_the_channel_and_Esc_goes_back', async ({ page, d }) => {
   await page.keyboard.press('Escape')
   await expect(page).not.toHaveURL(/thread=/)
   await expect(row(page, 'a root for a thread').locator('[data-reply]')).toHaveText('1 reply')
+  await row(page, 'a root for a thread').locator('[data-reply]').click()
+  await expect(page).toHaveURL(new RegExp(`thread=${id}`))
 })
 
 test('a_task_thread_has_its_head_and_a_name_typed_is_sent_as_its_id', async ({ page, d }) => {

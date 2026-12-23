@@ -62,6 +62,7 @@ impl Listener {
     pub async fn serve(self, server: Arc<Server>) -> anyhow::Result<()> {
         let app = Router::new().route(wire::ENDPOINT, get(upgrade))
             .route("/api/v1/command", post(command::receive))
+            .route("/api/v1/account/password", post(password))
             .nest("/api/v1/read", Router::new().fallback(query).layer(Extension(server.clone())))
             .route("/api/v1/sidecar", post(sidecar))
             .route("/api/v1/output", post(output))
@@ -74,6 +75,18 @@ impl Listener {
         crate::http::serve_within(self.socket, app, stop, crate::http::MOST_CONNECTIONS).await;
         Ok(())
     }
+}
+
+/// A1 is available only through this socket. Read neither a credential nor
+/// an actor from the connection. Never include input in a parse error.
+async fn password(State(server): State<Arc<Server>>, req: Request) -> Result<axum::Json<access::password::PasswordSet>, crate::http::answer::Refusal> {
+    use crate::http::answer::{BODY_MOST, BODY_WITHIN, Refusal};
+    crate::http::answer::require_json(req.headers())?;
+    let invalid = || Refusal::invalid("account.invalid", "expected an account name and password");
+    let bytes = tokio::time::timeout(BODY_WITHIN, axum::body::to_bytes(req.into_body(), BODY_MOST))
+        .await.map_err(|_| invalid())?.map_err(|_| invalid())?;
+    let set: crate::http::session::PasswordLogin = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+    Ok(axum::Json(access::password::replace(&server.db, &set.name, set.password).await?))
 }
 
 async fn query(State(server): State<Arc<Server>>, req: Request) -> Response {

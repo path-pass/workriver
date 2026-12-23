@@ -6,12 +6,12 @@
 //! (frame → entry → row); one test per kind from its post to its end; the daemon's restart and a sidecar's
 //! death in the middle; an entry that needs a row that is not there; a superseded connection.
 
+mod alone;
 mod node;
 
 use node::daemon::*;
-
-
 use node::deliver::thing;
+use node::stand::RESTART;
 use serde_json::json;
 use workriver::access::Role;
 use workriver::agents::{self, AgentState, Event};
@@ -1004,6 +1004,7 @@ fn a_sweep_s_end_that_matches_no_close_handed_changes_nothing() {
     t.k.w.n.raw().execute("UPDATE agent SET generation = 2, state = 'starting' WHERE id = ?1", [x.as_str()]).unwrap();
     t.tell(Event::Changed);
     t.run();
+    finish_restart(&t);
     assert_eq!(t.agent(&x).state, AgentState::Idle, "generation 2 is up");
     started(&t, "h1");
     let m = t.post(t.lead(), &x, "for generation 2");
@@ -1458,7 +1459,7 @@ fn given_on(t: &T, conn: agents::Conn, thing: &ThingId) -> bool {
 }
 
 #[test]
-fn a_teamlead_started_after_thirty_workers_stopped_gets_no_stop_notices() {
+fn lead_closed_thirty() {
     let t = up();
     let w = &t.k.w;
     let team = &t.crew.team;
@@ -1490,6 +1491,10 @@ fn a_teamlead_started_after_thirty_workers_stopped_gets_no_stop_notices() {
     assert!(t.consumer.borrow().bound(lead).is_some());
     let caller = w.n.caller_of(&team.lead);
     let rows = w.n.b.read(|v| agents::list_agents(w.n.b, v, &caller, &w.project, Some(&team.intent), false)).unwrap();
+    let brief = w.n.b.read(|v| workriver::views::brief::read(w.n.b, v, w.n.chat, &caller, false)).unwrap();
+    let workriver::views::brief::Brief::Lead(b) = brief else { panic!("expected the lead's brief") };
+    assert_eq!(b.agents.len(), 30);
+    assert!(b.agents.iter().all(|a| a.state == AgentState::Stopped && a.role() == Role::Worker));
     assert_eq!(rows.iter().filter(|a| a.role() == Role::Worker && a.state == AgentState::Stopped).count(), 30);
     assert_eq!(t.state(&user).0, State::Begun);
     assert_eq!(w.n.posted("agent").iter().filter(|m| m.recipient.as_deref() == Some("teamlead")).count(), 0);
@@ -2723,6 +2728,7 @@ fn x25_issues_both_tokens_before_the_machine_starts_work() {
     t.handle(Event::Changed);
     assert_eq!(count(), 2);
     t.run();
+    finish_restart(&t);
     assert_eq!(t.agent(&x).state, AgentState::Idle);
     t.no_failures();
 }
@@ -3073,6 +3079,7 @@ fn pause_keeps_a_spawned_harness_not_yet_up_and_reads_its_first_state_at_the_lif
     t.after(handled);
     lift(&t);
     assert_eq!(t.consumer.borrow().bound(&x), Some((conn, 2)));
+    finish_restart(&t);
     assert_eq!(t.agent(&x).state, AgentState::Idle);
     assert_eq!(t.agent(&x).session.as_deref(), Some("s2"));
 }
@@ -3171,4 +3178,334 @@ fn world_directory_goes_with_the_consumer() {
         path
     };
     assert!(!path.exists(), "the consumer left its world behind");
+}
+
+fn finish_restart(t: &T) {
+    let x = t.x();
+    let notices = t.k.w.n.restarts(&x);
+    assert_eq!(notices.len(), 1);
+    assert_eq!(written(t), [prompt_id(t, &thing(&notices[0].id))]);
+    t.turn_done(&x, "restart");
+}
+
+fn restart_hello(t: &T) -> Event {
+    t.run_to(|e| matches!(e, Event::Connected { agent, generation, .. } if agent == &t.x() && *generation > 1))
+}
+
+#[test]
+fn restart_once() {
+    let (t, x, g) = resuming();
+    assert!(t.k.w.n.restarts(&x).is_empty());
+    *t.m.spawn_error.lock().unwrap() = Some(agents::Fail::Failed("no child".into()));
+    t.run();
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), g + 1);
+    let e = restart_hello(&t);
+    let Event::Connected { hello, .. } = &e else { unreachable!() };
+    let old = t.position(&x);
+    t.handle(Event::Connected { conn: agents::Conn(9400), agent: x.clone(), generation: g, hello: hello.clone() });
+    assert_eq!(t.position(&x), old);
+    assert!(t.k.w.n.restarts(&x).is_empty(), "neither a failed spawn nor a stale hello");
+    t.handle(e);
+    assert_eq!(t.position(&x), Some((g + 1, 0)));
+    let first = t.k.w.n.restarts(&x);
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].author, "system");
+    assert_eq!(first[0].intent.as_ref(), Some(&t.crew.team.intent));
+    assert!(first[0].root.is_none());
+    assert_eq!(t.state(&thing(&first[0].id)).0, State::Waiting);
+    // No frame has arrived. A reconnect must remember even a position of zero.
+    let conn = agents::Conn(9401);
+    hello_again(&t, &x, conn, 0, None);
+    assert_eq!(t.consumer.borrow().bound(&x), Some((conn, g + 1)));
+    assert_eq!(t.k.w.n.restarts(&x), first);
+    t.handle(Event::Frame { conn, frame: ToDaemon::Compacted { seq: 12 } });
+    hello_again(&t, &x, agents::Conn(9402), 11, None);
+    assert_eq!(t.consumer.borrow().bound(&x).unwrap().0, conn);
+    hello_again(&t, &x, agents::Conn(9403), 12, None);
+    assert_eq!(t.consumer.borrow().bound(&x).unwrap().0, agents::Conn(9403));
+    assert_eq!(t.position(&x), Some((g + 1, 12)));
+    assert_eq!(t.k.w.n.restarts(&x), first);
+    t.no_failures();
+}
+
+#[test]
+fn restart_once_rolls_back_with_delivery() {
+    let (t, x, _) = resuming();
+    let e = restart_hello(&t);
+    let old = t.position(&x);
+    let sql = t.k.w.n.raw();
+    sql.execute_batch("CREATE TRIGGER fail_notice BEFORE INSERT ON delivery
+        BEGIN SELECT RAISE(ABORT,'cannot deliver'); END").unwrap();
+    t.handle(e.clone());
+    assert!(t.failures.take().iter().any(|s| s.contains("cannot deliver")));
+    assert!(t.consumer.borrow().bound(&x).is_none());
+    assert_eq!(t.position(&x), old);
+    assert!(t.k.w.n.restarts(&x).is_empty());
+    sql.execute_batch("DROP TRIGGER fail_notice").unwrap();
+    t.handle(e);
+    assert_eq!(t.k.w.n.restarts(&x).len(), 1);
+    t.no_failures();
+}
+
+fn written(t: &T) -> Vec<String> {
+    t.rig(&t.x(), |r| r.written.iter().filter(|(v, _)| v["t"] == "prompt")
+        .map(|(v, _)| v["id"].as_str().unwrap().into()).collect())
+}
+
+/// A launch can fail after its hello. Its notice stays and the next start gets its own (sidecar.md 9).
+#[test]
+fn restart_notice_begun_before_the_launch_fails() {
+    let (t, x, g) = resuming();
+    t.defer_up.set(true);
+    t.run();
+    let [notice]: [_; 1] = t.k.w.n.restarts(&x).try_into().expect("one restart notice");
+    let id = prompt_id(&t, &thing(&notice.id));
+    // Let the sidecar begin the notice, but lose the connection before the daemon sees "up".
+    let child = {
+        let mut cars = t.cars.borrow_mut();
+        let car = cars.get_mut(&x).unwrap();
+        car.r.harness(json!({"t":"up", "session":"s2"}));
+        car.child.take().unwrap()
+    };
+    assert_eq!(t.rig(&x, |r| r.kept(&id)), Some(("begun".into(), Some(g), Some(1))));
+    assert_eq!(written(&t), [id]);
+    assert_eq!(t.agent(&x).state, AgentState::Starting);
+    let why = "the sidecar exited before reporting up";
+    t.tell(Event::ChildExited { agent: x.clone(), generation: g, child, error: Some(why.into()) });
+    t.kill(&x);
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    assert_eq!(t.agent(&x).start_error.as_deref(), Some(why));
+    let failed = format!("Agent {x} could not start.");
+    assert_eq!(t.k.w.n.posted("agent").iter().filter(|m| m.text == failed).count(), 1);
+
+    t.defer_up.set(false);
+    assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), g + 1);
+    t.run();
+    let [old, new]: [_; 2] = t.k.w.n.restarts(&x).try_into().expect("two restart notices");
+    assert_eq!(old, notice);
+    let new = thing(&new.id);
+    assert_eq!(t.state(&thing(&old.id)).0, State::Unknown);
+    assert_eq!(t.state(&new).0, State::Begun);
+    assert_eq!(written(&t), [prompt_id(&t, &new)]);
+    t.no_failures();
+}
+
+#[test]
+fn restart_backlog() {
+    let t = up();
+    let x = t.x();
+    let begun = message(&t, "already begun");
+    let later = t.post(t.lead(), &x, "later");
+    let user = t.post(Who::Human, &x, "earlier user");
+    t.kill(&x);
+    t.defer_up.set(true);
+    assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), 2);
+    t.run();
+    assert_eq!(t.agent(&x).state, AgentState::Starting);
+    assert_eq!(t.k.w.n.restarts(&x).len(), 1);
+    assert!(written(&t).is_empty());
+    t.kill(&x);
+    t.defer_up.set(false);
+    assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), 3);
+    t.run();
+    let both = t.k.w.n.restarts(&x);
+    assert_eq!(both.len(), 2);
+    let order = [user, thing(&both[0].id), thing(&both[1].id), later];
+    t.restart(); // a repeated give, including the prompt already begun
+    for (i, m) in order.iter().enumerate() {
+        assert_eq!(written(&t).last(), Some(&prompt_id(&t, m)));
+        t.turn_done(&x, &format!("turn{i}"));
+    }
+    assert_eq!(written(&t), order.map(|m| prompt_id(&t, &m)));
+    assert_eq!(t.writes.borrow()[&prompt_id(&t, &begun)], 1);
+    assert_eq!(t.k.w.n.restarts(&x), both);
+    t.no_failures();
+}
+
+#[test]
+fn restart_backlog_close_goes_first() {
+    let (t, x, g) = resuming();
+    let hello = restart_hello(&t);
+    t.ag().close(&t.k.w.user, &x, g).unwrap();
+    t.handle(hello);
+    t.run();
+    assert_eq!(t.k.w.n.restarts(&x).len(), 1);
+    assert_eq!(t.agent(&x).state, AgentState::Closed);
+    assert!(written(&t).is_empty());
+    t.no_failures();
+}
+
+/// Simulate an id source restarted after a clock step back. The source is
+/// process-wide, so each caller runs alone. The writer still assigns 1 then 2.
+fn two_doing(t: &T) -> [workriver::ids::TaskId; 2] {
+    use std::time::{Duration, UNIX_EPOCH};
+    use workriver_unit::seeded;
+
+    let w = &t.k.w;
+    let team = &t.crew.team;
+    let worker = w.n.caller_of(&t.crew.x);
+    let ids = [2, 1].map(|seconds| {
+        seeded::start(1, UNIX_EPOCH + Duration::from_secs(seconds));
+        let task = w.task(team, workriver::work::Kind::Implement, None);
+        seeded::stop();
+        t.work.assign(&team.tl, &task, &t.x()).unwrap();
+        t.work.start_task(&worker, &task).unwrap();
+        task
+    });
+    assert!(ids[0].as_str() > ids[1].as_str());
+    ids
+}
+
+#[test]
+fn two_doing_tasks_use_the_lower_number_for_messages_needs_and_restart() {
+    if alone::in_parent() { return }
+    let t = up();
+    let [first, _] = two_doing(&t);
+    let w = &t.k.w;
+    let x = t.x();
+    let root = w.n.posted("task_made").into_iter().find(|m| m.record.as_deref() == Some(first.as_str())).unwrap().id;
+    let agent = t.agent(&x);
+    let (place, _) = w.n.b.read(|v| agents::place_for(w.n.b, v, &agent)).unwrap();
+    w.n.ask(&x, 1);
+    let needs = w.n.b.read(|v| workriver::views::needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)).unwrap();
+    let task = needs.approvals[0].task.as_ref().unwrap();
+    t.kill(&x);
+    t.ag().resume(&t.crew.team.tl, &x).unwrap();
+    t.run();
+    t.no_failures();
+    let restart = &w.n.restarts(&x)[0];
+    assert_eq!((place.root.as_ref(), &task.0, restart.root.as_ref()), (Some(&root), &first, Some(&root)));
+}
+
+#[test]
+fn two_doing_tasks_both_get_reminders_in_number_order() {
+    if alone::in_parent() { return }
+    let t = up();
+    let tasks = two_doing(&t);
+    idle_for(&t, &t.x(), agents::FIRST_REMINDER + PAST);
+    pass_reminding(&t);
+    assert_eq!(reminded(&t), tasks.map(|id| (id.to_string(), "task".into(), 1)));
+}
+
+#[test]
+fn restart_once_prefers_doing_then_assigned() {
+    for doing in [false, true] {
+        let t = up();
+        let w = &t.k.w;
+        let x = t.x();
+        let team = &t.crew.team;
+        let assign = || {
+            let task = w.task(team, workriver::work::Kind::Implement, None);
+            t.work.assign(&team.tl, &task, &x).unwrap();
+            task
+        };
+        let first = assign();
+        let expected = if doing {
+            let second = assign();
+            t.work.start_task(&w.n.caller_of(&t.crew.x), &second).unwrap();
+            second
+        } else { first };
+        let root = w.n.posted("task_made").into_iter().find(|m| m.record.as_deref() == Some(expected.as_str())).unwrap().id;
+        t.kill(&x);
+        t.ag().resume(&team.tl, &x).unwrap();
+        t.run();
+        assert_eq!(t.k.w.n.restarts(&x)[0].root.as_ref(), Some(&root));
+        t.no_failures();
+    }
+}
+
+#[test]
+fn guide_after_upgrade() {
+    use workriver_sidecar::testing::{self, Rig};
+    let (t, x, g) = resuming();
+    t.send(t.lead(), Recipient::Agent(x.clone()), "next");
+    t.hold.set(true);
+    t.run();
+    let held = t.held.borrow();
+    let (_, batch) = held.iter().find(|(a, _)| a == &x).unwrap();
+    // Give the actual first batch to a resumed session without a recorded guide.
+    let path = t.dir.path().join("upgrade.sqlite");
+    let mut launch = testing::launch(g, &path, "ws://127.0.0.1:1/api/sidecar", t.dir.path());
+    launch.resume = Some("s1".into());
+    launch.guide = Some(workriver_sidecar::launch::Guide { hash: "v2".into(), text: "new guide".into() });
+    let mut r = Rig::launched(&path, launch, Default::default());
+    r.step(Input::Connected);
+    r.frame(batch.clone());
+    r.frame(p::FromDaemon::Events { after: 0 });
+    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1, boot: Some("b".into()) });
+    r.harness(json!({"t":"up","session":"s1"}));
+    let first = &r.written.last().unwrap().0;
+    assert!(first["text"].as_str().unwrap().contains(RESTART));
+    assert_eq!(first["guide"], "new guide");
+    r.harness(json!({"t":"refused","id":first["id"],"error":"no"}));
+    let next = &r.written.last().unwrap().0;
+    assert!(next["text"].as_str().unwrap().contains("next"));
+    assert_eq!(next["guide"], "new guide");
+}
+
+#[test]
+fn restart_once_places_for_roles() {
+    use workriver::work::{Kind, NewTask};
+    let t = up();
+    let w = &t.k.w;
+    let team = &t.crew.team;
+    let manager = manager_up(&t);
+    t.kill(&manager);
+    t.run();
+    let notices = t.k.w.n.restarts(&manager);
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].intent.is_none() && notices[0].root.is_none());
+    let task = w.task(team, Kind::Implement, None);
+    t.work.start_task(&team.tl, &task).unwrap();
+    let lead = &team.lead.id;
+    t.sidecar(lead, 1);
+    t.run();
+    t.kill(lead);
+    let notices = t.k.w.n.restarts(lead);
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].intent.as_ref(), Some(&team.intent));
+    assert!(notices[0].root.is_none());
+    t.no_failures();
+
+    let t = up();
+    let w = &t.k.w;
+    let team = &t.crew.team;
+    let done = w.delivered(team, Kind::Implement, None, &t.x(), &w.n.caller_of(&t.crew.x), None);
+    let review = t.work.add_task(&team.tl, &team.intent, &NewTask {
+        blind: true, reviews: Some(done), ..node::world::new_task(Kind::Review, "review")
+    }).unwrap();
+    let (blind, _) = w.blind_worker(team, &review, &node::world::model("codex", None));
+    t.sidecar(&blind.id, 1);
+    t.run();
+    t.kill(&blind.id);
+    t.ag().resume(&team.tl, &blind.id).unwrap();
+    t.run();
+    let root = w.n.posted("task_made").into_iter().find(|m| m.record.as_deref() == Some(review.as_str())).unwrap().id;
+    assert_eq!(t.k.w.n.restarts(&blind.id)[0].root.as_ref(), Some(&root));
+    t.no_failures();
+}
+
+#[test]
+fn restart_once_keeps_a_delivered_blind_reviewer_in_its_thread() {
+    use workriver::work::{Kind, NewTask};
+    let t = up();
+    let w = &t.k.w;
+    let team = &t.crew.team;
+    let done = w.delivered(team, Kind::Implement, None, &t.x(), &w.n.caller_of(&t.crew.x), None);
+    let review = t.work.add_task(&team.tl, &team.intent, &NewTask {
+        blind: true, reviews: Some(done), ..node::world::new_task(Kind::Review, "review")
+    }).unwrap();
+    let (blind, c) = w.blind_worker(team, &review, &node::world::model("codex", None));
+    // Delivered, it holds no task: only the blind guard keeps it in its thread.
+    t.work.start_task(&c, &review).unwrap();
+    t.work.deliver(&c, &review, &workriver::work::Delivery { note: "done".into(), findings: Vec::new(), reviewed_sha: Some(node::world::sha("abc1234")) }).unwrap();
+    t.sidecar(&blind.id, 1);
+    t.run();
+    t.kill(&blind.id);
+    t.ag().resume(&team.tl, &blind.id).unwrap();
+    t.run();
+    let root = w.n.posted("task_made").into_iter().find(|m| m.record.as_deref() == Some(review.as_str())).unwrap().id;
+    assert_eq!(t.k.w.n.restarts(&blind.id)[0].root.as_ref(), Some(&root));
+    t.no_failures();
 }

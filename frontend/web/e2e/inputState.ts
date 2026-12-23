@@ -34,8 +34,7 @@ async function readInputs(page: Page) {
   ])
 }
 
-// The trace samples the DOM on either side of a fill. Keep the events in
-// between, with stable node numbers even if the same field mounts again.
+// Keep stable node numbers even if the same field mounts again.
 declare global {
   interface Window {
     inputState(): unknown

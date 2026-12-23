@@ -41,11 +41,14 @@ fn at_of(text: &str, place: &str) -> Result<DiffAt, Refusal> {
     Ok(DiffAt { from: wire::text(&from)?.into(), to: wire::text(&to)?.into(), given })
 }
 
-/// `commit=`: a commit named by its full id (40 hex digits, or 64 in a SHA-256 repository);
+/// `commit=`: a commit named by its full id (40 lowercase hex digits, or 64 in a SHA-256 repository);
 /// anything else, an empty value too, is no commit.
 fn commit_id(s: &str) -> Result<String, Refusal> {
-    let hex = (s.len() == 40 || s.len() == 64) && s.bytes().all(|b| b.is_ascii_hexdigit());
-    if hex { Ok(s.to_string()) } else { Err(Refusal::invalid("http.bad_commit", format!("{s:?} is not a commit's full id"))) }
+    if crate::work::is_commit_id(s) {
+        Ok(s.to_string())
+    } else {
+        Err(Refusal::invalid("http.bad_commit", format!("{s:?} is not a commit's full id (40 or 64 lowercase hex digits)")))
+    }
 }
 
 /// `GET /api/lines/{id}/diff?commit=&after=&limit=` (R17).

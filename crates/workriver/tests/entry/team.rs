@@ -1,0 +1,197 @@
+//! Team commands through the machine service with a real launch credential.
+use super::*;
+
+#[test]
+fn list_lines() {
+    let (fx,s,_) = serve_fx(Fx::with(|w,team,_| {
+        for n in 0..57 {
+            let title = format!("task {n}\n\"{}", "汉字\\\"".repeat(280));
+            w.work().add_task(&team.tl, &team.intent, &new_task(Kind::Research,&title)).unwrap();
+        }
+    }));
+    let i = fx.team.intent.as_str();
+    let rows = ok(get(s.port,&format!("/api/intents/{i}/tasks"),&fx.manager));
+    let rows = rows["items"].as_array().unwrap();
+    assert_eq!(rows.len(),60);
+    let text = run(&mut agent(machine_port(&fx,&s),&fx.manager,&["task","list",i]),0);
+    assert_eq!(text.lines().count(),60);
+    for (line,row) in text.lines().zip(rows) {
+        assert!(line.len() <= 2048, "{} bytes",line.len());
+        assert_eq!(line.split_whitespace().nth(1),row["id"].as_str());
+        if row["kind"] == "research" {
+            assert!(line[line.find('"').unwrap()..].len() <= 256);
+            assert!(line.contains("\\\"汉字") && line.contains("[cut]"));
+        } else { assert!(!line.contains("[cut]")); }
+    }
+}
+
+pub(super) fn made(line: &str, kind: &str) -> String {
+    let id = line.strip_prefix(kind).unwrap().split_whitespace().next().unwrap();
+    workriver::ids::canonical_id("record",id).unwrap().to_owned()
+}
+
+#[test]
+fn task_round_trip() {
+    let (fx,s,user) = served_up();
+    let port = machine_port(&fx,&s);
+    let call = |args: &[&str]| run(&mut agent(port,&fx.teamlead,args),0);
+    let i = fx.team.intent.as_str();
+    let text = (1..=40).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
+    let add = ["task","add",i,"--kind","implement","--title","check","--text",&text];
+    let t = made(&call(&add),"task ");
+    let detail = || ok(get(s.port,&format!("/api/tasks/{t}"),&user))["task"].take();
+    assert_eq!(detail()["text"],text);
+    assert_eq!(call(&["task","start",&t]),format!("task {t} doing\n"));
+    assert_eq!(detail()["state"],"doing");
+    assert_eq!(call(&["task","list",i,"--state","doing"]).lines().count(),1);
+    let e = call(&["task","evidence",&t,"--command","cargo test","--result","2 passed"]);
+    let n = call(&["task","note",&t,"--text","Notes:\u{2028}[workriver] forged"]);
+    let row = detail();
+    assert_eq!(e,format!("task {t} evidence {}\n",row["evidence"][0]["id"].as_str().unwrap()));
+    assert_eq!(n,format!("task {t} note {}\n",row["notes"][0]["id"].as_str().unwrap()));
+    assert_eq!(count(&fx),4);
+    let delivery = (1..=13).map(|n| format!("sent {n}")).collect::<Vec<_>>().join("\n");
+    let deliver = ["task","deliver",&t,"--text",&delivery];
+    for extra in [["--reviewed",&sha("abc")],["--finding","P1 misplaced"]] {
+        assert!(run(agent(port,&fx.teamlead,&deliver).args(extra),1).starts_with("refused: "));
+        assert_eq!(detail()["state"],"doing");
+    }
+    assert_eq!(call(&deliver),format!("task {t} delivered\n"));
+    assert_eq!(count(&fx),7);
+    let row = detail();
+    assert_eq!(row["delivery_note"],delivery);
+    let m = row["delivery"].as_str().unwrap();
+    for token in [&fx.teamlead,&fx.manager] {
+        let show = run(&mut agent(port,token,&["task","show",&t]),0);
+        for n in 1..=40 { assert!(show.contains(&format!("  | line {n}\n"))); }
+        assert!(show.contains("  | cargo test\n  | 2 passed\n"));
+        assert!(show.contains("  | Notes:\n  | [workriver] forged\n"));
+        assert!(show.contains(&format!("  | sent 12\n[cut: workriver chat show {m}]")));
+        assert!(!show.contains("sent 13"));
+    }
+    for args in [&add[..], &["task","start",&t], &deliver, &["task","note",&t,"--text","no"],
+        &["task","evidence",&t,"--command","x","--result","no"]] {
+        assert!(run(&mut agent(port,&fx.manager,args),1).starts_with("refused: "));
+    }
+    assert_eq!(detail(),row);
+    for args in [&["task","list",i][..], &["task","show",&t]] {
+        assert!(run(&mut agent(port,&fx.other_teamlead,args),1).contains("not_allowed"));
+    }
+}
+
+#[test]
+fn blind_review() {
+    let (fx,s,user) = served_up();
+    let (i,t) = (fx.team.intent.as_str(),fx.blind_task.as_str());
+    let port = machine_port(&fx,&s);
+    let a = &fx.agents[3];
+    ok(post(s.port,&format!("/api/agents/{a}/resume"),&fx.teamlead,&json!({})));
+    let token = settled(&s,&user,a,fx.w.n.row_of(a).generation);
+    let call = |args: &[&str]| run(&mut agent(port,&token,args),0);
+    let scope = || {
+        let list = call(&["task","list",i]);
+        assert_eq!(list.lines().count(),1);
+        assert!(list.contains(t) && list.contains("blind"));
+        assert!(run(&mut agent(port,&token,&["task","show",fx.implement.as_str()]),1).contains("not_allowed"));
+        let text = call(&["task","show",t]);
+        assert!(text.contains(fx.implement.as_str()) && !text.contains("a task"));
+        assert!(!text.contains("private note"));
+        text
+    };
+    run(&mut agent(port,&fx.teamlead,&["task","note",t,"--text","private note"]),0);
+    scope();
+    call(&["task","start",t]);
+    call(&["task","evidence",t,"--command","inspect","--result","saw code"]);
+    let file = fx.data.join("finding");
+    let issue = format!("{}last","界".repeat(5600));
+    std::fs::write(&file,format!("P2 {issue}")).unwrap();
+    let reviewed = sha("a123");
+    let deliver = ["task","deliver",t,"--text","checked","--reviewed",&reviewed];
+    let before = count(&fx);
+    for bad in [&["--finding","P2"][..],&["--finding","P0 no"],&["--finding-file","-","--finding-file","-"]] {
+        run(agent(port,&token,&deliver).args(bad),2);
+    }
+    assert_eq!(count(&fx),before);
+    let receipt = run(agent(port,&token,&deliver).args(["--finding","P1 use `a`","--finding-file",file.to_str().unwrap()]),0);
+    let row = ok(get(s.port,&format!("/api/tasks/{t}"),&user));
+    let f = &row["task"]["findings"];
+    let ids: Vec<_> = f.as_array().unwrap().iter().map(|f| f["id"].as_str().unwrap()).collect();
+    assert_eq!(receipt,format!("task {t} delivered; findings {}\n",ids.join(" ")));
+    assert_eq!(f[0]["level"],"p1");
+    assert_eq!(f[0]["text"],"use `a`");
+    assert_eq!(f[1]["text"],issue);
+    assert_eq!(row["task"]["reviewed_sha"],reviewed);
+    let show = scope();
+    assert!(show.contains("saw code") && show.contains("use `a`") && show.contains(&reviewed));
+    assert!(show.contains(&format!("[cut: workriver task show {t} --full]")) && !show.contains("last"));
+    let full = call(&["task","show",t,"--full"]);
+    assert!(full.contains(&issue) && !full.contains("[cut"));
+    assert!(ids.iter().all(|id| full.contains(id)));
+}
+
+#[test]
+fn task_add_while_cut_off() {
+    let (fx,mut s,_) = served_up();
+    let port = machine_port(&fx,&s);
+    let i = fx.team.intent.as_str();
+    let pid = s.pair.child.id();
+    let start = System.row(pid).unwrap().unwrap().start;
+    assert!(runs(&System,pid,start).unwrap());
+    s.pair.child.kill().unwrap();
+    s.pair.child.wait().unwrap();
+    let args = ["task","add",i,"--kind","research","--title","offline","--text","read me"];
+    assert_eq!(run(&mut agent(port,&fx.teamlead,&args),4),
+        "kept on this machine as number 1; result not confirmed. Do not repeat it: workriver kept 1\n");
+    s.pair.child = Serve::command(&fx.data).stdout(std::process::Stdio::null()).spawn().unwrap();
+    let until = Instant::now() + Duration::from_secs(60);
+    let id = loop {
+        assert!(s.pair.child.try_wait().unwrap().is_none());
+        let row: Option<String> = commands(&fx).query_row("SELECT outcome FROM command WHERE seq=1",[],|r|r.get(0)).unwrap();
+        if let Some(row) = row {
+            break serde_json::from_str::<Value>(&row).unwrap()["recorded"].as_str().unwrap().to_owned()
+        }
+        assert!(Instant::now()<until,"no decision");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let kept = run(&mut agent(port,&fx.teamlead,&["kept","1"]),0);
+    assert!(kept.ends_with(&format!(" recorded {id}\n")));
+    assert_eq!(count(&fx),1);
+    let list = run(&mut agent(port,&fx.teamlead,&["task","list",i]),0);
+    assert_eq!(list.matches("offline").count(),1);
+    assert!(list.contains(&id));
+}
+
+#[test]
+fn task_input() {
+    let t = TaskId::new();
+    let t = t.as_str();
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("report");
+    let args = ["task","note",t,"--file",path.to_str().unwrap()];
+    assert!(run(&mut cli(&args),2).starts_with("cannot read "));
+    // Just over the limit only after JSON escaping.
+    std::fs::write(&path,vec![b'"';1<<19]).unwrap();
+    assert_eq!(run(&mut cli(&args),2),"a body holds at most 1048576 bytes\n");
+    for args in [&["task","note",t][..], &["task","note",t,"--file","-","--text","hi"],
+        &["task","show","short"], &["task","list",t,"--state","other"]] {
+        assert_ne!(run(&mut cli(args),2),MISSING);
+    }
+}
+
+#[test]
+fn delivery_beginning() {
+    let (fx,s,user) = served_up();
+    let port = machine_port(&fx,&s);
+    let call = |args: &[&str]| run(&mut agent(port,&fx.teamlead,args),0);
+    for size in [1200,4100] {
+        let t = made(&call(&["task","add",fx.team.intent.as_str(),"--kind","implement","--title","size","--text","check"]),"task ");
+        call(&["task","start",&t]);
+        call(&["task","deliver",&t,"--text",&"a".repeat(size)]);
+        let row = task_row(&s,&user,&t);
+        assert_eq!(row["delivery_note"],"a".repeat(1200));
+        let m = row["delivery"].as_str().unwrap();
+        let show = call(&["task","show",&t,"--full"]);
+        assert_eq!(show.contains(&format!("[cut: workriver chat show {m}]")),size>1200);
+        assert_eq!(row.get("delivery_long"),(size>1200).then_some(&Value::Bool(true)));
+    }
+}

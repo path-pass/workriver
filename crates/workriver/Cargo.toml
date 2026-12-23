@@ -51,11 +51,8 @@ futures-util = { version = "0.3.34", default-features = false, features = ["sink
 http-body-util = "0.1.5"
 hyper = { version = "1.12.0", features = ["server", "http1"] }
 hyper-util = { version = "0.1.21", features = ["server", "http1", "service", "tokio"] }
-# One HTTP/1.1 answer reader for the machine service's sidecar check over the socket
-# file and the development command line's exchange on one direct connection.
-# httparse is already in the lock through hyper. A pool cannot guarantee the same
-# connection for the command line's proof and credential, and hyper's client feature
-# would bring two more crates, want and try-lock.
+# One HTTP/1.1 answer reader for the agent command line's direct connection
+# and the socket clients, framed one way.
 httparse = "1.10.1"
 # `debug-embed`: the web build is compiled in in every build, the development one too, so the
 # static route serves only the names the build listed and never hands a path to a
@@ -65,6 +62,9 @@ mime_guess = "2.0.5"
 sha2 = "0.11.1"
 hmac = "0.13.0"
 subtle = "2.6.1"
+# Account setup on the data service and the command's terminal prompts.
+argon2 = "0.6.0"
+rpassword = "7.5.5"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 humantime = "2"

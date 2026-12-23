@@ -16,6 +16,9 @@ struct Cli {
 enum Command {
     #[command(flatten)]
     Agent(workriver::cli::Command),
+    /// Set the page account's password on the always-on machine.
+    #[command(subcommand)]
+    Account(workriver::cli::Account),
     /// Run the data and page service.
     Serve {
         #[arg(long)]
@@ -35,7 +38,7 @@ enum Command {
 }
 
 fn main() {
-    let command = Cli::parse().command;
+    let command = workriver::cli::parse::<Cli>().command;
     if matches!(command, Command::Serve { .. } | Command::Machine { .. }) {
         // SAFETY: neither service has started another thread.
         unsafe { node::clear_environment() };
@@ -49,6 +52,7 @@ fn main() {
 
 fn run(command: Command) -> anyhow::Result<()> {
     match command {
+        Command::Account(account) => account.run(),
         Command::Agent(command) => {
             if let Err((code, message)) = command.run() {
                 eprintln!("{message}");
@@ -58,7 +62,7 @@ fn run(command: Command) -> anyhow::Result<()> {
         }
         Command::Serve { data } => {
             let data = std::path::absolute(data)?;
-            let mut service = node::Node::data(&data, node::serve_lock(&data)?, None, None)?.start()?;
+            let mut service = node::Node::data(&data, node::serve_lock(&data)?, None)?.start()?;
             println!("serving on {}", service.addr());
             service.run().map_err(anyhow::Error::msg)
         }

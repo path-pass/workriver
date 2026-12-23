@@ -86,6 +86,8 @@ const card = () => host.querySelector('[data-card="approval"]')!
 const text = () => card().textContent!.replace(/\s+/g, ' ')
 const buttons = () => [...card().querySelectorAll('[data-options] button')].map(b => b.textContent)
 const button = (label: string) => [...card().querySelectorAll('button')].find(b => b.textContent === label)
+const originals = () => [...card().querySelectorAll('button')].filter(b => b.textContent === 'Copy original')
+const copyNames = () => originals().map(b => b.getAttribute('aria-label') ?? b.textContent)
 const press = (label: string) => act(async () => button(label)!.click())
 
 /** A read that answers when told. */
@@ -264,14 +266,15 @@ describe('an accepting option waits for what accepting does, on the card whole; 
     const r = later()
     svc.request = () => r.p
     const ask = f.asks.tool
-    const edit = { ...approvalOf(cardOf('tool')), summary: 'notes.txt' }
+    const edit = { ...approvalOf(cardOf('tool')), summary: '資料.txt' }
     await draw(withApproval(cardOf('tool'), edit))
     expect([enabled('accept'), enabled('decline'), enabled('cancel')]).toEqual([false, true, true])
     const native = fieldsOf(ask.request.request.body).native as { request: Record<string, unknown> }
-    const input = { file_path: 'notes.txt', old_string: 'keep', new_string: 'rm -rf ~/x' }
+    const input = { file_path: edit.summary, old_string: 'keep', new_string: 'rm -rf ~/x' }
     await act(async () => r.give({ ...ask.request, request: { ...ask.request.request, body: { ...fieldsOf(ask.request.request.body), native: { ...native, request: { ...native.request, tool_name: 'Edit', input } } } } }))
     await vi.waitFor(() => expect(card().querySelector('[data-tool]')).not.toBeNull())
     expect(card().querySelector('[data-tool]')!.textContent).toContain('Edit')
+    expect(copyNames()).toEqual(['Copy original tool summary'])
     expect(JSON.parse(card().querySelector('[data-tool] pre')!.textContent!)).toEqual(input)
     expect(enabled('accept')).toBe(true)
   })
@@ -419,11 +422,114 @@ describe('an approval (8.3)', () => {
     expect(card().querySelector('[data-cwd] span')!.className.split(' ')).toContain('wrap-anywhere')
   })
 
-  it('a command and where it runs show a joiner between pictographs as its code point (no emoji exception)', async () => {
+  it('marks a command and folder once, shows invisible characters even inside emoji, and copies the originals', async () => {
     const m = cardOf('command')
-    await draw(withApproval(m, { ...approvalOf(m), summary: 'ls \u00a9\u200d\u00ae', cwd: '/w/\u2764\ufe0f' }))
-    expect(card().querySelector('pre')!.textContent).toBe('ls \u00a9⟨U+200D⟩\u00ae')
-    expect(card().querySelector('[data-cwd] span')!.textContent).toBe('/w/\u2764⟨U+FE0F⟩')
+    const summary = 'ls ©\u200d® 日本😀\u200b\u202e'
+    const cwd = '/w/❤\ufe0f'
+    await draw(withApproval(m, { ...approvalOf(m), summary, cwd }))
+    expect(card().querySelector('pre')!.textContent).toBe('ls ©[U+200D]® 日本😀[U+200B][U+202E]')
+    expect(card().querySelector('[data-cwd] span')!.textContent).toBe('/w/❤[U+FE0F]')
+    expect([...card().querySelectorAll<HTMLElement>('pre mark')].map(m => [m.textContent, m.title])).toContainEqual(['日本😀', 'U+65E5 U+672C U+1F600'])
+    expect(text().match(/Non-ASCII/g)).toHaveLength(1)
+    expect(enabled('accept')).toBe(true)
+    expect.soft(copyNames()).toEqual(['Copy original command', 'Copy original working directory'])
+    for (const [i, b] of originals().entries()) {
+      expect.soft(b.classList.contains('self-start')).toBe(true)
+      await act(async () => b.click())
+      const expected = [summary, cwd][i]
+      expect(await navigator.clipboard.readText()).toBe(expected)
+    }
+  })
+
+  it('labels combining marks after ASCII and keeps marks with a non-ASCII base', async () => {
+    const m = cardOf('command')
+    const summary = 'rm /tmp/a\u0301\u0323b\u0336é\u0301'
+    await draw(withApproval(m, { ...approvalOf(m), summary }))
+    const command = card().querySelector('pre')!
+    expect(command.textContent).toBe('rm /tmp/a[U+0301][U+0323]b[U+0336]é\u0301')
+    expect([...command.querySelectorAll('mark')].map(x => x.textContent)).toEqual(['é\u0301'])
+    expect(command.querySelector('mark')!.title).toBe('U+00E9 U+0301')
+    expect(text().match(/Non-ASCII/g)).toHaveLength(1)
+  })
+
+  it('names both original paths of a rename for the reader', async () => {
+    await fileWith('--- a/旧\n+++ b/新\n@@ -1 +1 @@\n-a\n+b\n')
+    expect(copyNames()).toEqual(['Copy original path 旧', 'Copy original path 新'])
+  })
+
+  it('marks decoded file paths once without marking the patch body', async () => {
+    const change = await fileWith('--- a/old\n+++ b/名\u200b\n@@ -1 +1 @@\n-a\n+日本\n')
+    expect(change.querySelector('[data-diff-file]')?.textContent).toContain('old → 名[U+200B]')
+    expect(change.querySelector('[data-diff-file] mark')?.textContent).toBe('名')
+    expect(change.querySelector('[data-line] mark')).toBeNull()
+    expect(text().match(/Non-ASCII/g)).toHaveLength(1)
+  })
+
+  it('marks the tool command but leaves its JSON and the raw request alone', async () => {
+    const m = cardOf('tool')
+    await draw(withApproval(m, { ...approvalOf(m), summary: 'echo 文字' }))
+    await press('show the whole request')
+    expect(card().querySelector('pre mark')?.textContent).toBe('文字')
+    expect(card().querySelectorAll('mark')).toHaveLength(1)
+    expect(text().match(/Non-ASCII/g)).toHaveLength(1)
+  })
+
+  it('marks a lookalike in an exec policy amendment even when the command is ASCII', async () => {
+    const whole = f.asks.command.request
+    const payload = { acceptWithExecpolicyAmendment: { execpolicy_amendment: ['/bin/\u0435cho'] } }
+    const options = [
+      { id: 'accept', label: null, payload: 'accept' },
+      { id: 'amend_exec_policy', label: null, payload },
+      { id: 'cancel', label: null, payload: 'cancel' },
+    ]
+    svc.request = () => ({ ...whole, request: { ...whole.request, body: { ...fieldsOf(whole.request.body), options } } })
+    await draw(cardOf('command'))
+    const terms = card().querySelector('[data-terms] pre')!
+    expect(terms.textContent).toContain('/bin/\u0435cho')
+    expect(terms.querySelector('mark')?.textContent).toBe('\u0435')
+    expect(text().match(/Non-ASCII/g)).toHaveLength(1)
+    expect(copyNames()).toEqual(['Copy original terms for “amend the exec policy”'])
+  })
+
+  it('gives no approval option priority and prevents Enter from activating a focused option', async () => {
+    await draw(cardOf('command'))
+    expect(text()).not.toContain('Non-ASCII')
+    const options = [...card().querySelectorAll<HTMLButtonElement>('[data-option]')]
+    expect(options.length).toBe(3)
+    expect(new Set(options.map(b => b.dataset.variant)).size).toBe(1)
+    for (const b of options) {
+      b.focus()
+      const key = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+      await act(async () => { b.dispatchEvent(key) })
+      expect(key.defaultPrevented).toBe(true)
+    }
+    expect(svc.answers).toEqual([])
+    await press('cancel')
+    expect(svc.answers).toEqual([[approvalOf(cardOf('command')).id, { option: 'cancel' }]])
+  })
+
+  it.each([null, 'Read the directory'])('marks permission paths in the summary and both grants with one note (reason %s)', async why => {
+    const m = cardOf('permissions')
+    const permissions = { file_system: { read: ['/work/\u0430\u200b'] } }
+    const summary = why ?? JSON.stringify(permissions)
+    const whole = f.asks.permissions.request
+    const options = ['turn', 'session'].map(scope => ({ id: `grant_${scope}`, payload: { permissions, scope } }))
+    svc.request = () => ({ ...whole, request: { ...whole.request, body: { options } } })
+    await draw(withApproval(m, { ...approvalOf(m), why, summary }))
+    await vi.waitFor(() => expect(card().querySelectorAll('[data-terms] pre')).toHaveLength(2))
+    if (!why) expect(card().querySelector('pre')!.textContent).toBe(summary.replace('\u200b', '[U+200B]'))
+    const grants = [...card().querySelectorAll('[data-terms] pre')]
+    expect(grants.map(g => g.querySelector('mark')?.textContent)).toEqual(['\u0430', '\u0430'])
+    expect(grants.map(g => g.textContent)).toEqual(options.map(o => JSON.stringify(o.payload, null, 2).replace('\u200b', '[U+200B]')))
+    expect(text().match(/Non-ASCII/g)).toHaveLength(1)
+    await press('show the whole request')
+    expect(card().querySelectorAll('mark')).toHaveLength(why ? 2 : 3)
+    expect(copyNames()).toEqual([
+      ...(why ? [] : ['Copy original permissions summary']),
+      'Copy original terms for “grant for this turn”',
+      'Copy original terms for “grant for this session”',
+    ])
+    expect(enabled('grant for this turn')).toBe(true)
   })
 
   it("Codex's permissions and Claude's tool: their summary and exactly their options (Claude's has no \"always allow\")", async () => {

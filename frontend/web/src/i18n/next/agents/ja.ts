@@ -141,6 +141,7 @@ const ja: OneForm<typeof en> = {
     turnDiff: 'このターンの diff',
     tool: { command: 'コマンド', file: 'ファイル', mcp: 'MCP', web: 'Web', other: 'その他' },
     exit: '終了コード {{code}}',
+    started: '開始',
     completed: '完了',
     running: '実行中（{{time}}）',
     noEnd: '終了は報告されていません',

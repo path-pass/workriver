@@ -1,4 +1,9 @@
 //! The product CLI as a child process, against the machine that launched these agents.
+mod team;
+mod plan;
+mod finish;
+mod guides;
+mod whole_path;
 use super::*;
 use std::process::Output;
 
@@ -33,7 +38,6 @@ const ENDED: &str = "refused (not_authenticated)\nyour token ended: stop.\n";
 
 #[test]
 fn guide_offline() {
-    assert_eq!(run(&mut cli(&["guide"]), 0), "manager\nchat\n");
     let manager = run(&mut cli(&["guide", "manager"]), 0);
     let chat = run(&mut cli(&["guide", "chat"]), 0);
     assert!(manager.starts_with("workriver started you."));
@@ -43,15 +47,8 @@ fn guide_offline() {
         assert!(manager.contains(rule), "{rule}");
     }
     assert!(chat.contains("agent:ID") && chat.contains("--to human --file - <<'END'\nI received your message.\nEND"));
-    for (text, limit) in [(&manager,240),(&chat,250)] {
-        assert!(text.split_whitespace().filter(|w| *w != "-").count() <= limit);
-        for word in include_str!("__fixtures__/guide-forbidden.txt").lines() {
-            assert!(!text.to_lowercase().contains(word), "{word}");
-        }
-    }
-    for name in ["teamlead","worker","../Cargo.toml"] {
-        run(&mut cli(&["guide", name]), 2);
-    }
+    assert!(chat.contains("Send files with the message.") && chat.contains("--attach \"$FILE\" --file -"));
+    run(&mut cli(&["guide", "../Cargo.toml"]), 2);
     assert_eq!(run(&mut cli(&["brief"]), 2), MISSING);
     assert_eq!(run(&mut agent(1, "invalid", &["guide","manager"]), 0), manager);
 }
@@ -68,10 +65,10 @@ fn guide_on_launch() {
     assert_eq!(guide["text"], text);
     let hash: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(guide["hash"], hash);
-    assert!(lead_launch(&fx).get("guide").is_none());
+    assert_eq!(lead_launch(&fx)["guide"]["text"],run(&mut cli(&["guide","teamlead"]),0));
 }
 
-// R18. GET /api/brief without a selector, manager only in this version.
+// R18. GET /api/brief without a selector, the manager's answer.
 #[test]
 fn brief_cli() {
     let (fx,s,user) = serve_fx(Fx::with(|w,_,worker| {
@@ -81,7 +78,7 @@ fn brief_cli() {
     let port = machine_port(&fx,&s);
     let p = &fx.w.project;
     ok(post(s.port, &format!("/api/merge-requests/{}/done",fx.requests[0]), &fx.teamlead,
-        &json!({"sha":"m1","how":"fast_forward"})));
+        &json!({"sha":sha("m1"),"how":"fast_forward"})));
     ok(post(s.port, &format!("/api/merge-requests/{}/failed",fx.requests[1]), &fx.other_teamlead,
         &json!({"text":"conflict\u{2028}second"})));
     let msg = ok(post(s.port, "/api/chat/post", &fx.manager, &json!({"place":format!("project:{p}"),"text":"hello\nsecond line"})));
@@ -110,7 +107,7 @@ fn brief_cli() {
     assert!((a["turn"].as_u64().unwrap()..=after["turn"].as_u64().unwrap()).contains(&turn));
     assert!(text.contains("Waiting for you: [workriver] from the user"));
     assert!(text.contains("Quota 2026-01-01T00:00Z"));
-    assert!(text.contains("merged \"m1\" fast_forward"));
+    assert!(text.contains(&format!("merged \"{}\" fast_forward",sha("m1"))));
     assert!(text.contains("failed\n  | conflict\n  | second\n"));
     assert!(text.contains(&format!("of agent {}",fx.worker_id)));
     let mut rest = text.as_str();
@@ -122,10 +119,8 @@ fn brief_cli() {
         fx.team.intent.as_str(), "delegated", fx.gate.as_str(), fx.requests[0].as_str(), "cut off", fx.w.n.me.as_str()] {
         assert!(text.contains(expected), "missing {expected}");
     }
-    assert!(rest.contains(&format!("[workriver] from agent {by} (manager) · message {id} · reply: --project {p} --thread {id} --to agent:{by}\n  | hello[cut]\n")));
+    assert!(rest.contains(&format!("[workriver] from agent {by} (manager) · message {id} · reply: --project {p} --thread {id} --to agent:{by}\n  | hello\n[cut: workriver chat show {id}]\n")));
     assert!(!text.contains("second line") && !text.contains(fx.ended_project.as_str()));
-    let refusal = run(&mut agent(port,&fx.teamlead,&["brief"]),1);
-    assert!(refusal.contains("brief.manager_only") && !refusal.contains(p.as_str()));
     assert_eq!(run(&mut agent(port,"not a token",&["brief"]),1), ENDED);
     assert_eq!(run(&mut agent(port,&user,&["brief"]),1), ENDED);
     assert_eq!(run(&mut cli(&["brief"]).env("WORKRIVER_PORT",port.to_string()),2), MISSING);
@@ -153,48 +148,12 @@ fn quoted_text() {
     assert!(!text.contains('\u{1b}') && text.contains(&format!("  | esc[2K[1G{forged}\n  | next\n")), "{text}");
     assert!(text.contains(&format!("\"a\\\"b{forged}z[cut]\"")));
     assert!(text.contains(&format!("\"{prefix}[cut]\"")));
-    assert!(text.contains(&format!("  | quoted \"word\"\n  | {forged}\n  | 終[cut]\n")));
+    assert!(text.contains(&format!("  | quoted \"word\"\n  | {forged}\n  | 終\n[cut: workriver chat show ")));
     assert!(!text.contains(['\u{2028}','\u{2029}','\r']) && !text.contains("not shown"));
     assert!(!text.lines().any(|line| line.starts_with(forged)));
 }
 
 const POST: &str = "/api/chat/post";
-
-// Only commands already shipped. R25 is local to the machine, outside the data service's inventory.
-#[test]
-fn commands_and_permissions() {
-    use clap::{Command, Subcommand};
-    use workriver::access::{Action, Who, rows};
-    let tree = workriver::cli::Command::augment_subcommands(Command::new("workriver"));
-    let mut names = Vec::new();
-    for command in tree.get_subcommands() {
-        if command.has_subcommands() {
-            for sub in command.get_subcommands() {
-                names.push(format!("{} {}",command.get_name(),sub.get_name()));
-            }
-        } else { names.push(command.get_name().to_owned()); }
-    }
-    let table = [
-        ("brief", &["R18"][..]),
-        ("guide", &[]),
-        ("chat post", &["W23","T18","T19"]),
-        ("kept", &["R25"]),
-    ];
-    assert_eq!(names,table.map(|(name,_)| name));
-    let agent_rows: Vec<_> = rows().iter().filter(|r| {
-        r.actions.iter().any(|a| matches!(a,Action::ChatPost | Action::ReadBrief))
-            && r.allowed.iter().any(|(who,_)| *who != Who::User)
-    }).map(|r| r.id).collect();
-    let expected: BTreeSet<_> = table.iter().flat_map(|(_,ids)| ids.iter().copied()).filter(|id| *id != "R25").collect();
-    assert_eq!(agent_rows.into_iter().collect::<BTreeSet<_>>(),expected);
-    for (name,ids) in table {
-        for id in ids {
-            let row = include_str!("../../../../docs/design/next/permissions.md").lines()
-                .find(|line| line.starts_with(&format!("| {id} |"))).unwrap();
-            assert!(row.contains(name),"{id} does not name {name}");
-        }
-    }
-}
 
 fn commands(fx: &Fx) -> workriver::store::rusqlite::Connection {
     use workriver::store::rusqlite::{Connection, OpenFlags};
@@ -310,16 +269,18 @@ fn lose_answer(port: u16, token: &str, args: &[&str], oversized: bool) -> String
             let mut stream = std::io::BufReader::new(listener.accept().unwrap().0);
             let mut size = None;
             let mut authorized = false;
+            let mut media = None;
             for line in stream.by_ref().lines() {
                 let line = line.unwrap();
                 if line.is_empty() { break }
                 if let Some(n) = line.strip_prefix("Content-Length: ") { size = Some(n.parse::<usize>().unwrap()); }
+                if let Some(value) = line.strip_prefix("Content-Type: ") { media = Some(value.to_owned()); }
                 authorized |= line == format!("Authorization: Bearer {token}");
             }
             assert!(authorized);
             let mut body = vec![0;size.unwrap()];
             stream.read_exact(&mut body).unwrap();
-            let answer = ok(post(port,POST,token,&serde_json::from_slice(&body).unwrap()));
+            let answer = ok(send(port,POST,token,&media.unwrap(),&body));
             assert!(answer["recorded"].is_string());
             if oversized {
                 write!(stream.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",(5 << 20)+1).unwrap();
@@ -393,7 +354,7 @@ fn write_outcomes() {
     assert_eq!(data["to"],"human");
     assert_eq!(run(&mut agent(port,token,&["kept","6"]),0),
         format!("6 {POST} start {generation} {} bytes no answer yet. It may already be recorded.\n",body.len()));
-    s.pair.child = Serve::command(&fx.data).env("WORKRIVER_USER","1").stdout(std::process::Stdio::null()).spawn().unwrap();
+    s.pair.child = Serve::command(&fx.data).stdout(std::process::Stdio::null()).spawn().unwrap();
     let until = Instant::now() + Duration::from_secs(60);
     while saved(&fx,6,lead).is_null() {
         assert!(s.pair.child.try_wait().unwrap().is_none(),"data service exited");
@@ -451,3 +412,163 @@ fn oversized_post_answer_is_unknown() {
     assert_eq!(lose_answer(port,&fx.teamlead,&args,true),
         "result unknown. Check workriver kept before sending another command.\n");
 }
+
+#[test]
+fn post_files() {
+    let (fx, s, user) = served_up();
+    let port = machine_port(&fx,&s);
+    let p = fx.w.project.as_str();
+    let dir = tempfile::tempdir().unwrap();
+    let one = dir.path().join("test report.txt");
+    let two = dir.path().join("数据.bin");
+    let three = dir.path().join("other/test report.txt");
+    std::fs::create_dir(three.parent().unwrap()).unwrap();
+    let binary = b"\xff\x00\r\n--wrPartBoundary7MA4YWxk\r\n\x01";
+    for (file, bytes) in [(&one,&b"report"[..]),(&two,binary),(&three,b"")] {
+        std::fs::write(file,bytes).unwrap();
+    }
+    let args = ["chat","post","--project",p,"--to","nobody","--text","with files"];
+    let mut cmd = agent(port,&fx.manager,&args);
+    for path in [&one,&two,&three] { cmd.arg("--attach").arg(path); }
+    let line = run(&mut cmd,0);
+    let m = message(&s,&user,&saved(&fx,1,&fx.w.manager.id));
+    assert_eq!(m["author"]["agent"],fx.w.manager.id.as_str());
+    assert_eq!(m["text"],"with files");
+    let id = m["id"].as_str().unwrap();
+    assert_eq!(line,format!("message {id} to nobody: nobody is prompted\n"));
+    let rows = rows_of(&fx,id);
+    assert_eq!(rows.len(),3);
+    for (row, (name, bytes)) in rows.iter().zip([("test report.txt",&b"report"[..]),("数据.bin",binary),("test report.txt",b"")]) {
+        assert_eq!(row.1,name);
+        assert_eq!(std::fs::read(workriver::files::dir(&fx.data).join(&row.4)).unwrap(),bytes);
+    }
+    assert_eq!(get(s.port,&format!("/api/attachments/{}",rows[0].0),&user).body,"report");
+
+    // The machine has answered. Losing that answer never repeats the post.
+    let lost = ["chat","post","--project",p,"--to","nobody","--text","receipt lost","--attach",one.to_str().unwrap()];
+    assert_eq!(lose_answer(port,&fx.manager,&lost,false),"result unknown. Check workriver kept before sending another command.\n");
+    let recorded = saved(&fx,2,&fx.w.manager.id);
+    assert_eq!(rows_of(&fx,recorded["recorded"].as_str().unwrap())[0].4,rows[0].4);
+    assert_eq!(store(&fx).query_row("SELECT count(*) FROM message WHERE text='receipt lost'",[],|r| r.get::<_,i64>(0)).unwrap(),1);
+    assert_eq!(count(&fx),2);
+    assert!(kept(port,&fx.manager,&["2"],0).contains("\"test report.txt\""));
+    // A refused message grants no right to its file.
+    let refused = ["chat","post","--project",p,"--to","human","--text","denied","--attach"];
+    run(agent(port,&fx.teamlead,&refused).arg(&two),1);
+    assert!(saved(&fx,3,&fx.team.lead.id)["refused"].is_string());
+    assert_eq!(store(&fx).query_row("SELECT count(*) FROM message WHERE text='denied'",[],|r| r.get::<_,i64>(0)).unwrap(),0);
+    assert_eq!(store(&fx).query_row("SELECT count(*) FROM attachment WHERE name='数据.bin'",[],|r| r.get::<_,i64>(0)).unwrap(),1);
+}
+
+#[test]
+fn post_files_kept() {
+    let (fx,mut s,_) = served_up();
+    let port = machine_port(&fx,&s);
+    let file = fx.data.join("case.txt");
+    std::fs::write(&file,b"original").unwrap();
+    let pid = s.child.id();
+    let start = System.row(pid).unwrap().unwrap().start;
+    assert!(runs(&System,pid,start).unwrap());
+    s.pair.child.kill().unwrap();
+    assert!(!s.pair.child.wait().unwrap().success());
+    let args = ["chat","post","--intent",fx.team.intent.as_str(),"--to","human","--text","offline file","--attach"];
+    assert!(run(agent(port,&fx.teamlead,&args).arg(&file),4).contains("number 1"));
+    assert!(saved(&fx,1,&fx.team.lead.id).is_null());
+    let (media,names,body): (String,String,Vec<u8>) = commands(&fx).query_row(
+        "SELECT content_type, filenames, body FROM command WHERE seq=1",[],|r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+    assert!(media.starts_with("multipart/form-data; boundary="));
+    assert_eq!(names,r#"["case.txt"]"#);
+    assert!(body.windows(8).any(|b| b==b"original"));
+    std::fs::write(&file,b"changed").unwrap();
+    s.pair.child = Serve::command(&fx.data).stdout(std::process::Stdio::null()).spawn().unwrap();
+    let until = Instant::now() + Duration::from_secs(60);
+    let result = loop {
+        let result = saved(&fx,1,&fx.team.lead.id);
+        if !result.is_null() { break result }
+        assert!(s.pair.child.try_wait().unwrap().is_none(),"data service exited");
+        assert!(Instant::now()<until,"no decision on the kept command");
+    };
+    let rows = rows_of(&fx,result["recorded"].as_str().unwrap());
+    assert_eq!(rows.len(),1);
+    assert_eq!(rows[0].1,"case.txt");
+    assert_eq!(std::fs::read(workriver::files::dir(&fx.data).join(&rows[0].4)).unwrap(),b"original");
+    assert!(commands(&fx).query_row("SELECT body IS NULL FROM command WHERE seq=1",[],|r| r.get::<_,bool>(0)).unwrap());
+    assert_eq!(count(&fx),1);
+}
+
+#[test]
+fn post_files_validation() {
+    use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
+    let (fx,s,_) = served_up();
+    let port = machine_port(&fx,&s);
+    let args = ["chat","post","--intent",fx.team.intent.as_str(),"--to","human","--text","test"];
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str| dir.path().join(name);
+    let with = |path: &Path, n| {
+        let mut c = agent(port,&fx.teamlead,&args);
+        for _ in 0..n { c.arg("--attach").arg(path); }
+        c
+    };
+    let reject = |path: &Path| run(&mut with(path,1),2);
+    for name in ["\"", "a\\b", "a\nb", "a\rb", "a\u{1b}b", "a\u{0085}b", "a\u{2028}b", "a\u{2029}b","   "] {
+        let path = file(name);
+        std::fs::write(&path,[]).unwrap();
+        let error = reject(&path);
+        assert!(error.starts_with("rename this file before sending it: "),"{error}");
+        assert!(!error.trim_end().contains(|c:char| c.is_control() || matches!(c,'\u{2028}'|'\u{2029}')));
+    }
+    let invalid = dir.path().join(std::ffi::OsStr::from_bytes(b"bad\xff"));
+    assert!(reject(&invalid).starts_with("rename this file before sending it: "));
+    assert!(reject(&file("absent")).starts_with("cannot read "));
+    let unreadable = file("no access");
+    std::fs::write(&unreadable,[]).unwrap();
+    std::fs::set_permissions(&unreadable,std::fs::Permissions::from_mode(0)).unwrap();
+    assert!(reject(&unreadable).starts_with("cannot read "));
+    let fifo = file("fifo");
+    assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    for path in [dir.path(),&fifo] {
+        assert_eq!(reject(path),format!("only regular files can be attached: {}\n",path.display()));
+    }
+    let long = file(&"文".repeat(85));
+    std::fs::write(&long,[]).unwrap();
+    assert_eq!(reject(&file(&format!("{}x","文".repeat(85)))),"a file's name has at most 255 bytes\n");
+    assert_eq!(run(&mut with(&long,21),2),"a post has at most 20 files\n");
+    assert_eq!(count(&fx),0);
+    run(&mut with(&long,20),0);
+    let result = saved(&fx,1,&fx.team.lead.id);
+    let rows = rows_of(&fx,result["recorded"].as_str().unwrap());
+    assert_eq!(rows.len(),20);
+    assert!(rows.iter().all(|row| row.1 == "文".repeat(85) && row.3 == 0));
+}
+
+#[test]
+fn post_files_budget_counts_the_envelope() {
+    let (fx,s,_) = served_up();
+    let port = machine_port(&fx,&s);
+    let path = fx.data.join("large");
+    let file = std::fs::File::create(&path).unwrap();
+    let args = ["chat","post","--project",fx.w.project.as_str(),"--to","nobody","--text","size","--attach"];
+    let mut c = agent(port,&fx.manager,&args);
+    c.arg(&path);
+    run(&mut c,0);
+    // Measure the actual envelope with no bytes in the file.
+    let size = |n| commands(&fx).query_row("SELECT size FROM command WHERE seq=?1",[n],|r| r.get::<_,u64>(0)).unwrap();
+    let fits = (32 << 20) - size(1);
+    file.set_len(fits+1).unwrap();
+    assert_eq!(run(&mut c,2),"the whole post must fit in 32 MiB\n");
+    assert_eq!(count(&fx),1);
+    file.set_len(fits).unwrap();
+    run(&mut c,0);
+    assert_eq!(size(2),32 << 20);
+    let result = saved(&fx,2,&fx.w.manager.id);
+    assert_eq!(rows_of(&fx,result["recorded"].as_str().unwrap())[0].3, fits as i64);
+}
+
+#[path = "manager.rs"]
+mod manager;
+
+#[path = "roles.rs"]
+mod roles;
+
+#[path = "messages.rs"]
+mod messages;

@@ -73,7 +73,8 @@ QUIET = {"DISABLE_AUTOUPDATER": "1", "DISABLE_TELEMETRY": "1", "CLAUDE_CODE_DISA
 CLOSE_S = 10
 HOUR_MS = 3600 * 1000
 CASES = ["refresh_refused_before", "api401_then_refused", "running_refused", "return_in_place",
-         "return_no_replace", "return_resume", "limit_429_plain", "limit_429_unified"]
+         "return_no_replace", "return_resume", "limit_429_plain", "limit_429_unified",
+         "repeat_failed", "rewind_failed", "rewind_plain", "usage_read", "limit_seven_day", "limit_xyz_week"]
 CONTROLS = ["control_valid", "control_refresh", "control_no_login"]
 
 
@@ -194,13 +195,22 @@ class Proc:
             self.case.waited_out()
             return "cut-by-deadline" if self.case.cut else "output-closed"
 
-    def initialize(self):
-        rid = f"wr-{self.name}-1"
+    def control(self, subtype, **params):
+        """Only a reply to this request counts. Keep refusals and the absence of a reply distinct."""
+        rid = f"wr-{self.name}-{len(self.case.sent) + 1}"
         since = len(self.frames)
-        self.write({"type": "control_request", "request_id": rid, "request": {"subtype": "initialize"}})
+        start = self.case.fixture.mark()
+        if not self.write({"type": "control_request", "request_id": rid, "request": {"subtype": subtype, **params}}):
+            return {"outcome": "unwritten", "requests": []}
         i = self.wait(since, lambda v: v.get("type") == "control_response"
                       and (v.get("response") or {}).get("request_id") == rid, self.case.drv.a.init_s)
-        ok = i is not None and (self.frames[i][2].get("response") or {}).get("subtype") == "success"
+        end = self.frames[i][0] if i is not None else self.case.fixture.us()
+        return {"outcome": "reply" if i is not None else self.ended() if self.eof else "timeout",
+                "response": self.frames[i][2]["response"] if i is not None else None,
+                "requests": [self.case.req(e) for e in self.case.fixture.entries(start) if e["t_us"] <= end]}
+
+    def initialize(self):
+        ok = (self.control("initialize").get("response") or {}).get("subtype") == "success"
         self.case.event(f"{self.name} initialize: {'success' if ok else 'no success answer'}")
         return ok
 
@@ -278,6 +288,7 @@ class Proc:
         t["assistant_texts"] = [b.get("text") for v in span if v.get("type") == "assistant"
                                 for b in ((v.get("message") or {}).get("content") or []) if isinstance(b, dict) and b.get("type") == "text"]
         t["rate_limit_events"] = [v.get("rate_limit_info", v) for v in span if v.get("type") == "rate_limit_event"]
+        t["retries"] = [v.get("rate_limit_type") for v in span if v.get("subtype") == "api_retry"]
         t["system"] = sorted({v.get("subtype") for v in span if v.get("type") == "system" and v.get("subtype")})
         # On the fixture's clock in microseconds: the fixture logs a request before it answers it,
         # and the CLI's result follows the answer, so a request of this turn is never after it.
@@ -397,7 +408,7 @@ class Case:
     def req(self, e):
         """A request of the fixture's log on the case's clock, as a case reads it."""
         return {"t_ms": self.ms(e["t_us"])} | {k: e.get(k) for k in (
-            "t_us", "route", "status", "token", "refresh", "grant_type", "issued", "marks", "limit") if k in e}
+            "t_us", "route", "status", "token", "refresh", "grant_type", "issued", "marks", "limit", "claim", "utilization") if k in e}
 
     def requests(self):
         """Every request of the case so far, from its start (a refresh before `initialize` too)."""
@@ -702,15 +713,110 @@ def return_resume(c):
     return out
 
 
-def limit_case(c, kind):
+def copies(c, rewind=None):
+    """Same failed text three times, distinct UUIDs. Count only in the next successful request."""
+    p, first, failed, miss = running_start(c)
+    out = {"turns": [first, failed], "failed_turn": failed, "rewinds": [], "inconclusive": miss}
+    if miss:
+        return out
+
+    def undo(turn):
+        flags = {"if_unanswered": True} if rewind == "conditional" else {}
+        reply = p.control("rewind_conversation", target_message_uuid=turn["uuid"], **flags)
+        out["rewinds"].append(reply)
+        if reply["outcome"] != "reply" or not p.alive():
+            miss.append(f"rewind: {reply['outcome']}, alive={p.alive()}")
+
+    for attempt in range(3):
+        if attempt:
+            failed = p.turn("MARK-2")
+            out["turns"].append(failed)
+        if failed["result"].get("is_error") is not True or "authentication_failed" not in failed["assistant_errors"]:
+            miss.append(f"attempt {attempt + 1} did not end in an authentication failure")
+            return out
+        if rewind:
+            undo(failed)
+            if miss:
+                return out
+    out["alive_after_failure"] = p.alive()
+    the_return(c)
+    restored = p.turn("MARK-3")
+    out["turns"].append(restored)
+    if third(restored, "C") != "ok":
+        miss.append(f"no successful MARK-3 with C ({restored['outcome']})")
+        return out
+    reqs = restored["requests"]
+    marks = reqs[find(reqs, "messages", 200, "C", "MARK-3")]["marks"]
+    if marks.get("MARK-1") != 1 or marks.get("MARK-3") != 1:
+        miss.append("the successful request lost or duplicated the history or recovery marker")
+        return out
+    out["copies"] = marks.get("MARK-2", 0)
+    out["next"] = "in place"
+    if rewind:
+        if rewind == "conditional":
+            undo(restored)  # The contrast: this UUID has an answer.
+        if not miss:
+            retry = p.turn("MARK-2")
+            out["turns"].append(retry)
+            index = find(retry["requests"], "messages", 200, "C", "MARK-2")
+            if retry["ok"] and index is not None:
+                marks = retry["requests"][index]["marks"]
+                out["retry_copies"] = marks["MARK-2"]
+                out["kept_answered"] = marks.get("MARK-3") == 1
+            else:
+                miss.append(f"no successful retry of MARK-2 ({retry['outcome']})")
+    return out
+
+
+def repeat_failed(c):
+    return copies(c)
+
+
+def rewind_failed(c):
+    return copies(c, "conditional")
+
+
+def rewind_plain(c):
+    return copies(c, "plain")
+
+
+def usage_read(c):
+    """No prompt, even for the initial refusal. A cached answer need not reflect the fixture."""
+    for label in ("A", "C"):
+        c.token(label)
+    for label in ("R", "R3"):
+        c.token(label, True)
+    c.fixture.set(access={c.tokens["A"]: "401"}, refresh={c.tokens["R"]: "refuse"}, limit=None, usage=100)
+    try:
+        c.write_creds("A", "R", now_ms() + 6 * HOUR_MS)
+        p = c.start()
+        out = {"turns": [], "reads": {}, "inconclusive": unmet((p.initialize(), "initialize failed"))}
+        for stage in ("expired", "at limit", "available"):
+            if out["inconclusive"]:
+                break
+            if stage == "at limit":
+                the_return(c)
+            elif stage == "available":
+                c.fixture.set(usage=12)
+            read = p.control("get_usage")
+            out["reads"][stage] = read
+            if read["outcome"] != "reply":
+                out["inconclusive"].append(f"{stage}: {read['outcome']}")
+        return out
+    finally:
+        c.fixture.set(usage=None)
+
+
+def limit_case(c, kind, claim="five_hour"):
     """A limit on every Messages request. `plain`: until turn 1's end (no reset is said). `unified`:
     until the reset its headers name, on the fixture's own clock (the fixture lifts it then)."""
     c.token("A"), c.token("R", True)
-    reset = int(time.time()) + c.drv.a.reset_s
-    c.fixture.set(access={c.tokens["A"]: "ok"}, refresh={}, limit=("plain",) if kind == "plain" else ("unified", reset))
+    c.fixture.set(access={c.tokens["A"]: "ok"}, refresh={}, limit=None)
     c.write_creds("A", "R", now_ms() + 6 * HOUR_MS)
     p = c.start()
     init = p.initialize()
+    reset = int(time.time()) + c.drv.a.reset_s
+    c.fixture.set(limit=("plain",) if kind == "plain" else ("unified", reset, claim))
     t1 = p.turn("MARK-1")
     r1 = t1["requests"]
     out = {"failed_turn": t1, "turns": [t1], "limited_requests": sum(1 for r in r1 if r.get("status") == 429),
@@ -718,6 +824,13 @@ def limit_case(c, kind):
                                  (find(r1, "messages", 429, "A", "MARK-1") is not None, "no 429 carrying MARK-1"))}
     if out["inconclusive"]:
         out["next"] = "inconclusive"
+        return out
+    if claim != "five_hour":
+        # Measure the initial turn only. No second prompt or sleep standing for a reset.
+        out["claim"] = claim
+        out["alive_after_failure"] = p.alive()
+        if not t1["result"]:
+            out["inconclusive"].append(f"no terminal result ({t1['outcome']})")
         return out
     if kind == "unified" and t1["ok"]:
         # The CLI asked again by itself: a 200 comes only after the reset (the fixture lifts the
@@ -767,6 +880,14 @@ def limit_429_unified(c):
     return limit_case(c, "unified")
 
 
+def limit_seven_day(c):
+    return limit_case(c, "unified", "seven_day")
+
+
+def limit_xyz_week(c):
+    return limit_case(c, "unified", "xyz_week")
+
+
 def alive_after(c, p):
     """Alive a moment after its failed turn's result."""
     c.sleep(2)
@@ -775,7 +896,8 @@ def alive_after(c, p):
 
 FUNCS = {f.__name__: f for f in (control_valid, control_refresh, control_no_login, refresh_refused_before,
                                   api401_then_refused, running_refused, return_in_place, return_no_replace,
-                                  return_resume, limit_429_plain, limit_429_unified)}
+                                  return_resume, limit_429_plain, limit_429_unified, repeat_failed, rewind_failed,
+                                  rewind_plain, usage_read, limit_seven_day, limit_xyz_week)}
 
 
 # --- the driver ------------------------------------------------------------------------------
@@ -932,6 +1054,39 @@ def exit_code(verdict, rows, deadline_hit):
     return 0 if verdict == "PASS" else 1
 
 
+def observation(r):
+    """Short comparisons for the report. Keep the complete controls and turns in each case."""
+    miss = r.get("inconclusive") or []
+    note = "; ".join(miss) or r.get("broken") or "—"
+    group, name = r["group"], r["case"]
+
+    def answer(call):
+        reply = call.get("response")
+        if not reply:
+            return call["outcome"]
+        body = json.dumps(reply.get("error", reply.get("response")), ensure_ascii=False)
+        return f"{reply.get('subtype')} {body[:240]}" + ("…" if len(body) > 240 else "")
+
+    if name in ("repeat_failed", "rewind_failed", "rewind_plain"):
+        rewinds = [answer(call) for call in r.get("rewinds", [])]
+        kept = {True: "yes", False: "no", None: "—"}[r.get("kept_answered")]
+        return [[group, name, r.get("copies", "?"), r.get("retry_copies", "—"), kept, " / ".join(rewinds[:3]) or "—",
+                 rewinds[3] if len(rewinds) > 3 else "—", r.get("next", "?"), note]]
+    if name == "usage_read":
+        result = []
+        for stage, read in r.get("reads", {}).items():
+            seen = [f"{q['token']} {q['status']} {q.get('utilization', '')}" for q in read["requests"] if q["route"] == "usage"]
+            result.append([group, stage, ", ".join(seen) or "no usage request", answer(read), note])
+        return result or [[group, "—", "—", "—", note]]
+    if name in ("limit_seven_day", "limit_xyz_week"):
+        t = r.get("failed_turn") or {}
+        types = [e.get("rateLimitType") or "unnamed" for e in t.get("rate_limit_events", []) if e.get("status") == "rejected"]
+        elapsed = t["ended_ms"] - t["sent_ms"] if t.get("ended_ms") is not None else "?"
+        return [[group, r.get("claim", name[6:]), ", ".join(types) or "—", r.get("limited_requests", "?"),
+                 t.get("retries", []), elapsed, t.get("result", {}).get("is_error", "?"), note]]
+    return []
+
+
 def row_of(r):
     """One line of the short table: the case -> the error class and its exact words -> alive ->
     the next message."""
@@ -968,7 +1123,7 @@ def row_of(r):
     alive = r.get("alive_after_failure")
     return {"group": r["group"], "case": r["case"], "class": cls, "words": words,
             "alive": "n/a" if alive is None else ("yes" if alive else "no"), "next": r.get("next", "n/a"),
-            "broken": bool(r.get("broken")), "cut": bool(r.get("cut_by_deadline"))}
+            "broken": bool(r.get("broken")), "cut": bool(r.get("cut_by_deadline")), "observation": observation(r)}
 
 
 def table(s):
@@ -982,6 +1137,24 @@ def table(s):
         words = r["words"].replace("|", "\\|").replace("\n", " ")
         flag = " (CUT by the deadline)" if r.get("cut") else ""
         out.append(f"| {r['group']} | {r['case']} | {r['class']}{flag} | {words[:400]} | {r['alive']} | {r['next']} |")
+    def compare(title, names, columns, caveat):
+        rows = [row for r in s["rows"] if r["case"] in names for row in r["observation"]]
+        if rows:
+            out.extend(["", "## " + title, "", caveat, "", "| " + columns + " |", "|---" * len(rows[0]) + "|"])
+            for row in rows:
+                out.append("| " + " | ".join(str(x).replace("|", "\\|").replace("\n", " ") for x in row) + " |")
+
+    copy_cols = "group | case | failed copies in MARK-3 | copies on retry | kept MARK-3 | failed rewinds | answered rewind | recovery | missing evidence"
+    compare("M1. Three failures", ["repeat_failed"], copy_cols,
+            "Counts in the first successful MARK-3 request after replacement. The refusal is scripted. No model ran.")
+    compare("M2. Conditional and plain rewind", ["rewind_failed", "rewind_plain"], copy_cols,
+            "Same process and markers. Zero means no old copy before resending. Check replies and exits in case.json.")
+    compare("M3. Usage without prompts", ["usage_read"],
+            "group | step | usage requests (login, HTTP, %) | reply | missing evidence",
+            "Guessed route and body. A cached reply or no request cannot establish current usage. Full replies in stdout.jsonl.")
+    compare("Named limits", ["limit_seven_day", "limit_xyz_week"],
+            "group | claim sent | rejected type | 429s | retry types | turn ms | error | missing evidence",
+            "The fixture chose the claims and reset. This measures CLI handling only, not what a real service sends.")
     return "\n".join(out) + "\n"
 
 

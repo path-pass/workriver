@@ -54,7 +54,7 @@ pub(super) fn tool_kind(name: &str) -> &'static str {
 impl Claude {
     /// A `stream_event`, of the open turn.
     pub(super) fn stream(&mut self, frame: &Value) -> Vec<Fact> {
-        let Some(Turn { name, items, .. }) = self.turns.open.as_mut() else { return vec![other(frame.clone())] };
+        let Some(Turn { name, items, spoke, .. }) = self.turns.open.as_mut() else { return vec![other(frame.clone())] };
         let event = frame.get("event").unwrap_or(&Value::Null);
         match (event.get("type").and_then(Value::as_str), event.get("index").and_then(Value::as_u64)) {
             (Some("message_start"), _) => match event.pointer("/message/id").and_then(Value::as_str) {
@@ -66,6 +66,8 @@ impl Claude {
             },
             (Some("content_block_start"), Some(index)) if items.message.is_some() => {
                 items.block = Some(index);
+                *spoke = true;
+                self.marked = None;
                 vec![Fact::ModelOutput { turn: name.clone() }]
             }
             (Some("content_block_delta"), Some(index)) if items.block == Some(index) => {
@@ -87,12 +89,14 @@ impl Claude {
     }
 
     /// An `assistant` frame of the open turn: the open block, as its row. One with `error`
-    /// gives nothing (the turn's `result` says its words).
+    /// keeps the class for the turn's end. Only the `result` says its words.
     pub(super) fn assistant(&mut self, frame: &Value) -> Vec<Fact> {
-        if frame.get("error").is_some_and(|e| !e.is_null()) && self.turns.open.is_some() {
+        let Some(turn) = self.turns.open.as_mut() else { return vec![other(frame.clone())] };
+        if !frame["error"].is_null() {
+            turn.error = frame["error"].as_str().map(str::to_owned);
             return Vec::new();
         }
-        let Some(Turn { items, .. }) = self.turns.open.as_mut() else { return vec![other(frame.clone())] };
+        let items = &mut turn.items;
         let (Some(item), Some([b])) = (items.open(), frame.pointer("/message/content").and_then(Value::as_array).map(Vec::as_slice)) else {
             return vec![other(frame.clone())];
         };
