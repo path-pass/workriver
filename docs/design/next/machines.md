@@ -981,7 +981,7 @@ meet, the thing is built once, in the slice named here:
 | An agent's command | **L3 builds the transport**: `cli/client.rs` to this machine's service, the command table, "kept", `workriver kept`, the exit status of a kept command. The command tree, the guides and the guide handed to a start, **with the sentence of 3.5**, are the command line's own unit, which merges **after L3** and takes L3's outcomes as given (recorded, refused, kept as number N) | L3's acceptance with a real model (3.5) is run at that unit's merge: it needs the real command line |
 | The machine in `work`'s reads | **L4**, in the same merge that writes an agent's machine from its intent's; before it the one process would start another machine's team on itself | — |
 | The code view's read | **L5 only**; nothing of the read is touched before | — |
-| The configuration file and this machine's own row | **L1**, by the plan confirmed by the user on 2026-12-14 (services.md 10). **L7** adds the join over ssh and directory settings | Either service can start first. Only the data service makes the local row |
+| The configuration file and this machine's own row | **L1**, by the plan confirmed by the user on 2026-12-14 (services.md 10). **L7** adds the join over ssh and directory settings. L7 extends `workriver init` with the join's values. There is one writer of the file. | Either service can start first. Only the data service makes the local row |
 
 | Where | Change | Slice |
 |---|---|---|

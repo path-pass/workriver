@@ -25,7 +25,8 @@ do not give is an open point (section 6), never the implementer's choice.
    is the product's own and runs as shipped. A stand-in for a model behind the real
    `claude` (accept.md 3, dry mode) would also be fixed, but needs the pinned `claude`
    installed and tests the vendor's CLI, which Z1 does with real models.
-6. **Ids are never written in the script.** Every id is read from what the product prints
+6. **Ids are never written in the script.** The machine id comes from the file
+   `init` writes in step 1. Other ids are read from what the product prints
    to the agent: the head of a message given to it (agents-cli.md 5.2), `workriver
    brief` (6) and the one line a write prints (3, rule 1). The page is checked by the
    display names a fresh database gives: `i1`, `i1#1`, `i1#2` (page.md 3.4).
@@ -39,13 +40,13 @@ for every process the test starts; nothing of the user's machine is read.
 
 | What | Value |
 |---|---|
-| Data directory | `T/data`, empty, made by the test |
-| `T/data/workriver.json` (O1–O3) | One JSON object as in services.md 10, with `machine_id` `01939f5a-0000-7000-8000-00000000c0de`, `machine_name` `case-host`, `socket` the absolute path of `T/data/api.sock` and `page_port` the free port below. No ssh address or harness |
+| Data directory | `T/data`, made by `workriver init` |
+| `T/data/workriver.json` (O1–O3) | One JSON object as in services.md 10, with a fresh `machine_id`, `machine_name` `case-host`, `socket` the absolute path of `T/data/api.sock` and `page_port` the free port below. No ssh address or harness |
 | Account (O4) | name `case`, password `river-case-2026` |
 | The repository | `T/src/notes`, a git repository, branch `main`, one commit: file `notes.txt` = `one` and a line break; message `Start notes`; author and committer `Case <case@example.invalid>`, both dates `2026-01-01T00:00:00Z` |
 | The harness | `T/bin/claude`, the stand-in of section 3, executable, with `T/bin` first on the login shell's `PATH` (the case's `SHELL`); `--version` prints `2.1.340 (Claude Code)` |
 | The browser | Playwright's Chromium, locale `en-US`, 1440 × 900 |
-| Port | The page service's, a free port the test writes in the file (O1) |
+| Port | A free page port chosen for the run and given to `init` (O1) |
 
 ## 3. The scripted harness
 
@@ -122,8 +123,10 @@ timeout · the unit that makes it pass (the cutover plan, with the coverage chec
 and P8) · implementation notes. Section 7 gives the last step reached. A control named in
 the design only in Chinese, or not at all, is marked [O8].
 
-1. **Test** · makes `T`, the repository, the configuration file, the stand-in · — · — ·
-   10 s · L1. The test writes all four settings before either service starts.
+1. **Test** · makes `T`, the repository and the stand-in. Runs
+   `workriver init --data T/data --name case-host --page-port <free port of the run>`
+   · checks the file path and the next command, reads `machine_id` from the file
+   · 10 s · L1.
 2. **Test** · starts `workriver serve --data T/data` and `workriver machine --data T/data`
    in either order. Each reads the file. `serve` registers `case-host` once (services.md 10)
    · the page's address shows the sign-in form (page.md 11) · 10 s · L1 (the two services),
@@ -133,7 +136,9 @@ the design only in Chinese, or not at all, is marked [O8].
 4. **User** · on the sign-in form types `case` and `river-case-2026` into the account's
    name and password and signs in (page.md 11; [O7]) · middle "Add your first project",
    right "Pick a project on the left." (page.md 11) · 10 s · C3, Z0.
-5. **User** · the footer's "machines" (page.md 4, "机器" [O8]) · one card, `case-host`.
+5. **User** · opens "Add a project" on the empty screen, checks that the dialog
+   says to add a harness on the machine first, and cancels. Opens the footer's
+   "machines" (page.md 4, "机器" [O8]) · one card, `case-host`.
    No harness is named in a configuration file or registered at start. On that card the
    user opens "add harness" and ticks Claude Code, leaving Codex unticked. The
    machine finds and shows each ticked harness's path and version: `T/bin/claude`,
@@ -144,12 +149,13 @@ the design only in Chinese, or not at all, is marked [O8].
    scripted programs. It does not establish this case with the real Claude Code.
 6. **User** · "＋" of the project list ("添加项目" [O8]): title `Case notes`, manager's
    harness `claude`, teamlead's harness `claude`, no models (data.md 6.1; the form [O8]) ·
-   level one: one row `Case notes`; clicked, level two and "no intents started yet"
-   (page.md 6.1) · 10 s · page W1 · *today*: built ("Add a project", `Column.tsx:117`).
+   checks that Add will start the manager, then chooses Add. The new project
+   `Case notes` is selected. Level two shows the manager's line and "no intents
+   started yet" (page.md 6.1) · 10 s · page W1.
 7. **User** · the project's "⋯" → settings → repositories → add (page.md 4, 10 W3; [O9]):
    name `notes`, a folder on `case-host`, `T/src/notes` · listed with its folder · 10 s ·
    page W3 · uses the local row made at step 2.
-8. **workriver** · starts the manager (X12, no start ever claimed; O10) · its line, on level
+8. **workriver** · the manager started at step 6 is running (X12, O10) · its line, on level
    two's head and in "manager": "idle since …" (page.md 5.3 row 15) · 60 s · L1 (the start
    through the machine service), C2 slice 1 (its guide), RX (first launch).
 9. **User** · the intent list's "＋" (page.md 4, W8; its name [O8]): title `Second line`,
@@ -226,9 +232,9 @@ O1–O3 and O13 follow the L1 plan the user confirmed on 2026-12-14.
 
 | # | Question | Recommendation or decision |
 |---|---|---|
-| O1 | File and port | Decided in section 2 and services.md 10 |
-| O2 | Who supplies the id | Whoever prepares the file writes the UUID first. Both services refuse a missing id and neither writes the file |
-| O3 | That machine's name (data.md 6.1 `machine.name`) | `machine_name` in the file |
+| O1 | File and port | `init` writes the run's own port. The user chose 47820 for the product default (services.md 10) |
+| O2 | Who supplies the id | `init` writes a new UUIDv7. Both services refuse a missing id and neither writes the file |
+| O3 | That machine's name (data.md 6.1 `machine.name`) | `init --name case-host` sets `machine_name` in the file |
 | O4 | `workriver account password`: how the name is given; services.md 4.2 asks "on that terminal", which a test has only through a pseudo-terminal | A name argument; the test drives it through a pseudo-terminal |
 | O5 | The brief's first line for the manager and the worker; where it prints the project's id, a repository's base and worktrees, a merge request's id and commit (agents-cli.md 6 gives the teamlead's skeleton only) | C2 fixes the four first lines; the script reads them |
 | O6 | What an agent is given for a merge request (its `about` kind's spelling), for a gate answered, and what `task show` prints of a gate's answer (agents-cli.md 5.2 fixes the notices of steps 10 and 19, not these details) | C2 slice 1 fixes the three sentences |

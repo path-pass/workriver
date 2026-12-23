@@ -2,7 +2,7 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
-use workriver::{machine::Machine, node};
+use workriver::{machine::Machine, node, settings};
 use workriver_sidecar::{adapter, host};
 
 #[derive(Parser)]
@@ -19,6 +19,15 @@ enum Command {
     /// Set the page account's password on the always-on machine.
     #[command(subcommand)]
     Account(workriver::cli::Account),
+    /// Create the private data directory and settings before starting either service.
+    Init {
+        #[arg(long, value_name = "DIR")]
+        data: PathBuf,
+        #[arg(long)]
+        name: String,
+        #[arg(long, default_value_t = settings::PAGE_PORT)]
+        page_port: u16,
+    },
     /// Run the data and page service.
     Serve {
         #[arg(long)]
@@ -52,6 +61,12 @@ fn main() {
 
 fn run(command: Command) -> anyhow::Result<()> {
     match command {
+        Command::Init { data, name, page_port } => {
+            let given = std::path::absolute(data)?;
+            let file = settings::init(&given, &name, page_port)?;
+            println!("{}\nnext: {}", file.display(), settings::serve_command(&given));
+            Ok(())
+        }
         Command::Account(account) => account.run(),
         Command::Agent(command) => {
             if let Err((code, message)) = command.run() {

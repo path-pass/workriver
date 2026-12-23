@@ -735,12 +735,32 @@ output of every agent of every machine.
   system.
 - **The two entries** **(designer: the names)**: `workriver serve` is the data and page
   service and `workriver machine` is the machine service.
+- **First run.** Before either service starts, the user runs
+  `workriver init --data DIR --name NAME [--page-port N]` once. The parent must
+  exist. The same check as for both services (sidecar.md 2.1) makes just the last
+  directory at 0700 if missing and refuses a link there or a directory that is
+  not private to this account. A lock left by an early start can stay.
+  `init` validates the four settings with the reader's rules. It syncs a
+  temporary file at 0600 in that directory, publishes it as `workriver.json`
+  only if the name is free, then syncs the directory. A second caller can
+  briefly make a temporary file but never replaces the first caller's file.
+  Neither starts a service.
+  The first line names the file where it was written. The `next:` line gives
+  the command to start `serve`. Both this command and the socket keep the absolute
+  spelling given to `init`, including links above the directory, because `serve`
+  compares that spelling. On a mismatch, `serve` gives the recorded socket and
+  the command to use. Both commands single-quote the directory for interactive
+  shells. Before creating anything, `init` refuses control characters in either
+  printed path (the manager, 2026-12-23). The id is a new lower-case
+  UUIDv7. The name is NAME. The user chose **47820** as the fixed page port
+  (2026-12-23). `init` writes that default unless given a port. Tests always
+  supply their own port, which can be 0.
 - **On one computer** (the L1 plan confirmed by the user, 2026-12-14). Each takes
   `--data <directory>` and reads `workriver.json` there. A missing directory is
   refused before anything is made or locked. A second start names the service
   already running there (the manager, 2026-12-15). The settings reader follows a link and
-  requires a regular file of at most 64 KiB. The person or program
-  preparing the directory supplies all four fields before either starts. Neither
+  requires a regular file of at most 64 KiB. If the directory or the file is
+  missing, either service points to `workriver init`. Neither
   service writes the file or makes up a missing value. A refusal names the file
   and the field. In the development build, `seed` prepares the file if absent.
   The JSON object for the case in [product-path.md](product-path.md) section 2
