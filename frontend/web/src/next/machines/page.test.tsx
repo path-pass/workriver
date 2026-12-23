@@ -21,12 +21,12 @@ import { Machines } from './Machines'
 const RLO = '‮'
 const GiB = 1024 ** 3
 
-const svc = vi.hoisted(() => ({ processes: null as unknown, refuse: null as unknown, processReads: 0 }))
+const svc = vi.hoisted(() => ({ details: {} as Partial<Machine>, processes: null as unknown, refuse: null as unknown, processReads: 0 }))
 vi.mock('../api/calls', () => ({
   harnesses: vi.fn(async () => ({ request: 'check', machine: 'here', programs: [
     { harness: 'claude', path: '/bin/claude', version: `2.1.340${RLO}<i>text</i>`, reason: null },
   ] })),
-  machines: async () => ({ items: [here, far], this: 'here' }),
+  machines: async () => ({ items: [here, { ...far, ...svc.details }], this: 'here', socket: '/case/data/api.sock' }),
   machineProcesses: async () => {
     svc.processReads++
     if (svc.refuse !== null) throw svc.refuse
@@ -46,10 +46,10 @@ const harness = (over: Partial<Harness>): Harness => ({
   checked_at_ms: null, quota_seen_at_ms: null, ...over,
 })
 const here: Machine = {
-  id: 'here', name: `desk ${RLO}top`, state: 'active', sign_in: [],
+  id: 'here', version: '1.2', ever_connected: true, heard_at_ms: null, name: `desk ${RLO}top`, state: 'active', sign_in: [],
   harnesses: [harness({ version: `0.1 ${RLO}beta`, path: `/opt/${RLO}codex` }), harness({ harness: 'claude', check_summary: `exit ${RLO}1`, check_result: 'failed' })],
 }
-const far: Machine = { id: 'far', name: `far ${RLO}away`, state: 'active', sign_in: [], harnesses: [] }
+const far: Machine = { id: 'far', version: null, ever_connected: false, heard_at_ms: 1700000000000, name: `far ${RLO}away`, state: 'active', sign_in: [], harnesses: [] }
 const proc = (pid: number, agent: string): Listed => ({ pid, start: 1_700_000_000_000_000, boot: 'b', found: { marker: `${agent}:1` }, agent, sidecar: false, fence: 1, command: `cmd ${pid}`, listed: 'generation' })
 const processes = (over: Partial<MachineProcesses> = {}): MachineProcesses => ({
   items: [proc(1, 'a1'), proc(2, 'a2')],
@@ -63,6 +63,7 @@ const processes = (over: Partial<MachineProcesses> = {}): MachineProcesses => ({
 
 let root: Root, host: HTMLDivElement
 beforeEach(() => {
+  svc.details = {}
   svc.processes = processes()
   svc.refuse = null
   svc.processReads = 0
@@ -176,9 +177,10 @@ it("asks before removing with the machine's name as text, saying only what happe
   expect(document.body.textContent).not.toContain(RLO)
 })
 
-it("shows the machine it made by the name typed, as text", async () => {
+it('two_machine_open shows the trust warning and copies only the joining data', async () => {
   await show()
   await act(async () => host.querySelector<HTMLButtonElement>('[data-add-machine]')!.click())
+  expect(document.querySelector('[role="dialog"]')!.textContent).toContain('access all your workriver data')
   const input = document.querySelector<HTMLInputElement>('[role="dialog"] input')!
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, `new ${RLO}one`)
@@ -186,7 +188,17 @@ it("shows the machine it made by the name typed, as text", async () => {
   })
   await act(async () => document.querySelector<HTMLFormElement>('[role="dialog"] form')!.requestSubmit())
   expect(host.querySelector('[data-made]')!.textContent).toContain('new ⟨U+202E⟩one')
-  expect(host.querySelector('[data-made]')!.textContent).not.toContain(RLO)
+  const made = host.querySelector<HTMLElement>('[data-made]')!
+  expect(made.textContent).not.toContain(RLO)
+  expect(made.textContent).toContain('/case/data/api.sock')
+  const writeText = vi.fn()
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+  try {
+    await act(async () => made.querySelector('button')!.click())
+    expect(JSON.parse(writeText.mock.calls[0][0])).toEqual({ machine_id: made.dataset.made, socket: '/case/data/api.sock' })
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
 
 it('checks only the chosen program, draws its version as text and invalidates the result on edit', async () => {
@@ -244,4 +256,51 @@ it('editing a missing path keeps the other program visible without confirming th
   expect(dialog.querySelector<HTMLInputElement>('[data-path="claude"]')!.value).toBe('/bin/claude')
   expect(dialog.textContent).toContain('2.1.340')
   expect(dialog.querySelector<HTMLButtonElement>('[data-confirm]')!.disabled).toBe(true)
+})
+
+it('heard_lifecycle distinguishes first contact from a cut and removal', async () => {
+  await show()
+  expect(card('here').textContent).toContain('Machine service 1.2')
+  expect(card('here').textContent).toContain('connected')
+  expect(card('far').textContent).toContain('not connected yet')
+  expect(card('far').textContent).toContain('Added ')
+  svc.details = { ever_connected: true }
+  await show('far')
+  expect(card('far').textContent).toContain('cut off since')
+  expect(card('far').textContent).toContain('Cut off for')
+  svc.details = { state: 'removed' }
+  await show('far')
+  expect(card('far').textContent).toContain('This machine was removed.')
+  expect(card('far').textContent).not.toContain('not connected yet')
+})
+
+it.each([
+  ['en', 'another mark for command 71', 'this id belongs to another data directory'],
+  ['zh-CN', '第 71 条命令的记号不同', '这个编号属于另一个数据目录'],
+  ['ja', 'コマンド 71 の印が異なります', 'この ID は別のデータディレクトリに属しています'],
+])('refusals_are_independent (%s)', async (lang, command, connection) => {
+  const previous = i18n.language
+  try {
+    await i18n.changeLanguage(lang)
+    const at_ms = 1700000000000
+    svc.details = {
+      ever_connected: true, heard_at_ms: null, version: '1.2',
+      connection_refused: { at_ms, reason: { kind: 'invalid', code: 'projects.other_table', params: {}, message: 'unused' } },
+      command_refused: { at_ms, reason: { kind: 'invalid', code: 'link.command_mark', params: { n: '71' }, message: 'unused' } },
+    }
+    await show('far')
+    expect(card('far').textContent).toContain(connection)
+    expect(card('far').textContent).toContain(command)
+    expect(card('far').textContent).not.toContain('unused')
+  } finally {
+    await act(async () => void (await i18n.changeLanguage(previous)))
+  }
+})
+
+it('refusals_are_independent shows an unknown reason and code as plain text', async () => {
+  svc.details = { connection_refused: { at_ms: 1, reason: { kind: 'invalid', code: 'future.why', params: {}, message: `<i data-unsafe>${RLO}reason</i>` } } }
+  await show('far')
+  expect(card('far').textContent).toContain('future.why')
+  expect(card('far').textContent).toContain('<i data-unsafe>⟨U+202E⟩reason</i>')
+  expect(card('far').querySelector('[data-unsafe]')).toBeNull()
 })

@@ -276,15 +276,34 @@ pub(super) struct ProjectMerge {
 pub(super) struct Machines {
     items: Vec<Machine>,
     this: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    socket: Option<String>,
 }
 
 /// `GET /api/machines` (R3): the machines with their harness rows. Output sizes (R13) are
 /// `machines/{id}/processes`'.
-async fn machines(State(e): State<Arc<Entry>>, called: Called) -> Answer<Machines> {
+async fn machines(State(e): State<Arc<Entry>>, called: Called, link: Option<axum::Extension<Arc<Server>>>) -> Answer<Machines> {
     blocking(move || {
         let b = e.parts.b;
-        let all = b.read(|v| views::machines(b, v, &called.caller))?;
-        Ok(axum::Json(Machines { items: all.iter().map(Machine::from).collect(), this: e.parts.me.to_string() }))
+        let (all, user) = b.read(|v| Ok::<_, crate::access::Error>((
+            views::machines(b, v, &called.caller)?,
+            matches!(called.caller.principal(v)?.who(), crate::access::Who::User),
+        )))?;
+        let mut items = Vec::with_capacity(all.len());
+        for row in &all {
+            let mut m = Machine::from(row);
+            if m.state == projects::MachineState::Active && let Some(link) = &link {
+                link.check_cut(&row.machine.id)?;
+                if user {
+                    m.connection_refused = link.refused(&row.machine.id).map(Into::into);
+                    m.command_refused = link.command_refused(&row.machine.id).map(Into::into);
+                }
+            }
+            items.push(m);
+        }
+        let socket = user.then(|| e.parts.socket.display().to_string());
+        Ok(axum::Json(Machines { items, this: e.parts.me.to_string(), socket }))
     })
     .await
 }

@@ -18,10 +18,15 @@ beforeEach(() => {
 })
 
 describe('a field its route always sends (P3-2)', () => {
+  it('cannot offer incomplete joining data', async () => {
+    answer.get = { items: [], this: 'm' }
+    await expect(calls.machines()).rejects.toEqual(new Broken('socket'))
+  })
+
   it("a machine read as the user without its sign-ins is refused, never read as none", async () => {
-    answer.get = { items: [{ id: 'm', name: 'm', state: 'active', harnesses: [] }], this: 'm' }
+    answer.get = { items: [{ id: 'm', name: 'm', state: 'active', harnesses: [] }], this: 'm', socket: '/case/api.sock' }
     await expect(calls.machines()).rejects.toEqual(new Broken('sign_in'))
-    answer.get = { items: [{ id: 'm', name: 'm', state: 'active', harnesses: [], sign_in: [] }], this: 'm' }
+    answer.get = { items: [{ id: 'm', name: 'm', state: 'active', harnesses: [], sign_in: [] }], this: 'm', socket: '/case/api.sock' }
     expect((await calls.machines()).items[0]!.sign_in).toEqual([])
   })
 

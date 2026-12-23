@@ -344,6 +344,12 @@ impl Handle {
         *self.shared.notice.lock().unwrap_or_else(PoisonError::into_inner) = Some(f);
     }
 
+    pub(crate) fn notice(&self, kind: &'static str) {
+        if let Some(f) = &*self.shared.notice.lock().unwrap_or_else(PoisonError::into_inner) {
+            f(kind);
+        }
+    }
+
     /// Called by the consumer between writes of one pass. Resume when
     /// the daemon asks it to stop, and report what failed in that pass.
     #[cfg(feature = "stand-in")]

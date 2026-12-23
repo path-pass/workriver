@@ -1,10 +1,13 @@
 // The machines (page.md 6.2), the whole middle's width: "+ machine" on top (W7), then one card per
 // machine (R3), one open, the others folded; the open one is the address's (`/machines/<id>`),
 // this machine's when the address names none. Opening another folds the one open.
-// A card: its name, "this machine" for the one that serves the page, its "⋯" with "copy id" and
-// "remove" (W7, asked once; not on this machine's own card). Opened: its harnesses, its load,
-// its processes and output files (Card.tsx). No version and no connection: neither is stored,
-// and the connection is N5's (the manager's answer for P7).
+// The user can copy the two settings together on a card or just after registration.
+import { hasText } from '@/i18n/next'
+import { reasonText } from '../api/text'
+import type { MachineRefusal } from '../api/wire'
+import { useSince } from '../agents/text'
+import { useMinute } from '../lib/clock'
+import { TONE } from '../app/roles'
 import { visible } from '@/content/visible'
 import { useState } from 'react'
 import { ChevronDown, ChevronRight, Ellipsis, Monitor, Plus } from 'lucide-react'
@@ -29,7 +32,7 @@ export function Machines({ open }: { open?: string }) {
   const [made, setMade] = useState<{ id: string; name: string } | null>(null)
   if (live.error !== undefined && live.data === undefined) return <FailedRead error={live.error} retry={live.retry} />
   if (live.data === undefined) return <Placeholder />
-  const { items, this: here } = live.data
+  const { items, this: here, socket } = live.data
   // The address's card is open; with none named, this machine's.
   const picked = open ?? here
   return (
@@ -44,16 +47,15 @@ export function Machines({ open }: { open?: string }) {
         {made && (
           <div role="status" className="flex flex-col gap-1 rounded-md border border-line bg-surface p-3 text-sm" data-made={made.id}>
             <p>{t('made', { name: visible(made.name) })}</p>
-            <p className="flex items-center gap-2 font-mono text-xs">
-              {made.id}
-              <CopyButton text={made.id} label={t('copyId')} />
-            </p>
+            <p className="break-all font-mono text-xs">{made.id}</p>
+            <p className="break-all font-mono text-xs">{visible(socket)}</p>
+            <Join id={made.id} socket={socket} />
             <p className="text-xs text-ink-2">{t('madeHint')}</p>
           </div>
         )}
         <ul className="flex flex-col gap-2">
           {items.map(m => (
-            <MachineCard key={m.id} machine={m} here={m.id === here} open={m.id === picked} />
+            <MachineCard socket={socket} key={m.id} machine={m} here={m.id === here} open={m.id === picked} />
           ))}
         </ul>
       </div>
@@ -62,7 +64,38 @@ export function Machines({ open }: { open?: string }) {
   )
 }
 
-function MachineCard({ machine: m, here, open }: { machine: Machine; here: boolean; open: boolean }) {
+function Join({ id, socket }: { id: string; socket: string }) {
+  const { t } = useMachinesText()
+  return <CopyButton className="w-fit max-w-full whitespace-normal" text={JSON.stringify({ machine_id: id, socket })} label={t('copyId')} />
+}
+
+function Connection({ machine: m }: { machine: Machine }) {
+  const { t, lang } = useMachinesText()
+  const since = useSince()
+  const at = m.heard_at_ms
+  useMinute(m.state === 'active' && m.ever_connected && at !== null)
+  if (m.state === 'removed') return <p className="px-3 pb-2 text-xs text-ink-2">{t('wasRemoved')}</p>
+  const time = (ms: number) => new Date(ms).toLocaleString(lang)
+  const refusal = (key: 'connectionRefused' | 'commandRefused', { at_ms, reason }: MachineRefusal) => {
+    const known = hasText('api', `codes.${reason.code.replace(/\./g, '_')}`)
+    const why = known ? reasonText(reason) : `${reason.message} (${reason.code})`
+    return <p className={TONE.hold}>{t(key, { time: time(at_ms), reason: visible(why) })}</p>
+  }
+  return (
+    <div className="break-words px-3 pb-2 text-xs text-ink-2">
+      <p>
+        {m.version && <span>{t('service', { version: visible(m.version) })} · </span>}
+        {at === null ? t('connected') : m.ever_connected ? (
+          <span className={TONE.hold}>{t('cut', { time: time(at) })} · {t('duration', { duration: since(at) })}</span>
+        ) : <span>{t('never')} · {t('added', { time: time(at) })}</span>}
+      </p>
+      {m.connection_refused && refusal('connectionRefused', m.connection_refused)}
+      {m.command_refused && refusal('commandRefused', m.command_refused)}
+    </div>
+  )
+}
+
+function MachineCard({ machine: m, here, open, socket }: { socket: string; machine: Machine; here: boolean; open: boolean }) {
   const { t } = useMachinesText()
   const [menu, setMenu] = useState(false)
   const [removing, setRemoving] = useState(false)
@@ -84,8 +117,8 @@ function MachineCard({ machine: m, here, open }: { machine: Machine; here: boole
               <Ellipsis aria-hidden size={14} />
             </button>
           </PopoverTrigger>
-          <PopoverContent align="end" className="flex w-44 flex-col p-1">
-            <CopyButton text={m.id} label={t('copyId')} />
+          <PopoverContent align="end" className="flex w-64 flex-col p-1">
+            <Join id={m.id} socket={socket} />
             {!here && m.state === 'active' && (
               <button
                 type="button"
@@ -101,6 +134,7 @@ function MachineCard({ machine: m, here, open }: { machine: Machine; here: boole
           </PopoverContent>
         </Popover>
       </div>
+      <Connection machine={m} />
       {open && <Card machine={m} />}
       {removing && (
         <ActDialog open onOpenChange={o => !o && setRemoving(false)} title={t('removeTitle', { name: visible(m.name) })} ask={t('removeAsk', { name: visible(m.name) })} submit={t('remove')} danger onSubmit={() => calls.removeMachine(m.id)} />
@@ -126,6 +160,7 @@ function AddMachine({ onClose, onMade }: { onClose: () => void; onMade: (m: { id
         onMade({ id: notRead(r) ? id : r.machine.id, name: name.trim() })
       }}
     >
+      <p className="text-sm">{t('trust')}</p>
       <Field label={t('name')} value={name} onChange={setName} required />
     </ActDialog>
   )

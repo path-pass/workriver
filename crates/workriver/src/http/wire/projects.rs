@@ -130,6 +130,20 @@ impl From<&needs::SignIn> for MachineSignIn {
     }
 }
 
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct MachineRefusal {
+    at_ms: u64,
+    reason: crate::http::answer::Refused,
+}
+
+impl From<crate::link::server::Refusal> for MachineRefusal {
+    fn from(r: crate::link::server::Refusal) -> Self {
+        let refusal = crate::http::answer::Refusal::from(crate::access::Error::Invalid(r.reason));
+        Self { at_ms: ms(&r.at), reason: refusal.body().refused }
+    }
+}
+
 /// A machine (R3) with its harness rows; in the user's answer, its harnesses' expired
 /// sign-ins too.
 #[derive(Serialize, TS)]
@@ -138,6 +152,15 @@ pub struct Machine {
     pub id: String,
     pub name: String,
     pub state: MachineState,
+    pub version: Option<String>,
+    pub ever_connected: bool,
+    pub heard_at_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub connection_refused: Option<MachineRefusal>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub command_refused: Option<MachineRefusal>,
     pub harnesses: Vec<Harness>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -148,7 +171,9 @@ impl From<&views::MachineParts> for Machine {
     fn from(m: &views::MachineParts) -> Machine {
         let x = &m.machine;
         let sign_in = m.sign_in.as_ref().map(|s| s.iter().map(|r| SignIn { harness: r.harness.clone(), since_ms: ms(&r.since), agents: r.agents }).collect());
-        Machine { id: x.id.to_string(), name: x.name.clone(), state: x.state, harnesses: m.harnesses.iter().map(Harness::from).collect(), sign_in }
+        Machine { id: x.id.to_string(), name: x.name.clone(), state: x.state,
+            ever_connected: x.command_table.is_some(), heard_at_ms: x.heard_at.as_ref().map(ms), version: x.version.clone(),
+            connection_refused: None, command_refused: None, harnesses: m.harnesses.iter().map(Harness::from).collect(), sign_in }
     }
 }
 

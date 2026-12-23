@@ -26,6 +26,8 @@ pub(super) fn confirmed() -> axum::response::Response {
 /// start numbers. A machine service has one start across all reconnects.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Opening {
+    #[serde(default)]
+    pub version: Option<String>,
     pub machine: String,
     pub start: String,
     pub command_table: String,
@@ -34,20 +36,24 @@ pub struct Opening {
 }
 
 impl Opening {
-    pub(super) fn check(&self, machine: &crate::ids::MachineId) -> anyhow::Result<()> {
-        use crate::ids::{AgentId, canonical_id};
-        anyhow::ensure!(self.machine == machine.as_str(), "machine differs from the request");
-        canonical_id("machine service start", &self.start)?;
-        canonical_id("command table", &self.command_table)?;
+    pub(super) fn check(&self, machine: &crate::ids::MachineId) -> Result<(), crate::access::Why> {
+        use crate::{access::Why, ids::{AgentId, canonical_id}};
+        if self.machine != machine.as_str() {
+            return Err(Why::new("link.different_machine", "machine differs from the request"));
+        }
+        canonical_id("machine service start", &self.start).map_err(|e| Why::new("link.invalid_start", e.to_string()))?;
+        canonical_id("command table", &self.command_table).map_err(|e| Why::new("link.invalid_table", e.to_string()))?;
+        let agent_id = |id: &str| AgentId::parse(id)
+            .map_err(|_| Why::new("link.invalid_agent", "invalid agent ID (expected a lower-case UUID)"));
         let mut seen = std::collections::HashSet::new();
         for (agent, generation) in &self.acted {
-            anyhow::ensure!(seen.insert(agent), "duplicate highest start");
-            anyhow::ensure!(*generation != 0, "invalid highest start");
-            AgentId::parse(agent)?;
+            if !seen.insert(agent) { return Err(Why::new("link.duplicate_start", "duplicate highest start")) }
+            if *generation == 0 { return Err(Why::new("link.highest_start", "invalid highest start")) }
+            agent_id(agent)?;
         }
         for (agent, generation) in &self.remaining {
-            anyhow::ensure!(*generation != Some(0), "invalid old start");
-            AgentId::parse(agent)?;
+            if *generation == Some(0) { return Err(Why::new("link.old_start", "invalid old start")) }
+            agent_id(agent)?;
         }
         Ok(())
     }

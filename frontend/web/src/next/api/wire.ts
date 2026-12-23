@@ -495,7 +495,7 @@ export type Load = { step_seconds: number, samples: Array<Sample>, error: string
  * A machine (R3) with its harness rows; in the user's answer, its harnesses' expired
  * sign-ins too.
  */
-export type Machine = { id: string, name: string, state: MachineState, harnesses: Array<Harness>, sign_in?: Array<SignIn>, };
+export type Machine = { id: string, name: string, state: MachineState, version: string | null, ever_connected: boolean, heard_at_ms: number | null, connection_refused?: MachineRefusal, command_refused?: MachineRefusal, harnesses: Array<Harness>, sign_in?: Array<SignIn>, };
 
 export type MachineIn = { id: string, name: string, };
 
@@ -512,6 +512,8 @@ export type MachineNow = { machine: Machine, };
  */
 export type MachineProcesses = { incomplete_by_agent?: { [key in string]: Array<string> }, files: Array<OutputFile>, total: number, names: { [key in string]: string }, sweeps?: Array<Sweep>, items: Array<Listed>, complete: boolean, incomplete?: Array<string>, };
 
+export type MachineRefusal = { at_ms: number, reason: Refused, };
+
 /**
  * The same, with its machine: "needs you"'s row.
  */
@@ -522,7 +524,7 @@ export type MachineState = "active" | "removed";
 /**
  * R3: the machines, and which is this one.
  */
-export type Machines = { items: Array<Machine>, this: string, };
+export type Machines = { items: Array<Machine>, this: string, socket?: string, };
 
 /**
  * Nine lists of 30 and ten recent messages. Each row fits 2 KiB (at most four

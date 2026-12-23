@@ -11,7 +11,7 @@ use crate::ids::{AgentId, IntentId, MachineId, ProjectId, RepositoryId, TodoId};
 
 const MACHINE: Table = Table {
     name: "machine",
-    columns: &["id", "created_at", "updated_at", "name", "state", "command_table", "service_start", "local", "command_seq", "command_mark", "command_outcome"],
+    columns: &["id", "created_at", "updated_at", "name", "state", "command_table", "service_start", "local", "command_seq", "command_mark", "command_outcome", "heard_at", "version"],
     key: &["id"],
 };
 const PROJECT: Table = Table {
@@ -50,7 +50,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
         "CREATE TABLE machine(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             name TEXT NOT NULL, state TEXT NOT NULL, command_table TEXT, service_start TEXT, local INTEGER NOT NULL DEFAULT 0,
-            command_seq INTEGER NOT NULL DEFAULT 0, command_mark TEXT, command_outcome TEXT);
+            command_seq INTEGER NOT NULL DEFAULT 0, command_mark TEXT, command_outcome TEXT, heard_at TEXT, version TEXT);
          CREATE UNIQUE INDEX local_machine ON machine(local) WHERE local = 1;
          CREATE TABLE project(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
@@ -159,14 +159,15 @@ fn repository_state(s: RepositoryState) -> &'static str {
 
 // --- machine ---
 
-fn machine(row: (String, String, String, Option<String>, Option<String>, bool)) -> Result<Machine, Fault> {
-    let (id_, name, state, command_table, service_start, local) = row;
+fn machine(row: (String, String, String, Option<String>, Option<String>, bool, Option<String>, Option<String>)) -> Result<Machine, Fault> {
+    let (id_, name, state, command_table, service_start, local, heard_at, version) = row;
+    let heard_at = heard_at.map(|t| humantime::parse_rfc3339(&t).map_err(|_| broken("machine", "a time"))).transpose()?;
     let state = match state.as_str() {
         "active" => MachineState::Active,
         "removed" => MachineState::Removed,
         _ => return Err(broken("machine", "a state")),
     };
-    Ok(Machine { id: machine_id("machine", id_)?, name, state, command_table, service_start, local })
+    Ok(Machine { id: machine_id("machine", id_)?, name, state, command_table, service_start, local, heard_at, version })
 }
 
 fn machine_state(s: MachineState) -> &'static str {
@@ -330,8 +331,8 @@ impl Port for Sqlite {
     fn insert_machine(&self, _: Own, unit: &mut Unit<'_>, m: &Machine) -> Result<(), Fault> {
         unit.conn()
             .execute(
-                &format!("INSERT INTO machine(id, created_at, updated_at, name, state, command_table, service_start, local) VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6)"),
-                params![m.id.as_str(), m.name, machine_state(m.state), m.command_table, m.service_start, m.local],
+                &format!("INSERT INTO machine(id, created_at, updated_at, name, state, command_table, service_start, local, heard_at) VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7)"),
+                params![m.id.as_str(), m.name, machine_state(m.state), m.command_table, m.service_start, m.local, m.heard_at.map(|t| humantime::format_rfc3339_micros(t).to_string())],
             )
             .map_err(fault)?;
         Ok(())
@@ -340,7 +341,7 @@ impl Port for Sqlite {
     fn update_machine(&self, _: Own, unit: &mut Unit<'_>, m: &Machine) -> Result<(), Fault> {
         let n = unit
             .conn()
-            .execute(&format!("UPDATE machine SET updated_at = {NOW}, name = ?2, state = ?3, command_table = ?4, service_start = ?5 WHERE id = ?1"), params![m.id.as_str(), m.name, machine_state(m.state), m.command_table, m.service_start])
+            .execute(&format!("UPDATE machine SET updated_at = {NOW}, name = ?2, state = ?3, command_table = ?4, service_start = ?5, heard_at = ?6, version = ?7 WHERE id = ?1"), params![m.id.as_str(), m.name, machine_state(m.state), m.command_table, m.service_start, m.heard_at.map(|t| humantime::format_rfc3339_micros(t).to_string()), m.version])
             .map_err(fault)?;
         one(n, "machine")
     }
@@ -357,13 +358,13 @@ impl Port for Sqlite {
     }
 
     fn machine(&self, _: Own, view: &View<'_>, id: &MachineId) -> Result<Option<Machine>, Fault> {
-        let row = view.conn().query_row("SELECT id, name, state, command_table, service_start, local FROM machine WHERE id = ?1", [id.as_str()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))).optional().map_err(fault)?;
+        let row = view.conn().query_row("SELECT id, name, state, command_table, service_start, local, heard_at, version FROM machine WHERE id = ?1", [id.as_str()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))).optional().map_err(fault)?;
         row.map(machine).transpose()
     }
 
     fn machines(&self, _: Own, view: &View<'_>) -> Result<Vec<Machine>, Fault> {
-        let mut st = view.conn().prepare_cached("SELECT id, name, state, command_table, service_start, local FROM machine ORDER BY name, id").map_err(fault)?;
-        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
+        let mut st = view.conn().prepare_cached("SELECT id, name, state, command_table, service_start, local, heard_at, version FROM machine ORDER BY name, id").map_err(fault)?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
         rows.into_iter().map(machine).collect()
     }
 

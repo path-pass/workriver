@@ -138,7 +138,7 @@ fn a_machine_keeps_its_command_table_even_after_removal_and_restart() {
     let used = "refused: this data directory was another machine's: join with an empty one";
     use workriver_unit::Backend;
     let start = new_id();
-    let open = |db: &Sqlite, id: &MachineId, table: &str| db.write(|u| projects::open_machine(db, u, id, table, &start, false));
+    let open = |db: &Sqlite, id: &MachineId, table: &str| db.write(|u| projects::open_machine(db, u, id, table, &start, None, false));
     let (a, b, command_table) = (machine(), machine(), new_id());
     {
         let db = Sqlite::open_main(d.path()).unwrap();
@@ -416,6 +416,7 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     answers(&mut first).await;
     let last = server.refused(&id).unwrap();
     assert!(last.reason.contains("64 MiB"));
+    assert_eq!(last.reason.code(), "link.too_large");
 
     let write = || projects::add_machine(db.as_ref(), &who, &machine(), "elsewhere");
     write().unwrap();
@@ -451,7 +452,7 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
 
 #[tokio::test(start_paused = true)]
 async fn reconnect_uses_the_lifetime_of_the_connection_to_reset_the_wait() {
-    let opening = Opening {
+    let opening = Opening { version: None,
         machine: machine().to_string(), start: new_id(), command_table: new_id(), remaining: vec![], acted: vec![],
     };
     let (tx, mut rx) = tokio::sync::mpsc::channel(1);
@@ -634,7 +635,7 @@ async fn the_oldest_unopened_link_goes_regardless_of_machine() {
     }
     post(&r.path).await;
     let mut next = client::connect(&r.path, &r.id).await.unwrap();
-    let opening = Opening {
+    let opening = Opening { version: None,
         machine: r.id.to_string(), start: new_id(), command_table: new_id(),
         remaining: vec![], acted: vec![],
     };
@@ -682,7 +683,7 @@ async fn opening_deadline(partial: bool) {
     let began = Instant::now();
     // The upgrade took one second of the opening's 30 seconds.
     let accepted = began - Duration::from_secs(1);
-    let connection = server.connection(id.clone(), Link::new(socket), accepted, place);
+    let connection = server.connection(id.clone(), Link::new(socket), accepted, place, std::future::pending::<()>());
     let (result, ()) = tokio::join!(connection, until_opening_ends(peer, began, partial));
     assert_eq!(result.unwrap_err().to_string(), "no complete opening within 30 seconds");
     assert_eq!(accepted.elapsed(), Duration::from_secs(30));
@@ -1005,7 +1006,7 @@ async fn a_copy_of_the_directory_cannot_replace_a_live_machine_start() {
         r = first.next() => panic!("the original connection was disturbed: {r:?}"),
         frame = second.next() => expect_close(frame.unwrap().unwrap(), CloseCode::Policy),
     }
-    assert_eq!(r.server.refused(&r.id).unwrap().reason, "this machine is connected from another start");
+    assert_eq!(r.server.refused(&r.id).unwrap().reason.text(), "this machine is connected from another start");
     assert_eq!(r.server.bound(&r.id).unwrap().start, start);
     answers(&mut first).await;
 }
@@ -1044,7 +1045,7 @@ async fn a_repeated_m5_needs_the_machine_and_table_and_gets_a_complete_confirmat
     use axum::http::StatusCode;
     let r = rig().await;
     let mut peer = client::connect(&r.path, &r.id).await.unwrap();
-    let opening = Opening { machine: r.id.to_string(), start: new_id(), command_table: new_id(), remaining: vec![], acted: vec![] };
+    let opening = Opening { version: None, machine: r.id.to_string(), start: new_id(), command_table: new_id(), remaining: vec![], acted: vec![] };
     peer.send(Message::text(serde_json::to_string(&opening).unwrap())).await.unwrap();
     until(|| r.server.bound(&r.id).is_some()).await;
     let body = serde_json::json!({"machine":opening.machine,"request":new_id(),"programs":[]}).to_string();
