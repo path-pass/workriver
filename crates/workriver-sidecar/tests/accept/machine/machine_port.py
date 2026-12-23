@@ -86,8 +86,7 @@ def listening(machine, uid, before):
 
 @contextmanager
 def prepared(exe, opts):
-    # One short standing token fits in the pipe. Wait for the file's
-    # removal before starting either service. Never read it here.
+    # A single disposable password fits in the pipe. Only the driver reads it.
     with subprocess.Popen([exe, "prepare"], stdout=subprocess.PIPE, **opts) as child:
         if child.wait():
             raise subprocess.CalledProcessError(child.returncode, child.args)

@@ -155,37 +155,31 @@ test('an omitted repositories part draws no repositories at all', async ({ page,
 
 // --- (S) the session ---
 
-test('a fresh sign-in code in an already open tab is exchanged once and taken out of the address', async ({ page, d }) => {
-  await signIn(page, d)
-  await expect(page.locator('[data-project="harbor"]')).toBeVisible()
-  // At the path the link names (no place picked yet): the link changes only the fragment.
-  expect(new URL(page.url()).pathname).toBe('/')
-  const before = await page.evaluate(() => localStorage.getItem('workriver.session'))
-  let exchanges = 0
-  page.on('request', r => {
-    if (r.url().endsWith('/api/sign-in')) exchanges++
-  })
-  await page.evaluate(link => location.assign(link), d.code())
-  await expect.poll(() => page.evaluate(() => location.hash)).toBe('')
-  await expect.poll(() => exchanges).toBe(1)
-  // Return only booleans: neither session is printed.
-  await expect.poll(() => page.evaluate(b => { const now = localStorage.getItem('workriver.session'); return now !== null && now !== b }, before)).toBe(true)
-  await expect(page.locator('[data-level]')).toBeVisible()
-  await page.waitForTimeout(300)
-  expect(exchanges).toBe(1)
+test('old_fragment_never_signs_in', async ({ page, d }) => {
+  const sent: string[] = []
+  page.on('request', r => { if (r.url().endsWith('/api/sign-in')) sent.push(r.method()) })
+  await page.goto(d.origin + '/sign-in#code=' + 'a'.repeat(64))
+  await expect(page.getByLabel('Password', { exact: true })).toBeVisible()
+  for (const hash of ['#code=' + 'b'.repeat(64), '#section']) {
+    await page.evaluate(next => new Promise<void>(resolve => {
+      window.addEventListener('hashchange', () => resolve(), { once: true })
+      location.hash = next
+    }), hash)
+    expect(new URL(page.url()).hash).toBe(hash)
+  }
+  expect(sent).toEqual([])
 })
 
-test('an exchange that gets no answer shows the sign-in page with the reason and a retry', async ({ page, d }) => {
-  const errors: string[] = []
-  page.on('pageerror', e => errors.push(String(e)))
+test('a network error clears the password and keeps the name', async ({ page, d }) => {
   await page.route('**/api/sign-in', r => r.abort())
-  await page.goto(d.code())
-  await expect(page.getByRole('alert')).toContainText('could not reach workriver')
-  expect(await page.evaluate(() => location.hash)).toBe('')
-  await page.unroute('**/api/sign-in')
-  await page.getByRole('button', { name: 'Try again' }).click()
-  await expect(page.locator('[data-project="harbor"]')).toBeVisible()
-  expect(errors).toEqual([])
+  await page.goto(d.origin + '/sign-in')
+  const password = page.getByLabel('Password', { exact: true })
+  await page.getByLabel('Account name').fill('case')
+  await password.fill('synthetic example')
+  await password.press('Enter')
+  await expect(page.getByRole('alert')).toContainText('Could not reach workriver')
+  await expect(password).toHaveValue('')
+  await expect(page.getByLabel('Account name')).toHaveValue('case')
 })
 
 test('sign out ends the session at the daemon and in this browser, then shows the sign-in page', async ({ page, d }) => {
@@ -198,16 +192,24 @@ test('sign out ends the session at the daemon and in this browser, then shows th
   await page.getByRole('dialog').getByRole('button', { name: 'Sign out' }).click()
   // A concurrent read can also send the browser to sign-in. Check where it arrived.
   await expect(page).toHaveURL(`${d.origin}/sign-in`)
-  await expect(page.getByText('workriver open')).toBeVisible()
+  await expect(page.getByLabel('Account name')).toBeVisible()
   expect(await page.evaluate(() => localStorage.getItem('workriver.session'))).toBeNull()
   const status = (await fetch(`${d.origin}/api/projects`, { headers: { authorization: `Bearer ${kept}` } })).status
   expect(status).toBe(401)
 })
 
-test('the sign-in page says how long a code lasts: one minute', async ({ page, d }) => {
-  await page.goto(`${d.origin}/sign-in`)
-  await expect(page.getByRole('main')).toContainText('60 seconds')
-  await expect(page.getByRole('main')).not.toContainText('five minutes')
+test('native_submit_sends_nothing', async ({ page, d }) => {
+  await page.goto(d.origin + '/sign-in')
+  await page.getByLabel('Account name').fill('case')
+  await page.getByLabel('Password', { exact: true }).fill('synthetic example')
+  const sent: string[] = []
+  page.on('request', r => { if (r.isNavigationRequest() || r.url().includes('/api/')) sent.push(r.method()) })
+  const rule = await page.evaluate(() => new Promise<string>(resolve => {
+    document.addEventListener('securitypolicyviolation', e => resolve(e.violatedDirective), { once: true })
+    document.querySelector('form')!.submit()
+  }))
+  expect(rule).toContain('form-action')
+  expect(sent).toEqual([])
 })
 
 // --- (H) history ---

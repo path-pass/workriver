@@ -138,7 +138,7 @@ fn ordinary_page_writes_keep_their_identity_during_and_after_a_panic() {
     use hyper::service::Service;
     let r = Rig::new();
     let page = hyper_util::service::TowerToHyperService::new(http::data_router(r.entry.clone(), r.server.clone()));
-    let user = access::standing(r.w.n.b, access::Standing::User).unwrap();
+    let user = node::fixture_user(r.w.n.b).unwrap();
     let path = format!("/api/projects/{}/todos", r.w.project);
     let add = |title| {
         let req = axum::extract::Request::post(&path).header("host","localhost")

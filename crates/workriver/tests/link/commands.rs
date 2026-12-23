@@ -141,11 +141,9 @@ pub(super) fn page(c: &mut Case, root: &Path, server: &workriver::link::server::
         workriver::dev::serve::seed_pause(c.b(),&node::mid(node::B),&absent,1).unwrap();
     }
     c.port = c.node.as_ref().unwrap().addr().port();
-    let code = c.ok("POST","/api/codes",&c.user_token(),None);
-    let login = c.ok("POST","/api/sign-in","",Some(json!({"code":code["code"]})));
-    let session = login["token"].as_str().unwrap();
-    let projects = c.ok("GET","/api/projects",session,None);
-    let (status,result) = c.http("POST","/api/machines",session,Some(json!({"id":node::C,"name":"third"})));
+    let session = c.user_token();
+    let projects = c.ok("GET","/api/projects",&session,None);
+    let (status,result) = c.http("POST","/api/machines",&session,Some(json!({"id":node::C,"name":"third"})));
     if paused {
         let why = access::older(c.b()).expect("work paused");
         assert_eq!(projects["older"],json!({"code":"older.start","params":{"machine":"b"}}));
@@ -158,7 +156,7 @@ pub(super) fn page(c: &mut Case, root: &Path, server: &workriver::link::server::
         root.join("copied").exists().then_some(())
     });
     if paused {
-        c.ok("POST",&format!("/api/machines/{}/remove",node::B),session,None);
+        c.ok("POST",&format!("/api/machines/{}/remove",node::B),&session,None);
         assert!(access::older(c.b()).is_none());
     }
     fs::write(root.join("page-checked"),"").unwrap();

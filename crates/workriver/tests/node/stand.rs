@@ -80,7 +80,7 @@ impl Node {
 
     /// The user's caller, bound with `agents`' facts.
     pub fn user_of(&self) -> Calling {
-        let secret = workriver::access::standing(self.b, workriver::access::Standing::User).unwrap();
+        let secret = super::fixture_user(self.b).unwrap();
         Caller::new(workriver::access::authenticate(self.b, secret.expose()).unwrap(), Connection::default(), self.access)
     }
 

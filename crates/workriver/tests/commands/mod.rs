@@ -38,12 +38,12 @@ impl Rig {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path().join("d");
         node::here(&data, &data, 0);
-        let open = daemon::Node::data(&data, daemon::serve_lock(&data).unwrap(), None, None).unwrap();
+        let open = daemon::Node::data(&data, daemon::serve_lock(&data).unwrap(), None).unwrap();
         let w = World::on(node::Node::over(dir, node::mid(node::A), open.parts()));
         let server = open.link().clone();
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
         let _listener = open.listen(&rt).unwrap();
-        let entry = Arc::new(http::Entry::new(open.parts(), new_id(), 0, Arc::default()));
+        let entry = Arc::new(http::Entry::new(open.parts(), Arc::default()));
         server.commands.set(http::commands(entry.clone())).unwrap();
         server.reads.set(http::agent_reads(entry.clone())).unwrap();
         let table = new_id();

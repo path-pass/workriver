@@ -20,7 +20,7 @@ mod intents;
 mod names;
 mod needs;
 mod projects;
-pub mod session;
+pub(crate) mod session;
 mod shell;
 pub(crate) mod sidecar;
 mod team;
@@ -42,14 +42,10 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
 use crate::agents::sidecars::Attach;
 use crate::node::Parts;
 
-/// What the routes need: the modules `node` put together, and what the entry holds itself: the one-time codes, the change stream's subscribers,
-/// and this start's instance secret with the port it serves on (rule 2's proof).
+/// The routes share the assembled modules, subscribers and load samples.
 pub struct Entry {
     pub parts: Parts,
-    pub codes: session::Codes,
     pub changes: Arc<changes::Changes>,
-    pub instance: String,
-    pub port: u16,
     /// This machine's load, sampled on the listener's runtime.
     pub load: Arc<crate::metrics::Load>,
 }
@@ -57,10 +53,10 @@ pub struct Entry {
 impl Entry {
     /// The entry over what `node` put together, made once per daemon; the change stream is
     /// fed by the owners' `watch` from here on.
-    pub fn new(parts: Parts, instance: String, port: u16, load: Arc<crate::metrics::Load>) -> Entry {
+    pub fn new(parts: Parts, load: Arc<crate::metrics::Load>) -> Entry {
         let changes = Arc::new(changes::Changes::default());
         changes.connect(&parts);
-        Entry { parts, codes: session::Codes::default(), changes, instance, port, load }
+        Entry { parts, changes, load }
     }
 }
 

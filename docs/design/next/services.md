@@ -231,23 +231,55 @@ password and no other way.** The user has no token.
 
 | | Is |
 |---|---|
-| Where sign-in lives | The page service: the form, the check of the password, the session, through a ready-made library. Which library is open (section 12) |
+| Where sign-in lives | The page service: the form, the check of the password, the session. The manager chose the RustCrypto argon2 library for passwords and the service’s own session rows ([data.md](data.md) 6.1) |
 | The account | One row of the main file: its name and the password's hash, made by the library. It is made, and its password set, by `workriver account password` **(manager)**, run by the user logged in to the always-on machine. The command asks the data service to do it, through its socket file (C3); it opens no file itself (S1) |
 | A session | A row of the main file. It ends after 30 days without use, at a sign-out, and when the password changes. A restart ends none |
 | The client | A window that loads the URL in its settings and shows the page's sign-in form, like a browser |
 | The command line | Carries nothing of the user's, on any machine. Everything only the user may do is done on the page |
 | A password reset | For now the same command, which asks for the new password on that terminal. It ends every session. A reset as a feature is considered after the cutover to main |
 
-What goes: the user's standing token and its file, `workriver open` and its one-time
-code, the instance secret and its challenge, sessions that end with the process,
-`WORKRIVER_USER`, and everything of the client that found and ran the workriver
-executable or signed in by itself.
+The same rule holds in the development and product builds. The public start tag
+in development status identifies a start and grants no access.
 
-**Built before the cutover** (the user, 2026-12-12, «a»). As built on this branch the
-password is not there and what "goes" still is: a standing token, a one-time code and its
-exchange, sessions that end at each start. The change that builds the password removes
-them, the development build signing in with the password like the product, so that there
-is never a second way in.
+**Account setup (manager).** Run `workriver account password NAME --data DIR` on
+the always-on machine. Before asking for the password the command refuses an empty
+name, a name of white space alone or one with a control character. Otherwise the
+name is kept and compared exactly as typed, including case, spacing and Unicode
+spelling. The user set no name rule. The command asks twice on the terminal with echo
+off. It accepts no password argument, environment variable or pipe. It connects to
+`DIR/api.sock` and reports the directory if no service is listening. Before writing
+anything it checks that the connected peer runs under the command's own account.
+It sends the name and password once as JSON to `POST /api/v1/account/password`.
+The data service checks the name and the minimum password length. The minimum is
+one constant, currently 15 characters. Its value awaits the user's decision. It computes Argon2id on a blocking thread before taking
+the writer. The name cannot change. A successful change ends every session in the same
+transaction. Each stream ends by the next 15-second check or before its next notice,
+whichever comes first. The command reports the name and
+whether it created the account or replaced its password. For a replacement it gives
+the number of page sessions ended. If the name differs, the refusal shows the stored
+name between « » so that spaces at either end are visible. The command gets no session.
+
+**Session use (manager).** A browser sends its session in the Authorization header.
+The browser sends no credential automatically, including to requests from a site
+on another local port. On a page request, advance last use only if at least an
+hour has passed. Check again in the transaction that advances it. Background reads
+count. The check before reading a chat upload and the stream's own checks do not.
+The service computes the cutoff on its clock in Rust. Last use must be strictly
+later than that cutoff, including in the operation's own view or transaction.
+An expired or ended session gives no access, even to a cached answer.
+
+**Password sign-in** (the user, 2026-12-12, «a»). The page service accepts
+`POST /api/sign-in` with JSON `{name, password}`. It rejects any other media type
+before reading the body. A missing account, a different name and a wrong
+password give the same 401. Hashing and verification share one permit. Only
+the local password command waits for it. A busy sign-in returns 503 at once.
+Anything that reaches the page's port can keep sign-in busy, but the password
+command is never queued behind it, and stopping the flood is up to the machine
+owner.
+The service reads the account and verifies the password on a blocking thread
+outside the writer. In one write transaction it checks that the hash is still
+the one verified and inserts a fresh session. A concurrent password change
+therefore either prevents the sign-in or ends the session it made.
 
 ### 4.3 Lists and change notices (U8, U21)
 
@@ -779,7 +811,7 @@ lines that name a thing is not a count of lines that will be deleted.
 | The runtime's seam as orders and reports | 23 call sites; `sweep` and `Swept` |
 | The command table, "kept", the one outcome beside the position, the notice of a refusal, `workriver kept` (L3) | The position rule of sidecar.md 3.5 |
 | The output's table, its sending, the files of an agent in order | The reader of `workriver-sidecar` |
-| Sign-in by password and stored sessions | A library, not yet chosen |
+| Sign-in by password and stored sessions | RustCrypto argon2 for the password, workriver for the sessions (4.2) |
 | The store package holding all SQL: `store/`, a module tree of the binary | `workriver-store`, folded in; the modules' `sqlite.rs` files |
 
 ### 11.3 The order of work
@@ -882,7 +914,6 @@ is an administrator of the data (U9); no command line is the user (U7).
 |---|---|---|
 | A password reset as a feature; the sidecar's connection as an API; placing work by what tools a machine has | The user's, deferred until after the cutover to main | — |
 | Heartbeat and reconnect numbers; one read per 0.2 s | The manager's first values | Tuned by measurement |
-| The sign-in library | The manager's | Licence, maintenance, whether its session store sits behind the store package. **One condition on the choice**: the credential is carried in a request header and is not sent by the browser on its own. The adversary is another site open in the user's browser, or a program on another local port |
 | How the two processes are started on a machine used alone that is not Linux | The manager's | U17 settles the always-on machine only |
 | The names of the two entries; a machine's id given at the join; how a piece and an unreadable row of output are stored | The designer's | Proposed here, not confirmed |
 

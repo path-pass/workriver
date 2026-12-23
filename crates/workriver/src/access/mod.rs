@@ -1,6 +1,6 @@
 //! `access` (code.md 4.3): who the caller is, and what each principal may do.
 //!
-//! It owns `token` (runtime.md 4.1): a token is 32 random bytes, local to this machine,
+//! It owns the account, page sessions and tokens. Each bearer is 32 random bytes,
 //! never printed or logged. The entry does one thing with it, once: token → principal.
 //! [`authenticate`] finds what the token is bound to; [`principal`] binds that to the
 //! records as they are now (an agent's row: its role, its project and intent, its present
@@ -18,6 +18,12 @@
 
 pub mod chat;
 mod inventory;
+mod session;
+pub(crate) use session::page_request;
+pub use session::{authenticate, live_token, sign_out};
+#[cfg(feature = "stand-in")]
+pub use session::sign_in;
+pub(crate) mod password;
 pub(crate) mod store;
 
 use std::fmt;
@@ -31,7 +37,7 @@ use workriver_unit::{Backend, Fault, FaultKind};
 pub use inventory::{Action, AgentRef, Each, Reaction, Row, Scope, Section, TaskRef, Target, authorize, reactions, rows};
 /// An agent's role, as its row says: chat's, one type for both.
 pub use workriver_chat::Role;
-pub use store::{AccessChanged, Bound, Standing, Token};
+pub use store::{AccessChanged, Bound, Token};
 
 use store::{Own, Port};
 
@@ -61,7 +67,7 @@ impl<B: Port> AccessStore for B {}
 /// The witness every port call carries.
 const O: Own = Own(());
 
-/// Only sessions, bindings, the bound sidecar's reports and W7a may
+/// Only account changes, sessions, bindings, the bound sidecar's reports and W7a may
 /// write through the stop of machines.md 7.3.
 pub(crate) fn reaching<B: AccessStore, T, E: From<Fault>>(b: &B, f: impl Fn(&mut B::Unit<'_>) -> Result<T, E>) -> Result<T, E> {
     b.reaching(O, f)
@@ -229,9 +235,8 @@ impl fmt::Debug for Secret {
     }
 }
 
-/// What a good token is bound to: the first half of token → principal. Only
-/// [`authenticate`] makes one. It keeps the token, so that the user's standing (the standing
-/// token's, or a session's) is read again in the unit or view that acts
+/// What a good token is bound to: the first half of token → principal.
+/// Only an authenticated caller holds one. Its session is checked in the acting view
 /// ([`Caller::principal`]): a session that ended before it is nobody there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Credential(Bound, Secret);
@@ -381,7 +386,7 @@ impl<'v> Principal<'v> {
 fn principal<'v>(c: &Credential, binding: Binding<'_>) -> Result<Principal<'v>, Error> {
     let refuse = |why: String| Err(Error::NotAuthenticated(why.into()));
     match (&c.0, binding) {
-        (Bound::User | Bound::Session, Binding::User) => Ok(Principal::new(Inner::User)),
+        (Bound::Session, Binding::User) => Ok(Principal::new(Inner::User)),
         (Bound::Agent { agent, generation }, Binding::Agent { row, blind }) => {
             let a = live(agent, *generation, row)?;
             consistent(a, blind.as_ref())?;
@@ -436,8 +441,7 @@ pub trait Facts<B: Backend>: Send + Sync {
     /// The blind review an agent's row names ([`AgentRow::blind`]); a task that is not there,
     /// or is not a blind review, is a fault.
     fn blind(&self, view: &B::View<'_>, task: &TaskId) -> Result<BlindTask, Fault>;
-    /// The token with this secret is here and has not ended: the user's standing, read in
-    /// the operation's own view (page.md 21.2 rule 2: standing is read in the unit that acts).
+    /// The session with this secret is live, read in the operation's own view.
     fn live_token(&self, view: &B::View<'_>, secret: &str) -> Result<bool, Fault>;
 }
 
@@ -468,6 +472,8 @@ pub struct Caller<'a, B: Backend> {
 enum Calling<B: Backend> {
     Credential(Credential, Connection),
     Kept(Arc<dyn Command<B>>),
+    #[cfg(feature = "dev")]
+    SeedUser,
     Workriver,
 }
 
@@ -476,6 +482,8 @@ impl<B: Backend> Clone for Caller<'_, B> {
         let who = match &self.who {
             Calling::Credential(c, connection) => Calling::Credential(c.clone(), connection.clone()),
             Calling::Kept(command) => Calling::Kept(command.clone()),
+            #[cfg(feature = "dev")]
+            Calling::SeedUser => Calling::SeedUser,
             Calling::Workriver => Calling::Workriver,
         };
         Caller { who, facts: self.facts }
@@ -487,13 +495,11 @@ impl<'a, B: Backend> Caller<'a, B> {
         Caller { who: Calling::Credential(credential, connection), facts: Some(facts) }
     }
 
-    /// What the caller's token is bound to; none for workriver's own reactions. Only the
-    /// standing token ([`Bound::User`]) issues a page's code.
-    pub fn bound(&self) -> Option<&Bound> {
-        match &self.who {
-            Calling::Credential(c, _) => Some(c.bound()),
-            Calling::Workriver | Calling::Kept(_) => None,
-        }
+    /// Only while generating sample records. The seed can span more than
+    /// thirty days and must leave no page credential behind.
+    #[cfg(feature = "dev")]
+    pub(crate) fn seed_user() -> Self {
+        Self { who: Calling::SeedUser, facts: None }
     }
 
     /// The caller of reactions (code.md section 2 rule 5). Never through the entry.
@@ -526,6 +532,8 @@ impl<'a, B: Backend> Caller<'a, B> {
     pub fn principal<'v>(&self, view: &'v B::View<'_>) -> Result<Principal<'v>, Error> {
         let (c, connection) = match &self.who {
             Calling::Workriver => return Ok(Principal::workriver()),
+            #[cfg(feature = "dev")]
+            Calling::SeedUser => return Ok(Principal::new(Inner::User)),
             Calling::Kept(command) => {
                 let id = command.agent();
                 let facts = self.facts.expect("kept agent facts");
@@ -539,7 +547,7 @@ impl<'a, B: Backend> Caller<'a, B> {
         };
         let facts = self.facts.ok_or_else(|| Error::NotAuthenticated(Why::new("access.no_facts", "no facts to bind with")))?;
         match &c.0 {
-            Bound::User | Bound::Session => {
+            Bound::Session => {
                 if !facts.live_token(view, c.1.expose())? {
                     return Err(Error::NotAuthenticated(Why::new("access.token_ended", "the token has ended")));
                 }
@@ -565,31 +573,10 @@ fn no_such_agent(agent: &AgentId) -> Error {
 
 fn kind(bound: &Bound) -> &'static str {
     match bound {
-        Bound::User => "user",
         Bound::Session => "session",
         Bound::Agent { .. } => "agent",
         Bound::Sidecar { .. } => "sidecar",
     }
-}
-
-/// The first half of token → principal: what the token `given` is bound to. An unknown
-/// token, or one that ended (with its reason), is refused and taken for nobody.
-pub fn authenticate<B: AccessStore>(b: &B, given: &str) -> Result<Credential, Error> {
-    if !Secret::valid(given) {
-        return Err(Error::NotAuthenticated(Why::new("access.not_a_token", "not a token")));
-    }
-    let token = b.read(|view| b.token(O, view, given).map_err(Error::from))?;
-    match token {
-        None => Err(Error::NotAuthenticated(Why::new("access.unknown_token", "an unknown token"))),
-        Some(Token { ended: Some(reason), .. }) => Err(Error::NotAuthenticated(Why::new("access.token_ended", format!("the token has ended: {reason}")))),
-        Some(Token { bound, ended: None }) => Ok(Credential(bound, Secret(given.to_string()))),
-    }
-}
-
-/// Whether the token with this secret is here and has not ended, read in `view`: the fact
-/// [`Facts::live_token`] answers.
-pub fn live_token<B: AccessStore>(b: &B, view: &B::View<'_>, secret: &str) -> Result<bool, Fault> {
-    Ok(b.token(O, view, secret)?.is_some_and(|t| t.ended.is_none()))
 }
 
 /// Calls `f` after every committed change to `access`' records, outside the unit.
@@ -600,8 +587,8 @@ pub fn watch<B: AccessStore>(b: &B, f: Box<dyn Fn(AccessChanged) + Send + Sync>)
 /// Issues a token for an agent's or a sidecar's generation, in the caller's unit. The agent's
 /// start writes it with the row.
 pub fn issue<B: AccessStore>(b: &B, unit: &mut B::Unit<'_>, bound: &Bound) -> Result<Secret, Error> {
-    if matches!(bound, Bound::User | Bound::Session) {
-        return Err(Error::Invalid(Why::new("access.standing_token", "the user's tokens are standing tokens")));
+    if matches!(bound, Bound::Session) {
+        return Err(Error::Invalid(Why::new("access.page_session", "only sign-in issues a session")));
     }
     let secret = Secret::new();
     b.put_token(O, unit, secret.expose(), bound)?;
@@ -611,56 +598,6 @@ pub fn issue<B: AccessStore>(b: &B, unit: &mut B::Unit<'_>, bound: &Bound) -> Re
 /// A repeated O1 carries exactly the pair the start's X25 committed.
 pub(crate) fn launch_tokens<B: AccessStore>(b: &B, view: &B::View<'_>, agent: &AgentId, generation: u32) -> Result<Option<(Secret, Secret)>, Error> {
     Ok(b.launch_tokens(O, view, agent, generation)?)
-}
-
-/// The standing token of `kind`, made at the daemon's first start and the same after: the
-/// user's command line reads it from the data directory. Writing it there is
-/// the daemon's.
-pub fn standing<B: AccessStore>(b: &B, kind: Standing) -> Result<Secret, Error> {
-    reaching(b, |unit| {
-        if let Some(secret) = b.standing(O, B::view(unit), kind)? {
-            return Ok(Secret(secret));
-        }
-        let secret = Secret::new();
-        let bound = match kind {
-            Standing::User => Bound::User,
-        };
-        b.put_token(O, unit, secret.expose(), &bound)?;
-        Ok(secret)
-    })
-}
-
-/// A new session of the page (page.md 21.2 rule 2 point 4): a token bound to the user, made
-/// at a sign-in (the one-time code is the entry's), local to this machine.
-pub fn sign_in<B: AccessStore>(b: &B) -> Result<Secret, Error> {
-    reaching(b, |unit| {
-        let secret = Secret::new();
-        b.put_token(O, unit, secret.expose(), &Bound::Session)?;
-        Ok(secret)
-    })
-}
-
-/// Signs the session `secret` out: its token ends, and is nobody after. Whether a live session
-/// ended; a token that is not a session (the standing token) is refused.
-pub fn sign_out<B: AccessStore>(b: &B, secret: &str) -> Result<bool, Error> {
-    reaching(b, |unit| {
-        if let Some(t) = b.token(O, B::view(unit), secret)?
-            && t.bound != Bound::Session
-        {
-            return Err(Error::Invalid(Why::new("access.not_a_session", "only a session of the page is signed out")));
-        }
-        Ok(b.end_session(O, unit, secret, "signed out")?)
-    })
-}
-
-/// A new instance of the daemon starts (page.md 21.2 rule 2 point 4): every session of the
-/// page ends, whoever held it. A session lives no longer than the instance that issued it, so
-/// a token a later listener at the same address read is worthless once the user's daemon is
-/// back. Returns how many ended.
-pub fn end_sessions<B: AccessStore>(b: &B) -> Result<usize, Error> {
-    reaching(b, |unit| {
-        Ok(b.end_sessions(O, unit, "the daemon started again")?)
-    })
 }
 
 /// Why an agent's tokens end.

@@ -555,9 +555,11 @@ or a new start, even a resume of the same session, invalidates that result.
 The verdict checks user posts in the scene's channels new since the
 previous judged trial. This includes posts between trials and during
 preparation. Posts after the last judged trial are not checked.
-The product's database also holds the test user's token.
-The rig's user can read it, so the manager's tool commands can too.
-Removing the driver's file does not isolate that identity. The driver
+Preparation creates neither an account nor a session. An anonymous pipe carries
+a disposable password to the driver. Once the service starts, the driver sets it
+over the data socket and signs in through the page API. No driver file is made.
+The product database holds the session bearer. The rig's user can read it, so
+the manager's tool commands can too. The driver
 closes the manager before the leads to avoid more prompts.
 
 For Claude check `claude_settings` in the live summary against the user's

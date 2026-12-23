@@ -741,7 +741,7 @@ impl<B: AgentsStore + WorkStore + ProjectsStore + AccessStore> access::Facts<B> 
     }
 
     fn live_token(&self, view: &B::View<'_>, secret: &str) -> Result<bool, Fault> {
-        access::live_token(self.b, view, secret)
+        access::live_token::<B>(view, secret)
     }
 }
 

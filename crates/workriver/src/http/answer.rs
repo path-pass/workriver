@@ -220,8 +220,11 @@ impl FromRequestParts<Arc<Entry>> for Called {
         };
         let (b, facts) = (e.parts.b, e.parts.facts);
         let given = token.clone();
-        let credential = blocking(move || access::authenticate(b, &given).map_err(Refusal::from)).await?;
-        if head.extensions.get::<super::AgentRead>().is_some() && !matches!(credential.bound(), access::Bound::Agent { .. }) {
+        let agent = head.extensions.get::<super::AgentRead>().is_some();
+        let credential = blocking(move || {
+            if agent { access::authenticate(b, &given) } else { access::page_request(b, &given) }.map_err(Refusal::from)
+        }).await?;
+        if agent && !matches!(credential.bound(), access::Bound::Agent { .. }) {
             return Err(Refusal::not_authenticated("http.no_bearer", "this needs an agent token"));
         }
         Ok(Called { caller: Caller::new(credential, Connection::default(), facts), token })
@@ -317,6 +320,15 @@ pub(super) fn is_api(path: &str) -> bool {
     path == "/api" || path.starts_with("/api/")
 }
 
+pub(crate) fn require_json(headers: &HeaderMap) -> Result<(), Refusal> {
+    let mut types = headers.get_all(header::CONTENT_TYPE).iter();
+    let media = types.next().and_then(|v| v.to_str().ok()).and_then(|v| v.split(';').next());
+    if !media.is_some_and(|v| v.trim().eq_ignore_ascii_case("application/json")) || types.next().is_some() {
+        return Err(Refusal::new(StatusCode::UNSUPPORTED_MEDIA_TYPE, "invalid", "account.json", "expected application/json"));
+    }
+    Ok(())
+}
+
 /// The guard's checks and the route: every answer, the guard's own refusals included, then
 /// leaves through [`guard`]'s headers.
 async fn checked(State(e): State<Arc<Entry>>, request: Request, next: Next) -> Response {
@@ -325,6 +337,11 @@ async fn checked(State(e): State<Arc<Entry>>, request: Request, next: Next) -> R
         return Refusal::new(StatusCode::FORBIDDEN, "not_allowed", "http.host_not_loopback", "this service answers only to 127.0.0.1, localhost or [::1]").into_response();
     }
     let api = is_api(request.uri().path());
+    // A simple cross-origin POST must fail before the body is read.
+    if request.uri().path() == "/api/sign-in" && request.method() == axum::http::Method::POST
+        && let Err(refusal) = require_json(request.headers()) {
+        return refusal.into_response();
+    }
     let (most, within) = match budget(&e, request.uri().path(), request.headers(), request.extensions().get::<Arc<Kept>>().is_some()).await {
         Ok(b) => b,
         Err(refused) => return refused.into_response(),

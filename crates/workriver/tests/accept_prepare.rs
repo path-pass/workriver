@@ -6,7 +6,6 @@ use workriver::{access, agents, projects, store::Sqlite};
 use workriver_unit::Backend;
 
 fn prepare(root: &Path, data: &Path, port: u16, harness: &str, program: &str, lead: &str) -> anyhow::Result<()> {
-    use std::{io::Write, os::unix::fs::OpenOptionsExt};
     let root = root.canonicalize()?;
     anyhow::ensure!(!data.is_symlink() && data.canonicalize()? == root.join("data")
         && data.read_dir()?.next().is_none(), "expected the run's empty data directory");
@@ -21,9 +20,6 @@ fn prepare(root: &Path, data: &Path, port: u16, harness: &str, program: &str, le
         harness: if harness == "codex" { "claude" } else { "codex" }.into(),
         path: lead.into(), version: None, models: None,
     }])?;
-    let user = access::standing(&b, access::Standing::User)?;
-    fs::OpenOptions::new().write(true).create_new(true).mode(0o600)
-        .open(data.join("driver"))?.write_all(user.expose().as_bytes())?;
     Ok(())
 }
 
@@ -35,7 +31,7 @@ fn initialise_round() -> anyhow::Result<()> {
     anyhow::ensure!(matches!(harness.as_str(), "codex" | "claude"));
     prepare(Path::new(&var("ACCEPT_ROOT")?), Path::new(&var("ACCEPT_DATA")?),
         var("ACCEPT_PAGE_PORT")?.parse()?, &harness, &var("ACCEPT_BIN")?, &var("ACCEPT_LEAD")?)?;
-    println!("prepared by the rig, not through the product's page: settings, local machine, {harness} program, test teamlead, standing user");
+    println!("prepared by the rig, not through the product's page: settings, local machine, {harness} program, test teamlead");
     Ok(())
 }
 
@@ -58,7 +54,7 @@ fn only_an_empty_directory_inside_the_run() {
 }
 
 #[test]
-fn the_driver_is_the_user_and_the_registered_program_has_no_project_yet() {
+fn prepared_programs_have_no_project_account_or_session() {
     let root = tempfile::tempdir().unwrap();
     let data = root.path().join("data");
     fs::create_dir(&data).unwrap();
@@ -67,10 +63,14 @@ fn the_driver_is_the_user_and_the_registered_program_has_no_project_yet() {
     assert_eq!(config.page_port, 47900);
     assert_eq!(config.socket, data.canonicalize().unwrap().join("api.sock"));
     let b = Sqlite::open(&data.join("workriver.sqlite"), &node::schema()).unwrap();
-    let token = fs::read_to_string(data.join("driver")).unwrap();
+    assert!(!data.join("driver").exists());
+    let db = workriver::store::rusqlite::Connection::open(data.join("workriver.sqlite")).unwrap();
+    for table in ["account", "session"] {
+        assert_eq!(db.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row.get::<_, i64>(0)).unwrap(), 0);
+    }
+    let token = node::fixture_user(&b).unwrap();
     let facts = node::TestFacts::default();
-    let caller = access::Caller::new(access::authenticate(&b, &token).unwrap(), Default::default(), &facts);
-    assert!(matches!(caller.bound(), Some(access::Bound::User)));
+    let caller = access::Caller::new(access::authenticate(&b, token.expose()).unwrap(), Default::default(), &facts);
     let programs = b.read(|v| agents::harnesses(&b, v, &caller, &config.machine_id)).unwrap();
     assert_eq!(programs.len(), 2);
     let installed = |name: &str| programs.iter().find(|p| p.harness == name).unwrap().path.clone();

@@ -850,7 +850,8 @@ pub(super) fn unreadable(run: &mut Run, root: &Path, gate: &UnixListener) {
     let mut c = Case::from_up(opened, &data, 0);
     c.port = c.node.as_ref().unwrap().addr().port();
     let url = format!("/api/agents/{agent}/output");
-    let read = || c.ok("GET", &url, &c.user_token(), None);
+    let user = c.user_token();
+    let read = || c.ok("GET", &url, &user, None);
     let walk = held(run, gate);
     assert!(read().get("stopped").is_none());
     arm(root, "failed");

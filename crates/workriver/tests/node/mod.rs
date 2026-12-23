@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tempfile::TempDir;
-use workriver::access::{self, AgentRef, AgentRow, BlindTask, Bound, Caller, Connection, Error, Facts, Principal, Role, Standing, Who};
+use workriver::access::{self, AgentRef, AgentRow, BlindTask, Bound, Caller, Connection, Error, Facts, Principal, Role, Who};
 use workriver::agents::{AccessFacts, AgentThings, WorkFacts};
 use workriver::delivery;
 use workriver::ids::{AgentId, Fresh, IntentId, MachineId, MessageId, ProjectId, TaskId};
@@ -70,6 +70,11 @@ pub fn login_shell(dir: &std::path::Path, before: &str) -> std::path::PathBuf {
 
 pub type Calling = Caller<'static, Sqlite>;
 
+/// Initial records and in-process callers have no running page to sign in through.
+pub fn fixture_user(b: &Sqlite) -> Result<access::Secret, Error> {
+    access::sign_in(b)
+}
+
 /// The id of a message nobody posted. Only chat makes a message's id, so a test that needs
 /// one for a record of its own names a fresh UUID.
 pub fn message_id() -> MessageId {
@@ -105,11 +110,8 @@ impl Facts<Sqlite> for TestFacts {
         set.values().find(|b| &b.task == task).cloned().ok_or_else(|| Fault::new(FaultKind::Broken, format!("task {task} is not a blind review")))
     }
 
-    /// The token table as the store holds it: the tests make real tokens.
     fn live_token(&self, v: &View<'_>, secret: &str) -> Result<bool, Fault> {
-        use workriver::store::rusqlite::OptionalExtension;
-        let ended: Option<Option<String>> = v.conn().query_row("SELECT ended_at FROM token WHERE secret = ?1", [secret], |r| r.get(0)).optional().map_err(|e| Fault::new(workriver_unit::FaultKind::Broken, e.to_string()))?;
-        Ok(matches!(ended, Some(None)))
+        access::live_token::<Sqlite>(v, secret)
     }
 }
 
@@ -229,7 +231,7 @@ impl Node {
     }
 
     pub fn user_caller(&self) -> Calling {
-        let secret = access::standing(self.b, Standing::User).unwrap();
+        let secret = fixture_user(self.b).unwrap();
         Caller::new(access::authenticate(self.b, secret.expose()).unwrap(), Connection::default(), self.facts)
     }
 

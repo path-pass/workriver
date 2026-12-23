@@ -146,7 +146,7 @@ fn the_child_owns_its_commands_across_a_cut_only_until_it_ends() {
     let _up = m.connected();
     assert_eq!(who(&old), Some((r.w.manager.id.clone(),1)));
     assert_eq!(who(&first.1.sidecar_token), None);
-    assert_eq!(who(&access::standing(r.w.n.b, access::Standing::User).unwrap()), None);
+    assert_eq!(who(&node::fixture_user(r.w.n.b).unwrap()), None);
     m.disconnected();
     assert!(who(&old).is_some());
     drop(first);
@@ -251,7 +251,7 @@ fn only_business_writes_enter_the_table_and_only_the_sender_sees_them() {
         two.headers_mut().append("authorization","Bearer extra".parse().unwrap());
         call(&m,two,401).await;
         call(&m,post(POST,&a.1.sidecar_token),401).await;
-        call(&m,post(POST,&access::standing(r.w.n.b,access::Standing::User).unwrap()),401).await;
+        call(&m,post(POST,&node::fixture_user(r.w.n.b).unwrap()),401).await;
         for path in ["/api/chat/read","/api/machines","/api/v1/command","/api/projects","/api/other"] {
             call(&m,post(path,token),404).await;
         }
@@ -332,7 +332,7 @@ fn queries_stream_the_message_and_list_with_the_agents_rights() {
         call(&m,wrong,400).await;
         assert!(m.sidecars.record().unwrap().pending().unwrap().is_none());
     });
-    let user = access::standing(w.n.b, access::Standing::User).unwrap();
+    let user = node::fixture_user(w.n.b).unwrap();
     let team = w.team("other");
     let (worker,_) = w.worker(&team,&model("claude",None));
     let denied = Secret::read(w.n.agent_token(&worker)).unwrap();
@@ -571,3 +571,166 @@ fn a_cut_after_saving_cannot_change_the_answer_already_given() {
 }
 
 mod transfer;
+
+#[test]
+fn expired_upload_and_etag() {
+    use std::time::{Duration, SystemTime};
+    use workriver_unit::seeded;
+    if crate::alone::in_parent() { return }
+    let r = Rig::new();
+    let b = r.w.n.b;
+    let page = TowerToHyperService::new(http::data_router(r.entry.clone(), r.server.clone()));
+    let start = SystemTime::now();
+    seeded::start(1, start);
+    let user = access::sign_in(b).unwrap();
+    let upload = attachment(&r, b"hello");
+    let sent = r.rt.block_on(page.call(request("POST", POST, &user, MULTIPART, upload.clone()))).unwrap();
+    assert_eq!(sent.status(), 200);
+    let file: String = b.read(|v| Ok::<_, Fault>(v.conn().query_row("SELECT id FROM attachment", [], |row| row.get(0)).unwrap())).unwrap();
+    let path = format!("/api/attachments/{file}");
+    let get = || request("GET", &path, &user, "", "");
+    let bytes = r.rt.block_on(page.call(get())).unwrap();
+    assert_eq!(bytes.status(), 200);
+    let cached = || {
+        let mut req = get();
+        req.headers_mut().insert("if-none-match", bytes.headers()["etag"].clone());
+        r.rt.block_on(page.call(req)).unwrap().status()
+    };
+    assert_eq!(cached(), 304);
+
+    // The budget sees a live session. Time advances only as the body is read.
+    let end = start + Duration::from_secs(30 * 86400);
+    seeded::set(end - Duration::from_secs(1));
+    let body = Body::from_stream(futures_util::stream::once(async move {
+        seeded::set(end);
+        Ok::<_, std::io::Error>(upload)
+    }));
+    let before = r.state();
+    let answer = r.rt.block_on(page.call(request("POST", POST, &user, MULTIPART, body))).unwrap();
+    assert_eq!(seeded::now(), Some(end));
+    assert_eq!(answer.status(), 401);
+    assert_eq!(r.state(), before);
+    assert_eq!(cached(), 401);
+    seeded::stop();
+}
+
+fn stream_at(r: &Rig, now: std::time::SystemTime) -> (Secret, axum::body::BodyDataStream) {
+    use futures_util::StreamExt;
+    workriver_unit::seeded::start(1, now);
+    let user = access::sign_in(r.w.n.b).unwrap();
+    let page = TowerToHyperService::new(http::data_router(r.entry.clone(), r.server.clone()));
+    let response = r.rt.block_on(page.call(request("GET", "/api/changes", &user, "", ""))).unwrap();
+    assert_eq!(response.status(), 200);
+    let mut stream = response.into_body().into_data_stream();
+    let opened = r.rt.block_on(stream.next()).unwrap().unwrap();
+    assert!(opened.starts_with(b"event: stream"));
+    (user, stream)
+}
+
+#[test]
+fn reset_ends_a_stream_before_its_next_notice() {
+    use futures_util::{FutureExt, StreamExt};
+    let r = Rig::new();
+    let user = access::sign_in(r.w.n.b).unwrap();
+    let page = TowerToHyperService::new(http::data_router(r.entry.clone(), r.server.clone()));
+    // Freeze the stream's clock, leaving the socket's own deadline alone.
+    let clock = tokio::runtime::Builder::new_current_thread().enable_time().start_paused(true).build().unwrap();
+    let mut stream = clock.block_on(async {
+        let response = page.call(request("GET", "/api/changes", &user, "", "")).await.unwrap();
+        assert_eq!(response.status(), 200);
+        let mut stream = response.into_body().into_data_stream();
+        assert!(stream.next().await.unwrap().unwrap().starts_with(b"event: stream"));
+        stream
+    });
+    r.rt.block_on(crate::link::client::password(&r.w.n.data.join("api.sock"), "case", "synthetic fixture phrase")).unwrap();
+    clock.block_on(async {
+        assert!(stream.next().now_or_never().is_none(), "reset woke the stream before its next check");
+        let before = tokio::time::Instant::now();
+        r.entry.changes.publish("work");
+        assert!(stream.next().await.is_none(), "a notice escaped after reset");
+        assert_eq!(tokio::time::Instant::now(), before, "needed a keepalive to end the stream");
+    });
+}
+
+#[test]
+fn idle_stream_ends_without_traffic() {
+    use futures_util::StreamExt;
+    use std::time::{Duration, SystemTime};
+    if crate::alone::in_parent() { return }
+    let r = Rig::new();
+    let start = SystemTime::now();
+    let (_, mut stream) = stream_at(&r, start);
+    workriver_unit::seeded::set(start + Duration::from_secs(30 * 86400));
+    r.rt.block_on(async {
+        // One product keepalive (15 seconds) plus the scheduling margin.
+        let end = tokio::time::timeout(Duration::from_secs(17), stream.next()).await.expect("EOF at the idle check");
+        assert!(end.is_none(), "an expired stream sent another event");
+    });
+    workriver_unit::seeded::stop();
+}
+
+#[test]
+fn another_tab_extends_a_stream() {
+    use futures_util::StreamExt;
+    use std::time::{Duration, SystemTime};
+    use workriver_unit::seeded;
+    if crate::alone::in_parent() { return }
+    let r = Rig::new();
+    let start = SystemTime::now();
+    let day = Duration::from_secs(86400);
+    r.rt.block_on(crate::link::client::password(&r.w.n.data.join("api.sock"), "case", "synthetic fixture phrase")).unwrap();
+    let (user, mut stream) = stream_at(&r, start);
+    seeded::set(start + day * 29);
+    let page = TowerToHyperService::new(http::data_router(r.entry.clone(), r.server.clone()));
+    let other = r.rt.block_on(page.call(request("GET", "/api/session", &user, "", ""))).unwrap();
+    assert_eq!(other.status(), 200);
+    seeded::set(start + day * 31);
+    r.entry.changes.publish("projects");
+    let notice = r.rt.block_on(stream.next()).unwrap().unwrap();
+    assert!(notice.starts_with(b"event: change"));
+    // A pending notice is checked when given, and giving it on day 31
+    // did not advance last use past the other tab's request on day 29.
+    r.entry.changes.publish("work");
+    seeded::set(start + day * 59);
+    assert!(r.rt.block_on(stream.next()).is_none());
+    seeded::stop();
+}
+
+#[test]
+fn other_port_cannot_act() {
+    use crate::access::password::VERIFIES;
+    use std::sync::atomic::Ordering::Relaxed;
+    if crate::alone::in_parent() { return }
+    let r = Rig::new();
+    let secret = "synthetic fixture phrase";
+    r.rt.block_on(crate::link::client::password(&r.w.n.data.join("api.sock"), "case", secret)).unwrap();
+    let page = TowerToHyperService::new(http::data_router(r.entry.clone(), r.server.clone()));
+    let input = json!({"name":"case", "password":secret}).to_string();
+    let sessions = || r.w.n.b.read(|v| Ok::<_, Fault>(
+        v.conn().query_row("SELECT count(*) FROM session", [], |row| row.get::<_, i64>(0)).unwrap()
+    )).unwrap();
+    let before = sessions();
+    let send = |media: &[&str], body: Body| {
+        let mut req = Request::builder().method("POST").uri("/api/sign-in")
+            .header("host", "localhost").header("origin", "http://localhost:8123");
+        for &m in media { req = req.header("content-type", m); }
+        r.rt.block_on(page.call(req.body(body).unwrap())).unwrap().status()
+    };
+    for media in [&[][..], &["text/plain"], &["application/x-www-form-urlencoded"], &["application/jsonx"], &["application/json", "text/plain"]] {
+        assert_eq!(send(media, Body::from(input.clone())), 415);
+    }
+    let unread = Body::from_stream(futures_util::stream::poll_fn::<Result<String, std::io::Error>, _>(
+        |_| panic!("read a non-JSON body")
+    ));
+    assert_eq!(send(&["text/plain"], unread), 415);
+    assert_eq!(VERIFIES.load(Relaxed), 0);
+    let preflight = Request::builder().method("OPTIONS").uri("/api/sign-in").header("host", "localhost")
+        .header("origin", "http://localhost:8123").header("access-control-request-method", "POST")
+        .header("access-control-request-headers", "content-type").body(Body::empty()).unwrap();
+    let reply = r.rt.block_on(page.call(preflight)).unwrap();
+    assert!(!reply.headers().contains_key("access-control-allow-origin"));
+    assert_eq!(sessions(), before);
+    assert_eq!(send(&["application/json; charset=utf-8"], Body::from(input)), 200);
+    assert_eq!(sessions(), before + 1);
+    assert_eq!(VERIFIES.load(Relaxed), 1);
+}

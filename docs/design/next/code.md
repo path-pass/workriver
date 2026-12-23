@@ -242,7 +242,7 @@ the page service, and the machine service on every machine. Every module below b
 | `node` | None | Assembly only: opens the store, wires the modules, starts them and closes both writers on stop | `main` |
 
 - `cli` speaks only to the API: an agent's command to its machine's service, and
-  `workriver account password` to the data service's listener on `127.0.0.1`
+  `workriver account password` to the data service's socket file `api.sock`
   ([services.md](services.md) 4.2). The `host` entry is excepted.
 - `node` assembles and holds no business decision and no recovery logic.
 - A route handler does three things: takes the parameters, calls one module function, turns
@@ -275,9 +275,10 @@ notice says the kind of what changed, and each view that cares about that kind r
 **Until the cutover the new page is `frontend/web/src/next/`**, in the same package as the
 old one, with an entry of its own; what both use (`ui/`, `content/`, `lib/`, `i18n/`,
 `attachments/`, `session/`) is one copy. At the cutover the old folders go and `src/next/*`
-moves up one level ([page.md](page.md) 21.4). **The desktop client is `frontend/desktop/`**,
-a Tauri 2 application in a Cargo workspace of its own: the repository's workspace does not
-build it, and it depends on none of the crates of 4.2. It is a window given the page
+moves up one level ([page.md](page.md) 21.4). At the user's decision, **`frontend/desktop/`**
+is written anew after the cutover ([client.md](client.md)) and stays out of the tree until
+then. It will have its own Cargo workspace and depend on none of the crates of 4.2.
+It is a window given the page
 service's URL in its settings and runs no workriver command (U20; [client.md](client.md)).
 
 ### 4.5 Storage behind ports **[one-way]**
@@ -520,10 +521,10 @@ After the page and development build, `bash crates/workriver/tests/product.sh`
 checks the development symbols as a control, checks the product's dependency tree
 and builds `workriver` in its own empty target with no default features. It checks
 the unstripped file's symbols and strings and runs that file by absolute path.
-The internal restart case prepares a user, a scripted Claude program and a worker
-claim through the owners' functions. It uses the page API for project creation,
-delegation and the agents' states. The full browser case in product-path.md
-still needs the password form from C3.
+The internal restart case supplies a scripted Claude program and a worker
+claim through the owners' functions. It sets the password on a pseudo-terminal
+and uses the page API for sign-in, project creation, delegation and the agents'
+states. See product-path.md section 7 for the separate browser case.
 
 Reading a run with `gh`:
 

@@ -142,7 +142,7 @@ fn task_add_while_cut_off() {
     let args = ["task","add",i,"--kind","research","--title","offline","--text","read me"];
     assert_eq!(run(&mut agent(port,&fx.teamlead,&args),4),
         "kept on this machine as number 1; result not confirmed. Do not repeat it: workriver kept 1\n");
-    s.pair.child = Serve::command(&fx.data).env("WORKRIVER_USER","1").stdout(std::process::Stdio::null()).spawn().unwrap();
+    s.pair.child = Serve::command(&fx.data).stdout(std::process::Stdio::null()).spawn().unwrap();
     let until = Instant::now() + Duration::from_secs(60);
     let id = loop {
         assert!(s.pair.child.try_wait().unwrap().is_none());

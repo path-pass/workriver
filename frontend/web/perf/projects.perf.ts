@@ -4,6 +4,7 @@
 // intents under way, which must be as many; the manager view of a closed manager, from the
 // address to its line. The closed agents' read, timed from the API. The machines page left idle
 // with this machine's card open (decision 148, WebKit): its load is read every 15 s.
+import { signIn } from '../e2e/daemon'
 import { expect, test, type Page } from '@playwright/test'
 import { idleShare, report, samples, settledPage, stats, target, yearData, yearRequired } from './measure'
 
@@ -33,11 +34,10 @@ test.beforeAll(async () => {
 test.afterAll(async () => t.stop())
 
 async function open(page: Page, at: string, ready: string) {
-  const u = new URL(t.d.code())
-  await page.goto(`${u.origin}/?perf=1${u.hash}`)
+  await signIn(page, t.d, { path: '/?perf=1' })
   await expect(page.locator('[data-level="one"] [data-project]').first()).toBeVisible({ timeout: 60_000 })
   const t0 = Date.now()
-  await page.goto(`${u.origin}${at}`)
+  await page.goto(`${t.d.origin}${at}`)
   await expect(page.locator(ready).first()).toBeVisible({ timeout: 60_000 })
   return Date.now() - t0
 }

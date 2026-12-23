@@ -220,14 +220,6 @@ alive: Array<Process>,
 unverifiable: Array<Process>, incomplete: Array<string>, };
 
 /**
- * `POST /api/codes`: a one-time code for the page, asked by the user's command line
- * (`open`, as the user by rule 2 point 3), with the standing token alone: a page's session
- * cannot make another.
- * A one-time code and how many seconds it lives.
- */
-export type Code = { code: string, seconds: number, };
-
-/**
  * A commit as it is named, without its content.
  */
 export type Commit = { hash: string, subject: string, author: string, date: string, 
@@ -276,8 +268,6 @@ export type Evidence = { id: EvidenceId, task: TaskId, by: string, command: stri
 export type EvidenceId = string;
 
 export type EvidenceIn = { command: string, result: string, };
-
-export type Exchange = { code: string, };
 
 /**
  * What did not get through, on its `delivery_failed` card: its words, and the card of the
@@ -702,6 +692,8 @@ export type OutputRow = { item: OutputItem, };
  */
 export type Page<T> = { items: Array<T>, next?: string, };
 
+export type PasswordLogin = { name: string, password: string, };
+
 /**
  * A path the line changed, and git's letter for the change.
  */
@@ -767,13 +759,6 @@ export type ProjectNow = { project: Project, start_try?: number, };
 export type ProjectOne = { project: Project, manager: Agent, repositories?: Array<Repository>, };
 
 export type ProjectState = "open" | "archived";
-
-/**
- * `GET /api/instance?nonce=<64 hex>` (public): this start's [`proof`] for the nonce, at the
- * port this listener serves on. It carries no secret.
- * This start's proof for a nonce.
- */
-export type Proof = { proof: string, };
 
 /**
  * A task of the request's line: its number, what it was started with and what it ran.
@@ -892,7 +877,7 @@ at: number, cpu: number | null, mem_used: number, mem_total: number, swap_used: 
 /**
  * The session: it is the user's, on this machine, of this version.
  */
-export type Session = { user: boolean, machine: ThisMachine, version: string, };
+export type Session = { user: boolean, name: string, machine: ThisMachine, version: string, };
 
 /**
  * How a request ended (X19, X16).
@@ -1057,8 +1042,6 @@ export type TeamState = "starting" | "working" | "finished" | "stopped" | "faile
 export type TextIn = { text: string, };
 
 /**
- * `GET /api/session`: the user, this machine, the version. What the sign-in page shows is
- * not here: it is the page's own.
  * This machine, by its id and name.
  */
 export type ThisMachine = { id: string, name: string | null, };
@@ -1099,9 +1082,6 @@ export type TodoState = "open" | "started" | "archived";
 export type Todos = { items: Array<Todo>, archived?: number, };
 
 /**
- * `POST /api/sign-in` (public): a code given and not used, within its life, for a new
- * session's token, in the answer's body. Any other code is refused, and a code is used up
- * by its first exchange whatever it answers.
  * A new session's token.
  */
 export type Token = { token: string, };

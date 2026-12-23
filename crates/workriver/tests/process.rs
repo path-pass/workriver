@@ -554,7 +554,7 @@ fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
     let tag = sidecars::read_tag(data).map_err(anyhow::Error::msg)?.unwrap_or_else(|| "test".into());
     let settings = sidecars::Settings { data: data.to_path_buf(), port, path: std::env::var("PATH").unwrap_or_default(), tag, command, bounds: o.bounds };
     let opened = daemon_node::Node::open(
-        Settings { data: data.to_path_buf(), port, me: me.clone(), timings: Timings { observe_again: o.again, ..Timings::default() }, before_listening: None },
+        Settings { data: data.to_path_buf(), port, me: me.clone(), timings: Timings { observe_again: o.again, ..Timings::default() } },
         |h, _| {
             let r = Arc::new(Sidecars::new(settings, h.clone()));
             rt = Some(Arc::clone(&r));
@@ -1125,9 +1125,9 @@ impl Case {
         self.n.agent_token(&self.n.stand_agent(a))
     }
 
-    /// The user's standing token, as the daemon's first start makes it.
+    /// This in-process rig has no password command or data socket.
     fn user_token(&self) -> String {
-        access::standing(self.b(), access::Standing::User).unwrap().expose().to_string()
+        node::fixture_user(self.b()).unwrap().expose().to_string()
     }
 
     /// The intent's team as the user reads it.
@@ -1880,6 +1880,7 @@ fn x1_delegated() {
     let c = Case::draft();
     let (lead, id) = (c.names.lead.clone(), c.names.intent.clone());
     let user = c.user_token();
+    assert_eq!(access::authenticate(c.b(), &user).unwrap().bound(), &access::Bound::Session);
     c.settle();
     assert_eq!(c.spy.spawns_of(&lead), 0, "a draft starts nothing");
     c.ok("POST", &format!("/api/intents/{id}/delegate"), &user, Some(json!({"machine": node::mid(node::A).as_str()})));
@@ -2888,10 +2889,7 @@ fn private_data() {
 fn named(args: &[String]) -> i32 {
     let data = PathBuf::from(&args[0]);
     // SAFETY: the first thing this process does; no other thread runs.
-    if let Err(e) = unsafe { workriver::dev::serve::the_users_marker_consumed() } {
-        eprintln!("{e:#}");
-        return 3;
-    }
+    unsafe { workriver::node::clear_environment() };
     let _up = match open(&data, 0, &Opts::default()) {
         Ok(up) => up,
         Err(e) => {

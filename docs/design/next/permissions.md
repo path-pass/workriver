@@ -56,7 +56,8 @@ the detail, it is named.
 
 - **The boundary (2026-12-12, «a，那个是harness该做的»).** workriver keeps an agent from
   acting as the user **through workriver's own ways: its API and its command line**. Every
-  row of this file is that, and each is a test case. workriver does **not** defend against
+  row of this file is a test case. **The exception (manager):** A1 is open to any process of the account on the always-on machine, an agent's included, and to every joined machine through its link (U9). Workriver does not separate them.
+  workriver does **not** defend against
   an agent of the user's own account that reads or writes workriver's files directly: the
   database, an agent's file, a token where a process of the account can read it.
   Isolating an agent from the account it runs under is the harness's work (its sandbox),
@@ -66,6 +67,9 @@ the detail, it is named.
   which the account can read; a process that holds a sidecar's token can send a later
   `hello` and take the binding (7.1), and then state an entry `effect`, state `closed`, or
   move the position, with nothing having reached the harness.
+  Anything that reaches the page's port can keep sign-in busy, but the password
+  command is never queued behind it, and stopping the flood is up to the machine
+  owner.
 - **A Claude agent goes on reading the settings and hooks of the folder it works in**
   (2026-12-12, «a»), as it does today. workriver fixes no settings sources for it
   ([sidecar.md](sidecar.md) 5B.5, item 12).
@@ -123,8 +127,8 @@ the machine service starts again and names this start as one it could not end (M
 the reads below and the 41 writes listed here. The shared check requires a single loopback
 `Host`, one bearer and a request target without an authority. Reads take
 no body and writes take no query. The machine identifies the sender by
-the current child's agent token in memory. A sidecar token, a user token
-or a page session grants no agent request.
+the current child's agent token in memory. A sidecar token or a page session
+grants no agent request.
 
 **A read through the machine.** The machine answers `GET /api/kept`
 and `GET /api/kept/{seq}` itself ([R25](#6-reads)). For other reads
@@ -135,7 +139,7 @@ requires an agent credential and uses the same handlers and permissions
 as at the ordinary entry, including the blind worker's scope. The shared
 GET routes are one task, one intent, its tasks, a project's intents or
 to-dos, one to-do, agents, one agent, its output, chat, message beginnings
-and one whole message, and the caller's brief (R18). No session or user token works at this entry.
+and one whole message, and the caller's brief (R18). No page session works at this entry.
 
 **A kept command's apply is a binding of its own (L3)** ([services.md](services.md) section 7).
 M1 binds the table without exchanging command numbers. M6 checks the

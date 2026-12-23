@@ -11,7 +11,7 @@ export default defineConfig({
   // Assertions and polls share the test's remaining time unless the product sets a deadline.
   expect: { timeout: 0 },
   reporter: [['list']],
-  use: { headless: true, trace: 'retain-on-failure' },
+  use: { headless: true, trace: 'off' },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
     { name: 'webkit', use: { ...devices['Desktop Safari'] } },

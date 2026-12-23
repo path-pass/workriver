@@ -20,13 +20,10 @@ export const test = base.extend<{ d: Daemon; seeded: { profile: Profile; options
     try {
       if (info.status === 'failed' || info.status === 'timedOut') {
         // Both services write here. Keep paths relative to the test's directory in the
-        // public log. Hide lines with credentials, including 64-hex-digit codes and tokens.
-        const log = stripVTControlCharacters(readFileSync(join(d.dir, 'serve.log'), 'utf8'))
-          .replaceAll(d.dir, '<dir>')
-          .split('\n')
-          .map(line => /[a-f0-9]{64}|authorization:|bearer /i.test(line) ? '[redacted]' : line)
+        // public log. Hide lines with credentials, including passwords, hashes and tokens.
+        const log = publicLog(readFileSync(join(d.dir, 'serve.log'), 'utf8'), d.dir, d.account.password)
         const path = info.outputPath('serve.log')
-        writeFileSync(path, log.join('\n'))
+        writeFileSync(path, log)
         await info.attach('serve.log', { path, contentType: 'text/plain' })
       }
       await attachInputs(info)
@@ -300,4 +297,12 @@ export async function placeOf(page: Page, scope: string, row: string) {
     },
     [row, SCROLLER(scope)] as const,
   )
+}
+
+export function publicLog(text: string, dir: string, password: string) {
+  return stripVTControlCharacters(text)
+    .replaceAll(dir, '<dir>')
+    .split('\n')
+    .map(line => line.includes(password) || /\$argon2|[a-f0-9]{64}|authorization:|bearer /i.test(line) ? '[redacted]' : line)
+    .join('\n')
 }

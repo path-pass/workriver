@@ -133,9 +133,8 @@ and of `Option` ([docs.rs, the `TS` derive](https://docs.rs/ts-rs/12.0.1/ts_rs/t
 **Two halves, by who owns the value.**
 
 **What the service owns is closed: a value outside its type is our own bug.** That holds
-only if the page meets no service of another build, and nothing holds it today: sessions
-end at a start only through the development entry (`access::end_sessions`, called from
-`B/dev/user.rs:128`), and C3 keeps sessions across starts. So **W1c makes it hold**:
+only if the page meets no service of another build. Sessions survive a restart in
+both builds, so the page checks every answer.
 
 - **Another build is found, and the page does not reload itself.** `vite build` makes one id per build, compiled into the
   page as a constant and written beside it as `dist/build.txt`; the service reads that
@@ -149,16 +148,15 @@ end at a start only through the development entry (`access::end_sessions`, calle
   discards unsent text and can loop). **The manager's decision of 2026-12-13**, which the
   user let go on as it is for now («14条 先这么推进»). Stopped, it hands on no answer whose
   headers come after the stop, whatever build they name (its request's promise never
-  settles); after the stop no new request is sent (no sign-in either: a code that comes
-  later stays in the address, for the reload to exchange) and no stream is opened or
-  reopened; an answer whose headers named this page's build before the stop is still
+  settles); after the stop no new request is sent, including sign-in, and no stream
+  is opened or reopened. An answer whose headers named this page's build before the stop is still
   delivered to its caller, its body read to its end (**the manager's decision** of
   2026-12-13, not the user's, from the re-check of W1c: that answer is this build's data,
   and the stop is against another build's). The line is "workriver was updated: reload
   this page". A sign-in
-  answered by another build keeps the session it gave (the code is spent; the next
-  document uses it) and stops. Under `vite serve` the page's id is `dev` and is not
-  compared (that page is no build). **C3 merges after W1c.** As
+  answered by another build keeps the session for the next document
+  and stops. Under `vite serve` the page's id is `dev` and is not
+  compared (that page is no build). As
   built: `vite.config.ts` defines `__WORKRIVER_BUILD__` and emits `build.txt`;
   `W/api/build.ts` holds the page's id, the compare (`otherBuild`: never for `dev`, never
   for an answer that names none) and the document's one `Stop`; `W/app/Connection.tsx`

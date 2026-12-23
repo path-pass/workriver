@@ -17,7 +17,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::sse::{Event, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use futures_util::stream::{self, Stream};
@@ -115,10 +115,9 @@ impl Changes {
     }
 
     /// A subscription of the session `token`, opened only if `live` (the read that finds the
-    /// session live and authorizes the stream) passes **after** it is registered. So the
-    /// subscription and its session's end cannot miss each other: an end committed before
-    /// `live` reads is seen by it and refuses; one committed after finds the subscription
-    /// registered and ends it ([`Changes::end_session`] runs after the token's end commits).
+    /// session live and authorizes the stream) passes **after** it is registered. A later
+    /// sign-out wakes the subscription. A password change or expiry is seen before the
+    /// next notice or at the next keepalive.
     fn open<T>(self: &Arc<Changes>, token: &str, live: impl FnOnce() -> Result<T, Refusal>) -> Result<(Held, T), Refusal> {
         let held = self.subscribe(token)?;
         let got = live()?;
@@ -176,33 +175,44 @@ async fn changes(State(e): State<Arc<Entry>>, called: Called) -> Result<Response
     let mut name = [0u8; 16];
     ids::random(&mut name);
     let first = serde_json::to_string(&Opened { stream: ids::hex(&name), build: super::shell::build().to_string() }).expect("a stream's name is text");
-    Ok(Sse::new(events(held, first)).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))).into_response())
+    let b = e.parts.b;
+    let live = move |secret: &str| b.read(|v| access::live_token::<crate::store::Sqlite>(v, secret));
+    Ok(Sse::new(events(held, first, live)).into_response())
 }
 
 /// The events of one subscription: the first, then a notice per wake-up with something
 /// pending; it ends when its session ends.
-fn events(held: Held, first: String) -> impl Stream<Item = Result<Event, Infallible>> {
-    stream::unfold((held, Some(first)), |(held, first)| async move {
+fn events(
+    held: Held,
+    first: String,
+    live: impl Fn(&str) -> Result<bool, workriver_unit::Fault> + Copy + Send + 'static,
+) -> impl Stream<Item = Result<Event, Infallible>> {
+    let every = Duration::from_secs(15);
+    let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    stream::unfold((held, Some(first), ticks), move |(held, first, mut ticks)| async move {
+        let sub = &held.sub;
+        if sub.ended.load(Ordering::SeqCst) { return None }
         if let Some(first) = first {
-            if held.sub.ended.load(Ordering::SeqCst) {
-                return None;
-            }
-            return Some((Ok(Event::default().event("stream").data(first)), (held, None)));
+            return Some((Ok(Event::default().event("stream").data(first)), (held, None, ticks)));
         }
-        loop {
-            if held.sub.ended.load(Ordering::SeqCst) {
-                return None;
+        let event = loop {
+            tokio::select! {
+                biased;
+                _ = sub.ready.notified() => {
+                    if sub.ended.load(Ordering::SeqCst) { return None }
+                    let pending = std::mem::take(&mut *sub.pending.lock().unwrap_or_else(PoisonError::into_inner));
+                    if pending.is_empty() { continue }
+                    let data = serde_json::to_string(&notice(pending)).expect("a notice is names");
+                    break Event::default().event("change").data(data)
+                }
+                _ = ticks.tick() => break Event::default().comment(""),
             }
-            held.sub.ready.notified().await;
-            if held.sub.ended.load(Ordering::SeqCst) {
-                return None;
-            }
-            let pending = std::mem::take(&mut *held.sub.pending.lock().unwrap_or_else(PoisonError::into_inner));
-            if !pending.is_empty() {
-                let data = serde_json::to_string(&notice(pending)).expect("a notice is names");
-                return Some((Ok(Event::default().event("change").data(data)), (held, None)));
-            }
-        }
+        };
+        let checking = sub.clone();
+        let current = blocking(move || Ok(live(&checking.session)?)).await;
+        if !matches!(current, Ok(true)) || sub.ended.load(Ordering::SeqCst) { return None }
+        Some((Ok(event), (held, None, ticks)))
     })
 }
 
@@ -250,7 +260,7 @@ mod tests {
         let changes = Arc::new(Changes::default());
         let held = changes.subscribe("s").unwrap();
         let sub = Arc::clone(&held.sub);
-        let mut events = Box::pin(events(held, "{}".into()));
+        let mut events = Box::pin(events(held, "{}".into(), |_| Ok(true)));
         assert!(events.next().await.is_some(), "the first event");
         changes.publish("work");
         changes.publish("projects");
@@ -323,13 +333,25 @@ mod tests {
         assert_eq!(missed, 0, "subscriptions that outlived their session's end");
     }
 
+    #[test]
+    fn sign_out_between_subscribe_and_read() {
+        let changes = Arc::new(Changes::default());
+        // Even if the read still sees its earlier snapshot, the post-commit
+        // wake must reach the subscription before the first event.
+        let (held, ()) = changes.open("s", || {
+            changes.end_session("s");
+            Ok(())
+        }).unwrap();
+        assert!(held.sub.ended.load(Ordering::SeqCst));
+    }
+
     /// An ended subscription sends nothing, not even its first event.
     #[tokio::test]
     async fn an_ended_subscription_sends_no_first_event() {
         let changes = Arc::new(Changes::default());
         let held = changes.subscribe("a").unwrap();
         changes.end_session("a");
-        let mut events = Box::pin(events(held, "{}".into()));
+        let mut events = Box::pin(events(held, "{}".into(), |_| Ok(true)));
         assert!(events.next().await.is_none());
     }
 
@@ -337,8 +359,8 @@ mod tests {
     #[tokio::test]
     async fn a_session_that_ends_ends_its_streams() {
         let changes = Arc::new(Changes::default());
-        let mut mine = Box::pin(events(changes.subscribe("a").unwrap(), "{}".into()));
-        let mut other = Box::pin(events(changes.subscribe("b").unwrap(), "{}".into()));
+        let mut mine = Box::pin(events(changes.subscribe("a").unwrap(), "{}".into(), |_| Ok(true)));
+        let mut other = Box::pin(events(changes.subscribe("b").unwrap(), "{}".into(), |_| Ok(true)));
         assert!(mine.next().await.is_some() && other.next().await.is_some());
         changes.end_session("a");
         let ended = tokio::time::timeout(std::time::Duration::from_secs(2), mine.next()).await.expect("ended in time");

@@ -813,9 +813,9 @@ The manager kept M7 out of the pause. It copies history that already exists
 and gives no work. The checks of section 3.4 still apply. The manager confirmed
 on 2026-12-21 that kept commands wait while output pages continue to arrive.
 
-KPause checks both paths with the development sign-in. The list above
-also includes later features, `heard_at` in L4 and password sign-in and
-account changes in C3. An M6 order error alone never raises this pause.
+KPause checks both paths with the password sign-in. The list above
+also includes `heard_at` in L4 and password sign-in and account changes in C3.
+An M6 order error alone never raises this pause.
 
 **What it notices.** A start can show the database is behind when the
 machine reports its numbers. A missing delivery shows it only when a sidecar states
@@ -1193,7 +1193,7 @@ A local check does not imply a kill of each service at that point.
   `only_a_result_stated_after_rebinding_can_prove_a_delivery_missing_from_a_copy`
   covers the other proof and the result that ended offline. Neither proof
   permits local removal. The pause tests hold background work and resume it.
-  The page tests use the development sign-in.
+  The page tests use the password sign-in.
 
 **L3 report tests.** The tests check each report after commit.
 `Start`, `End` and `Sweep` are in the same `ROWS` table as the L1 cases

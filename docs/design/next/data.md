@@ -21,9 +21,7 @@ Each decision is marked **[one-way]** (hard to reverse once built on) or **[two-
 - **Every row has one writer** ([services.md](services.md) S1). **[one-way]** Only the data
   service opens the two files, and all their SQL is in its store package (U6). A
   sidecar's own SQL is in the sidecar's package (U6).
-- **A row ends by a state; none is deleted** in this version. **[one-way]** A `session`
-  is not such a record: it is the sign-in library's credential, and the library ends it
-  (section 6.1).
+- **A row ends by a state; none is deleted** in this version. **[one-way]**
 - An attachment's bytes are in a directory beside the two files (services.md U22).
 
 ## 2. What a row says of its machine
@@ -146,14 +144,16 @@ something else says so. `+u` marks a table with `updated_at`. Types are `TEXT` u
 Chat's tables ([chat.md](chat.md)) and the inputs' ([inputs.md](inputs.md)) are in it too.
 
 **`account`** — the user's account ([services.md](services.md) 4.2). One row: `name`,
-`password_hash` (made by the sign-in library). It is made, and its password set, by
-`workriver account password` on the always-on machine, through the data service.
+`password_hash` (the PHC string, including a fresh salt). Its fixed key is `user`.
+The data service makes it and sets its password through `workriver account password`
+on the always-on machine. A replacement keeps the name and creation time.
 
-**`session`** — a sign-in to the page (services.md 4.2): `account_id`, `used_at` (when it
-was last used). It is the sign-in library's credential, not a record, and the library ends
-it: after 30 days without use, at a sign-out and when the password changes; a restart ends
-none. What else the library keeps of a session is the library's, which is not chosen yet
-(services.md section 12).
+**`session`** — one sign-in to the page (services.md 4.2). The manager chose a
+record like the others. Its `id` is the bearer, 32 random bytes in lower-case hex.
+There is only one account. `used_at` starts at creation and advances on use at most
+once an hour. Sign-out and password change set `ended_at`? and `end_reason`?.
+Thirty days of inactivity end it on read without writing a state. A session is
+never deleted. Neither a restart nor another sign-in ends it.
 
 **`machine`** `+u` — made by the user's act (services.md 5.1); the always-on machine's
 row is made by the data service at its first start, with the id it reads from its

@@ -165,7 +165,6 @@ fn environment(run: &Path, harness: Harness, live: bool) -> (Vec<(String, String
         ("XDG_CONFIG_HOME".into(), s(&d("xdg/config"))),
         ("XDG_DATA_HOME".into(), s(&d("xdg/data"))),
         ("XDG_STATE_HOME".into(), s(&d("xdg/state"))),
-        ("WORKRIVER_USER".into(), "1".into()),
     ];
     env.extend(claude::home::RIG.iter().map(|(k, v)| (k.to_string(), v.to_string())));
     for k in ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "AWS_REGION", "AWS_BEARER_TOKEN_BEDROCK", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"] {
@@ -291,7 +290,10 @@ fn main() {
         .env_clear().envs(setup_env.iter().map(|(k, v)| (k, v))).output().unwrap();
     if !seeded.status.success() { broken(String::from_utf8_lossy(&seeded.stderr)); }
     let first = daemon::Daemon::start(&next, &data, &setup_env, None, &log);
-    let api = api::Api::sign_in(&next, &data, first.port, &setup_env);
+    let password = product::password();
+    api::Api::setup(&data, &password);
+    let api = api::Api::sign_in(first.port, &password);
+    let first_token = api.secret().to_owned();
     let m = json!({"harness": harness.name(), "model": model});
     let (status, made) = api.post("/api/projects", &json!({"title": "accept", "manager": m, "lead": m}));
     if status != 200 {
@@ -316,8 +318,8 @@ fn main() {
 
     // The machine now starts the manager on the real binary.
     let daemon = daemon::Daemon::start(&next, &data, &env, Some(harness), &log);
-    let api = api::Api::sign_in(&next, &data, daemon.port, &env);
-    let scrub = evidence::Scrub::new(&run, &[api.secret().to_owned()]);
+    let api = api::Api::sign_in(daemon.port, &password);
+    let scrub = evidence::Scrub::new(&run, &[password, first_token, api.secret().to_owned()]);
     evidence::set(&scrub);
     let ev = evidence::Evidence::new(ev_dir.clone(), scrub);
     pre_log.retain(|e| e["path"] != "/api/sign-in");

@@ -66,8 +66,6 @@ fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
     p::MachineNow::export_all(cfg)?;
     Repository::export_all(cfg)?;
     session::Session::export_all(cfg)?;
-    session::Proof::export_all(cfg)?;
-    session::Code::export_all(cfg)?;
     session::Token::export_all(cfg)?;
     session::SignedOut::export_all(cfg)?;
     team::TeamNow::export_all(cfg)?;
@@ -96,7 +94,7 @@ fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
     p::MachineIn::export_all(cfg)?;
     crate::link::harnesses::HarnessRequest::export_all(cfg)?;
     p::HarnessAnswer::export_all(cfg)?;
-    session::Exchange::export_all(cfg)?;
+    session::PasswordLogin::export_all(cfg)?;
     team::HandoffIn::export_all(cfg)?;
     team::LineIn::export_all(cfg)?;
     team::LineEditIn::export_all(cfg)?;

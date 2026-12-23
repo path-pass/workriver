@@ -354,7 +354,7 @@ fn write_outcomes() {
     assert_eq!(data["to"],"human");
     assert_eq!(run(&mut agent(port,token,&["kept","6"]),0),
         format!("6 {POST} start {generation} {} bytes no answer yet. It may already be recorded.\n",body.len()));
-    s.pair.child = Serve::command(&fx.data).env("WORKRIVER_USER","1").stdout(std::process::Stdio::null()).spawn().unwrap();
+    s.pair.child = Serve::command(&fx.data).stdout(std::process::Stdio::null()).spawn().unwrap();
     let until = Instant::now() + Duration::from_secs(60);
     while saved(&fx,6,lead).is_null() {
         assert!(s.pair.child.try_wait().unwrap().is_none(),"data service exited");
@@ -480,7 +480,7 @@ fn post_files_kept() {
     assert_eq!(names,r#"["case.txt"]"#);
     assert!(body.windows(8).any(|b| b==b"original"));
     std::fs::write(&file,b"changed").unwrap();
-    s.pair.child = Serve::command(&fx.data).env("WORKRIVER_USER","1").stdout(std::process::Stdio::null()).spawn().unwrap();
+    s.pair.child = Serve::command(&fx.data).stdout(std::process::Stdio::null()).spawn().unwrap();
     let until = Instant::now() + Duration::from_secs(60);
     let result = loop {
         let result = saved(&fx,1,&fx.team.lead.id);

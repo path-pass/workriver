@@ -15,6 +15,7 @@
 //   the output's rows changed (its redraws) and their cost: the longest frame, the frames over
 //   1.5 frames, and the long tasks' time (Chromium names them); 3 replies.
 // A missed blocking tier fails the script; the aim is reported.
+import { signIn } from '../e2e/daemon'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -91,8 +92,7 @@ const scroller = '[data-output-list] [data-virtuoso-scroller]'
 
 /** The page signed in, at `agent`'s output in its intent's agents view, opened at its end (`shown`: its rows, or an empty output's list). */
 async function output(page: Page, agent: Agent, shown = scroller) {
-  const u = new URL(t.d.code())
-  await page.goto(`${u.origin}/p/${agent.project}/i/${agent.intent}?view=agents&agent=${agent.id}${u.hash}`)
+  await signIn(page, t.d, { path: `/p/${agent.project}/i/${agent.intent}?view=agents&agent=${agent.id}` })
   await expect(page.locator(shown)).toBeVisible({ timeout: 60_000 })
   await settledPage(page)
 }

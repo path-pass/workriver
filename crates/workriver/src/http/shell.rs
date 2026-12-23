@@ -1,7 +1,7 @@
 //! The page's static shell (page.md 21.2 rule 2; 21.4): the web build, embedded, with its own
 //! entry `next.html` served at `/` and at every path of the page (one with no dot in its last
 //! segment) that is not the API's, so that an address of the page is the page. Public, like
-//! the code's exchange.
+//! the sign-in form.
 //!
 //! **Only the build's own names are served**: the build is compiled in, in every build of
 //! this crate (rust-embed's `debug-embed`), so a name is looked up in the list the build made,
@@ -10,10 +10,7 @@
 //!
 //! Nothing is written into the HTML: the page learns everything from the API, its session
 //! included, so the same bytes are served to everyone. Before the build is made (`pnpm build`
-//! in frontend/web, then this crate built again), the shell says that the page is not built;
-//! it still removes a sign-in fragment from the address, by a script of its own
-//! ([`NOT_BUILT_SCRIPT`]), as the built page does: whatever build serves the shell, the code
-//! does not stay in the address.
+//! in frontend/web, then this crate built again), the shell says that the page is not built.
 //!
 //! **One build** (wire.md 3): `vite build` writes its id beside the page (`build.txt`);
 //! [`build`] reads it from the embedded build, and every API answer ([`answer::guard`]) and the
@@ -34,11 +31,7 @@ use super::answer::Refusal;
 struct Build;
 
 /// The shell before the build exists.
-const NOT_BUILT: &str = "<!doctype html>\n<html>\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"referrer\" content=\"no-referrer\" />\n    <title>workriver</title>\n    <script src=\"/not-built.js\"></script>\n  </head>\n  <body>\n    <p>The page is not built. Build it (<code>pnpm build</code> in frontend/web), then build and start the daemon again.</p>\n  </body>\n</html>\n";
-
-/// The not-built shell's one script: it removes a sign-in fragment (`#code=…`) from the
-/// address, and only that one; an ordinary anchor stays.
-pub const NOT_BUILT_SCRIPT: &str = "if (/^#code=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search)\n";
+const NOT_BUILT: &str = "<!doctype html>\n<html>\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"referrer\" content=\"no-referrer\" />\n    <title>workriver</title>\n  </head>\n  <body>\n    <p>The page is not built. Build it (<code>pnpm build</code> in frontend/web), then build and start the daemon again.</p>\n  </body>\n</html>\n";
 
 /// The page's content policy: its own origin's scripts and connections only, no inline script,
 /// and no frame either way: it shows none and is shown in none.
@@ -82,7 +75,6 @@ fn serve<E: RustEmbed>(path: &str) -> Response {
             let cache = if name.starts_with("assets/") { "public, max-age=31536000, immutable" } else { "no-cache" };
             ([(header::CONTENT_TYPE, f.metadata.mimetype().to_string()), (header::CACHE_CONTROL, cache.to_string())], f.data).into_response()
         }
-        (None, None) if name == "not-built.js" => script(NOT_BUILT_SCRIPT),
         // A name of a file the build does not hold: not here, never the page as that file.
         (None, _) if !page_name && name.rsplit('/').next().is_some_and(|last| last.contains('.')) => Refusal::missing("http.no_file", format!("the build holds no {path}")).into_response(),
         (None, Some(page)) => html(page.data.into_owned()),
@@ -94,10 +86,6 @@ fn serve<E: RustEmbed>(path: &str) -> Response {
 
 fn html(page: Vec<u8>) -> Response {
     (StatusCode::OK, [(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], page).into_response()
-}
-
-fn script(text: &'static str) -> Response {
-    (StatusCode::OK, [(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], text).into_response()
 }
 
 #[cfg(test)]
@@ -160,17 +148,13 @@ mod tests {
         assert_eq!(build_of::<Missing>(), "none");
     }
 
-    /// Before the build exists, a path of the page is a shell that says so, and carries the
-    /// script that removes a sign-in fragment; a module's path is not the page as a module.
     #[tokio::test]
-    async fn an_unbuilt_tree_says_so_and_still_removes_the_fragment() {
+    async fn an_unbuilt_tree_says_so_without_a_script() {
         let page = serve::<Missing>("/");
         assert!(kind(&page).starts_with("text/html"));
         let text = body(page).await;
-        assert!(text.contains("not built") && text.contains("<script src=\"/not-built.js\">"), "{text}");
-        let js = serve::<Missing>("/not-built.js");
-        assert!(kind(&js).starts_with("text/javascript"));
-        assert_eq!(body(js).await, NOT_BUILT_SCRIPT);
+        assert!(text.contains("not built") && !text.contains("<script"), "{text}");
+        assert_eq!(serve::<Missing>("/not-built.js").status(), StatusCode::NOT_FOUND);
         let module = serve::<Missing>("/src/next/main.ts");
         assert_eq!(module.status(), StatusCode::NOT_FOUND);
         assert!(kind(&module).starts_with("application/json"));

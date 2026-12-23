@@ -71,7 +71,7 @@ The present page is `frontend/web` ([DESIGN.md](../../../DESIGN.md), `docs/desig
 | `attachments/` (Thumbs, Viewer) | **Not kept**: the page's own `next/attachments/` (a message's files, the viewer) reads through R16 and runs nothing it holds (the row of `GET /api/attachments/{id}`, section 14); its viewer has no "open in a new tab" and no "ask" | A file belongs to its message; the old viewer opens a document from a blob of the stored type |
 | `i18n/` with English, Chinese, Japanese | **Kept**, all three in step (CLAUDE.md) | Rule |
 | `lib/` (`useResize`, `storage`, `text-drafts`) | **Kept** | Column widths; drafts survive a reload |
-| `session/` (sign-in) | **Kept**, as the page's sign-in form: an account and a password ([services.md](services.md) 4.2; 21.2 rule 2) | The user signs in on the page only |
+| `session/` (sign-in) | Replaced in the new entry by `next/app/SignInPage.tsx` and `next/api/session.ts` ([services.md](services.md) 4.2; 21.2 rule 2) | The user signs in on the page only |
 | `api/http.ts`, the page-load performance log | **Kept and re-pointed** to the new calls (perf.md section 5) | The mechanism stays |
 | `code/` (CodeLayer: the file tree beside the diff, "only show changed", the filter; FileDiff with diff2html) | **Its parts kept as the middle's code view** (section 5.2), written anew in `src/next/code/` (the tree, the diff as text rows from git's patch read by the page's own reader, `lib/patch.ts`), fed by R17 per line; the whole repository's tree (the switch "only show changed" off) is not in N4 | The user asked for code in the middle; R17 gives a diff, not a tree |
 | `conversations/Turns.tsx` (bubbles, the status line under a message), the input box | **Replaced** by `chat/`, built new (the old page keeps its own until Z): the right column's conversation, a list of real rows scrolled by shadcn's message scroller (section 7.1), the @ picker in the existing `popover`; the status line draws a delivery's state (section 9) | One mechanism for all conversation |
@@ -1592,7 +1592,7 @@ not designs of this file.
 
 | Call | R-row | Returns | Bound | Served by |
 |---|---|---|---|---|
-| `GET /api/session` | — | The account signed in, the version | — | The page service's sign-in (21.2 rule 2) |
+| `GET /api/session` | — | The account name, user flag, machine and version | — | The page service's sign-in (21.2 rule 2) |
 | `GET /api/projects` | R1, R15 | Level one: open projects with their manager's line, their count of intents under way and their needs-you count. **As built (P7)**: `manager_agent` (R12, as `agents/{id}` has it: the project's own `manager` is its model) and `ended` beside `under_way`; archived count; whether a harness's sign-in on a machine has expired (the footer's words, section 4: `signed_out_machines`, how many machines); `older`, the proof shown on every view while work is paused (machines.md 7.3), otherwise null; a machine cut off not before N5 (decided by the user 2026-12-09) | All open projects | `projects`; the needs-you count from the gates' and approvals' indexes (a manager's approval, which has no intent, for its project) and the unread index of `message` (chat.md 3.3), per project: **requirement**, a count by project (19, item 11) |
 | `GET /api/projects/{id}/sidebar` | R1, R15 | Level two: one project's intents under way (draft, delegated) in rank order: name, title, size, machine and its connection, README 5.2's state, needs-you count; ended count; the other projects' needs-you count for "← 所有项目" | Whole | `intent(project_id, rank)`; unread from the unread index of `message` (chat.md 3.3) |
 | `GET /api/projects/{id}/intents?state=ended` | R4 | Ended intents | Whole | `intent` |
@@ -1962,16 +1962,25 @@ approval through the thread is what it gets by asking for the approval, nothing.
 holds a session of the page; a session is got with the account's password and no other
 way.** The user has no token.
 
-- **Where it lives**: the page service holds the form, the check of the password and the
-  session, through a ready-made library (which one: [services.md](services.md) 12). The
-  account is one row of the main file, its name and the password's hash, made by the
-  library; `workriver account password`, run by the user logged in to the always-on
-  machine, makes it and sets its password, through the data service.
+- **Where it lives**. The page service checks the account name and password
+  with RustCrypto argon2 and keeps its own sessions ([services.md](services.md) 4.2).
+  The terminal command sets the password through the data service.
+- **The form**. At `/sign-in` show “Account name”, “Password” and “Sign in” with
+  labels, keyboard submission and `username` and `current-password` autocomplete.
+  Show the setup command. Only the script sends the two values, once as JSON to
+  `POST /api/sign-in`. The form has no action and the shell forbids native submission.
+  Keep the name and clear the password immediately. On a refusal focus the password.
+  The same message covers a missing account, wrong name and wrong password.
+  A network, service or storage failure has its own message. On success keep the
+  returned token in this origin's local storage and open the home view.
 - **A session** is a row of the main file. It ends after 30 days without use, at a
   sign-out, and when the password changes. A restart ends none. **A session's end ends its
   streams**, and standing is read in the unit that acts: a request whose session ended
   before its write is refused. A stream is registered first and its session read live
   after, in one step, so a stream and its session's end cannot miss each other.
+  Before each pending notice and at each 15-second keepalive the service reads the
+  session again without renewing it. An idle stream ends by the next check. A read
+  failure ends the stream too. A request from another tab can keep the session live.
 - **The command line carries nothing of the user's**, on any machine. Everything only the
   user may do is done on the page.
 - **Not signed in**: every route but the public ones answers "not authenticated", and the
@@ -1979,7 +1988,7 @@ way.** The user has no token.
   ([client.md](client.md)): the page knows nothing of it.
 - **How the session travels** between a browser and the page service: **the credential
   is carried in a request header the page's script sets, and the browser does not send it
-  on its own**. The sign-in library is chosen for that ([services.md](services.md) 12).
+  on its own**.
   The adversary is another site open in the user's browser, or a program on another local
   port. No address ever carries it.
 
@@ -2160,20 +2169,16 @@ half would be copied and drift for weeks); rewriting in place (the old page's te
 the old binary's page would break on `next` before the cutover removes them).
 
 **What is kept imports nothing of the old page.** A kept folder may import kept folders
-only. Two do not hold that today: `session/Session.tsx` reads `MOCK` from
-`workspace/source` and, when it is set, is signed in without asking the service; and
-`content/Chips.tsx` reads `planning/` and `commands/`. P1's first commit turns both
-around: the session's source and the chips' lookups are given by the caller, the old
-`App` gives its present ones (its mock included), the new entry gives `/api/session` and
-nothing else. So "no mock mode" (decision 141) is a property of the new entry's module
-graph, tested there, and deleting the old folders breaks no build.
+only. The old session component and its mock login stay with the old entry.
+The new page uses its own form and API. The caller supplies the chips' lookups.
+The new entry's module graph is tested for the absence of mock mode (decision 141).
 
 **Reused, adapted, dropped**: section 2's table stands. What it does not say:
 
 | | |
 |---|---|
 | As is | `ui/`, `lib/`, `theme.ts`, `index.css`'s tokens, `attachments/`, `content/diagram/`, `agents/Mark.tsx`, `attention/{sound,notice}.ts`, `machines/format.tsx`, `api/http.ts` and the load log |
-| Adapted | `session/` and `content/Chips` (above); `content/{Markdown,Prose}` (the chips of 3.4; the bare URL, below), `work/{Nodes,layout,Findings,GateForm}` → `intents/` and `chat/cards/`, `agents/Agents.tsx`, `machines/{Machines,Settings}`, `attention/NeedsBar` |
+| Adapted | `content/Chips` (above); `content/{Markdown,Prose}` (the chips of 3.4; the bare URL, below), `work/{Nodes,layout,Findings,GateForm}` → `intents/` and `chat/cards/`, `agents/Agents.tsx`, `machines/{Machines,Settings}`, `attention/NeedsBar` |
 | Dropped at the cutover | Section 2's list, and `mock/`, `api/{actions,terminal,session}.ts`'s old calls, `app/App.tsx`, every `select.ts` over the old whole-state snapshot, and the old `code/` whole (P4 wrote `src/next/code/` anew: the old one reads the old page and draws diff2html's HTML). `@xterm/xterm` leaves this package: it is the client's ([client.md](client.md)) |
 | New dependencies | `react-virtuoso` 4.18.24 (MIT; chat.md 9; for the agent's output, the left column and the code view's diff list; as published, with no patch: the user's decision of 2026-12-13, which accepts that the output may move some pixels when an older page is put above); `@shadcn/react` 0.3.1 (MIT, no dependencies, its message scroller 20 KB minified, 6.4 KB gzip; chat.md 9; the conversation's list scrolls with it, the user's decision of 2026-12-13; its registry wrapper `ui/primitives/message-scroller.tsx` as shadcn adds it, less its button (unused; its texts were literals, not the dictionaries'), with the items' `content-visibility: auto` turned off where the list draws them: with it a jump to an old message ended out of view in Chromium, and the way back down read a page twice); `linkify-it` 6.1.0 (MIT, +4.4 KB gzip; decision 147); `eventsource-parser` (MIT; the stream is read by `fetch` with the session's request header (21.2 rule 2), since the browser's `EventSource` sets no header); `@playwright/test` (Apache-2.0, development only). **`package.json` and the lock file have one writer at a time**: P1's first commit adds them; P0's result, if it is another layout library, is added by P3 |
 
@@ -2243,8 +2248,9 @@ a write, a delivery or an effect**, and no acceptance here counts it as that.
 
 ### 21.6 The client's slices
 
-[client.md](client.md) has the rules; the client is `frontend/desktop/`, its own Cargo
-workspace. C1 makes its manifest, its Tauri configuration and its entry, and C2 comes
+The user chose the browser alone at cutover. The client in `frontend/desktop/` is
+written anew after the cutover ([client.md](client.md)) and stays out of the tree until
+then. C1 makes its manifest, its Tauri configuration and its entry, and C2 comes
 after it: the two are never built beside each other.
 
 | # | Builds | Written from · merges after | Size |

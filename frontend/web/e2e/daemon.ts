@@ -10,6 +10,8 @@
 // let go. A start that throws ends its own process alone, before the throw.
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+import { request } from 'node:http'
 import { connect, createServer, type Socket } from 'node:net'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -48,8 +50,8 @@ export interface Daemon {
   data: string
   port: number
   origin: string
-  /** A fresh sign-in address: the origin (or a forward's port) with a one-time code in its fragment. */
-  code(port?: number): string
+  account: { name: string; password: string }
+  restart(): Promise<void>
   stop(): Promise<void>
   /** The API as the user, with a session of its own (for what the test sets up or checks). */
   api: Api
@@ -148,7 +150,7 @@ export async function endChild(child: ChildProcess | null) {
 }
 
 function env(home: string): NodeJS.ProcessEnv {
-  const e: NodeJS.ProcessEnv = { ...process.env, HOME: home, WORKRIVER_USER: '1' }
+  const e: NodeJS.ProcessEnv = { ...process.env, HOME: home }
   delete e.WORKRIVER_TOKEN
   return e
 }
@@ -292,6 +294,7 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}): Promis
   const port = await freePort()
   const origin = `http://127.0.0.1:${port}`
   let run: Served
+  let start: () => Promise<Served>
   try {
     const older = o.older ? lostWorker(data) : undefined
     const service = env(home)
@@ -304,7 +307,9 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}): Promis
       service.SHELL = join(home, 'login')
       writeFileSync(service.SHELL, '#!/bin/sh\nexec /bin/sh -c "$3"\n', { mode: 0o700 })
     }
-    run = await served(BINARY, data, port, service, openSync(join(dir, 'serve.log'), 'a'), 30_000, older)
+    const log = openSync(join(dir, 'serve.log'), 'a')
+    start = () => served(BINARY, data, port, service, log, 30_000, older)
+    run = await start()
   } catch (e) {
     rmSync(dir, { recursive: true, force: true })
     throw e
@@ -315,25 +320,45 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}): Promis
     await run.stop()
     rmSync(dir, { recursive: true, force: true })
   }
+  let client
   try {
     // The page it serves is the build: else the daemon was built before `pnpm build`.
     const shell = await (await fetch(`${origin}/`)).text()
     const built = readdirSync(resolve(import.meta.dirname, '../dist/assets')).find(f => /^next-.*\.js$/.test(f))
     if (!built || !shell.includes(built)) throw new Error(`the daemon serves another build than dist/ (${built}): build it again after pnpm build`)
+    client = await pageClient(data, origin)
   } catch (e) {
     await end()
     throw e
   }
-  const code = (forward?: number) =>
-    execFileSync(BINARY, ['open', '--data', data, '--print', ...(forward ? ['--port', String(forward)] : [])], { env: env(home), encoding: 'utf8' }).trim()
-  let token: string | null = null
-  const auth = async () => {
-    if (token) return token
-    const c = /#code=([0-9a-f]{64})$/.exec(code())![1]
-    const r = await fetch(`${origin}/api/sign-in`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: c }) })
-    token = ((await r.json()) as { token: string }).token
-    return token
+  const restart = async () => {
+    await run.stop()
+    run = await start()
   }
+  return { dir, data, port, ...client, restart, stop: end }
+}
+
+/** Browser entry and a separate API session for setup, shared by tests and measurements. */
+export async function pageClient(data: string, origin: string) {
+  const account = { name: 'browser fixture', password: randomBytes(32).toString('hex') }
+  const body = JSON.stringify(account)
+  await new Promise<void>((ok, fail) => {
+    request({
+      socketPath: join(data, 'api.sock'), method: 'POST', path: '/api/v1/account/password',
+      headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) },
+    }, response => {
+      response.resume()
+      if (response.statusCode === 200) ok()
+      else fail(new Error('account setup failed with ' + response.statusCode))
+    }).on('error', fail).end(body)
+  })
+  const login = async () => {
+    const r = await fetch(`${origin}/api/sign-in`, { method: 'POST', headers: { 'content-type': 'application/json' }, body })
+    if (!r.ok) throw new Error(`the sign-in was answered ${r.status}`)
+    return ((await r.json()) as { token: string }).token
+  }
+  let session: Promise<string> | undefined
+  const auth = () => session ??= login()
   const api: Api = {
     get: async path => {
       const r = await fetch(`${origin}${path}`, { headers: { authorization: `Bearer ${await auth()}` } })
@@ -349,15 +374,7 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}): Promis
       return { status: r.status, body: await r.json() }
     },
   }
-  return {
-    dir,
-    data,
-    port,
-    origin,
-    code,
-    api,
-    stop: end,
-  }
+  return { origin, account, api }
 }
 
 /** A TCP forward to the daemon on a port of its own: the network between page and daemon. */
@@ -416,18 +433,30 @@ export async function project(d: Daemon, title: string) {
   return { id: p.id, intents: side.items, intent: (no: number) => side.items.find(i => i.no === no)! }
 }
 
-/**
- * Signs the page in: opens the address `open` prints, as the user does, and returns once the
- * page keeps the session its code was exchanged for. The page takes the code out of the address
- * before it posts it: a test that went on from there could leave the page with the exchange in
- * flight, and the page it went to would be signed out.
- */
-export async function signIn(page: Page, d: Daemon, through?: Forward) {
-  const answered = page.waitForResponse(r => new URL(r.url()).pathname === '/api/sign-in')
-  await page.goto(d.code(through?.port))
-  const r = await answered
-  if (!r.ok()) throw new Error(`the sign-in was answered ${r.status()}`)
-  const { token } = (await r.json()) as { token: string }
-  // The token is compared in the page, never printed.
-  await page.waitForFunction(t => localStorage.getItem('workriver.session') === t, token)
+/** Use the form, then wait for the page to keep the session before navigating. */
+export async function signIn(page: Page, d: Pick<Daemon, 'origin' | 'account'>, { port, path = '/' }: { port?: number; path?: string } = {}) {
+  const origin = port ? 'http://127.0.0.1:' + port : d.origin
+  await page.goto(origin + '/sign-in')
+  // A second visit in the same browser already went home with its session.
+  const signedIn = await page.evaluate(() => !!localStorage.getItem('workriver.session'))
+  if (!signedIn) {
+    await page.locator('input[autocomplete=username]').fill(d.account.name)
+    const password = page.locator('input[autocomplete=current-password]')
+    const answered = page.waitForResponse(r => new URL(r.url()).pathname === '/api/sign-in')
+    // Even on failure, the runner's diagnostic snapshot must never see a filled password.
+    await password.evaluate((el: HTMLInputElement, value) => {
+      try {
+        el.value = value
+        el.form!.requestSubmit()
+      } finally {
+        el.value = ''
+      }
+    }, d.account.password)
+    const r = await answered
+    if (!r.ok()) throw new Error(`the sign-in was answered ${r.status()}`)
+    const { token } = (await r.json()) as { token: string }
+    // The token is compared in the page, never printed.
+    await page.waitForFunction(t => localStorage.getItem('workriver.session') === t, token)
+  }
+  if (path !== '/') await page.goto(origin + path)
 }
