@@ -381,6 +381,8 @@ test('a service of another build stops the page: what is on screen and the draft
   await expect(page.locator('[data-code], [data-no-code]')).toBeVisible()
   await tabs.nth(0).click()
   await expect(flow).toBeVisible()
+  // Nothing comes later either: a retry or a reload on a timer.
+  await page.waitForTimeout(1500)
   expect(sent.slice(before)).toEqual([])
   expect(loads).toBe(0)
   // The user's reload: the service is this page's build again, and the page goes on.
