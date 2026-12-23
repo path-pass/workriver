@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/ui/primitives/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/ui/primitives/select'
 import { useAct } from '../api/act'
-import type { Machine, Model } from '../api/wire'
+import type { Machine, Model, Size } from '../api/wire'
 import { RefusalLine } from '../app/frames'
 import { useProjectsText } from './text'
 
@@ -152,5 +152,20 @@ export function ModelField({ label, value, onChange, harnesses }: { label: strin
       <Choice label={t('form.harness')} value={value.harness} onChange={h => onChange({ ...value, harness: h })} options={harnesses.map(n => ({ value: n, label: n }))} placeholder={t('form.pickHarness')} />
       <Field label={t('form.model')} value={value.model ?? ''} placeholder={t('form.modelDefault')} onChange={m => onChange({ ...value, model: m.trim() ? m : null })} />
     </fieldset>
+  )
+}
+
+const SIZES = ['S', 'M', 'L'] as const
+
+/** The same optional size on an intent and a to-do. */
+export function SizeField({ value, onChange }: { value: Size | null; onChange: (size: Size | null) => void }) {
+  const { t } = useProjectsText()
+  return (
+    <Choice<Size | 'none'>
+      label={t('todos.size')}
+      value={value ?? 'none'}
+      onChange={s => onChange(s === 'none' ? null : s)}
+      options={[...SIZES.map(s => ({ value: s, label: s })), { value: 'none', label: t('todos.noSize') }]}
+    />
   )
 }
