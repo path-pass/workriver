@@ -45,6 +45,8 @@ const en = {
     link_command_mark: 'another mark for command {{n}}',
     link_command_gap: 'command gap from {{last}} to {{n}}',
     agents_harness_not_added: 'This harness has not been added on this machine.',
+    output_unavailable: 'The original file or row is no longer available.',
+    output_specify_source: 'Specify the file and start for this row.',
     projects_machine_not_registered: 'That machine is not registered.',
     diff_no_code: 'This line produces no code.',
     diff_not_in_line: 'That commit is not one of this line’s.',

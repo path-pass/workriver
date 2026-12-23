@@ -184,7 +184,7 @@ pub(super) struct RequestWhole {
 async fn request(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<RequestWhole> {
     let id = approval_id(&id)?;
     blocking(move || {
-        let p = views::approval_request(e.parts.b, &called.caller, e.parts.output, e.parts.me, &id)?;
+        let p = views::approval_request(e.parts.b, &called.caller, e.parts.output, &id)?;
         let request = RequestRow { row: (&p.request).into(), approval: p.approval };
         Ok(axum::Json(RequestWhole { request, item: p.item.as_ref().map(|i| i.as_ref().map(FileRow::from)) }))
     })

@@ -689,3 +689,117 @@ test.describe('older data', () => {
     await expect(paused).toHaveCount(0)
   })
 })
+
+async function showAgain(page: Page) {
+  await page.evaluate(() => {
+    for (const state of ['hidden', 'visible']) {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => state === 'hidden' })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+  })
+}
+
+const notes = (file: string, generation: number, from: number, count: number) =>
+  Array.from({ length: count }, (_, n) => ({
+    file, generation, seq: from + n, turn: 1, at: 'then', kind: 'notice',
+    body: { level: 'info', text: `notice ${file}-${generation}-${from + n}` },
+  }))
+
+test('one_history inserts late rows above the reader and opens each first row by its own source', async ({ page, d }) => {
+  const i = await intentOf(d, 13)
+  const w = (await i.live()).find(a => a.name === 'worker-1')!
+  const path = `/api/agents/${w.id}/output`
+  const a = notes('aaa', 1, 1, 30)
+  const b = notes('bbb', 2, 1, 80)
+  const late = notes('aaa', 1, 31, 35)
+  let ready = false
+  await page.route(url => url.pathname === path, async route => {
+    const query = new URL(route.request().url()).searchParams
+    const seq = query.get('row')
+    if (seq) {
+      const file = query.get('file')
+      const generation = Number(query.get('generation'))
+      const source = [...a, ...b].find(x => x.generation === generation && x.file === file && x.seq === Number(seq))
+      await route.fulfill({ json: { item: { ...source, raw: source?.body.text + ' original' } } })
+    } else if (query.has('after')) {
+      const insert = ready && query.get('after') === 'first'
+      await route.fulfill({ json: { items: insert ? late : [], upto: ready ? 'caught' : 'first' } })
+    } else {
+      await route.fulfill({ json: { items: [...a, ...b], upto: 'first' } })
+    }
+  })
+  await openAgents(page, d, i, w.id)
+  const list = output(page)
+  await expect(list).toHaveAttribute('data-count', '110')
+  const scroller = list.locator('[data-virtuoso-scroller]')
+  await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.scrollTop - e.clientHeight)).toBeLessThanOrEqual(2)
+  const up = (fraction: number) => scroller.evaluate((e, f) => {
+    e.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }))
+    e.scrollTop = e.scrollHeight * f
+  }, fraction)
+  const at = '[data-file="bbb"][data-generation="2"][data-seq="34"]'
+  await expect.poll(async () => {
+    await up(0.55)
+    return scroller.evaluate(async (e, at) => {
+      const top = e.scrollTop
+      for (let n = 0; n < 3; n++) await new Promise(r => requestAnimationFrame(r))
+      return e.scrollTop === top && e.querySelector(at) !== null
+    }, at)
+  }).toBe(true)
+  // The processes above the list and the connection bar can move the
+  // whole list. Measure against its scroller once the row is placed.
+  const top = async () => {
+    await positioned(page, '[data-output-list]', at)
+    await expect(list.locator(at)).toBeInViewport()
+    return (await placeOf(page, '[data-output-list]', at)).above
+  }
+  const before = await top()
+  ready = true
+  await showAgain(page)
+  await expect(list).toHaveAttribute('data-count', '145')
+  expect(Math.abs(await top() - before)).toBeLessThanOrEqual(2)
+  for (const [file, fraction] of [['bbb', 0.43], ['aaa', 0]] as const) {
+    await up(fraction)
+    const row = list.locator(`[data-file="${file}"][data-seq="1"]`)
+    await expect(row).toBeInViewport()
+    await row.hover()
+    await row.locator('[data-raw-ask]').click()
+    await expect(row.locator('[data-raw]')).toHaveText(`notice ${file}-${file === 'aaa' ? 1 : 2}-1 original`)
+  }
+})
+
+test('one_history leaves late rows above unread pages in place until the reader reaches them', async ({ page, d }) => {
+  const i = await intentOf(d, 13)
+  const w = (await i.live()).find(a => a.name === 'worker-1')!
+  const late = notes('a', 1, 61, 40)
+  const all = [...notes('a', 1, 1, 60), ...late, ...notes('b', 2, 1, 100), ...notes('c', 3, 1, 200)]
+  await page.route(url => url.pathname === `/api/agents/${w.id}/output`, async route => {
+    const q = new URL(route.request().url()).searchParams
+    if (q.has('after')) {
+      // The end marker makes receipt of this reply visible before we scroll.
+      const items = q.get('after') === 'first' ? late : []
+      await route.fulfill({ json: { items, upto: 'caught', stopped: 'source' } })
+    } else {
+      const end = Number(q.get('before') ?? all.length)
+      const start = end - 80
+      await route.fulfill({ json: { items: all.slice(start, end), older: start ? String(start) : undefined, upto: 'first' } })
+    }
+  })
+  await openAgents(page, d, i, w.id)
+  const list = output(page)
+  await expect(list.locator('[data-generation="3"][data-seq="200"]')).toBeVisible()
+  await showAgain(page)
+  await expect(list.locator('[data-output-stopped]')).toBeVisible()
+  // Start 1's 61-100 must not appear just above start 3's 121.
+  expect(await list.getAttribute('data-count')).toBe('80')
+  const scroller = list.locator('[data-virtuoso-scroller]')
+  await expect.poll(async () => {
+    await scroller.evaluate(e => {
+      e.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }))
+      e.scrollTop = 0
+    })
+    return list.locator('[data-generation="1"][data-seq="1"]').count()
+  }).toBe(1)
+  await expect(list).toHaveAttribute('data-count', '400')
+})

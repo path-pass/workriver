@@ -17,7 +17,7 @@ const agent: Agent = {
   state: 'idle', state_since_ms: 1000, unusable_reason: null, unusable_since_ms: null, started_by: { kind: 'user' }, start_error: null,
   runs_model: null, runs_version: null, closed_generation: null, blind: null, start_again: false, situation: { row: 'idle' },
 }
-const row = (seq: number, kind: string, body: unknown) => ({ seq, generation: 1, turn: 1, kind, at: '2026-12-10T00:00:00Z', body })
+const row = (seq: number, kind: string, body: unknown) => ({ file: 'a', seq, generation: 1, turn: 1, kind, at: '2026-12-10T00:00:00Z', body })
 const pages: (OutputPage | Promise<OutputPage>)[] = []
 vi.mock('../../api/calls', () => ({
   agentProcesses: async () => ({ items: [], complete: true }),
@@ -427,11 +427,13 @@ it('keeps the opened parts of an output row when it scrolls out of the window an
     expect(host.textContent).toContain('last line')
 
     // A new file can reuse every sequence number.
-    pages.push({ items, upto: 'replaced', file_changed: true })
+    pages.push({ items: items.map(r => ({ ...r, file: 'b', generation: 2 })), upto: 'next' })
     drain()
     await act(async () => live.notice({ kinds: ['output'] }))
     drain()
     scroll(0)
+    expect(host.textContent).toContain('last line')
+    scroll(items.length * 40)
     expect(showAll()).not.toBeNull()
     expect(host.textContent).not.toContain('last line')
   })

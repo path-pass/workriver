@@ -1,7 +1,7 @@
 //! One real machine and data service. Drive the scheduler one turn at a
 //! time, so a missing turn fails here without a timeout or a quiet period.
 use super::*;
-use crate::agents::{ActionId, output::Where};
+use crate::agents::{ActionId, output::{At,Where}};
 use crate::commands::{Rig, machine::{pair, start}};
 use crate::store::output::{Output as Copy, Page, Position, Row};
 use serde_json::json;
@@ -79,13 +79,7 @@ impl History {
     }
 
     fn visible(&self) -> Vec<(u32,u64)> {
-        self.out.page(&self.a,&Where::End,500).unwrap().items.into_iter().map(|item| match item {
-            Item::Row(r) => {
-                assert_eq!(r.body,json!([r.generation,r.seq]));
-                (r.generation,r.seq)
-            }
-            _ => panic!("unexpected row {item:?}"),
-        }).collect()
+        keys(&self.read(Where::End,500).items)
     }
 
     fn hello(&self, g: u32, head: u64) {
@@ -199,8 +193,8 @@ fn earlier_start_while_running() {
         if record.owed().unwrap()==[(h.a.clone(),2)] && h.position(1).seq==97 {
             let n = h.position(2).seq;
             assert!((98..1100).contains(&n));
-            let old = h.out.page(&h.a,&Where::After(crate::agents::output::At { file:h.file.clone(),seq:90 }),7).unwrap();
-            assert_eq!(old.items.iter().map(Item::seq).collect::<Vec<_>>(),[91,92,93,94,95,96,97]);
+            let old = h.out.page(&h.a,&Where::After(At::new(h.file.clone(),1,90)),7).unwrap();
+            assert_eq!(old.items.iter().map(|(_,i)| i.seq()).collect::<Vec<_>>(),[91,92,93,94,95,96,97]);
             h.drain(walk);
             assert_eq!(h.position(2).seq,1100);
             assert_eq!(record.owed().unwrap(),[(h.a.clone(),2)]);
@@ -304,7 +298,7 @@ fn a_partial_lost_at_the_source_can_be_proved_without_hiding_the_next_large_row(
     h.drain(walk);
     assert!(record.owed().unwrap().is_empty());
     assert_eq!(h.position(1),half);
-    let items = h.out.page(&h.a,&Where::End,3).unwrap().items;
+    let items = h.out.page(&h.a,&Where::End,3).unwrap().items.into_iter().map(|(_,i)| i).collect::<Vec<_>>();
     assert!(matches!(items.as_slice(),[Item::Row(old),Item::Large {seq:101,generation:2,body,..},Item::Row(ask)]
         if old.seq==100 && *body==PAGE_BYTES+12 && ask.seq==102));
 }
@@ -381,4 +375,202 @@ fn an_earlier_start_already_being_sent_is_proved_by_its_last_page() {
     h.drain(walk);
     assert_eq!(h.position(1).seq,1100);
     assert_eq!(h.m.sidecars.record().unwrap().owed().unwrap(),[(h.a.clone(),2)]);
+}
+
+fn keys(items: &[(At,Item)]) -> Vec<(u32,u64)> {
+    items.iter().map(|(key,item)| match item {
+        Item::Row(r) => {
+            assert_eq!((Some(r.generation),r.seq),(key.generation,key.seq));
+            assert_eq!(r.body,json!([r.generation,r.seq]));
+            (r.generation,r.seq)
+        }
+        _ => panic!("unexpected item {item:?}"),
+    }).collect()
+}
+
+impl History {
+    fn copy_rows(&self, file: &str, g: u32, after: u64, first: u64, end: u64) {
+        let rows = (first..=end).map(|seq| event(row(g,seq,"delta"))).collect();
+        let page = Page::rows(after,end,0,rows).unwrap();
+        assert_eq!(self.out.append(&self.a,file,g,&page).unwrap().seq,end);
+    }
+
+    fn read(&self, from: Where, n: usize) -> crate::agents::output::OutputPage {
+        self.out.page(&self.a,&from,n).unwrap()
+    }
+}
+
+#[test]
+fn one_history() {
+    let h = History::new();
+    let empty = h.read(Where::End,2);
+    // The middle start, in a different file, arrives first.
+    h.copy_rows("b",2,0,1,4);
+    h.copy_rows(&h.file,3,0,4,6);
+    h.copy_rows(&h.file,1,0,1,3);
+    let expected = [(1,1),(1,2),(1,3),(2,1),(2,2),(2,3),(2,4),(3,4),(3,5),(3,6)];
+    assert_eq!(h.visible(),expected);
+    for n in 1..=expected.len() {
+        let mut seen = vec![];
+        let mut read = Where::After(empty.upto.clone());
+        loop {
+            let page = h.read(read,n);
+            assert!(!page.items.is_empty() && page.items.len()<=n);
+            seen.extend(keys(&page.items));
+            assert!(seen.len()<=expected.len());
+            let Some(next) = page.newer else { break };
+            read = Where::After(next);
+        }
+        assert_eq!(seen,expected);
+        let mut read = Where::End;
+        seen.clear();
+        loop {
+            let page = h.read(read,n);
+            assert!(!page.items.is_empty() && page.items.len()<=n);
+            seen.splice(..0,keys(&page.items));
+            assert!(seen.len()<=expected.len());
+            let Some(next) = page.older else { break };
+            read = Where::Before(next);
+        }
+        assert_eq!(seen,expected);
+    }
+}
+
+#[test]
+fn one_history_late_rows_at_105() {
+    let h = History::new();
+    h.prefix(97,90);
+    h.copy_rows(&h.file,2,0,98,105);
+    let seen = h.read(Where::End,20);
+    assert_eq!(seen.upto.seq,105);
+    h.copy_rows(&h.file,1,90,91,97);
+    let late = h.read(Where::After(seen.upto),10);
+    assert_eq!(keys(&late.items),(91..=97).map(|n|(1,n)).collect::<Vec<_>>());
+    assert!(h.read(Where::After(late.upto.clone()),10).items.is_empty());
+    h.copy_rows(&h.file,2,105,106,106);
+    assert_eq!(keys(&h.read(Where::After(late.upto),10).items),[(2,106)]);
+}
+
+#[test]
+fn one_history_follows_reused_numbers_from_100() {
+    let h = History::new();
+    h.prefix(97,100);
+    let seen = h.read(Where::End,3);
+    h.copy_rows(&h.file,2,0,98,105);
+    assert_eq!(keys(&h.read(Where::After(seen.upto),3).items),[(2,98),(2,99),(2,100)]);
+}
+
+#[test]
+fn one_history_before_reused_98() {
+    let h = History::new();
+    h.prefix(97,100);
+    h.copy_rows(&h.file,2,0,98,105);
+    let seen = h.read(Where::End,8);
+    assert_eq!(keys(&h.read(Where::Before(seen.older.unwrap()),3).items),[(1,98),(1,99),(1,100)]);
+}
+
+#[test]
+fn approval_from_earlier_start() {
+    let h = History::new();
+    for (file,generation) in [(&*h.file,1),("other",2)] {
+        let rows = ["request","tool","tool"].into_iter().enumerate().map(|(n,kind)| Row::Event {
+            generation,seq:n as u64+1,part:0,turn:1,at:"then".into(),kind:kind.into(),
+            body:json!({"item":"same","source":generation,"index":n}).to_string(),item:Some("same".into())
+        }).collect();
+        h.out.append(&h.a,file,generation,&Page::rows(0,3,0,rows).unwrap()).unwrap();
+    }
+    let (ask,tool) = h.out.request(&h.a,1,1,true).unwrap().expect("request in the first file");
+    assert_eq!(ask.body,json!({"item":"same","source":1,"index":0}));
+    assert_eq!(tool.unwrap().body,json!({"item":"same","source":1,"index":2}));
+    assert!(h.out.request(&h.a,1,1,false).unwrap().unwrap().1.is_none());
+}
+
+#[test]
+fn one_history_writes_ahead_of_the_cursor_wait_for_the_next_batch() {
+    let h = History::new();
+    h.copy_rows(&h.file,1,0,1,2);
+    let end = h.read(Where::End,2);
+    h.copy_rows(&h.file,1,2,3,6);
+    let first = h.read(Where::After(end.upto),2);
+    let mut rows = keys(&first.items);
+    let mut next = first.newer.unwrap();
+    h.copy_rows(&h.file,1,6,7,8);
+    // Finish this batch, read the next, then confirm there is nothing left.
+    for _ in 0..3 {
+        let page = h.read(Where::After(next),2);
+        rows.extend(keys(&page.items));
+        next = page.upto;
+    }
+    assert_eq!(rows,[(1,3),(1,4),(1,5),(1,6),(1,7),(1,8)]);
+}
+
+#[test]
+fn one_history_late_ranges_are_paged_without_replaying_the_middle() {
+    let h = History::new();
+    h.copy_rows(&h.file,1,0,1,10);
+    h.copy_rows("b",2,0,1,10);
+    h.copy_rows(&h.file,3,0,20,30);
+    let first = h.read(Where::End,100);
+    h.copy_rows("b",2,10,11,13);
+    h.copy_rows(&h.file,1,10,11,13);
+    h.copy_rows(&h.file,3,30,31,32);
+    let mut next = first.upto;
+    let mut rows = vec![];
+    for n in 0..8 {
+        let page = h.read(Where::After(next),2);
+        rows.extend(keys(&page.items));
+        next = page.upto;
+        // More rows arrive behind the position of an unfinished read.
+        if n == 1 {
+            h.copy_rows(&h.file,1,13,14,15);
+        }
+        if page.items.is_empty() {
+            assert!(page.newer.is_none());
+            break
+        }
+    }
+    rows.sort();
+    assert_eq!(rows,[(1,11),(1,12),(1,13),(1,14),(1,15),(2,11),(2,12),(2,13),(3,31),(3,32)]);
+}
+
+#[test]
+fn one_history_spans_frames_and_waits_for_a_final_piece() {
+    let h = History::new();
+    h.prefix(1,1);
+    let old = h.read(Where::End,1);
+    h.out.append(&h.a,"b",2,&Page::rows(0,500,0,vec![]).unwrap()).unwrap();
+    h.out.append(&h.a,"b",2,&Page::rows(500,1000,0,vec![]).unwrap()).unwrap();
+    let frames = h.read(Where::After(old.upto),1);
+    assert!(frames.items.is_empty() && frames.newer.is_none());
+    assert_eq!(frames.upto.seq,1000);
+    h.copy_rows(&h.file,3,0,2,2);
+    let piece = |part,body: String| Row::Event { seq:2,part,generation:1,turn:1,kind:"message".into(),
+        at:"then".into(),body,item:None };
+    h.append(1,Page::piece(1,0,piece(1,"x".repeat(PAGE_BYTES))).unwrap());
+    let full = h.read(Where::After(frames.upto),1);
+    assert_eq!(keys(&full.items),[(3,2)]);
+    h.append(1,Page::rows(1,2,PAGE_BYTES,vec![piece(2,"y".into())]).unwrap());
+    let late = h.read(Where::After(full.upto),1);
+    assert!(matches!(late.items.as_slice(),[(_,Item::Large {generation:1,seq:2,body,..})] if *body==PAGE_BYTES+1));
+    let end = h.read(Where::End,1);
+    let previous = h.read(Where::Before(end.older.unwrap()),1);
+    assert_eq!(previous.items,late.items);
+    assert_eq!(keys(&h.read(Where::Before(previous.older.unwrap()),1).items),[(1,1)]);
+}
+
+#[test]
+fn one_history_obeys_the_page_limits_across_files() {
+    let h = History::new();
+    h.copy_rows("other",2,0,1,499);
+    h.copy_rows(&h.file,1,0,1,2);
+    let p = h.read(Where::End,1000);
+    assert_eq!(p.items.len(),500);
+    assert_eq!(keys(&p.items)[0],(1,2));
+    assert_eq!(keys(&h.read(Where::Before(p.older.unwrap()),500).items),[(1,1)]);
+    let mut big = row(3,3,"message");
+    big.body=json!("z".repeat(PAGE_BYTES-2));
+    h.append(3,Page::rows(0,3,0,vec![event(big)]).unwrap());
+    let p = h.read(Where::End,500);
+    assert_eq!(p.items.len(),1);
+    assert_eq!(keys(&h.read(Where::Before(p.older.unwrap()),1).items),[(2,499)]);
 }

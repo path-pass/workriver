@@ -47,6 +47,8 @@ const ja: OneForm<typeof en> = {
     link_command_mark: 'コマンド {{n}} の印が異なります',
     link_command_gap: '{{last}} 番と {{n}} 番の間のコマンドが抜けています',
     agents_harness_not_added: 'このマシンにこのハーネスは追加されていません。',
+    output_unavailable: '元のファイルまたはこの行は利用できなくなりました。',
+    output_specify_source: 'この行のファイルと起動番号を指定してください。',
     projects_machine_not_registered: 'そのマシンは登録されていません。',
     diff_no_code: 'このラインはコードを生みません。',
     diff_not_in_line: 'そのコミットはこのラインのものではありません。',

@@ -285,6 +285,7 @@ pub struct Load {
 #[ts(export_to = "wire.ts")]
 pub enum OutputItem {
     Row {
+        file: String,
         seq: u64,
         generation: u32,
         turn: u32,
@@ -296,8 +297,15 @@ pub enum OutputItem {
         #[ts(optional)]
         raw: Option<String>,
     },
-    Large { seq: u64, generation: u32, turn: u32, kind: String, at: String, large: LargeSizes },
-    Unreadable { seq: u64, unreadable: bool },
+    Large { file: String, seq: u64, generation: u32, turn: u32, kind: String, at: String, large: LargeSizes },
+    Unreadable {
+        file: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        generation: Option<u32>,
+        seq: u64,
+        unreadable: bool,
+    },
 }
 
 /// The sizes of a row too large for a page: its body and its frame, in bytes.
@@ -308,11 +316,12 @@ pub struct LargeSizes {
     pub raw: usize,
 }
 
-impl From<&Item> for OutputItem {
-    fn from(i: &Item) -> OutputItem {
+impl From<&(agents::output::At,Item)> for OutputItem {
+    fn from((key,i): &(agents::output::At,Item)) -> OutputItem {
+        let file = key.file.clone();
         match i {
             Item::Row(r) => OutputItem::Row {
-                seq: r.seq,
+                file, seq: r.seq,
                 generation: r.generation,
                 turn: r.turn,
                 kind: r.kind.clone(),
@@ -321,9 +330,9 @@ impl From<&Item> for OutputItem {
                 raw: r.raw.as_ref().map(|raw| String::from_utf8_lossy(raw).into_owned()),
             },
             Item::Large { seq, generation, turn, kind, at, body, raw } => {
-                OutputItem::Large { seq: *seq, generation: *generation, turn: *turn, kind: kind.clone(), at: at.clone(), large: LargeSizes { body: *body, raw: *raw } }
+                OutputItem::Large { file, seq: *seq, generation: *generation, turn: *turn, kind: kind.clone(), at: at.clone(), large: LargeSizes { body: *body, raw: *raw } }
             }
-            Item::Unreadable { seq } => OutputItem::Unreadable { seq: *seq, unreadable: true },
+            Item::Unreadable { seq, .. } => OutputItem::Unreadable { file, generation: key.generation, seq: *seq, unreadable: true },
         }
     }
 }

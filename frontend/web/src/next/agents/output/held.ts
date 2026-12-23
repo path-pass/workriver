@@ -1,10 +1,8 @@
-// The rows an output view holds, and where it stands both ways (page.md 21.2 rule 4, 5.3): one
-// file's rows by `seq`, oldest first. A page of another file (`file_changed`: the agent's file
-// was made again) replaces what is held: the old rows are no longer the file's.
+// Output from all starts, oldest first (page.md 5.3 and 21.2 rule 4).
 import type { OutputItem, OutputPage } from '../../api/wire'
 
 export interface Held {
-  /** Oldest first, one per `seq`. */
+  /** Oldest first, one per file, start and row. */
   items: OutputItem[]
   /** Where the next older page starts; none when nothing older remains. */
   older?: string
@@ -14,14 +12,14 @@ export interface Held {
   newer?: string
   /** The end of the output, updated only by forward reads, never by a late older page. */
   stopped?: string
-  /** Which list this is: a list made anew (its first page, or another file's) is another. */
+  /** Which list this is: a list made anew is another. */
   made: number
 }
 
 /** Lists made so far: each list made is told apart from the one before by its count. */
 let lists = 0
 
-/** A list of one page: the last rows, or a page of another file. */
+/** A list of one page: the last rows. */
 export function start(p: OutputPage): Held {
   return { items: order([], p.items), older: p.older, upto: p.upto, newer: p.newer, stopped: p.stopped, made: ++lists }
 }
@@ -31,21 +29,29 @@ export function forward(h: Held): string {
   return h.newer ?? h.upto
 }
 
-/** An older page, read back from `h.older`: above the list, or, of another file, a new list. */
+/** An older page, read back from `h.older`: may overlap a late arrival. */
 export function before(h: Held, p: OutputPage): Held {
-  if (p.file_changed) return start(p)
   return { ...h, items: order(p.items, h.items), older: p.older }
 }
 
-/** A forward page, read on from `forward(h)`: below the list, or, of another file, a new list. */
+/** A forward page, read on from `forward(h)`: may fill a gap between starts. */
 export function after(h: Held, p: OutputPage): Held {
-  if (p.file_changed) return start(p)
-  return { ...h, items: order(h.items, p.items), upto: p.upto, newer: p.newer, stopped: p.stopped }
+  // Rows above an unread gap belong to a later read back from older.
+  const top = h.older === undefined ? undefined : h.items[0]
+  const items = top ? p.items.filter(r => inOrder(top, r) <= 0) : p.items
+  return { ...h, items: order(h.items, items), upto: p.upto, newer: p.newer, stopped: p.stopped }
 }
 
-/** `a` then `b` as one list by `seq` (a later copy of a row replaces an earlier one), in order. */
+export const rowKey = (r: OutputItem) => `${r.file}/${r.generation}/${r.seq}`
+
+function inOrder(x: OutputItem, y: OutputItem): number {
+  // Only a single-file raw page can have an unreadable start number.
+  if (x.generation === undefined || y.generation === undefined) return x.seq - y.seq
+  return x.generation - y.generation || x.seq - y.seq
+}
+
 function order(a: OutputItem[], b: OutputItem[]): OutputItem[] {
-  const by = new Map<number, OutputItem>()
-  for (const x of [...a, ...b]) by.set(x.seq, x)
-  return [...by.values()].sort((x, y) => x.seq - y.seq)
+  const by = new Map<string, OutputItem>()
+  for (const x of [...a, ...b]) by.set(rowKey(x), x)
+  return [...by.values()].sort(inOrder)
 }

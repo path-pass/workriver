@@ -1,14 +1,14 @@
 // An output's reads (page.md 21.2 rule 4, 5.3): the last rows first, older above, catching up
-// page by page, `file_changed` replacing the list, and a failure that ends its list.
+// page by page, and a failure that ends its list.
 import { describe, expect, it } from 'vitest'
-import { Refused, Unreachable } from '../../api/client'
+import { Refused, SessionMoved, Unreachable } from '../../api/client'
 import type { OutputWay } from '../../api/calls'
 import { ALWAYS } from '../../api/live'
 import type { OutputItem, OutputPage } from '../../api/wire'
 import type { Held } from './held'
 import { OutputReads } from './reads'
 
-const row = (seq: number): OutputItem => ({ seq, generation: 1, turn: 1, kind: 'notice', at: '2026-12-10T00:00:00Z', body: { text: `n${seq}`, level: 'info' } })
+const row = (seq: number): OutputItem => ({ file: 'a', seq, generation: 1, turn: 1, kind: 'notice', at: '2026-12-10T00:00:00Z', body: { text: `n${seq}`, level: 'info' } })
 const page = (seqs: number[], p: Partial<OutputPage> = {}): OutputPage => ({ items: seqs.map(row), upto: `u${seqs.at(-1) ?? 0}`, ...p })
 const refused = (code: string) => new Refused(422, { kind: 'invalid', code, params: {}, message: code })
 
@@ -22,8 +22,8 @@ function service() {
       asked.push(way)
       return new Promise<OutputPage>((resolve, reject) => waiting.push({ resolve, reject }))
     },
-    async answer(p: OutputPage | Error) {
-      const w = waiting.shift()!
+    async answer(p: OutputPage | Error, index = 0) {
+      const w = waiting.splice(index, 1)[0]!
       if (p instanceof Error) w.reject(p)
       else w.resolve(p)
       await new Promise(r => setTimeout(r, 0))
@@ -43,20 +43,79 @@ function reads(s: ReturnType<typeof service>) {
 }
 
 describe("an output's reads", () => {
-  it('keeps the stop at the end through older pages, replacing it on a new file or a forward read', async () => {
+  it.each(['older', 'forward'])('fills only the loaded range when the %s reply arrives first', async first => {
+    const s = service()
+    const { r, seen, seqs, last } = reads(s)
+    const at = (generation: number, seq: number) => ({ ...row(seq), generation })
+    const opened = r.read(ALWAYS)
+    await s.answer(page([], { items: [at(3, 8)], older: 'o8', upto: 'u8' }))
+    await opened
+    const up = r.older('a/3/8')
+    const forward = r.read(ALWAYS)
+    // The older snapshot predates 2:7. The forward reply overlaps 2:6,
+    // fills 2:7 and includes 1:4 above a still unread page.
+    const older = page([], { items: [at(2, 6)], older: 'o6' })
+    const late = page([], { items: [at(1, 4), at(2, 6), at(2, 7)], upto: 'caught' })
+    if (first === 'forward') {
+      await s.answer(late, 1)
+      await s.answer(older)
+    } else {
+      await s.answer(older)
+      await s.answer(late)
+    }
+    await Promise.all([up, forward])
+    expect(seen.some(x => x.held?.items.some(item => item.seq === 4))).toBe(false)
+    expect(seqs()).toEqual([6, 7, 8])
+    expect(last().held?.upto).toBe('caught')
+    const rest = r.older('a/2/6')
+    await s.answer(page([], { items: [at(1, 4), at(1, 5)] }))
+    await rest
+    expect(seqs()).toEqual([4, 5, 6, 7, 8])
+    expect(s.asked).toEqual([{}, { before: 'o8' }, { after: 'u8' }, { before: 'o6' }])
+  })
+
+  it('uses a waiting reply and keeps reading both ways after an unexpected older read error', async () => {
+    const s = service()
+    const { r, seqs } = reads(s)
+    const opened = r.read(ALWAYS)
+    await s.answer(page([8], { older: 'o8' }))
+    await opened
+
+    const moved = new SessionMoved('/output')
+    const replies = Promise.allSettled([r.older('a/1/8'), r.read(ALWAYS)])
+    await s.answer(page([9]), 1)
+    expect(seqs()).toEqual([8])
+    await s.answer(moved)
+    expect(await replies).toEqual([{ status: 'rejected', reason: moved }, { status: 'fulfilled', value: undefined }])
+    expect(seqs()).toEqual([8, 9])
+
+    const following = r.read(ALWAYS)
+    await s.answer(page([10]))
+    await following
+    const older = r.older('a/1/8')
+    expect(s.asked.slice(-2)).toEqual([{ after: 'u9' }, { before: 'o8' }])
+    await s.answer(page([7]))
+    await older
+    expect(seqs()).toEqual([7, 8, 9, 10])
+  })
+
+  it('keeps the stop at the end through older pages, replacing it on a forward read', async () => {
     const s = service()
     const { r, last } = reads(s)
     void r.read(ALWAYS)
     await s.answer(page([8], { older: 'o8', stopped: 'source' }))
     expect(last().held?.stopped).toBe('source')
-    void r.older(8)
+    void r.older('a/1/8')
     await s.answer(page([7], { older: 'o7' }))
     expect(last().held?.stopped).toBe('source')
     void r.read(ALWAYS)
     await s.answer(page([], { upto: 'u8', stopped: 'bad page' }))
     expect(last().held?.stopped).toBe('bad page')
-    void r.older(7)
-    await s.answer(page([1], { file_changed: true }))
+    void r.older('a/1/7')
+    await s.answer(page([1]))
+    expect(last().held?.stopped).toBe('bad page')
+    void r.read(ALWAYS)
+    await s.answer(page([9]))
     expect(last().held?.stopped).toBeUndefined()
   })
 
@@ -81,63 +140,57 @@ describe("an output's reads", () => {
     const { r, seqs, last } = reads(s)
     void r.read(ALWAYS)
     await s.answer(page([8, 9], { older: 'o8' }))
-    void r.older(7)
+    void r.older('a/1/7')
     expect(s.asked).toHaveLength(1)
-    void r.older(8)
-    void r.older(8)
+    void r.older('a/1/8')
+    void r.older('a/1/8')
     expect(s.asked).toEqual([{}, { before: 'o8' }])
     await s.answer(page([6, 7], { older: 'o6' }))
     expect(seqs()).toEqual([6, 7, 8, 9])
     expect(last().held?.older).toBe('o6')
-    void r.older(6)
+    void r.older('a/1/6')
     await s.answer(page([5]))
     expect(last().held?.older).toBeUndefined()
-    void r.older(5)
+    void r.older('a/1/5')
     expect(s.asked).toHaveLength(3)
   })
 
-  it('a page of another file replaces the list, which is another list', async () => {
+  it('keeps a late older page with a new file and follows across reused numbers', async () => {
     const s = service()
     const { r, seqs, last } = reads(s)
     void r.read(ALWAYS)
-    await s.answer(page([8, 9]))
+    await s.answer(page([8, 9], { older: 'o8' }))
     const made = last().held!.made
+    void r.older('b/2/8')
+    expect(s.waiting).toBe(0)
+    void r.older('a/1/8')
     void r.read(ALWAYS)
-    await s.answer(page([1, 2], { file_changed: true }))
-    expect(seqs()).toEqual([1, 2])
-    expect(last().held!.made).not.toBe(made)
+    await s.answer(page([7]))
+    const next = (seq: number) => ({ ...row(seq), file: 'b', generation: 2 })
+    await s.answer(page([], { items: [next(1)], newer: 'n1' }))
+    expect(s.asked.at(-1)).toEqual({ after: 'n1' })
+    await s.answer(page([], { items: [next(2)] }))
+    expect(seqs()).toEqual([7, 8, 9, 1, 2])
+    expect(last().held!.made).toBe(made)
   })
 
-  it("a page of another file is a new list: what was asked of the list before is dropped, a page or a failure", async () => {
+  it('discards a stale answer and failure after an invalid position replaces the list', async () => {
     for (const late of [page([10], { newer: 'n10' }), refused('agents.not_found')]) {
       const s = service()
       const { r, seen, seqs } = reads(s)
       void r.read(ALWAYS)
       await s.answer(page([8, 9], { older: 'o8' }))
-      void r.older(8)
+      void r.older('a/1/8')
       void r.read(ALWAYS)
       expect(s.asked).toEqual([{}, { before: 'o8' }, { after: 'u9' }])
-      await s.answer(page([1], { file_changed: true }))
-      expect(seqs()).toEqual([1])
+      await s.answer(refused('position.invalid'))
       const shown = seen.length
       await s.answer(late)
       expect(seen).toHaveLength(shown)
+      await s.answer(page([1]))
+      expect(seqs()).toEqual([1])
       expect(s.waiting).toBe(0)
-      void r.read(ALWAYS)
-      expect(s.asked.at(-1)).toEqual({ after: 'u1' })
     }
-  })
-
-  it('a forward page of another file goes on from the new list until a page has no newer', async () => {
-    const s = service()
-    const { r, seqs } = reads(s)
-    void r.read(ALWAYS)
-    await s.answer(page([8, 9]))
-    void r.read(ALWAYS)
-    await s.answer(page([1], { file_changed: true, newer: 'n1' }))
-    expect(s.asked.at(-1)).toEqual({ after: 'n1' })
-    await s.answer(page([2]))
-    expect(seqs()).toEqual([1, 2])
   })
 
   it('a position no longer taken reads the last rows again; another refusal is shown; unreachable keeps what is shown', async () => {

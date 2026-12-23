@@ -63,7 +63,6 @@ pub fn output_boundary() {
     for request in [json!({"agent":other.id,"generation":1,"stopped":"source"}), backwards] {
         let answer = send(request);
         assert!(answer.starts_with("HTTP/1.1 401") && answer.contains("not this machine's agent"), "{answer}");
-        // Even the user's page read returns machine.elsewhere for B before it reads the stop.
         assert_eq!(c.parts().output.stopped(&other.id), None);
         assert!(rx.try_recv().is_err(), "a different machine set a stop");
     }
@@ -413,7 +412,7 @@ pub fn output_pages() {
                 let mut query = "limit=120".to_owned();
                 if let Some(at) = cursor { query.push_str(&format!("&{direction}={}", at.as_str().unwrap())); }
                 let page = read(&query);
-                assert_eq!(page["file_changed"] == true, seen.is_empty() && direction == "after");
+                assert!(page.get("file_changed").is_none());
                 let items = page["items"].as_array().unwrap();
                 assert!(!items.is_empty());
                 for r in items {
@@ -436,6 +435,7 @@ pub fn output_pages() {
             }
             assert_eq!(seen, expected);
         }
+        let earlier = read("");
         // The new sender would fit this entire row in one page. Resume
         // the old sender's shorter first piece at its byte boundary.
         let path = c.data.join("split");
@@ -455,9 +455,9 @@ pub fn output_pages() {
         assert_eq!(page["rows"][0]["Event"]["part"], 2);
         assert_eq!(page["rows"][0]["Event"]["body"], r#"bc""#);
         assert_eq!(sender.position(), 1);
-        let changed = read(&format!("after={}", empty["upto"].as_str().unwrap()));
+        let changed = read(&format!("after={}", earlier["upto"].as_str().unwrap()));
         assert_eq!(changed["items"][0]["body"], "字bc");
-        assert_eq!(changed["file_changed"], true);
+        assert!(changed.get("file_changed").is_none());
 
         let large = format!(r#"{{"data":"{}","item":42}}"#, "x".repeat(PAGE_BYTES));
         let item = format!("{}ab", "字".repeat(341)); // 1025 bytes
@@ -1374,4 +1374,152 @@ pub fn retry_output() {
         });
         compare(&root.join("data"), &path, agent.as_str());
     });
+}
+
+pub fn raw_source() {
+    use workriver::store::output::{Page,Row};
+    let (c, _server) = api();
+    let agent = &c.users.as_ref().unwrap().manager;
+    let user = c.user_token();
+    let get = |q: &str| c.http("GET",&format!("/api/agents/{agent}/output?{q}"),&user,None);
+    let dir = c.data.join("agents").join(agent.as_str());
+    use std::os::unix::fs::DirBuilderExt;
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).unwrap();
+    let path = dir.join("output.sqlite");
+    let file = source(&path,&[("delta","2"),("frame","3"),("frame","4")]);
+    Connection::open(&path).unwrap().execute("UPDATE event SET generation=2",[]).unwrap();
+    // Both whole rows survived in the copy. Only the second still has an original.
+    for generation in 1..=2 {
+        let first = Row::Event { generation,seq:1,turn:2,at:"then".into(),kind:"delta".into(),
+            body:generation.to_string(),part:0,item:None };
+        c.parts().output.append(agent,&file,generation,&Page::rows(0,1,0,vec![first]).unwrap()).unwrap();
+    }
+    let old = get(&format!("row=1&file={file}&generation=1"));
+    assert_eq!(old.0,404,"old start opened the new frame: {old:?}");
+    assert_eq!(old.1["refused"]["code"],"output.unavailable");
+    let current = get(&format!("row=1&file={file}&generation=2"));
+    assert_eq!(current.0,200);
+    assert_eq!(current.1["item"]["file"],file);
+    assert_eq!(current.1["item"]["body"],2);
+    assert_eq!(current.1["item"]["raw"],"raw-only");
+    for q in ["row=1","row=1&generation=2",&format!("row=1&file={file}")] {
+        let (status,why) = get(q);
+        assert_ne!(status,200);
+        assert_eq!(why["refused"]["code"],"output.specify_source");
+    }
+    for q in [format!("row=1&generation=2&file={FILE}"),format!("raw=1&file={FILE}")] {
+        assert_eq!(get(&q).0,404);
+    }
+    let first = get(&format!("raw=1&file={file}&limit=1")).1;
+    assert_eq!(first["items"][0]["seq"],3);
+    let second = get(&format!("raw=1&file={file}&limit=1&before={}",first["older"].as_str().unwrap())).1;
+    assert_eq!(second["items"][0]["seq"],2);
+    assert_eq!(second["items"][0]["file"],file);
+    assert_eq!(get("row=2").1["item"]["kind"],"frame");
+    let worker = c.n.put_agent(Role::Worker,&c.users.as_ref().unwrap().project,Some(&c.names.intent),
+        &c.n.me,&node::world::model("codex",None));
+    let token = c.n.agent_token(&worker);
+    for query in ["row=1","row=1&generation=1","raw=1",&format!("row=1&file={file}&generation=2")] {
+        let (status,denied) = c.http("GET",&format!("/api/agents/{agent}/output?{query}"),&token,None);
+        assert_eq!(status,403);
+        assert_eq!(denied["refused"]["params"]["row"],"R13");
+        assert!(!denied.to_string().contains(&file));
+    }
+
+    // Both files have a row 1. Present each local original in turn. A
+    // request for the other file must never read the one just opened.
+    let saved = c.data.join("second");
+    fs::rename(&path,&saved).unwrap();
+    let third = source(&path,&[("delta","33")]);
+    Connection::open(&path).unwrap().execute("UPDATE event SET generation=3",[]).unwrap();
+    let next = Row::Event { generation:3,seq:1,turn:2,at:"then".into(),kind:"delta".into(),
+        body:"33".into(),part:0,item:None };
+    c.parts().output.append(agent,&third,3,&Page::rows(0,1,0,vec![next]).unwrap()).unwrap();
+    let page = get("").1;
+    assert_eq!(page["items"].as_array().unwrap().iter().map(|r| (
+        r["file"].as_str().unwrap(),r["generation"].as_u64().unwrap(),r["seq"].as_u64().unwrap()
+    )).collect::<Vec<_>>(),[(&*file,1,1),(&*file,2,1),(&*third,3,1)]);
+    let two = format!("row=1&file={file}&generation=2");
+    let three = format!("row=1&file={third}&generation=3");
+    assert_eq!(get(&two).0,404);
+    assert_eq!(get(&three).1["item"]["body"],33);
+    assert_eq!(get("raw=1").1["items"][0]["file"],third);
+    fs::rename(&path,c.data.join("third")).unwrap();
+    fs::rename(&saved,&path).unwrap();
+    assert_eq!(get(&two).1["item"]["body"],2);
+    assert_eq!(get(&three).0,404);
+    assert_eq!(get("raw=1").0,404,"latest file has no local original");
+    assert_eq!(get(&format!("raw=1&file={file}")).1["items"][0]["body"],2);
+    assert_eq!(get("row=1").1["refused"]["code"],"output.specify_source");
+    assert_eq!(get("row=2").1["item"]["generation"],2);
+    assert_eq!(get("").1,page,"changing the original changed the copy");
+
+    // A late frame is a new start's row 101, never the previous start's
+    // unfinished body. Only the real header proves its source.
+    let tx = Connection::open(&path).unwrap();
+    tx.execute("INSERT INTO event(seq,generation,turn,kind,at,body,raw) VALUES(101,4,1,'frame','then','{}','new frame')",[]).unwrap();
+    let partial = Row::Event { generation:2,seq:101,turn:2,at:"then".into(),kind:"request".into(),
+        body:"lost prefix".into(),part:1,item:None };
+    let copy = c.parts().output;
+    copy.append(agent,&file,2,&Page::rows(1,100,0,vec![]).unwrap()).unwrap();
+    copy.append(agent,&file,2,&Page::piece(100,0,partial).unwrap()).unwrap();
+    copy.append(agent,&file,4,&Page::rows(0,101,0,vec![]).unwrap()).unwrap();
+    assert_eq!(get(&format!("row=101&file={file}&generation=2")).0,404);
+    assert_eq!(get(&format!("row=101&file={file}&generation=4")).1["item"]["raw"],"new frame");
+    assert_eq!(get("").1["items"],page["items"]);
+    assert_eq!(copy.position(agent,&file,2).unwrap().parts,1);
+    assert_eq!(copy.position(agent,&file,4).unwrap().seq,101);
+
+    // A bad body leaves its source intact. A bad start leaves only a
+    // position in the file, enough to page past but not to verify a row.
+    tx.execute("UPDATE event SET body=x'00' WHERE seq=2",[]).unwrap();
+    let page = get(&format!("raw=1&file={file}"));
+    assert_eq!(page.0,200,"unreadable body broke the page: {page:?}");
+    let items = &page.1["items"];
+    assert_eq!(items[0]["body"],2);
+    assert_eq!(items[1],json!({"file":file,"generation":2,"seq":2,"unreadable":true}));
+    assert_eq!(items[2]["body"],4);
+    let single = get(&format!("row=2&file={file}&generation=2"));
+    assert_eq!(single.0,200);
+    assert_eq!(single.1["item"],items[1]);
+    assert_eq!(get(&format!("row=2&file={file}&generation=1")).0,404);
+    tx.execute("UPDATE event SET generation='bad' WHERE seq=2",[]).unwrap();
+    let page = get(&format!("raw=1&file={file}&limit=3")).1;
+    assert_eq!(page["items"][0],json!({"file":file,"seq":2,"unreadable":true}));
+    assert_eq!(page["items"][1]["body"],4);
+    let prev = get(&format!("raw=1&file={file}&before={}",page["older"].as_str().unwrap())).1;
+    assert_eq!(prev["items"][0]["body"],2);
+    assert_eq!(get(&format!("row=2&file={file}&generation=2")).0,404);
+    assert_eq!(get("row=2").0,404);
+    // Zero means never started. It cannot identify an original either.
+    tx.execute("UPDATE event SET generation=0 WHERE seq=2",[]).unwrap();
+    assert_eq!(get("row=2").0,404);
+    assert_eq!(get(&format!("raw=1&file={file}")).1["items"][1],page["items"][0]);
+}
+
+pub fn approval_from_earlier_start() {
+    use workriver::inputs::{self, Choice, Offer};
+    use workriver::store::output::{Page,Row};
+    let (c, _server) = api();
+    let agent = &c.users.as_ref().unwrap().manager;
+    c.n.raw().execute("UPDATE agent SET machine_id=?1 WHERE id=?2",[node::B,agent.as_str()]).unwrap();
+    let request = inputs::Request { request: 1, turn: 2, kind: "file".into(), source: None, summary: "a change".into(),
+        cwd: None, why: None, why_kind: None, offer: Offer::Options(vec![Choice { id: "decline".into(), label: None }]) };
+    c.b().write(|u| inputs::raise(c.b(),u,agent,1,request.clone(),|u,id,text| agents::card(c.b(),c.n.chat,u,agent,id,text))).unwrap();
+    let url = format!("/api/approvals/{}/request", c.n.approval_id(agent,1,1));
+    let user = c.user_token();
+    for (generation,file) in [(1,FILE),(2,"00000000000000000000000000000000")] {
+        let rows = [(1,"request"),(2,"tool")].map(|(seq,kind)| Row::Event {
+            generation,seq,turn:2,at:"then".into(),kind:kind.into(),part:0,item:Some("x".into()),
+            body:json!({"item":"x","source":generation,"kind":kind}).to_string(),
+        });
+        c.parts().output.append(agent,file,generation,&Page::rows(0,2,0,rows.into()).unwrap()).unwrap();
+    }
+    let (status,got) = c.http("GET",&url,&user,None);
+    assert_eq!(status,200,"file approval while disconnected: {got}");
+    assert_eq!(got["request"]["body"],json!({"item":"x","source":1,"kind":"request"}));
+    assert_eq!(got["item"]["body"],json!({"item":"x","source":1,"kind":"tool"}));
+    let page = c.ok("GET",&format!("/api/agents/{agent}/output"),&user,None);
+    assert_eq!(page["items"].as_array().unwrap().len(),4);
+    assert_eq!(page["items"][0]["file"],FILE);
 }

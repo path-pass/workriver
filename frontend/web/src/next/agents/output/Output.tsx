@@ -15,7 +15,7 @@ import { usePlace, type Place } from '../../lib/place'
 import { itsTask, type NameOf } from '../line'
 import { useAgentsText } from '../text'
 import { blockId, blocks, type Block } from './blocks'
-import type { Held } from './held'
+import { rowKey, type Held } from './held'
 import { OutputReads } from './reads'
 import { Processes } from './Processes'
 import { BlockRow } from './Rows'
@@ -82,11 +82,12 @@ export function Output({ agent, tasks, intentNo, nameOf, waiting, onWaiting, onM
   )
 }
 
-function List({ held, agent, onMessage, older }: { held: Held; agent: Agent; onMessage: (m: string) => void; older: (first: number) => void }) {
+function List({ held, agent, onMessage, older }: { held: Held; agent: Agent; onMessage: (m: string) => void; older: (first: string) => void }) {
   const { t } = useAgentsText()
   const [opened] = useState(() => new Opened())
   const drawn = useMemo(() => blocks(held.items, held.newer === undefined), [held.items, held.newer])
-  const first = useFirst(drawn)
+  const visibleStart = useRef(0)
+  const first = useFirst(drawn, visibleStart.current)
   const [scroller, setScroller] = useState<HTMLElement | null>(null)
   const place = useRef<Place>({ at: 'bottom' })
   const measured = usePlace(scroller, place)
@@ -116,7 +117,8 @@ function List({ held, agent, onMessage, older }: { held: Held; agent: Agent; onM
         scrollerRef={e => setScroller(e instanceof HTMLElement ? e : null)}
         computeItemKey={(_, b) => blockId(b)}
         rangeChanged={r => {
-          if (r.startIndex - first < NEAR) older(held.items[0]!.seq)
+          visibleStart.current = r.startIndex - first
+          if (visibleStart.current < NEAR) older(rowKey(held.items[0]!))
         }}
         itemContent={(_, b) => (
           <>
@@ -129,18 +131,22 @@ function List({ held, agent, onMessage, older }: { held: Held; agent: Agent; onM
   )
 }
 
-/** The virtual list's first index: down by the blocks that came above the block that was first. */
-function useFirst(drawn: Block[]): number {
-  const was = useRef<{ first: number; id: string } | null>(null)
+/** Keep the index of the first visible block, including when a late
+ * start inserts rows between it and the beginning of the loaded list. */
+function useFirst(drawn: Block[], visible: number): number {
+  const was = useRef<{ first: number; blocks: Block[] } | null>(null)
   const w = was.current
-  let first = 1_000_000_000
-  if (w !== null && drawn.length > 0) {
-    // A live block follows newer records, so its first sequence can precede theirs.
-    const at = drawn.findIndex(b => blockId(b) === w.id)
-    first = w.first - Math.max(0, at)
+  let first = w?.first ?? 1_000_000_000
+  if (w && drawn !== w.blocks && drawn.length > w.blocks.length) {
+    const index = w.blocks[visible] ? visible : 0
+    const anchor = w.blocks[index]
+    if (anchor) {
+      const at = drawn.findIndex(b => blockId(b) === blockId(anchor))
+      if (at > index) first -= at - index
+    }
   }
   useEffect(() => {
-    if (drawn.length > 0) was.current = { first, id: blockId(drawn[0]!) }
+    was.current = { first, blocks: drawn }
   })
   return first
 }
