@@ -15,6 +15,8 @@ use std::io::{self, Write};
 use serde_json::Value;
 use crate::access::Secret;
 
+const HARNESS_HELP: &str = "Harness name from `workriver brief`";
+
 #[derive(serde::Deserialize)]
 struct Receipt {
     operation: String,

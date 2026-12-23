@@ -84,7 +84,7 @@ pub enum Intent {
     Lead {
         #[arg(value_parser = IntentId::parse)]
         intent: IntentId,
-        #[arg(long)]
+        #[arg(long, help = super::HARNESS_HELP)]
         harness: String,
         #[arg(long)]
         model: Option<String>,

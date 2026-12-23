@@ -2103,7 +2103,7 @@ fn e1s() {
     let p = c.parts();
     let task = p.work.add_task(&c.tl(), &c.names.intent, &node::world::new_task(workriver::work::Kind::Implement, "wired")).unwrap();
     p.work.assign(&c.tl(), &task, &x).unwrap();
-    let m: String = c.n.raw().query_row("SELECT id FROM message WHERE text = 'Assigned to you.'", [], |r| r.get(0)).unwrap();
+    let m: String = c.n.raw().query_row("SELECT id FROM message WHERE record_kind = 'assigned' AND record_id = ?1", [task.as_str()], |r| r.get(0)).unwrap();
     let m = thing(&MessageId::parse(&m).unwrap());
     // The fake harness's turn for "Assigned to you." says nothing: the model gave no output.
     let assigned = c.until("the assignment ended", End::Input, || c.reached(&m, State::NotDone));

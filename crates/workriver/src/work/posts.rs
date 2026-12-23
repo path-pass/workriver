@@ -109,7 +109,10 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Posts<B> for ChatPosts<'_, B> {
     }
 
     fn assigned(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, agent: &AgentRef) -> Result<MessageId, Error> {
-        self.post(unit, by, Recipient::Agent(agent.id.clone()), Post { place: thread, agent: Some(agent), text: "Assigned to you.", kind: RecordKind::Assigned, id: task.to_string() })
+        let text = "Assigned to you.\nUse the task id above for T. Run `workriver task show T --full`, \
+                    then `workriver task start T` if todo. After the work, \
+                    run `workriver task deliver T --file SUMMARY` (add `--reviewed SHA` for a review). See `workriver guide task`.";
+        self.post(unit, by, Recipient::Agent(agent.id.clone()), Post { place: thread, agent: Some(agent), text, kind: RecordKind::Assigned, id: task.to_string() })
     }
 
     fn delivered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, note: &str) -> Result<MessageId, Error> {

@@ -41,6 +41,14 @@ fn forbidden(text: &str) -> Option<&'static str> {
 }
 
 #[test]
+fn harness_help_names_the_source() {
+    for [command, action] in [["agent","start"],["task","assign"],["intent","lead"]] {
+        let help = run(&mut cli(&[command,action,"--help"]),0);
+        assert!(help.contains("Harness name from `workriver brief`"),"{help}");
+    }
+}
+
+#[test]
 fn guide_help_and_removed_commands() {
     let help = run(&mut cli(&["guide","--help"]),0);
     let names = run(&mut cli(&["guide"]),0).lines().collect::<Vec<_>>().join(", ");
@@ -84,7 +92,7 @@ fn parse(line: &str) -> Result<(),String> {
             Some("B") => "feat/sample",
             Some("BASE_BRANCH") => "main",
             Some("SHA"|"ACTUAL") => "abcd1234",
-            Some("H"|"NAME") => "sample",
+            Some("HARNESS_NAME"|"NAME") => "sample",
             Some("FILE"|"CHECK"|"RESULT"|"NOTE"|"SUMMARY"|"RULES"|"ANSWER"|"TITLE"|"DIR"|
                 "JOB"|"FIX"|"HANDOFF"|"REASON") => "a value with spaces",
             Some(key) => ids.iter().find(|(name,_,_)| *name == key)
@@ -173,6 +181,29 @@ fn all_guides_parse() {
         }
     }
     assert!(total <= 2700,"{total}");
+}
+
+#[test]
+fn manager_leaves_the_users_check_to_the_gate() {
+    let guide = run(&mut cli(&["guide","manager-work"]),0);
+    assert!(guide.contains("The gate carries the check: do not ask the user to reply in the thread, and do not hold the team for the user's answer."));
+}
+
+#[test]
+fn teamlead_is_guided_to_delegate_implementation() {
+    let lead = run(&mut cli(&["guide","teamlead"]),0);
+    assert!(lead.contains("Give implement tasks to workers you start."));
+    assert!(!lead.contains("Never implement changes yourself."));
+    assert!(run(&mut cli(&["guide","plan"]),0).contains("Assign every implement task to a worker you start."));
+}
+
+#[test]
+fn the_users_gate_follows_the_review() {
+    let plan = run(&mut cli(&["guide","plan"]),0);
+    let gate = plan.lines().find(|line| line.contains("--kind gate")).unwrap();
+    assert!(gate.contains(r#"--after "$REVIEW""#),"{gate}");
+    let review = run(&mut cli(&["guide","review"]),0);
+    assert!(review.contains("For the user's check of a change, make a gate after the review."));
 }
 
 #[test]

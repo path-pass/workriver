@@ -462,7 +462,7 @@ fn remove_one_harness_only_as_the_user_on_the_data_service() {
     assert_eq!(lead()["generation"], running["generation"]);
     let start = format!("/api/intents/{}/agents", fx.team.intent.as_str());
     let denied = post(s.port, &start, &fx.teamlead, &json!({"name":"extra","harness":"codex"}));
-    refused_in_state(denied, "codex has not been added");
+    refused_in_state(denied, r#"Harness "codex" has not been added on this machine. Harnesses available: claude"#);
 }
 
 #[test]

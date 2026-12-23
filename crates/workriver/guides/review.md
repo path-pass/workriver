@@ -1,8 +1,8 @@
-Name the task under review. For a blind review create a new worker with the assignment. Read the findings, then accept, reject or defer each one. Link a fix to an accepted finding. Ask the user in the thread or make a gate.
+Name the task under review. For a blind review create a new worker with the assignment. Use a harness name from `workriver brief`. Read the delivered review with `workriver task show "$REVIEW" --full`. A chat reply does not count. Accept, reject or defer each finding. Link a fix to an accepted finding. For the user's check of a change, make a gate after the review.
 
 ```sh
 workriver task add "$I" --kind review --reviews "$T" --blind --title "$TITLE" --file "$JOB"
-workriver task assign "$REVIEW" --new "$NAME" --harness "$H" --dir "$DIR"
+workriver task assign "$REVIEW" --new "$NAME" --harness "$HARNESS_NAME" --dir "$DIR"
 workriver task show "$REVIEW" --full
 workriver finding decide "$F" accept
 workriver task add "$I" --kind implement --cause "$F" --title "$TITLE" --file "$FIX"

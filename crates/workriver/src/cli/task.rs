@@ -42,7 +42,7 @@ pub enum Command {
         task: Id,
         #[arg(required_unless_present="new",conflicts_with="new")] agent: Option<Id>,
         #[arg(long,requires="harness")] new: Option<String>,
-        #[arg(long,requires="new")] harness: Option<String>,
+        #[arg(long,requires="new",help=super::HARNESS_HELP)] harness: Option<String>,
         #[arg(long,requires="new")] model: Option<String>,
         #[arg(long,requires="new")] dir: Option<String>,
     },

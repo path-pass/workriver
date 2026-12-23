@@ -195,6 +195,8 @@ fn reply_scope() {
     assert_eq!(prompt, format!("[workriver] from workriver · message {notice} · about task {gate} · reply: --intent {intent} --thread {root}\n\nThe user answered the gate: fail.\n\nmissing\nheader"));
 }
 
+const ASSIGNMENT: &str = "Assigned to you.\nUse the task id above for T. Run `workriver task show T --full`, then `workriver task start T` if todo. After the work, run `workriver task deliver T --file SUMMARY` (add `--reviewed SHA` for a review). See `workriver guide task`.";
+
 #[test]
 fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_chat_md_says() {
     let k = keeper();
@@ -314,7 +316,7 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     // The worker: its assignment, from the teamlead.
     let to_worker = handed(&k, &worker.id);
     assert_eq!(to_worker.iter().map(|(m, _)| m.clone()).collect::<Vec<_>>(), vec![implement_thread[0].id.clone()]);
-    assert_eq!(to_worker[0].1, format!("[workriver] from agent {lead} (teamlead) · message {} · about task {implement} · reply: --intent {intent} --thread {} --to agent:{lead}\n\nAssigned to you.", implement_thread[0].id, t_impl.thread_root));
+    assert_eq!(to_worker[0].1, format!("[workriver] from agent {lead} (teamlead) · message {} · about task {implement} · reply: --intent {intent} --thread {} --to agent:{lead}\n\n{ASSIGNMENT}", implement_thread[0].id, t_impl.thread_root));
     // The manager: the handoff, the request, the result.
     let to_manager = handed(&k, &w.manager.id);
     assert_eq!(to_manager.iter().map(|(m, _)| m.clone()).collect::<Vec<_>>(), vec![main[4].id.clone(), main[5].id.clone(), main[7].id.clone()]);
@@ -462,7 +464,7 @@ fn a_blind_reviewer_is_handed_its_thread_and_nothing_out_of_it() {
     let got = handed(&k, &worker.id);
     let texts: Vec<_> = got.iter().map(|(_, form)| form.clone()).collect();
     assert_eq!(got.len(), 2, "{texts:?}");
-    assert!(texts[0].contains(&format!("--thread {review_root} ")) && texts[0].ends_with("Assigned to you."), "the review's assignment: {}", texts[0]);
+    assert!(texts[0].contains(&format!("--thread {review_root} ")) && texts[0].ends_with(ASSIGNMENT), "the review's assignment: {}", texts[0]);
     assert!(texts[1].ends_with("a reply in the review's thread"), "{}", texts[1]);
     assert_eq!(got[1].0, in_thread);
     let row = w.n.b.read(|v| k.d().delivery(v, &node::deliver::thing(&mention))).unwrap().unwrap();

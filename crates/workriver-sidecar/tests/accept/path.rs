@@ -266,8 +266,7 @@ impl Driver<'_> {
         record["before"] = self.snapshot(cards)?;
         let before = &record["before"];
         scene.user(before, None)?;
-        let checked = scene.reviewed(before)?.to_owned();
-        models(rows(before, "agents")?, harness, model)?;
+        let checked = scene.before_gate(before, harness, model)?.to_owned();
         let gate = rows(before, "tasks")?
             .iter()
             .find(|t| t["kind"] == "gate" && t["state"] == "waiting")
