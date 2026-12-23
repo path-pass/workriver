@@ -756,7 +756,9 @@ pub fn live_rows() {
         assert!(prior > after);
         let log = trace(root);
         let first = log[resume..].lines().find(|l| l.starts_with(&format!("send {x} "))).unwrap();
-        assert!(first.starts_with(&format!("send {x} {after} 0 ")), "{first}");
+        // The file continues, but the second start has no confirmed row yet.
+        assert!(first.starts_with(&format!("send {x} 0 0 ")), "{first}");
+        compare(&c.data,&path,x.as_str());
         let reply = thing(&c.post(&x, "reply"));
         wait_after_crash(c, &x, 2, "exit before head");
         assert!(entry(&dir, "prompt", "begun"));
