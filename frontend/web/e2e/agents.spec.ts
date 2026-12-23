@@ -728,9 +728,14 @@ test('one_history inserts late rows above the reader and opens each first row by
     e.scrollTop = e.scrollHeight * f
   }, fraction)
   await up(0.55)
-  const anchor = list.locator('[data-generation="2"][data-seq="34"]')
-  await expect(anchor).toBeInViewport()
-  const top = () => anchor.evaluate(e => e.getBoundingClientRect().top)
+  const at = '[data-file="bbb"][data-generation="2"][data-seq="34"]'
+  // The processes above the list and the connection bar can move the
+  // whole list. Measure against its scroller once the row is placed.
+  const top = async () => {
+    await positioned(page, '[data-output-list]', at)
+    await expect(list.locator(at)).toBeInViewport()
+    return (await placeOf(page, '[data-output-list]', at)).above
+  }
   const before = await top()
   ready = true
   await page.evaluate(() => {
@@ -741,7 +746,7 @@ test('one_history inserts late rows above the reader and opens each first row by
     }
   })
   await expect(list).toHaveAttribute('data-count', '145')
-  await expect.poll(async () => Math.abs(await top() - before)).toBeLessThanOrEqual(2)
+  expect(Math.abs(await top() - before)).toBeLessThanOrEqual(2)
   for (const [file, fraction] of [['bbb', 0.43], ['aaa', 0]] as const) {
     await up(fraction)
     const row = list.locator(`[data-file="${file}"][data-seq="1"]`)
