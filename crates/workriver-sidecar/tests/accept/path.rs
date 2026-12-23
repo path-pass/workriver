@@ -126,7 +126,7 @@ pub(super) fn run(
                 ));
             }
             count += output.iter().filter(|row| row["kind"] == "prompt").count();
-            report.evidence.json(&format!("output-{id}.json"), &Value::Array(output));
+            report.output(id, Value::Array(output));
         }
         report.summary["delivered_prompts"] = json!(count);
         if stand.is_some() && harness == Harness::Claude {

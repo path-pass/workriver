@@ -22,6 +22,10 @@ impl Report {
         Self { evidence, summary, cases: vec![] }
     }
 
+    pub fn output(&mut self, id: &str, rows: Value) {
+        self.summary["key_shapes_masked"][id] = json!(self.evidence.output(id, &rows));
+    }
+
     pub fn record(&mut self, row: Value) {
         self.evidence.json(&format!("cases/{}.json", row["case"].as_str().unwrap()), &row);
         self.cases.push(row);

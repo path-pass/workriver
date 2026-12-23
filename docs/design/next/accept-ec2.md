@@ -611,7 +611,10 @@ section 3. Only a fixed verdict or stop line and the archive receipt leave this 
 If the driver stops before a verdict, the checked archive keeps the reason.
 The script prints `run: stopped cli_path before verdict` and exits 7.
 A secret hit still drops the archive and returns only a refusal (exit 4).
-The upload still checks the digest. This does not detect every encoding
+The upload still checks the digest. In the summary, `key_shapes_masked`
+counts key-shaped strings in each agent's output by agent id, before
+masking. Copies in the API log do not count again. The manager reports
+any nonzero count to the user. This does not detect every encoding
 of a secret or prevent a tool from sending it over the network.
 
 `bundle signin` (`container.sh BUNDLE_DIR arm64 signin`) is the signin mode's proof, for a

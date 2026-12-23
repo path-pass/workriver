@@ -210,6 +210,25 @@ fn the_wait_returns_the_read_error_or_early_end_to_the_driver() {
 }
 
 #[test]
+fn the_summary_counts_key_shapes_once_per_output() {
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("round");
+    let ev = Evidence::new(dir.clone(), scrub(tmp.path()));
+    let mut report = report::Report::new(ev, json!({}));
+    let output = json!(["sk-ant-plantedplanted", "Bearer ABSKplantedplantedplanted0123"]);
+    report.evidence.json("api.json", &output);
+    report.output("first", output);
+    report.output("second", json!(["bedrock-api-key-plantedplanted"]));
+    report.output("third", json!(["<key>"]));
+    assert_eq!(report.summary["key_shapes_masked"], json!({"first":2,"second":1,"third":0}));
+    for id in ["first", "second"] {
+        let clean = std::fs::read_to_string(dir.join(format!("output-{id}.json"))).unwrap();
+        assert!(!clean.contains("planted"));
+    }
+}
+
+#[test]
 fn a_failed_end_check_keeps_the_paths_verdict_and_reason() {
     use serde_json::json;
     for (verdict, why) in [("PASS", None), ("FAIL", Some("unexpected team"))] {
