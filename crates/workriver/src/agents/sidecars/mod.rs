@@ -253,6 +253,9 @@ pub type OutputTap = Arc<dyn Fn(&str) + Send + Sync>;
 #[cfg(feature = "stand-in")]
 #[derive(Clone, Default)]
 pub struct Gates {
+    /// Inspect the launch sync's target and optionally substitute a pipe.
+    #[cfg(test)]
+    pub launch_sync: Option<Arc<dyn Fn(&std::fs::File) -> Option<std::fs::File> + Send + Sync>>,
     pub command_socket: Option<PathBuf>,
     pub output: Option<OutputTap>,
     pub connected: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -666,11 +669,14 @@ impl Sidecars {
         let harness_path = l.harness_path.as_deref().map(PathBuf::from).ok_or(Fail::Harness(super::HarnessError::NotAdded))?;
         if !executable(&harness_path) { return Err(Fail::Harness(super::HarnessError::CannotRun)) }
         let path = self.dir(&l.agent);
-        let repair = |p: &Path| dir::private(p, Policy::Repair).map_err(|r| r.to_string()).and_then(|d| d.ok_or_else(|| format!("{} was not opened", p.display())));
-        let dir = repair(&self.s.data.join("agents")).and_then(|_| repair(&path)).map_err(|e| Fail::Failed(format!("the instance directory: {e}")))?;
+        let repair = |p: &Path| dir::private(p, Policy::Repair).map_err(|r| r.to_string())
+            .and_then(|d| d.ok_or_else(|| format!("{} was not opened", p.display())))
+            .map_err(|e| Fail::Failed(format!("the instance directory: {e}")));
+        let agents = repair(&self.s.data.join("agents"))?;
+        let dir = repair(&path)?;
         // Kept since the sweep before this spawn, opened to close at an exec from its opening.
         let held = held.ok_or_else(|| Fail::Failed("no lock is kept for this launch: its sweep before the spawn has not ended".into()))?;
-        self.launch_file(l, harness_path, &dir).map_err(Fail::Failed)?;
+        self.launch_file(l, harness_path, &dir, &agents).map_err(Fail::Failed)?;
         let action = ActionId::launch(&l.agent, l.generation);
         self.exec.at("launch_written", &action);
         // Then the mark, before the child: a mark always has a `launch.json` beside it (2.2).
@@ -1021,7 +1027,7 @@ mod tests {
         let manager = crate::projects::manager_dir(data, &l.project);
         let repo = crate::projects::project_dir(data, &l.project);
         let write = |l: &Launch| {
-            rt.launch_file(l, "/bin/echo".into(), &dir).unwrap();
+            rt.launch_file(l, "/bin/echo".into(), &dir, &dir).unwrap();
             wl::Launch::read(data).unwrap().dir
         };
         l.role = Role::Manager;
@@ -1055,7 +1061,7 @@ mod tests {
                 std::fs::write(&path, "").unwrap();
                 path
             };
-            let error = rt.launch_file(&l, "/bin/echo".into(), &dir).unwrap_err();
+            let error = rt.launch_file(&l, "/bin/echo".into(), &dir, &dir).unwrap_err();
             assert!(error.contains(bad.to_str().unwrap()), "{error}");
             assert!(!data.join("launch.json").exists());
             assert!(!data.join(l.project.as_str()).exists());
@@ -1068,7 +1074,7 @@ mod tests {
         let (rt, _) = runtime(data.path(), vec![]);
         let dir = std::fs::File::open(data.path()).unwrap();
         let mut l = launch(&AgentId::new());
-        let write = |l: &Launch| rt.launch_file(l, "/bin/echo".into(), &dir);
+        let write = |l: &Launch| rt.launch_file(l, "/bin/echo".into(), &dir, &dir);
         write(&l).unwrap();
         let len = || std::fs::metadata(data.path().join(wl::LAUNCH_FILE)).unwrap().len() as usize;
         l.name.push_str(&"a".repeat(1024 * 1024 - len()));
@@ -1077,6 +1083,116 @@ mod tests {
         l.name.push('a');
         assert!(write(&l).unwrap_err().contains("1048577"));
         assert_eq!(len(), 1024 * 1024);
+    }
+
+    // Run Before and spawn separately, then reopen before recording the result.
+    fn check_launch(stop: &'static str, expected: &[&str]) {
+        use std::os::unix::fs::MetadataExt;
+
+        // The kernel refuses to sync a pipe. Keep the write and rename real.
+        let pipe = || std::fs::File::from(std::os::fd::OwnedFd::from(std::io::pipe().unwrap().0));
+        let data = tempfile::tempdir().unwrap();
+        let open = || runtime(data.path(), vec!["/bin/echo".into()]);
+        let (rt, h) = open();
+        let agent = AgentId::new();
+        let l = launch(&agent);
+        let action = ActionId::launch(&agent, 1);
+        rt.sweep(&action, &SweepTarget::Before { agent: agent.clone(), generation: 1 });
+        let Event::Swept(s) = h.next_report() else { panic!("expected Before") };
+        assert!(s.failed.is_none() && !s.superseded, "{s:?}");
+
+        let dir = rt.dir(&agent);
+        let path = dir.clone();
+        let steps = Arc::new(Mutex::new(Vec::new()));
+        let syncs = steps.clone();
+        let marks = steps.clone();
+        let record = rt.record().unwrap();
+        let id = agent.clone();
+        let marked = move || record.marked(&id, 1).unwrap();
+        let at_sync = marked.clone();
+        rt.gate(Gates {
+            launch_sync: Some(Arc::new(move |file| {
+                assert_eq!(at_sync(), Some(false));
+                let meta = file.metadata().unwrap();
+                let point = if meta.ino() == path.parent().unwrap().metadata().unwrap().ino() {
+                    "agents"
+                } else if meta.is_dir() {
+                    assert_eq!(meta.ino(), path.metadata().unwrap().ino());
+                    assert_eq!(wl::Launch::read(&path).unwrap().generation, 1);
+                    "directory"
+                } else {
+                    let tmp = path.join("launch.json.tmp");
+                    assert_eq!(meta.ino(), tmp.metadata().unwrap().ino());
+                    assert!(!path.join("launch.json").exists());
+                    let json: wl::Launch = serde_json::from_slice(&std::fs::read(tmp).unwrap()).unwrap();
+                    assert_eq!(json.generation, 1);
+                    "file"
+                };
+                lock(&syncs).push(point);
+                (point == stop).then(pipe)
+            })),
+            written: Some(Arc::new(move || {
+                assert_eq!(marked(), Some(true));
+                lock(&marks).push("marked");
+            })),
+            ..Default::default()
+        });
+        match rt.spawn(&l) {
+            Ok(child) => loop {
+                match h.next_report() {
+                    Event::ChildExited { child: exited, error: None, .. } => {
+                        assert_eq!(child, exited);
+                        lock(&steps).push("child");
+                        break;
+                    }
+                    Event::Look { .. } => {}
+                    e => panic!("unexpected report: {e:?}"),
+                }
+            },
+            Err(Fail::Failed(why)) if stop != "child" => {
+                let error = pipe().sync_all().unwrap_err();
+                assert!(why.contains("launch.json") && why.contains(&error.to_string()), "{why}");
+                assert!(!dir.join("sidecar.log").exists());
+            }
+            Err(e) => panic!("unexpected launch failure: {e}"),
+        }
+        assert_eq!(*lock(&steps), expected);
+        assert_eq!(rt.next_child.load(Ordering::SeqCst), if stop == "child" { 2 } else { 1 });
+        if stop == "file" {
+            assert!(!dir.join("launch.json").exists());
+        } else {
+            let text = std::fs::read_to_string(dir.join("launch.json")).unwrap();
+            assert!(!text.contains(l.agent_token.expose()) && !text.contains(l.sidecar_token.expose()));
+        }
+        drop(rt);
+        let (again, reports) = open();
+        let again = Box::leak(Box::new(again));
+        assert_eq!(again.record().unwrap().marked(&agent, 1).unwrap(), Some(stop == "child"));
+        again.start(l, &mut Vec::new());
+        let report = reports.next_report();
+        assert!(matches!(&report, Event::Swept(s) if s.superseded && s.failed.is_none()), "{report:?}");
+        assert_eq!(again.next_child.load(Ordering::SeqCst), 1);
+        again.release_record();
+    }
+
+    #[test]
+    fn launch_durable_before_mark() {
+        check_launch("child", &["file", "directory", "agents", "marked", "child"]);
+    }
+
+    #[test]
+    fn launch_durable_before_mark_file_error() {
+        check_launch("file", &["file"]);
+    }
+
+    #[test]
+    fn launch_durable_before_mark_directory_error() {
+        check_launch("directory", &["file", "directory"]);
+    }
+
+    #[test]
+    fn launch_durable_before_mark_agents_error() {
+        check_launch("agents", &["file", "directory", "agents"]);
     }
 
     /// No child is given out unless the thread that sees its exit exists (P2-7).
