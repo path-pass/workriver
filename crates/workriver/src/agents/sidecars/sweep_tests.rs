@@ -1064,3 +1064,51 @@ fn the_harness_gets_the_full_grace_after_term_returns() {
     look();
     assert_eq!(table.sends_to(id.pid), [libc::SIGTERM, libc::SIGKILL]);
 }
+
+#[test]
+fn process_target_rechecks_the_listed_identity_before_signalling() {
+    for change in ["pid","boot","start","marker","agent","tag","fence","none"] {
+        let data = tempfile::tempdir().unwrap();
+        let table = Scripted::new(BOOT);
+        let (rt,_h) = rig(data.path(),&table);
+        let agent = AgentId::new();
+        launched(&rt,&agent,1);
+        let tag = if change == "tag" { "other" } else { "test" };
+        let marker = format!("{agent}/1/{tag}");
+        table.add(77,1,77,77,123,Some(&[(wl::MARKER,&marker)]));
+        let mut e = leftover(&agent,77,123,1,1);
+        match change {
+            "pid" => e.pid += 1,
+            "boot" => e.boot.push('x'),
+            "start" => e.start += 1,
+            "marker" => e.found = Found::Marker(format!("{}={agent}/1/other",wl::MARKER)),
+            "agent" => e.agent = AgentId::new(),
+            "tag" => e.found = Found::Marker(format!("{}={marker}",wl::MARKER)),
+            "fence" => e.fence = None,
+            _ => {}
+        }
+        run(&rt,&ActionId("order:test".into()),&SweepTarget::Processes(vec![e]));
+        let sent = table.sends_to(77);
+        assert_eq!(!sent.is_empty(),change=="none","{change}: {sent:?}");
+    }
+}
+
+#[test]
+fn read_the_right_machine_never_lists_a_linked_directory() {
+    for parent in [false, true] {
+        let data = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let (rt, _h) = rig(data.path(), &Scripted::new(BOOT));
+        let agents = data.path().join("agents");
+        let id = AgentId::new();
+        if parent {
+            std::fs::create_dir(other.path().join(id.as_str())).unwrap();
+            std::os::unix::fs::symlink(other.path(), &agents).unwrap();
+        } else {
+            std::fs::create_dir_all(&agents).unwrap();
+            std::os::unix::fs::symlink(other.path(), rt.dir(&id)).unwrap();
+        }
+        assert!(rt.processes().is_err(), "linked parent: {parent}");
+        assert!(!rt.dir(&id).join("lock").exists());
+    }
+}

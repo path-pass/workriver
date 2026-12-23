@@ -168,7 +168,7 @@ mod tests {
         let (late, early) = (InputId::parse("0193a000-0000-7000-8000-0000000000ff").unwrap(), InputId::parse("0193a000-0000-7000-8000-000000000001").unwrap());
         let task = TaskId::parse("0193a000-0000-7000-8000-0000000000aa").unwrap();
         let machine = MachineId::parse("0193a000-0000-7000-8000-0000000000bb").unwrap();
-        let listed = Listed { entry: Entry { pid: 7, start: 1, boot: "b".into(), found: Found::Record, agent: AgentId::new(), sidecar: false, fence: None, command: "codex".into() }, listed: ListedAs::Leftover };
+        let listed = Listed { machine: machine.clone(), entry: Entry { pid: 7, start: 1, boot: "b".into(), found: Found::Record, agent: AgentId::new(), sidecar: false, fence: None, command: "codex".into() }, listed: ListedAs::Leftover };
         for id in [&late, &early] {
             let gate = GateAnswer { id: id.clone(), task: task.clone(), verdict: Verdict::Pass, receipt: Ok(()) };
             let sweep = Sweep { id: id.clone(), machine: machine.clone(), processes: vec![listed.clone()], report: None };

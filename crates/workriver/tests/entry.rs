@@ -3541,7 +3541,7 @@ fn the_user_stops_and_closes_an_agent_on_the_teamlead_s_routes_and_reads_its_ord
 // --- a sweep (W30) and one input with its state (R24) ---
 
 fn entry_json(agent: &str, pid: u32) -> Value {
-    json!({"pid": pid, "start": 1_700_000_000u64, "boot": "boot-1", "found": {"marker": format!("WORKRIVER_AGENT=x-{pid}")}, "agent": agent, "sidecar": false, "fence": 1, "command": "codex", "listed": "leftover"})
+    json!({"machine": node::A, "pid": pid, "start": 1_700_000_000u64, "boot": "boot-1", "found": {"marker": format!("WORKRIVER_AGENT=x-{pid}")}, "agent": agent, "sidecar": false, "fence": 1, "command": "codex", "listed": "leftover"})
 }
 
 #[test]
@@ -3551,7 +3551,7 @@ fn a_sweep_is_the_user_s_alone_names_its_processes_whole_and_each_input_is_read_
     let machine = fx.w.here.me.as_str().to_string();
     let path = format!("/api/machines/{machine}/sweep");
     let one = entry_json(w, 4242);
-    let by_record = json!({"pid": 4243, "start": 1_700_000_001u64, "boot": "boot-1", "found": "record", "agent": w, "sidecar": false, "fence": 1, "command": "codex", "listed": "harness_left"});
+    let by_record = json!({"machine": machine, "pid": 4243, "start": 1_700_000_001u64, "boot": "boot-1", "found": "record", "agent": w, "sidecar": false, "fence": 1, "command": "codex", "listed": "harness_left"});
     let body = json!({"processes": [one, by_record]});
     refused_but(&fx, &s, &user, &path, &body, &["the user"], "W30");
     let rows = || store(&fx).query_row("SELECT count(*) FROM sweep", [], |r| r.get::<_, i64>(0)).unwrap();
@@ -4564,7 +4564,7 @@ fn an_output_file_that_is_a_link_or_a_pipe_is_unreadable_and_answered_at_once() 
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || tx.send(get(port, &path, &user)).unwrap());
         let r = rx.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| panic!("{what}: no answer"));
-        assert_eq!((r.status, r.code()), (503, "unavailable".to_string()), "{what}: {}", r.body);
+        assert_eq!((r.status, r.code()), (503, "machine.read_failed".to_string()), "{what}: {}", r.body);
     };
     symlink(&elsewhere, &file).unwrap();
     asked("a link");
@@ -4852,7 +4852,7 @@ fn processes_are_read_from_this_machine_by_r19_with_output_files_by_r13_and_open
         assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!(row)), "{who}: {}", r.body);
     }
     // A sweep not final: written as W30 writes it, read before any pass asks for it.
-    let order = json!([{"pid": 4245, "start": 1, "boot": "b", "found": "record", "agent": lead, "sidecar": false, "fence": 1, "command": "codex", "listed": "harness_left"}]);
+    let order = json!([{"machine":me, "pid": 4245, "start": 1, "boot": "b", "found": "record", "agent": lead, "sidecar": false, "fence": 1, "command": "codex", "listed": "harness_left"}]);
     let sweep = workriver::ids::InputId::new();
     store(&fx)
         .execute(
@@ -4908,7 +4908,7 @@ fn processes_are_read_from_this_machine_by_r19_with_output_files_by_r13_and_open
     let other = "0193a000-0000-7000-8000-0000000000fe";
     ok(post(s.port, "/api/machines", &user, &json!({"id": other, "name": "far"})));
     let r = get(s.port, &format!("/api/machines/{other}/processes"), &user);
-    assert_eq!((r.status, r.code().as_str(), r.json()["refused"]["params"]["machine"].clone()), (422, "machine.elsewhere", json!(other)), "{}", r.body);
+    assert_eq!((r.status, r.code().as_str(), r.json()["refused"]["params"]["machine"].clone()), (422, "machine.cut_off", json!(other)), "{}", r.body);
     assert_eq!(get(s.port, "/api/machines/0193a000-0000-7000-8000-0000000000ff/processes", &user).status, 404);
 }
 
@@ -5036,7 +5036,7 @@ fn this_machines_load_of_the_last_hour_is_the_users_and_a_managers() {
     }
     let other = "0193a000-0000-7000-8000-0000000000fe";
     ok(post(s.port, "/api/machines", &user, &json!({"id": other, "name": "far"})));
-    assert_eq!(get(s.port, &format!("/api/machines/{other}/load"), &user).code(), "machine.elsewhere");
+    assert_eq!(get(s.port, &format!("/api/machines/{other}/load"), &user).code(), "machine.cut_off");
 }
 
 // --- files (A5b) ---

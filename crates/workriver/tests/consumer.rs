@@ -1988,7 +1988,7 @@ fn every_report_a_sidecar_states_is_applied_to_the_store() {
 
 fn listed(t: &T, pid: u32) -> agents::Listed {
     let entry = agents::Entry { pid, start: 1_700_000_000, boot: "boot-1".into(), found: agents::Found::Marker(format!("WORKRIVER_AGENT=x-{pid}")), agent: t.x(), sidecar: false, fence: Some(1), command: "codex".into() };
-    agents::Listed { entry, listed: agents::ListedAs::Leftover }
+    agents::Listed { machine: t.k.w.n.me.clone(), entry, listed: agents::ListedAs::Leftover }
 }
 
 fn the_sweep(t: &T, id: &workriver::ids::InputId) -> workriver::inputs::Sweep {
@@ -2001,6 +2001,26 @@ fn the_sweep(t: &T, id: &workriver::ids::InputId) -> workriver::inputs::Sweep {
 
 fn swept(action: &agents::ActionId, outcome: Vec<(agents::Process, agents::ProcessOutcome)>, failed: Option<&str>) -> Event {
     Event::Swept(agents::Swept { of: None, action: action.clone(), outcome, incomplete: Vec::new(), superseded: false, failed: failed.map(str::to_string) })
+}
+
+#[test]
+fn process_target_reconnect_drops_old_waits_even_if_the_first_read_fails() {
+    let t = up();
+    let machine = t.k.w.here.me.clone();
+    let s = workriver::inputs::sweep(t.k.w.n.b, &t.k.w.user, &machine, vec![listed(&t, 4242)]).unwrap();
+    let order = workriver::inputs::order(&s.id);
+    t.sweeps.borrow_mut().clear();
+    t.tell(Event::Changed);
+    let _ = t.run_to(|e| matches!(e, Event::Swept(x) if x.action == order));
+    assert_eq!(t.sweeps.borrow().len(), 1);
+    let raw = t.k.w.n.raw();
+    raw.execute_batch("ALTER TABLE agent RENAME TO agent_away").unwrap();
+    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::LinkOpened { machine }, t.clock.get());
+    raw.execute_batch("ALTER TABLE agent_away RENAME TO agent").unwrap();
+    assert!(!h.failures.is_empty() && h.pass_again);
+    t.tell(Event::Changed);
+    let _ = t.run_to(|e| matches!(e, Event::Swept(x) if x.action == order));
+    assert_eq!(t.sweeps.borrow().len(), 2);
 }
 
 /// P1-1: a sweep is `accepted` when written and asked by the machine's pass under its order,

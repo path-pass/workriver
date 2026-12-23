@@ -5,6 +5,7 @@
 //! machine's load (R20).
 
 use std::sync::Arc;
+use crate::agents::reads::{self, Ask, Answer as ReadAnswer};
 use std::time::Instant;
 
 use axum::Router;
@@ -115,16 +116,16 @@ async fn output(State(e): State<Arc<Entry>>, called: Called, Path(agent): Path<S
         Ok(axum::Json(match read {
             Read::Page(from) => {
                 let rows = if raw {
-                    output::here(&a,p.me)?;
                     let latest = if file.is_none() { p.output.latest_file(&agent).map_err(workriver_unit::Fault::from)? } else { None };
-                    output::raw(p.data, &agent, &from, limit, file.or(latest.as_deref()))?
+                    let ask = Ask::Page { agent:agent.clone(), from, limit, file:file.map(str::to_owned).or(latest) };
+                    let ReadAnswer::Page { page } = p.agents.ask(output::owner(&a)?, ask, None)? else { return Err(reads::failed().into()) };
+                    page
                 } else {
                     p.output.page(&agent, &from, limit).map_err(workriver_unit::Fault::from)?
                 };
                 Output::Page(page(&rows, &of, p.output.stopped(&agent)))
             }
             Read::Row(seq) => {
-                output::here(&a,p.me)?;
                 let wanted = match (file,generation) {
                     (Some(f),Some(g)) => Some((f,g.parse::<u32>().ok().filter(|n| *n>0).ok_or_else(specify)?)),
                     (None,None) => None,
@@ -134,7 +135,9 @@ async fn output(State(e): State<Arc<Entry>>, called: Called, Path(agent): Path<S
                     p.output.sources(&agent,seq).map_err(workriver_unit::Fault::from)?
                 } else { vec![] };
                 if sources.len()>1 { return Err(specify()) }
-                let Some(item) = output::row(p.data, &agent, seq)? else {
+                let ask = Ask::Row { agent:agent.clone(), seq };
+                let ReadAnswer::Row { row } = p.agents.ask(output::owner(&a)?, ask, None)? else { return Err(reads::failed().into()) };
+                let Some(item) = row.filter(|(at,i)| at.seq == seq && i.seq() == seq) else {
                     if wanted.is_some() || !sources.is_empty() { return Err(output::unavailable().into()) }
                     return Err(Error::Missing(Why::new("output.no_row", format!("agent {agent}'s output has no row {seq}")).with("seq", &seq)).into())
                 };
@@ -195,7 +198,7 @@ async fn machine_processes(State(e): State<Arc<Entry>>, called: Called, Path(mac
 async fn load(State(e): State<Arc<Entry>>, called: Called, Path(machine): Path<String>) -> Answer<Load> {
     let machine = id(&machine, MachineId::parse, "machine id")?;
     blocking(move || {
-        let (samples, error) = views::machine::load(e.parts.b, &called.caller, e.parts.me, &machine, &e.load)?;
+        let (samples, error) = views::machine::load(&e.parts.agents, &called.caller, &machine, &e.load)?;
         Ok(axum::Json(Load { step_seconds: crate::metrics::STEP.as_secs(), samples, error }))
     })
     .await

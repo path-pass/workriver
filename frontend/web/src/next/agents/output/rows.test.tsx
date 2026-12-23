@@ -6,8 +6,11 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import '@/i18n'
 import '@/i18n/next'
+import i18n from 'i18next'
 import MarkdownView from '@/content/Markdown'
 import type { OutputItem } from '../../api/wire'
+import { Refused } from '../../api/client'
+import { outputRow } from '../../api/calls'
 import type { OutputKind } from '../../api/harness'
 import { blockId, blocks, promptMessage } from './blocks'
 import { BlockRow } from './Rows'
@@ -30,7 +33,7 @@ vi.mock('react-markdown', async () => {
 
 // A row's own frame, read when asked: each row's its own.
 vi.mock('../../api/calls', () => ({
-  outputRow: async (_agent: string, seq: number) => ({ seq, generation: 1, turn: 2, kind: 'tool', at: 'x', body: {}, raw: `frame of ${seq}` }),
+  outputRow: vi.fn(async (_agent: string, seq: number) => ({ file: 'a', seq, generation: 1, turn: 2, kind: 'tool', at: 'x', body: {}, raw: `frame of ${seq}` })),
 }))
 
 let n = 0
@@ -183,7 +186,8 @@ describe('the harness text drawn as text', () => {
     const at = document.createElement('div')
     const r = createRoot(at)
     act(() => r.render(<Prose text="**x**" />))
-    await vi.waitFor(() => expect(at.querySelector('.md strong')).not.toBeNull(), { timeout: 30_000 })
+    await act(async () => { await vi.dynamicImportSettled() })
+    expect(at.querySelector('.md strong')).not.toBeNull()
     act(() => r.unmount())
   })
   beforeEach(() => {
@@ -558,6 +562,25 @@ describe('the harness text drawn as text', () => {
     draw([row('tool', codex.command('call_1', 'started')), row('turn', { phase: 'ended', how: 'interrupted' })])
     expect(host.textContent).not.toContain('running')
     expect(host.textContent).toContain('its end was not reported')
+  })
+
+  it.each([
+    ['en', 'The machine is cut off.', 'The machine could not complete the read.', 'no frame of its own'],
+    ['zh-CN', '机器已断线。', '机器读取失败。', '没有自己的帧'],
+    ['ja', 'マシンが切断されています。', 'マシンでの読み取りに失敗しました。', '固有のフレームなし'],
+  ])('a raw frame distinguishes a cut, failure and empty answer (%s)', async (lang, cut, failed, none) => {
+    const previous = i18n.language
+    try {
+      await i18n.changeLanguage(lang)
+      const refuse = (code: string) => new Refused(code === 'machine.read_failed' ? 503 : 422, { kind: code === 'machine.read_failed' ? 'unavailable' : 'invalid', code, params: { machine: 'far' }, message: 'unused' })
+      const rows = ['a', 'b', 'c'].map(id => row('tool', codex.command(id, 'started')))
+      vi.mocked(outputRow).mockRejectedValueOnce(refuse('machine.cut_off')).mockRejectedValueOnce(refuse('machine.read_failed')).mockResolvedValueOnce(rows[2])
+      draw(rows)
+      for (const button of host.querySelectorAll<HTMLButtonElement>('[data-raw-ask]')) await act(async () => button.click())
+      expect([...host.querySelectorAll('[data-raw]')].map(r => r.textContent)).toEqual([cut, failed, none])
+    } finally {
+      await act(async () => void (await i18n.changeLanguage(previous)))
+    }
   })
 
   it("a frame shown is its row's: a tool completed meanwhile offers its own", async () => {

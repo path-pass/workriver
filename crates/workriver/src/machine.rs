@@ -18,6 +18,8 @@ mod command;
 
 pub struct Machine {
     output: output::Output,
+    pub(crate) load: Arc<crate::metrics::Load>,
+    pub(crate) data: PathBuf,
     commands: Mutex<command::Commands>,
     pub(crate) id: MachineId,
     pub(crate) socket: PathBuf,
@@ -27,6 +29,7 @@ pub struct Machine {
     #[cfg(feature = "stand-in")]
     pub checking: std::sync::OnceLock<Arc<dyn Fn(Option<u16>) + Send + Sync>>,
     orders: std::sync::OnceLock<mpsc::Sender<MachineOrder>>,
+    selections: Mutex<HashMap<String,String>>,
     looks: Mutex<HashMap<AgentId, (u32, bool)>>,
     listener: std::net::TcpListener,
     remaining: Vec<(AgentId, Option<u32>)>,
@@ -66,16 +69,29 @@ impl Machine {
         sidecars.set_port(listener.local_addr()?.port());
         let sidecars = Box::leak(Box::new(sidecars));
         Ok(Arc::new(Self {
-            output: Default::default(),
+            output: Default::default(), load: Arc::default(), data,
             commands: Mutex::new(command::Commands::new(last)),
             id, socket, link: watch::channel(None).0, queue, sidecars,
             #[cfg(feature = "stand-in")]
             checking: Default::default(),
-            orders: Default::default(), looks: Mutex::default(), listener, remaining, _lock: lock,
+            selections: Default::default(), orders: Default::default(), looks: Mutex::default(), listener, remaining, _lock: lock,
         }))
     }
 
+    /// On redispatch the same durable action answers the current request.
+    pub(crate) async fn selected(&self, request: String, order: MachineOrder) -> anyhow::Result<()> {
+        let MachineOrder::Sweep(action, crate::agents::SweepTarget::Processes(_), machine) = &order else {
+            anyhow::bail!("expected a process selection")
+        };
+        anyhow::ensure!(machine == self.id.as_str(), "a selection for another machine");
+        self.selections.lock().unwrap().insert(action.0.clone(), request);
+        self.submit(order).await
+    }
+
     pub(crate) async fn submit(&self, order: MachineOrder) -> anyhow::Result<()> {
+        if let MachineOrder::Sweep(_, _, machine) = &order {
+            anyhow::ensure!(machine == self.id.as_str(), "a sweep for another machine");
+        }
         self.orders.get().expect("the order worker starts before opening").send(order).await
             .map_err(|_| anyhow::anyhow!("machine orders ended"))
     }
@@ -176,6 +192,10 @@ impl Machine {
                         }
                         Event::Report { agent, generation, report: Report::Killed(result, not_started) } =>
                             Outcome::End { agent, generation, result, not_started },
+                        Event::Swept(swept) if swept.action.0.starts_with("order:") => {
+                            let Some(request) = self.selections.lock().unwrap().remove(&swept.action.0) else { continue };
+                            Outcome::Selected { request, swept }
+                        }
                         Event::Swept(s) => Outcome::Sweep(s),
                         _ => unreachable!("only machine reports reach this queue"),
                     };
@@ -184,7 +204,7 @@ impl Machine {
                     runtime.spawn(async move {
                         #[cfg(feature = "stand-in")]
                         let action = match &result {
-                            Outcome::Sweep(s) => s.action.clone(),
+                            Outcome::Sweep(s) | Outcome::Selected { swept:s, .. } => s.action.clone(),
                             Outcome::Start { agent, generation, .. } => ActionId::launch(agent, *generation),
                             Outcome::End { agent, generation, .. } => ActionId(format!("end:{agent}/{generation}")),
                         };
@@ -227,6 +247,7 @@ impl Machine {
         let client = Client::new(self.id.clone(), record);
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
         let machine = self.clone();
+        runtime.spawn(crate::metrics::sample(self.load.clone()));
         let (send, mut orders) = mpsc::channel(256);
         self.orders.set(send).expect("one order worker");
         std::thread::Builder::new().name("machine-orders".into()).spawn(move || {
@@ -256,23 +277,45 @@ mod tests {
     use crate::agents::SweepTarget;
     use crate::ids::Fresh;
 
-    #[test]
-    fn an_order_panic_ends_the_link_and_leaves_the_worker_for_the_next_order() {
-        let root = tempfile::tempdir().unwrap();
+    fn machine(root: &tempfile::TempDir) -> Arc<Machine> {
         let data = crate::node::data_dir(&root.path().join("machine")).unwrap();
         let settings = sidecars::Settings {
             data: data.path().to_owned(), command: vec![], port: 0,
             path: String::new(), tag: "test".into(), bounds: sidecars::Bounds::default(),
         };
         let lock = crate::node::machine_lock(&data).unwrap();
-        let m = Machine::new(MachineId::parse(&workriver_unit::new_id()).unwrap(), root.path().join("api.sock"), settings, lock).unwrap();
+        Machine::new(MachineId::parse(&workriver_unit::new_id()).unwrap(), root.path().join("api.sock"), settings, lock).unwrap()
+    }
+
+    #[tokio::test]
+    async fn process_target_rejects_another_machines_order_before_the_worker() {
+        let root = tempfile::tempdir().unwrap();
+        let m = machine(&root);
+        let (tx, mut worker) = mpsc::channel(2);
+        assert!(m.orders.set(tx).is_ok());
+        let other = workriver_unit::new_id();
+        let sweep = |id: &str| MachineOrder::Sweep(ActionId("order:x".into()), SweepTarget::Processes(vec![]), id.into());
+
+        assert!(m.selected("r".into(), sweep(&other)).await.is_err());
+        assert!(m.selections.lock().unwrap().is_empty());
+        assert!(m.submit(sweep(&other)).await.is_err());
+        assert!(matches!(worker.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
+
+        m.selected("r".into(), sweep(m.id.as_str())).await.unwrap();
+        assert!(matches!(worker.try_recv(), Ok(MachineOrder::Sweep(_, _, id)) if id == m.id.as_str()));
+    }
+
+    #[test]
+    fn an_order_panic_ends_the_link_and_leaves_the_worker_for_the_next_order() {
+        let root = tempfile::tempdir().unwrap();
+        let m = machine(&root);
         let first = m.connected();
         let id = ActionId(format!("order:{}", workriver_unit::new_id()));
         m.sidecars.gate(sidecars::Gates {
             sweep_at: Some(Arc::new(|at, _| assert_ne!(at, "guarded", "order panic"))),
             ..Default::default()
         });
-        m.order(MachineOrder::Sweep(id.clone(), SweepTarget::Processes(vec![])));
+        m.order(MachineOrder::Sweep(id.clone(), SweepTarget::Processes(vec![]), m.id.to_string()));
         assert!(first.is_closed());
         assert!(matches!(m.queue.next_report(), Event::Swept(s) if s.action == id && s.failed.is_some()));
         let _second = m.connected();

@@ -13,6 +13,7 @@ pub use commands::post_files_reply;
 pub mod day;
 pub mod cost;
 mod output;
+pub mod reads;
 pub use output::{batch_failure, interrupted_start, ended, raw_source, approval_from_earlier_start, approval_output, empty_output, output_without_identity, opening_output, output_boundary, output_pages, retry_output, live_rows, stopped_machine, turns, unreadable_output};
 pub use local::machine_service;
 
@@ -1454,7 +1455,7 @@ pub fn older() {
     let recorded = || c.b().read(|v| workriver::projects::machine(c.b(), v, &c.n.me)).unwrap().unwrap().service_start.unwrap();
     // An order can already be on its way to the sending thread at the pause.
     // A read on the same queue must get through, with no sweep before it.
-    server.order(agents::MachineOrder::Sweep(agents::ActionId(new_id()), agents::SweepTarget::Processes(Vec::new())));
+    server.order(agents::MachineOrder::Sweep(agents::ActionId(new_id()), agents::SweepTarget::Processes(Vec::new()), c.n.me.to_string()));
     std::thread::scope(|scope| {
         let read = scope.spawn(|| server.processes());
         let frame = down(&c, "processes request", End::Input, &mut here);
@@ -1514,7 +1515,7 @@ fn user_sweep(c: &Case) -> workriver::inputs::Sweep {
         pid: 999_999, start: 1, boot: "not this boot".into(), found: agents::Found::Marker("WORKRIVER_AGENT=none".into()),
         agent: c.names.lead.clone(), sidecar: false, fence: None, command: "none".into(),
     };
-    let listed = agents::Listed { entry, listed: agents::ListedAs::Leftover };
+    let listed = agents::Listed { machine: c.n.me.clone(), entry, listed: agents::ListedAs::Leftover };
     workriver::inputs::sweep(c.b(), user, &c.n.me, vec![listed]).unwrap()
 }
 
@@ -1528,9 +1529,9 @@ fn sweep_report(first: Refusal) {
     let sweep = user_sweep(&c);
     let order = inputs::order(&sweep.id);
     let frame = down(&c, "sweep order", End::Input, &mut ws);
-    assert_eq!(frame["Order"]["Sweep"][0], json!(order));
+    assert_eq!(frame["Selected"]["order"]["Sweep"][0], json!(order));
     let report = agents::Swept { action: order, of: None, outcome: vec![], incomplete: vec![], superseded: false, failed: None };
-    let send = |machine: &str, table: &str| post(&c, "outcome", machine, table, json!({"Sweep":report}));
+    let send = |machine: &str, table: &str| post(&c, "outcome", machine, table, json!({"Selected":{"request":frame["Selected"]["request"],"swept":report}}));
     let receipt = || match c.b().read(|v| inputs::show_input(c.b(), v, user, &sweep.id)).unwrap() {
         InputView::Sweep(s) => s,
         _ => panic!("expected a sweep"),
@@ -1560,7 +1561,7 @@ pub fn processes_other_table() {
         let frame = down(&c, "processes request", End::Input, &mut ws);
         let request = frame["Processes"]["request"].as_str().unwrap();
         let seen = agents::Seen { boot: new_id(), procs: vec![], dirs: vec![], incomplete: vec![], owners: vec![] };
-        let answer = |table: &str| post(&c, "processes", node::A, table, json!({"request":request,"result":{"Ok":seen}}));
+        let answer = |table: &str| post(&c, "processes", node::A, table, json!({"request":request,"result":{"Ok":{"Processes":seen}}}));
         assert!(answer(&new_id()).starts_with("HTTP/1.1 401"));
         assert!(answer(&table).starts_with("HTTP/1.1 200"));
         drop(ws);
@@ -1653,7 +1654,7 @@ fn confirmation(run: &mut Run, root: &Path, port: u16, point: &str, cut: Option<
     let message: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let result = &message[point];
     let (action, execution, expected) = if point == "Sweep" {
-        let swept: agents::Swept = serde_json::from_value(result.clone()).unwrap();
+        let swept: agents::Swept = serde_json::from_value(message["Selected"]["swept"].clone()).unwrap();
         assert_eq!(swept.as_close().unverifiable[0].pid, 999_999);
         let id = swept.action.0.strip_prefix("order:").unwrap();
         let progress: String = ro(&data).query_row("SELECT progress FROM sweep WHERE id=?1", [id], |r| r.get(0)).unwrap();
@@ -1753,7 +1754,7 @@ fn confirmation(run: &mut Run, root: &Path, port: u16, point: &str, cut: Option<
 }
 
 /// Either the first post fails, or it succeeds but its confirmation is lost.
-pub fn processes_retry(lost: bool) {
+pub fn processes_retry(status: u16) {
     let (c, server) = api();
     use std::io::{BufRead, BufReader};
     use tokio_tungstenite::tungstenite::{accept, Message};
@@ -1807,18 +1808,26 @@ pub fn processes_retry(lost: bool) {
             assert!(response.starts_with("HTTP/1.1 200"), "{response}");
             response
         };
-        if lost {
+        if status == 200 {
             drop(accept());
         } else {
-            write!(first, "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n").unwrap();
+            write!(first, "HTTP/1.1 {status} Refused\r\nContent-Length: 0\r\n\r\n").unwrap();
         }
         drop(first);
         let (mut again, repeated) = answer(&mut machine);
-        assert_eq!(repeated, body);
-        again.write_all(accept().as_bytes()).unwrap();
+        let reply = post(&c, "processes", node::A, table, repeated.clone());
+        again.write_all(reply.as_bytes()).unwrap();
         drop(again);
         c.until("the process list returned", End::Input, || read.is_finished().then_some(()));
-        assert_eq!(json!(read.join().unwrap()), body["result"]);
+        let result = read.join().unwrap();
+        if status == 413 {
+            assert_eq!(repeated["request"], request);
+            assert_eq!(repeated["result"]["Err"], "too large to send");
+            assert!(result.is_err());
+        } else {
+            assert_eq!(repeated, body);
+            assert_eq!(body["result"], json!({"Ok":{"Processes":result.unwrap()}}));
+        }
         Fixture.until("the machine finished posting the answer", End::Input, || {
             machine.check();
             (fs::read_to_string(root.join("processes-confirmed")).ok().as_deref() == Some(request)).then_some(())

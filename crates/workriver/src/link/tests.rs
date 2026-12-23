@@ -23,15 +23,15 @@ fn take_lock(given: &std::path::Path) -> anyhow::Result<fs::File> {
 #[test]
 fn a_process_answer_adds_attributed_failures_to_the_old_frame() {
     use serde_json::json;
-    let mut frame = json!({"request": new_id(), "result": {"Ok": {
+    let mut frame = json!({"request": new_id(), "result": {"Ok": {"Processes": {
         "boot": "b", "procs": [], "dirs": [], "incomplete": ["unknown"]
-    }}});
+    }}}});
     let old: wire::Processes = serde_json::from_value(frame.clone()).unwrap();
-    frame["result"]["Ok"]["owners"] = json!([]);
+    frame["result"]["Ok"]["Processes"]["owners"] = json!([]);
     assert_eq!(serde_json::to_value(old).unwrap(), frame);
 
-    frame["result"]["Ok"]["incomplete"] = json!(["unknown", "lock held"]);
-    frame["result"]["Ok"]["owners"] = json!([null, new_id()]);
+    frame["result"]["Ok"]["Processes"]["incomplete"] = json!(["unknown", "lock held"]);
+    frame["result"]["Ok"]["Processes"]["owners"] = json!([null, new_id()]);
     let new: wire::Processes = serde_json::from_value(frame.clone()).unwrap();
     assert_eq!(serde_json::to_value(new).unwrap(), frame);
 }
@@ -1132,4 +1132,24 @@ async fn a_post_body_can_outlive_the_report_deadline() {
         assert_eq!(bytes[4..], body);
     };
     tokio::try_join!(send, async { receive.await; Ok(()) }).unwrap();
+}
+
+#[test]
+fn read_the_right_machine_limits_the_encoded_snapshot_even_with_escaping() {
+    use crate::agents::{Seen,reads::Answer};
+    use workriver_sidecar::host::FRAME;
+    let mut snapshot = wire::Processes {
+        request: new_id(),
+        result: Ok(Answer::Processes(Seen { boot: "boot".into(), procs: vec![], dirs: vec![],
+            incomplete: vec!["字\n".into()], owners: vec![None] })),
+    };
+    let fill = FRAME - serde_json::to_vec(&snapshot).unwrap().len();
+    let Ok(Answer::Processes(seen)) = &mut snapshot.result else { unreachable!() };
+    seen.incomplete[0].push_str(&"a".repeat(fill));
+    assert_eq!(snapshot.encode().len(), FRAME);
+    let Ok(Answer::Processes(seen)) = &mut snapshot.result else { unreachable!() };
+    seen.incomplete[0].push('x');
+    let failure: wire::Processes = serde_json::from_slice(&snapshot.encode()).unwrap();
+    assert_eq!(failure.request, snapshot.request);
+    assert_eq!(failure.result.err().as_deref(), Some("too large to send"));
 }

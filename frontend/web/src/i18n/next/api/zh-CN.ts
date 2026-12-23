@@ -64,7 +64,10 @@ const zhCN: OneForm<typeof en> = {
     rank_out_of_range: '那个位置超出了列表能排到的最远处。',
     projects_machine_registered: '这个 id 登记过机器；机器重新加入要用新的 id。',
     projects_machine_here: '这是 workriver 正在运行的机器，不能移除。',
-    machine_elsewhere: '那台机器上的内容要在它自己那里读取，而它不是本机。',
+    inputs_wrong_machine: '请选择在这台机器上列出的进程。',
+    machine_cut_off: '机器已断线。',
+    machine_read_too_large: '机器读取失败，答复太大，无法发送。',
+    machine_read_failed: '机器读取失败。',
     http_bad_body: '请求无法理解。',
   },
 }

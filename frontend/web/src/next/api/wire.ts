@@ -484,7 +484,7 @@ export type Listed = { pid: number, start: number, boot: string, found: Found, a
  * Named always, `null` when it could not be read: a missing one is not an entry whole
  * (serde takes a missing `Option` for `None` unless it is read by a function of its own).
  */
-fence: number | null, command: string, listed: ListedAs, };
+fence: number | null, command: string, listed: ListedAs, machine: string, };
 
 /**
  * As what an entry is listed (sidecar.md 6.3): the page's grouping, never what a sweep does.

@@ -68,3 +68,31 @@ async fn a_reading_that_panics_or_does_not_answer_is_said() {
     assert_eq!(hangs.samples().0.len(), 1, "its answer, when it comes, is kept");
     run.abort();
 }
+
+#[tokio::test(start_paused = true)]
+async fn visible_load_one_sample_each_tick_per_machine() {
+    assert_eq!(STEP, Duration::from_secs(5));
+    assert_eq!(KEEP, 720);
+    let a = Arc::new(Load::default());
+    let b = Arc::new(Load::default());
+    let first = tokio::spawn(every(a.clone(), STEP, |n:Option<u32>| {
+        let n = n.unwrap_or(0) + 1;
+        (Some(n), Ok(Reading { mem_used:n as u64, ..reading(None) }))
+    }));
+    let second = tokio::spawn(every(b.clone(), STEP, |_:Option<()>| (None,Ok(reading(Some(25.0))))));
+    for i in 1..=KEEP+1 {
+        if i > 1 { tokio::time::advance(STEP).await; }
+        // Yield to the blocking readers without advancing the injected clock.
+        let by = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            let got = a.kept().samples.back().map(|s| s.mem_used);
+            if got == Some(i as u64) && b.kept().samples.len() == KEEP.min(i) { break }
+            assert!(std::time::Instant::now() < by, "sample {i}, last was {got:?}");
+            tokio::task::yield_now().await;
+        }
+    }
+    assert!(b.samples().0.iter().all(|s| s.cpu == Some(25.0)));
+    assert_eq!(a.samples().0.iter().map(|s| s.mem_used).collect::<Vec<_>>(), (2..=721).collect::<Vec<_>>());
+    first.abort();
+    second.abort();
+}

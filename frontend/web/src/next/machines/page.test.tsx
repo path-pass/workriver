@@ -34,11 +34,13 @@ vi.mock('../api/calls', () => ({
     return svc.processes
   },
   addMachine: async ({ id, name }: { id: string; name: string }) => ({ machine: { id, name } }),
-  load: async (): Promise<Load> => ({
+  sweep: vi.fn(async () => ({ sweep: { id: 's1' } })),
+  sweepState: () => new Promise(() => {}),
+  load: vi.fn(async (): Promise<Load> => ({
     step_seconds: 5,
     samples: [{ at: 1, cpu: 3, mem_used: GiB, mem_total: 2 * GiB, swap_used: 0, swap_total: 0, disks: [{ path: `/home/${RLO}x`, free: GiB, total: 2 * GiB }] }],
     error: `cannot ${RLO}read`,
-  }),
+  })),
 }))
 vi.mock('../app/route', () => ({ go: () => {} }))
 
@@ -51,7 +53,7 @@ const here: Machine = {
   harnesses: [harness({ version: `0.1 ${RLO}beta`, path: `/opt/${RLO}codex` }), harness({ harness: 'claude', check_summary: `exit ${RLO}1`, check_result: 'failed' })],
 }
 const far: Machine = { id: 'far', version: null, connected: false, ever_connected: false, heard_at_ms: 1700000000000, name: `far ${RLO}away`, state: 'active', sign_in: [], harnesses: [] }
-const proc = (pid: number, agent: string): Listed => ({ pid, start: 1_700_000_000_000_000, boot: 'b', found: { marker: `${agent}:1` }, agent, sidecar: false, fence: 1, command: `cmd ${pid}`, listed: 'generation' })
+const proc = (pid: number, agent: string): Listed => ({ machine: 'here', pid, start: 1_700_000_000_000_000, boot: 'b', found: { marker: `${agent}:1` }, agent, sidecar: false, fence: 1, command: `cmd ${pid}`, listed: 'generation' })
 const processes = (over: Partial<MachineProcesses> = {}): MachineProcesses => ({
   items: [proc(1, 'a1'), proc(2, 'a2')],
   complete: true,
@@ -156,14 +158,148 @@ it("warns of nothing while the service's total is not over 10 GiB, whatever the 
   expect(card('here').querySelector('[data-files] h3')!.textContent).toContain(`${bytes(GiB, 'en')} in all`)
 })
 
-it("says another machine's refusal in its own words, with try again", async () => {
-  svc.refuse = new Refused(422, { kind: 'invalid', code: 'machine.elsewhere', params: { machine: 'far' }, message: 'elsewhere' })
+it.each([
+  ['en', 'The machine is cut off.', 'The machine could not complete the read.', 'No reading yet.', 'none', 'The machine could not complete the read. The reply is too large to send.'],
+  ['zh-CN', '机器已断线。', '机器读取失败。', '还没有读数。', '无', '机器读取失败，答复太大，无法发送。'],
+  ['ja', 'マシンが切断されています。', 'マシンでの読み取りに失敗しました。', 'まだ読み取りがありません。', 'なし', 'マシンでの読み取りに失敗しました。応答が大きすぎて送信できません。'],
+])('visible_load distinguishes a remote cut, failed read and empty answer (%s)', async (lang, cut, failed, noLoad, none, large) => {
+  const { load } = await import('../api/calls')
+  const previous = i18n.language
+  try {
+    await i18n.changeLanguage(lang)
+    svc.details = { ever_connected: true }
+    const refusal = (code: string) => new Refused(code === 'machine.read_failed' ? 503 : 422, { kind: code === 'machine.read_failed' ? 'unavailable' : 'invalid', code, params: { machine: 'far' }, message: 'unused' })
+    const check = (words: string) => {
+      for (const section of ['[data-load]', '[data-machine-processes]'])
+        expect(card('far').querySelector(section + ' [data-failed]')?.textContent).toContain(words)
+      expect(card('far').querySelector('[data-group]')).toBeNull()
+    }
+    const retry = () => act(async () => {
+      for (const b of card('far').querySelectorAll<HTMLButtonElement>('[data-failed] button')) b.click()
+    })
+    svc.refuse = refusal('machine.cut_off')
+    vi.mocked(load).mockRejectedValueOnce(svc.refuse)
+    await show('far')
+    check(cut)
+    svc.refuse = refusal('machine.read_failed')
+    vi.mocked(load).mockRejectedValueOnce(svc.refuse)
+    await retry()
+    check(failed)
+    svc.refuse = refusal('machine.read_too_large')
+    vi.mocked(load).mockRejectedValueOnce(svc.refuse)
+    await retry()
+    check(large)
+    svc.refuse = null
+    svc.processes = processes({ items: [], files: [], total: 0 })
+    vi.mocked(load).mockResolvedValueOnce({ step_seconds: 5, samples: [], error: null })
+    await retry()
+    expect(card('far').querySelector('[data-load]')?.textContent).toContain(noLoad)
+    expect(card('far').querySelector('[data-group="agents"]')?.textContent).toContain(none)
+    expect(svc.processReads).toBe(4)
+  } finally {
+    await act(async () => void (await i18n.changeLanguage(previous)))
+  }
+})
+
+it('visible_load defers a hidden open and never polls the process list', async () => {
+  const { load } = await import('../api/calls')
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+  vi.useFakeTimers()
+  vi.mocked(load).mockClear()
+  try {
+    await show()
+    expect(svc.processReads).toBe(0)
+    expect(load).not.toHaveBeenCalled()
+    visibility.mockReturnValue('visible')
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(svc.processReads).toBe(1)
+    expect(load).toHaveBeenCalledExactlyOnceWith('here')
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+    expect(load).toHaveBeenCalledTimes(3)
+    expect(svc.processReads).toBe(1)
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-read-again]')!.click())
+    expect(svc.processReads).toBe(2)
+  } finally {
+    vi.useRealTimers()
+    visibility.mockRestore()
+  }
+})
+
+it('visible_load replaces readings and picks when an open machine disconnects and reconnects', async () => {
+  const { load } = await import('../api/calls')
+  vi.mocked(load).mockClear()
+  svc.details = { connected: true, ever_connected: true }
+  svc.processes = processes({ items: [{ ...proc(5, 'a1'), machine: 'far' }] })
   await show('far')
-  const failed = card('far').querySelector('[data-machine-processes] [data-failed]')!
-  expect(failed).not.toBeNull()
-  const read = svc.processReads
-  await act(async () => failed.querySelector('button')!.click())
-  expect(svc.processReads).toBe(read + 1)
+  const c = card('far')
+  await act(async () => c.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())
+  expect(c.querySelector('[data-act="sweep"]')).not.toBeNull()
+  expect(c.querySelector('[data-files]')).not.toBeNull()
+  expect(c.querySelector('[data-load-now]')).not.toBeNull()
+  svc.details.connected = false
+  svc.refuse = new Refused(422, { kind: 'invalid', code: 'machine.cut_off', params: { machine: 'far' }, message: 'unused' })
+  vi.mocked(load).mockRejectedValueOnce(svc.refuse)
+  await show('far')
+  expect(c.querySelector('[data-group], [data-files], [data-act="sweep"], [data-load-now]')).toBeNull()
+  for (const section of ['[data-load]', '[data-machine-processes]'])
+    expect(c.querySelector(section + ' [data-failed]')?.textContent).toContain('The machine is cut off.')
+  svc.details.connected = true
+  svc.refuse = null
+  await show('far')
+  expect(c.querySelector('[data-load-now]')).not.toBeNull()
+  expect(c.querySelector('[data-files]')).not.toBeNull()
+  expect(c.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(false)
+  // An unrelated notice leaves both reads alone.
+  svc.details.version = '2.0'
+  await show('far')
+  expect(svc.processReads).toBe(3)
+  expect(load).toHaveBeenCalledTimes(3)
+})
+
+it('process_target drops the selection when pid and start recur after reboot', async () => {
+  const p = proc(5, 'a1')
+  svc.processes = processes({ items: [p] })
+  await show()
+  await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())
+  expect(host.querySelector('[data-act="sweep"]')).not.toBeNull()
+  svc.processes = processes({ items: [{ ...p, boot: 'next' }] })
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-read-again]')!.click())
+  expect(host.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(false)
+  expect(host.querySelector('[data-act="sweep"]')).toBeNull()
+})
+
+it('process_target never retargets a selected pid to another machine or start', async () => {
+  const { sweep } = await import('../api/calls')
+  const p = proc(5, 'a1')
+  svc.processes = processes({ items: [p] })
+  await show()
+  const click = (sel: string) => act(async () => host.querySelector<HTMLElement>(sel)!.click())
+  await click('input[type="checkbox"]')
+  expect(host.querySelector('[data-act="sweep"]')).not.toBeNull()
+  svc.processes = processes({ items: [{ ...p, start: p.start + 1 }] })
+  await click('[data-read-again]')
+  expect(host.querySelector('[data-act="sweep"]')).toBeNull()
+  await click('input[type="checkbox"]')
+  const remote = { ...p, machine: 'far', start: p.start + 1 }
+  svc.details = { connected: true, ever_connected: true }
+  svc.processes = processes({ items: [remote] })
+  await show('far')
+  expect(host.querySelector('[data-act="sweep"]')).toBeNull()
+  await click('input[type="checkbox"]')
+  await click('[data-act="sweep"]')
+  await act(async () => document.querySelector<HTMLButtonElement>('[role="dialog"] button[type="submit"]')!.click())
+  expect(sweep).toHaveBeenCalledExactlyOnceWith('far', [remote])
+})
+
+it('process_target rejects a list for another machine even if pid and start match', async () => {
+  const p = proc(5, 'a1')
+  svc.processes = processes({ items: [p] })
+  await show()
+  await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())
+  svc.processes = processes({ items: [{ ...p, machine: 'far' }] })
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-read-again]')!.click())
+  expect(host.querySelector('[data-act="sweep"]')).toBeNull()
+  expect(host.querySelector('[data-failed]')).not.toBeNull()
 })
 
 it("asks before removing with the machine's name as text, saying only what happens", async () => {

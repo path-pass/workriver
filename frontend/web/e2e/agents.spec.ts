@@ -590,7 +590,7 @@ processTest('the process buttons stay above the waiting row and in place as it c
 
 processTest('processes: read when the output opens and by "read again", each listed with its end; the end asked once with the list shown, swept, each with its word', async ({ page, d, started: { i, lead } }) => {
   // What the page was answered, read by read: the page draws that, whatever runs meanwhile.
-  type Listed = { pid: number; start: number }
+  type Listed = { machine: string; pid: number; start: number }
   const answer = () => page.waitForResponse(r => new URL(r.url()).pathname === `/api/agents/${lead.id}/processes`)
   const json = async (r: Promise<import('@playwright/test').Response>) => {
     const got = await r
@@ -614,8 +614,10 @@ processTest('processes: read when the output opens and by "read again", each lis
   await expect(dialog.locator('li')).toHaveCount(shown.length)
   const sent = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/sweep'))
   await dialog.getByRole('button', { name: 'End them' }).click()
-  const body = (await sent).postDataJSON() as { processes: Listed[] }
-  expect(body.processes.map(p => [p.pid, p.start])).toEqual(shown.map(p => [p.pid, p.start]))
+  const request = await sent
+  expect(shown.every(p => p.machine === lead.machine)).toBe(true)
+  expect(new URL(request.url()).pathname).toBe(`/api/machines/${lead.machine}/sweep`)
+  expect(request.postDataJSON()).toEqual({ processes: shown })
   await expect(dialog).toHaveCount(0)
   for (const p of shown) await expect(procs.locator(`li[data-pid="${p.pid}"] [data-said]`)).toHaveText(/^(ended|still running|could not be checked: not signalled)$/)
 })

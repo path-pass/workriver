@@ -22,7 +22,7 @@ use workriver_unit::Backend;
 use super::harnesses::{HarnessRequest, Candidate, Inspection, Program};
 use super::wire::{self, Down, Frame, Link, Opening, Outcome, Up};
 use crate::access::{self, Caller, Connection, Facts, Secret};
-use crate::agents::{ChildId, Conn, Event, Handle, MachineOrder, Report, Runtime, Seen};
+use crate::agents::{ChildId, Conn, Event, Handle, MachineOrder, Report, Runtime, Seen, reads::{self, Machines, Ask, Answer}};
 use crate::http::Accepted;
 use crate::ids::MachineId;
 use crate::node::Parts;
@@ -173,11 +173,15 @@ struct Check {
     shown: Option<Vec<Candidate>>,
 }
 
+// Each unanswered read holds a blocking thread until a reply or a cut.
+const MOST_READS: usize = 16;
+
 struct Bound {
     check: Option<Check>,
     opening: Arc<Opening>,
     sidecars: HashMap<u64, Sidecar>,
-    reads: HashMap<String, std::sync::mpsc::Sender<Result<Seen, String>>>,
+    selections: HashMap<String,String>,
+    reads: HashMap<String, std::sync::mpsc::Sender<Result<Answer, String>>>,
     down: mpsc::Sender<(Down, Option<OwnedSemaphorePermit>)>,
     // Replacing the binding drops the sender and wakes the old connection.
     end: Option<oneshot::Sender<()>>,
@@ -359,7 +363,7 @@ impl Server {
         // Each sidecar has its own buffer and room for an ordered end.
         let capacity = crate::agents::sidecars::Bounds::default().buffer + 1;
         let (down, frames) = mpsc::channel(crate::http::MOST_CONNECTIONS * capacity);
-        let new = Bound { check: None, opening: opening.clone(), sidecars: HashMap::new(), reads: HashMap::new(), down, end: Some(end) };
+        let new = Bound { check: None, opening: opening.clone(), sidecars: HashMap::new(), selections: HashMap::new(), reads: HashMap::new(), down, end: Some(end) };
         {
             let mut bound = self.bound.lock().unwrap();
             if let Some(old) = bound.insert(id.clone(), new) { self.lost(old) }
@@ -500,6 +504,20 @@ impl Server {
     /// drops this send. The next opening reads what is still owed.
     pub fn order(&self, order: MachineOrder) {
         let Some((parts, _)) = self.data.get() else { return };
+        // Only the user's itemised sweeps may leave the always-on machine.
+        // Their action survives a cut. Their request does not.
+        if let MachineOrder::Sweep(action, crate::agents::SweepTarget::Processes(_), machine) = &order {
+            let Ok(id) = MachineId::parse(machine) else { return };
+            let (tx, request) = {
+                let mut all = self.bound.lock().unwrap();
+                let Some(b) = all.get_mut(&id) else { return };
+                (b.down.clone(), b.selections.entry(action.0.clone()).or_insert_with(workriver_unit::new_id).clone())
+            };
+            if access::older(parts.b).is_none() {
+                drop(tx.blocking_send((Down::Selected { request, order }, None)));
+            }
+            return
+        }
         let Some(tx) = self.bound.lock().unwrap().get(parts.me).map(|b| b.down.clone()) else { return };
         // The order worker may have been held across a machine restart.
         // Pick the connection first: a later opening cannot take this send.
@@ -549,6 +567,31 @@ impl Server {
     }
 }
 
+impl Machines for Server {
+    fn connected(&self) -> Vec<MachineId> { self.connected().into_iter().collect() }
+
+    // Only the binding that sent this fresh request owns the sender.
+    // A cut drops it, including when the same service opens again.
+    fn ask(&self, machine: &MachineId, ask: Ask) -> Result<Answer, access::Error> {
+        let request = workriver_unit::new_id();
+        let (tx, rx) = std::sync::mpsc::channel();
+        {
+            let mut all = self.bound.lock().unwrap();
+            let b = all.get_mut(machine).ok_or_else(|| reads::away(machine))?;
+            if b.reads.len() >= MOST_READS { return Err(reads::failed()) }
+            b.down.try_send((Down::Processes { request: request.clone(), ask }, None)).map_err(|_| reads::failed())?;
+            b.reads.insert(request.clone(), tx);
+        }
+        match rx.recv().map_err(|_| reads::away(machine))? {
+            Ok(Answer::Missing { unavailable: true }) => Err(crate::agents::output::unavailable()),
+            Ok(answer) => Ok(answer),
+            Err(reason) if reason == wire::TOO_LARGE => Err(access::Error::Invalid(access::Why::new(
+                "machine.read_too_large", "The machine could not complete the read. The reply is too large to send."))),
+            Err(_) => Err(reads::failed()),
+        }
+    }
+}
+
 impl Runtime for Server {
     fn order(&'static self, order: MachineOrder, _: &mut Vec<Event>) {
         #[cfg(feature = "stand-in")]
@@ -556,20 +599,14 @@ impl Runtime for Server {
         self.order(order);
     }
 
-    /// R19 is checked by the view before this read. The senders belong
-    /// to the binding: losing it fails all outstanding reads at once.
+    fn machines(&self) -> Option<&dyn Machines> { Some(self) }
+
     fn processes(&self) -> Result<Seen, String> {
-        let missing = || "the machine is cut off".to_string();
-        let (parts, _) = self.data.get().ok_or_else(missing)?;
-        let request = workriver_unit::new_id();
-        let (tx, rx) = std::sync::mpsc::channel();
-        {
-            let mut all = self.bound.lock().unwrap();
-            let b = all.get_mut(parts.me).ok_or_else(missing)?;
-            b.down.try_send((Down::Processes { request: request.clone() }, None)).map_err(|_| "cannot send the process read")?;
-            b.reads.insert(request, tx);
+        let (parts, _) = self.data.get().ok_or("the machine is cut off")?;
+        match self.ask(parts.me, Ask::Processes).map_err(|e| e.to_string())? {
+            Answer::Processes(seen) => Ok(seen),
+            _ => Err("invalid process answer".into()),
         }
-        rx.recv().map_err(|_| missing())?
     }
 
     fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
@@ -793,8 +830,17 @@ async fn outcome(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Js
     use StatusCode as S;
     let Some((parts, queue)) = server.data.get() else { return S::SERVICE_UNAVAILABLE.into_response() };
     let Some(table) = header(&headers, "x-workriver-command-table").map(str::to_owned) else { return S::BAD_REQUEST.into_response() };
-    if header(&headers, wire::MACHINE) != Some(parts.me.as_str()) { return S::UNAUTHORIZED.into_response() }
+    let Some(machine) = header(&headers, wire::MACHINE).and_then(|s| MachineId::parse(s).ok()) else { return S::UNAUTHORIZED.into_response() };
+    let selected = match &answer {
+        Outcome::Selected { request, swept } if swept.of.is_none() && swept.action.0.starts_with("order:") =>
+            Some((swept.action.0.clone(), request.clone())),
+        Outcome::Selected { .. } => return S::UNAUTHORIZED.into_response(),
+        Outcome::Sweep(s) if s.action.0.starts_with("order:") => return S::UNAUTHORIZED.into_response(),
+        _ if &machine != parts.me => return S::UNAUTHORIZED.into_response(),
+        _ => None,
+    };
     let parts = *parts;
+    let id = machine.clone();
     let acted = match &answer {
         Outcome::Start { generation: 0, .. } => return S::BAD_REQUEST.into_response(),
         Outcome::Start { agent, generation, .. } => Some((agent.clone(), *generation)),
@@ -802,7 +848,7 @@ async fn outcome(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Js
     };
     let checked = tokio::task::spawn_blocking(move || {
         access::reaching(parts.b, |unit| {
-            if !projects::machine(parts.b, Sqlite::view(unit), parts.me)?.is_some_and(|m|
+            if !projects::machine(parts.b, Sqlite::view(unit), &id)?.is_some_and(|m|
                 m.state == projects::MachineState::Active && m.command_table.as_ref() == Some(&table))
             {
                 return Ok::<_, access::Error>(None)
@@ -827,9 +873,24 @@ async fn outcome(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Js
         }
         Outcome::End { agent, generation, result, not_started } =>
             Event::Report { agent, generation, report: Report::Killed(result, not_started) },
-        Outcome::Sweep(s) => Event::Swept(s),
+        Outcome::Sweep(s) | Outcome::Selected { swept:s, .. } => Event::Swept(s),
     };
-    if queue.settle(event).await { wire::confirmed() } else { S::SERVICE_UNAVAILABLE.into_response() }
+    let settled = if let Some((action, request)) = &selected {
+        // A repeated POST can be for an action already settled or for
+        // a lost binding. Stop its retries without taking its result.
+        let all = server.bound.lock().unwrap();
+        if all.get(&machine).and_then(|b| b.selections.get(action)) != Some(request) {
+            return wire::confirmed()
+        }
+        queue.settling(event)
+    } else {
+        queue.settling(event)
+    };
+    if settled.await != Ok(true) { return S::SERVICE_UNAVAILABLE.into_response() }
+    if let Some((action, request)) = selected && let Some(b) = server.bound.lock().unwrap().get_mut(&machine) {
+        if b.selections.get(&action) == Some(&request) { b.selections.remove(&action); }
+    }
+    wire::confirmed()
 }
 
 async fn harnesses(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Json(answer): axum::Json<Inspection>) -> Response {
@@ -872,7 +933,7 @@ fn x13_rechecks_the_request_and_registration_even_after_m5() {
     let opening = Arc::new(Opening { version: None, machine: id.to_string(), start: new_id(), command_table: new_id(), remaining: vec![], acted: vec![] });
     let (down, mut rx) = mpsc::channel(1);
     server.bound.lock().unwrap().insert(id.clone(), Bound {
-        check: None, opening, sidecars: HashMap::new(), reads: HashMap::new(), down, end: Some(oneshot::channel().0),
+        check: None, opening, sidecars: HashMap::new(), selections: HashMap::new(), reads: HashMap::new(), down, end: Some(oneshot::channel().0),
     });
     for remove in [false, true] {
         let path = Some("/bin/claude".to_owned());

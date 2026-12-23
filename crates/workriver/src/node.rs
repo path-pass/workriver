@@ -350,7 +350,7 @@ impl Opened {
         &self.handle
     }
 
-    /// The listener's runtime, the consumer's thread, this machine's sampling, then `http` on
+    /// The listener's runtime, the consumer's thread, then `http` on
     /// the bound listener.
     pub fn start(self) -> anyhow::Result<Node> {
         let server = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().thread_name("workriver-http").build().context("the listener's runtime cannot start")?;
@@ -365,7 +365,10 @@ impl Opened {
         let addr = listener.local_addr()?;
         let daemon = Daemon::start_on(handle.clone(), parts.agents, timings);
         let load = Arc::new(crate::metrics::Load::default());
-        server.spawn(crate::metrics::sample(Arc::clone(&load)));
+        #[cfg(feature = "stand-in")]
+        if matches!(&service, Service::Local(_)) {
+            server.spawn(crate::metrics::sample(Arc::clone(&load)));
+        }
         let entry = Arc::new(crate::http::Entry::new(parts, load));
         entry.changes.on_consumer(&handle);
         #[cfg(feature = "stand-in")]

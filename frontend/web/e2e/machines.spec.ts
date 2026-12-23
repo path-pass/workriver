@@ -1,14 +1,15 @@
 // The machines (page.md 6.2): one card per machine, this one open; its harnesses with an
 // expired sign-in as the service groups it; its load read every 15 s while open; its processes
-// and output files with the one sentence; another machine's parts say the refusal's own words,
+// and output files with the one sentence; an offline machine's parts say it is cut off,
 // never an empty list; "+ machine" (W7) shows the id the page made, and "remove" asks once.
+import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import type { HarnessAnswer } from '../src/next/api/wire'
 import { expect, fixedTest, processSeed, test } from './fixtures'
-import { hold, signIn, type Daemon } from './daemon'
+import { BINARY, endChild, hold, signIn, type Daemon } from './daemon'
 
 interface Machine {
   id: string
@@ -46,6 +47,50 @@ fixedTest('an unowned read failure is shown with the leftovers', async ({ page, 
   }
 })
 
+// Two real machine services on one computer. Their home filesystems
+// have different paths even when their CPU and memory readings agree.
+fixedTest('read_the_right_machine shows the two services and a cut on the open card', async ({ page, d }) => {
+  const first = (await machines(d)).this
+  const id = randomUUID()
+  const name = 'second'
+  const made = await d.api.post('/api/machines', { id, name })
+  expect(made.status).toBe(200)
+  const data = join(d.dir, 'second')
+  const home = join(d.dir, 'second-home')
+  for (const dir of [data, home]) mkdirSync(dir, { mode: 0o700 })
+  writeFileSync(join(data, 'workriver.json'), JSON.stringify({
+    machine_id: id, machine_name: name, socket: join(d.data, 'api.sock'), page_port: 0,
+  }), { mode: 0o600 })
+  const machine = spawn(BINARY, ['machine', '--data', data, '--port', '0'], {
+    env: { HOME: home, PATH: process.env.PATH, TMPDIR: process.env.TMPDIR },
+    stdio: 'ignore',
+  })
+  try {
+    await expect.poll(async () => (await machines(d)).items.find(x => x.id === id)?.connected).toBe(true)
+    for (const target of [first, id]) {
+      await expect.poll(async () => {
+        const load = await d.api.get<{ samples: unknown[] }>(`/api/machines/${target}/load`)
+        return load.samples.length
+      }).toBeGreaterThan(0)
+    }
+    await open(page, d)
+    const here = page.locator(`[data-machine-card="${first}"]`)
+    await expect(here.locator('[data-load-chart]')).toBeVisible()
+    await expect(here.locator('[data-disk]').first()).toHaveAttribute('data-disk', join(d.dir, 'home'))
+    const there = page.locator(`[data-machine-card="${id}"]`)
+    await there.locator('button[aria-expanded]').first().click()
+    await expect(there.locator('[data-disk]').first()).toHaveAttribute('data-disk', home)
+    await expect(there.locator('[data-files]')).toBeVisible()
+    await expect(there.locator('[data-group="agents"]')).toBeVisible()
+  } finally {
+    await endChild(machine)
+  }
+  const card = page.locator(`[data-machine-card="${id}"]`)
+  await expect(card.locator('[data-load]')).toContainText('The machine is cut off.')
+  await expect(card.locator('[data-machine-processes]')).toContainText('The machine is cut off.')
+  await expect(card.locator('[data-files]')).toHaveCount(0)
+})
+
 const processTest = test.extend({ seeded: processSeed })
 
 processTest("this machine's card opens first: its harnesses, an expired sign-in, its load, processes and files", async ({ page, d }) => {
@@ -79,46 +124,83 @@ processTest("this machine's card opens first: its harnesses, an expired sign-in,
   await expect(card.getByText(`Machine service ${here.version} · connected`, { exact: true })).toBeVisible()
 })
 
-test('the load is read again every 15 s while the card is open, and not once it is folded', async ({ page, d }) => {
+// Count at fetch time in the document. Only the load interval is under test control.
+// A fresh timer means the response body has been read and the card scheduled its next read.
+async function openWithLoadClock(page: Page, d: Daemon, machine: string) {
+  await signIn(page, d)
+  await page.addInitScript(path => {
+    const browser: Window = window
+    const fetch = browser.fetch.bind(browser)
+    const later = browser.setTimeout.bind(browser)
+    const cancel = browser.clearTimeout.bind(browser)
+    const timers = new Map<number, () => void>()
+    let id = 0
+    let loads = 0
+    let processes = 0
+    browser.fetch = (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), location.href)
+      if (url.pathname === path + '/load') loads++
+      if (url.pathname === path + '/processes') processes++
+      return fetch(input, init)
+    }
+    browser.setTimeout = (fn, delay, ...args) => {
+      if (delay !== 15_000 || typeof fn !== 'function') return later(fn, delay, ...args)
+      timers.set(--id, () => fn(...args))
+      return id
+    }
+    browser.clearTimeout = handle => {
+      if (handle === undefined || !timers.delete(handle)) cancel(handle)
+    }
+    Object.assign(window, {
+      loadClock(tick: boolean) {
+        if (tick) {
+          const pending = [...timers.values()]
+          timers.clear()
+          for (const run of pending) run()
+        }
+        return { loads, processes, timers: timers.size }
+      },
+    })
+  }, `/api/machines/${machine}`)
+  await page.goto(`${d.origin}/machines/${machine}`)
+  type Clock = { loadClock(tick: boolean): { loads: number; processes: number; timers: number } }
+  return (tick = false) => page.evaluate(t => (window as unknown as Clock).loadClock(t), tick)
+}
+
+fixedTest('visible_load reads once on open and after 15 s, never once folded', async ({ page, d }) => {
   const m = await machines(d)
   const other = m.items.find(x => x.id !== m.this)!
-  const reads: number[] = []
-  const path = `/api/machines/${m.this}/load`
-  page.on('request', r => {
-    if (new URL(r.url()).pathname === path) reads.push(Date.now())
-  })
-  await Promise.all([
-    // Card.tsx starts LOAD_EVERY_MS (15 s) after the read finishes. Allow 5 s to see the next request.
-    page.waitForEvent('requestfinished', r => new URL(r.url()).pathname === path)
-      .then(() => expect.poll(() => reads.length, { timeout: 15_000 + 5_000 }).toBeGreaterThanOrEqual(2)),
-    open(page, d),
-  ])
-  expect(reads[1] - reads[0]).toBeGreaterThanOrEqual(14_000)
+  const clock = await openWithLoadClock(page, d, m.this)
+  await expect(page.locator('[data-load-chart]').or(page.getByText('No reading yet.'))).toBeVisible()
+  await expect(page.locator('[data-machine-processes]')).toBeVisible()
+  expect(await clock()).toEqual({ loads: 1, processes: 1, timers: 1 })
+  const read = page.waitForResponse(r => new URL(r.url()).pathname === `/api/machines/${m.this}/load`)
+  expect(await clock(true)).toMatchObject({ loads: 2, processes: 1 })
+  expect((await read).status()).toBe(200)
+  await expect.poll(() => clock()).toEqual({ loads: 2, processes: 1, timers: 1 })
   // Another card opened: this one folds, and its load is read no more.
   await page.locator(`[data-machine-card="${other.id}"] button[aria-expanded]`).first().click()
   await expect(page.locator(`[data-machine-card="${m.this}"]`)).not.toHaveAttribute('data-open', '')
-  const after = reads.length
-  await page.waitForTimeout(16_000)
-  expect(reads.length).toBe(after)
+  await expect(page.locator(`[data-machine-card="${other.id}"] [data-load]`)).toContainText('The machine is cut off.')
+  expect(await clock()).toEqual({ loads: 2, processes: 1, timers: 1 })
+  expect(await clock(true)).toMatchObject({ loads: 2, processes: 1 })
 })
 
-test("another machine's parts say the refusal's words, never an empty list", async ({ page, d }) => {
+fixedTest('an offline machine says it is cut off, never an empty list', async ({ page, d }) => {
   const m = await machines(d)
   const other = m.items.find(x => x.id !== m.this)!
-  let loads = 0
-  page.on('request', r => {
-    if (new URL(r.url()).pathname === `/api/machines/${other.id}/load`) loads++
-  })
-  await open(page, d, `/machines/${other.id}`)
+  const clock = await openWithLoadClock(page, d, other.id)
   const card = page.locator(`[data-machine-card="${other.id}"]`)
   await expect(card).toHaveAttribute('data-open', '')
-  const words = 'What that machine holds is read on it, and it is not this one.'
+  const words = 'The machine is cut off.'
   await expect(card.locator('[data-load]')).toContainText(words)
   await expect(card.locator('[data-machine-processes]')).toContainText(words)
   await expect(card.locator('[data-group="agents"]')).toHaveCount(0)
-  // Refused, its load is not asked again.
-  await page.waitForTimeout(16_000)
-  expect(loads).toBe(1)
+  expect(await clock()).toEqual({ loads: 1, processes: 1, timers: 1 })
+  const next = page.waitForResponse(r => new URL(r.url()).pathname === `/api/machines/${other.id}/load`)
+  expect(await clock(true)).toMatchObject({ loads: 2, processes: 1 })
+  expect((await next).status()).toBe(422)
+  await expect.poll(() => clock()).toEqual({ loads: 2, processes: 1, timers: 1 })
 })
 
 test('W7: a machine added shows the id the page made; removed, asked once', async ({ page, d }) => {
@@ -156,7 +238,7 @@ test('W7: a machine added shows the id the page made; removed, asked once', asyn
 
 processTest('W30 on a card: pick one, "end" asks once with it, sends exactly it, and it gets its word', async ({ page, d }) => {
   const m = await machines(d)
-  type Listed = { pid: number; start: number; listed: string }
+  type Listed = { machine: string; pid: number; start: number; listed: string }
   // M1 is earlier than the two processes the two sweeps below need.
   const path = `/api/machines/${m.this}/processes`
   await expect.poll(async () => {
@@ -176,7 +258,10 @@ processTest('W30 on a card: pick one, "end" asks once with it, sends exactly it,
   await expect(dialog.locator('li')).toHaveCount(1)
   const sent = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/sweep'))
   await dialog.getByRole('button', { name: 'End them' }).click()
-  expect(((await sent).postDataJSON() as { processes: Listed[] }).processes.map(p => [p.pid, p.start])).toEqual([[one.pid, one.start]])
+  const request = await sent
+  expect(new URL(request.url()).pathname).toBe(`/api/machines/${m.this}/sweep`)
+  expect(one.machine).toBe(m.this)
+  expect(request.postDataJSON()).toEqual({ processes: [one] })
   await expect(dialog).toHaveCount(0)
   const word = /^(ended|still running|could not be checked: not signalled)$/
   await expect(card.locator(`[data-group] li[data-pid="${one.pid}"] [data-said]`)).toHaveText(word)

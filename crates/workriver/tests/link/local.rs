@@ -43,7 +43,7 @@ impl Remote {
                 hold(&self.root, "A1");
             }
             MachineOrder::Kill(..) => hold(&self.root, "T1"),
-            MachineOrder::Sweep(_, SweepTarget::Marker { .. }) => hold(&self.root, "C3"),
+            MachineOrder::Sweep(_, SweepTarget::Marker { .. }, _) => hold(&self.root, "C3"),
             _ => {}
         }
     }

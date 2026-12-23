@@ -596,11 +596,6 @@ fn listed(e: &Entry) -> String {
     }
 }
 
-/// The generation an exact marker names, when it is ours (`<agent>/<generation>/<tag>`).
-fn generation_of(value: &str) -> Option<u32> {
-    value.split('/').nth(1)?.parse().ok()
-}
-
 /// One outcome added to another.
 fn add(out: &mut CloseOutcome, o: CloseOutcome) {
     out.ended.extend(o.ended);
@@ -689,7 +684,15 @@ impl Exec {
         let (mut sets, mut bound) = (Vec::new(), Vec::new());
         for e in mine.iter().copied() {
             let exact = match &e.found {
-                Found::Marker(v) => v.split_once('=').filter(|(n, _)| *n == wl::MARKER).and_then(|(_, v)| generation_of(v)),
+                Found::Marker(v) => {
+                    let marker = v.split_once('=').filter(|(name, _)| *name == wl::MARKER)
+                        .and_then(|(_, value)| super::processes::marker(value));
+                    let Some((_, generation, _)) = marker.filter(|(id, _, tag)| id == agent && *tag == self.s.tag) else {
+                        m.out.unverifiable.push(unverifiable(e, "the marker is not this agent's on this machine"));
+                        continue
+                    };
+                    Some(generation)
+                }
                 Found::Record => None,
             };
             match (&fence_now, exact) {

@@ -45,6 +45,7 @@
 pub mod dev;
 pub mod looks;
 pub mod output;
+pub mod reads;
 pub mod runtime;
 pub mod sidecars;
 pub(crate) mod store;
@@ -304,7 +305,7 @@ fn after(n: u32, what: &str) -> Result<u32, Error> {
 /// accounted for, else a leftover; the harness a dead
 /// sidecar left as an entry of its own, found by its record. Each carries its directory's
 /// fence and whether its lock's file names it as the sidecar.
-fn listing(rows: &[Agent], seen: Seen) -> Listing {
+fn listing(machine: &MachineId, rows: &[Agent], seen: Seen) -> Listing {
     let row = |id: &AgentId| rows.iter().find(|a| a.id == *id);
     let ended = |a: &Agent| a.state == AgentState::Stopped || a.accounted();
     let dir = |id: &AgentId| seen.dirs.iter().find(|d| d.agent == *id);
@@ -340,7 +341,7 @@ fn listing(rows: &[Agent], seen: Seen) -> Listing {
             fence: d.map_or(Ok(0), |d| d.fence.clone()).ok(),
             command: command.to_string(),
         };
-        Listed { entry, listed }
+        Listed { machine: machine.clone(), entry, listed }
     };
     for (id, SeenBy { agent, generation, value }, command) in &seen.procs {
         let listed = match row(agent) {
@@ -1365,6 +1366,14 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
 
     // --- the list (sidecar.md 6.3) ---
 
+    pub(crate) fn ask(&self, machine: &MachineId, ask: reads::Ask, load: Option<&crate::metrics::Load>) -> Result<reads::Answer, Error> {
+        if let Some(link) = self.runtime.machines() {
+            return link.ask(machine, ask)
+        }
+        if machine != self.me() { return Err(reads::away(machine)) }
+        ask.run(self.runtime, self.data, load)
+    }
+
     /// The machine page's list of processes (sidecar.md 6.3), made when asked: the runtime's
     /// one read of the table ([`Runtime::processes`]): the processes that carry workriver's
     /// own marker for this data directory, grouped by this machine's agents' rows. **An entry
@@ -1373,20 +1382,30 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// after its own), and the whole is read again while what the grouping uses of them
     /// changed, so no entry pairs what one start showed with the fence of the next.
     pub fn processes(&self) -> Result<Listing, Error> {
+        self.on_machine(self.me(), false).map(|(list, _)| list)
+    }
+
+    pub(crate) fn on_machine(&self, machine: &MachineId, files: bool) -> Result<(Listing, reads::Files), Error> {
+        use reads::{Answer, Ask};
         /// What the grouping reads of a row.
         fn key(a: &Agent) -> (AgentId, u32, bool) {
             (a.id.clone(), a.generation, a.state == AgentState::Stopped || a.accounted())
         }
         const TRIES: usize = 5;
-        let rows = || self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &AgentState::ALL)?));
+        let rows = || self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, machine, &AgentState::ALL)?));
         for _ in 0..TRIES {
             let before = rows()?;
-            let seen = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.runtime.processes()))
-                .map_err(|_| Error::Fault(Fault::new(FaultKind::Unavailable, "the machine's process read panicked")))?
-                .map_err(|why| Error::Fault(Fault::new(FaultKind::Unavailable, format!("the processes cannot be listed: {why}"))))?;
+            let ask = if files { Ask::Card } else { Ask::Processes };
+            let reply = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.ask(machine, ask, None)))
+                .map_err(|_| reads::failed())??;
+            let (seen, sizes) = match reply {
+                Answer::Processes(seen) if !files => (seen, Vec::new()),
+                Answer::Card { seen, files: sizes } if files => (seen, sizes),
+                _ => return Err(reads::failed()),
+            };
             let after = rows()?;
             if before.iter().map(key).eq(after.iter().map(key)) {
-                return Ok(listing(&before, seen));
+                return Ok((listing(machine, &before, seen), sizes));
             }
         }
         Err(Error::Fault(Fault::new(FaultKind::Unavailable, format!("the agents changed under {TRIES} reads of the processes in a row"))))

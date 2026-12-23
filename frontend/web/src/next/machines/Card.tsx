@@ -1,12 +1,11 @@
 // A machine's card opened (page.md 6.2): its harnesses; its load (R20), read when the card opens
-// and every 15 s while it is open and the page visible, until it is refused; its processes (R19),
-// read when it opens and by "read again", never polled; its output files (R13). Load, processes
-// and files are read from that machine: another machine refuses them, and the refusal's own
-// words are shown in their place with "try again", never an empty list (the manager's answer for
-// P7: what a machine cut off says is N5's).
+// and every 15 s while it is open and the page visible; its processes (R19),
+// read on open, on connection changes and by "read again", never polled; its output files (R13). Load, processes
+// and files are read from that machine. A refusal replaces the readings with its reason
+// and "try again".
 import { visible } from '@/content/visible'
 import { Button } from '@/ui/primitives/button'
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { contentLang } from '@/i18n'
 import * as calls from '../api/calls'
 import { Refused } from '../api/client'
@@ -26,10 +25,12 @@ export const LOAD_EVERY_MS = 15_000
 
 export function Card({ machine: m }: { machine: Machine }) {
   return (
-    <div className="flex flex-col gap-4 border-t border-line px-3 py-3" data-card={m.id}>
+    <div key={m.id} className="flex flex-col gap-4 border-t border-line px-3 py-3" data-card={m.id}>
       <Harnesses machine={m} />
-      <LoadPart machine={m.id} />
-      <MachineProcesses machine={m.id} />
+      <Fragment key={String(m.connected)}>
+        <LoadPart machine={m.id} />
+        <MachineProcesses machine={m.id} />
+      </Fragment>
     </div>
   )
 }
@@ -146,7 +147,7 @@ function test(h: Harness, t: ReturnType<typeof useMachinesText>['t']) {
 /**
  * The load part: read now, then every 15 s while drawn and the page visible; nothing runs while
  * hidden. Every trigger (the open, the timer, the page shown again, "try again") goes through one
- * entry: one request in flight, one timer. A refusal ends the reading until the reader asks again.
+ * entry: one request in flight, one timer. A cut or a failed read can clear on the next tick.
  */
 export function LoadPart({ machine }: { machine: string }) {
   const { t } = useMachinesText()
@@ -175,9 +176,12 @@ export function LoadPart({ machine }: { machine: string }) {
         error => {
           pending = false
           if (!alive) return
-          setGot(g => ({ load: g.load, error }))
-          if (error instanceof Refused) refused = true
-          else later()
+          if (error instanceof Refused) {
+            setGot({ error })
+            const code = error.refusal.code
+            refused = code !== 'machine.cut_off' && code !== 'machine.read_failed'
+          } else setGot(g => ({ load: g.load, error }))
+          if (!refused) later()
         },
       )
     }

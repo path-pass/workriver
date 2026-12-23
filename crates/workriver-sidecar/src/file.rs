@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS entry(id TEXT PRIMARY KEY, kind TEXT NOT NULL, what T
 
 /// One event row (4.3). `body` is JSON; `raw` is the harness's frame as it came, its bytes
 /// as they were (4.1), or none.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Row {
     pub seq: u64,
     pub generation: u32,
@@ -650,7 +650,7 @@ pub struct Got {
 }
 
 /// One entry of a page: a row, or a row too large to be in a page whole.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Item {
     Row(Row),
     /// A row whose body (and frame, when asked) is larger than [`PAGE_BYTES`] alone: its
