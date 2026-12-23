@@ -94,7 +94,7 @@ pub struct Node {
     handle: Handle,
     daemon: Daemon,
     server: Option<tokio::runtime::Runtime>,
-    shutdown: Option<tokio::sync::oneshot::Sender<()>>,
+    shutdown: Option<Box<dyn FnOnce() + Send + Sync>>,
     addr: SocketAddr,
     writers: Option<Writers>,
     _lock: File,
@@ -374,6 +374,11 @@ impl Opened {
         #[cfg(feature = "stand-in")]
         let output_notice = entry.changes.output_notice.clone();
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let changes = Arc::clone(&entry.changes);
+        let shutdown = move || {
+            changes.shutdown();
+            let _ = tx.send(());
+        };
         match service {
             #[cfg(feature = "stand-in")]
             Service::Local(rt) => { server.spawn(crate::http::serve(listener, entry, rt, rx)); }
@@ -387,7 +392,7 @@ impl Opened {
         Ok(Node {
             #[cfg(feature = "stand-in")]
             output_notice,
-            parts, handle, daemon, server: Some(server), shutdown: Some(tx), addr, writers: Some(writers), _lock: lock })
+            parts, handle, daemon, server: Some(server), shutdown: Some(Box::new(shutdown)), addr, writers: Some(writers), _lock: lock })
     }
 }
 
@@ -418,8 +423,8 @@ impl Node {
     /// Close the listener, stop and join the consumer, then close both writers.
     /// No child is signalled.
     pub fn stop(&mut self) {
-        if let Some(tx) = self.shutdown.take() {
-            let _ = tx.send(());
+        if let Some(shutdown) = self.shutdown.take() {
+            shutdown();
         }
         if let Some(rt) = self.server.take() {
             rt.shutdown_timeout(std::time::Duration::from_secs(2));
