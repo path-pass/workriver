@@ -325,7 +325,8 @@
      "edit",
      "abandon",
      "supersede",
-     "split"
+     "split",
+     "done"
     ],
     "brief": null,
     "close_note": null,
