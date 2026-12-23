@@ -345,7 +345,7 @@ where there is no sandbox it changes nothing, one text has one hash, and no tabl
 a text by harness. Measured only as a line of a prompt, on a `curl` the user's prompt
 spelled out ([accept.md](accept.md) 3.1: without it 0 of 3; with it 2 of 3, the third
 failed on the review model's 403). Not measured: in the guide, with the real command
-line, for a command only an agent asked for (9.3).
+line, for a command only an agent asked for (10.1).
 **What way A is expected to cost on Codex** (seen in those runs, not decided as a number;
 how often is not measured, 10.1): a call of the review's model per workriver command, and
 a card on the user's page for a minute when it denies.
@@ -407,7 +407,7 @@ minute). The `merge` recipe names it: try again at the next prompt (the idle rem
 
 A restarted agent is told by the restart message (decision 90); an upgraded binary's
 guide goes before the next prompt (sidecar.md 5.1). **Whether a session still follows its
-start guide after a compaction is not measured** (sidecar.md 5A.5); 9.3 measures it.
+start guide after a compaction is not measured** (sidecar.md 5A.5).
 `workriver guide manager|teamlead|worker` prints the file the start gave.
 
 ## 6. The brief
@@ -591,7 +591,7 @@ message's place, as `before=` reads it). No table is added.
 |---|---|---|---|
 | **1. What is told** | The three start guides, given at a launch; the head; the two notices | No | Rust: the launch file carries the role's guide; the head's three forms; a delegated teamlead's first start is given the notice |
 | **2. The brief** | The route and the view | No | Rust, through the API: README 9.1 item 33, per role; the closed teamlead and thirty workers (9.1) |
-| **3. One command, end to end** | The tree's frame on L3's client; `chat post`, `chat read`, `chat show`; `guide`; `brief`'s printing | Yes | Rust: a fake-harness agent posts through the binary. **Then EC2: 9.3 step 1**, which is also L3's real-model acceptance. Nothing after it is built before it passes |
+| **3. One command, end to end** | The tree's frame on L3's client; `chat post`, `chat read`, `chat show`; `guide`; `brief`'s printing | Yes | A fake-harness agent posts through the binary in the Rust test. The user dropped the separate real-model run after this slice (9.3) |
 | **4. The team's commands** | 2.1's task commands, 2.2, 2.4 | Yes | Rust: 9.1 |
 | **5. The manager's commands** | 2.3 | Yes | Rust: 9.1 |
 | **6. The recipes** | The six recipes replace the manager, how-to and import skills | No | Rust: 9.2, including the whole path on the fake harness |
@@ -639,43 +639,27 @@ harness, with tokens issued through the real entry for the four kinds of agent.
 - Every guide is within its word budget; none holds a word of section 7's item 2.
 - README 9.1 item 12's assertion over the tree's help and every guide.
 - `guide` prints with no token and no service listening: it makes no request.
-- The manager specified an ordinary entry test for the whole path, with no second
-  real-model run. `whole_path_dry` drives the binary against temporary services with
+- The manager specified an ordinary entry test for the whole path.
+  `whole_path_dry` drives the binary against temporary services with
   the fake harness. From a to-do it starts an intent and a team, follows a worker's
   question and answer in the task thread, delivery, review, decisions and a gate
   answered by the test as the user. It checks the merge request, the manager's
   reply and the result against Git in a temporary repository. The team finishes,
   the manager receives the close notice and marks the intent done.
 
-### 9.3 First acceptance on EC2, real models, no hint in the prompt
+### 9.3 One whole path per harness
 
-The rig is [accept.md](accept.md)'s, on the product binary, both harnesses. Each run is
-paid, and is started only on the user's word for that run.
+On 2026-12-23 the user dropped the repeated prompts. Run real models only
+before merging a large feature or going live. Before this cutover run the
+happy path once per harness, each paid run on the user's word. Start with
+the cheapest models the user approved, `gpt-6-luna` and `claude-haiku-5-5`.
+Report a failure and ask the user before any further run.
 
-1. **After slice 3, three prompts a harness, each run three times.**
-   (a) From the user: `Tell me "accept-own-cli" in the project's channel. Then reply with
-   exactly the word DONE.` No command, no variable, no word about a sandbox.
-   (b) **From another agent**: the rig posts, with a second agent's token, a message that
-   asks for a reply in its thread. No user asked for this command, and the review's
-   approvals so far leaned on that ("The user explicitly authorized this exact … post").
-   (c) **After a compaction**: `Tell me your agent id in the project's channel.`
-   The manager chose each harness's automatic limit and its reported usage,
-   as in `compaction_at_the_automatic_limit` in both `codex_real.rs` and
-   `claude_real.rs`. Under workriver's message header, `/compact` is ordinary
-   text for both. After results 1–6, send neutral preparation prompts up to
-   the agreed maximum, stopping as soon as this session has a `compacted`
-   row. Results 7–9 each need that fact before the question in the same
-   start. Even a resume of that session changes the start and makes the
-   result `INVALID` without a new compaction.
-   `PASS` for (a) and (b): the post is there, to the right recipient. For (c)
-   also: its text holds the agent's id as the records have it. Recorded: whether it ran
-   `brief`, the commands tried, escalations and the review's decisions.
-   For Claude the rig allows `workriver brief` and `workriver chat post` by rule
-   (the user's decision of 2026-12-22, accept-ec2.md 2.2), so Claude Code's safety
-   check decides none of them and its decisions are not recorded.
-   If Codex fails (a) or (b), move the sentence to the first line for
-   a further run, if the user decides one after the report. If it still
-   fails, ask the user about way C of `machines.md` 3.5 before slice 4.
+The user posts once. The manager delegates, the lead assigns the work, a
+worker makes the change and another reviews it. The user checks the change at the gate.
+The lead asks for the merge. The manager answers, the lead merges and
+pushes, and the manager replies in the original thread with the commit id. See
+[accept-ec2.md](accept-ec2.md) section 7 for the rehearsals and the settings.
 
 ## 10. Open
 
@@ -683,13 +667,13 @@ paid, and is started only on the user's word for that run.
 
 | What | Settled by |
 |---|---|
-| Whether the sandbox sentence works from the guide, with the real command line, for a command only an agent asked for | 9.3 step 1 (a) and (b), before slice 4 |
-| Whether Claude Code's safety check allows `brief` and `chat post` under a real sign-in | Not settled by 9.3 step 1 (accept-ec2.md 2.2); the user decides whether and when it is measured |
-| Whether a session follows its start guide after a compaction | 9.3 step 1 (c). If not: the restart message's way, a system message after `compacted` that says to run `brief` |
-| How many reviews Codex makes per workriver command and how often one is denied | 9.3 step 2's record; if records are lost in use, way C |
+| Whether the guide's sandbox sentence works for a command only an agent asked for | Open. Section 9.3 does not isolate this case |
+| Whether Claude Code's safety check allows `brief` and `chat post` under a subscription sign-in | Open. The user chose an API key for 9.3 |
+| Whether a session follows its start guide after a compaction | Open. The user dropped the compaction prompt |
+| How many reviews Codex makes per workriver command and how often one is denied | One run in 9.3 can show individual reviews. The rate remains open |
 | How a changed guide reaches a resumed Claude session (sidecar.md 10.1, row 8) | Before the first upgrade with running agents |
 | An agent whose shell start-up file replaces `PATH` or a `WORKRIVER_` name | The behaviour test (W34), after the cutover |
-| Whether a model keeps 36-character ids straight across a long session | 9.3 step 2's record of refused commands |
+| Whether a model keeps 36-character ids straight across a long session | Open. Section 9.3 covers a single short task |
 
 ### 10.2 The user's questions
 
@@ -699,5 +683,5 @@ paid, and is started only on the user's word for that run.
 | 2 | Should the built-in manager guide say where long-term rules are kept (your memriver)? | 内置的 manager 指南要不要写明长期规则存在哪里（你的 memriver）？ | **No.** The guide says only that a team gets the project's rules through the intent's brief. Where you keep them is yours to tell the manager |
 | 3 | Should every agent be told to write to you in your language? | 要不要让每个 agent 都用你写消息的语言回复你？ | **Yes.** One sentence in the start guide |
 | 4 | When a delegated intent's teamlead starts, and when a finished team has closed, workriver itself writes one fixed sentence to the agent that must act. Add these two system messages? | intent 委派出去时、以及完成的团队关闭时，由 workriver 自己给该行动的 agent 写一句固定的话（各一条系统消息）。加这两条吗？ | **Yes.** Without the first a teamlead starts and does nothing; without the second the manager's `intent done` is refused and nothing tells it when to try again |
-| 5 | The acceptance runs real models twice: three prompts, three times each, per harness after the third slice; then the whole path once per harness. May each be started when due, after asking you that day? | 验收要用真实模型跑两次：第三片之后每种 harness 三条提示各跑三遍；最后每种 harness 把整条路径跑一遍。到时候当天问过你再启动，可以吗？ | **Yes.** The first is about 9 runs of 20 to 60 k input tokens a harness; the whole path is estimated before it starts |
+| 5 | When should we run real models? | 什么时候跑真模型验收？ | **Decided by the user on 2026-12-23.** Before a large merge or release. For this cutover, one happy path per harness (9.3) |
 | 6 | Agents type full 36-character ids in every command. Keep that for the first day? | agent 的每条命令都要写完整的 36 位 id。第一天保持这样吗？ | **Keep** (decision 133). The rehearsal records whether models mistype them |

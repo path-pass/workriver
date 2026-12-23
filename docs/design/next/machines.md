@@ -1323,9 +1323,10 @@ ssh belongs to L7 and timing between computers to L8.
 
 **With the agent command line** (sections 3.5 and 10). Check the sandbox
 sentence in each adapter's guide at first start, on resume and after a
-guide change. The real-model acceptance checks that the agent asks to
-leave the sandbox and an approved command reaches workriver and takes
-effect (agents-cli.md 9.3).
+guide change. The whole path (agents-cli.md 9.3) checks the command's
+receipt and delivery of the merge answer. No check judges whether a
+request left the sandbox. A person reads the run's record for requests
+to leave it. The record lists both approval cards and refusals.
 
 **Not cut in L1.**
 
