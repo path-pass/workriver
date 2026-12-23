@@ -209,7 +209,6 @@ if [ "$mode/$harness" = live/claude ] && [ "$cases" != cli_path ]; then
   prompts=0
   for c in ${cases//,/ }; do
     case "$c" in
-      cli_live) prompts=$(python3 -I "$ROOT/machine/machine_port.py" prompts) ;;
       queue|restart) prompts=$((prompts + 2)) ;;
       *) prompts=$((prompts + 1)) ;;
     esac
@@ -256,10 +255,10 @@ if [ "$mode/$cases" = live/cli_path ]; then install -m 0600 /dev/null "$RT/child
 set +e
 if [ "$mode/$cases" = live/cli_path ]; then
   # No child writes to SSM. Root sees both streams before releasing a verdict.
-  printf '%s\n' "$key" | python3 -I "$ROOT/machine/machine_port.py" "$RT" "$mode" "$harness" "$bin" "$model" "$cases" "$run_id" "" "" >"$RT/child.log" 2>&1
+  printf '%s\n' "$key" | python3 -I "$ROOT/machine/machine_port.py" "$RT" "$mode" "$harness" "$bin" "$model" "$cases" "$run_id" >"$RT/child.log" 2>&1
   code=$?
-elif [[ "$cases" == cli_* ]]; then
-  printf '%s\n' "$key" | python3 -I "$ROOT/machine/machine_port.py" "$RT" "$mode" "$harness" "$bin" "$model" "$cases" "$run_id" "$MANTLE" "$PLACEHOLDER"
+elif [ "$cases" = cli_path ]; then
+  printf '%s\n' "$key" | python3 -I "$ROOT/machine/machine_port.py" "$RT" "$mode" "$harness" "$bin" "$model" "$cases" "$run_id"
   code=$?
 else
 printf '%s\n' "$key" | as_rig /bin/bash -c '

@@ -273,48 +273,6 @@ ok "open extracts a plain archive; a link or a parent path is refused and nothin
 [ -f "$W/out/accept-codex-live-$(sed -n 's/^run=//p' "$W/manifest")-paid-1.tar.gz" ] || fail "paid-1's archive is not collected under its own name"
 ok "steps: order enforced, a paid step once, its archive collected under its own name"
 
-# The CLI round runs once, even when a result is invalid. Neither a
-# duplicate nor a missing case satisfies the requirement for nine.
-refused "may not run" "$W" run cli-paid
-ec2 "$W" run cli-dry >/dev/null
-refused "runs once" "$W" run cli-dry
-ec2 "$W" run cli-faults >/dev/null
-refused "ACCEPT_COMPACT_LIMIT" "$W" run cli-paid
-ACCEPT_COMPACT_LIMIT=32768 ACCEPT_PREPARE_MAX='3 4' refused "ACCEPT_PREPARE_MAX" "$W" run cli-paid
-ACCEPT_COMPACT_LIMIT=32768 ACCEPT_PREPARE_MAX=3 FAKE_VERDICTS=cli_7=INVALID ec2 "$W" run cli-paid >/dev/null
-grep -q '^verdict.cli_7=INVALID$' "$W/steps/cli-paid.rec" || fail "lost INVALID"
-[ "$(grep -c '^verdict[.]cli_' "$W/steps/cli-paid.rec")" = 9 ] || fail "not nine"
-! grep -q '^broken=' "$W/steps/cli-paid.rec" || fail "unexpected broken round"
-refused "runs once" "$W" run cli-paid
-for fault in stopped duplicate missing wrong; do
-  W=$t/cli-$fault; export FAKE_AWS_STATE=$t/cli-$fault.json
-  bundle "$W"
-  ec2 "$W" create codex >/dev/null
-  ec2 "$W" run setup >/dev/null
-  if [ "$fault" = stopped ]; then
-    ec2 "$W" run cli-dry >/dev/null
-    ec2 "$W" run cli-faults >/dev/null
-    rc=0
-    ACCEPT_COMPACT_LIMIT=32768 ACCEPT_PREPARE_MAX=3 FAKE_CLI=stopped ec2 "$W" run cli-paid >"$t/stop" || rc=$?
-    rec=$W/steps/cli-paid.rec
-    grep -q '^verdict.cli_1=PASS$' "$rec" && grep -q '^verdict.cli_2=STOPPED$' "$rec" || fail "lost the partial results"
-    ! grep -Eq '^(broken|verdict.cli_3)=' "$rec" || fail "a stopped round was treated as nine results"
-    grep -q '^collected=yes$' "$rec" && [ -f "$W/out/$(sed -n 's/^archive=//p' "$rec")" ] || fail "no partial archive"
-    [ "$rc" = 7 ] && grep -q 'cli-paid: STOPPED' "$t/stop" || fail "lost the rig stop"
-    refused "runs once" "$W" run cli-paid
-    continue
-  fi
-  if [ "$fault" = wrong ]; then
-    ec2 "$W" run cli-dry >/dev/null
-    FAKE_CLI=wrong ec2 "$W" run cli-faults >/dev/null || true
-    refused "may not run" "$W" run cli-paid
-    continue
-  fi
-  FAKE_CLI="$fault" ec2 "$W" run cli-dry >/dev/null || true
-  grep -q '^broken=' "$W/steps/cli-dry.rec" || fail "accepted $fault CLI result"
-  refused "may not run" "$W" run cli-faults
-done
-ok "CLI round: once, nine distinct results, negative controls, INVALID"
 
 # The machine's output is not trusted: a forged evidence line (another name, a path) or a
 # verdict of a case not asked marks the step broken, and nothing of it reaches a command.
@@ -474,7 +432,7 @@ grep -q '^iam attach-role-policy' "$t/log" && fail "a managed policy was attache
 ok "create claude: the one secret by its exact ARN, its value never asked for, nothing of Bedrock, SSM's agent alone"
 
 refused "no step" "$W" run dry-codex
-[ "$(ec2 "$W" status | sed -n 's/^ec2: \([a-z0-9-]*\): may.*/\1/p' | tr '\n' ' ')" = "setup dry-claude paid-1 paid-2 paid-3 cli-dry cli-faults cli-paid " ] \
+[ "$(ec2 "$W" status | sed -n 's/^ec2: \([a-z0-9-]*\): may.*/\1/p' | tr '\n' ' ')" = "setup dry-claude paid-1 paid-2 paid-3 " ] \
   || fail "claude's status does not list its own steps alone: $(ec2 "$W" status)"
 refused "no step" "$W" run paid-4
 refused "may not run" "$W" run paid-1
@@ -491,10 +449,6 @@ grep -q '^verdict.own_cli=FAIL$' "$W/steps/paid-2.rec" || fail "claude's paid-2 
 out=$(ec2 "$W" run paid-3)
 grep -q 'run.sh live claude approve,question,stop,decline,cancel,file' "$t/log" || fail "paid-3 is not the rest of Claude's first batch"
 grep -q "no further step may run" <<<"$out" || fail "a step after claude's paid-3: $out"
-ec2 "$W" run cli-dry >/dev/null
-ec2 "$W" run cli-faults >/dev/null
-ACCEPT_COMPACT_LIMIT=3 ACCEPT_PREPARE_MAX=3 ec2 "$W" run cli-paid >/dev/null
-grep -q 'run.sh live claude cli_live' "$t/log" || fail "not a Claude CLI run"
 [ -f "$W/out/accept-claude-live-$(sed -n 's/^run=//p' "$W/manifest")-paid-3.tar.gz" ] || fail "claude's paid-3 archive is not collected under its own name"
 n=$(wc -l < "$t/log")
 ec2 "$W" destroy >/dev/null
