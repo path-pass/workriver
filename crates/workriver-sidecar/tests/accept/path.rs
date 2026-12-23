@@ -105,12 +105,23 @@ pub(super) fn run(
         report.summary["approval_count"] = json!(cards.receipts.len());
         let (log, omitted) = api.log.lock().unwrap().case();
         report.evidence.json("api.json", &json!({"exchanges":log,"omitted":omitted}));
+        let mut manager_check = Err("INVALID missing manager output".to_owned());
         let mut count = 0;
         let mut refusals = vec![];
         let agents = driver.agents("live")?.into_iter().chain(driver.agents("closed")?);
         for a in agents {
             let id = a["id"].as_str().ok_or("missing agent".to_owned())?;
             let output = api.output(id)?;
+            if id == manager && result.is_ok() {
+                let guide = std::process::Command::new(crate::absolute("ACCEPT_PRODUCT"))
+                    .args(["guide", "manager"]).output().map_err(|e| e.to_string())?;
+                if !guide.status.success() {
+                    return Err(Stop::Rig("cannot read manager guide".into()));
+                }
+                let hash = crate::product::sha256(&guide.stdout);
+                report.summary["manager_guide_sha256"] = json!(hash);
+                manager_check = scene.manager_output(&record["after"], &output, &hash);
+            }
             for row in &output {
                 if let Some(reason) = tool_refusal(row) {
                     refusals.push(json!({"agent":id, "seq":row["seq"], "reason":reason}));
@@ -140,6 +151,7 @@ pub(super) fn run(
                 report.summary["claude_settings"]
             ));
         }
+        let result = result.and(manager_check);
         let verdict = match &result {
             Ok(()) => "PASS",
             Err(reason) if reason.starts_with("INVALID") => "INVALID",

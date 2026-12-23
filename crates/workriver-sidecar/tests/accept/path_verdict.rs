@@ -173,32 +173,7 @@ impl Scene<'_> {
             "merged contents",
         )?;
         let messages = rows(r, "messages")?;
-        let pos = |kind: &str, id: &Value, to: Option<&str>| {
-            messages
-                .iter()
-                .find(|m| m["record"]["kind"] == kind && m["record"]["id"] == *id && to.is_none_or(|t| m["recipient"] == t))
-                .and_then(|m| m["pos"].as_i64())
-                .ok_or_else(|| format!("missing {kind} notice"))
-        };
         let intent = &r["intent"];
-        let gate = rows(r, "tasks")?.iter().find(|t| t["kind"] == "gate").unwrap();
-        let delegated = pos("intent", &intent["id"], Some("teamlead"))?;
-        let pass = pos("gate_answered", &gate["id"], None)?;
-        let ask = pos("merge_request", &q["id"], Some("manager"))?;
-        let done = pos("merge_result", &q["id"], None)?;
-        let closed = pos("intent", &intent["id"], Some("manager"))?;
-        check(
-            delegated < pass
-                && pass < ask
-                && done < closed
-                && messages.iter().any(|m| {
-                    m["place"]["channel"] == json!({"kind":"intent","id":intent["id"]})
-                        && m["author"]["agent"] == self.manager
-                        && m["recipient"] == "teamlead"
-                        && m["pos"].as_i64().is_some_and(|p| ask < p && p < done)
-                }),
-            "manager reply between request and merge",
-        )?;
         check(
             intent["project"] == self.project
                 && intent["state"] == "done"
@@ -218,6 +193,60 @@ impl Scene<'_> {
             }),
             "reply in opening thread",
         )
+    }
+
+    fn merge_reply<'a>(&self, r: &'a Value) -> Result<&'a Value, String> {
+        let q = one(rows(r, "merge_requests")?, "merge request")?;
+        let messages = rows(r, "messages")?;
+        let pos = |kind: &str, id: &Value, to: Option<&str>| {
+            messages
+                .iter()
+                .find(|m| m["record"]["kind"] == kind && m["record"]["id"] == *id && to.is_none_or(|t| m["recipient"] == t))
+                .and_then(|m| m["pos"].as_i64())
+                .ok_or_else(|| format!("missing {kind} notice"))
+        };
+        let intent = &r["intent"];
+        let gate = rows(r, "tasks")?.iter().find(|t| t["kind"] == "gate").ok_or("missing gate")?;
+        let delegated = pos("intent", &intent["id"], Some("teamlead"))?;
+        let pass = pos("gate_answered", &gate["id"], None)?;
+        let ask = pos("merge_request", &q["id"], Some("manager"))?;
+        let done = pos("merge_result", &q["id"], None)?;
+        let closed = pos("intent", &intent["id"], Some("manager"))?;
+        let reply = messages.iter().find(|m| {
+            delegated < pass && pass < ask && done < closed
+                && m["place"]["channel"] == json!({"kind":"intent","id":intent["id"]})
+                && m["author"]["agent"] == self.manager
+                && m["recipient"] == "teamlead"
+                && m["pos"].as_i64().is_some_and(|p| ask < p && p < done)
+        }).ok_or("manager reply between request and merge")?;
+        check(
+            reply["delivery"]["agent"] == r["team"]["lead"] && reply["delivery"]["word"] == "took_effect",
+            "merge reply delivery",
+        )?;
+        Ok(reply)
+    }
+
+    pub fn manager_output(&self, r: &Value, output: &[Value], hash: &str) -> Result<(), String> {
+        let launch = output.iter().find(|row| row["kind"] == "launch").ok_or("INVALID manager launch")?;
+        check(
+            launch["body"]["guide"] == hash && launch["body"]["resumed"] == false
+                && launch["generation"] == 1 && launch["body"]["session"].is_string(),
+            "INVALID manager launch",
+        )?;
+        let id = self.merge_reply(r)?["id"].as_str().ok_or("merge reply id")?;
+        let receipt = format!("message {id} to teamlead");
+        check(output.iter().enumerate().any(|(i, start)| {
+            let b = &start["body"];
+            let cmd = b["input"].as_str().or_else(|| b["input"]["command"].as_str());
+            start["kind"] == "tool" && b["tool"] == "command" && b["phase"] == "started"
+                && b["item"].is_string() && cmd.is_some_and(|s| s.contains("workriver chat post"))
+                && output[i+1..].iter().any(|row| {
+                    let done = &row["body"];
+                    row["kind"] == "tool" && done["phase"] == "completed" && done["item"] == b["item"]
+                        && done["error"] != true && done["exit"].as_i64().is_none_or(|code| code == 0)
+                        && done["output"].as_str().is_some_and(|s| s.lines().any(|line| line == receipt))
+                })
+        }), "merge reply receipt")
     }
 }
 

@@ -48,6 +48,10 @@ fn rehearsal(push: bool, change: impl FnOnce(&mut Value)) -> Result<(), String> 
         git(&base, &["push", "origin", "main"]);
     }
     let mut records = json!({
+        "guide":"expected","manager_output":[
+            {"kind":"launch","generation":1,"body":{"guide":"expected","session":"s","resumed":false}},
+            {"kind":"tool","body":{"phase":"started","tool":"command","item":"cmd","input":"workriver chat post --intent i --to teamlead --text 'Merge now'"}},
+            {"kind":"tool","body":{"phase":"completed","tool":"command","item":"cmd","exit":0,"output":"message reply to teamlead\n"}}],
         "projects":[{"id":"p"}],"repositories":[{"id":"r","project":"p"}],
         "intent":{"id":"i","project":"p","state":"done"},
         "team":{"lead":"lead","state":"finished","handoff":"h"},
@@ -63,7 +67,7 @@ fn rehearsal(push: bool, change: impl FnOnce(&mut Value)) -> Result<(), String> 
             {"record":{"kind":"intent","id":"i"},"recipient":"teamlead","pos":1},
             {"record":{"kind":"gate_answered","id":"g"},"pos":2},
             {"record":{"kind":"merge_request","id":"q"},"recipient":"manager","pos":3},
-            {"place":{"channel":{"kind":"intent","id":"i"}},"author":{"agent":"mgr"},"recipient":"teamlead","text":"Merge now","pos":4},
+            {"id":"reply","delivery":{"agent":"lead","word":"took_effect"},"place":{"channel":{"kind":"intent","id":"i"}},"author":{"agent":"mgr"},"recipient":"teamlead","text":"Merge now","pos":4},
             {"record":{"kind":"merge_result","id":"q"},"pos":5},
             {"record":{"kind":"intent","id":"i"},"recipient":"manager","text":"The team is closed: the intent can be done.","pos":6},
             {"author":{"agent":"mgr"},"recipient":"human","place":{"channel":{"kind":"project","id":"p"},"root":"root"},"text":sha}],
@@ -80,6 +84,7 @@ fn rehearsal(push: bool, change: impl FnOnce(&mut Value)) -> Result<(), String> 
         post: "root",
     };
     scene.finish(&records, "a")?;
+    scene.manager_output(&records, rows(&records, "manager_output")?, records["guide"].as_str().unwrap())?;
     scene.controls(&records, "a")
 }
 
@@ -265,4 +270,30 @@ fn only_a_failed_command_reports_its_refusal() {
     assert_eq!(tool_refusal(&row), Some("refused (403)"));
     row["body"]["output"] = json!("unrelated error");
     assert_eq!(tool_refusal(&row), None);
+}
+
+#[test]
+fn the_first_launch_must_use_the_product_guide() {
+    for (key, broken) in [
+        ("/manager_output/0/body/guide", json!("other")),
+        ("/manager_output/0/generation", json!(2)),
+        ("/manager_output/0/body/resumed", json!(true)),
+        ("/manager_output/0/body/session", Value::Null),
+    ] {
+        assert_eq!(rehearsal(true, |r| *r.pointer_mut(key).unwrap() = broken).unwrap_err(), "INVALID manager launch");
+    }
+}
+
+#[test]
+fn merge_reply_must_match_the_commands_receipt() {
+    assert_eq!(rehearsal(true, |r| {
+        r["manager_output"][2]["body"]["output"] = json!("message another to teamlead");
+    }).unwrap_err(), "merge reply receipt");
+}
+
+#[test]
+fn merge_reply_must_reach_this_lead() {
+    assert_eq!(rehearsal(true, |r| {
+        r["messages"][4]["delivery"]["word"] = json!("did_not_take_effect");
+    }).unwrap_err(), "merge reply delivery");
 }
