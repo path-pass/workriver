@@ -290,15 +290,14 @@ async fn machines(State(e): State<Arc<Entry>>, called: Called, link: Option<axum
             views::machines(b, v, &called.caller)?,
             matches!(called.caller.principal(v)?.who(), crate::access::Who::User),
         )))?;
+        let connected = link.as_ref().map(|link| link.connected()).unwrap_or_default();
         let mut items = Vec::with_capacity(all.len());
         for row in &all {
             let mut m = Machine::from(row);
-            if m.state == projects::MachineState::Active && let Some(link) = &link {
-                link.check_cut(&row.machine.id)?;
-                if user {
-                    m.connection_refused = link.refused(&row.machine.id).map(Into::into);
-                    m.command_refused = link.command_refused(&row.machine.id).map(Into::into);
-                }
+            m.connected = connected.contains(&row.machine.id);
+            if user && m.state == projects::MachineState::Active && let Some(link) = &link {
+                m.connection_refused = link.refused(&row.machine.id).map(Into::into);
+                m.command_refused = link.command_refused(&row.machine.id).map(Into::into);
             }
             items.push(m);
         }

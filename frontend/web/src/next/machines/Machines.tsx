@@ -73,9 +73,15 @@ function Connection({ machine: m }: { machine: Machine }) {
   const { t, lang } = useMachinesText()
   const since = useSince()
   const at = m.heard_at_ms
-  useMinute(m.state === 'active' && m.ever_connected && at !== null)
+  useMinute(m.state === 'active' && !m.connected && m.ever_connected && at !== null)
   if (m.state === 'removed') return <p className="px-3 pb-2 text-xs text-ink-2">{t('wasRemoved')}</p>
   const time = (ms: number) => new Date(ms).toLocaleString(lang)
+  const status = () => {
+    if (m.connected) return t('connected')
+    if (!m.ever_connected) return <span>{t('never')}{at !== null && <> · {t('added', { time: time(at) })}</>}</span>
+    if (at === null) return <span className={TONE.hold}>{t('down')}</span>
+    return <span className={TONE.hold}>{t('cut', { time: time(at) })} · {t('duration', { duration: since(at) })}</span>
+  }
   const refusal = (key: 'connectionRefused' | 'commandRefused', { at_ms, reason }: MachineRefusal) => {
     const known = hasText('api', `codes.${reason.code.replace(/\./g, '_')}`)
     const why = known ? reasonText(reason) : `${reason.message} (${reason.code})`
@@ -85,9 +91,7 @@ function Connection({ machine: m }: { machine: Machine }) {
     <div className="break-words px-3 pb-2 text-xs text-ink-2">
       <p>
         {m.version && <span>{t('service', { version: visible(m.version) })} · </span>}
-        {at === null ? t('connected') : m.ever_connected ? (
-          <span className={TONE.hold}>{t('cut', { time: time(at) })} · {t('duration', { duration: since(at) })}</span>
-        ) : <span>{t('never')} · {t('added', { time: time(at) })}</span>}
+        {status()}
       </p>
       {m.connection_refused && refusal('connectionRefused', m.connection_refused)}
       {m.command_refused && refusal('commandRefused', m.command_refused)}

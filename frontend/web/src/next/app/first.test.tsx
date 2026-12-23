@@ -23,7 +23,7 @@ const harness = (name: string, installed = true): Harness => ({
   seen_at_ms: 1, passed_version: null, check_result: null, check_summary: null, checked_at_ms: null, quota_seen_at_ms: null,
 })
 
-const disconnected = { version: null, heard_at_ms: 1, ever_connected: false }
+const disconnected = { version: null, heard_at_ms: 1, connected: false, ever_connected: false }
 const fleet = (local: string[] = [], away: string[] = ['claude']) => ({
   this: 'here', socket: '/data/api.sock',
   items: [

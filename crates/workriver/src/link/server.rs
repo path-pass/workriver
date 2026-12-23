@@ -205,8 +205,6 @@ pub struct Server {
     pub(crate) reads: OnceLock<Router>,
     db: Arc<Sqlite>,
     bind: tokio::sync::Mutex<()>,
-    // A failed cut leaves NULL on disk. R3 must report the fault until the next binding.
-    cut_errors: Mutex<HashMap<MachineId, access::Error>>,
     // At most four incomplete 64 MiB inventories, independent of ordinary HTTP.
     opening: tokio::sync::Mutex<VecDeque<watch::Sender<()>>>,
     // The consumer uses this server as its runtime. Its parts can be
@@ -224,7 +222,7 @@ pub struct Server {
 
 impl Server {
     pub fn new(db: Arc<Sqlite>) -> Self {
-        Self { db, reads: OnceLock::new(), commands: OnceLock::new(), bind: Default::default(), cut_errors: Mutex::default(), opening: Default::default(), data: Default::default(),
+        Self { db, reads: OnceLock::new(), commands: OnceLock::new(), bind: Default::default(), opening: Default::default(), data: Default::default(),
             #[cfg(feature = "dev")]
             opening_result: Default::default(),
             next: AtomicU64::new(1),
@@ -239,11 +237,6 @@ impl Server {
 
     pub fn bound(&self, id: &MachineId) -> Option<Arc<Opening>> {
         self.bound.lock().unwrap().get(id).map(|b| b.opening.clone())
-    }
-
-    pub(crate) fn check_cut(&self, id: &MachineId) -> Result<(), access::Error> {
-        if let Some(e) = self.cut_errors.lock().unwrap().get(id) { return Err(e.clone()) }
-        Ok(())
     }
 
     /// One snapshot per answer.
@@ -371,8 +364,9 @@ impl Server {
             let mut bound = self.bound.lock().unwrap();
             if let Some(old) = bound.insert(id.clone(), new) { self.lost(old) }
         }
-        if self.cut_errors.lock().unwrap().remove(&id).is_some() { self.changed() }
-        let guard = Binding { server: self, id, opening };
+        let mut guard = Binding { server: self, id, opening, armed: true };
+        // The commit's notice can precede publication of the new binding.
+        self.changed();
         if let Some((_, queue)) = self.data.get() {
             queue.put(Event::LinkOpened { machine: guard.id.clone() });
             #[cfg(feature = "dev")]
@@ -395,18 +389,11 @@ impl Server {
             r = exchange => r,
         };
         let _turn = self.bind.lock().await;
-        let old = {
-            let mut all = self.bound.lock().unwrap();
-            all.get(&guard.id).is_some_and(|b| Arc::ptr_eq(&b.opening, &guard.opening))
-                .then(|| all.remove(&guard.id).unwrap())
-        };
-        if let Some(old) = old {
-            self.lost(old);
+        if guard.unbind() {
             let db = self.db.clone();
             let id = guard.id.clone();
             if let Err(e) = tokio::task::spawn_blocking(move || projects::disconnected(db.as_ref(), &id)).await? {
                 tracing::error!(error = %e, "cannot record machine disconnect");
-                self.cut_errors.lock().unwrap().insert(guard.id, e.clone());
                 self.changed();
                 return Err(e.into());
             }
@@ -530,7 +517,10 @@ impl Server {
                     tracing::warn!(error = %e, "cannot read the launch for this connection");
                     let mut all = self.bound.lock().unwrap();
                     if all.get(parts.me).is_some_and(|b| b.down.same_channel(&tx)) {
-                        self.lost(all.remove(parts.me).unwrap());
+                        let old = all.remove(parts.me).unwrap();
+                        drop(all);
+                        self.lost(old);
+                        self.changed();
                     }
                     return;
                 }
@@ -625,9 +615,28 @@ struct Binding<'a> {
     server: &'a Server,
     id: MachineId,
     opening: Arc<Opening>,
+    armed: bool,
+}
+
+impl Drop for Binding<'_> {
+    fn drop(&mut self) {
+        // Cancellation or unwinding cannot await the ordered disconnect write.
+        if self.armed && self.unbind() { self.server.changed() }
+    }
 }
 
 impl Binding<'_> {
+    fn unbind(&mut self) -> bool {
+        self.armed = false;
+        let old = {
+            let mut all = self.server.bound.lock().unwrap();
+            if !all.get(&self.id).is_some_and(|b| Arc::ptr_eq(&b.opening, &self.opening)) { return false }
+            all.remove(&self.id).unwrap()
+        };
+        self.server.lost(old);
+        true
+    }
+
     // Lookup and enqueue are both fenced by this M1. A check may have
     // finished after its link was replaced, even by the same machine start.
     fn current<T>(&self, f: impl FnOnce(&mut Bound) -> T) -> Option<T> {

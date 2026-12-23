@@ -1350,7 +1350,7 @@ fn each_part_by_its_row_for_four_callers() {
             let m = m.json();
             let this = m["items"].as_array().unwrap().iter().find(|x| x["id"] == json!(fx.w.n.me.as_str())).cloned().expect("this machine");
             assert_eq!(m.get("socket").is_some(), token == user, "{who}");
-            let mut expected = BTreeSet::from(["harnesses", "id", "name", "state", "version", "ever_connected", "heard_at_ms"].map(String::from));
+            let mut expected = BTreeSet::from(["harnesses", "id", "name", "state", "version", "connected", "ever_connected", "heard_at_ms"].map(String::from));
             if token == user {
                 expected.insert("sign_in".to_string());
             }

@@ -12,6 +12,7 @@ const zhCN: OneForm<typeof en> = {
   copyId: '复制机器编号和 socket 路径',
   service: '机器服务 {{version}}',
   connected: '已连接',
+  down: '没连上',
   never: '还没连上',
   added: '添加于 {{time}}',
   cut: '从 {{time}} 起断线',

@@ -43,10 +43,6 @@ impl Rig {
     }
 
     fn cards(&self, token: &str) -> Value {
-        self.read_cards(token, 200)
-    }
-
-    fn read_cards(&self, token: &str, expected: u16) -> Value {
         use axum::body::{Body, to_bytes};
         use hyper::service::Service;
         use hyper_util::service::TowerToHyperService;
@@ -55,7 +51,7 @@ impl Rig {
             let req = axum::http::Request::get("/api/machines").header("host","localhost")
                 .header("authorization",format!("Bearer {token}")).body(Body::empty()).unwrap();
             let res = TowerToHyperService::new(page).call(req).await.unwrap();
-            assert_eq!(res.status(), expected);
+            assert_eq!(res.status(), 200);
             serde_json::from_slice(&to_bytes(res.into_body(), 100_000).await.unwrap()).unwrap()
         })
     }
@@ -199,10 +195,15 @@ fn refusals_are_independent() {
 #[test]
 fn refusals_are_independent_opening_reasons() {
     let r = Rig::unbound();
-    let opening = r.opening();
+    let mut opening = r.opening();
+    opening["version"] = json!("é".repeat(32));
     let _live = r.opened(&opening);
     let a = new_id();
     for (key, value, code) in [
+        ("version",json!("9".repeat(65)),"link.invalid_frame"),
+        ("version",json!("界".repeat(22)),"link.invalid_frame"),
+        ("version",json!("1\u{07}"),"link.invalid_frame"),
+        ("version",json!("1\u{202e}"),"link.invalid_frame"),
         ("machine",json!(B),"link.different_machine"),
         ("start",json!("bad"),"link.invalid_start"),
         ("command_table",json!("bad"),"link.invalid_table"),
@@ -231,6 +232,11 @@ fn refusals_are_independent_opening_reasons() {
 
 #[test]
 fn heard_lifecycle_failed_disconnect() {
+    use std::io::Seek;
+    if crate::alone::in_parent() { return }
+    let mut log = tempfile::tempfile().unwrap();
+    tracing_subscriber::fmt().with_writer(log.try_clone().unwrap()).with_ansi(false)
+        .with_max_level(tracing::Level::ERROR).init();
     let r = Rig::unbound();
     let opening = r.opening();
     let peer = r.opened(&opening);
@@ -246,8 +252,54 @@ fn heard_lifecycle_failed_disconnect() {
     // This M1 goes through the same turn after the disconnect's write has ended.
     r.rejected(A, &opening);
     assert!(r.server.refused(&mid(A)).is_none());
-    r.read_cards(token.expose(), 500);
+    log.rewind().unwrap();
+    let mut text = String::new();
+    log.read_to_string(&mut text).unwrap();
+    assert!(text.contains("cannot record machine disconnect"), "{text}");
+    assert!(!r.server.connected().contains(&mid(A)));
+    let cards = r.cards(token.expose());
+    let items = cards["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    let card = items.iter().find(|m| m["id"] == A).unwrap();
+    assert_eq!(card["connected"], false);
+    assert_eq!(card["heard_at_ms"], Value::Null);
     db.execute_batch("DROP TRIGGER fail_cut").unwrap();
     let _again = r.opened(&opening);
+    assert_eq!(r.card(A)["connected"], true);
     assert_eq!(r.card(A)["heard_at_ms"], Value::Null);
+}
+
+#[test]
+fn panic_during_exchange_releases_binding() {
+    let r = Rig::unbound();
+    let mut peer = r.opened(&r.opening());
+    let (tx, seen) = mpsc::channel();
+    assert!(r.server.gates.notice.set(Arc::new(move |_| {
+        tx.send(()).unwrap();
+        panic!("injected failure receiving a machine report");
+    })).is_ok());
+    let report = crate::link::wire::Up::Exited {
+        agent: r.w.manager.id.clone(), generation: 1, child: 1, error: None,
+    };
+    peer.send(Message::text(serde_json::to_string(&report).unwrap())).unwrap();
+    seen.recv_timeout(crate::link::SILENCE + Duration::from_secs(1)).unwrap();
+    // Join the runtime so that the panicking task has finished unwinding.
+    drop(r.rt);
+    assert!(!r.server.connected().contains(&mid(A)));
+}
+
+#[test]
+fn failed_order_read_tells_the_page_the_binding_ended() {
+    let r = Rig::unbound();
+    let _peer = r.opened(&r.opening());
+    let (tx, notices) = mpsc::channel();
+    r._open.handle().on_notice(Box::new(move |kind| { let _ = tx.send(kind); }));
+    // A read within another read is refused. Fail the launch lookup without touching its rows.
+    r.w.n.b.read(|_| {
+        r.server.order(crate::agents::MachineOrder::Kill(r.w.manager.id.clone(), 1));
+        Ok::<_, Fault>(())
+    }).unwrap();
+    assert!(!r.server.connected().contains(&mid(A)));
+    assert_eq!(notices.try_recv().unwrap(), "projects");
+    assert_eq!(r.card(A)["connected"], false);
 }

@@ -495,7 +495,7 @@ export type Load = { step_seconds: number, samples: Array<Sample>, error: string
  * A machine (R3) with its harness rows; in the user's answer, its harnesses' expired
  * sign-ins too.
  */
-export type Machine = { id: string, name: string, state: MachineState, version: string | null, ever_connected: boolean, heard_at_ms: number | null, connection_refused?: MachineRefusal, command_refused?: MachineRefusal, harnesses: Array<Harness>, sign_in?: Array<SignIn>, };
+export type Machine = { id: string, name: string, state: MachineState, version: string | null, connected: boolean, ever_connected: boolean, heard_at_ms: number | null, connection_refused?: MachineRefusal, command_refused?: MachineRefusal, harnesses: Array<Harness>, sign_in?: Array<SignIn>, };
 
 export type MachineIn = { id: string, name: string, };
 

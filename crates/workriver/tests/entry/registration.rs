@@ -32,6 +32,7 @@ fn two_machine_open() {
         assert_eq!(machine(A)["version"], env!("CARGO_PKG_VERSION"));
         let m = ok(post(s.port, "/api/machines", &page, &json!({"id":B,"name":"second"})));
         assert_eq!(m["machine"]["id"], B);
+        assert_eq!(machine(B)["connected"], false);
         assert_eq!(machine(B)["ever_connected"], false);
         assert!(machine(B)["heard_at_ms"].is_number());
         let mut stream = Stream::open(s.port, &page).unwrap();
@@ -44,6 +45,7 @@ fn two_machine_open() {
         assert_eq!(line, format!("bound {B}"));
         stream.change("projects");
         assert_eq!(machine(B)["ever_connected"], true);
+        assert_eq!(machine(B)["connected"], true);
         assert_eq!(machine(B)["heard_at_ms"], Value::Null);
         assert_eq!(machine(B)["version"], env!("CARGO_PKG_VERSION"));
         assert!(second.join("agents/machine.sqlite").exists());
@@ -64,6 +66,8 @@ fn two_machine_open() {
             stream.change("projects");
             if machine(B)["heard_at_ms"].is_number() { break }
         }
+        assert_eq!(machine(A)["connected"], true);
+        assert_eq!(machine(B)["connected"], false);
         assert_eq!(machine(A)["heard_at_ms"], Value::Null);
         assert_eq!(machine(B)["ever_connected"], true);
     }

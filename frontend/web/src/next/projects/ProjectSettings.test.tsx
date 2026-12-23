@@ -17,8 +17,8 @@ const harness = (name: string, installed = true): Harness => ({
   harness: name, installed, path: installed ? `/bin/${name}` : null, version: installed ? '1.0' : null, models: null,
   seen_at_ms: 1, passed_version: null, check_result: null, check_summary: null, checked_at_ms: null, quota_seen_at_ms: null,
 })
-const connected = { ever_connected: true, version: '1.2', heard_at_ms: null }
-const removed = { ever_connected: false, version: null, heard_at_ms: 1 }
+const connected = { connected: true, ever_connected: true, version: '1.2', heard_at_ms: null }
+const removed = { connected: false, ever_connected: false, version: null, heard_at_ms: 1 }
 const machines: Machine[] = [
   { id: 'away', name: 'server', state: 'active', ...connected, harnesses: [harness('remote')] },
   { id: 'gone', name: 'old', state: 'removed', ...removed, harnesses: [harness('retired')] },

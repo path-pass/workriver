@@ -2224,6 +2224,7 @@ dependencies = [
  "hyper-util",
  "libc",
  "mime_guess",
+ "regex",
  "rpassword",
  "rusqlite",
  "rust-embed",

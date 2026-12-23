@@ -46,10 +46,10 @@ const harness = (over: Partial<Harness>): Harness => ({
   checked_at_ms: null, quota_seen_at_ms: null, ...over,
 })
 const here: Machine = {
-  id: 'here', version: '1.2', ever_connected: true, heard_at_ms: null, name: `desk ${RLO}top`, state: 'active', sign_in: [],
+  id: 'here', version: '1.2', connected: true, ever_connected: true, heard_at_ms: null, name: `desk ${RLO}top`, state: 'active', sign_in: [],
   harnesses: [harness({ version: `0.1 ${RLO}beta`, path: `/opt/${RLO}codex` }), harness({ harness: 'claude', check_summary: `exit ${RLO}1`, check_result: 'failed' })],
 }
-const far: Machine = { id: 'far', version: null, ever_connected: false, heard_at_ms: 1700000000000, name: `far ${RLO}away`, state: 'active', sign_in: [], harnesses: [] }
+const far: Machine = { id: 'far', version: null, connected: false, ever_connected: false, heard_at_ms: 1700000000000, name: `far ${RLO}away`, state: 'active', sign_in: [], harnesses: [] }
 const proc = (pid: number, agent: string): Listed => ({ pid, start: 1_700_000_000_000_000, boot: 'b', found: { marker: `${agent}:1` }, agent, sidecar: false, fence: 1, command: `cmd ${pid}`, listed: 'generation' })
 const processes = (over: Partial<MachineProcesses> = {}): MachineProcesses => ({
   items: [proc(1, 'a1'), proc(2, 'a2')],
@@ -258,6 +258,34 @@ it('editing a missing path keeps the other program visible without confirming th
   expect(dialog.querySelector<HTMLButtonElement>('[data-confirm]')!.disabled).toBe(true)
 })
 
+it.each([
+  ['en', 'not connected'],
+  ['zh-CN', '没连上'],
+  ['ja', '未接続'],
+])('shows a previously connected machine as offline without inventing a cut time (%s)', async (lang, offline) => {
+  const previous = i18n.language
+  try {
+    await i18n.changeLanguage(lang)
+    svc.details = { ever_connected: true, heard_at_ms: null }
+    await show()
+    expect(card('far').querySelector('p')!.textContent).toBe(offline)
+  } finally {
+    await act(async () => void (await i18n.changeLanguage(previous)))
+  }
+})
+
+it('shows a live connection even with a recorded time', async () => {
+  svc.details = { connected: true, ever_connected: true }
+  await show()
+  expect(card('far').querySelector('p')!.textContent).toBe('connected')
+})
+
+it('shows a machine awaiting its first connection even without an added time', async () => {
+  svc.details = { heard_at_ms: null }
+  await show()
+  expect(card('far').querySelector('p')!.textContent).toBe('not connected yet')
+})
+
 it('heard_lifecycle distinguishes first contact from a cut and removal', async () => {
   await show()
   expect(card('here').textContent).toContain('Machine service 1.2')
@@ -268,10 +296,10 @@ it('heard_lifecycle distinguishes first contact from a cut and removal', async (
   await show('far')
   expect(card('far').textContent).toContain('cut off since')
   expect(card('far').textContent).toContain('Cut off for')
-  svc.details = { state: 'removed' }
+  svc.details = { state: 'removed', connected: true, ever_connected: true }
   await show('far')
   expect(card('far').textContent).toContain('This machine was removed.')
-  expect(card('far').textContent).not.toContain('not connected yet')
+  expect(card('far').textContent).not.toContain('connected')
 })
 
 it.each([

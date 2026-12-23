@@ -10,6 +10,7 @@ const en = {
   copyId: 'Copy machine ID and socket path',
   service: 'Machine service {{version}}',
   connected: 'connected',
+  down: 'not connected',
   never: 'not connected yet',
   added: 'Added {{time}}',
   cut: 'cut off since {{time}}',
