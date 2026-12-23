@@ -137,6 +137,24 @@ pub fn output_boundary() {
     assert!(send(source).starts_with("HTTP/1.1 200"));
     assert_eq!(read()["stopped"], "source");
     assert!(rx.try_recv().is_err(), "the same reason was published twice");
+
+    // A comparison can retire a stop without storing another page.
+    let known = json!({"agent":manager,"generation":1,"file":FILE,"stopped":"source"});
+    assert!(send(known).starts_with("HTTP/1.1 200"));
+    rx.try_recv().expect("source report with a file");
+    let behind = compare(json!([[manager,FILE,2,0],[manager,FILE,1,8]]));
+    assert!(behind.ends_with("[[1,7,0,0]]"), "{behind}");
+    assert!(rx.try_recv().is_err(), "another start or a lagging copy cleared a stop");
+    // Only the stop without a known file matches this comparison.
+    assert!(compare(json!([[manager,second,1,0]])).ends_with("[]"));
+    rx.try_recv().expect("notice when the stop without a file clears");
+    assert_eq!(read()["stopped"], "source", "a different file cleared the known stop");
+    let level = json!([[manager,FILE,1,6]]);
+    assert!(compare(level.clone()).ends_with("[]"));
+    rx.try_recv().expect("notice when comparison clears the stops");
+    assert!(read().get("stopped").is_none());
+    assert!(compare(level).ends_with("[]"));
+    assert!(rx.try_recv().is_err(), "a repeated comparison published a notice");
 }
 
 pub(super) fn copy(data: &Path) -> Connection {

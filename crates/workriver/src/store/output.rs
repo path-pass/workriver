@@ -294,6 +294,21 @@ impl Output {
         Some(self.stopped.lock().unwrap().get(agent)?.last()?.reason.clone())
     }
 
+    fn clear_stop(&self, agent: &AgentId, file: &str, generation: u32) -> bool {
+        let mut stopped = self.stopped.lock().unwrap();
+        let Some(stops) = stopped.get_mut(agent) else { return false };
+        let before = stops.len();
+        stops.retain(|s| s.generation != generation || s.file.as_deref().is_some_and(|f| f != file));
+        let removed = stops.len() != before;
+        if stops.is_empty() { stopped.remove(agent); }
+        removed
+    }
+
+    /// A level comparison has no new page to announce the change.
+    pub(crate) fn level(&self, agent: &AgentId, file: &str, generation: u32) {
+        if self.clear_stop(agent, file, generation) && let Some(notify) = self.changed.get() { notify() }
+    }
+
     /// One reader for the batch. A refused item has no lookup.
     pub(crate) fn positions<'a>(&self, files: impl Iterator<Item=Option<(&'a AgentId,&'a str,u32)>>)
         -> Result<Vec<Option<Position>>> {
@@ -350,13 +365,7 @@ impl Output {
             self.held_at(false, agent, through);
             Ok((stored, through > after))
         })?;
-        if advanced {
-            let mut stopped = self.stopped.lock().unwrap();
-            if let Some(stops) = stopped.get_mut(id) {
-                stops.retain(|s| s.generation != generation || s.file.as_deref().is_some_and(|f| f != file));
-                if stops.is_empty() { stopped.remove(id); }
-            }
-        }
+        if advanced { self.clear_stop(id, file, generation); }
         drop(writer);
         #[cfg(feature = "stand-in")]
         if let Some((start, acquired)) = times { self.measure_writer(start, acquired); }

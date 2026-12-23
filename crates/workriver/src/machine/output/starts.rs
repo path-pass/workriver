@@ -250,12 +250,7 @@ fn missing_start_is_refused_without_progress() {
     use std::io::{Read,Write};
     let h = History::new();
     h.prefix(1,1);
-    for body in [
-        json!({"agent":h.a,"file":h.file,"page":{"Rows":{"after":1,"through":2,"rows":[]}}}),
-        json!({"agent":h.a,"file":h.file}),
-        json!({"agent":h.a,"stopped":"source"}),
-        json!({"compare":[[h.a,h.file,2]]}),
-    ] {
+    let refused = |body: &serde_json::Value| {
         let mut socket = std::os::unix::net::UnixStream::connect(&h.m.socket).unwrap();
         write!(socket,"POST /api/v1/output HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nx-workriver-machine: {}\r\nx-workriver-command-table: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",h.m.id,h.r.table,body.to_string().len()).unwrap();
         let mut response = String::new();
@@ -263,6 +258,18 @@ fn missing_start_is_refused_without_progress() {
         assert!(response.starts_with("HTTP/1.1 400 "),"{response}");
         assert_eq!(h.position(1).seq,1);
         assert_eq!(h.out.stopped(&h.a),None);
+        response.split_once("\r\n\r\n").unwrap().1.to_owned()
+    };
+    refused(&json!({"compare":[[h.a,h.file,2]]}));
+    let expected = "expected an agent and its start number";
+    for mut body in [
+        json!({"agent":h.a,"file":h.file,"page":{"Rows":{"after":1,"through":2,"rows":[]}}}),
+        json!({"agent":h.a,"file":h.file}),
+        json!({"agent":h.a,"stopped":"source"}),
+    ] {
+        assert_eq!(refused(&body),expected);
+        body["generation"] = json!(0);
+        assert_eq!(refused(&body),expected);
     }
 }
 
@@ -334,4 +341,44 @@ fn the_first_row_during_comparison_gets_its_own_turn() {
     assert_eq!(h.position(2).seq,98);
     assert_eq!(h.m.sidecars.record().unwrap().owed().unwrap(),[(h.a.clone(),2)]);
     assert_eq!(&h.visible()[99..],&[(1,100),(2,98)]);
+}
+
+#[test]
+fn a_level_comparison_clears_the_stop_for_a_fully_stored_start() {
+    if crate::alone::in_parent() { return }
+    let h = History::new();
+    h.prefix(97,97);
+    h.mark(1);
+    h.mark(2);
+    h.r.rt.block_on(OutputSender::unreadable(&h.m.socket,&h.m.id,&h.r.table,&h.a,1,None)).unwrap();
+    assert_eq!(h.out.stopped(&h.a).as_deref(),Some("source"));
+    write(&h.path,2,vec![row(2,98,"delta")]);
+    let mut walk = Walk::default();
+    let record = h.m.sidecars.record().unwrap();
+    walk.old.push_back(Turn::Compare { starts:record.owed().unwrap(),live:false,retry:None });
+    h.drain(walk);
+    assert!(record.owed().unwrap().is_empty());
+    assert_eq!(h.out.stopped(&h.a),None);
+}
+
+/// An adopted start has no child here, so no exit notice proves it. The later
+/// launch finds it still being sent.
+#[test]
+fn an_earlier_start_already_being_sent_is_proved_by_its_last_page() {
+    if crate::alone::in_parent() { return }
+    let h = History::new();
+    drop(start(&h.r,&h.m,1));
+    write(&h.path,1,(1..=1100).map(|n|row(1,n,"delta")).collect());
+    h.hello(1,1100);
+    let mut walk = Walk::default();
+    let turn = h.m.next_output(&mut walk).unwrap();
+    walk = h.r.rt.block_on(h.m.transfer(&h.r.table,walk,turn));
+    assert!(walk.sending.contains_key(&(h.a.clone(),1)));
+    let _running = start(&h.r,&h.m,2);
+    h.m.notice(&mut HashMap::new(), &Event::Report {
+        agent:h.a.clone(),generation:2,report:Report::Spawned(Ok(crate::agents::ChildId(1)),Default::default()),
+    });
+    h.drain(walk);
+    assert_eq!(h.position(1).seq,1100);
+    assert_eq!(h.m.sidecars.record().unwrap().owed().unwrap(),[(h.a.clone(),2)]);
 }

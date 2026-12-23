@@ -335,6 +335,8 @@ page, the file identity (32 lower-case hex digits), never a path. A page
 contains only rows of that start. One mixed page is refused in full.
 The manager approved one pre-cutover format. A missing start number in a
 query, page, stop or comparison gives 400 with no progress or proof.
+For a single request with a missing or zero start number the response
+says `expected an agent and its start number` for the machine log.
 There is no default start, migration or handshake change.
 A file without a page asks for the position. With a page it offers rows or one piece
 (services.md 8.1). On 2026-12-16 the manager chose the same rule for pieces
@@ -380,7 +382,9 @@ in request order, indexed from zero.
 
 - `[index,401]` for an unknown agent or one of another machine.
 - Nothing for a start in that file whose stored `seq` is at least the head with no
-  unfinished row. A power loss can leave the source shorter.
+  unfinished row. A power loss can leave the source shorter. This result
+  clears any stop for that start and file or for that start without a
+  known file. Clearing a stop publishes `output` (services.md 8.1).
 - `[index,seq,bytes,parts]` otherwise, to start the next page directly.
 
 Only a complete answer counts. A 4xx for the batch refuses all its starts

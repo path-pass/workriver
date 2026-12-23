@@ -743,13 +743,19 @@ async fn output(State(server): State<Arc<Server>>, headers: HeaderMap, request: 
             let mut differences = Vec::new();
             let files = items.iter().zip(owned).map(|((a,file,g,_),ours)| ours.then_some((a,file.as_str(),*g)));
             let positions = parts.output.positions(files)?;
-            for (i, ((_,_,_,head),p)) in items.into_iter().zip(positions).enumerate() {
+            for (i, ((agent,file,generation,head),p)) in items.into_iter().zip(positions).enumerate() {
                 let Some(p) = p else { differences.push(Refused(i,401)); continue };
-                if p.seq < head || p.parts != 0 { differences.push(Behind(i,p.seq,p.bytes,p.parts)); }
+                if p.seq < head || p.parts != 0 {
+                    differences.push(Behind(i,p.seq,p.bytes,p.parts));
+                } else {
+                    parts.output.level(&agent, &file, generation);
+                }
             }
             return Ok(axum::Json(differences).into_response())
         }
-        let (Some(agent), Some(generation @ 1..)) = (agent,generation) else { return Ok(S::BAD_REQUEST.into_response()) };
+        let (Some(agent), Some(generation @ 1..)) = (agent,generation) else {
+            return Ok((S::BAD_REQUEST, "expected an agent and its start number").into_response())
+        };
         if !owned[0] { return Ok((S::UNAUTHORIZED, "not this machine's agent").into_response()) }
         if file.as_deref().is_some_and(|f| !valid(f)) {
             let reason = "invalid output file identity";

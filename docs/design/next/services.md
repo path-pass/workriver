@@ -659,7 +659,9 @@ a lost refusal. A success never needs one.
    prefix back without a write, just like a replayed page.
 4. Committing a later `seq` publishes `output` and clears only the reason
    for this agent, file and start and any reason without a file for this
-   agent and start.
+   agent and start. A comparison that finds this start stored through
+   its head or beyond with no unfinished row clears the same reasons.
+   It publishes `output` only if it removed a reason.
    The page reads after the position it has. A hello or head starts sending
    but announces nothing to the page. Neither does a rollback, replay, gap
    or unfinished row. An entire page of skipped frames advances the position.
