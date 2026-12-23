@@ -43,7 +43,7 @@ vi.mock('../api/calls', () => ({
 vi.mock('../app/route', () => ({ go: () => {} }))
 
 const harness = (over: Partial<Harness>): Harness => ({
-  harness: 'codex', installed: true, path: '/bin/codex', version: '1.0', models: null, seen_at_ms: 1, passed_version: null, check_result: null, check_summary: null,
+  harness: 'codex', path: '/bin/codex', version: '1.0', models: null, seen_at_ms: 1, passed_version: null, check_result: null, check_summary: null,
   checked_at_ms: null, quota_seen_at_ms: null, ...over,
 })
 const here: Machine = {

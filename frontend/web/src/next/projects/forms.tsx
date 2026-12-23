@@ -139,7 +139,7 @@ export function Choice<V extends string>({
 /** The harnesses the active machines found, by name, for a harness field. */
 export function harnessNames(machines: Machine[]): string[] {
   const names = new Set<string>()
-  for (const m of machines) if (m.state === 'active') for (const h of m.harnesses) if (h.installed) names.add(h.harness)
+  for (const m of machines) if (m.state === 'active') for (const h of m.harnesses) names.add(h.harness)
   return [...names].sort()
 }
 

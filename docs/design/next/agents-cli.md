@@ -506,7 +506,7 @@ Model settings: "codex" "model"
 Repositories: ID "web"  base "/…/repos/ID/web"  worktrees "/…/repos/ID/web.worktrees"
               ID "tools"  not usable here (a local path on another machine)
 Local files: "/…/repos/ID/.local"
-Harnesses here: ID "codex" installed
+Harnesses here: ID "codex"
 Team: working  teamlead idle
 Lines:   line ID open repository ID "Title" "feat/sign-in"
 Tasks:   task ID doing implement agent ID "Title"

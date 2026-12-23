@@ -191,7 +191,7 @@ pub struct Harness {
 }
 
 impl Harness {
-    pub fn installed(&self) -> bool {
+    pub fn registered(&self) -> bool {
         self.path.is_some()
     }
 }

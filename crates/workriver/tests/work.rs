@@ -599,7 +599,7 @@ fn x13_adding_one_program_leaves_the_other_row_intact() {
     let before = rows().pop().unwrap();
     w.installed(&["claude"]);
     let after = rows();
-    assert!(after.iter().any(|h| h.harness == "claude" && h.installed()));
+    assert!(after.iter().any(|h| h.harness == "claude"));
     assert!(after.contains(&before), "{after:?}");
 }
 

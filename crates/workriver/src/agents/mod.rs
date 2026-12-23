@@ -671,7 +671,7 @@ pub fn claim_teamlead<B: AgentsStore + InputsStore + AccessStore + DeliveryStore
 /// The claim of a worker in the caller's unit, opened for this machine `me`, after the caller
 /// authorized it and found the team working: `agent start` (T14), and `task assign --new`
 /// (T6a) through `work`, which names the blind review `blind` the worker is made for (written
-/// with the row, never changed after). The harness installed on this machine (else refused
+/// with the row, never changed after). The harness registered on this machine (else refused
 /// with the list of what is); the name free in the intent. Its row `starting`, started by
 /// `by`; X25 spawns it. The model is passed to the harness as it is.
 #[allow(clippy::too_many_arguments)]
@@ -679,9 +679,9 @@ pub fn claim_worker<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineI
     let view = B::view(unit);
     nonempty("the name", &new.name)?;
     nonempty("the harness", &new.harness)?;
-    let installed: Vec<String> = b.harnesses(O, view, me)?.into_iter().filter(Harness::installed).map(|h| h.harness).collect();
-    if !installed.contains(&new.harness) {
-        let list = if installed.is_empty() { "none".to_string() } else { installed.join(", ") };
+    let registered: Vec<String> = b.harnesses(O, view, me)?.into_iter().filter(Harness::registered).map(|h| h.harness).collect();
+    if !registered.contains(&new.harness) {
+        let list = if registered.is_empty() { "none".to_string() } else { registered.join(", ") };
         return Err(Error::Invalid(format!("{row}: Cannot start {} on {me}. {} has not been added. Harnesses available: {list}", new.name, new.harness).into()));
     }
     if b.name_taken(O, view, intent, &new.name)? {
@@ -798,7 +798,7 @@ pub fn remove_harness<B: AgentsStore + ProjectsStore>(b: &B, caller: &Caller<'_,
         authorize(&caller.principal(view)?, Action::HarnessRemove, &Target::none())?;
         projects::registered(b, view, machine)?;
         let mut h = b.harnesses(O, view, machine)?.into_iter()
-            .find(|h| h.harness == name && h.installed())
+            .find(|h| h.harness == name && h.registered())
             .ok_or_else(|| Error::Invalid(access::Why::new("agents.harness_not_added", "This harness has not been added on this machine.")))?;
         h.path = None;
         b.put_harness(O, unit, &h)?;
@@ -810,7 +810,7 @@ pub fn remove_harness<B: AgentsStore + ProjectsStore>(b: &B, caller: &Caller<'_,
 /// worker is refused).
 pub fn harnesses<B: AgentsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, machine: &MachineId) -> Result<Vec<Harness>, Error> {
     authorize(&c.principal(view)?, Action::ReadMachines, &Target::none())?;
-    Ok(b.harnesses(O, view, machine)?.into_iter().filter(Harness::installed).collect())
+    Ok(b.harnesses(O, view, machine)?.into_iter().filter(Harness::registered).collect())
 }
 
 // --- reads (R12) ---
@@ -969,7 +969,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     // --- T14-T17 ---
 
     /// T14 `agent start NAME --harness H [--model M] [--dir D]`: the teamlead, in its intent;
-    /// the team working; the harness installed on this machine (else refused with the list of
+    /// the team working; the harness registered on this machine (else refused with the list of
     /// what is); the name free in the intent. The model is passed to the harness as it is.
     /// Writes the worker's row `starting`, the launch's claim; X25 spawns it. Assigns no task.
     pub fn start_worker(&self, c: &Caller<'_, B>, intent: &IntentId, new: &NewWorker) -> Result<AgentId, Error> {

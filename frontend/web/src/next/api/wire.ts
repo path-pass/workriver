@@ -131,7 +131,7 @@ export type BriefFinding = { id: string, task: TaskId, level: FindingLevel, body
 
 export type BriefGate = { id: TaskId, intent: string, title: Short, };
 
-export type BriefHarness = { machine: string, harness: Short, installed: boolean, version: Short | null, quota_seen_at_ms?: number, };
+export type BriefHarness = { machine: string, harness: Short, version: Short | null, quota_seen_at_ms?: number, };
 
 export type BriefIntent = { id: string, title: Short, state: IntentState, machine: string | null, cut_off: boolean | null, };
 
@@ -364,7 +364,7 @@ export type HandoffIn = { handoff: string, };
  * A harness row of a machine (R3): what was found, its version, the behaviour test's result
  * and when its quota was last seen used up.
  */
-export type Harness = { harness: string, installed: boolean, path: string | null, version: string | null, 
+export type Harness = { harness: string, path: string | null, version: string | null, 
 /**
  * JSON text, as the harness said it.
  */

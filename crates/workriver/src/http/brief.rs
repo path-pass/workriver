@@ -156,7 +156,6 @@ struct BriefMachine { id: String, name: Short, state: MachineState, cut_off: boo
 struct BriefHarness {
     machine: String,
     harness: Short,
-    installed: bool,
     version: Option<Short>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -249,7 +248,7 @@ fn merge(v: crate::merges::MergeView) -> BriefMerge {
 
 fn harness(h: &agents::Harness) -> BriefHarness {
     BriefHarness {
-        machine: h.machine.to_string(), harness: Short::new(&h.harness), installed: h.installed(),
+        machine: h.machine.to_string(), harness: Short::new(&h.harness),
         version: h.version.as_deref().map(Short::new), quota_seen_at_ms: h.quota_seen_at.as_ref().map(ms),
     }
 }
