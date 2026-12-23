@@ -1,6 +1,6 @@
 // The page signed in on a daemon of its own, per test.
 import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { test as base, expect, type Locator, type Page, type Route } from '@playwright/test'
 import type { Agent, ProjectLine } from '../src/next/api/wire'
@@ -300,7 +300,7 @@ export async function attachLog(dir: string, failed: boolean, password?: string)
   const info = test.info()
   if (!failed && info.status !== 'failed' && info.status !== 'timedOut') return
   const log = publicLog(readFileSync(join(dir, 'serve.log'), 'utf8'), dir, password)
-  const path = info.outputPath('serve.log')
+  const path = info.outputPath(`${basename(dir)}-serve.log`)
   writeFileSync(path, log)
   await info.attach('serve.log', { path, contentType: 'text/plain' })
 }

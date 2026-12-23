@@ -11,6 +11,22 @@ import { target } from '../perf/measure'
 import { BINARY, TEMP, held, hold, locks, served } from './daemon'
 import { attachLog, expect, test } from './fixtures'
 
+test('two daemons keep both logs when the fixture stops last', async ({}, info) => {
+  mkdirSync(TEMP, { recursive: true })
+  const logs = ['second daemon: machine exited before binding', 'fixture daemon']
+  for (const text of logs) {
+    const dir = mkdtempSync(join(TEMP, 'd-'))
+    try {
+      writeFileSync(join(dir, 'serve.log'), text)
+      await attachLog(dir, true)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  const files = info.attachments.filter(a => a.name === 'serve.log')
+  expect(files.map(a => readFileSync(a.path!, 'utf8'))).toEqual(logs)
+})
+
 for (const when of ['before binding', 'after binding']) {
   test(`a machine exiting ${when} leaves its public output`, async ({}, info) => {
     mkdirSync(TEMP, { recursive: true })
