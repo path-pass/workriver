@@ -1122,7 +1122,9 @@ const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     // and nothing else; with those mapped back to `task` the digest was the one pinned before
     // (0059e4c1…).
     // The 60 task roots here now say "A task was created." The titles stay on the tasks.
-    ("store/message", "400 3cca7fb93f571c18d5088a5cf98f9ae36a8cd54726bf04f645ae176ad4047df6"),
+    // The two waiting gate cards have no recipient. Reading just their recipients
+    // as human again gives the previous digest (3cca7fb9…). Approval cards are outside this pin.
+    ("store/message", "400 ed60cc239fcbb0ec99691f22bf60ca0ff2eb61c431326d87016235111bb8aec1"),
     ("store/note", "0 0bb5e864c14bf4ffc6f9ffb1bb1a3c672732fb22ac12c0954709b72b698befd6"),
     ("store/project", "2 e295245d16c85166723c800cb3ec844adf29fda1ea7a09eef28fcf666e648ef0"),
     ("store/reminder", "0 dc290a8e49d711500b631084284873d9854e05e3083d0ae09cb34eec1c0ca6ff"),
