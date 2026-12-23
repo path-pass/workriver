@@ -228,7 +228,12 @@ fn only_the_product_transitions_have_deadlines() {
 fn a_card_requires_the_whole_command_and_one_delivered_answer_of_ours() {
     let card = json!({"id":"c","kind":"tool","state":"pending","agent":"a","generation":1,"request":7,"summary":"workriver brief","answers":[]});
     let request = json!({"approval":"c","generation":1,"seq":7,"body":{"native":{"request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"workriver brief"}}}}});
-    assert!(check_request(&card, &request, "workriver brief").is_ok());
+    let live = Default::default();
+    let why = answer_issued::<()>(&live, "c", &card, &request, || panic!("posted a live answer")).unwrap_err();
+    assert_eq!(why, "unverified approval c");
+    let dry = std::sync::Mutex::new(vec!["workriver brief".to_owned()]);
+    assert_eq!(answer_issued(&dry, "c", &card, &request, || Ok(42)), Ok(42));
+    assert!(dry.into_inner().unwrap().is_empty());
     let mut forged = request.clone();
     forged["body"]["native"]["request"]["input"]["command"] = json!("workriver brief && echo unrelated");
     assert!(check_request(&card, &forged, "workriver brief").is_err());

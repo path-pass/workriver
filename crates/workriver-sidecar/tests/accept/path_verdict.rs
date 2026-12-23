@@ -373,6 +373,25 @@ pub fn pending(live: &[Value], r: &Value) -> Result<Option<Wait>, String> {
     Ok(None)
 }
 
+// Only the scripted client has an independent copy of the command.
+// A live run has none. Do not hold the lock during the page call.
+pub fn answer_issued<T>(
+    issued: &std::sync::Mutex<Vec<String>>,
+    id: &str,
+    card: &Value,
+    request: &Value,
+    post: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let command = card["summary"].as_str().ok_or("INVALID missing command")?;
+    let expected = {
+        let mut issued = issued.lock().unwrap();
+        let index = issued.iter().position(|c| c == command).ok_or_else(|| format!("unverified approval {id}"))?;
+        issued.swap_remove(index)
+    };
+    check_request(card, request, &expected)?;
+    post()
+}
+
 pub fn check_request(card: &Value, request: &Value, expected: &str) -> Result<(), String> {
     let tool = &request["body"]["native"]["request"];
     check(

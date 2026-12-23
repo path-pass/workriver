@@ -4,7 +4,7 @@ use crate::{
     Harness,
     api::Api,
     control, path_script,
-    path_verdict::{Scene, Wait, approval_receipts, check_request, close_team, git, models, pending, rows, settled, tool_refusal},
+    path_verdict::{Scene, Wait, answer_issued, approval_receipts, close_team, git, models, pending, rows, settled, tool_refusal},
     report::{Report, Stop},
 };
 use serde_json::{Value, json};
@@ -187,19 +187,9 @@ impl Driver<'_> {
             if status != 200 {
                 return Err(format!("INVALID reading approval {status}"));
             }
-            let command = card["summary"].as_str().ok_or("INVALID missing command")?;
-            // A card cannot authorize itself. Only a command actually issued by
-            // the scripted client has an independent copy for comparison.
-            let expected = {
-                let mut issued = cards.issued.lock().unwrap();
-                let index = issued
-                    .iter()
-                    .position(|c| c == command)
-                    .ok_or_else(|| format!("unverified approval {id}"))?;
-                issued.swap_remove(index)
-            };
-            check_request(card, &v["request"], &expected)?;
-            let (status, given) = self.api.try_post(&format!("{path}/answer"), &json!({"option":"accept"}))?;
+            let (status, given) = answer_issued(&cards.issued, id, card, &v["request"], || {
+                self.api.try_post(&format!("{path}/answer"), &json!({"option":"accept"}))
+            })?;
             if status != 200 {
                 return Err(format!("INVALID approval answer {status}"));
             }
