@@ -2084,9 +2084,10 @@ Once the adapter has written an interrupt for the turn, even a plain failure
 sets no mark and leaves no message to retry for that turn.
 
 The words, if any, go with the fact and decide neither case. The manager chose
-one error notice per mark. A repeat of the same reason adds no notice row.
-The raw result stays in the agent's file. A changed reason or a new failure
-after the model gives output on a retry gets its own notice.
+one error notice per mark, on the first failure with words. A wordless failure
+can change the reason and starts a new mark when it does. After a notice,
+retries of that reason add none until the reason changes or the model gives
+output. The raw result stays in the agent's file.
 
 - `sign_in` for `assistant.error` equal to `authentication_failed` when the
   `initialize` reply named `firstParty` in `account.apiProvider` and no key source

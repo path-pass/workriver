@@ -699,6 +699,40 @@ fn authentication_failed_requires_the_measured_provider() {
     }
 }
 
+/// Red if a wordless first failure silences the first notice on retry.
+#[test]
+fn a_wordless_failure_keeps_the_retry_notice() {
+    let (mut x, frames) = recorded("api401_then_refused");
+    let mut first = frames.clone();
+    first[1]["result"] = json!("");
+    replay(&mut x, &first);
+    assert!(x.notices().is_empty());
+    x.r.step(Input::Timer(Timer::Minute));
+    x.begins();
+    replay(&mut x, &frames);
+    assert_eq!(x.notices(), [json!({"level": "error", "show": true, "text": frames[1]["result"]})]);
+    assert_eq!(x.rows("unusable").len(), 1);
+}
+
+/// Red if a wordless quota failure leaves the previous sign-in notice in force.
+#[test]
+fn a_wordless_change_of_reason_allows_the_previous_notice_again() {
+    let (mut x, sign_in) = recorded("api401_then_refused");
+    let mut quota = failure_frames("limit_seven_day");
+    quota.remove(0);
+    quota[2]["result"] = json!("");
+    replay(&mut x, &sign_in);
+    x.r.step(Input::Timer(Timer::Minute));
+    x.begins();
+    replay(&mut x, &quota);
+    let notice = json!({"level": "error", "show": true, "text": sign_in[1]["result"]});
+    assert_eq!(x.notices(), [notice.clone()]);
+    x.r.step(Input::Timer(Timer::Minute));
+    x.begins();
+    replay(&mut x, &sign_in);
+    assert_eq!(x.notices(), [notice.clone(), notice]);
+}
+
 /// Red if each minute repeats the words, or recovery silences the next failure.
 #[test]
 fn one_notice_per_mark_until_model_output() {

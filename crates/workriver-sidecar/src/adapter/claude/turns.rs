@@ -123,8 +123,10 @@ impl Claude {
             let mut text = (!words.trim().is_empty()).then_some(words);
             if let Some(reason) = reason.filter(|_| !turn.spoke && !turn.interrupted) {
                 facts.push(Fact::Unusable { reason: reason.into(), text: text.clone(), of: UnusableOf::Turn { turn: turn.name.clone() } });
-                if self.marked.replace(reason) == Some(reason) {
+                if self.marked == Some(reason) {
                     text = None;
+                } else {
+                    self.marked = text.as_ref().map(|_| reason);
                 }
             }
             if let Some(text) = text {
