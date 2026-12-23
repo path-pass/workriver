@@ -164,11 +164,22 @@ fn only_idle_members_with_no_deliveries_end_a_model_step() {
 
 #[test]
 fn check_the_model_the_harness_reports() {
-    let a = json!({"harness":"claude","runs_model":"expected","model":null,"runs_version":"1"});
-    assert!(models(&[a.clone(), a.clone(), a.clone(), a.clone()], "claude", "expected").is_ok());
-    let mut other = a.clone();
-    other["runs_model"] = json!("another");
-    assert!(models(&[a.clone(), a.clone(), a, other], "claude", "expected").is_err());
+    let mut team: Vec<_> = ["worker", "teamlead", "worker", "manager"].into_iter()
+        .map(|role| json!({"role":role,"harness":"claude","runs_model":"expected","model":null,"runs_version":"1"}))
+        .collect();
+    let judge = |team: &[Value]| models(team, "claude", "expected");
+    assert!(judge(&team).is_ok());
+    team.push(team[0].clone());
+    assert_eq!(judge(&team).unwrap_err(), "unexpected team");
+    team.pop();
+    team[0]["role"] = json!("manager");
+    assert_eq!(judge(&team).unwrap_err(), "unexpected team");
+    team[0]["role"] = json!("worker");
+    for field in ["runs_model", "harness", "runs_version"] {
+        let mut wrong = team.clone();
+        wrong[0][field] = json!("another");
+        assert_eq!(judge(&wrong).unwrap_err(), "INVALID launch or model");
+    }
 }
 
 #[test]

@@ -266,14 +266,18 @@ pub fn settled(live: &[Value]) -> Result<bool, String> {
 }
 
 pub fn models(agents: &[Value], harness: &str, model: &str) -> Result<(), String> {
+    let count = |role: &str| agents.iter().filter(|a| a["role"] == role).count();
     check(
-        agents.len() == 4
-            && agents.iter().all(|a| {
-                a["harness"] == harness
-                    && a["runs_model"] == model
-                    && a["runs_version"].is_string()
-                    && a["runs_version"] == agents[0]["runs_version"]
-            }),
+        agents.len() == 4 && count("manager") == 1 && count("teamlead") == 1 && count("worker") == 2,
+        "unexpected team",
+    )?;
+    check(
+        agents.iter().all(|a| {
+            a["harness"] == harness
+                && a["runs_model"] == model
+                && a["runs_version"].is_string()
+                && a["runs_version"] == agents[0]["runs_version"]
+        }),
         "INVALID launch or model",
     )
 }
