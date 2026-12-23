@@ -178,7 +178,7 @@ test.describe('with a team whose start failed', () => {
     await enter(page, d, 'harbor')
     await pick(page, 'i14')
     await expect(row(page, 'i14')).toContainText('Start failed: made-up: the worktree could not be made')
-    const own = row(page, 'i14').locator('[data-act="startAgain"]')
+    const own = row(page, 'i14').locator('[data-act="start_again"]')
     const answered = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/start-again'))
     await own.click()
     expect((await answered).status()).toBe(200)

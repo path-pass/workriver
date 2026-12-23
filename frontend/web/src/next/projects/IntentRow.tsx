@@ -157,7 +157,7 @@ function PickedLines({ intent, machines, here, button, line }: { line: (action?:
   return (
     <div className="flex flex-col gap-1 px-2 pb-1.5">
       {line(own && (
-        <button type="button" className={cn(RAIL_ACT, 'flex-none text-[11px]')} data-act={own === 'start_again' ? 'startAgain' : own} disabled={own === 'start_again' && again.busy} onClick={() => run(own)}>
+        <button type="button" className={cn(RAIL_ACT, 'flex-none text-[11px]')} data-act={own} disabled={own === 'start_again' && again.busy} onClick={() => run(own)}>
           {t(`acts.${own}`)}
         </button>
       ))}
