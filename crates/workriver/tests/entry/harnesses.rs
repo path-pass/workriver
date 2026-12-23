@@ -325,6 +325,8 @@ fn confirm(s: &Serve, user: &str, programs: Value) {
 }
 
 fn failed_manager(s: &Serve, user: &str, harness: &str) -> Value {
+    let mut stream = Stream::open(s.port, user).unwrap();
+    stream.next();
     let model = json!({"harness":harness});
     let made = ok(post(s.port, "/api/projects", user, &json!({"title":"notes","manager":model,"lead":model})));
     let project = made["project"]["id"].as_str().unwrap();
@@ -337,7 +339,7 @@ fn failed_manager(s: &Serve, user: &str, harness: &str) -> Value {
             return row;
         }
         assert!(row["generation"] == 0 || row["state"] == "starting", "{row}");
-        assert!(Instant::now() < until, "no launch result: {row}");
+        stream.change_by("agents", until);
     }
 }
 
