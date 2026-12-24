@@ -49,6 +49,8 @@ export type Profile = 'demo' | 'small' | 'empty'
 export interface Daemon {
   dir: string
   data: string
+  /** The always-on machine service's directory: `data`, unless started `apart`. */
+  machineAt: string
   port: number
   origin: string
   account: { name: string; password: string }
@@ -175,9 +177,10 @@ export interface Served {
  * once its opening is accepted and bound. A start that fails (the daemon exits first, or says nothing
  * within `ms`) ends its own process, lets the lock go and throws: nothing else of `data` is
  * touched. Its output goes to `log`, line by line, as long as it runs. `stop` ends both services,
- * then the hosts it started (`endAgents`), then lets the lock go.
+ * then the hosts it started (`endAgents`), then lets the lock go. `machineAt`: the machine
+ * service's own directory, when it is not the data service's.
  */
-export async function served(binary: string, data: string, port: number, env: NodeJS.ProcessEnv, log: number, ms: number, older?: string, onStop?: (failed: boolean) => Promise<void>): Promise<Served> {
+export async function served(binary: string, data: string, port: number, env: NodeJS.ProcessEnv, log: number, ms: number, older?: string, onStop?: (failed: boolean) => Promise<void>, machineAt = data): Promise<Served> {
   const lock = await hold(`${data}.lock`)
   const args = ['serve', '--data', data, '--port', String(port)]
   if (older !== undefined) args.push('--seed-older', older)
@@ -195,7 +198,7 @@ export async function served(binary: string, data: string, port: number, env: No
     (stopping ??= (async () => {
       try {
         await Promise.all([endChild(child), endChild(machine)])
-        if (bound) await endAgents(data)
+        if (bound) for (const dir of new Set([data, machineAt])) await endAgents(dir)
       } finally {
         await lock.release()
         // The page's stdout is piped. Its last line may arrive after exit.
@@ -226,7 +229,7 @@ export async function served(binary: string, data: string, port: number, env: No
         writeSync(log, `${line}\n`)
         if (stopping) return
         if (line === word) {
-          machine = spawn(binary, ['machine', '--data', data, '--port', '0'], { env, stdio: ['ignore', log, log] })
+          machine = spawn(binary, ['machine', '--data', machineAt, '--port', '0'], { env, stdio: ['ignore', log, log] })
           watch('machine', machine)
         } else if (line.startsWith('refused ')) {
           clearTimeout(until)
@@ -260,6 +263,10 @@ export interface Options {
   older?: boolean
   /** W33 searches only this run's private bin directory. */
   programs?: boolean
+  /** The always-on machine's service in a directory of its own (`machineAt`), not the data service's. */
+  apart?: boolean
+  /** Both services mark what they commit and send, each in its own `measure/events` (dev/measure.rs). */
+  marks?: boolean
 }
 
 /** One seeded directory per profile and seed, for this worker; each daemon serves a copy. */
@@ -295,6 +302,12 @@ export function lostWorker(data: string): string {
   return execFileSync('sqlite3', [join(data, 'workriver.sqlite'), "SELECT agent.id FROM agent JOIN machine ON machine.id=agent.machine_id WHERE machine.name='lab-1' AND agent.role='worker' AND agent.state='lost'"], { encoding: 'utf8' }).trim()
 }
 
+/** Where the service of `data` marks its commits and sends, from its next start on. */
+export function marked(data: string) {
+  mkdirSync(join(data, 'measure'), { mode: 0o700 })
+  writeFileSync(join(data, 'measure', 'events'), '')
+}
+
 /** Seeds `profile` (including the machine in 'empty') into a new directory and serves it. */
 export async function daemon(profile: Profile = 'demo', o: Options = {}, onStop?: (dir: string, failed: boolean, password?: string) => Promise<void>): Promise<Daemon> {
   const seed = o.seed ?? 1
@@ -304,6 +317,13 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}, onStop?
   mkdirSync(home, { mode: 0o700 })
   copy(template(profile, seed), data)
   if (o.edit) execFileSync('sqlite3', [join(data, 'workriver.sqlite'), o.edit], { stdio: 'ignore' })
+  const machineAt = o.apart ? join(dir, 'always-on') : data
+  if (o.apart) {
+    mkdirSync(machineAt, { mode: 0o700 })
+    // The same machine and socket, both written whole in it.
+    writeFileSync(join(machineAt, 'workriver.json'), readFileSync(join(data, 'workriver.json')), { mode: 0o600 })
+  }
+  if (o.marks) for (const at of new Set([data, machineAt])) marked(at)
   const port = await freePort()
   const origin = `http://127.0.0.1:${port}`
   let run: Served
@@ -331,7 +351,7 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}, onStop?
     }
     log = openSync(join(dir, 'serve.log'), 'a')
     start = () => served(BINARY, data, port, service, log!, 30_000, older,
-      async failed => onStop?.(dir, failed || !client, client?.account.password))
+      async failed => onStop?.(dir, failed || !client, client?.account.password), machineAt)
     run = await start()
   } catch (e) {
     remove()
@@ -357,7 +377,7 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}, onStop?
     await run.stop()
     run = await start()
   }
-  return { dir, data, port, ...client, restart, stop: end }
+  return { dir, data, machineAt, port, ...client, restart, stop: end }
 }
 
 /** Browser entry and a separate API session for setup, shared by tests and measurements. */
