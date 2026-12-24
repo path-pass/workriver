@@ -110,8 +110,8 @@ export async function feed(t: Service, lead: Lead, entries: Entry[], count: numb
 
 // Compare against the independent business rows, including the delivery
 // for each kept refusal. Read each table once even for a day of commands.
-export function outcomes(data: string, entries: Entry[]) {
-  const machine = new DatabaseSync(join(data, 'agents', 'machine.sqlite'), { readOnly: true })
+export function outcomes(data: string, entries: Entry[], machineAt = data) {
+  const machine = new DatabaseSync(join(machineAt, 'agents', 'machine.sqlite'), { readOnly: true })
   const db = new DatabaseSync(join(data, 'workriver.sqlite'), { readOnly: true })
   try {
     const rows = machine.prepare('SELECT seq,agent_id,path,outcome FROM command ORDER BY seq').all()

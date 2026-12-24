@@ -58,7 +58,7 @@ export async function views(page: Page, d: Daemon, lead: Lead) {
 
 /** When the element that says `word` can first be seen, on the page's clock, and which it is:
  *  a message is drawn as a draft first, and named once the service has numbered it. */
-const shown = (page: Page, selector: string, id: 'message' | 'seq', word: string) =>
+export const shown = (page: Page, selector: string, id: 'message' | 'seq', word: string) =>
   page.evaluate(({ selector, id, word }) => new Promise<{ at: number; id: string }>(ok => {
     let first: number | undefined
     const look = () => {
