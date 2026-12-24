@@ -291,7 +291,8 @@ test('W24_a_place_is_read_only_up_to_what_has_been_on_screen', async ({ page, d 
   test.skip(before.length < 2, `small has ${before.length} unread messages in harbor's channel`)
   const marks: number[] = []
   page.on('request', r => r.url().endsWith('/api/chat/read') && marks.push(JSON.parse(r.postData()!).upto))
-  const oldest = before.reduce((a, m) => (m.pos < a.pos ? m : a))
+  const newestFirst = [...before].sort((a, b) => b.pos - a.pos)
+  const oldest = newestFirst.at(-1)!
   await open(page, d, `/p/${harbor.id}`)
   const list = page.locator('[data-conversation-list]')
   await expect(list).toHaveAttribute('data-end', '')
@@ -299,19 +300,23 @@ test('W24_a_place_is_read_only_up_to_what_has_been_on_screen', async ({ page, d 
   // past it is marked read.
   await page.waitForTimeout(500)
   expect(marks.every(u => u < oldest.pos)).toBe(true)
-  // The reader turns the wheel up until the oldest unread one is wholly on screen.
+  // A turn can still be moving the list at the next sample. Visit each unread row on
+  // the way up and aim for the middle of the list, turning back if we passed it.
   await list.locator('[data-scroller]').hover()
-  await expect
-    .poll(async () => {
-      const b = await boxes(list, oldest.id)
-      if (b && b.t.y >= b.l.y && b.t.y + b.t.height <= b.l.y + b.l.height) return true
-      await page.mouse.wheel(0, -300)
-      return false
-    }, { intervals: [100] })
-    .toBe(true)
+  for (const message of newestFirst) {
+    await expect
+      .poll(async () => {
+        const b = await boxes(list, message.id)
+        if (b && b.t.y >= b.l.y && b.t.y + b.t.height <= b.l.y + b.l.height) return true
+        const dy = b ? Math.round(b.t.y - b.l.y + (b.t.height - b.l.height) / 2) : -300
+        await page.mouse.wheel(0, Math.max(-300, Math.min(300, dy)))
+        return false
+      }, { intervals: [100] })
+      .toBe(true)
+  }
   // Every unread one has now been on screen: the place is read up to the newest of them (or
   // past it, when a newer one came to the user meanwhile and was on screen too).
-  const last = before.reduce((a, m) => (m.pos > a.pos ? m : a))
+  const last = newestFirst[0]!
   await expect.poll(() => Math.max(-1, ...marks)).toBeGreaterThanOrEqual(last.pos)
   await expect.poll(async () => (await unread()).length).toBe(0)
 })
