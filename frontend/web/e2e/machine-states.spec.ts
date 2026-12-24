@@ -71,15 +71,17 @@ const card = (p: Page) => p.locator(`[data-machine-card="${ID}"]`)
 const footer = (p: Page) => p.locator('[data-trouble]')
 /** In the orange of its ground: the dark left column's, or the light middle's. */
 const orange = async (l: Locator, name: 'text-hold' | 'text-hold-ink') => {
-  const [is, hold] = await l.evaluate((el, name) => {
-    const probe = el.ownerDocument.createElement('i')
-    probe.className = name
-    el.parentElement!.append(probe)
-    const both = [getComputedStyle(el).color, getComputedStyle(probe).color]
-    probe.remove()
-    return both
-  }, name)
-  expect(is).toBe(hold)
+  await expect(async () => {
+    const [is, hold] = await l.evaluate((el, name) => {
+      const probe = el.ownerDocument.createElement('i')
+      probe.className = name
+      el.parentElement!.append(probe)
+      const both = [getComputedStyle(el).color, getComputedStyle(probe).color]
+      probe.remove()
+      return both
+    }, name)
+    expect(is).toBe(hold)
+  }).toPass()
 }
 
 async function visibility(page: Page, state: 'hidden' | 'visible') {
@@ -118,7 +120,7 @@ test('machine_states: added, connected, refused beside connected', async ({ cont
     await card(p).locator('[aria-haspopup]').first().click()
     const copy = p.getByRole('dialog').getByRole('button').first()
     await copy.click()
-    expect(await p.evaluate(() => (window as unknown as { copied: string[] }).copied)).toEqual([JSON.stringify({ machine_id: ID, socket })])
+    await expect.poll(() => p.evaluate(() => (window as unknown as { copied: string[] }).copied)).toEqual([JSON.stringify({ machine_id: ID, socket })])
     await p.keyboard.press('Escape')
   }
 

@@ -49,8 +49,12 @@ test('the groups count what the service holds, in their order', async ({ page, d
     const c = await counts()
     return JSON.stringify(c.drawn) === JSON.stringify(c.service) ? 'same' : JSON.stringify(c)
   }).toBe('same')
-  const order = await page.locator('[data-group]').evaluateAll(gs => gs.map(g => g.getAttribute('data-group')))
-  expect(order).toEqual(['gates', 'approvals', 'messages', 'signIn'].filter(k => order.includes(k)))
+  await expect(async () => {
+    const order = await page.locator('[data-group]').evaluateAll(gs => gs.map(g => g.getAttribute('data-group')))
+    expect(order).toEqual(['gates', 'approvals', 'messages', 'signIn'].filter(k => order.includes(k)))
+    // The two that small has.
+    expect(order).toEqual(expect.arrayContaining(['gates', 'messages']))
+  }).toPass()
 })
 
 test('the "N new" line has its place from the opening: a row\'s control does not move when a row arrives or leaves while the list is open', async ({ page, d }) => {
@@ -82,16 +86,17 @@ test('the "N new" line has its place from the opening: a row\'s control does not
   expect(gate, 'small has a gate waiting').toBeDefined()
   const at = async () => (await button.boundingBox())!.y
   const before = await at()
-  const head = await rows(page, 'message').first().getByRole('button').first().innerText()
+  await expect.poll(() => rows(page, 'message').first().getByRole('button').first().innerText()).toContain('harbor, its channel')
   release()
-  expect(head).toContain('harbor, its channel')
   withGate = true
   await poke()
   await expect(page.locator('[data-fresh]')).toHaveText('1 new')
+  // once: its place at one instant, against the one before.
   expect(await at(), 'after the gate arrived').toBe(before)
   withGate = false
   await poke()
   await expect(page.locator('[data-fresh]')).toHaveCount(0)
+  // once: its place at one instant, against the one before.
   expect(await at(), 'after the gate left').toBe(before)
   await page.unrouteAll({ behavior: 'wait' })
 })
@@ -174,6 +179,7 @@ test("a request that comes while the page is open sounds and notifies once; it w
   const there = new Set([...at.gates.map(g => `gate:${g.task}`), ...before.map(x => `approval:${x}`), ...(await unread(d)).map(x => `message:${x}`)])
   const told = () => page.evaluate(() => (window as unknown as { told: string[] }).told)
   // What was there at load is no news.
+  // once: what the page recorded.
   expect(await told()).toEqual([])
   const sent = await d.api.post('/api/chat/post', { place: `intent:${lead!.intent}`, to: 'teamlead', text: 'please ask_file' })
   expect(sent.status).toBe(200)
@@ -195,8 +201,9 @@ test("a request that comes while the page is open sounds and notifies once; it w
   // Its notification, once; a sound (two notes); nothing for a row that was there at load
   // (the lead may also write to the user meanwhile: that is a new row too).
   await expect.poll(async () => (await told()).filter(x => x.startsWith(`notification workriver:approval:${id} `))).toEqual([`notification workriver:approval:${id} ${agent} asks you`])
+  await expect.poll(async () => (await told()).filter(x => x === 'sound').length).toBeGreaterThanOrEqual(2)
+  // once: what the page recorded.
   const all = await told()
-  expect(all.filter(x => x === 'sound').length).toBeGreaterThanOrEqual(2)
   expect(all.filter(x => x.startsWith('notification ')).map(x => x.split(' ')[1]!.slice('workriver:'.length)).filter(k => there.has(k))).toEqual([])
   // Its row offers no option (7.2): its head opens its card, where it is answered.
   await expect(row.getByRole('button')).toHaveCount(1)
@@ -272,6 +279,7 @@ async function commandCard(page: Page, d: Daemon, run: string, cwd: string) {
 
 test('right-to-left letters in an approval keep the intervening ASCII numbers in their original order', async ({ page, d }) => {
   const card = await commandCard(page, d, 'kill -9 א 12 34 ב', '/work')
+  // once: two places of one moment.
   const [first, second] = await card.locator('pre').first().evaluate(e => {
     const text = [...e.childNodes].find(n => n.textContent?.includes('12 34')) as Text
     return ['12', '34'].map(number => {
@@ -297,9 +305,8 @@ test("a command with no space in a long run, and where it runs, break inside the
     const c = r.getBoundingClientRect()
     return { inside: c.left >= box.left && c.right <= box.right + 0.5, sideways: e.scrollWidth > e.clientWidth }
   }
-  expect((await drawn.locator('pre').first().evaluate(last)).inside).toBe(true)
-  expect((await drawn.locator('pre').first().evaluate(last)).sideways).toBe(false)
-  expect((await drawn.locator('[data-cwd] span').evaluate(last)).inside).toBe(true)
+  await expect.poll(() => drawn.locator('pre').first().evaluate(last)).toEqual({ inside: true, sideways: false })
+  await expect.poll(async () => (await drawn.locator('[data-cwd] span').evaluate(last)).inside).toBe(true)
 })
 
 test('a request and an output row of a kind the page has no drawing of are drawn as they came, and the request is answered as any other (wire.md 3)', async ({ page, d }) => {
@@ -346,7 +353,7 @@ test('a request and an output row of a kind the page has no drawing of are drawn
   const holo = page.locator('[data-output-list] [data-block][data-kind="hologram"]').last()
   await expect(holo).toContainText('hologram')
   await holo.locator('button[aria-expanded]').click()
-  expect(JSON.parse((await holo.locator('[data-plain]').textContent())!)).toEqual({ beam: '<b>wide</b>', n: 2 })
+  await expect.poll(async () => JSON.parse((await holo.locator('[data-plain]').textContent())!)).toEqual({ beam: '<b>wide</b>', n: 2 })
   await expect(holo.locator('b')).toHaveCount(0)
   expect(errors).toEqual([])
 })

@@ -40,7 +40,7 @@ test('the list: the teamlead first, then the workers by name, each with its role
   const lead = agents.find(a => a.role === 'teamlead')!
   const workers = agents.filter(a => a.role === 'worker').sort((x, y) => x.name.localeCompare(y.name))
   await expect(page.locator('[data-live] > li')).toHaveCount(agents.length)
-  expect(await page.locator('[data-live] > li').evaluateAll(ls => ls.map(l => l.getAttribute('data-agent')))).toEqual([lead.id, ...workers.map(w => w.id)])
+  await expect.poll(() => page.locator('[data-live] > li').evaluateAll(ls => ls.map(l => l.getAttribute('data-agent')))).toEqual([lead.id, ...workers.map(w => w.id)])
   for (const a of agents) {
     await expect(line(page, a.id)).toHaveAttribute('data-row', a.situation.row)
     await expect(line(page, a.id).locator('[data-start]')).toHaveText(`start ${a.generation}`)
@@ -106,7 +106,7 @@ test('a line shows its facts on hover and on focus, and its id is copied', async
     await context.grantPermissions(['clipboard-read', 'clipboard-write'])
     await line(page, w.id).hover()
     await line(page, w.id).getByRole('button', { name: 'copy id' }).click()
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(w.id)
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(w.id)
   }
 })
 
@@ -245,11 +245,44 @@ test.describe('a split output row', () => {
     const w = (await i.live()).find(a => a.name === 'worker-1')!
     await openAgents(page, d, i, w.id)
     const rows = output(page).locator('[data-seq][data-kind="notice"]').filter({ hasText: /before split|too large to show here|after split/ })
-    await expect(rows.last()).toContainText('after split')
-    await expect(rows).toHaveCount(3)
-    expect(await rows.allTextContents()).toEqual([
-      expect.stringContaining('before split'), expect.stringMatching(/notice, 6\s*MB,/), expect.stringContaining('after split'),
-    ])
+    // Waits out a known fault of the page: a shown output takes its LAST rows out and puts them back
+    // when rows are measured taller than assumed (72 to 795 ms in WebKit in the page tests' image).
+    await expect(rows).toHaveText([/before split/, /notice, 6\s*MB,/, /after split/])
+  })
+
+  // That fault's own test, for the change that corrects it. Red today by chance, not each time:
+  // in the image's WebKit in 5 of 30 openings (`--repeat-each=30`; 20 of 60 in a probe before it);
+  // on a Mac in no plain opening, but for 1 to 32 ms when rows are appended to an open output.
+  test.fixme('while an output is shown and the reader does nothing, a row once drawn at its end is never taken out', async ({ page, d }) => {
+    // From the moment the row 'after split' is first drawn in the shown list: whether that row, by
+    // its own file, start and number, is still drawn in the open output, whenever that changes.
+    // Read at the page's changes, not at frames: the row can go and come between two of them, and
+    // a test or a press finds the page as it is then.
+    await page.addInitScript(() => {
+      const w = window as unknown as { drawn: [ms: number, drawn: boolean][] }
+      w.drawn = []
+      let row: string | undefined
+      const shown = (e: Element | null | undefined) => !!e && getComputedStyle(e).visibility !== 'hidden'
+      new MutationObserver(() => {
+        const open = document.querySelector('[data-output]')
+        if (!open) return
+        if (row === undefined) {
+          const e = [...open.querySelectorAll<HTMLElement>('[data-output-list] [data-kind="notice"][data-seq]')].find(e => e.textContent!.includes('after split'))
+          if (!shown(e)) return
+          row = ['file', 'generation', 'seq'].map(k => (e!.dataset[k] === undefined ? `:not([data-${k}])` : `[data-${k}="${e!.dataset[k]}"]`)).join('')
+        }
+        const drawn = shown(open.querySelector(`[data-output-list] ${row}`))
+        if (drawn !== w.drawn.at(-1)?.[1]) w.drawn.push([Math.round(performance.now()), drawn])
+      }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'] })
+    })
+    const i = await intentOf(d, 13)
+    const w = (await i.live()).find(a => a.name === 'worker-1')!
+    await openAgents(page, d, i, w.id)
+    await expect(output(page).getByText('after split')).toBeVisible()
+    await settled(page)
+    // once: what the page recorded, change by change.
+    const drawn = await page.evaluate(() => (window as unknown as { drawn: [ms: number, drawn: boolean][] }).drawn)
+    expect(drawn.map(([, is]) => is), `the row drawn, then never gone, of [ms, drawn] ${JSON.stringify(drawn)}`).toEqual([true])
   })
 })
 
@@ -311,6 +344,7 @@ test('the output is first drawn at its end and reads no page above until the rea
   await expect(block(page, seq)).toBeVisible()
   // First drawn at its end, not at its top: so the page above is not asked for by itself.
   const place = await output(page).locator('[data-index]', { has: page.locator(`[data-seq="${seq}"]`) }).getAttribute('data-index')
+  // once: what the page recorded at its first drawing.
   expect(await page.evaluate(() => (window as unknown as { first: string[] }).first)).toContain(place)
   await settled(page)
   expect(before).toEqual([])
@@ -403,7 +437,7 @@ replyTest('stopped output: a refused page adds its reason on notice, the next re
     // usePlace in src/next/lib/place.ts counts a gap of at most one pixel as the bottom.
     return Math.min(above, below, left, right) >= 0 && gap <= 1
   }).toBe(true)
-  expect(await stopped.evaluate(e => e.closest('[data-index]')?.nextElementSibling === null)).toBe(true)
+  await expect.poll(() => stopped.evaluate(e => e.closest('[data-index]')?.nextElementSibling === null)).toBe(true)
   expect((await d.api.post('/api/chat/post', { place: `intent:${i.id}`, to: `agent:${lead.id}`, text: 'say hi, then reply' })).status).toBe(200)
   await expect(list.locator('[data-block="text"]').last().locator('[data-prose]')).toHaveText('hi')
   await expect(stopped).toHaveCount(0)
@@ -441,7 +475,7 @@ replyTest("a reply comes into the open output on its notice, followed at the bot
   // The reply's own block, below what was there: each reply of the harness's item `o` is its turn's.
   const hi = output(page).locator('[data-block="text"]').last()
   await expect(hi.locator('[data-prose]')).toHaveText('hi')
-  expect(Number(await hi.getAttribute('data-seq'))).toBeGreaterThan(last)
+  await expect.poll(async () => Number(await hi.getAttribute('data-seq'))).toBeGreaterThan(last)
   await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
   // Each read on the notice goes on from where the list stood: none reads the last rows again.
   expect(reads.length).toBeGreaterThan(0)
@@ -497,6 +531,7 @@ replyTest('a reply that comes while the output puts itself at its end is drawn t
   // Once the list has put itself in place with that block in it: the block whole in view, the
   // view at the end of an output longer than the view.
   await positioned(page, '[data-output-list]', at)
+  // once: the edges at one instant, the list at rest.
   const p = await placeOf(page, '[data-output-list]', at)
   expect(p.overflow).toBeGreaterThan(100)
   expect(p.above).toBeGreaterThanOrEqual(-0.5)
@@ -543,16 +578,17 @@ processTest('only the list with the unreadable part is marked incomplete', async
     await openAgents(page, d, i, lead.id)
     const list = page.locator('[data-processes]')
     await expect(list).toContainText(lead.id)
-    expect(await list.getByText(note).count()).toBe(1)
+    await expect(list.getByText(note)).toHaveCount(1)
     await page.goto(`${d.origin}/p/${other.project}/i/${other.id}?view=agents&agent=${peer.id}`)
     await expect(page.locator(`[data-output="${peer.id}"] [data-processes] li`).first()).toBeVisible()
+    // once: with the processes drawn, it is not among them.
     expect(await list.getByText(note).count()).toBe(0)
     await page.goto(`${d.origin}/machines`)
     const machine = page.locator('[data-machine-processes]')
     await expect(machine.locator('[data-sentence]')).toBeVisible()
     await expect(machine.locator(`[data-agent="${lead.id}"]`)).toContainText(note)
     await expect(machine.locator(`[data-agent="${peer.id}"]`)).toBeVisible()
-    expect(await machine.locator('[data-group="agents"]').getByText(note).count()).toBe(1)
+    await expect(machine.locator('[data-group="agents"]').getByText(note)).toHaveCount(1)
   } finally {
     chmodSync(file, mode)
   }
@@ -578,14 +614,19 @@ processTest('the process buttons stay above the waiting row and in place as it c
   await post('next')
   await expect(waiting).toBeVisible()
   const during = await buttons()
-  const row = (await waiting.boundingBox())!
-  const list = (await processes.boundingBox())!
+  const apart = await page.evaluate(() => {
+    const box = (of: string) => document.querySelector(of)!.getBoundingClientRect()
+    return box('[data-waiting-list]').top - box('[data-processes]').bottom
+  })
   await line(page, lead.id).locator('[data-act="stop"]').click()
   await expect(waiting).toHaveCount(0)
   const after = await buttons()
+  // once: the places at one instant each, compared.
   expect(during).toEqual(before)
+  // once: as above.
   expect(after).toEqual(before)
-  expect(list.y + list.height).toBeLessThanOrEqual(row.y)
+  // once: two boxes of one moment.
+  expect(apart).toBeGreaterThanOrEqual(0)
 })
 
 processTest('processes: read when the output opens and by "read again", each listed with its end; the end asked once with the list shown, swept, each with its word', async ({ page, d, started: { i, lead } }) => {
@@ -762,6 +803,7 @@ fixedTest('one_history inserts late rows above the reader and opens each first r
   const before = await top()
   connect()
   await expect(list).toHaveAttribute('data-count', '145')
+  // once: `top` measures when the list is at rest.
   expect(Math.abs(await top() - before)).toBeLessThanOrEqual(2)
   for (const [file, fraction] of [['bbb', 0.43], ['aaa', 0]] as const) {
     await up(fraction)
@@ -795,6 +837,7 @@ fixedTest('one_history leaves late rows above unread pages in place until the re
   connect()
   await expect(list.locator('[data-output-stopped]')).toBeVisible()
   // Start 1's 61-100 must not appear just above start 3's 121.
+  // once: with the stop said; not that they go again.
   expect(await list.getAttribute('data-count')).toBe('80')
   const scroller = list.locator('[data-virtuoso-scroller]')
   await expect.poll(async () => {

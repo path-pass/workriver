@@ -322,10 +322,12 @@ async function duringMeasurement(page: Page, d: Daemon, trigger: 'chat' | 'lines
     await page.evaluate(() => (window as MeasurementWindow).connect())
   }
   await expect(page.locator('.react-flow__node').first()).toBeInViewport()
-  expect(await page.evaluate(() => (window as MeasurementWindow).released)).toBe(true)
+  await expect.poll(() => page.evaluate(() => (window as MeasurementWindow).released)).toBe(true)
   if (trigger === 'lines') await page.evaluate(() => (window as MeasurementWindow).renewed)
   await checkJump(page, target)
-  if (test.info().project.name === 'webkit') expect(await page.evaluate(() => (window as MeasurementWindow).releasedBeforeNodes)).toBe(true)
+  // The first notice of a node decides it for good.
+  if (test.info().project.name === 'webkit') await expect.poll(() => page.evaluate(() => (window as MeasurementWindow).releasedBeforeNodes)).toBe(true)
+  // once: what the page recorded.
   expect(await page.evaluate(() => (window as MeasurementWindow).errors)).toEqual([])
 }
 
@@ -443,11 +445,14 @@ fixedTest('a_tab_hidden_over_three_pages_catches_up_to_the_newest', async ({ pag
   expect(new Set(after).size, 'no page read twice').toBe(after.length)
   // What it holds is the channel's newest messages, one run, each once, and no more than the pages
   // the view meets and one more (pages far above it were dropped on the way).
-  const held = await list(page).locator('[data-message]').evaluateAll(rows => rows.map(r => (r as HTMLElement).dataset.message!))
-  const all = (await whole(d, `project:${harbor.id}`)).map(m => m.id)
-  expect(held).toEqual(all.slice(all.length - held.length))
-  expect(held.length).toBeLessThan(before + 151)
-  expect(held.length).toBeLessThanOrEqual(BOUND)
+  await expect(async () => {
+    const held = await list(page).locator('[data-message]').evaluateAll(rows => rows.map(r => (r as HTMLElement).dataset.message!))
+    const all = (await whole(d, `project:${harbor.id}`)).map(m => m.id)
+    expect(held.at(-1)).toBe(cards.at(-1))
+    expect(held).toEqual(all.slice(all.length - held.length))
+    expect(held.length).toBeLessThan(before + 151)
+    expect(held.length).toBeLessThanOrEqual(BOUND)
+  }).toPass()
 })
 
 test('a_draft_has_no_conversation_until_it_is_delegated', async ({ page, d }) => {
@@ -527,6 +532,7 @@ test('the_view_moves_only_by_the_reader_while_a_page_comes_above', async ({ page
   })
   await page.waitForTimeout(200)
   release()
+  // once: what the page recorded while the view moved.
   const r = await moving
   await page.mouse.up()
   expect(r.added, 'the older page came while the view moved').toBe(50)
@@ -618,6 +624,7 @@ test('a_page_put_above_is_drawn_once_where_it_stays_and_moves_nothing', async ({
   await expect(list(page)).toHaveAttribute('data-count', '100')
   // In every frame: each message drawn once, in the list, never hidden. Once settled, the row
   // the reader looked at before the page came is in view.
+  // once: what the page recorded, frame by frame.
   const frames = await framesSeen(page)
   expect(frames.filter(f => f.twice > 0 || f.hidden > 0)).toEqual([])
   await settled(page)
@@ -666,7 +673,7 @@ test('a_list_opens_at_its_newest', async ({ page, d }) => {
   // Rows that grow while it opens (Markdown drawn late) are followed: the newest is in view, at
   // the bottom.
   await expect(page.locator(`[data-message="${all[all.length - 1]!.id}"]`)).toBeInViewport()
-  expect(await list(page).locator('[data-scroller]').evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
+  await expect.poll(() => list(page).locator('[data-scroller]').evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
 })
 
 test('a_list_at_its_bottom_follows_a_new_message_measured_late', async ({ page, d }) => {
@@ -680,7 +687,7 @@ test('a_list_at_its_bottom_follows_a_new_message_measured_late', async ({ page, 
   await settled(page)
   const scroller = list(page).locator('[data-scroller]')
   const bottom = () => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)
-  expect(await bottom()).toBeLessThanOrEqual(2)
+  await expect.poll(bottom).toBeLessThanOrEqual(2)
   await page.evaluate(() => sessionStorage.setItem('late', ''))
   // A new message comes: drawn whole at the bottom, and the list stays at its bottom.
   const start = await d.api.post(`/api/todos/${add.body.todo.id}/start`)
@@ -717,7 +724,7 @@ test('a_reader_scrolling_up_by_the_wheel_is_let_go_at_once_while_rows_are_measur
   await settled(page)
   const scroller = list(page).locator('[data-scroller]')
   const gap = () => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)
-  expect(await gap()).toBeLessThanOrEqual(2)
+  await expect.poll(gap).toBeLessThanOrEqual(2)
   await page.evaluate(() => sessionStorage.setItem('late', ''))
   // From now on, each frame's distance of the view from the list's bottom, and whether the
   // reader had turned the wheel by then.
@@ -752,11 +759,13 @@ test('a_reader_scrolling_up_by_the_wheel_is_let_go_at_once_while_rows_are_measur
       { intervals: [1000] },
     )
     .toBe(true)
+  // once: what the page recorded, frame by frame.
   const gaps = await page.evaluate(() => (window as unknown as { gaps: [number, boolean][] }).gaps)
   const turn = gaps.findIndex(([, turned]) => turned)
   expect(turn, 'frames before the turn and after it').toBeGreaterThan(0)
   const after = gaps.slice(turn).map(([g]) => g)
   expect(Math.max(...after), 'the turn moved the view up').toBeGreaterThan(gaps[turn - 1]![0])
+  // once: the end of the record above.
   expect(await gap(), 'where the view stands at the end').toBeGreaterThan(1)
 })
 
@@ -770,7 +779,7 @@ test('a_reader_paging_up_by_a_key_is_let_go_and_a_new_message_does_not_move_the_
   await settled(page)
   const scroller = list(page).locator('[data-scroller]')
   const gap = () => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)
-  expect(await gap()).toBeLessThanOrEqual(2)
+  await expect.poll(gap).toBeLessThanOrEqual(2)
   // The list has the focus and the reader pages up by the key.
   await scroller.focus()
   await page.keyboard.press('PageUp')
@@ -902,7 +911,7 @@ test('the_filtered_list_keeps_its_place_at_the_top_and_reads_through_empty_pages
   await page.goto(`${d.origin}${at}`)
   await expect(list(page)).toHaveAttribute('data-end', '')
   await settled(page)
-  expect(await list(page).getAttribute('data-first')).toBe(messages.at(-20)!.id)
+  await expect(list(page)).toHaveAttribute('data-first', messages.at(-20)!.id)
   const scroller = list(page).locator('[data-scroller]')
   await wheelUntil(page, -2000, async () =>
     (await list(page).getAttribute('data-first')) === first && await scroller.evaluate(s => s.scrollTop <= 0), first)
@@ -914,6 +923,7 @@ test('the_filtered_list_keeps_its_place_at_the_top_and_reads_through_empty_pages
   release()
   await expect.poll(() => reachedTop).toBe(true)
   await settled(page)
+  // once: at rest, the row is still where it was.
   expect(Math.abs(await top() - y)).toBeLessThanOrEqual(2)
   await expect(list(page)).toHaveAttribute('data-first', first)
   await wheelUntil(page, 2000, async () =>
@@ -955,6 +965,7 @@ test('a_long_read_holds_a_bounded_number_of_rows_and_reads_them_again_on_the_way
     const at = reads.filter(u => u.searchParams.has(way)).map(u => u.searchParams.get(way))
     expect(new Set(at).size, `no ${way} read twice`).toBe(at.length)
   }
+  // once: what the page recorded.
   expect(await most(page), 'the most rows held in a frame').toBeLessThanOrEqual(BOUND)
 })
 
@@ -974,6 +985,7 @@ test('a_far_page_dropped_moves_nothing_in_view', async ({ page, d }) => {
   // The reader goes down 40 px at a time (the wheel's turn told first, as a reader's comes). The
   // row at the view's middle is noted before each step; once a page has been dropped above and
   // the list has settled, that row is still in view.
+  // once: what the page recorded on the way down.
   const r = await list(page).locator('[data-scroller]').evaluate(async s => {
     const frame = () => new Promise(ok => requestAnimationFrame(ok))
     const list = s.closest<HTMLElement>('[data-conversation-list]')!
@@ -999,10 +1011,14 @@ test('a_far_page_dropped_moves_nothing_in_view', async ({ page, d }) => {
     }
     return { lost, drops }
   })
-  expect(await list(page).getAttribute('data-first')).not.toBe(first)
+  await expect(list(page)).not.toHaveAttribute('data-first', first!)
   expect(r.drops, 'pages dropped above on the way down').toBeGreaterThan(0)
   expect(r.lost, 'rows out of view after a page was dropped above them').toEqual([])
-  expect(await count(page)).toBeLessThanOrEqual(BOUND)
+  await expect(async () => {
+    const n = await count(page)
+    expect(n).toBeGreaterThan(0)
+    expect(n).toBeLessThanOrEqual(BOUND)
+  }).toPass()
 })
 
 /** The conversation's reads from now on, for two seconds of nobody touching the page. */
@@ -1043,13 +1059,13 @@ test('a_pointer_held_on_a_control_in_a_row_lets_nothing_go_while_messages_come',
   await page.mouse.down()
   await drawn(page, await say(d, place, 'Made-up message while a control is held'))
   await settled(page)
-  expect(await gap(), 'followed while held').toBeLessThanOrEqual(2)
+  await expect.poll(gap, 'followed while held').toBeLessThanOrEqual(2)
   // Released away from the control, so nothing is clicked: the next message is followed too.
   await page.mouse.move(b.x + b.width / 2, 5)
   await page.mouse.up()
   await drawn(page, await say(d, place, 'Made-up message after it was released'))
   await settled(page)
-  expect(await gap(), 'followed after').toBeLessThanOrEqual(2)
+  await expect.poll(gap, 'followed after').toBeLessThanOrEqual(2)
 })
 
 test('a_control_focused_above_the_view_stays_in_view_while_messages_come', async ({ page, d }) => {
@@ -1063,6 +1079,7 @@ test('a_control_focused_above_the_view_stays_in_view_while_messages_come', async
   // go, and the messages that come do not take the focused control out of view.
   const top = await list(page).locator('[data-scroller]').evaluate(e => e.getBoundingClientRect().top)
   const controls = list(page).locator('[data-message] button')
+  // once: the control the steps below are about.
   const k = await controls.evaluateAll((bs, top) => bs.findLastIndex(b => b.getBoundingClientRect().height > 0 && b.getBoundingClientRect().bottom < top), top)
   expect(k, 'a control above the view').toBeGreaterThanOrEqual(0)
   const control = controls.nth(k)
@@ -1071,6 +1088,7 @@ test('a_control_focused_above_the_view_stays_in_view_while_messages_come', async
   await drawn(page, await say(d, `project:${harbor.id}`, 'Made-up message after a control was focused'))
   await settled(page)
   await expect(control).toBeInViewport()
+  // once: it still has the focus; not that it gets it back.
   expect(await control.evaluate(c => document.activeElement === c)).toBe(true)
 })
 
@@ -1100,9 +1118,10 @@ test('the_row_drawn_for_a_message_sent_is_the_row_of_the_message_written', async
   const written = ((await (await posted).json()) as { message: { id: string } }).message.id
   // Once written, the message's row is the same element: the reader's row held across the
   // change is not lost with it.
-  await expect.poll(async () => (await drawn!.getAttribute('data-row'))?.startsWith('draft:')).toBe(false)
-  expect(await drawn!.evaluate(r => r.isConnected)).toBe(true)
-  expect(await drawn!.getAttribute('data-row')).toBe(written)
+  let now: { connected: boolean; row: string | null } | undefined
+  await expect.poll(async () => (now = await drawn!.evaluate(r => ({ connected: r.isConnected, row: r.getAttribute('data-row') }))).row?.startsWith('draft:')).toBe(false)
+  // once: what passed above.
+  expect(now).toEqual({ connected: true, row: written })
   await expect(page.locator('[data-box]')).toHaveValue('A second topic')
 })
 
@@ -1231,6 +1250,7 @@ test('a_list_whose_pages_are_shorter_than_its_view_comes_to_rest_wherever_it_sta
   })
   await page.setViewportSize({ width: 1280, height: Math.ceil(fifty + around + 100) })
   await settled(page)
+  // once: the view at rest, against the rows measured above.
   const view = await scroller.evaluate(s => s.clientHeight)
   expect(view, 'the view is taller than 50 rows').toBeGreaterThan(fifty)
   // Up a third of a view at a time: at each place the list comes to rest, then asks nothing.
@@ -1262,6 +1282,7 @@ test('a_selection_holds_its_pages_until_it_is_collapsed_and_the_reads_go_on', as
   await settled(page)
   // The reader selects the text of the newest message that has one (a card has none).
   const newest = (await list(page).locator('[data-message]:has([data-text])').last().getAttribute('data-message'))!
+  // once: what this act selected.
   const text = await page.locator(`[data-message="${newest}"] [data-text]`).evaluate(t => {
     const r = document.createRange()
     r.selectNodeContents(t)
@@ -1277,6 +1298,7 @@ test('a_selection_holds_its_pages_until_it_is_collapsed_and_the_reads_go_on', as
   await wheelUntil(page, -2000, async () => (await list(page).getAttribute('data-first')) === all[0]!.id, all[0]!.id)
   await settled(page)
   await expect(page.locator(`[data-message="${newest}"]`)).toBeAttached()
+  // once: it is still selected.
   expect(await page.evaluate(() => document.getSelection()!.toString())).toBe(text)
   // The selection collapsed: the far page goes at the next move.
   await page.evaluate(() => document.getSelection()!.removeAllRanges())
@@ -1297,7 +1319,7 @@ test('a_control_focused_in_a_row_stops_no_read', async ({ page, d }) => {
   // reads go on past the pages around the view.
   const control = list(page).locator('[data-message] button:visible').last()
   await control.focus()
-  expect(await control.evaluate(c => document.activeElement === c && c.closest('[data-message]') !== null)).toBe(true)
+  await expect(control).toBeFocused()
   const all = await whole(d, `intent:${i1.id}`)
   expect(all.length, 'more pages than the zone holds').toBeGreaterThan(200)
   await wheelUntil(page, -2000, async () => (await list(page).getAttribute('data-first')) === all[0]!.id, all[0]!.id)
@@ -1353,7 +1375,7 @@ test('a_thread_opens_at_its_newest_follows_it_keeps_a_reader_who_went_up_and_lan
   const gap = () => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)
   // Opened at its newest (the service's own answers may have come after the replies).
   await expect(list(page).locator('[data-message]').last()).toBeInViewport()
-  expect(await gap()).toBeLessThanOrEqual(2)
+  await expect.poll(gap).toBeLessThanOrEqual(2)
   // A new reply at the bottom is followed.
   const next = (await d.api.post<{ message: { id: string } }>(`/api/chat/post`, { place, root, text: 'Made-up reply at the bottom' })).body.message.id
   await expect(page.locator(`[data-message="${next}"]`)).toBeInViewport()

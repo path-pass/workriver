@@ -33,13 +33,13 @@ test("the merges: the service's order, grouped by intent, open first; each resul
   // The groups in the order their intents first come in the service's list.
   const intents = [...new Set(p.items.map(r => r.intent))]
   await expect(page.locator('[data-merge-group]')).toHaveCount(intents.length)
-  expect(await page.locator('[data-merge-group]').evaluateAll(gs => gs.map(g => g.getAttribute('data-merge-group')))).toEqual(intents)
+  await expect.poll(() => page.locator('[data-merge-group]').evaluateAll(gs => gs.map(g => g.getAttribute('data-merge-group')))).toEqual(intents)
   // Within each, every request of it, its open ones first, else as listed.
   const open = (r: Request) => r.result === null && r.state !== 'withdrawn'
   for (const i of intents) {
     const mine = p.items.filter(r => r.intent === i)
     const want = [...mine.filter(open), ...mine.filter(r => !open(r))].map(r => r.id)
-    expect(await page.locator(`[data-merge-group="${i}"] [data-merge]`).evaluateAll(ls => ls.map(l => l.getAttribute('data-merge')))).toEqual(want)
+    await expect.poll(() => page.locator(`[data-merge-group="${i}"] [data-merge]`).evaluateAll(ls => ls.map(l => l.getAttribute('data-merge')))).toEqual(want)
   }
   // A merged one says its commit and how; its implementation is named i<no>#<n>.
   const merged = p.items.find(r => r.result !== null && 'merged' in r.result.outcome)!

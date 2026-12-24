@@ -58,8 +58,10 @@ test('a new project: "no intents started yet"; the first launch makes its folder
   const view = page.locator('[data-manager]')
   const state = view.locator('[data-says]')
   // A fast start can be idle before the page first reads it.
-  await expect(state).toHaveText(/^(idle since|stopped)/)
-  expect(await state.innerText()).toMatch(/^idle since/)
+  let says = ''
+  await expect.poll(async () => (says = await state.innerText())).toMatch(/^(idle since|stopped)/)
+  // once: what passed above.
+  expect(says).toMatch(/^idle since/)
   await expect(page.locator('[data-level="two"] [data-manager-line]')).toContainText('idle since')
   await expect(view.locator('[data-start]')).toHaveText('start 1')
   await expect(view.locator('[data-act="startAgain"]')).toHaveCount(0)
@@ -82,8 +84,10 @@ test.describe('a failed first launch', () => {
     await page.goto(`${d.origin}/p/${made.id}?view=manager`)
     const view = page.locator('[data-manager]')
     const state = view.locator('[data-says]')
-    await expect(state).toHaveText(/^(idle since|stopped)/)
-    expect(await state.innerText()).toContain(`stopped: ${path} must be a directory`)
+    let says = ''
+    await expect.poll(async () => (says = await state.innerText())).toMatch(/^(idle since|stopped)/)
+    // once: what passed above.
+    expect(says).toContain(`stopped: ${path} must be a directory`)
     await expect(page.locator('[data-level="two"] [data-manager-line]')).toContainText(path)
     await expect(view.locator('[data-act="startAgain"]')).toBeVisible()
   })
