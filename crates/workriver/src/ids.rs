@@ -113,25 +113,38 @@ fresh!(AgentId, IntentId, ProjectId);
 /// (`store::clock`).
 pub fn now() -> std::time::SystemTime {
     #[cfg(feature = "dev")]
-    if let Some(t) = workriver_unit::seeded::now().or_else(clock::held) {
+    if let Some(t) = workriver_unit::seeded::now() {
         return t;
     }
     std::time::SystemTime::now()
 }
 
-/// A served process's clock, held where a test put it (`dev::serve`). Unlike the
-/// generator's, it leaves the ids alone.
+/// The time of the notice of a machine cut off (machines.md 7.1), and of nothing else: when a
+/// machine was last heard, and how long ago that is. It is [`now`], unless a test of the
+/// development build holds it. Nothing that issues, renews or checks a credential reads it.
+pub(crate) fn machine_now() -> std::time::SystemTime {
+    #[cfg(feature = "dev")]
+    if let Some(t) = machine_clock::held() {
+        return t;
+    }
+    now()
+}
+
+/// Where a test put [`machine_now`] (`dev::serve`). `tests/product.sh` looks for this module's
+/// name in the product, so neither function is inlined.
 #[cfg(feature = "dev")]
-pub(crate) mod clock {
+pub(crate) mod machine_clock {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     static AT_MS: AtomicU64 = AtomicU64::new(0);
 
+    #[inline(never)]
     pub(crate) fn hold(ms: u64) {
         AT_MS.store(ms, Ordering::SeqCst);
     }
 
+    #[inline(never)]
     pub(super) fn held() -> Option<SystemTime> {
         Some(AT_MS.load(Ordering::SeqCst)).filter(|ms| *ms > 0).map(|ms| UNIX_EPOCH + Duration::from_millis(ms))
     }

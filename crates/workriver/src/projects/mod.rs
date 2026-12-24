@@ -419,7 +419,7 @@ pub fn local_machine<B: ProjectsStore>(b: &B, id: &MachineId, name: &str) -> Res
             .ok_or_else(|| refuse("machine_id is not registered as the local machine"))?;
         if !m.local { return Err(refuse("machine_id belongs to another machine")) }
         if m.name != name { return Err(refuse("machine_name differs from the registered local name")) }
-        let now = crate::ids::now();
+        let now = crate::ids::machine_now();
         for mut m in rows {
             if m.state == MachineState::Active && m.heard_at.is_none() {
                 m.heard_at = Some(now);
@@ -475,7 +475,7 @@ pub(crate) fn disconnected<B: ProjectsStore + crate::access::AccessStore>(b: &B,
     crate::access::reaching(b, |unit| {
         let mut m = found("machine", id, b.machine(O, B::view(unit), id)?)?;
         if m.state == MachineState::Active {
-            m.heard_at = Some(crate::ids::now());
+            m.heard_at = Some(crate::ids::machine_now());
             b.update_machine(O, unit, &m)?;
         }
         Ok(())

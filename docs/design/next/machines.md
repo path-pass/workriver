@@ -832,8 +832,11 @@ hears of it. It does not ask whether work waits: a machine with none costs one m
 work that begins or ends to wait after the moment sends its own notice. It runs while work is
 paused (7.3).
 
-The development build holds the data service's clock where a test puts it (`<data>/clock`,
-milliseconds, taken and removed by the service), so no test waits the 2 minutes.
+The development build holds the clock of this notice where a test puts it (`<data>/clock`,
+milliseconds, taken and removed by the service), so no test waits the 2 minutes. It is the
+clock of when a machine was last heard and of this timer and read, and of nothing else: what
+issues, renews or checks a session or a proof never reads it, and the product has none of it
+(`tests/product.sh`).
 
 Everything the page shows from it is listed in page.md (the footer's words, the intent's
 row, the middle's title, the machine's card, the line under an agent, the row under

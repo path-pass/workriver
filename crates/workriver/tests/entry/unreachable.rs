@@ -58,6 +58,17 @@ fn footer(s: &Serve, user: &str) -> (u64, u64, u64) {
     (n("cut_off_machines"), n("unconnected_machines"), n("troubled_machines"))
 }
 
+/// The time of the cut is on record: the link is gone a moment before.
+fn recorded(s: &Serve, user: &str, machine: &str) {
+    until("the cut recorded", || ok(get(s.port, "/api/machines", user))["items"].as_array().unwrap().iter()
+        .any(|m| m["id"] == machine && m["connected"] == false && m["heard_at_ms"].is_u64()));
+}
+
+fn disconnect(remote: &mut Remote, s: &Serve, user: &str) {
+    remote.cut();
+    recorded(s, user, B);
+}
+
 /// B holds still, so that what is delegated to it is recorded and not taken.
 fn delegate_untaken(remote: &Remote, s: &Serve, user: &str, project: &str, n: usize) -> Vec<String> {
     assert!(System.signal_child(remote.child.as_ref().unwrap().id(), libc::SIGSTOP).unwrap());
@@ -90,7 +101,7 @@ fn unreachable_needs_work() {
     // Two starts not taken. Counted from the cut, not from the time it was added.
     let work = delegate_untaken(&remote, &s, &user, project, 2);
     clock.pass(5000);
-    remote.disconnect(&s, &user);
+    disconnect(&mut remote, &s, &user);
     let cut = clock.at;
     assert_eq!(footer(&s, &user), (1, 0, 1), "the footer says a cut at once");
     clock.pass(TWO_MINUTES - 1);
@@ -113,7 +124,7 @@ fn unreachable_needs_work() {
     remote.connect(&s);
     let (_, lead) = delegate(&s, &user, project);
     settled(&s, &user, &AgentId::parse(&lead).unwrap(), 0);
-    remote.disconnect(&s, &user);
+    disconnect(&mut remote, &s, &user);
     let cut = clock.at;
     clock.pass(TWO_MINUTES);
     told(&mut open, &s, &user, &[(B.into(), cut, 1)]);
@@ -128,10 +139,12 @@ fn unreachable_needs_work() {
     let g = agent_row(&s, &user, &lead)["generation"].clone();
     ok(post(s.port, &format!("/api/agents/{lead}/close"), &user, &json!({"generation":g})));
     until("the lead closed", || agent_row(&s, &user, &lead)["state"] == "closed");
-    remote.disconnect(&s, &user);
+    disconnect(&mut remote, &s, &user);
     let cut = clock.at;
     clock.pass(2 * TWO_MINUTES);
     assert_eq!(rows(&s, &user), []);
+    let row = agent_row(&s, &user, &lead);
+    assert_eq!((&row["state"], &row["cut_off_ms"]), (&json!("closed"), &json!(cut)), "said of a closed agent too");
 
     // Work asked for after the two minutes: at once, still since the cut.
     let mut open = opened(&s, &user);
@@ -144,6 +157,115 @@ fn unreachable_needs_work() {
     ok(post(s.port, &format!("/api/machines/{B}/remove"), &user, &json!({})));
     told(&mut open, &s, &user, &[]);
     assert_eq!(footer(&s, &user), (0, 0, 0));
+    assert!(agent_row(&s, &user, &lead)["cut_off_ms"].is_null(), "a removed machine is not cut off");
+}
+
+/// The clock a test moves is the notice's alone: what decides whether a session is valid is
+/// not on it.
+#[test]
+fn unreachable_clock_leaves_the_session() {
+    let (mut remote, fx) = Remote::new();
+    let (fx, s, user) = serve_fx(fx);
+    remote.connect(&s);
+    let mut clock = Clock::hold(&s);
+    delegate_untaken(&remote, &s, &user, fx.w.project.as_str(), 1);
+    disconnect(&mut remote, &s, &user);
+    let cut = clock.at;
+    let used = || store(&fx).query_row("SELECT used_at FROM session WHERE id=?1", [&user], |r| r.get::<_, String>(0)).unwrap();
+    let before = used();
+    clock.pass(31 * 86_400_000);
+    assert_eq!(get(s.port, "/api/needs", &user).status, 200, "the same session");
+    assert_eq!(rows(&s, &user), [(B.into(), cut, 1)]);
+    assert_eq!(used(), before, "its last use is not on the moved clock");
+}
+
+/// The manager of an archived project waits for nobody, nor does what an abandoned intent left.
+#[test]
+fn unreachable_counts_no_ended_work() {
+    let (mut remote, fx) = Remote::new();
+    let (fx, mut s, user) = serve_fx(fx);
+    let project = fx.w.project.as_str();
+    remote.connect(&s);
+    let mut clock = Clock::hold(&s);
+    let (intent, lead) = delegate(&s, &user, project);
+    settled(&s, &user, &AgentId::parse(&lead).unwrap(), 0);
+    disconnect(&mut remote, &s, &user);
+    let b = clock.at;
+    clock.pass(1000);
+    cut_first(&mut s, &user);
+    let a = clock.at;
+    clock.pass(TWO_MINUTES);
+    let on = |machine: &str| rows(&s, &user).into_iter().find(|r| r.0 == machine).map(|r| (r.1, r.2));
+    assert_eq!(on(B), Some((b, 1)));
+    let all = on(A).expect("the first machine's agents wait");
+    assert_eq!(all.0, a);
+
+    abandon(&s, &user, &intent);
+    assert_ne!(agent_row(&s, &user, &lead)["state"], "closed", "what is left of it is still there");
+    assert_eq!(on(B), None);
+
+    let manager = fx.w.manager.id.to_string();
+    let live = ok(get(s.port, &format!("/api/agents?project={project}&state=live"), &user))["items"].as_array().unwrap().iter()
+        .filter(|r| r["machine"] == A).count();
+    assert!(live > 0);
+    ok(post(s.port, &format!("/api/projects/{project}/archive"), &user, &json!({})));
+    assert_ne!(agent_row(&s, &user, &manager)["state"], "closed");
+    assert_eq!(on(A), None, "of {} before", all.1);
+}
+
+/// An agent not closed whose start is asked for again is one agent.
+#[test]
+fn unreachable_counts_an_agent_and_its_start_once() {
+    let (mut remote, fx) = Remote::new();
+    let (fx, s, user) = serve_fx(fx);
+    remote.connect(&s);
+    let mut clock = Clock::hold(&s);
+    // Its program is gone from there, so its start fails: stopped, and not closed.
+    fs::remove_file(&remote.exe).unwrap();
+    let intent = draft_on(&s, &user, fx.w.project.as_str());
+    ok(post(s.port, &format!("/api/intents/{intent}/delegate"), &user, &json!({"machine":B})));
+    let team = || ok(get(s.port, &format!("/api/intents/{intent}"), &user))["team"].clone();
+    until("the start failed", || team()["state"] == "failed");
+    let lead = team()["lead"].as_str().unwrap().to_owned();
+    assert_eq!(agent_row(&s, &user, &lead)["state"], "stopped");
+    disconnect(&mut remote, &s, &user);
+    let cut = clock.at;
+    let tries = || store(&fx).query_row("SELECT i.start_try, t.tried FROM intent i JOIN team t ON t.intent_id = i.id WHERE i.id = ?1", [&intent], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).unwrap();
+    ok(post(s.port, &format!("/api/intents/{intent}/start-again"), &user, &json!({})));
+    let (asked, taken) = tries();
+    assert!(asked > taken, "a start not taken: {asked}, {taken}");
+    assert_eq!(agent_row(&s, &user, &lead)["state"], "stopped");
+    clock.pass(TWO_MINUTES);
+    assert_eq!(rows(&s, &user), [(B.into(), cut, 1)]);
+}
+
+/// Two machines fall due in the same instant: one notice, and the read after it has both.
+#[test]
+fn unreachable_two_at_once() {
+    let (mut remote, fx) = Remote::new();
+    let (fx, mut s, user) = serve_fx(fx);
+    remote.connect(&s);
+    let mut clock = Clock::hold(&s);
+    delegate_untaken(&remote, &s, &user, fx.w.project.as_str(), 1);
+    disconnect(&mut remote, &s, &user);
+    cut_first(&mut s, &user);
+    clock.pass(TWO_MINUTES - 1);
+    assert_eq!(rows(&s, &user), []);
+    let mut open = opened(&s, &user);
+    while open.try_next().is_some() {}
+    clock.pass(1);
+    open.change("projects");
+    let due = rows(&s, &user);
+    let mut who: Vec<_> = due.iter().map(|r| (r.0.as_str(), r.1)).collect();
+    who.sort();
+    let mut both = [(A, clock.at - TWO_MINUTES), (B, clock.at - TWO_MINUTES)];
+    both.sort();
+    assert_eq!(who, both);
+    // The next notice is of the next change, not a second one of the same instant.
+    clock.pass(1);
+    while let Some((_, n)) = open.try_next() {
+        assert!(!n["kinds"].as_array().unwrap().contains(&json!("projects")), "{n}");
+    }
 }
 
 /// A cut is on record: a restart of the data service does not count it anew. A machine that
@@ -155,7 +277,7 @@ fn unreachable_after_a_restart() {
     remote.connect(&s);
     let mut clock = Clock::hold(&s);
     delegate_untaken(&remote, &s, &user, fx.w.project.as_str(), 1);
-    remote.disconnect(&s, &user);
+    disconnect(&mut remote, &s, &user);
     let cut = clock.at;
     clock.pass(TWO_MINUTES - 1);
     assert_eq!(rows(&s, &user), []);
@@ -197,7 +319,7 @@ fn unreachable_one_after_the_other() {
     remote.connect(&s);
     let mut clock = Clock::hold(&s);
     delegate_untaken(&remote, &s, &user, fx.w.project.as_str(), 1);
-    remote.disconnect(&s, &user);
+    disconnect(&mut remote, &s, &user);
     let b = clock.at;
     clock.pass(30_000);
     cut_first(&mut s, &user);
@@ -253,7 +375,7 @@ fn unreachable_beside_a_message() {
     remote.connect(&s);
     let (i, lead) = delegate(&s, &user, fx.w.project.as_str());
     settled(&s, &user, &AgentId::parse(&lead).unwrap(), 0);
-    remote.disconnect(&s, &user);
+    disconnect(&mut remote, &s, &user);
     until("the lead is lost", || agent_row(&s, &user, &lead)["state"] == "lost");
     let m = to_lead(&s, &user, &i, "while cut");
     let said = |m: &str| ok(get(s.port, &format!("/api/messages/{m}"), &user))["message"]["delivery"].clone();
@@ -269,7 +391,7 @@ fn cut_first(s: &mut Serve, user: &str) {
     let child = s.pair.machine.as_mut().unwrap();
     child.kill().unwrap();
     child.wait().unwrap();
-    until("A offline", || ok(get(s.port, "/api/machines", user))["items"].as_array().unwrap().iter().any(|m| m["id"] == A && m["connected"] == false));
+    recorded(s, user, A);
 }
 
 fn start_first(s: &mut Serve) {

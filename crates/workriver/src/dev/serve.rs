@@ -8,8 +8,9 @@ use workriver_unit::Backend;
 use crate::agents;
 use crate::node::{Node, Opened};
 
-/// The time a test holds this service's clock at, in milliseconds. The service removes the
-/// file once it has taken it: from then on every read and write answers that time.
+/// The time a test holds the clock of the machines' notice at, in milliseconds
+/// (`ids::machine_now`; every other time stays the system's). The service removes the file
+/// once it has taken it.
 const CLOCK: &str = "clock";
 
 fn take_clock(data: &Path) -> anyhow::Result<bool> {
@@ -19,7 +20,7 @@ fn take_clock(data: &Path) -> anyhow::Result<bool> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(e.into()),
     };
-    crate::ids::clock::hold(ms);
+    crate::ids::machine_clock::hold(ms);
     Ok(true)
 }
 

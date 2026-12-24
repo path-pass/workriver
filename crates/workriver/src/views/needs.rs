@@ -195,7 +195,7 @@ pub fn needs(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, cha
     let approvals = approvals(b, view, &open)?;
     let unread = chat.unread_messages(view, &scope, Within::Projects(open), None, limit)?;
     let messages = super::messages(b, view, others, c, unread.messages)?;
-    Ok(Needs { project_titles, gates, approvals, messages, next: unread.next, sign_in: sign_ins(b, view)?, cut_off: cut_off(b, view, crate::ids::now())? })
+    Ok(Needs { project_titles, gates, approvals, messages, next: unread.next, sign_in: sign_ins(b, view)?, cut_off: cut_off(b, view, crate::ids::machine_now())? })
 }
 
 /// The requests pending that wait for the user, oldest first, each with its agent: one of an

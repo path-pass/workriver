@@ -178,10 +178,10 @@ impl Changes {
     /// you" ([`views::needs`]): time alone brings it, so no write does. One timer, for the
     /// nearest such moment. It is apart from the consumer, which does nothing while paused.
     pub(crate) async fn tell_falls_due(self: Arc<Changes>, b: &'static crate::store::Sqlite) {
-        let mut told = ids::now();
+        let mut told = ids::machine_now();
         loop {
             let read = blocking(move || Ok(b.read(|v| crate::views::needs::fall_due(b, v))?)).await;
-            let now = ids::now();
+            let now = ids::machine_now();
             let wait = match read {
                 Ok(due) => {
                     if due.iter().any(|at| *at > told && *at <= now) { self.publish("projects"); }
