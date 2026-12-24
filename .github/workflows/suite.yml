@@ -114,10 +114,10 @@ jobs:
           retention-days: 14
 
   e2e:
-    runs-on: ubuntu-latest
+    # The release of the tests' image (.github/e2e/Dockerfile): the daemon built here runs in it.
+    # Change the two together.
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
-    env:
-      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.local/pw-browsers
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -138,21 +138,20 @@ jobs:
           cargo build --locked -p workriver --features dev --bin workriver-next
       - name: Check the isolated release and restart its machine service
         run: bash crates/workriver/tests/product.sh
-      # The browsers, with the system libraries they need. (perl and sqlite3, which the specs
-      # run, are in the image.)
-      - name: Install the browsers
-        working-directory: frontend/web
-        run: pnpm exec playwright install --with-deps chromium-headless-shell webkit
+      # The browsers, fonts and tools of the page's tests: the same image as a run on a
+      # developer's machine, so that a text is as wide there as here.
+      - name: Build the tests' image
+        run: .github/e2e/image.sh workriver-e2e
       - id: e2e
         name: playwright test (chromium, webkit)
         working-directory: frontend/web
         timeout-minutes: 40
-        env:
-          WORKRIVER_E2E_TMP: ${{ runner.temp }}/e2e-tmp
         run: |
           mkdir -p ../../logs
-          ulimit -n 65536
-          pnpm exec playwright test --reporter=line 2>&1 | tee ../../logs/e2e.log
+          docker run --rm --init --network none --shm-size=1g --ulimit nofile=65536:65536 \
+            --user "$(id -u)" -e HOME=/home/pwuser -e CI -e WORKRIVER_E2E_TMP=/tmp/e2e \
+            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$PWD" workriver-e2e \
+            node_modules/.bin/playwright test --reporter=line 2>&1 | tee ../../logs/e2e.log
       - name: Summary
         if: ${{ !cancelled() }}
         run: |

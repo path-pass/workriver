@@ -177,12 +177,8 @@ test('machine_states: cut off with work waiting, told after two minutes, back, r
   const time = (lang: Lang) => new Intl.DateTimeFormat(lang, { timeStyle: 'short' }).format(cut)
   const since: Words = { en: `cut off since ${time('en')}`, 'zh-CN': `从 ${time('zh-CN')} 起断线`, ja: `${time('ja')} から切断中` }
 
-  // Said at once, wherever the machine is: the footer, the intent's row, the title line.
+  // Said at once, wherever the machine is: the footer (how it is cut: footer.spec.ts), the intent's row, the title line.
   await each(pages, footer, { en: '1 cut off', 'zh-CN': '1 台断线', ja: '1 台が切断中' })
-  for (const p of pages) {
-    // Whole, on the footer's one line.
-    expect(await footer(p).evaluate(el => ({ cut: el.scrollWidth > el.clientWidth, lines: Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)) }))).toEqual({ cut: false, lines: 1 })
-  }
   await each(pages, p => p.locator('main [data-cut-off]'), since)
   for (const p of pages) {
     await orange(p.locator('main [data-cut-off]'), 'text-hold-ink')
