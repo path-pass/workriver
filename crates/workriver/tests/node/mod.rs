@@ -202,7 +202,7 @@ impl Node {
         let things: &'static AgentThings<'static, Sqlite> = Box::leak(Box::new(AgentThings { b }));
         let chat: &'static Chat<Sqlite> = Box::leak(Box::new(Chat::<Sqlite>::new(shared, TEAM_OF, delivery::deliverer(b, things, access))));
         let data = dir.path().to_path_buf();
-        let others: &'static WorkFacts<'static, Sqlite> = Box::leak(Box::new(WorkFacts { b, chat, data: Box::leak(data.clone().into_boxed_path()) }));
+        let others: &'static WorkFacts<'static, Sqlite> = Box::leak(Box::new(WorkFacts { runtime: None, b, chat, data: Box::leak(data.clone().into_boxed_path()) }));
         let (posts, merge_posts) = posts(b, chat);
         Node { writers, dir, b, data, me, facts: Box::leak(Box::default()), access, others, chat, posts, merge_posts }
     }

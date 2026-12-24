@@ -126,7 +126,7 @@ pub struct Handled {
 pub struct Consumer {
     /// The daemon sends reads to the machine. In a hand-driven test the
     /// local runtime puts the same reports on the test's queue.
-    machine: Option<std::sync::mpsc::Sender<MachineOrder>>,
+    machine: Option<std::sync::mpsc::Sender<(MachineId, MachineOrder)>>,
     agents: HashMap<AgentId, Entry>,
     /// Which agent each bound connection is: only the consumer writes it.
     conns: HashMap<Conn, AgentId>,
@@ -160,7 +160,7 @@ impl Consumer {
         Self::begin_on(ag, now, None)
     }
 
-    pub(super) fn begin_on<B>(ag: &Agents<'_, B>, now: Instant, machine: Option<std::sync::mpsc::Sender<MachineOrder>>) -> Result<(Consumer, Handled), Error>
+    pub(super) fn begin_on<B>(ag: &Agents<'_, B>, now: Instant, machine: Option<std::sync::mpsc::Sender<(MachineId, MachineOrder)>>) -> Result<(Consumer, Handled), Error>
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
@@ -180,7 +180,7 @@ impl Consumer {
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        self.met.clear();
+        self.met.retain(|(agent, _)| !ids.contains(agent));
         for id in ids {
             if self.bound(&id).is_some() { continue }
             let e = self.entry(&id);
@@ -195,9 +195,9 @@ impl Consumer {
         }
     }
 
-    fn order<B: ChatStore>(&self, ag: &Agents<'_, B>, order: MachineOrder, out: &mut Handled) {
+    fn order<B: ChatStore>(&self, ag: &Agents<'_, B>, target: &MachineId, order: MachineOrder, out: &mut Handled) {
         if let Some(machine) = &self.machine {
-            machine.send(order).expect("the machine receives until the consumer ends");
+            machine.send((target.clone(), order)).expect("the machine receives until the consumer ends");
         } else {
             ag.runtime.order(order, &mut out.reports);
         }
@@ -302,11 +302,11 @@ impl Consumer {
                 self.failed(ag, &agent, r, &mut out);
             }
             Event::LinkOpened { machine } => {
-                if machine == *ag.me() && let Some(ids) = pass_agents(ag, &mut out) {
-                    self.opened(ag, ids, now, &mut out);
+                let here = projects::Here { me: machine };
+                let target = Agents { here: &here, ..*ag };
+                if let Some(ids) = pass_agents(&target, &mut out) {
+                    self.opened(&target, ids, now, &mut out);
                     self.pass(ag, &mut out);
-                } else if machine != *ag.me() {
-                    self.user_sweeps(ag, &machine, &mut out);
                 }
             }
             Event::LinkLost { conn } | Event::Disconnected { conn } => {
@@ -342,12 +342,13 @@ impl Consumer {
                 self.failed(ag, &agent, r, &mut out);
             }
             Event::LaunchDue { agent, generation } => {
-                let r = self.read(ag, &agent).map(|row| {
-                    if row.is_some_and(|a| a.generation == generation && a.state == AgentState::Starting)
+                let r = self.read(ag, &agent).and_then(|row| {
+                    if let Some(a) = row.filter(|a| a.generation == generation && a.state == AgentState::Starting)
                         && self.entry(&agent).timing.replace(generation) != Some(generation)
                     {
-                        self.order(ag, MachineOrder::Deadline { agent: agent.clone(), generation }, &mut out);
+                        self.order(ag, a.on()?, MachineOrder::Deadline { agent: agent.clone(), generation }, &mut out);
                     }
+                    Ok(())
                 });
                 if r.is_err() { out.launches_again.push((agent.clone(), generation)); }
                 self.failed(ag, &agent, r, &mut out);
@@ -598,7 +599,7 @@ impl Consumer {
             let e = self.entry(id);
             e.ending = None;
             e.timing = Some(b.generation);
-            self.order(ag, MachineOrder::Deadline { agent: id.clone(), generation: b.generation }, out);
+            self.order(ag, ag.me(), MachineOrder::Deadline { agent: id.clone(), generation: b.generation }, out);
         }
         Ok(())
     }
@@ -686,7 +687,7 @@ impl Consumer {
             return;
         }
         self.asked.insert(action.0.clone(), machine.clone());
-        self.order(ag, MachineOrder::Sweep(action, target, machine.to_string()), out);
+        self.order(ag, machine, MachineOrder::Sweep(action, target, machine.to_string()), out);
     }
 
     fn user_sweeps<B>(&mut self, ag: &Agents<'_, B>, machine: &MachineId, out: &mut Handled)
@@ -705,7 +706,7 @@ impl Consumer {
 
     /// "Rows changed" (runtime.md 12.1 item 4), and once at the daemon's start: every reaction
     /// of permissions.md 7.3 that is the pass's, in inventory order (X1, X2, X3, X10, X12,
-    /// X17, X14), for this machine (`ag.me()`, the one holder of it), each target in a unit
+    /// X17, X14), once per connected machine, each target in a unit
     /// of its own (a claim among them checks its conditions in its own unit, `may_claim`);
     /// then each agent's step, which orders the starts they claimed. The match over the reactions
     /// has no wildcard: a reaction added to the table does not compile until it is placed, in
@@ -714,8 +715,26 @@ impl Consumer {
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
+        let machines = ag.runtime.machines().map(|links| links.connected()).unwrap_or_else(|| vec![ag.me().clone()]);
+        let mut open = HashSet::new();
+        let mut complete = true;
+        for me in machines {
+            let here = projects::Here { me };
+            let target = Agents { here: &here, ..*ag };
+            if let Some(ids) = self.pass_on(&target, out) { open.extend(ids) } else { complete = false }
+        }
+        if complete {
+            let gone: Vec<_> = self.agents.iter().filter(|(id, e)| e.idle() && !open.contains(*id)).map(|(id, _)| id.clone()).collect();
+            for id in gone { self.forget(&id); }
+            self.unsure.retain(|(a, _)| open.contains(a));
+        }
+    }
+
+    fn pass_on<B>(&mut self, ag: &Agents<'_, B>, out: &mut Handled) -> Option<Vec<AgentId>>
+    where B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+    {
         let failed_before = out.failures.len();
-        let Some(ids) = pass_agents(ag, out) else { return };
+        let ids = pass_agents(ag, out)?;
         let me = ag.me();
         for reaction in access::reactions() {
             use access::Reaction::*;
@@ -735,7 +754,7 @@ impl Consumer {
                 MakeGateWait => report(name, ag.work.make_gates_wait(me), out),
                 SendReminder => {
                     let r = ag.remind(crate::ids::now()).map(|r| {
-                        out.remind_at = r.next;
+                        out.remind_at = out.remind_at.into_iter().chain(r.next).min();
                         r.each
                     });
                     report(name, r, out);
@@ -747,23 +766,14 @@ impl Consumer {
             }
         }
         self.user_sweeps(ag, ag.me(), out);
-        if let Some(link) = ag.runtime.machines() {
-            for machine in link.connected() {
-                if &machine != ag.me() { self.user_sweeps(ag, &machine, out) }
-            }
-        }
         out.pass_again |= out.failures.len() > failed_before;
         // The rows again: a reaction may have claimed or closed.
-        let Some(ids) = pass_agents(ag, out) else { return };
+        let ids = pass_agents(ag, out)?;
         for id in &ids {
             let r = self.step(ag, id, out);
             self.failed(ag, id, r, out);
         }
-        let gone: Vec<AgentId> = self.agents.iter().filter(|(id, e)| e.idle() && !ids.contains(id)).map(|(id, _)| id.clone()).collect();
-        for id in gone {
-            self.forget(&id);
-        }
-        self.unsure.retain(|(a, _)| ids.contains(a));
+        Some(ids)
     }
 
     /// What the pass owes one agent: the order for a claim; for a start known dead with no
@@ -774,7 +784,7 @@ impl Consumer {
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let Some(a) = self.read(ag, id)? else { return Ok(()) };
-        if a.machine.as_ref() != Some(ag.me()) || self.bound(id).is_some_and(|(_, g)| g == a.generation) {
+        if self.bound(id).is_some_and(|(_, g)| g == a.generation) {
             return Ok(());
         }
         let g = a.generation;
@@ -789,7 +799,7 @@ impl Consumer {
         if matches!(a.state, AgentState::Stopped | AgentState::Closed) {
             for c in ag.b.read(|view| Ok::<_, Error>(delivery::closes_open(ag.b, view, id)?))? {
                 let generation = c.generation.ok_or_else(|| Error::Fault(Fault::new(FaultKind::Broken, format!("the close {} names no start", c.thing))))?;
-                self.ask(ag, ag.me(), ActionId(delivery::close_id(&c.thing)), SweepTarget::Marker { agent: id.clone(), generation }, out);
+                self.ask(ag, a.on()?, ActionId(delivery::close_id(&c.thing)), SweepTarget::Marker { agent: id.clone(), generation }, out);
             }
         }
         Ok(())
@@ -812,9 +822,7 @@ impl Consumer {
             return Ok(());
         }
         let Some(a) = self.read(ag, id)? else { return Ok(()) };
-        if a.machine.as_ref() != Some(ag.me()) {
-            return Ok(());
-        }
+        if ag.runtime.machines().is_none() && a.machine.as_ref() != Some(ag.me()) { return Ok(()) }
         let g = a.generation;
         if a.state == AgentState::Starting && self.entry(id).child.is_some_and(|c| c.generation == g) {
             // Its child runs: its `hello`, or its exit, comes as an event.
@@ -834,7 +842,7 @@ impl Consumer {
         }
         entry.looking = Some((g, false));
         let starting = a.state == AgentState::Starting && !self.met.contains(&(id.clone(), g));
-        self.order(ag, MachineOrder::Observe { agent: id.clone(), generation: g, starting }, out);
+        self.order(ag, a.on()?, MachineOrder::Observe { agent: id.clone(), generation: g, starting }, out);
         Ok(())
     }
 
@@ -906,7 +914,7 @@ impl Consumer {
         ag.b.write(|unit| {
             if ag.delivery.swept(B::view(unit), id, g, &thing)? {
                 let a = ag.row(B::view(unit), id)?;
-                if a.machine.as_ref() == Some(ag.me()) && a.generation == g && a.state == AgentState::Stopped {
+                if a.generation == g && a.state == AgentState::Stopped {
                     ag.closed_in(unit, a, g, &outcome)?;
                 }
             }
@@ -924,7 +932,7 @@ impl Consumer {
         let launch = ag.b.write(|unit| {
             let view = B::view(unit);
             let now = ag.row(view, id)?;
-            if now.state != AgentState::Starting || now.generation != g || now.machine.as_ref() != Some(ag.me()) {
+            if now.state != AgentState::Starting || now.generation != g || now.machine != a.machine {
                 return Ok(None);
             }
             let pair = access::launch_tokens(ag.b, view, id, g)?;
@@ -940,7 +948,7 @@ impl Consumer {
                 }
             }
             let start = now.start.clone().expect("a starting row was claimed: only a row at generation 0 has no start (checked at its read)");
-            let harness_path = ag.b.harnesses(O, view, ag.me())?.into_iter().find(|h| h.harness == start.harness).and_then(|h| h.path);
+            let harness_path = ag.b.harnesses(O, view, now.on()?)?.into_iter().find(|h| h.harness == start.harness).and_then(|h| h.path);
             let (agent_token, sidecar_token) = match pair {
                 Some(pair) => pair,
                 None => (
@@ -969,7 +977,7 @@ impl Consumer {
         entry.spawned = Some(g);
         entry.child = Some(Child { generation: g, id: None });
         self.met.insert((id.clone(), g));
-        self.order(ag, MachineOrder::Start(launch), out);
+        self.order(ag, a.on()?, MachineOrder::Start(launch), out);
         Ok(())
     }
 
@@ -980,7 +988,7 @@ impl Consumer {
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let current = |c: &mut Self| -> Result<Option<Agent>, Error> {
-            Ok(c.read(ag, id)?.filter(|a| a.generation == g && a.machine.as_ref() == Some(ag.me()) && !a.accounted()))
+            Ok(c.read(ag, id)?.filter(|a| a.generation == g && !a.accounted()))
         };
         let due = matches!(report, Report::Deadline { .. });
         let deferred = matches!(report, Report::KillDeferred { .. });
@@ -1066,8 +1074,9 @@ impl Consumer {
         };
         match left {
             Ok(Some(left)) if due && left.is_zero() => {
-                if self.entry(id).ending.replace(g) != Some(g) {
-                    self.order(ag, MachineOrder::Kill(id.clone(), g), out);
+                if let Some(a) = current(self)?.filter(|a| a.state == AgentState::Starting)
+                    && self.entry(id).ending.replace(g) != Some(g) {
+                    self.order(ag, a.on()?, MachineOrder::Kill(id.clone(), g), out);
                 }
             }
             Ok(Some(left)) => out.launches.push((id.clone(), g, left)),
@@ -1295,7 +1304,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             // Its launch read the harness's path from this machine's row of it, and rows are
             // never removed: a running agent with no harness, or a harness with no row here, is
             // a store that is not what this code holds it to be.
-            let h = self.b.harnesses(O, B::view(unit), self.me())?.into_iter().find(|h| a.start.as_ref().map(|s| &s.harness) == Some(&h.harness));
+            let h = self.b.harnesses(O, B::view(unit), a.on()?)?.into_iter().find(|h| a.start.as_ref().map(|s| &s.harness) == Some(&h.harness));
             let h = h.ok_or_else(|| Error::Fault(Fault::new(FaultKind::Broken, format!("agent {} reports its harness {:?} out of quota, and this machine has no row of it", a.id, a.start.as_ref().map(|s| &s.harness)))))?;
             self.b.put_harness(O, unit, &Harness { quota_seen_at: Some(crate::ids::now()), ..h })?;
             self.tell(unit, a, &format!("Agent {} cannot be used now: its harness is out of quota.", a.id))?;
@@ -1307,7 +1316,6 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// its harness reported (already in `a`); on failure `stopped`, with the error as it is,
     /// and its teamlead or manager is told. A teamlead's team follows (`work::launched`).
     fn settle_launch(&self, unit: &mut B::Unit<'_>, mut a: Agent, outcome: Result<(), String>) -> Result<(), Error> {
-        let me = self.me();
         a.state_since = crate::ids::now();
         match &outcome {
             Ok(()) => {
@@ -1324,7 +1332,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             }
         }
         match &a.scope {
-            RoleScope::Teamlead(i) => work::launched(self.b, unit, me, i, outcome.as_ref().map(|_| ()).map_err(String::as_str))?,
+            RoleScope::Teamlead(i) => work::launched(self.b, unit, a.on()?, i, outcome.as_ref().map(|_| ()).map_err(String::as_str))?,
             // A manager's launch has no team; a worker's team is its teamlead's, not its own.
             RoleScope::Manager | RoleScope::Worker(_) => {}
         }
@@ -1344,7 +1352,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                 Fail::Harness(error) => {
                     a.harness_error = Some(*error);
                     let harness = &a.start.as_ref().expect("a starting row has its start").harness;
-                    format!("Cannot start {} on {}. {harness} {why}.", a.name, self.me())
+                    format!("Cannot start {} on {}. {harness} {why}.", a.name, a.on()?)
                 }
             };
             self.settle_launch(unit, a, Err(reason))
@@ -1435,8 +1443,8 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             // X10 never picks up a stopped worker. A team's first launch
             // still in progress also has no working team for X10 yet.
             let claim = match &a.scope {
-                RoleScope::Worker(i) => work::team(self.b, view, i, self.me())?.is_some_and(|t| t.state == TeamState::Working),
-                RoleScope::Teamlead(i) if starting => work::team(self.b, view, i, self.me())?
+                RoleScope::Worker(i) => work::team(self.b, view, i, a.on()?)?.is_some_and(|t| t.state == TeamState::Working),
+                RoleScope::Teamlead(i) if starting => work::team(self.b, view, i, a.on()?)?
                     .is_some_and(|t| t.state == TeamState::Starting && t.fail_reason.is_none()),
                 _ => false,
             };
@@ -1513,10 +1521,10 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     fn team_closed(&self, unit: &mut B::Unit<'_>, a: &Agent) -> Result<(), Error> {
         let Some(intent) = a.intent().filter(|_| a.role() == Role::Teamlead) else { return Ok(()) };
         let view = B::view(unit);
-        if !work::team(self.b, view, intent, self.me())?.is_some_and(|t| t.state == TeamState::Finished) {
+        if !work::team(self.b, view, intent, a.on()?)?.is_some_and(|t| t.state == TeamState::Finished) {
             return Ok(());
         }
-        if !work::intent(self.b, view, intent)?.is_some_and(|i| i.state == work::IntentState::Delegated && i.machine.as_ref() == Some(self.me())) {
+        if !work::intent(self.b, view, intent)?.is_some_and(|i| i.state == work::IntentState::Delegated && i.machine == a.machine) {
             return Ok(());
         }
         let channel = Place::main(Channel::Intent(intent.clone()));

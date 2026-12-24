@@ -45,6 +45,7 @@ impl From<Fault> for Stop {
 pub(crate) struct Kept {
     parts: Parts,
     head: Head,
+    machine: MachineId,
     agent: AgentId,
     // Published only *after* the business transaction returns. The subsequent
     // page read and even a lost handler cannot change the committed answer.
@@ -63,7 +64,6 @@ pub(super) async fn receive(State(server): State<Arc<Server>>, req: Request) -> 
     if h.seq <= 0 || h.generation == 0 || canonical_id("table", &h.table).is_err() || canonical_id("mark", &h.mark).is_err() {
         return S::BAD_REQUEST.into_response()
     }
-    if &machine != parts.me { return (S::UNAUTHORIZED,"wrong machine").into_response() }
     let media = req.headers().get(CONTENT_TYPE).cloned();
     let (max, within) = command_budget(&h.path);
     let body = req.into_body();
@@ -84,7 +84,7 @@ pub(super) async fn receive(State(server): State<Arc<Server>>, req: Request) -> 
 
     // Once complete, losing the socket can only lose the answer.
     let task = tokio::spawn(async move {
-        let k = Arc::new(Kept { parts, head: h, agent, result: OnceLock::new(), #[cfg(feature = "stand-in")] server: server.clone() });
+        let k = Arc::new(Kept { parts, machine: machine.clone(), head: h, agent, result: OnceLock::new(), #[cfg(feature = "stand-in")] server: server.clone() });
         let seq = k.head.seq;
         let response = match k.handle(router, media, body).await {
             Ok(answer) => {
@@ -115,12 +115,12 @@ impl Kept {
     fn check(&self, v: &View<'_>) -> Result<(agents::Agent, Option<Decision>), Stop> {
         let p = self.parts;
         let h = &self.head;
-        let m = projects::machine(p.b, v, p.me)?.filter(|m| m.state == projects::MachineState::Active)
+        let m = projects::machine(p.b, v, &self.machine)?.filter(|m| m.state == projects::MachineState::Active)
             .ok_or(Stop::Identity("unknown or removed machine"))?;
         if m.command_table.ok_or(Stop::Wait)? != h.table { return Err(Stop::Identity("wrong command table")) }
-        let a = agents::agent(p.b, v, &self.agent)?.filter(|a| a.machine.as_ref() == Some(p.me))
+        let a = agents::agent(p.b, v, &self.agent)?.filter(|a| a.machine.as_ref() == Some(&self.machine))
             .ok_or(Stop::Identity("agent does not belong to this machine"))?;
-        let (last, mark, answer) = projects::last_command(p.b, v, p.me)?;
+        let (last, mark, answer) = projects::last_command(p.b, v, &self.machine)?;
         let seq = h.seq;
         if seq < last { return Err(Stop::Late(format!("command {seq} is older than {last}"))) }
         if seq == last {
@@ -134,7 +134,7 @@ impl Kept {
 
     fn save(&self, u: &mut Unit<'_>, answer: &Decision<impl Serialize>) -> Result<(), Fault> {
         let body = serde_json::to_string(answer).expect("a command decision contains only JSON values");
-        projects::record_command(self.parts.b, u, self.parts.me, self.head.seq, &self.head.mark, &body)
+        projects::record_command(self.parts.b, u, &self.machine, self.head.seq, &self.head.mark, &body)
     }
 
     // Also used when another copy won the race. Only a new refusal or

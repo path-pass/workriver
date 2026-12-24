@@ -149,6 +149,7 @@ impl Sidecars {
             dir: match l.role {
                 Role::Manager => manager,
                 Role::Teamlead => repo,
+                Role::Worker if l.dir.is_empty() => repo,
                 Role::Worker => PathBuf::from(&l.dir),
             },
             resume: l.resume.clone(),

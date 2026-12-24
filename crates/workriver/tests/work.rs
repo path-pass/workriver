@@ -1499,17 +1499,3 @@ fn w12_tells_the_teamlead_once_that_the_intent_is_delegated_to_it() {
     w.pass();
     assert_eq!(w.n.posted("delegated").len(), 1, "X1 writes none");
 }
-
-#[test]
-fn delegate_always_on_only() {
-    let w = World::new();
-    for caller in [&w.mc, &w.user] {
-        let id = w.intent("one");
-        let before = intent_of(&w, &id);
-        invalid(w.work().delegate(caller, &id, &mid(B), Some(&model("claude", None)), Some("away")), "always-on");
-        assert_eq!(intent_of(&w, &id), before);
-        assert_eq!(team_of(&w, &id), None);
-        w.work().delegate(caller, &id, &w.n.me, None, None).unwrap();
-        assert_eq!(intent_of(&w, &id).machine, Some(w.n.me.clone()));
-    }
-}

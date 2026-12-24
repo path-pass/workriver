@@ -688,9 +688,12 @@ where
     let queue = Handle { shared: Arc::clone(shared) };
     let runtime = agents.runtime;
     let worker = std::thread::Builder::new().name("machine-orders".into()).spawn(move || {
-        for order in orders {
+        for (target, order) in orders {
             let mut events = Vec::new();
-            if catch_unwind(AssertUnwindSafe(|| runtime.order(order, &mut events))).is_err() {
+            if catch_unwind(AssertUnwindSafe(|| match runtime.machines() {
+                Some(links) => links.order_on(&target, order),
+                None => runtime.order(order, &mut events),
+            })).is_err() {
                 queue.shared.lock().machine_panicked = true;
                 queue.shared.ready.notify_one();
                 continue;
@@ -702,7 +705,7 @@ where
     worker.join().expect("the machine's thread ended");
 }
 
-fn consume<B>(shared: &Shared, agents: Agents<'static, B>, t: Timings, machine: std::sync::mpsc::Sender<MachineOrder>)
+fn consume<B>(shared: &Shared, agents: Agents<'static, B>, t: Timings, machine: std::sync::mpsc::Sender<(MachineId, MachineOrder)>)
 where
     B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore + 'static,
 {

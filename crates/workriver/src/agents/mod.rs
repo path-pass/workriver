@@ -121,9 +121,26 @@ pub struct WorkFacts<'a, B: ChatStore> {
     pub b: &'a B,
     pub chat: &'a Chat<B>,
     pub data: &'a Path,
+    /// Seed construction and in-process fixtures have no machine links.
+    pub runtime: Option<&'a dyn Runtime>,
 }
 
 impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + DeliveryStore + ChatStore> work::Others<B> for WorkFacts<'_, B> {
+    fn ready(&self, view: &B::View<'_>, m: &projects::Machine, harness: &str) -> Result<(), Error> {
+        let Some(link) = self.runtime.and_then(Runtime::machines) else { return Ok(()) };
+        if !link.connected().contains(&m.id) {
+            return Err(if m.command_table.is_none() {
+                Error::Invalid(access::Why::new("machine.not_connected", "The machine has not connected yet."))
+            } else { reads::away(&m.id) });
+        }
+        if !self.b.harnesses(O, view, &m.id)?.iter().any(|h| h.registered() && h.harness == harness) {
+            return Err(Error::Invalid(access::Why::new("work.lead_missing",
+                format!("Add {harness} on {} before delegating this intent.", m.name))
+                .with("machine", &m.name).with("harness", &harness)));
+        }
+        Ok(())
+    }
+
     fn agent(&self, view: &B::View<'_>, id: &AgentId) -> Result<Option<AgentFacts>, Fault> {
         facts(self.b, view, id)
     }
@@ -158,7 +175,12 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + DeliveryStore + Ch
 
     fn claim_teamlead(&self, unit: &mut B::Unit<'_>, project: &ProjectId, intent: &IntentId, lead: &Model) -> Result<AgentId, Fault> {
         let machine = delegated_to(self.b, unit, intent)?;
-        claim_teamlead(self.b, unit, &machine, self.data, project, intent, lead)
+        let data = match self.runtime.and_then(Runtime::machines) {
+            Some(link) => link.data(&machine).ok_or_else(|| Fault::unavailable(access::Why::new(
+                "machine.cut_off", "The machine is cut off.")))?,
+            None => self.data.to_owned(),
+        };
+        claim_teamlead(self.b, unit, &machine, &data, project, intent, lead)
     }
 
     fn make_teamlead(&self, unit: &mut B::Unit<'_>, project: &ProjectId, intent: &IntentId) -> Result<AgentId, Fault> {
@@ -683,7 +705,7 @@ pub fn claim_teamlead<B: AgentsStore + InputsStore + AccessStore + DeliveryStore
 /// with the list of what is); the name free in the intent. Its row `starting`, started by
 /// `by`; X25 spawns it. The model is passed to the harness as it is.
 #[allow(clippy::too_many_arguments)]
-pub fn claim_worker<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineId, data: &Path, row: &access::Row, project: &ProjectId, intent: &IntentId, new: &NewWorker, by: &AgentId, blind: Option<&TaskId>) -> Result<AgentId, Error> {
+pub fn claim_worker<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineId, _data: &Path, row: &access::Row, project: &ProjectId, intent: &IntentId, new: &NewWorker, by: &AgentId, blind: Option<&TaskId>) -> Result<AgentId, Error> {
     let view = B::view(unit);
     nonempty("the name", &new.name)?;
     nonempty("the harness", &new.harness)?;
@@ -695,12 +717,20 @@ pub fn claim_worker<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineI
     if b.name_taken(O, view, intent, &new.name)? {
         return Err(Error::Invalid(format!("{row}: the name {} is taken in intent {intent}", new.name).into()));
     }
-    let dir = new.dir.clone().unwrap_or_else(|| projects::project_dir(data, project).display().to_string());
+    // An empty stored directory means the target machine's project directory.
+    if let Some(dir) = &new.dir { nonempty("the directory", dir)? }
+    let dir = new.dir.clone().unwrap_or_default();
     let start = Start { harness: new.harness.clone(), model: new.model.clone(), dir, started_by: By::Agent { agent: by.clone() } };
     let mut a = new_worker(me, project, intent, &new.name, start);
     a.blind = blind.cloned();
     b.insert_agent(O, unit, &a)?;
     Ok(a.id)
+}
+
+impl Agent {
+    fn on(&self) -> Result<&MachineId, Error> {
+        self.machine.as_ref().ok_or_else(|| broken(format!("agent {} has no machine", self.id)))
+    }
 }
 
 /// Where a role works on the machine whose data directory is `data` (runtime.md 7): derived
@@ -984,7 +1014,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
 
     fn team_stopped(&self, view: &B::View<'_>, a: &Agent) -> Result<bool, Error> {
         Ok(match a.intent() {
-            Some(i) => work::team(self.b, view, i, self.me())?.is_some_and(|t| t.state == TeamState::Stopped),
+            Some(i) => work::team(self.b, view, i, a.on()?)?.is_some_and(|t| t.state == TeamState::Stopped),
             None => false,
         })
     }
@@ -996,12 +1026,12 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// what is); the name free in the intent. The model is passed to the harness as it is.
     /// Writes the worker's row `starting`, the launch's claim; X25 spawns it. Assigns no task.
     pub fn start_worker(&self, c: &Caller<'_, B>, intent: &IntentId, new: &NewWorker) -> Result<AgentId, Error> {
-        let me = self.me();
         c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let i = found("intent", intent, work::intent(self.b, view, intent)?)?;
             let row = authorize(&p, Action::AgentStartWorker, &Target::intent(&i.project, intent))?;
+            let me = i.target_machine()?;
             work::require_on_machine(&p, me, row)?;
             work::require_working(self.b, view, me, row, intent)?;
             let by = p.agent_id().cloned().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
@@ -1014,16 +1044,13 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// `starting`, resuming its session; the earlier generation's tokens end. Returns the new
     /// generation.
     pub fn resume(&self, c: &Caller<'_, B>, id: &AgentId) -> Result<u32, Error> {
-        let me = self.me();
         c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let a = self.row(view, id)?;
             let row = authorize(&p, Action::AgentResume, &Target::agent(reference(&a)))?;
+            let me = a.on()?;
             work::require_on_machine(&p, me, row)?;
-            if a.machine.as_ref() != Some(me) {
-                return Err(Error::Invalid(format!("{row}: agent {id} is not on this machine").into()));
-            }
             let intent = a.intent().ok_or_else(|| broken(format!("{row} allowed agent {id}, a manager")))?;
             work::require_working(self.b, view, me, row, intent)?;
             if a.state == AgentState::Closed || closes(self.b, view, &a)?.closed() {
@@ -1042,7 +1069,6 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// delivery written in the command's unit (delivery.md section 4) and waits, under the id it
     /// returns. Whether that turn runs is the sidecar's to say (delivery.md 7).
     pub fn stop_turn(&self, c: &Caller<'_, B>, id: &AgentId, generation: u32, turn: u32) -> Result<ActionId, Error> {
-        let me = self.me();
         c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
@@ -1053,10 +1079,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                 Who::User => (authorize(&p, Action::AgentOrderStop, &target)?, Sender::User),
                 Who::Manager | Who::Teamlead | Who::Worker | Who::BlindWorker | Who::Sidecar | Who::Workriver => {
                     let row = authorize(&p, Action::AgentStop, &target)?;
-                    work::require_on_machine(&p, me, row)?;
-                    if a.machine.as_ref() != Some(me) {
-                        return Err(Error::Invalid(format!("{row}: agent {id} is not on this machine").into()));
-                    }
+                    work::require_on_machine(&p, a.on()?, row)?;
                     (row, Sender::Agent(p.agent_id().cloned().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?))
                 }
             };
@@ -1073,7 +1096,6 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// newer); also while it is `starting` (the user's decision 86). The close arrives as a
     /// delivery written, and its arrival is all there is of it (delivery.md section 4).
     pub fn close(&self, c: &Caller<'_, B>, id: &AgentId, generation: u32) -> Result<CloseAccepted, Error> {
-        let me = self.me();
         c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
@@ -1083,7 +1105,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                 Who::User => authorize(&p, Action::AgentOrderClose, &target)?,
                 Who::Manager | Who::Teamlead | Who::Worker | Who::BlindWorker | Who::Sidecar | Who::Workriver => {
                     let row = authorize(&p, Action::AgentClose, &target)?;
-                    work::require_on_machine(&p, me, row)?;
+                    work::require_on_machine(&p, a.on()?, row)?;
                     row
                 }
             };
@@ -1199,7 +1221,10 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                     RoleScope::Worker(_) => return Ok(()),
                 };
                 let start = a.start.clone().expect("a stopped row was started: only a row at generation 0 has no start (checked at its read)");
-                let start = Start { dir: role_dir(self.data, &a), ..start };
+                let start = match a.scope {
+                    RoleScope::Manager => Start { dir: role_dir(self.data, &a), ..start },
+                    _ => start,
+                };
                 let mut claimed = new_generation(self.b, unit, Agent { start: Some(start), ..a })?;
                 if launch_try.is_some() {
                     claimed.launch_try = launch_try;

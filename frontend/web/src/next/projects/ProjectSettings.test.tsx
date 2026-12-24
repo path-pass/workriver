@@ -62,19 +62,34 @@ it('W2 preserves a remote-only manager and model on a title edit', async () => {
   expect(editProject).toHaveBeenCalledWith('p', expect.objectContaining({ title: 'Renamed', manager }))
 })
 
-it('delegate_always_on_only', async () => {
+it.each([
+  { online: true, installed: true, names: ['server'] },
+  { online: false, installed: true, names: [] },
+  { online: true, installed: false, names: [] },
+])('delegate_ready online=$online installed=$installed', async ({ online, installed, names }) => {
   const { IntentAct } = await import('./acts')
   const intent = {
     id: 'i', project: 'p', no: 1, title: 'Draft', goal: 'Goal', state: 'draft' as const, rank: 1, size: null,
     machine: null, brief: null, lead: { harness: 'remote', model: null }, supersedes: null, split_from: null, close_note: null,
   }
+  const choices = [
+    { ...machines[0], connected: online, heard_at_ms: online ? null : 123, harnesses: installed ? machines[0].harnesses : [] },
+    { ...machines[0], id: 'never', name: 'new', ...removed },
+    machines[1], machines[2],
+  ]
   root = createRoot(document.createElement('div'))
   await act(async () => root.render(
-    <IntentAct act="delegate" intent={intent} machines={machines} here="here" onClose={() => {}} />,
+    <IntentAct act="delegate" intent={intent} machines={choices} here="here" onClose={() => {}} />,
   ))
   const trigger = document.querySelector('[role="combobox"]')!
   act(() => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
-  expect([...document.querySelectorAll('[role="option"]')].map(o => o.textContent)).toEqual(['desk'])
+  const options = [...document.querySelectorAll('[role="option"]')]
+  expect(options.filter(o => !o.hasAttribute('data-disabled')).map(o => o.textContent)).toEqual(names)
+  expect(options).toHaveLength(3)
+  expect(options[1].textContent).toContain('not connected yet')
+  expect(options[2].textContent).toContain('Add remote on desk')
+  if (!online) expect(options[0].textContent).toContain('cut off since')
+  else if (!installed) expect(options[0].textContent).toContain('Add remote on server')
 })
 
 it('remove_one_harness keeps the saved value visible without offering it in the picker', async () => {

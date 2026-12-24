@@ -210,7 +210,7 @@ fn manager_intents() {
     assert_eq!(lead["lead"], json!({"harness":"claude","model":"chosen"}));
     assert_eq!(update("rank", &["-9"], "rank -9")["rank"], -9);
     let refused = run(&mut agent(port, &fx.manager, &["intent", "delegate", i, "--machine", B]), 1);
-    assert!(refused.contains("always-on"), "{refused}");
+    assert!(refused.contains("has not connected yet"), "{refused}");
     assert_eq!(show(i)["state"], "draft");
     let delegated = update("delegate", &["--machine", A, "--brief-file", goal], "delegated");
     assert_eq!(delegated["machine"], A);

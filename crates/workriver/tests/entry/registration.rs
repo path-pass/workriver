@@ -53,14 +53,6 @@ fn two_machine_open() {
         assert!(!second.join("workriver.sqlite").exists());
         assert!(!read().to_string().contains(&page));
 
-        let project = ok(post(s.port, "/api/projects", &page, &json!({"title":"one","manager":{"harness":"codex"},"lead":{"harness":"codex"}})));
-        let p = project["project"]["id"].as_str().unwrap();
-        let draft = ok(post(s.port, &format!("/api/projects/{p}/intents"), &page, &json!({"title":"test","goal":"test"})));
-        let id = draft["intent"]["id"].as_str().unwrap();
-        let stale = post(s.port, &format!("/api/intents/{id}/delegate"), &page, &json!({"machine":B}));
-        assert_eq!(stale.code(), "work.always_on_only");
-        assert_eq!(ok(get(s.port, &format!("/api/intents/{id}"), &page))["intent"]["state"], "draft");
-
         drop(child);
         loop {
             stream.change("projects");

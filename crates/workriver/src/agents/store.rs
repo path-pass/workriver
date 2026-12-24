@@ -134,6 +134,7 @@ pub struct Agent {
 pub struct Start {
     pub harness: String,
     pub model: Option<String>,
+    /// Empty for a worker whose project directory is resolved at launch.
     pub dir: String,
     pub started_by: By,
 }

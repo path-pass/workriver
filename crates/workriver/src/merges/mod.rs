@@ -97,7 +97,7 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             let request = found("merge request", id, self.b.request(O, view, id)?)?;
             let intent = intent_of(self.b, view, &request.intent)?;
             let row = authorize(&p, action, &Target::intent(&intent.project, &intent.id))?;
-            work::require_on_machine(&p, &self.here.me, row)?;
+            work::require_on_machine(&p, intent.target_machine()?, row)?;
             let by = author(&p)?;
             f(unit, by, row, intent, request)
         })
@@ -114,8 +114,8 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             let l = found("line", line, work::line(self.b, view, line)?)?;
             let intent = intent_of(self.b, view, &l.intent)?;
             let row = authorize(&p, Action::MergeRequest, &Target::intent(&intent.project, &intent.id))?;
-            work::require_on_machine(&p, &self.here.me, row)?;
-            work::require_working(self.b, view, &self.here.me, row, &intent.id)?;
+            work::require_on_machine(&p, intent.target_machine()?, row)?;
+            work::require_working(self.b, view, intent.target_machine()?, row, &intent.id)?;
             let by = author(&p)?;
             if l.state != LineState::Closed {
                 return Err(Error::Invalid(format!("{row}: line {} is {:?}, not closed", l.no, l.state).into()));
@@ -180,7 +180,7 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             if let Some(r) = self.b.result(O, view, id)? {
                 return if r.outcome == outcome { Ok(()) } else { Err(Error::Invalid(format!("{row}: merge request {id} has a result already").into())) };
             }
-            work::require_working(self.b, view, &self.here.me, row, &intent.id)?;
+            work::require_working(self.b, view, intent.target_machine()?, row, &intent.id)?;
             if request.state != RequestState::Requested {
                 return Err(Error::Invalid(format!("{row}: merge request {id} is withdrawn").into()));
             }
