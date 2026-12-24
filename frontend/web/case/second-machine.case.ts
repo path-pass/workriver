@@ -30,7 +30,9 @@ const SEARCH: Story = {
   asks: true,
   delivered: 'A word inside a line is found.',
   done: 'search finds a word inside a line.',
-  holds: false,
+  // A teamlead is given its first message as soon as its harness is up, and its commands are
+  // refused until the data service has recorded that. A model takes seconds; the script would not.
+  holds: ['L1'],
 }
 
 const test = base.extend<{ c: Case }>({
@@ -80,6 +82,8 @@ function landed(e: ReturnType<typeof evidence>) {
 }
 
 test('fix search, delegated from the page, is done in the second machine’s directory', async ({ page, c }) => {
+  // It has no steps with limits of their own: what does not show ends it here.
+  test.setTimeout(2 * 60_000)
   const left = page.getByRole('complementary', { name: 'Projects and intents' })
   const right = page.getByRole('complementary', { name: 'Conversation and what needs you' })
   const dialog = (name: string) => page.getByRole('dialog', { name })
@@ -160,6 +164,8 @@ test('fix search, delegated from the page, is done in the second machine’s dir
   await choose(dialog('Delegate i1'), 'Machine', 'second')
   await dialog('Delegate i1').getByRole('button', { name: 'Delegate' }).click()
   await expect(left.locator('[data-intent="i1"] [data-machine]')).toHaveText('second')
+  await expect(left.locator('[data-intent="i1"]')).toContainText('Under way')
+  c.release('L1')
 
   // The worker asks; nothing is run until the user allows it here.
   const come = right.getByRole('button', { name: /^\d+ new$/ })

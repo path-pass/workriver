@@ -94,6 +94,10 @@ show fails its step by rule 7's limit, and the stand-in is ended with the run.
 | `M1` | Before M1's command | Step 16, "requested" | As L1: step 16's 60 s, then step 17's |
 | `M2` | Before M2's first command | Step 18, "Finished, with the manager" | As L1: from step 18 to step 20, 60 s each |
 
+`second-machine.case.ts` holds at `L1` alone, until the page shows "Under way". A teamlead is
+given its first message once its harness is up, and until the data service has recorded that,
+`line add` is refused (permissions.md T2: the team is not working). The script gets there first.
+
 **Manager**
 
 - **M1**, when the head has `about merge_request` (the request's message; O6): `workriver
@@ -298,8 +302,9 @@ pnpm exec playwright test -c case/case.config.ts
 
 Playwright starts each browser with a new profile in a temporary folder, removed when it
 ends, so none of the user's browser data is in it; the browser's process keeps the
-environment the command is run in. The case is no part of `pnpm e2e`, nor of the checks CI
-requires.
+environment the command is run in. The case is no part of `pnpm e2e`, whose tests
+need the development build. CI's e2e job runs it, in both browsers and in the page tests' image,
+on the file that `product.sh PATH` leaves once it has checked it (code.md section 6).
 
 The three-agent restart with the product binary is an internal control. It
 supplies records directly and does not count as step 8 or step 10.

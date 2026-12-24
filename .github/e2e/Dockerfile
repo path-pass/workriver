@@ -11,11 +11,11 @@ RUN has=$(sed -nE 's/.*"driverVersion": "([^"]+)".*/\1/p' /ms-playwright/.docker
 ARG NODE
 # Fonts: GitHub's Ubuntu 26.04 runner has these four and Playwright's image has not. With them
 # sans-serif is DejaVu Sans, a wide face: a text that only just fits elsewhere is cut here.
-# The rest is what the specs and the daemon run.
+# The rest is what the specs, the product-path case and the daemon run.
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
       fonts-dejavu-core fonts-dejavu-extra fonts-dejavu-mono fonts-lato \
-      git perl sqlite3 && \
+      git perl procps python3 sqlite3 && \
     rm -rf /var/lib/apt/lists/*
 RUN npm install --prefix /opt/node --no-audit --no-fund "node@$NODE" && npm cache clean --force
 ENV PATH=/opt/node/node_modules/.bin:$PATH

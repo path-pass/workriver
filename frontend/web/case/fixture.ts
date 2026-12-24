@@ -13,6 +13,7 @@ const BINARY = process.env.WORKRIVER_PRODUCT ?? join(process.env.CARGO_TARGET_DI
 const PRODUCT_PORT = 47820
 /** Where the stand-in holds (product-path.md 3). */
 const HOLDS = ['teamlead', 'L1', 'M1', 'M2'] as const
+export type Hold = (typeof HOLDS)[number]
 
 /** The work of a case, which its stand-in reads: what differs from one case to another. */
 export interface Story {
@@ -33,8 +34,8 @@ export interface Story {
   asks: boolean
   delivered: string
   done: string
-  /** The stand-in waits at `HOLDS` for the test. */
-  holds: boolean
+  /** Where the stand-in waits for the test. */
+  holds: readonly Hold[]
 }
 
 export const NOTES: Story = {
@@ -51,7 +52,7 @@ export const NOTES: Story = {
   asks: false,
   delivered: 'Added the line two to notes.txt.',
   done: 'notes.txt has its second line.',
-  holds: true,
+  holds: HOLDS,
 }
 
 /** One run of the case. Nothing is on the disk before `prepare`; `end` ends whatever there is. */
@@ -149,7 +150,7 @@ export class Case {
   }
 
   /** Lets the stand-in go on from a hold: one byte, kept in the pipe until it is read. Opened for both ways, a pipe is not waited for: a stand-in that never comes fails the step, and holds nobody up. */
-  release(hold: (typeof HOLDS)[number]) {
+  release(hold: Hold) {
     const pipe = openSync(this.at('holds', hold), 'r+')
     this.released.push(pipe)
     writeSync(pipe, '.')
