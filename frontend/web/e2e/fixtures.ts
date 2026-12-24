@@ -14,7 +14,7 @@ export const test = base.extend<{
   second: Daemon
   net: Forward
   seeded: { profile: Profile; options: Options }
-  keep: <T>(start: Promise<T>, stop: (value: T) => Promise<void>) => Promise<T>
+  keep: <T>(start: (signal: AbortSignal) => Promise<T>, stop: (value: T) => Promise<void>) => Promise<T>
 }>({
   context: async ({ context }, use, info) => {
     await context.addInitScript(watchInputs)
@@ -28,26 +28,31 @@ export const test = base.extend<{
   keep: [
     async ({}, use) => {
       const resources = new AsyncDisposableStack()
-      await use((start, stop) => resources.adopt(start, pending => pending.then(stop, () => {})))
+      const teardown = new AbortController()
+      await use((start, stop) => {
+        const signal = AbortSignal.any([teardown.signal, AbortSignal.timeout(setupBudget.timeout)])
+        return resources.adopt(start(signal), pending => pending.then(stop, () => {}))
+      })
+      teardown.abort()
       await resources.disposeAsync()
     },
     { auto: true, ...setupBudget },
   ],
   d: [
     async ({ keep, seeded }, use) => {
-      await use(await keep(browserDaemon(seeded.profile, seeded.options), d => d.stop()))
+      await use(await keep(signal => browserDaemon(seeded.profile, { ...seeded.options, signal }), d => d.stop()))
     },
     setupBudget,
   ],
   second: [
     async ({ keep }, use) => {
-      await use(await keep(browserDaemon('demo'), d => d.stop()))
+      await use(await keep(signal => browserDaemon('demo', { signal }), d => d.stop()))
     },
     setupBudget,
   ],
   net: [
     async ({ keep, d }, use) => {
-      await use(await keep(forward(d), net => net.close()))
+      await use(await keep(() => forward(d), net => net.close()))
     },
     setupBudget,
   ],

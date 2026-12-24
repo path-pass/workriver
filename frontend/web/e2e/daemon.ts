@@ -9,6 +9,7 @@
 // end their harnesses) ends with `stop`, which waits for each to exit before its directory is
 // let go. A start that throws ends its own process alone, before the throw.
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { once } from 'node:events'
 import { chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { request } from 'node:http'
@@ -250,6 +251,8 @@ export interface Api {
 }
 
 export interface Options {
+  /** Cancels only the initial shell and account requests. */
+  signal?: AbortSignal
   seed?: number
   /** SQL run on the seeded store before it is served: a state the seed has not (W13). */
   edit?: string
@@ -342,10 +345,10 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}, onStop?
   }
   try {
     // The page it serves is the build: else the daemon was built before `pnpm build`.
-    const shell = await (await fetch(`${origin}/`)).text()
+    const shell = await (await fetch(`${origin}/`, { signal: o.signal })).text()
     const built = readdirSync(resolve(import.meta.dirname, '../dist/assets')).find(f => /^next-.*\.js$/.test(f))
     if (!built || !shell.includes(built)) throw new Error(`the daemon serves another build than dist/ (${built}): build it again after pnpm build`)
-    client = await pageClient(data, origin)
+    client = await pageClient(data, origin, o.signal)
   } catch (e) {
     await end()
     throw e
@@ -358,11 +361,12 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}, onStop?
 }
 
 /** Browser entry and a separate API session for setup, shared by tests and measurements. */
-export async function pageClient(data: string, origin: string) {
+export async function pageClient(data: string, origin: string, signal?: AbortSignal) {
   const account = { name: 'browser fixture', password: randomBytes(32).toString('hex') }
   const body = JSON.stringify(account)
   await new Promise<void>((ok, fail) => {
     request({
+      signal,
       socketPath: join(data, 'api.sock'), method: 'POST', path: '/api/v1/account/password',
       headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) },
     }, response => {
@@ -425,7 +429,12 @@ export async function forward(d: Daemon): Promise<Forward> {
     client.pipe(up)
     up.pipe(client)
   })
-  await new Promise<void>(ok => server.listen(port, '127.0.0.1', ok))
+  try {
+    await once(server.listen(port, '127.0.0.1'), 'listening')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw error
+    throw Object.assign(new Error(`forwarder port ${port} is already in use`, { cause: error }), { code: 'EADDRINUSE' })
+  }
   return {
     port,
     origin: `http://127.0.0.1:${port}`,
