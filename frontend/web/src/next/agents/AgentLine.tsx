@@ -3,7 +3,7 @@
 // stops and closes, its previous run's leftovers, a worker's sentence, a blind worker's task).
 // On hover or focus its facts; "copy id". A click shows its output beside the list.
 import { visible } from '@/content/visible'
-import { useEffect, useReducer } from 'react'
+import { useEffect, useReducer, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { hasText } from '@/i18n/next'
 import { CopyButton } from '@/ui/CopyButton'
@@ -31,9 +31,10 @@ export interface LineProps {
   onMessage?: (message: string) => void
 }
 
-export function AgentLine({ agent: a, machines, intentNo, tasks, nameOf, picked, onPick, onWaiting, onMessage }: LineProps) {
+export function AgentLine({ agent, machines, intentNo, tasks, nameOf, picked, onPick, onWaiting, onMessage }: LineProps) {
   const { t, lang, when } = useAgentsText()
   const since = useSince()
+  const { shown: a, press } = useHeldWhilePressed(agent)
   const l = line(a, nameOf, machines)
   const fact = unusable(a)
   const h = held(a)
@@ -116,7 +117,9 @@ export function AgentLine({ agent: a, machines, intentNo, tasks, nameOf, picked,
           {blindTask?.state === 'delivered' ? t('blind.delivered') : t('blind.madeFor', { task: blindTask ? `i${intentNo}#${blindTask.no}` : a.blind })}
         </p>
       )}
-      <LineActs agent={a} acts={l.acts} onPick={onPick} />
+      <div {...press}>
+        <LineActs agent={a} acts={l.acts} onPick={onPick} />
+      </div>
     </li>
   )
 }
@@ -131,6 +134,44 @@ function OrderWords({ order }: { order: Parameters<typeof orderWords>[0] }) {
       {t(key as never)}
     </span>
   )
+}
+
+/** A finger's click comes a moment after its release, or not at all: how long it is waited for. */
+const CLICK_AFTER_TOUCH_MS = 500
+
+/**
+ * `now`, but what it was at the press while a control is pressed, by the pointer or by Space: a
+ * line above the control that comes or goes would move it from under the pointer, and another
+ * state could take it away, and the press would do nothing. Held until the release and its
+ * click, wherever the release is, or what takes it: a cancel, a context menu, another window.
+ */
+function useHeldWhilePressed<T>(now: T) {
+  const [pressed, setPressed] = useState<{ was: T } | null>(null)
+  useEffect(() => {
+    if (!pressed) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const end = (e: Event) => {
+      const touched = e.type === 'pointerup' && (e as PointerEvent).pointerType === 'touch'
+      clearTimeout(timer)
+      // The click of a mouse or a key follows the release in the same task: after it.
+      timer = setTimeout(() => setPressed(null), touched ? CLICK_AFTER_TOUCH_MS : 0)
+    }
+    const ends = ['pointerup', 'click', 'keyup', 'pointercancel', 'contextmenu', 'blur']
+    for (const e of ends) window.addEventListener(e, end, true)
+    return () => {
+      clearTimeout(timer)
+      for (const e of ends) window.removeEventListener(e, end, true)
+    }
+  }, [pressed])
+  const shown = pressed ? pressed.was : now
+  const hold = () => setPressed({ was: shown })
+  return {
+    shown,
+    press: {
+      onPointerDown: (e: { button: number }) => void (e.button === 0 && hold()),
+      onKeyDown: (e: { key: string; repeat: boolean }) => void (e.key === ' ' && !e.repeat && hold()),
+    },
+  }
 }
 
 /** Whether a message begun at `since` has stayed unconfirmed past 30 s: one timeout set for that moment, no poll. */

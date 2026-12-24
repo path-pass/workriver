@@ -17,12 +17,16 @@ import { AgentsView, Picked } from './View'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const svc = vi.hoisted(() => ({ agent: (): Promise<unknown> => new Promise(() => {}), live: [] as unknown[], mounts: 0, reads: { agents: 0, tasks: 0, closed: 0 } }))
+const svc = vi.hoisted(() => ({ agent: (): Promise<unknown> => new Promise(() => {}), live: [] as unknown[], mounts: 0, stops: [] as unknown[][], reads: { agents: 0, tasks: 0, closed: 0 } }))
 vi.mock('../api/calls', () => ({
   agent: () => svc.agent(),
   liveAgents: async () => {
     svc.reads.agents++
     return svc.live
+  },
+  stopTurn: async (...args: unknown[]) => {
+    svc.stops.push(args)
+    throw new Error('refused')
   },
   tasks: async () => {
     svc.reads.tasks++
@@ -140,6 +144,110 @@ describe("the picked agent's line", () => {
     expect(row('a1')).toContain(reason)
     expect(row('a1')).toContain('waiting for quota')
     expect(row('a2')).not.toContain(reason)
+  })
+
+  describe('while a button of it is pressed', () => {
+    const working = { ...a1, state: 'working', situation: { row: 'working' } }
+    const other = { ...working, id: 'a2', name: 'worker-4' }
+    const stop = (id = 'a1') => host.querySelector<HTMLButtonElement>(`li[data-agent="${id}"] [data-act="stop"]`)
+    const fire = (at: EventTarget, e: Event) => act(async () => void at.dispatchEvent(e))
+    const pointer = (type: string) => new PointerEvent(type, { bubbles: true, button: 0 })
+    const touch = (type: string) => new PointerEvent(type, { bubbles: true, button: 0, pointerType: 'touch' })
+    const key = (type: string) => new KeyboardEvent(type, { key: ' ', bubbles: true })
+    const later = () => act(async () => { await vi.runOnlyPendingTimersAsync() })
+    /** Both agents stop working while the first one's stop is pressed. */
+    const changed = async (press: Event) => {
+      svc.live = [working, other]
+      await view()
+      await fire(stop()!, press)
+      svc.live = [a1, { ...other, state: 'idle', situation: { row: 'idle' } }]
+      await act(async () => live.notice({ kinds: ['agents'] }))
+      await later()
+    }
+    beforeEach(() => {
+      svc.stops = []
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    })
+    afterEach(() => void vi.useRealTimers())
+
+    it('that line alone stays as it was', async () => {
+      await changed(pointer('pointerdown'))
+      expect(stop()).not.toBeNull()
+      expect(stop('a2')).toBeNull()
+    })
+
+    it.each([
+      ['a release outside the line', () => pointer('pointerdown'), () => fire(document.body, pointer('pointerup'))],
+      ['a release outside the window', () => pointer('pointerdown'), () => fire(window, pointer('pointerup'))],
+      ['a cancel', () => pointer('pointerdown'), () => fire(document.body, pointer('pointercancel'))],
+      ['a context menu', () => pointer('pointerdown'), () => fire(document.body, new Event('contextmenu', { bubbles: true }))],
+      ['the window losing focus', () => pointer('pointerdown'), () => fire(window, new Event('blur'))],
+      ['the key let go', () => key('keydown'), () => fire(document.body, key('keyup'))],
+    ])('%s ends it, and the line says what was read meanwhile', async (_, press, end) => {
+      await changed(press())
+      expect(stop()).not.toBeNull()
+      await end()
+      // The click comes in the release's own task: the button is still there for it.
+      expect(stop()).not.toBeNull()
+      await later()
+      expect(stop()).toBeNull()
+    })
+
+    it("a finger's release waits for its click", async () => {
+      await changed(touch('pointerdown'))
+      await fire(document.body, touch('pointerup'))
+      await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+      expect(stop()).not.toBeNull()
+      await fire(stop()!, new MouseEvent('click', { bubbles: true }))
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(stop()).toBeNull()
+    })
+
+    it("a finger's release without a click ends it too", async () => {
+      await changed(touch('pointerdown'))
+      await fire(document.body, touch('pointerup'))
+      await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+      expect(stop()).toBeNull()
+    })
+
+    it("a second press is not ended by the first one's release", async () => {
+      await changed(touch('pointerdown'))
+      await fire(document.body, touch('pointerup'))
+      await fire(stop()!, touch('pointerdown'))
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+      expect(stop()).not.toBeNull()
+      await fire(document.body, pointer('pointerup'))
+      await later()
+      expect(stop()).toBeNull()
+    })
+
+    it('a line that goes away while pressed comes back as it is then', async () => {
+      await changed(pointer('pointerdown'))
+      svc.live = []
+      await act(async () => live.notice({ kinds: ['agents'] }))
+      await later()
+      expect(stop()).toBeNull()
+      svc.live = [a1]
+      await act(async () => live.notice({ kinds: ['agents'] }))
+      await later()
+      expect(host.querySelector('li[data-agent="a1"]')).not.toBeNull()
+      expect(stop()).toBeNull()
+    })
+
+    it("the act pressed is sent as it was seen, and the service's refusal is shown though the line offers nothing any more", async () => {
+      svc.live = [working]
+      await view()
+      await fire(stop()!, pointer('pointerdown'))
+      svc.live = [{ ...a1, situation: { row: 'closing' } }]
+      await act(async () => live.notice({ kinds: ['agents'] }))
+      await later()
+      await fire(stop()!, pointer('pointerup'))
+      await act(async () => stop()!.click())
+      await later()
+      expect(svc.stops).toEqual([['a1', { generation: 2, turn: 7 }]])
+      expect(stop()).toBeNull()
+      expect(host.querySelector('li[data-agent="a1"] [role="alert"]')).not.toBeNull()
+    })
   })
 
   it('the message it is held at is a link to it in the conversation', async () => {

@@ -20,25 +20,19 @@ export function LineActs({ agent: a, acts, onPick }: { agent: Agent; acts: Act[]
   const w = useAct()
   // The start the dialog was opened on: what is submitted, whatever the line shows by then.
   const [closing, setClosing] = useState<Agent | null>(null)
-  if (acts.length === 0 && closing === null) return null
-  const stop = (key?: string) => (
-    <Button key={key} variant="outline" size="xs" disabled={w.busy} onClick={() => void w.run(() => calls.stopTurn(a.id, { generation: a.generation, turn: a.turn }))} data-act="stop">
-      {t('acts.stop')}
-    </Button>
-  )
+  if (acts.length === 0 && closing === null && w.error === null) return null
   return (
     <div className="mt-1.5 flex flex-col gap-1">
       <div className="flex flex-wrap gap-1.5">
         {acts.map(x =>
           x === 'stop' ? (
-            // The hint only while something waits for it (the user, 2026-12-02): with nothing waiting, none.
-            waitingCount(a) > 0 ? (
-              <Tip key={x} text={t('acts.stopHint')}>
-                {stop()}
-              </Tip>
-            ) : (
-              stop(x)
-            )
+            // The hint only while something waits for it (the user, 2026-12-02): with nothing waiting,
+            // none. The button is the same one either way, so a press begun on it ends on it.
+            <Tip key={x} text={waitingCount(a) > 0 ? t('acts.stopHint') : null}>
+              <Button variant="outline" size="xs" disabled={w.busy} onClick={() => void w.run(() => calls.stopTurn(a.id, { generation: a.generation, turn: a.turn }))} data-act="stop">
+                {t('acts.stop')}
+              </Button>
+            </Tip>
           ) : x === 'close' ? (
             <Button key={x} variant="outline" size="xs" onClick={() => setClosing(a)} data-act="close">
               {t('acts.close')}

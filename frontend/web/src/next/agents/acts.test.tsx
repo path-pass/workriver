@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '@/i18n'
 import '@/i18n/next'
+import { TooltipProvider } from '@/ui/primitives/tooltip'
 import type { Agent } from '../api/wire'
 import { LineActs } from './acts'
 
@@ -45,5 +46,18 @@ describe('close asks once, about the start it was opened on', () => {
     act(() => root.render(<LineActs agent={agent(5)} acts={['close']} onPick={() => {}} />))
     await act(async () => button('Close it').click())
     expect(sent.close).toEqual([['a1', { generation: 4 }]])
+  })
+})
+
+describe('the stop button', () => {
+  it('is one element with and without its hint, so a press begun on it ends on it', () => {
+    const draw = (waiting: number) =>
+      act(() => root.render(<TooltipProvider><LineActs agent={{ ...agent(4), waits: { held: null, waiting } } as Agent} acts={['stop', 'close']} onPick={() => {}} /></TooltipProvider>))
+    draw(1)
+    const stop = host.querySelector('[data-act="stop"]')
+    draw(0)
+    expect(host.querySelector('[data-act="stop"]')).toBe(stop)
+    draw(1)
+    expect(host.querySelector('[data-act="stop"]')).toBe(stop)
   })
 })
