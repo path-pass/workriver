@@ -172,8 +172,8 @@ impl Agent {
         self.closed_generation == Some(self.generation)
     }
 
-    /// Its machine was removed (W7): closed with no outcome, since nothing can say any more
-    /// what ended there.
+    /// Closed without a sweep outcome. A manager may already have moved
+    /// away from the start, so check the current machine before showing W7.
     pub fn machine_removed(&self) -> bool {
         self.accounted() && self.close_outcome.is_none()
     }
@@ -235,6 +235,9 @@ pub struct Reminder {
 
 /// `agents`' port: its reads and writes, in its own terms. Only `agents` names it.
 pub trait Port: Backend {
+    fn move_manager(&self, own: Own, unit: &mut Self::Unit<'_>, id: &AgentId, next: u32, old: &MachineId, target: &MachineId) -> Result<(), Fault>;
+    fn before_move(&self, own: Own, view: &Self::View<'_>, id: &AgentId, generation: u32) -> Result<Option<MachineId>, Fault>;
+
     /// Writes a new agent, its machine as `agent.machine` says.
     fn insert_agent(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &Agent) -> Result<(), Fault>;
     /// Writes an agent's row as it now is; its id, project, intent and role stay, and its

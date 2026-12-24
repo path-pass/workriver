@@ -583,11 +583,25 @@ pub fn may_claim<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, a: &
     Ok(claimable(a, &closes(b, view, a)?))
 }
 
-/// X12: a manager closed by the user (a close of the user's of its present start, read over
-/// its closes ended or not) is started again only by a request newer than the close: the
-/// project's `start_try` above its `launch_try`, the mark the close took up (data.md 6.1).
-fn user_closed_since<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, m: &Agent, project: &Project) -> Result<bool, Fault> {
-    Ok(closes(b, view, m)?.by() == By::Human && Some(project.start_try) <= m.launch_try)
+/// X10 and X12 honour the same pending request after W2a. A removal can
+/// also have consumed a request of an already closed manager.
+pub(crate) fn automatic(m: &Agent, c: &Closes, project: &Project) -> bool {
+    let requested = Some(project.start_try) > m.launch_try;
+    match m.state {
+        AgentState::Stopped => !c.closed() && (m.start_error.is_none() || requested),
+        AgentState::Closed => requested || (!m.machine_removed() && c.by() != By::Human && m.start_error.is_none()),
+        _ => false,
+    }
+}
+
+/// The first move after this claim names its owner, even if several
+/// moves intervened before the next claim. No claim means no owner.
+pub(crate) fn start_machine<B: AgentsStore>(b: &B, view: &B::View<'_>, a: &Agent, generation: u32) -> Result<Option<MachineId>, Fault> {
+    if generation == 0 || generation > a.generation { return Ok(None) }
+    if a.scope == RoleScope::Manager && let Some(old) = b.before_move(O, view, &a.id, generation)? {
+        return Ok(Some(old))
+    }
+    Ok(a.machine.clone())
 }
 
 // --- facts for other modules, in their own unit or view ---
@@ -715,16 +729,16 @@ pub fn remove_machine<B: AgentsStore + InputsStore + AccessStore + WorkStore + P
     })
 }
 
-/// W6 only waits for a running manager on this machine.
-pub(crate) fn manager_ended(manager: &Agent, me: &MachineId) -> bool {
-    manager.machine.as_ref() != Some(me) || matches!(manager.state, AgentState::Closed | AgentState::Stopped)
+/// W6 uses the manager's own state on every machine.
+pub(crate) fn manager_ended(manager: &Agent) -> bool {
+    matches!(manager.state, AgentState::Closed | AgentState::Stopped)
 }
 
-/// Whether W6 may start the project's manager again: none runs here, and its machine was not
+/// Whether W6 may start the project's manager again: it has stopped or closed, and its machine was not
 /// removed. It has no way out but another machine.
-pub fn manager_startable<B: AgentsStore + ProjectsStore>(b: &B, view: &B::View<'_>, me: &MachineId, project: &ProjectId) -> Result<bool, Error> {
+pub fn manager_startable<B: AgentsStore + ProjectsStore>(b: &B, view: &B::View<'_>, project: &ProjectId) -> Result<bool, Error> {
     let a = role_row(b, view, project, None)?;
-    if !manager_ended(&a, me) {
+    if !manager_ended(&a) {
         return Ok(false);
     }
     match a.machine.as_ref().map(|m| projects::removed_name(b, view, m)).transpose()?.flatten() {
@@ -1188,7 +1202,10 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             // the page follows changes, so it is only a race).
             if p.who() == Who::User {
                 let d = close_by_user(self.b, unit, ThingId::new(), id, generation)?;
-                return Ok(if d.state.ended() { CloseAccepted::Over } else { CloseAccepted::Waits });
+                // `close_by_user` wrote the mark on the row: `closed_in` writes the whole row back.
+                let a = self.row(B::view(unit), id)?;
+                let over = d.state.ended() || self.close_after_move(unit, a)?;
+                return Ok(if over { CloseAccepted::Over } else { CloseAccepted::Waits });
             }
             let by = p.agent_id().cloned().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
             if generation < a.generation {
@@ -1207,6 +1224,18 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     }
 
     // --- closes and managers ---
+
+    /// W29 and archive: the last start is already dead elsewhere. There
+    /// is no local marker to sweep and no outcome to claim on its behalf.
+    fn close_after_move(&self, unit: &mut B::Unit<'_>, a: Agent) -> Result<bool, Error> {
+        let g = a.generation;
+        if a.scope != RoleScope::Manager || a.state != AgentState::Stopped
+            || start_machine(self.b, B::view(unit), &a, g)? == a.machine {
+            return Ok(false);
+        }
+        self.closed_in(unit, a, g, None)?;
+        Ok(true)
+    }
 
     /// X2's second target: each agent among `ids` (this machine's rows the pass read) of a
     /// `stopped` team gets workriver's own close. Run again, it closes none twice.
@@ -1257,6 +1286,62 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         Ok(ids.iter().map(|id| (id.clone(), one(id))).collect())
     }
 
+    /// W2a sets the next destination. Neither a claim nor a request for one.
+    pub fn move_manager(&self, caller: &Caller<'_, B>, project: &ProjectId, target: &MachineId) -> Result<(), Error> {
+        use access::Why;
+        let b = self.b;
+        b.write(|unit| {
+            let view = B::view(unit);
+            let principal = caller.principal(view)?;
+            let m = role_row(b, view, project, None)?;
+            authorize(&principal, Action::AgentMachine, &Target::agent(reference(&m)))?;
+            let pr = found("project", project, projects::project(b, view, project)?)?;
+            if pr.state != ProjectState::Open {
+                return Err(Error::Invalid(Why::new("projects.archived", format!("project {project} is archived")).with("project", project)));
+            }
+            let old = m.on()?;
+            if old == target {
+                return Err(Error::Invalid(Why::new("projects.manager_same_machine", "The manager is already on this machine.")));
+            }
+            if m.state == AgentState::Lost {
+                return Err(Error::Invalid(Why::new("projects.manager_lost", "The manager cannot be reached.")));
+            }
+            if !may_claim(b, view, &m)? {
+                return Err(Error::Invalid(if closes(b, view, &m)?.owed() || manager_ended(&m) {
+                    Why::new("projects.manager_closing", "Wait for the manager to finish closing.")
+                } else {
+                    Why::new("projects.manager_not_ended", "Close the manager or wait for it to stop before changing machines.")
+                }));
+            }
+            if projects::removed_name(b, view, target)?.is_some() { return Err(projects::removed(target)) }
+            let machine = projects::registered(b, view, target)?;
+            if machine.command_table.is_none() {
+                return Err(Error::Invalid(Why::new("machine.not_connected", "The machine has not connected yet.")));
+            }
+            if !self.runtime.machines().is_some_and(|link| link.connected().contains(target)) {
+                return Err(reads::away(target));
+            }
+            let harness = &pr.manager.harness;
+            if !b.harnesses(O, view, target)?.iter().any(|h| h.registered() && h.harness == *harness) {
+                return Err(Error::Invalid(Why::new("projects.manager_missing", format!("Add {harness} on {} before moving the manager.", machine.name))
+                    .with("machine", &machine.name).with("harness", harness)));
+            }
+            b.move_manager(O, unit, &m.id, after(m.generation, "the agent's generation")?, old, target)?;
+            access::end(b, unit, &m.id, End::Moved)?;
+            Ok(())
+        })
+    }
+
+    fn manager_start(&self, view: &B::View<'_>, m: &Agent, pr: &Project) -> Result<Start, Error> {
+        let data = match self.runtime.machines() {
+            Some(link) if !projects::registered(self.b, view, self.me())?.local =>
+                link.data(self.me()).ok_or_else(|| reads::away(self.me()))?,
+            _ => self.data.to_owned(),
+        };
+        Ok(Start { harness: pr.manager.harness.clone(), model: pr.manager.model.clone(),
+            dir: role_dir(&data, m), started_by: By::Workriver })
+    }
+
     // --- X10, X12 ---
 
     /// X10: recovers each manager or teamlead of this machine (its row's `machine_id`) whose
@@ -1273,7 +1358,8 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             self.b.write(|unit| {
                 let view = B::view(unit);
                 let a = self.row(view, id)?;
-                if a.state != AgentState::Stopped || !may_claim(self.b, view, &a)? || closes(self.b, view, &a)?.closed() || a.start_error.is_some() {
+                if a.machine.as_ref() != Some(self.me()) || !projects::active(self.b, view, self.me())?
+                    || a.state != AgentState::Stopped || !may_claim(self.b, view, &a)? || closes(self.b, view, &a)?.closed() || a.start_error.is_some() {
                     return Ok(());
                 }
                 let Some(project) = projects::project(self.b, view, &a.project)?.filter(|p| p.state == ProjectState::Open) else {
@@ -1290,7 +1376,8 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                 };
                 let start = a.start.clone().expect("a stopped row was started: only a row at generation 0 has no start (checked at its read)");
                 let start = match a.scope {
-                    RoleScope::Manager => Start { dir: role_dir(self.data, &a), ..start },
+                    RoleScope::Manager if self.b.before_move(O, view, id, a.generation)?.is_some() => self.manager_start(view, &a, &project)?,
+                    RoleScope::Manager => Start { dir: self.manager_start(view, &a, &project)?.dir, ..start },
                     _ => start,
                 };
                 let mut claimed = new_generation(self.b, unit, Agent { start: Some(start), ..a })?;
@@ -1308,7 +1395,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// X12, the start: each manager whose row names this machine (its `machine_id`, which
     /// the user moves, W2a; data.md 2), of an open project, is
     /// claimed unless the user closed it and has not started it again (a close of the user's
-    /// of its present start, and no request newer than it: [`user_closed_since`]): a new
+    /// of its present start, and no request newer than it: [`automatic`]): a new
     /// generation of the row made with the project, working where this machine's data puts
     /// it, when it was never started or is closed with its close accounted for, or of one whose
     /// launch failed once `project start-again` raised the try past that launch's. One that
@@ -1327,21 +1414,15 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                 if m.machine.as_ref() != Some(me) || pr.state != ProjectState::Open || !projects::active(self.b, view, me)? {
                     return Ok(None);
                 }
-                let again = |m: Agent, unit: &mut B::Unit<'_>| -> Result<Option<AgentId>, Error> {
-                    let start = Start { harness: pr.manager.harness.clone(), model: pr.manager.model.clone(), dir: role_dir(self.data, &m), started_by: By::Workriver };
-                    let mut claimed = new_generation(self.b, unit, Agent { start: Some(start), ..m })?;
-                    claimed.launch_try = Some(pr.start_try);
-                    self.b.update_agent(O, unit, &claimed)?;
-                    Ok(Some(claimed.id))
-                };
-                match m {
-                    // Its present start claimable (12.4).
-                    m if !may_claim(self.b, view, &m)? => Ok(None),
-                    m if m.state == AgentState::Closed && user_closed_since(self.b, view, &m, &pr)? => Ok(None),
-                    m if m.state == AgentState::Closed => again(m, unit),
-                    m if m.state == AgentState::Stopped && !closes(self.b, view, &m)?.closed() && m.start_error.is_some() && m.launch_try.is_none_or(|t| t < pr.start_try) => again(m, unit),
-                    _ => Ok(None),
+                let c = closes(self.b, view, &m)?;
+                if !claimable(&m, &c) || !automatic(&m, &c, &pr) || (m.state == AgentState::Stopped && m.start_error.is_none()) {
+                    return Ok(None);
                 }
+                let start = self.manager_start(view, &m, &pr)?;
+                let mut claimed = new_generation(self.b, unit, Agent { start: Some(start), ..m })?;
+                claimed.launch_try = Some(pr.start_try);
+                self.b.update_agent(O, unit, &claimed)?;
+                Ok(Some(claimed.id))
             })
         };
         Ok(here.into_iter().map(|m| (m.project.clone(), one(&m.project).map(drop))).collect())
@@ -1371,6 +1452,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                 }
                 let g = a.generation;
                 self.write_local(unit, &a, g, Order::Close, Sender::System)?;
+                self.close_after_move(unit, a)?;
                 Ok::<_, Error>(())
             })
         };
@@ -1434,10 +1516,15 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     }
 
     /// A kept refusal goes to the sender itself, even after a close.
-    pub(crate) fn refused_command(&self, unit: &mut B::Unit<'_>, a: &Agent, seq: i64) -> Result<(), Error> {
+    pub(crate) fn refused_command(&self, unit: &mut B::Unit<'_>, a: &Agent, machine: &MachineId, seq: i64) -> Result<(), Error> {
         let place = notice_place(self.b, B::view(unit), a)?;
-        self.post(unit, &place, Recipient::Agent(a.id.clone()),
-            &format!("Command {seq} was refused. See workriver kept {seq}."), a)
+        let check = if a.machine.as_ref() == Some(machine) {
+            format!("See workriver kept {seq}.")
+        } else {
+            let origin = projects::registered(self.b, B::view(unit), machine)?;
+            format!("Check command {seq} on {}.", origin.name)
+        };
+        self.post(unit, &place, Recipient::Agent(a.id.clone()), &format!("Command {seq} was refused. {check}"), a)
     }
 
     /// A system message about `a` to the one who decides (chat.md 7: an agent stopped,

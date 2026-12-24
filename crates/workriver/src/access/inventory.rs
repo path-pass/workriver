@@ -19,6 +19,7 @@ use crate::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, TaskId};
 pub enum Action {
     // Section 3: writes of the user and of managers.
     ProjectMake,
+    AgentMachine,
     ProjectEdit,
     ProjectRepository,
     ProjectArchive,
@@ -109,6 +110,7 @@ impl Action {
         use Action::*;
         match self {
             ProjectMake => "project.make",
+            AgentMachine => "agent.machine",
             ProjectEdit => "project.edit",
             ProjectRepository => "project.repository",
             ProjectArchive => "project.archive",
@@ -508,6 +510,7 @@ const fn reaction(id: &'static str, reaction: Reaction) -> Row {
 static INVENTORY: &[Row] = &[
     // Section 3: writes of the user and of managers.
     row("W1", UserAndManagers, &[A::ProjectMake], USER),
+    row("W2a", UserAndManagers, &[A::AgentMachine], USER),
     row("W2", UserAndManagers, &[A::ProjectEdit], USER),
     row("W3", UserAndManagers, &[A::ProjectRepository], USER),
     row("W5", UserAndManagers, &[A::ProjectArchive], USER),

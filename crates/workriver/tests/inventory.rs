@@ -20,6 +20,7 @@ use Reaction as R;
 /// scope; "second" is the scope for a row that relates two objects.
 const CASES: &[(&str, &[Action], &str)] = &[
     ("W1", &[A::ProjectMake], "user"),
+    ("W2a", &[A::AgentMachine], "user"),
     ("W2", &[A::ProjectEdit], "user"),
     ("W3", &[A::ProjectRepository], "user"),
     ("W5", &[A::ProjectArchive], "user"),

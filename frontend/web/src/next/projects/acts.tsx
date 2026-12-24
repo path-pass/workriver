@@ -3,8 +3,7 @@
 // write that adds or makes a thing the user then looks at (a project, an intent, a superseding
 // or split intent) goes to it.
 import { useState } from 'react'
-import { useMachinesText } from '../machines/text'
-import { useApiText } from '../api/text'
+import { useMachineOptions } from './machineOptions'
 import * as calls from '../api/calls'
 import { notRead, type Receipt } from '../api/client'
 import { useLive } from '../api/useLive'
@@ -107,8 +106,7 @@ export function IntentAct({ act, onClose, intent, machines }: { act: Act; onClos
   const [brief, setBrief] = useState(intent.brief ?? '')
   const [lead, setLead] = useState<Model>(intent.lead)
   const [note, setNote] = useState('')
-  const { t: status, lang } = useMachinesText()
-  const { t: api } = useApiText()
+  const options = useMachineOptions(machines, intent.lead.harness)
   const [machine, setMachine] = useState('')
   const hs = harnessNames(machines)
   const name = `i${intent.no}`
@@ -130,21 +128,6 @@ export function IntentAct({ act, onClose, intent, machines }: { act: Act; onClos
         </ActDialog>
       )
     case 'delegate': {
-      const harness = intent.lead.harness
-      const reason = (m: Machine) => {
-        if (!m.connected) {
-          if (!m.ever_connected) return status('never')
-          if (m.heard_at_ms === null) return status('down')
-          return status('cut', { time: new Date(m.heard_at_ms).toLocaleString(lang) })
-        }
-        if (!m.harnesses.some(h => h.harness === harness)) {
-          return api('codes.work_lead_missing', { machine: m.name, harness })
-        }
-      }
-      const options = machines.filter(m => m.state === 'active').map(m => {
-        const why = reason(m)
-        return { value: m.id, label: why ? `${m.name} · ${why}` : m.name, disabled: !!why }
-      })
       const picked = options.find(o => o.value === machine && !o.disabled)
       return (
         <ActDialog

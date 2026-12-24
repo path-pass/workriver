@@ -22,6 +22,11 @@ const AGENT: Table = Table {
     ],
     key: &["id"],
 };
+const MANAGER_MOVE: Table = Table {
+    name: "manager_move",
+    columns: &["agent_id", "next_generation", "old_machine_id"],
+    key: &["agent_id", "next_generation"],
+};
 const MACHINE_HARNESS: Table = Table {
     name: "machine_harness",
     columns: &[
@@ -33,12 +38,15 @@ const MACHINE_HARNESS: Table = Table {
 const REMINDER: Table = Table { name: "reminder", columns: &["subject_id", "kind", "stage", "idle_since", "created_at"], key: &["subject_id", "kind", "stage", "idle_since"] };
 
 /// The tables `agents` registers at schema version 1.
-pub const V1: &[Table] = &[AGENT, MACHINE_HARNESS, REMINDER];
+pub const V1: &[Table] = &[AGENT, MANAGER_MOVE, MACHINE_HARNESS, REMINDER];
 
 /// Schema version 1 of `agents`' tables.
 pub fn v1(conn: &Connection) -> SqlResult<()> {
     conn.execute_batch(
-        "CREATE TABLE agent(
+        "CREATE TABLE manager_move(
+            agent_id TEXT NOT NULL, next_generation INTEGER NOT NULL, old_machine_id TEXT NOT NULL,
+            PRIMARY KEY(agent_id, next_generation));
+         CREATE TABLE agent(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             project_id TEXT NOT NULL, intent_id TEXT, role TEXT NOT NULL, machine_id TEXT, name TEXT NOT NULL, harness TEXT, model TEXT,
             dir TEXT, runs_model TEXT, runs_version TEXT, session TEXT, generation INTEGER NOT NULL, turn INTEGER NOT NULL,
@@ -294,6 +302,23 @@ fn harness_error(e: HarnessError) -> &'static str {
 }
 
 impl Port for Sqlite {
+    fn move_manager(&self, _: Own, unit: &mut Unit<'_>, id: &AgentId, next: u32, old: &MachineId, target: &MachineId) -> Result<(), Fault> {
+        unit.conn().execute(
+            "INSERT INTO manager_move(agent_id,next_generation,old_machine_id) VALUES(?1,?2,?3)
+             ON CONFLICT(agent_id,next_generation) DO NOTHING", params![id.as_str(), next, old.as_str()]).map_err(fault)?;
+        let n = unit.conn().execute(
+            &format!("UPDATE agent SET machine_id=?2, session=NULL, updated_at={NOW} WHERE id=?1 AND role='manager'"),
+            params![id.as_str(), target.as_str()]).map_err(fault)?;
+        one(n, "agent")
+    }
+
+    fn before_move(&self, _: Own, view: &View<'_>, id: &AgentId, generation: u32) -> Result<Option<MachineId>, Fault> {
+        let old: Option<String> = view.conn().query_row(
+            "SELECT old_machine_id FROM manager_move WHERE agent_id=?1 AND next_generation>?2 ORDER BY next_generation LIMIT 1",
+            params![id.as_str(), generation], |r| r.get(0)).optional().map_err(fault)?;
+        old.map(|m| MachineId::parse(&m).map_err(|_| broken("manager_move", "invalid machine"))).transpose()
+    }
+
     fn insert_agent(&self, _: Own, unit: &mut Unit<'_>, a: &Agent) -> Result<(), Fault> {
         unit.conn()
             .execute(

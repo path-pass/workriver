@@ -33,6 +33,7 @@ names it. **[one-way]**
 |---|---|---|
 | `intent` | `machine_id`: where its team runs | At its delegation, and not changed after. An intent whose machine is removed is superseded and its successor delegated (permissions.md W15, W12; [services.md](services.md) 6.5) |
 | `agent` | `machine_id`: where it runs | A manager's: its own field, the always-on machine when its row is made, changed by the user while it is closed or stopped (decision 185; [permissions.md](permissions.md) W2a). A teamlead's and a worker's: its intent's |
+| `manager_move` | `old_machine_id` | The previous assignment, recorded at the first move before a new claim |
 | `machine_harness` | `machine_id`, in its key | By what that machine reports |
 | `sweep` | `machine_id`, the machine whose processes it names ([inputs.md](inputs.md) section 2.4). No other input row names a machine: its target's row does (inputs.md 1.1) | When written |
 | `repository` with a local path | `source_machine` | When the repository is made |
@@ -44,7 +45,14 @@ names it. **[one-way]**
 - **A project is on no machine** (decision 185): the machine is its manager's. **When a
   manager's machine changes** (W2a), it stays the same agent row; the unit that changes
   it empties its `session`, so its next start opens a new session, as any start without
-  one does.
+  one does. This same write ends all its tokens and inserts into
+  `manager_move(agent_id, next_generation, old_machine_id)`. The key is the first two
+  columns. The next generation is one above the last **claim**, including a failed
+  launch. A second move before another claim keeps the first row for that key.
+- **Owner of a start.** For an issued generation g (1 through the last claim),
+  `agents::start_machine` takes the old machine of the first move whose next generation
+  is strictly greater than g, else the current machine. This also covers a return to
+  the original machine. An unissued start has no owner.
 
 ## 3. Ids and display numbers
 

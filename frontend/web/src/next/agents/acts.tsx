@@ -54,7 +54,7 @@ export function LineActs({ agent: a, busy, error, acts, onStop, onStartAgain, on
           open
           onOpenChange={o => !o && setClosing(null)}
           title={t('acts.closeTitle', { name: closing.name })}
-          ask={closing.role === 'worker' ? t('acts.closeAskWorker', { name: closing.name }) : t('acts.closeAsk')}
+          ask={closing.role === 'worker' ? t('acts.closeAskWorker', { name: closing.name }) : closing.stopped_on ? t('acts.closeAway', { machine: closing.stopped_on }) : t('acts.closeAsk')}
           submit={t('acts.closeSubmit')}
           danger
           onSubmit={() => calls.closeAgent(closing.id, { generation: closing.generation })}

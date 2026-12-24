@@ -637,7 +637,7 @@ so its output stays open.
 | 8 | `lost`, no binding for 45 s while its lock is held | "its sidecar does not answer" | orange | close |
 | 9 | `lost`, the sidecar gone and its harness still running | "its sidecar is gone; its harness process is still running" | orange | close |
 | 10 | `lost` | "not heard from since 14:02" | orange | close |
-| 11 | `stopped` | "stopped: <why>" (`start_error`, or the harness's end). For `harness_error` name the agent, machine (by name, falling back to its id) and harness, distinguishing "has not been added" from "was not found or cannot be run" in the page's language | neutral | a manager: "start again" (W6). A teamlead: "start again" (W13) **only while its team is neither `finished` nor `stopped`** (as row 6). A worker: no button; "its teamlead can resume or replace it". close |
+| 11 | `stopped` | "stopped: <why>" (`start_error`, or the harness's end). For a stopped manager show a failed start on the machine where it was claimed. After a move away, Close still applies, without a sweep on either machine. For `harness_error` name the agent, machine (by name, falling back to its id) and harness, distinguishing "has not been added" from "was not found or cannot be run" in the page's language | neutral | a manager: "start again" (W6). A teamlead: "start again" (W13) **only while its team is neither `finished` nor `stopped`** (as row 6). A worker: no button; "its teamlead can resume or replace it". close |
 | 12 | Its harness cannot be used, the quota used up: `unusable_reason` `quota` (a fact on the row beside its state, not a state: [runtime.md](runtime.md) section 6) | The state's own words, and beside them "waiting for quota, since 14:02", as 12a: "idle since 14:05; waiting for quota, since 14:02". While a turn runs (the sidecar's try of a waiting message, [delivery.md](delivery.md) section 5) the state is `working` as for any turn, with the fact still beside it | neutral | close |
 | 12a | Its harness cannot be used, the sign-in expired: `idle`, with `unusable_reason` `sign_in` (the state word is `idle`, and the fact is shown beside it) | "idle since 14:05; its sign-in expired, since 14:02"; while a try's turn runs, as row 12 | violet | close |
 | 13 | `blocked` | "waiting for you" (an approval or question is open) | violet | stop turn; close |
@@ -695,7 +695,13 @@ the message's own place are how it shows.
   button's hint on hover and on keyboard focus, and **only while something waits for that
   agent** (its waiting list is not empty, 5.3). With nothing waiting the button has no
   hint.
-- **Close** asks once. For a manager or a teamlead: "Close it? Its turn is stopped and its
+- **Close** asks once. For a stopped manager now assigned elsewhere, say the processes
+  stay on the original machine and can be ended from that machine's card. W2a warns
+  of this before the move, including the choice to close first. The user's close
+  and the system's close on archive each account for this dead generation in the
+  close write, without a sweep or a claimed outcome. Back on the original machine
+  with no intervening start, the ordinary sweep applies again.
+  For an ordinary manager or a teamlead: "Close it? Its turn is stopped and its
   processes are ended. It stays closed until you start it again." For a worker: "Close
   worker-3? Its turn is stopped and its processes are ended. It stays closed: nobody can
   start it again. Its teamlead can start another worker for the task." (permissions.md
@@ -1543,8 +1549,8 @@ sent all the same and refused in place.
 | Row | Action | Where | Asks | States |
 |---|---|---|---|---|
 | W1 | Add a project | Left, level one, "＋" on the project list's head. The manager starts on the machine that serves the page (`this` in `GET /api/machines`). The form offers the manager the harnesses registered there and the teamlead those registered on any active machine. If none is registered here, the dialog names the machine and disables Add. When a later read no longer offers a pick, the form shows and sends the first harness registered here with the model cleared (the manager, 2026-12-23). | — | In place |
-| W2 | Edit a project | Left, level two's head, "⋯" → settings. The same choices as W1, but settings keep showing and sending the saved harness and model unless the user changes them. If the machine lacks the saved harness, the start fails and the agent's line shows why (the manager, 2026-12-23). | — | In place |
-| W2a | Where the manager runs; only while the manager is closed or stopped | The same settings | — | In place |
+| W2 | Edit a project | Left, level two's head, "⋯" → settings. Both roles offer harnesses registered on any active machine so the user can prepare for a move. Settings keep showing and sending the saved harness and model unless the user changes them. If the machine lacks the saved harness, the start fails and the agent's line shows why (the manager, 2026-12-23). | — | In place |
+| W2a | Where the manager runs; only while the manager is closed or stopped | The same settings | once, before moving | In place |
 | W3 | Repositories: add, edit the source, remove | Project settings | remove: once | In place |
 | W5 | Archive | Project settings | once | In place |
 | W6 | Start the manager again | The manager's line (project middle, manager); its reference lines on the left, level one's project row and level two's head (3.2: the one action a reference may carry) | — | In place, then the line; refused for a removed machine (below) |
@@ -1574,6 +1580,15 @@ sent all the same and refused in place.
 | W33 | Add harness (the user's design of 2026-12-13, [runtime.md](runtime.md) section 9) | A machine's card, 6.2 | Once for the paths and versions shown, again if they changed | In place |
 | W33a | Remove harness | A registered program on a machine's card, 6.2 | Once | In place |
 | W34 | Behaviour test (not in N4: N3) | A harness on a machine's card | once | In place, then its result |
+
+**Manager’s machine (W2a).** Show the current name and a separate Change machine
+action. Explain when the manager must finish closing or stop first. List every
+non-removed machine as in W12. Disable the current machine, a machine never
+connected, one cut off (with the time), or one missing the manager's saved
+programme, with the reason. Confirm with the words of [machines.md](machines.md)
+Q7, say whether this manager will start automatically or the user starts it
+afterwards, and warn that unpushed work stays behind and old messages may run
+again on a return. Cancelling sends nothing.
 
 **Start again on a removed machine** ([services.md](services.md) 6.5). A project whose
 manager's machine is removed, or an intent delegated to a removed machine, still names it,

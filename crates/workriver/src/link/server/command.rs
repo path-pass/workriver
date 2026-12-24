@@ -121,12 +121,12 @@ impl Kept {
         if h.seq <= 0 || h.generation == 0 || canonical_id("table", &h.table).is_err() || canonical_id("mark", &h.mark).is_err() {
             return Err(Stop::Malformed)
         }
-        let a = agents::agent(p.b, v, &self.agent)?.filter(|a| a.machine.as_ref() == Some(&self.machine))
+        let a = agents::agent(p.b, v, &self.agent)?
             .ok_or(Stop::Identity("agent does not belong to this machine"))?;
-        if m.command_table.ok_or(Stop::Wait)? != h.table { return Err(Stop::Identity("wrong command table")) }
         // A restart ends tokens for new requests. It does not cancel
         // commands this machine kept for an earlier start (services.md 7).
-        if h.generation > a.generation { return Err(Stop::Identity("unknown agent start")) }
+        if agents::start_machine(p.b, v, &a, h.generation)?.as_ref() != Some(&self.machine) { return Err(Stop::Identity("unknown agent start")) }
+        if m.command_table.ok_or(Stop::Wait)? != h.table { return Err(Stop::Identity("wrong command table")) }
         let (last, mark, answer) = projects::last_command(p.b, v, &self.machine)?;
         let seq = h.seq;
         if seq < last { return Err(Stop::Late(format!("command {seq} is older than {last}"))) }
@@ -156,7 +156,7 @@ impl Kept {
             };
             if let Decision::Refused { notified, .. } = &mut answer
                 && self.head.kept && !*notified {
-                self.parts.agents.refused_command(u, &a, self.head.seq).map_err(|_| Stop::Wait)?;
+                self.parts.agents.refused_command(u, &a, &self.machine, self.head.seq).map_err(|_| Stop::Wait)?;
                 *notified = true;
             } else if !fresh {
                 return Ok(answer)

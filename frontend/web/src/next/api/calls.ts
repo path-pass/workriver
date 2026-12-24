@@ -147,6 +147,7 @@ type RepositoryReceipt = Receipt<RepositoryNow>
 export const addProject = (p: ProjectIn): Promise<ProjectReceipt> => http().post('/api/projects', p)
 export const editProject = (id: string, p: ProjectEditIn): Promise<ProjectReceipt> => http().post(`/api/projects/${enc(id)}/edit`, p)
 export const archiveProject = (id: string): Promise<ProjectReceipt> => http().post(`/api/projects/${enc(id)}/archive`)
+export const moveManager = (id: string, machine: string): Promise<ProjectReceipt> => http().post(`/api/projects/${enc(id)}/manager-machine`, { machine })
 export const startManagerAgain = (id: string): Promise<ProjectReceipt> => http().post(`/api/projects/${enc(id)}/start-again`)
 export const addRepository = (project: string, r: RepositoryIn): Promise<RepositoryReceipt> => http().post(`/api/projects/${enc(project)}/repositories`, r)
 export const editRepository = (id: string, r: RepositoryEditIn): Promise<RepositoryReceipt> => http().post(`/api/repositories/${enc(id)}/edit`, r)

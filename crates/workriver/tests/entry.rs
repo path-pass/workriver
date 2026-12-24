@@ -484,6 +484,7 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("GET", format!("/api/projects/{p}/merges")),
         ("POST", format!("/api/projects/{p}/edit")),
         ("POST", format!("/api/projects/{p}/archive")),
+        ("POST", format!("/api/projects/{p}/manager-machine")),
         ("POST", format!("/api/projects/{p}/start-again")),
         ("POST", format!("/api/repositories/{r}/edit")),
         ("POST", format!("/api/repositories/{r}/remove")),
@@ -1204,7 +1205,7 @@ fn each_response_with_parts_is_read_whole_by_each_principal() {
     let manager = get(s.port, &format!("/api/projects/{p}"), &fx.manager);
     if manager.status == 200 {
         let m = manager.json();
-        let parts = fx.w.n.b.read(|v| views::project(fx.w.n.b, v, &fx.w.mc, &fx.w.n.me, &workriver::agents::looks::Looks::default(), std::time::Instant::now(), &fx.w.project)).unwrap();
+        let parts = fx.w.n.b.read(|v| views::project(fx.w.n.b, v, &fx.w.mc, &workriver::agents::looks::Looks::default(), std::time::Instant::now(), &fx.w.project)).unwrap();
         assert_eq!(m.get("repositories").is_some(), parts.repositories.is_some());
     }
     // `tasks/{id}`: the user and a worker read R7; the blind reviewer its own task by R8,

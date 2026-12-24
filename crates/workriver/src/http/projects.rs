@@ -37,6 +37,7 @@ pub(super) fn routes() -> Router<Arc<Entry>> {
         .route("/api/projects/{id}/merges", get(merges_of))
         .route("/api/projects/{id}/edit", post(edit))
         .route("/api/projects/{id}/archive", post(archive))
+        .route("/api/projects/{id}/manager-machine", post(move_manager))
         .route("/api/projects/{id}/start-again", post(start_again))
         .route("/api/repositories/{id}/edit", post(edit_repository))
         .route("/api/repositories/{id}/remove", post(remove_repository))
@@ -123,7 +124,7 @@ async fn list(State(e): State<Arc<Entry>>, called: Called) -> Answer<ProjectList
     blocking(move || {
         let b = e.parts.b;
         let now = Instant::now();
-        let all = b.read(|v| views::projects(b, v, e.parts.chat, &called.caller, e.parts.me, e.parts.agents.looks, now))?;
+        let all = b.read(|v| views::projects(b, v, e.parts.chat, &called.caller, e.parts.agents.looks, now))?;
         let items = all
             .items
             .iter()
@@ -185,7 +186,7 @@ async fn one(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>
     blocking(move || {
         let b = e.parts.b;
         let now = Instant::now();
-        let parts = b.read(|v| views::project(b, v, &called.caller, e.parts.me, e.parts.agents.looks, now, &id))?;
+        let parts = b.read(|v| views::project(b, v, &called.caller, e.parts.agents.looks, now, &id))?;
         Ok(axum::Json(ProjectOne { project: (&parts.project).into(), manager: (&parts.manager).into(), repositories: parts.repositories.as_ref().map(|r| r.iter().map(Repository::from).collect()) }))
     })
     .await
@@ -425,13 +426,26 @@ async fn archive(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Str
     .await
 }
 
-/// W6 `project start-again`: when the project's manager on this machine is closed or stopped,
-/// or there is none, and its machine was not removed: read in the write's unit.
+/// W2a: only the data service exposes the user's move.
+async fn move_manager(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<ProjectNow>> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Move { machine: String }
+
+    let id = project_id(&id)?;
+    let target = machine_id(&body::<Move>(&b)?.machine)?;
+    blocking(move || {
+        e.parts.agents.move_manager(&called.caller, &id, &target)?;
+        project_receipt(&e, &called, &id)
+    }).await
+}
+
+/// W6 checks the manager's state on the machine it actually runs on.
 async fn start_again(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<Receipt<ProjectNow>> {
     let id = project_id(&id)?;
     blocking(move || {
-        let (b, me) = (e.parts.b, e.parts.me);
-        let tried = projects::start_manager_again(b, &called.caller, &id, |v| agents::manager_startable(b, v, me, &id))?;
+        let b = e.parts.b;
+        let tried = projects::start_manager_again(b, &called.caller, &id, |v| agents::manager_startable(b, v, &id))?;
         let read = project_now(&e, &called, &id).map(|out| ProjectNow { start_try: Some(tried), ..out });
         receipt(Written::of("project", id.as_str()).and("start_try", tried), read)
     })

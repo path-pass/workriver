@@ -289,3 +289,86 @@ test.describe('accepted', () => {
     await expect(page.locator('[data-ended] [data-intent="i1"]')).toContainText('Done')
   })
 })
+
+// An ended manager elsewhere. Its current machine is offline so even a
+// natural close cannot be reclaimed before the user opens the dialog.
+for (const state of ['removed', 'natural', 'stopped']) {
+  const removed = state === 'removed'
+  const stopped = state === 'stopped'
+  test.describe(`manager ${state}`, () => {
+    const previous = 'a33a0393-0872-47d8-9537-e8bdc40a7ccc'
+    test.use({
+      seeded: {
+        profile: 'small',
+        options: {
+          edit: `
+            insert into machine(id,created_at,updated_at,name,state,command_table,heard_at)
+              select '${previous}',created_at,updated_at,'previous','${removed ? 'removed' : 'active'}',
+              '5e14ab42-8b42-4f10-995e-d5b8bb3c1f8d',created_at from machine where local=1;
+            insert into manager_move(agent_id,next_generation,old_machine_id)
+              select id,generation+1,machine_id from agent where role='manager' and project_id=(select id from project where title='harbor');
+            update agent set machine_id='${previous}',generation=generation+1,state='${stopped ? 'stopped' : 'closed'}',
+              closed_generation=${stopped ? 'NULL' : 'generation+1'},start_error=${stopped ? "'failed'" : 'NULL'},
+              close_outcome=${removed || stopped ? 'NULL' : `'{"ended":[],"alive":[],"unverifiable":[]}'`},
+              launch_try=(select start_try from project where project.id=agent.project_id)
+              where role='manager' and project_id=(select id from project where title='harbor');`,
+        },
+      },
+    })
+    test('W2a shows the destination and the next start before moving', async ({ page, d }) => {
+      const harbor = await project(d, 'harbor')
+      const path = `/api/projects/${harbor.id}`
+      const current = async () => (await d.api.get<{ manager: { machine: string; generation: number } }>(path)).manager
+      const before = await current()
+      const { this: desk } = await d.api.get<{ this: string }>('/api/machines')
+      await page.route('**/api/machines', r => rewrite(r, body => {
+        const ready = body.items.find((m: { id: string }) => m.id === desk)
+        body.items.push(
+          { ...ready, id: 'new', name: 'new', connected: false, ever_connected: false },
+          { ...ready, id: 'cut', name: 'offline', connected: false, ever_connected: true, heard_at_ms: 123 },
+          { ...ready, id: 'empty', name: 'empty', harnesses: [] },
+        )
+      }))
+      await enter(page, d, 'harbor')
+      await page.getByRole('button', { name: 'Project settings' }).click()
+      const open = page.getByRole('button', { name: 'Change machine' })
+      await open.click()
+      const move = page.getByRole('dialog', { name: 'Manager’s machine' })
+      const submit = move.getByRole('button', { name: 'Move manager' })
+      await expect(submit).toBeDisabled()
+      await move.getByRole('combobox').click()
+      for (const name of [/new · not connected yet/, /offline · cut off since/, /empty · Add .* on empty before moving the manager/]) {
+        await expect(page.getByRole('option', { name })).toBeDisabled()
+      }
+      if (removed) await expect(page.getByRole('option', { name: /previous/ })).toHaveCount(0)
+      else await expect(page.getByRole('option', { name: /previous/ })).toBeDisabled()
+      await page.getByRole('option', { name: 'desk', exact: true }).click()
+      await expect(move).toContainText('The manager will start on desk with a new conversation. It keeps its place and its tasks and does not remember what was said.')
+      await expect(move).toContainText('Work that hasn’t been pushed stays on previous.')
+      if (stopped) {
+        await expect(move).toContainText('Moving or closing the manager afterwards won’t end processes left on previous. End them from the previous machine card, or close the manager before moving.')
+      } else {
+        await expect(move).not.toContainText('processes left')
+      }
+      await expect(move).toContainText(removed || stopped ? 'Start the manager again after the move.' : 'The manager will start automatically.')
+      await move.getByRole('button', { name: 'Cancel' }).click()
+      expect(await current()).toMatchObject({ machine: previous, generation: before.generation })
+      await open.click()
+      await move.getByRole('combobox').click()
+      await page.getByRole('option', { name: 'desk', exact: true }).click()
+      const posted = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/manager-machine'))
+      await submit.click()
+      expect((await posted).status()).toBe(200)
+      await expect(move).toBeHidden()
+      expect((await current()).machine).toBe(desk)
+      if (removed || stopped) {
+        expect((await current()).generation).toBe(before.generation)
+        await page.keyboard.press('Escape')
+        await expect(page.locator('[data-level="two"] [data-manager-line]').getByRole('button', { name: 'Start again' })).toBeVisible()
+      } else {
+        await expect.poll(async () => (await current()).generation).toBe(before.generation + 1)
+      }
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+    })
+  })
+}

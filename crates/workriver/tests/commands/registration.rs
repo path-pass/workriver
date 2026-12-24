@@ -333,3 +333,4 @@ fn failed_order_read_tells_the_page_the_binding_ended() {
 }
 
 mod removal;
+mod movement;
