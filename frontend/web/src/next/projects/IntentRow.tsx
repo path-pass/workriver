@@ -37,7 +37,6 @@ export interface RowProps {
   intent: IntentLine
   machine: Machine | undefined
   machines: Machine[]
-  here: string
   picked: boolean
   draggable?: boolean
   dragOver?: boolean
@@ -50,7 +49,7 @@ export interface RowProps {
   note?: ReactNode
 }
 
-export function IntentRow({ intent, machine, machines, here, picked, draggable = false, dragOver = false, onDragStart, onDragEnd, onDrop, move, note }: RowProps) {
+export function IntentRow({ intent, machine, machines, picked, draggable = false, dragOver = false, onDragStart, onDragEnd, onDrop, move, note }: RowProps) {
   const { t, lang } = useProjectsText()
   const said = words(intent.shown, lang)
   const state = visible(t(`intent.${said.key}`, said.values))
@@ -108,7 +107,7 @@ export function IntentRow({ intent, machine, machines, here, picked, draggable =
         {!picked && line()}
       </button>
       {note}
-      {picked && <PickedLines line={line} button={said.button} here={here} intent={intent} machines={machines} />}
+      {picked && <PickedLines line={line} button={said.button} intent={intent} machines={machines} />}
     </div>
   )
 }
@@ -132,7 +131,7 @@ export function SizeMark({ size }: { size: Size | null }) {
  * open by then and what was chosen in it stay. W13 from the state line and from the menu is one
  * action, one at a time.
  */
-function PickedLines({ intent, machines, here, button, line }: { line: (action?: ReactNode) => ReactNode; button?: Act; here: string; intent: IntentLine; machines: Machine[] }) {
+function PickedLines({ intent, machines, button, line }: { line: (action?: ReactNode) => ReactNode; button?: Act; intent: IntentLine; machines: Machine[] }) {
   const { t } = useProjectsText()
   const live = useLive(`picked:${intent.id}`, ['work', 'agents'], life => pickedIntent(intent.id, life))
   const [act, setAct] = useState<Act | null>(null)
@@ -186,7 +185,7 @@ function PickedLines({ intent, machines, here, button, line }: { line: (action?:
       </div>
       {failed && <FailedRead error={live.error} retry={live.retry} dark />}
       {again.error !== null && <RefusalLine error={again.error} dark />}
-      {act && <IntentAct here={here} act={act} intent={intent} machines={machines} onClose={() => setAct(null)} />}
+      {act && <IntentAct act={act} intent={intent} machines={machines} onClose={() => setAct(null)} />}
     </div>
   )
 }

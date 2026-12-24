@@ -40,6 +40,12 @@ impl Remote {
         }
     }
 
+    fn disconnect(&mut self,s:&Serve,user:&str) {
+        self.cut();
+        until("B offline",|| ok(get(s.port,"/api/machines",user))["items"].as_array().unwrap().iter()
+            .any(|m|m["id"]==B && m["connected"]==false));
+    }
+
     fn launch(&self,s:&Serve,user:&str,id:&str,dir:&Path) -> (u16,String) {
         let token = settled(s,user,&AgentId::parse(id).unwrap(),0);
         let home = self.data.join("agents").join(id);
@@ -79,8 +85,7 @@ impl Drop for Remote {
 fn delegate_ready() {
     let (mut remote,fx) = Remote::new();
     let (fx,s,user) = serve_fx(fx);
-    let draft = || ok(post(s.port,&format!("/api/projects/{}/intents",fx.w.project),&user,
-        &json!({"title":"search","goal":"fix"})))["intent"]["id"].as_str().unwrap().to_owned();
+    let draft = || draft_on(&s,&user,fx.w.project.as_str());
     let id = draft();
     let delegate = |id:&str, body:Value| post(s.port,&format!("/api/intents/{id}/delegate"),&user,&body);
     let unchanged = || assert_eq!(ok(get(s.port,&format!("/api/intents/{id}"),&user))["intent"]["state"],"draft");
@@ -106,7 +111,12 @@ fn delegate_ready() {
     ok(post(s.port,&format!("/api/intents/{changed}/lead"),&user,&json!({"harness":"claude"})));
     ok(delegate(&changed,json!({"machine":B,"lead":{"harness":"codex"}})));
     ok(post(s.port,&format!("/api/machines/{B}/harnesses/codex/remove"),&user,&json!({})));
-    assert_eq!(delegate(&draft(),choice).code(),"work.lead_missing");
+    assert_eq!(delegate(&draft(),choice.clone()).code(),"work.lead_missing");
+    remote.disconnect(&s,&user);
+    let removed = draft();
+    ok(post(s.port,&format!("/api/machines/{B}/remove"),&user,&json!({})));
+    assert_eq!(delegate(&removed,choice).code(),"work.machine_not_active");
+    assert_eq!(ok(get(s.port,&format!("/api/intents/{removed}"),&user))["intent"]["state"],"draft");
 }
 
 #[test]
@@ -173,9 +183,13 @@ fn lead_id(s:&Serve,user:&str,i:&str) -> String {
     }
 }
 
-fn delegate(s:&Serve,user:&str,project:&str) -> (String,String) {
+fn draft_on(s:&Serve,user:&str,project:&str) -> String {
     let draft = ok(post(s.port,&format!("/api/projects/{project}/intents"),user,&json!({"title":"B","goal":"fix"})));
-    let i = draft["intent"]["id"].as_str().unwrap().to_owned();
+    draft["intent"]["id"].as_str().unwrap().to_owned()
+}
+
+fn delegate(s:&Serve,user:&str,project:&str) -> (String,String) {
+    let i = draft_on(s,user,project);
     ok(post(s.port,&format!("/api/intents/{i}/delegate"),user,&json!({"machine":B})));
     let id = lead_id(s,user,&i);
     (i,id)
@@ -248,6 +262,82 @@ fn other_project_stays_private() {
         refused(port,&reader,&format!("/api/tasks/{task}"));
         refused(port,&reader,&format!("/api/messages/{local}"));
     }
+}
+
+#[test]
+fn second_machine_roles_cannot_delegate_or_read_another_project() {
+    let (mut remote,fx) = Remote::new();
+    let (fx,s,user) = serve_fx(fx);
+    remote.connect(&s);
+    let pa = machine_port(&fx,&s);
+    let p = ok(post(s.port,"/api/projects",&user,&json!({"title":"remote","manager":{"harness":"codex"},"lead":{"harness":"codex"}})));
+    let project = p["project"]["id"].as_str().unwrap();
+    let (i,id) = delegate(&s,&user,project);
+    let dir = projects::project_dir(&remote.data,&workriver::ids::ProjectId::parse(project).unwrap());
+    let (pb,lead) = remote.launch(&s,&user,&id,&dir);
+    let run_lead = |args:&[&str]| run(&mut agent(pb,&lead,args),0);
+    let task = made(&run_lead(&["task","add",&i,"--kind","implement","--title","own","--text","own"]),"task ");
+    let review = made(&run_lead(&["task","add",&i,"--kind","review","--reviews",&task,"--blind","--title","Check","--text","read"]),"task ");
+    let w = made(&run_lead(&["agent","start",&i,"author","--harness","codex"]),"agent ");
+    let (_,worker) = remote.launch(&s,&user,&w,&dir);
+    let r = made(&run_lead(&["task","assign",&review,"--new","reader","--harness","codex"]),&format!("task {review} assigned to agent "));
+    let (_,reader) = remote.launch(&s,&user,&r,&dir);
+    let local = fx.team.intent.as_str();
+    let other = fx.w.project.as_str();
+    let m = ok(crate::post_files(s.port,&user,&json!({"place":format!("intent:{local}"),"text":"SECRET-A"}),&[("SECRET-A.txt",b"SECRET-A")]));
+    let m = m["message"]["id"].as_str().unwrap().to_owned();
+    let file = rows_of(&fx,&m)[0].0.to_string();
+    let (approval,_) = the_request(&fx);
+    let title = ok(get(s.port,&format!("/api/intents/{local}"),&user))["intent"]["title"].as_str().unwrap().to_owned();
+    let line = fx.line.to_string();
+    let paths = [
+        format!("/api/intents/{local}"),format!("/api/intents/{local}/tasks"),format!("/api/tasks/{}",fx.implement),
+        format!("/api/projects/{other}"),format!("/api/projects/{other}/sidebar"),format!("/api/projects/{other}/merges"),
+        format!("/api/projects/{other}/intents?state=under_way"),format!("/api/projects/{other}/todos"),
+        format!("/api/agents?project={other}&state=live"),format!("/api/agents?project={other}&intent={local}&state=live"),
+        format!("/api/agents/{}",fx.worker_id),format!("/api/agents/{}/output",fx.worker_id),
+        format!("/api/agents/{}/processes",fx.worker_id),format!("/api/agents/{}/waiting",fx.worker_id),
+        format!("/api/machines/{A}/processes"),format!("/api/machines/{A}/load"),"/api/unread".into(),"/api/needs".into(),
+        format!("/api/chat?place=project:{other}"),format!("/api/chat?place=intent:{local}"),
+        format!("/api/messages/{m}"),format!("/api/messages?ids={m}"),format!("/api/attachments/{file}"),
+        format!("/api/lines/{line}/diff"),format!("/api/approvals/{approval}"),format!("/api/approvals/{approval}/request"),
+        "/api/changes".into(),"/api/projects".into(),"/api/brief".into(),
+    ];
+    // Use a draft in their own project. Neither the draft state nor a
+    // project mismatch can mask a missing delegation permission.
+    let draft = draft_on(&s,&user,project);
+    let before = task_row(&s,&user,fx.implement.as_str());
+    for (name,token) in [("lead",&lead),("worker",&worker),("reader",&reader)] {
+        let denied = run(&mut agent(pb,token,&["intent","delegate",&draft,"--machine",B]),1);
+        assert!(denied.contains("intent.delegate"),"{name}: {denied}");
+        for path in &paths {
+            for port in [s.port,pb,pa] {
+                let a = get(port,path,token);
+                for secret in ["SECRET-A",&title,local,fx.worker_id.as_str()] {
+                    assert!(path.contains(secret) || !a.body.contains(secret),"{name} {port} {path}");
+                }
+                match a.status {
+                    401|403|404 => {}
+                    200 if path == "/api/brief" => assert_ne!(port,pa),
+                    200 => assert_eq!(a.json()["items"],json!([]),"{name} {port} {path}"),
+                    status => panic!("{name} {port} {path}: {status}"),
+                }
+            }
+        }
+        for args in [
+            &["task","add",local,"--kind","research","--title","x","--text","x"][..],
+            &["agent","start",local,"spy","--harness","codex"],
+            &["intent","delegate",local,"--machine",B],
+            &["intent","add",other,"--title","x","--text","x"],
+            &["intent","add",project,"--title","x","--text","x"],
+            &["chat","post","--intent",local,"--to","teamlead","--text","x"],
+        ] {
+            run(&mut agent(pb,token,args),1);
+        }
+    }
+    assert_eq!(task_row(&s,&user,fx.implement.as_str()),before);
+    assert_eq!(ok(get(s.port,&format!("/api/intents/{draft}"),&user))["intent"]["state"],"draft");
+    ok(post(s.port,&format!("/api/intents/{draft}/delegate"),&user,&json!({"machine":B})));
 }
 
 use std::os::unix::net::{UnixListener,UnixStream};
@@ -390,8 +480,7 @@ fn two_links_one_cut() {
 
     // A machine restart replaces its own launches. A data restart
     // reconnects the two services with the same agents and command tables.
-    remote.cut();
-    until("B offline",|| ok(get(port,"/api/machines",&user))["items"].as_array().unwrap().iter().any(|m|m["id"]==B && m["connected"]==false));
+    remote.disconnect(&s,&user);
     remote.connect(&s);
     let next = settled(&s,&user,&AgentId::parse(&id).unwrap(),1);
     let launch:Value = serde_json::from_slice(&fs::read(remote.data.join("agents").join(&id).join("launch.json")).unwrap()).unwrap();
@@ -408,4 +497,68 @@ fn two_links_one_cut() {
     until("both machines reconnected",|| recorded(3) && commands(&fx).query_row("SELECT outcome IS NOT NULL FROM command WHERE seq=5",[],|r|r.get::<_,bool>(0)).unwrap());
     assert_eq!(list(pb,&next,&i).matches("data down B").count(),1);
     assert_eq!(list(pa,manager,local).matches("data down A").count(),1);
+}
+
+fn to_lead(s:&Serve,user:&str,intent:&str,text:&str) -> String {
+    let sent = ok(post(s.port,"/api/chat/post",user,&json!({"place":format!("intent:{intent}"),"text":text,"to":"teamlead"})));
+    sent["message"]["id"].as_str().unwrap().to_owned()
+}
+
+// The fake harness produces no output. Its receipt still identifies the
+// start that took the message, on either machine.
+fn taken_by(fx:&Fx,message:&str,lead:&str,generation:u64) {
+    let db = store(fx);
+    until("the fake harness took the message",|| db.query_row(
+        "SELECT state='not_done' AND reason='no_output' AND generation=?3 FROM delivery WHERE thing_id=?1 AND agent_id=?2",
+        workriver::store::rusqlite::params![message,lead,generation],|r|r.get::<_,bool>(0)).unwrap());
+}
+
+#[test]
+fn message_reaches_the_always_on_teamlead() {
+    let (fx,s,user) = served_up();
+    let lead = fx.team.lead.id.as_str();
+    let generation = agent_row(&s,&user,lead)["generation"].as_u64().unwrap();
+    let message = to_lead(&s,&user,fx.team.intent.as_str(),"control");
+    taken_by(&fx,&message,lead,generation);
+}
+
+#[test]
+fn cut_after_choice_keeps_the_team_on_the_chosen_machine() {
+    let (mut remote,fx) = Remote::new();
+    let (fx,s,user) = serve_fx(fx);
+    remote.connect(&s);
+    let i = draft_on(&s,&user,fx.w.project.as_str());
+    let path = format!("/api/intents/{i}");
+    let delegate = |machine:&str| post(s.port,&format!("{path}/delegate"),&user,&json!({"machine":machine}));
+
+    // Keep the connection open for the choice but prevent this service
+    // from executing the order before we cut it.
+    let pid = remote.child.as_ref().unwrap().id();
+    assert!(System.signal_child(pid,libc::SIGSTOP).unwrap());
+    ok(delegate(B));
+    remote.disconnect(&s,&user);
+    assert_eq!(ok(get(s.port,&path,&user))["intent"]["machine"],B);
+    assert_eq!(delegate(A).code(),"work.intent_not_draft");
+    remote.connect(&s);
+    let id = lead_id(&s,&user,&i);
+    assert_eq!(agent_row(&s,&user,&id)["machine"],B);
+    let token = settled(&s,&user,&AgentId::parse(&id).unwrap(),0);
+    let launch:Value = serde_json::from_slice(&fs::read(remote.data.join("agents").join(&id).join("launch.json")).unwrap()).unwrap();
+    assert!(!s.data.join("agents").join(&id).exists());
+    let pb = launch["port"].as_u64().unwrap() as u16;
+    let worker = made(&run(&mut agent(pb,&token,&["agent","start",&i,"author","--harness","codex"]),0),"agent ");
+    settled(&s,&user,&AgentId::parse(&worker).unwrap(),0);
+    let generation = launch["generation"].as_u64().unwrap();
+    taken_by(&fx,&to_lead(&s,&user,&i,"control"),&id,generation);
+
+    remote.disconnect(&s,&user);
+    let message = to_lead(&s,&user,&i,"while cut");
+    let g = agent_row(&s,&user,&worker)["generation"].clone();
+    ok(post(s.port,&format!("/api/agents/{worker}/close"),&user,&json!({"generation":g})));
+    assert_ne!(agent_row(&s,&user,&worker)["state"],"closed");
+    let state:String = store(&fx).query_row("SELECT state FROM delivery WHERE thing_id=?1",[&message],|r|r.get(0)).unwrap();
+    assert_eq!(state,"waiting");
+    remote.connect(&s);
+    until("worker closed",|| agent_row(&s,&user,&worker)["state"]=="closed");
+    taken_by(&fx,&message,&id,generation+1);
 }

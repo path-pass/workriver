@@ -1580,6 +1580,78 @@ pub fn first_opening() {
     assert_eq!(orders,["start","sweep"]);
 }
 
+/// A machine can report only its own starts, ends, sweeps, output and observations.
+pub fn reports_belong_to_the_machine() {
+    use workriver_unit::new_id;
+    use tokio_tungstenite::tungstenite::Message;
+    let (c,server) = api();
+    let (a,b) = (node::A,node::B);
+    let (ta,tb) = (new_id(),new_id());
+    let users = c.users.as_ref().unwrap();
+    let _here = bind(&c,&server,a,&ta,&new_id(),json!([]));
+    let mut away = bind(&c,&server,b,&tb,&new_id(),json!([]));
+    c.settle();
+    let put = |m:&str| c.n.put_agent(Role::Worker,&users.project,Some(&c.names.intent),&node::mid(m),&node::world::model("codex",None));
+    let (local,remote) = (put(a),put(b));
+    let user = c.user_token();
+    let (code,_) = c.http("POST",&format!("/api/agents/{}/close",local.id),&user,Some(json!({"generation":local.generation})));
+    assert_eq!(code,200);
+    let thing:String = c.n.raw().query_row("SELECT thing_id FROM delivery WHERE agent_id=?1 AND kind='close'",[local.id.as_str()],|r|r.get(0)).unwrap();
+    let before = c.agent(&local.id);
+    let start = |id:&AgentId,g:u32| json!({"Start":{"agent":id,"generation":g,"result":{"Ok":1},"before":agents::CloseOutcome::default(),"left":{"Ok":null}}});
+    let end = |id:&AgentId,g:u32| json!({"End":{"agent":id,"generation":g,"result":"NoChild","not_started":true}});
+    let sweep = |action:String,of:Option<(AgentId,u32)>| json!({"Sweep":agents::Swept{action:agents::ActionId(action),of,outcome:vec![],incomplete:vec![],superseded:false,failed:Some("x".into())}});
+    let out = |m:&str,t:&str,v| post(&c,"outcome",m,t,v).split_whitespace().nth(1).unwrap().parse::<u16>().unwrap();
+    let g = local.generation;
+    assert_eq!(remote.generation,g);
+    for (name,m,t,v,want) in [
+        ("start A from B",b,&tb,start(&local.id,g),401),
+        ("end A from B",b,&tb,end(&local.id,g),401),
+        ("start B from A",a,&ta,start(&remote.id,g),401),
+        ("end B from A",a,&ta,end(&remote.id,g),401),
+        ("own, other table",b,&ta,end(&remote.id,g),401),
+        ("A's close from B",b,&tb,sweep(format!("close:{thing}"),None),401),
+        ("A's close from B, named as B's",b,&tb,sweep(format!("close:{thing}"),Some((remote.id.clone(),g))),401),
+        ("A's close from B, named as A's",b,&tb,sweep(format!("close:{thing}"),Some((local.id.clone(),g))),401),
+        ("A's launch from B",b,&tb,sweep(agents::ActionId::launch(&local.id,g).0,None),401),
+        ("close of nothing",b,&tb,sweep(format!("close:{}",new_id()),None),401),
+        ("prompt as a sweep",b,&tb,sweep(format!("prompt:{thing}/1"),None),401),
+        ("end of a wrong start",b,&tb,end(&remote.id,g+7),200),
+    ] {
+        assert_eq!(out(m,t,v),want,"{name}");
+    }
+    let file = "a".repeat(32);
+    for v in [
+        json!({"agent":local.id,"generation":g,"file":file}),
+        json!({"agent":local.id,"generation":g,"file":file,"stopped":"source"}),
+        json!({"agent":local.id,"generation":g,"stopped":"source"}),
+    ] {
+        let r = post(&c,"output",b,&tb,v);
+        assert!(r.starts_with("HTTP/1.1 401"),"{r}");
+    }
+    let r = post(&c,"output",b,&tb,json!({"compare":[[local.id,file,g,9],[remote.id,file,g,9]]}));
+    assert!(r.starts_with("HTTP/1.1 200") && r.contains("[0,401]") && !r.contains("[1,401]"),"{r}");
+
+    // The last observation is a barrier on B's ordered connection.
+    let seen = Arc::new(Mutex::new(Vec::<(String,u32)>::new()));
+    let log = seen.clone();
+    assert!(server.gates.notice.set(Arc::new(move |e:&agents::Event| match e {
+        agents::Event::Report{agent,generation,..} | agents::Event::ChildExited{agent,generation,..} => log.lock().unwrap().push((agent.to_string(),*generation)),
+        _ => {}
+    })).is_ok());
+    let obs = |id:&AgentId,g:u32| json!({"Observation":{"agent":id,"generation":g,"report":{"Observed":{"shows":"NotStarted","left":null}}}});
+    for up in [json!({"Exited":{"agent":local.id,"generation":g,"child":1,"error":"dead"}}),obs(&local.id,g),obs(&remote.id,g+7),
+        json!({"Exited":{"agent":remote.id,"generation":g+7,"child":1,"error":"dead"}}),obs(&remote.id,g)] {
+        away.send(Message::text(up.to_string())).unwrap();
+    }
+    c.until("B's own observation",End::Event,|| (!seen.lock().unwrap().is_empty()).then_some(()));
+    assert_eq!(*seen.lock().unwrap(),[(remote.id.to_string(),g)]);
+    assert_eq!(c.agent(&local.id),before);
+    assert!(access::older(c.b()).is_none());
+    assert_eq!(out(b,&tb,start(&remote.id,g+3)),503);
+    assert!(access::older(c.b()).is_some());
+}
+
 /// A local connection number is only unique within one opening.
 pub fn two_links_one_cut() {
     use workriver_unit::new_id;

@@ -611,7 +611,7 @@ fn a_worker_claim_reserves_the_name_in_just_its_intent() {
     let row = workriver::access::rows().iter().find(|r| r.id == "T14").unwrap();
     let claim = |t: &node::world::Team, name: &str| {
         let new = NewWorker { name: name.into(), harness: "codex".into(), model: None, dir: None };
-        w.n.b.write(|u| workriver::agents::claim_worker(w.n.b, u, &w.n.me, &w.n.data, row, &w.project, &t.intent, &new, &t.lead.id, None))
+        w.n.b.write(|u| workriver::agents::claim_worker(w.n.b, u, &w.n.me, row, &w.project, &t.intent, &new, &t.lead.id, None))
     };
     invalid(claim(&one, "teamlead"), "is taken");
     let id = claim(&one, "builder").unwrap();

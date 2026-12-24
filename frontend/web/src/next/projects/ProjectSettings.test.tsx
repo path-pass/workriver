@@ -79,7 +79,7 @@ it.each([
   ]
   root = createRoot(document.createElement('div'))
   await act(async () => root.render(
-    <IntentAct act="delegate" intent={intent} machines={choices} here="here" onClose={() => {}} />,
+    <IntentAct act="delegate" intent={intent} machines={choices} onClose={() => {}} />,
   ))
   const trigger = document.querySelector('[role="combobox"]')!
   act(() => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })

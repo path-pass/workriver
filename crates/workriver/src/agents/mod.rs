@@ -189,7 +189,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + DeliveryStore + Ch
 
     fn claim_worker(&self, unit: &mut B::Unit<'_>, row: &access::Row, project: &ProjectId, intent: &IntentId, new: &NewWorker, by: &AgentId, blind: &TaskId) -> Result<AgentId, Error> {
         let machine = delegated_to(self.b, unit, intent)?;
-        claim_worker(self.b, unit, &machine, self.data, row, project, intent, new, by, Some(blind))
+        claim_worker(self.b, unit, &machine, row, project, intent, new, by, Some(blind))
     }
 }
 
@@ -705,7 +705,7 @@ pub fn claim_teamlead<B: AgentsStore + InputsStore + AccessStore + DeliveryStore
 /// with the list of what is); the name free in the intent. Its row `starting`, started by
 /// `by`; X25 spawns it. The model is passed to the harness as it is.
 #[allow(clippy::too_many_arguments)]
-pub fn claim_worker<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineId, _data: &Path, row: &access::Row, project: &ProjectId, intent: &IntentId, new: &NewWorker, by: &AgentId, blind: Option<&TaskId>) -> Result<AgentId, Error> {
+pub fn claim_worker<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineId, row: &access::Row, project: &ProjectId, intent: &IntentId, new: &NewWorker, by: &AgentId, blind: Option<&TaskId>) -> Result<AgentId, Error> {
     let view = B::view(unit);
     nonempty("the name", &new.name)?;
     nonempty("the harness", &new.harness)?;
@@ -1035,7 +1035,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             work::require_on_machine(&p, me, row)?;
             work::require_working(self.b, view, me, row, intent)?;
             let by = p.agent_id().cloned().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
-            claim_worker(self.b, unit, me, self.data, row, &i.project, intent, new, &by, None)
+            claim_worker(self.b, unit, me, row, &i.project, intent, new, &by, None)
         })
     }
 

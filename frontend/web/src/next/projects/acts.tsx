@@ -95,7 +95,7 @@ export function NewIntent({ open, onOpenChange, project, machines }: { open: boo
 }
 
 /** One of a picked intent's actions (W9, W10, W12, W14 to W17), as its dialog. */
-export function IntentAct({ act, onClose, intent, machines }: { here: string; act: Act; onClose: () => void; intent: Intent; machines: Machine[] }) {
+export function IntentAct({ act, onClose, intent, machines }: { act: Act; onClose: () => void; intent: Intent; machines: Machine[] }) {
   const { t } = useProjectsText()
   const open = true
   const onOpenChange = (o: boolean) => {
