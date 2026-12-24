@@ -318,7 +318,7 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}, onStop?
     const older = o.older ? lostWorker(data) : undefined
     const service = env(home)
     // Request faults are warnings. Include the machine's startup count in the shared log.
-    service.RUST_LOG = 'warn,workriver::agents::sidecars::processes=info'
+    service.RUST_LOG = 'warn,workriver::agents::sidecars::processes=info,workriver::http::changes=info'
     if (o.programs) {
       const bin = join(home, 'bin')
       mkdirSync(bin, { mode: 0o700 })
