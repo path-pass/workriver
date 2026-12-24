@@ -127,7 +127,7 @@ export function unusable(a: Agent): (Words & { tone: Tone }) | null {
   return { key: 'beside.other', values: { ...values, reason: a.unusable_reason }, tone: 'hold' }
 }
 
-/** Beside the state: that its machine is cut off, since when (under any row but a closed one's). */
+/** Beside the state: that its machine is cut off, since when, under any row. */
 export function cutOff(a: Agent): (Words & { tone: Tone }) | null {
   return a.cut_off_ms === undefined ? null : { key: 'beside.cutOff', values: { since: a.cut_off_ms }, tone: 'hold' }
 }

@@ -147,7 +147,7 @@ pub struct Agent {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub removed_machine: Option<String>,
-    /// Since when its machine has been cut off, while the agent is not closed.
+    /// Since when its machine has been cut off, whatever the agent's own state.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub cut_off_ms: Option<u64>,

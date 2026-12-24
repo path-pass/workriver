@@ -41,7 +41,8 @@ class Second {
     const gone = new Promise(ok => this.child!.once('exit', ok))
     this.child!.kill('SIGKILL')
     await gone
-    await this.is(false)
+    // On record, not only unbound: the link is gone a moment before the time is written.
+    await expect.poll(async () => { const m = await this.row(); return !m.connected && m.heard_at_ms !== null && m.heard_at_ms !== undefined }).toBe(true)
   }
   is = (connected: boolean) => expect.poll(async () => (await this.row()).connected).toBe(connected)
   row = async () => (await this.d.api.get<Machines>('/api/machines')).items.find(m => m.id === ID)!
@@ -328,4 +329,62 @@ test('machine_states: cut off with work waiting, told after two minutes, back, r
   await goto(pages, `${d.origin}/machines/${ID}?right=needs`)
   await each(pages, card, { en: 'This machine was removed.', 'zh-CN': '这台机器已移除。', ja: 'このマシンは削除されました。' })
   await none(pages, row)
+})
+
+test('machine_states: a closed teamlead says its machine is cut off, beside what closed it', async ({ context, page, d, mini }) => {
+  const harbor = await project(d, 'harbor')
+  await mini.connect()
+  const made = await d.api.post<{ intent: IntentLine }>(`/api/projects/${harbor.id}/intents`, { title: 'closed there', goal: 'to be done there' })
+  const path = `/api/intents/${made.body.intent.id}`
+  expect((await d.api.post(`${path}/delegate`, { machine: ID })).status).toBe(200)
+  const agents = async (state: string) => (await d.api.get<{ items: Agent[] }>(`/api/agents?project=${harbor.id}&intent=${made.body.intent.id}&state=${state}`)).items
+  await expect.poll(async () => (await agents('live')).map(a => a.state)).toEqual(['idle'])
+  const lead = (await agents('live'))[0]!
+  expect((await d.api.post(`/api/agents/${lead.id}/close`, { generation: lead.generation })).status).toBe(200)
+  await expect.poll(async () => (await agents('closed')).map(a => a.state)).toEqual(['closed'])
+
+  const pages = await open(context, page, d, `/p/${harbor.id}/i/${made.body.intent.id}?view=agents`)
+  const clock = new Clock(d, pages)
+  await clock.pass(0)
+  const fold = (p: Page) => p.locator('[data-closed-fold]')
+  const line = (p: Page) => p.locator(`[data-closed] [data-agent="${lead.id}"]`)
+  const closed: Words = { en: 'closed by you', 'zh-CN': '你关闭的', ja: 'あなたが終了' }
+  const cutWords = (): Words => {
+    const time = (lang: Lang) => new Intl.DateTimeFormat(lang, { timeStyle: 'short' }).format(clock.at)
+    return { en: `machine cut off since ${time('en')}`, 'zh-CN': `机器从 ${time('zh-CN')} 起断线`, ja: `マシンが ${time('ja')} から切断中` }
+  }
+  for (const p of pages) await fold(p).click()
+  await each(pages, line, closed)
+  const without = await Promise.all(pages.map(p => line(p).innerText()))
+
+  // The open list follows the machine alone: nothing of the agent changes.
+  await mini.cut()
+  await each(pages, line, cutWords())
+  await each(pages, line, closed)
+  await mini.connect()
+  for (const [i, p] of pages.entries()) await expect.poll(() => line(p).innerText()).toBe(without[i])
+
+  // Folded, cut, a start asked for, opened: the row says why it does not start.
+  for (const p of pages) await fold(p).click()
+  await mini.cut()
+  const words = cutWords()
+  await clock.pass(TWO_MINUTES)
+  expect((await d.api.get<Needs>('/api/needs')).cut_off).toEqual([])
+  expect((await d.api.post(`${path}/start-again`, {})).status).toBe(200)
+  expect((await d.api.get<Needs>('/api/needs')).cut_off.map(c => c.agents)).toEqual([1])
+  for (const p of pages) await fold(p).click()
+  await each(pages, line, words)
+  await each(pages, line, closed)
+  // A message to it is held back by what closed it, not by the cut.
+  const sent = await d.api.post<{ message: { id: string } }>('/api/chat/post', { place: `intent:${made.body.intent.id}`, text: 'say hi, then reply' })
+  expect(sent.status).toBe(200)
+  const m = await d.api.get<{ message: { delivery: { word: string; beside: unknown } } }>(`/api/messages/${sent.body.message.id}`)
+  expect(m.message.delivery).toMatchObject({ word: 'not_delivered', beside: { kind: 'agent', state: 'closed' } })
+
+  // Back: the start is taken; it is a live agent, on a machine that is there.
+  await mini.connect()
+  await expect.poll(async () => (await agents('live')).map(a => a.state)).toEqual(['idle'])
+  await each(pages, p => p.locator(`[data-live] [data-agent="${lead.id}"]`), { en: 'teamlead', 'zh-CN': 'teamlead', ja: 'teamlead' })
+  await none(pages, p => p.locator(`[data-agents] [data-agent="${lead.id}"] .text-hold-ink`))
+  expect((await d.api.get<Needs>('/api/needs')).cut_off).toEqual([])
 })

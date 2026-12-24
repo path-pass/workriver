@@ -17,7 +17,7 @@ export type Agent = { situation: Situation, start_again: boolean,
  */
 removed_machine?: string, 
 /**
- * Since when its machine has been cut off, while the agent is not closed.
+ * Since when its machine has been cut off, whatever the agent's own state.
  */
 cut_off_ms?: number, file_refusal?: FileRefusal, close_outcome?: CloseOutcome | null, leftovers?: number, waits?: Waits, orders?: Array<Order>, id: string, machine: string | null, project: string, intent: string | null, role: Role, name: string, harness: string | null, model: string | null, runs_model: string | null, runs_version: string | null, generation: number, turn: number, state: AgentState, state_since_ms: number, 
 /**

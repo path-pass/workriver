@@ -203,7 +203,7 @@ pub struct AgentParts {
     pub start_again: bool,
     /// The removed machine that alone keeps it from being started again.
     pub removed_machine: Option<String>,
-    /// Since when its machine has been cut off, while the agent is not closed.
+    /// Since when its machine has been cut off, whatever the agent's own state.
     pub cut_off: Option<SystemTime>,
     pub situation: agent::Situation,
     pub file_refusal: Option<agent::FileRefusal>,
@@ -236,7 +236,7 @@ fn agent_parts(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, me: &Machine
     };
     let start_again = matches!(again, Again::Yes);
     let removed_machine = match again { Again::Removed(name) => Some(name), _ => None };
-    let cut_off = match agent.machine.as_ref().filter(|_| agent.state != agents::AgentState::Closed) {
+    let cut_off = match &agent.machine {
         Some(m) => projects::cut_off(b, view, m)?.map(|(_, since)| since),
         None => None,
     };
