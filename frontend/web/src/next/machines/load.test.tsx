@@ -83,7 +83,7 @@ it('visible_load reads once per 15 s and on resume, never hidden or folded', asy
   expect(svc.asked).toBe(4)
 })
 
-it.each(['machine.cut_off', 'machine.read_failed'])('visible_load replaces the last reading on %s', async code => {
+it.each(['machine.cut_off', 'machine.not_connected', 'machine.read_failed'])('visible_load replaces the last reading on %s', async code => {
   act(() => root.render(<LoadPart machine="far" />))
   await answer(0, { ...load, samples: [{ at: 1, cpu: 12, mem_used: 1, mem_total: 2, swap_used: 0, swap_total: 0, disks: [] }] })
   expect(host.querySelector('[data-load-now]')).not.toBeNull()
@@ -93,7 +93,7 @@ it.each(['machine.cut_off', 'machine.read_failed'])('visible_load replaces the l
   expect(host.querySelector('[data-load-now]')).toBeNull()
 })
 
-it.each(['machine.cut_off', 'machine.read_failed'])('visible_load recovers from %s at the next visible tick', async code => {
+it.each(['machine.cut_off', 'machine.not_connected', 'machine.read_failed'])('visible_load recovers from %s at the next visible tick', async code => {
   act(() => root.render(<LoadPart machine="far" />))
   await fail(0, new Refused(code === 'machine.read_failed' ? 503 : 422, { kind: code === 'machine.read_failed' ? 'unavailable' : 'invalid', code, params: { machine: 'far' }, message: 'unused' }))
   act(() => vi.advanceTimersByTime(15_000))

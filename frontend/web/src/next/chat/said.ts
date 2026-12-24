@@ -27,6 +27,7 @@ export function look(s: Said): Look {
     case 'place':
       return 'waiting'
     case 'machine_removed':
+    case 'machine_cut_off':
     case 'unusable':
       return 'unreachable'
     case 'agent':

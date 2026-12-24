@@ -59,6 +59,16 @@ pub enum Beside {
     Place(u32),
     /// The machine of its agent was removed, by its name: nothing more is heard of it.
     MachineRemoved(String),
+    /// The machine of its agent is cut off, by its name: what waits goes when it is back.
+    MachineCutOff(String),
+}
+
+/// What is wrong with an agent's machine, with the machine's name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Away {
+    /// Its removal closed the agent (`agents::closed_by_removal`).
+    Removed(String),
+    CutOff(String),
 }
 
 /// "Take back" on the user's own message (7.1; decision 111, 173).
@@ -94,14 +104,20 @@ pub struct Said {
 /// message's, `Line::place`) and its agent's row, read in one view; `own` when the message is
 /// the reader's (the user's) own, the one that may be taken back, and `void` when its
 /// take-back was asked. A waiting message with no place is a fault: the row and the line
-/// were read in one view. `removed` is the name of the agent's machine when its removal closed
-/// the agent (`agents::closed_by_removal`).
-pub fn said(t: &Timed, place: Option<u32>, agent: &Agent, removed: Option<String>, own: bool, void: bool) -> Result<Said, Fault> {
+/// were read in one view. `away` is what is wrong with the agent's machine, if anything.
+pub fn said(t: &Timed, place: Option<u32>, agent: &Agent, away: Option<Away>, own: bool, void: bool) -> Result<Said, Fault> {
     let d = &t.row;
     // The agent's state when it is not running (5.3): a role never started has none.
     let state = || Beside::Agent { state: agent.state, started: agent.generation > 0 };
-    let removed = removed.map(Beside::MachineRemoved);
-    let not_running = removed.clone().or_else(|| (!agent.state.running()).then(state));
+    let (removed, cut_off) = match away {
+        Some(Away::Removed(m)) => (Some(Beside::MachineRemoved(m)), None),
+        Some(Away::CutOff(m)) => (None, Some(Beside::MachineCutOff(m))),
+        None => (None, None),
+    };
+    // What keeps the agent from running whatever its machine does; then the cut, the cause
+    // when its sidecar does not answer or its start does not go on; then any other state.
+    let ended = agent.generation == 0 || matches!(agent.state, AgentState::Stopped | AgentState::Closed);
+    let not_running = removed.clone().or_else(|| ended.then(state)).or(cut_off).or_else(|| (!agent.state.running()).then(state));
     let unusable = agent.unusable_reason.clone().zip(agent.unusable_since).map(|(reason, since)| Beside::Unusable { reason, since });
     let take_back = take_back(d, own, void);
     let (word, beside, since) = match d.state {
@@ -247,6 +263,28 @@ mod tests {
         assert_eq!(said(&held, None, &a, None, true, false).unwrap(), Said { beside: Some(Beside::Unusable { reason: "quota".into(), since }), ..s.clone() });
         a.state = AgentState::Lost;
         assert_eq!(said(&held, None, &a, None, true, false).unwrap().beside, Some(Beside::Agent { state: AgentState::Lost, started: true }), "its state first");
+    }
+
+    #[test]
+    fn a_cut_off_machine_comes_after_an_ended_agent_and_before_all_else() {
+        let cut = || Some(Away::CutOff("b".into()));
+        let beside = |a: &Agent, state| {
+            let place = (state == State::Waiting).then_some(1);
+            said(&row(a, Kind::Message, 1000, 1, state, None), place, a, cut(), true, false).unwrap().beside
+        };
+        for state in [State::Waiting, State::Begun] {
+            for (s, generation) in [(AgentState::Stopped, 1), (AgentState::Closed, 1), (AgentState::Closed, 0)] {
+                assert_eq!(beside(&agent(s, generation), state), Some(Beside::Agent { state: s, started: generation > 0 }), "{s:?}");
+            }
+            for s in [AgentState::Lost, AgentState::Starting, AgentState::Idle, AgentState::Working, AgentState::Blocked] {
+                let mut a = agent(s, 1);
+                (a.unusable_reason, a.unusable_since) = (Some("quota".into()), Some(UNIX_EPOCH));
+                assert_eq!(beside(&a, state), Some(Beside::MachineCutOff("b".into())), "{s:?}");
+            }
+        }
+        let a = agent(AgentState::Lost, 1);
+        assert_eq!(beside(&a, State::Unknown), Some(Beside::Agent { state: AgentState::Lost, started: true }), "its state, where to look");
+        assert_eq!(beside(&a, State::Effect), None);
     }
 
     #[test]

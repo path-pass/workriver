@@ -4,7 +4,7 @@
 // messages' first page; the read goes on through `GET /api/unread?after=` to the end (21.2
 // rule 4), one request at a time. It names every kind of what it draws (14.3): gates (`work`),
 // requests and their answers (`inputs`, `deliveries`), unread messages (`chat`), sign-ins
-// (`agents`). It is the one view that reads in a hidden tab, and only while the sound or the
+// (`agents`), machines cut off (`projects`). It is the one view that reads in a hidden tab, and only while the sound or the
 // notification is on (14.3's exception): otherwise neither could tell of a row while the user
 // looks elsewhere.
 import { createContext, useContext } from 'react'
@@ -17,7 +17,7 @@ import { useLive, type LiveRead } from '../api/useLive'
 import type { Address } from '../app/address'
 import { go } from '../app/route'
 
-export const NEEDS_KINDS = ['work', 'inputs', 'deliveries', 'chat', 'agents'] as const
+export const NEEDS_KINDS = ['work', 'inputs', 'deliveries', 'chat', 'agents', 'projects'] as const
 
 /** The answer, with every unread message (the pages joined) and the names of all of them. */
 export type AllNeeds = Omit<Needs, 'messages'> & { messages: Needs['messages']['items']; names: NonNullable<Needs['messages']['names']> }
@@ -40,7 +40,7 @@ export function useNeedsRead(): LiveRead<AllNeeds> {
         Object.assign(names, page.names)
         after = page.next
       }
-      return { project_titles: first.project_titles, gates: first.gates, approvals: first.approvals, sign_in: first.sign_in, messages, names }
+      return { project_titles: first.project_titles, gates: first.gates, approvals: first.approvals, sign_in: first.sign_in, cut_off: first.cut_off, messages, names }
     },
     () => soundWanted() || notifyWanted(),
   )

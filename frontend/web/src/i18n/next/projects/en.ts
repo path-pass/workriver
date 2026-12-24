@@ -32,6 +32,7 @@ const en = {
 
   intent: {
     draft: 'Draft', done: 'Done', abandoned: 'Abandoned',
+    cut_off: 'Cut off since {{since}}',
     waiting_to_start: 'Waiting to start',
     under_way: 'Under way',
     close_in_progress: 'Close in progress',
@@ -57,7 +58,7 @@ const en = {
     split: 'Split…',
     done: 'Mark done…',
   },
-  footer: { machines: 'Machines', settings: 'Settings', signedOut_one: '· {{count}} sign-in expired', signedOut_other: '· {{count}} sign-ins expired' },
+  footer: { machines: 'Machines', settings: 'Settings', signedOut_one: '· {{count}} sign-in expired', signedOut_other: '· {{count}} sign-ins expired', cutOff_one: '· {{count}} cut off', cutOff_other: '· {{count}} cut off', troubled_one: '· {{count}} with problems', troubled_other: '· {{count}} with problems', unconnected_one: '· {{count}} not connected yet', unconnected_other: '· {{count}} not connected yet' },
   prefs: {
     title: 'Settings',
     theme: 'Theme',

@@ -106,6 +106,7 @@ const all = (first: Answer, pages: Page[]): AllNeeds => ({
   gates: first.gates,
   approvals: first.approvals,
   sign_in: first.sign_in,
+  cut_off: first.cut_off ?? [],
   messages: [...first.messages.items, ...pages.flatMap(p => p.items)],
   names: Object.assign({}, first.messages.names, ...pages.map(p => p.names)),
 })
@@ -144,7 +145,7 @@ describe('the groups and their rows (7.2)', () => {
   })
 
   it('nothing waits: it says so', async () => {
-    await draw({ gates: [], approvals: [], messages: [], sign_in: [], project_titles: {}, names: {} })
+    await draw({ gates: [], approvals: [], messages: [], sign_in: [], cut_off: [], project_titles: {}, names: {} })
     expect(host.textContent).toBe('Nothing needs you.')
   })
 
@@ -290,6 +291,41 @@ describe('a row answered here stays in its place until the list is opened again 
   })
 })
 
+describe('a machine cut off with work waiting for it', () => {
+  const cut = { machine: 'far', name: 'desk\u202emini', since_ms: Date.parse('2026-12-10T13:58:00Z'), agents: 2 }
+  const none = { ...waits(), gates: [], approvals: [], messages: [], sign_in: [], cut_off: [cut] }
+
+  it('is one row: its name, since when, how many wait; no control; its head opens its card', async () => {
+    await draw(none)
+    expect(group('cutOff')!.querySelector('h3')!.textContent).toBe('1 machine cut off')
+    const [r] = rows('cut_off')
+    expect(r!.textContent).toContain('desk⟨U+202E⟩mini')
+    expect(r!.textContent).toContain('cut off since')
+    expect(r!.textContent).toContain('2 agents, including pending starts')
+    expect(r!.querySelectorAll('button')).toHaveLength(1)
+    await act(async () => head(r!).click())
+    expect(moved).toEqual([{ kind: 'machines', machine: 'far' }])
+    await draw({ ...none, cut_off: [{ ...cut, agents: 1 }] })
+    expect(rows('cut_off')[0]!.textContent).toContain('1 agent, including pending starts')
+  })
+
+  it('that falls due while the list is open waits behind "1 new"; back, it stays, settled, until the list is opened again', async () => {
+    await draw({ ...none, cut_off: [] })
+    await draw(none)
+    expect(rows('cut_off')).toHaveLength(0)
+    const fresh = host.querySelector<HTMLButtonElement>('[data-fresh]')!
+    expect(fresh.textContent).toBe('1 new')
+    await act(async () => fresh.click())
+    expect(rows('cut_off')).toHaveLength(1)
+    await draw({ ...none, cut_off: [] })
+    expect(rows('cut_off')[0]!.textContent).toContain('no longer waits')
+    expect(group('cutOff')!.querySelector('h3')!.textContent).toBe('0 machines cut off')
+    await act(async () => root.render(<></>))
+    await draw({ ...none, cut_off: [] })
+    expect(rows('cut_off')).toHaveLength(0)
+  })
+})
+
 describe('while open, the list changes only by the reader\'s act: what arrives waits behind "N new" (P2-3)', () => {
   const fresh = () => host.querySelector<HTMLButtonElement>('[data-fresh]')
   const order = () => [...host.querySelectorAll('[data-row]')].map(r => r.getAttribute('data-id'))
@@ -326,7 +362,7 @@ describe('while open, the list changes only by the reader\'s act: what arrives w
   })
 
   it('nothing waited when it was opened: the line alone, not "nothing needs you"', async () => {
-    const none = { gates: [], approvals: [], messages: [], sign_in: [], project_titles: {}, names: {} }
+    const none = { gates: [], approvals: [], messages: [], sign_in: [], cut_off: [], project_titles: {}, names: {} }
     await draw(none)
     await draw({ ...none, gates: waits().gates })
     expect(fresh()!.textContent).toBe('1 new')
@@ -336,7 +372,7 @@ describe('while open, the list changes only by the reader\'s act: what arrives w
 
 describe('the one read (21.2 rule 4)', () => {
   it('reads the needs and then every unread page to the end', async () => {
-    svc.needs = f.waits.first
+    svc.needs = { ...f.waits.first, cut_off: [] }
     svc.pages = [...f.waits.pages]
     let got: LiveRead<AllNeeds> | undefined
     function Reader() {
@@ -391,6 +427,19 @@ describe('a new row sounds and notifies (7.2, 18)', () => {
     expect(told.notified.map(x => x.slice(0, 3))).toEqual([[`${a.agent_name} asks you`, a.approval.summary, `approval:${a.approval.id}`]])
     await tell({ ...more, approvals: [{ ...a, approval: { ...a.approval, summary: `${a.approval.summary} (changed)` } }] })
     expect([told.played.length, told.notified.length]).toEqual([1, 1])
+  })
+
+  it('a machine that falls due is news once; one cut off again is news again; it opens its card', async () => {
+    const before = waits()
+    const cut = { machine: 'far', name: 'studio', since_ms: 1, agents: 1 }
+    await tell(before)
+    await tell({ ...before, cut_off: [cut] })
+    await tell({ ...before, cut_off: [{ ...cut, agents: 2 }] })
+    await tell(before)
+    await tell({ ...before, cut_off: [{ ...cut, since_ms: 2 }] })
+    expect(told.notified.map(x => x.slice(0, 3))).toEqual(Array(2).fill(['A machine is cut off', 'studio', 'cut_off:far']))
+    ;(told.notified[0]![3] as { open: () => void }).open()
+    expect(moved).toEqual([{ kind: 'machines', machine: 'far' }])
   })
 
   it('a notification does not stay until clicked; it is closed when its row leaves (P2-5)', async () => {

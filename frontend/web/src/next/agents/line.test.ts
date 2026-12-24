@@ -2,7 +2,7 @@
 // under it: the service decides the row, the page says it.
 import { describe, expect, it } from 'vitest'
 import type { Agent, Order, Situation } from '../api/wire'
-import { held, line, listed, orderWords, roleKey, unusable, waitingCount } from './line'
+import { held, cutOff, line, listed, orderWords, roleKey, unusable, waitingCount } from './line'
 
 const agent = (situation: Situation, more: Partial<Agent> = {}): Agent => ({
   id: 'a1', machine: 'm', project: 'p', intent: 'i', role: 'worker', name: 'worker-3', harness: 'codex', model: null, generation: 2, turn: 7,
@@ -66,6 +66,11 @@ describe("5.3's table: the row the service decided, in words, colour and the use
     // One the user had closed before says so still, with the same way out.
     const before = line(agent({ row: 'closed', by: { kind: 'user' } }, { role: 'teamlead', removed_machine: 'far' }), nameOf)
     expect([before.says?.key, before.note?.key, before.acts]).toEqual(['row.closedByYou', 'note.teamleadRemoved', []])
+  })
+  it('under any row, since when its machine is cut off (orange); nothing while it is not', () => {
+    expect(cutOff(agent({ row: 'idle' }))).toBeNull()
+    for (const row of ['lost', 'starting', 'stopped', 'idle'] as const)
+      expect(cutOff(agent({ row }, { cut_off_ms: 7 }))).toEqual({ key: 'beside.cutOff', values: { since: 7 }, tone: 'hold' })
   })
   it('rows 7 to 10: starting (amber), the sidecar silent or gone (orange), lost since when (orange); close', () => {
     expect([line(agent({ row: 'starting' }), nameOf).says?.key, line(agent({ row: 'starting' }), nameOf).tone]).toEqual(['row.starting', 'amber'])

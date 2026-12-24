@@ -184,7 +184,7 @@ export function LoadPart({ machine }: { machine: string }) {
           if (error instanceof Refused) {
             setGot({ error })
             const code = error.refusal.code
-            refused = code !== 'machine.cut_off' && code !== 'machine.read_failed'
+            refused = !['machine.cut_off', 'machine.not_connected', 'machine.read_failed'].includes(code)
           } else setGot(g => ({ load: g.load, error }))
           if (!refused) later()
         },

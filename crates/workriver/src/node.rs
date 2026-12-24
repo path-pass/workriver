@@ -90,6 +90,9 @@ pub struct Opened {
 pub struct Node {
     #[cfg(feature = "stand-in")]
     pub output_notice: Arc<std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>>,
+    /// For the clock a test moves (`dev::serve`).
+    #[cfg(feature = "dev")]
+    pub(crate) changes: Arc<crate::http::Changes>,
     parts: Parts,
     handle: Handle,
     daemon: Daemon,
@@ -371,12 +374,14 @@ impl Opened {
         }
         let entry = Arc::new(crate::http::Entry::new(parts, load));
         entry.changes.on_consumer(&handle);
+        server.spawn(Arc::clone(&entry.changes).tell_falls_due(parts.b));
         #[cfg(feature = "stand-in")]
         let output_notice = entry.changes.output_notice.clone();
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
         let changes = Arc::clone(&entry.changes);
+        let closing = Arc::clone(&changes);
         let shutdown = move || {
-            changes.shutdown();
+            closing.shutdown();
             let _ = tx.send(());
         };
         match service {
@@ -392,6 +397,8 @@ impl Opened {
         Ok(Node {
             #[cfg(feature = "stand-in")]
             output_notice,
+            #[cfg(feature = "dev")]
+            changes,
             parts, handle, daemon, server: Some(server), shutdown: Some(Box::new(shutdown)), addr, writers: Some(writers), _lock: lock })
     }
 }

@@ -83,5 +83,4 @@ export async function presentAttempt(earlier: Intent, life: Life): Promise<Inten
   return present
 }
 
-// absent-part: a machine's trouble, "机器 · 1 台离线" (GET /api/machines, R3: connection and version; N5)
 // absent-part: tasks by name in go to, `i14#5` (GET /api/names, R4/R7; A3b)

@@ -236,6 +236,20 @@ pub(crate) fn removed_name<B: ProjectsStore>(b: &B, view: &B::View<'_>, machine:
     Ok(b.machine(O, view, machine)?.filter(|m| m.state == MachineState::Removed).map(|m| m.name))
 }
 
+/// Every machine's row, for a caller `views` authorized and for the notices' timer.
+pub(crate) fn all_machines<B: ProjectsStore>(b: &B, view: &B::View<'_>) -> Result<Vec<Machine>, Fault> {
+    b.machines(O, view)
+}
+
+pub(crate) fn never_connected<B: ProjectsStore>(b: &B, view: &B::View<'_>, machine: &MachineId) -> Result<bool, Fault> {
+    Ok(b.machine(O, view, machine)?.is_some_and(|m| m.command_table.is_none()))
+}
+
+/// The name of `machine` and since when, while it is cut off.
+pub(crate) fn cut_off<B: ProjectsStore>(b: &B, view: &B::View<'_>, machine: &MachineId) -> Result<Option<(String, std::time::SystemTime)>, Fault> {
+    Ok(b.machine(O, view, machine)?.and_then(|m| m.cut_off().map(|since| (m.name, since))))
+}
+
 /// Whether `machine` is registered and not removed.
 pub(crate) fn active<B: ProjectsStore>(b: &B, view: &B::View<'_>, machine: &MachineId) -> Result<bool, Fault> {
     Ok(b.machine(O, view, machine)?.is_some_and(|m| m.state == MachineState::Active))

@@ -14,7 +14,7 @@ import * as calls from '../api/calls'
 import type { Agent, Machine, TaskRow } from '../api/wire'
 import { PICKED, TONE } from '../app/roles'
 import { useMinute } from '../lib/clock'
-import { held, line, orderWords, roleKey, STUCK_AFTER_MS, timed, unusable, waitingCount, type NameOf, type Words } from './line'
+import { cutOff, held, line, orderWords, roleKey, STUCK_AFTER_MS, timed, unusable, waitingCount, type NameOf, type Words } from './line'
 import { LineActs } from './acts'
 import { useAgentsText, useSince } from './text'
 
@@ -39,7 +39,7 @@ export function AgentLine({ agent: a, machines, intentNo, tasks, nameOf, picked,
   const { held: pressed, press } = useHeldWhilePressed()
   const w = useAct()
   const l = line(a, nameOf, machines)
-  const fact = unusable(a)
+  const facing = [cutOff(a), unusable(a)].filter(f => f !== null)
   const h = held(a)
   const waiting = waitingCount(a)
   // "held … for 6 min" is counted on the page: the one clock, only while it is drawn.
@@ -75,7 +75,11 @@ export function AgentLine({ agent: a, machines, intentNo, tasks, nameOf, picked,
       <p className="mt-1 flex flex-wrap items-baseline gap-x-1.5 text-xs" data-says="">
         {l.says && <span className={TONE[l.tone]}>{say(l.says)}</span>}
         {l.closing && <OrderWords order={l.closing} />}
-        {fact && <span className={TONE[fact.tone]} data-beside="">· {say(fact)}</span>}
+        {facing.map(f => (
+          <span key={f.key} className={TONE[f.tone]} data-beside={f.key}>
+            · {say(f)}
+          </span>
+        ))}
         {a.file_refusal && <span className={TONE.hold}>· {t(`beside.${a.file_refusal}`)}</span>}
       </p>
       {h && (

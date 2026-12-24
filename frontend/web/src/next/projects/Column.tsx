@@ -69,7 +69,7 @@ export function Column({ level, setLevel, address, fold, goTo }: ColumnProps) {
         <kbd className="ml-auto font-sans">⌘K</kbd>
       </button>
       {level === null ? <LevelOne setLevel={setLevel} /> : <LevelTwo project={level} address={address} back={() => setLevel(null)} />}
-      <Footer machinesOpen={machinesOpen} openMachines={() => go({ kind: 'machines' })} openSettings={() => setSettings(true)} signedOut={projects.data?.signed_out_machines} />
+      <Footer machinesOpen={machinesOpen} openMachines={() => go({ kind: 'machines' })} openSettings={() => setSettings(true)} counts={projects.data} />
       <Settings open={settings} onOpenChange={setSettings} />
     </div>
   )

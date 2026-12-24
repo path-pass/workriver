@@ -68,7 +68,7 @@ export function Channel({ of, at, head, agents, outbox, opened }: { of: ChannelO
     reads.current = r
     // What a row shows changes with a message (chat), a delivery, an agent's state, or the
     // record a card shows (work: a task, a finding; inputs: a gate's answers, a request).
-    reader.current = live.open({ kinds: ['chat', 'deliveries', 'agents', 'work', 'inputs'], read: life => r.read(life), heard: n => n.kinds.includes('chat') && r.chat() })
+    reader.current = live.open({ kinds: ['chat', 'deliveries', 'agents', 'work', 'inputs', 'projects'], read: life => r.read(life), heard: n => n.kinds.includes('chat') && r.chat() })
     return () => {
       alive = false
       r.close()

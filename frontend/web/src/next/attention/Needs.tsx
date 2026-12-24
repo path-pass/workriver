@@ -1,5 +1,5 @@
-// "Needs you" (page.md 7.2): what waits for the user, in four groups in this order: gates,
-// requests, messages to you, expired sign-ins (a machine cut off is N5's). Each group's head
+// "Needs you" (page.md 7.2): what waits for the user, in five groups in this order: gates,
+// requests, messages to you, machines cut off, expired sign-ins. Each group's head
 // counts its rows in words; the label carries no number. The rows are in the service's order.
 // A row's action is the card's own (one component, one write: W26, W24); a click on its head
 // opens it where it is. A request has no action here: it is answered on its card, where it is
@@ -14,6 +14,7 @@ import type { Message, Needs as Answer } from '../api/wire'
 import { AskHead } from '../chat/cards/Approval'
 import { useLive } from '../api/useLive'
 import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
+import { TONE } from '../app/roles'
 import { go } from '../app/route'
 import { NO_VERDICT, Verdicts } from '../chat/cards/Gate'
 import { useWritten } from '../chat/cards/written'
@@ -39,9 +40,11 @@ function Opened({ n, again }: { n: AllNeeds; again: () => void }) {
   const approvals = useKept(n.approvals, a => a.approval.id)
   const messages = useKept(n.messages, m => m.id)
   const signIns = useKept(n.sign_in, s => `${s.machine}:${s.harness}`)
-  const held = gates.held + approvals.held + messages.held + signIns.held
+  // A machine cut off again is a row of its own beside the settled one.
+  const cutOff = useKept(n.cut_off, c => `${c.machine}@${c.since_ms}`)
+  const held = gates.held + approvals.held + messages.held + cutOff.held + signIns.held
   const waiting = (g: { shown: { settled: boolean }[] }) => g.shown.filter(s => !s.settled).length
-  if (gates.shown.length + approvals.shown.length + messages.shown.length + signIns.shown.length + held === 0) return <p className="px-4 py-6 text-sm text-ink-2">{t('nothing')}</p>
+  if (gates.shown.length + approvals.shown.length + messages.shown.length + cutOff.shown.length + signIns.shown.length + held === 0) return <p className="px-4 py-6 text-sm text-ink-2">{t('nothing')}</p>
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-3" data-needs="">
       {/* The "N new" line's place, there from the opening, at zero too: a row that arrives or
@@ -74,6 +77,13 @@ function Opened({ n, again }: { n: AllNeeds; again: () => void }) {
           ))}
         </Group>
       )}
+      {cutOff.shown.length > 0 && (
+        <Group kind="cutOff" count={waiting(cutOff)}>
+          {cutOff.shown.map(({ row: c, settled }) => (
+            <CutOffRow key={`${c.machine}@${c.since_ms}`} c={c} settled={settled} />
+          ))}
+        </Group>
+      )}
       {signIns.shown.length > 0 && (
         <Group kind="signIn" count={waiting(signIns)}>
           <SignIns rows={signIns.shown} />
@@ -83,7 +93,7 @@ function Opened({ n, again }: { n: AllNeeds; again: () => void }) {
   )
 }
 
-function Group({ kind, count, children }: { kind: 'gates' | 'approvals' | 'messages' | 'signIn'; count: number; children: ReactNode }) {
+function Group({ kind, count, children }: { kind: 'gates' | 'approvals' | 'messages' | 'cutOff' | 'signIn'; count: number; children: ReactNode }) {
   const { t } = useAttentionText()
   return (
     <section className="flex flex-col gap-2" data-group={kind}>
@@ -259,6 +269,28 @@ function MessageRow({ m, titles, names, settled, here, read }: { m: Message; tit
 function nameOf(names: AllNeeds['names'], id: string): string {
   const n = names[id]
   return n !== undefined && n.kind !== 'not_here' ? visible(n.name) : id
+}
+
+/** A machine cut off with work waiting for it. No control: workriver cannot know why. */
+function CutOffRow({ c, settled }: { c: Answer['cut_off'][number]; settled: boolean }) {
+  const { t } = useAttentionText()
+  const { when } = useChatText()
+  return (
+    <Row
+      kind="cut_off"
+      id={c.machine}
+      to={() => go({ kind: 'machines', machine: c.machine })}
+      head={
+        <>
+          <span className="font-mono text-ink">{visible(c.name)}</span>
+          <span className={settled ? undefined : TONE.hold}>{t('cutOff', { when: when(c.since_ms) })}</span>
+          <span>· {t('waitingAgents', { count: c.agents })}</span>
+        </>
+      }
+    >
+      {settled && <Done text={t('settled')} />}
+    </Row>
+  )
 }
 
 /** The expired sign-ins, each by its machine's name (read only while there is one). */

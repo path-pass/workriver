@@ -8,6 +8,7 @@ const ja: OneForm<typeof en> = {
     gates_other: 'ゲート {{count}} 件',
     approvals_other: 'リクエスト {{count}} 件',
     messages_other: 'あなた宛てのメッセージ {{count}} 件',
+    cutOff_other: '切断中のマシン {{count}} 台',
     signIn_other: 'サインイン期限切れ {{count}} 件',
   },
   since: '{{when}} から',
@@ -21,11 +22,14 @@ const ja: OneForm<typeof en> = {
   projectChannel: '{{project}} のチャンネル',
   signIn: '{{machine}} の {{harness}} のサインインが期限切れです',
   agents_other: 'エージェント {{count}} 件',
+  cutOff: '{{when}} から切断中',
+  waitingAgents_other: 'agent {{count}} 件（起動待ちを含む）',
   noControl: 'そのマシンでサインインし直してください。',
   notify: {
     gate: 'ゲートがあなたを待っています',
     approval: '{{agent}} があなたに尋ねています',
     message: 'あなた宛てのメッセージ',
+    cutOff: 'マシンが切断されています',
     signIn: 'サインインが期限切れです',
   },
 }

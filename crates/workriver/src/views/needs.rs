@@ -2,11 +2,11 @@
 //! column's numbers, from the owners' reads in one view.
 //!
 //! The kinds built here: a gate waiting (`work`), an approval pending (`inputs`), an unread
-//! message to the user (chat, A3a), a sign-in expired (`agents`). A machine cut off needs the
-//! machines' connection, which no record holds before N5 (decided by the user 2026-12-09).
+//! message to the user (chat, A3a), a sign-in expired (`agents`), a machine cut off for two
+//! minutes while work waits for it (`projects`, `agents`): never stored, worked out at each read.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use workriver_chat::{Channel, Chat, Scope, UnreadAt, Within};
 use crate::store::Sqlite;
@@ -56,6 +56,18 @@ pub struct SignIn {
     pub agents: u32,
 }
 
+/// How long a machine is cut off before the user is told.
+const CUT_OFF_FOR: Duration = Duration::from_secs(120);
+
+/// A machine cut off for [`CUT_OFF_FOR`] or longer: since when, and how much work waits for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CutOff {
+    pub machine: MachineId,
+    pub name: String,
+    pub since: SystemTime,
+    pub agents: u32,
+}
+
 /// "Needs you": gates, approvals and sign-ins whole, oldest first; the unread messages' first page and
 /// where the next starts, a position of the `unread` list over every place (page.md 21.2
 /// rule 4).
@@ -67,6 +79,7 @@ pub struct Needs {
     pub messages: Messages,
     pub next: Option<UnreadAt>,
     pub sign_in: Vec<SignIn>,
+    pub cut_off: Vec<CutOff>,
 }
 
 /// The user alone reads what waits for the user (R1).
@@ -137,6 +150,26 @@ fn signed_out(a: &Agent) -> Result<(MachineId, String, SystemTime), Fault> {
     Ok((a.machine.clone().ok_or_else(|| broken("machine"))?, a.start.as_ref().ok_or_else(|| broken("start"))?.harness.clone(), a.unusable_since.ok_or_else(|| broken("time"))?))
 }
 
+/// The machines cut off long enough at `now` with work waiting for them, the longest first. In
+/// no project: a machine serves them all.
+fn cut_off(b: &Sqlite, view: &View<'_>, now: SystemTime) -> Result<Vec<CutOff>, Error> {
+    let mut out = Vec::new();
+    for m in projects::all_machines(b, view)? {
+        let Some(since) = m.cut_off().filter(|since| *since + CUT_OFF_FOR <= now) else { continue };
+        let agents = agents::waiting_on(b, view, &m.id)?;
+        if agents > 0 { out.push(CutOff { machine: m.id, name: m.name, since, agents }); }
+    }
+    out.sort_by_key(|c| c.since);
+    Ok(out)
+}
+
+/// When each machine cut off now has been so for [`CUT_OFF_FOR`]: the moments [`cut_off`]
+/// changes with no write, for the change stream. Work is not asked: a write that changes it is
+/// told of by its own notice.
+pub(crate) fn fall_due(b: &Sqlite, view: &View<'_>) -> Result<Vec<SystemTime>, Fault> {
+    Ok(projects::all_machines(b, view)?.iter().filter_map(projects::Machine::cut_off).map(|since| since + CUT_OFF_FOR).collect())
+}
+
 /// `needs` (page.md 7.2, 14.1): the user's.
 pub fn needs(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite>, limit: u32) -> Result<Needs, Error> {
     let scope = the_user(view, c)?;
@@ -162,7 +195,7 @@ pub fn needs(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, cha
     let approvals = approvals(b, view, &open)?;
     let unread = chat.unread_messages(view, &scope, Within::Projects(open), None, limit)?;
     let messages = super::messages(b, view, others, c, unread.messages)?;
-    Ok(Needs { project_titles, gates, approvals, messages, next: unread.next, sign_in: sign_ins(b, view)? })
+    Ok(Needs { project_titles, gates, approvals, messages, next: unread.next, sign_in: sign_ins(b, view)?, cut_off: cut_off(b, view, crate::ids::now())? })
 }
 
 /// The requests pending that wait for the user, oldest first, each with its agent: one of an
@@ -264,10 +297,21 @@ pub fn counts(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, S
     Ok(counts)
 }
 
-/// How many machines have an agent, not closed, whose sign-in expired: the footer's words
-/// (page.md 4).
-pub fn signed_out_machines(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>) -> Result<u32, Error> {
-    authorize(&c.principal(view)?, Action::ReadMachines, &Target::none())?;
-    let machines: BTreeSet<String> = sign_ins(b, view)?.into_iter().map(|r| r.machine.as_str().to_string()).collect();
-    Ok(machines.len() as u32)
+/// The footer's counts of machines (page.md 4).
+pub struct Machines {
+    /// With an agent, not closed, whose sign-in expired.
+    pub signed_out: u32,
+    pub cut_off: u32,
+    /// With either, each once.
+    pub troubled: u32,
+    /// Added and never connected: no trouble.
+    pub unconnected: u32,
+}
+
+pub fn machines(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>) -> Result<Machines, Error> {
+    let all = projects::machines(b, view, c)?;
+    let signed_out: BTreeSet<String> = sign_ins(b, view)?.into_iter().map(|r| r.machine.to_string()).collect();
+    let cut_off: BTreeSet<String> = all.iter().filter(|m| m.cut_off().is_some()).map(|m| m.id.to_string()).collect();
+    let unconnected = all.iter().filter(|m| m.state == projects::MachineState::Active && m.command_table.is_none()).count();
+    Ok(Machines { troubled: signed_out.union(&cut_off).count() as u32, signed_out: signed_out.len() as u32, cut_off: cut_off.len() as u32, unconnected: unconnected as u32 })
 }

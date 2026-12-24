@@ -21,6 +21,8 @@ const zhCN: OneForm<typeof en> = {
   },
   project: '项目',
   on: '在 {{machine}}',
+  connected: '已连接',
+  waitsFor: '正等待 {{machine}} 连上，再启动 {{intent}}。',
   noMachine: '还没有机器',
   earlier: '这是一次较早的尝试，已放弃。',
   present: '前往现在的 {{name}}',

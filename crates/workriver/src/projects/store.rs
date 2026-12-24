@@ -89,6 +89,14 @@ pub struct Machine {
     pub version: Option<String>,
 }
 
+impl Machine {
+    /// Since when this machine has been cut off, from its record alone: it connected before
+    /// and is not bound now. None for one never connected, and for a removed one.
+    pub fn cut_off(&self) -> Option<std::time::SystemTime> {
+        self.heard_at.filter(|_| self.state == MachineState::Active && self.command_table.is_some())
+    }
+}
+
 /// The size of a to-do or an intent (decision 130): shown, and read by no rule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, ts_rs::TS)]
 #[ts(export_to = "wire.ts")]

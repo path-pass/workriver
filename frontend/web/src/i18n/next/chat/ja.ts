@@ -78,6 +78,7 @@ const ja: OneForm<typeof en> = {
     blocked: 'あなたを待っています',
     never: '起動回数 0',
   },
+  machineCutOff: '{{machine}} が切断中',
   machineRemoved: '{{machine}} は削除されました',
   unusable: {
     quota: 'ハーネスが使えません：クォータ切れ、{{since}} から',

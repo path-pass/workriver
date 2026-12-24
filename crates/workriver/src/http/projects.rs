@@ -118,7 +118,7 @@ fn repository_id(s: &str) -> Result<RepositoryId, Refusal> {
 /// projects"), each with its manager's line (`manager_agent`: the project already has a
 /// `manager`, its model), how many of its intents are under way and how many ended, and its
 /// needs-you number;
-/// and how many machines have a harness whose sign-in expired (section 4's footer).
+/// and the footer's counts of machines (section 4).
 async fn list(State(e): State<Arc<Entry>>, called: Called) -> Answer<ProjectList> {
     blocking(move || {
         let b = e.parts.b;
@@ -133,7 +133,8 @@ async fn list(State(e): State<Arc<Entry>>, called: Called) -> Answer<ProjectList
             code: why.code(),
             params: why.params().iter().cloned().collect(),
         });
-        Ok(axum::Json(ProjectList { items, signed_out_machines: all.signed_out_machines, older }))
+        let m = all.machines;
+        Ok(axum::Json(ProjectList { items, signed_out_machines: m.signed_out, cut_off_machines: m.cut_off, troubled_machines: m.troubled, unconnected_machines: m.unconnected, older }))
     })
     .await
 }
@@ -159,12 +160,16 @@ pub(super) struct Older {
     params: std::collections::BTreeMap<&'static str, String>,
 }
 
-/// R1: the open projects, machines with an expired sign-in, and any pause.
+/// R1: the open projects, any pause, and how many machines have an expired sign-in, are cut
+/// off, have either (each once), and never connected.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub(super) struct ProjectList {
     items: Vec<ProjectLine>,
     signed_out_machines: u32,
+    cut_off_machines: u32,
+    troubled_machines: u32,
+    unconnected_machines: u32,
     older: Option<Older>,
 }
 

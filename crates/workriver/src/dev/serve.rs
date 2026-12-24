@@ -8,6 +8,21 @@ use workriver_unit::Backend;
 use crate::agents;
 use crate::node::{Node, Opened};
 
+/// The time a test holds this service's clock at, in milliseconds. The service removes the
+/// file once it has taken it: from then on every read and write answers that time.
+const CLOCK: &str = "clock";
+
+fn take_clock(data: &Path) -> anyhow::Result<bool> {
+    let file = data.join(CLOCK);
+    let ms = match std::fs::read_to_string(&file) {
+        Ok(ms) => ms.trim().parse()?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
+    crate::ids::clock::hold(ms);
+    Ok(true)
+}
+
 /// A daemon of the development build, started.
 pub struct Served {
     pub node: Node,
@@ -25,6 +40,7 @@ pub fn open(data: &Path, port: Option<u16>) -> anyhow::Result<(Opened, super::He
     let lock = crate::node::serve_lock(data)?;
     super::user::forget_earlier_start(data.path())?;
     let held = super::held(data.path())?;
+    if take_clock(data.path())? { std::fs::remove_file(data.path().join(CLOCK))?; }
     let opened = Node::data(data, &given, lock, port)?;
     super::measure::service(opened.parts());
     opened.on_opening(|machine, result| match result {
@@ -61,5 +77,19 @@ pub fn listen(opened: Opened, held: super::Held, seed_older: Option<&str>) -> an
     let mut tag = [0u8; 16];
     crate::ids::random(&mut tag);
     super::user::write_serving(node.parts().data, node.addr().port(), &crate::ids::hex(&tag))?;
+    let data = node.parts().data;
+    let changes = std::sync::Arc::clone(&node.changes);
+    std::thread::spawn(move || loop {
+        match take_clock(data) {
+            // Only the timer hears of it: what the page is told is the service's own doing.
+            Ok(true) => {
+                changes.look_again();
+                std::fs::remove_file(data.join(CLOCK)).expect("the clock's file is this service's to remove");
+            }
+            Ok(false) => {}
+            Err(e) => eprintln!("the clock cannot be set: {e:#}"),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    });
     Ok(Served { node, _held: held })
 }

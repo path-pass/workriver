@@ -127,6 +127,11 @@ export function unusable(a: Agent): (Words & { tone: Tone }) | null {
   return { key: 'beside.other', values: { ...values, reason: a.unusable_reason }, tone: 'hold' }
 }
 
+/** Beside the state: that its machine is cut off, since when (under any row but a closed one's). */
+export function cutOff(a: Agent): (Words & { tone: Tone }) | null {
+  return a.cut_off_ms === undefined ? null : { key: 'beside.cutOff', values: { since: a.cut_off_ms }, tone: 'hold' }
+}
+
 /** How long a begun message may stay unconfirmed before the line hints "may be stuck" (decision 149: the manager's estimate). */
 export const STUCK_AFTER_MS = 30_000
 

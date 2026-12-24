@@ -147,6 +147,10 @@ pub struct Agent {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub removed_machine: Option<String>,
+    /// Since when its machine has been cut off, while the agent is not closed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cut_off_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub file_refusal: Option<FileRefusal>,
@@ -171,6 +175,7 @@ impl From<&AgentParts> for Agent {
             situation: a.situation.clone(),
             start_again: a.start_again,
             removed_machine: a.removed_machine.clone(),
+            cut_off_ms: a.cut_off.as_ref().map(ms),
             file_refusal: a.file_refusal,
             close_outcome: a.close_outcome.clone(),
             leftovers: a.leftovers,

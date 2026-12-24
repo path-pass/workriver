@@ -63,6 +63,8 @@ pub struct Changes {
     pub output_notice: Arc<std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>>,
     subs: Mutex<HashMap<u64, Weak<Sub>>>,
     next: AtomicU64,
+    /// A machine's row changed: [`Changes::tell_falls_due`] looks at its next moment again.
+    machines: Notify,
 }
 
 /// A subscription held by its connection: dropped (the connection ends), its entry is
@@ -160,8 +162,46 @@ impl Changes {
         let f = to("chat");
         workriver_chat::watch(b, Box::new(move |_| f()));
         parts.deliveries.watch(Box::new(to("deliveries")));
-        projects::watch(b, Box::new(to("projects")));
+        let c = Arc::clone(self);
+        projects::watch(b, Box::new(move || {
+            c.publish("projects");
+            c.look_again();
+        }));
         assert!(parts.output.changed.set(Box::new(to("output"))).is_ok());
+    }
+
+    pub(crate) fn look_again(&self) {
+        self.machines.notify_one();
+    }
+
+    /// Tells the page the moment a machine has been cut off long enough to be a row of "needs
+    /// you" ([`views::needs`]): time alone brings it, so no write does. One timer, for the
+    /// nearest such moment. It is apart from the consumer, which does nothing while paused.
+    pub(crate) async fn tell_falls_due(self: Arc<Changes>, b: &'static crate::store::Sqlite) {
+        let mut told = ids::now();
+        loop {
+            let read = blocking(move || Ok(b.read(|v| crate::views::needs::fall_due(b, v))?)).await;
+            let now = ids::now();
+            let wait = match read {
+                Ok(due) => {
+                    if due.iter().any(|at| *at > told && *at <= now) { self.publish("projects"); }
+                    told = now;
+                    due.into_iter().filter_map(|at| at.duration_since(now).ok()).filter(|left| !left.is_zero()).min()
+                }
+                // `told` stays: the read that succeeds tells of what fell due meanwhile.
+                Err(_) => Some(Duration::from_secs(5)),
+            };
+            let timer = async {
+                match wait {
+                    Some(left) => tokio::time::sleep(left).await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                _ = self.machines.notified() => {}
+                _ = timer => {}
+            }
+        }
     }
 
     /// A look moved an agent’s line without changing a record.

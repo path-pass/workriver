@@ -1,31 +1,41 @@
 // The left column's footer, on both levels (page.md 4): one row, "machines" (its trouble said
-// in words, in orange, when there is one: how many machines have a harness whose sign-in
-// expired) and "settings" at its right end.
+// in words, in orange: how many are cut off, or have a harness whose sign-in expired; kinds that
+// differ, how many machines in all) and "settings" at its right end. One never connected is no
+// trouble: said quietly, and only when there is none.
 import { Monitor, SlidersHorizontal } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import type { ProjectList } from '../api/wire'
 import { PICKED } from '../app/roles'
 import { useProjectsText } from './text'
 
-export function Footer({ machinesOpen, openMachines, openSettings, signedOut }: { machinesOpen: boolean; openMachines: () => void; openSettings: () => void; signedOut?: number }) {
+function trouble(n: ProjectList) {
+  if (n.cut_off_machines > 0 && n.signed_out_machines > 0) return { kind: 'troubled' as const, count: n.troubled_machines }
+  if (n.cut_off_machines > 0) return { kind: 'cutOff' as const, count: n.cut_off_machines }
+  if (n.signed_out_machines > 0) return { kind: 'signedOut' as const, count: n.signed_out_machines }
+  return n.unconnected_machines > 0 ? { kind: 'unconnected' as const, count: n.unconnected_machines } : null
+}
+
+export function Footer({ machinesOpen, openMachines, openSettings, counts }: { machinesOpen: boolean; openMachines: () => void; openSettings: () => void; counts?: ProjectList }) {
   const { t } = useProjectsText()
+  const said = counts && trouble(counts)
+  const words = said && t(`footer.${said.kind}`, { count: said.count })
   return (
-    <div className="flex flex-none items-center gap-0.5 border-t border-rail-line px-2 py-1.5">
+    <div className="flex flex-none items-center border-t border-rail-line px-2 py-1.5">
       <button
         type="button"
         aria-current={machinesOpen ? 'page' : undefined}
-        className={cn('row flex h-7 items-center gap-1.5 rounded-sm px-2 text-xs', machinesOpen ? cn(PICKED, 'text-rail-ink') : 'text-rail-ink-2 hover:text-rail-ink')}
+        className={cn('row flex h-7 min-w-0 items-center gap-1 rounded-sm px-2 text-xs', machinesOpen ? cn(PICKED, 'text-rail-ink') : 'text-rail-ink-2 hover:text-rail-ink')}
         onClick={openMachines}
       >
-        <Monitor aria-hidden size={15} strokeWidth={1.4} />
-        <span className="picked-title">{t('footer.machines')}</span>
-        {/* absent-part: a machine cut off, "· 1 台离线" (GET /api/machines, R3; N5) */}
-        {signedOut !== undefined && signedOut > 0 && (
-          <span className="text-hold" data-signed-out={signedOut}>
-            {t('footer.signedOut', { count: signedOut })}
+        <Monitor aria-hidden size={15} strokeWidth={1.4} className="flex-none" />
+        <span className="picked-title flex-none">{t('footer.machines')}</span>
+        {said && (
+          <span className={cn('min-w-0 truncate', said.kind !== 'unconnected' && 'text-hold')} title={words!} data-trouble={said.kind}>
+            {words}
           </span>
         )}
       </button>
-      <button type="button" className="row ml-auto flex h-7 items-center gap-1.5 rounded-sm px-2 text-xs text-rail-ink-2 hover:text-rail-ink" onClick={openSettings}>
+      <button type="button" className="row ml-auto flex h-7 flex-none items-center gap-1 rounded-sm px-1.5 text-xs text-rail-ink-2 hover:text-rail-ink" onClick={openSettings}>
         <SlidersHorizontal aria-hidden size={15} strokeWidth={1.4} />
         {t('footer.settings')}
       </button>

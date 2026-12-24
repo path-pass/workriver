@@ -42,6 +42,10 @@ pub fn away(machine: &MachineId) -> Error {
     Error::Invalid(Why::new("machine.cut_off", "The machine is cut off.").with("machine", machine))
 }
 
+pub fn never(machine: &MachineId) -> Error {
+    Error::Invalid(Why::new("machine.not_connected", "The machine has not connected yet.").with("machine", machine))
+}
+
 pub fn failed() -> Error {
     Error::Fault(workriver_unit::Fault::unavailable(Why::new("machine.read_failed", "The requested data cannot be listed or read on the machine.")))
 }

@@ -10,7 +10,7 @@ import * as calls from '../api/calls'
 import type { Agent, Machine } from '../api/wire'
 import { RefusalLine } from '../app/frames'
 import { RAIL_ACT, RAIL_TONE } from '../app/roles'
-import { line, timed, unusable, type Words } from '../agents/line'
+import { cutOff, line, timed, unusable, type Words } from '../agents/line'
 import { useAgentsText } from '../agents/text'
 import { useProjectsText } from './text'
 
@@ -21,6 +21,7 @@ export function ManagerLine({ project, manager, machines }: { project: string; m
   const words = (x: Words) => visible(say(x.key as never, timed(x.values, lang)))
   const l = line(manager, id => id.slice(0, 8), machines)
   const fact = unusable(manager)
+  const cut = cutOff(manager)
   return (
     <div className="flex flex-col gap-1" data-manager-line="">
       <div className="flex min-w-0 items-center gap-1.5 text-xs">
@@ -47,6 +48,7 @@ export function ManagerLine({ project, manager, machines }: { project: string; m
           </button>
         )}
       </div>
+      {cut && <span className={cn('text-xs', RAIL_TONE[cut.tone])} data-cut-off="">{words(cut)}</span>}
       {l.note && <span className="text-xs text-rail-ink-2" data-note="">{words(l.note)}</span>}
       {manager.file_refusal && <span className={cn('text-xs', RAIL_TONE.hold)}>{say(`beside.${manager.file_refusal}`)}</span>}
       {w.error !== null && <RefusalLine error={w.error} dark />}

@@ -77,6 +77,8 @@ export function SaidLine({ m, s, quiet }: { m: Message; s: Said; quiet: boolean 
       }
       case 'machine_removed':
         return t('machineRemoved', { machine: b.machine })
+      case 'machine_cut_off':
+        return t('machineCutOff', { machine: b.machine })
       case 'place': {
         const ord = new Intl.PluralRules(lang, { type: 'ordinal' }).select(b.place)
         return t(`place.${ord === 'one' || ord === 'two' || ord === 'few' ? ord : 'other'}`, { n: b.place })

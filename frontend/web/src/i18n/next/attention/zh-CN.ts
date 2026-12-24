@@ -8,6 +8,7 @@ const zhCN: OneForm<typeof en> = {
     gates_other: '关卡 {{count}} 条',
     approvals_other: '请求 {{count}} 条',
     messages_other: '给你的消息 {{count}} 条',
+    cutOff_other: '机器断线 {{count}} 台',
     signIn_other: '登录过期 {{count}} 处',
   },
   since: '{{when}} 起',
@@ -21,11 +22,14 @@ const zhCN: OneForm<typeof en> = {
   projectChannel: '{{project}} 的频道',
   signIn: '{{machine}} 上 {{harness}} 的登录已过期',
   agents_other: '{{count}} 个 agent',
+  cutOff: '从 {{when}} 起断线',
+  waitingAgents_other: '{{count}} 个 agent，含等待启动的',
   noControl: '请在那台机器上重新登录。',
   notify: {
     gate: '有关卡在等你',
     approval: '{{agent}} 在问你',
     message: '有给你的消息',
+    cutOff: '有机器断线了',
     signIn: '有登录过期了',
   },
 }

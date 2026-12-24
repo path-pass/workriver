@@ -113,10 +113,28 @@ fresh!(AgentId, IntentId, ProjectId);
 /// (`store::clock`).
 pub fn now() -> std::time::SystemTime {
     #[cfg(feature = "dev")]
-    if let Some(t) = workriver_unit::seeded::now() {
+    if let Some(t) = workriver_unit::seeded::now().or_else(clock::held) {
         return t;
     }
     std::time::SystemTime::now()
+}
+
+/// A served process's clock, held where a test put it (`dev::serve`). Unlike the
+/// generator's, it leaves the ids alone.
+#[cfg(feature = "dev")]
+pub(crate) mod clock {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    static AT_MS: AtomicU64 = AtomicU64::new(0);
+
+    pub(crate) fn hold(ms: u64) {
+        AT_MS.store(ms, Ordering::SeqCst);
+    }
+
+    pub(super) fn held() -> Option<SystemTime> {
+        Some(AT_MS.load(Ordering::SeqCst)).filter(|ms| *ms > 0).map(|ms| UNIX_EPOCH + Duration::from_millis(ms))
+    }
 }
 
 /// Fills `buf` from the system's random source. Without it nothing safe can be made, so a
