@@ -526,6 +526,21 @@ fn move_manager_close_after_move_needs_no_sweep() {
 }
 
 #[test]
+fn move_manager_close_after_move_takes_up_the_pending_start() {
+    let pair = Pair::new();
+    let r = &pair.r;
+    stopped_on_target(&pair);
+    r.again();
+    let path = format!("/api/agents/{}/close", r.w.manager.id);
+    let (status, result) = r.ask_with("POST", &path, r#"{"generation":1}"#);
+    assert_eq!(status, 200, "{result}");
+    no_sweep(r);
+    r.pass(B);
+    assert_eq!((r.manager().generation, r.manager().state), (1, AgentState::Closed));
+    pair.start(B, 2);
+}
+
+#[test]
 fn move_manager_archive_after_move_needs_no_sweep() {
     let pair = Pair::new();
     let r = &pair.r;
