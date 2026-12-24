@@ -15,7 +15,16 @@ export const test = base.extend<{
   net: Forward
   seeded: { profile: Profile; options: Options }
   keep: <T>(start: (signal: AbortSignal) => Promise<T>, stop: (value: T) => Promise<void>) => Promise<T>
-}>({
+}, { pendingStops: Set<Promise<void>> }>({
+  // An interrupt can leave test teardown running. Wait for it before the worker exits.
+  pendingStops: [
+    async ({}, use) => {
+      const pending = new Set<Promise<void>>()
+      await use(pending)
+      await Promise.all(pending)
+    },
+    { scope: 'worker', ...setupBudget },
+  ],
   context: async ({ context }, use, info) => {
     await context.addInitScript(watchInputs)
     await use(context)
@@ -26,15 +35,18 @@ export const test = base.extend<{
   // argument order. Keep even a pending start: a fixture that times out before
   // use() gets no teardown. A rejected start handles its own cleanup and error.
   keep: [
-    async ({}, use) => {
+    async ({ pendingStops }, use) => {
       const resources = new AsyncDisposableStack()
       const teardown = new AbortController()
-      await use((start, stop) => {
-        const signal = AbortSignal.any([teardown.signal, AbortSignal.timeout(setupBudget.timeout)])
-        return resources.adopt(start(signal), pending => pending.then(stop, () => {}))
-      })
+      await use((start, stop) => resources.adopt(start(teardown.signal), pending => pending.then(stop, () => {})))
       teardown.abort()
-      await resources.disposeAsync()
+      const done = resources.disposeAsync()
+      pendingStops.add(done)
+      try {
+        await done
+      } finally {
+        pendingStops.delete(done)
+      }
     },
     { auto: true, ...setupBudget },
   ],
