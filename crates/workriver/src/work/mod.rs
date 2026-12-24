@@ -1249,7 +1249,7 @@ impl<B: WorkStore> Work<'_, B> {
     /// X17 over its targets: each `todo` gate of an intent delegated to `me`
     /// ([`Work::make_gate_wait`]).
     #[deny(dead_code)]
-    pub(crate) fn make_gates_wait(&self, me: &MachineId) -> Result<Each<TaskId>, Error> {
+    pub(crate) fn make_gates_wait(&self, me: &MachineId) -> Result<Each<TaskId>, Error> where B: ProjectsStore {
         let ids = self.b.read(|view| self.b.todo_gates_on(O, view, me))?;
         Ok(ids.iter().map(|id| (id.clone(), self.make_gate_wait(me, id))).collect())
     }
@@ -1327,7 +1327,7 @@ impl<B: WorkStore> Work<'_, B> {
     /// whose team is `working`, every task it comes after delivered, all checked in the unit
     /// that writes. Sets it `waiting` and posts its card in its thread. A gate with a
     /// dropped predecessor is left as it is: the read shows that. Safe to run again.
-    fn make_gate_wait(&self, me: &MachineId, id: &TaskId) -> Result<(), Error> {
+    fn make_gate_wait(&self, me: &MachineId, id: &TaskId) -> Result<(), Error> where B: ProjectsStore {
         self.b.write(|unit| {
             let view = B::view(unit);
             let Some(mut task) = self.b.task(O, view, id)? else { return Ok(()) };
@@ -1336,7 +1336,7 @@ impl<B: WorkStore> Work<'_, B> {
                 return Ok(());
             }
             let here = intent.state == IntentState::Delegated && intent.machine.as_ref() == Some(me);
-            if !here || self.b.team(O, view, &intent.id, me)?.is_none_or(|t| t.state != TeamState::Working) {
+            if !here || !projects::active(self.b, view, me)? || self.b.team(O, view, &intent.id, me)?.is_none_or(|t| t.state != TeamState::Working) {
                 return Ok(());
             }
             if self.b.deps_of(O, view, std::slice::from_ref(id))?.iter().any(|(_, _, state)| *state != Some(TaskState::Delivered)) {

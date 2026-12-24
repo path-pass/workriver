@@ -54,6 +54,7 @@ impl Rig {
         let mut opening = self.opening();
         opening["machine"] = json!(B);
         opening["command_table"] = json!(new_id());
+        opening["data"] = json!(self.w.n.dir.path().join("b"));
         self.opened(&opening)
     }
 }
@@ -399,4 +400,67 @@ fn removal_blocks_redispatch_before_unbinding() {
         other => panic!("order sent after removal: {other:?}"),
     }
     r.server.removed(&mid(B));
+}
+
+/// A pass picked B before W7. Run each reaction after the commit, while
+/// the link is still bound, and compare with the same pass on active B.
+#[test]
+fn removal_leaves_a_stale_pass_nothing_to_write() {
+    fn checked<K>(each: access::Each<K>) {
+        for (_, result) in each { result.unwrap(); }
+    }
+
+    for removed in [false, true] {
+        let r = Rig::new();
+        let w = &r.w;
+        let db = w.n.raw();
+        let _peer = r.open_b();
+        let run = r.moved("run");
+        let (idle, _) = w.worker(&run, &model("claude", None));
+        db.execute("UPDATE agent SET machine_id=?1 WHERE id=?2", [B, idle.id.as_str()]).unwrap();
+        let gate = w.task(&run, work::Kind::Gate, None);
+        db.execute("UPDATE agent SET state='idle',state_since='2020-01-01T00:00:00.000Z' WHERE machine_id=?1", [B]).unwrap();
+        let dead = r.moved("dead");
+        db.execute("UPDATE agent SET state='stopped' WHERE id=?1", [dead.lead.id.as_str()]).unwrap();
+        let fresh = w.intent("fresh");
+        let on_b = projects::Here { me: mid(B) };
+        w.work().delegate(&w.mc, &fresh, &on_b.me, None, None).unwrap();
+        let ag = crate::agents::Agents { here: &on_b, ..r._open.parts().agents };
+        let ids = [run.lead.id, idle.id, dead.lead.id.clone()];
+        if removed { crate::agents::remove_machine(w.n.b, &w.user, &w.n.me, &on_b.me).unwrap(); }
+        assert!(r.server.bound(&on_b.me).is_some());
+
+        // This separate connection sees commits by the service to any table.
+        let version = || db.query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0)).unwrap();
+        let before = version();
+        checked(ag.work.start_teams(&on_b.me).unwrap());
+        if !removed {
+            assert_ne!(version(), before);
+            let team = w.n.b.read(|v| work::team(w.n.b, v, &fresh, &on_b.me)).unwrap().unwrap();
+            assert_eq!(team.state, work::TeamState::Starting);
+        }
+        checked(ag.work.stop_teams(&on_b.me).unwrap());
+        checked(ag.close_for_stopped(&ids).unwrap());
+        checked(ag.close_finished_teamleads(&ids).unwrap());
+        checked(ag.recover().unwrap());
+        checked(ag.start_managers().unwrap());
+        checked(ag.stop_managers().unwrap());
+        checked(ag.work.make_gates_wait(&on_b.me).unwrap());
+        checked(ag.remind(crate::ids::now()).unwrap().each);
+
+        let task = r.rows(&format!("SELECT state,card_message_id IS NOT NULL FROM task WHERE id='{gate}'"));
+        if removed {
+            assert_eq!(task, [[text("todo"), Cell::Integer(0)]]);
+            assert_eq!(version(), before, "a stale pass wrote after removal");
+        } else {
+            assert_eq!(w.n.row_of(&dead.lead.id).generation, 2);
+            assert_eq!(task, [[text("waiting"), Cell::Integer(1)]]);
+        }
+        let (status, side) = r.ask_page("GET", &format!("/api/projects/{}/sidebar", w.project));
+        assert_eq!(status, 200, "{side}");
+        let item = side["items"].as_array().unwrap().iter().find(|i| i["id"] == run.intent.as_str()).unwrap();
+        let (word, needs) = if removed { ("machine_removed", 0) } else { ("needs_you", 1) };
+        assert_eq!(item["shown"]["word"], word);
+        assert_eq!(item["needs"], needs);
+    }
 }
