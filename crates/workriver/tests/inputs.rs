@@ -20,32 +20,23 @@ use workriver::ids::TaskId;
 use workriver::work::{GateRefusal, Kind, NewTask, TaskState, Verdict};
 use workriver_unit::Backend;
 
-fn user_sweep(w: &World) -> inputs::Sweep {
-    use workriver::agents::{Entry, Found, Listed, ListedAs};
-    let entry = Entry {
-        pid: 4242, start: 1_700_000_000, boot: "boot-1".into(), found: Found::Record,
-        agent: w.manager.id.clone(), sidecar: false, fence: Some(1), command: "codex".into(),
-    };
-    inputs::sweep(w.n.b, &w.user, &w.n.me, vec![Listed { machine: w.n.me.clone(), entry, listed: ListedAs::HarnessLeft }]).unwrap()
-}
-
 #[test]
 fn a_repeated_sweep_report_keeps_the_first_result() {
     let w = World::new();
-    let s = user_sweep(&w);
+    let s = sweep(&w, &w.n.me);
     let order = inputs::order(&s.id);
     let first = workriver::agents::CloseOutcome { incomplete: vec!["marker".into()], ..Default::default() };
     w.n.b.write(|u| inputs::swept(w.n.b, u, &w.n.me, &order, &first)).unwrap();
     w.n.b.write(|u| inputs::swept(w.n.b, u, &w.n.me, &order, &Default::default())).unwrap();
     let shown = w.n.b.read(|v| inputs::show_input(w.n.b, v, &w.user, &s.id)).unwrap();
-    let inputs::InputView::Sweep(row) = shown else { panic!("expected a sweep") };
+    let inputs::InputView::Sweep(row, _) = shown else { panic!("expected a sweep") };
     assert_eq!(row.report, Some(first));
 }
 
 #[test]
 fn another_machine_cannot_confirm_a_users_sweep() {
     let w = World::new();
-    let s = user_sweep(&w);
+    let s = sweep(&w, &w.n.me);
     let order = inputs::order(&s.id);
     let err = w.n.b.write(|u| inputs::swept(w.n.b, u, &mid(B), &order, &Default::default())).unwrap_err();
     assert_eq!(err.kind, workriver_unit::FaultKind::Broken);

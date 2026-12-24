@@ -929,7 +929,7 @@ sidecar states each entry again. Then, per kind:
 | S3, S4 | `pending` | Nothing of `agent`: `approval`, by X19 ([inputs.md](inputs.md) section 2.3) | | |
 | S5 | `entry` | Nothing of `agent`: an entry changes no column of the agent's row. A begun message's entry carries its start and turn ([sidecar.md](sidecar.md) 4.2), and they are written into that message's `delivery` row; the agent's `turn` and `working` come from the `state` frame alone (S2). The delivery it names (X7), looked up by the connection's agent and the id: a row that is not ended takes what is stated ([delivery.md](delivery.md) R6); an id of the form the data service gives that finds no row of that agent changes nothing, and one that is of no such form is a fault that ends the connection (R6) | — | Changes an ended row |
 | S6 | `turn_ended` | `turn`, upward only. `state` to `idle`, only when that turn is not below the row's and the row is `working` or `blocked`. Nothing of `unusable_reason` (its own `usable` empties that, S2) and nothing of any delivery | — | Changes the row for a turn below the row's |
-| S7 | `closed` | `state` to `closed`, `closed_generation` with `close_outcome`, the tokens' end, in one unit. The close's delivery is ended by its own `entry`. With no close row for that start, who closed is workriver | Recorded once per start: it is skipped only when `closed_generation` is this start and `close_outcome` is set | Is taken as recorded because an earlier start's outcome is in the row |
+| S7 | `closed` | `state` to `closed`, `closed_generation` with `close_outcome`, the tokens' end, in one unit. The close's delivery is ended by its own `entry`. With no close row for that start, who closed is workriver | Recorded once per start: it is skipped only when `closed_generation` is this start | Is taken as recorded because an earlier start's outcome is in the row |
 
 - When its harness dies, the sidecar settles what was tied to that process
   ([delivery.md](delivery.md) section 5) and states those entries before `state stopped`.
@@ -957,7 +957,7 @@ order to start name it.
   A `starting` launch with no close observed dead on the machine start that made it
   fails (X11). Only M1 of a different machine start settles a launch of the previous
   one and can claim it again in that unit. Accounted for:
-  `closed_generation` is the present start and `close_outcome` is set. One function
+  `closed_generation` is the present start. One function
   records a death, on every path (an observation from any state; a launch that failed; the
   sidecar's own `stopped`; a claim that never ran; a restart of the machine service, for
   each start of that machine that had a sidecar but those its opening request names as not

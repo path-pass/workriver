@@ -111,6 +111,7 @@ async fn upgrade(State(server): State<Arc<Server>>, Extension(mut accepted): Ext
         status.into_response()
     };
     match tokio::task::spawn_blocking(move || db.read(|v| projects::machine(db.as_ref(), v, &machine))).await {
+        Ok(Ok(Some(m))) if m.state == projects::MachineState::Removed => return gone(),
         Ok(Ok(Some(_))) => {}
         Ok(Ok(None)) => return refuse(StatusCode::UNAUTHORIZED),
         _ => return refuse(StatusCode::SERVICE_UNAVAILABLE),
@@ -133,6 +134,10 @@ async fn upgrade(State(server): State<Arc<Server>>, Extension(mut accepted): Ext
     });
     response.map(|_| axum::body::Body::empty())
 }
+
+/// The one answer that tells a machine it was removed, on whichever entry: a cut never does.
+/// It stops keeping new work and waiting for what it reported (machines.md 3.2).
+fn gone() -> Response { (StatusCode::GONE, projects::REMOVED).into_response() }
 
 #[derive(Clone)]
 pub struct Refusal {
@@ -436,7 +441,10 @@ impl Server {
             b.check = Some(Check { request: request.clone(), programs, answer: Some(tx), shown: None });
             previous
         };
-        let result = rx.recv_timeout(wire::SILENCE).map_err(|_| offline())?.ok_or_else(stale)?;
+        let answer = rx.recv_timeout(wire::SILENCE);
+        // Removed meanwhile, its answer is not given, nor the lack of one.
+        db.read(|v| projects::check_harnesses(db, v, caller, id))?;
+        let result = answer.map_err(|_| offline())?.ok_or_else(stale)?;
         if previous.as_ref() != Some(&result.programs) {
             let mut all = self.bound.lock().unwrap();
             let c = all.get_mut(id).ok_or_else(offline)?.check.as_mut().filter(|c| c.request == request).ok_or_else(stale)?;
@@ -467,6 +475,15 @@ impl Server {
         if let Some((_, queue)) = self.data.get() {
             for s in old.sidecars.into_values() { queue.put(Event::LinkLost { conn: s.conn }) }
         }
+    }
+
+    /// W7 committed: end its link and every read still waiting on it. An opening that read
+    /// the machine before the commit publishes its binding in the same turn, so wait for it.
+    pub(crate) fn removed(&self, id: &MachineId) {
+        let _turn = self.bind.blocking_lock();
+        let old = self.bound.lock().unwrap().remove(id);
+        if let Some(old) = old { self.lost(old) }
+        self.changed();
     }
 
     async fn check(&self, id: MachineId, headers: &HeaderMap) -> StatusCode {
@@ -743,9 +760,9 @@ async fn output(State(server): State<Arc<Server>>, headers: HeaderMap, request: 
     }
     use StatusCode as S;
     let Some(&(parts, _)) = server.data.get() else { return (S::SERVICE_UNAVAILABLE, "service not ready").into_response() };
-    if header(&headers, wire::MACHINE) != Some(parts.me.as_str()) {
+    let Some(from) = header(&headers, wire::MACHINE).and_then(|s| MachineId::parse(s).ok()) else {
         return (S::UNAUTHORIZED, "wrong machine").into_response()
-    }
+    };
     let Some(table) = header(&headers, "x-workriver-command-table").map(str::to_owned) else {
         return (S::BAD_REQUEST, "missing command table").into_response()
     };
@@ -763,13 +780,15 @@ async fn output(State(server): State<Arc<Server>>, headers: HeaderMap, request: 
     let result = tokio::task::spawn_blocking(move || -> anyhow::Result<Response> {
         let (machine, owned) = parts.b.read(|v| {
             let mut owned = Vec::new();
-            for a in agent.iter().chain(compare.iter().flatten().map(|(a,_,_,_)| a)) {
-                owned.push(crate::agents::agent(parts.b,v,a)?.and_then(|a| a.machine).as_ref() == Some(parts.me));
+            // A start the agent never had is nobody's.
+            for (a, g) in agent.iter().map(|a| (a,generation)).chain(compare.iter().flatten().map(|(a,_,g,_)| (a,Some(*g)))) {
+                owned.push(crate::agents::agent(parts.b,v,a)?.is_some_and(|a| a.machine.as_ref() == Some(&from) && g <= Some(a.generation)));
             }
-            Ok::<_, workriver_unit::Fault>((projects::machine(parts.b,v,parts.me)?,owned))
+            Ok::<_, workriver_unit::Fault>((projects::machine(parts.b,v,&from)?,owned))
         })?;
-        let Some(m) = machine.filter(|m| m.state == projects::MachineState::Active) else {
-            return Ok((S::UNAUTHORIZED, "unknown or removed machine").into_response())
+        if machine.as_ref().is_some_and(|m| m.state == projects::MachineState::Removed) { return Ok(gone()) }
+        let Some(m) = machine.filter(|_| &from == parts.me) else {
+            return Ok((S::UNAUTHORIZED, "wrong machine").into_response())
         };
         let Some(known) = m.command_table else {
             return Ok((S::SERVICE_UNAVAILABLE, "machine not registered yet").into_response())
@@ -793,7 +812,7 @@ async fn output(State(server): State<Arc<Server>>, headers: HeaderMap, request: 
         let (Some(agent), Some(generation @ 1..)) = (agent,generation) else {
             return Ok((S::BAD_REQUEST, "expected an agent and its start number").into_response())
         };
-        if !owned[0] { return Ok((S::UNAUTHORIZED, "not this machine's agent").into_response()) }
+        if !owned[0] { return Ok((S::UNAUTHORIZED, "not this machine's agent, or a start it never had").into_response()) }
         if file.as_deref().is_some_and(|f| !valid(f)) {
             let reason = "invalid output file identity";
             parts.output.stop(&agent, None, generation, reason.into());
@@ -833,39 +852,43 @@ async fn outcome(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Js
     let Some(machine) = header(&headers, wire::MACHINE).and_then(|s| MachineId::parse(s).ok()) else { return S::UNAUTHORIZED.into_response() };
     let selected = match &answer {
         Outcome::Selected { request, swept } if swept.of.is_none() && swept.action.0.starts_with("order:") =>
-            Some((swept.action.0.clone(), request.clone())),
-        Outcome::Selected { .. } => return S::UNAUTHORIZED.into_response(),
-        Outcome::Sweep(s) if s.action.0.starts_with("order:") => return S::UNAUTHORIZED.into_response(),
-        _ if &machine != parts.me => return S::UNAUTHORIZED.into_response(),
-        _ => None,
+            Ok(Some((swept.action.0.clone(), request.clone()))),
+        Outcome::Selected { .. } => Err(S::UNAUTHORIZED),
+        Outcome::Sweep(s) if s.action.0.starts_with("order:") => Err(S::UNAUTHORIZED),
+        _ if &machine != parts.me => Err(S::UNAUTHORIZED),
+        Outcome::Start { generation: 0, .. } => Err(S::BAD_REQUEST),
+        _ => Ok(None),
     };
     let parts = *parts;
     let id = machine.clone();
     let acted = match &answer {
-        Outcome::Start { generation: 0, .. } => return S::BAD_REQUEST.into_response(),
         Outcome::Start { agent, generation, .. } => Some((agent.clone(), *generation)),
         _ => None,
     };
     let checked = tokio::task::spawn_blocking(move || {
         access::reaching(parts.b, |unit| {
-            if !projects::machine(parts.b, Sqlite::view(unit), &id)?.is_some_and(|m|
-                m.state == projects::MachineState::Active && m.command_table.as_ref() == Some(&table))
-            {
-                return Ok::<_, access::Error>(None)
-            }
+            let Some(m) = projects::machine(parts.b, Sqlite::view(unit), &id)? else { return Ok(Err(S::UNAUTHORIZED)) };
+            // First, whatever else the report names: only this tells the machine of it.
+            if m.state == projects::MachineState::Removed { return Ok(Err(S::GONE)) }
+            if m.command_table.as_ref() != Some(&table) { return Ok(Err(S::UNAUTHORIZED)) }
+            let selected = match &selected {
+                Ok(selected) => selected.clone(),
+                Err(status) => return Ok(Err(*status)),
+            };
             let proof = match &acted {
                 Some((a, g)) => ahead(parts.b, unit, parts.me, a, *g)?,
                 None => None,
             };
-            Ok(Some(access::older(parts.b).or(proof)))
+            Ok::<_, access::Error>(Ok((selected, access::older(parts.b).or(proof))))
         })
     }).await;
-    match checked {
-        Ok(Ok(Some(None))) => {}
-        Ok(Ok(Some(Some(why)))) => return (S::SERVICE_UNAVAILABLE, why.to_string()).into_response(),
-        Ok(Ok(None)) => return S::UNAUTHORIZED.into_response(),
+    let selected = match checked {
+        Ok(Ok(Ok((selected, None)))) => selected,
+        Ok(Ok(Ok((_, Some(why))))) => return (S::SERVICE_UNAVAILABLE, why.to_string()).into_response(),
+        Ok(Ok(Err(S::GONE))) => return gone(),
+        Ok(Ok(Err(status))) => return status.into_response(),
         _ => return S::SERVICE_UNAVAILABLE.into_response(),
-    }
+    };
     let event = match answer {
         Outcome::Start { agent, generation, result, before, left } => {
             queue.put(Event::Report { agent: agent.clone(), generation, report: Report::Accepted { left } });
@@ -949,14 +972,14 @@ fn x13_rechecks_the_request_and_registration_even_after_m5() {
                 std::thread::yield_now();
             }
             let (Down::Harnesses { request, .. }, _) = rx.try_recv().unwrap() else { panic!("expected O5") };
-            if remove { projects::remove_machine(facts.b, &who, &MachineId::parse(&new_id()).unwrap(), &id).unwrap() }
+            if remove { crate::agents::remove_machine(facts.b, &who, &MachineId::parse(&new_id()).unwrap(), &id).unwrap() }
             let mut all = server.bound.lock().unwrap();
             let check = all.get_mut(&id).unwrap().check.as_mut().unwrap();
             assert!(check.answer.take().unwrap().send(Some(Inspection { machine: id.to_string(), request, programs })).is_ok());
             if !remove { check.request = new_id() }
             drop(all);
             let e = confirm.join().unwrap().err().expect("a stale result was written");
-            assert_eq!(e.code(), if remove { "projects.machine_not_registered" } else { "projects.check_again" });
+            assert_eq!(e.code(), if remove { "projects.machine_removed" } else { "projects.check_again" });
         });
     }
 }

@@ -45,6 +45,12 @@ export type NameOf = (agent: string) => string
 
 /** The service gives the state row and whether the caller may start the agent again. */
 export function line(a: Agent, nameOf: NameOf, machines?: Machine[]): Line {
+  const l = state(a, nameOf, machines)
+  // Where "start again" would be: why its machine's removal rules it out, and the way out.
+  return a.removed_machine ? { ...l, note: { key: `note.${a.role}Removed`, values: { machine: a.removed_machine } } } : l
+}
+
+function state(a: Agent, nameOf: NameOf, machines?: Machine[]): Line {
   const s = a.situation
   const base = { note: null, closing: null }
   const restart: Act[] = a.start_again ? ['startAgain'] : []
@@ -79,6 +85,8 @@ export function line(a: Agent, nameOf: NameOf, machines?: Machine[]): Line {
               : { key: 'row.closedBy', values: { who: nameOf(s.by.agent) } }
       return { ...base, says, tone: 'neutral', acts, note }
     }
+    case 'machine_removed':
+      return { ...base, says: { key: 'row.machineRemoved' }, tone: 'neutral', acts: [], note: a.role === 'worker' ? { key: 'note.staysClosed' } : null }
     case 'starting':
       return { ...base, says: { key: 'row.starting' }, tone: 'amber', acts: ['close'] }
     case 'unanswered':

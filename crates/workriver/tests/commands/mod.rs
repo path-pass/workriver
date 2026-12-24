@@ -52,6 +52,15 @@ impl Rig {
         Self { w, data: real, server, rt, _open: open, entry, table }
     }
 
+    fn sent(&self, path: &str, id: &str, table: &str, body: &Value) -> String {
+        let body = body.to_string();
+        let mut s = UnixStream::connect(self.w.n.data.join("api.sock")).unwrap();
+        write!(s, "POST /api/v1/{path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\nx-workriver-machine: {id}\r\nx-workriver-command-table: {table}\r\n\r\n{body}", body.len()).unwrap();
+        let mut answer = String::new();
+        s.read_to_string(&mut answer).unwrap();
+        answer
+    }
+
     fn head(&self, seq: i64) -> Value {
         json!({"machine":node::A,"table":self.table,"seq":seq,"mark":new_id(),
                "agent":self.w.manager.id,"generation":1,"kept":false,"method":"POST","path":POST})
@@ -249,6 +258,30 @@ fn identity_before_apply_and_before_replay() {
     assert_eq!(r.state(), (2, 1, 1));
 }
 
+/// Output is taken for a start the agent has had, in every form of the request.
+#[test]
+fn output_of_a_start_that_never_was_is_refused() {
+    let r = Rig::new();
+    let (id, file) = (&r.w.manager.id, "a".repeat(32));
+    let had = r.w.n.row_of(id).generation;
+    let row = |g: u32| json!({"Event":{"seq":1,"part":0,"generation":g,"turn":1,"kind":"delta","at":"then","body":"{}"}});
+    for (g, wanted) in [(had + 1, "HTTP/1.1 401"), (0, "HTTP/1.1 400"), (had, "HTTP/1.1 200")] {
+        for body in [
+            json!({"agent":id,"generation":g,"file":file}),
+            json!({"agent":id,"generation":g,"file":file,"stopped":"source"}),
+            json!({"agent":id,"generation":g,"file":file,"page":{"Rows":{"after":0,"through":1,"rows":[row(g)]}}}),
+        ] {
+            let answer = r.sent("output", node::A, &r.table, &body);
+            assert!(answer.starts_with(wanted), "{g} {body}: {answer}");
+        }
+        let answer = r.sent("output", node::A, &r.table, &json!({"compare":[[id,file,g,1]]}));
+        match g {
+            0 => assert!(answer.starts_with(wanted), "{answer}"),
+            _ => assert_eq!(answer.contains("401"), g > had, "{g}: {answer}"),
+        }
+    }
+}
+
 #[test]
 fn kept_refusal_tells_only_the_sender_once() {
     let r = Rig::new();
@@ -408,7 +441,7 @@ fn pause_lifted_before_settling_still_leaves_the_post_unanswered() {
     let lift = lifted.clone();
     r.server.gates.command_test.set(Box::new(move |_, stage, _| {
         if stage == "handled" {
-            lift.get_or_init(|| projects::remove_machine(b, &user, &me, &other));
+            lift.get_or_init(|| crate::agents::remove_machine(b, &user, &me, &other));
         }
     })).ok().unwrap();
     let h = r.head(1);

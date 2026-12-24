@@ -1,7 +1,8 @@
 // A machine's card opened (page.md 6.2): its harnesses; its load (R20), read when the card opens
 // and every 15 s while it is open and the page visible; its processes (R19),
 // read on open, on connection changes and by "read again", never polled; its output files (R13). Load, processes
-// and files are read from that machine. A refusal replaces the readings with its reason
+// and files are read from that machine; a removed one is read no more, and its card says which
+// processes it was asked to end and never answered for. A refusal replaces the readings with its reason
 // and "try again".
 import { visible } from '@/content/visible'
 import { Button } from '@/ui/primitives/button'
@@ -17,7 +18,7 @@ import { shortTime } from '../agents/line'
 import { ActDialog } from '../projects/forms'
 import { AddHarness } from './AddHarness'
 import { Load } from './Load'
-import { MachineProcesses } from './Processes'
+import { MachineProcesses, Unanswered } from './Processes'
 import { useMachinesText } from './text'
 
 /** How often an open card's load is read ([two-way], page.md 6.2). */
@@ -27,10 +28,14 @@ export function Card({ machine: m }: { machine: Machine }) {
   return (
     <div key={m.id} className="flex flex-col gap-4 border-t border-line px-3 py-3" data-card={m.id}>
       <Harnesses machine={m} />
-      <Fragment key={String(m.connected)}>
-        <LoadPart machine={m.id} />
-        <MachineProcesses machine={m.id} />
-      </Fragment>
+      {m.state === 'removed' ? (
+        <Unanswered sweeps={m.unanswered ?? []} />
+      ) : (
+        <Fragment key={String(m.connected)}>
+          <LoadPart machine={m.id} />
+          <MachineProcesses machine={m.id} />
+        </Fragment>
+      )}
     </div>
   )
 }

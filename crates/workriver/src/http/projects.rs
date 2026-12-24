@@ -24,7 +24,6 @@ use super::wire::work::Intent;
 use super::wire::{self, Items, id};
 use crate::agents;
 use crate::ids::{MachineId, ProjectId, RepositoryId};
-use crate::access::Role;
 use crate::projects::{self, Model, NewProject, ProjectEdit, Source};
 use crate::views;
 use crate::work::{self, Phase};
@@ -427,21 +426,12 @@ async fn archive(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Str
 }
 
 /// W6 `project start-again`: when the project's manager on this machine is closed or stopped,
-/// or there is none. Read from `agents`' list of live agents as the caller (R12), in the
-/// write's unit.
+/// or there is none, and its machine was not removed: read in the write's unit.
 async fn start_again(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<Receipt<ProjectNow>> {
     let id = project_id(&id)?;
     blocking(move || {
         let (b, me) = (e.parts.b, e.parts.me);
-        let caller = &called.caller;
-        let ended = |v: &<crate::store::Sqlite as Backend>::View<'_>| -> Result<bool, Fault> {
-            let live = agents::list_agents(b, v, caller, &id, None, false).map_err(|e| match e {
-                crate::access::Error::Fault(f) => f,
-                other => Fault::new(workriver_unit::FaultKind::Refused, other.to_string()),
-            })?;
-            Ok(!live.iter().any(|a| a.role() == Role::Manager && !agents::manager_ended(a, me)))
-        };
-        let tried = projects::start_manager_again(b, caller, &id, ended)?;
+        let tried = projects::start_manager_again(b, &called.caller, &id, |v| agents::manager_startable(b, v, me, &id))?;
         let read = project_now(&e, &called, &id).map(|out| ProjectNow { start_try: Some(tried), ..out });
         receipt(Written::of("project", id.as_str()).and("start_try", tried), read)
     })
@@ -572,10 +562,11 @@ async fn add_machine(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> A
 }
 
 /// W7 `machine remove`.
-async fn remove_machine(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<Receipt<MachineNow>> {
+async fn remove_machine(State(e): State<Arc<Entry>>, called: Called, link: Option<axum::Extension<Arc<Server>>>, Path(id): Path<String>) -> Answer<Receipt<MachineNow>> {
     let id = machine_id(&id)?;
     blocking(move || {
-        projects::remove_machine(e.parts.b, &called.caller, e.parts.me, &id)?;
+        agents::remove_machine(e.parts.b, &called.caller, e.parts.me, &id)?;
+        if let Some(link) = link { link.removed(&id) }
         machine_now(&e, &called, &id)
     })
     .await

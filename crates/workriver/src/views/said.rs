@@ -57,6 +57,8 @@ pub enum Beside {
     Unusable { reason: String, since: SystemTime },
     /// A waiting message's place among its agent's waiting messages, from 1.
     Place(u32),
+    /// The machine of its agent was removed, by its name: nothing more is heard of it.
+    MachineRemoved(String),
 }
 
 /// "Take back" on the user's own message (7.1; decision 111, 173).
@@ -92,11 +94,14 @@ pub struct Said {
 /// message's, `Line::place`) and its agent's row, read in one view; `own` when the message is
 /// the reader's (the user's) own, the one that may be taken back, and `void` when its
 /// take-back was asked. A waiting message with no place is a fault: the row and the line
-/// were read in one view.
-pub fn said(t: &Timed, place: Option<u32>, agent: &Agent, own: bool, void: bool) -> Result<Said, Fault> {
+/// were read in one view. `removed` is the name of the agent's machine when its removal closed
+/// the agent (`agents::closed_by_removal`).
+pub fn said(t: &Timed, place: Option<u32>, agent: &Agent, removed: Option<String>, own: bool, void: bool) -> Result<Said, Fault> {
     let d = &t.row;
     // The agent's state when it is not running (5.3): a role never started has none.
-    let not_running = (!agent.state.running()).then_some(Beside::Agent { state: agent.state, started: agent.generation > 0 });
+    let state = || Beside::Agent { state: agent.state, started: agent.generation > 0 };
+    let removed = removed.map(Beside::MachineRemoved);
+    let not_running = removed.clone().or_else(|| (!agent.state.running()).then(state));
     let unusable = agent.unusable_reason.clone().zip(agent.unusable_since).map(|(reason, since)| Beside::Unusable { reason, since });
     let take_back = take_back(d, own, void);
     let (word, beside, since) = match d.state {
@@ -112,7 +117,7 @@ pub fn said(t: &Timed, place: Option<u32>, agent: &Agent, own: bool, void: bool)
         // (page.md section 9, decided by the user 2026-12-09).
         State::Begun => (word(d), not_running.or(unusable), t.begun_at.clone()),
         State::Effect | State::NotDone => (word(d), None, None),
-        State::Unknown => (word(d), Some(Beside::Agent { state: agent.state, started: agent.generation > 0 }), t.begun_at.clone()),
+        State::Unknown => (word(d), Some(removed.unwrap_or_else(state)), t.begun_at.clone()),
         State::TakenBack => (word(d), None, None),
     };
     Ok(Said { kind: d.kind, agent: d.agent.clone(), word, reason: d.reason.clone(), beside, since, take_back })
@@ -158,9 +163,11 @@ pub fn gate_answer(a: &GateAnswer) -> Word {
 }
 
 /// A sweep's words (section 9): `accepted`, in progress, until the machine's report confirms
-/// it; then it took effect, per process as the report says.
-pub fn sweep(s: &Sweep) -> Word {
+/// it; then it took effect, per process as the report says. A machine that was `removed`
+/// reports no more.
+pub fn sweep(s: &Sweep, removed: bool) -> Word {
     match s.report {
+        None if removed => Word::CannotBeConfirmed,
         None => Word::InProgress,
         Some(_) => Word::TookEffect,
     }
@@ -212,18 +219,18 @@ mod tests {
         let mut a = agent(AgentState::Idle, 1);
         let first = row(&a, Kind::Message, 1000, 1, State::Waiting, None);
         let second = row(&a, Kind::Message, 1000, 2, State::Waiting, None);
-        let s = said(&second, Some(2), &a, true, false).unwrap();
+        let s = said(&second, Some(2), &a, None, true, false).unwrap();
         assert_eq!((s.word, s.beside, s.since.as_deref(), s.take_back), (Word::NotDelivered, Some(Beside::Place(2)), Some("c2"), Some(TakeBack::Offered)));
-        assert_eq!(said(&second, Some(2), &a, true, true).unwrap().take_back, Some(TakeBack::Asked));
-        assert_eq!(said(&second, Some(2), &a, false, false).unwrap().take_back, None, "not the reader's own");
+        assert_eq!(said(&second, Some(2), &a, None, true, true).unwrap().take_back, Some(TakeBack::Asked));
+        assert_eq!(said(&second, Some(2), &a, None, false, false).unwrap().take_back, None, "not the reader's own");
         let since = UNIX_EPOCH + Duration::from_secs(7);
         (a.unusable_reason, a.unusable_since) = (Some("sign_in".into()), Some(since));
-        assert_eq!(said(&first, Some(1), &a, true, false).unwrap().beside, Some(Beside::Unusable { reason: "sign_in".into(), since }));
+        assert_eq!(said(&first, Some(1), &a, None, true, false).unwrap().beside, Some(Beside::Unusable { reason: "sign_in".into(), since }));
         a.state = AgentState::Stopped;
-        assert_eq!(said(&first, Some(1), &a, true, false).unwrap().beside, Some(Beside::Agent { state: AgentState::Stopped, started: true }));
+        assert_eq!(said(&first, Some(1), &a, None, true, false).unwrap().beside, Some(Beside::Agent { state: AgentState::Stopped, started: true }));
         let never = agent(AgentState::Stopped, 0);
         let r = row(&never, Kind::Message, 1000, 3, State::Waiting, None);
-        assert_eq!(said(&r, Some(1), &never, true, false).unwrap().beside, Some(Beside::Agent { state: AgentState::Stopped, started: false }));
+        assert_eq!(said(&r, Some(1), &never, None, true, false).unwrap().beside, Some(Beside::Agent { state: AgentState::Stopped, started: false }));
     }
 
     #[test]
@@ -231,15 +238,15 @@ mod tests {
         let mut a = agent(AgentState::Working, 1);
         let held = row(&a, Kind::Message, 1000, 1, State::Begun, None);
         let next = row(&a, Kind::Message, 1000, 2, State::Waiting, None);
-        let s = said(&held, None, &a, true, false).unwrap();
+        let s = said(&held, None, &a, None, true, false).unwrap();
         assert_eq!((s.word, s.beside.clone(), s.since.as_deref(), s.take_back), (Word::InProgress, None, Some("b1"), None));
-        assert_eq!(said(&next, Some(1), &a, true, false).unwrap().beside, Some(Beside::Place(1)), "behind the one held");
+        assert_eq!(said(&next, Some(1), &a, None, true, false).unwrap().beside, Some(Beside::Place(1)), "behind the one held");
         // Its harness cannot be used: said beside the state last stated (page.md section 9).
         let since = UNIX_EPOCH + Duration::from_secs(60);
         (a.unusable_reason, a.unusable_since) = (Some("quota".into()), Some(since));
-        assert_eq!(said(&held, None, &a, true, false).unwrap(), Said { beside: Some(Beside::Unusable { reason: "quota".into(), since }), ..s.clone() });
+        assert_eq!(said(&held, None, &a, None, true, false).unwrap(), Said { beside: Some(Beside::Unusable { reason: "quota".into(), since }), ..s.clone() });
         a.state = AgentState::Lost;
-        assert_eq!(said(&held, None, &a, true, false).unwrap().beside, Some(Beside::Agent { state: AgentState::Lost, started: true }), "its state first");
+        assert_eq!(said(&held, None, &a, None, true, false).unwrap().beside, Some(Beside::Agent { state: AgentState::Lost, started: true }), "its state first");
     }
 
     #[test]
@@ -247,7 +254,7 @@ mod tests {
         let a = agent(AgentState::Working, 1);
         for kind in [Kind::Stop, Kind::Answer, Kind::Close] {
             let r = row(&a, kind, 200, 1, State::Waiting, None);
-            let s = said(&r, None, &a, false, false).unwrap();
+            let s = said(&r, None, &a, None, false, false).unwrap();
             assert_eq!((s.kind, s.word, s.beside, s.take_back), (kind, Word::NotDelivered, None, None), "{kind:?}");
         }
     }
@@ -266,17 +273,17 @@ mod tests {
         ];
         for (state, why, word) in cases {
             let r = row(&a, Kind::Message, 1000, 1, state, why);
-            let s = said(&r, None, &a, true, true).unwrap();
+            let s = said(&r, None, &a, None, true, true).unwrap();
             assert_eq!((s.word, s.reason.as_deref(), s.since), (word, why, None), "{state:?}");
             let late = if state == State::TakenBack { None } else { Some(TakeBack::TooLate) };
             assert_eq!(s.take_back, late, "{state:?}");
-            assert_eq!(said(&r, None, &a, true, false).unwrap().take_back, None, "{state:?}: nothing asked, nothing offered");
+            assert_eq!(said(&r, None, &a, None, true, false).unwrap().take_back, None, "{state:?}: nothing asked, nothing offered");
         }
         // Cannot be confirmed: the agent's present state beside it, and where to look, its
         // output since the row was begun.
         let mut r = row(&a, Kind::Message, 1000, 1, State::Unknown, None);
         r.begun_at = Some("b1".into());
-        let unknown = said(&r, None, &a, false, false).unwrap();
+        let unknown = said(&r, None, &a, None, false, false).unwrap();
         assert_eq!((unknown.beside, unknown.agent, unknown.since.as_deref()), (Some(Beside::Agent { state: AgentState::Idle, started: true }), a.id.clone(), Some("b1")));
     }
 
@@ -291,15 +298,15 @@ mod tests {
             assert_eq!(gate_answer(&answer(Err(r))), Word::DidNotTakeEffect, "not_accepted: {r:?}");
         }
         let mut s = Sweep { id: InputId::new(), machine: MachineId::parse("0193a000-0000-7000-8000-0000000000aa").unwrap(), processes: Vec::new(), report: None };
-        assert_eq!(sweep(&s), Word::InProgress, "accepted");
+        assert_eq!(sweep(&s, false), Word::InProgress, "accepted");
         s.report = Some(CloseOutcome::default());
-        assert_eq!(sweep(&s), Word::TookEffect, "confirmed");
+        assert_eq!(sweep(&s, false), Word::TookEffect, "confirmed");
     }
 
     #[test]
     fn a_waiting_message_with_no_place_is_a_fault() {
         let a = agent(AgentState::Idle, 1);
         let r = row(&a, Kind::Message, 1000, 1, State::Waiting, None);
-        assert!(said(&r, None, &a, false, false).is_err());
+        assert!(said(&r, None, &a, None, false, false).is_err());
     }
 }

@@ -71,10 +71,11 @@ pub struct Sweep {
     pub word: said::Word,
 }
 
-impl From<&inputs::Sweep> for Sweep {
-    fn from(s: &inputs::Sweep) -> Sweep {
+impl Sweep {
+    /// `removed`: its machine was.
+    pub fn of(s: &inputs::Sweep, removed: bool) -> Sweep {
         let progress = if s.report.is_some() { SweepProgress::Confirmed } else { SweepProgress::Accepted };
-        Sweep { id: s.id.clone(), machine: s.machine.to_string(), processes: s.processes.iter().map(Listed::form).collect(), progress, report: s.report.clone(), word: said::sweep(s) }
+        Sweep { id: s.id.clone(), machine: s.machine.to_string(), processes: s.processes.iter().map(Listed::form).collect(), progress, report: s.report.clone(), word: said::sweep(s, removed) }
     }
 }
 
@@ -113,7 +114,7 @@ impl From<&inputs::InputView> for Input {
                 }
             }
             inputs::InputView::Gate(g) => Input::GateAnswer { gate_answer: g.into() },
-            inputs::InputView::Sweep(s) => Input::Sweep { sweep: s.into() },
+            inputs::InputView::Sweep(s, removed) => Input::Sweep { sweep: Sweep::of(s, *removed) },
         }
     }
 }

@@ -423,7 +423,7 @@ fn remove_one_harness() {
     let brief = ok(get(s.port, "/api/brief", &fx.manager));
     assert!(!brief["harnesses"]["items"].as_array().unwrap().iter().any(|h| h["machine"] == B && h["harness"] == "codex"));
     ok(post(s.port, &format!("/api/machines/{B}/remove"), &user, &json!({})));
-    assert_eq!(post(s.port, &remove(B, "claude"), &user, &json!({})).code(), "projects.machine_not_registered");
+    assert_eq!(post(s.port, &remove(B, "claude"), &user, &json!({})).code(), "projects.machine_removed");
     assert_eq!(list(&s, &user, B), json!([far[0]]));
 }
 

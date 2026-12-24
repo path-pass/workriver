@@ -70,7 +70,7 @@ async fn sweep(State(e): State<Arc<Entry>>, called: Called, Path(machine): Path<
         .map_err(|why| Refusal::invalid("http.bad_entry", format!("an entry is not as the list gave it: {why}")))?;
     blocking(move || {
         let row = inputs::sweep(e.parts.b, &called.caller, &machine, processes)?;
-        Ok(axum::Json(SweepNow { sweep: (&row).into() }))
+        Ok(axum::Json(SweepNow { sweep: Sweep::of(&row, false) }))
     })
     .await
 }

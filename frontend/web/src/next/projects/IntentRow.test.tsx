@@ -6,13 +6,13 @@ import '@/i18n'
 import '@/i18n/next'
 import { Live } from '../api/live'
 import { LiveContext } from '../api/useLive'
-import type { IntentLine } from '../api/wire'
+import type { Agent, IntentLine } from '../api/wire'
 import { IntentRow, SizeMark } from './IntentRow'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const picked = vi.hoisted(() => ({ refuse: (() => {}) as (e: Error) => void }))
-vi.mock('./sources', () => ({ pickedIntent: () => new Promise((_, no) => (picked.refuse = no)) }))
+const picked = vi.hoisted(() => ({ refuse: (() => {}) as (e: Error) => void, give: (() => {}) as (a: unknown) => void }))
+vi.mock('./sources', () => ({ pickedIntent: () => new Promise((yes, no) => ((picked.give = yes), (picked.refuse = no))) }))
 
 describe("an intent's size after its title (page.md 4, decision 130)", () => {
   it('size_is_carried_and_shown: the letter, quiet, in mono, no box and no colour', () => {
@@ -48,5 +48,22 @@ describe("the picked row's menu, open while the row's read is refused", () => {
     expect(button('Actions of i13')).toBeUndefined()
     act(() => root.unmount())
     host.remove()
+  })
+})
+
+describe("the picked row, its team's machine removed", () => {
+  it('says the way out where "start again" would be, and nothing on an ordinary close', async () => {
+    const intent = { id: 'i', no: 13, project: 'p', title: 'Speed up', goal: 'g', brief: null, size: null, state: 'delegated', machine: 'n', needs: 0, lead: { harness: 'codex', model: null }, acts: ['edit'], shown: { word: 'teamlead_closed', by: { kind: 'user' } } } as unknown as IntentLine
+    const lead = { id: 'l', role: 'teamlead', name: 'lead', state: 'closed', start_again: false, situation: { row: 'closed', by: { kind: 'user' } } } as unknown as Agent
+    for (const [removed_machine, wanted] of [[null, null], ['north', 'north was removed. Supersede this intent and delegate its successor. Work that hasn’t been pushed stays on north.']] as const) {
+      const host = document.body.appendChild(document.createElement('div'))
+      const root = createRoot(host)
+      await act(async () => root.render(<LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}><IntentRow intent={intent} machine={undefined} machines={[]} here="m" picked /></LiveContext.Provider>))
+      await act(async () => picked.give({ ...lead, removed_machine }))
+      expect(host.querySelector('[data-act="start_again"]')).toBeNull()
+      expect(host.querySelector('[data-note]')?.textContent ?? null).toBe(wanted)
+      act(() => root.unmount())
+      host.remove()
+    }
   })
 })

@@ -4,11 +4,12 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json, Router, body::{Body, to_bytes}, extract::{MatchedPath, Path, Request, State},
     http::{Method, StatusCode as S, Uri, header}, routing::{get,post}};
 use serde_json::Value;
-use crate::{access::Secret, machine::Machine, store::machine::Command};
+use crate::{access::Secret, machine::{Machine, command::Unkept}, store::machine::Command};
 
 pub(super) fn agent(m: Arc<Machine>) -> Router {
     let reads = super::queries().fold(Router::new(), |r,(path,_)| r.route(path,get(query)));
     super::operations().fold(reads, |r,(path,_)| r.route(path,post(keep)))
+        .route_layer(axum::middleware::map_request_with_state(m.clone(),still_here))
         .route("/api/kept",get(numbers))
         .route("/api/kept/{seq}",get(kept))
         .route_layer(axum::middleware::map_request(checked))
@@ -29,6 +30,16 @@ async fn checked(mut req: Request) -> Result<Request,S> {
     }
     req.extensions_mut().insert(token);
     Ok(req)
+}
+
+/// What was kept before can still be read. Nothing more is kept or asked.
+async fn still_here(State(m): State<Arc<Machine>>, req: Request) -> Result<Request,super::answer::Refusal> {
+    if m.is_removed() { return Err(gone()) }
+    Ok(req)
+}
+
+fn gone() -> super::answer::Refusal {
+    super::answer::Refusal::new(S::GONE,"invalid","projects.machine_removed",crate::projects::REMOVED)
 }
 
 fn storage(error: String) -> S { tracing::warn!(%error, "cannot access the local command record"); S::SERVICE_UNAVAILABLE }
@@ -52,7 +63,7 @@ async fn kept(State(m): State<Arc<Machine>>, Path(seq): Path<i64>, Extension(tok
     }).await.map_err(|_| S::INTERNAL_SERVER_ERROR)?
 }
 
-async fn keep(State(m): State<Arc<Machine>>, route: MatchedPath, Extension(token): Extension<Secret>, req: Request) -> Result<Json<Value>,S> {
+async fn keep(State(m): State<Arc<Machine>>, route: MatchedPath, Extension(token): Extension<Secret>, req: Request) -> axum::response::Result<Json<Value>> {
     m.sidecars.sender(&token, |_,_| ()).ok_or(S::UNAUTHORIZED)?;
     let (head,body) = req.into_parts();
     let path = head.uri.path().to_owned();
@@ -62,7 +73,7 @@ async fn keep(State(m): State<Arc<Machine>>, route: MatchedPath, Extension(token
     }
     let mut media = head.headers.get_all(header::CONTENT_TYPE).iter();
     let content_type = media.next().map(|v| v.to_str().map(str::to_owned)).transpose().map_err(|_| S::BAD_REQUEST)?;
-    if media.next().is_some() { return Err(S::BAD_REQUEST) }
+    if media.next().is_some() { return Err(S::BAD_REQUEST.into()) }
     let (max,within) = super::answer::command_budget(&path);
     let bytes = tokio::time::timeout(within,to_bytes(body,max)).await.map_err(|_| S::REQUEST_TIMEOUT)?
         .map_err(|_| S::PAYLOAD_TOO_LARGE)?;
@@ -75,7 +86,10 @@ async fn keep(State(m): State<Arc<Machine>>, route: MatchedPath, Extension(token
         m.sidecars.sender(&token, |a,g| m.keep(&Command {
             agent:a.clone(), generation:g, operation:route.as_str().to_owned(), method:"POST".into(),
             path, content_type, filenames, body:bytes.to_vec(),
-        })).ok_or(S::UNAUTHORIZED)?.map_err(storage)
+        })).ok_or(S::UNAUTHORIZED.into_response())?.map_err(|e| match e {
+            Unkept::Removed => gone().into_response(),
+            Unkept::Storage(why) => storage(why).into_response(),
+        })
     }).await.map_err(|_| S::INTERNAL_SERVER_ERROR)??;
     Ok(Json(receipt.answer().await))
 }

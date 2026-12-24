@@ -160,7 +160,7 @@ fn w5_archives_an_open_project_once() {
 #[test]
 fn w6_starts_the_manager_again_only_when_it_is_closed_or_stopped() {
     let w = world();
-    let ended = |yes: bool| move |_: &<workriver::store::Sqlite as workriver_unit::Backend>::View<'_>| Ok::<_, Fault>(yes);
+    let ended = |yes: bool| move |_: &<workriver::store::Sqlite as workriver_unit::Backend>::View<'_>| Ok::<_, Error>(yes);
     invalid(projects::start_manager_again(w.n.b, &w.user, &w.project, ended(false)), "neither closed nor stopped");
     // What the user closed the manager cannot start again (README 9.1 item 25).
     for p in w.others() {
@@ -215,7 +215,7 @@ fn w3_a_local_path_is_absolute_and_on_a_registered_machine() {
     projects::add_machine(w.n.b, &w.user, &mid(B), "b").unwrap();
     invalid(add(Source::Local { path: "src/lib".into(), machine: mid(B) }), "absolute");
     invalid(add(remote(" ")), "URL");
-    projects::remove_machine(w.n.b, &w.user, &w.n.me, &mid(B)).unwrap();
+    workriver::agents::remove_machine(w.n.b, &w.user, &w.n.me, &mid(B)).unwrap();
     invalid(add(Source::Local { path: "/src/lib".into(), machine: mid(B) }), "not registered");
 }
 
@@ -277,10 +277,10 @@ fn w7_machines_are_registered_and_removed_and_an_id_is_never_used_again() {
     invalid(projects::add_machine(w.n.b, &w.user, &mid(B), "b"), "registered already");
     invalid(projects::add_machine(w.n.b, &w.user, &mid(C), ""), "name");
     for p in w.others() {
-        not_allowed(projects::remove_machine(w.n.b, &p, &w.n.me, &mid(B)));
+        not_allowed(workriver::agents::remove_machine(w.n.b, &p, &w.n.me, &mid(B)));
     }
-    projects::remove_machine(w.n.b, &w.user, &w.n.me, &mid(B)).unwrap();
-    invalid(projects::remove_machine(w.n.b, &w.user, &w.n.me, &mid(B)), "removed");
+    workriver::agents::remove_machine(w.n.b, &w.user, &w.n.me, &mid(B)).unwrap();
+    invalid(workriver::agents::remove_machine(w.n.b, &w.user, &w.n.me, &mid(B)), "removed");
     // services.md 6.5: a machine joined again is a new machine, with a new id.
     invalid(projects::add_machine(w.n.b, &w.user, &mid(B), "b again"), "registered already");
     let m = rd::machines(&w.n, &w.user).unwrap();
@@ -294,7 +294,7 @@ fn w7_this_machine_s_own_row_is_not_removed() {
     let w = world();
     let me = w.n.me.clone();
     projects::add_machine(w.n.b, &w.user, &me, "here").unwrap();
-    let e = projects::remove_machine(w.n.b, &w.user, &me, &me).unwrap_err();
+    let e = workriver::agents::remove_machine(w.n.b, &w.user, &me, &me).unwrap_err();
     assert_eq!(e.code(), "projects.machine_here", "{e:?}");
     assert_eq!(rd::machines(&w.n, &w.user).unwrap().iter().find(|m| m.id == me).map(|m| m.state), Some(MachineState::Active));
 }

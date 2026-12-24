@@ -21,6 +21,7 @@ const ja: OneForm<typeof en> = {
     closedByLead: 'チームリードが終了',
     closedBy: '{{who}} が終了',
     closedByWorkriver: 'workriver が終了',
+    machineRemoved: 'マシンが削除されました',
     starting: '起動中',
     unanswered: 'サイドカーが応答しません',
     harnessRuns: 'サイドカーがなくなりました。ハーネスのプロセスはまだ動いています',
@@ -36,6 +37,8 @@ const ja: OneForm<typeof en> = {
   note: {
     staysClosed: '終了したままになります',
     leadCanResume: 'チームリードが再開するか置き換えられます',
+    managerRemoved: '{{machine}} は削除されました。プロジェクト設定で別のマシンを選び、マネージャーをもう一度起動してください。プッシュしていない作業は {{machine}} に残っています。',
+    teamleadRemoved: '{{machine}} は削除されました。この intent を新しい intent に置き換え、それを委任してください。プッシュしていない作業は {{machine}} に残っています。',
   },
   beside: {
     older: 'このエージェントのファイルは、そこから保存した記録より古くなっています',
@@ -114,7 +117,7 @@ const ja: OneForm<typeof en> = {
     endSubmit: '終了する',
     incomplete: 'この一覧は完全ではありません：調べたものの一部が読めませんでした。',
     listed: { generation: '今回の実行', leftover: '前の実行の残り', harness_left: 'harness の残り' },
-    word: { in_progress: '進行中', ended: '終了済み', alive: 'まだ実行中', unverifiable: '確認できません：信号は送っていません' },
+    word: { machine_removed: 'マシンが削除されたため、これらのプロセスが終了したかどうか確認できません。', in_progress: '進行中', ended: '終了済み', alive: 'まだ実行中', unverifiable: '確認できません：信号は送っていません' },
   },
   out: {
     noTask: 'タスクなし',

@@ -319,6 +319,55 @@ fn an_order_error_leaves_output_running_but_waits_for_a_new_link() {
     sender.abort();
 }
 
+/// Whichever entry says 410, the machine is told once and for all of it. A cut and a 401 say
+/// nothing of a removal, and a report then waits on.
+#[test]
+fn any_410_tells_the_machine_and_ends_every_report() {
+    use crate::{link::wire::Outcome, agents::Killed, machine::command::Unkept};
+    for entry in ["outcome","command","output"] {
+        let (r,mut m) = pair();
+        let relay = intercept(&mut m);
+        let a = start(&r,&m,1);
+        let agent = a.1.agent.clone();
+        let report = |generation| {
+            let (m,table,agent) = (m.clone(),r.table.clone(),agent.clone());
+            r.rt.spawn(async move { m.report(&table,Outcome::End { agent,generation,result:Killed::NoChild,not_started:false }).await })
+        };
+        let waits = report(7);
+        let mut first = Exchange::take(&relay);
+        write!(first.0,"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n").unwrap();
+        drop(first);
+        drop(Exchange::take(&relay));
+        assert!(!m.is_removed() && !waits.is_finished(),"{entry}");
+
+        let (_up,sender) = if entry == "outcome" { (None,report(8)) } else {
+            if entry == "command" { m.keep(&row(&r)).unwrap(); } else {
+                let path = m.sidecars.dir(&agent).join("output.sqlite");
+                workriver_sidecar::file::Writer::open(&path,1).unwrap();
+                rusqlite::Connection::open(path).unwrap().execute(
+                    "INSERT INTO event(generation,turn,kind,at,body) VALUES(1,2,'delta','then','{}')",[]).unwrap();
+            }
+            (Some(m.connected()),walk(&r,&m))
+        };
+        loop {
+            let mut x = Exchange::take(&relay);
+            // The first report keeps trying: it is cut each time.
+            if String::from_utf8_lossy(&x.2).contains(r#""generation":7"#) { continue }
+            assert!(x.1.starts_with(&format!("POST /api/v1/{entry} ")),"{}",x.1);
+            write!(x.0,"HTTP/1.1 410 Gone\r\nContent-Length: 4\r\n\r\ngone").unwrap();
+            break
+        }
+        r.rt.block_on(async {
+            tokio::time::timeout(crate::link::SILENCE,m.gone()).await.unwrap_or_else(|_| panic!("{entry}: not told"));
+            tokio::time::timeout(crate::link::SILENCE,waits).await.unwrap_or_else(|_| panic!("{entry}: a report waits on")).unwrap();
+        });
+        assert!(matches!(m.keep(&row(&r)),Err(Unkept::Removed)),"{entry}");
+        assert_eq!(m.sidecars.record().unwrap().pending().unwrap().is_some(),entry == "command");
+        assert!(m.blocked().is_none(),"{entry}");
+        sender.abort();
+    }
+}
+
 type SidecarSocket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 fn connect_sidecar(r: &Rig, relay: &UnixListener, child: &Child) -> (SidecarSocket,crate::agents::Conn,tokio::sync::oneshot::Sender<()>) {

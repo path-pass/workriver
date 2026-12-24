@@ -181,6 +181,11 @@ impl Client {
                 at("opening");
             }
             let lived = match open().await {
+                Err(e) if removed(&e) => {
+                    if let Some(m) = machine { m.was_removed(); }
+                    // What was kept here can still be read: the service stays up.
+                    return std::future::pending().await
+                }
                 Err(e) => {
                     tracing::warn!(error = %e, "cannot open the machine link");
                     Duration::ZERO
@@ -205,6 +210,12 @@ impl Client {
     }
 }
 
+/// Only the data service's own answer says so. A cut, or a refusal after the upgrade, does not.
+fn removed(e: &anyhow::Error) -> bool {
+    use tokio_tungstenite::tungstenite::Error;
+    matches!(e.downcast_ref(), Some(Error::Http(r)) if r.status() == StatusCode::GONE)
+}
+
 async fn response(stream: &mut (impl tokio::io::AsyncRead + Unpin), most: usize, idle: Option<Duration>) -> anyhow::Result<(u16, Vec<u8>)> {
     let mut reader = crate::http::response::Reader::default();
     let mut buf = [0; 4096];
@@ -227,6 +238,7 @@ fn confirmation((status, body): (u16, Vec<u8>)) -> StatusCode {
     match (status, body.as_slice()) {
         (200, bytes) if bytes == wire::CONFIRMED.as_bytes() => StatusCode::OK,
         (401, b"") => StatusCode::UNAUTHORIZED,
+        (410, _) => StatusCode::GONE,
         _ => StatusCode::SERVICE_UNAVAILABLE,
     }
 }
@@ -340,20 +352,23 @@ fn json_post(resource: &str, machine: &MachineId, table: &str, bytes: usize) -> 
              x-workriver-machine: {machine}\r\nx-workriver-command-table: {table}\r\n\r\n")
 }
 
-/// A lost confirmation does not change the order's id or its result.
-pub(crate) async fn report(path: &Path, machine: &MachineId, table: &str, outcome: wire::Outcome) {
+/// A lost confirmation does not change the order's id or its result. OK, or GONE: a removed
+/// machine gets no confirmation.
+pub(crate) async fn report(path: &Path, machine: &MachineId, table: &str, outcome: wire::Outcome) -> StatusCode {
     let body = serde_json::to_vec(&outcome).expect("an order result encodes");
     let request = json_post("outcome", machine, table, body.len());
     until_confirmed(path, &request, &body).await
 }
 
-async fn until_confirmed(path: &Path, request: &str, body: &[u8]) {
+async fn until_confirmed(path: &Path, request: &str, body: &[u8]) -> StatusCode {
     until_confirmed_with(|| post(path, request, body)).await
 }
 
-pub(super) async fn until_confirmed_with<F: Future<Output = StatusCode>>(post: impl Fn() -> F) {
+pub(super) async fn until_confirmed_with<F: Future<Output = StatusCode>>(post: impl Fn() -> F) -> StatusCode {
     let mut retry = backoff();
-    while post().await != StatusCode::OK {
+    loop {
+        let status = post().await;
+        if matches!(status, StatusCode::OK | StatusCode::GONE) { return status }
         time::sleep(retry.after(Duration::ZERO)).await;
     }
 }
@@ -362,6 +377,10 @@ pub(super) async fn until_confirmed_with<F: Future<Output = StatusCode>>(post: i
 #[error("{0}")]
 pub(crate) struct OrderError(String);
 
+#[derive(Debug, thiserror::Error)]
+#[error("this machine was removed")]
+pub(crate) struct Removed;
+
 /// A saved command answer can include a list of finding ids (machines.md 3.4).
 pub(crate) const COMMAND_ANSWER_MOST: usize = 4 * BODY_MOST;
 
@@ -369,6 +388,7 @@ pub(super) async fn command_answer(stream: &mut (impl tokio::io::AsyncRead + Unp
     seq: i64, mark: &str) -> anyhow::Result<serde_json::Value> {
     let (status, body) = response(stream, COMMAND_ANSWER_MOST, Some(POST_BUDGET.1)).await?;
     if status == 409 { return Err(OrderError(String::from_utf8_lossy(&body).into_owned()).into()) }
+    if status == 410 { return Err(Removed.into()) }
     anyhow::ensure!(status == 200, "command returned {status}");
     let value: serde_json::Value = serde_json::from_slice(&body)?;
     anyhow::ensure!(value["seq"] == seq && value["mark"] == mark, "answer to another command");

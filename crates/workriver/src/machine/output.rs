@@ -375,6 +375,7 @@ impl Machine {
                     if free { walk.finishing.insert(start.clone()); }
                     let error = match &e {
                         OutputError::Refused(reason) => OutputError::Refused(reason.clone()),
+                        OutputError::Removed => OutputError::Removed,
                         _ => OutputError::Unavailable(anyhow::anyhow!("{e}")),
                     };
                     self.output_error(table,walk,start,live,error).await;
@@ -459,6 +460,10 @@ impl Machine {
                 walk.retries.insert(start, (at, wait));
             }
             OutputError::Refused(_) => { walk.stopped.insert(start); }
+            OutputError::Removed => {
+                self.was_removed();
+                walk.stopped.insert(start);
+            }
             OutputError::Source(..) => {}
         }
     }
