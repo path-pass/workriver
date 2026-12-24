@@ -267,6 +267,9 @@ are listed (decision 101).
     carries no needs-you number: a machine cut off and a sign-in expired belong to no
     project, and are said by these words and by their rows in "needs you" (7.2).
     A cut is counted here at once; "needs you" waits its two minutes and for work (7.2).
+    The row has one height and its labels one place, whatever it says and in whatever font:
+    the words take the room that is left and are cut there with "…"; hover or focus on
+    "机器" shows them whole, and a screen reader has them whole.
   - **"设置"** (theme, language, sound), at the row's right end.
   Picked (the machines open in the middle), "机器" is drawn as a picked row is.
 
