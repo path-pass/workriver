@@ -1,8 +1,9 @@
 // The left column's footer, on both levels (page.md 4): one row, "machines" (its trouble said
 // in words, in orange: how many are cut off, or have a harness whose sign-in expired; kinds that
-// differ, how many machines in all) and "settings" at its right end. One never connected is no
-// trouble: said quietly, and only when there is none. The row has one height and its labels one
-// place: the words take the room left and are cut there, whole on hover and on focus.
+// differ, how many machines in all) and "settings", an icon, at its right end. One never connected is no
+// trouble: said quietly, and only when there is none. The row has one height and its buttons
+// one place: the words take the room left and are cut there, after their number, whole on hover and
+// on focus.
 import { Monitor, SlidersHorizontal } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Tip } from '@/ui/Tip'
@@ -39,10 +40,11 @@ export function Footer({ machinesOpen, openMachines, openSettings, counts }: { m
           )}
         </button>
       </Tip>
-      <button type="button" className="row ml-auto flex h-7 flex-none items-center gap-1 rounded-sm px-1.5 text-xs text-rail-ink-2 hover:text-rail-ink" onClick={openSettings}>
-        <SlidersHorizontal aria-hidden size={15} strokeWidth={1.4} />
-        {t('footer.settings')}
-      </button>
+      <Tip text={t('footer.settings')}>
+        <button type="button" aria-label={t('footer.settings')} className="row ml-auto flex size-7 flex-none items-center justify-center rounded-sm text-rail-ink-2 hover:text-rail-ink" onClick={openSettings}>
+          <SlidersHorizontal aria-hidden size={15} strokeWidth={1.4} />
+        </button>
+      </Tip>
     </div>
   )
 }

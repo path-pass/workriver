@@ -1,7 +1,8 @@
-// The left column's footer (page.md 4) has one height and its two labels one place, whatever it
-// says: the words of a trouble take the room that is left and are cut there, whole one act away.
+// The left column's footer (page.md 4) has one height and its two buttons one place, whatever it
+// says: the words of a trouble take the room that is left and are cut there, whole one act away;
+// their number shows at every width of the column.
 // How much of them shows depends on the machine's fonts, so no width of theirs is asserted.
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import type { ProjectList } from '../src/next/api/wire'
 import { signIn } from './daemon'
 import { expect, test } from './fixtures'
@@ -42,39 +43,49 @@ const KINDS = {
   unconnected: (n: number) => ({ unconnected_machines: n }),
 }
 
-/** The row's height, and the boxes of its two labels from its own left edge. */
-const drawn = (page: Page, labels: { machines: string; settings: string }) =>
-  page.locator('[data-footer]').evaluate((row, labels) => {
+/** The row's height, and the boxes of the label "machines" and of the settings from its left edge. */
+const drawn = (page: Page) =>
+  page.locator('[data-footer]').evaluate(row => {
     const at = row.getBoundingClientRect()
-    const walk = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
-    const boxes: Record<string, number[]> = {}
-    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
-      const name = Object.entries(labels).find(([, text]) => text === n.textContent)?.[0]
-      if (!name) continue
-      const range = document.createRange()
-      range.selectNodeContents(n)
-      const b = range.getBoundingClientRect()
-      boxes[name] = [b.left - at.left, b.right - at.left, b.top - at.top, b.bottom - at.top].map(Math.round)
+    const box = (el: Element) => {
+      const b = el.getBoundingClientRect()
+      return [b.left - at.left, b.right - at.left, b.top - at.top, b.bottom - at.top].map(Math.round)
     }
-    return { height: Math.round(at.height), ...boxes }
-  }, labels)
+    return { height: Math.round(at.height), machines: box(row.querySelector('.picked-title')!), settings: box(row.lastElementChild!) }
+  })
 
-/** The words stay between the two labels, on one line, and end in "…" where they are cut. */
+/** The words stay between the two, on one line, and end in "…" where they are cut, after their number. */
 const words = (page: Page) =>
   page.locator('[data-trouble]').evaluate(el => {
     const [box, style] = [el.getBoundingClientRect(), getComputedStyle(el)]
     const [label, settings] = [el.previousElementSibling!.getBoundingClientRect(), el.closest('[data-footer]')!.lastElementChild!.getBoundingClientRect()]
+    const number = document.createRange()
+    number.setStart(el.firstChild!, 0)
+    number.setEnd(el.firstChild!, /^\D*\d+/.exec(el.textContent)![0].length)
+    // "…" is never wider than one em.
+    const room = el.scrollWidth > el.clientWidth ? parseFloat(style.fontSize) : 0
     return {
+      number: number.getBoundingClientRect().right + room <= box.right,
       between: box.left >= label.right && box.right <= settings.left,
       lines: Math.round(box.height / parseFloat(style.lineHeight)),
       cut: [style.overflow, style.textOverflow],
     }
   })
 
+/** Its hint says `text` on hover and on focus; Escape closes it. */
+async function hinted(page: Page, control: Locator, text: string) {
+  const hint = page.getByRole('tooltip').filter({ hasText: text })
+  for (const reach of [() => control.hover(), () => control.focus()]) {
+    await reach()
+    await expect(hint).toHaveCount(1)
+    await page.keyboard.press('Escape')
+    await expect(hint).toHaveCount(0)
+  }
+}
+
 for (const lang of Object.keys(LANGS) as (keyof typeof LANGS)[]) {
-  test(`the footer keeps its height and its labels' places whatever it says (${lang})`, async ({ page, d }) => {
+  test(`the footer keeps its height and its buttons' places whatever it says (${lang})`, async ({ page, d }) => {
     const t = LANGS[lang]
-    const labels = { machines: t.machines, settings: t.settings }
     let now = none
     await page.route(u => u.pathname === '/api/projects', async r => {
       const answer = await r.fetch()
@@ -84,13 +95,16 @@ for (const lang of Object.keys(LANGS) as (keyof typeof LANGS)[]) {
     await signIn(page, d)
     // As the machine's fonts draw it, and with wider letters (WCAG 1.4.12), as another font would.
     const both = async () => {
-      const plain = await drawn(page, labels)
+      const plain = await drawn(page)
       const wide = await page.addStyleTag({ content: '[data-footer] { letter-spacing: 0.12em }' })
-      const widened = await drawn(page, labels)
+      const widened = await drawn(page)
       return { plain, widened, narrow: () => wide.evaluate(el => (el as Element).remove()) }
     }
     const { narrow: _, ...quiet } = await both()
-    expect(Object.keys(quiet.plain)).toEqual(['height', 'machines', 'settings'])
+
+    // The settings are an icon: named for a screen reader, and by the hint on focus and on hover.
+    const settings = page.getByRole('button', { name: t.settings, exact: true })
+    await hinted(page, settings, t.settings)
 
     for (const kind of Object.keys(KINDS) as (keyof typeof KINDS)[]) {
       for (const [i, n] of [1, 12].entries()) {
@@ -100,21 +114,18 @@ for (const lang of Object.keys(LANGS) as (keyof typeof LANGS)[]) {
         await expect(page.locator('[data-trouble]')).toHaveText(text)
         const { narrow, ...said } = await both()
         expect(said, text).toEqual(quiet)
-        const rule = { between: true, lines: 1, cut: ['hidden', 'ellipsis'] }
+        const rule = { number: true, between: true, lines: 1, cut: ['hidden', 'ellipsis'] }
         expect(await words(page), text).toEqual(rule)
         await narrow()
         expect(await words(page), text).toEqual(rule)
 
         // Whole for a screen reader; on focus and on hover for everybody.
-        const button = page.getByRole('button', { name: `${labels.machines} ${text}`, exact: true })
-        const whole = page.getByRole('tooltip').filter({ hasText: `${labels.machines} ${text}` })
-        await button.focus()
-        await expect(whole).toHaveCount(1)
-        await page.keyboard.press('Escape')
-        await expect(whole).toHaveCount(0)
-        await button.blur()
-        await button.hover()
-        await expect(whole).toHaveCount(1)
+        const whole = `${t.machines} ${text}`
+        await hinted(page, page.getByRole('button', { name: whole, exact: true }), whole)
+
+        // At the column's least width, the number still.
+        await page.locator('[data-footer]').evaluate(row => (row.style.width = '200px'))
+        expect(await words(page), `${text}, 200 px`).toEqual(rule)
       }
     }
   })
