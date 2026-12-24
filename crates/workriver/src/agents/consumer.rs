@@ -380,7 +380,10 @@ impl Consumer {
                     // A user's sweep (W30): its row confirmed with the machine's report.
                     let Some(machine) = machine else { return out };
                     let report = s.as_close();
-                    if let Err(e) = ag.b.write(|unit| inputs::swept(ag.b, unit, &machine, &s.action, &report)) {
+                    if let Err(e) = ag.b.write(|unit| {
+                        projects::registered(ag.b, B::view(unit), &machine)?;
+                        Ok::<_, Error>(inputs::swept(ag.b, unit, &machine, &s.action, &report)?)
+                    }) {
                         // The link retries the same result until this write commits.
                         if ag.runtime.machines().is_some() {
                             self.asked.insert(s.action.0.clone(), machine);
@@ -408,12 +411,12 @@ impl Consumer {
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let Some((conn, _)) = self.bound(agent) else { return };
-        match ag.b.read(|view| ag.delivery.given_one(view, thing)) {
+        match ag.b.read(|view| Ok::<_, Error>(if ag.served(view, agent)? { ag.delivery.given_one(view, thing)? } else { None })) {
             Ok(Some(g)) => {
                 ag.runtime.publish(conn, seam::give(&[g]));
             }
             Ok(None) => {}
-            Err(e) => self.failed(ag, agent, Err(e.into()), out),
+            Err(e) => self.failed(ag, agent, Err(e), out),
         }
     }
 
@@ -562,7 +565,7 @@ impl Consumer {
         let first = !lifting || b.waiting;
         let batch = access::reaching(ag.b, |unit| {
             let paused = access::older(ag.b).is_some();
-            if paused && (lifting || b.waiting) { return Ok(None) }
+            if paused && (lifting || b.waiting) || !ag.served(B::view(unit), id)? { return Ok(None) }
             if !paused { ag.close_if_stopped(unit, id)?; }
             let view = B::view(unit);
             let given = if paused { Vec::new() } else { ag.delivery.given(view, id)? };
@@ -639,6 +642,10 @@ impl Consumer {
                 return Ok(());
             }
             present(B::view(unit))?;
+            // Queued before its machine was removed: it writes nothing after.
+            if !ag.served(B::view(unit), id)? {
+                return Ok(());
+            }
             // What it says of the agent is evidence only before that generation's close is
             // accounted for (permissions.md 7.1: rule_in's arms ask `live`); an `entry` is
             // taken whatever start made it, and R6 alone answers it.
@@ -646,11 +653,7 @@ impl Consumer {
             if let Some(st) = &statement && ag.delivery.stated(unit, id, st)?.is_some() {
                 let machine = a.machine.as_ref().ok_or_else(|| broken(format!("agent {id} has no machine")))?;
                 let m = projects::machine(ag.b, B::view(unit), machine)?.ok_or_else(|| broken(format!("no machine {machine}")))?;
-                // W7a keeps the row. An entry in flight at removal cannot
-                // put the removed machine back among the proofs.
-                if m.state == projects::MachineState::Active {
-                    access::ahead(ag.b, unit, &m, "older.delivery", format!("an agent on {} holds a message this data does not have", m.name));
-                }
+                access::ahead(ag.b, unit, &m, "older.delivery", format!("an agent on {} holds a message this data does not have", m.name));
             }
             moved(unit)?;
             Ok::<_, Error>(())
@@ -679,7 +682,7 @@ impl Consumer {
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        match ag.b.read(|view| inputs::owed(ag.b, view, machine)) {
+        match ag.b.read(|view| if projects::active(ag.b, view, machine)? { inputs::owed(ag.b, view, machine) } else { Ok(Vec::new()) }) {
             Ok(owed) => owed.into_iter().for_each(|(order, entries)| self.ask(ag, machine, order, SweepTarget::Processes(entries), out)),
             Err(e) => {
                 tracing::warn!(%machine, error = %e, "the user's sweeps left for the next pass");
@@ -1537,6 +1540,13 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         let channel = Place::main(Channel::Intent(intent.clone()));
         post(self.b, self.chat, unit, &channel, Recipient::Manager, "The team is closed: the intent can be done.", work::RecordKind::Intent.record(intent))?;
         Ok(())
+    }
+
+    /// Whether the machine `id` runs on still counts: read in the unit that writes what it
+    /// reported, and in the read that works out what to give it.
+    fn served(&self, view: &B::View<'_>, id: &AgentId) -> Result<bool, Error> {
+        let machine = self.row(view, id)?.machine.ok_or_else(|| broken(format!("agent {id} has no machine")))?;
+        Ok(projects::active(self.b, view, &machine)?)
     }
 
     /// The closes of `a`'s present generation, read now.

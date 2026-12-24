@@ -16,6 +16,13 @@ impl Commands {
     pub fn new(last: Option<i64>) -> Self { Self { last, ..Self::default() } }
 }
 
+#[derive(Debug)]
+pub(crate) enum Unkept { Removed, Storage(String) }
+
+impl From<String> for Unkept {
+    fn from(why: String) -> Self { Self::Storage(why) }
+}
+
 pub(crate) struct Receipt(i64, Option<oneshot::Receiver<Value>>);
 
 impl Receipt {
@@ -28,8 +35,9 @@ impl Receipt {
 impl Machine {
     // Called inside the child's identity check. The scheduler takes the
     // same lock before reading the head, never across an exchange.
-    pub(crate) fn keep(&self, command: &Command) -> Result<Receipt,String> {
+    pub(crate) fn keep(&self, command: &Command) -> Result<Receipt,Unkept> {
         let mut q = self.commands.lock().unwrap();
+        if self.is_removed() { return Err(Unkept::Removed) }
         let n = self.sidecars.record()?.keep(command)?;
         #[cfg(feature = "stand-in")]
         self.tap("kept");
@@ -40,6 +48,14 @@ impl Machine {
         } else { None };
         self.output.ready.notify_waiters();
         Ok(Receipt(n,wait))
+    }
+
+    /// An explicit 410 of the data service, on whichever entry. Under the lock `keep` checks
+    /// it in, so nothing is kept after it.
+    pub(crate) fn was_removed(&self) {
+        let mut q = self.commands.lock().unwrap();
+        q.waiting = None;
+        if !self.removed.send_replace(true) { tracing::warn!("this machine was removed: it takes no new work"); }
     }
 
     pub(crate) fn blocked(&self) -> Option<String> {
@@ -76,6 +92,10 @@ impl Machine {
         }.await;
         #[cfg(feature = "stand-in")]
         self.tap("answered");
+        if result.as_ref().is_err_and(|e| e.is::<client::Removed>()) {
+            self.was_removed();
+            return Attempt::Blocked
+        }
         let mut q = self.commands.lock().unwrap();
         let waiter = q.waiting.take();
         // No notice went with a direct refusal. Replay it as kept if the

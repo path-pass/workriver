@@ -10,6 +10,8 @@ import { visible } from '@/content/visible'
 import { cn } from '@/lib/utils'
 import { contentLang } from '@/i18n'
 import { ActionItem, ActionMenu } from '@/ui/ActionMenu'
+import { line as agentLine } from '../agents/line'
+import { useAgentsText } from '../agents/text'
 import { useAct } from '../api/act'
 import * as calls from '../api/calls'
 import type { IntentLine, Machine, Size } from '../api/wire'
@@ -135,9 +137,11 @@ function PickedLines({ intent, machines, button, line }: { line: (action?: React
   const { t } = useProjectsText()
   const live = useLive(`picked:${intent.id}`, ['work', 'agents'], life => pickedIntent(intent.id, life))
   const [act, setAct] = useState<Act | null>(null)
+  const { t: say } = useAgentsText()
   const again = useAct()
   const failed = live.error !== undefined && live.data === undefined
   const lead = live.data
+  const note = lead && agentLine(lead, id => id).note
   const acts = failed ? [] : intent.acts
   const own = button && acts.includes(button) ? button : null
   const run = (a: Act) => {
@@ -152,6 +156,8 @@ function PickedLines({ intent, machines, button, line }: { line: (action?: React
           {t(`acts.${own}`)}
         </button>
       ))}
+      {/* Where "start again" would be: why its machine's removal rules it out, and the way out. */}
+      {note && <p className="text-xs text-rail-ink-2" data-note="">{visible(say(note.key as never, note.values))}</p>}
       <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-rail-ink-2">
         {lead && (
           <button

@@ -309,8 +309,8 @@ it("asks before removing with the machine's name as text, saying only what happe
   await act(async () => remove.click())
   const dialog = document.querySelector('[role="dialog"]')!
   expect(dialog.textContent).toContain('far ⟨U+202E⟩away')
-  expect(dialog.textContent).toContain('marked removed')
-  expect(dialog.textContent).not.toContain('closed')
+  expect(dialog.textContent).toContain('marked closed and pending starts will fail. Processes may keep running there.')
+  expect(dialog.textContent).toContain('No files will be deleted.')
   expect(document.body.textContent).not.toContain(RLO)
 })
 
@@ -427,6 +427,31 @@ it.each([
     svc.details = { heard_at_ms: null }
     await show()
     expect(card('far').querySelector('p')!.textContent).toBe(awaiting)
+  } finally {
+    await act(async () => void (await i18n.changeLanguage(previous)))
+  }
+})
+
+it.each([
+  ['en', 'This machine was removed.', 'We can’t confirm whether these processes ended.'],
+  ['zh-CN', '这台机器已移除。', '无法确认这些进程是否结束。'],
+  ['ja', 'このマシンは削除されました。', '終了したかどうか確認できません。'],
+])('a removed machine is read no more, and says which processes nobody can tell of (%s)', async (lang, removed, unknown) => {
+  const previous = i18n.language
+  const { load } = await import('../api/calls')
+  vi.mocked(load).mockClear()
+  try {
+    await i18n.changeLanguage(lang)
+    svc.details = {
+      state: 'removed', ever_connected: true,
+      unanswered: [{ id: 's1', machine: 'far', processes: [{ ...proc(41, 'a1'), machine: 'far' }], progress: 'accepted', report: null, word: 'cannot_be_confirmed' }],
+    }
+    await show('far')
+    expect(card('far').textContent).toContain(removed)
+    expect(card('far').querySelector('[data-sweeps]')!.textContent).toContain(unknown)
+    expect(card('far').querySelector('[data-sweeps] [data-pid="41"]')).not.toBeNull()
+    expect([svc.processReads, vi.mocked(load).mock.calls.length]).toEqual([0, 0])
+    expect(card('far').querySelector('[data-failed]')).toBeNull()
   } finally {
     await act(async () => void (await i18n.changeLanguage(previous)))
   }

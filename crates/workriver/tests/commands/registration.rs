@@ -20,6 +20,17 @@ impl Rig {
         json!({"machine":A,"command_table":self.table,"start":new_id(),"version":"test-3","acted":[],"remaining":[]})
     }
 
+    /// The status a removed machine's upgrade is answered with.
+    fn turned_away(&self, id: &str) -> u16 {
+        let mut req = "ws://localhost/api/v1/machine".into_client_request().unwrap();
+        req.headers_mut().insert("x-workriver-machine", id.parse().unwrap());
+        let socket = UnixStream::connect(self.w.n.data.join("api.sock")).unwrap();
+        match tungstenite::client(req, socket) {
+            Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(res))) => res.status().as_u16(),
+            _ => panic!("{id} opened a link"),
+        }
+    }
+
     fn attempt(&self, id: &str, opening: &Value) -> Peer {
         let mut req = "ws://localhost/api/v1/machine".into_client_request().unwrap();
         req.headers_mut().insert("x-workriver-machine", id.parse().unwrap());
@@ -133,7 +144,7 @@ fn heard_lifecycle() {
         let cut = r.disconnected(A);
         if paused {
             assert_eq!(access::pending_restarts(b).len(), 1);
-            projects::remove_machine(b, &r.w.user, &mid(A), &mid(B)).unwrap();
+            crate::agents::remove_machine(b, &r.w.user, &mid(A), &mid(B)).unwrap();
             r.w.pass();
             assert!(access::pending_restarts(b).is_empty());
             assert_eq!(r.heard(A), Some(cut));
@@ -239,11 +250,11 @@ fn refusals_are_independent_opening_reasons() {
     second["machine"] = json!(B);
     r.rejected(B, &second);
     assert_eq!(r.card(B)["connection_refused"]["reason"]["code"], "projects.table_used");
-    projects::remove_machine(r.w.n.b, &r.w.user, &mid(A), &mid(B)).unwrap();
+    crate::agents::remove_machine(r.w.n.b, &r.w.user, &mid(A), &mid(B)).unwrap();
     assert!(r.card(B).get("connection_refused").is_none());
     assert_eq!(r.card(B)["state"], "removed");
     let last = r.server.refused(&mid(B)).unwrap();
-    r.rejected(B, &json!({}));
+    assert_eq!(r.turned_away(B), 410);
     assert_eq!(r.server.refused(&mid(B)).unwrap().reason.code(), last.reason.code());
 }
 
@@ -320,3 +331,5 @@ fn failed_order_read_tells_the_page_the_binding_ended() {
     assert_eq!(notices.try_recv().unwrap(), "projects");
     assert_eq!(r.card(A)["connected"], false);
 }
+
+mod removal;

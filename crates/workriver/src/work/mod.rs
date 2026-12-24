@@ -571,6 +571,10 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let machine = intent.machine.clone().ok_or_else(|| broken(format!("intent {id} is delegated to no machine")))?;
             let team = self.b.team(O, view, id, &machine)?;
             restart(row, id, team.as_ref(), by.agent.is_some(), || self.others.teamlead(view, &intent.project, id))?;
+            if let Some(name) = projects::removed_name(self.b, view, &machine)? {
+                return Err(Error::Invalid(Why::new("work.machine_removed",
+                    format!("{name} was removed. Supersede this intent and delegate its successor. Work that hasn’t been pushed stays on {name}.")).with("machine", &name)));
+            }
             intent.start_try = next(Some(intent.start_try), "the intent's start_try")?;
             intent.start_by = Some(match by.agent {
                 Some(a) => StartBy::Agent(a),
@@ -1365,6 +1369,33 @@ pub fn launched<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineId, int
         _ => return Ok(()),
     }
     b.update_team(O, unit, &team)?;
+    Ok(())
+}
+
+/// Why a start did not happen, or an agent is closed, once its machine was removed (W7).
+pub const MACHINE_REMOVED: &str = "its machine was removed";
+
+/// W7's part, in the unit that removes `machine`: each intent delegated there has its start
+/// requests taken up. A start not made yet ends failed; a team that ended is left as it is.
+pub(crate) fn machine_removed<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, machine: &MachineId) -> Result<(), Error> {
+    for id in b.delegated_to(O, B::view(unit), machine)? {
+        let view = B::view(unit);
+        let intent = found("intent", &id, b.intent(O, view, &id)?)?;
+        let reason = Some(MACHINE_REMOVED.to_string());
+        let Some(mut team) = b.team(O, view, &id, machine)? else {
+            let team = Team { id: TeamId::new(), intent: id, machine: machine.clone(), state: TeamState::Failed, tried: intent.start_try, fail_reason: reason, handoff: None };
+            b.insert_team(O, unit, &team)?;
+            continue;
+        };
+        match team.state {
+            TeamState::Finished | TeamState::Stopped => continue,
+            TeamState::Starting => (team.state, team.fail_reason) = (TeamState::Failed, reason),
+            TeamState::Working | TeamState::Failed if team.tried < intent.start_try => team.fail_reason = reason,
+            TeamState::Working | TeamState::Failed => {}
+        }
+        team.tried = intent.start_try;
+        b.update_team(O, unit, &team)?;
+    }
     Ok(())
 }
 

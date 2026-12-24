@@ -653,8 +653,9 @@ a start with leftovers of the start before adds "N processes of its previous run
 still running", counted from the recorded outcome of the sweep before that start
 (`alive` and `unverifiable`), never from a scan; the live list is read when the agent's
 output view opens, and "end these processes" is offered there (below). "Start again" on
-rows 6 and 11 is refused for a project or an intent whose machine is removed, with the
-way out (section 10).
+rows 6 and 11 is refused for a project or an intent whose machine is removed: the line shows
+the way out in the button's place (section 10). An agent closed by the removal says "its
+machine was removed" (row 6).
 
 **What waits for the agent, under any row** ([delivery.md](delivery.md); read with the
 agent, section 14.1). Quiet lines under the state, each shown only when it holds:
@@ -918,10 +919,11 @@ Reached from "machines" at the bottom of the left column. The whole middle's wid
   (machines.md 3.3). Translate by code with parameters. Show an unknown reason
   as text with its code. Only the user gets these details and the socket path.
   One card is open, the others folded. Keep "add harness" (W33) and "remove"
-  (W7, except on the always-on machine). **Remove** asks once, saying only what happens: the machine is marked removed and nothing
-  is given to it any more. Services.md 6.5's unit (its agents closed, its starts ended) is
-  built with N5, when another machine can hold agents; until then the dialog promises nothing
-  of it (the manager's decision for P7). Opened:
+  (W7, except on the always-on machine). **Remove** asks once, saying what happens (services.md 6.5): its agents are marked closed and
+  pending starts fail; processes may keep running there; what was not sent and work not pushed
+  stay there; no file is deleted. A removed machine's card stays. It shows no load, processes
+  or files, since nothing is read from it, but the processes it was asked to end and never
+  answered for, with that it cannot be confirmed whether they ended. Opened:
   - **its harnesses**, a table: executable and version; the last version that passed the
     behaviour test, "not tested", or the failure; quota as last seen; while an agent there,
     not closed, carries an expired sign-in, "sign-in expired since 14:02, N agents" (no
@@ -1478,8 +1480,8 @@ section 4) map onto the words; a gate answer and a sweep have a receipt.
 of a waiting answer on a card using the same full state line, are orange
 when the agent is lost (its sidecar does not answer), stopped or closed, the role has
 never started, or the harness is unusable for any reason, including quota and sign-in.
-A machine reported cut off is also orange. The current `Beside` has no separate
-machine status. Starting, idle, working, blocked, a place in line and no fact beside the
+A removed machine (`Beside.machine_removed`) is also orange. The same applies
+to a cut if reported separately. Starting, idle, working, blocked, a place in line and no fact beside the
 word are neutral. A new fact must specify which colour it takes. Asking to take back
 does not change this. The quiet form (7.1) stays in the second ink.
 
@@ -1575,7 +1577,8 @@ sent all the same and refused in place.
 
 **Start again on a removed machine** ([services.md](services.md) 6.5). A project whose
 manager's machine is removed, or an intent delegated to a removed machine, still names it,
-and W6 and W13 are refused for it. The refusal, in place, says why and gives the way out:
+and W6 and W13 are refused for it. The button is not shown. Wherever it would be, on the agent's line, the manager's line where
+it is referred to and the picked intent's row, the line says why and gives the way out:
 for a manager, give it another machine in the project's settings (W2a, allowed while it is
 closed or stopped), then start it again; for an intent, supersede it (W15) and
 delegate the successor (W12). It also says that work not pushed stays on the removed

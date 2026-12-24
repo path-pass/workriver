@@ -141,6 +141,7 @@ pub fn output_boundary() {
     let known = json!({"agent":manager,"generation":1,"file":FILE,"stopped":"source"});
     assert!(send(known).starts_with("HTTP/1.1 200"));
     rx.try_recv().expect("source report with a file");
+    started_again(&c, manager);
     let behind = compare(json!([[manager,FILE,2,0],[manager,FILE,1,8]]));
     assert!(behind.ends_with("[[1,7,0,0]]"), "{behind}");
     assert!(rx.try_recv().is_err(), "another start or a lagging copy cleared a stop");
@@ -230,6 +231,7 @@ pub fn approval_output() {
         for (position, expected) in [(0,None),(1,None),(2,Some("old")),(2,Some("old")),(3,Some(text.as_str())),(4,Some(text.as_str()))] {
             if position == 4 {
                 assert!(!sender.send().await.unwrap());
+                started_again(&c, agent);
                 sender = OutputSender::open(&machine.join("output.sqlite"),agent,2,&socket,&c.n.me,&table).await.unwrap().unwrap();
             }
             assert!(sender.send().await.unwrap());
@@ -437,6 +439,7 @@ pub fn output_pages() {
         let path = c.data.join("split");
         let file = source(&path, &[("delta", r#""字bc""#)]);
         Connection::open(&path).unwrap().execute("UPDATE event SET generation=2",[]).unwrap();
+        started_again(&c, manager);
         let prefix = json!({"agent":manager,"generation":2,"file":file,"page":{"Piece":{"after":0,"offset":0,
             "row":{"Event":{"seq":1,"part":1,"generation":2,"turn":2,"kind":"delta","at":"then","body":r#""字"#}}}}});
         let answer = post(&c,"output",node::A,&table,prefix);
@@ -572,6 +575,11 @@ fn compare(data: &Path, path: &Path, agent: &str) {
         let whole = got.iter().map(|r| r.2.as_str()).collect::<String>();
         assert!(whole == bodies);
     }
+}
+
+/// Only a start the agent has had sends output.
+fn started_again(c: &Case, agent: &AgentId) {
+    assert_eq!(c.n.raw().execute("UPDATE agent SET generation=2 WHERE id=?1", [agent.as_str()]).unwrap(), 1);
 }
 
 pub(super) fn interrupt(run: &mut Run, root: &Path, port: u16, gate: UnixListener, point: &str, cut: Option<&str>) {

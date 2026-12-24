@@ -34,6 +34,8 @@ export function words(s: Shown, lang: string): Said {
         values: s.by.kind === 'agent' ? { who: s.by.agent } : undefined,
         tone: 'neutral', button: 'start_again',
       }
+    case 'machine_removed':
+      return { key: s.started ? 'teamleadMachineRemoved' : 'startMachineRemoved', tone: s.started ? 'neutral' : 'hold' }
     case 'stuck':
       return {
         key: s.reason === null ? 'stuck' : 'stuckWhy',

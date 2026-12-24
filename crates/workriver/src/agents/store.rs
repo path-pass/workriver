@@ -103,7 +103,8 @@ pub struct Agent {
     pub unusable_since: Option<SystemTime>,
     /// The generation the last close carried out was of, and what it ended and what it left
     /// (JSON): written together when that close is accounted for (S7, or the sweep's
-    /// outcome), never at a close's arrival. Who closed it and at which try are the close's
+    /// outcome), never at a close's arrival. The removal of its machine (W7) writes the
+    /// generation alone. Who closed it and at which try are the close's
     /// own delivery rows (runtime.md 12.4).
     pub closed_generation: Option<u32>,
     pub close_outcome: Option<String>,
@@ -165,9 +166,16 @@ impl Agent {
         }
     }
 
-    /// The close of this generation is accounted for: its outcome is recorded.
+    /// The close of this generation is accounted for: by its outcome, or by the removal of its
+    /// machine.
     pub fn accounted(&self) -> bool {
-        self.closed_generation == Some(self.generation) && self.close_outcome.is_some()
+        self.closed_generation == Some(self.generation)
+    }
+
+    /// Its machine was removed (W7): closed with no outcome, since nothing can say any more
+    /// what ended there.
+    pub fn machine_removed(&self) -> bool {
+        self.accounted() && self.close_outcome.is_none()
     }
 }
 

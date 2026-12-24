@@ -496,7 +496,7 @@ struct There {
 
 impl There {
     fn new() -> There {
-        let me = workriver::ids::MachineId::parse("0193a000-0000-7000-8000-0000000000ee").unwrap();
+        let me = node::mid(node::B);
         There { here: workriver::projects::Here { me }, data: tempfile::TempDir::new().unwrap() }
     }
 
@@ -1994,7 +1994,7 @@ fn listed(t: &T, pid: u32) -> agents::Listed {
 fn the_sweep(t: &T, id: &workriver::ids::InputId) -> workriver::inputs::Sweep {
     let b = t.k.w.n.b;
     match b.read(|v| workriver::inputs::show_input(b, v, &t.k.w.user, id)).unwrap() {
-        workriver::inputs::InputView::Sweep(s) => s,
+        workriver::inputs::InputView::Sweep(s, _) => s,
         other => panic!("not a sweep: {other:?}"),
     }
 }
@@ -3082,8 +3082,8 @@ fn only_a_result_stated_after_rebinding_can_prove_a_delivery_missing_from_a_copy
             let reason = fault.to_string();
             assert!(reason.contains("older.delivery"), "{reason}");
             assert!(reason.contains("an agent on here holds a message this data does not have"), "{reason}");
-            assert!(projects::remove_machine(w.n.b, &w.user, &w.n.me, &w.n.me).is_err());
-            assert!(projects::remove_machine(w.n.b, &w.user, &w.n.me, &node::mid(node::B)).is_err());
+            assert!(agents::remove_machine(w.n.b, &w.user, &w.n.me, &w.n.me).is_err());
+            assert!(agents::remove_machine(w.n.b, &w.user, &w.n.me, &node::mid(node::B)).is_err());
             assert!(w.n.b.read(|v| projects::show_project(w.n.b, v, &w.user, &w.project)).is_ok());
         }
     }
@@ -3100,7 +3100,7 @@ fn pause_on_b(t: &T) {
 
 fn lift(t: &T) {
     let w = &t.k.w;
-    workriver::projects::remove_machine(w.n.b, &w.user, &w.n.me, &node::mid(node::B)).unwrap();
+    workriver::agents::remove_machine(w.n.b, &w.user, &w.n.me, &node::mid(node::B)).unwrap();
     t.run();
     t.no_failures();
 }
@@ -3178,10 +3178,10 @@ fn two_links_one_cut_lifting_the_pause_gives_both_links_their_own_work() {
     assert_eq!(t.state(&m).0, State::Waiting);
     // Model the data service on C. The entire running team belongs to A.
     let w = &t.k.w;
-    t.m.two_links.store(true, std::sync::atomic::Ordering::Relaxed);
+    t.m.links.set([node::A, node::C].map(node::mid)).unwrap();
     let here = workriver::projects::Here { me: node::mid(node::C) };
     let ag = agents::Agents { here: &here, ..t.ag() };
-    workriver::projects::remove_machine(w.n.b, &w.user, &here.me, &node::mid(node::B)).unwrap();
+    workriver::agents::remove_machine(w.n.b, &w.user, &here.me, &node::mid(node::B)).unwrap();
     let handled = t.consumer.borrow_mut().handle(&ag, Event::Changed, t.clock.get());
     assert!(handled.failures.is_empty(), "{:?}", handled.failures);
     t.after(handled);
@@ -3202,6 +3202,80 @@ fn pause_cannot_be_renewed_by_a_late_entry_from_a_removed_machine() {
     t.handle(Event::Frame { conn, frame: ended(delivery::order_id(&ThingId::new()), p::EntryResult::Effect, None, None) });
     t.no_failures();
     assert!(workriver::access::older(t.k.w.n.b).is_none());
+}
+
+/// `x` runs on B from here on, still bound: what B sent for it is on its way.
+fn on_b(t: &T) {
+    let id = t.x();
+    t.k.w.n.raw().execute("UPDATE agent SET machine_id=?1 WHERE id=?2", [node::B, id.as_str()]).unwrap();
+}
+
+/// The first race: what B reported was queued before its removal and is handled after it.
+/// An entry of a delivery, a state of the agent, and the end of the user's sweep.
+#[test]
+fn remove_races_a_report_queued_before() {
+    let t = up();
+    let w = &t.k.w;
+    let m = message(&t, "one");
+    let s = node::world::sweep(w, &node::mid(node::B));
+    t.m.links.set([node::A, node::B].map(node::mid)).unwrap();
+    t.handle(Event::LinkOpened { machine: node::mid(node::B) });
+    t.carry_out();
+    let action = workriver::inputs::order(&s.id);
+    assert!(t.sweeps.borrow().iter().any(|(a, _)| *a == action), "the sweep was asked of B");
+    on_b(&t);
+    let conn = t.consumer.borrow().bound(&t.x()).unwrap().0;
+    let queued = [
+        Event::Frame { conn, frame: ended(t.row(&m).action(), p::EntryResult::Effect, None, None) },
+        Event::Frame { conn, frame: ToDaemon::TurnEnded { seq: 1000, turn: 9, how: p::TurnHow::Finished, why: None } },
+        Event::Swept(agents::Swept { of: None, action, outcome: vec![], incomplete: vec![], superseded: false, failed: None }),
+    ];
+    workriver::agents::remove_machine(w.n.b, &w.user, &w.n.me, &node::mid(node::B)).unwrap();
+    let rows = || {
+        let raw = w.n.raw();
+        let one = |sql: &str| raw.query_row(sql, [], |r| r.get::<_, String>(0)).unwrap();
+        [one("SELECT group_concat(thing_id||state||updated_at) FROM delivery"),
+         one("SELECT group_concat(agent_id||generation||seq) FROM agent_position"),
+         one("SELECT group_concat(id||state||turn||updated_at) FROM agent"),
+         one("SELECT progress||ifnull(result,'-') FROM sweep")]
+    };
+    let before = rows();
+    for e in queued {
+        t.handle(e);
+        assert_eq!(rows(), before);
+    }
+    assert_eq!(t.state(&m).0, State::Begun, "no answer is made up");
+}
+
+/// The second race: what is worked out for B after the commit is nothing.
+#[test]
+fn remove_races_work_computed_after() {
+    let t = up();
+    let w = &t.k.w;
+    message(&t, "one");
+    let waits = t.post(t.lead(), &t.x(), "two");
+    node::world::sweep(w, &node::mid(node::B));
+    on_b(&t);
+    // Keep the old snapshot after W7, including across the consumer restart.
+    t.m.links.set([node::A, node::B].map(node::mid)).unwrap();
+    let opened = || Event::LinkOpened { machine: node::mid(node::B) };
+    let given = || {
+        t.published.borrow_mut().clear();
+        t.sweeps.borrow_mut().clear();
+        t.handle(opened());
+        t.handle(Event::Give { thing: waits.clone(), agent: t.x() });
+        t.carry_out();
+        let gives = t.published.borrow().iter().filter(|(a, f)| a == &t.x()
+            && matches!(f, p::FromDaemon::Give { deliveries } if !deliveries.is_empty())).count();
+        (gives, t.sweeps.borrow().len())
+    };
+    assert_eq!(given(), (1, 1), "before: both are B's work");
+    workriver::agents::remove_machine(w.n.b, &w.user, &w.n.me, &node::mid(node::B)).unwrap();
+    // Then a consumer begun now has asked for nothing yet: only the records hold it back.
+    assert_eq!(given(), (0, 0), "after");
+    t.begin();
+    assert_eq!(given(), (0, 0), "after a restart of the service");
+    assert_eq!(t.state(&waits).0, State::Waiting, "kept as it was");
 }
 
 #[test]
@@ -3242,7 +3316,7 @@ fn pause_does_not_use_up_a_bound_launch_deadline() {
     assert_eq!(t.agent(&x).state, AgentState::Starting);
     *t.m.left.lock().unwrap() = Some(Ok(std::time::Duration::ZERO));
     let w = &t.k.w;
-    workriver::projects::remove_machine(w.n.b, &w.user, &w.n.me, &node::mid(node::B)).unwrap();
+    workriver::agents::remove_machine(w.n.b, &w.user, &w.n.me, &node::mid(node::B)).unwrap();
     let result = t.run_to(|e| matches!(e, Event::Report { agent, generation, report: agents::Report::Killed(..) }
         if agent == &x && *generation == g));
     t.handle(result);

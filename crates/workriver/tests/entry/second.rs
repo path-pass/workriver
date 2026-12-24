@@ -562,3 +562,84 @@ fn cut_after_choice_keeps_the_team_on_the_chosen_machine() {
     until("worker closed",|| agent_row(&s,&user,&worker)["state"]=="closed");
     taken_by(&fx,&message,&id,generation+1);
 }
+
+/// A cut keeps work on B. Its removal ends every role, including a blind
+/// worker, without applying a command B had only kept or losing its receipt.
+#[test]
+fn removal_ends_the_second_team_and_leaves_its_kept_command_there() {
+    let (mut remote,fx) = Remote::new();
+    let (fx,s,user) = serve_fx(fx);
+    let link = Link::new(&remote,&s);
+    remote.connect(&s);
+    let first = link.bound.recv_timeout(workriver::link::SILENCE).unwrap();
+    let (i,id) = delegate(&s,&user,fx.w.project.as_str());
+    let dir = projects::project_dir(&remote.data,&fx.w.project);
+    let (pb,lead) = remote.launch(&s,&user,&id,&dir);
+    let by_lead = |args:&[&str]| run(&mut agent(pb,&lead,args),0);
+    let task = made(&by_lead(&["task","add",&i,"--kind","implement","--title","work","--text","work"]),"task ");
+    let review = made(&by_lead(&["task","add",&i,"--kind","review","--reviews",&task,"--blind","--title","check","--text","check"]),"task ");
+    let worker = made(&by_lead(&["agent","start",&i,"author","--harness","codex"]),"agent ");
+    remote.launch(&s,&user,&worker,&dir);
+    let blind = made(&by_lead(&["task","assign",&review,"--new","reader","--harness","codex"]),&format!("task {review} assigned to agent "));
+    remote.launch(&s,&user,&blind,&dir);
+    let block = link.gate.lock().unwrap();
+    first.shutdown(Shutdown::Both).unwrap();
+    until("B cut",|| ok(get(s.port,"/api/machines",&user))["items"].as_array().unwrap().iter()
+        .any(|m|m["id"]==B && m["connected"]==false));
+    let add = ["agent","start",&i,"pending","--harness","codex"];
+    let kept = run(&mut agent(pb,&lead,&add),4);
+    assert!(kept.contains("number 5"),"{kept}");
+    let receipt = || ok(get(pb,"/api/kept/5",&lead));
+    let before = receipt();
+    assert!(before["outcome"].is_null());
+    for who in [&id,&worker,&blind] {
+        assert_ne!(agent_row(&s,&user,who)["state"],"closed");
+    }
+    ok(post(s.port,&format!("/api/machines/{B}/remove"),&user,&json!({})));
+    drop(block);
+    until("B learnt of removal",|| get(pb,"/api/agents",&lead).status==410);
+    assert_eq!(receipt(),before);
+    assert_eq!(post(pb,&format!("/api/intents/{i}/agents"),&lead,&json!({"name":"late","harness":"codex"})).status,410);
+    assert_eq!(get(pb,"/api/kept/6",&lead).status,404);
+    let db = store(&fx);
+    for who in [&id,&worker,&blind] {
+        let a = agent_row(&s,&user,who);
+        assert_eq!(a["machine"],B);
+        assert_eq!(a["state"],"closed");
+        assert_eq!(a["situation"]["row"],"machine_removed");
+        assert_eq!(db.query_row("SELECT count(*) FROM token WHERE agent_id=?1 AND ended_at IS NULL",[who],|r|r.get::<_,i64>(0)).unwrap(),0);
+    }
+    assert_eq!(db.query_row("SELECT count(*) FROM agent WHERE intent_id=?1",[&i],|r|r.get::<_,i64>(0)).unwrap(),3);
+    assert_eq!(post(s.port,&format!("/api/intents/{i}/start-again"),&user,&json!({})).code(),"work.machine_removed");
+    let a = run(&mut agent(machine_port(&fx,&s),&fx.teamlead,&["task","add",fx.team.intent.as_str(),"--kind","research","--title","on A","--text","still here"]),0);
+    assert_eq!(task_row(&s,&user,&made(&a,"task "))["title"],"on A");
+}
+
+/// B was connected at W12 but never got to run the team. W7 accounts for
+/// the requested start even if X1 had not reached the claim before the cut.
+#[test]
+fn removal_fails_the_second_teams_waiting_start() {
+    let (mut remote,fx) = Remote::new();
+    let (fx,s,user) = serve_fx(fx);
+    remote.connect(&s);
+    let i = draft_on(&s,&user,fx.w.project.as_str());
+    let path = format!("/api/intents/{i}");
+    assert!(System.signal_child(remote.child.as_ref().unwrap().id(),libc::SIGSTOP).unwrap());
+    ok(post(s.port,&format!("{path}/delegate"),&user,&json!({"machine":B})));
+    remote.disconnect(&s,&user);
+    ok(post(s.port,&format!("/api/machines/{B}/remove"),&user,&json!({})));
+    let row = ok(get(s.port,&path,&user));
+    assert_eq!(row["intent"]["machine"],B);
+    let team = &row["team"];
+    assert_eq!(team["machine"],B);
+    assert_eq!(team["state"],"failed");
+    assert_eq!(team["fail_reason"],"its machine was removed");
+    assert_eq!(team["tried"],store(&fx).query_row("SELECT start_try FROM intent WHERE id=?1",[&i],|r|r.get::<_,i64>(0)).unwrap());
+    let id = team["lead"].as_str().unwrap();
+    let lead = agent_row(&s,&user,id);
+    assert_eq!(lead["state"],"closed");
+    assert_eq!(lead["start_again"],false);
+    assert!(lead["removed_machine"].is_string());
+    assert_eq!(post(s.port,&format!("{path}/start-again"),&user,&json!({})).code(),"work.machine_removed");
+    assert!(!s.data.join("agents").join(id).exists());
+}

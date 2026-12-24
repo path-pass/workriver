@@ -1,6 +1,7 @@
 // A manager's line where it is referred to (page.md 3.2, 4): the crown, its state in 5.3's
 // words (the line of agents/line.ts, by the row the service decided), and "start again" (W6)
-// where its state calls for it: the one action a reference may carry. Its refusal shows in place.
+// where its state calls for it: the one action a reference may carry. Its refusal shows in place,
+// and so does why its machine's removal rules it out, with the way out.
 import { visible } from '@/content/visible'
 import { Crown } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -46,6 +47,7 @@ export function ManagerLine({ project, manager, machines }: { project: string; m
           </button>
         )}
       </div>
+      {l.note && <span className="text-xs text-rail-ink-2" data-note="">{words(l.note)}</span>}
       {manager.file_refusal && <span className={cn('text-xs', RAIL_TONE.hold)}>{say(`beside.${manager.file_refusal}`)}</span>}
       {w.error !== null && <RefusalLine error={w.error} dark />}
     </div>

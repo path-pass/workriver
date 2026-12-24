@@ -41,7 +41,7 @@ pub enum Out {
 /// test says of the machine.
 #[derive(Default)]
 pub struct Machine {
-    pub two_links: AtomicBool,
+    pub links: std::sync::OnceLock<[workriver::ids::MachineId; 2]>,
     pub out: Mutex<Vec<Out>>,
     /// The generations this machine shows dead.
     pub dead: Mutex<HashSet<(AgentId, u32)>>,
@@ -87,7 +87,7 @@ impl Machine {
 
 impl agents::reads::Machines for Machine {
     fn connected(&self) -> Vec<workriver::ids::MachineId> {
-        [super::A, super::C].map(super::mid).to_vec()
+        self.links.get().unwrap().to_vec()
     }
     fn data(&self, _: &workriver::ids::MachineId) -> Option<PathBuf> { None }
     fn order_on(&self, _: &workriver::ids::MachineId, _: agents::MachineOrder) { unreachable!() }
@@ -96,7 +96,7 @@ impl agents::reads::Machines for Machine {
 
 impl Runtime for Machine {
     fn machines(&self) -> Option<&dyn agents::reads::Machines> {
-        self.two_links.load(std::sync::atomic::Ordering::Relaxed).then_some(self)
+        self.links.get().map(|_| self as &dyn agents::reads::Machines)
     }
 
     fn order(&'static self, order: agents::MachineOrder, pending: &mut Vec<Event>) {

@@ -66,6 +66,7 @@ describe("section 9's words, row by row", () => {
     }
     check(null, false)
     check({ kind: 'place', place: 2 }, false)
+    check({ kind: 'machine_removed', machine: 'desk' }, true)
     for (const state of ['starting', 'idle', 'working', 'blocked'] as const) check({ kind: 'agent', state, started: true }, false)
     for (const state of ['lost', 'stopped', 'closed'] as const) check({ kind: 'agent', state, started: true }, true)
     check({ kind: 'agent', state: 'starting', started: false }, true)

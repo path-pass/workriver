@@ -169,11 +169,11 @@ export function SweepFailed({ words }: { words: SweepWords }) {
   )
 }
 
-/** What `s` says of `p`: in progress until its report, then ended, still running or could not be checked; null when it did not take `p`. */
+/** What `s` says of `p`: in progress until its report (which a removed machine cannot send any more), then ended, still running or could not be checked; null when it did not take `p`. */
 export function sweepWord(s: Sweep, p: Listed, t: ReturnType<typeof useAgentsText>['t']): string | null {
   if (s.machine !== p.machine || !s.processes.some(x => processKey(x) === processKey(p))) return null
   const r = s.report
-  if (r === null) return t('proc.word.in_progress')
+  if (r === null) return t(s.word === 'cannot_be_confirmed' ? 'proc.word.machine_removed' : 'proc.word.in_progress')
   const of = (l: { pid: number; start: string }[]) => l.some(x => x.pid === p.pid && x.start === String(p.start))
   return of(r.ended) ? t('proc.word.ended') : of(r.alive) ? t('proc.word.alive') : of(r.unverifiable) ? t('proc.word.unverifiable') : null
 }

@@ -14,7 +14,7 @@ use crate::link::{client::Client, wire::{Outcome, Up}};
 use crate::node::DataDir;
 
 mod output;
-mod command;
+pub(crate) mod command;
 
 pub struct Machine {
     output: output::Output,
@@ -23,6 +23,8 @@ pub struct Machine {
     commands: Mutex<command::Commands>,
     pub(crate) id: MachineId,
     pub(crate) socket: PathBuf,
+    /// The data service said that this machine was removed.
+    removed: watch::Sender<bool>,
     pub(crate) link: watch::Sender<Option<mpsc::Sender<Up>>>,
     pub(crate) queue: Handle,
     pub sidecars: &'static Sidecars,
@@ -71,7 +73,7 @@ impl Machine {
         Ok(Arc::new(Self {
             output: Default::default(), load: Arc::default(), data,
             commands: Mutex::new(command::Commands::new(last)),
-            id, socket, link: watch::channel(None).0, queue, sidecars,
+            id, socket, removed: watch::channel(false).0, link: watch::channel(None).0, queue, sidecars,
             #[cfg(feature = "stand-in")]
             checking: Default::default(),
             selections: Default::default(), orders: Default::default(), looks: Mutex::default(), listener, remaining, _lock: lock,
@@ -208,7 +210,7 @@ impl Machine {
                             Outcome::Start { agent, generation, .. } => ActionId::launch(agent, *generation),
                             Outcome::End { agent, generation, .. } => ActionId(format!("end:{agent}/{generation}")),
                         };
-                        crate::link::client::report(&machine.socket, &machine.id, &table, result).await;
+                        machine.report(&table, result).await;
                         #[cfg(feature = "stand-in")]
                         if let Some(at) = machine.sidecars.gates().sweep_at { at("confirmed", &action); }
                     });
@@ -233,6 +235,20 @@ impl Machine {
         self.queue.open_link(|| { self.link.send_replace(Some(send)); });
         receive
     }
+
+    /// Until the result is confirmed, or anything tells the machine it was removed.
+    pub(crate) async fn report(&self, table: &str, outcome: Outcome) {
+        tokio::select! {
+            biased;
+            _ = self.gone() => {}
+            status = crate::link::client::report(&self.socket, &self.id, table, outcome) =>
+                if status == hyper::StatusCode::GONE { self.was_removed() }
+        }
+    }
+
+    pub(crate) fn is_removed(&self) -> bool { *self.removed.borrow() }
+
+    pub(crate) async fn gone(&self) { self.removed.subscribe().wait_for(|r| *r).await.expect("the machine holds the sender"); }
 
     pub(crate) fn disconnected(&self) {
         self.cut();

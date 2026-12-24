@@ -196,6 +196,8 @@ pub enum Beside {
     Unusable { reason: String, since_ms: u64 },
     /// A waiting message's place among its agent's waiting messages, from 1.
     Place { place: u32 },
+    /// Its agent's machine was removed: the machine's name.
+    MachineRemoved { machine: String },
 }
 
 /// What a delivery says (page.md section 9), as codes: the dictionaries hold the words.
@@ -218,6 +220,7 @@ impl From<&said::Said> for Said {
             said::Beside::Agent { state, started } => Beside::Agent { state: *state, started: *started },
             said::Beside::Unusable { reason, since } => Beside::Unusable { reason: reason.clone(), since_ms: ms(since) },
             said::Beside::Place(n) => Beside::Place { place: *n },
+            said::Beside::MachineRemoved(machine) => Beside::MachineRemoved { machine: machine.clone() },
         });
         Said { kind: s.kind, agent: s.agent.to_string(), word: s.word, reason: s.reason.clone(), beside, since: s.since.clone(), take_back: s.take_back }
     }

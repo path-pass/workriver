@@ -21,6 +21,7 @@ const zhCN: OneForm<typeof en> = {
     closedByLead: '它的 teamlead 关闭的',
     closedBy: '{{who}} 关闭的',
     closedByWorkriver: 'workriver 关闭的',
+    machineRemoved: '所在机器已移除',
     starting: '正在启动',
     unanswered: '它的 sidecar 没有应答',
     harnessRuns: '它的 sidecar 已不在；它的 harness 进程仍在运行',
@@ -36,6 +37,8 @@ const zhCN: OneForm<typeof en> = {
   note: {
     staysClosed: '它会一直关闭',
     leadCanResume: '它的 teamlead 可以恢复或替换它',
+    managerRemoved: '{{machine}} 已移除。请在项目设置中换台机器，再启动 manager。没有推送的工作仍在 {{machine}}。',
+    teamleadRemoved: '{{machine}} 已移除。请用新 intent 接替这个 intent，再委派新的。没有推送的工作仍在 {{machine}}。',
   },
   beside: {
     older: '这个 agent 的文件比已从中保存的记录更旧',
@@ -114,7 +117,7 @@ const zhCN: OneForm<typeof en> = {
     endSubmit: '结束',
     incomplete: '这个列表不完整：查看的内容有一部分读不出来。',
     listed: { generation: '本次运行', leftover: '之前运行留下的', harness_left: 'harness 留下的' },
-    word: { in_progress: '进行中', ended: '已结束', alive: '仍在运行', unverifiable: '无法核对：未发信号' },
+    word: { machine_removed: '机器已移除，无法确认这些进程是否结束。', in_progress: '进行中', ended: '已结束', alive: '仍在运行', unverifiable: '无法核对：未发信号' },
   },
   out: {
     noTask: '没有任务',

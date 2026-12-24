@@ -12,7 +12,7 @@ import { useState } from 'react'
 import { Button } from '@/ui/primitives/button'
 import { visible } from '@/content/visible'
 import * as calls from '../api/calls'
-import type { Listed, MachineProcesses as Read } from '../api/wire'
+import type { Listed, MachineProcesses as Read, Sweep } from '../api/wire'
 import { FailedRead, Placeholder } from '../app/frames'
 import { TONE } from '../app/roles'
 import { One, processKey as key, SweepFailed, sweepWord, useProcessList, useSweepWords } from '../agents/output/Processes'
@@ -188,6 +188,19 @@ export function MachineProcesses({ machine }: { machine: string }) {
         </ActDialog>
       )}
     </>
+  )
+}
+
+/** The sweeps a removed machine left without an answer: the processes, and that nobody can tell. */
+export function Unanswered({ sweeps }: { sweeps: Sweep[] }) {
+  const { t } = useMachinesText()
+  if (sweeps.length === 0) return null
+  return (
+    <section aria-label={t('processes')} className="flex flex-col gap-0.5 text-xs" data-sweeps="">
+      <h3 className="text-ink-2">{t('processes')}</h3>
+      <p>{t('sweepsUnknown')}</p>
+      <ul>{sweeps.flatMap(s => s.processes.map(p => <One key={`${s.id}:${key(p)}`} p={p} />))}</ul>
+    </section>
   )
 }
 

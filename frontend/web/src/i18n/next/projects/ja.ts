@@ -39,6 +39,8 @@ const ja: OneForm<typeof en> = {
     closedByYou: 'あなたがteamleadを終了',
     closedByWorkriver: 'workriver がteamleadを終了',
     closedBy: '{{who}} がteamleadを終了',
+    teamleadMachineRemoved: 'teamleadが終了：マシンが削除されました',
+    startMachineRemoved: '起動失敗：マシンが削除されました',
     stuck: '停止中',
     stuckWhy: '停止中：{{reason}}',
     waiting_for_quota: '{{since}} から利用枠待ち',

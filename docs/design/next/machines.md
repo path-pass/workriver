@@ -248,7 +248,9 @@ command from a previous start is judged under the agent's current rights.
 
 Until a machine connects, including the always-on machine on its first
 start, work stays pending and its launch deadline starts only when the
-machine takes the order.
+machine takes the order. If the link goes away before a worker's start
+or resume is claimed, the command gets 503 and keeps its position for
+retry on that machine. Removal ends retries.
 
 One consumer serves the connected machines. It reads the targets of each
 pass by machine and sends an order only to its recorded machine. Every
@@ -262,7 +264,8 @@ from its sidecars. A missing machine takes up its work on its next opening.
 | What reaches the service | Answer |
 |---|---|
 | Invalid header or body never received in full | No decision (400 if still connected) |
-| Wrong machine, removed machine, wrong table, agent without a row on this machine or start above its recorded generation | 401 with the reason |
+| Removed machine | 410, "This machine was removed.", whatever else the request names; the same on the opening, the report of an outcome and a page of output (services.md 7) |
+| Wrong machine, wrong table, agent without a row on this machine or start above its recorded generation | 401 with the reason |
 | Handler or table not ready, position unreadable or decision cannot be saved | 503, no decision returned |
 | Any fault that may pass (503) in the operation, including a pause | 503, no decision. The same command can succeed once the fault passes |
 | Number below the position | 409, a late copy gets no other command's answer |
@@ -372,6 +375,8 @@ The manager kept this client for M7. On `api.sock` alone, `POST /api/v1/output`
 takes `agent`, its positive start number `generation` and, for a query or
 page, the file identity (32 lower-case hex digits), never a path. A page
 contains only rows of that start. One mixed page is refused in full.
+The service checks the machine first (401 for unknown, 410 for removed).
+An agent of another machine or a start beyond that agent's last gets 401.
 The manager approved one pre-cutover format. A missing start number in a
 query, page, stop or comparison gives 400 with no progress or proof.
 For a single request with a missing or zero start number the response
@@ -963,7 +968,7 @@ Each line is what the rules give. "No change" means the file named settles it.
 | **Two data services on one database** | The second does not start: the lock in the place where the database is | services.md section 10 |
 | **Two data services, two databases** | A machine reaches the one its configuration names. At the other its id is unknown and it is refused, "not a machine here". The always-on machine's own id is the one id both can hold (services.md section 10): its machine service then meets a table that is not its own and is refused by 3.3 | permissions.md M1; 3.3 |
 | A machine and the data service of different versions | They work together through the API (U13). A sidecar's frame of another protocol number is refused at `hello` | services.md 4.1; sidecar.md 3.2 |
-| A machine is removed while cut off | Nothing is given to it when it is back; its kept rows stay as they are | services.md 6.5, 7 |
+| A machine is removed while cut off | Nothing is given to it when it is back: its opening is answered 410 and it stops trying; its kept rows stay as they are | services.md 6.5, 7 |
 | git is missing on the always-on machine (not on the data service's `PATH`) | Everything but the code view goes on. The data service says so at its start (its log) and on the always-on machine's card; a read of the code fails with that reason | Section 4 |
 | git is there, and `git-receive-pack` is not on the `PATH` of the always-on machine's ssh login | **Only pushes from other machines fail**, each with ssh's or git's own reason (`why`): "newer code has not arrived: " and it. The data service cannot see that `PATH` and reports nothing of its own; the mirrors that are there are read as before, and a push by path on the always-on machine itself is not touched. The probe's line 2 finds it beforehand | Section 4; section 11 item 1 |
 | A machine cut off after delegation, before the team starts | Under "needs you" after 2 minutes | 7.1 |

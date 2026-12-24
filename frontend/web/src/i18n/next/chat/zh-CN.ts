@@ -78,6 +78,7 @@ const zhCN: OneForm<typeof en> = {
     blocked: '在等你',
     never: '启动次数 0',
   },
+  machineRemoved: '{{machine}} 已移除',
   unusable: {
     quota: '它的 harness 现在用不了：额度用完，自 {{since}}',
     sign_in: '它的 harness 现在用不了：登录已过期，自 {{since}}',

@@ -109,6 +109,8 @@ pub enum Situation {
     ClosedRunning { running: usize },
     /// 6: closed, by whom; nobody for a row never started (start number 0).
     Closed { by: Option<agents::By> },
+    /// 6: closed by the removal of its machine.
+    MachineRemoved,
     /// 7: `starting`.
     Starting,
     /// 8: `lost`, no binding for 45 s while its lock is held.
@@ -136,7 +138,7 @@ impl Situation {
             Situation::CloseNotUp => 3,
             Situation::Closing => 4,
             Situation::ClosedRunning { .. } => 5,
-            Situation::Closed { .. } => 6,
+            Situation::Closed { .. } | Situation::MachineRemoved => 6,
             Situation::Starting => 7,
             Situation::Unanswered => 8,
             Situation::HarnessRuns => 9,
@@ -165,6 +167,7 @@ pub fn situation(a: &Agent, closes: &agents::Closes, outcome: Option<&CloseOutco
         };
     }
     match a.state {
+        S::Closed if a.machine_removed() => Situation::MachineRemoved,
         S::Closed => match outcome.filter(|_| a.accounted()).map(running).filter(|n| *n > 0) {
             Some(n) => Situation::ClosedRunning { running: n },
             None => Situation::Closed { by: (a.generation > 0).then(|| closes.by()) },

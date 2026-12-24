@@ -30,6 +30,7 @@ use crate::ids::{AgentId, ApprovalId, FindingId, IntentId, MachineId, MessageId,
 use crate::inputs::{self, ApprovalView};
 use crate::merges::{self, MergeView};
 use crate::projects::{self, Machine, ProjectView, Repository, Todo};
+use intent::Again;
 use crate::work::{self, Intent, Line, RecordKind, TaskDetail, TaskState, Team};
 
 type View<'v> = <Sqlite as Backend>::View<'v>;
@@ -144,7 +145,7 @@ pub fn sidebar(b: &Sqlite, view: &View<'_>, chat: &workriver_chat::Chat<Sqlite>,
         let n = counts.of_intent(&i.id);
         let team = teams.get(&i.id);
         let lead = leads.get(&i.id).copied();
-        intent::line(view, others, &p, i, team, lead, n)
+        intent::line(b, view, others, &p, i, team, lead, n)
     }).collect::<Result<_, _>>()?;
     let ended = work::count_intents(b, view, c, project, work::Phase::Ended)?;
     let others = counts.projects.iter().filter(|(p, _)| *p != project).map(|(_, n)| n).sum();
@@ -194,6 +195,8 @@ pub fn intent(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &IntentId
 pub struct AgentParts {
     pub agent: Agent,
     pub start_again: bool,
+    /// The removed machine that alone keeps it from being started again.
+    pub removed_machine: Option<String>,
     pub situation: agent::Situation,
     pub file_refusal: Option<agent::FileRefusal>,
     pub close_outcome: Option<Option<CloseOutcome>>,
@@ -214,21 +217,23 @@ fn agent_parts(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, me: &Machine
     let look = looks.of(&agent.id, agent.generation);
     let closes = agents::closes(b, view, &agent)?;
     let situation = agent::situation(&agent, &closes, read, &look, now);
-    let start_again = match &agent.scope {
-        agents::RoleScope::Manager => p.who() == Who::User && agents::manager_ended(&agent, me),
+    let again = match &agent.scope {
+        agents::RoleScope::Manager if p.who() == Who::User && agents::manager_ended(&agent, me) => Again::on(b, view, agent.machine.as_ref())?,
         agents::RoleScope::Teamlead(id) if matches!(p.who(), Who::User | Who::Manager) => {
             let i = work::show_intent(b, view, c, id)?;
             let team = work::show_team(b, view, c, id)?;
-            intent::restart(&p, &i, team.as_ref(), &agent, &closes)?
+            intent::restart(b, view, &p, &i, team.as_ref(), &agent, &closes)?
         }
-        _ => false,
+        _ => Again::No,
     };
+    let start_again = matches!(again, Again::Yes);
+    let removed_machine = match again { Again::Removed(name) => Some(name), _ => None };
     let file_refusal = look.file_older.then_some(agent::FileRefusal::Older);
     let leftovers = close_outcome.as_ref().map(|o| agent::leftovers(&agent, o.as_ref()));
     let receipts = part(authorize(&p, Action::ReadReceipt, &Target::none()).map(|_| ()))?;
     let orders = receipts.map(|()| delivery::user_orders(b, view, &agent.id)).transpose()?;
     let waits = receipts.map(|()| delivery::waiting(b, view, &agent.id).map(|rows| delivery::Hold::of(&rows))).transpose()?;
-    Ok(AgentParts { agent, start_again, situation, file_refusal, close_outcome, leftovers, orders, waits })
+    Ok(AgentParts { agent, start_again, removed_machine, situation, file_refusal, close_outcome, leftovers, orders, waits })
 }
 
 /// `looks`: what this machine last showed of its agents' starts; `now`: the time it is read at.
@@ -270,11 +275,12 @@ pub fn approval_parts(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, reque
     let rows: BTreeMap<ThingId, delivery::Timed> = delivery::of_things(b, view, &things)?.into_iter().map(|t| (t.row.thing.clone(), t)).collect();
     let id = &request.approval.id;
     let agent = agents::agent(b, view, &request.approval.agent)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("the agent of approval {id} is not here")))?;
+    let removed = agents::closed_by_removal(b, view, &agent)?;
     let said = things
         .iter()
         .map(|t| {
             let row = rows.get(t).ok_or_else(|| Fault::new(FaultKind::Broken, format!("answer {t} of approval {id} has no delivery")))?;
-            said::said(row, None, &agent, false, false)
+            said::said(row, None, &agent, removed.clone(), false, false)
         })
         .collect::<Result<Vec<_>, Fault>>()?;
     Ok(ApprovalParts { request, said: Some(said) })
@@ -313,6 +319,15 @@ pub struct MachineParts {
     /// there, not closed, carries an expired sign-in, since when and how many agents (page.md
     /// 6.2, 14.1), earliest first. None in an agent's answer.
     pub sign_in: Option<Vec<needs::SignIn>>,
+    /// The user's: the sweeps a removed machine left without an answer.
+    pub unanswered: Vec<inputs::Sweep>,
+}
+
+fn unanswered(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, m: &Machine) -> Result<Vec<inputs::Sweep>, Error> {
+    if m.state != projects::MachineState::Removed {
+        return Ok(Vec::new());
+    }
+    Ok(part(inputs::open_sweeps(b, view, c, &m.id))?.unwrap_or_default())
 }
 
 pub fn machines(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>) -> Result<Vec<MachineParts>, Error> {
@@ -323,7 +338,7 @@ pub fn machines(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>) -> Result<V
     };
     machines
         .into_iter()
-        .map(|m| Ok(MachineParts { harnesses: agents::harnesses(b, view, c, &m.id)?, sign_in: sign_in.as_mut().map(|s| s.remove(m.id.as_str()).unwrap_or_default()), machine: m }))
+        .map(|m| Ok(MachineParts { harnesses: agents::harnesses(b, view, c, &m.id)?, sign_in: sign_in.as_mut().map(|s| s.remove(m.id.as_str()).unwrap_or_default()), unanswered: unanswered(b, view, c, &m)?, machine: m }))
         .collect()
 }
 
@@ -334,7 +349,7 @@ pub fn machine(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &Machine
         Who::User => Some(needs::sign_ins_on(b, view, id)?),
         _ => None,
     };
-    Ok(MachineParts { harnesses: agents::harnesses(b, view, c, id)?, sign_in, machine })
+    Ok(MachineParts { harnesses: agents::harnesses(b, view, c, id)?, sign_in, unanswered: unanswered(b, view, c, &machine)?, machine })
 }
 
 /// `chat`, `messages/{id}`, `messages?ids=`: R14, what each message holds; for a card of a
@@ -515,7 +530,7 @@ fn failures(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, messages: &[Mes
             delivery::Kind::Answer => Some(inputs::card_of(b, view, &thing)?),
             delivery::Kind::Message | delivery::Kind::Stop | delivery::Kind::Close => None,
         };
-        out.insert(m.id.to_string(), Failed { said: said::said(t, None, agent, false, false)?, card });
+        out.insert(m.id.to_string(), Failed { said: said::said(t, None, agent, agents::closed_by_removal(b, view, agent)?, false, false)?, card });
     }
     Ok(out)
 }
@@ -551,7 +566,7 @@ fn deliveries(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, messages: &[M
         let m = by_id.get(thing).ok_or_else(|| Fault::new(FaultKind::Broken, format!("the delivery of {thing} was read for no message asked")))?;
         let agent = agents.get(&t.row.agent).ok_or_else(|| Fault::new(FaultKind::Broken, format!("agent {} of the delivery of {thing} is not here", t.row.agent)))?;
         let place = lines.get(&t.row.agent).and_then(|l| l.place(&t.row.thing));
-        out.insert(thing.to_string(), said::said(t, place, agent, m.author == Author::Human, m.void_requested)?);
+        out.insert(thing.to_string(), said::said(t, place, agent, agents::closed_by_removal(b, view, agent)?, m.author == Author::Human, m.void_requested)?);
     }
     Ok(out)
 }

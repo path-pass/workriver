@@ -21,6 +21,7 @@ const en = {
     closedByLead: 'closed by its teamlead',
     closedBy: 'closed by {{who}}',
     closedByWorkriver: 'closed by workriver',
+    machineRemoved: 'its machine was removed',
     starting: 'starting',
     unanswered: 'its sidecar does not answer',
     harnessRuns: 'its sidecar is gone; its harness process is still running',
@@ -36,6 +37,8 @@ const en = {
   note: {
     staysClosed: 'it stays closed',
     leadCanResume: 'its teamlead can resume or replace it',
+    managerRemoved: '{{machine}} was removed. Choose another machine in project settings, then start the manager again. Work that hasn’t been pushed stays on {{machine}}.',
+    teamleadRemoved: '{{machine}} was removed. Supersede this intent and delegate its successor. Work that hasn’t been pushed stays on {{machine}}.',
   },
   beside: {
     older: "this agent's file is older than what was stored from it",
@@ -120,7 +123,7 @@ const en = {
     endSubmit: 'End them',
     incomplete: 'This list is not complete: some of what was looked at could not be read.',
     listed: { generation: 'its run', leftover: 'left from a run before', harness_left: 'left by its harness' },
-    word: { in_progress: 'in progress', ended: 'ended', alive: 'still running', unverifiable: 'could not be checked: not signalled' },
+    word: { machine_removed: 'The machine was removed. We can’t confirm whether these processes ended.', in_progress: 'in progress', ended: 'ended', alive: 'still running', unverifiable: 'could not be checked: not signalled' },
   },
   out: {
     noTask: 'no task',

@@ -1534,7 +1534,7 @@ fn sweep_report(first: Refusal) {
     let report = agents::Swept { action: order, of: None, outcome: vec![], incomplete: vec![], superseded: false, failed: None };
     let send = |machine: &str, table: &str| post(&c, "outcome", machine, table, json!({"Selected":{"request":frame["Selected"]["request"],"swept":report}}));
     let receipt = || match c.b().read(|v| inputs::show_input(c.b(), v, user, &sweep.id)).unwrap() {
-        InputView::Sweep(s) => s,
+        InputView::Sweep(s, _) => s,
         _ => panic!("expected a sweep"),
     };
     match first {

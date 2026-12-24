@@ -237,7 +237,10 @@ pub fn sweep<B: InputsStore + ProjectsStore>(b: &B, c: &Caller<'_, B>, machine: 
         let view = B::view(unit);
         let p = c.principal(view)?;
         authorize(&p, Action::ProcessOrderSweep, &Target::none())?;
-        projects::machine(b, view, machine)?.ok_or_else(|| Error::Missing(Why::new("not_found", format!("machine {machine}")).with("what", &"machine").with("id", machine)))?;
+        let m = projects::machine(b, view, machine)?.ok_or_else(|| Error::Missing(Why::new("not_found", format!("machine {machine}")).with("what", &"machine").with("id", machine)))?;
+        if m.state == projects::MachineState::Removed {
+            return Err(projects::removed(machine));
+        }
         if row.processes.iter().any(|l| &l.machine != machine) {
             return Err(Error::Invalid(Why::new("inputs.wrong_machine", "The processes must be listed on this machine.")))
         }
@@ -281,11 +284,12 @@ pub enum InputView {
     /// A message, an approval's answer, a stop or a close: its delivery, by its thing.
     Delivery(Delivery),
     Gate(GateAnswer),
-    Sweep(Sweep),
+    /// A sweep, and whether its machine was removed.
+    Sweep(Sweep, bool),
 }
 
 /// R24: the input `id` with its state, its delivery's or its receipt's: the user's alone.
-pub fn show_input<B: InputsStore + DeliveryStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &InputId) -> Result<InputView, Error> {
+pub fn show_input<B: InputsStore + DeliveryStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &InputId) -> Result<InputView, Error> {
     let p = c.principal(view)?;
     authorize(&p, Action::ReadReceipt, &Target::none())?;
     let thing = ThingId::parse(id.as_str()).map_err(|_| Fault::new(FaultKind::Broken, format!("input id {id} is no thing id")))?;
@@ -296,7 +300,8 @@ pub fn show_input<B: InputsStore + DeliveryStore>(b: &B, view: &B::View<'_>, c: 
         return Ok(InputView::Gate(g));
     }
     if let Some(s) = b.sweep(O, view, id)? {
-        return Ok(InputView::Sweep(s));
+        let removed = projects::removed_name(b, view, &s.machine)?.is_some();
+        return Ok(InputView::Sweep(s, removed));
     }
     Err(Error::Missing(Why::new("inputs.no_input", format!("input {id} is not here")).with("input", id)))
 }

@@ -125,6 +125,15 @@ pub struct WorkFacts<'a, B: ChatStore> {
     pub runtime: Option<&'a dyn Runtime>,
 }
 
+// M6 verifies the active machine in this very unit. A complete command can
+// outlive its link. Leave the position pending until the link comes back.
+fn worker_link(runtime: Option<&dyn Runtime>, machine: &MachineId) -> Result<(), Fault> {
+    if let Some(link) = runtime.and_then(Runtime::machines) && !link.connected().contains(machine) {
+        return Err(Fault::unavailable(access::Why::new("machine.cut_off", "The machine is cut off.")));
+    }
+    Ok(())
+}
+
 impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + DeliveryStore + ChatStore> work::Others<B> for WorkFacts<'_, B> {
     fn ready(&self, view: &B::View<'_>, m: &projects::Machine, harness: &str) -> Result<(), Error> {
         let Some(link) = self.runtime.and_then(Runtime::machines) else { return Ok(()) };
@@ -189,6 +198,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + DeliveryStore + Ch
 
     fn claim_worker(&self, unit: &mut B::Unit<'_>, row: &access::Row, project: &ProjectId, intent: &IntentId, new: &NewWorker, by: &AgentId, blind: &TaskId) -> Result<AgentId, Error> {
         let machine = delegated_to(self.b, unit, intent)?;
+        worker_link(self.runtime, &machine)?;
         claim_worker(self.b, unit, &machine, row, project, intent, new, by, Some(blind))
     }
 }
@@ -510,7 +520,7 @@ pub struct Closes {
     /// A close of that generation arrived and was not withdrawn: who sent it (the user's when
     /// one of them is the user's, else the first to arrive).
     pub arrived: Option<By>,
-    /// The close of that generation is accounted for: its outcome is in the row.
+    /// The close of that generation is accounted for (`Agent::accounted`).
     pub accounted: bool,
 }
 
@@ -555,7 +565,7 @@ pub fn closes_of<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, a: &
     // The close that governs: the user's, else the first written (`closes_of`'s order; a
     // close is never taken back, and ends no other way than `effect`).
     let arrived = delivery::closes_of(b, view, &a.id, generation)?.first().map(close_sender).transpose()?;
-    Ok(Closes { arrived, accounted: a.closed_generation == Some(generation) && a.close_outcome.is_some() })
+    Ok(Closes { arrived, accounted: a.closed_generation == Some(generation) })
 }
 
 /// The present generation is known dead with no close owed, or closed with its close
@@ -663,9 +673,65 @@ impl<B: AgentsStore> projects::Roles<B> for RoleRows<'_, B> {
     }
 }
 
+/// The name of `a`'s machine when its removal is what closed `a`.
+pub(crate) fn closed_by_removal<B: ProjectsStore>(b: &B, view: &B::View<'_>, a: &Agent) -> Result<Option<String>, Fault> {
+    match a.machine.as_ref().filter(|_| a.machine_removed()) {
+        Some(m) => projects::removed_name(b, view, m),
+        None => Ok(None),
+    }
+}
+
+/// W7 `machine remove` over what the machine ran, in the one unit that marks it removed
+/// (services.md 6.5). Its agents are closed as they stand: no close is written, since a close
+/// ends deliveries, and no outcome, since nobody can say what ended there.
+pub fn remove_machine<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore>(b: &B, caller: &Caller<'_, B>, me: &MachineId, id: &MachineId) -> Result<(), Error> {
+    projects::remove_machine(b, caller, me, id, |unit| {
+        for agent in b.open(O, B::view(unit), id)? {
+            let view = B::view(unit);
+            let mut a = b.agent(O, view, &agent)?.ok_or_else(|| broken(format!("agent {agent} is not here")))?;
+            if a.state == AgentState::Starting {
+                a.start_error = Some(work::MACHINE_REMOVED.into());
+            }
+            if a.state != AgentState::Closed {
+                a.state = AgentState::Closed;
+                a.state_since = crate::ids::now();
+            }
+            a.closed_generation = Some(a.generation);
+            a.close_outcome = None;
+            b.update_agent(O, unit, &a)?;
+            inputs::gone(b, unit, &agent, a.generation)?;
+            access::end(b, unit, &agent, End::Closed)?;
+        }
+        // A start asked for and not taken up, whether its manager was closed just now or before.
+        for mut a in b.managers(O, B::view(unit), id)? {
+            let p = projects::project(b, B::view(unit), &a.project)?.ok_or_else(|| broken(format!("project {} is not here", a.project)))?;
+            if a.launch_try < Some(p.start_try) {
+                a.launch_try = Some(p.start_try);
+                a.start_error = Some(work::MACHINE_REMOVED.into());
+                b.update_agent(O, unit, &a)?;
+            }
+        }
+        work::machine_removed(b, unit, id)
+    })
+}
+
 /// W6 only waits for a running manager on this machine.
 pub(crate) fn manager_ended(manager: &Agent, me: &MachineId) -> bool {
     manager.machine.as_ref() != Some(me) || matches!(manager.state, AgentState::Closed | AgentState::Stopped)
+}
+
+/// Whether W6 may start the project's manager again: none runs here, and its machine was not
+/// removed. It has no way out but another machine.
+pub fn manager_startable<B: AgentsStore + ProjectsStore>(b: &B, view: &B::View<'_>, me: &MachineId, project: &ProjectId) -> Result<bool, Error> {
+    let a = role_row(b, view, project, None)?;
+    if !manager_ended(&a, me) {
+        return Ok(false);
+    }
+    match a.machine.as_ref().map(|m| projects::removed_name(b, view, m)).transpose()?.flatten() {
+        Some(name) => Err(Error::Invalid(access::Why::new("projects.manager_machine_removed",
+            format!("{name} was removed. Choose another machine in project settings, then start the manager again. Work that hasn’t been pushed stays on {name}.")).with("machine", &name))),
+        None => Ok(true),
+    }
 }
 
 /// R12 a project's manager: its role's row, made with the project (data.md 6.1), whether it
@@ -771,7 +837,7 @@ pub struct AccessFacts<'a, B> {
 
 impl<B: AgentsStore + WorkStore + ProjectsStore + AccessStore> access::Facts<B> for AccessFacts<'_, B> {
     fn agent(&self, view: &B::View<'_>, id: &AgentId) -> Result<Option<AgentRow>, Fault> {
-        Ok(self.b.agent(O, view, id)?.map(|a| AgentRow { agent: reference(&a), closed: a.state == AgentState::Closed && a.close_outcome.is_some(), blind: a.blind }))
+        Ok(self.b.agent(O, view, id)?.map(|a| AgentRow { agent: reference(&a), closed: a.accounted(), blind: a.blind }))
     }
 
     /// The blind review an agent's row names, as `work` holds it: a task that is not there is
@@ -834,7 +900,7 @@ pub fn remove_harness<B: AgentsStore + ProjectsStore>(b: &B, caller: &Caller<'_,
     b.write(|unit| {
         let view = B::view(unit);
         authorize(&caller.principal(view)?, Action::HarnessRemove, &Target::none())?;
-        projects::registered(b, view, machine)?;
+        projects::on_card(b, view, machine)?;
         let mut h = b.harnesses(O, view, machine)?.into_iter()
             .find(|h| h.harness == name && h.registered())
             .ok_or_else(|| Error::Invalid(access::Why::new("agents.harness_not_added", "This harness has not been added on this machine.")))?;
@@ -1034,6 +1100,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             let me = i.target_machine()?;
             work::require_on_machine(&p, me, row)?;
             work::require_working(self.b, view, me, row, intent)?;
+            worker_link(Some(self.runtime), me)?;
             let by = p.agent_id().cloned().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
             claim_worker(self.b, unit, me, row, &i.project, intent, new, &by, None)
         })
@@ -1053,6 +1120,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             work::require_on_machine(&p, me, row)?;
             let intent = a.intent().ok_or_else(|| broken(format!("{row} allowed agent {id}, a manager")))?;
             work::require_working(self.b, view, me, row, intent)?;
+            worker_link(Some(self.runtime), me)?;
             if a.state == AgentState::Closed || closes(self.b, view, &a)?.closed() {
                 return Err(Error::Invalid(format!("{row}: agent {id} is closed").into()));
             }
@@ -1109,7 +1177,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                     row
                 }
             };
-            if a.closed_generation == Some(generation) && a.close_outcome.is_some() {
+            if a.closed_generation == Some(generation) {
                 return Ok(CloseAccepted::AlreadyClosed);
             }
             if generation > a.generation {
@@ -1256,7 +1324,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                 // read again in this unit: only on the machine it names (X12).
                 let m = role_row(self.b, view, project, None)?;
                 let pr = projects::project(self.b, view, project)?.ok_or_else(|| broken(format!("the project of manager {} is not here", m.id)))?;
-                if m.machine.as_ref() != Some(me) || pr.state != ProjectState::Open {
+                if m.machine.as_ref() != Some(me) || pr.state != ProjectState::Open || !projects::active(self.b, view, me)? {
                     return Ok(None);
                 }
                 let again = |m: Agent, unit: &mut B::Unit<'_>| -> Result<Option<AgentId>, Error> {
@@ -1393,7 +1461,16 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
 
     pub(crate) fn ask(&self, machine: &MachineId, ask: reads::Ask, load: Option<&crate::metrics::Load>) -> Result<reads::Answer, Error> {
         if let Some(link) = self.runtime.machines() {
-            return link.ask(machine, ask)
+            // Nothing is asked of a removed machine, and what it answers after the removal, or
+            // the end of its link, is not the read's answer.
+            let here = || match self.b.read(|v| projects::removed_name(self.b, v, machine))? {
+                Some(_) => Err(projects::removed(machine)),
+                None => Ok(()),
+            };
+            here()?;
+            let answer = link.ask(machine, ask);
+            here()?;
+            return answer
         }
         if machine != self.me() { return Err(reads::away(machine)) }
         ask.run(self.runtime, self.data, load)

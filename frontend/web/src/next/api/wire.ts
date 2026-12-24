@@ -11,7 +11,11 @@ export type AddedBy = { "kind": "user" } | { "kind": "agent", agent: string, };
  * R19's part, what its last close found (null when no close was accounted for), present only
  * when R19 allows the caller; the user's receipts (its orders, what waits for it).
  */
-export type Agent = { situation: Situation, start_again: boolean, file_refusal?: FileRefusal, close_outcome?: CloseOutcome | null, leftovers?: number, waits?: Waits, orders?: Array<Order>, id: string, machine: string | null, project: string, intent: string | null, role: Role, name: string, harness: string | null, model: string | null, runs_model: string | null, runs_version: string | null, generation: number, turn: number, state: AgentState, state_since_ms: number, 
+export type Agent = { situation: Situation, start_again: boolean, 
+/**
+ * The removed machine that alone keeps it from being started again, by its name.
+ */
+removed_machine?: string, file_refusal?: FileRefusal, close_outcome?: CloseOutcome | null, leftovers?: number, waits?: Waits, orders?: Array<Order>, id: string, machine: string | null, project: string, intent: string | null, role: Role, name: string, harness: string | null, model: string | null, runs_model: string | null, runs_version: string | null, generation: number, turn: number, state: AgentState, state_since_ms: number, 
 /**
  * As its harness said it: shown as itself (wire.md 3).
  */
@@ -115,7 +119,7 @@ export type Author = { "kind": "user" } | { "kind": "agent", agent: string, } | 
 /**
  * What stands beside a delivery's words.
  */
-export type Beside = { "kind": "agent", state: AgentState, started: boolean, } | { "kind": "unusable", reason: string, since_ms: number, } | { "kind": "place", place: number, };
+export type Beside = { "kind": "agent", state: AgentState, started: boolean, } | { "kind": "unusable", reason: string, since_ms: number, } | { "kind": "place", place: number, } | { "kind": "machine_removed", machine: string, };
 
 export type Brief = ManagerBrief | LeadBrief | WorkerBrief | { handoff: string, };
 
@@ -501,7 +505,11 @@ export type Load = { step_seconds: number, samples: Array<Sample>, error: string
  * A machine (R3) with its harness rows; in the user's answer, its harnesses' expired
  * sign-ins too.
  */
-export type Machine = { id: string, name: string, state: MachineState, version: string | null, connected: boolean, ever_connected: boolean, heard_at_ms: number | null, connection_refused?: MachineRefusal, command_refused?: MachineRefusal, harnesses: Array<Harness>, sign_in?: Array<SignIn>, };
+export type Machine = { id: string, name: string, state: MachineState, version: string | null, connected: boolean, ever_connected: boolean, heard_at_ms: number | null, connection_refused?: MachineRefusal, command_refused?: MachineRefusal, harnesses: Array<Harness>, sign_in?: Array<SignIn>, 
+/**
+ * The sweeps a removed machine left without an answer.
+ */
+unanswered?: Array<Sweep>, };
 
 export type MachineIn = { id: string, name: string, };
 
@@ -894,7 +902,7 @@ export type SettledHow = "answered" | "withdrawn" | "gone";
 
 export type Short = string;
 
-export type Shown = { "word": "abandoned" } | { "word": "done" } | { "word": "draft" } | { "word": "close_in_progress" } | { "word": "start_failed", reason: string, } | { "word": "waiting_to_start" } | { "word": "needs_you" } | { "word": "teamlead_closed", by: By, } | { "word": "stuck", lead: AgentState, reason: string | null, } | { "word": "waiting_for_quota", since_ms: number, } | { "word": "finished" } | { "word": "under_way" };
+export type Shown = { "word": "abandoned" } | { "word": "done" } | { "word": "draft" } | { "word": "close_in_progress" } | { "word": "start_failed", reason: string, } | { "word": "waiting_to_start" } | { "word": "needs_you" } | { "word": "teamlead_closed", by: By, } | { "word": "machine_removed", started: boolean, } | { "word": "stuck", lead: AgentState, reason: string | null, } | { "word": "waiting_for_quota", since_ms: number, } | { "word": "finished" } | { "word": "under_way" };
 
 /**
  * What a request shows (page.md 6.1): its line's implementation tasks and reviews, and the
@@ -928,7 +936,7 @@ export type SignedOut = { signed_out: boolean, };
  * On the wire by name (`row`, wire.md 2 item 5), not by the table's number; each variant's
  * doc names its number.
  */
-export type Situation = { "row": "close_unanswered" } | { "row": "close_harness_runs" } | { "row": "close_not_up" } | { "row": "closing" } | { "row": "closed_running", running: number, } | { "row": "closed", by: By | null, } | { "row": "starting" } | { "row": "unanswered" } | { "row": "harness_runs" } | { "row": "lost" } | { "row": "stopped" } | { "row": "blocked" } | { "row": "working" } | { "row": "idle" };
+export type Situation = { "row": "close_unanswered" } | { "row": "close_harness_runs" } | { "row": "close_not_up" } | { "row": "closing" } | { "row": "closed_running", running: number, } | { "row": "closed", by: By | null, } | { "row": "machine_removed" } | { "row": "starting" } | { "row": "unanswered" } | { "row": "harness_runs" } | { "row": "lost" } | { "row": "stopped" } | { "row": "blocked" } | { "row": "working" } | { "row": "idle" };
 
 /**
  * The size of a to-do or an intent (decision 130): shown, and read by no rule.
