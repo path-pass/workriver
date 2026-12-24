@@ -1,23 +1,9 @@
 // The page kept live (page.md 21.2 items 2 and 4): one stream; on every (re)connection every
 // open view reads again; offline, what is shown stays and a bar says so.
-import { attachInputs } from './inputState'
-import { forward, project, type Forward } from './daemon'
+import { project } from './daemon'
 import { enter, expect, fixedTest, row, settled, test } from './fixtures'
 
-let net: Forward
-test.beforeEach(async ({ d }) => {
-  net = await forward(d)
-})
-test.afterEach(async ({}, info) => {
-  try {
-    await attachInputs(info)
-  } finally {
-    await net.close()
-  }
-})
-
-
-test('a_change_while_disconnected_is_read_after_the_reconnection', async ({ page, d }) => {
+test('a_change_while_disconnected_is_read_after_the_reconnection', async ({ page, d, net }) => {
   await enter(page, d, 'harbor', net)
   await expect(page.locator('[data-connection="lost"]')).toHaveCount(0)
   // Silence first (the daemon's start settles), so that nothing but the reconnection can
@@ -37,7 +23,7 @@ test('a_change_while_disconnected_is_read_after_the_reconnection', async ({ page
   await expect(page.locator('[data-connection="lost"]')).toHaveCount(0)
 })
 
-test('a_lost_connection_keeps_what_is_shown_and_reads_again_when_back', async ({ page, d }) => {
+test('a_lost_connection_keeps_what_is_shown_and_reads_again_when_back', async ({ page, d, net }) => {
   await enter(page, d, 'harbor', net)
   await expect(row(page, 'i13')).toBeVisible()
   await settled(page)
