@@ -49,13 +49,19 @@ export type Profile = 'demo' | 'small' | 'empty'
 export interface Daemon {
   dir: string
   data: string
+  /** The always-on machine service's directory: `data`, unless started `apart`. */
+  machineAt: string
   port: number
   origin: string
   account: { name: string; password: string }
   restart(): Promise<void>
+  /** The data service alone is ended, `meanwhile` runs, and it is started again; the machine services run on. */
+  bounce(meanwhile?: () => void | Promise<void>): Promise<void>
   stop(): Promise<void>
   /** The API as the user, with a session of its own (for what the test sets up or checks). */
   api: Api
+  /** Rejects when one of its services ends unasked. */
+  readonly exited: Promise<never>
 }
 
 /** The instance locks of `data`'s agents (`<data>/agents/<id>/lock`): an agent is a folder
@@ -162,6 +168,7 @@ export interface Served {
   child: ChildProcess
   machine: ChildProcess
   exited: Promise<never>
+  bounce(meanwhile?: () => void | Promise<void>): Promise<void>
   /** Ends it once: a second call waits for the first and does nothing more. */
   stop(): Promise<void>
 }
@@ -175,9 +182,10 @@ export interface Served {
  * once its opening is accepted and bound. A start that fails (the daemon exits first, or says nothing
  * within `ms`) ends its own process, lets the lock go and throws: nothing else of `data` is
  * touched. Its output goes to `log`, line by line, as long as it runs. `stop` ends both services,
- * then the hosts it started (`endAgents`), then lets the lock go.
+ * then the hosts it started (`endAgents`), then lets the lock go. `machineAt`: the machine
+ * service's own directory, when it is not the data service's.
  */
-export async function served(binary: string, data: string, port: number, env: NodeJS.ProcessEnv, log: number, ms: number, older?: string, onStop?: (failed: boolean) => Promise<void>): Promise<Served> {
+export async function served(binary: string, data: string, port: number, env: NodeJS.ProcessEnv, log: number, ms: number, older?: string, onStop?: (failed: boolean) => Promise<void>, machineAt = data): Promise<Served> {
   const lock = await hold(`${data}.lock`)
   const args = ['serve', '--data', data, '--port', String(port)]
   if (older !== undefined) args.push('--seed-older', older)
@@ -195,7 +203,7 @@ export async function served(binary: string, data: string, port: number, env: No
     (stopping ??= (async () => {
       try {
         await Promise.all([endChild(child), endChild(machine)])
-        if (bound) await endAgents(data)
+        if (bound) for (const dir of new Set([data, machineAt])) await endAgents(dir)
       } finally {
         await lock.release()
         // The page's stdout is piped. Its last line may arrive after exit.
@@ -206,16 +214,21 @@ export async function served(binary: string, data: string, port: number, env: No
   try {
     const word = `serving ${data} on 127.0.0.1:${port}`
     const binding = 'bound ' + JSON.parse(readFileSync(join(data, 'workriver.json'), 'utf8')).machine_id
-    child = spawn(binary, args, { env, stdio: ['ignore', 'pipe', log] })
-    const page = child
-    drained = new Promise<void>(ok => page.once('close', () => ok()))
+    let bouncing = false
+    const serve = () => {
+      const page = spawn(binary, args, { env, stdio: ['ignore', 'pipe', log] })
+      child = page
+      drained = new Promise<void>(ok => page.once('close', () => ok()))
+      return page
+    }
+    const page = serve()
     await new Promise<void>((ok, fail) => {
       const until = setTimeout(() => fail(new Error(`services did not start within ${ms / 1000} s`)), ms).unref()
       function watch(role: string, p: ChildProcess) {
         p.once('error', fail)
         p.once('exit', (code, signal) => {
           if (!bound) fail(new Error(`${role} exited before binding (${code ?? signal})`))
-          else if (!stopping) {
+          else if (!stopping && !bouncing) {
             lost = true
             died(new Error(`${role} exited (${code ?? signal})`))
           }
@@ -226,7 +239,7 @@ export async function served(binary: string, data: string, port: number, env: No
         writeSync(log, `${line}\n`)
         if (stopping) return
         if (line === word) {
-          machine = spawn(binary, ['machine', '--data', data, '--port', '0'], { env, stdio: ['ignore', log, log] })
+          machine = spawn(binary, ['machine', '--data', machineAt, '--port', '0'], { env, stdio: ['ignore', log, log] })
           watch('machine', machine)
         } else if (line.startsWith('refused ')) {
           clearTimeout(until)
@@ -238,7 +251,28 @@ export async function served(binary: string, data: string, port: number, env: No
         }
       })
     })
-    return { child, machine: machine!, exited, stop }
+    const bounce = async (meanwhile?: () => void | Promise<void>) => {
+      bouncing = true
+      await endChild(child)
+      await drained
+      await meanwhile?.()
+      const again = serve()
+      await new Promise<void>((ok, fail) => {
+        again.once('error', fail).once('exit', (code, signal) => {
+          if (bouncing) fail(new Error(`serve exited before serving again (${code ?? signal})`))
+          else if (!stopping) {
+            lost = true
+            died(new Error(`serve exited (${code ?? signal})`))
+          }
+        })
+        createInterface({ input: again.stdout! }).on('line', line => {
+          writeSync(log, `${line}\n`)
+          if (line === word) ok()
+        })
+      })
+      bouncing = false
+    }
+    return { child: page, machine: machine!, exited, bounce, stop }
   } catch (e) {
     await stop()
     throw e
@@ -260,6 +294,10 @@ export interface Options {
   older?: boolean
   /** W33 searches only this run's private bin directory. */
   programs?: boolean
+  /** The always-on machine's service in a directory of its own (`machineAt`), not the data service's. */
+  apart?: boolean
+  /** Both services mark what they commit and send, each in its own `measure/events` (dev/measure.rs). */
+  marks?: boolean
 }
 
 /** One seeded directory per profile and seed, for this worker; each daemon serves a copy. */
@@ -295,6 +333,12 @@ export function lostWorker(data: string): string {
   return execFileSync('sqlite3', [join(data, 'workriver.sqlite'), "SELECT agent.id FROM agent JOIN machine ON machine.id=agent.machine_id WHERE machine.name='lab-1' AND agent.role='worker' AND agent.state='lost'"], { encoding: 'utf8' }).trim()
 }
 
+/** Where the service of `data` marks its commits and sends, from its next start on. */
+export function marked(data: string) {
+  mkdirSync(join(data, 'measure'), { mode: 0o700 })
+  writeFileSync(join(data, 'measure', 'events'), '')
+}
+
 /** Seeds `profile` (including the machine in 'empty') into a new directory and serves it. */
 export async function daemon(profile: Profile = 'demo', o: Options = {}, onStop?: (dir: string, failed: boolean, password?: string) => Promise<void>): Promise<Daemon> {
   const seed = o.seed ?? 1
@@ -304,6 +348,13 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}, onStop?
   mkdirSync(home, { mode: 0o700 })
   copy(template(profile, seed), data)
   if (o.edit) execFileSync('sqlite3', [join(data, 'workriver.sqlite'), o.edit], { stdio: 'ignore' })
+  const machineAt = o.apart ? join(dir, 'always-on') : data
+  if (o.apart) {
+    mkdirSync(machineAt, { mode: 0o700 })
+    // The same machine and socket, both written whole in it.
+    writeFileSync(join(machineAt, 'workriver.json'), readFileSync(join(data, 'workriver.json')), { mode: 0o600 })
+  }
+  if (o.marks) for (const at of new Set([data, machineAt])) marked(at)
   const port = await freePort()
   const origin = `http://127.0.0.1:${port}`
   let run: Served
@@ -331,7 +382,7 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}, onStop?
     }
     log = openSync(join(dir, 'serve.log'), 'a')
     start = () => served(BINARY, data, port, service, log!, 30_000, older,
-      async failed => onStop?.(dir, failed || !client, client?.account.password))
+      async failed => onStop?.(dir, failed || !client, client?.account.password), machineAt)
     run = await start()
   } catch (e) {
     remove()
@@ -357,7 +408,7 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}, onStop?
     await run.stop()
     run = await start()
   }
-  return { dir, data, port, ...client, restart, stop: end }
+  return { dir, data, machineAt, port, ...client, restart, bounce: m => run.bounce(m), stop: end, get exited() { return run.exited } }
 }
 
 /** Browser entry and a separate API session for setup, shared by tests and measurements. */

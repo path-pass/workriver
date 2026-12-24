@@ -157,6 +157,7 @@ fn main() {
         Some("--shape") => program::shape(&args[2..]),
         Some("--output-cost") => link::cost::run(&args[2..]),
         Some("--output-files") => link::cost::files(&args[2..]),
+        Some("--joining") => link::joining::measure(args[2].parse().unwrap()),
         Some("--output-day") => link::day::measure(args[2].parse().unwrap()),
         Some("--link") => link::cases(&args[2..], false),
         Some("--case") if args[2] == "--link" => link::cases(&args[3..], true),

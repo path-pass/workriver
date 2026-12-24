@@ -43,7 +43,8 @@ export type Entry = { agent: string; path: string; body: { text?: string; place?
 
 // Start one task for each writer. An attempt to start it again must fail
 // for that particular reason. Keep these tasks out of the approval channel.
-export async function workload(t: Service, lead: Lead, count: number, each: number, outputOnly: boolean) {
+// `attach`: each command carries a file of 31 MiB; only the caller says so.
+export async function workload(t: Service, lead: Lead, count: number, each: number, outputOnly: boolean, attach = false) {
   const post = sender(t, lead.id, true)
   const writers: { id: string; path: string; post: ReturnType<typeof sender> }[] = []
   for (let i = 0; i < count; ++i) {
@@ -76,7 +77,7 @@ export async function workload(t: Service, lead: Lead, count: number, each: numb
           const path = i % 10 === 9 ? w.path + '/start' : i % 10 === 8 ? w.path + '/notes' : 'chat/post'
           const body = i % 10 === 9 ? {} : i % 10 === 8 ? { text } : { place: 'intent:' + lead.intent, text }
           let form
-          if (process.env.RESEND === 'attachment') {
+          if (attach) {
             form = new FormData()
             form.append('post', JSON.stringify(body))
             form.append('file', new Blob([Buffer.alloc(31 * 1024 * 1024, 0xa5)]), 'large.bin')
@@ -110,8 +111,8 @@ export async function feed(t: Service, lead: Lead, entries: Entry[], count: numb
 
 // Compare against the independent business rows, including the delivery
 // for each kept refusal. Read each table once even for a day of commands.
-export function outcomes(data: string, entries: Entry[]) {
-  const machine = new DatabaseSync(join(data, 'agents', 'machine.sqlite'), { readOnly: true })
+export function outcomes(data: string, entries: Entry[], machineAt = data) {
+  const machine = new DatabaseSync(join(machineAt, 'agents', 'machine.sqlite'), { readOnly: true })
   const db = new DatabaseSync(join(data, 'workriver.sqlite'), { readOnly: true })
   try {
     const rows = machine.prepare('SELECT seq,agent_id,path,outcome FROM command ORDER BY seq').all()
@@ -190,7 +191,7 @@ export async function prepare(data: string, out: string, count: number, each: nu
     expect(readFileSync(log, 'utf8')).toContain(' bound ')
     prepared = await Promise.race([(async () => {
       const [a, writer] = await leads(setup)
-      const load = await workload(setup, writer, count, each, outputOnly)
+      const load = await workload(setup, writer, count, each, outputOnly, process.env.RESEND === 'attachment')
       await setup.until(([, k]) => k === 'walked')
       await writeFile(join(dir, 'cut'), 'go')
       await setup.until(([, k]) => k === 'left')
