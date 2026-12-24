@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { windowOf } from './window'
 
 describe('what the list keeps and reads, by one distance (page.md 7.1)', () => {
+  it('keeps empty pages at the edges it is reading through, and one drawn page below the zone', () => {
+    expect(windowOf([0, 0, 5], 5, { first: -1, last: 2 })).toEqual({ from: 0, to: 2, older: true, onward: false })
+    expect(windowOf([5, 0, 0], 5, { first: 1, last: 4 }, false)).toEqual({ from: 0, to: 2, older: false, onward: true })
+    expect(windowOf([5, 0, 0, 2, 3], 10, { first: 1, last: 4 }, false)).toEqual({ from: 0, to: 3, older: false, onward: false })
+  })
+
   it('keeps the pages of the rows in the zone, and reads at no end the zone does not reach past', () => {
     // A page of 50 read back, then eleven messages that came one at a time: a page each. The
     // zone holds the last 20 rows.

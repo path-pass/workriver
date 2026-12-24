@@ -57,6 +57,21 @@ describe("section 9's words, row by row", () => {
     expect(t).toMatch(/^not delivered · its harness cannot be used: quota, since .+/)
   })
 
+  it('keeps the hollow dot and warns only when the recipient cannot be reached or used', () => {
+    const check = (beside: Said['beside'], warn: boolean) => {
+      const userLine = line(message(user, { beside, take_back: 'asked' }))!
+      expect(userLine.html, JSON.stringify(beside)).toContain(warn ? 'text-hold-ink' : 'text-ink-2')
+      expect(userLine.html).toContain('said-dot-waiting')
+      expect(line(message(agent, { beside }))!.html).toContain('text-2xs text-ink-2')
+    }
+    check(null, false)
+    check({ kind: 'place', place: 2 }, false)
+    for (const state of ['starting', 'idle', 'working', 'blocked'] as const) check({ kind: 'agent', state, started: true }, false)
+    for (const state of ['lost', 'stopped', 'closed'] as const) check({ kind: 'agent', state, started: true }, true)
+    check({ kind: 'agent', state: 'starting', started: false }, true)
+    for (const reason of ['quota', 'sign_in', 'other']) check({ kind: 'unusable', reason, since_ms: T0 }, true)
+  })
+
   it('not delivered, ended: the reason, a crossed dot', () => {
     for (const [reason, words] of [
       ['turn_ended', 'not delivered: that turn has ended'],

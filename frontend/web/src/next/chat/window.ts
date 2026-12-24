@@ -32,22 +32,28 @@ export interface Window {
   onward: boolean
 }
 
+/** The page of a drawn row. Pending drafts beyond the pages belong to the last one. */
+export function pageOf(pages: readonly number[], row: number) {
+  let k = 0
+  for (; k < pages.length - 1 && row >= pages[k]!; k++) row -= pages[k]!
+  return k
+}
+
 /**
  * `pages`: the rows in each page held, oldest first; `rows`: the rows drawn, those past the pages
  * (the user's own, not written yet) the last page's; `reaches`: whether the pages reach the newest.
  */
 export function windowOf(pages: readonly number[], rows: number, zone: Zone, reaches = true): Window {
-  const page = (row: number) => {
-    let k = 0
-    for (let left = row; k < pages.length - 1 && left >= pages[k]!; k++) left -= pages[k]!
-    return k
-  }
   const last = pages.length - 1
-  const to = page(Math.min(zone.last, rows - 1))
+  const to = pageOf(pages, Math.min(zone.last, rows - 1))
+  // An entirely filtered page still carries the position for the next read. Keep
+  // those at the edge being read through and look past them for the page below.
+  let below = to + 1
+  while (below <= last && pages[below] === 0) below++
   return {
-    from: page(Math.max(zone.first, 0)),
-    to: Math.min(to + 1, last),
+    from: zone.first < 0 ? 0 : pageOf(pages, zone.first),
+    to: Math.min(below, last),
     older: zone.first < 0,
-    onward: zone.last >= rows || (!reaches && to === last),
+    onward: zone.last >= rows || (!reaches && below > last),
   }
 }

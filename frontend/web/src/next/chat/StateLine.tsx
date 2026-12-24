@@ -10,11 +10,12 @@ import { useAct } from '../api/act'
 import { RefusalLine } from '../app/frames'
 import { go } from '../app/route'
 import { useMinute } from '../lib/clock'
-import { form, known, LOOK, timed, type Look } from './said'
+import { form, known, look, timed, type Look } from './said'
 import { useChatText } from './text'
 
 const INK: Record<Look, string> = {
   waiting: 'text-ink-2',
+  unreachable: 'text-hold-ink',
   ended: 'text-ink-2',
   progress: 'text-amber-ink',
   effect: 'text-water-ink',
@@ -38,7 +39,7 @@ export function StateLine({ m }: { m: Message }) {
 export function SaidLine({ m, s, quiet }: { m: Message; s: Said; quiet: boolean }) {
   const { t, lang, waited, when } = useChatText()
   useMinute(timed(s))
-  const look = LOOK[s.word]
+  const appearance = look(s)
   const since = s.since === null ? undefined : Date.parse(s.since)
   const parts: string[] = []
   if (s.reason !== null) parts.push(known(s.reason) ? t(`reason.${s.reason}`) : t('reason.other', { word: t(`word.${s.word}`), reason: s.reason }))
@@ -48,12 +49,12 @@ export function SaidLine({ m, s, quiet }: { m: Message; s: Said; quiet: boolean 
   if (s.word === 'not_delivered' && s.beside?.kind === 'place' && since !== undefined) parts.push(waited(since))
   return (
     <div
-      className={cn('flex flex-wrap items-center gap-x-1.5', quiet ? 'text-2xs text-ink-2' : cn('text-xs', INK[look]))}
+      className={cn('flex flex-wrap items-center gap-x-1.5', quiet ? 'text-2xs text-ink-2' : cn('text-xs', INK[appearance]))}
       data-state={s.word}
       data-quiet={quiet ? '' : undefined}
       title={since === undefined ? undefined : t(s.word === 'not_delivered' ? 'waiting' : 'begun', { time: when(since) })}
     >
-      <Dot look={look} />
+      <Dot look={appearance === 'unreachable' ? 'waiting' : appearance} />
       <span>{visible(parts.join(' · '))}</span>
       {s.word === 'cannot_be_confirmed' && (
         <button type="button" className="underline underline-offset-2" onClick={() => go(outputOf(m, s.agent))}>

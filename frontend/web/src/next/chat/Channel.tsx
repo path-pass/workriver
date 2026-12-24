@@ -9,7 +9,7 @@
 // The page's marks (perf.md 5, `?perf=1`): `chat:mount` when the list first draws messages,
 // `chat:bottom` when it is first put at the bottom, `chat:at` when the message jumped to is
 // drawn, `chat:older` when an older page is drawn above.
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as calls from '../api/calls'
 import type { Reader } from '../api/live'
 import { useLive, useLiveContext } from '../api/useLive'
@@ -27,8 +27,15 @@ import { Seen } from './seen'
 import { pendingId, sentSince, usePending, type Outbox } from './outbox'
 import { RefsContext, type Lookup } from './refs'
 import { Reads } from './reads'
-import { windowOf, type Zone } from './window'
+import { pageOf, windowOf, type Zone } from './window'
 import { useChatText } from './text'
+
+/** One choice for channels and threads. A link reveals just its target, without changing this choice. */
+export const ShowAgentNotices = createContext(false)
+
+function toAgent(m: Message) {
+  return m.author.kind === 'system' && (m.recipient === 'manager' || m.recipient === 'teamlead' || m.recipient?.startsWith('agent:'))
+}
 
 /** The conversation shown: a project's channel or an intent's, or a thread of it (`root`). */
 export interface ChannelOf {
@@ -104,15 +111,21 @@ export function Channel({ of, at, head, agents, outbox, opened }: { of: ChannelO
   // The rows drawn: the list read, and below it, once it reaches the newest, what the user sent
   // that it does not show written yet. Those are the drawing's alone: the pages, read on and
   // kept, are the list read.
-  const items = useMemo(() => {
-    if (read === undefined || !read.end) return read?.items
-    const drafts = new Set(read.items.map(m => m.draft))
-    const drawn = pending.filter(p => !drafts.has(p.draft)).map(p => p.message)
-    return drawn.length === 0 ? read.items : [...read.items, ...drawn]
-  }, [read, pending])
+  const notices = useContext(ShowAgentNotices)
+  const drawn = useMemo(() => {
+    if (!read) return
+    const visible = (m: Message) => !toAgent(m) || m.id === at || m.id === of.root || (m.replies ?? 0) > 0
+    const pages = read.pages.map(p => notices ? p.items : p.items.filter(visible))
+    const items = pages.flat()
+    if (read.end && pending.length > 0) {
+      const drafts = new Set(read.items.map(m => m.draft))
+      for (const p of pending) if (!drafts.has(p.draft)) items.push(p.message)
+    }
+    return { items, sizes: pages.map(p => p.length) }
+  }, [read, pending, notices, at, of.root])
   const byDraft = useMemo(() => ({ outbox, get: (draft: string) => pending.find(p => p.draft === draft) }), [outbox, pending])
   const lookup = useMemo<Lookup>(() => ({ project: of.project, names: read?.names, agents: agents.byId }), [of.project, read?.names, agents.byId])
-  if (read === undefined || items === undefined) {
+  if (read === undefined || drawn === undefined) {
     if (error === undefined) return <Placeholder />
     return isNotHere(error) ? <NotHere /> : <FailedRead error={error} retry={() => reader.current?.poke()} />
   }
@@ -134,7 +147,7 @@ export function Channel({ of, at, head, agents, outbox, opened }: { of: ChannelO
           }}
         />
       )}
-      <List key={made} held={read} items={items} at={at} reads={() => reads.current} heard={heard === true} toNewest={newest} />
+      <List key={made} held={read} {...drawn} at={at} reads={() => reads.current} heard={heard === true} toNewest={newest} />
       </OpenedContext.Provider>
       </SeenContext.Provider>
       </PendingContext.Provider>
@@ -182,6 +195,7 @@ function meetsOf(scroller: HTMLElement, box: HTMLElement): Meets {
 interface ListProps {
   held: Held
   items: readonly Message[]
+  sizes: number[]
   at?: string
   reads: () => Reads | null
   heard: boolean
@@ -195,7 +209,18 @@ interface ListProps {
  */
 function List(props: ListProps) {
   const { t } = useChatText()
-  if (props.items.length === 0) {
+  // With no drawn row the scroller cannot ask for either edge. Follow the service's
+  // positions until a row can take over or both ends have been reached.
+  const { held, items, reads } = props
+  useEffect(() => {
+    if (items.length > 0) return
+    const r = reads()
+    r?.drawn(held.items.map(m => m.id))
+    void r?.older(held)
+    void r?.onward(held)
+  }, [held, items, reads])
+  if (items.length === 0) {
+    if (held.pages[0]!.older !== undefined || !held.end) return <Placeholder />
     return (
       <p className="px-4 py-6 text-sm text-ink-2" data-conversation-list="" data-count={0}>
         {t('empty')}
@@ -209,7 +234,7 @@ function List(props: ListProps) {
   )
 }
 
-function Rows({ held, items, at, reads, heard, toNewest }: ListProps) {
+function Rows({ held, items, sizes, at, reads, heard, toNewest }: ListProps) {
   const { t } = useChatText()
   const { scrollToMessage } = useMessageScroller()
   // The marks of the list's opening and of each older page drawn (perf.md 5).
@@ -222,21 +247,19 @@ function Rows({ held, items, at, reads, heard, toNewest }: ListProps) {
   ask.current = m => {
     const r = reads()
     if (r === null || m.first < 0) return
-    // The page of each row: rows past the pages held (the user's own, not written yet) are the last page's.
-    const of: number[] = []
-    held.pages.forEach((p, k) => p.items.forEach(() => of.push(k)))
-    const page = (row: number) => of[row] ?? held.pages.length - 1
-    const meets = [page(m.first), page(m.last)] as const
-    r.drawn(held.pages.slice(meets[0], meets[1] + 1).flatMap(p => p.items.map(x => x.id)))
+    const page = (row: number) => pageOf(sizes, row)
+    // A first reply can reveal a hidden root even on a page kept just outside the view.
+    const first = page(m.first)
+    const last = page(m.last)
+    r.drawn(held.pages.flatMap((p, k) => {
+      if (k >= first && k <= last) return p.items.map(x => x.id)
+      if (sizes[k] === p.items.length) return []
+      return p.items.filter(x => x.place.root === null && toAgent(x) && !x.replies).map(x => x.id)
+    }))
     // The pages of the zone's rows are kept, the others dropped, and a page is read at an end the
     // zone reaches past (window.ts). The ends of a selection keep their pages too, and those
     // between them and the zone, until it is collapsed; the reads go on.
-    const w = windowOf(
-      held.pages.map(p => p.items.length),
-      rowsOf(box.current!).length,
-      m.zone,
-      held.end,
-    )
+    const w = windowOf(sizes, rowsOf(box.current!).length, m.zone, held.end)
     const kept = [w.from, w.to, ...guarded(box.current!).map(page)]
     const from = Math.min(...kept)
     const to = Math.max(...kept)

@@ -534,4 +534,7 @@ within a view's height of the view and one page more below them, asked for early
 agent's output is windowed with **`react-virtuoso` 4.18.24** (MIT; approved; not the
 commercial `@virtuoso.dev/message-list`; no chat component library);
 N4 starts by measuring a 10,000-message channel; the @ picker is the existing `popover` and
-picks one recipient.
+picks one recipient. The owner appears once, as the default. The page hides messages
+signed by workriver to an agent or role by default, preserving links and thread roots
+([page.md](page.md) 7.1 and 8.1, the user, 2026-12-24). This is a display choice only.
+The messages, their positions and their deliveries stay the same.

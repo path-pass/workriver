@@ -653,6 +653,8 @@ test('a_list_opens_at_its_newest', async ({ page, d }) => {
   await managersRestarted(d, harbor.id)
   const all = await whole(d, `project:${harbor.id}`)
   await signedIn(page, d)
+  // The last message on the wire may be the restart instructions to the manager.
+  await page.evaluate(() => localStorage.setItem('workriver.next.agent-notices', 'show'))
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
   await expect(list(page)).toHaveAttribute('data-end', '')
   await settled(page)
@@ -788,6 +790,8 @@ test('the_first_page_replaces_the_placeholder_while_typing_and_messages_continue
   const harbor = await project(d, 'harbor')
   const place = `project:${harbor.id}`
   await signedIn(page, d)
+  // The last message on the wire may be the restart instructions to the manager.
+  await page.evaluate(() => localStorage.setItem('workriver.next.agent-notices', 'show'))
   // Catch-up must not be what first draws the list. Hold it until the first page is visible.
   let ready!: (id: string) => void
   let release!: () => void
