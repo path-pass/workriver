@@ -2,17 +2,17 @@
 // what is typed, every folder open; the picked file drawn with the ink mark. A click on a file
 // puts the diff at it. Keyboard by @headless-tree (as the old page's tree): arrows move, Enter
 // picks. Names are text another wrote: drawn through `visibleStrict`, as paths are.
-import { useEffect, useMemo, useState } from 'react'
+import { useContext, useEffect, useMemo, useState } from 'react'
 import { hotkeysCoreFeature, selectionFeature, syncDataLoaderFeature } from '@headless-tree/core'
 import { useTree } from '@headless-tree/react'
 import { ChevronRight, Ellipsis } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { visible, visibleStrict } from '@/content/visible'
+import { ActionItem, ActionMenu } from '@/ui/ActionMenu'
 import { CopyButton } from '@/ui/CopyButton'
 import { Input } from '@/ui/primitives/input'
-import { Popover, PopoverContent, PopoverTrigger } from '@/ui/primitives/popover'
 import { PICKED } from '../app/roles'
-import { useOpenBox } from '../chat/openBox'
+import { OpenBoxContext, useOpenBox } from '../chat/openBox'
 import { pathText } from './pick'
 import { useCodeText } from './text'
 import { ROOT, treeOf, type TreeNode } from './tree'
@@ -22,25 +22,26 @@ const STATUS_TONE: Record<string, string> = { A: 'text-[color:var(--add)]', D: '
 /** A file's menu (5.2): its path alone, into the open box or copied, as a code span. */
 function FileMenu({ path }: { path: string }) {
   const { t } = useCodeText()
+  const box = useContext(OpenBoxContext)
   const add = useOpenBox()
-  const [open, setOpen] = useState(false)
   const text = pathText(path)
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
+    <ActionMenu
+      align="start"
+      className="w-52 text-xs"
+      trigger={
         <button type="button" aria-label={t('tree.menu', { path: visibleStrict(path) })} className="mr-1 flex h-4 w-5 flex-none items-center justify-center rounded-sm text-ink-2 opacity-0 group-hover:opacity-100 hover:bg-sunken focus-visible:opacity-100 aria-expanded:opacity-100" data-file-menu="">
           <Ellipsis aria-hidden size={12} />
         </button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="flex w-52 flex-col p-1 text-xs">
-        {add && (
-          <button type="button" className="rounded-sm px-2 py-1.5 text-left hover:bg-sunken" onClick={() => (add(text), setOpen(false))}>
-            {t('tree.addPath')}
-          </button>
-        )}
-        <CopyButton text={text} label={t('tree.copyPath')} />
-      </PopoverContent>
-    </Popover>
+      }
+      items={
+        <>
+          {/* Into the box open when it is chosen. */}
+          {add && <ActionItem onAct={() => box.now()?.(text)}>{t('tree.addPath')}</ActionItem>}
+          <CopyButton text={text} label={t('tree.copyPath')} />
+        </>
+      }
+    />
   )
 }
 

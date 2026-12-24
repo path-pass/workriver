@@ -1,6 +1,18 @@
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
-import { SizeMark } from './IntentRow'
+import { describe, expect, it, vi } from 'vitest'
+import '@/i18n'
+import '@/i18n/next'
+import { Live } from '../api/live'
+import { LiveContext } from '../api/useLive'
+import type { IntentLine } from '../api/wire'
+import { IntentRow, SizeMark } from './IntentRow'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const picked = vi.hoisted(() => ({ refuse: (() => {}) as (e: Error) => void }))
+vi.mock('./sources', () => ({ pickedIntent: () => new Promise((_, no) => (picked.refuse = no)) }))
 
 describe("an intent's size after its title (page.md 4, decision 130)", () => {
   it('size_is_carried_and_shown: the letter, quiet, in mono, no box and no colour', () => {
@@ -17,5 +29,24 @@ describe("an intent's size after its title (page.md 4, decision 130)", () => {
 
   it('draws nothing when the intent has no size', () => {
     expect(renderToStaticMarkup(<SizeMark size={null} />)).toBe('')
+  })
+})
+
+describe("the picked row's menu, open while the row's read is refused", () => {
+  it('stays, and the act chosen in it opens its dialog', async () => {
+    const intent = { id: 'i', no: 13, project: 'p', title: 'Speed up', goal: 'g', brief: null, size: null, state: 'delegated', machine: null, needs: 0, lead: { harness: 'codex', model: null }, acts: ['edit', 'abandon'], shown: { word: 'under_way' } } as unknown as IntentLine
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    const button = (name: string) => [...document.querySelectorAll('button')].find(b => b.textContent === name || b.getAttribute('aria-label') === name)!
+    await act(async () => root.render(<LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}><IntentRow intent={intent} machine={undefined} machines={[]} here="m" picked /></LiveContext.Provider>))
+    await act(async () => button('Actions of i13').click())
+    await act(async () => picked.refuse(new Error('refused')))
+    expect(host.querySelector('[role="alert"]')).not.toBeNull()
+    await act(async () => button('Edit…').click())
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain('i13')
+    // Closed, the menu of a row that could not be read is not offered.
+    expect(button('Actions of i13')).toBeUndefined()
+    act(() => root.unmount())
+    host.remove()
   })
 })

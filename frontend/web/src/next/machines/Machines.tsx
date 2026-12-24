@@ -14,7 +14,7 @@ import { ChevronDown, ChevronRight, Ellipsis, Monitor, Plus } from 'lucide-react
 import { contentLang } from '@/i18n'
 import { CopyButton } from '@/ui/CopyButton'
 import { Button } from '@/ui/primitives/button'
-import { Popover, PopoverContent, PopoverTrigger } from '@/ui/primitives/popover'
+import { ActionItem, ActionMenu } from '@/ui/ActionMenu'
 import * as calls from '../api/calls'
 import { notRead } from '../api/client'
 import type { UserMachine as Machine } from '../api/calls'
@@ -101,7 +101,6 @@ function Connection({ machine: m }: { machine: Machine }) {
 
 function MachineCard({ machine: m, here, open, socket }: { socket: string; machine: Machine; here: boolean; open: boolean }) {
   const { t } = useMachinesText()
-  const [menu, setMenu] = useState(false)
   const [removing, setRemoving] = useState(false)
   return (
     <li className="rounded-md border border-line bg-surface" data-machine-card={m.id} data-open={open ? '' : undefined}>
@@ -115,28 +114,21 @@ function MachineCard({ machine: m, here, open, socket }: { socket: string; machi
           {here && <span className="flex-none text-xs text-ink-2">{t('here')}</span>}
           {m.state === 'removed' && <span className="flex-none text-xs text-ink-2">{t('removed')}</span>}
         </button>
-        <Popover open={menu} onOpenChange={setMenu}>
-          <PopoverTrigger asChild>
+        <ActionMenu
+          align="end"
+          className="w-64"
+          trigger={
             <button type="button" aria-label={t('menu', { name: visible(m.name) })} className="flex h-6 w-6 flex-none items-center justify-center rounded-[5px] text-ink-2 hover:bg-sunken hover:text-ink">
               <Ellipsis aria-hidden size={14} />
             </button>
-          </PopoverTrigger>
-          <PopoverContent align="end" className="flex w-64 flex-col p-1">
-            <Join id={m.id} socket={socket} />
-            {!here && m.state === 'active' && (
-              <button
-                type="button"
-                className="rounded-sm px-2 py-1.5 text-left text-sm hover:bg-sunken"
-                onClick={() => {
-                  setMenu(false)
-                  setRemoving(true)
-                }}
-              >
-                {t('remove')}
-              </button>
-            )}
-          </PopoverContent>
-        </Popover>
+          }
+          items={
+            <>
+              <Join id={m.id} socket={socket} />
+              {!here && m.state === 'active' && <ActionItem onAct={() => setRemoving(true)}>{t('remove')}</ActionItem>}
+            </>
+          }
+        />
       </div>
       <Connection machine={m} />
       {open && <Card machine={m} />}

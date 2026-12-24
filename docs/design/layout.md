@@ -589,7 +589,7 @@ frontend/web/
     │                                 # choice/ (a question's options: surface.ts Choice.tsx);
     │                                 # no api or domain UI imports
     ├── ui/                           # primitives/ (the shadcn files, radio-group.tsx and popover.tsx among them) Choice.tsx Icon.tsx
-    │                                 # CopyButton.tsx Tip.tsx; never feature/data/API imports
+    │                                 # CopyButton.tsx Tip.tsx ActionMenu.tsx (the menu "⋯"); never feature/data/API imports
     ├── lib/                          # utils.ts useResize.ts isField.ts
     ├── config/defaults.ts            # Quiet/resize/cache/preview defaults, widths, the graph's height, a hidden tab's reads.
     ├── theme.ts
