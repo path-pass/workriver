@@ -275,7 +275,8 @@ def answer(st, svc, op, a):
                 if ids not in live:
                     err("InvalidVolume.NotFound" if kind == "volume" else "InvalidNetworkInterfaceID.NotFound")
                 return "{}"
-            return " ".join(live)
+            v = a["filters"].split("Values=")[1]
+            return " ".join(x[kind] for x in st["instances"].values() if x["state"] != "terminated" and x["tag"] == v)
     if (svc, op) == ("cloudtrail", "lookup-events"):
         name = a["lookup-attributes"].split("AttributeValue=")[1]
         return f"2026-12-11T00:00:00Z\tCreateBucket\tmanager\te-1" if name in st["buckets"] else ""
@@ -320,7 +321,7 @@ def send(st, a):
         st.setdefault("scripts", []).append(text)
         step = a["comment"].split()[-1]
         run = a["comment"].split()[1]
-        bucket = st["buckets"]["wr-accept-" + run]
+        bucket = st["buckets"]["wr-accept-" + st["instances"][a["instance-ids"]]["tag"].replace(".", "-")]
         if step == "build-setup":
             assert "--default-toolchain 1.100.0" in text
             make = next(shlex.split(line) for line in text.splitlines() if line.startswith("make -C git-"))

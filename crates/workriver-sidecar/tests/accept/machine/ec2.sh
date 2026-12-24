@@ -157,8 +157,9 @@ the_account() {
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
 # --- the tag: wr-accept=RUN.CREATION on every thing made; checked before each deletion --------
-# CREATION is 128 bits made for this one create and kept in the manifest: a run number met twice
-# in a day names the same things and never the same tag. (A manifest from before it: RUN alone.)
+# CREATION is 128 bits made for this one create and kept in the manifest: it is in every name and
+# in the tag, so a run number met twice in a day names other things. (A manifest from before it
+# has RUN alone: it can be looked at, and neither gone on with nor destroyed from.)
 TAGK=wr-accept
 tagged_role() { call iam list-role-tags --role-name "$1" --query "Tags[?Key=='$TAGK'].Value" --output text && [ "$OUT" = "$TAG" ]; }
 tagged_profile() { call iam list-instance-profile-tags --instance-profile-name "$1" --query "Tags[?Key=='$TAGK'].Value" --output text && [ "$OUT" = "$TAG" ]; }
@@ -274,11 +275,13 @@ do_create() {
     [[ "$creation" =~ ^[0-9a-f]{32}$ ]] || die "ACCEPT_CREATION: 32 hex digits, made for this create alone"
     { echo "# wr-accept manifest: what this run made, recorded as it was made"
       echo "account=$ACCOUNT"; echo "region=$AWS_REGION"; echo "run=$run"; echo "creation=$creation"; echo "mode=$mode"
-      echo "name=wr-accept-$run"; echo "bucket=wr-accept-$run"; echo "bundle_sha=$sha"
+      # 58 characters: a bucket may have 63, a role 64.
+      echo "name=wr-accept-$run-$creation"; echo "bucket=wr-accept-$run-$creation"; echo "bundle_sha=$sha"
       if [ "$mode" = build ]; then echo "type=$type"; echo "minutes=$LIFETIME_MIN"; echo "page=$page"; echo "browser=$browser"; fi
     } > "$M"
   fi
   load
+  [ -n "$CREATION" ] || die "this manifest has no creation mark: not gone on with; look with: $0 $WORK inventory"
   local tag="Key=$TAGK,Value=$TAG"
 
   # The bucket, the first thing made: only one this run made (none of the name before it), tagged,
@@ -298,7 +301,8 @@ do_create() {
     rec bucket.made 1
   fi
   if [ -z "$(m bucket.tagged)" ]; then
-    # us-east-1 answers "created" for a bucket the account has already: one with a tag is not taken.
+    # us-east-1 answers "created" for a bucket the account has already. The name is this creation's
+    # alone; one that carries another tag all the same is not taken.
     if call s3api get-bucket-tagging --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT" --query "TagSet[?Key=='$TAGK'].Value" --output text; then
       [ "$OUT" = "$TAG" ] || die "the bucket $BUCKET carries another tag: not used"
     else
@@ -920,8 +924,10 @@ live_instances() {
 
 do_destroy() {
   load
+  # A run number alone may be another run's too.
+  [ -n "$CREATION" ] || die "this manifest has no creation mark: whose the things of its name are cannot be told: nothing touched; look with: $0 $WORK inventory"
   # The bucket is made first: without it nothing of these names is known to be this run's.
-  if [ -n "$CREATION" ] && [ -z "$(m bucket.made)" ]; then
+  if [ -z "$(m bucket.made)" ]; then
     die "this run has no bucket on record as made ($( [ -n "$(m bucket.refused)" ] && echo "the name was another's" || echo "whose it is, is unknown")): nothing touched; look with: $0 $WORK inventory"
   fi
   # First, before anything that can stop it: the role's inline policy, the grant the short-term
@@ -961,7 +967,7 @@ do_destroy() {
   set +f
   local sg; sg=$(m sg)
   # Made, and its answer lost before it was kept: the one group with this creation's tag.
-  if [ -z "$sg" ] && [ -n "$CREATION" ]; then
+  if [ -z "$sg" ]; then
     must ec2 describe-security-groups --filters "Name=tag:$TAGK,Values=$TAG" --query 'SecurityGroups[].GroupId' --output text
     case "$OUT" in
       "") ;;

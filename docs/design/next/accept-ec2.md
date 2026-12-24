@@ -22,8 +22,8 @@ role, commands and results differ from the bundle modes described below.
 | Item | Choice | Why |
 |---|---|---|
 | Region | `us-east-1` for everything made | gpt-6-luna is served in-Region only there ("Use the US East (N. Virginia) (`us-east-1`) Region", its model card) |
-| Run | `<date>-<6 hex>`, made by `create`: in every name (`wr-accept-<run>`), the tag's value, the instance's client token, each archive's name | A lost answer of `run-instances` is recovered by the same token |
-| Creation | 32 hex digits, made for this one `create` (or given to it, `ACCEPT_CREATION`) and kept in the manifest: with the run in the tag's value and the client token | Two runs of a day can meet the same run number: they then name the same things and never carry the same tag, so neither can delete the other's |
+| Run | `<date>-<6 hex>`, made by `create`: in every name (`wr-accept-<run>-<creation>`), the tag's value, the instance's client token, each archive's name | A lost answer of `run-instances` is recovered by the same token |
+| Creation | 32 hex digits, made for this one `create` (or given to it, `ACCEPT_CREATION`) and kept in the manifest: with the run in every name, the tag's value and the client token | Two runs of a day can meet the same run number and still share no name and no tag, so neither can take or delete the other's |
 | Instance | `t4g.small` (2 vCPU, 2 GiB, Graviton), on-demand (`t4g.medium` by `ACCEPT_INSTANCE_TYPE`, section 7) | Nothing is compiled on it: the bundle is built in a container elsewhere (`bundle`). One harness runs at a time. On-demand: a spot interruption mid-run would waste paid prompts |
 | Disk | 16 GiB gp3, encrypted, deleted with the instance | Ubuntu, Node, the two harnesses and the bundle fit in a quarter of it |
 | Image | Ubuntu Server 24.04 LTS arm64, from Canonical's public SSM parameter | It ships the SSM agent |
@@ -565,7 +565,7 @@ Keep the manifest and collected evidence until verification succeeds.
   before each deletion: a thing without `wr-accept=<run>.<creation>` is not touched (the script stops and
   says so). The profile, the role and the bucket are found by their names, whatever create
   recorded of them. The bucket is the first thing made, and a manifest without `bucket.made` has
-  nothing known to be its own: destroy then touches nothing (section 5.1). A group whose id was
+  nothing known to be its own, no more than one without the creation mark: destroy then touches nothing (section 5.1). A group whose id was
   not kept is found by the tag, written back and deleted. Destroy ends both the recorded instance and any other live instances
   with this run's tag, even if the launch reply was lost before an id was recorded.
   It tolerates what is gone already (a missing thing is told apart from a refused call), waits for the instance to be
@@ -594,21 +594,15 @@ non-zero when something could not be read. What the manifest says of the bucket 
 
 | In the manifest | Whose the names are | What to do |
 |---|---|---|
-| `bucket.refused` | Another run's: the bucket was there before | Nothing here is this run's: delete nothing |
-| `bucket.asked`, no `bucket.made` | Unknown: asked for, the answer lost. Nothing but the bucket can exist | The untagged bucket, below |
-| `bucket.made`, the bucket without a tag | Cut off before the tag. Nothing but the bucket can exist | The untagged bucket, below |
+| `bucket.refused` | Not known to be this run's: the bucket was there before | Stop and report |
+| `bucket.asked`, no `bucket.made` | Unknown: asked for, the answer lost. Nothing but an empty bucket can exist | Stop and report |
+| `bucket.made`, the bucket without a tag | Cut off before the tag. Nothing but an empty bucket can exist | Stop and report |
 | `bucket.made`, the tag there | This run's | `destroy` and `verify` again |
+| No `creation` at all (a manifest from before the mark) | Cannot be told: another run may have the same number | Stop and report; `destroy` refuses it, whatever else it says |
 
-**The untagged bucket** is deleted by hand only when all of this agrees: the signed-in account
-and region are the manifest's; it has no tag at all; there is exactly one `CreateBucket` event of
-the name, by the manager's own identity, between the start of this `create` and its end; the
-bucket is empty. Then `aws s3api delete-bucket --bucket NAME --expected-bucket-owner ACCOUNT`,
-which refuses one that is not empty, and `verify`. Anything missing or unclear: stop and report,
-an empty bucket costs nothing. Never add the tag by hand to make `destroy` accept it.
-
-A manifest from before the creation mark has `wr-accept=<run>` alone and destroys by it as before;
-there a group left by a lost answer is written back by hand (`sg=ID` in the manifest) when it is
-the only one of the name and the tag, and its `CreateSecurityGroup` event is of this `create`.
+What the rig cannot prove to be this run's by its name and its mark is deleted by nobody from this
+runbook: take the inventory, stop, and report it to the user. An empty bucket costs nothing. Never
+write a tag or a manifest line by hand to make `destroy` accept something.
 
 ## 6. Not touched
 

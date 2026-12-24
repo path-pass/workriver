@@ -83,7 +83,7 @@ whole_path() (
         grep -qx 'code=1' "$rec" || fail "$out"
       fi
       archive=accept-$h-$mode-$run-$step.tar.gz
-      grep -F -- "--comment wr-accept $run collect-$step " "$W.log" | grep -Fq "upload.py wr-accept-$run $run $archive " || fail "wrong upload"
+      grep -F -- "--comment wr-accept $run collect-$step " "$W.log" | grep -Eq "upload.py wr-accept-$run-[0-9a-f]{32} $run $archive " || fail "wrong upload"
       grep '^s3api get-object ' "$W.log" | grep -Fq -- "--key out/$run/$archive " || fail "wrong download"
       [ -f "$W/out/$archive" ] || fail "missing $archive"
     fi
@@ -379,49 +379,65 @@ W=$t/run2; export FAKE_AWS_STATE=$t/state2.json
 bundle "$W"
 ec2 "$W" create codex >/dev/null
 run=$(sed -n 's/^run=//p' "$W/manifest")
-python3 -I - "$FAKE_AWS_STATE" "wr-accept-$run" <<'PY'
+python3 -I - "$FAKE_AWS_STATE" "$(sed -n 's/^name=//p' "$W/manifest")" <<'PY'
 import json, sys
 s = json.load(open(sys.argv[1])); s["roles"][sys.argv[2]]["tag"] = "another-run"; json.dump(s, open(sys.argv[1], "w"))
 PY
 refused "does not carry wr-accept=$run\.[0-9a-f]\{32\}: not touched" "$W" destroy
-python3 -I - "$FAKE_AWS_STATE" "wr-accept-$run" <<'PY'
+python3 -I - "$FAKE_AWS_STATE" "$(sed -n 's/^name=//p' "$W/manifest")" <<'PY'
 import json, sys
 s = json.load(open(sys.argv[1])); assert sys.argv[2] in s["roles"], "the role was deleted"
 PY
 ok "a role without the run's tag is not touched"
 
-# 2b. Another run of the same number: refused at the bucket, and nothing of the first is touched,
-# not even by a destroy asked for. The number is fixed by a python3 that stands before the real one.
+# 2b. Two runs of the same number on one day. The number is fixed by a python3 that stands before
+# the real one; the marks are their own.
 real=$(command -v python3)
 printf '#!/bin/bash\ncase "$*" in *"token_hex(3)"*) echo c0ffee ;; *) exec %q "$@" ;; esac\n' "$real" > "$t/bin/python3"
 chmod +x "$t/bin/python3"
 export FAKE_AWS_STATE=$t/same.json
-A=$t/same1 B=$t/same2 C=$t/same3 D=$t/same4
-ec2 "$A" create build >/dev/null
-[ "$(sed -n 's/^run=//p' "$A/manifest")" = "$(date -u +%Y%m%d)-c0ffee" ] || fail "the number is not fixed"
-cp "$FAKE_AWS_STATE" "$t/same.before"
-refused "exists already: not known to be this run's" "$B" create build
-grep -qx 'bucket.refused=exists' "$B/manifest" || fail "the refusal is not on record"
-grep -q '^bucket.asked=' "$B/manifest" && fail "a refused bucket was asked for"
-refused "the name was another's.*nothing touched" "$B" destroy
-# Both asked at once: us-east-1 says "created" to the second too, and the tag tells.
-FAKE_FAIL="s3api head-bucket=(404) Not Found" refused "carries another tag: not used" "$C" create build
-grep -qx 'bucket.made=1' "$C/manifest" || fail "the second is not told created"
-refused "does not carry .*: not touched" "$C" destroy
-python3 -I - "$FAKE_AWS_STATE" "$t/same.before" <<'PY' || fail "something of the first run was changed"
+A=$t/same1 B=$t/same2 C=$t/same3
+of() { sed -n "s/^$2=//p" "$1/manifest" | tail -n 1; }
+# As close as they can come: each has made its bucket and neither has written a tag; then both go on.
+FAKE_FAIL="s3api put-bucket-tagging=Interrupt" refused "put-bucket-tagging" "$A" create build
+python3 -I - "$FAKE_AWS_STATE" <<'PY'
 import json, sys
-a, b = (json.load(open(x)) for x in sys.argv[1:3])
-for k in ("buckets", "roles", "profiles", "groups", "instances"): assert a[k] == b[k], k
+s = json.load(open(sys.argv[1])); s["failed"] = []; json.dump(s, open(sys.argv[1], "w"))
 PY
+FAKE_FAIL="s3api put-bucket-tagging=Interrupt" refused "put-bucket-tagging" "$B" create build
+python3 -I - "$FAKE_AWS_STATE" <<'PY' || fail "not two buckets without a tag"
+import json, sys
+b = json.load(open(sys.argv[1]))["buckets"]; assert len(b) == 2 and all(x["tag"] is None for x in b.values()), b
+PY
+ec2 "$A" create build >/dev/null
+ec2 "$B" create build >/dev/null
+[ "$(of "$A" run)" = "$(date -u +%Y%m%d)-c0ffee" ] && [ "$(of "$A" run)" = "$(of "$B" run)" ] || fail "the numbers are not the same"
+for k in name bucket creation instance sg; do [ "$(of "$A" $k)" != "$(of "$B" $k)" ] || fail "the two runs share a $k"; done
+case "$(of "$A" bucket)" in *"-$(of "$A" creation)") ;; *) fail "the mark is not in the bucket's name" ;; esac
+[ "$(of "$A" bucket | tr -d '\n' | wc -c)" -le 63 ] || fail "the name is too long for a bucket"
+cp "$FAKE_AWS_STATE" "$t/same.before"
 ec2 "$A" destroy >/dev/null
 ec2 "$A" verify >/dev/null
-# The same number again, the first gone: its launch token is another, so its machine is its own.
-ec2 "$D" create build >/dev/null
-[ "$(sed -n 's/^instance=//p' "$A/manifest")" != "$(sed -n 's/^instance=//p' "$D/manifest")" ] || fail "the launch gave the first run's machine"
-ec2 "$D" destroy >/dev/null
+python3 -I - "$FAKE_AWS_STATE" "$t/same.before" "$(of "$B" name)" "$(of "$B" sg)" "$(of "$B" instance)" <<'PY' || fail "the other run's things were changed"
+import json, sys
+a, b = (json.load(open(x)) for x in sys.argv[1:3])
+name, sg, i = sys.argv[3:]
+for k, x in (("buckets", name), ("roles", name), ("profiles", name), ("groups", sg), ("instances", i)): assert a[k][x] == b[k][x], k
+assert len(a["buckets"]) == len(a["roles"]) == len(a["groups"]) == 1
+PY
+# The very same mark given again: the name is there, nothing is asked for and nothing is destroyed.
+cp "$FAKE_AWS_STATE" "$t/same.before"
+ACCEPT_CREATION=$(of "$B" creation) refused "exists already: not known to be this run's" "$C" create build
+grep -qx 'bucket.refused=exists' "$C/manifest" || fail "the refusal is not on record"
+grep -q '^bucket.asked=' "$C/manifest" && fail "a refused bucket was asked for"
+refused "the name was another's.*nothing touched" "$C" destroy
+cmp -s "$FAKE_AWS_STATE" "$t/same.before" || fail "a refused run changed something"
+ec2 "$B" destroy >/dev/null
+ec2 "$B" verify >/dev/null
 rm "$t/bin/python3"
+hash -r
 ACCEPT_CREATION=short refused "ACCEPT_CREATION: 32 hex digits" "$t/short" create build
-ok "a run number met twice: the second is refused, and no destroy of it touches the first"
+ok "a run number met twice, both buckets there before either tag: two sets of names, and neither run touches the other's"
 
 # 2c. Cut off half-way: a group whose id was never kept, a bucket nobody can tell the owner of.
 W=$t/cut1; export FAKE_AWS_STATE=$t/cut1.json
@@ -448,10 +464,6 @@ refused "the bucket .* does not carry .*: not touched" "$W" destroy
 n=$(wc -l < "$t/log")
 FAKE_FAIL="iam get-role=Throttling" refused "role .* COULD NOT BE READ: .*Throttling" "$W" inventory
 tail -n +"$((n + 1))" "$t/log" | grep -v -e '^sts ' -e ' list-' -e ' get-' -e ' describe-' -e ' lookup-' && fail "the inventory changed something"
-# The manager's own hand, once its creation is proved: only an empty bucket goes.
-aws s3api delete-bucket --bucket "$(sed -n 's/^bucket=//p' "$W/manifest")" --expected-bucket-owner 111122223333
-ec2 "$W" destroy >/dev/null
-ec2 "$W" verify >/dev/null
 ok "cut off half-way: a lost group is found by its tag; a bucket without one is left, shown, and named"
 
 # 3. A create resumes in its own mode. Only a missing instance is retried after launch.
@@ -491,20 +503,43 @@ grep -q '^created=' "$W/manifest" && fail "created with a bad shutdown timer"
 ok "bundle mode requires a poweroff timer with valid timestamps in the run's lifetime"
 
 # 5. The review's control: a manifest with the run's identity and no flags (a create that died
-# after its first calls), a tagged role and a named bucket left: verify must not pass, and
+# after its first calls: the bucket is on record), a tagged role and a named bucket left: verify must not pass, and
 # destroy deletes them by name, after the tag. Lost launch replies left no instance ids.
 # An untagged bucket of the name stops both.
+# 4. A manifest from before the mark, of a run refused for its number: the first run's things carry
+# that very name and tag. Never destroyed from, whatever it says, nor gone on with; it can be read.
+export FAKE_AWS_STATE=$t/old.json
+python3 -I - "$FAKE_AWS_STATE" <<'PY'
+import json, sys
+n, r = "wr-accept-20261211-c0ffee", "20261211-c0ffee"
+json.dump({"buckets": {n: {"tag": r, "objects": {}}}, "roles": {n: {"tag": r, "inline": True, "ssm": False}},
+     "profiles": {n: {"tag": r, "role": n}}, "groups": {"sg-1": {"name": n, "tag": r}}, "commands": {}, "archives": {}, "failed": [], "n": 0,
+     "instances": {"i-1": {"state": "running", "tag": r, "volume": "vol-1", "eni": "eni-1", "sg": "sg-1", "token": r}}}, open(sys.argv[1], "w"))
+PY
+cp "$FAKE_AWS_STATE" "$t/old.before"
+for made in "" "bucket.made=1"; do
+  W=$t/old$made; mkdir -p "$W"
+  printf '%s\n' "account=111122223333" "region=us-east-1" "run=20261211-c0ffee" "mode=build" "type=c7g.xlarge" "minutes=60" "page=0" "browser=0" \
+    "name=wr-accept-20261211-c0ffee" "bucket=wr-accept-20261211-c0ffee" ${made:+"$made"} > "$W/manifest"
+  refused "no creation mark.*nothing touched" "$W" destroy
+  refused "no creation mark: not gone on with" "$W" create build
+  ec2 "$W" inventory >/dev/null
+done
+cmp -s "$FAKE_AWS_STATE" "$t/old.before" || fail "an old manifest changed something"
+ok "a manifest without a creation mark: read, never destroyed from, never gone on with"
+
+mark=0123456789abcdef0123456789abcdef
 W=$t/run5; export FAKE_AWS_STATE=$t/state5.json
 mkdir -p "$W"
 printf '%s\n' "account=111122223333" "region=us-east-1" "run=20261211-c0ffee" "mode=codex" \
-  "name=wr-accept-20261211-c0ffee" "bucket=wr-accept-20261211-c0ffee" > "$W/manifest"
+  "creation=$mark" "name=wr-accept-20261211-c0ffee" "bucket=wr-accept-20261211-c0ffee" bucket.made=1 > "$W/manifest"
 python3 -I - "$FAKE_AWS_STATE" <<'PY'
 import json, sys
-s = {"buckets": {"wr-accept-20261211-c0ffee": {"tag": "20261211-c0ffee", "objects": {}}},
-     "roles": {"wr-accept-20261211-c0ffee": {"tag": "20261211-c0ffee", "inline": True, "ssm": False}},
+s = {"buckets": {"wr-accept-20261211-c0ffee": {"tag": "20261211-c0ffee.0123456789abcdef0123456789abcdef", "objects": {}}},
+     "roles": {"wr-accept-20261211-c0ffee": {"tag": "20261211-c0ffee.0123456789abcdef0123456789abcdef", "inline": True, "ssm": False}},
      "profiles": {}, "groups": {}, "instances": {}, "commands": {}, "archives": {}, "failed": [], "n": 0}
 for i, state in enumerate(("running", "stopped")):
-    s["instances"][f"i-{i}"] = {"state": state, "tag": "20261211-c0ffee", "volume": f"vol-{i}", "eni": f"eni-{i}"}
+    s["instances"][f"i-{i}"] = {"state": state, "tag": "20261211-c0ffee.0123456789abcdef0123456789abcdef", "volume": f"vol-{i}", "eni": f"eni-{i}"}
 json.dump(s, open(sys.argv[1], "w"))
 PY
 refused "LEFT: describe-instances" "$W" verify
@@ -519,7 +554,7 @@ PY
 W=$t/run6; export FAKE_AWS_STATE=$t/state6.json
 mkdir -p "$W"
 printf '%s\n' "account=111122223333" "region=us-east-1" "run=20261211-c0ffe1" "mode=codex" \
-  "name=wr-accept-20261211-c0ffe1" "bucket=wr-accept-20261211-c0ffe1" > "$W/manifest"
+  "creation=$mark" bucket.made=1 "name=wr-accept-20261211-c0ffe1" "bucket=wr-accept-20261211-c0ffe1" > "$W/manifest"
 python3 -I - "$FAKE_AWS_STATE" <<'PY'
 import json, sys
 s = {"buckets": {"wr-accept-20261211-c0ffe1": {"tag": None, "objects": {}}}, "roles": {}, "profiles": {},
