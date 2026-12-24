@@ -15,6 +15,7 @@ mod changes;
 mod chat;
 mod diff;
 mod files;
+mod head;
 mod inputs;
 mod intents;
 mod names;
@@ -84,7 +85,7 @@ pub(crate) struct Accepted {
 }
 
 pub(crate) trait Listener {
-    type Stream: AsyncRead + AsyncWrite + Send + Unpin + 'static;
+    type Stream: std::os::fd::AsFd + AsyncRead + AsyncWrite + Send + Unpin + 'static;
     fn accept(&self) -> impl Future<Output = std::io::Result<Self::Stream>> + Send;
 }
 
@@ -121,16 +122,20 @@ pub(crate) async fn serve_within(listener: impl Listener, app: Router, stop: one
         };
         let accepted = Accepted { at: tokio::time::Instant::now(), closed: closed.clone() };
         let router = TowerToHyperService::new(app.clone());
+        let head = head::Head::default();
+        let reading = head.clone();
         let service = hyper::service::service_fn(move |mut request: hyper::Request<hyper::body::Incoming>| {
             use hyper::service::Service;
+            reading.accepted();
             request.extensions_mut().insert(accepted.clone());
             router.call(request)
         });
         let mut closed = closed.clone();
         tokio::spawn(async move {
             let mut b = hyper::server::conn::http1::Builder::new();
-            b.timer(TokioTimer::new()).header_read_timeout(HEAD_WITHIN);
-            let conn = b.serve_connection(TokioIo::new(Admitted { io, _permit: permit }), service).with_upgrades();
+            b.timer(head.clone()).header_read_timeout(HEAD_WITHIN).max_buf_size(head::MAX_BUFFER);
+            let socket = Admitted { io, head, queued: Default::default(), _permit: permit };
+            let conn = b.serve_connection(TokioIo::new(socket), service).with_upgrades();
             tokio::pin!(conn);
             tokio::select! {
                 _ = conn.as_mut() => {}
@@ -149,13 +154,9 @@ pub(crate) async fn serve_within(listener: impl Listener, app: Router, stop: one
 /// stops serving, holds it until the socket closes, as every other connection does.
 struct Admitted<S> {
     io: S,
+    head: head::Head,
+    queued: axum::body::Bytes,
     _permit: OwnedSemaphorePermit,
-}
-
-impl<S: AsyncRead + Unpin> AsyncRead for Admitted<S> {
-    fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.get_mut().io).poll_read(cx, buf)
-    }
 }
 
 impl<S: AsyncWrite + Unpin> AsyncWrite for Admitted<S> {
@@ -302,3 +303,6 @@ mod tests {
         rt.block_on(served).unwrap();
     }
 }
+
+#[cfg(test)]
+mod idle;

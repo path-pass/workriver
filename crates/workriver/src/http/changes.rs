@@ -39,12 +39,21 @@ pub const MOST_PER_SESSION: usize = 8;
 pub const MOST_STREAMS: usize = 64;
 
 /// One subscriber: its pending notice, the wake-up of its connection, the session it belongs
-/// to, and whether that session ended (its stream ends at its next wake-up).
+/// to, and whether the service ended this stream.
 struct Sub {
     pending: Mutex<BTreeSet<&'static str>>,
     ready: Notify,
     session: String,
     ended: AtomicBool,
+}
+
+impl Sub {
+    /// Only the first of sign-out, a session check and shutdown explains the end.
+    fn end(&self) -> bool {
+        if self.ended.swap(true, Ordering::SeqCst) { return false }
+        self.ready.notify_one();
+        true
+    }
 }
 
 /// The subscribers of this daemon's change stream, by a number of their own.
@@ -90,10 +99,20 @@ impl Changes {
 
     /// The session `token` ended (signed out): its streams end, idle or not.
     pub fn end_session(&self, token: &str) {
+        self.end_streams(Some(token), "session ended");
+    }
+
+    /// The runtime may drop the connection without polling its stream again.
+    pub(crate) fn shutdown(&self) {
+        self.end_streams(None, "service shutdown");
+    }
+
+    fn end_streams(&self, token: Option<&str>, why: &'static str) {
         let subs = self.subs.lock().unwrap_or_else(PoisonError::into_inner);
-        for s in subs.values().filter_map(Weak::upgrade).filter(|s| s.session == token) {
-            s.ended.store(true, Ordering::SeqCst);
-            s.ready.notify_one();
+        for s in subs.values().filter_map(Weak::upgrade) {
+            if token.is_none_or(|t| s.session == t) && s.end() {
+                tracing::info!(why, "a change stream ended");
+            }
         }
     }
 
@@ -101,12 +120,15 @@ impl Changes {
     /// bounds.
     fn subscribe(self: &Arc<Changes>, token: &str) -> Result<Held, Refusal> {
         let mut subs = self.subs.lock().unwrap_or_else(PoisonError::into_inner);
-        let busy = || Refusal::new(StatusCode::SERVICE_UNAVAILABLE, "unavailable", "http.too_many_streams", "too many change streams are open; close a tab and try again");
+        let busy = |why: &'static str| {
+            tracing::info!(why, "a change stream was refused");
+            Refusal::new(StatusCode::SERVICE_UNAVAILABLE, "unavailable", "http.too_many_streams", "too many change streams are open; close a tab and try again")
+        };
         if subs.len() >= MOST_STREAMS {
-            return Err(busy());
+            return Err(busy("service stream limit"));
         }
         if subs.values().filter_map(Weak::upgrade).filter(|s| s.session == token).count() >= MOST_PER_SESSION {
-            return Err(busy());
+            return Err(busy("session stream limit"));
         }
         let sub = Arc::new(Sub { pending: Mutex::default(), ready: Notify::new(), session: token.to_string(), ended: AtomicBool::new(false) });
         let n = self.next.fetch_add(1, Ordering::Relaxed);
@@ -210,8 +232,14 @@ fn events(
             }
         };
         let checking = sub.clone();
-        let current = blocking(move || Ok(live(&checking.session)?)).await;
-        if !matches!(current, Ok(true)) || sub.ended.load(Ordering::SeqCst) { return None }
+        // Keep the usual fault diagnostic even if shutdown already ended the stream.
+        let current = blocking(move || Ok(live(&checking.session))).await
+            .and_then(|read| read.map_err(Refusal::from));
+        if !matches!(current, Ok(true)) && sub.end() {
+            let why = if current.is_err() { "session read failed" } else { "session no longer valid" };
+            tracing::info!(why, "a change stream ended");
+        }
+        if sub.ended.load(Ordering::SeqCst) { return None }
         Some((Ok(event), (held, None, ticks)))
     })
 }
@@ -293,6 +321,56 @@ mod tests {
         drop(mine);
         assert!(changes.subscribe("a").is_ok());
         drop(others);
+    }
+
+    /// The service explains each end once. A tab closing its own stream is silent.
+    #[tokio::test]
+    async fn change_stream_end_reasons() {
+        use std::io::{Read, Seek};
+
+        let mut log = tempfile::tempfile().unwrap();
+        let subscriber = tracing_subscriber::fmt().without_time().with_target(false).with_ansi(false)
+            .with_max_level(tracing::Level::INFO).with_writer(log.try_clone().unwrap()).finish();
+        // Other tests hit these same sites without a subscriber. Keep both
+        // dispatchers registered so tracing checks interest per thread.
+        let _silent = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        let _guard = tracing::subscriber::set_default(subscriber);
+        let changes = Arc::new(Changes::default());
+        drop(changes.subscribe("private-tab").unwrap());
+
+        let _signed_out = changes.subscribe("private-session").unwrap();
+        changes.end_session("private-session");
+        changes.end_session("private-session");
+        for failed in [false, true] {
+            let held = changes.subscribe("private-token").unwrap();
+            let mut stream = Box::pin(events(held, "{}".into(), move |_| {
+                if failed { Err(workriver_unit::Fault::new(workriver_unit::FaultKind::Unavailable, "database busy")) }
+                else { Ok(false) }
+            }));
+            assert!(stream.next().await.is_some());
+            changes.publish("work");
+            assert!(stream.next().await.is_none());
+        }
+
+        streams_are_bounded_per_session_and_in_all();
+        let _one = changes.subscribe("private-one").unwrap();
+        let _two = changes.subscribe("private-two").unwrap();
+        changes.shutdown();
+
+        log.rewind().unwrap();
+        let mut text = String::new();
+        log.read_to_string(&mut text).unwrap();
+        assert!(!text.contains("private"));
+        assert_eq!(text.lines().filter(|line| line.contains("WARN") && line.contains("unavailable: database busy")).count(), 1, "{text}");
+        let lines: Vec<_> = text.lines().filter(|line| line.contains("change stream")).collect();
+        assert_eq!(lines.len(), 7, "{text}");
+        for (line, why) in lines.iter().zip([
+            "session ended", "session no longer valid", "session read failed",
+            "session stream limit", "service stream limit", "service shutdown", "service shutdown",
+        ]) {
+            assert!(line.contains(why), "{line}");
+            assert!(line.contains("INFO"), "{line}");
+        }
     }
 
     /// A subscription and its session's end never miss each other: raced many times, every

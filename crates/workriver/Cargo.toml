@@ -51,6 +51,9 @@ futures-util = { version = "0.3.34", default-features = false, features = ["sink
 http-body-util = "0.1.5"
 hyper = { version = "1.12.0", features = ["server", "http1"] }
 hyper-util = { version = "0.1.21", features = ["server", "http1", "service", "tokio"] }
+# One safe read on the nonblocking socket without waiting for Tokio's readiness.
+# Already in the lock file through tempfile.
+rustix = "1.1.6"
 # One HTTP/1.1 answer reader for the agent command line's direct connection
 # and the socket clients, framed one way.
 httparse = "1.10.1"
@@ -105,6 +108,8 @@ name = "workriver-next"
 required-features = ["dev"]
 
 [dev-dependencies]
+# Verify the bytes queued in the kernel without consuming them.
+rustix = { version = "1.1.6", features = ["event", "net"] }
 workriver = { path = ".", features = ["dev"] }
 tokio = { version = "1.54.1", features = ["test-util"] }
 

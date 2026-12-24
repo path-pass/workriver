@@ -2013,7 +2013,10 @@ way.** The user has no token.
   after, in one step, so a stream and its session's end cannot miss each other.
   Before each pending notice and at each 15-second keepalive the service reads the
   session again without renewing it. An idle stream ends by the next check. A read
-  failure ends the stream too. A request from another tab can keep the session live.
+  failure ends the stream too. The service logs the first reason it ends a stream
+  (including an orderly `Node::stop`; a process ended by a signal writes nothing)
+  or refuses one at either stream limit, without the session token.
+  A request from another tab can keep the session live.
 - **The command line carries nothing of the user's**, on any machine. Everything only the
   user may do is done on the page.
 - **Not signed in**: every route but the public ones answers "not authenticated", and the
@@ -2046,7 +2049,10 @@ way.** The user has no token.
   the build made, never handed to the filesystem; each is served with its own content
   type, and a name the build does not hold is not here (404). Before the build exists the
   shell says that the page is not built.
-- **The listener's budgets**: a request's head within 10 s, its body within 10 s and at
+- **The listener's budgets**: each request's head within 10 s including the idle wait.
+  At expiry on TCP or the Unix socket, hyper gets one nonblocking read of the bytes
+  already queued. A complete head is served. An empty or incomplete head gets no
+  further read and no extra time. The body must arrive within 10 s and be at
   most 1 MiB (a post's: 14.2), at most 512 connections at once, each counted for its whole life, at most 8
   open streams per session and 64 in all; a subscriber is removed when its stream ends.
   **Every refusal leaves in the API's shape**, the framework's own too (a method not
