@@ -514,8 +514,8 @@ GitHub Actions (`.github/workflows/suite.yml`, Linux only: GitHub's macOS runner
 threads a process and run with SIP off, and the suite needs neither); that run replaces the
 manager's own rerun. Two jobs, two results: `suite` (`cargo check --workspace --all-targets
 --features dev`, `cargo test --workspace --no-fail-fast`, the page's typecheck and vitest) and
-`e2e` (the isolated release and the Playwright specs on Chromium and WebKit). The perf
-suite (`perf/perf.config.ts`) is not in CI.
+`e2e` (the isolated release, the product-path case on it, and the Playwright specs, on Chromium
+and WebKit). The perf suite (`perf/perf.config.ts`) is not in CI.
 
 After the page and development build, `bash crates/workriver/tests/product.sh`
 checks the development symbols as a control, checks the product's dependency tree
@@ -524,13 +524,14 @@ the unstripped file's symbols and strings and runs that file by absolute path.
 The internal restart case supplies a scripted Claude program and a worker
 claim through the owners' functions. It sets the password on a pseudo-terminal
 and uses the page API for sign-in, project creation, delegation and the agents'
-states. See product-path.md section 7 for the separate browser case.
+states. With a path as argument it leaves the checked file there: the e2e job then runs the
+product-path case on it, in the image below (product-path.md section 7).
 
-The Playwright specs run in one image, `.github/e2e/Dockerfile`, in CI and in a Linux run on a
-developer's machine: Playwright's own image, pinned by version and digest, with the fonts
-GitHub's runner has beside it. `.github/e2e/image.sh TAG` builds it. It refuses a
-base without a full digest and one whose Playwright, by its tag or by the image's own record,
-is not the lockfile's. A new Playwright is three changes together: `pnpm-lock.yaml`, the tag,
+The Playwright specs and the product-path case run in one image, `.github/e2e/Dockerfile`, in
+CI and in a Linux run on a developer's machine: Playwright's own image, pinned by version and
+digest, with the fonts GitHub's runner has beside it. `.github/e2e/image.sh TAG` builds it. It
+refuses a base without a full digest and one whose Playwright, by its tag or by the image's own
+record, is not the lockfile's. A new Playwright is three changes together: `pnpm-lock.yaml`, the tag,
 and the digest of the index of all architectures; a new Ubuntu release also the job's
 `runs-on`, since the daemon is built on the runner. A spec judges the page's
 rule and not one font's widths: what fits by a pixel in one font is cut in another.

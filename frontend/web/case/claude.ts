@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { appendFileSync, openSync, readFileSync, readSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import type { Story } from './fixture'
+import type { Hold, Story } from './fixture'
 
 const VERSION = '2.1.340'
 const GIT = 'git -c user.name=Case -c user.email=case@example.invalid'
@@ -27,8 +27,8 @@ const input = createInterface({ input: process.stdin })[Symbol.asyncIterator]()
  * Holds here until the test lets it go: a named pipe, of which one byte is read, which the test
  * writes once it has seen on the page a state that the next command ends (product-path.md 3, holds).
  */
-const hold = (at: string) => {
-  if (story.holds) readSync(openSync(join(T, 'holds', at), 'r'), Buffer.alloc(1))
+const hold = (at: Hold) => {
+  if (story.holds.includes(at)) readSync(openSync(join(T, 'holds', at), 'r'), Buffer.alloc(1))
 }
 
 const write = (frame: object) => process.stdout.write(`${JSON.stringify(frame)}\n`)
