@@ -16,7 +16,7 @@ pub(super) const MAX_BUFFER: usize = 8192 + 4096 * 100;
 enum State {
     #[default]
     Off,
-    Until(Instant),
+    Waiting(Pin<Box<dyn Sleep>>),
     Checked,
 }
 
@@ -31,8 +31,24 @@ impl Timer for Head {
     }
 
     fn sleep_until(&self, deadline: Instant) -> Pin<Box<dyn Sleep>> {
-        *self.0.lock().unwrap() = State::Until(deadline);
-        TokioTimer::new().sleep_until(deadline)
+        *self.0.lock().unwrap() = State::Waiting(TokioTimer::new().sleep_until(deadline));
+        Box::pin(self.clone())
+    }
+}
+
+// Hyper polls this only after the parser got Pending from the socket.
+// The read already registered the same task with the real timer. If it
+// fires between those polls, its wake must still get the one read.
+impl Sleep for Head {}
+
+impl Future for Head {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> {
+        match *self.0.lock().unwrap() {
+            State::Checked => Poll::Ready(()),
+            _ => Poll::Pending,
+        }
     }
 }
 
@@ -48,12 +64,16 @@ impl<S: AsyncRead + AsFd + Unpin> AsyncRead for Admitted<S> {
         let this = self.get_mut();
         if this.queued.is_empty() {
             let mut state = this.head.0.lock().unwrap();
-            match *state {
-                // Hyper polls its original timer as soon as the parser needs more.
+            let due = match &mut *state {
+                State::Off => false,
+                State::Waiting(timer) => timer.as_mut().poll(cx).is_ready(),
                 State::Checked => return Poll::Pending,
-                State::Until(at) if this.head.now() >= at => *state = State::Checked,
-                _ => return Pin::new(&mut this.io).poll_read(cx, buf),
+            };
+            if !due {
+                drop(state);
+                return Pin::new(&mut this.io).poll_read(cx, buf);
             }
+            *state = State::Checked;
             drop(state);
             let mut bytes = Vec::with_capacity(MAX_BUFFER);
             match rustix::io::read(&this.io, rustix::buffer::spare_capacity(&mut bytes)) {

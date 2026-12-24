@@ -172,15 +172,21 @@ async fn expiry_reads_once_even_if_more_bytes_become_ready() {
     let head = head::Head::default();
     let mut alarm = head.sleep(HEAD_WITHIN);
     let mut stream = Admitted { io, head: head.clone(), queued: Default::default(), _permit: permit };
-    client.write_all(b"abc").await.unwrap();
-    tokio::time::advance(HEAD_WITHIN).await;
+    // Hyper polls the timer just after a pending read. Pause between
+    // those two polls with the bytes in the kernel before expiry.
     let mut part = [0; 2];
+    assert!(stream.read(&mut part).now_or_never().is_none());
+    client.write_all(NEXT).await.unwrap();
+    assert_eq!(rustix::io::ioctl_fionread(&stream.io).unwrap(), NEXT.len() as u64);
+    tokio::time::advance(HEAD_WITHIN).await;
+    assert!(alarm.as_mut().now_or_never().is_none(), "timer closed before the final read");
     stream.read_exact(&mut part).await.unwrap();
-    assert_eq!(&part, b"ab");
+    assert_eq!(&part, &NEXT[..2]);
     client.write_all(b"de").await.unwrap();
     stream.io.readable().await.unwrap();
-    assert_eq!(stream.read(&mut part).await.unwrap(), 1);
-    assert_eq!(part[0], b'c');
+    let mut rest = [0; NEXT.len() - 2];
+    stream.read_exact(&mut rest).await.unwrap();
+    assert_eq!(rest, &NEXT[2..]);
     assert!(stream.read(&mut part).now_or_never().is_none());
     assert!(alarm.as_mut().now_or_never().is_some());
     // Only a parsed head lets the body or an upgrade read again.
