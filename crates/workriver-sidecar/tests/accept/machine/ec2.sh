@@ -493,7 +493,7 @@ apt-get install -y -qq --no-install-recommends libasound2t64 libatk-bridge2.0-0t
   fi
   send build-setup 1200 'set -e; export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq build-essential curl python3-boto3 iptables xz-utils openssl pkg-config libssl-dev zlib1g-dev >/dev/null'"$packages"'
+apt-get install -y -qq build-essential curl python3-boto3 iptables xz-utils openssl pkg-config libssl-dev sqlite3 zlib1g-dev >/dev/null'"$packages"'
 # Ubuntu 24.04 ships Git 2.43. The code reader needs --no-lazy-fetch (2.45).
 curl -fsS https://www.kernel.org/pub/software/scm/git/git-2.55.1.tar.xz -o /opt/git.tar.xz
 echo "7bc345dba23c9089fa71bcf4e793d13d204fdc99b96abc118b3a29c18159eb16  /opt/git.tar.xz" | sha256sum -c -
