@@ -165,6 +165,7 @@ function PickedLines({ intent, machines, here, button, line }: { line: (action?:
           </button>
         )}
         <ActionMenu
+          busy={again.busy}
           align="start"
           className="w-48"
           trigger={
@@ -175,7 +176,7 @@ function PickedLines({ intent, machines, here, button, line }: { line: (action?:
           items={
             acts.length > 0
               ? acts.map(a => (
-                  <ActionItem key={a} disabled={a === 'start_again' && again.busy} onAct={() => run(a)}>
+                  <ActionItem key={a} writes={a === 'start_again'} onAct={() => run(a)}>
                     {t(`acts.${a}`)}
                   </ActionItem>
                 ))

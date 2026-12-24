@@ -41,9 +41,9 @@ const button = (text: string) => [...document.querySelectorAll('button')].find(b
 
 describe('close asks once, about the start it was opened on', () => {
   it('submits the id and start number taken when the dialog opened, though the line moved on to the next start', async () => {
-    act(() => root.render(<LineActs agent={agent(4)} acts={['close']} onPick={() => {}} />))
+    act(() => root.render(<LineActs agent={agent(4)} target={() => agent(4)} acts={['close']} onPick={() => {}} />))
     act(() => host.querySelector<HTMLButtonElement>('[data-act="close"]')!.click())
-    act(() => root.render(<LineActs agent={agent(5)} acts={['close']} onPick={() => {}} />))
+    act(() => root.render(<LineActs agent={agent(5)} target={() => agent(5)} acts={['close']} onPick={() => {}} />))
     await act(async () => button('Close it').click())
     expect(sent.close).toEqual([['a1', { generation: 4 }]])
   })
@@ -52,12 +52,32 @@ describe('close asks once, about the start it was opened on', () => {
 describe('the stop button', () => {
   it('is one element with and without its hint, so a press begun on it ends on it', () => {
     const draw = (waiting: number) =>
-      act(() => root.render(<TooltipProvider><LineActs agent={{ ...agent(4), waits: { held: null, waiting } } as Agent} acts={['stop', 'close']} onPick={() => {}} /></TooltipProvider>))
+      act(() => root.render(<TooltipProvider><LineActs agent={{ ...agent(4), waits: { held: null, waiting } } as Agent} target={() => agent(4)} acts={['stop', 'close']} onPick={() => {}} /></TooltipProvider>))
     draw(1)
     const stop = host.querySelector('[data-act="stop"]')
     draw(0)
     expect(host.querySelector('[data-act="stop"]')).toBe(stop)
     draw(1)
     expect(host.querySelector('[data-act="stop"]')).toBe(stop)
+  })
+
+  it('names its hint only while there is one', () => {
+    const draw = (waiting: number) =>
+      act(() => root.render(<TooltipProvider><LineActs agent={{ ...agent(4), waits: { held: null, waiting } } as Agent} target={() => agent(4)} acts={['stop']} onPick={() => {}} /></TooltipProvider>))
+    const stop = () => host.querySelector<HTMLButtonElement>('[data-act="stop"]')!
+    const hint = () => stop().getAttribute('aria-describedby')
+    draw(0)
+    act(() => stop().focus())
+    expect(hint()).toBeNull()
+    act(() => stop().blur())
+    draw(1)
+    act(() => stop().focus())
+    expect(document.getElementById(hint()!)).not.toBeNull()
+    draw(0)
+    expect(hint()).toBeNull()
+    // It is not brought up again by itself.
+    act(() => stop().blur())
+    draw(1)
+    expect(hint()).toBeNull()
   })
 })

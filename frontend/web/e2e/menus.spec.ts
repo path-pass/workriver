@@ -72,6 +72,35 @@ test('an act the intent stopped offering while its menu was open is still sent, 
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
+/** The teamlead's line as `lead` says it is, read again by `again`: another line, never pressed, says when that answer is drawn. */
+async function teamleadLine(page: Page, d: Daemon, lead: () => object) {
+  const b = await idleTeamlead(d)
+  const other = crypto.randomUUID()
+  let reading = 1
+  await page.route('**/api/agents?*', r =>
+    rewrite(r, body => {
+      const a = body.items.find((a: { id: string }) => a.id === b.lead)
+      if (!a) return
+      Object.assign(a, { orders: [], state: 'working', situation: { row: 'working' }, turn: 7, waits: { held: null, waiting: 1 } }, lead())
+      body.items.push({ ...a, id: other, role: 'worker', name: `reading ${reading}` })
+    }),
+  )
+  await signIn(page, d)
+  const shown = async () => {
+    await page.goto(`${d.origin}/p/${b.project}/i/${b.intent}?view=agents`)
+    await expect(line.locator('[data-act="stop"]')).toBeVisible()
+  }
+  const line = page.locator(`li[data-agent="${b.lead}"]`)
+  const again = async () => {
+    reading++
+    // Any message to the teamlead makes the page read its agents again.
+    expect((await d.api.post('/api/chat/post', { place: `intent:${b.intent}`, to: `agent:${b.lead}`, text: 'a change' })).status).toBe(200)
+    await expect(page.locator(`li[data-agent="${other}"]`)).toContainText(`reading ${reading}`)
+  }
+  const stopped = () => page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith(`/api/agents/${b.lead}/stop`)).then(r => r.postDataJSON())
+  return { line, other: page.locator(`li[data-agent="${other}"]`), stop: line.locator('[data-act="stop"]'), shown, again, stopped }
+}
+
 // What waited is taken: the line under the state says so, or goes, and the button would move up.
 for (const [what, held, by] of [
   ['is being taken', true, 'mouse'],
@@ -79,23 +108,10 @@ for (const [what, held, by] of [
   ['is gone', false, 'Space'],
 ] as const)
   test(`the last waiting message ${what} while stop is pressed (${by}): the stop is sent, and the line then says the new state`, async ({ page, d }) => {
-    const b = await idleTeamlead(d)
-    const other = crypto.randomUUID()
     let waiting = 1
-    await page.route('**/api/agents?*', r =>
-      rewrite(r, body => {
-        const lead = body.items.find((a: { id: string }) => a.id === b.lead)
-        if (!lead) return
-        Object.assign(lead, { orders: [], state: 'working', situation: { row: 'working' }, turn: 7, waits: { held: waiting === 0 && held ? { message: 'm', since: new Date().toISOString(), behind: 0 } : null, waiting } })
-        // Another line of the same answer, not pressed: it says when that answer is drawn.
-        body.items.push({ ...lead, id: other, role: 'worker', name: waiting ? 'one waits' : 'none waits' })
-      }),
-    )
-    await signIn(page, d)
-    await page.goto(`${d.origin}/p/${b.project}/i/${b.intent}?view=agents`)
-    const line = page.locator(`li[data-agent="${b.lead}"]`)
+    const { line, stop, shown, again, stopped } = await teamleadLine(page, d, () => ({ waits: { held: waiting === 0 && held ? { message: 'm', since: new Date().toISOString() } : null, waiting } }))
+    await shown()
     await expect(line.locator('[data-waiting]')).toBeVisible()
-    const stop = line.locator('[data-act="stop"]')
     if (by === 'mouse') {
       await aim(page, stop)
       await page.mouse.down()
@@ -104,12 +120,112 @@ for (const [what, held, by] of [
       await page.keyboard.down('Space')
     }
     waiting = 0
-    // Any message to the teamlead makes the page read its agents again.
-    expect((await d.api.post('/api/chat/post', { place: `intent:${b.intent}`, to: `agent:${b.lead}`, text: 'a change' })).status).toBe(200)
-    await expect(page.locator(`li[data-agent="${other}"]`)).toContainText('none waits')
-    const sent = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith(`/api/agents/${b.lead}/stop`))
+    await again()
+    const sent = stopped()
     await (by === 'mouse' ? page.mouse.up() : page.keyboard.up('Space'))
-    expect((await sent).postDataJSON()).toMatchObject({ turn: 7 })
+    expect(await sent).toMatchObject({ turn: 7 })
     await expect(line.locator('[data-waiting]')).toHaveCount(0)
     await page.unrouteAll({ behavior: 'ignoreErrors' })
   })
+
+// The next turn begins while turn 7's stop is pressed, and something else of the page happens too.
+for (const [what, by, begin, meanwhile] of [
+  ['the focus leaves "close"', 'mouse', (l: Locator) => l.locator('[data-act="close"]').focus(), async () => {}],
+  ['Shift is let go', 'mouse', async () => {}, (p: Page) => p.keyboard.press('Shift')],
+  ['Shift is let go', 'Space', async () => {}, (p: Page) => p.keyboard.press('Shift')],
+  ['another pointer is let go', 'mouse', async () => {}, (p: Page) => p.locator('body').dispatchEvent('pointerup', { pointerType: 'pen', pointerId: 37, button: 0 })],
+] as const)
+  test(`stop pressed on a turn names that turn: ${what} (${by})`, async ({ page, d }) => {
+    let turn = 7
+    const { line, stop, shown, again, stopped } = await teamleadLine(page, d, () => ({ generation: 2, turn }))
+    await shown()
+    await begin(line)
+    if (by === 'mouse') {
+      await aim(page, stop)
+      await page.mouse.down()
+    } else {
+      await stop.focus()
+      await page.keyboard.down('Space')
+    }
+    await meanwhile(page)
+    turn = 8
+    await again()
+    const held = await line.locator('[data-says]').innerText()
+    const sent = stopped()
+    await (by === 'mouse' ? page.mouse.up() : page.keyboard.up('Space'))
+    expect(await sent).toEqual({ generation: 2, turn: 7 })
+    expect(held).toContain('turn 7')
+    await expect(line.locator('[data-says]')).toContainText('turn 8')
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  })
+
+test('a click that comes once the line says the next turn stops the turn that was pressed', async ({ page, d }) => {
+  let turn = 7
+  const { line, stop, shown, again, stopped } = await teamleadLine(page, d, () => ({ generation: 2, turn }))
+  await shown()
+  // The events one by one: the mouse sends its click with the release.
+  await stop.dispatchEvent('pointerdown', { pointerId: 9, button: 0 })
+  turn = 8
+  await again()
+  await stop.dispatchEvent('pointerup', { pointerId: 9, button: 0 })
+  await expect(line.locator('[data-says]')).toContainText('turn 8')
+  const sent = stopped()
+  await stop.dispatchEvent('click', { detail: 1 })
+  expect(await sent).toEqual({ generation: 2, turn: 7 })
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('"may be stuck" is not said under the button while it is pressed: the stop is sent', async ({ page, d }) => {
+  const start = Date.now()
+  const { line, other, stop, shown, again, stopped } = await teamleadLine(page, d, () => ({ waits: { held: { message: 'm', since: new Date(start - 29_000).toISOString() }, waiting: 0 } }))
+  await page.clock.setFixedTime(start)
+  await shown()
+  await expect(line.locator('[data-stuck]')).toHaveCount(0)
+  await aim(page, stop)
+  await page.mouse.down()
+  await page.clock.setFixedTime(start + 1500)
+  await again()
+  await expect(other.locator('[data-stuck]')).toBeVisible()
+  await expect(line.locator('[data-stuck]')).toHaveCount(0)
+  const sent = stopped()
+  await page.mouse.up()
+  expect(await sent).toMatchObject({ turn: 7 })
+  await expect(line.locator('[data-stuck]')).toBeVisible()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('the message pressed is the message opened, though another is held by the release', async ({ page, d }) => {
+  let message = 'm7'
+  const { line, shown, again } = await teamleadLine(page, d, () => ({ waits: { held: { message, since: new Date().toISOString() }, waiting: 0 } }))
+  await shown()
+  const link = line.locator('[data-message-link]')
+  await aim(page, link)
+  await page.mouse.down()
+  message = 'm8'
+  await again()
+  await page.mouse.up()
+  await expect.poll(() => new URL(page.url()).hash).not.toBe('')
+  expect(new URL(page.url()).hash).toBe('#m-m7')
+  await expect(link).toHaveAttribute('data-message-link', 'm8')
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('stop names its hint while something waits, and none otherwise', async ({ page, d }) => {
+  let waiting = 0
+  const { line, stop, shown, again } = await teamleadLine(page, d, () => ({ waits: { held: null, waiting } }))
+  await shown()
+  // Closed or open, what the button names is on the page.
+  const hint = () => stop.evaluate(b => (b.hasAttribute('aria-describedby') ? (document.getElementById(b.getAttribute('aria-describedby')!)?.textContent ?? 'missing') : 'none'))
+  await stop.focus()
+  await expect(stop).toBeFocused()
+  await page.evaluate(() => new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(ok))))
+  expect(await hint()).toBe('none')
+  await line.locator('[data-pick]').focus()
+  waiting = 1
+  await again()
+  await expect(line.locator('[data-waiting]')).toBeVisible()
+  await stop.focus()
+  await expect.poll(hint).not.toBe('none')
+  expect(await hint()).not.toBe('missing')
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})

@@ -1497,10 +1497,12 @@ seven, a receipt's three), or the answer comes back at once and a refusal shows 
 
 **What the user is acting on holds still.** A menu "⋯" (an intent's, a to-do's, a machine's,
 a file's: `ui/ActionMenu`) keeps the items it opened with until it closes, whatever is read
-meanwhile; its place follows its button. An agent's line stays as it was while a button of it is
-pressed, that line alone, until the release or what takes it (a cancel, a context menu, another
-window). So the act pressed is the act done, on the target the user saw; one no longer allowed
-is sent all the same and refused in place.
+meanwhile; its place follows its button. One thing of an item is live: it is disabled while a
+write is on its way. While a button of an agent's line is pressed, that line alone shows what it
+showed, the clock's words too, until that press's own release or what takes it (a cancel, a
+context menu, another window). The click of a press is about what the line showed when the press
+began, however late it comes. So the act pressed is the act done, on the target the user saw; one
+no longer allowed is sent all the same and refused in place.
 
 | Row | Action | Where | Asks | States |
 |---|---|---|---|---|

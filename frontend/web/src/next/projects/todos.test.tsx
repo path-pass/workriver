@@ -20,9 +20,12 @@ const svc = vi.hoisted(() => {
     archivedReads: 0,
     posts: [] as [string, ...unknown[]][],
     refuse: null as unknown,
+    /** What a write waits for before it is answered. */
+    wait: null as Promise<never> | null,
     went: [] as unknown[],
     post: (name: string) => async (...args: unknown[]) => {
       svc.posts.push([name, ...args])
+      await svc.wait
       if (svc.refuse !== null) throw svc.refuse
       return name === 'startTodo' ? { todo: {}, intent: { id: 'new-intent' }, card: 'c' } : { todo: {} }
     },
@@ -58,6 +61,7 @@ beforeEach(() => {
   svc.archivedReads = 0
   svc.posts = []
   svc.refuse = null
+  svc.wait = null
   svc.went = []
   live = new Live({ hidden: () => false }, () => 0)
   host = document.createElement('div')
@@ -211,4 +215,22 @@ describe("a project's to-dos", () => {
     await act(async () => row('x').querySelector<HTMLButtonElement>('[data-restore]')!.click())
     expect(svc.posts).toEqual([['restoreTodo', 'x']])
   })
+})
+
+it('an open menu offers archive again once a start on its way is refused', async () => {
+  svc.open = [todo('a', 1)]
+  let refuse!: (e: Error) => void
+  svc.wait = new Promise((_, no) => (refuse = no))
+  await show()
+  await act(async () => row('a').querySelector<HTMLButtonElement>('[data-start]')!.click())
+  await act(async () => row('a').querySelector<HTMLButtonElement>('[aria-label="Actions of title a"]')!.click())
+  const archive = button(document.body, 'Archive')
+  await act(async () => archive.click())
+  expect(archive.disabled).toBe(true)
+  expect(svc.posts).toEqual([['startTodo', 'a']])
+  svc.wait = null
+  await act(async () => refuse(new Error('refused')))
+  expect(row('a').querySelector('[role="alert"]')).not.toBeNull()
+  await act(async () => archive.click())
+  expect(svc.posts).toEqual([['startTodo', 'a'], ['archiveTodo', 'a']])
 })

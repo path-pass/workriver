@@ -3,7 +3,7 @@
 // stops and closes, its previous run's leftovers, a worker's sentence, a blind worker's task).
 // On hover or focus its facts; "copy id". A click shows its output beside the list.
 import { visible } from '@/content/visible'
-import { useEffect, useReducer, useState } from 'react'
+import { useEffect, useReducer, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactElement, type SyntheticEvent } from 'react'
 import { cn } from '@/lib/utils'
 import { hasText } from '@/i18n/next'
 import { CopyButton } from '@/ui/CopyButton'
@@ -31,10 +31,10 @@ export interface LineProps {
   onMessage?: (message: string) => void
 }
 
-export function AgentLine({ agent, machines, intentNo, tasks, nameOf, picked, onPick, onWaiting, onMessage }: LineProps) {
+export function AgentLine({ agent: a, machines, intentNo, tasks, nameOf, picked, onPick, onWaiting, onMessage }: LineProps) {
   const { t, lang, when } = useAgentsText()
   const since = useSince()
-  const { shown: a, press } = useHeldWhilePressed(agent)
+  const press = usePress(a)
   const l = line(a, nameOf, machines)
   const fact = unusable(a)
   const h = held(a)
@@ -50,8 +50,8 @@ export function AgentLine({ agent, machines, intentNo, tasks, nameOf, picked, on
     a.runs_model ? t('facts.runs', { model: visible(a.runs_model), version: visible(a.runs_version ?? '') }) : t('facts.notReported'),
     t('facts.since', { since: when(a.state_since_ms) }),
   ].filter(Boolean)
-  return (
-    <li className={cn('group relative border-b border-line px-4 py-2.5', picked && PICKED)} data-agent={a.id} data-row={a.situation.row}>
+  const shown = (
+    <li className={cn('group relative border-b border-line px-4 py-2.5', picked && PICKED)} data-agent={a.id} data-row={a.situation.row} {...press.on(() => shown)}>
       <div className="flex min-w-0 items-center gap-2">
         <Who name={a.name} live={a.state === 'working'} />
         <Tip text={<span className="whitespace-pre-line">{facts.join('\n')}</span>}>
@@ -72,7 +72,7 @@ export function AgentLine({ agent, machines, intentNo, tasks, nameOf, picked, on
       {h && (
         <p className="mt-0.5 text-xs text-ink" data-held="">
           {/* The message a link (5.3): to it in the conversation, as a waiting row's. */}
-          <button type="button" className="text-left underline decoration-dotted underline-offset-2" onClick={() => onMessage?.(h.message)} data-message-link={h.message}>
+          <button type="button" className="text-left underline decoration-dotted underline-offset-2" onClick={e => onMessage?.(held(press.target(e))!.message)} data-message-link={h.message}>
             {t('held', { time: since(h.since) })}
           </button>
           {h.behind > 0 && (
@@ -117,11 +117,10 @@ export function AgentLine({ agent, machines, intentNo, tasks, nameOf, picked, on
           {blindTask?.state === 'delivered' ? t('blind.delivered') : t('blind.madeFor', { task: blindTask ? `i${intentNo}#${blindTask.no}` : a.blind })}
         </p>
       )}
-      <div {...press}>
-        <LineActs agent={a} acts={l.acts} onPick={onPick} />
-      </div>
+      <LineActs agent={a} target={press.target} acts={l.acts} onPick={onPick} />
     </li>
   )
+  return press.held ?? shown
 }
 
 /** A stop's or a close's words (section 9): its reason's when it ended with one. */
@@ -136,41 +135,69 @@ function OrderWords({ order }: { order: Parameters<typeof orderWords>[0] }) {
   )
 }
 
-/** A finger's click comes a moment after its release, or not at all: how long it is waited for. */
-const CLICK_AFTER_TOUCH_MS = 500
+/** A press on a button of the line: what the line was, and showed, when it began. */
+interface Press {
+  /** The pointer that pressed, or the key (Space, which acts when it is let go). */
+  by: number | ' '
+  button: Element
+  agent: Agent
+  shown: ReactElement
+  over: boolean
+}
 
 /**
- * `now`, but what it was at the press while a control is pressed, by the pointer or by Space: a
- * line above the control that comes or goes would move it from under the pointer, and another
- * state could take it away, and the press would do nothing. Held until the release and its
- * click, wherever the release is, or what takes it: a cancel, a context menu, another window.
+ * What the user acts on is what the line showed when the press began (page.md 10). `held` is the
+ * line drawn then, while it is pressed: whatever changes, nothing moves from under the pointer.
+ * `target` is the agent as it was then, for the click of that press, however late it comes and
+ * whatever the line shows by then; for a click no press began (Enter), the agent as shown.
  */
-function useHeldWhilePressed<T>(now: T) {
-  const [pressed, setPressed] = useState<{ was: T } | null>(null)
+function usePress(a: Agent) {
+  const last = useRef<Press | null>(null)
+  const [pressed, setPressed] = useState<Press | null>(null)
   useEffect(() => {
     if (!pressed) return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const end = (e: Event) => {
-      const touched = e.type === 'pointerup' && (e as PointerEvent).pointerType === 'touch'
-      clearTimeout(timer)
-      // The click of a mouse or a key follows the release in the same task: after it.
-      timer = setTimeout(() => setPressed(null), touched ? CLICK_AFTER_TOUCH_MS : 0)
+    // Its own release, or what takes it: a cancel, a context menu, another window. Not another
+    // pointer's, another key's, nor the focus moving within the page.
+    const ends = (e: Event) => {
+      if (e.type === 'contextmenu') return true
+      if (e.type === 'blur') return !(e.target instanceof Node)
+      return e.type === 'keyup' ? pressed.by === ' ' && (e as KeyboardEvent).key === ' ' : (e as PointerEvent).pointerId === pressed.by
     }
-    const ends = ['pointerup', 'click', 'keyup', 'pointercancel', 'contextmenu', 'blur']
-    for (const e of ends) window.addEventListener(e, end, true)
+    const end = (e: Event) => {
+      if (!ends(e)) return
+      // The click comes with the release, in the same task: after it.
+      setTimeout(() => {
+        pressed.over = true
+        // No click of the key comes later.
+        if (pressed.by === ' ' && e.type !== 'contextmenu' && last.current === pressed) last.current = null
+        setPressed(p => (p === pressed ? null : p))
+      })
+    }
+    const types = ['pointerup', 'pointercancel', 'keyup', 'contextmenu', 'blur']
+    for (const x of types) window.addEventListener(x, end, true)
     return () => {
-      clearTimeout(timer)
-      for (const e of ends) window.removeEventListener(e, end, true)
+      for (const x of types) window.removeEventListener(x, end, true)
     }
   }, [pressed])
-  const shown = pressed ? pressed.was : now
-  const hold = () => setPressed({ was: shown })
+  const begin = (by: Press['by'], e: SyntheticEvent, shown: ReactElement) => {
+    const button = (e.target as Element).closest('button')
+    // A dialog's buttons are not the line's, though their events come through it.
+    if (!button || !e.currentTarget.contains(button)) return
+    if (last.current && !last.current.over && last.current.by !== by) return
+    last.current = { by, button, agent: a, shown, over: false }
+    setPressed(last.current)
+  }
   return {
-    shown,
-    press: {
-      onPointerDown: (e: { button: number }) => void (e.button === 0 && hold()),
-      onKeyDown: (e: { key: string; repeat: boolean }) => void (e.key === ' ' && !e.repeat && hold()),
+    held: pressed?.shown,
+    target: (e: MouseEvent) => {
+      const p = last.current
+      // The click is the press's: of the button pressed, and a key's (it counts no clicks) for a key's.
+      return p && (e.detail === 0) === (p.by === ' ') && p.button.contains(e.currentTarget) ? p.agent : a
     },
+    on: (shown: () => ReactElement) => ({
+      onPointerDown: (e: ReactPointerEvent) => void (e.button === 0 && begin(e.pointerId, e, shown())),
+      onKeyDown: (e: ReactKeyboardEvent) => void (e.key === ' ' && !e.repeat && begin(' ', e, shown())),
+    }),
   }
 }
 

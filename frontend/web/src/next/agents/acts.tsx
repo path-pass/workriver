@@ -4,7 +4,7 @@
 // teamlead again (W13) or the manager (W6); "end its processes" and "end these processes" (rows 1 to 3, row 5)
 // open its output, where its processes are read and ended (W30). Each names the exact target
 // the user saw, runs one at a time, and shows its refusal in place.
-import { useState } from 'react'
+import { useState, type MouseEvent } from 'react'
 import { Button } from '@/ui/primitives/button'
 import { Tip } from '@/ui/Tip'
 import { useAct } from '../api/act'
@@ -15,11 +15,13 @@ import { ActDialog } from '../projects/forms'
 import { waitingCount, type Act } from './line'
 import { useAgentsText } from './text'
 
-export function LineActs({ agent: a, acts, onPick }: { agent: Agent; acts: Act[]; onPick: () => void }) {
+/** `target`: the agent a click is about, as the line showed it when its press began. */
+export function LineActs({ agent: a, target, acts, onPick }: { agent: Agent; target: (e: MouseEvent) => Agent; acts: Act[]; onPick: () => void }) {
   const { t } = useAgentsText()
   const w = useAct()
   // The start the dialog was opened on: what is submitted, whatever the line shows by then.
   const [closing, setClosing] = useState<Agent | null>(null)
+  const stop = ({ id, generation, turn }: Agent) => void w.run(() => calls.stopTurn(id, { generation, turn }))
   if (acts.length === 0 && closing === null && w.error === null) return null
   return (
     <div className="mt-1.5 flex flex-col gap-1">
@@ -29,12 +31,12 @@ export function LineActs({ agent: a, acts, onPick }: { agent: Agent; acts: Act[]
             // The hint only while something waits for it (the user, 2026-12-02): with nothing waiting,
             // none. The button is the same one either way, so a press begun on it ends on it.
             <Tip key={x} text={waitingCount(a) > 0 ? t('acts.stopHint') : null}>
-              <Button variant="outline" size="xs" disabled={w.busy} onClick={() => void w.run(() => calls.stopTurn(a.id, { generation: a.generation, turn: a.turn }))} data-act="stop">
+              <Button variant="outline" size="xs" disabled={w.busy} onClick={e => stop(target(e))} data-act="stop">
                 {t('acts.stop')}
               </Button>
             </Tip>
           ) : x === 'close' ? (
-            <Button key={x} variant="outline" size="xs" onClick={() => setClosing(a)} data-act="close">
+            <Button key={x} variant="outline" size="xs" onClick={e => setClosing(target(e))} data-act="close">
               {t('acts.close')}
             </Button>
           ) : x === 'startAgain' ? (

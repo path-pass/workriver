@@ -188,6 +188,7 @@ function TodoRow({ todo, by, note }: { todo: Todo; by: ReturnType<typeof addedBy
         {t('todos.start')}
       </Button>
       <ActionMenu
+        busy={w.busy}
         align="end"
         className="w-40"
         trigger={
@@ -198,7 +199,7 @@ function TodoRow({ todo, by, note }: { todo: Todo; by: ReturnType<typeof addedBy
         items={
           <>
             <ActionItem onAct={() => setEditing(true)}>{t('todos.edit')}</ActionItem>
-            <ActionItem disabled={w.busy} onAct={() => void w.run(() => calls.archiveTodo(todo.id))}>
+            <ActionItem writes onAct={() => void w.run(() => calls.archiveTodo(todo.id))}>
               {t('todos.archive')}
             </ActionItem>
           </>

@@ -152,7 +152,6 @@ describe("the picked agent's line", () => {
     const stop = (id = 'a1') => host.querySelector<HTMLButtonElement>(`li[data-agent="${id}"] [data-act="stop"]`)
     const fire = (at: EventTarget, e: Event) => act(async () => void at.dispatchEvent(e))
     const pointer = (type: string) => new PointerEvent(type, { bubbles: true, button: 0 })
-    const touch = (type: string) => new PointerEvent(type, { bubbles: true, button: 0, pointerType: 'touch' })
     const key = (type: string) => new KeyboardEvent(type, { key: ' ', bubbles: true })
     const later = () => act(async () => { await vi.runOnlyPendingTimersAsync() })
     /** Both agents stop working while the first one's stop is pressed. */
@@ -193,32 +192,88 @@ describe("the picked agent's line", () => {
       expect(stop()).toBeNull()
     })
 
-    it("a finger's release waits for its click", async () => {
-      await changed(touch('pointerdown'))
-      await fire(document.body, touch('pointerup'))
-      await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+    it.each([
+      ['the focus leaving another button of the page', () => pointer('pointerdown'), () => new FocusEvent('blur')],
+      ['another key let go', () => pointer('pointerdown'), () => new KeyboardEvent('keyup', { key: 'Shift', bubbles: true })],
+      ['another key let go while Space is held', () => key('keydown'), () => new KeyboardEvent('keyup', { key: 'Shift', bubbles: true })],
+      ["another pointer's release", () => pointer('pointerdown'), () => new PointerEvent('pointerup', { bubbles: true, pointerId: 37 })],
+    ])('%s ends nothing', async (_, press, other) => {
+      await changed(press())
+      await fire(host.querySelector('li[data-agent="a2"] [data-pick]')!, other())
+      await later()
       expect(stop()).not.toBeNull()
-      await fire(stop()!, new MouseEvent('click', { bubbles: true }))
-      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-      expect(stop()).toBeNull()
     })
 
-    it("a finger's release without a click ends it too", async () => {
-      await changed(touch('pointerdown'))
-      await fire(document.body, touch('pointerup'))
-      await act(async () => { await vi.advanceTimersByTimeAsync(500) })
-      expect(stop()).toBeNull()
-    })
-
-    it("a second press is not ended by the first one's release", async () => {
-      await changed(touch('pointerdown'))
-      await fire(document.body, touch('pointerup'))
-      await fire(stop()!, touch('pointerdown'))
-      await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    it("a second pointer's press takes nothing over from the first", async () => {
+      await changed(pointer('pointerdown'))
+      await fire(stop()!, new PointerEvent('pointerdown', { bubbles: true, pointerId: 37, button: 0 }))
+      await fire(document.body, new PointerEvent('pointerup', { bubbles: true, pointerId: 37 }))
+      await later()
       expect(stop()).not.toBeNull()
       await fire(document.body, pointer('pointerup'))
       await later()
       expect(stop()).toBeNull()
+    })
+
+    it('the clock changes nothing of it: neither "may be stuck" nor the time', async () => {
+      vi.useRealTimers()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: 1_000_000_000 })
+      svc.live = [{ ...working, waits: { held: { message: 'm7', since: new Date(Date.now() - 29_000).toISOString() }, waiting: 0 } }]
+      await view()
+      const line = () => host.querySelector('li[data-agent="a1"]')!
+      const before = line().textContent
+      await fire(stop()!, pointer('pointerdown'))
+      await act(async () => { await vi.advanceTimersByTimeAsync(120_000) })
+      await act(async () => live.notice({ kinds: ['agents'] }))
+      expect(line().textContent).toBe(before)
+      expect(line().querySelector('[data-stuck]')).toBeNull()
+      await fire(document.body, pointer('pointerup'))
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(line().querySelector('[data-stuck]')).not.toBeNull()
+    })
+
+    describe('and the turn goes on', () => {
+      const click = (detail: number) => new MouseEvent('click', { bubbles: true, detail })
+      /** Turn 8 is read while turn 7's stop is pressed, then the press ends: the line says 8. */
+      const next = async (press: Event, release: Event) => {
+        svc.live = [working]
+        await view()
+        await fire(stop()!, press)
+        svc.live = [{ ...working, turn: 8 }]
+        await act(async () => live.notice({ kinds: ['agents'] }))
+        await later()
+        expect(host.querySelector('li[data-agent="a1"]')!.textContent).toContain('turn 7')
+        await fire(document.body, release)
+        await later()
+        expect(host.querySelector('li[data-agent="a1"]')!.textContent).toContain('turn 8')
+      }
+      const sent = () => svc.stops.map(([, x]) => (x as { turn: number }).turn)
+
+      it("the press's click, however late, is about the turn that was shown", async () => {
+        await next(pointer('pointerdown'), pointer('pointerup'))
+        await fire(stop()!, click(1))
+        expect(sent()).toEqual([7])
+      })
+
+      it("a click that is no press's is about the turn now shown", async () => {
+        await next(pointer('pointerdown'), pointer('pointerup'))
+        await fire(stop()!, click(0))
+        expect(sent()).toEqual([8])
+      })
+
+      it('nor is one after a Space let go elsewhere', async () => {
+        await next(key('keydown'), key('keyup'))
+        await fire(stop()!, click(0))
+        expect(sent()).toEqual([8])
+      })
+
+      it('a new press is about the turn it saw', async () => {
+        await next(pointer('pointerdown'), pointer('pointerup'))
+        await fire(stop()!, pointer('pointerdown'))
+        await fire(stop()!, pointer('pointerup'))
+        await fire(stop()!, click(1))
+        expect(sent()).toEqual([8])
+      })
     })
 
     it('a line that goes away while pressed comes back as it is then', async () => {

@@ -45,3 +45,20 @@ it('stays while open when nothing is offered any more; closed, there is no menu'
   expect(done).toEqual(['one'])
   expect(opener()).toBeNull()
 })
+
+it('an item that writes waits for the write on its way, and no longer than that, in the open menu', async () => {
+  const draw = (busy: boolean) =>
+    act(async () =>
+      root.render(
+        <ActionMenu align="start" className="w-48" busy={busy} trigger={<button type="button" data-open="">⋯</button>} items={<><ActionItem onAct={() => {}}>read</ActionItem><ActionItem writes onAct={() => {}}>write</ActionItem></>} />,
+      ),
+    )
+  const off = () => shown().map(b => b.disabled)
+  await draw(true)
+  await press(opener()!)
+  expect(off()).toEqual([false, true])
+  await draw(false)
+  expect(off()).toEqual([false, false])
+  await draw(true)
+  expect(off()).toEqual([false, true])
+})
