@@ -452,7 +452,7 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
 
 #[tokio::test(start_paused = true)]
 async fn reconnect_uses_the_lifetime_of_the_connection_to_reset_the_wait() {
-    let opening = Opening { version: None,
+    let opening = Opening { data: None, version: None,
         machine: machine().to_string(), start: new_id(), command_table: new_id(), remaining: vec![], acted: vec![],
     };
     let (tx, mut rx) = tokio::sync::mpsc::channel(1);
@@ -635,7 +635,7 @@ async fn the_oldest_unopened_link_goes_regardless_of_machine() {
     }
     post(&r.path).await;
     let mut next = client::connect(&r.path, &r.id).await.unwrap();
-    let opening = Opening { version: None,
+    let opening = Opening { data: None, version: None,
         machine: r.id.to_string(), start: new_id(), command_table: new_id(),
         remaining: vec![], acted: vec![],
     };
@@ -1047,7 +1047,7 @@ async fn a_repeated_m5_needs_the_machine_and_table_and_gets_a_complete_confirmat
     use axum::http::StatusCode;
     let r = rig().await;
     let mut peer = client::connect(&r.path, &r.id).await.unwrap();
-    let opening = Opening { version: None, machine: r.id.to_string(), start: new_id(), command_table: new_id(), remaining: vec![], acted: vec![] };
+    let opening = Opening { data: None, version: None, machine: r.id.to_string(), start: new_id(), command_table: new_id(), remaining: vec![], acted: vec![] };
     peer.send(Message::text(serde_json::to_string(&opening).unwrap())).await.unwrap();
     until(|| r.server.bound(&r.id).is_some()).await;
     let body = serde_json::json!({"machine":opening.machine,"request":new_id(),"programs":[]}).to_string();

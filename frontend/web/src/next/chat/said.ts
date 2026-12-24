@@ -26,6 +26,7 @@ export function look(s: Said): Look {
   switch (b.kind) {
     case 'place':
       return 'waiting'
+    case 'machine_removed':
     case 'unusable':
       return 'unreachable'
     case 'agent':

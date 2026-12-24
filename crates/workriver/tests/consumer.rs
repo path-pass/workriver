@@ -496,7 +496,7 @@ struct There {
 
 impl There {
     fn new() -> There {
-        let me = workriver::ids::MachineId::parse("0193a000-0000-7000-8000-0000000000ee").unwrap();
+        let me = node::mid(node::B);
         There { here: workriver::projects::Here { me }, data: tempfile::TempDir::new().unwrap() }
     }
 
@@ -3165,6 +3165,34 @@ fn pause_binds_a_running_harness_and_gives_what_is_owed_only_at_the_lift() {
 }
 
 #[test]
+fn two_links_one_cut_lifting_the_pause_gives_both_links_their_own_work() {
+    let t = up();
+    manager_up(&t);
+    let x = t.x();
+    t.cut(&x);
+    let m = t.post(t.lead(), &x, "owed");
+    pause_on_b(&t);
+    t.connect(&x);
+    t.run();
+    let bound = t.consumer.borrow().bound(&x).unwrap();
+    assert_eq!(t.state(&m).0, State::Waiting);
+    // Model the data service on C. The entire running team belongs to A.
+    let w = &t.k.w;
+    t.m.links.set([node::A, node::C].map(node::mid)).unwrap();
+    let here = workriver::projects::Here { me: node::mid(node::C) };
+    let ag = agents::Agents { here: &here, ..t.ag() };
+    workriver::agents::remove_machine(w.n.b, &w.user, &here.me, &node::mid(node::B)).unwrap();
+    let handled = t.consumer.borrow_mut().handle(&ag, Event::Changed, t.clock.get());
+    assert!(handled.failures.is_empty(), "{:?}", handled.failures);
+    t.after(handled);
+    t.run();
+    t.no_failures();
+    assert_eq!(t.consumer.borrow().bound(&x), Some(bound));
+    assert_eq!(t.state(&m).0, State::Begun);
+    assert_eq!(t.rig(&x, |r| r.prompt_writes(&prompt_id(&t, &m))), 1);
+}
+
+#[test]
 fn pause_cannot_be_renewed_by_a_late_entry_from_a_removed_machine() {
     let t = up();
     let id = manager_up(&t);
@@ -3190,6 +3218,7 @@ fn remove_races_a_report_queued_before() {
     let w = &t.k.w;
     let m = message(&t, "one");
     let s = node::world::sweep(w, &node::mid(node::B));
+    t.m.links.set([node::A, node::B].map(node::mid)).unwrap();
     t.handle(Event::LinkOpened { machine: node::mid(node::B) });
     t.carry_out();
     let action = workriver::inputs::order(&s.id);
@@ -3227,6 +3256,8 @@ fn remove_races_work_computed_after() {
     let waits = t.post(t.lead(), &t.x(), "two");
     node::world::sweep(w, &node::mid(node::B));
     on_b(&t);
+    // Keep the old snapshot after W7, including across the consumer restart.
+    t.m.links.set([node::A, node::B].map(node::mid)).unwrap();
     let opened = || Event::LinkOpened { machine: node::mid(node::B) };
     let given = || {
         t.published.borrow_mut().clear();

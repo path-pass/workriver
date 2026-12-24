@@ -240,15 +240,32 @@ The data service takes `POST /api/v1/command` only on `api.sock`. The
 `seq`, `mark`, `agent`, `generation`, `kept`, `method` and `path`. The body
 and content type are the original ones. The data service accepts the
 41 agent writes in permissions.md section 2. A process with access to
-the socket can submit one for an agent of the local machine without the agent's token.
-It cannot act as the user. The server checks the sender's machine even
-when giving a previous answer.
+the socket can submit one for an agent on any active machine with that
+machine's id and table identity. This is why access to the socket is
+trusted. The command cannot act as the user. The data service checks the
+agent's recorded machine even when giving a previous answer. A kept
+command from a previous start is judged under the agent's current rights.
+
+Until a machine connects, including the always-on machine on its first
+start, work stays pending and its launch deadline starts only when the
+machine takes the order. If the link goes away before a worker's start
+or resume is claimed, the command gets 503 and keeps its position for
+retry on that machine. Removal ends retries.
+
+One consumer serves the connected machines. It reads the targets of each
+pass by machine and sends an order only to its recorded machine. Every
+opening gets its own set of local connection numbers and pending reads.
+A checked sidecar joins only the opening that checked it. A cut ends
+that opening's reads. A replacement observes that machine again before
+reissuing work, leaving the other machines' outstanding requests alone.
+When a pause lifts, every connected machine receives the work withheld
+from its sidecars. A missing machine takes up its work on its next opening.
 
 | What reaches the service | Answer |
 |---|---|
 | Invalid header or body never received in full | No decision (400 if still connected) |
 | Removed machine | 410, "This machine was removed.", whatever else the request names; the same on the opening, the report of an outcome and a page of output (services.md 7) |
-| Wrong machine, wrong table or agent without a row on this machine | 401 with the reason |
+| Wrong machine, wrong table, agent without a row on this machine or start above its recorded generation | 401 with the reason |
 | Handler or table not ready, position unreadable or decision cannot be saved | 503, no decision returned |
 | Any fault that may pass (503) in the operation, including a pause | 503, no decision. The same command can succeed once the fault passes |
 | Number below the position | 409, a late copy gets no other command's answer |
@@ -358,7 +375,8 @@ The manager kept this client for M7. On `api.sock` alone, `POST /api/v1/output`
 takes `agent`, its positive start number `generation` and, for a query or
 page, the file identity (32 lower-case hex digits), never a path. A page
 contains only rows of that start. One mixed page is refused in full.
-A start its agent has not had is refused as an agent of another machine is: 401.
+The service checks the machine first (401 for unknown, 410 for removed).
+An agent of another machine or a start beyond that agent's last gets 401.
 The manager approved one pre-cutover format. A missing start number in a
 query, page, stop or comparison gives 400 with no progress or proof.
 For a single request with a missing or zero start number the response
@@ -794,12 +812,16 @@ the page to read again (kind `projects`). All machines remain readable.
 Without a recorded cut time a previously connected machine now off the
 link shows "not connected" without a time.
 
-Until the service can start a team on a second machine, the picker offers
-only the always-on machine and the service refuses any other machine in
-the delegation write (`work.always_on_only`). The plan for this step set
-that limit. On 2026-12-22 the user decided that once delegation opens,
-only connected machines can be picked. A machine can still disconnect
-after it is picked. The reminder below comes later in L4. **"Needs you" is a read, not a remembered event**: a machine whose `heard_at` is older
+At delegation both the picker and W12 require a live connection (the user's
+decision of 2026-12-22) and the final teamlead harness registered on the
+machine. Neither probes the executable. A later cut leaves the work assigned
+there. The one consumer visits connected machines and uses the intent's
+machine for its teamlead and workers. Each machine makes its own default
+directories, including for a worker without an explicit directory. The opening
+reports its data directory for the teamlead's brief. The data service does
+not open that path. T2 checks a local repository against the intent's machine.
+
+The reminder below comes later in L4. **"Needs you" is a read, not a remembered event**: a machine whose `heard_at` is older
 than 2 minutes and that has an agent not closed (a start intended there counts), however
 it came to be unbound. The one timer that tells the page when the 2 minutes are over is
 set when a connection ends, when the data service starts, **and when a start is intended
@@ -949,7 +971,7 @@ Each line is what the rules give. "No change" means the file named settles it.
 | A machine is removed while cut off | Nothing is given to it when it is back: its opening is answered 410 and it stops trying; its kept rows stay as they are | services.md 6.5, 7 |
 | git is missing on the always-on machine (not on the data service's `PATH`) | Everything but the code view goes on. The data service says so at its start (its log) and on the always-on machine's card; a read of the code fails with that reason | Section 4 |
 | git is there, and `git-receive-pack` is not on the `PATH` of the always-on machine's ssh login | **Only pushes from other machines fail**, each with ssh's or git's own reason (`why`): "newer code has not arrived: " and it. The data service cannot see that `PATH` and reports nothing of its own; the mirrors that are there are read as before, and a push by path on the always-on machine itself is not touched. The probe's line 2 finds it beforehand | Section 4; section 11 item 1 |
-| A machine made, with an intent delegated to it, that never connects | Under "needs you" after 2 minutes | 7.1 |
+| A machine cut off after delegation, before the team starts | Under "needs you" after 2 minutes | 7.1 |
 | An agent's file went back in time | Its binding is refused at `hello`, with the reason beside the agent | 7.3 |
 | The data service lost power | With `fullfsync`, no answered commit is lost. | 3.3; 7.3 |
 | The place of the copies is not there (a disk not attached) | Everything but the code view goes on. Pushes fail with git's reason, the code view says "newer code has not arrived: " with it, and a read has no code to show. Back: read at once; pushed at the next look | 5.8 |
@@ -1649,8 +1671,8 @@ Nothing the user decides; each is said to them once.
   (section 11): it prints three lines of yes or no.
 - **An agent whose own file went back in time is refused, with the reason beside it**;
   you close it and start it again (7.3).
-- **A machine you made that never connects shows under "needs you" after 2 minutes** if
-  work was delegated to it (7.1).
+- **A machine cut off for 2 minutes shows under "needs you"** if
+  work is waiting there (7.1).
 - **A Codex account must be allowed the model of Codex's automatic review**, or no
   workriver command of a Codex agent arrives (3.5).
 - **Files kept outside git (LFS) do not cross**: the page shows their pointer text

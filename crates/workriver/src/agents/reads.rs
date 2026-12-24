@@ -32,7 +32,9 @@ pub enum Answer {
 }
 
 pub trait Machines {
+    fn order_on(&self, machine: &MachineId, order: super::MachineOrder);
     fn ask(&self, machine: &MachineId, ask: Ask) -> Result<Answer, Error>;
+    fn data(&self, machine: &MachineId) -> Option<std::path::PathBuf>;
     fn connected(&self) -> Vec<MachineId>;
 }
 

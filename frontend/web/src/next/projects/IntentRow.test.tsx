@@ -38,7 +38,7 @@ describe("the picked row's menu, open while the row's read is refused", () => {
     const host = document.body.appendChild(document.createElement('div'))
     const root = createRoot(host)
     const button = (name: string) => [...document.querySelectorAll('button')].find(b => b.textContent === name || b.getAttribute('aria-label') === name)!
-    await act(async () => root.render(<LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}><IntentRow intent={intent} machine={undefined} machines={[]} here="m" picked /></LiveContext.Provider>))
+    await act(async () => root.render(<LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}><IntentRow intent={intent} machine={undefined} machines={[]} picked /></LiveContext.Provider>))
     await act(async () => button('Actions of i13').click())
     await act(async () => picked.refuse(new Error('refused')))
     expect(host.querySelector('[role="alert"]')).not.toBeNull()
@@ -58,7 +58,7 @@ describe("the picked row, its team's machine removed", () => {
     for (const [removed_machine, wanted] of [[null, null], ['north', 'north was removed. Supersede this intent and delegate its successor. Work that hasn’t been pushed stays on north.']] as const) {
       const host = document.body.appendChild(document.createElement('div'))
       const root = createRoot(host)
-      await act(async () => root.render(<LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}><IntentRow intent={intent} machine={undefined} machines={[]} here="m" picked /></LiveContext.Provider>))
+      await act(async () => root.render(<LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}><IntentRow intent={intent} machine={undefined} machines={[]} picked /></LiveContext.Provider>))
       await act(async () => picked.give({ ...lead, removed_machine }))
       expect(host.querySelector('[data-act="start_again"]')).toBeNull()
       expect(host.querySelector('[data-note]')?.textContent ?? null).toBe(wanted)

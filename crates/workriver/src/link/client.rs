@@ -66,6 +66,7 @@ impl Client {
             Ok::<_, String>((record.identity()?, record.acted()?))
         }).await?.map_err(anyhow::Error::msg)?;
         let opening = Opening {
+            data: None,
             machine: self.machine.to_string(),
             version: Some(env!("CARGO_PKG_VERSION").into()),
             start: self.start.clone(),
@@ -76,8 +77,9 @@ impl Client {
         Ok(opening)
     }
 
-    async fn open(&self, path: &Path, remaining: &[(AgentId, Option<u32>)]) -> anyhow::Result<(Link, Frame, String)> {
-        let opening = self.opening(remaining).await?;
+    async fn open(&self, path: &Path, data: Option<&Path>, remaining: &[(AgentId, Option<u32>)]) -> anyhow::Result<(Link, Frame, String)> {
+        let mut opening = self.opening(remaining).await?;
+        opening.data = data.map(Path::to_owned);
         let frame = Frame::encode(&opening)?;
         let socket = time::timeout(SILENCE, connect(path, &self.machine)).await??;
         let link = Link::new(socket);
@@ -167,7 +169,7 @@ impl Client {
 
     pub async fn run(&self, path: &Path, remaining: &[(AgentId, Option<u32>)], machine: Option<&crate::machine::Machine>) -> anyhow::Result<()> {
         super::check_path(path)?;
-        Self::run_with(|| self.open(path, remaining), machine).await
+        Self::run_with(|| self.open(path, machine.map(|m| m.data.as_path()), remaining), machine).await
     }
 
     pub(super) async fn run_with<F: Future<Output = anyhow::Result<(Link, Frame, String)>>>(open: impl Fn() -> F,

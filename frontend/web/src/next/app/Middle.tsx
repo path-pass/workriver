@@ -147,7 +147,7 @@ function IntentMiddle({ address }: { address: Extract<Address, { kind: 'intent' 
     const [parts, m] = await Promise.all([calls.intent(address.intent), calls.machines()])
     // An earlier attempt names its present one: the end of the chain of attempts after it.
     const present = parts.intent.state === 'abandoned' && parts.intent.project === address.project ? await presentAttempt(parts.intent, life) : undefined
-    return { parts, machines: m.items, here: m.this, present }
+    return { parts, machines: m.items, present }
   })
   const [delegating, setDelegating] = useState(false)
   const view = intentView(address)
@@ -200,7 +200,7 @@ function IntentMiddle({ address }: { address: Extract<Address, { kind: 'intent' 
         <div className="flex flex-col items-start gap-3 px-6 py-8" data-not-delegated="">
           <p className="text-sm text-ink-2">{t('delegateToStart')}</p>
           <Button onClick={() => setDelegating(true)}>{t('delegate')}</Button>
-          {delegating && <IntentAct here={d.here} act="delegate" intent={i!} machines={d.machines} onClose={() => setDelegating(false)} />}
+          {delegating && <IntentAct act="delegate" intent={i!} machines={d.machines} onClose={() => setDelegating(false)} />}
         </div>
       ) : view === 'flow' ? (
         <Flow key={address.intent} address={address} parts={d.parts} />

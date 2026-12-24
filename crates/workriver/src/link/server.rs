@@ -245,12 +245,12 @@ impl Server {
     }
 
     pub fn bound(&self, id: &MachineId) -> Option<Arc<Opening>> {
-        self.bound.lock().unwrap().get(id).map(|b| b.opening.clone())
+        self.bound.lock().unwrap().get(id).filter(|b| b.end.is_some()).map(|b| b.opening.clone())
     }
 
     /// One snapshot per answer.
     pub(crate) fn connected(&self) -> std::collections::HashSet<MachineId> {
-        self.bound.lock().unwrap().keys().cloned().collect()
+        self.bound.lock().unwrap().iter().filter(|(_, b)| b.end.is_some()).map(|(id, _)| id.clone()).collect()
     }
 
     pub fn refused(&self, id: &MachineId) -> Option<Refusal> {
@@ -496,8 +496,9 @@ impl Server {
         let conn = Conn(self.next.fetch_add(1, Ordering::Relaxed));
         #[cfg(feature = "stand-in")]
         let checked = self.gates.checked.get().cloned();
+        let original = opening.clone();
         let check = tokio::task::spawn_blocking(move || {
-            let c = caller(parts, &opening, &token)?;
+            let c = caller(parts, &original, &token)?;
             #[cfg(feature = "stand-in")]
             if let Some(tap) = checked { tap(conn) }
             Ok(c)
@@ -508,7 +509,7 @@ impl Server {
             _ => return S::SERVICE_UNAVAILABLE,
         };
         let mut all = self.bound.lock().unwrap();
-        let Some(bound) = all.get_mut(&id) else { return S::SERVICE_UNAVAILABLE };
+        let Some(bound) = all.get_mut(&id).filter(|b| b.end.is_some() && Arc::ptr_eq(&b.opening, &opening)) else { return S::SERVICE_UNAVAILABLE };
         if bound.sidecars.contains_key(&local) || bound.sidecars.len() >= crate::http::MOST_CONNECTIONS {
             return S::SERVICE_UNAVAILABLE;
         }
@@ -517,54 +518,64 @@ impl Server {
         S::OK
     }
 
-    /// The order worker may wait for buffer space. A lost connection
-    /// drops this send. The next opening reads what is still owed.
+    /// The local adapter's entry. The consumer supplies its own recorded target.
     pub fn order(&self, order: MachineOrder) {
+        if let Some((parts, _)) = self.data.get() { self.order_on(parts.me, order); }
+    }
+
+    /// A full queue ends just this link. The next opening reads what is owed.
+    fn route(&self, id: &MachineId, order: MachineOrder) {
         let Some((parts, _)) = self.data.get() else { return };
-        // Only the user's itemised sweeps may leave the always-on machine.
-        // Their action survives a cut. Their request does not.
-        if let MachineOrder::Sweep(action, crate::agents::SweepTarget::Processes(_), machine) = &order {
-            let Ok(id) = MachineId::parse(machine) else { return };
-            let (tx, request) = {
-                let mut all = self.bound.lock().unwrap();
-                let Some(b) = all.get_mut(&id) else { return };
-                (b.down.clone(), b.selections.entry(action.0.clone()).or_insert_with(workriver_unit::new_id).clone())
+        let (tx, request) = {
+            let mut all = self.bound.lock().unwrap();
+            let Some(b) = all.get_mut(id).filter(|b| b.end.is_some()) else { return };
+            let request = match &order {
+                MachineOrder::Sweep(action, crate::agents::SweepTarget::Processes(_), _) =>
+                    Some(b.selections.entry(action.0.clone()).or_insert_with(workriver_unit::new_id).clone()),
+                _ => None,
             };
-            if access::older(parts.b).is_none() {
-                drop(tx.blocking_send((Down::Selected { request, order }, None)));
-            }
-            return
-        }
-        let Some(tx) = self.bound.lock().unwrap().get(parts.me).map(|b| b.down.clone()) else { return };
-        // The order worker may have been held across a machine restart.
-        // Pick the connection first: a later opening cannot take this send.
+            (b.down.clone(), request)
+        };
+        // Select the binding before the read. A restart cannot inherit the send.
         let target = match &order {
             MachineOrder::Start(l) => Some((&l.agent, l.generation)),
             MachineOrder::Kill(a, g) => Some((a, *g)),
             _ => None,
         };
-        if let Some((id, generation)) = target {
-            match parts.b.read(|v| crate::agents::agent(parts.b, v, id)) {
-                Ok(Some(a)) if a.machine.as_ref() == Some(parts.me) && a.generation == generation
-                    && a.state == crate::agents::AgentState::Starting => {}
-                Ok(_) => return,
-                Err(e) => {
-                    tracing::warn!(error = %e, "cannot read the launch for this connection");
-                    let mut all = self.bound.lock().unwrap();
-                    if all.get(parts.me).is_some_and(|b| b.down.same_channel(&tx)) {
-                        let old = all.remove(parts.me).unwrap();
-                        drop(all);
-                        self.lost(old);
-                        self.changed();
-                    }
-                    return;
-                }
+        // W7 commits before unbinding. Even orders without a launch target
+        // (deadlines and sweeps) must check the machine of this binding.
+        match parts.b.read(|v| {
+            if !projects::active(parts.b, v, id)? { return Ok::<_, workriver_unit::Fault>(false) }
+            let Some((agent, generation)) = target else { return Ok(true) };
+            Ok(crate::agents::agent(parts.b, v, agent)?.is_some_and(|a|
+                a.machine.as_ref() == Some(id) && a.generation == generation
+                    && a.state == crate::agents::AgentState::Starting))
+        }) {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(e) => {
+                tracing::warn!(error = %e, "cannot check the order for this connection");
+                self.end_if_current(id, &tx);
+                return;
             }
         }
-        // A pause may have begun while this order waited for the worker.
-        // The pass at the lift observes starts and reads the sweeps still owed.
         if access::older(parts.b).is_none() {
-            drop(tx.blocking_send((Down::Order(order), None)));
+            let down = match request {
+                Some(request) => Down::Selected { request, order },
+                None => Down::Order(order),
+            };
+            if tx.try_send((down, None)).is_err() { self.end_if_current(id, &tx) }
+        }
+    }
+
+    fn end_if_current(&self, id: &MachineId, tx: &mpsc::Sender<(Down, Option<OwnedSemaphorePermit>)>) {
+        let mut all = self.bound.lock().unwrap();
+        // Stop offering this link immediately. Leave its guard to
+        // record the disconnect in opening order, outside this read.
+        if let Some(b) = all.get_mut(id).filter(|b| b.down.same_channel(tx))
+            && b.end.take().is_some() {
+            drop(all);
+            self.changed();
         }
     }
 
@@ -585,6 +596,16 @@ impl Server {
 }
 
 impl Machines for Server {
+    fn order_on(&self, machine: &MachineId, order: MachineOrder) {
+        #[cfg(feature = "stand-in")]
+        if let Some(tap) = self.gates.before_order.get() { tap(&order) }
+        self.route(machine, order)
+    }
+
+    fn data(&self, machine: &MachineId) -> Option<std::path::PathBuf> {
+        self.bound(machine)?.data.clone()
+    }
+
     fn connected(&self) -> Vec<MachineId> { self.connected().into_iter().collect() }
 
     // Only the binding that sent this fresh request owns the sender.
@@ -611,8 +632,6 @@ impl Machines for Server {
 
 impl Runtime for Server {
     fn order(&'static self, order: MachineOrder, _: &mut Vec<Event>) {
-        #[cfg(feature = "stand-in")]
-        if let Some(tap) = self.gates.before_order.get() { tap(&order) }
         self.order(order);
     }
 
@@ -760,7 +779,7 @@ async fn output(State(server): State<Arc<Server>>, headers: HeaderMap, request: 
     }
     use StatusCode as S;
     let Some(&(parts, _)) = server.data.get() else { return (S::SERVICE_UNAVAILABLE, "service not ready").into_response() };
-    let Some(from) = header(&headers, wire::MACHINE).and_then(|s| MachineId::parse(s).ok()) else {
+    let Some(source) = header(&headers, wire::MACHINE).and_then(|id| MachineId::parse(id).ok()) else {
         return (S::UNAUTHORIZED, "wrong machine").into_response()
     };
     let Some(table) = header(&headers, "x-workriver-command-table").map(str::to_owned) else {
@@ -771,25 +790,29 @@ async fn output(State(server): State<Arc<Server>>, headers: HeaderMap, request: 
         Err(e) => return (S::BAD_REQUEST,e.body_text()).into_response(),
     };
     let valid = |file: &str| file.len() == 32 && file.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
-    if let Some(items) = &compare
-        && (agent.is_some() || generation.is_some() || page.is_some() || file.is_some() || stopped.is_some()
-            || items.len() > wire::COMPARE || items.iter().any(|(_,f,g,_)| !valid(f) || *g == 0))
-    {
-        return (S::BAD_REQUEST,"invalid output comparison").into_response()
-    }
     let result = tokio::task::spawn_blocking(move || -> anyhow::Result<Response> {
-        let (machine, owned) = parts.b.read(|v| {
-            let mut owned = Vec::new();
-            // A start the agent never had is nobody's.
-            for (a, g) in agent.iter().map(|a| (a,generation)).chain(compare.iter().flatten().map(|(a,_,g,_)| (a,Some(*g)))) {
-                owned.push(crate::agents::agent(parts.b,v,a)?.is_some_and(|a| a.machine.as_ref() == Some(&from) && g <= Some(a.generation)));
+        let checked = parts.b.read(|v| -> Result<_, workriver_unit::Fault> {
+            let Some(m) = projects::machine(parts.b,v,&source)? else {
+                return Ok(Err((S::UNAUTHORIZED, "wrong machine").into_response()))
+            };
+            if m.state == projects::MachineState::Removed { return Ok(Err(gone())) }
+            if let Some(items) = &compare
+                && (agent.is_some() || generation.is_some() || page.is_some() || file.is_some() || stopped.is_some()
+                    || items.len() > wire::COMPARE || items.iter().any(|(_,f,g,_)| !valid(f) || *g == 0))
+            {
+                return Ok(Err((S::BAD_REQUEST,"invalid output comparison").into_response()))
             }
-            Ok::<_, workriver_unit::Fault>((projects::machine(parts.b,v,&from)?,owned))
+            // The owner and the last start come from the same read as the machine.
+            let mut owned = Vec::new();
+            for (a, g) in agent.iter().map(|a| (a,generation)).chain(compare.iter().flatten().map(|(a,_,g,_)| (a,Some(*g)))) {
+                owned.push(crate::agents::agent(parts.b,v,a)?.is_some_and(|a| a.machine.as_ref() == Some(&source) && g <= Some(a.generation)));
+            }
+            Ok(Ok((m, owned)))
         })?;
-        if machine.as_ref().is_some_and(|m| m.state == projects::MachineState::Removed) { return Ok(gone()) }
-        let Some(m) = machine.filter(|_| &from == parts.me) else {
-            return Ok((S::UNAUTHORIZED, "wrong machine").into_response())
-        };
+        let (m, owned) = match checked { Ok(pair) => pair, Err(response) => return Ok(response) };
+        if agent.is_some() && !owned[0] {
+            return Ok((S::UNAUTHORIZED, "not this machine's agent, or a start it never had").into_response())
+        }
         let Some(known) = m.command_table else {
             return Ok((S::SERVICE_UNAVAILABLE, "machine not registered yet").into_response())
         };
@@ -812,7 +835,6 @@ async fn output(State(server): State<Arc<Server>>, headers: HeaderMap, request: 
         let (Some(agent), Some(generation @ 1..)) = (agent,generation) else {
             return Ok((S::BAD_REQUEST, "expected an agent and its start number").into_response())
         };
-        if !owned[0] { return Ok((S::UNAUTHORIZED, "not this machine's agent, or a start it never had").into_response()) }
         if file.as_deref().is_some_and(|f| !valid(f)) {
             let reason = "invalid output file identity";
             parts.output.stop(&agent, None, generation, reason.into());
@@ -850,43 +872,63 @@ async fn outcome(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Js
     let Some((parts, queue)) = server.data.get() else { return S::SERVICE_UNAVAILABLE.into_response() };
     let Some(table) = header(&headers, "x-workriver-command-table").map(str::to_owned) else { return S::BAD_REQUEST.into_response() };
     let Some(machine) = header(&headers, wire::MACHINE).and_then(|s| MachineId::parse(s).ok()) else { return S::UNAUTHORIZED.into_response() };
-    let selected = match &answer {
-        Outcome::Selected { request, swept } if swept.of.is_none() && swept.action.0.starts_with("order:") =>
-            Ok(Some((swept.action.0.clone(), request.clone()))),
-        Outcome::Selected { .. } => Err(S::UNAUTHORIZED),
-        Outcome::Sweep(s) if s.action.0.starts_with("order:") => Err(S::UNAUTHORIZED),
-        _ if &machine != parts.me => Err(S::UNAUTHORIZED),
-        Outcome::Start { generation: 0, .. } => Err(S::BAD_REQUEST),
-        _ => Ok(None),
-    };
     let parts = *parts;
     let id = machine.clone();
-    let acted = match &answer {
-        Outcome::Start { agent, generation, .. } => Some((agent.clone(), *generation)),
-        _ => None,
-    };
     let checked = tokio::task::spawn_blocking(move || {
-        access::reaching(parts.b, |unit| {
-            let Some(m) = projects::machine(parts.b, Sqlite::view(unit), &id)? else { return Ok(Err(S::UNAUTHORIZED)) };
-            // First, whatever else the report names: only this tells the machine of it.
+        let result = access::reaching(parts.b, |unit| {
+            let view = Sqlite::view(unit);
+            let Some(m) = projects::machine(parts.b, view, &id)? else { return Ok(Err(S::UNAUTHORIZED)) };
             if m.state == projects::MachineState::Removed { return Ok(Err(S::GONE)) }
             if m.command_table.as_ref() != Some(&table) { return Ok(Err(S::UNAUTHORIZED)) }
-            let selected = match &selected {
-                Ok(selected) => selected.clone(),
-                Err(status) => return Ok(Err(*status)),
+
+            // A sweep must name the same target as its action. A failure can
+            // precede the machine reading the target, so check the action too.
+            let mut selected = None;
+            let owner = match &answer {
+                Outcome::Selected { request, swept } if swept.of.is_none() && swept.action.0.starts_with("order:") => {
+                    selected = Some((swept.action.0.clone(), request.clone()));
+                    None
+                }
+                Outcome::Selected { .. } => return Ok(Err(S::UNAUTHORIZED)),
+                Outcome::Start { generation: 0, .. } => return Ok(Err(S::BAD_REQUEST)),
+                Outcome::Start { agent, .. } | Outcome::End { agent, .. } => Some(agent.clone()),
+                Outcome::Sweep(s) => {
+                    if let Some(launch) = s.action.launch_of() {
+                        if s.of.as_ref().is_some_and(|target| target != &launch) { return Ok(Err(S::UNAUTHORIZED)) }
+                        Some(launch.0)
+                    } else if let Some(thing) = crate::delivery::thing_of(&s.action.0)
+                        && s.action.0 == crate::delivery::close_id(&thing) {
+                        let Some(d) = parts.deliveries.delivery(view, &thing)? else { return Ok(Err(S::UNAUTHORIZED)) };
+                        if d.kind != crate::delivery::Kind::Close
+                            || s.of.as_ref().is_some_and(|(a,g)| a != &d.agent || Some(*g) != d.generation) {
+                            return Ok(Err(S::UNAUTHORIZED))
+                        }
+                        Some(d.agent)
+                    } else {
+                        return Ok(Err(S::UNAUTHORIZED))
+                    }
+                }
             };
-            let proof = match &acted {
-                Some((a, g)) => ahead(parts.b, unit, parts.me, a, *g)?,
-                None => None,
+            if let Some(agent) = &owner {
+                match crate::agents::agent(parts.b, view, agent)? {
+                    Some(a) if a.machine.as_ref() == Some(&id) => {}
+                    None if matches!(answer, Outcome::Start { .. }) => {} // M1's proof of older data.
+                    _ => return Ok(Err(S::UNAUTHORIZED)),
+                }
+            }
+            let proof = match &answer {
+                Outcome::Start { agent, generation, .. } => ahead(parts.b, unit, &id, agent, *generation)?,
+                _ => None,
             };
             Ok::<_, access::Error>(Ok((selected, access::older(parts.b).or(proof))))
-        })
+        });
+        (answer, result)
     }).await;
-    let selected = match checked {
-        Ok(Ok(Ok((selected, None)))) => selected,
-        Ok(Ok(Ok((_, Some(why))))) => return (S::SERVICE_UNAVAILABLE, why.to_string()).into_response(),
-        Ok(Ok(Err(S::GONE))) => return gone(),
-        Ok(Ok(Err(status))) => return status.into_response(),
+    let (answer, selected) = match checked {
+        Ok((answer, Ok(Ok((selected, None))))) => (answer, selected),
+        Ok((_, Ok(Ok((_, Some(why)))))) => return (S::SERVICE_UNAVAILABLE, why.to_string()).into_response(),
+        Ok((_, Ok(Err(S::GONE)))) => return gone(),
+        Ok((_, Ok(Err(status)))) => return status.into_response(),
         _ => return S::SERVICE_UNAVAILABLE.into_response(),
     };
     let event = match answer {
@@ -953,7 +995,7 @@ fn x13_rechecks_the_request_and_registration_even_after_m5() {
     let who = super::tests::user(&facts);
     let id = MachineId::parse(&new_id()).unwrap();
     projects::add_machine(facts.b, &who, &id, "desk").unwrap();
-    let opening = Arc::new(Opening { version: None, machine: id.to_string(), start: new_id(), command_table: new_id(), remaining: vec![], acted: vec![] });
+    let opening = Arc::new(Opening { data: None, version: None, machine: id.to_string(), start: new_id(), command_table: new_id(), remaining: vec![], acted: vec![] });
     let (down, mut rx) = mpsc::channel(1);
     server.bound.lock().unwrap().insert(id.clone(), Bound {
         check: None, opening, sidecars: HashMap::new(), selections: HashMap::new(), reads: HashMap::new(), down, end: Some(oneshot::channel().0),

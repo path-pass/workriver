@@ -33,6 +33,7 @@ enum Decision<T = Value> {
 #[derive(Clone)]
 enum Stop {
     Wait,
+    Malformed,
     Identity(&'static str),
     Removed,
     Late(String),
@@ -45,8 +46,8 @@ impl From<Fault> for Stop {
 
 pub(crate) struct Kept {
     parts: Parts,
-    machine: MachineId,
     head: Head,
+    machine: MachineId,
     agent: AgentId,
     // Published only *after* the business transaction returns. The subsequent
     // page read and even a lost handler cannot change the committed answer.
@@ -62,9 +63,6 @@ pub(super) async fn receive(State(server): State<Arc<Server>>, req: Request) -> 
         else { return S::BAD_REQUEST.into_response() };
     let (Ok(machine), Ok(agent)) = (MachineId::parse(&h.machine), AgentId::parse(&h.agent))
         else { return S::BAD_REQUEST.into_response() };
-    if h.seq <= 0 || h.generation == 0 || canonical_id("table", &h.table).is_err() || canonical_id("mark", &h.mark).is_err() {
-        return S::BAD_REQUEST.into_response()
-    }
     let media = req.headers().get(CONTENT_TYPE).cloned();
     let (max, within) = command_budget(&h.path);
     let body = req.into_body();
@@ -97,6 +95,7 @@ pub(super) async fn receive(State(server): State<Arc<Server>>, req: Request) -> 
                 Json(reply).into_response()
             }
             Err(Stop::Wait) => (S::SERVICE_UNAVAILABLE, "not ready").into_response(),
+            Err(Stop::Malformed) => S::BAD_REQUEST.into_response(),
             Err(Stop::Identity(why)) => (S::UNAUTHORIZED, why).into_response(),
             Err(Stop::Removed) => super::gone(),
             Err(Stop::Late(reason)) => (S::CONFLICT, reason).into_response(),
@@ -119,11 +118,16 @@ impl Kept {
         let h = &self.head;
         let m = projects::machine(p.b, v, &self.machine)?.ok_or(Stop::Identity("unknown machine"))?;
         if m.state == projects::MachineState::Removed { return Err(Stop::Removed) }
-        if &self.machine != p.me { return Err(Stop::Identity("wrong machine")) }
-        if m.command_table.ok_or(Stop::Wait)? != h.table { return Err(Stop::Identity("wrong command table")) }
-        let a = agents::agent(p.b, v, &self.agent)?.filter(|a| a.machine.as_ref() == Some(p.me))
+        if h.seq <= 0 || h.generation == 0 || canonical_id("table", &h.table).is_err() || canonical_id("mark", &h.mark).is_err() {
+            return Err(Stop::Malformed)
+        }
+        let a = agents::agent(p.b, v, &self.agent)?.filter(|a| a.machine.as_ref() == Some(&self.machine))
             .ok_or(Stop::Identity("agent does not belong to this machine"))?;
-        let (last, mark, answer) = projects::last_command(p.b, v, p.me)?;
+        if m.command_table.ok_or(Stop::Wait)? != h.table { return Err(Stop::Identity("wrong command table")) }
+        // A restart ends tokens for new requests. It does not cancel
+        // commands this machine kept for an earlier start (services.md 7).
+        if h.generation > a.generation { return Err(Stop::Identity("unknown agent start")) }
+        let (last, mark, answer) = projects::last_command(p.b, v, &self.machine)?;
         let seq = h.seq;
         if seq < last { return Err(Stop::Late(format!("command {seq} is older than {last}"))) }
         if seq == last {
@@ -137,7 +141,7 @@ impl Kept {
 
     fn save(&self, u: &mut Unit<'_>, answer: &Decision<impl Serialize>) -> Result<(), Fault> {
         let body = serde_json::to_string(answer).expect("a command decision contains only JSON values");
-        projects::record_command(self.parts.b, u, self.parts.me, self.head.seq, &self.head.mark, &body)
+        projects::record_command(self.parts.b, u, &self.machine, self.head.seq, &self.head.mark, &body)
     }
 
     // Also used when another copy won the race. Only a new refusal or

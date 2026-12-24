@@ -297,7 +297,7 @@ impl Node {
         let notices: &'static delivery::ChatNotices<'static, Sqlite> = leak(delivery::ChatNotices { b, chat, facts, things });
         let deliveries: &'static Deliveries<'static, Sqlite> = leak(Deliveries { b, chat, things, notices, facts });
         let looks: &'static agents::looks::Looks = leak(agents::looks::Looks::default());
-        let others: &'static WorkFacts<'static, Sqlite> = leak(WorkFacts { b, chat, data });
+        let others: &'static WorkFacts<'static, Sqlite> = leak(WorkFacts { runtime: Some(runtime), b, chat, data });
         let work: &'static Work<'static, Sqlite> = leak(Work { b, here, others, posts: leak(work::ChatPosts { b, chat }) });
         let agents = Agents { b, here, data, runtime, chat, delivery: deliveries, looks, work };
         let merges: &'static Merges<'static, Sqlite> = leak(Merges { b, here, posts: leak(crate::merges::ChatPosts { b, chat }) });

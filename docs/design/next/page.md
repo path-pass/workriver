@@ -309,12 +309,19 @@ the intents are the list under it.
 - **The picked row** (the bar and the semibold title above) opens to two more lines: its teamlead's name (a chip that opens the
   agents view) and its row menu "⋯": edit title, goal, delegation note and size (W9; the
   note is `brief`), the teamlead's harness and model (W10, draft only), delegate to a machine (W12,
-  draft only, currently the always-on machine alone in both the rail and the middle), start again (W13), abandon
+  draft only, same picker in the rail and the middle), start again (W13), abandon
   (W14, draft or delegated), supersede (W15, draft or delegated), split (W16, delegated),
   mark done (W17). Each is offered only in the state its row allows (section 10); a
   refused one shows the refusal's words in the dialog. Where the state itself calls for
   one (start failed, teamlead closed, stuck with the teamlead stopped, finished with the
   manager), that action is also a button on the row's state line.
+- **Delegation (W12)** lists every machine except a removed one. Unlike the plan's
+  list of eligible machines alone, an unavailable choice is greyed with one reason,
+  as in the recipient picker (7.1). A missing machine left the user wondering why
+  it could not be picked (2026-12-24). Show "not connected yet", "cut off since"
+  with the time ("not connected" if unknown), or the instruction to add the
+  teamlead's harness on that machine. The user changes the harness in W10.
+  Check eligibility again on each update, including while the dialog is open.
 - **Ended intents** (done, abandoned) are behind "ended (N)" at the end of the list,
   folded, read whole when opened ([services.md](services.md) 4.3: a bounded list is read
   whole).
@@ -1473,8 +1480,8 @@ section 4) map onto the words; a gate answer and a sweep have a receipt.
 of a waiting answer on a card using the same full state line, are orange
 when the agent is lost (its sidecar does not answer), stopped or closed, the role has
 never started, or the harness is unusable for any reason, including quota and sign-in.
-A machine reported cut off is also orange. The current `Beside` has no separate
-machine status. Starting, idle, working, blocked, a place in line and no fact beside the
+A removed machine (`Beside.machine_removed`) is also orange. The same applies
+to a cut if reported separately. Starting, idle, working, blocked, a place in line and no fact beside the
 word are neutral. A new fact must specify which colour it takes. Asking to take back
 does not change this. The quiet form (7.1) stays in the second ink.
 

@@ -439,7 +439,7 @@ fn the_release_starts_three_agents_and_replaces_them_once_on_machine_restart() {
         let row = access::rows().iter().find(|r| r.id == "T14").unwrap();
         let new = workriver::work::NewWorker { name: "one".into(), harness: "claude".into(), model: None,
             dir: Some(custom.display().to_string()) };
-        b.write(|u| agents::claim_worker(&b, u, &me, &data, row, &ProjectId::parse(p).unwrap(),
+        b.write(|u| agents::claim_worker(&b, u, &me, row, &ProjectId::parse(p).unwrap(),
             &IntentId::parse(i).unwrap(), &new, &AgentId::parse(&lead).unwrap(), None)).unwrap().to_string()
     };
     s.start("serve");

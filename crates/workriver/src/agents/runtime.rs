@@ -70,6 +70,7 @@ pub struct Launch {
     /// issues the tokens: the runtime reads no store (sidecar.md 12.1). None: not registered.
     pub harness_path: Option<String>,
     pub model: Option<String>,
+    /// Empty for a worker without an explicit directory.
     pub dir: String,
     /// The harness's own session to resume, when the agent has one (runtime.md 7).
     pub resume: Option<String>,

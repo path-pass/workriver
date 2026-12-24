@@ -3,6 +3,8 @@
 // write that adds or makes a thing the user then looks at (a project, an intent, a superseding
 // or split intent) goes to it.
 import { useState } from 'react'
+import { useMachinesText } from '../machines/text'
+import { useApiText } from '../api/text'
 import * as calls from '../api/calls'
 import { notRead, type Receipt } from '../api/client'
 import { useLive } from '../api/useLive'
@@ -93,7 +95,7 @@ export function NewIntent({ open, onOpenChange, project, machines }: { open: boo
 }
 
 /** One of a picked intent's actions (W9, W10, W12, W14 to W17), as its dialog. */
-export function IntentAct({ act, onClose, intent, machines, here }: { here: string; act: Act; onClose: () => void; intent: Intent; machines: Machine[] }) {
+export function IntentAct({ act, onClose, intent, machines }: { act: Act; onClose: () => void; intent: Intent; machines: Machine[] }) {
   const { t } = useProjectsText()
   const open = true
   const onOpenChange = (o: boolean) => {
@@ -105,6 +107,8 @@ export function IntentAct({ act, onClose, intent, machines, here }: { here: stri
   const [brief, setBrief] = useState(intent.brief ?? '')
   const [lead, setLead] = useState<Model>(intent.lead)
   const [note, setNote] = useState('')
+  const { t: status, lang } = useMachinesText()
+  const { t: api } = useApiText()
   const [machine, setMachine] = useState('')
   const hs = harnessNames(machines)
   const name = `i${intent.no}`
@@ -126,18 +130,32 @@ export function IntentAct({ act, onClose, intent, machines, here }: { here: stri
         </ActDialog>
       )
     case 'delegate': {
-      const active = machines.filter(m => m.state === 'active' && m.id === here)
-      const picked = active.find(m => m.id === machine)
+      const harness = intent.lead.harness
+      const reason = (m: Machine) => {
+        if (!m.connected) {
+          if (!m.ever_connected) return status('never')
+          if (m.heard_at_ms === null) return status('down')
+          return status('cut', { time: new Date(m.heard_at_ms).toLocaleString(lang) })
+        }
+        if (!m.harnesses.some(h => h.harness === harness)) {
+          return api('codes.work_lead_missing', { machine: m.name, harness })
+        }
+      }
+      const options = machines.filter(m => m.state === 'active').map(m => {
+        const why = reason(m)
+        return { value: m.id, label: why ? `${m.name} · ${why}` : m.name, disabled: !!why }
+      })
+      const picked = options.find(o => o.value === machine && !o.disabled)
       return (
         <ActDialog
           {...common}
           title={t('w12.title', { name })}
-          ask={picked ? t('w12.ask', { name, machine: picked.name }) : undefined}
+          ask={picked ? t('w12.ask', { name, machine: picked.label }) : undefined}
           submit={t('w12.submit')}
           disabled={!picked}
           onSubmit={() => calls.delegate(intent.id, { machine })}
         >
-          <Choice label={t('form.machine')} value={machine} onChange={setMachine} options={active.map(m => ({ value: m.id, label: m.name }))} placeholder={t('form.pickMachine')} />
+          <Choice label={t('form.machine')} value={machine} onChange={setMachine} options={options} placeholder={t('form.pickMachine')} />
         </ActDialog>
       )
     }

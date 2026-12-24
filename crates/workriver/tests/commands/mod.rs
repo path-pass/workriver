@@ -239,6 +239,9 @@ fn identity_before_apply_and_before_replay() {
     let mut malformed = local.clone();
     malformed["generation"] = json!(0);
     r.send(&malformed, &r.post(), 400);
+    // An earlier start may have left work. A start never issued cannot.
+    malformed["generation"] = json!(w.manager.generation + 1);
+    r.send(&malformed, &r.post(), 401);
     for (key, value) in [("machine", node::B.to_owned()), ("table", new_id())] {
         let mut other = local.clone();
         other[key] = json!(value);

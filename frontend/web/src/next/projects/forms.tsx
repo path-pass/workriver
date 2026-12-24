@@ -110,7 +110,7 @@ export function Choice<V extends string>({
   label: string
   value: V | ''
   onChange: (v: V) => void
-  options: { value: V; label: string }[]
+  options: { value: V; label: string; disabled?: boolean }[]
   placeholder?: string
   disabled?: boolean
 }) {
@@ -126,7 +126,7 @@ export function Choice<V extends string>({
         </SelectTrigger>
         <SelectContent>
           {options.map(o => (
-            <SelectItem key={o.value} value={o.value}>
+            <SelectItem key={o.value} value={o.value} disabled={o.disabled}>
               {visible(o.label)}
             </SelectItem>
           ))}

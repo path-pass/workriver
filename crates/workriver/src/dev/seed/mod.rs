@@ -128,7 +128,7 @@ impl Mach {
         let chat: &'static Chat<Sqlite> = leak(Chat::<Sqlite>::new(shared, team_of, delivery::deliverer(b, things, facts)));
         let notices = leak(ChatNotices { b, chat, facts, things });
         let deliveries = leak(Deliveries { b, chat, things, notices, facts });
-        let others: &'static WorkFacts<'static, Sqlite> = leak(WorkFacts { b, chat, data: leak(root.clone()) });
+        let others: &'static WorkFacts<'static, Sqlite> = leak(WorkFacts { runtime: None, b, chat, data: leak(root.clone()) });
         let posts = leak(work::ChatPosts { b, chat });
         let merge_posts = leak(merges::ChatPosts { b, chat });
         Ok(Mach { me, name, data: data.to_path_buf(), root, b, chat, facts, others, here, posts, merge_posts, deliveries })

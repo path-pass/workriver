@@ -28,6 +28,9 @@ pub(super) fn confirmed() -> axum::response::Response {
 pub struct Opening {
     #[serde(default)]
     pub version: Option<String>,
+    /// For the paths in a teamlead's brief only. Never opened by the data service.
+    #[serde(default)]
+    pub data: Option<std::path::PathBuf>,
     pub machine: String,
     pub start: String,
     pub command_table: String,

@@ -611,7 +611,7 @@ fn a_worker_claim_reserves_the_name_in_just_its_intent() {
     let row = workriver::access::rows().iter().find(|r| r.id == "T14").unwrap();
     let claim = |t: &node::world::Team, name: &str| {
         let new = NewWorker { name: name.into(), harness: "codex".into(), model: None, dir: None };
-        w.n.b.write(|u| workriver::agents::claim_worker(w.n.b, u, &w.n.me, &w.n.data, row, &w.project, &t.intent, &new, &t.lead.id, None))
+        w.n.b.write(|u| workriver::agents::claim_worker(w.n.b, u, &w.n.me, row, &w.project, &t.intent, &new, &t.lead.id, None))
     };
     invalid(claim(&one, "teamlead"), "is taken");
     let id = claim(&one, "builder").unwrap();
@@ -1498,18 +1498,4 @@ fn w12_tells_the_teamlead_once_that_the_intent_is_delegated_to_it() {
     w.pass();
     w.pass();
     assert_eq!(w.n.posted("delegated").len(), 1, "X1 writes none");
-}
-
-#[test]
-fn delegate_always_on_only() {
-    let w = World::new();
-    for caller in [&w.mc, &w.user] {
-        let id = w.intent("one");
-        let before = intent_of(&w, &id);
-        invalid(w.work().delegate(caller, &id, &mid(B), Some(&model("claude", None)), Some("away")), "always-on");
-        assert_eq!(intent_of(&w, &id), before);
-        assert_eq!(team_of(&w, &id), None);
-        w.work().delegate(caller, &id, &w.n.me, None, None).unwrap();
-        assert_eq!(intent_of(&w, &id).machine, Some(w.n.me.clone()));
-    }
 }
