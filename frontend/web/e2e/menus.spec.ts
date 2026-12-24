@@ -97,8 +97,10 @@ async function teamleadLine(page: Page, d: Daemon, lead: () => object) {
     expect((await d.api.post('/api/chat/post', { place: `intent:${b.intent}`, to: `agent:${b.lead}`, text: 'a change' })).status).toBe(200)
     await expect(page.locator(`li[data-agent="${other}"]`)).toContainText(`reading ${reading}`)
   }
+  const sent: unknown[] = []
+  page.on('request', r => void (r.method() === 'POST' && r.url().endsWith(`/api/agents/${b.lead}/stop`) && sent.push(r.postDataJSON())))
   const stopped = () => page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith(`/api/agents/${b.lead}/stop`)).then(r => r.postDataJSON())
-  return { line, other: page.locator(`li[data-agent="${other}"]`), stop: line.locator('[data-act="stop"]'), shown, again, stopped }
+  return { line, other: page.locator(`li[data-agent="${other}"]`), stop: line.locator('[data-act="stop"]'), shown, again, stopped, sent }
 }
 
 // What waited is taken: the line under the state says so, or goes, and the button would move up.
@@ -159,19 +161,49 @@ for (const [what, by, begin, meanwhile] of [
     await page.unrouteAll({ behavior: 'ignoreErrors' })
   })
 
-test('a click that comes once the line says the next turn stops the turn that was pressed', async ({ page, d }) => {
+// Space is held on "close" when the mouse presses "stop": the page's two presses overlap.
+for (const tabs of [0, 2])
+  test(`the line stays while either of two presses is down, and one stop is sent${tabs ? ', the focus moved on by Tab' : ''}`, async ({ page, d, browserName }) => {
+    test.skip(tabs > 0 && browserName === 'chromium', "there Tab reaches the next line's name, whose facts then cover the button")
+    let turn = 7
+    const { line, stop, shown, again, sent } = await teamleadLine(page, d, () => ({ generation: turn - 5, turn }))
+    await shown()
+    await line.locator('[data-act="close"]').focus()
+    await page.keyboard.down('Space')
+    await aim(page, stop)
+    await page.mouse.down()
+    for (let i = 0; i < tabs; i++) await page.keyboard.press('Tab')
+    turn = 8
+    await again()
+    await page.keyboard.up('Space')
+    turn = 9
+    await again()
+    await expect(line.locator('[data-says]')).toContainText('turn 7')
+    await page.mouse.up()
+    await expect(line.locator('[data-says]')).toContainText('turn 9')
+    await expect.poll(() => sent).toEqual([{ generation: 2, turn: 7 }])
+    await expect(page.getByRole('dialog', { name: /^Close/ })).toHaveCount(0)
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  })
+
+test('Enter after a press a context menu took stops the turn the line says', async ({ page, d }) => {
   let turn = 7
-  const { line, stop, shown, again, stopped } = await teamleadLine(page, d, () => ({ generation: 2, turn }))
+  const { line, stop, shown, again, sent } = await teamleadLine(page, d, () => ({ generation: turn - 5, turn }))
   await shown()
-  // The events one by one: the mouse sends its click with the release.
-  await stop.dispatchEvent('pointerdown', { pointerId: 9, button: 0 })
+  await stop.focus()
+  await page.keyboard.down('Space')
   turn = 8
   await again()
-  await stop.dispatchEvent('pointerup', { pointerId: 9, button: 0 })
+  await aim(page, line.locator('[data-act="close"]'))
+  await page.mouse.down({ button: 'right' })
+  await page.mouse.up({ button: 'right' })
+  await page.keyboard.press('Escape')
   await expect(line.locator('[data-says]')).toContainText('turn 8')
-  const sent = stopped()
-  await stop.dispatchEvent('click', { detail: 1 })
-  expect(await sent).toEqual({ generation: 2, turn: 7 })
+  await line.locator('[data-act="close"]').focus()
+  await page.keyboard.up('Space')
+  await stop.focus()
+  await page.keyboard.press('Enter')
+  await expect.poll(() => sent).toEqual([{ generation: 3, turn: 8 }])
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
