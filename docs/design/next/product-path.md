@@ -191,7 +191,8 @@ the design only in Chinese, or not at all, is marked [O8].
    W1 (the word from the service).
 10. **User** · `i1`'s "⋯" → "delegate to a machine", `case-host`, confirmed once
     (page.md 4, 10 W12; [O8]) · on delegation workriver writes to the teamlead in
-    `i1`'s channel: "This intent is delegated to you." (agents-cli.md 5.2). The teamlead
+    `i1`'s channel: "This intent is delegated to you." (agents-cli.md 5.2), hidden by default:
+    the user turns on "Show workriver messages to agents", reads it and turns it off. The teamlead
     gets it at its first start. "Waiting to start", then "Under way", `case-host` at the
     line's right end (README 5.2; page.md 4) · 60 s · L1 (launch), RX (X1), R4 (notice), W1 (state).
     The consumer runs X1, X17 and X3.
@@ -221,7 +222,8 @@ the design only in Chinese, or not at all, is marked [O8].
     `notes.txt` is `one`, `two`) · 60 s · C2 slice 4, W1.
 19. **workriver** · closes the finished team's teamlead (X3) · the teamlead's line
     "closed by workriver". Once the team is closed, workriver writes to the manager in
-    `i1`'s channel: "The team is closed: the intent can be done." (agents-cli.md 5.2) ·
+    `i1`'s channel: "The team is closed: the intent can be done." (agents-cli.md 5.2), read
+    with the switch as in step 10 ·
     60 s · RX (X3), R4 (notice).
 20. **Manager** · rule M2 · `i1` under "ended (1)", "Done" (page.md 4; README 5.2); the
     project channel has the manager's message to the user; `Case notes` shows 1 · 60 s ·
@@ -282,7 +284,8 @@ watches the manager, and both checks of "idle" stay.
 
 **The case passes all 21 steps, as written, in Chromium and in WebKit**: 2026-12-24, on the
 release build of 191cb067 (the long-lived branch at ec2f3fcf merged in), five runs in a row in
-each. The differences from the design listed here before (the size, the state words, the
+each; and once more in each on that day, after workriver's messages to agents became hidden by
+default (steps 10 and 19 read theirs with the switch). The differences from the design listed here before (the size, the state words, the
 number at a waiting gate, the answer's words) are gone.
 
 How it is run, from `frontend/web` (the binary holds the built page):
