@@ -220,11 +220,15 @@ test('W7: a machine added shows the id the page made; removed, asked once', asyn
   await card.getByRole('button', { name: 'Settings of far' }).click()
   await page.getByRole('button', { name: 'Remove', exact: true }).click()
   const ask = page.getByRole('dialog', { name: 'Remove far' })
-  // It says only what happens: services.md 6.5's unit comes with N5.
-  await expect(ask).toContainText('It is marked removed, and nothing is given to it any more.')
+  // It says what happens to the machine's work (services.md 6.5).
+  await expect(ask).toContainText('Its agents will be marked closed and pending starts will fail.')
   await ask.getByRole('button', { name: 'Remove', exact: true }).click()
   await expect.poll(async () => (await machines(d)).items.find(x => x.id === id)?.state).toBe('removed')
-  await expect(card).toContainText('removed')
+  await expect(card).toContainText('This machine was removed.')
+  // Its card stays and opens; nothing is read from it any more.
+  await card.locator('button[aria-expanded]').first().click()
+  await expect(card).toHaveAttribute('data-open', '')
+  await expect(card.locator('[data-harnesses], [data-load], [data-machine-processes]')).toHaveCount(0)
   // This machine's own card offers no remove.
   const here = page.locator(`[data-machine-card="${(await machines(d)).this}"]`)
   await here.getByRole('button', { name: /^Settings of / }).click()

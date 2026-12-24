@@ -158,7 +158,7 @@ pub fn start_manager_again<B: ProjectsStore>(
     b: &B,
     caller: &Caller<'_, B>,
     id: &ProjectId,
-    manager_ended: impl Fn(&B::View<'_>) -> Result<bool, Fault>,
+    manager_ended: impl Fn(&B::View<'_>) -> Result<bool, Error>,
 ) -> Result<i64, Error> {
     b.write(|unit| {
         let p = &caller.principal(B::view(unit))?;
@@ -222,6 +222,23 @@ fn check_source<B: ProjectsStore>(b: &B, view: &B::View<'_>, source: &Source) ->
         Source::Local { machine, .. } => registered(b, view, machine).map(drop),
         Source::Remote { .. } => Ok(()),
     }
+}
+
+/// What anything asked of a removed machine is answered.
+pub(crate) fn removed(machine: &MachineId) -> Error {
+    Error::Invalid(Why::new("projects.machine_removed", REMOVED).with("machine", machine))
+}
+
+pub(crate) const REMOVED: &str = "This machine was removed.";
+
+/// The name of `machine` if it was removed.
+pub(crate) fn removed_name<B: ProjectsStore>(b: &B, view: &B::View<'_>, machine: &MachineId) -> Result<Option<String>, Fault> {
+    Ok(b.machine(O, view, machine)?.filter(|m| m.state == MachineState::Removed).map(|m| m.name))
+}
+
+/// Whether `machine` is registered and not removed.
+pub(crate) fn active<B: ProjectsStore>(b: &B, view: &B::View<'_>, machine: &MachineId) -> Result<bool, Fault> {
+    Ok(b.machine(O, view, machine)?.is_some_and(|m| m.state == MachineState::Active))
 }
 
 pub(crate) fn registered<B: ProjectsStore>(b: &B, view: &B::View<'_>, machine: &MachineId) -> Result<Machine, Error> {
@@ -446,8 +463,9 @@ pub(crate) fn disconnected<B: ProjectsStore + crate::access::AccessStore>(b: &B,
 }
 
 /// W7 `machine remove`: the user; the row stays, `removed`. `me` is the machine this service
-/// runs on: its own row cannot be removed (services.md 10).
-pub fn remove_machine<B: ProjectsStore + crate::access::AccessStore>(b: &B, caller: &Caller<'_, B>, me: &MachineId, id: &MachineId) -> Result<(), Error> {
+/// runs on: its own row cannot be removed (services.md 10). `end` writes in the same unit
+/// what becomes of its work: `agents::remove_machine` is W7 whole.
+pub(crate) fn remove_machine<B: ProjectsStore + crate::access::AccessStore>(b: &B, caller: &Caller<'_, B>, me: &MachineId, id: &MachineId, end: impl Fn(&mut B::Unit<'_>) -> Result<(), Error>) -> Result<(), Error> {
     crate::access::reaching(b, |unit| {
         let p = &caller.principal(B::view(unit))?;
         let mut m = found("machine", id, b.machine(O, B::view(unit), id)?)?;
@@ -456,9 +474,10 @@ pub fn remove_machine<B: ProjectsStore + crate::access::AccessStore>(b: &B, call
             return Err(Error::Invalid(Why::new("projects.machine_here", format!("machine {id} is the one this service runs on")).with("machine", &id)));
         }
         if m.state != MachineState::Active {
-            return Err(Error::Invalid(Why::new("projects.machine_removed", format!("machine {id} is removed")).with("machine", &id)));
+            return Err(removed(id));
         }
         crate::access::removing(b, unit, id)?;
+        end(unit)?;
         m.state = MachineState::Removed;
         b.update_machine(O, unit, &m)?;
         Ok(())

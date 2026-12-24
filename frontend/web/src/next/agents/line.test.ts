@@ -57,6 +57,16 @@ describe("5.3's table: the row the service decided, in words, colour and the use
     const worker = line(agent({ row: 'closed', by: null }), nameOf)
     expect([worker.acts, worker.note]).toEqual([[], { key: 'note.staysClosed' }])
   })
+  it("row 6: closed by its machine's removal; the way out stands where start again would", () => {
+    const gone = (more: Partial<Agent>) => line(agent({ row: 'machine_removed' }, { state: 'closed', ...more }), nameOf)
+    const worker = gone({})
+    expect([worker.says, worker.tone, worker.acts, worker.note]).toEqual([{ key: 'row.machineRemoved' }, 'neutral', [], { key: 'note.staysClosed' }])
+    for (const role of ['manager', 'teamlead'] as const)
+      expect(gone({ role, removed_machine: 'far' }).note).toEqual({ key: `note.${role}Removed`, values: { machine: 'far' } })
+    // One the user had closed before says so still, with the same way out.
+    const before = line(agent({ row: 'closed', by: { kind: 'user' } }, { role: 'teamlead', removed_machine: 'far' }), nameOf)
+    expect([before.says?.key, before.note?.key, before.acts]).toEqual(['row.closedByYou', 'note.teamleadRemoved', []])
+  })
   it('rows 7 to 10: starting (amber), the sidecar silent or gone (orange), lost since when (orange); close', () => {
     expect([line(agent({ row: 'starting' }), nameOf).says?.key, line(agent({ row: 'starting' }), nameOf).tone]).toEqual(['row.starting', 'amber'])
     expect(line(agent({ row: 'unanswered' }), nameOf).says?.key).toBe('row.unanswered')

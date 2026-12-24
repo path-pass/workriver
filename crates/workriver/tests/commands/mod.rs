@@ -408,7 +408,7 @@ fn pause_lifted_before_settling_still_leaves_the_post_unanswered() {
     let lift = lifted.clone();
     r.server.gates.command_test.set(Box::new(move |_, stage, _| {
         if stage == "handled" {
-            lift.get_or_init(|| projects::remove_machine(b, &user, &me, &other));
+            lift.get_or_init(|| crate::agents::remove_machine(b, &user, &me, &other));
         }
     })).ok().unwrap();
     let h = r.head(1);

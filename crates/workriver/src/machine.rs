@@ -2,7 +2,7 @@
 //! All sidecars, child exits and looks go through the same queue.
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
 
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -23,6 +23,8 @@ pub struct Machine {
     commands: Mutex<command::Commands>,
     pub(crate) id: MachineId,
     pub(crate) socket: PathBuf,
+    /// The data service said that this machine was removed.
+    removed: AtomicBool,
     pub(crate) link: watch::Sender<Option<mpsc::Sender<Up>>>,
     pub(crate) queue: Handle,
     pub sidecars: &'static Sidecars,
@@ -71,7 +73,7 @@ impl Machine {
         Ok(Arc::new(Self {
             output: Default::default(), load: Arc::default(), data,
             commands: Mutex::new(command::Commands::new(last)),
-            id, socket, link: watch::channel(None).0, queue, sidecars,
+            id, socket, removed: AtomicBool::new(false), link: watch::channel(None).0, queue, sidecars,
             #[cfg(feature = "stand-in")]
             checking: Default::default(),
             selections: Default::default(), orders: Default::default(), looks: Mutex::default(), listener, remaining, _lock: lock,
@@ -233,6 +235,10 @@ impl Machine {
         self.queue.open_link(|| { self.link.send_replace(Some(send)); });
         receive
     }
+
+    pub(crate) fn was_removed(&self) { self.removed.store(true, Ordering::Relaxed); }
+
+    pub(crate) fn is_removed(&self) -> bool { self.removed.load(Ordering::Relaxed) }
 
     pub(crate) fn disconnected(&self) {
         self.cut();

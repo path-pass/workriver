@@ -154,7 +154,7 @@ fn a_machine_keeps_its_command_table_even_after_removal_and_restart() {
     let db = Sqlite::open_main(d.path()).unwrap();
     assert!(open(&db, &a, &new_id()).is_err());
     let facts = AccessFacts { b: &db };
-    projects::remove_machine(&db, &user(&facts), &b, &a).unwrap();
+    crate::agents::remove_machine(&db, &user(&facts), &b, &a).unwrap();
     assert!(open(&db, &a, &command_table).is_err());
     assert_eq!(open(&db, &b, &command_table).unwrap_err().to_string(), used);
     open(&db, &b, &new_id()).unwrap();
@@ -915,6 +915,8 @@ async fn the_report_retries_after_one_two_and_four_seconds_until_confirmed() {
     let times = attempts.into_inner();
     let gaps: Vec<_> = times.windows(2).map(|w| w[1] - w[0]).collect();
     assert_eq!(gaps, [1, 2, 4].map(Duration::from_secs));
+    // A removed machine waits for no confirmation.
+    client::until_confirmed_with(|| std::future::ready(StatusCode::GONE)).await;
 }
 
 #[tokio::test]
@@ -1032,9 +1034,9 @@ fn each_proof_lasts_until_its_machine_is_removed_and_only_a_commit_counts() {
     let first = proof(&a, true).unwrap();
     let second = proof(&b, true).unwrap();
     assert_eq!(access::older(&db), Some(first));
-    projects::remove_machine(&db, &who, &here, &a).unwrap();
+    crate::agents::remove_machine(&db, &who, &here, &a).unwrap();
     assert_eq!(access::older(&db), Some(second));
-    projects::remove_machine(&db, &who, &here, &b).unwrap();
+    crate::agents::remove_machine(&db, &who, &here, &b).unwrap();
     assert!(access::older(&db).is_none());
     assert_eq!(access::lifts(&db), 1);
 }

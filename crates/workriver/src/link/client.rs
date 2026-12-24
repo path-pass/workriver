@@ -181,6 +181,12 @@ impl Client {
                 at("opening");
             }
             let lived = match open().await {
+                Err(e) if removed(&e) => {
+                    tracing::warn!("this machine was removed: it takes no new work");
+                    if let Some(m) = machine { m.was_removed(); }
+                    // What was kept here can still be read: the service stays up.
+                    return std::future::pending().await
+                }
                 Err(e) => {
                     tracing::warn!(error = %e, "cannot open the machine link");
                     Duration::ZERO
@@ -205,6 +211,12 @@ impl Client {
     }
 }
 
+/// Only the data service's own answer says so. A cut, or a refusal after the upgrade, does not.
+fn removed(e: &anyhow::Error) -> bool {
+    use tokio_tungstenite::tungstenite::Error;
+    matches!(e.downcast_ref(), Some(Error::Http(r)) if r.status() == StatusCode::GONE)
+}
+
 async fn response(stream: &mut (impl tokio::io::AsyncRead + Unpin), most: usize, idle: Option<Duration>) -> anyhow::Result<(u16, Vec<u8>)> {
     let mut reader = crate::http::response::Reader::default();
     let mut buf = [0; 4096];
@@ -227,6 +239,7 @@ fn confirmation((status, body): (u16, Vec<u8>)) -> StatusCode {
     match (status, body.as_slice()) {
         (200, bytes) if bytes == wire::CONFIRMED.as_bytes() => StatusCode::OK,
         (401, b"") => StatusCode::UNAUTHORIZED,
+        (410, _) => StatusCode::GONE,
         _ => StatusCode::SERVICE_UNAVAILABLE,
     }
 }
@@ -340,7 +353,8 @@ fn json_post(resource: &str, machine: &MachineId, table: &str, bytes: usize) -> 
              x-workriver-machine: {machine}\r\nx-workriver-command-table: {table}\r\n\r\n")
 }
 
-/// A lost confirmation does not change the order's id or its result.
+/// A lost confirmation does not change the order's id or its result. A removed machine
+/// waits for none.
 pub(crate) async fn report(path: &Path, machine: &MachineId, table: &str, outcome: wire::Outcome) {
     let body = serde_json::to_vec(&outcome).expect("an order result encodes");
     let request = json_post("outcome", machine, table, body.len());
@@ -353,7 +367,7 @@ async fn until_confirmed(path: &Path, request: &str, body: &[u8]) {
 
 pub(super) async fn until_confirmed_with<F: Future<Output = StatusCode>>(post: impl Fn() -> F) {
     let mut retry = backoff();
-    while post().await != StatusCode::OK {
+    while !matches!(post().await, StatusCode::OK | StatusCode::GONE) {
         time::sleep(retry.after(Duration::ZERO)).await;
     }
 }

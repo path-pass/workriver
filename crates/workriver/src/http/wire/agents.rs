@@ -143,6 +143,10 @@ pub struct Agent {
     pub row: AgentRow,
     pub situation: Situation,
     pub start_again: bool,
+    /// The removed machine that alone keeps it from being started again, by its name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub removed_machine: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub file_refusal: Option<FileRefusal>,
@@ -166,6 +170,7 @@ impl From<&AgentParts> for Agent {
             row: (&a.agent).into(),
             situation: a.situation.clone(),
             start_again: a.start_again,
+            removed_machine: a.removed_machine.clone(),
             file_refusal: a.file_refusal,
             close_outcome: a.close_outcome.clone(),
             leftovers: a.leftovers,
@@ -263,7 +268,7 @@ impl From<&machine::MachineProcesses> for MachineProcesses {
             files: m.files.iter().map(|(a, size)| OutputFile { agent: a.to_string(), size: *size }).collect(),
             total: m.total,
             names: m.names.iter().map(|(a, name)| (a.to_string(), name.clone())).collect(),
-            sweeps: m.sweeps.as_ref().map(|s| s.iter().map(Sweep::from).collect()),
+            sweeps: m.sweeps.as_ref().map(|s| s.iter().map(|s| Sweep::of(s, false)).collect()),
         }
     }
 }

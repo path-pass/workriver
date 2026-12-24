@@ -81,6 +81,7 @@ const en = {
     blocked: 'waiting for you',
     never: 'start number 0',
   },
+  machineRemoved: '{{machine}} was removed',
   unusable: {
     quota: 'its harness cannot be used: quota, since {{since}}',
     sign_in: 'its harness cannot be used: its sign-in expired, since {{since}}',

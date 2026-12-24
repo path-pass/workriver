@@ -298,7 +298,7 @@ fn a_changed_local_machine_and_another_id_even_if_removed_are_refused() {
     refuse(node::A, "desk", "machine_id");
     refuse(id, "renamed", "machine_name");
     let b = open(&data);
-    projects::remove_machine(&b, &user(&b, &facts), &node::mid(id), &node::mid(node::B)).unwrap();
+    workriver::agents::remove_machine(&b, &user(&b, &facts), &node::mid(id), &node::mid(node::B)).unwrap();
     drop(b);
     refuse(node::B, "other", "belongs to another machine");
 }

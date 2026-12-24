@@ -74,6 +74,8 @@ export function SaidLine({ m, s, quiet }: { m: Message; s: Said; quiet: boolean 
         const at = when(b.since_ms)
         return b.reason === 'quota' || b.reason === 'sign_in' ? t(`unusable.${b.reason}`, { since: at }) : t('unusable.other', { reason: b.reason, since: at })
       }
+      case 'machine_removed':
+        return t('machineRemoved', { machine: b.machine })
       case 'place': {
         const ord = new Intl.PluralRules(lang, { type: 'ordinal' }).select(b.place)
         return t(`place.${ord === 'one' || ord === 'two' || ord === 'few' ? ord : 'other'}`, { n: b.place })

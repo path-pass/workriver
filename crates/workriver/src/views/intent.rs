@@ -2,7 +2,8 @@
 
 use super::{Sqlite, View};
 use crate::access::{Action, Error, Principal, Target, authorize};
-use crate::{agents, work};
+use crate::{agents, projects, work};
+use crate::ids::MachineId;
 use crate::agents::{Agent, AgentState, By, Closes};
 use crate::work::{Intent, IntentState, Team, TeamState};
 use workriver_unit::{Fault, FaultKind};
@@ -19,6 +20,8 @@ pub enum Shown {
     WaitingToStart,
     NeedsYou,
     TeamleadClosed { by: By },
+    /// Its machine was removed: the teamlead had `started` and is closed, or its start failed.
+    MachineRemoved { started: bool },
     Stuck { lead: AgentState, reason: Option<String> },
     WaitingForQuota { #[ts(type = "number")] since_ms: u64 },
     Finished,
@@ -41,6 +44,7 @@ pub fn shown(intent: &Intent, team: Option<&Team>, lead: Option<(&Agent, &Closes
     let Some(team) = team else { return Ok(WaitingToStart) };
     match team.state {
         TeamState::Stopped => return Err(broken("a stopped team on a delegated intent")),
+        TeamState::Failed if team.fail_reason.as_deref() == Some(work::MACHINE_REMOVED) => return Ok(MachineRemoved { started: false }),
         TeamState::Failed => return Ok(StartFailed { reason: team.fail_reason.clone().ok_or_else(|| broken("no start failure reason"))? }),
         TeamState::Starting => return Ok(WaitingToStart),
         TeamState::Working | TeamState::Finished => {}
@@ -50,6 +54,7 @@ pub fn shown(intent: &Intent, team: Option<&Team>, lead: Option<(&Agent, &Closes
     }
     if team.state == TeamState::Working {
         match a.state {
+            AgentState::Closed if a.machine_removed() => return Ok(MachineRemoved { started: true }),
             AgentState::Closed => return Ok(TeamleadClosed { by: closes.by() }),
             lead @ (AgentState::Lost | AgentState::Stopped) => return Ok(Stuck { lead, reason: team.fail_reason.clone() }),
             _ => {}
@@ -91,13 +96,29 @@ fn allowed(result: Result<(), Error>) -> Result<bool, Error> {
     }
 }
 
-pub(super) fn restart(p: &Principal<'_>, i: &Intent, team: Option<&Team>, a: &Agent, c: &Closes) -> Result<bool, Error> {
+/// Whether an ended role can be started again, and the name of the machine whose removal is
+/// all that stands in the way.
+pub(super) enum Again { No, Yes, Removed(String) }
+
+impl Again {
+    pub(super) fn on(b: &Sqlite, view: &View<'_>, machine: Option<&MachineId>) -> Result<Self, Fault> {
+        Ok(match machine.map(|m| projects::removed_name(b, view, m)).transpose()?.flatten() {
+            Some(name) => Again::Removed(name),
+            None => Again::Yes,
+        })
+    }
+}
+
+pub(super) fn restart(b: &Sqlite, view: &View<'_>, p: &Principal<'_>, i: &Intent, team: Option<&Team>, a: &Agent, c: &Closes) -> Result<Again, Error> {
     let row = authorize(p, Action::IntentStartTeam, &Target::intent(&i.project, &i.id))?;
-    allowed(work::delegated(row, i).and_then(|()| work::restart(row, &i.id, team, p.agent().is_some(), || Ok(agents::work_facts(a, c)))))
+    if !allowed(work::delegated(row, i).and_then(|()| work::restart(row, &i.id, team, p.agent().is_some(), || Ok(agents::work_facts(a, c)))))? {
+        return Ok(Again::No);
+    }
+    Ok(Again::on(b, view, i.machine.as_ref())?)
 }
 
 /// R1 has already authorized the user. W9, W14 and W15 share one test, as do W10 and W12.
-pub(super) fn line(view: &View<'_>, others: &dyn work::Others<Sqlite>, p: &Principal<'_>, i: Intent, team: Option<&Team>, lead: Option<(&Agent, &Closes)>, needs: u32) -> Result<Line, Error> {
+pub(super) fn line(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, p: &Principal<'_>, i: Intent, team: Option<&Team>, lead: Option<(&Agent, &Closes)>, needs: u32) -> Result<Line, Error> {
     use IntentAct::*;
     let shown = shown(&i, team, lead, needs)?;
     let target = Target::intent(&i.project, &i.id);
@@ -107,7 +128,7 @@ pub(super) fn line(view: &View<'_>, others: &dyn work::Others<Sqlite>, p: &Princ
         if allowed(work::draft(authorize(p, Action::IntentLeadModel, &target)?, &i))? {
             acts.extend([Lead, Delegate]);
         }
-        if let Some((a, c)) = lead && restart(p, &i, team, a, c)? {
+        if let Some((a, c)) = lead && matches!(restart(b, view, p, &i, team, a, c)?, Again::Yes) {
             acts.push(StartAgain);
         }
         acts.extend([Abandon, Supersede]);
@@ -126,7 +147,7 @@ pub(super) fn line(view: &View<'_>, others: &dyn work::Others<Sqlite>, p: &Princ
 mod tests {
     use super::*;
     use crate::agents::RoleScope;
-    use crate::ids::{AgentId, Fresh, IntentId, MachineId, ProjectId, TeamId};
+    use crate::ids::{AgentId, Fresh, IntentId, ProjectId, TeamId};
     use crate::projects::Model;
     use std::time::{Duration, UNIX_EPOCH};
 

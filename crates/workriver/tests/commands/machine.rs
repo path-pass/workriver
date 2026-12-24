@@ -238,6 +238,32 @@ fn both_storage_failures_are_logged_without_the_bearer() {
     assert_eq!(text.matches("the machine's record is closed").count(),2);
 }
 
+/// Cut off, a machine keeps commands. Told it was removed, it keeps no more; what it kept can
+/// be read, with no answer made up.
+#[test]
+fn a_machine_told_it_was_removed_keeps_no_new_command() {
+    let r = Rig::new();
+    let m = open(&r);
+    let a = start(&r,&m,1);
+    let token = &a.1.agent_token;
+    let post = || request("POST",POST,token,"application/json",r.post());
+    let kept = || request("GET","/api/kept/1",token,"","");
+    assert_eq!(r.rt.block_on(call(&m,post(),200)),json!({"kept":1}));
+    let before = r.rt.block_on(call(&m,kept(),200));
+    // The service's own machine is never removed: only its answer to one that was is needed.
+    r.w.n.raw().execute("UPDATE machine SET state='removed'",[]).unwrap();
+    let client = crate::link::client::Client::new(m.id.clone(),m.sidecars.record().unwrap());
+    let told = m.clone();
+    let run = r.rt.spawn(async move { client.run(&told.socket,&[],Some(&told)).await });
+    while !m.is_removed() { assert!(!run.is_finished(), "the machine service stays up"); std::thread::yield_now() }
+    r.rt.block_on(call(&m,post(),410));
+    r.rt.block_on(call(&m,request("GET","/api/agents",token,"",""),410));
+    assert_eq!(r.rt.block_on(call(&m,kept(),200)),before);
+    assert!(before["outcome"].is_null() && before.get("blocked").is_none(), "{before}");
+    r.rt.block_on(call(&m,request("GET","/api/kept/2",token,"",""),404));
+    run.abort();
+}
+
 #[test]
 fn only_business_writes_enter_the_table_and_only_the_sender_sees_them() {
     let r = Rig::new();

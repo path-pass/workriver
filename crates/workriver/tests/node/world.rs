@@ -201,6 +201,16 @@ impl World {
     }
 }
 
+/// The user's sweep of one process the manager left on `machine`, written and not answered.
+pub fn sweep(w: &World, machine: &workriver::ids::MachineId) -> workriver::inputs::Sweep {
+    use workriver::agents::{Entry, Found, Listed, ListedAs};
+    let entry = Entry {
+        pid: 4242, start: 1_700_000_000, boot: "boot-1".into(), found: Found::Record,
+        agent: w.manager.id.clone(), sidecar: false, fence: Some(1), command: "codex".into(),
+    };
+    workriver::inputs::sweep(w.n.b, &w.user, machine, vec![Listed { machine: machine.clone(), entry, listed: ListedAs::HarnessLeft }]).unwrap()
+}
+
 /// A pass can order work, but this machine sends no reports.
 struct Quiet;
 

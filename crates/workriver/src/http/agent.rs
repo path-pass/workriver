@@ -9,6 +9,7 @@ use crate::{access::Secret, machine::Machine, store::machine::Command};
 pub(super) fn agent(m: Arc<Machine>) -> Router {
     let reads = super::queries().fold(Router::new(), |r,(path,_)| r.route(path,get(query)));
     super::operations().fold(reads, |r,(path,_)| r.route(path,post(keep)))
+        .route_layer(axum::middleware::map_request_with_state(m.clone(),still_here))
         .route("/api/kept",get(numbers))
         .route("/api/kept/{seq}",get(kept))
         .route_layer(axum::middleware::map_request(checked))
@@ -28,6 +29,12 @@ async fn checked(mut req: Request) -> Result<Request,S> {
         _ => return Err(S::BAD_REQUEST),
     }
     req.extensions_mut().insert(token);
+    Ok(req)
+}
+
+/// What was kept before can still be read. Nothing more is kept or asked.
+async fn still_here(State(m): State<Arc<Machine>>, req: Request) -> Result<Request,super::answer::Refusal> {
+    if m.is_removed() { return Err(super::answer::Refusal::new(S::GONE,"invalid","projects.machine_removed",crate::projects::REMOVED)) }
     Ok(req)
 }
 
