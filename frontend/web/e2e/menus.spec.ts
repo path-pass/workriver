@@ -164,7 +164,7 @@ for (const [what, by, begin, meanwhile] of [
 // Space is held on "close" when the mouse presses "stop": the page's two presses overlap. How
 // often the browser then activates "stop" is its own affair; each time it names the turn shown.
 for (const tabs of [0, 2, 3])
-  test(`the line stays while either of two presses is down, and names the turn it shows, after ${tabs} Tabs`, async ({ page, d, browserName }) => {
+  test(`the line stays while either of two presses is down, and names the turn it shows, after ${tabs} Tabs`, async ({ page, d }) => {
     let turn = 7
     const { line, stop, shown, again, sent } = await teamleadLine(page, d, () => ({ generation: turn - 5, turn }))
     await shown()
@@ -179,18 +179,20 @@ for (const tabs of [0, 2, 3])
     turn = 9
     await again()
     await expect(line.locator('[data-says]')).toContainText('turn 7')
-    // In Chromium the second Tab reaches the next line's name, whose facts then cover the button.
-    const covered = tabs === 2 && browserName === 'chromium'
-    const reached = () =>
-      stop.evaluate(b => {
-        const r = b.getBoundingClientRect()
-        return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
-      })
-    await expect.poll(reached).toBe(!covered)
+    // Tabbing may put the next line's facts over stop. Observe the browser's hit
+    // at release itself, so a tooltip opening or closing cannot race the check.
+    const hit = await stop.evaluateHandle(button => {
+      const result = { reached: undefined as boolean | undefined }
+      window.addEventListener('pointerup', e => { result.reached = e.composedPath().includes(button) }, { capture: true, once: true })
+      return result
+    })
     await page.mouse.up()
     await expect(line.locator('[data-says]')).toContainText('turn 9')
-    if (!covered) await expect.poll(() => sent.length).toBeGreaterThan(0)
-    expect(sent.filter(x => JSON.stringify(x) !== JSON.stringify({ generation: 2, turn: 7 }))).toEqual([])
+    const reached = await hit.evaluate(result => result.reached)
+    expect(reached).toBeDefined()
+    if (reached) await expect.poll(() => sent.length).toBeGreaterThan(0)
+    else expect(sent).toEqual([])
+    for (const request of sent) expect(request).toEqual({ generation: 2, turn: 7 })
     await page.unrouteAll({ behavior: 'ignoreErrors' })
   })
 
