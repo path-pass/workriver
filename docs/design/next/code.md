@@ -526,6 +526,13 @@ claim through the owners' functions. It sets the password on a pseudo-terminal
 and uses the page API for sign-in, project creation, delegation and the agents'
 states. See product-path.md section 7 for the separate browser case.
 
+The Playwright specs run in one image, `.github/e2e/Dockerfile`, in CI and in a Linux run on a
+developer's machine: Playwright's own image, pinned by version and digest, with the fonts
+GitHub's runner has beside it. `.github/e2e/image.sh TAG` builds it, and refuses when its
+Playwright is not the lockfile's: change the two together, and the job's `runs-on` with the
+image's Ubuntu release, since the daemon is built on the runner. A spec judges the page's
+rule and not one font's widths: what fits by a pixel in one font is cut in another.
+
 Reading a run with `gh`:
 
 - `gh run list --workflow suite.yml --branch next` gives the runs and their ids.
