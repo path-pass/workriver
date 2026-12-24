@@ -137,6 +137,12 @@ async function signedIn(page: Page, d: Daemon) {
   await expect(page.locator('[data-level="one"]')).toBeVisible()
 }
 
+/** The exact first or last id on the wire can be a delegation or restart notice to an agent. */
+async function signedInWithAllMessages(page: Page, d: Daemon) {
+  await signedIn(page, d)
+  await page.evaluate(() => localStorage.setItem('workriver.next.agent-notices', 'show'))
+}
+
 /**
  * A busy browser measures drawn rows late (WebKit under load: 300 ms after the scroll that drew
  * them). Once the tab's session storage has `late`, each observer of sizes is told of changes
@@ -652,7 +658,7 @@ test('a_list_opens_at_its_newest', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
   await managersRestarted(d, harbor.id)
   const all = await whole(d, `project:${harbor.id}`)
-  await signedIn(page, d)
+  await signedInWithAllMessages(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
   await expect(list(page)).toHaveAttribute('data-end', '')
   await settled(page)
@@ -787,7 +793,7 @@ test('a_reader_paging_up_by_a_key_is_let_go_and_a_new_message_does_not_move_the_
 test('the_first_page_replaces_the_placeholder_while_typing_and_messages_continue', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
   const place = `project:${harbor.id}`
-  await signedIn(page, d)
+  await signedInWithAllMessages(page, d)
   // Catch-up must not be what first draws the list. Hold it until the first page is visible.
   let ready!: (id: string) => void
   let release!: () => void
@@ -863,6 +869,59 @@ test('an_intent_whose_read_waits_shows_the_list_placeholder', async ({ page, d }
   await expect(right).toHaveCount(0)
 })
 
+test('the_filtered_list_keeps_its_place_at_the_top_and_reads_through_empty_pages_both_ways', async ({ page, d }) => {
+  const { messages, at } = await longChannel(d)
+  await signedIn(page, d)
+  // Keep the service's positions. Leave twenty visible rows in each of three pages,
+  // with whole pages of notices between them and above the oldest visible row.
+  const visible = new Set([350, 200, 20].flatMap(n => messages.slice(-n).slice(0, 20).map(m => m.id)))
+  const first = messages.at(-350)!.id
+  const last = messages.at(-1)!.id
+  let release!: () => void
+  const held = new Promise<void>(ok => (release = ok))
+  const empty = { before: 0, after: 0 }
+  let reachedTop = false
+  await page.route(u => u.pathname === '/api/chat' || u.pathname === '/api/messages', async route => {
+    const response = await route.fetch()
+    const body = await response.json()
+    const rows: Message[] = body.messages ?? body.items
+    for (const m of rows) {
+      if (visible.has(m.id)) Object.assign(m, { recipient: null })
+      else Object.assign(m, { author: { kind: 'system' }, recipient: 'teamlead', replies: 0 })
+    }
+    if (body.messages && rows.length && rows.every(m => !visible.has(m.id))) {
+      const q = new URL(route.request().url()).searchParams
+      if (q.has('before')) empty.before++
+      if (q.has('after')) empty.after++
+      if (rows[0]!.id === messages.at(-400)!.id) await held
+      if (rows[0]!.id === messages[0]!.id) reachedTop = true
+    }
+    await route.fulfill({ response, json: body })
+  })
+  await page.goto(`${d.origin}${at}`)
+  await expect(list(page)).toHaveAttribute('data-end', '')
+  await settled(page)
+  expect(await list(page).getAttribute('data-first')).toBe(messages.at(-20)!.id)
+  const scroller = list(page).locator('[data-scroller]')
+  await wheelUntil(page, -2000, async () =>
+    (await list(page).getAttribute('data-first')) === first && await scroller.evaluate(s => s.scrollTop <= 0), first)
+  await expect(list(page)).not.toHaveAttribute('data-end', '')
+  const row = list(page).locator(`[data-message="${first}"]`)
+  const top = () => row.evaluate(r => r.getBoundingClientRect().top - r.closest('[data-scroller]')!.getBoundingClientRect().top)
+  await expect(row).toBeInViewport()
+  const y = await top()
+  release()
+  await expect.poll(() => reachedTop).toBe(true)
+  await settled(page)
+  expect(Math.abs(await top() - y)).toBeLessThanOrEqual(2)
+  await expect(list(page)).toHaveAttribute('data-first', first)
+  await wheelUntil(page, 2000, async () =>
+    (await list(page).getAttribute('data-end')) === '' && await scroller.evaluate(s => s.scrollHeight - s.clientHeight - s.scrollTop <= 1))
+  await expect(list(page).locator(`[data-message="${last}"]`)).toBeInViewport()
+  expect(empty.before).toBeGreaterThan(0)
+  expect(empty.after).toBeGreaterThan(0)
+})
+
 test('a_long_read_holds_a_bounded_number_of_rows_and_reads_them_again_on_the_way_back', async ({ page, d }) => {
   test.setTimeout(180_000)
   // harbor's first intent, ended: some 430 messages, nine pages.
@@ -870,7 +929,7 @@ test('a_long_read_holds_a_bounded_number_of_rows_and_reads_them_again_on_the_way
   const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
   const i1 = ended.items.find(i => i.no === 1)!
   const messages = await whole(d, `intent:${i1.id}`)
-  await signedIn(page, d)
+  await signedInWithAllMessages(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}`)
   await expect(list(page)).toHaveAttribute('data-end', '')
   await settled(page)
@@ -1051,7 +1110,7 @@ test('a_list_gone_far_up_goes_back_to_the_newest', async ({ page, d }) => {
   const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
   const i1 = ended.items.find(i => i.no === 1)!
   const all = await whole(d, `intent:${i1.id}`)
-  await signedIn(page, d)
+  await signedInWithAllMessages(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}`)
   await expect(list(page)).toHaveAttribute('data-end', '')
   await settled(page)
@@ -1185,7 +1244,7 @@ test('a_selection_holds_its_pages_until_it_is_collapsed_and_the_reads_go_on', as
   const harbor = await project(d, 'harbor')
   const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
   const i1 = ended.items.find(i => i.no === 1)!
-  await signedIn(page, d)
+  await signedInWithAllMessages(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}`)
   await expect(list(page)).toHaveAttribute('data-end', '')
   await settled(page)
@@ -1217,7 +1276,7 @@ test('a_control_focused_in_a_row_stops_no_read', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
   const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
   const i1 = ended.items.find(i => i.no === 1)!
-  await signedIn(page, d)
+  await signedInWithAllMessages(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}`)
   await expect(list(page)).toHaveAttribute('data-end', '')
   await settled(page)

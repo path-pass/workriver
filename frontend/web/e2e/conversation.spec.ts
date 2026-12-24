@@ -7,6 +7,7 @@ import { project, signIn, type Daemon } from './daemon'
 import { atFirstMeasured, expect, idleTeamlead, managersRestarted, placeOf, positioned, test } from './fixtures'
 
 interface Message {
+  author: { kind: string }
   id: string
   pos: number
   text: string
@@ -49,6 +50,90 @@ async function boxes(list: Locator, id: string) {
 const box = (page: Page) => page.locator('[data-box]')
 /** A row of the conversation (React Flow's attribution carries a `data-message` too). */
 const row = (page: Page, text: string) => page.locator('[data-conversation-list] [data-message]', { hasText: text }).last()
+
+test('a sidecar that does not answer turns the hollow dot and words orange, a place in line stays grey', async ({ page, d }) => {
+  const { id } = await project(d, 'harbor')
+  await managersRestarted(d, id)
+  const post = async (text: string) => {
+    const r = await d.api.post('/api/chat/post', { place: `project:${id}`, text })
+    expect(r.status).toBe(200)
+    return r.body.message.id as string
+  }
+  const lost = await post('No sidecar')
+  const waiting = await post('In line')
+  // Give the two real messages their waiting states on both the list and its refresh.
+  await page.route(u => u.pathname === '/api/chat' || u.pathname === '/api/messages', async route => {
+    const response = await route.fetch()
+    const body = await response.json()
+    for (const m of body.messages ?? body.items) {
+      if (m.id !== lost && m.id !== waiting) continue
+      const beside = m.id === lost ? { kind: 'agent', state: 'lost', started: true } : { kind: 'place', place: 2 }
+      m.delivery = { ...m.delivery, word: 'not_delivered', reason: null, beside, take_back: m.id === lost ? 'asked' : null }
+    }
+    await route.fulfill({ response, json: body })
+  })
+  await open(page, d, `/p/${id}`)
+  const check = async (id: string, words: string, ink: string) => {
+    const line = page.locator(`[data-message="${id}"] [data-state="not_delivered"]`)
+    await expect(line).toContainText(words)
+    const colours = await line.evaluate((el, ink) => {
+      const probe = document.createElement('span')
+      probe.style.color = `var(${ink})`
+      el.append(probe)
+      const expected = getComputedStyle(probe).color
+      probe.remove()
+      const dot = getComputedStyle(el.querySelector('.said-dot')!)
+      return { expected, words: getComputedStyle(el.querySelector('span:not([aria-hidden])')!).color, border: dot.borderTopColor, fill: dot.backgroundColor }
+    }, ink)
+    expect(colours.fill).toBe('rgba(0, 0, 0, 0)')
+    expect(colours.border).toBe(colours.expected)
+    expect(colours.words).toBe(colours.expected)
+  }
+  await check(waiting, '2nd in line', '--ink-2')
+  await check(lost, 'its sidecar does not answer', '--hold-ink')
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('a restart tells the user and keeps the instructions to the manager behind the conversation switch', async ({ page, d }) => {
+  const { id } = await project(d, 'harbor')
+  await managersRestarted(d, id)
+  const messages = () => newest(d, `project:${id}`)
+  const restart = (m: Message) => m.recipient?.startsWith('agent:') && m.text.includes('You were restarted')
+  await expect.poll(async () => (await messages()).some(restart)).toBe(true)
+  const recent = await messages()
+  const instructions = recent.find(restart)!
+  const toUser = recent.filter(m => m.recipient === 'human' && m.author.kind === 'system')
+  expect(toUser.length).toBeGreaterThan(0)
+  const path = `/p/${id}`
+  await open(page, d, path)
+  const message = (m: Message) => page.locator(`[data-conversation-list] [data-message="${m.id}"]`)
+  for (const m of toUser) await expect(message(m)).toBeVisible()
+  expect(await message(instructions).count()).toBe(0)
+  const toggle = page.getByRole('switch', { name: 'Show workriver messages to agents' })
+  await expect(toggle).not.toBeChecked()
+  await toggle.click()
+  await expect(message(instructions)).toBeVisible()
+  await page.reload()
+  await expect(toggle).toBeChecked()
+  await expect(message(instructions)).toBeVisible()
+  await toggle.click()
+  await expect(message(instructions)).toHaveCount(0)
+  await page.goto(`${d.origin}${path}#m-${instructions.id}`)
+  await expect(message(instructions)).toHaveAttribute('data-at', '')
+  await expect(message(instructions)).toBeInViewport()
+  await expect(toggle).not.toBeChecked()
+})
+
+for (const role of ['manager', 'teamlead'])
+  test(`the recipient picker offers the ${role} once as owner`, async ({ page, d }) => {
+    const { project, intent } = await idleTeamlead(d)
+    await open(page, d, role === 'manager' ? `/p/${project}` : `/p/${project}/i/${intent}`)
+    await page.locator('[data-recipient-chip]').click()
+    const picker = page.locator('[data-picker]')
+    await expect(picker.locator('[data-pick=""]')).toHaveText(`to the ${role}`)
+    expect(await picker.locator(`[data-pick="${role}"]`).count()).toBe(0)
+    if (role === 'teamlead') await expect(picker.locator('[data-pick="manager"]')).toBeVisible()
+  })
 
 test('W22_and_W25_a_post_shows_at_once_waits_its_turn_and_is_taken_back', async ({ page, d }) => {
   const b = await idleTeamlead(d)

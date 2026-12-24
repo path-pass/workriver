@@ -413,7 +413,6 @@ function drawn(place: Place, text: string, to: To, draft: string): Message {
 function Picker({ place, owner, agents, to, onPick }: { place: Place; owner: Role; agents: Agent[]; to: To | null; onPick: (to: To | null) => void }) {
   const { t } = useChatText()
   const workers = place.intent === undefined ? [] : agents.filter(a => a.intent === place.intent && a.role === 'worker').sort((a, b) => a.name.localeCompare(b.name))
-  const roles: Role[] = place.intent === undefined ? ['manager'] : ['manager', 'teamlead']
   const why = (a: Agent): string | null => {
     if (a.state === 'closed') return t('compose.closed')
     if (a.blind && a.blind !== place.task) return t('compose.notVisible')
@@ -435,8 +434,8 @@ function Picker({ place, owner, agents, to, onPick }: { place: Place; owner: Rol
   )
   return (
     <div role="menu" data-picker="">
-      {item('', to === null, t('compose.toOwner', { role: t(`role.${owner}`) }), null, null, () => onPick(null))}
-      {roles.map(r => item(r, to === r, t(`role.${r}`), null, null, () => onPick(r)))}
+      {item('', to === null || to === owner, t('compose.toOwner', { role: t(`role.${owner}`) }), null, null, () => onPick(null))}
+      {owner === 'teamlead' && item('manager', to === 'manager', t('role.manager'), null, null, () => onPick('manager'))}
       {workers.map(a => item(`agent:${a.id}`, to === `agent:${a.id}`, <span className="font-mono">{visible(a.name)}</span>, t(`agent.${a.state}`), why(a), () => onPick(`agent:${a.id}`)))}
     </div>
   )

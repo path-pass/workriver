@@ -990,14 +990,23 @@ conversation stays the one that was open.
   (the user, 2026-12-13, «a», and perf.md 3.4). A long note reads its own message
   whole (R14) when drawn, with the same retry as "show all". A blind review's
   head names the worker made for it.
-- **Messages** are real rows: each one the list holds is in the DOM at its real size, with
+- **Messages from workriver to agents** are hidden by default (the user, 2026-12-24).
+  The switch in the conversation title remembers one choice in this browser across
+  project and intent channels and their threads. Only the author and recipient decide
+  (8.1). A link reveals the addressed message without changing that choice. The open
+  thread's root and a root with any replies stay visible. Replies follow the same filter.
+  This changes neither "needs you" nor what counts as read.
+- **Messages** are real rows: each message shown is in the DOM at its real size, with
   no virtual list and no `content-visibility` (the scroller's wrapper sets it on its items;
   it is turned off: with it a jump to an old message ended out of view in Chromium). They are
   read in pages of 50 (perf.md 3.1). Scrolling up reads the page before. A jump (from "needs
   you", an address) needs a read anchored at a message (section 14.1). A page is read at an
   end when the zone (below) reaches past it. A page is named by `pos`:
   back before the first `pos` the list has, on after the last ([services.md](services.md)
-  4.3). **A read's answer is for the list shown when it was asked**: once that list is gone
+  4.3). Filtering changes only which rows are drawn. Pages keep their positions even
+  when entirely hidden. The list reads past such pages until it has rows to fill the
+  zone or reaches the end in that direction.
+  **A read's answer is for the list shown when it was asked**: once that list is gone
   (read anew, ended by a failure, closed with its view) the answer changes nothing, a
   failure as much as a page, and clears nothing of the list shown. Everything a list holds
   is its own (its positions, its page up and its page on under way): a list read anew
@@ -1035,9 +1044,10 @@ conversation stays the one that was open.
   "show all" and the text it read, a card's whole request shown, a question's answers given,
   a gate's "fail" opened and its text. The same parts in "needs you" keep their own.
 - **A notice of chat, deliveries or agents** reads the list as its reader does (catching up,
-  or kept as above), and then **the rows it draws again by id, in one request**
-  (`GET /api/messages?ids=`): a delivery's word, a place in the line, a root's count of
-  replies change with no new message. A held message is replaced whole by a later reading
+  or kept as above), and then **the rows it draws again by id**, in batches of up to
+  200 (`GET /api/messages?ids=`). The read includes hidden channel roots on the pages
+  kept, since a first reply reveals its root. A delivery's word, a place in the line
+  and a root's count of replies can change without a new row in the list. A held message is replaced whole by a later reading
   of it, whichever read it came by. A notice that comes while a read is in flight makes that
   read stale: the view reads once more when it returns (the reader's rule, 14.3).
 - **The list's scrolling is shadcn's message scroller's** (`@shadcn/react`, its wrapper
@@ -1089,7 +1099,9 @@ conversation stays the one that was open.
   (chat.md section 2: a name in the text is not an @). A click on the chip, or "@" typed
   as the box's first thing, opens the picker (the existing popover): the manager, the
   teamlead, the intent's workers, each with its state; one at most; with none the chip
-  says who gets it ("to the manager" / "to the teamlead"). A recipient that cannot take it
+  says who gets it ("to the manager" / "to the teamlead"). The first item names this
+  default and is the only entry for the owner (the user, 2026-12-24). The manager
+  remains a separate choice in an intent. A worker that cannot take it
   is greyed with why ("closed"; for a blind worker outside its thread "not visible to it:
   it sees only its review's thread"); the agents are read again each time the picker opens. **An agent named in the text**, by "@" and
   its name (3.4 (b): a bare name is ordinary text), is a reference only: drawn as its chip, sent as `<@agent:ID>` (3.4), it
@@ -1273,6 +1285,11 @@ due after the cutover (the user, 2026-12-13, «a»).
 
 ### 8.1 Records that are only shown
 
+The switch in 7.1 applies to messages signed by workriver (`author = system`) to
+`agent:<id>`, `manager` or `teamlead` (the user, 2026-12-24). A record with no recipient,
+a message to the user and a card signed by an agent or the user are always shown.
+The record kind has no part in this choice.
+
 A card is drawn by its record's kind, which names the event the service posted (a task made,
 assigned, delivered, a gate waiting, a gate answered, a finding, a line closed, a team
 finished, an intent ended, a to-do started, a merge asked, a merge ended, an agent's event, a
@@ -1442,13 +1459,22 @@ section 4) map onto the words; a gate answer and a sweep have a receipt.
 
 | Words | Look | A delivery | A receipt | Beside the words |
 |---|---|---|---|---|
-| **not delivered** | Neutral, a hollow dot | `waiting` | — | What stands beside a row that is not ended ([delivery.md](delivery.md) section 9), the first that holds: the agent's state when it is not running, as its line has it in 5.3 ("the agent is closed", "stopped", "starting", "its sidecar does not answer"; for a role never started, its start number 0 and no state word); "desk-mini cut off" (not before N5, decided by the user 2026-12-09: nothing of a machine being cut off is built before N5; it is built with the connection record in N5.); that its harness cannot be used (5.3 rows 12, 12a); else its place and its wait: "2nd in line · 3 min". "Take back" on the user's own message, then "take-back asked" (7.1) |
+| **not delivered** | Hollow dot, orange for an unavailable target and neutral otherwise (below) | `waiting` | — | What stands beside a row that is not ended ([delivery.md](delivery.md) section 9), the first that holds: the agent's state when it is not running, as its line has it in 5.3 ("the agent is closed", "stopped", "starting", "its sidecar does not answer"; for a role never started, its start number 0 and no state word); "desk-mini cut off" (not before N5, decided by the user 2026-12-09: nothing of a machine being cut off is built before N5; it is built with the connection record in N5.); that its harness cannot be used (5.3 rows 12, 12a); else its place and its wait: "2nd in line · 3 min". "Take back" on the user's own message, then "take-back asked" (7.1) |
 | **not delivered**, ended | Neutral, a crossed dot | `not_done`, but `refused` and `no_output` | — | The reason (below). Nothing to do: it is over |
 | **in progress** | Amber, a moving dot (still under "reduce motion"), and how long | `begun` | `accepted` (a sweep) | "in progress · 2 min", from the time `begun` was recorded; the agent's state or "desk-mini cut off" when it is not running or cut off ("cut off" not before N5, as the row above says); else that its harness cannot be used ("its harness cannot be used: quota, since 14:02", 5.3 rows 12, 12a), as beside a waiting row; on hover, when it was begun |
 | **took effect** | Water | `effect` | `confirmed` | By kind (below) |
 | **did not take effect** | Neutral | `not_done` with `refused` or `no_output` | `not_accepted` | The reason (below) |
 | **cannot be confirmed** | Orange | `unknown` | — | "cannot be confirmed", the agent's present state, and a link to its output since |
 | **taken back** | Struck through | `taken_back` | — | — |
+
+**A waiting message in full** (the user, 2026-12-24). Its dot and words, and those
+of a waiting answer on a card using the same full state line, are orange
+when the agent is lost (its sidecar does not answer), stopped or closed, the role has
+never started, or the harness is unusable for any reason, including quota and sign-in.
+A machine reported cut off is also orange. The current `Beside` has no separate
+machine status. Starting, idle, working, blocked, a place in line and no fact beside the
+word are neutral. A new fact must specify which colour it takes. Asking to take back
+does not change this. The quiet form (7.1) stays in the second ink.
 
 | Kind | Took effect |
 |---|---|

@@ -27,6 +27,8 @@ const ja: OneForm<typeof en> = {
   delegateToStart: 'この intent は下書きです。マシンに委任すると始まります。',
   delegate: '委任…',
   machines: 'マシン',
+  showAgentNotices: 'workriver からエージェントへのメッセージを表示',
+  agentNoticesHidden: 'workriver からエージェントへのメッセージは非表示',
   projectChannel: 'プロジェクトのチャンネル',
   intentChannel: 'intent のチャンネル',
   noChannel: '下書きにはまだチャンネルがありません。委任すると会話が始まります。',
