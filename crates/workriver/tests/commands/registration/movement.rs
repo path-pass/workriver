@@ -636,3 +636,24 @@ fn move_back_removal_outranks_the_old_start() {
     assert!(r.sent("outcome", B, &pair.table, &end).starts_with("HTTP/1.1 410"));
     assert_eq!(r.manager(), before);
 }
+
+/// What waits for a machine (page.md 7.2) after a move: a recovery it will make by itself, or a
+/// start asked for; not a manager that only stopped somewhere else.
+#[test]
+fn move_manager_waits_for_the_new_machine_only_with_a_start() {
+    for (error, waits) in [(None, 1), (Some("failed"), 0)] {
+        let pair = Pair::new();
+        let r = &pair.r;
+        r.life("stopped", false);
+        let mut a = r.manager();
+        a.launch_try = Some(0);
+        a.start_error = error.map(str::to_owned);
+        r.w.n.put_row(&a);
+        let waiting = || r.w.n.b.read(|v| agents::waiting_on(r.w.n.b, v, &mid(B))).unwrap();
+        assert_eq!(waiting(), 0);
+        pair.to(B);
+        assert_eq!(waiting(), waits, "{error:?}");
+        r.again();
+        assert_eq!(waiting(), 1);
+    }
+}

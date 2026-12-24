@@ -39,7 +39,7 @@ export function AgentLine({ agent: a, machines, intentNo, tasks, nameOf, picked,
   const { held: pressed, press } = useHeldWhilePressed()
   const w = useAct()
   const l = line(a, nameOf, machines)
-  const facing = [cutOff(a), unusable(a)].filter(f => f !== null)
+  const facing = [cutOff(a, machines), unusable(a)].filter(f => f !== null)
   const h = held(a)
   const waiting = waitingCount(a)
   // "held … for 6 min" is counted on the page: the one clock, only while it is drawn.

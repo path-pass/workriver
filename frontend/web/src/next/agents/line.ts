@@ -99,7 +99,7 @@ function state(a: Agent, nameOf: NameOf, machines?: Machine[]): Line {
       return {
         ...base,
         says: a.harness_error
-          ? { key: `row.${a.harness_error}`, values: { agent: a.name, machine: a.stopped_on ?? machines?.find(m => m.id === a.machine)?.name ?? a.machine!, harness: a.harness! } }
+          ? { key: `row.${a.harness_error}`, values: { agent: a.name, machine: a.stopped_on ?? machineName(a, machines), harness: a.harness! } }
           : a.start_error && a.stopped_on ? { key: 'row.stoppedOn', values: { machine: a.stopped_on, why: a.start_error } }
           : a.start_error ? { key: 'row.stoppedWhy', values: { why: a.start_error } } : { key: 'row.stopped' },
         tone: 'neutral',
@@ -128,9 +128,13 @@ export function unusable(a: Agent): (Words & { tone: Tone }) | null {
   return { key: 'beside.other', values: { ...values, reason: a.unusable_reason }, tone: 'hold' }
 }
 
-/** Beside the state: that its machine is cut off, since when, under any row. */
-export function cutOff(a: Agent): (Words & { tone: Tone }) | null {
-  return a.cut_off_ms === undefined ? null : { key: 'beside.cutOff', values: { since: a.cut_off_ms }, tone: 'hold' }
+const machineName = (a: Agent, machines?: Machine[]) => machines?.find(m => m.id === a.machine)?.name ?? a.machine!
+
+/** Beside the state: that its machine is cut off, since when, under any row; by its name where the row names another, the one its start stopped on. */
+export function cutOff(a: Agent, machines?: Machine[]): (Words & { tone: Tone }) | null {
+  if (a.cut_off_ms === undefined) return null
+  if (a.stopped_on !== undefined) return { key: 'beside.cutOffNamed', values: { machine: machineName(a, machines), since: a.cut_off_ms }, tone: 'hold' }
+  return { key: 'beside.cutOff', values: { since: a.cut_off_ms }, tone: 'hold' }
 }
 
 /** How long a begun message may stay unconfirmed before the line hints "may be stuck" (decision 149: the manager's estimate). */

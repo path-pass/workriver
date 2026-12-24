@@ -43,6 +43,7 @@ const en = {
   },
   beside: {
     cutOff: 'machine cut off since {{since}}',
+    cutOffNamed: '{{machine}} cut off since {{since}}',
     older: "this agent's file is older than what was stored from it",
     quota: 'waiting for quota, since {{since}}',
     signIn: 'its sign-in expired, since {{since}}',

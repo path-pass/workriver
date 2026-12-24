@@ -397,7 +397,9 @@ fn unreachable_manager_whose_request_was_taken_up() {
     assert_eq!(rows(&s, &user), [], "taken up by the removal");
 }
 
-/// On one row: the machine a start failed on, and the cut of the machine the manager is on now.
+/// A manager whose start failed is counted where that start ran. Moved away, it is counted
+/// only when a start waits; its row names the machine that start failed on, and has the cut of
+/// the machine it is on now.
 #[test]
 fn unreachable_manager_stopped_on_another_machine() {
     let (mut remote, fx) = Remote::new();
@@ -410,14 +412,23 @@ fn unreachable_manager_stopped_on_another_machine() {
     m.again(&s, &user);
     until("the start failed", || m.row(&s, &user)["state"] == "stopped");
     let mut clock = Clock::hold(&s);
+    disconnect(&mut remote, &s, &user);
+    let b = clock.at;
+    clock.pass(TWO_MINUTES);
+    assert_eq!(m.row(&s, &user)["move_automatic"], false);
+    assert_eq!(rows(&s, &user), [(B.into(), b, 1)], "stopped there");
+
     m.to(&s, &user, A);
     let on = |s: &Serve| { let r = m.row(s, &user); (r["stopped_on"].clone(), r["cut_off_ms"].clone()) };
-    assert_eq!(on(&s), (json!("b"), Value::Null));
-    disconnect(&mut remote, &s, &user);
     assert_eq!(on(&s), (json!("b"), Value::Null), "the cut of the machine it left is not its own");
-    clock.pass(1000);
+    assert_eq!(rows(&s, &user), []);
     cut_first(&mut s, &user);
-    assert_eq!(on(&s), (json!("b"), json!(clock.at)));
+    let a = clock.at;
+    assert_eq!(on(&s), (json!("b"), json!(a)));
+    clock.pass(TWO_MINUTES);
+    assert_eq!(rows(&s, &user), [], "nothing of it ran here and no start waits");
+    m.again(&s, &user);
+    assert_eq!(rows(&s, &user), [(A.into(), a, 1)], "its start waits");
 }
 
 /// A cut is on record: a restart of the data service does not count it anew. A machine that

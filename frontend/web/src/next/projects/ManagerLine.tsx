@@ -21,7 +21,7 @@ export function ManagerLine({ project, manager, machines }: { project: string; m
   const words = (x: Words) => visible(say(x.key as never, timed(x.values, lang)))
   const l = line(manager, id => id.slice(0, 8), machines)
   const fact = unusable(manager)
-  const cut = cutOff(manager)
+  const cut = cutOff(manager, machines)
   return (
     <div className="flex flex-col gap-1" data-manager-line="">
       <div className="flex min-w-0 items-center gap-1.5 text-xs">

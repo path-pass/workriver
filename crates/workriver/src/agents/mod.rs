@@ -695,9 +695,9 @@ pub(crate) fn closed_by_removal<B: ProjectsStore>(b: &B, view: &B::View<'_>, a: 
     }
 }
 
-/// The work that waits for `machine` (page.md 7.2): its agents not closed, and each start it
-/// has yet to take whose agent is not among them. Only of open projects and intents under way:
-/// what is left of an abandoned one needs nobody.
+/// The work that waits for `machine` (page.md 7.2): its agents not closed whose present start
+/// ran there, and each start it has yet to take whose agent is not among them. Only of open
+/// projects and intents under way: what is left of an abandoned one needs nobody.
 pub(crate) fn waiting_on<B: AgentsStore + DeliveryStore + WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, machine: &MachineId) -> Result<u32, Error> {
     let project = |id: &ProjectId| projects::project(b, view, id)?.ok_or_else(|| broken(format!("project {id} is not here")));
     let mut waiting = std::collections::BTreeSet::new();
@@ -710,13 +710,14 @@ pub(crate) fn waiting_on<B: AgentsStore + DeliveryStore + WorkStore + ProjectsSt
             Some(i) => work::intents_in(b, view, std::slice::from_ref(i))?.iter().any(|i| i.state.phase() == work::Phase::UnderWay),
             None => true,
         };
-        if under_way { add(&project(&a.project)?, a.id); }
+        // A manager moved here after it stopped has nothing here but a start that waits, below.
+        if under_way && start_machine(b, view, &a, a.generation)?.as_ref() == Some(machine) { add(&project(&a.project)?, a.id); }
     }
     for i in work::starts_due(b, view, machine)? {
         let of = work::intent_project(b, view, &i)?.ok_or_else(|| broken(format!("intent {i} is not here")))?;
         add(&project(&of)?, role_row(b, view, &of, Some(&i))?.id);
     }
-    for m in b.managers(O, view, machine)?.into_iter().filter(|m| m.state == AgentState::Closed) {
+    for m in b.managers(O, view, machine)? {
         let p = project(&m.project)?;
         // Only one that will start by itself (X12): that it may be moved is no work waiting.
         let c = closes(b, view, &m)?;

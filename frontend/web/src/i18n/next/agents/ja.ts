@@ -43,6 +43,7 @@ const ja: OneForm<typeof en> = {
   },
   beside: {
     cutOff: 'マシンが {{since}} から切断中',
+    cutOffNamed: '{{machine}} が {{since}} から切断中',
     older: 'このエージェントのファイルは、そこから保存した記録より古くなっています',
     quota: 'クォータ待ち、{{since}} から',
     signIn: 'サインインの期限切れ、{{since}} から',
