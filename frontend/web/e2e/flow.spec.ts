@@ -106,6 +106,7 @@ test('the_first_draw_draws_only_the_nodes_in_view', async ({ page, d }) => {
   await openFlow(page, d, i.project, i.id)
   await expect(page.locator('.fnode').first()).toBeVisible()
   await settled(page)
+  // once: what the page recorded.
   const most = await page.evaluate(() => (window as unknown as { mostNodes: number }).mostNodes)
   expect(most, 'some nodes drawn').toBeGreaterThan(0)
   expect(most, `${i.tasks.length} tasks, not all in view: never all drawn`).toBeLessThan(i.tasks.length)
@@ -150,7 +151,9 @@ test('a_scripted_agents_delivery_redraws_its_node_only', async ({ page, d }) => 
   expect((await post(`call POST /api/tasks/${made.id}/deliver {"note": "done"}`)).status).toBe(200)
   await expect(node(page, made.id)).toHaveAttribute('data-look', 'done')
   expect((await tasks()).find(t => t.id === made.id)).toMatchObject({ state: 'delivered', agent: lead })
+  // once: what the page recorded.
   expect(await w.touched(), 'only its node is drawn again').toEqual([made.id])
+  // once: the places at one instant, against those before.
   expect(await w.places(), 'nothing moved: nothing was laid out again').toEqual(w.before)
   expect(reads.filter(p => p.includes('/api/intents/') && p.endsWith('/tasks')), "the open intent's tasks, read again").not.toHaveLength(0)
 })
@@ -169,7 +172,9 @@ test('a_change_of_the_open_intent_redraws_no_node', async ({ page, d }) => {
   await expect(page.locator('[data-goal]')).toContainText('A goal changed under the open page.')
   await settled(page)
   expect(tasks, 'the tasks were read again').toBeGreaterThan(0)
+  // once: what the page recorded.
   expect(await w.touched(), 'no node drawn again').toEqual([])
+  // once: the places at one instant, against those before.
   expect(await w.places()).toEqual(w.before)
 })
 
@@ -178,8 +183,7 @@ test('the_key_folds_and_is_remembered', async ({ page, d }) => {
   await openFlow(page, d, i.project, i.id)
   const key = page.locator('[data-line-key]')
   await expect(key).not.toHaveAttribute('data-folded', '')
-  const lines = await key.locator('[data-line]').count()
-  expect(lines, 'an intent with lines').toBeGreaterThan(0)
+  await expect(key.locator('[data-line]').first(), 'an intent with lines').toBeVisible()
   // A picked line marks its nodes and dims the rest; the folded key says it.
   const line = await key.locator('[data-line]').first().getAttribute('data-line')
   await key.locator(`[data-line="${line}"] button`).first().click()
@@ -215,11 +219,13 @@ test('the_key_folds_and_is_remembered', async ({ page, d }) => {
 test('the flow probe timestamps the delivered node in the page', async ({ page }) => {
   await page.setContent('<div class="fnode" data-task="mine" data-look="doing"></div>')
   await page.evaluate(watchDeliveredNode, 'mine')
+  // once: nothing has changed on this page yet.
   expect(await page.evaluate(() => performance.getEntriesByName('delivered-node'))).toEqual([])
   const changed = await page.evaluate(() => {
     document.querySelector('.fnode')!.setAttribute('data-look', 'done')
     return performance.now()
   })
   const mark = await page.waitForFunction(() => performance.getEntriesByName('delivered-node')[0]?.startTime)
+  // once: the mark waited for.
   expect(await mark.jsonValue()).toBeGreaterThanOrEqual(changed)
 })

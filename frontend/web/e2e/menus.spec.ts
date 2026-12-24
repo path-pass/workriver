@@ -152,6 +152,7 @@ for (const [what, by, begin, meanwhile] of [
     await meanwhile(page)
     turn = 8
     await again()
+    // once: what the line says while the button is held.
     const held = await line.locator('[data-says]').innerText()
     const sent = stopped()
     await (by === 'mouse' ? page.mouse.up() : page.keyboard.up('Space'))
@@ -192,6 +193,7 @@ for (const tabs of [0, 2, 3])
     })
     await page.mouse.up()
     await expect(line.locator('[data-says]')).toContainText('turn 9')
+    // once: what the page recorded at the release.
     const { reached, over } = await hit.evaluate(result => result)
     expect(over, 'the button is still under the pointer, covered or not').toBe(true)
     expect(reached).toBeDefined()
@@ -282,13 +284,12 @@ test('stop names its hint while something waits, and none otherwise', async ({ p
   await stop.focus()
   await expect(stop).toBeFocused()
   await page.evaluate(() => new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(ok))))
-  expect(await hint()).toBe('none')
+  await expect.poll(hint).toBe('none')
   await line.locator('[data-pick]').focus()
   waiting = 1
   await again()
   await expect(line.locator('[data-waiting]')).toBeVisible()
   await stop.focus()
-  await expect.poll(hint).not.toBe('none')
-  expect(await hint()).not.toBe('missing')
+  await expect.poll(hint).not.toMatch(/^(none|missing)$/)
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })

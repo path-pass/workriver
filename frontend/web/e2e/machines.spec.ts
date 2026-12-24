@@ -40,8 +40,8 @@ fixedTest('an unowned read failure is shown with the leftovers', async ({ page, 
     const list = page.locator('[data-machine-processes]')
     await expect(list).toContainText(id)
     const note = 'This list is not complete: some of what was looked at could not be read.'
-    expect(await list.getByText(note).count()).toBe(1)
-    expect(await list.locator('[data-group="leftovers"]').getByText(note).count()).toBe(1)
+    await expect(list.getByText(note)).toHaveCount(1)
+    await expect(list.locator('[data-group="leftovers"]').getByText(note)).toHaveCount(1)
   } finally {
     await lock.release()
   }
@@ -212,8 +212,8 @@ test('W7: a machine added shows the id the page made; removed, asked once', asyn
   await dialog.getByRole('button', { name: 'Add' }).click()
   const made = page.locator('[data-made]')
   await expect(made).toBeVisible()
+  await expect(made).toHaveAttribute('data-made', /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
   const id = (await made.getAttribute('data-made'))!
-  expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
   expect((await machines(d)).items.find(x => x.id === id)).toMatchObject({ name: 'far', state: 'active' })
   // Remove from its "⋯": asked once, then removed.
   const card = page.locator(`[data-machine-card="${id}"]`)
@@ -366,13 +366,13 @@ fixedTest('the open settings menu follows its machine card', async ({ page, d })
   const follows = () => expect.poll(async () => (await position()).gap).toEqual(start.gap)
   load()
   await expect(page.locator('[data-load-chart]')).toBeVisible()
+  await expect.poll(async () => (await position()).y).toBeGreaterThan(start.y)
   const loaded = await position()
-  expect(loaded.y).toBeGreaterThan(start.y)
   await follows()
   processes()
   await expect(page.locator('[data-files] h3')).toContainText('in all')
+  await expect.poll(async () => (await position()).y).toBeGreaterThan(loaded.y)
   const both = await position()
-  expect(both.y).toBeGreaterThan(loaded.y)
   await follows()
   await page.setViewportSize({ width: 1280, height: 1800 })
   await expect.poll(async () => (await position()).x).toBeLessThan(both.x)

@@ -35,7 +35,9 @@ test('two_machine_trace: one number from the request to the page, on the machine
   const here = await local(d)
   const [there, home] = await teams(d, [SECOND, here])
   const view = await views(page, d, there!)
+  // once: the evidence of one operation, which waited for its end.
   const first = (await operate(d, mini, there!, view)).evidence
+  // once: the evidence of one operation, which waited for its end.
   const { evidence } = await operate(d, mini, there!, view)
   const good = check(evidence)
   expect(good.ms.written + good.ms.said + good.ms.stored + good.ms.drawn).toBe(good.total)
@@ -78,6 +80,7 @@ test('two_machine_trace: one number from the request to the page, on the machine
   // The same page and service with the work done here: valid for this machine alone, and what
   // one machine's measurement holds says nothing of the other.
   await view.output.close()
+  // once: the evidence of one operation, which waited for its end.
   const alone = (await operate(d, mini, home!, await views(page, d, home!))).evidence
   check(alone)
   expect(changed(alone, e => { e.claimed = SECOND })).toThrow('another machine: the agent is not recorded there')
@@ -91,6 +94,7 @@ test('two_machine_trace: a delay held in one stretch is in that stretch and nowh
   const [there] = await teams(d, [SECOND])
   const view = await views(page, d, there!)
   for (const stretch of STRETCHES) {
+    // once: the evidence of one operation, which waited for its end.
     const { evidence, held } = await operate(d, mini, there!, view, stretch)
     const { times, ms } = check(evidence)
     // By its two ends, not by its size: whatever else the computer does meanwhile.
@@ -115,6 +119,7 @@ test('two_machine_trace: with a backlog as the condition, one that is sent alrea
   const view = await views(page, d, home!)
   const backlog = { machine: SECOND, rows: { [there!.id]: rows } }
   const run = async (): Promise<Evidence> => {
+    // once: the evidence of one operation, which waited for its end.
     const { evidence } = await operate(d, mini, home!, view)
     evidence.services[1] = service(mini.data, home!.id, evidence.word, [there!.id])
     return { ...evidence, backlog }

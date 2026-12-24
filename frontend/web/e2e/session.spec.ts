@@ -39,20 +39,22 @@ test('another_loopback_port_gets_nothing_of_the_session', async ({ page, context
   try {
     await signIn(page, d)
     await expect(page.locator('[data-project="harbor"]')).toBeVisible()
+    await expect.poll(() => page.evaluate(() => !!localStorage.getItem('workriver.session'))).toBe(true)
+    // once: the token stored, waited for above.
     const tokenD = await page.evaluate(() => localStorage.getItem('workriver.session'))
-    expect(tokenD).toBeTruthy()
 
     const p2 = await context.newPage()
     await p2.goto(`http://127.0.0.1:${plainPort}/`)
-    expect(await p2.evaluate(() => Object.keys(localStorage))).toEqual([])
+    await expect.poll(() => p2.evaluate(() => Object.keys(localStorage))).toEqual([])
 
     // The second daemon's page knows no session: it signs in with its own.
     await p2.goto(`${e.origin}/`)
     await expect(p2).toHaveURL(`${e.origin}/sign-in`)
     await signIn(p2, e)
     await expect(p2.locator('[data-level="one"] [data-project]').first()).toBeVisible()
+    await expect.poll(() => p2.evaluate(() => !!localStorage.getItem('workriver.session'))).toBe(true)
+    // once: the token stored, waited for above.
     const tokenE = await p2.evaluate(() => localStorage.getItem('workriver.session'))
-    expect(tokenE).toBeTruthy()
     expect(tokenE !== tokenD).toBe(true)
 
     // The first is still signed in with its own.
@@ -88,7 +90,7 @@ test('a refused token goes to the one sign-in path', async ({ page, d }) => {
   })
   await page.reload({ waitUntil: 'commit' })
   await expect(page).toHaveURL(`${d.origin}/sign-in`)
-  expect(await page.evaluate(() => localStorage.getItem('workriver.session'))).toBeNull()
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('workriver.session') === null)).toBe(true)
 })
 
 // Navigate only once the page has stored the session.
@@ -98,7 +100,7 @@ test('fixture_waits_for_stored_session', async ({ page, d }) => {
   await signIn(page, d)
   await signIn(page, d, { path: '/?perf=1' })
   expect(posts).toBe(1)
-  expect(await page.evaluate(() => localStorage.getItem('workriver.session') !== null)).toBe(true)
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('workriver.session') !== null)).toBe(true)
   expect(new URL(page.url()).search).toBe('?perf=1')
   await page.goto(`${d.origin}/`)
   await expect(page.locator('[data-project="harbor"]')).toBeVisible()
@@ -138,6 +140,7 @@ test('failed_browser_run_keeps_no_secrets', async ({ page }) => {
   const token = 'a'.repeat(64)
   const hash = '$argon2id$example'
   await page.goto('data:text/html,<input type="password">')
+  // once: what the act itself gave.
   const exposed = await page.evaluate(value => {
     const input = document.querySelector('input')!
     input.value = value

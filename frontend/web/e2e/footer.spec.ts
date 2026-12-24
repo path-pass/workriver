@@ -137,10 +137,13 @@ for (const lang of Object.keys(LANGS) as (keyof typeof LANGS)[]) {
       for (const [i, n] of [1, 12].entries()) {
         const text = t[kind][i]!
         await say(KINDS[kind](n), text)
+        // once: the boxes at one instant.
         const { narrow, ...said } = await both()
         expect(said, text).toEqual(quiet)
+        // once: the boxes at one instant.
         expect(await words(page), text).toEqual(RULE)
         await narrow()
+        // once: the boxes at one instant.
         expect(await words(page), text).toEqual(RULE)
 
         // Whole for a screen reader; on focus and on hover for everybody.
@@ -161,7 +164,9 @@ for (const lang of Object.keys(LANGS) as (keyof typeof LANGS)[]) {
     for (const kind of Object.keys(KINDS) as (keyof typeof KINDS)[]) {
       const text = t[kind][1]!.replace('12', '1234')
       await say(KINDS[kind](1234), text)
+      // once: the boxes at one instant.
       expect(await words(page), text).toEqual(RULE)
+      // once: as above.
       const { label: _, ...edges } = await drawn(page)
       expect(edges, text).toEqual({ height: quiet.height, machines: quiet.machines, settings: quiet.settings })
     }
@@ -185,6 +190,7 @@ for (const lang of Object.keys(LANGS) as (keyof typeof LANGS)[]) {
     await say({}, null)
     await page.mouse.up()
     await expect(page.locator('[data-footer] [aria-current="page"]')).toHaveCount(1)
+    // once: what the page recorded.
     expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toEqual(['/machines'])
   })
 }
