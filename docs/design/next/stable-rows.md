@@ -1,6 +1,6 @@
 # next: rows that do not move
 
-Status: a proposal, revised after its first review; nothing built. Its rules go into
+Status: a proposal, revised after two reviews; nothing built. Its rules go into
 [page.md](page.md) (5.3, 6.2, 10, 11) before the branch is merged, and this file is removed.
 
 ## 1. In one page
@@ -83,16 +83,20 @@ Always these four, 113 px at the default width (today 97 to 191):
 1. **Name**: mark, name, role, start number, "copy id" on hover. As today.
 2. **State**: the state's words in their colour, cut with "…".
 3. **What to know**, left to right:
-   - **"not done"**, orange, while the user's last act on this line was refused, or its stop or close ended
-     without effect. Not for "that turn has ended": what was wanted holds. It goes with the next act.
+   - **How the user's last act on this line ended**, when it did not do what was asked; it goes with the next act:
+     - **"not done"**, orange: the act was refused, or the stop or close ended without effect.
+     - **"turn 7 ended"**, in the plain ink: the turn the user asked to stop had ended by itself. This is no
+       failure, and it names the turn that was asked for, so the turn now running, which the line above shows
+       as working, is never taken for stopped.
    - **"may be stuck"**, orange, as today past 30 s.
-   - One more fact in its colour, cut with "…", and "+N" for the others. In this order: a stop or close not
-     delivered because the agent cannot be reached (orange, with its words); held at an unconfirmed message;
-     the machine cut off; the harness cannot be used; its file is older; leftovers; another stop or close; the
+   - One more fact in its colour, cut with "…"; "+N" for the others stands at the end of line 2. In this
+     order: a stop or close not delivered because the agent cannot be reached (orange, with its words); held at
+     an unconfirmed message; the machine cut off; the harness cannot be used; its file is older; leftovers; another stop or close; the
      note; blind.
    - At the right end, in its own place, "N waiting", which opens the waiting list as today.
 
-   The first two are never cut and never counted in "+N"; the third gives way.
+   The first two are never cut and never counted in "+N"; the third gives way. Drawn at their longest ("turn 127
+   ended", "may be stuck", "12 waiting") they fit in the three languages, at the default width and at 700 px.
 4. **The acts** (3.2).
 
 ### 3.2 The acts (R2)
@@ -102,7 +106,7 @@ offer it. When each is offered does not change (page.md 5.3, 10).
 
 - "End its processes" and "End these processes" become **"End processes"**: both open the output, where the
   processes are ended. Japanese "もう一度起動" becomes "再起動". So the four fit on one line at the default
-  width in all three languages. Where they do not (en and ja in a narrow window) they take two lines on
+  width in all three languages. Where they do not (en, and ja in Chromium, in a narrow window) they take two lines on
   **every** line of the list (141 px): the height never depends on the state.
 - All four are always laid out. One not offered is not drawn and takes no focus and no click.
 
@@ -110,13 +114,21 @@ offer it. When each is offered does not change (page.md 5.3, 10).
 
 - **On the line**: hover or focus on the name shows every fact whole, in today's hint. It can be pointed at,
   stays until the pointer or the focus leaves, and Escape closes it.
-- **The state block**, at the head of the output that a click or Enter on the name opens: every fact whole,
-  the held message as a link. Four lines high always; more scrolls inside. It takes the focus, scrolls by the
-  arrow keys, and Escape returns the focus to the name.
+- **The state block**, at the head of the output that a click or Enter on the name opens. Its height is always
+  the same, and it has two parts:
+  - **One line for the link to the held message, in its own place**, empty while there is none.
+  - **Three lines for every fact, whole**, which scroll by themselves. Whatever grows or wraps there cannot
+    move the link. This part takes the focus, scrolls by the arrow keys, and Escape returns the focus to the
+    name.
+- **The link keeps the message it was drawn with** (R3). A press takes that message's id and opens that message,
+  never another. When the agent is held at another message, or no longer held, the link stays as it is, the
+  facts below say what holds now, and "redraw" comes at the right end of the line, in its own place: the user
+  brings in the new target, or the empty line. Opening another agent's output draws it anew.
 - **For a screen reader** the line's text is whole, only its drawing is cut, and the name is described by it.
-  One quiet live region for the list says, with the agent's name, a "not done" with its reason and a "may be
-  stuck" when they appear, wherever the focus is; and, for the agent whose output is open, its whole
-  text when a fact changes. Not when only a counted time moves on.
+  One quiet live region for the list says, with the agent's name, a "not done" with its reason, a "turn 7
+  ended" and a "may be stuck" when they appear, wherever the focus is and whether or not an output is open;
+  and, for the agent whose output is open, its whole text when a fact changes. Not when only a counted time
+  moves on.
 
 What changes for the user: the link to the held message moves into the state block, one click further.
 Inside a sentence it has no fixed place, since the words before it change.
@@ -150,11 +162,16 @@ one the user saw, is said here. It holds for every act of an agent's line.
    context menu, the window or the button losing the focus. So no later click finds an old target.
 5. **An activation with no press before it** (a screen reader, a voice command) takes what the line shows at
    that moment, and goes the same way.
-6. **A target that has expired is refused in place, never passed on.** A stop and a close name their start
-   and turn, and the service refuses them, as today. "Start again" names none in its request: if the line's
-   start is no longer the recorded one, the page refuses it itself. Between that check and the service one
-   gap stays: a start made elsewhere in that moment; closing it would need the start number in the request, a
-   change of the API that this design does not ask for.
+6. **What the record guarantees is not the same for every act:**
+   - **Stop turn and Close are bound to the target the press took.** The request names its start (a stop its
+     turn too), and the service refuses one that has expired, as today. Neither ever reaches a newer start or
+     turn.
+   - **"Start again" asks to start this agent**, whichever start came last. Its request names none. The page
+     stops only a press it **knows** to be stale: if the line shows another start than the recorded one, or no
+     longer offers the act, no request is sent and the line says so ("not done", with the reason).
+     **The limit**: a start made elsewhere that the page has not yet received is not known to it, so the request
+     is sent, and what comes of it is the service's answer. That window begins at the page's last update, not at
+     the press.
 
 Close asks first: its dialog is opened with the recorded target and names it, as today. "End processes" only
 opens the output of the recorded line. An open "⋯" menu keeps following its button, as the user decided. The
@@ -174,13 +191,22 @@ tests of the hold stay as cases of these six rules (7).
 | The connection and refusals, whole | Three lines of room, scrolls inside, takes the focus |
 | Load | Fixed room, a line for a failed reading included. Its "try again" has a place in the head row |
 | Harnesses | "Add harness" in the head row; one line per harness, long cells cut and whole in a hint on hover and focus. An expired sign-in of a harness not in the table is said in the first part. The rows are those of the opening (R3) until the user adds or removes one |
-| Processes | Head row with "read again", "pick all" and "end N", each in its place; "try again" of a failed read is "read again". Then the list: agents, leftovers, sweeps, the sentence |
+| Processes | Head row with "read again", "pick all", "end N" and the redraw control, each in its place; "try again" of a failed read is "read again". Then the list: agents, leftovers, sweeps, the sentence |
 | Output files | Last; no controls |
 
-- **The list of processes changes only by the user's act.** While "read again" runs, the list stays and its
-  boxes, "pick all" and "end N" are disabled until the answer is drawn. **This changes a rule of page.md
-  6.2**: when the connection comes back, the load is read again by itself, the processes are not; their part
-  says that the machine is back and to read again.
+- **The processes are read as today**: when the card opens, by "read again", and by themselves when the
+  connection comes back (page.md 6.2 does not change). What is settled here is how an answer is drawn:
+  - **While a reading runs, or after it failed**, the rows stay; their boxes, "pick all" and "end N" are
+    disabled. An old selection stays visible and cannot be used until it is confirmed.
+  - **The answer of the reading at reconnection updates the rows in place, by the process's identity**: its
+    pid and its start time together, never the pid alone. A process found again is confirmed: its box and
+    its selection hold again. One that is gone, or whose pid now belongs to another process, keeps its row,
+    marked "gone"; its selection is taken off and it cannot be selected.
+  - **New processes, or another order, wait** behind "list changed (2): redraw", in its own place in the head
+    row; the number counts the processes that would come or go. "Pick all" and "end N" count only confirmed
+    rows that are drawn.
+  - "Read again" is the user's own act: its answer draws the list anew. So does the first answer of a card that
+    had no list yet.
 - The page keeps its cards while it is open (R3): a machine added elsewhere is told by the same control, in
   the row of "+ machine".
 - **The whole text**: hover or focus on the card's name shows its head's line whole; opening the card shows
@@ -214,16 +240,37 @@ which is awaited before anything is judged.
 the same box to half a pixel; no control stands where another stood; the scroll positions of the page and of
 the regions inside it are the same. A control may go, its place empty.
 
-**The act.** With the pointer on the control:
+**When the change comes.** With the pointer on the control:
 
 | The change comes | Then | Expected |
 |---|---|---|
-| After the aim, before the press | press and release | The same point still hits the same control, the same element; the act is done once on what the line shows at the press, or, its place empty, nothing is |
-| After the press, before the release | release | Done once on the recorded target, or refused in place; never on a newer start or turn |
-| After the press | slide off, release; or cancel; or lose the focus | Nothing is done, and the next click does not carry the old target |
-| The same by Space and Enter, and an activation with no press | | The same |
+| After the aim, before the press | press and release | The same point hits the same control, the same element; the outcome is on what the line shows at the press, or, its place empty, nothing |
+| After the press, before the release | release | The outcome is on the recorded target |
+| After the press | slide off and release; or cancel; or lose the focus | A cancel, below |
 
-What was done is read from the requests the page sent, not from the page.
+The same by Space and Enter. An activation with no press before it has no moment to put a change into: its case
+only checks that it takes the target of that moment.
+
+**What came of it is judged by the kind of outcome.** The requests alone do not tell: a refusal by the page and a
+click that was lost both send none.
+
+| Outcome | What is checked |
+|---|---|
+| **Sent** | One request, with the recorded target; and, where the service must refuse it, its answer and what the line then says |
+| **Refused by the page** | No request, **and** the reason is seen on the line and said by the live region |
+| **A dialog or a place opened** | The agent and start the dialog names, or the agent or message that was opened; for a dialog, then the request after confirming, as in "sent" |
+| **A cancel** | No request, no dialog, nothing opened; and the next activation has the right target |
+
+"Start again" is tested to the extent of section 4: a start the page has received stops the press; for one it has not
+received the test expects the request, and what the line says after the service's answer.
+
+**Cases the table must have**, besides one per place:
+- The state block's link: the facts beside it grow and wrap; message A gives way to message B before
+  the press, and during it. The link does not move, A opens, and B only after "redraw".
+- A stop whose turn has ended, with no output open and "may be stuck" on the same line: "turn 7 ended" is seen
+  uncut, is said, is not in "+N", and the running turn is not shown as stopped.
+- The processes at reconnection: one found again, one gone, one pid with another start time, one new; a
+  selection from before is unusable until the answer, and "end N" then names only the confirmed ones.
 
 **Counter-examples**, which the test must turn red on: a control's element replaced by another in the same
 box; a list scrolled by the product by some pixels.
@@ -258,7 +305,8 @@ Each gets its own short design and its own question to the user when its turn co
   press*: the button moves away and the click is lost. "Take back" is exposed in the same way, and moves
   sideways too when the words before it change.
 - **An agent's output** follows its end as well, with the same two risks, and moves by hundreds of pixels at
-  once while an agent writes. The state block above it is covered; the processes and what follows are not.
+  once while an agent writes. The state block above it, with its link, is
+  covered; the processes and what follows are not.
 - **The flow** is laid out anew when a task or a dependency is added. A node can leave the pointer before or
   during a press, and another node can stand there: the click opens the wrong task, or nothing. To weigh
   then: the user starts a new layout.
@@ -269,8 +317,8 @@ Estimates, with tests:
 
 | Slice | Files | Lines changed |
 |---|---|---|
-| 1. The rule's test; the agents list, its state block, the press | `agents/AgentLine.tsx`, `acts.tsx`, `View.tsx`, `line.ts`, `output/Output.tsx`; `useKept` moved out of `attention/Needs.tsx`; three dictionaries; `e2e/` | about 700 |
-| 2. The machine cards | `machines/Machines.tsx`, `Card.tsx`, `Load.tsx`, `Processes.tsx` | about 250 |
+| 1. The rule's test; the agents list, its state block, the press | `agents/AgentLine.tsx`, `acts.tsx`, `View.tsx`, `line.ts`, `output/Output.tsx`; `useKept` moved out of `attention/Needs.tsx`; three dictionaries; `e2e/` | about 750 |
+| 2. The machine cards | `machines/Machines.tsx`, `Card.tsx`, `Load.tsx`, `Processes.tsx` | about 300 |
 | 3. The connection bar | `app/Connection.tsx`, `App.tsx` | about 60 |
 
 Tests that change: `e2e/agents.spec.ts` and `e2e/menus.spec.ts` (what a line shows; the cases of the hold
