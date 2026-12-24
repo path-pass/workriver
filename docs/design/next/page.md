@@ -1495,6 +1495,16 @@ Every user row of [permissions.md](permissions.md) and every input of
 [inputs.md](inputs.md). "States": the words of section 9 apply (an input: a delivery's
 seven, a receipt's three), or the answer comes back at once and a refusal shows in place.
 
+**What the user is acting on holds still.** A menu "⋯" (an intent's, a to-do's, a machine's,
+a file's: `ui/ActionMenu`) keeps the items it opened with until it closes, whatever is read
+meanwhile; its place follows its button. One thing of an item is live: it is disabled while a
+write is on its way. While any press that began on a button of an agent's
+line is down, that line alone stays as it was drawn at the first of them: the agent as read, the
+clock's words, every button and link, a write's own answer. A press ends with its own release or
+cancel; a context menu or another window ends them all. A click acts on what the line shows when
+it comes. So the act pressed is the act done, on the target the user saw; one no longer allowed is
+sent all the same and refused in place.
+
 | Row | Action | Where | Asks | States |
 |---|---|---|---|---|
 | W1 | Add a project | Left, level one, "＋" on the project list's head. The manager starts on the machine that serves the page (`this` in `GET /api/machines`). The form offers the manager the harnesses registered there and the teamlead those registered on any active machine. If none is registered here, the dialog names the machine and disables Add. When a later read no longer offers a pick, the form shows and sends the first harness registered here with the model cleared (the manager, 2026-12-23). | — | In place |

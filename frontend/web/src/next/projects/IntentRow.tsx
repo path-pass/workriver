@@ -9,7 +9,7 @@ import { Ellipsis, Monitor } from 'lucide-react'
 import { visible } from '@/content/visible'
 import { cn } from '@/lib/utils'
 import { contentLang } from '@/i18n'
-import { Popover, PopoverContent, PopoverTrigger } from '@/ui/primitives/popover'
+import { ActionItem, ActionMenu } from '@/ui/ActionMenu'
 import { useAct } from '../api/act'
 import * as calls from '../api/calls'
 import type { IntentLine, Machine, Size } from '../api/wire'
@@ -128,34 +128,26 @@ export function SizeMark({ size }: { size: Size | null }) {
 
 /**
  * What the picked row opens to: its teamlead, its state's own action, its menu. Its read
- * failed: the frame with "try again", and no action that its state would decide. W13 from the
- * state line and from the menu is one action, one at a time.
+ * failed: the frame with "try again", and no action that its state would decide, but a menu
+ * open by then and what was chosen in it stay. W13 from the state line and from the menu is one
+ * action, one at a time.
  */
 function PickedLines({ intent, machines, here, button, line }: { line: (action?: ReactNode) => ReactNode; button?: Act; here: string; intent: IntentLine; machines: Machine[] }) {
   const { t } = useProjectsText()
   const live = useLive(`picked:${intent.id}`, ['work', 'agents'], life => pickedIntent(intent.id, life))
   const [act, setAct] = useState<Act | null>(null)
-  const [menu, setMenu] = useState(false)
   const again = useAct()
-  if (live.error !== undefined && live.data === undefined) {
-    return (
-      <div className="px-2 pb-1.5">
-        {line()}
-        <FailedRead error={live.error} retry={live.retry} dark />
-      </div>
-    )
-  }
+  const failed = live.error !== undefined && live.data === undefined
   const lead = live.data
-  const { acts } = intent
+  const acts = failed ? [] : intent.acts
   const own = button && acts.includes(button) ? button : null
   const run = (a: Act) => {
-    setMenu(false)
     if (a !== 'start_again') return setAct(a)
     // W13 asks nothing: in place, one at a time.
     void again.run(() => calls.startTeamAgain(intent.id))
   }
   return (
-    <div className="flex flex-col gap-1 px-2 pb-1.5">
+    <div className={cn('px-2 pb-1.5', !failed && 'flex flex-col gap-1')}>
       {line(own && (
         <button type="button" className={cn(RAIL_ACT, 'flex-none text-[11px]')} data-act={own} disabled={own === 'start_again' && again.busy} onClick={() => run(own)}>
           {t(`acts.${own}`)}
@@ -172,23 +164,27 @@ function PickedLines({ intent, machines, here, button, line }: { line: (action?:
             <span className="text-rail-ink-2">· {t('teamlead')}</span>
           </button>
         )}
-        {acts.length > 0 && (
-          <Popover open={menu} onOpenChange={setMenu}>
-            <PopoverTrigger asChild>
-              <button type="button" aria-label={t('intentMenu', { name: `i${intent.no}` })} className="ml-auto flex h-5 w-6 items-center justify-center rounded-[5px] text-rail-ink-2 hover:bg-rail-2 hover:text-rail-ink">
-                <Ellipsis aria-hidden size={14} />
-              </button>
-            </PopoverTrigger>
-            <PopoverContent align="start" className="flex w-48 flex-col p-1">
-              {acts.map(a => (
-                <button key={a} type="button" disabled={a === 'start_again' && again.busy} className="rounded-sm px-2 py-1.5 text-left text-sm hover:bg-sunken disabled:opacity-50" onClick={() => run(a)}>
-                  {t(`acts.${a}`)}
-                </button>
-              ))}
-            </PopoverContent>
-          </Popover>
-        )}
+        <ActionMenu
+          busy={again.busy}
+          align="start"
+          className="w-48"
+          trigger={
+            <button type="button" aria-label={t('intentMenu', { name: `i${intent.no}` })} className="ml-auto flex h-5 w-6 items-center justify-center rounded-[5px] text-rail-ink-2 hover:bg-rail-2 hover:text-rail-ink">
+              <Ellipsis aria-hidden size={14} />
+            </button>
+          }
+          items={
+            acts.length > 0
+              ? acts.map(a => (
+                  <ActionItem key={a} writes={a === 'start_again'} onAct={() => run(a)}>
+                    {t(`acts.${a}`)}
+                  </ActionItem>
+                ))
+              : null
+          }
+        />
       </div>
+      {failed && <FailedRead error={live.error} retry={live.retry} dark />}
       {again.error !== null && <RefusalLine error={again.error} dark />}
       {act && <IntentAct here={here} act={act} intent={intent} machines={machines} onClose={() => setAct(null)} />}
     </div>

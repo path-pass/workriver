@@ -9,7 +9,7 @@ import { ChevronDown, ChevronRight, Ellipsis, GripVertical, Plus } from 'lucide-
 import { contentLang } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { Button } from '@/ui/primitives/button'
-import { Popover, PopoverContent, PopoverTrigger } from '@/ui/primitives/popover'
+import { ActionItem, ActionMenu } from '@/ui/ActionMenu'
 import { useAct } from '../api/act'
 import * as calls from '../api/calls'
 import { notRead } from '../api/client'
@@ -144,7 +144,6 @@ export function Todos({ project }: { project: string }) {
 function TodoRow({ todo, by, note }: { todo: Todo; by: ReturnType<typeof addedBy>; note: React.ReactNode }) {
   const { t, date } = useProjectsText()
   const [editing, setEditing] = useState(false)
-  const [menu, setMenu] = useState(false)
   // Start and archive are one row's writes, one at a time; the refusal shows in the row.
   const w = useAct()
   if (editing) return <TodoForm project={todo.project} todo={todo} onDone={() => setEditing(false)} />
@@ -188,36 +187,24 @@ function TodoRow({ todo, by, note }: { todo: Todo; by: ReturnType<typeof addedBy
       >
         {t('todos.start')}
       </Button>
-      <Popover open={menu} onOpenChange={setMenu}>
-        <PopoverTrigger asChild>
+      <ActionMenu
+        busy={w.busy}
+        align="end"
+        className="w-40"
+        trigger={
           <button type="button" aria-label={t('todos.menu', { title: visible(todo.title) })} className="flex h-6 w-6 flex-none items-center justify-center rounded-[5px] text-ink-2 hover:bg-sunken hover:text-ink">
             <Ellipsis aria-hidden size={14} />
           </button>
-        </PopoverTrigger>
-        <PopoverContent align="end" className="flex w-40 flex-col p-1">
-          <button
-            type="button"
-            className="rounded-sm px-2 py-1.5 text-left text-sm hover:bg-sunken"
-            onClick={() => {
-              setMenu(false)
-              setEditing(true)
-            }}
-          >
-            {t('todos.edit')}
-          </button>
-          <button
-            type="button"
-            disabled={w.busy}
-            className="rounded-sm px-2 py-1.5 text-left text-sm hover:bg-sunken disabled:opacity-50"
-            onClick={() => {
-              setMenu(false)
-              void w.run(() => calls.archiveTodo(todo.id))
-            }}
-          >
-            {t('todos.archive')}
-          </button>
-        </PopoverContent>
-      </Popover>
+        }
+        items={
+          <>
+            <ActionItem onAct={() => setEditing(true)}>{t('todos.edit')}</ActionItem>
+            <ActionItem writes onAct={() => void w.run(() => calls.archiveTodo(todo.id))}>
+              {t('todos.archive')}
+            </ActionItem>
+          </>
+        }
+      />
     </div>
   )
 }

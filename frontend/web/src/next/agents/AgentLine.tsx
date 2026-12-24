@@ -3,12 +3,14 @@
 // stops and closes, its previous run's leftovers, a worker's sentence, a blind worker's task).
 // On hover or focus its facts; "copy id". A click shows its output beside the list.
 import { visible } from '@/content/visible'
-import { useEffect, useReducer } from 'react'
+import { useEffect, useReducer, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import { cn } from '@/lib/utils'
 import { hasText } from '@/i18n/next'
 import { CopyButton } from '@/ui/CopyButton'
 import { Tip } from '@/ui/Tip'
 import { Who } from '@/agents/Mark'
+import { useAct } from '../api/act'
+import * as calls from '../api/calls'
 import type { Agent, Machine, TaskRow } from '../api/wire'
 import { PICKED, TONE } from '../app/roles'
 import { useMinute } from '../lib/clock'
@@ -34,6 +36,8 @@ export interface LineProps {
 export function AgentLine({ agent: a, machines, intentNo, tasks, nameOf, picked, onPick, onWaiting, onMessage }: LineProps) {
   const { t, lang, when } = useAgentsText()
   const since = useSince()
+  const { held: pressed, press } = useHeldWhilePressed()
+  const w = useAct()
   const l = line(a, nameOf, machines)
   const fact = unusable(a)
   const h = held(a)
@@ -49,8 +53,14 @@ export function AgentLine({ agent: a, machines, intentNo, tasks, nameOf, picked,
     a.runs_model ? t('facts.runs', { model: visible(a.runs_model), version: visible(a.runs_version ?? '') }) : t('facts.notReported'),
     t('facts.since', { since: when(a.state_since_ms) }),
   ].filter(Boolean)
-  return (
-    <li className={cn('group relative border-b border-line px-4 py-2.5', picked && PICKED)} data-agent={a.id} data-row={a.situation.row}>
+  const shown = (
+    <li
+      className={cn('group relative border-b border-line px-4 py-2.5', picked && PICKED)}
+      data-agent={a.id}
+      data-row={a.situation.row}
+      onPointerDown={e => e.button === 0 && press(e.pointerId, e, shown)}
+      onKeyDown={e => e.key === ' ' && press(e.key, e, shown)}
+    >
       <div className="flex min-w-0 items-center gap-2">
         <Who name={a.name} live={a.state === 'working'} />
         <Tip text={<span className="whitespace-pre-line">{facts.join('\n')}</span>}>
@@ -116,9 +126,18 @@ export function AgentLine({ agent: a, machines, intentNo, tasks, nameOf, picked,
           {blindTask?.state === 'delivered' ? t('blind.delivered') : t('blind.madeFor', { task: blindTask ? `i${intentNo}#${blindTask.no}` : a.blind })}
         </p>
       )}
-      <LineActs agent={a} acts={l.acts} onPick={onPick} />
+      <LineActs
+        agent={a}
+        busy={w.busy}
+        error={w.error}
+        acts={l.acts}
+        onStop={() => void w.run(() => calls.stopTurn(a.id, { generation: a.generation, turn: a.turn }))}
+        onStartAgain={() => void w.run<unknown>(() => (a.role === 'manager' ? calls.startManagerAgain(a.project) : calls.startTeamAgain(a.intent!)))}
+        onPick={onPick}
+      />
     </li>
   )
+  return pressed ?? shown
 }
 
 /** A stop's or a close's words (section 9): its reason's when it ended with one. */
@@ -131,6 +150,40 @@ function OrderWords({ order }: { order: Parameters<typeof orderWords>[0] }) {
       {t(key as never)}
     </span>
   )
+}
+
+/**
+ * The line as it was drawn when it was pressed (page.md 10), while any press that began on a
+ * button of it is down: nothing moves from under the pointer, and a click acts on what was seen.
+ */
+function useHeldWhilePressed() {
+  // What is down: a pointer by its id, or Space (which acts when it is let go).
+  const down = useRef(new Set<unknown>()).current
+  const [held, setHeld] = useState<ReactElement | null>(null)
+  useEffect(() => {
+    if (!held) return
+    const end = (e: Event) => {
+      const by = e.type === 'keyup' ? (e as KeyboardEvent).key : (e as PointerEvent).pointerId
+      // A context menu or another window takes every release; the focus moving within the page none.
+      if (e.type === 'contextmenu' || (e.type === 'blur' && !(e.target instanceof Node))) down.clear()
+      else down.delete(by)
+      // The click comes with the release, in the same task: after it.
+      setTimeout(() => down.size === 0 && setHeld(null))
+    }
+    const ends = ['pointerup', 'pointercancel', 'keyup', 'contextmenu', 'blur']
+    for (const x of ends) window.addEventListener(x, end, true)
+    return () => {
+      for (const x of ends) window.removeEventListener(x, end, true)
+    }
+  }, [held])
+  const press = (by: unknown, e: SyntheticEvent, shown: ReactElement) => {
+    const button = (e.target as Element).closest('button')
+    // A dialog's buttons are not the line's, though their events come through it.
+    if (!button || !e.currentTarget.contains(button)) return
+    down.add(by)
+    setHeld(h => h ?? shown)
+  }
+  return { held, press }
 }
 
 /** Whether a message begun at `since` has stayed unconfirmed past 30 s: one timeout set for that moment, no poll. */
