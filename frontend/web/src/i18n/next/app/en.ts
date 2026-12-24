@@ -25,6 +25,8 @@ const en = {
   delegateToStart: 'This intent is a draft: delegate it to a machine to start it.',
   delegate: 'Delegate…',
   machines: 'Machines',
+  showAgentNotices: 'Show workriver messages to agents',
+  agentNoticesHidden: 'workriver messages to agents hidden',
   projectChannel: 'project channel',
   intentChannel: 'intent channel',
   noChannel: 'A draft has no channel yet: its conversation starts once it is delegated.',

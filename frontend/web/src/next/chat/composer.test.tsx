@@ -340,6 +340,17 @@ describe('the input box', () => {
     expect(sent[0]!.text).toBe('<@agent:w3> should look at i99, not worker-3')
   })
 
+  it.each([
+    ['project', { project: 'p' }, 'manager', ['']],
+    ['intent', place, 'teamlead', ['', 'manager', 'agent:w3', 'agent:w4', 'agent:w5']],
+  ] as const)('lists the %s owner only as the default recipient', async (_, channel, owner, choices) => {
+    await draw(channel)
+    await type('@')
+    const items = [...document.querySelectorAll<HTMLButtonElement>('[data-picker] [data-pick]')]
+    expect(items[0].textContent).toBe(`to the ${owner}`)
+    expect(items.map(item => item.dataset.pick)).toEqual(choices)
+  })
+
   it('"@" as the first thing opens the picker (read again); a closed worker and a blind one outside its thread are greyed with why', async () => {
     await draw()
     await type('@')

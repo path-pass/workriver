@@ -2,6 +2,11 @@
 // a second choice on top, with no number on its label. The title line says whose conversation
 // it is; under it, the channel's list (chat/). "Needs you" is over every project
 // (attention/Needs.tsx), so it is reached with nothing picked too.
+import { useState } from 'react'
+import { remember } from '@/lib/storage'
+import { Switch } from '@/ui/primitives/switch'
+import { keptText } from './kept'
+import { ShowAgentNotices } from '../chat/Channel'
 import { visible } from '@/content/visible'
 import { cn } from '@/lib/utils'
 import { contentLang } from '@/i18n'
@@ -17,6 +22,8 @@ import { RowContext } from '../chat/Message'
 import { useOutboxes } from '../chat/outbox'
 import { Conversation as Talking, TaskThread, Thread, type Back, type Talk } from '../chat/Thread'
 import { Needs } from '../attention/Needs'
+
+const AGENT_NOTICES = 'workriver.next.agent-notices'
 
 /** The place whose conversation the right column shows: a project's channel, an intent's. */
 export interface Conversation {
@@ -68,6 +75,7 @@ export function Right({ address, conversation }: { address: Address; conversatio
  */
 function Picked({ address, conversation, message }: { address: Address; conversation: Conversation; message?: string }) {
   const { t } = useAppText()
+  const [notices, setNotices] = useState(() => keptText(AGENT_NOTICES) === 'show')
   const key = conversation.intent ? `intent:${conversation.intent}` : `project:${conversation.project}`
   const live = useLive(
     `title:${key}`,
@@ -104,18 +112,34 @@ function Picked({ address, conversation, message }: { address: Address; conversa
                 · {t('intentChannel')}
               </>
             )}
+            {channel && (
+              <label className="mt-1 flex w-fit cursor-pointer items-center gap-2">
+                <Switch
+                  size="sm"
+                  aria-label={t('showAgentNotices')}
+                  checked={notices}
+                  onCheckedChange={show => {
+                    setNotices(show)
+                    remember(AGENT_NOTICES, show ? 'show' : 'hide')
+                  }}
+                />
+                {t(notices ? 'showAgentNotices' : 'agentNoticesHidden')}
+              </label>
+            )}
           </>
         )}
       </div>
       {/* A jump (the address names a message) opens the list anew, around it. */}
       {channel ? (
-        <Shown
-          address={address}
-          conversation={conversation}
-          intentNo={d?.kind === 'intent' ? `i${d.intent.no}` : undefined}
-          open={d?.kind !== 'intent' || d.intent.state === 'delegated'}
-          message={message}
-        />
+        <ShowAgentNotices value={notices}>
+          <Shown
+            address={address}
+            conversation={conversation}
+            intentNo={d?.kind === 'intent' ? `i${d.intent.no}` : undefined}
+            open={d?.kind !== 'intent' || d.intent.state === 'delegated'}
+            message={message}
+          />
+        </ShowAgentNotices>
       ) : d === undefined && live.error === undefined ? (
         // The list's placeholder (page.md 11) while the intent's read waits.
         <Placeholder />

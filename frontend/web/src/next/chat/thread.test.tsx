@@ -12,10 +12,11 @@ import { Live, READ_EVERY_MS } from '../api/live'
 import type { Agent, ChatPage, Message, TaskDetail, TaskRow } from '../api/wire'
 import { LiveContext } from '../api/useLive'
 import { Outboxes, pendingId } from './outbox'
-import { TaskThread, Thread, type Talk } from './Thread'
+import { Seen } from './seen'
+import { Conversation, TaskThread, Thread, type Talk } from './Thread'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const got = vi.hoisted(() => ({ task: undefined as unknown, chat: [] as unknown[], rows: [] as Message[] }))
+const got = vi.hoisted(() => ({ task: undefined as unknown, chat: [] as unknown[], page: undefined as undefined | ((way: Way) => ChatPage), rows: [] as Message[] }))
 vi.mock('../api/calls', () => ({
   task: async () => {
     if (got.task instanceof Error) throw got.task
@@ -24,6 +25,7 @@ vi.mock('../api/calls', () => ({
   tasks: async () => [dep],
   chat: async (c: unknown, way: Way): Promise<ChatPage> => {
     got.chat.push(c)
+    if (got.page) return got.page(way)
     return { messages: got.rows.slice(Number(way.after ?? 0)), upto: String(got.rows.length) }
   },
   unread: async () => ({ items: [] }),
@@ -56,6 +58,7 @@ beforeEach(() => {
   document.body.append(host)
   root = createRoot(host)
   live = new Live({ hidden: () => false }, () => 0)
+  got.page = undefined
   got.chat.splice(0)
   got.rows.splice(0)
 })
@@ -74,6 +77,82 @@ const show = (n: React.ReactNode) =>
     ),
   )
 const flush = () => act(async () => await new Promise(r => setTimeout(r, 0)))
+
+describe('workriver messages to agents', () => {
+  const of = { project: 'p', intent: 'i1' }
+  const notice = (id: string, change: Partial<Message> = {}): Message => ({
+    id, project: 'p', place: { channel: { kind: 'intent', id: 'i1' }, root: null }, author: { kind: 'system' },
+    kind: 'system', text: id, long: false, record: null, recipient: 'agent:w', created_at: '2026-12-10T08:00:00Z',
+    pos: got.rows.length + 1, replies: 0, draft: null, attachments: [], ...change,
+  })
+  const drawn = () => [...host.querySelectorAll<HTMLElement>('[data-row]')].map(e => e.dataset.row)
+
+  it('uses the author and recipient alone, keeping work cards and watching the same unread messages', async () => {
+    const watch = vi.spyOn(Seen.prototype, 'watch')
+    const user = notice('user', { recipient: 'human' })
+    got.rows.push(
+      notice('direct'), notice('role', { recipient: 'teamlead' }), notice('manager', { recipient: 'manager' }),
+      user, notice('record', { recipient: null }), notice('mine', { author: { kind: 'user' }, kind: 'text' }),
+      notice('handoff', { author: { kind: 'agent', agent: 'w' }, recipient: 'manager', record: { kind: 'line', id: 'l' } }),
+    )
+    await show(<Conversation of={of} talk={talk()} />)
+    expect(drawn()).toEqual(['user', 'record', 'mine', 'handoff'])
+    expect(watch.mock.calls.map(c => c[2])).toEqual(['user'])
+    expect(got.rows).toHaveLength(7)
+  })
+
+  it('reveals only the link target and roots with replies in a channel', async () => {
+    got.rows.push(notice('other'), notice('target'), notice('root', { replies: 1 }))
+    await show(<Conversation of={of} at="target" talk={talk()} />)
+    expect(drawn()).toEqual(['target', 'root'])
+    expect(host.querySelector('[data-at]')?.getAttribute('data-message')).toBe('target')
+  })
+
+  it('keeps the open root and leaves out a notice among replies', async () => {
+    const place = { channel: { kind: 'intent' as const, id: 'i1' }, root: 'root' }
+    got.rows.push(notice('root', { replies: null }), notice('reply', { place }), notice('human', { place, recipient: 'human' }))
+    await show(<Thread of={of} root="root" back={{ go: () => {} }} talk={talk()} />)
+    expect(drawn()).toEqual(['root', 'human'])
+  })
+
+  it.each([false, true])('shows a hidden root when its first reply comes (another row on its page: %s)', async mixed => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      // The newest page ends just below the view once the older one has arrived.
+      const below = this.dataset.row === 'below' && host.querySelector('[data-row="shown"]')
+      return new DOMRect(0, below ? 240 : 0, 320, this.hasAttribute('data-row') ? 40 : 240)
+    })
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(240)
+    const hidden = notice('root', { pos: 2 })
+    const visible = notice('shown', { pos: 1, recipient: null })
+    const newest = mixed ? [hidden, notice('below', { pos: 3, recipient: null })] : [hidden]
+    got.rows.push(visible, ...newest)
+    got.page = way => way.before === 'older'
+      ? { messages: [visible], upto: '1' }
+      : way.after ? { messages: [], upto: '2' } : { messages: newest, older: 'older', upto: 'end' }
+    await show(<Conversation of={of} talk={talk()} />)
+    expect(drawn()).toEqual(mixed ? ['shown', 'below'] : ['shown'])
+    got.rows[1] = { ...hidden, replies: 1 }
+    await act(async () => {
+      live.notice({ kinds: ['chat'] })
+      await vi.advanceTimersByTimeAsync(READ_EVERY_MS)
+    })
+    expect(drawn()).toEqual(mixed ? ['shown', 'root', 'below'] : ['shown', 'root'])
+  })
+
+  it('reads beyond entirely hidden pages in both directions by the positions received', async () => {
+    const asked: Way[] = []
+    got.page = way => {
+      asked.push(way)
+      if (way.before === 'back') return { messages: [notice('older', { recipient: 'human' })], upto: 'a' }
+      if (way.after === 'next') return { messages: [notice('later', { recipient: null })], upto: 'z' }
+      return { messages: [notice('hidden')], older: 'back', newer: 'next', upto: 'unused' }
+    }
+    await show(<Conversation of={of} talk={talk()} />)
+    expect(drawn()).toEqual(['older', 'later'])
+    expect(asked).toEqual([{}, { before: 'back' }, { after: 'next' }])
+  })
+})
 
 describe('a thread', () => {
   it('shows a take-back after a written reply replaces its draft in place without a scroll or resize', async () => {

@@ -4,9 +4,9 @@
 import type { Message, Said, Word } from '../api/wire'
 
 /** Section 9's "Look" column. */
-export type Look = 'waiting' | 'ended' | 'progress' | 'effect' | 'failed' | 'unconfirmed' | 'taken'
+export type Look = 'waiting' | 'unreachable' | 'ended' | 'progress' | 'effect' | 'failed' | 'unconfirmed' | 'taken'
 
-export const LOOK: Record<Word, Look> = {
+const LOOK: Record<Word, Look> = {
   not_delivered: 'waiting',
   not_delivered_ended: 'ended',
   in_progress: 'progress',
@@ -14,6 +14,23 @@ export const LOOK: Record<Word, Look> = {
   did_not_take_effect: 'failed',
   cannot_be_confirmed: 'unconfirmed',
   taken_back: 'taken',
+}
+
+/**
+ * A waiting message keeps its hollow dot. Only an unavailable target changes its ink.
+ * A place in line or a normal start is ordinary waiting (page.md 9).
+ */
+export function look(s: Said): Look {
+  if (s.word !== 'not_delivered' || !s.beside) return LOOK[s.word]
+  const b = s.beside
+  switch (b.kind) {
+    case 'place':
+      return 'waiting'
+    case 'unusable':
+      return 'unreachable'
+    case 'agent':
+      return !b.started || b.state === 'lost' || b.state === 'stopped' || b.state === 'closed' ? 'unreachable' : 'waiting'
+  }
 }
 
 /** The reasons the dictionaries have words for (section 9); any other is shown as it came. */
