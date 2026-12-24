@@ -182,13 +182,18 @@ for (const tabs of [0, 2, 3])
     // Tabbing may put the next line's facts over stop. Observe the browser's hit
     // at release itself, so a tooltip opening or closing cannot race the check.
     const hit = await stop.evaluateHandle(button => {
-      const result = { reached: undefined as boolean | undefined }
-      window.addEventListener('pointerup', e => { result.reached = e.composedPath().includes(button) }, { capture: true, once: true })
+      const result = { reached: undefined as boolean | undefined, over: false }
+      window.addEventListener('pointerup', e => {
+        const r = button.getBoundingClientRect()
+        result.over = e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom
+        result.reached = e.composedPath().includes(button)
+      }, { capture: true, once: true })
       return result
     })
     await page.mouse.up()
     await expect(line.locator('[data-says]')).toContainText('turn 9')
-    const reached = await hit.evaluate(result => result.reached)
+    const { reached, over } = await hit.evaluate(result => result)
+    expect(over, 'the button is still under the pointer, covered or not').toBe(true)
     expect(reached).toBeDefined()
     if (reached) await expect.poll(() => sent.length).toBeGreaterThan(0)
     else expect(sent).toEqual([])
