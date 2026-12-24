@@ -16,7 +16,7 @@ fn reply(peer: &mut Peer) -> Message {
 }
 
 impl Rig {
-    fn opening(&self) -> Value {
+    pub(super) fn opening(&self) -> Value {
         json!({"machine":A,"command_table":self.table,"start":new_id(),"version":"test-3","acted":[],"remaining":[]})
     }
 
@@ -30,7 +30,7 @@ impl Rig {
         peer
     }
 
-    fn opened(&self, opening: &Value) -> Peer {
+    pub(super) fn opened(&self, opening: &Value) -> Peer {
         let mut peer = self.attempt(opening["machine"].as_str().unwrap(), opening);
         assert_eq!(reply(&mut peer), Message::text(r#""opened""#));
         peer

@@ -28,9 +28,11 @@ impl Remote {
         match order {
             MachineOrder::Start(_) | MachineOrder::Sweep(..) if self.root.join("redispatch").exists() => {
                 if !self.root.join("ordered").exists() {
-                    // Keep the first order in flight until the link can carry it.
+                    // Hold the first dispatch across a real cut and reopening.
                     fs::write(self.root.join("ordered"), "").unwrap();
-                    output::reached(&Fixture, &self.root, "connected\n");
+                    Fixture.until("machine reconnected", End::Event, || {
+                        (output::trace(&self.root).lines().filter(|line| *line == "connected").count() >= 2).then_some(())
+                    });
                 } else {
                     // Let the execution finish, then ask for its stored answer
                     // while the proxy still holds the first request.

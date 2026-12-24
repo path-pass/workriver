@@ -146,6 +146,9 @@ pub struct Consumer {
     failed_sweeps: HashMap<String, Instant>,
     /// A sweep was held back for its pause in this handling: a pass comes again.
     held_back: bool,
+    // An opening stays due through a failed read. At a lift, bound
+    // sidecars also need the deliveries withheld during the pause.
+    openings: HashMap<MachineId, bool>,
     lifts: u64,
 }
 
@@ -164,13 +167,16 @@ impl Consumer {
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        let ids = ag.b.read(|view| Ok::<_, Error>(ag.b.open(O, view, ag.me())?))?;
         let mut c = Consumer { machine, lifts: access::lifts(ag.b), ..Self::default() };
         let mut out = Handled::default();
         if access::older(ag.b).is_some() { return Ok((c, out)) }
         ag.resume_openings()?;
-        c.opened(ag, ids, now, &mut out);
-        c.pass(ag, &mut out);
+        for me in ag.connected_machines() {
+            let here = projects::Here { me };
+            let target = Agents { here: &here, ..*ag };
+            c.opened(&target, target.pass_agents()?, now, &mut out);
+        }
+        c.pass(ag, now, &mut out);
         Ok((c, out))
     }
 
@@ -252,6 +258,7 @@ impl Consumer {
         // first database read fails and a later pass must give the order.
         if let Event::LinkOpened { machine } = &event {
             self.asked.retain(|_, m| m != machine);
+            self.openings.insert(machine.clone(), false);
         }
         let pause = access::older(ag.b);
         if let Some(why) = &pause {
@@ -269,20 +276,6 @@ impl Consumer {
             out.failures.push(e.to_string());
             out.pass_again = true;
             return out;
-        } else if matches!(event, Event::Changed) {
-            let lifts = access::lifts(ag.b);
-            if self.lifts != lifts {
-                let Some(ids) = pass_agents(ag, &mut out) else { return out };
-                self.lifts = lifts;
-                for id in &ids {
-                    if let Some(b) = self.entry(id).bound.clone() {
-                        let r = self.batch(ag, id, &b, true, &mut out);
-                        self.failed(ag, id, r, &mut out);
-                    }
-                }
-                self.asked.clear();
-                self.opened(ag, ids, now, &mut out);
-            }
         }
         match event {
             Event::Connected { conn, agent, generation, hello } => {
@@ -301,14 +294,7 @@ impl Consumer {
                 let r = self.apply(ag, &agent, b.generation, &b.file, &frame);
                 self.failed(ag, &agent, r, &mut out);
             }
-            Event::LinkOpened { machine } => {
-                let here = projects::Here { me: machine };
-                let target = Agents { here: &here, ..*ag };
-                if let Some(ids) = pass_agents(&target, &mut out) {
-                    self.opened(&target, ids, now, &mut out);
-                    self.pass(ag, &mut out);
-                }
-            }
+            Event::LinkOpened { .. } | Event::Changed => self.pass(ag, now, &mut out),
             Event::LinkLost { conn } | Event::Disconnected { conn } => {
                 let lost = matches!(event, Event::LinkLost { .. });
                 let Some(agent) = self.conns.remove(&conn) else { return out };
@@ -336,7 +322,6 @@ impl Consumer {
                 }
                 self.retire(ag, &agent);
             }
-            Event::Changed => self.pass(ag, &mut out),
             Event::Look { agent } => {
                 let r = self.observe(ag, &agent, now, &mut out);
                 self.failed(ag, &agent, r, &mut out);
@@ -711,16 +696,38 @@ impl Consumer {
     /// then each agent's step, which orders the starts they claimed. The match over the reactions
     /// has no wildcard: a reaction added to the table does not compile until it is placed, in
     /// the pass or among those that run elsewhere.
-    fn pass<B>(&mut self, ag: &Agents<'_, B>, out: &mut Handled)
+    fn pass<B>(&mut self, ag: &Agents<'_, B>, now: Instant, out: &mut Handled)
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        let machines = ag.runtime.machines().map(|links| links.connected()).unwrap_or_else(|| vec![ag.me().clone()]);
+        let machines = ag.connected_machines();
+        let lifts = access::lifts(ag.b);
+        if self.lifts != lifts {
+            self.lifts = lifts;
+            self.asked.clear();
+            self.openings.extend(machines.iter().cloned().map(|id| (id, true)));
+        }
         let mut open = HashSet::new();
         let mut complete = true;
         for me in machines {
             let here = projects::Here { me };
             let target = Agents { here: &here, ..*ag };
+            if let Some(&lifting) = self.openings.get(target.me()) {
+                let Some(ids) = pass_agents(&target, out) else {
+                    complete = false;
+                    continue;
+                };
+                self.openings.remove(target.me());
+                if lifting {
+                    for id in &ids {
+                        if let Some(b) = self.entry(id).bound.clone() {
+                            let r = self.batch(&target, id, &b, true, out);
+                            self.failed(&target, id, r, out);
+                        }
+                    }
+                }
+                self.opened(&target, ids, now, out);
+            }
             if let Some(ids) = self.pass_on(&target, out) { open.extend(ids) } else { complete = false }
         }
         if complete {
@@ -822,7 +829,7 @@ impl Consumer {
             return Ok(());
         }
         let Some(a) = self.read(ag, id)? else { return Ok(()) };
-        if ag.runtime.machines().is_none() && a.machine.as_ref() != Some(ag.me()) { return Ok(()) }
+        if !ag.handles(&a) { return Ok(()) }
         let g = a.generation;
         if a.state == AgentState::Starting && self.entry(id).child.is_some_and(|c| c.generation == g) {
             // Its child runs: its `hello`, or its exit, comes as an event.
@@ -988,7 +995,7 @@ impl Consumer {
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let current = |c: &mut Self| -> Result<Option<Agent>, Error> {
-            Ok(c.read(ag, id)?.filter(|a| a.generation == g && !a.accounted()))
+            Ok(c.read(ag, id)?.filter(|a| a.generation == g && !a.accounted() && ag.handles(a)))
         };
         let due = matches!(report, Report::Deadline { .. });
         let deferred = matches!(report, Report::KillDeferred { .. });
@@ -1535,6 +1542,16 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// The closes of `a`'s present generation, read now.
     fn closes_now(&self, a: &Agent) -> Result<Closes, Error> {
         Ok(self.b.read(|view| closes(self.b, view, a))?)
+    }
+
+    // A link checks the machine before admitting a report. The
+    // single-machine runtime can only report its own starts.
+    fn handles(&self, a: &Agent) -> bool {
+        self.runtime.machines().is_some() || a.machine.as_ref() == Some(self.me())
+    }
+
+    fn connected_machines(&self) -> Vec<MachineId> {
+        self.runtime.machines().map(|links| links.connected()).unwrap_or_else(|| vec![self.me().clone()])
     }
 
     /// The agents a pass goes over: this machine's agents whose close is not accounted for.

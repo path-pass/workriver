@@ -117,9 +117,12 @@ impl Kept {
         let h = &self.head;
         let m = projects::machine(p.b, v, &self.machine)?.filter(|m| m.state == projects::MachineState::Active)
             .ok_or(Stop::Identity("unknown or removed machine"))?;
-        if m.command_table.ok_or(Stop::Wait)? != h.table { return Err(Stop::Identity("wrong command table")) }
         let a = agents::agent(p.b, v, &self.agent)?.filter(|a| a.machine.as_ref() == Some(&self.machine))
             .ok_or(Stop::Identity("agent does not belong to this machine"))?;
+        if m.command_table.ok_or(Stop::Wait)? != h.table { return Err(Stop::Identity("wrong command table")) }
+        // A restart ends tokens for new requests. It does not cancel
+        // commands this machine kept for an earlier start (services.md 7).
+        if h.generation > a.generation { return Err(Stop::Identity("unknown agent start")) }
         let (last, mark, answer) = projects::last_command(p.b, v, &self.machine)?;
         let seq = h.seq;
         if seq < last { return Err(Stop::Late(format!("command {seq} is older than {last}"))) }

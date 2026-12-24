@@ -140,6 +140,11 @@ pub fn read_the_right_machine_binding() {
     let mut here = bind(&c,&server,a,&ta,&new_id(),json!([]));
     let connect = || bind(&c,&server,b,&tb,&start,json!([]));
     let mut there = connect();
+    // Install the running worker after both first-opening observations.
+    let queue = c.node.as_ref().unwrap().handle();
+    let conn = Conn(u64::MAX);
+    queue.put(Event::Disconnected { conn });
+    c.until("openings handled", End::Event, || (queue.ends_waiting(conn) == 0).then_some(()));
     let user = c.user_token();
     let ask = |m:&str,part:&str| Case::request(c.port,"GET",&format!("/api/machines/{m}/{part}"), &user,None);
     let load = |m:&str| ask(m,"load");
@@ -163,6 +168,9 @@ pub fn read_the_right_machine_binding() {
     answer(&c,a,&ta,&right["request"],sample(99));
     answer(&c,b,&tb,&left["request"],sample(99));
     there = connect();
+    let observe = down(&c,"look at the existing worker",End::Input,&mut there);
+    assert_eq!(observe["Order"]["Observe"]["agent"],json!(worker.id));
+    assert_eq!(observe["Order"]["Observe"]["generation"],worker.generation);
     assert_eq!(Case::response(two).1["refused"]["code"],"machine.cut_off");
     let next = load(b);
     let current = read(&c,&mut there);

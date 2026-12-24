@@ -405,7 +405,7 @@ pub fn data_service(args: &[String]) -> i32 {
         let c = Case::build(opened, data, port, None, false, false);
         let u = c.users.as_ref().unwrap();
         let prepare = || publish_marker(root.join("prepared"), u.manager.as_str()).unwrap();
-        if !redispatch {
+        {
             prepare();
             // The machine receives the opening answer after LinkOpened
             // was queued. The binding alone is visible before that enqueue.
@@ -429,9 +429,10 @@ pub fn data_service(args: &[String]) -> i32 {
             workriver::projects::start_manager_again(c.b(), &u.user, &u.project, |_| Ok(true)).unwrap();
         }
         if redispatch {
-            // The proxy starts listening only once the first order is held.
+            // No dispatch precedes the first opening. Replace that link
+            // while the first order is held on the way to the machine.
             c.until("first order", End::Event, || root.join("ordered").exists().then_some(()));
-            prepare();
+            bound.hang_up_all();
         }
         loop { std::thread::park(); }
     }
@@ -1549,6 +1550,118 @@ fn sweep_report(first: Refusal) {
     assert_eq!(receipt(), sweep);
     assert!(send(node::A, &table).starts_with("HTTP/1.1 200"));
     assert_eq!(receipt().report, Some(report.as_close()));
+}
+
+/// Work recorded before the always-on service's first connection. No
+/// further write or caller is needed for that service to get both orders.
+pub fn first_opening() {
+    use workriver_unit::new_id;
+    let (c,server) = api();
+    let users = c.users.as_ref().unwrap();
+    workriver::projects::start_manager_again(c.b(), &users.user, &users.project, |_| Ok(true)).unwrap();
+    let sweep = user_sweep(&c);
+    c.settle();
+    assert_eq!(c.agent(&users.manager).generation,1);
+    assert_eq!(c.state(&users.manager),AgentState::Closed);
+    let mut ws = bind(&c,&server,node::A,&new_id(),&new_id(),json!([]));
+    let mut orders = Vec::new();
+    for _ in 0..2 {
+        let frame = down(&c,"first work",End::Event,&mut ws);
+        if let Some(start) = frame["Order"]["Start"].as_object() {
+            assert_eq!(start["agent"],json!(users.manager));
+            assert_eq!(start["generation"],2);
+            orders.push("start");
+        } else {
+            assert_eq!(frame["Selected"]["order"]["Sweep"][0],json!(workriver::inputs::order(&sweep.id)));
+            orders.push("sweep");
+        }
+    }
+    orders.sort();
+    assert_eq!(orders,["start","sweep"]);
+}
+
+/// A local connection number is only unique within one opening.
+pub fn two_links_one_cut() {
+    use workriver_unit::new_id;
+    use agents::reads::{Answer, Ask, Machines};
+    let (c,server) = api();
+    let (a,b) = (node::A,node::B);
+    let (ta,tb,start) = (new_id(),new_id(),new_id());
+    let users = c.users.as_ref().unwrap();
+    let worker = c.n.put_agent(Role::Worker,&users.project,Some(&c.names.intent),&node::mid(b),&node::world::model("codex",None));
+    let mut here = bind(&c,&server,a,&ta,&new_id(),json!([]));
+    let mut away = bind(&c,&server,b,&tb,&start,json!([]));
+    let issue = |id: &AgentId,generation| c.b().write(|u| access::issue(c.b(),u,&Bound::Sidecar {agent:id.clone(),generation})).unwrap();
+    let local = c.n.put_agent(Role::Worker,&users.project,Some(&c.names.intent),&node::mid(a),&node::world::model("codex",None));
+    let one = issue(&local.id,local.generation);
+    let two = issue(&worker.id,worker.generation);
+    let launch = agents::ActionId::launch(&local.id,local.generation);
+    let wrong = agents::Swept { action:launch,of:Some((worker.id.clone(),worker.generation)),
+        outcome:vec![],incomplete:vec![],superseded:false,failed:Some("wrong target".into()) };
+    assert!(post(&c,"outcome",b,&tb,json!({"Sweep":wrong})).starts_with("HTTP/1.1 401"));
+    let socket = c.data.join("api.sock");
+    let check = |machine:&str,token:&str| {
+        let mut s = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+        s.set_read_timeout(Some(BOUND)).unwrap();
+        write!(s,"POST /api/v1/sidecar HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: 0\r\nx-workriver-machine: {machine}\r\nx-workriver-connection: 1\r\nAuthorization: Bearer {token}\r\n\r\n").unwrap();
+        let mut answer = String::new();
+        s.read_to_string(&mut answer).unwrap();
+        answer.split_whitespace().nth(1).unwrap().parse::<u16>().unwrap()
+    };
+    assert_eq!(check(a,two.expose()),401);
+    assert_eq!(check(b,one.expose()),401);
+    assert_eq!(check(a,one.expose()),200);
+    let (reached,recv) = std::sync::mpsc::channel();
+    let (resume,wait) = std::sync::mpsc::channel();
+    let wait = Mutex::new(Some(wait));
+    assert!(server.gates.checked.set(Arc::new(move |_| {
+        if let Some(wait) = wait.lock().unwrap().take() {
+            reached.send(()).unwrap();
+            wait.recv_timeout(BOUND).unwrap();
+        }
+    })).is_ok());
+    std::thread::scope(|scope| {
+        let pending = scope.spawn(|| check(b,two.expose()));
+        recv.recv_timeout(BOUND).unwrap();
+        away = bind(&c,&server,b,&tb,&start,json!([]));
+        resume.send(()).unwrap();
+        assert_eq!(pending.join().unwrap(),503);
+        assert_eq!(check(b,two.expose()),200);
+        assert_eq!(check(a,one.expose()),503);
+    });
+    let seen = |boot:String| agents::Seen { boot, procs:vec![],dirs:vec![],incomplete:vec![],owners:vec![] };
+    let send = |machine:&str,table:&str,request:&serde_json::Value,boot:&str| {
+        let r = post(&c,"processes",machine,table,json!({"request":request,"result":{"Ok":{"Processes":seen(boot.into())}}}));
+        assert!(r.starts_with("HTTP/1.1 200"));
+    };
+    let read = |machine:&str| match server.ask(&node::mid(machine),Ask::Processes) {
+        Ok(Answer::Processes(s)) => Some(s.boot),
+        Err(_) => None,
+        _ => panic!("wrong kind of answer"),
+    };
+    let request = |ws:&mut MachineSocket| loop {
+        let frame = down(&c,"processes",End::Input,ws);
+        if let Some(id) = frame["Processes"]["request"].as_str() { break json!(id) }
+    };
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| read(a));
+        let ra = request(&mut here);
+        let second = scope.spawn(|| read(b));
+        let rb = request(&mut away);
+        assert_ne!(ra,rb);
+        send(b,&tb,&ra,"wrong machine");
+        away = bind(&c,&server,b,&tb,&start,json!([]));
+        assert_eq!(second.join().unwrap(),None);
+        let again = scope.spawn(|| read(b));
+        let next = request(&mut away);
+        assert_ne!(rb,next);
+        send(b,&tb,&rb,"late");
+        send(b,&tb,&next,"new");
+        send(b,&tb,&next,"duplicate");
+        assert_eq!(again.join().unwrap().as_deref(),Some("new"));
+        send(a,&ta,&ra,"first");
+        assert_eq!(first.join().unwrap().as_deref(),Some("first"));
+    });
 }
 
 pub fn processes_other_table() {

@@ -211,7 +211,10 @@ impl Node {
     /// directory of its own for what the test keeps.
     pub fn over(dir: TempDir, me: MachineId, parts: workriver::node::Parts) -> Node {
         let (posts, merge_posts) = posts(parts.b, parts.chat);
-        Node { writers: None, dir, b: parts.b, data: parts.data.to_path_buf(), me, facts: Box::leak(Box::default()), access: parts.facts, others: parts.work.others, chat: parts.chat, posts, merge_posts }
+        // Build the initial world before its services start. The live
+        // entry and consumer keep using parts.work with its real links.
+        let others = Box::leak(Box::new(WorkFacts { runtime: None, b: parts.b, chat: parts.chat, data: parts.data }));
+        Node { writers: None, dir, b: parts.b, data: parts.data.to_path_buf(), me, facts: Box::leak(Box::default()), access: parts.facts, others, chat: parts.chat, posts, merge_posts }
     }
 
     /// This machine as `here`.

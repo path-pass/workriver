@@ -15,7 +15,8 @@ impl Remote {
         let dir = TempDir::new().unwrap();
         let exe = dir.path().join("remote");
         fs::copy(EXE, &exe).unwrap();
-        let fx = Fx::with(|w,_,_| {
+        let fx = Fx::with(|w,_,worker| {
+            w.n.ask(&worker.0.id, 1);
             let detected = workriver::dev::seed::harnesses(&[], &exe).unwrap();
             workriver::agents::record_harnesses(w.n.b, &mid(B), &detected.into_iter().filter(|h|h.harness=="codex").collect::<Vec<_>>()).unwrap();
         });
@@ -118,14 +119,7 @@ fn delegate_to_second() {
     let i = made(&manager(&["intent","add",fx.w.project.as_str(),"--title","Search","--text","Fix search"]),"intent ");
     manager(&["intent","delegate",&i,"--machine",B]);
     let intent = || ok(get(s.port,&format!("/api/intents/{i}"),&user));
-    let until = Instant::now()+workriver::agents::sidecars::Bounds::default().launch+Duration::from_secs(3);
-    let id = loop {
-        let row = intent();
-        assert!(row["team"]["fail_reason"].is_null(),"{}",row["team"]["fail_reason"]);
-        if let Some(id) = row["team"]["lead"].as_str() { break id.to_owned() }
-        assert!(Instant::now()<until,"no team");
-        std::thread::sleep(Duration::from_millis(100));
-    };
+    let id = lead_id(&s,&user,&i);
     let project = projects::project_dir(&remote.data,&fx.w.project);
     let (pb,token) = remote.launch(&s,&user,&id,&project);
     assert_ne!(pa,pb);
@@ -166,4 +160,252 @@ fn delegate_to_second() {
         let n:i64 = db.query_row("SELECT count(*) FROM command WHERE agent_id=?1 AND generation=1 AND outcome IS NOT NULL",[who],|r|r.get(0)).unwrap();
         assert!(n>0);
     }
+}
+
+fn lead_id(s:&Serve,user:&str,i:&str) -> String {
+    let until = Instant::now()+workriver::agents::sidecars::Bounds::default().launch+Duration::from_secs(3);
+    loop {
+        let row = ok(get(s.port,&format!("/api/intents/{i}"),user));
+        assert!(row["team"]["fail_reason"].is_null(),"{}",row["team"]["fail_reason"]);
+        if let Some(id) = row["team"]["lead"].as_str() { break id.to_owned() }
+        assert!(Instant::now()<until,"no team");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn delegate(s:&Serve,user:&str,project:&str) -> (String,String) {
+    let draft = ok(post(s.port,&format!("/api/projects/{project}/intents"),user,&json!({"title":"B","goal":"fix"})));
+    let i = draft["intent"]["id"].as_str().unwrap().to_owned();
+    ok(post(s.port,&format!("/api/intents/{i}/delegate"),user,&json!({"machine":B})));
+    let id = lead_id(s,user,&i);
+    (i,id)
+}
+
+#[test]
+fn other_project_stays_private() {
+    let (mut remote,fx) = Remote::new();
+    let (fx,s,user) = serve_fx(fx);
+    remote.connect(&s);
+    let pa = machine_port(&fx,&s);
+    let p = ok(post(s.port,"/api/projects",&user,&json!({"title":"remote","manager":{"harness":"codex"},"lead":{"harness":"codex"}})));
+    let project = p["project"]["id"].as_str().unwrap();
+    let (i,id) = delegate(&s,&user,project);
+    let dir = projects::project_dir(&remote.data,&workriver::ids::ProjectId::parse(project).unwrap());
+    let (pb,token) = remote.launch(&s,&user,&id,&dir);
+    let post_one = |intent:&str,text:&str| {
+        let r = ok(crate::post_files(s.port,&user,&json!({"place":format!("intent:{intent}"),"text":text}),&[("private.txt",b"private file")]));
+        r["message"]["id"].as_str().unwrap().to_owned()
+    };
+    let local = post_one(fx.team.intent.as_str(),"local only");
+    let other = post_one(&i,"second only");
+    let file = &rows_of(&fx,&local)[0].0;
+    let (approval,card) = the_request(&fx);
+    let refused = |port,who:&str,path:&str| {
+        let r = get(port,path,who);
+        assert!(matches!(r.status,401|403|404),"{path} on {port} returned {}",r.status);
+        for secret in ["private file","local only","second only","private.txt",who] { assert!(!r.body.contains(secret),"{path}"); }
+    };
+    for (path,via) in [
+        (format!("/api/messages/{local}"),true),
+        (format!("/api/chat?place=intent:{}",fx.team.intent),true),
+        (format!("/api/tasks/{}",fx.implement),true),
+        (format!("/api/messages/{card}"),true),
+        (format!("/api/attachments/{file}"),false),
+        (format!("/api/approvals/{approval}"),false),
+        (format!("/api/agents/{}/waiting",fx.worker_id),false),
+    ] {
+        assert_eq!(get(s.port,&path,&user).status,200,"{path}");
+        if via { assert_eq!(get(pa,&path,&fx.teamlead).status,200,"{path}"); }
+        for port in [s.port,pb,pa] { refused(port,&token,&path); }
+    }
+    let path = format!("/api/messages/{other}");
+    assert!(ok(get(pb,&path,&token)).to_string().contains("second only"));
+    refused(pa,&token,&path);
+    for port in [s.port,pa] { refused(port,&fx.manager,&path); }
+    refused(pb,&fx.manager,&format!("/api/messages/{local}"));
+    let batch = format!("/api/messages?ids={other},{local},{card}");
+    for port in [s.port,pb] {
+        let r = get(port,&batch,&token);
+        assert!(!r.body.contains("local only") && !r.body.contains(&card));
+        if r.status == 200 { assert_eq!(r.json()["items"].as_array().unwrap().len(),1); }
+        else { assert_eq!(r.status,403); }
+    }
+
+    let lead = |args:&[&str]| run(&mut agent(pb,&token,args),0);
+    let task = made(&lead(&["task","add",&i,"--kind","implement","--title","private work","--text","private work"]),"task ");
+    let review = made(&lead(&["task","add",&i,"--kind","review","--reviews",&task,"--blind","--title","Check","--text","read me"]),"task ");
+    let who = made(&lead(&["task","assign",&review,"--new","reader","--harness","codex"]),&format!("task {review} assigned to agent "));
+    let (_,reader) = remote.launch(&s,&user,&who,&dir);
+    lead(&["task","note",&review,"--text","private note"]);
+    let root:String = store(&fx).query_row("SELECT thread_root FROM task WHERE id=?1",[&review],|r|r.get(0)).unwrap();
+    ok(post(s.port,"/api/chat/post",&user,&json!({"place":format!("intent:{i}"),"root":root,"text":"for the reviewer"})));
+    for port in [s.port,pb] {
+        let mine = ok(get(port,&format!("/api/tasks/{review}"),&reader)).to_string();
+        assert!(mine.contains("read me") && !mine.contains("private note") && !mine.contains("private work"));
+        let thread = ok(get(port,&format!("/api/chat?place=intent:{i}&root={root}"),&reader)).to_string();
+        assert!(thread.contains("for the reviewer") && !thread.contains("second only"));
+        refused(port,&reader,&path);
+        refused(port,&reader,&format!("/api/tasks/{task}"));
+        refused(port,&reader,&format!("/api/messages/{local}"));
+    }
+}
+
+use std::os::unix::net::{UnixListener,UnixStream};
+use std::sync::mpsc::{channel,Receiver};
+use std::net::Shutdown;
+
+/// Only B goes through this socket. The test can keep its process answer
+/// in flight or cut just its WebSocket, leaving both services running.
+struct Link {
+    path: PathBuf,
+    stop: std::sync::mpsc::Sender<()>,
+    bound: Receiver<UnixStream>,
+    answers: Receiver<std::sync::mpsc::Sender<()>>,
+    gate: std::sync::Arc<std::sync::Mutex<()>>,
+}
+
+impl Link {
+    fn new(remote:&Remote,s:&Serve) -> Self {
+        use std::io::{BufRead,BufReader};
+        let path = remote.data.join("link.sock");
+        configure(&remote.data,&json!({"machine_id":B,"machine_name":"second","page_port":0,"socket":path}));
+        let listener = UnixListener::bind(&path).unwrap();
+        let socket = s.data.join("api.sock");
+        let (links,bound) = channel();
+        let (hold,answers) = channel();
+        let gate = std::sync::Arc::new(std::sync::Mutex::new(()));
+        let latch = gate.clone();
+        let (stop,stopped) = channel();
+        std::thread::spawn(move || {
+            for client in listener.incoming() {
+                if stopped.try_recv().is_ok() { break }
+                let Ok(client) = client else { break };
+                let (socket,links,hold,latch) = (socket.clone(),links.clone(),hold.clone(),latch.clone());
+                std::thread::spawn(move || -> std::io::Result<()> {
+                    let mut input = BufReader::new(client);
+                    let mut line = String::new();
+                    if input.read_line(&mut line)? == 0 { return Ok(()) }
+                    let opening = line.starts_with("GET /api/v1/machine ");
+                    if opening {
+                        drop(latch.lock().unwrap());
+                        if links.send(input.get_ref().try_clone()?).is_err() { return Ok(()) }
+                    } else if line.starts_with("POST /api/v1/processes ") {
+                        let (send,wait) = channel();
+                        if hold.send(send).is_ok() { let _ = wait.recv(); }
+                    }
+                    let mut data = UnixStream::connect(socket)?;
+                    data.write_all(line.as_bytes())?;
+                    let mut back = input.get_ref().try_clone()?;
+                    let mut reply = data.try_clone()?;
+                    std::thread::spawn(move || {
+                        let _ = std::io::copy(&mut reply,&mut back);
+                        let _ = back.shutdown(Shutdown::Both);
+                    });
+                    let _ = std::io::copy(&mut input,&mut data);
+                    let _ = data.shutdown(Shutdown::Write);
+                    Ok(())
+                });
+            }
+        });
+        Self {path,stop,bound,answers,gate}
+    }
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        // Dropping the listener needs to wake accept, too.
+        let _ = self.stop.send(());
+        let _ = UnixStream::connect(&self.path);
+    }
+}
+
+fn until(what:&str,mut fact:impl FnMut()->bool) {
+    let by = Instant::now()+workriver::link::SILENCE;
+    while !fact() {
+        assert!(Instant::now()<by,"{what}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn two_links_one_cut() {
+    let (mut remote,fx) = Remote::new();
+    let (fx,mut s,user) = serve_fx(fx);
+    let link = Link::new(&remote,&s);
+    remote.connect(&s);
+    let by = workriver::link::SILENCE;
+    let first = link.bound.recv_timeout(by).unwrap();
+    let pa = machine_port(&fx,&s);
+    let (i,id) = delegate(&s,&user,fx.w.project.as_str());
+    let dir = projects::project_dir(&remote.data,&fx.w.project);
+    let (pb,token) = remote.launch(&s,&user,&id,&dir);
+    let local = fx.team.intent.as_str();
+    let add = |port,who:&str,intent:&str,title:&str,code| run(&mut agent(port,who,
+        &["task","add",intent,"--kind","research","--title",title,"--text","search"]),code);
+    let port = s.port;
+    let manager = &fx.teamlead;
+    let (a,b) = std::thread::scope(|scope| {
+        let a = scope.spawn(|| add(pa,manager,local,"first on A",0));
+        let b = add(pb,&token,&i,"first on B",0);
+        (made(&a.join().unwrap(),"task "),made(&b,"task "))
+    });
+    assert_ne!(a,b);
+    assert!(kept(pa,manager,&["1"],0).contains(&a));
+    assert!(kept(pb,&token,&["1"],0).contains(&b));
+    assert_eq!(task_row(&s,&user,&a)["title"],"first on A");
+    assert_eq!(task_row(&s,&user,&b)["title"],"first on B");
+    let read = send_request(port,"GET",&format!("/api/machines/{B}/processes"),&[("Authorization",&format!("Bearer {user}"))],None);
+    let held = link.answers.recv_timeout(by).unwrap();
+    // A can start a real worker, answer a request, write, close and sweep
+    // while B's answer to an earlier request has not arrived.
+    ok(get(port,&format!("/api/machines/{A}/processes"),&user));
+    let worker = made(&run(&mut agent(pa,manager,&["agent","start",local,"helper","--harness","codex","--dir",fx.data.to_str().unwrap()]),0),"agent ");
+    settled(&s,&user,&AgentId::parse(&worker).unwrap(),0);
+    let (approval,_) = the_request(&fx);
+    ok(post(port,&format!("/api/approvals/{approval}/answer"),&user,&json!({"option":"accept"})));
+    add(pa,manager,local,"while held",0);
+    ok(post(port,&format!("/api/agents/{worker}/close"),&user,&json!({"generation":1})));
+    until("worker closed",|| agent_row(&s,&user,&worker)["state"]=="closed");
+    let sweep = ok(post(port,&format!("/api/machines/{A}/sweep"),&user,&json!({"processes":[entry_json(&worker,999999)]})));
+    let sid = sweep["sweep"]["id"].as_str().unwrap();
+    until("A's sweep",|| !ok(get(port,&format!("/api/inputs/{sid}"),&user))["input"]["sweep"]["report"].is_null());
+    let block = link.gate.lock().unwrap();
+    first.shutdown(Shutdown::Both).unwrap();
+    let mut raw = Vec::new();
+    (&read).read_to_end(&mut raw).unwrap();
+    assert_ne!(parse(&raw).status,200);
+    assert!(add(pb,&token,&i,"while cut",4).contains("number 2"));
+    add(pa,manager,local,"A still up",0);
+    drop(block);
+    assert_eq!(s.stdout.recv_timeout(by).unwrap(),format!("bound {B}"));
+    let _same = link.bound.recv_timeout(by).unwrap();
+    drop(held);
+    let db = workriver::store::rusqlite::Connection::open(remote.data.join("agents/machine.sqlite")).unwrap();
+    let recorded = |seq:i64| db.query_row("SELECT outcome IS NOT NULL FROM command WHERE seq=?1",[seq],|r|r.get::<_,bool>(0)).unwrap();
+    until("B's saved command",|| recorded(2));
+    let list = |port,who:&str,intent:&str| run(&mut agent(port,who,&["task","list",intent]),0);
+    assert_eq!(list(pb,&token,&i).matches("while cut").count(),1);
+    assert_eq!(agent_row(&s,&user,&id)["generation"],1);
+    assert_eq!(list(pa,manager,local).matches("first on A").count(),1);
+
+    // A machine restart replaces its own launches. A data restart
+    // reconnects the two services with the same agents and command tables.
+    remote.cut();
+    until("B offline",|| ok(get(port,"/api/machines",&user))["items"].as_array().unwrap().iter().any(|m|m["id"]==B && m["connected"]==false));
+    remote.connect(&s);
+    let next = settled(&s,&user,&AgentId::parse(&id).unwrap(),1);
+    let launch:Value = serde_json::from_slice(&fs::read(remote.data.join("agents").join(&id).join("launch.json")).unwrap()).unwrap();
+    assert_eq!(launch["generation"],2);
+    let pb = launch["port"].as_u64().unwrap() as u16;
+    assert_eq!(get(pb,"/api/brief",&token).status,401);
+    assert_eq!(list(pb,&next,&i).matches("first on B").count(),1);
+    assert_eq!(list(pa,manager,local).matches("A still up").count(),1);
+    s.pair.child.kill().unwrap();
+    s.pair.child.wait().unwrap();
+    assert!(add(pb,&next,&i,"data down B",4).contains("number 3"));
+    assert!(add(pa,manager,local,"data down A",4).contains("number 5"));
+    s.pair.child = Serve::command(&fx.data).stdout(std::process::Stdio::null()).spawn().unwrap();
+    until("both machines reconnected",|| recorded(3) && commands(&fx).query_row("SELECT outcome IS NOT NULL FROM command WHERE seq=5",[],|r|r.get::<_,bool>(0)).unwrap());
+    assert_eq!(list(pb,&next,&i).matches("data down B").count(),1);
+    assert_eq!(list(pa,manager,local).matches("data down A").count(),1);
 }

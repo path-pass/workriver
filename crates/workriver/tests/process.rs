@@ -6117,6 +6117,8 @@ const CASES: &[(&str, fn())] = &[
     ("link_processes_confirmation_lost", || link::processes_retry(200)),
     ("read_the_right_machine_refused_body", || link::processes_retry(413)),
     ("link_replaced_during_check", link::replaced_during_check),
+    ("link_first_opening", link::first_opening),
+    ("link_two_links_one_cut", link::two_links_one_cut),
     ("link_removed_machine", link::removed_machine),
     ("link_different_command_table", link::different_command_table),
     ("link_hello_uses_the_token", link::hello_uses_the_token),

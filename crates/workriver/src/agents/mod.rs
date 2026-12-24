@@ -1153,7 +1153,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     fn close_if_stopped(&self, unit: &mut B::Unit<'_>, id: &AgentId) -> Result<(), Error> {
         let view = B::view(unit);
         let a = self.row(view, id)?;
-        if a.state != AgentState::Closed && a.machine.as_ref() == Some(self.me()) && self.team_stopped(view, &a)? && !closes(self.b, view, &a)?.closed() {
+        if a.state != AgentState::Closed && self.team_stopped(view, &a)? && !closes(self.b, view, &a)?.closed() {
             self.write_local(unit, &a, a.generation, Order::Close, Sender::System)?;
         }
         Ok(())

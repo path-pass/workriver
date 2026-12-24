@@ -240,12 +240,12 @@ impl Server {
     }
 
     pub fn bound(&self, id: &MachineId) -> Option<Arc<Opening>> {
-        self.bound.lock().unwrap().get(id).map(|b| b.opening.clone())
+        self.bound.lock().unwrap().get(id).filter(|b| b.end.is_some()).map(|b| b.opening.clone())
     }
 
     /// One snapshot per answer.
     pub(crate) fn connected(&self) -> std::collections::HashSet<MachineId> {
-        self.bound.lock().unwrap().keys().cloned().collect()
+        self.bound.lock().unwrap().iter().filter(|(_, b)| b.end.is_some()).map(|(id, _)| id.clone()).collect()
     }
 
     pub fn refused(&self, id: &MachineId) -> Option<Refusal> {
@@ -479,8 +479,9 @@ impl Server {
         let conn = Conn(self.next.fetch_add(1, Ordering::Relaxed));
         #[cfg(feature = "stand-in")]
         let checked = self.gates.checked.get().cloned();
+        let original = opening.clone();
         let check = tokio::task::spawn_blocking(move || {
-            let c = caller(parts, &opening, &token)?;
+            let c = caller(parts, &original, &token)?;
             #[cfg(feature = "stand-in")]
             if let Some(tap) = checked { tap(conn) }
             Ok(c)
@@ -491,7 +492,7 @@ impl Server {
             _ => return S::SERVICE_UNAVAILABLE,
         };
         let mut all = self.bound.lock().unwrap();
-        let Some(bound) = all.get_mut(&id) else { return S::SERVICE_UNAVAILABLE };
+        let Some(bound) = all.get_mut(&id).filter(|b| b.end.is_some() && Arc::ptr_eq(&b.opening, &opening)) else { return S::SERVICE_UNAVAILABLE };
         if bound.sidecars.contains_key(&local) || bound.sidecars.len() >= crate::http::MOST_CONNECTIONS {
             return S::SERVICE_UNAVAILABLE;
         }
@@ -547,7 +548,13 @@ impl Server {
 
     fn end_if_current(&self, id: &MachineId, tx: &mpsc::Sender<(Down, Option<OwnedSemaphorePermit>)>) {
         let mut all = self.bound.lock().unwrap();
-        if let Some(b) = all.get_mut(id).filter(|b| b.down.same_channel(tx)) { b.end.take(); }
+        // Stop offering this link immediately. Leave its guard to
+        // record the disconnect in opening order, outside this read.
+        if let Some(b) = all.get_mut(id).filter(|b| b.down.same_channel(tx))
+            && b.end.take().is_some() {
+            drop(all);
+            self.changed();
+        }
     }
 
     fn send(&self, to: Conn, frame: Option<FromDaemon>) -> bool {
@@ -778,6 +785,7 @@ async fn output(State(server): State<Arc<Server>>, headers: HeaderMap, request: 
         let Some(m) = machine.filter(|m| m.state == projects::MachineState::Active) else {
             return Ok((S::UNAUTHORIZED, "unknown or removed machine").into_response())
         };
+        if agent.is_some() && !owned[0] { return Ok((S::UNAUTHORIZED, "not this machine's agent").into_response()) }
         let Some(known) = m.command_table else {
             return Ok((S::SERVICE_UNAVAILABLE, "machine not registered yet").into_response())
         };
@@ -800,7 +808,6 @@ async fn output(State(server): State<Arc<Server>>, headers: HeaderMap, request: 
         let (Some(agent), Some(generation @ 1..)) = (agent,generation) else {
             return Ok((S::BAD_REQUEST, "expected an agent and its start number").into_response())
         };
-        if !owned[0] { return Ok((S::UNAUTHORIZED, "not this machine's agent").into_response()) }
         if file.as_deref().is_some_and(|f| !valid(f)) {
             let reason = "invalid output file identity";
             parts.output.stop(&agent, None, generation, reason.into());
@@ -852,20 +859,44 @@ async fn outcome(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Js
         Outcome::Start { agent, generation, .. } => Some((agent.clone(), *generation)),
         _ => None,
     };
+    // A result cannot name one machine's action and another's target.
+    // A failed sweep can precede the machine reading its target at all.
+    let mut close = None;
     let owner = match &answer {
         Outcome::Start { agent, .. } | Outcome::End { agent, .. } => Some(agent.clone()),
-        Outcome::Sweep(s) => match s.of.as_ref().map(|(a,_)| a.clone()).or_else(|| s.action.launch_of().map(|(a,_)| a)) {
-            Some(agent) => Some(agent),
-            None => return S::UNAUTHORIZED.into_response(),
-        },
+        Outcome::Sweep(s) => {
+            if let Some(launch) = s.action.launch_of() {
+                if s.of.as_ref().is_some_and(|target| target != &launch) {
+                    return S::UNAUTHORIZED.into_response()
+                }
+                Some(launch.0)
+            } else if let Some(thing) = crate::delivery::thing_of(&s.action.0)
+                && s.action.0 == crate::delivery::close_id(&thing) {
+                close = Some((thing, s.of.clone()));
+                None
+            } else {
+                return S::UNAUTHORIZED.into_response()
+            }
+        }
         Outcome::Selected { .. } => None,
     };
     let checked = tokio::task::spawn_blocking(move || {
         access::reaching(parts.b, |unit| {
-            if let Some(agent) = &owner
-                && let Some(row) = crate::agents::agent(parts.b, Sqlite::view(unit), agent)?
-                && row.machine.as_ref() != Some(&id) {
-                return Ok(None)
+            let view = Sqlite::view(unit);
+            let owner = if let Some((thing, target)) = &close {
+                let Some(d) = parts.deliveries.delivery(view, thing)? else { return Ok(None) };
+                if d.kind != crate::delivery::Kind::Close
+                    || target.as_ref().is_some_and(|(a,g)| a != &d.agent || Some(*g) != d.generation) {
+                    return Ok(None)
+                }
+                Some(d.agent)
+            } else { owner.clone() };
+            if let Some(agent) = &owner {
+                match crate::agents::agent(parts.b, view, agent)? {
+                    Some(a) if a.machine.as_ref() == Some(&id) => {}
+                    None if acted.is_some() => {} // M1's proof of older data, below.
+                    _ => return Ok(None),
+                }
             }
             if !projects::machine(parts.b, Sqlite::view(unit), &id)?.is_some_and(|m|
                 m.state == projects::MachineState::Active && m.command_table.as_ref() == Some(&table))

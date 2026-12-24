@@ -193,7 +193,9 @@ fn parse_failures_and_user_only_operations_never_enter_a_business_unit() {
 #[test]
 fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scope() {
     use access::{Role, Section, Who};
-    let r = Rig::new();
+    let r = Rig::unbound();
+    let _peer = r.opened(&r.opening());
+    r.w.installed(&["codex"]);
     let w = &r.w;
     let p = &w.project;
     let m = &w.manager.id;

@@ -3165,6 +3165,34 @@ fn pause_binds_a_running_harness_and_gives_what_is_owed_only_at_the_lift() {
 }
 
 #[test]
+fn two_links_one_cut_lifting_the_pause_gives_both_links_their_own_work() {
+    let t = up();
+    manager_up(&t);
+    let x = t.x();
+    t.cut(&x);
+    let m = t.post(t.lead(), &x, "owed");
+    pause_on_b(&t);
+    t.connect(&x);
+    t.run();
+    let bound = t.consumer.borrow().bound(&x).unwrap();
+    assert_eq!(t.state(&m).0, State::Waiting);
+    // Model the data service on C. The entire running team belongs to A.
+    let w = &t.k.w;
+    t.m.two_links.store(true, std::sync::atomic::Ordering::Relaxed);
+    let here = workriver::projects::Here { me: node::mid(node::C) };
+    let ag = agents::Agents { here: &here, ..t.ag() };
+    workriver::projects::remove_machine(w.n.b, &w.user, &here.me, &node::mid(node::B)).unwrap();
+    let handled = t.consumer.borrow_mut().handle(&ag, Event::Changed, t.clock.get());
+    assert!(handled.failures.is_empty(), "{:?}", handled.failures);
+    t.after(handled);
+    t.run();
+    t.no_failures();
+    assert_eq!(t.consumer.borrow().bound(&x), Some(bound));
+    assert_eq!(t.state(&m).0, State::Begun);
+    assert_eq!(t.rig(&x, |r| r.prompt_writes(&prompt_id(&t, &m))), 1);
+}
+
+#[test]
 fn pause_cannot_be_renewed_by_a_late_entry_from_a_removed_machine() {
     let t = up();
     let id = manager_up(&t);

@@ -240,14 +240,29 @@ The data service takes `POST /api/v1/command` only on `api.sock`. The
 `seq`, `mark`, `agent`, `generation`, `kept`, `method` and `path`. The body
 and content type are the original ones. The data service accepts the
 41 agent writes in permissions.md section 2. A process with access to
-the socket can submit one for an agent of the local machine without the agent's token.
-It cannot act as the user. The server checks the sender's machine even
-when giving a previous answer.
+the socket can submit one for an agent on any active machine with that
+machine's id and table identity. This is why access to the socket is
+trusted. The command cannot act as the user. The data service checks the
+agent's recorded machine even when giving a previous answer. A kept
+command from a previous start is judged under the agent's current rights.
+
+Until a machine connects, including the always-on machine on its first
+start, work stays pending and its launch deadline starts only when the
+machine takes the order.
+
+One consumer serves the connected machines. It reads the targets of each
+pass by machine and sends an order only to its recorded machine. Every
+opening gets its own set of local connection numbers and pending reads.
+A checked sidecar joins only the opening that checked it. A cut ends
+that opening's reads. A replacement observes that machine again before
+reissuing work, leaving the other machines' outstanding requests alone.
+When a pause lifts, every connected machine receives the work withheld
+from its sidecars. A missing machine takes up its work on its next opening.
 
 | What reaches the service | Answer |
 |---|---|
 | Invalid header or body never received in full | No decision (400 if still connected) |
-| Wrong machine, removed machine, wrong table or agent without a row on this machine | 401 with the reason |
+| Wrong machine, removed machine, wrong table, agent without a row on this machine or start above its recorded generation | 401 with the reason |
 | Handler or table not ready, position unreadable or decision cannot be saved | 503, no decision returned |
 | Any fault that may pass (503) in the operation, including a pause | 503, no decision. The same command can succeed once the fault passes |
 | Number below the position | 409, a late copy gets no other command's answer |

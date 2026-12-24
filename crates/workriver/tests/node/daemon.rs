@@ -41,6 +41,7 @@ pub enum Out {
 /// test says of the machine.
 #[derive(Default)]
 pub struct Machine {
+    pub two_links: AtomicBool,
     pub out: Mutex<Vec<Out>>,
     /// The generations this machine shows dead.
     pub dead: Mutex<HashSet<(AgentId, u32)>>,
@@ -84,7 +85,20 @@ impl Machine {
     }
 }
 
+impl agents::reads::Machines for Machine {
+    fn connected(&self) -> Vec<workriver::ids::MachineId> {
+        [super::A, super::C].map(super::mid).to_vec()
+    }
+    fn data(&self, _: &workriver::ids::MachineId) -> Option<PathBuf> { None }
+    fn order_on(&self, _: &workriver::ids::MachineId, _: agents::MachineOrder) { unreachable!() }
+    fn ask(&self, _: &workriver::ids::MachineId, _: agents::reads::Ask) -> Result<agents::reads::Answer, workriver::access::Error> { unreachable!() }
+}
+
 impl Runtime for Machine {
+    fn machines(&self) -> Option<&dyn agents::reads::Machines> {
+        self.two_links.load(std::sync::atomic::Ordering::Relaxed).then_some(self)
+    }
+
     fn order(&'static self, order: agents::MachineOrder, pending: &mut Vec<Event>) {
         self.run_order(order, pending);
     }
