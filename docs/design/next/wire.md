@@ -249,6 +249,7 @@ alone: it reads the teamlead's row and its `Closes` and does **not** call
 | `draft` | the intent's state | `intent.state` | W8 |
 | `cut_off` | **not in W1**: built with N5's L4 (the user, 2026-12-09) | — | — |
 | `close_in_progress` | a close of the teamlead's present start arrived and is not accounted for | `Closes::owed()` (its delivery rows of kind close for its generation; `closed_generation`, `close_outcome`) | the reactions unit (a started teamlead) |
+| `machine_removed { started }` | the machine was removed: the team `failed` for it (`started` false), or `working` with its teamlead closed by it (`started` true) | `team.state`, `team.fail_reason`, `Agent::machine_removed()` | W7a |
 | `start_failed { reason }` | `team.failed` | `team.state`, `team.fail_reason` | the reactions unit |
 | `waiting_to_start` | delegated, no team row for the intent's machine, or `starting` | `work::team` | W12 |
 | `needs_you` | its needs-you number is above zero | `needs::counts` (read already) | an unread message to the user, a waiting gate or a pending approval |

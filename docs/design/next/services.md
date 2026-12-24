@@ -477,15 +477,24 @@ as the page. The measurement adds no request or grant to the service.
 
 Only an `active` machine is served (section 5.1), so for a `removed` machine nothing is
 given, of any kind, now or later: it is a property of the way out and not of each thing.
-Removing a machine that is connected ends its connection in the same unit.
+Its connection, if any, is ended right after the commit, and every read still waiting on it
+with it. A give read before the commit and sent after it counts as sent just before the
+removal. Each write a machine causes reads in its own unit whether the machine is still
+`active`, so a report queued before the removal writes nothing after it.
 
-What the removal writes:
+What the removal writes, in one unit:
 
 | Of that machine | Is written |
 |---|---|
-| Each agent not closed | Closed, "its machine was removed" |
+| Each agent not closed, and one whose close is not accounted for | Closed, "its machine was removed": `closed_generation` with no `close_outcome`, since nobody can say what ended there. Its tokens and its pending requests end |
 | The deliveries of such an agent | Nothing: they stay as they are, with the agent's state beside them. A role's agent started on another machine is given them there ([delivery.md](delivery.md) section 8, a lost file) |
-| A start intended there and not made: an intent delegated there with no team; a project whose manager runs there | Ended as a failed start. Each waits for the user's `intent start-again` or `project start-again`, so joining a machine starts nothing by itself |
+| The user's sweeps without an answer | Nothing: the page says it cannot be confirmed whether those processes ended |
+| A start intended there and not made: an intent delegated there with no team, a team starting, a start asked again and not taken up; the same of a project whose manager runs there | Ended as a failed start, up to the last request recorded. Each waits for the user's `intent start-again` or `project start-again`, so joining a machine starts nothing by itself |
+
+The pause this machine gave proof of is lifted; another machine's proof stands. Nothing on
+the machine is stopped or deleted: its processes may go on, and what it had not sent stays
+there. Output it sent before and that arrives late is kept as history of its closed agents,
+checked against its own command table; it changes nothing in the main store.
 
 A machine joined again is a new machine: a new id and an empty directory. What the old
 one left on that computer is the user's to end and clear. A manager or an intent that
@@ -613,7 +622,7 @@ a lost refusal. A success never needs one.
 | The data service answers | The answer | — |
 | The machine cannot reach the data service, earlier work is pending, or this attempt gives no saved decision | The local number and an unconfirmed result. The write may already have committed | Sent in order, marked as kept. Recorded: nothing more; the result is read with `workriver kept N`. **Refused: its agent is told by one notice** (U3) |
 | The command itself fails | Its decision once saved | The second unit described above records the reason or finds an earlier decision. If neither can be returned, the machine still needs the answer to this command |
-| The machine was removed (L4) | "This machine was removed" | Rows already kept are left as they are. One without an outcome shows `no answer yet. It may already be recorded.` |
+| The machine was removed (L4) | "This machine was removed" | The data service answers 410, and only that tells a machine it was removed: a cut never does, and the machine goes on keeping commands until then. After it the machine keeps no new command, forwards no read and waits for no report's confirmation. Rows already kept are left as they are and can be read. One without an outcome shows `no answer yet. It may already be recorded.` |
 | A forwarded read while cut off | The machine returns 503 when it knows the link is down | Nothing is kept |
 | A local lookup (R25) | The list or one receipt, even during a cut | The lookup adds no row |
 
