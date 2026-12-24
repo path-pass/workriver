@@ -1,5 +1,6 @@
-// The product-path case (docs/design/next/product-path.md): one spec through the release build,
-// `pnpm exec playwright test -c case/case.config.ts`, after `pnpm build` and
+// The product-path case (docs/design/next/product-path.md), and the same path with the team on a
+// second machine: through the release build, `pnpm exec playwright test -c case/case.config.ts`, after
+// `pnpm build` and
 // `cargo build --release -p workriver --bin workriver --no-default-features` (WORKRIVER_PRODUCT
 // names another file). Not a part of `pnpm e2e`.
 import { defineConfig, devices } from '@playwright/test'
@@ -8,7 +9,7 @@ const page = { locale: 'en-US', viewport: { width: 1440, height: 900 } }
 
 export default defineConfig({
   testDir: '.',
-  testMatch: 'product-path.case.ts',
+  testMatch: '*.case.ts',
   outputDir: '../../../.local/case-results',
   workers: 1,
   // The whole case; each step has its own (product-path.md 1, rule 7).

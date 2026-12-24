@@ -55,6 +55,8 @@ export interface Daemon {
   origin: string
   account: { name: string; password: string }
   restart(): Promise<void>
+  /** The data service alone is ended, `meanwhile` runs, and it is started again; the machine services run on. */
+  bounce(meanwhile?: () => void | Promise<void>): Promise<void>
   stop(): Promise<void>
   /** The API as the user, with a session of its own (for what the test sets up or checks). */
   api: Api
@@ -164,6 +166,7 @@ export interface Served {
   child: ChildProcess
   machine: ChildProcess
   exited: Promise<never>
+  bounce(meanwhile?: () => void | Promise<void>): Promise<void>
   /** Ends it once: a second call waits for the first and does nothing more. */
   stop(): Promise<void>
 }
@@ -209,16 +212,21 @@ export async function served(binary: string, data: string, port: number, env: No
   try {
     const word = `serving ${data} on 127.0.0.1:${port}`
     const binding = 'bound ' + JSON.parse(readFileSync(join(data, 'workriver.json'), 'utf8')).machine_id
-    child = spawn(binary, args, { env, stdio: ['ignore', 'pipe', log] })
-    const page = child
-    drained = new Promise<void>(ok => page.once('close', () => ok()))
+    let bouncing = false
+    const serve = () => {
+      const page = spawn(binary, args, { env, stdio: ['ignore', 'pipe', log] })
+      child = page
+      drained = new Promise<void>(ok => page.once('close', () => ok()))
+      return page
+    }
+    const page = serve()
     await new Promise<void>((ok, fail) => {
       const until = setTimeout(() => fail(new Error(`services did not start within ${ms / 1000} s`)), ms).unref()
       function watch(role: string, p: ChildProcess) {
         p.once('error', fail)
         p.once('exit', (code, signal) => {
           if (!bound) fail(new Error(`${role} exited before binding (${code ?? signal})`))
-          else if (!stopping) {
+          else if (!stopping && !bouncing) {
             lost = true
             died(new Error(`${role} exited (${code ?? signal})`))
           }
@@ -241,7 +249,28 @@ export async function served(binary: string, data: string, port: number, env: No
         }
       })
     })
-    return { child, machine: machine!, exited, stop }
+    const bounce = async (meanwhile?: () => void | Promise<void>) => {
+      bouncing = true
+      await endChild(child)
+      await drained
+      await meanwhile?.()
+      const again = serve()
+      await new Promise<void>((ok, fail) => {
+        again.once('error', fail).once('exit', (code, signal) => {
+          if (bouncing) fail(new Error(`serve exited before serving again (${code ?? signal})`))
+          else if (!stopping) {
+            lost = true
+            died(new Error(`serve exited (${code ?? signal})`))
+          }
+        })
+        createInterface({ input: again.stdout! }).on('line', line => {
+          writeSync(log, `${line}\n`)
+          if (line === word) ok()
+        })
+      })
+      bouncing = false
+    }
+    return { child: page, machine: machine!, exited, bounce, stop }
   } catch (e) {
     await stop()
     throw e
@@ -377,7 +406,7 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}, onStop?
     await run.stop()
     run = await start()
   }
-  return { dir, data, machineAt, port, ...client, restart, stop: end }
+  return { dir, data, machineAt, port, ...client, restart, bounce: m => run.bounce(m), stop: end }
 }
 
 /** Browser entry and a separate API session for setup, shared by tests and measurements. */

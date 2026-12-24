@@ -81,6 +81,16 @@ export function recorded(data: string, agent: string, word: string): Pick<Eviden
   return { recorded: main, data: { marks: marks(data), copy: copy ? { ...copy } as unknown as Row : null } }
 }
 
+/** Every row of `agent`'s own file on its machine that is sent, and every row of it the data
+ *  service holds. A harness's own frames are read from the machine on request, never sent. */
+export function rows(machine: string, data: string, agent: string): { own: unknown[]; copied: unknown[] } {
+  const all = (file: string, sql: string, ...a: string[]) => read(file, db => db.prepare(sql).all(...a).map(r => Object.values(r).join(' ')))
+  return {
+    own: all(join(machine, 'agents', agent, 'output.sqlite'), "SELECT generation, seq, kind, body FROM event WHERE kind <> 'frame' ORDER BY seq"),
+    copied: all(join(data, 'output.sqlite'), 'SELECT generation, seq, kind, body FROM output WHERE agent_id = ? ORDER BY seq', agent),
+  }
+}
+
 const at = (m: Mark) => Number(m[0])
 /** How far `agent`'s output was stored by `time`. */
 const through = (data: Mark[], agent: string, time = Infinity) =>
