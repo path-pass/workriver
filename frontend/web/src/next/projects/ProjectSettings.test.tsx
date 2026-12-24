@@ -28,12 +28,12 @@ const machines: Machine[] = [
 let root: ReturnType<typeof createRoot>
 afterEach(() => act(() => root.unmount()))
 
-async function settings(manager: Model = { harness: 'codex', model: null }) {
+async function settings(manager: Model = { harness: 'codex', model: null }, row: Parameters<typeof ProjectSettings>[0]['manager'] = { machine: 'here', state: 'working' }) {
   const project: Project = { id: 'p', title: 'First', state: 'open', manager, lead: { harness: 'alpha', model: null } }
   root = createRoot(document.createElement('div'))
   await act(async () => root.render(
     <LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}>
-      <ProjectSettings open project={project} machines={machines} manager={{ machine: 'here', state: 'working' }} onOpenChange={() => {}} />
+      <ProjectSettings open project={project} machines={machines} manager={row} onOpenChange={() => {}} />
     </LiveContext.Provider>,
   ))
   return document.querySelector('[role="dialog"]')!
@@ -54,6 +54,17 @@ it('W2a tells the user why a working manager cannot move', async () => {
   const change = [...dialog.querySelectorAll('button')].find(b => b.textContent === 'Change machine')
   expect(change?.disabled).toBe(true)
   expect(dialog.textContent).toContain('Close the manager or wait for it to stop before changing machines.')
+})
+
+it('W2a names the machine of the last start for what stays behind', async () => {
+  const dialog = await settings(undefined, { machine: 'away', state: 'stopped', move_automatic: false, stopped_on: 'laptop' })
+  act(() => [...dialog.querySelectorAll('button')].find(b => b.textContent === 'Change machine')!.click())
+  const move = [...document.querySelectorAll('[role="dialog"]')].at(-1)!
+  act(() => { move.querySelector('[role="combobox"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+  const desk = [...document.querySelectorAll('[role="option"]')].find(o => o.textContent === 'desk')!
+  act(() => { desk.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  expect(move.textContent).toContain('processes left on laptop')
+  expect(move.textContent).toContain('Work that hasn’t been pushed stays on laptop.')
 })
 
 it('W2 preserves a remote-only manager and model on a title edit', async () => {

@@ -1232,6 +1232,8 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             // the page follows changes, so it is only a race).
             if p.who() == Who::User {
                 let d = close_by_user(self.b, unit, ThingId::new(), id, generation)?;
+                // `close_by_user` wrote the mark on the row: `closed_in` writes the whole row back.
+                let a = self.row(B::view(unit), id)?;
                 let over = d.state.ended() || self.close_after_move(unit, a)?;
                 return Ok(if over { CloseAccepted::Over } else { CloseAccepted::Waits });
             }

@@ -71,6 +71,7 @@ function ManagerMachine({ project, manager, machines }: Placement) {
   const [target, setTarget] = useState('')
   const options = useMachineOptions(machines, project.manager.harness, manager.machine)
   const source = machines.find(m => m.id === manager.machine)?.name ?? manager.machine
+  const left = visible(manager.stopped_on ?? source ?? '')
   const picked = options.find(o => o.value === target && !o.disabled)
   const allowed = manager.move_automatic !== undefined
   return (
@@ -95,8 +96,8 @@ function ManagerMachine({ project, manager, machines }: Placement) {
             <div className="flex flex-col gap-2 text-sm wrap-anywhere" aria-live="polite">
               <p>{t('w2a.ask', { machine: visible(picked.label) })}</p>
               <p>{t(manager.move_automatic ? 'w2a.automatic' : 'w2a.manual')}</p>
-              {manager.state === 'stopped' && <p>{t('w2a.processes', { machine: visible(manager.stopped_on ?? source ?? '') })}</p>}
-              <p className="text-ink-2">{t('w2a.stays', { machine: visible(source ?? '') })}</p>
+              {manager.state === 'stopped' && <p>{t('w2a.processes', { machine: left })}</p>}
+              <p className="text-ink-2">{t('w2a.stays', { machine: left })}</p>
             </div>
           )}
         </ActDialog>
