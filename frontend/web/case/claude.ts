@@ -42,10 +42,15 @@ function block(content: object) {
   write({ type: 'stream_event', event: { type: 'content_block_stop', index: 0 } })
 }
 
-/** Runs `command` as its Bash tool would, reports it and its result, and gives what it printed. */
-function run(command: string): string {
+/** Says that its Bash tool is to run `command`; the call's id. */
+function call(command: string): string {
   const id = `toolu_${randomUUID()}`
   block({ type: 'tool_use', id, name: 'Bash', input: { command } })
+  return id
+}
+
+/** Runs `command` as its Bash tool would, reports its result to the call, and gives what it printed. */
+function run(command: string, id = call(command)): string {
   const done = spawnSync('/bin/sh', ['-c', command], { encoding: 'utf8' })
   const content = `${done.stdout}${done.stderr}`
   appendFileSync(join(T, 'claude.log'), `$ ${command}\n${content}`)
@@ -57,13 +62,11 @@ function run(command: string): string {
 
 /** Asks the user for `command` as its Bash tool does, and runs it once it is allowed. */
 async function ask(command: string): Promise<string> {
-  const [id, tool] = [randomUUID(), `toolu_${randomUUID()}`]
-  const asked = { command }
-  block({ type: 'tool_use', id: tool, name: 'Bash', input: asked })
+  const [id, tool, asked] = [randomUUID(), call(command), { command }]
   write({ type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: 'Bash', input: asked, tool_use_id: tool, decision_reason_type: 'rule', decision_reason_rule_source: 'projectSettings' } })
   const answer = JSON.parse((await input.next()).value!).response
   if (answer.request_id !== id || answer.response.behavior !== 'allow') throw new Error(`not allowed: ${JSON.stringify(answer)}`)
-  return run(command)
+  return run(command, tool)
 }
 
 /** What `pattern` finds in `text`: its one group. */
@@ -172,7 +175,7 @@ async function turn(uuid: string, content: string) {
   const [head = '', ...rest] = content.split('\n')
   const said = (await rules({ head, text: rest.join('\n').trim(), brief })) ?? 'no rule'
   block({ type: 'text', text: said })
-  write({ type: 'result', subtype: 'success', is_error: false, result: said, usage: { askedtokens: 0, output_tokens: 0 } })
+  write({ type: 'result', subtype: 'success', is_error: false, result: said, usage: { input_tokens: 0, output_tokens: 0 } })
 }
 
 for (let next = await input.next(); !next.done; next = await input.next()) {

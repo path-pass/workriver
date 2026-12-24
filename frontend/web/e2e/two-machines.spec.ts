@@ -5,7 +5,7 @@ import { rmSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { history } from '../perf/behind'
-import { check, holding, service, STRETCHES, type Evidence } from '../perf/twoTrace'
+import { check, holding, rows, service, STRETCHES, type Evidence } from '../perf/twoTrace'
 import { marked } from './daemon'
 import { expect, test as base } from './fixtures'
 import { local, operate, registered, SECOND, teams, until, views } from './pair'
@@ -58,9 +58,18 @@ test('two_machine_trace: one number from the request to the page, on the machine
   expect(changed(evidence, e => { e.data.marks = e.data.marks.filter(m => !(m[1] === 'copy' && Number(m[3]) >= last)) })).toThrow('missing row')
   expect(changed(evidence, e => { e.services[1]!.last[there!.id] = last + 1 })).toThrow('missing row: the last row is not stored')
 
+  // The last row alone is gone, all that was said of it stays: the one before it is the last now.
+  expect(changed(evidence, e => { e.data.end = rows(mini.data, d.data, there!.id).copied.at(-2) as string })).toThrow('missing row: the last row is not there')
+
   // A wrong pairing: any one end taken from the operation before.
   expect(changed(evidence, e => { e.page.row = first.page.row })).toThrow('wrong pairing: another row was drawn')
-  expect(changed(evidence, e => { e.page.message = first.page.message })).toThrow('wrong pairing: the times do not follow')
+  expect(changed(evidence, e => { e.page.message = first.page.message })).toThrow('wrong pairing: the message drawn is not the one of this request')
+  expect(changed(evidence, e => { e.page.message = e.page.answered = first.page.message })).toThrow('wrong pairing: the times do not follow')
+  // Another message, written once and within the very time of this one.
+  expect(changed(evidence, e => {
+    const m = e.data.marks.find(m => m[1] === 'message' && m[2] === e.page.message)!
+    e.data.marks.push(m.with(2, e.page.message = 'another'))
+  })).toThrow('wrong pairing: the message drawn is not the one of this request')
   expect(changed(evidence, e => { e.page.message = 'none' })).toThrow('wrong pairing: the message drawn was not written once')
   expect(changed(evidence, e => { e.data.copy = first.data.copy })).toThrow('wrong pairing: another row was stored')
   expect(changed(evidence, e => { e.services[1]!.said = first.services[1]!.said })).toThrow('wrong pairing: another row was marked')

@@ -60,6 +60,8 @@ export interface Daemon {
   stop(): Promise<void>
   /** The API as the user, with a session of its own (for what the test sets up or checks). */
   api: Api
+  /** Rejects when one of its services ends unasked. */
+  readonly exited: Promise<never>
 }
 
 /** The instance locks of `data`'s agents (`<data>/agents/<id>/lock`): an agent is a folder
@@ -406,7 +408,7 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}, onStop?
     await run.stop()
     run = await start()
   }
-  return { dir, data, machineAt, port, ...client, restart, bounce: m => run.bounce(m), stop: end }
+  return { dir, data, machineAt, port, ...client, restart, bounce: m => run.bounce(m), stop: end, get exited() { return run.exited } }
 }
 
 /** Browser entry and a separate API session for setup, shared by tests and measurements. */

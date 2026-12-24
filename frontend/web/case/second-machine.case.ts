@@ -1,7 +1,8 @@
 // The product path with its team on a second machine, all of the user's part from the page: the
 // machine is added and given its harness, the intent "fix search" goes to it, its worker asks
 // before it runs the check, and the work counts only when it is in that machine's directory.
-import { execFileSync, spawnSync } from 'node:child_process'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -48,6 +49,34 @@ const agentsOf = (dir: string) => (existsSync(join(dir, 'agents')) ? readdirSync
 const table = (dir: string) => {
   const db = new DatabaseSync(join(dir, 'agents', 'machine.sqlite'), { readOnly: true })
   try { return db.prepare('SELECT id FROM identity').get()!.id } finally { db.close() }
+}
+
+/** What says who did the work and where: the records, and the files of the machine at `dir`. */
+function evidence(c: Case, dir: string, second: string, commit: string) {
+  const db = new DatabaseSync(join(c.data, 'workriver.sqlite'), { readOnly: true })
+  const [worker, place] = ["SELECT id, generation, machine_id AS machine FROM agent WHERE role = 'worker'",
+    'SELECT worktree, source_machine AS machine FROM line JOIN repository ON repository.id = repository_id'].map(q => db.prepare(q).get()!)
+  db.close()
+  const own = join(dir, 'agents', String(worker!.id))
+  const there = existsSync(join(own, 'launch.json'))
+  const out = there ? new DatabaseSync(join(own, 'output.sqlite'), { readOnly: true }) : null
+  const said = out?.prepare("SELECT body FROM event WHERE kind = 'tool' ORDER BY seq").all().map(r => JSON.parse(String(r.body))) ?? []
+  out?.close()
+  return { second, commit, worker: worker!, place: place!, launch: there ? JSON.parse(readFileSync(join(own, 'launch.json'), 'utf8')) : null, said }
+}
+
+/** The commit on the main branch was made, and checked, by the worker the second machine started
+ *  in the worktree on record there. The page and the repository alone cannot say so: both
+ *  machines are one computer. */
+function landed(e: ReturnType<typeof evidence>) {
+  assert.deepEqual([e.worker.machine, e.place.machine], [e.second, e.second], 'another machine is on record')
+  assert(e.launch, 'the worker did not start on the second machine')
+  assert.deepEqual([e.launch.agent, e.launch.generation], [e.worker.id, e.worker.generation], 'another start of a worker')
+  assert.equal(e.launch.dir, e.place.worktree, 'the worker did not start in the worktree on record')
+  const result = (call: string) => String(e.said.find(x => x.call === call && x.phase === 'completed')?.output)
+  const calls = e.said.filter(x => x.phase === 'started').map(x => ({ command: String(x.input.command), output: result(x.call) }))
+  assert(calls.some(x => x.command.startsWith('git ') && x.output.includes(`${e.commit.slice(0, 7)}] ${SEARCH.task}`)), 'the commit on main is not the worker’s')
+  assert.deepEqual(calls.filter(x => x.command === SEARCH.check).map(x => x.output), ['found: the river case\n'], 'the check was not one call with its own result')
 }
 
 test('fix search, delegated from the page, is done in the second machine’s directory', async ({ page, c }) => {
@@ -170,6 +199,12 @@ test('fix search, delegated from the page, is done in the second machine’s dir
   }
   expect(machines.find(m => m.id === id)!.t).toBe(table(c.machine('b')))
   expect(machines.find(m => m.id !== id)!.t).toBe(table(c.machine('a')))
-  console.log(`before ${before.join(' ')} | after ${check().join(' ')} | ${execFileSync('git', ['-C', c.notes, 'log', '--oneline', '-2'], { encoding: 'utf8' }).trim().replace('\n', ' <- ')}`)
+  expect(c.ran().split('$ sh check.sh\n').length).toBe(2)
+  const good = evidence(c, c.machine('b'), id, await c.git('rev-parse', 'main'))
+  landed(good)
+  // The second machine's directory swapped for the first's, or its worker started elsewhere: the
+  // page, the result and the records stay as they are, and it counts for nothing.
+  expect(() => landed(evidence(c, c.machine('a'), id, good.commit))).toThrow('did not start on the second machine')
+  expect(() => landed({ ...good, launch: { ...good.launch, dir: c.notes } })).toThrow('not start in the worktree on record')
   expect(readFileSync(join(c.notes, 'search.sh'), 'utf8')).toBe('grep -F -- "$1" index.txt\n')
 })

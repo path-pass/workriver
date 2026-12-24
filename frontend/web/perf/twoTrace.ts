@@ -23,6 +23,8 @@ export interface Service {
   said: Row | null
   /** Each agent's last row in its own file, for those asked for. */
   last: Record<string, number>
+  /** The agent's last row that is sent, whole. */
+  end: string | null
 }
 
 export interface Evidence {
@@ -32,8 +34,10 @@ export interface Evidence {
   claimed: string
   /** What the data service recorded: the agent's machine, each machine's command table. */
   recorded: { machine: string; generation: number; tables: Record<string, string | null> }
-  page: { enter: number; own: number; message: string; drawn: number; row: number }
-  data: { marks: Mark[]; copy: Row | null }
+  /** `answered`: the message the service named in its answer to this very request. */
+  page: { enter: number; own: number; answered: string; message: string; drawn: number; row: number }
+  /** `end`: the last row of the agent's that is there, whatever the marks say. */
+  data: { marks: Mark[]; copy: Row | null; end: string | null }
   services: Service[]
   /** Asked for when a backlog is the condition: the machine that sends it, and each history's rows. */
   backlog?: { machine: string; rows: Record<string, number> }
@@ -46,6 +50,13 @@ function read<T>(file: string, f: (db: DatabaseSync) => T): T {
 
 export const marks = (data: string): Mark[] =>
   readFileSync(join(data, 'measure', 'events'), 'utf8').split('\n').filter(Boolean).map(l => l.split(' '))
+
+/** An agent's rows as a file holds them. A harness's own frames are read on request, never sent. */
+const held = (file: string, from: string, order: string, ...a: string[]) => existsSync(file)
+  ? read(file, db => db.prepare(`SELECT generation, seq, kind, body FROM ${from} ORDER BY ${order}`).all(...a).map(r => Object.values(r).join(' '))) : []
+const sent = (data: string, agent: string, order = 'seq') => held(join(data, 'agents', agent, 'output.sqlite'), "event WHERE kind <> 'frame'", order)
+const copied = (data: string, agent: string, order = 'seq') => held(join(data, 'output.sqlite'), 'output WHERE agent_id = ?', order, agent)
+const LAST = 'seq DESC LIMIT 1'
 
 /** Read from one machine service's directory alone; nothing here comes from the data service. */
 export function service(data: string, agent: string, word: string, others: string[] = []): Service {
@@ -63,6 +74,7 @@ export function service(data: string, agent: string, word: string, others: strin
     marks: marks(data),
     launched: existsSync(join(own, 'launch.json')) ? JSON.parse(readFileSync(join(own, 'launch.json'), 'utf8')).generation : null,
     said,
+    end: sent(data, agent, LAST)[0] ?? null,
     last: Object.fromEntries([agent, ...others].flatMap(id => {
       const f = join(data, 'agents', id, 'output.sqlite')
       return existsSync(f) ? [[id, read(f, db => Number(db.prepare('SELECT max(seq) AS n FROM event').get()!.n))]] : []
@@ -78,18 +90,11 @@ export function recorded(data: string, agent: string, word: string): Pick<Eviden
   }))
   const copy = read(join(data, 'output.sqlite'), db => db.prepare(`SELECT file, generation, seq, json_extract(body, '$.text') AS text
     FROM output WHERE agent_id = ? AND kind = 'message' AND json_extract(body, '$.text') = ?`).get(agent, word))
-  return { recorded: main, data: { marks: marks(data), copy: copy ? { ...copy } as unknown as Row : null } }
+  return { recorded: main, data: { marks: marks(data), copy: copy ? { ...copy } as unknown as Row : null, end: copied(data, agent, LAST)[0] ?? null } }
 }
 
-/** Every row of `agent`'s own file on its machine that is sent, and every row of it the data
- *  service holds. A harness's own frames are read from the machine on request, never sent. */
-export function rows(machine: string, data: string, agent: string): { own: unknown[]; copied: unknown[] } {
-  const all = (file: string, sql: string, ...a: string[]) => read(file, db => db.prepare(sql).all(...a).map(r => Object.values(r).join(' ')))
-  return {
-    own: all(join(machine, 'agents', agent, 'output.sqlite'), "SELECT generation, seq, kind, body FROM event WHERE kind <> 'frame' ORDER BY seq"),
-    copied: all(join(data, 'output.sqlite'), 'SELECT generation, seq, kind, body FROM output WHERE agent_id = ? ORDER BY seq', agent),
-  }
-}
+/** Every row of `agent`'s own file on its machine that is sent, and every row of it the data service holds. */
+export const rows = (machine: string, data: string, agent: string) => ({ own: sent(machine, agent), copied: copied(data, agent) })
 
 const at = (m: Mark) => Number(m[0])
 /** How far `agent`'s output was stored by `time`. */
@@ -127,12 +132,14 @@ export function check(e: Evidence): { times: number[]; ms: Record<Stretch, numbe
   assert(source[2] === e.agent && Number(source[3]) === said.seq, 'wrong pairing: another row was marked')
   const written = e.data.marks.filter(m => m[1] === 'message' && m[2] === e.page.message)
   assert.equal(written.length, 1, 'wrong pairing: the message drawn was not written once')
+  assert.equal(e.page.message, e.page.answered, 'wrong pairing: the message drawn is not the one of this request')
   assert(e.data.copy, 'missing row: the answer is not stored')
   assert.deepEqual(e.data.copy, said, 'wrong pairing: another row was stored')
   assert.equal(e.page.row, said.seq, 'wrong pairing: another row was drawn')
   const stored = e.data.marks.find(m => m[1] === 'copy' && m[2] === e.agent && Number(m[3]) >= said.seq)
   assert(stored, 'missing row: the answer has no commit')
   assert(through(e.data.marks, e.agent) >= did.last[e.agent]!, 'missing row: the last row is not stored')
+  assert(did.end && e.data.end === did.end, 'missing row: the last row is not there, whatever its commit says')
 
   const times = [e.page.enter, at(written[0]!), at(source), at(stored), e.page.drawn]
   assert(times.every((t, i) => Number.isFinite(t) && (!i || t >= times[i - 1]!)), `wrong pairing: the times do not follow: ${times}`)

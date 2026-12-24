@@ -1,10 +1,11 @@
-//! What a machine's past costs when it joins (perf.md 5): on each connection, reading the
-//! highest starts and sending them; at a restart of its service alone, the look at each old
+//! What a machine's past costs when it joins (perf.md 5): on each connection, from its start to
+//! the opening sent, confirmed and the first work, and, as an estimate from a replay, the
+//! reading of the highest starts and the opening's text; at a restart of its service alone, the look at each old
 //! instance lock. The machine has `count` agents that ran before. A round starts the service,
 //! then cuts its connection once: its next waits would be longer each time. Two lines of JSON,
 //! with every sample: 3 rounds before the 50 that count.
 use super::*;
-use workriver::link::wire::{Frame, Opening};
+use workriver::link::wire::Opening;
 use workriver::store::rusqlite::Connection;
 
 const WARM: usize = 3;
@@ -153,26 +154,26 @@ pub fn measure(count: usize) -> i32 {
         assert!(control.0[0] >= ms(HOLD.as_nanos() as u64), "the wait is not seen: {control:?}");
         assert!(control.1[0] >= ms(Bounds::default().look_most.as_nanos() as u64), "the lock is not seen: {control:?}");
 
-        // Alone, on the same record: what of the time before the opening is sent is its own.
+        // A replay on the same record, after the rounds and outside any connection: an estimate of
+        // the reading and of the text's making, no part measured of a real connection.
         let record = Connection::open(root.join("machine/agents/machine.sqlite")).unwrap();
         let table: String = record.query_row("SELECT id FROM identity", [], |r| r.get(0)).unwrap();
         let mut bytes = 0;
-        let alone: Vec<_> = (0..rounds()).map(|_| {
+        let replay: Vec<_> = (0..rounds()).map(|_| {
             let from = sidecars::clock().unwrap();
             let acted: Vec<(String, u32)> = record.prepare(ACTED).unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<Result<_, _>>().unwrap();
             let read = sidecars::clock().unwrap();
             assert_eq!(acted.len(), count, "every agent of the past");
             let opening = Opening { version: Some(env!("CARGO_PKG_VERSION").into()), data: Some(root.join("machine")), machine: w.n.me.to_string(),
                 start: workriver_unit::new_id(), command_table: table.clone(), remaining: vec![], acted };
-            let frame = Frame::encode(&opening).unwrap();
+            let text = serde_json::to_string(&opening).unwrap();
             let composed = sidecars::clock().unwrap();
-            drop(frame);
-            bytes = serde_json::to_string(&opening).unwrap().len();
+            bytes = text.len();
             [ms(read - from), ms(composed - read)]
         }).skip(WARM).collect();
-        println!("{}", json!({"item": "joining", "agents": count, "bytes": bytes, "columns": ["sent", "confirmed", "connected", "first_work"],
+        println!("{}", json!({"item": "joining", "agents": count, "columns": ["sent", "confirmed", "connected", "first_work"],
             "samples": samples.iter().map(|s| s.0).collect::<Vec<_>>(), "control": control.0, "control_hold_ms": ms(HOLD.as_nanos() as u64),
-            "alone_columns": ["read", "compose"], "alone": alone}));
+            "replay": {"columns": ["read", "compose"], "samples": replay, "bytes": bytes}}));
         println!("{}", json!({"item": "restart", "agents": count, "columns": ["look", "whole"],
             "samples": samples.iter().map(|s| s.1).collect::<Vec<_>>(), "control": control.1}));
     });

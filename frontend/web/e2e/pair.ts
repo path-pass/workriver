@@ -103,7 +103,8 @@ export async function operate(d: Daemon, second: Second, lead: Lead, view: { wri
   const copied = () => until(d.data, 'the word is stored', m => m[1] === 'copy' && m[2] === lead.id && Number(m[3]) >= service(at, lead.id, word).said!.seq)
   let message = ''
   let held: Promise<Held> | undefined
-  const answer = view.write.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/chat/post')
+  // Of this request alone: the one that carries the word.
+  const answer = view.write.waitForResponse(r => new URL(r.url()).pathname === '/api/chat/post' && !!r.request().postData()?.includes(word))
   const fifo = join(at, 'measure', lead.id)
   const reads = `**/api/agents/${lead.id}/output**`
   let release!: () => void
@@ -138,7 +139,7 @@ export async function operate(d: Daemon, second: Second, lead: Lead, view: { wri
     evidence: {
       word, agent: lead.id, claimed: lead.machine,
       ...recorded(d.data, lead.id, word),
-      page: { enter: await enter, own: o.at, message: o.id, drawn: s.at, row: Number(s.id) },
+      page: { enter: await enter, own: o.at, answered: message, message: o.id, drawn: s.at, row: Number(s.id) },
       services: [d.machineAt, second.data].map(dir => service(dir, lead.id, word)),
     },
     ...(held ? { held: await held } : {}),
