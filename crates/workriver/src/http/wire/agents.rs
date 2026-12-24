@@ -166,6 +166,13 @@ pub struct Agent {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub orders: Option<Vec<Order>>,
+    // Present when the user can move this manager. Will it start by itself?
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub move_automatic: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub stopped_on: Option<String>,
 }
 
 impl From<&AgentParts> for Agent {
@@ -174,6 +181,8 @@ impl From<&AgentParts> for Agent {
             row: (&a.agent).into(),
             situation: a.situation.clone(),
             start_again: a.start_again,
+            move_automatic: a.move_automatic,
+            stopped_on: a.stopped_on.clone(),
             removed_machine: a.removed_machine.clone(),
             cut_off_ms: a.cut_off.as_ref().map(ms),
             file_refusal: a.file_refusal,

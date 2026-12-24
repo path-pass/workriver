@@ -187,7 +187,7 @@ impl Port for Sqlite {
         let (before, only) = match why {
             End::NewGeneration(g) => (Some(g), None),
             End::LaunchFailed(g) | End::MachineRestarted(g) => (None, Some(g)),
-            End::Closed => (None, None),
+            End::Moved | End::Closed => (None, None),
         };
         unit.conn()
             .execute(

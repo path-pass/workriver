@@ -99,7 +99,8 @@ function state(a: Agent, nameOf: NameOf, machines?: Machine[]): Line {
       return {
         ...base,
         says: a.harness_error
-          ? { key: `row.${a.harness_error}`, values: { agent: a.name, machine: machines?.find(m => m.id === a.machine)?.name ?? a.machine!, harness: a.harness! } }
+          ? { key: `row.${a.harness_error}`, values: { agent: a.name, machine: a.stopped_on ?? machines?.find(m => m.id === a.machine)?.name ?? a.machine!, harness: a.harness! } }
+          : a.start_error && a.stopped_on ? { key: 'row.stoppedOn', values: { machine: a.stopped_on, why: a.start_error } }
           : a.start_error ? { key: 'row.stoppedWhy', values: { why: a.start_error } } : { key: 'row.stopped' },
         tone: 'neutral',
         acts: [...restart, 'close'],

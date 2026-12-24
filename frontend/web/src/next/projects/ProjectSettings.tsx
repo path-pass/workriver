@@ -1,4 +1,4 @@
-// A project's settings (page.md 4, level two's "⋯"; W2, W3, W5): its title, its manager's and
+// A project's settings (page.md 4, level two's "⋯"; W2, W2a, W3, W5): its title, its manager's and
 // teamleads' default harness and model; its repositories (add, edit the source, remove: asks
 // once); archive (asks once). Each is its own write, one at a time, its refusal in place
 // (api/act.ts). Starting the manager again is not
@@ -10,13 +10,16 @@ import { Button } from '@/ui/primitives/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/ui/primitives/dialog'
 import { useAct } from '../api/act'
 import * as calls from '../api/calls'
-import type { Machine, Model, Project, Repository, Source } from '../api/wire'
+import type { Agent, Machine, Model, Project, Repository, Source } from '../api/wire'
 import { useLive } from '../api/useLive'
 import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
 import { ActDialog, Choice, Field, ModelField, harnessNames } from './forms'
+import { useMachineOptions } from './machineOptions'
 import { useProjectsText } from './text'
 
-export function ProjectSettings({ project, machines, here, open, onOpenChange }: { project: Project; machines: Machine[]; here: string; open: boolean; onOpenChange: (o: boolean) => void }) {
+type Placement = { project: Project; machines: Machine[]; manager: Pick<Agent, 'machine' | 'state' | 'move_automatic' | 'stopped_on'> }
+
+export function ProjectSettings({ project, machines, manager, open, onOpenChange }: Placement & { open: boolean; onOpenChange: (o: boolean) => void }) {
   const { t } = useProjectsText()
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -26,7 +29,8 @@ export function ProjectSettings({ project, machines, here, open, onOpenChange }:
         </DialogHeader>
         {open && (
           <div className="flex flex-col gap-5">
-            <General project={project} machines={machines} here={here} />
+            <General project={project} machines={machines} />
+            <ManagerMachine key={manager.machine} project={project} machines={machines} manager={manager} />
             <Repositories project={project} machines={machines} />
             <Archive project={project} onDone={() => onOpenChange(false)} />
           </div>
@@ -37,19 +41,18 @@ export function ProjectSettings({ project, machines, here, open, onOpenChange }:
 }
 
 /** W2: title, the defaults of manager and teamleads. */
-function General({ project, machines, here }: { project: Project; machines: Machine[]; here: string }) {
+function General({ project, machines }: { project: Project; machines: Machine[] }) {
   const { t } = useProjectsText()
   const [title, setTitle] = useState(project.title)
   const [manager, setManager] = useState<Model>(project.manager)
   const [lead, setLead] = useState<Model>(project.lead)
   const w = useAct()
-  const local = harnessNames(machines.filter(m => m.id === here))
   const all = harnessNames(machines)
   return (
     <section className="flex flex-col gap-3" aria-label={t('settings.general')}>
       <h3 className="text-sm font-[650]">{t('settings.general')}</h3>
       <Field label={t('form.title')} value={title} onChange={setTitle} required />
-      <ModelField label={t('form.manager')} value={manager} onChange={setManager} harnesses={local} />
+      <ModelField label={t('form.manager')} value={manager} onChange={setManager} harnesses={all} />
       <ModelField label={t('form.lead')} value={lead} onChange={setLead} harnesses={all} />
       {w.error !== null && <RefusalLine error={w.error} />}
       <div>
@@ -57,6 +60,47 @@ function General({ project, machines, here }: { project: Project; machines: Mach
           {t('form.save')}
         </Button>
       </div>
+    </section>
+  )
+}
+
+/** W2a uses the saved programme. Editing the defaults above is a separate act. */
+function ManagerMachine({ project, manager, machines }: Placement) {
+  const { t } = useProjectsText()
+  const [open, setOpen] = useState(false)
+  const [target, setTarget] = useState('')
+  const options = useMachineOptions(machines, project.manager.harness, manager.machine)
+  const source = machines.find(m => m.id === manager.machine)?.name ?? manager.machine
+  const picked = options.find(o => o.value === target && !o.disabled)
+  const allowed = manager.move_automatic !== undefined
+  return (
+    <section className="flex flex-col gap-2" aria-label={t('w2a.title')}>
+      <h3 className="text-sm font-[650]">{t('w2a.title')}</h3>
+      <div className="flex items-center justify-between gap-2">
+        <span className="min-w-0 truncate text-sm">{visible(source ?? '')}</span>
+        <Button size="xs" variant="outline" disabled={!allowed} onClick={() => setOpen(true)}>{t('w2a.change')}</Button>
+      </div>
+      {!allowed && <p className="text-xs text-ink-2">{t('w2a.wait')}</p>}
+      {open && allowed && (
+        <ActDialog
+          open
+          onOpenChange={o => { setOpen(o); setTarget('') }}
+          title={t('w2a.title')}
+          submit={t('w2a.submit')}
+          disabled={!picked}
+          onSubmit={() => calls.moveManager(project.id, target)}
+        >
+          <Choice label={t('form.machine')} value={target} onChange={setTarget} options={options} placeholder={t('form.pickMachine')} />
+          {picked && (
+            <div className="flex flex-col gap-2 text-sm wrap-anywhere" aria-live="polite">
+              <p>{t('w2a.ask', { machine: visible(picked.label) })}</p>
+              <p>{t(manager.move_automatic ? 'w2a.automatic' : 'w2a.manual')}</p>
+              {manager.state === 'stopped' && <p>{t('w2a.processes', { machine: visible(manager.stopped_on ?? source ?? '') })}</p>}
+              <p className="text-ink-2">{t('w2a.stays', { machine: visible(source ?? '') })}</p>
+            </div>
+          )}
+        </ActDialog>
+      )}
     </section>
   )
 }

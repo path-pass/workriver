@@ -379,6 +379,13 @@ is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
   ([services.md](services.md) section 10). A role's directory is the claiming machine's: it is
   derived there at each claim from that machine's data directory and the project (12.4), so
   a manager the user moved (W2a) works in the new machine's folder.
+  After a move since the last claim, X10 takes the project's current harness and
+  model, as X12 does. Without a move, recovery keeps the previous start's settings.
+  Both check the assigned machine again in the claiming write. A request that won
+  the race but is still unclaimed stands. A claim that won makes a move ineligible.
+  Closing an already stopped start now assigned elsewhere accounts for the close
+  immediately with no sweep and no outcome, including on archive. The original
+  machine's card remains the place to end its processes.
   When a machine executes the project's first start order it makes both
   `projects/<project id>/` and `repos/<project id>/` under its own data directory.
   Existing directories keep their contents and permissions. A link or file at

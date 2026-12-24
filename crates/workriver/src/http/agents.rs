@@ -56,7 +56,7 @@ async fn list(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -> 
     blocking(move || {
         let b = e.parts.b;
         let now = Instant::now();
-        let all = b.read(|v| views::agents(b, v, &called.caller, e.parts.me, e.parts.agents.looks, now, &project, intent.as_ref(), closed))?;
+        let all = b.read(|v| views::agents(b, v, &called.caller, e.parts.agents.looks, now, &project, intent.as_ref(), closed))?;
         Ok(axum::Json(Items::of(&all)))
     })
     .await
@@ -75,7 +75,7 @@ async fn one(State(e): State<Arc<Entry>>, called: Called, Path(agent): Path<Stri
     blocking(move || {
         let b = e.parts.b;
         let now = Instant::now();
-        let a = b.read(|v| views::agent(b, v, &called.caller, e.parts.me, e.parts.agents.looks, now, &agent))?;
+        let a = b.read(|v| views::agent(b, v, &called.caller, e.parts.agents.looks, now, &agent))?;
         Ok(axum::Json(AgentOne { agent: (&a).into() }))
     })
     .await
@@ -110,15 +110,30 @@ async fn output(State(e): State<Arc<Entry>>, called: Called, Path(agent): Path<S
     blocking(move || {
         let (b, p) = (e.parts.b, &e.parts);
         let a = b.read(|v| output::readable(b, v, &called.caller, &agent))?;
+        let owner = |g| b.read(|v| crate::agents::start_machine(b, v, &a, g)?.ok_or_else(output::unavailable));
         let file = q.get("file").map(String::as_str);
         let generation = q.get("generation");
         let specify = || Refusal::invalid("output.specify_source","Specify the file and start for this row.");
         Ok(axum::Json(match read {
             Read::Page(from) => {
                 let rows = if raw {
-                    let latest = if file.is_none() { p.output.latest_file(&agent).map_err(workriver_unit::Fault::from)? } else { None };
-                    let ask = Ask::Page { agent:agent.clone(), from, limit, file:file.map(str::to_owned).or(latest) };
-                    let ReadAnswer::Page { page } = p.agents.ask(output::owner(&a)?, ask, None)? else { return Err(reads::failed().into()) };
+                    let cursor = match &from { Where::End => None, Where::After(at) | Where::Before(at) => at.generation };
+                    let latest = p.output.latest_file(&agent, file).map_err(workriver_unit::Fault::from)?;
+                    let explicit = generation.map(|s| s.parse::<u32>().map_err(|_| specify())).transpose()?;
+                    let g = explicit.or(cursor).or_else(|| latest.as_ref().map(|(_,g)| *g)).unwrap_or(a.generation);
+                    let machine = owner(g)?;
+                    let wanted = file.map(str::to_owned).or_else(|| latest.filter(|(_,n)| *n == g).map(|(f,_)| f));
+                    let ask = Ask::Page { agent:agent.clone(), from, limit, file:wanted };
+                    let ReadAnswer::Page { page } = p.agents.ask(&machine, ask, None)? else { return Err(reads::failed().into()) };
+                    // One file can cover several starts on the same machine.
+                    b.read(|v| {
+                        for (at,_) in &page.items {
+                            if let Some(g) = at.generation && crate::agents::start_machine(b, v, &a, g)?.as_ref() != Some(&machine) {
+                                return Err(output::unavailable())
+                            }
+                        }
+                        Ok(())
+                    })?;
                     page
                 } else {
                     p.output.page(&agent, &from, limit).map_err(workriver_unit::Fault::from)?
@@ -136,13 +151,15 @@ async fn output(State(e): State<Arc<Entry>>, called: Called, Path(agent): Path<S
                 } else { vec![] };
                 if sources.len()>1 { return Err(specify()) }
                 let ask = Ask::Row { agent:agent.clone(), seq };
-                let ReadAnswer::Row { row } = p.agents.ask(output::owner(&a)?, ask, None)? else { return Err(reads::failed().into()) };
+                let g = wanted.map(|(_,g)| g).or_else(|| sources.first().map(|(_,g)| *g)).unwrap_or(a.generation);
+                let machine = owner(g)?;
+                let ReadAnswer::Row { row } = p.agents.ask(&machine, ask, None)? else { return Err(reads::failed().into()) };
                 let Some(item) = row.filter(|(at,i)| at.seq == seq && i.seq() == seq) else {
                     if wanted.is_some() || !sources.is_empty() { return Err(output::unavailable().into()) }
                     return Err(Error::Missing(Why::new("output.no_row", format!("agent {agent}'s output has no row {seq}")).with("seq", &seq)).into())
                 };
                 let actual = (item.0.file.as_str(),item.0.generation.ok_or_else(output::unavailable)?);
-                if wanted.is_some_and(|w| w!=actual) { return Err(output::unavailable().into()) }
+                if wanted.is_some_and(|w| w!=actual) || owner(actual.1)? != machine { return Err(output::unavailable().into()) }
                 if sources.first().is_some_and(|(f,g)| (f.as_str(),*g)!=actual) { return Err(specify()) }
                 Output::Row(OutputRow { item: (&item).into() })
             }

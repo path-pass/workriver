@@ -280,8 +280,12 @@ is closed or stopped or a close has arrived. Only the user may restart a teamlea
 user closed. A lost teamlead on a working team with no close has no restart. W17 needs
 a finished team with a handoff, every agent closed and no approval pending. The last two
 checks run only for a finished team. An agent's `start_again` uses W13 for a teamlead
-and W6 for a manager. W6 checks for a running manager on this machine. A manager on
-another machine or with no machine does not prevent the start.
+and W6 for a manager. W6 checks the manager's own state wherever it runs.
+The user's manager row has `move_automatic` only when W2a is possible. True means
+the existing X10 or X12 rule will start this manager. False means it waits for W6.
+A stopped manager's optional `stopped_on` names the machine it left when its last start belongs elsewhere.
+The data listener alone takes `POST /api/projects/{id}/manager-machine` with
+`{ machine }` and answers the project's receipt.
 
 **Where**: the sidebar's row and the ended list's row are one type,
 `IntentLine { intent (flattened), needs, shown, acts }`; an ended row's `shown` and `acts`

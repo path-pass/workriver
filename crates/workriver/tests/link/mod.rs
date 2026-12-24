@@ -1616,7 +1616,7 @@ pub fn reports_belong_to_the_machine() {
         ("A's launch from B",b,&tb,sweep(agents::ActionId::launch(&local.id,g).0,None),401),
         ("close of nothing",b,&tb,sweep(format!("close:{}",new_id()),None),401),
         ("prompt as a sweep",b,&tb,sweep(format!("prompt:{thing}/1"),None),401),
-        ("end of a wrong start",b,&tb,end(&remote.id,g+7),200),
+        ("end of a wrong start",b,&tb,end(&remote.id,g+7),401),
     ] {
         assert_eq!(out(m,t,v),want,"{name}");
     }

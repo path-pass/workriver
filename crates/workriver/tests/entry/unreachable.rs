@@ -268,6 +268,158 @@ fn unreachable_two_at_once() {
     }
 }
 
+/// A project of its own with its manager; the fixture's project is archived, so that this
+/// manager is all that can wait.
+struct Moving { path: String, id: String }
+
+impl Moving {
+    fn new(fx: &Fx, s: &Serve, user: &str) -> Self {
+        ok(post(s.port, &format!("/api/projects/{}/archive", fx.w.project), user, &json!({})));
+        let p = ok(post(s.port, "/api/projects", user, &json!({"title":"moving","manager":{"harness":"codex"},"lead":{"harness":"codex"}})));
+        let path = format!("/api/projects/{}", p["project"]["id"].as_str().unwrap());
+        let id = ok(get(s.port, &path, user))["manager"]["id"].as_str().unwrap().to_owned();
+        let m = Self { path, id };
+        m.runs(s, user, 1);
+        m
+    }
+
+    fn row(&self, s: &Serve, user: &str) -> Value {
+        ok(get(s.port, &self.path, user))["manager"].clone()
+    }
+
+    fn runs(&self, s: &Serve, user: &str, g: u32) {
+        until("the start claimed", || self.row(s, user)["generation"] == g);
+        settled(s, user, &AgentId::parse(&self.id).unwrap(), g - 1);
+    }
+
+    /// The user closes start `g`; nothing is left to account for.
+    fn close(&self, s: &Serve, user: &str, g: u32) {
+        ok(post(s.port, &format!("/api/agents/{}/close", self.id), user, &json!({"generation":g})));
+        until("closed through", || { let r = self.row(s, user); r["state"] == "closed" && r["closed_generation"] == g });
+    }
+
+    fn to(&self, s: &Serve, user: &str, machine: &str) {
+        ok(post(s.port, &format!("{}/manager-machine", self.path), user, &json!({"machine":machine})));
+        assert_eq!(self.row(s, user)["machine"], machine);
+    }
+
+    fn again(&self, s: &Serve, user: &str) {
+        ok(post(s.port, &format!("{}/start-again", self.path), user, &json!({})));
+    }
+}
+
+/// A manager the user closed may be moved, and nothing of it waits, until a start is asked for.
+/// Then the notice is of the machine it is on now: it goes when the manager moves away.
+#[test]
+fn unreachable_manager_that_may_be_moved() {
+    let (mut remote, fx) = Remote::new();
+    let (fx, mut s, user) = serve_fx(fx);
+    remote.connect(&s);
+    let m = Moving::new(&fx, &s, &user);
+    m.close(&s, &user, 1);
+    m.to(&s, &user, B);
+    let mut clock = Clock::hold(&s);
+    disconnect(&mut remote, &s, &user);
+    let b = clock.at;
+    clock.pass(TWO_MINUTES);
+    let row = m.row(&s, &user);
+    assert_eq!((&row["move_automatic"], &row["cut_off_ms"]), (&json!(false), &json!(b)));
+    assert_eq!(rows(&s, &user), [], "it may be moved, and waits for nothing");
+
+    m.again(&s, &user);
+    assert_eq!(m.row(&s, &user)["move_automatic"], true);
+    assert_eq!(rows(&s, &user), [(B.into(), b, 1)], "its start waits");
+
+    let mut open = opened(&s, &user);
+    m.to(&s, &user, A);
+    open.change("agents");
+    assert_eq!(rows(&s, &user), [], "no more of the machine it left");
+    assert!(m.row(&s, &user)["cut_off_ms"].is_null());
+    m.runs(&s, &user, 2);
+    clock.pass(1000);
+    cut_first(&mut s, &user);
+    let a = clock.at;
+    clock.pass(TWO_MINUTES);
+    assert_eq!(m.row(&s, &user)["cut_off_ms"], a, "the cut of the machine it is on now");
+    assert_eq!(rows(&s, &user), [(A.into(), a, 1)]);
+}
+
+/// A manager closed by the removal of its machine waits for the user, wherever it is moved.
+#[test]
+fn unreachable_manager_closed_by_a_removal() {
+    let (mut remote, fx) = Remote::new();
+    let (fx, mut s, user) = serve_fx(fx);
+    remote.connect(&s);
+    let m = Moving::new(&fx, &s, &user);
+    m.close(&s, &user, 1);
+    m.to(&s, &user, B);
+    m.again(&s, &user);
+    m.runs(&s, &user, 2);
+    let mut clock = Clock::hold(&s);
+    ok(post(s.port, &format!("/api/machines/{B}/remove"), &user, &json!({})));
+    assert_eq!(m.row(&s, &user)["state"], "closed");
+    m.to(&s, &user, A);
+    cut_first(&mut s, &user);
+    let a = clock.at;
+    clock.pass(TWO_MINUTES);
+    assert_eq!(m.row(&s, &user)["move_automatic"], false);
+    assert_eq!(rows(&s, &user), []);
+    m.again(&s, &user);
+    assert_eq!(rows(&s, &user), [(A.into(), a, 1)]);
+}
+
+/// A request already taken up waits no more: by the start it made, or by the removal of the
+/// machine that had not taken it.
+#[test]
+fn unreachable_manager_whose_request_was_taken_up() {
+    let (mut remote, fx) = Remote::new();
+    let (fx, mut s, user) = serve_fx(fx);
+    remote.connect(&s);
+    let m = Moving::new(&fx, &s, &user);
+    m.close(&s, &user, 1);
+    m.to(&s, &user, B);
+    m.again(&s, &user);
+    m.runs(&s, &user, 2);
+    m.close(&s, &user, 2);
+    let mut clock = Clock::hold(&s);
+    disconnect(&mut remote, &s, &user);
+    let b = clock.at;
+    clock.pass(TWO_MINUTES);
+    assert_eq!(rows(&s, &user), [], "taken up by its start");
+
+    m.again(&s, &user);
+    assert_eq!(rows(&s, &user), [(B.into(), b, 1)]);
+    ok(post(s.port, &format!("/api/machines/{B}/remove"), &user, &json!({})));
+    m.to(&s, &user, A);
+    cut_first(&mut s, &user);
+    clock.pass(TWO_MINUTES);
+    assert_eq!(m.row(&s, &user)["move_automatic"], false);
+    assert_eq!(rows(&s, &user), [], "taken up by the removal");
+}
+
+/// On one row: the machine a start failed on, and the cut of the machine the manager is on now.
+#[test]
+fn unreachable_manager_stopped_on_another_machine() {
+    let (mut remote, fx) = Remote::new();
+    let (fx, mut s, user) = serve_fx(fx);
+    remote.connect(&s);
+    let m = Moving::new(&fx, &s, &user);
+    m.close(&s, &user, 1);
+    m.to(&s, &user, B);
+    fs::remove_file(&remote.exe).unwrap();
+    m.again(&s, &user);
+    until("the start failed", || m.row(&s, &user)["state"] == "stopped");
+    let mut clock = Clock::hold(&s);
+    m.to(&s, &user, A);
+    let on = |s: &Serve| { let r = m.row(s, &user); (r["stopped_on"].clone(), r["cut_off_ms"].clone()) };
+    assert_eq!(on(&s), (json!("b"), Value::Null));
+    disconnect(&mut remote, &s, &user);
+    assert_eq!(on(&s), (json!("b"), Value::Null), "the cut of the machine it left is not its own");
+    clock.pass(1000);
+    cut_first(&mut s, &user);
+    assert_eq!(on(&s), (json!("b"), json!(clock.at)));
+}
+
 /// A cut is on record: a restart of the data service does not count it anew. A machine that
 /// was connected when the service stopped is counted from its start.
 #[test]

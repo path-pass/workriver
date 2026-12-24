@@ -80,6 +80,15 @@ describe("5.3's table: the row the service decided, in words, colour and the use
     for (const row of ['starting', 'unanswered', 'harness_runs', 'lost'] as const) expect(line(agent({ row }), nameOf).acts).toEqual(['close'])
     for (const row of ['unanswered', 'harness_runs', 'lost'] as const) expect(line(agent({ row }), nameOf).tone).toBe('hold')
   })
+  it('a failed start is shown on its original machine after a move', () => {
+    const moved = agent({ row: 'stopped' }, {
+      role: 'manager', machine: 'new', stopped_on: 'desk', state: 'stopped', harness: 'codex',
+      harness_error: 'not_added', start_again: true,
+    })
+    expect(line(moved, nameOf).says).toEqual({ key: 'row.not_added', values: { agent: moved.name, machine: 'desk', harness: 'codex' } })
+    expect(line(moved, nameOf).acts).toEqual(['startAgain', 'close'])
+  })
+
   it('row 11: stopped with why; a teamlead starts again (as row 6) and closes; a worker closes and its teamlead can resume it', () => {
     const lead = line(agent({ row: 'stopped' }, { role: 'teamlead', start_again: true, start_error: 'no binary' }), nameOf)
     expect([lead.says, lead.tone, lead.acts, lead.note]).toEqual([{ key: 'row.stoppedWhy', values: { why: 'no binary' } }, 'neutral', ['startAgain', 'close'], null])

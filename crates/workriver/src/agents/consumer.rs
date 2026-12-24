@@ -925,7 +925,7 @@ impl Consumer {
             if ag.delivery.swept(B::view(unit), id, g, &thing)? {
                 let a = ag.row(B::view(unit), id)?;
                 if a.generation == g && a.state == AgentState::Stopped {
-                    ag.closed_in(unit, a, g, &outcome)?;
+                    ag.closed_in(unit, a, g, Some(&outcome))?;
                 }
             }
             Ok::<_, Error>(())
@@ -1266,7 +1266,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             ToDaemon::Closed { outcome, .. } => {
                 let Some((a, _)) = self.live(unit, agent, generation)? else { return Ok(()) };
                 let g = a.generation;
-                self.closed_in(unit, a, g, &seam::close_outcome(outcome))?;
+                self.closed_in(unit, a, g, Some(&seam::close_outcome(outcome)))?;
             }
             // S3: X19 opens the request, with its card (X9). A request of a turn that ran
             // on after its team ended is a request too (inputs.md 2.3).
@@ -1502,7 +1502,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// once per generation, and every close of that start not ended `effect` (delivery.md
     /// R8). Who closed it is the close that arrived (none: workriver's, the sidecar's own
     /// `closed`).
-    fn closed_in(&self, unit: &mut B::Unit<'_>, mut a: Agent, generation: u32, outcome: &CloseOutcome) -> Result<(), Error> {
+    pub(super) fn closed_in(&self, unit: &mut B::Unit<'_>, mut a: Agent, generation: u32, outcome: Option<&CloseOutcome>) -> Result<(), Error> {
         if a.generation != generation || a.accounted() {
             return Ok(());
         }
@@ -1511,13 +1511,13 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             a.state = AgentState::Closed;
             a.state_since = crate::ids::now();
         }
-        a.close_outcome = Some(outcome.json());
+        a.close_outcome = outcome.map(CloseOutcome::json);
         self.b.update_agent(O, unit, &a)?;
         self.delivery.start_over(unit, &a.id, generation)?;
         // X16: the requests of the start that closed are gone with it.
         inputs::gone(self.b, unit, &a.id, generation)?;
         access::end(self.b, unit, &a.id, End::Closed)?;
-        let left = outcome.alive.iter().chain(&outcome.unverifiable).map(|p| p.pid.to_string()).collect::<Vec<_>>();
+        let left = outcome.into_iter().flat_map(|o| o.alive.iter().chain(&o.unverifiable)).map(|p| p.pid.to_string()).collect::<Vec<_>>();
         let text = if left.is_empty() { format!("Agent {} was closed.", a.id) } else { format!("Agent {} was closed; still there: {}.", a.id, left.join(", ")) };
         self.tell(unit, &a, &text)?;
         self.team_closed(unit, &a)

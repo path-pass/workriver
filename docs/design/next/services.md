@@ -506,6 +506,16 @@ machine by `manager machine`, allowed while it is closed or stopped; an intent i
 superseded and its successor delegated, which is the existing `intent supersede`. The
 refusal also says that work not pushed stays on the removed machine.
 
+**After a manager moves.** An active machine can finish its own history. Check
+the start's owner ([data.md](data.md) section 2) for every command, output
+position, comparison, page, fragment or stop reason, original frame read,
+start, end and targeted sweep. Check the machine registration first. Only the
+current machine can prove an agent's start is ahead of the data at opening or
+in a start report. Historical reports cannot change a later start. Recheck a
+kept command under the author's present rights or return the original result.
+Receipts stay on the machine that kept them. A delayed refusal sent elsewhere
+names that machine as it was called when the notice was written.
+
 ## 7. An agent's commands
 
 **Built in L3.** In both builds the machine listens on loopback for

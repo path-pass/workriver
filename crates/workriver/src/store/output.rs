@@ -246,9 +246,9 @@ impl Output {
         Ok(stmt.query_map(params![agent.as_str(),seq],|r| Ok((r.get(0)?,r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub(crate) fn latest_file(&self, agent: &AgentId) -> Result<Option<String>> {
-        Ok(self.read.reader()?.query_row("SELECT file FROM output_file WHERE agent_id=?1
-            ORDER BY generation DESC LIMIT 1", [agent.as_str()], |r| r.get(0)).optional()?)
+    pub(crate) fn latest_file(&self, agent: &AgentId, file: Option<&str>) -> Result<Option<(String, u32)>> {
+        Ok(self.read.reader()?.query_row("SELECT file,generation FROM output_file WHERE agent_id=?1 AND (?2 IS NULL OR file=?2)
+            ORDER BY generation DESC LIMIT 1", params![agent.as_str(),file], |r| Ok((r.get(0)?,r.get(1)?))).optional()?)
     }
 
     /// R11 and, only for an authorized file change, R13. Select the
