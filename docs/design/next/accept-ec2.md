@@ -3,7 +3,7 @@
 For the manager, who alone creates and destroys these resources and starts any paid run. The
 cases and the rig are in [accept.md](accept.md). Every AWS call the manager makes for a run is in one script,
 `crates/workriver-sidecar/tests/accept/machine/ec2.sh`, run step by step (section 4): no
-command is typed by hand. Everything it makes carries one tag, `wr-accept=<run>`, and is
+command is typed by hand. Everything it makes carries one tag, `wr-accept=<run>.<creation>`, and is
 recorded in a manifest as it is made; it destroys from the manifest, after checking the tag.
 
 A run has one mode, given to `create`: **the Codex half** (Codex on Bedrock Mantle, which needs
@@ -22,7 +22,8 @@ role, commands and results differ from the bundle modes described below.
 | Item | Choice | Why |
 |---|---|---|
 | Region | `us-east-1` for everything made | gpt-6-luna is served in-Region only there ("Use the US East (N. Virginia) (`us-east-1`) Region", its model card) |
-| Run | `<date>-<6 hex>`, made by `create`: in every name (`wr-accept-<run>`), the tag's value, the instance's client token, each archive's name | Two runs never share a name; a lost answer of `run-instances` is recovered by the same token |
+| Run | `<date>-<6 hex>`, made by `create`: in every name (`wr-accept-<run>`), the tag's value, the instance's client token, each archive's name | A lost answer of `run-instances` is recovered by the same token |
+| Creation | 32 hex digits, made for this one `create` (or given to it, `ACCEPT_CREATION`) and kept in the manifest: with the run in the tag's value and the client token | Two runs of a day can meet the same run number: they then name the same things and never carry the same tag, so neither can delete the other's |
 | Instance | `t4g.small` (2 vCPU, 2 GiB, Graviton), on-demand (`t4g.medium` by `ACCEPT_INSTANCE_TYPE`, section 7) | Nothing is compiled on it: the bundle is built in a container elsewhere (`bundle`). One harness runs at a time. On-demand: a spot interruption mid-run would waste paid prompts |
 | Disk | 16 GiB gp3, encrypted, deleted with the instance | Ubuntu, Node, the two harnesses and the bundle fit in a quarter of it |
 | Image | Ubuntu Server 24.04 LTS arm64, from Canonical's public SSM parameter | It ships the SSM agent |
@@ -30,7 +31,7 @@ role, commands and results differ from the bundle modes described below.
 | Lifetime | The instance shuts itself down after 180 minutes and is then terminated (`--instance-initiated-shutdown-behavior terminate`). `create` checks both after launch: the attribute reads `terminate`, and the machine has its shutdown scheduled (`/run/systemd/shutdown/scheduled`), whose time it records. `run` refuses a step that would not end before it. The manager destroys after the run anyway; there is no second mechanism | A forgotten instance ends anyway |
 | Role | One instance role, one inline policy: section 2.1's statements (or 2.2's, or 9.1's) and `TheAgent`, what the SSM agent needs (section 2.5); no managed policy | |
 | Bucket | One S3 bucket, public access blocked, only this run's (none of the name before `create`): the bundle goes in, the evidence comes back | The role reads the one bundle object (`s3:GetObject`) and writes under `out/<run>/`: no pre-signed URL in the command history |
-| Tag | `wr-accept=<run>` on every item, given at creation (the bucket's right after it) | `destroy` touches nothing that does not carry it |
+| Tag | `wr-accept=<run>.<creation>` on every item, given at creation (the bucket's right after it) | `destroy` touches nothing that does not carry it |
 
 ## 2. The models, the key, the policy, the price
 
@@ -561,9 +562,11 @@ Keep the manifest and collected evidence until verification succeeds.
   anything that can stop it: that is what ends the key's use (section 2.1, Bedrock only). Then it refuses
   while an archive is not collected (`ACCEPT_DESTROY_UNCOLLECTED=1` gives it up; with the policy
   gone the archive can no longer be uploaded). It works from the manifest and checks the tag
-  before each deletion: a thing without `wr-accept=<run>` is not touched (the script stops and
+  before each deletion: a thing without `wr-accept=<run>.<creation>` is not touched (the script stops and
   says so). The profile, the role and the bucket are found by their names, whatever create
-  recorded of them. Destroy ends both the recorded instance and any other live instances
+  recorded of them. The bucket is the first thing made, and a manifest without `bucket.made` has
+  nothing known to be its own: destroy then touches nothing (section 5.1). A group whose id was
+  not kept is found by the tag, written back and deleted. Destroy ends both the recorded instance and any other live instances
   with this run's tag, even if the launch reply was lost before an id was recorded.
   It tolerates what is gone already (a missing thing is told apart from a refused call), waits for the instance to be
   terminated, retries the group while its network interface detaches (ten minutes), and empties
@@ -583,9 +586,33 @@ role's statements (the one secret by its exact ARN, nothing of Bedrock), no Secr
 but `describe-secret`, and a secret refused before the role's policy when it is of another
 region, account or name, under a KMS key of its own, or missing.
 
+### 5.1 When destroy or verify stops
+
+`ec2.sh $W inventory` changes nothing. It shows what there is of the run's names and of its tag:
+ids, tags, times, and CloudTrail's events of the name (up to about 15 minutes late); it ends
+non-zero when something could not be read. What the manifest says of the bucket decides:
+
+| In the manifest | Whose the names are | What to do |
+|---|---|---|
+| `bucket.refused` | Another run's: the bucket was there before | Nothing here is this run's: delete nothing |
+| `bucket.asked`, no `bucket.made` | Unknown: asked for, the answer lost. Nothing but the bucket can exist | The untagged bucket, below |
+| `bucket.made`, the bucket without a tag | Cut off before the tag. Nothing but the bucket can exist | The untagged bucket, below |
+| `bucket.made`, the tag there | This run's | `destroy` and `verify` again |
+
+**The untagged bucket** is deleted by hand only when all of this agrees: the signed-in account
+and region are the manifest's; it has no tag at all; there is exactly one `CreateBucket` event of
+the name, by the manager's own identity, between the start of this `create` and its end; the
+bucket is empty. Then `aws s3api delete-bucket --bucket NAME --expected-bucket-owner ACCOUNT`,
+which refuses one that is not empty, and `verify`. Anything missing or unclear: stop and report,
+an empty bucket costs nothing. Never add the tag by hand to make `destroy` accept it.
+
+A manifest from before the creation mark has `wr-accept=<run>` alone and destroys by it as before;
+there a group left by a lost answer is written back by hand (`sg=ID` in the manifest) when it is
+the only one of the name and the tag, and its `CreateSecurityGroup` event is of this `create`.
+
 ## 6. Not touched
 
-- Anything without the tag `wr-accept=<run>`: other instances, groups, roles, buckets.
+- Anything without the tag `wr-accept=<run>.<creation>`: other instances, groups, roles, buckets.
 - Only the two Claude modes use the secret (`workriver/accept/anthropic-key`): its value is read on
   the machine by root, never by `ec2.sh`, and no secret is made, changed or deleted. The Codex
   modes and the signin mode read none.

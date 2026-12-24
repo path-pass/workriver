@@ -383,12 +383,76 @@ python3 -I - "$FAKE_AWS_STATE" "wr-accept-$run" <<'PY'
 import json, sys
 s = json.load(open(sys.argv[1])); s["roles"][sys.argv[2]]["tag"] = "another-run"; json.dump(s, open(sys.argv[1], "w"))
 PY
-refused "does not carry wr-accept=$run: not touched" "$W" destroy
+refused "does not carry wr-accept=$run\.[0-9a-f]\{32\}: not touched" "$W" destroy
 python3 -I - "$FAKE_AWS_STATE" "wr-accept-$run" <<'PY'
 import json, sys
 s = json.load(open(sys.argv[1])); assert sys.argv[2] in s["roles"], "the role was deleted"
 PY
 ok "a role without the run's tag is not touched"
+
+# 2b. Another run of the same number: refused at the bucket, and nothing of the first is touched,
+# not even by a destroy asked for. The number is fixed by a python3 that stands before the real one.
+real=$(command -v python3)
+printf '#!/bin/bash\ncase "$*" in *"token_hex(3)"*) echo c0ffee ;; *) exec %q "$@" ;; esac\n' "$real" > "$t/bin/python3"
+chmod +x "$t/bin/python3"
+export FAKE_AWS_STATE=$t/same.json
+A=$t/same1 B=$t/same2 C=$t/same3 D=$t/same4
+ec2 "$A" create build >/dev/null
+[ "$(sed -n 's/^run=//p' "$A/manifest")" = "$(date -u +%Y%m%d)-c0ffee" ] || fail "the number is not fixed"
+cp "$FAKE_AWS_STATE" "$t/same.before"
+refused "exists already: not known to be this run's" "$B" create build
+grep -qx 'bucket.refused=exists' "$B/manifest" || fail "the refusal is not on record"
+grep -q '^bucket.asked=' "$B/manifest" && fail "a refused bucket was asked for"
+refused "the name was another's.*nothing touched" "$B" destroy
+# Both asked at once: us-east-1 says "created" to the second too, and the tag tells.
+FAKE_FAIL="s3api head-bucket=(404) Not Found" refused "carries another tag: not used" "$C" create build
+grep -qx 'bucket.made=1' "$C/manifest" || fail "the second is not told created"
+refused "does not carry .*: not touched" "$C" destroy
+python3 -I - "$FAKE_AWS_STATE" "$t/same.before" <<'PY' || fail "something of the first run was changed"
+import json, sys
+a, b = (json.load(open(x)) for x in sys.argv[1:3])
+for k in ("buckets", "roles", "profiles", "groups", "instances"): assert a[k] == b[k], k
+PY
+ec2 "$A" destroy >/dev/null
+ec2 "$A" verify >/dev/null
+# The same number again, the first gone: its launch token is another, so its machine is its own.
+ec2 "$D" create build >/dev/null
+[ "$(sed -n 's/^instance=//p' "$A/manifest")" != "$(sed -n 's/^instance=//p' "$D/manifest")" ] || fail "the launch gave the first run's machine"
+ec2 "$D" destroy >/dev/null
+rm "$t/bin/python3"
+ACCEPT_CREATION=short refused "ACCEPT_CREATION: 32 hex digits" "$t/short" create build
+ok "a run number met twice: the second is refused, and no destroy of it touches the first"
+
+# 2c. Cut off half-way: a group whose id was never kept, a bucket nobody can tell the owner of.
+W=$t/cut1; export FAKE_AWS_STATE=$t/cut1.json
+FAKE_LOST="ec2 create-security-group" refused "ConnectionClosed" "$W" create build
+grep -q '^sg=' "$W/manifest" && fail "the group's id was kept"
+refused "LEFT: describe-security-groups" "$W" verify
+out=$(ec2 "$W" inventory)
+grep -q "groups by Name=tag:wr-accept: sg-" <<<"$out" || fail "the inventory misses the group: $out"
+grep -q 'CreateBucket' <<<"$out" || fail "the inventory has no creation event: $out"
+out=$(ec2 "$W" destroy)
+grep -q "written back" <<<"$out" || fail "the group was not written back"
+ec2 "$W" verify >/dev/null
+W=$t/cut2; export FAKE_AWS_STATE=$t/cut2.json
+FAKE_LOST="s3api create-bucket" refused "ConnectionClosed" "$W" create build
+grep -qx 'bucket.asked=1' "$W/manifest" || fail "the asking is not on record"
+refused "whose it is, is unknown.*nothing touched" "$W" destroy
+refused "LEFT: bucket" "$W" verify
+out=$(ec2 "$W" inventory)
+grep -q "bucket .*, tags: (none)" <<<"$out" || fail "the inventory does not say that the bucket has no tag"
+W=$t/cut3; export FAKE_AWS_STATE=$t/cut3.json
+FAKE_FAIL="s3api put-bucket-tagging=Interrupt" refused "put-bucket-tagging" "$W" create build
+grep -qx 'bucket.made=1' "$W/manifest" || fail "the bucket is not on record"
+refused "the bucket .* does not carry .*: not touched" "$W" destroy
+n=$(wc -l < "$t/log")
+FAKE_FAIL="iam get-role=Throttling" refused "role .* COULD NOT BE READ: .*Throttling" "$W" inventory
+tail -n +"$((n + 1))" "$t/log" | grep -v -e '^sts ' -e ' list-' -e ' get-' -e ' describe-' -e ' lookup-' && fail "the inventory changed something"
+# The manager's own hand, once its creation is proved: only an empty bucket goes.
+aws s3api delete-bucket --bucket "$(sed -n 's/^bucket=//p' "$W/manifest")" --expected-bucket-owner 111122223333
+ec2 "$W" destroy >/dev/null
+ec2 "$W" verify >/dev/null
+ok "cut off half-way: a lost group is found by its tag; a bucket without one is left, shown, and named"
 
 # 3. A create resumes in its own mode. Only a missing instance is retried after launch.
 W=$t/run3; export FAKE_AWS_STATE=$t/state3.json
