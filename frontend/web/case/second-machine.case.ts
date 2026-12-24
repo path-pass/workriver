@@ -125,9 +125,10 @@ test('fix search, delegated from the page, is done in the second machine’s dir
   // once: the machine's id, for what follows.
   const id = (await page.locator('[data-made]').getAttribute('data-made'))!
   await page.locator('[data-made]').getByRole('button', { name: 'Copy machine ID and socket path' }).click()
-  await expect.poll(() => page.evaluate(() => (window as unknown as { copied?: string }).copied ?? '')).toContain(id)
-  // once: the text copied, waited for above.
-  const copied = JSON.parse(await page.evaluate(() => (window as unknown as { copied: string }).copied))
+  let text = ''
+  await expect.poll(async () => (text = await page.evaluate(() => (window as unknown as { copied?: string }).copied ?? ''))).toContain(id)
+  const copied = JSON.parse(text)
+  // once: the text that passed above.
   expect(copied.machine_id).toBe(id)
   c.settings('b', { ...copied, machine_name: 'second', page_port: 0 })
   await c.join()

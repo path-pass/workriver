@@ -250,18 +250,29 @@ test.describe('a split output row', () => {
     await expect(rows).toHaveText([/before split/, /notice, 6\s*MB,/, /after split/])
   })
 
-  // That fault's own test, for the change that corrects it. Red today by chance, not each time: in
-  // the image's WebKit in 20 of 60 openings, and as written here in 5 of 30 (`--repeat-each=30`);
+  // That fault's own test, for the change that corrects it. Red today by chance, not each time:
+  // in the image's WebKit in 5 of 30 openings (`--repeat-each=30`; 20 of 60 in a probe before it);
   // on a Mac in no plain opening, but for 1 to 32 ms when rows are appended to an open output.
   test.fixme('while an output is shown and the reader does nothing, a row once drawn at its end is never taken out', async ({ page, d }) => {
-    // The last row in the page at each change while the list is shown. Not by frames: the rows can
-    // go and come between two of them, and a test or a press finds the page as it is then.
+    // From the moment the row 'after split' is first drawn in the shown list: whether that row, by
+    // its own file, start and number, is still drawn in the open output, whenever that changes.
+    // Read at the page's changes, not at frames: the row can go and come between two of them, and
+    // a test or a press finds the page as it is then.
     await page.addInitScript(() => {
-      const ends: [ms: number, last: number][] = ((window as unknown as { ends: [number, number][] }).ends = [])
+      const w = window as unknown as { drawn: [ms: number, drawn: boolean][] }
+      w.drawn = []
+      let row: string | undefined
+      const shown = (e: Element | null | undefined) => !!e && getComputedStyle(e).visibility !== 'hidden'
       new MutationObserver(() => {
-        const list = document.querySelector<HTMLElement>('[data-output-list] [data-testid="virtuoso-item-list"]')
-        const last = Number([...(list?.querySelectorAll<HTMLElement>('[data-index]') ?? [])].at(-1)?.dataset.index ?? -1)
-        if (list && list.style.visibility !== 'hidden' && last !== ends.at(-1)?.[1]) ends.push([Math.round(performance.now()), last])
+        const open = document.querySelector('[data-output]')
+        if (!open) return
+        if (row === undefined) {
+          const e = [...open.querySelectorAll<HTMLElement>('[data-output-list] [data-kind="notice"][data-seq]')].find(e => e.textContent!.includes('after split'))
+          if (!shown(e)) return
+          row = ['file', 'generation', 'seq'].map(k => (e!.dataset[k] === undefined ? `:not([data-${k}])` : `[data-${k}="${e!.dataset[k]}"]`)).join('')
+        }
+        const drawn = shown(open.querySelector(`[data-output-list] ${row}`))
+        if (drawn !== w.drawn.at(-1)?.[1]) w.drawn.push([Math.round(performance.now()), drawn])
       }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'] })
     })
     const i = await intentOf(d, 13)
@@ -270,9 +281,8 @@ test.describe('a split output row', () => {
     await expect(output(page).getByText('after split')).toBeVisible()
     await settled(page)
     // once: what the page recorded, change by change.
-    const ends = await page.evaluate(() => (window as unknown as { ends: [ms: number, last: number][] }).ends)
-    expect(ends.length, 'the output was recorded').toBeGreaterThan(0)
-    expect(ends.filter(([, last], k) => k > 0 && last < ends[k - 1]![1]), `the end drawn back, of [ms, last row] ${JSON.stringify(ends)}`).toEqual([])
+    const drawn = await page.evaluate(() => (window as unknown as { drawn: [ms: number, drawn: boolean][] }).drawn)
+    expect(drawn.map(([, is]) => is), `the row drawn, then never gone, of [ms, drawn] ${JSON.stringify(drawn)}`).toEqual([true])
   })
 })
 
@@ -571,7 +581,8 @@ processTest('only the list with the unreadable part is marked incomplete', async
     await expect(list.getByText(note)).toHaveCount(1)
     await page.goto(`${d.origin}/p/${other.project}/i/${other.id}?view=agents&agent=${peer.id}`)
     await expect(page.locator(`[data-output="${peer.id}"] [data-processes] li`).first()).toBeVisible()
-    await expect(list.getByText(note)).toHaveCount(0)
+    // once: with the processes drawn, it is not among them.
+    expect(await list.getByText(note).count()).toBe(0)
     await page.goto(`${d.origin}/machines`)
     const machine = page.locator('[data-machine-processes]')
     await expect(machine.locator('[data-sentence]')).toBeVisible()
@@ -603,8 +614,10 @@ processTest('the process buttons stay above the waiting row and in place as it c
   await post('next')
   await expect(waiting).toBeVisible()
   const during = await buttons()
-  const row = (await waiting.boundingBox())!
-  const list = (await processes.boundingBox())!
+  const apart = await page.evaluate(() => {
+    const box = (of: string) => document.querySelector(of)!.getBoundingClientRect()
+    return box('[data-waiting-list]').top - box('[data-processes]').bottom
+  })
   await line(page, lead.id).locator('[data-act="stop"]').click()
   await expect(waiting).toHaveCount(0)
   const after = await buttons()
@@ -613,7 +626,7 @@ processTest('the process buttons stay above the waiting row and in place as it c
   // once: as above.
   expect(after).toEqual(before)
   // once: two boxes of one moment.
-  expect(list.y + list.height).toBeLessThanOrEqual(row.y)
+  expect(apart).toBeGreaterThanOrEqual(0)
 })
 
 processTest('processes: read when the output opens and by "read again", each listed with its end; the end asked once with the list shown, swept, each with its word', async ({ page, d, started: { i, lead } }) => {
@@ -824,7 +837,8 @@ fixedTest('one_history leaves late rows above unread pages in place until the re
   connect()
   await expect(list.locator('[data-output-stopped]')).toBeVisible()
   // Start 1's 61-100 must not appear just above start 3's 121.
-  await expect(list).toHaveAttribute('data-count', '80')
+  // once: with the stop said; not that they go again.
+  expect(await list.getAttribute('data-count')).toBe('80')
   const scroller = list.locator('[data-virtuoso-scroller]')
   await expect.poll(async () => {
     await scroller.evaluate(e => {

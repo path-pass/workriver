@@ -52,6 +52,8 @@ test('the groups count what the service holds, in their order', async ({ page, d
   await expect(async () => {
     const order = await page.locator('[data-group]').evaluateAll(gs => gs.map(g => g.getAttribute('data-group')))
     expect(order).toEqual(['gates', 'approvals', 'messages', 'signIn'].filter(k => order.includes(k)))
+    // The two that small has.
+    expect(order).toEqual(expect.arrayContaining(['gates', 'messages']))
   }).toPass()
 })
 
@@ -84,7 +86,7 @@ test('the "N new" line has its place from the opening: a row\'s control does not
   expect(gate, 'small has a gate waiting').toBeDefined()
   const at = async () => (await button.boundingBox())!.y
   const before = await at()
-  await expect(rows(page, 'message').first().getByRole('button').first()).toContainText('harbor, its channel')
+  await expect.poll(() => rows(page, 'message').first().getByRole('button').first().innerText()).toContain('harbor, its channel')
   release()
   withGate = true
   await poke()

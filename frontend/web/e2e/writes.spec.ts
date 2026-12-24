@@ -209,7 +209,7 @@ test('W15: supersede an intent', async ({ page, d }) => {
   await dialog.getByRole('button', { name: 'Supersede' }).click()
   // The new intent takes the place and the name of the one it supersedes; its address is new.
   await expect(page.locator('[data-level="two"] .picked')).toContainText('Speed up the cache, done right')
-  expect(new URL(page.url()).pathname).not.toContain(before)
+  await expect.poll(() => new URL(page.url()).pathname).not.toContain(before)
   await expect(page.locator('[data-level="two"] [data-intent]').filter({ hasText: /Speed up the cache$/ })).toHaveCount(0)
 })
 

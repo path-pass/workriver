@@ -110,7 +110,8 @@ test('a restart tells the user and keeps the instructions to the manager behind 
   await open(page, d, path)
   const message = (m: Message) => page.locator(`[data-conversation-list] [data-message="${m.id}"]`)
   for (const m of toUser) await expect(message(m)).toBeVisible()
-  await expect(message(instructions)).toHaveCount(0)
+  // once: with the others drawn, it is not among them.
+  expect(await message(instructions).count()).toBe(0)
   const toggle = page.getByRole('switch', { name: 'Show workriver messages to agents' })
   await expect(toggle).not.toBeChecked()
   await toggle.click()
@@ -133,7 +134,8 @@ for (const role of ['manager', 'teamlead'])
     await page.locator('[data-recipient-chip]').click()
     const picker = page.locator('[data-picker]')
     await expect(picker.locator('[data-pick=""]')).toHaveText(`to the ${role}`)
-    await expect(picker.locator(`[data-pick="${role}"]`)).toHaveCount(0)
+    // once: with the picker drawn, it is not in it.
+    expect(await picker.locator(`[data-pick="${role}"]`).count()).toBe(0)
     if (role === 'teamlead') await expect(picker.locator('[data-pick="manager"]')).toBeVisible()
   })
 
@@ -232,7 +234,7 @@ test('W32_files_go_with_their_message_and_open_without_running', async ({ page, 
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
   await page.locator('[data-attach]').setInputFiles([
     { name: 'dot.png', mimeType: 'image/png', buffer: png },
-    { name: 'page.html', mimeType: 'text/html', buffer: Buffer.from('<script>document.title="ran"</script>') },
+    { name: 'page.html', mimeType: 'text/html', buffer: Buffer.from('<script>top.ran = true</script>') },
   ])
   await expect(page.locator('[data-attached]')).toContainText('dot.png')
   // A post always has a text: the files alone are refused, and stay.
@@ -246,13 +248,14 @@ test('W32_files_go_with_their_message_and_open_without_running', async ({ page, 
   await expect(r.locator('[data-files] img')).toHaveAttribute('src', /^blob:/)
   // The HTML is shown as text in the viewer, never run.
   await r.locator('[data-files] button', { hasText: 'page.html' }).click()
-  await expect(page.locator('[data-viewer] pre')).toHaveText('<script>document.title="ran"</script>')
-  await expect(page).not.toHaveTitle('ran')
+  await expect(page.locator('[data-viewer] pre')).toHaveText('<script>top.ran = true</script>')
   // "Download" gives the bytes under the file's name.
   const download = page.waitForEvent('download')
   await page.locator('[data-viewer]').getByRole('button', { name: 'Download' }).click()
   expect((await download).suggestedFilename()).toBe('page.html')
   await expect(page.locator('[data-viewer] iframe')).toHaveCount(0)
+  // once: what the script would have left for good, had it run at any time.
+  expect(await page.evaluate(() => 'ran' in window)).toBe(false)
   expect(opened).toEqual([])
 })
 
@@ -285,7 +288,8 @@ test("a_picture's_URL_opens_nothing_once_it_has_loaded", async ({ page, d }) => 
   // The picture's own URL was let go when it loaded: a tab at it opens nothing, and the picture stays.
   // once: as above.
   expect(await tab((await img.getAttribute('src'))!)).not.toBe('svg')
-  await expect(img).toHaveJSProperty('naturalWidth', 8)
+  // once: it is still there, its URL let go.
+  expect(await img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(8)
 })
 
 test('W24_a_place_is_read_only_up_to_what_has_been_on_screen', async ({ page, d }) => {
@@ -359,16 +363,16 @@ test.describe('a row taller than the list', () => {
     await expect(list).toHaveAttribute('data-end', '')
     // The reader turns the wheel up until the tall row's top edge is inside the list.
     await list.locator('[data-scroller]').hover()
+    let b = await boxes(list, tall!.id)
     await expect
       .poll(async () => {
-        const b = await boxes(list, tall!.id)
+        b = await boxes(list, tall!.id)
         if (b && b.t.y >= b.l.y && b.t.y < b.l.y + b.l.height) return true
         await page.mouse.wheel(0, -300)
         return false
       }, { intervals: [100] })
       .toBe(true)
-    // once: two boxes of one moment.
-    const b = await boxes(list, tall!.id)
+    // once: the two boxes that passed above.
     expect(b!.t.height).toBeGreaterThan(4 * b!.l.height)
     // The tall one has been on screen by its top: the place is read past it. (Whether a row
     // below it was ever whole on screen depends on how the wheel passed it: W24's test above.)
@@ -449,8 +453,8 @@ test('a service of another build stops the page: what is on screen and the draft
   await expect(flow).toBeVisible()
   await box(page).fill('a draft the stop keeps')
   const rows = page.locator('[data-conversation-list] [data-message]')
-  await expect(rows.first()).toBeVisible()
-  const shown = await rows.count()
+  let shown = 0
+  await expect.poll(async () => (shown = await rows.count())).toBeGreaterThan(0)
   // From here the service names another build on every answer.
   const other = (u: URL) => u.pathname === '/api' || u.pathname.startsWith('/api/')
   await page.route(other, async r => {
@@ -473,7 +477,8 @@ test('a service of another build stops the page: what is on screen and the draft
   await expect(line).toContainText('workriver was updated: reload this page')
   // Stopped: what was shown stays, the draft too; another view's read sends nothing.
   await expect(box(page)).toHaveValue('a draft the stop keeps')
-  await expect(rows).toHaveCount(shown)
+  // once: stopped, nothing of it has gone; not that it comes back.
+  expect(await rows.count()).toBe(shown)
   const before = sent.length
   // Code reads on mount. Leave it again so its effect has run, even though a stopped read never settles.
   await tabs.nth(1).click()

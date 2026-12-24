@@ -103,6 +103,7 @@ test("W18a: the user's start makes a draft and picks it", async ({ page, d }) =>
   await page.locator(`[data-todo="${first.id}"] [data-start]`).click()
   await expect(page).toHaveURL(/\/p\/[^/]+\/i\/[^/?]+/)
   await expect(page.locator('[data-not-delegated]')).toBeVisible()
+  // once: the intent's id, at the address waited for above.
   const intent = /\/i\/([^/?]+)/.exec(page.url())![1]
   const i = (await d.api.get<{ intent: { title: string; goal: string; state: string } }>(`/api/intents/${intent}`)).intent
   expect(i).toMatchObject({ title: first.title, goal: first.text, state: 'draft' })
@@ -122,6 +123,7 @@ test("W18a: the manager's start does not move the page", async ({ page, d }) => 
   expect(sent.status).toBe(200)
   await expect.poll(async () => (await open(d, p)).some(t => t.id === first.id)).toBe(false)
   await expect(page.locator(`[data-open-todos] [data-todo="${first.id}"]`)).toHaveCount(0)
+  // once: with the to-do gone, the address has not changed.
   expect(page.url()).toBe(at)
   await expect(page.locator(`[data-level="two"] [data-intent]`).filter({ hasText: first.title })).toBeVisible()
 })

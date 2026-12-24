@@ -325,8 +325,8 @@ async function duringMeasurement(page: Page, d: Daemon, trigger: 'chat' | 'lines
   await expect.poll(() => page.evaluate(() => (window as MeasurementWindow).released)).toBe(true)
   if (trigger === 'lines') await page.evaluate(() => (window as MeasurementWindow).renewed)
   await checkJump(page, target)
-  // once: what the page recorded.
-  if (test.info().project.name === 'webkit') expect(await page.evaluate(() => (window as MeasurementWindow).releasedBeforeNodes)).toBe(true)
+  // The first notice of a node decides it for good.
+  if (test.info().project.name === 'webkit') await expect.poll(() => page.evaluate(() => (window as MeasurementWindow).releasedBeforeNodes)).toBe(true)
   // once: what the page recorded.
   expect(await page.evaluate(() => (window as MeasurementWindow).errors)).toEqual([])
 }
@@ -448,6 +448,7 @@ fixedTest('a_tab_hidden_over_three_pages_catches_up_to_the_newest', async ({ pag
   await expect(async () => {
     const held = await list(page).locator('[data-message]').evaluateAll(rows => rows.map(r => (r as HTMLElement).dataset.message!))
     const all = (await whole(d, `project:${harbor.id}`)).map(m => m.id)
+    expect(held.at(-1)).toBe(cards.at(-1))
     expect(held).toEqual(all.slice(all.length - held.length))
     expect(held.length).toBeLessThan(before + 151)
     expect(held.length).toBeLessThanOrEqual(BOUND)
@@ -922,7 +923,8 @@ test('the_filtered_list_keeps_its_place_at_the_top_and_reads_through_empty_pages
   release()
   await expect.poll(() => reachedTop).toBe(true)
   await settled(page)
-  await expect.poll(async () => Math.abs(await top() - y)).toBeLessThanOrEqual(2)
+  // once: at rest, the row is still where it was.
+  expect(Math.abs(await top() - y)).toBeLessThanOrEqual(2)
   await expect(list(page)).toHaveAttribute('data-first', first)
   await wheelUntil(page, 2000, async () =>
     (await list(page).getAttribute('data-end')) === '' && await scroller.evaluate(s => s.scrollHeight - s.clientHeight - s.scrollTop <= 1))
@@ -1012,7 +1014,11 @@ test('a_far_page_dropped_moves_nothing_in_view', async ({ page, d }) => {
   await expect(list(page)).not.toHaveAttribute('data-first', first!)
   expect(r.drops, 'pages dropped above on the way down').toBeGreaterThan(0)
   expect(r.lost, 'rows out of view after a page was dropped above them').toEqual([])
-  await expect.poll(() => count(page)).toBeLessThanOrEqual(BOUND)
+  await expect(async () => {
+    const n = await count(page)
+    expect(n).toBeGreaterThan(0)
+    expect(n).toBeLessThanOrEqual(BOUND)
+  }).toPass()
 })
 
 /** The conversation's reads from now on, for two seconds of nobody touching the page. */
@@ -1082,7 +1088,8 @@ test('a_control_focused_above_the_view_stays_in_view_while_messages_come', async
   await drawn(page, await say(d, `project:${harbor.id}`, 'Made-up message after a control was focused'))
   await settled(page)
   await expect(control).toBeInViewport()
-  await expect(control).toBeFocused()
+  // once: it still has the focus; not that it gets it back.
+  expect(await control.evaluate(c => document.activeElement === c)).toBe(true)
 })
 
 test('the_row_drawn_for_a_message_sent_is_the_row_of_the_message_written', async ({ page, d }) => {
@@ -1111,7 +1118,10 @@ test('the_row_drawn_for_a_message_sent_is_the_row_of_the_message_written', async
   const written = ((await (await posted).json()) as { message: { id: string } }).message.id
   // Once written, the message's row is the same element: the reader's row held across the
   // change is not lost with it.
-  await expect.poll(() => drawn!.evaluate(r => [r.isConnected, r.getAttribute('data-row')])).toEqual([true, written])
+  let now: { connected: boolean; row: string | null } | undefined
+  await expect.poll(async () => (now = await drawn!.evaluate(r => ({ connected: r.isConnected, row: r.getAttribute('data-row') }))).row?.startsWith('draft:')).toBe(false)
+  // once: what passed above.
+  expect(now).toEqual({ connected: true, row: written })
   await expect(page.locator('[data-box]')).toHaveValue('A second topic')
 })
 
@@ -1288,7 +1298,8 @@ test('a_selection_holds_its_pages_until_it_is_collapsed_and_the_reads_go_on', as
   await wheelUntil(page, -2000, async () => (await list(page).getAttribute('data-first')) === all[0]!.id, all[0]!.id)
   await settled(page)
   await expect(page.locator(`[data-message="${newest}"]`)).toBeAttached()
-  await expect.poll(() => page.evaluate(() => document.getSelection()!.toString())).toBe(text)
+  // once: it is still selected.
+  expect(await page.evaluate(() => document.getSelection()!.toString())).toBe(text)
   // The selection collapsed: the far page goes at the next move.
   await page.evaluate(() => document.getSelection()!.removeAllRanges())
   await page.mouse.wheel(0, 300)

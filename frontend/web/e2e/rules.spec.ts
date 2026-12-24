@@ -165,6 +165,7 @@ test('old_fragment_never_signs_in', async ({ page, d }) => {
       window.addEventListener('hashchange', () => resolve(), { once: true })
       location.hash = next
     }), hash)
+    // once: the page has heard of it, and leaves it.
     expect(new URL(page.url()).hash).toBe(hash)
   }
   expect(sent).toEqual([])
