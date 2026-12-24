@@ -88,7 +88,7 @@ export function launchTest<T>(prepare: (args: { page: Page; d: Daemon }) => Prom
   })
 }
 
-const stopManagers = `update agent set state='stopped', start_error='fixture',
+export const stopManagers = `update agent set state='stopped', start_error='fixture',
   launch_try=(select start_try from project where project.id=agent.project_id) where role='manager';`
 
 // Both endpoints scan this machine's processes. Only two of this machine's teamleads start.
