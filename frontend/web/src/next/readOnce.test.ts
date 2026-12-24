@@ -12,8 +12,9 @@
 //
 // It goes by names (READS; `url()` is the page's unless it is asked of `r`, `request`, `response`
 // or a `request()`), through variables and through helpers of the file or imported by it.
-// It lets through a value pushed into an array or set on an object, and a helper reached in any
-// other way. Keep it so: it is a reminder, not a type checker.
+// It lets through a value pushed into an array or set on an object, a helper reached in any other
+// way, and in a retry a local function that only gives back a value read outside it (`const saved =
+// () => n`). Keep it so: it is a reminder, not a type checker.
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseSync } from 'vite'

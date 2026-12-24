@@ -42,7 +42,7 @@ test('another_loopback_port_gets_nothing_of_the_session', async ({ page, context
     await expect(page.locator('[data-project="harbor"]')).toBeVisible()
     // Only whether there is one goes to the matcher: a token is never printed.
     let tokenD: string | null = null
-    await expect.poll(async () => (tokenD = await page.evaluate(() => localStorage.getItem('workriver.session'))) !== null).toBe(true)
+    await expect.poll(async () => Boolean(tokenD = await page.evaluate(() => localStorage.getItem('workriver.session')))).toBe(true)
 
     const p2 = await context.newPage()
     await p2.goto(`http://127.0.0.1:${plainPort}/`)
@@ -56,7 +56,7 @@ test('another_loopback_port_gets_nothing_of_the_session', async ({ page, context
     await expect(p2.locator('[data-level="one"] [data-project]').first()).toBeVisible()
     // Only whether there is one goes to the matcher: a token is never printed.
     let tokenE: string | null = null
-    await expect.poll(async () => (tokenE = await p2.evaluate(() => localStorage.getItem('workriver.session'))) !== null).toBe(true)
+    await expect.poll(async () => Boolean(tokenE = await p2.evaluate(() => localStorage.getItem('workriver.session')))).toBe(true)
     // once: the two that passed above.
     expect(tokenE !== tokenD).toBe(true)
 
