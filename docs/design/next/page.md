@@ -268,9 +268,10 @@ are listed (decision 101).
     project, and are said by these words and by their rows in "needs you" (7.2).
     A cut is counted here at once; "needs you" waits its two minutes and for work (7.2).
     The row has one height and its buttons one place, whatever it says and in whatever font:
-    the words take the room that is left and are cut there with "…", never before their
-    number, which shows at every width of the column; hover or focus on
-    "机器" shows them whole, and a screen reader has them whole.
+    "机器" has all the room left of "设置", so that no edge moves when a trouble comes or goes,
+    and a press on it holds when the words under it go. The number is never cut; the words
+    after it are, with "…", and at the narrowest the icon gives way too. Hover or focus shows
+    the whole, and a screen reader has it whole.
   - **"设置"** (theme, language, sound), at the row's right end: its icon alone, always, so
     that the words beside it have the room; its name on hover and on focus, and for a screen
     reader.
