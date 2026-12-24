@@ -1,6 +1,6 @@
 // The machines (page.md 6.2): one card per machine, this one open; its harnesses with an
 // expired sign-in as the service groups it; its load read every 15 s while open; its processes
-// and output files with the one sentence; an offline machine's parts say it is cut off,
+// and output files with the one sentence; the parts of a machine cut off or never connected say so,
 // never an empty list; "+ machine" (W7) shows the id the page made, and "remove" asks once.
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -181,18 +181,18 @@ fixedTest('visible_load reads once on open and after 15 s, never once folded', a
   // Another card opened: this one folds, and its load is read no more.
   await page.locator(`[data-machine-card="${other.id}"] button[aria-expanded]`).first().click()
   await expect(page.locator(`[data-machine-card="${m.this}"]`)).not.toHaveAttribute('data-open', '')
-  await expect(page.locator(`[data-machine-card="${other.id}"] [data-load]`)).toContainText('The machine is cut off.')
+  await expect(page.locator(`[data-machine-card="${other.id}"] [data-load]`)).toContainText('The machine has not connected yet.')
   expect(await clock()).toEqual({ loads: 2, processes: 1, timers: 1 })
   expect(await clock(true)).toMatchObject({ loads: 2, processes: 1 })
 })
 
-fixedTest('an offline machine says it is cut off, never an empty list', async ({ page, d }) => {
+fixedTest('a machine never connected says so, never an empty list', async ({ page, d }) => {
   const m = await machines(d)
   const other = m.items.find(x => x.id !== m.this)!
   const clock = await openWithLoadClock(page, d, other.id)
   const card = page.locator(`[data-machine-card="${other.id}"]`)
   await expect(card).toHaveAttribute('data-open', '')
-  const words = 'The machine is cut off.'
+  const words = 'The machine has not connected yet.'
   await expect(card.locator('[data-load]')).toContainText(words)
   await expect(card.locator('[data-machine-processes]')).toContainText(words)
   await expect(card.locator('[data-group="agents"]')).toHaveCount(0)

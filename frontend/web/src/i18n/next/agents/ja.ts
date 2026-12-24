@@ -42,6 +42,8 @@ const ja: OneForm<typeof en> = {
     teamleadRemoved: '{{machine}} は削除されました。この intent を新しい intent に置き換え、それを委任してください。プッシュしていない作業は {{machine}} に残っています。',
   },
   beside: {
+    cutOff: 'マシンが {{since}} から切断中',
+    cutOffNamed: '{{machine}} が {{since}} から切断中',
     older: 'このエージェントのファイルは、そこから保存した記録より古くなっています',
     quota: 'クォータ待ち、{{since}} から',
     signIn: 'サインインの期限切れ、{{since}} から',

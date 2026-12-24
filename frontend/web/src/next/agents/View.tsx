@@ -21,7 +21,7 @@ type IntentAddress = Extract<Address, { kind: 'intent' }>
 export function AgentsView({ address, parts, machines }: { address: IntentAddress; parts: IntentOne; machines?: Machine[] }) {
   const { t } = useAgentsText()
   // Each read on the kinds of what it draws (page.md 14.3): the agents and what waits for them; the tasks on work.
-  const agents = useLive(`agents:${address.intent}`, ['agents', 'deliveries', 'work'], () => calls.liveAgents(address.project, address.intent))
+  const agents = useLive(`agents:${address.intent}`, ['agents', 'deliveries', 'work', 'projects'], () => calls.liveAgents(address.project, address.intent))
   const tasks = useLive(`agents-tasks:${address.intent}`, ['work'], () => calls.tasks(address.intent))
   const [open, setOpen] = useState(false)
   // The agent whose waiting list is open: "N waiting" on its line opens it, its own fold folds it (one owner).
@@ -87,7 +87,7 @@ export function AgentsView({ address, parts, machines }: { address: IntentAddres
  */
 export function Picked({ id, listed, ...rest }: { id: string; listed: Agent[] } & Omit<Parameters<typeof Output>[0], 'agent'>) {
   const here = listed.find(a => a.id === id)
-  const one = useLive(here ? null : `agent:${id}`, ['agents', 'deliveries'], () => calls.agent(id))
+  const one = useLive(here ? null : `agent:${id}`, ['agents', 'deliveries', 'projects'], () => calls.agent(id))
   const last = useRef<Agent | undefined>(undefined)
   const refused = !here && one.error !== undefined && !(one.error instanceof Unreachable)
   const agent = refused ? undefined : (here ?? one.data ?? last.current)

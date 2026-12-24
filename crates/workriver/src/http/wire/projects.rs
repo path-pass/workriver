@@ -128,6 +128,23 @@ impl From<&needs::SignIn> for MachineSignIn {
     }
 }
 
+/// A machine cut off with work waiting: since when, and how many agents, the starts it has not
+/// taken included.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct MachineCutOff {
+    pub machine: String,
+    pub name: String,
+    pub since_ms: u64,
+    pub agents: u32,
+}
+
+impl From<&needs::CutOff> for MachineCutOff {
+    fn from(c: &needs::CutOff) -> MachineCutOff {
+        MachineCutOff { machine: c.machine.to_string(), name: c.name.clone(), since_ms: ms(&c.since), agents: c.agents }
+    }
+}
+
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub struct MachineRefusal {

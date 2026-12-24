@@ -1,6 +1,6 @@
 // An intent's row on level two (page.md 4): its name `i14` in mono, its title on one line, its
 // size after the title when it has one, and one quiet line: its state in words, and at that line's right end its machine, in its own
-// place (a machine mark and its name in mono; "no machine yet" for a draft with none). The
+// place (a machine mark and its name in mono, orange while it is cut off; "no machine yet" for a draft with none). The
 // picked row (the ink bar, the title in semibold) opens to two more lines: its teamlead (a
 // chip that opens the agents view) and its menu "⋯" of the actions its state allows; where
 // the state itself calls for one, that action is also a button on the state line.
@@ -20,6 +20,7 @@ import { FailedRead, RefusalLine } from '../app/frames'
 import { NeedNumber } from '../app/NeedNumber'
 import { PICKED, RAIL_ACT, RAIL_TONE } from '../app/roles'
 import { go } from '../app/route'
+import { useCutOff } from '../machines/text'
 import { IntentAct } from './acts'
 import { pickedIntent } from './sources'
 import { useProjectsText } from './text'
@@ -56,11 +57,12 @@ export function IntentRow({ intent, machine, machines, picked, draggable = false
   const said = words(intent.shown, lang)
   const state = visible(t(`intent.${said.key}`, said.values))
   const name = `i${intent.no}`
+  const cut = useCutOff()(machine)
   const line = (action?: ReactNode) => (
     <span className="flex w-full min-w-0 items-center gap-1.5 text-xs">
       <span className={cn('min-w-0 truncate', RAIL_TONE[said.tone])} title={state}>{state}</span>
       {action}
-      <span className={cn('ml-auto inline-flex flex-none items-center gap-1 font-mono text-[11px] text-rail-ink-2', !intent.machine && 'font-sans italic')} data-machine="">
+      <span className={cn('ml-auto inline-flex flex-none items-center gap-1 font-mono text-[11px]', cut ? RAIL_TONE.hold : 'text-rail-ink-2', !intent.machine && 'font-sans italic')} data-machine="" title={cut ?? undefined}>
         <Monitor aria-hidden size={11} strokeWidth={1.5} />
         {intent.machine ? (machine ? visible(machine.name) : intent.machine.slice(0, 8)) : t('noMachine')}
       </span>

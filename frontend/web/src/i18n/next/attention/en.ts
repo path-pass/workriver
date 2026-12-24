@@ -12,6 +12,8 @@ const en = {
     approvals_other: '{{count}} requests',
     messages_one: '{{count}} message to you',
     messages_other: '{{count}} messages to you',
+    cutOff_one: '{{count}} machine cut off',
+    cutOff_other: '{{count}} machines cut off',
     signIn_one: '{{count}} expired sign-in',
     signIn_other: '{{count}} expired sign-ins',
   },
@@ -28,12 +30,16 @@ const en = {
   signIn: "{{harness}}'s sign-in expired on {{machine}}",
   agents_one: '{{count}} agent',
   agents_other: '{{count}} agents',
+  cutOff: 'cut off since {{when}}',
+  waitingAgents_one: '{{count}} agent, including pending starts',
+  waitingAgents_other: '{{count}} agents, including pending starts',
   noControl: 'Sign in again on that machine.',
   // A desktop notification of a new row.
   notify: {
     gate: 'A gate waits for you',
     approval: '{{agent}} asks you',
     message: 'A message to you',
+    cutOff: 'A machine is cut off',
     signIn: 'A sign-in expired',
   },
 }

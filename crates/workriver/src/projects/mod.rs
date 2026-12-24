@@ -236,6 +236,20 @@ pub(crate) fn removed_name<B: ProjectsStore>(b: &B, view: &B::View<'_>, machine:
     Ok(b.machine(O, view, machine)?.filter(|m| m.state == MachineState::Removed).map(|m| m.name))
 }
 
+/// Every machine's row, for a caller `views` authorized and for the notices' timer.
+pub(crate) fn all_machines<B: ProjectsStore>(b: &B, view: &B::View<'_>) -> Result<Vec<Machine>, Fault> {
+    b.machines(O, view)
+}
+
+pub(crate) fn never_connected<B: ProjectsStore>(b: &B, view: &B::View<'_>, machine: &MachineId) -> Result<bool, Fault> {
+    Ok(b.machine(O, view, machine)?.is_some_and(|m| m.command_table.is_none()))
+}
+
+/// The name of `machine` and since when, while it is cut off.
+pub(crate) fn cut_off<B: ProjectsStore>(b: &B, view: &B::View<'_>, machine: &MachineId) -> Result<Option<(String, std::time::SystemTime)>, Fault> {
+    Ok(b.machine(O, view, machine)?.and_then(|m| m.cut_off().map(|since| (m.name, since))))
+}
+
 /// Whether `machine` is registered and not removed.
 pub(crate) fn active<B: ProjectsStore>(b: &B, view: &B::View<'_>, machine: &MachineId) -> Result<bool, Fault> {
     Ok(b.machine(O, view, machine)?.is_some_and(|m| m.state == MachineState::Active))
@@ -405,7 +419,7 @@ pub fn local_machine<B: ProjectsStore>(b: &B, id: &MachineId, name: &str) -> Res
             .ok_or_else(|| refuse("machine_id is not registered as the local machine"))?;
         if !m.local { return Err(refuse("machine_id belongs to another machine")) }
         if m.name != name { return Err(refuse("machine_name differs from the registered local name")) }
-        let now = crate::ids::now();
+        let now = crate::ids::machine_now();
         for mut m in rows {
             if m.state == MachineState::Active && m.heard_at.is_none() {
                 m.heard_at = Some(now);
@@ -461,7 +475,7 @@ pub(crate) fn disconnected<B: ProjectsStore + crate::access::AccessStore>(b: &B,
     crate::access::reaching(b, |unit| {
         let mut m = found("machine", id, b.machine(O, B::view(unit), id)?)?;
         if m.state == MachineState::Active {
-            m.heard_at = Some(crate::ids::now());
+            m.heard_at = Some(crate::ids::machine_now());
             b.update_machine(O, unit, &m)?;
         }
         Ok(())

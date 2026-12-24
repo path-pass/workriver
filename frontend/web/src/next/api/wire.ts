@@ -15,7 +15,11 @@ export type Agent = { situation: Situation, start_again: boolean,
 /**
  * The removed machine that alone keeps it from being started again, by its name.
  */
-removed_machine?: string, file_refusal?: FileRefusal, close_outcome?: CloseOutcome | null, leftovers?: number, waits?: Waits, orders?: Array<Order>, move_automatic?: boolean, stopped_on?: string, id: string, machine: string | null, project: string, intent: string | null, role: Role, name: string, harness: string | null, model: string | null, runs_model: string | null, runs_version: string | null, generation: number, turn: number, state: AgentState, state_since_ms: number, 
+removed_machine?: string, 
+/**
+ * Since when its machine has been cut off, whatever the agent's own state.
+ */
+cut_off_ms?: number, file_refusal?: FileRefusal, close_outcome?: CloseOutcome | null, leftovers?: number, waits?: Waits, orders?: Array<Order>, move_automatic?: boolean, stopped_on?: string, id: string, machine: string | null, project: string, intent: string | null, role: Role, name: string, harness: string | null, model: string | null, runs_model: string | null, runs_version: string | null, generation: number, turn: number, state: AgentState, state_since_ms: number, 
 /**
  * As its harness said it: shown as itself (wire.md 3).
  */
@@ -119,7 +123,7 @@ export type Author = { "kind": "user" } | { "kind": "agent", agent: string, } | 
 /**
  * What stands beside a delivery's words.
  */
-export type Beside = { "kind": "agent", state: AgentState, started: boolean, } | { "kind": "unusable", reason: string, since_ms: number, } | { "kind": "place", place: number, } | { "kind": "machine_removed", machine: string, };
+export type Beside = { "kind": "agent", state: AgentState, started: boolean, } | { "kind": "unusable", reason: string, since_ms: number, } | { "kind": "place", place: number, } | { "kind": "machine_removed", machine: string, } | { "kind": "machine_cut_off", machine: string, };
 
 export type Brief = ManagerBrief | LeadBrief | WorkerBrief | { handoff: string, };
 
@@ -511,6 +515,12 @@ export type Machine = { id: string, name: string, state: MachineState, version: 
  */
 unanswered?: Array<Sweep>, };
 
+/**
+ * A machine cut off with work waiting: since when, and how many agents, the starts it has not
+ * taken included.
+ */
+export type MachineCutOff = { machine: string, name: string, since_ms: number, agents: number, };
+
 export type MachineIn = { id: string, name: string, };
 
 /**
@@ -638,9 +648,9 @@ export type Names = { [key in string]: Name };
 
 /**
  * "Needs you" (R22): the gates, the requests, the unread messages a page at a time, the
- * expired sign-ins.
+ * expired sign-ins, the machines cut off with work waiting.
  */
-export type Needs = { project_titles: { [key in string]: string }, gates: Array<GateNeed>, approvals: Array<ApprovalNeed>, messages: MessagePage, sign_in: Array<MachineSignIn>, };
+export type Needs = { project_titles: { [key in string]: string }, gates: Array<GateNeed>, approvals: Array<ApprovalNeed>, messages: MessagePage, sign_in: Array<MachineSignIn>, cut_off: Array<MachineCutOff>, };
 
 export type Note = { id: NoteId, intent: string, task: TaskId | null, by: string, text: string, };
 
@@ -754,9 +764,10 @@ export type ProjectIn = { title: string, manager: ModelIn, lead: ModelIn, };
 export type ProjectLine = { manager_agent: Agent, under_way: number, ended: number, needs: number, id: string, title: string, state: ProjectState, manager: Model, lead: Model, };
 
 /**
- * R1: the open projects, machines with an expired sign-in, and any pause.
+ * R1: the open projects, any pause, and how many machines have an expired sign-in, are cut
+ * off, have either (each once), and never connected.
  */
-export type ProjectList = { items: Array<ProjectLine>, signed_out_machines: number, older: Older | null, };
+export type ProjectList = { items: Array<ProjectLine>, signed_out_machines: number, cut_off_machines: number, troubled_machines: number, unconnected_machines: number, older: Older | null, };
 
 /**
  * A merge request as R9 lists it: with its intent's number and title and its repository's
@@ -902,7 +913,7 @@ export type SettledHow = "answered" | "withdrawn" | "gone";
 
 export type Short = string;
 
-export type Shown = { "word": "abandoned" } | { "word": "done" } | { "word": "draft" } | { "word": "close_in_progress" } | { "word": "start_failed", reason: string, } | { "word": "waiting_to_start" } | { "word": "needs_you" } | { "word": "teamlead_closed", by: By, } | { "word": "machine_removed", started: boolean, } | { "word": "stuck", lead: AgentState, reason: string | null, } | { "word": "waiting_for_quota", since_ms: number, } | { "word": "finished" } | { "word": "under_way" };
+export type Shown = { "word": "abandoned" } | { "word": "done" } | { "word": "draft" } | { "word": "cut_off", since_ms: number, } | { "word": "close_in_progress" } | { "word": "start_failed", reason: string, } | { "word": "waiting_to_start" } | { "word": "needs_you" } | { "word": "teamlead_closed", by: By, } | { "word": "machine_removed", started: boolean, } | { "word": "stuck", lead: AgentState, reason: string | null, } | { "word": "waiting_for_quota", since_ms: number, } | { "word": "finished" } | { "word": "under_way" };
 
 /**
  * What a request shows (page.md 6.1): its line's implementation tasks and reviews, and the

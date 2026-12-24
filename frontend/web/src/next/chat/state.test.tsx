@@ -67,10 +67,18 @@ describe("section 9's words, row by row", () => {
     check(null, false)
     check({ kind: 'place', place: 2 }, false)
     check({ kind: 'machine_removed', machine: 'desk' }, true)
+    check({ kind: 'machine_cut_off', machine: 'desk' }, true)
     for (const state of ['starting', 'idle', 'working', 'blocked'] as const) check({ kind: 'agent', state, started: true }, false)
     for (const state of ['lost', 'stopped', 'closed'] as const) check({ kind: 'agent', state, started: true }, true)
     check({ kind: 'agent', state: 'starting', started: false }, true)
     for (const reason of ['quota', 'sign_in', 'other']) check({ kind: 'unusable', reason, since_ms: T0 }, true)
+  })
+
+  it('names the machine that is cut off, waiting and in progress', () => {
+    vi.useFakeTimers({ now: T0 + 2 * 60_000 })
+    const beside = { kind: 'machine_cut_off' as const, machine: 'desk\u202emini' }
+    expect(line(message(user, { beside }))!.text).toBe('not delivered · desk⟨U+202E⟩mini cut off')
+    expect(line(message(user, { word: 'in_progress', since: '2026-12-10T08:00:00Z', beside }))!.text).toBe('in progress · 2m · desk⟨U+202E⟩mini cut off')
   })
 
   it('not delivered, ended: the reason, a crossed dot', () => {

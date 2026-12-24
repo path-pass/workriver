@@ -1,7 +1,8 @@
 // The agents a conversation names (page.md 7.1): its authors, its recipients, the agents its
 // texts refer to, and those the input box offers. The project's live agents (its manager, its
 // teamleads, its workers at work) and, in an intent's channel, that intent's closed ones: each
-// a whole list (services.md 4.3), read again on `agents` and on team changes (W13). The page reads them once for
+// a whole list (services.md 4.3), read again on `agents`, on team changes (W13)
+// and on `projects` (a machine cut off or back shows on its agents, the closed ones too). The page reads them once for
 // the conversation it shows (`SharedAgents`, App.tsx): every view of that conversation's project
 // and intent takes that one read (the agents view its closed ones), none reads them again.
 import { createContext, useContext } from 'react'
@@ -36,6 +37,6 @@ export function useAgents(project: string, intent?: string): Agents {
 
 /** A read of the agents of `of` (null: none). */
 export function useAgentsRead(of: { project: string; intent?: string } | null): Agents {
-  const live = useLive(of && `agents:${of.project}:${of.intent ?? ''}`, ['agents', 'work'], () => readAgents(of!.project, of!.intent))
+  const live = useLive(of && `agents:${of.project}:${of.intent ?? ''}`, ['agents', 'work', 'projects'], () => readAgents(of!.project, of!.intent))
   return { byId: live.data, error: live.error, retry: live.retry }
 }

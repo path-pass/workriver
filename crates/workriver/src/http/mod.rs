@@ -28,6 +28,9 @@ mod team;
 mod todos;
 pub mod wire;
 
+#[cfg(feature = "dev")]
+pub(crate) use changes::Changes;
+
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};

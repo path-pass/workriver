@@ -237,7 +237,7 @@ One task's detail is 1,037 bytes, the same before and after.
 ## 5. An intent's state words, and what may be done
 
 **One function in the service**: `views::intent::shown(intent: &Intent, team:
-Option<&Team>, lead: Option<(&Agent, &Closes)>, needs: u32) -> Result<Shown, Fault>`, pure, from stored facts
+Option<&Team>, lead: Option<(&Agent, &Closes)>, needs: u32, cut_off: Option<SystemTime>) -> Result<Shown, Fault>`, pure, from stored facts
 alone: it reads the teamlead's row and its `Closes` and does **not** call
 `views::agent::situation`, which needs a machine's look kept in memory and the clock
 (`B/views/agent.rs:139`, `B/agents/looks.rs`); no row of the table needs either. README
@@ -247,7 +247,7 @@ alone: it reads the teamlead's row and its `Closes` and does **not** call
 |---|---|---|---|
 | `abandoned`, `done` | the intent's state | `intent.state` | W14; `done`: W17, which needs a finished team (the reactions unit) |
 | `draft` | the intent's state | `intent.state` | W8 |
-| `cut_off` | **not in W1**: built with N5's L4 (the user, 2026-12-09) | — | — |
+| `cut_off { since_ms }` | delegated, and its machine is connected no more | `machine.heard_at`, `command_table` | the end of a machine's connection |
 | `close_in_progress` | a close of the teamlead's present start arrived and is not accounted for | `Closes::owed()` (its delivery rows of kind close for its generation; `closed_generation`, `close_outcome`) | the reactions unit (a started teamlead) |
 | `machine_removed { started }` | the machine was removed: the team `failed` for it (`started` false), or `working` with its teamlead closed by it (`started` true) | `team.state`, `team.fail_reason`, `Agent::machine_removed()` | W7a |
 | `start_failed { reason }` | `team.failed` | `team.state`, `team.fail_reason` | the reactions unit |
@@ -326,7 +326,7 @@ About 2,650 lines changed (the plan sized W1 at 2,500). Order: W1a, then W1b, th
 
 ## 8. Not in W1
 
-- **Cut off**: N5's L4 (decided). One reader per route: W2.
+- One reader per route: W2.
 - **The values a harness states** (section 3's table) are typed at the sidecar's frame by
   R1; **an output row's `kind` and `body` have no unit yet**: the manager's to name.
 - **An agent's other acts** (stop, close, end its processes, end these) stay a drawing of

@@ -20,6 +20,8 @@ export function words(s: Shown, lang: string): Said {
     case 'waiting_to_start':
     case 'under_way':
       return { key: s.word, tone: 'neutral' }
+    case 'cut_off':
+      return { key: s.word, values: { since: shortTime(s.since_ms, lang) }, tone: 'hold' }
     case 'done':
       return { key: s.word, tone: 'water' }
     case 'close_in_progress':

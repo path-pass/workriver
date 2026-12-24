@@ -3,8 +3,8 @@
 //! expired come whole,
 //! oldest first; the unread messages to the user come
 //! as the first page of the `unread` list over every place, by conversation and then `pos`
-//! (21.2 rule 4), with `next` to go on by `GET /api/unread?after=`. A machine cut off joins
-//! with its connection record in N5 (decided by the user 2026-12-09).
+//! (21.2 rule 4), with `next` to go on by `GET /api/unread?after=`. The machines cut off with
+//! work waiting come whole, the longest first.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -21,7 +21,7 @@ use workriver_chat as wc;
 use super::Entry;
 use super::answer::{Answer, Called, blocking};
 use super::projects::{Params, limit};
-use super::wire::{self, chat::MessagePage, inputs::Request, projects::MachineSignIn, work::Line};
+use super::wire::{self, chat::MessagePage, inputs::Request, projects::{MachineCutOff, MachineSignIn}, work::Line};
 use crate::ids::TaskId;
 use crate::views;
 
@@ -67,7 +67,7 @@ pub(super) struct ApprovalNeed {
 }
 
 /// "Needs you" (R22): the gates, the requests, the unread messages a page at a time, the
-/// expired sign-ins.
+/// expired sign-ins, the machines cut off with work waiting.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub(super) struct Needs {
@@ -76,6 +76,7 @@ pub(super) struct Needs {
     approvals: Vec<ApprovalNeed>,
     messages: MessagePage,
     sign_in: Vec<MachineSignIn>,
+    cut_off: Vec<MachineCutOff>,
 }
 
 async fn needs(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -> Answer<Needs> {
@@ -111,7 +112,7 @@ async fn needs(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) ->
             })
             .collect();
         let next = got.next.map(|n| wire::position("unread", "all", json!(n.to_text())));
-        Ok(axum::Json(Needs { project_titles: got.project_titles, gates, approvals, messages: MessagePage::of(&got.messages, next), sign_in: got.sign_in.iter().map(MachineSignIn::from).collect() }))
+        Ok(axum::Json(Needs { project_titles: got.project_titles, gates, approvals, messages: MessagePage::of(&got.messages, next), sign_in: got.sign_in.iter().map(MachineSignIn::from).collect(), cut_off: got.cut_off.iter().map(MachineCutOff::from).collect() }))
     })
     .await
 }

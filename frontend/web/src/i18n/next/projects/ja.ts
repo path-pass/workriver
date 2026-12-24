@@ -31,6 +31,7 @@ const ja: OneForm<typeof en> = {
 
   intent: {
     draft: '下書き', done: '完了', abandoned: '放棄',
+    cut_off: '{{since}} から切断中',
     waiting_to_start: '起動待ち',
     under_way: '進行中',
     close_in_progress: '終了処理中',
@@ -56,7 +57,7 @@ const ja: OneForm<typeof en> = {
     split: '分割…',
     done: '完了にする…',
   },
-  footer: { machines: 'マシン', settings: '設定', signedOut_other: '· {{count}} 台のサインインが期限切れ' },
+  footer: { machines: 'マシン', settings: '設定', signedOut_other: '· {{count}} 台のサインインが期限切れ', cutOff_other: '· {{count}} 台が切断中', troubled_other: '· {{count}} 台に問題あり', unconnected_other: '· {{count}} 台がまだ接続されていません' },
   prefs: {
     title: '設定',
     theme: 'テーマ',

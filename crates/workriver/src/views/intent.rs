@@ -6,6 +6,7 @@ use crate::{agents, projects, work};
 use crate::ids::MachineId;
 use crate::agents::{Agent, AgentState, By, Closes};
 use crate::work::{Intent, IntentState, Team, TeamState};
+use std::time::SystemTime;
 use workriver_unit::{Fault, FaultKind};
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
@@ -15,6 +16,8 @@ pub enum Shown {
     Abandoned,
     Done,
     Draft,
+    /// Its machine is cut off, since when it was last heard.
+    CutOff { #[ts(type = "number")] since_ms: u64 },
     CloseInProgress,
     StartFailed { reason: String },
     WaitingToStart,
@@ -28,13 +31,17 @@ pub enum Shown {
     UnderWay,
 }
 
-pub fn shown(intent: &Intent, team: Option<&Team>, lead: Option<(&Agent, &Closes)>, needs: u32) -> Result<Shown, Fault> {
+pub fn shown(intent: &Intent, team: Option<&Team>, lead: Option<(&Agent, &Closes)>, needs: u32, cut_off: Option<SystemTime>) -> Result<Shown, Fault> {
     use Shown::*;
     match intent.state {
         IntentState::Abandoned => return Ok(Abandoned),
         IntentState::Done => return Ok(Done),
         IntentState::Draft => return Ok(Draft),
         IntentState::Delegated => {}
+    }
+    let ms = |t: SystemTime| t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+    if let Some(since) = cut_off {
+        return Ok(CutOff { since_ms: ms(since) });
     }
     let broken = |why: &str| Fault::new(FaultKind::Broken, format!("intent {}: {why}", intent.id));
     let (a, closes) = lead.ok_or_else(|| broken("no teamlead"))?;
@@ -62,7 +69,7 @@ pub fn shown(intent: &Intent, team: Option<&Team>, lead: Option<(&Agent, &Closes
     }
     if a.unusable_reason.as_deref() == Some("quota") {
         let since = a.unusable_since.ok_or_else(|| broken("no time for quota"))?;
-        return Ok(WaitingForQuota { since_ms: since.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64 });
+        return Ok(WaitingForQuota { since_ms: ms(since) });
     }
     Ok(if team.state == TeamState::Finished { Finished } else { UnderWay })
 }
@@ -83,7 +90,7 @@ pub struct Line {
 
 impl Line {
     pub fn ended(intent: Intent) -> Result<Self, Fault> {
-        Ok(Self { shown: shown(&intent, None, None, 0)?, intent, needs: 0, acts: vec![] })
+        Ok(Self { shown: shown(&intent, None, None, 0, None)?, intent, needs: 0, acts: vec![] })
     }
 }
 
@@ -120,7 +127,11 @@ pub(super) fn restart(b: &Sqlite, view: &View<'_>, p: &Principal<'_>, i: &Intent
 /// R1 has already authorized the user. W9, W14 and W15 share one test, as do W10 and W12.
 pub(super) fn line(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, p: &Principal<'_>, i: Intent, team: Option<&Team>, lead: Option<(&Agent, &Closes)>, needs: u32) -> Result<Line, Error> {
     use IntentAct::*;
-    let shown = shown(&i, team, lead, needs)?;
+    let cut_off = match &i.machine {
+        Some(m) => projects::cut_off(b, view, m)?.map(|(_, since)| since),
+        None => None,
+    };
+    let shown = shown(&i, team, lead, needs, cut_off)?;
     let target = Target::intent(&i.project, &i.id);
     let mut acts = vec![];
     if allowed(work::open(authorize(p, Action::IntentEdit, &target)?, &i))? {
@@ -174,21 +185,33 @@ mod tests {
     fn abandoned() {
         let (mut i, ..) = working();
         i.state = IntentState::Abandoned;
-        assert_eq!(shown(&i, None, None, 1).unwrap(), Shown::Abandoned);
+        assert_eq!(shown(&i, None, None, 1, None).unwrap(), Shown::Abandoned);
     }
 
     #[test]
     fn done() {
         let (mut i, ..) = working();
         i.state = IntentState::Done;
-        assert_eq!(shown(&i, None, None, 1).unwrap(), Shown::Done);
+        assert_eq!(shown(&i, None, None, 1, None).unwrap(), Shown::Done);
     }
 
     #[test]
     fn draft() {
         let (mut i, ..) = working();
         i.state = IntentState::Draft;
-        assert_eq!(shown(&i, None, None, 0).unwrap(), Shown::Draft);
+        assert_eq!(shown(&i, None, None, 0, None).unwrap(), Shown::Draft);
+    }
+
+    #[test]
+    fn cut_off_before_all_but_the_intents_own_end() {
+        let (mut i, mut t, a, mut c) = working();
+        c.arrived = Some(By::Human);
+        t.state = TeamState::Failed;
+        let since = Some(UNIX_EPOCH + Duration::from_millis(7));
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1, since).unwrap(), Shown::CutOff { since_ms: 7 });
+        assert_eq!(shown(&i, None, Some((&a, &c)), 0, since).unwrap(), Shown::CutOff { since_ms: 7 });
+        i.state = IntentState::Done;
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1, since).unwrap(), Shown::Done);
     }
 
     #[test]
@@ -197,7 +220,7 @@ mod tests {
         a.state = AgentState::Closed;
         c.arrived = Some(By::Human);
         t.state = TeamState::Failed;
-        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1).unwrap(), Shown::CloseInProgress);
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1, None).unwrap(), Shown::CloseInProgress);
     }
 
     #[test]
@@ -205,22 +228,22 @@ mod tests {
         let (i, mut t, a, c) = working();
         t.state = TeamState::Failed;
         t.fail_reason = Some("bad start".into());
-        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1).unwrap(), Shown::StartFailed { reason: "bad start".into() });
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1, None).unwrap(), Shown::StartFailed { reason: "bad start".into() });
     }
 
     #[test]
     fn waiting_before_and_during_start() {
         let (i, mut t, a, c) = working();
         t.state = TeamState::Starting;
-        assert_eq!(shown(&i, None, Some((&a, &c)), 1).unwrap(), Shown::WaitingToStart);
-        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1).unwrap(), Shown::WaitingToStart);
+        assert_eq!(shown(&i, None, Some((&a, &c)), 1, None).unwrap(), Shown::WaitingToStart);
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1, None).unwrap(), Shown::WaitingToStart);
     }
 
     #[test]
     fn needs_before_closed() {
         let (i, t, mut a, c) = working();
         a.state = AgentState::Closed;
-        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1).unwrap(), Shown::NeedsYou);
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1, None).unwrap(), Shown::NeedsYou);
     }
 
     #[test]
@@ -229,7 +252,7 @@ mod tests {
         a.state = AgentState::Closed;
         c.arrived = Some(By::Human);
         c.accounted = true;
-        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0).unwrap(), Shown::TeamleadClosed { by: By::Human });
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0, None).unwrap(), Shown::TeamleadClosed { by: By::Human });
     }
 
     #[test]
@@ -237,14 +260,14 @@ mod tests {
         let (i, mut t, mut a, c) = working();
         a.state = AgentState::Stopped;
         t.fail_reason = Some("retry".into());
-        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0).unwrap(), Shown::Stuck { lead: AgentState::Stopped, reason: Some("retry".into()) });
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0, None).unwrap(), Shown::Stuck { lead: AgentState::Stopped, reason: Some("retry".into()) });
     }
 
     #[test]
     fn lost_is_stuck() {
         let (i, t, mut a, c) = working();
         a.state = AgentState::Lost;
-        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0).unwrap(), Shown::Stuck { lead: AgentState::Lost, reason: None });
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0, None).unwrap(), Shown::Stuck { lead: AgentState::Lost, reason: None });
     }
 
     #[test]
@@ -253,7 +276,7 @@ mod tests {
         t.state = TeamState::Finished;
         a.unusable_reason = Some("quota".into());
         a.unusable_since = Some(UNIX_EPOCH + Duration::from_millis(1234));
-        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0).unwrap(), Shown::WaitingForQuota { since_ms: 1234 });
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0, None).unwrap(), Shown::WaitingForQuota { since_ms: 1234 });
     }
 
     #[test]
@@ -261,13 +284,13 @@ mod tests {
         let (i, mut t, mut a, c) = working();
         t.state = TeamState::Finished;
         a.state = AgentState::Closed;
-        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0).unwrap(), Shown::Finished);
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0, None).unwrap(), Shown::Finished);
     }
 
     #[test]
     fn working_without_quota() {
         let (i, t, mut a, c) = working();
         a.unusable_reason = Some("sign_in".into());
-        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0).unwrap(), Shown::UnderWay);
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0, None).unwrap(), Shown::UnderWay);
     }
 }

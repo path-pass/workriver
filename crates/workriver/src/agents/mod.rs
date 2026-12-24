@@ -139,7 +139,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + DeliveryStore + Ch
         let Some(link) = self.runtime.and_then(Runtime::machines) else { return Ok(()) };
         if !link.connected().contains(&m.id) {
             return Err(if m.command_table.is_none() {
-                Error::Invalid(access::Why::new("machine.not_connected", "The machine has not connected yet."))
+                reads::never(&m.id)
             } else { reads::away(&m.id) });
         }
         if !self.b.harnesses(O, view, &m.id)?.iter().any(|h| h.registered() && h.harness == harness) {
@@ -693,6 +693,37 @@ pub(crate) fn closed_by_removal<B: ProjectsStore>(b: &B, view: &B::View<'_>, a: 
         Some(m) => projects::removed_name(b, view, m),
         None => Ok(None),
     }
+}
+
+/// The work that waits for `machine` (page.md 7.2): its agents not closed whose present start
+/// ran there, and each start it has yet to take whose agent is not among them. Only of open
+/// projects and intents under way: what is left of an abandoned one needs nobody.
+pub(crate) fn waiting_on<B: AgentsStore + DeliveryStore + WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, machine: &MachineId) -> Result<u32, Error> {
+    let project = |id: &ProjectId| projects::project(b, view, id)?.ok_or_else(|| broken(format!("project {id} is not here")));
+    let mut waiting = std::collections::BTreeSet::new();
+    let mut add = |project: &Project, agent: AgentId| {
+        if project.state == ProjectState::Open { waiting.insert(agent); }
+    };
+    let open: Vec<AgentState> = AgentState::ALL.into_iter().filter(|s| *s != AgentState::Closed).collect();
+    for a in b.in_states(O, view, machine, &open)? {
+        let under_way = match a.intent() {
+            Some(i) => work::intents_in(b, view, std::slice::from_ref(i))?.iter().any(|i| i.state.phase() == work::Phase::UnderWay),
+            None => true,
+        };
+        // A manager moved here after it stopped has nothing here but a start that waits, below.
+        if under_way && start_machine(b, view, &a, a.generation)?.as_ref() == Some(machine) { add(&project(&a.project)?, a.id); }
+    }
+    for i in work::starts_due(b, view, machine)? {
+        let of = work::intent_project(b, view, &i)?.ok_or_else(|| broken(format!("intent {i} is not here")))?;
+        add(&project(&of)?, role_row(b, view, &of, Some(&i))?.id);
+    }
+    for m in b.managers(O, view, machine)? {
+        let p = project(&m.project)?;
+        // Only one that will start by itself (X12): that it may be moved is no work waiting.
+        let c = closes(b, view, &m)?;
+        if claimable(&m, &c) && automatic(&m, &c, &p) { add(&p, m.id); }
+    }
+    Ok(waiting.len() as u32)
 }
 
 /// W7 `machine remove` over what the machine ran, in the one unit that marks it removed
@@ -1316,7 +1347,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             if projects::removed_name(b, view, target)?.is_some() { return Err(projects::removed(target)) }
             let machine = projects::registered(b, view, target)?;
             if machine.command_table.is_none() {
-                return Err(Error::Invalid(Why::new("machine.not_connected", "The machine has not connected yet.")));
+                return Err(reads::never(target));
             }
             if !self.runtime.machines().is_some_and(|link| link.connected().contains(target)) {
                 return Err(reads::away(target));
@@ -1557,6 +1588,9 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             here()?;
             let answer = link.ask(machine, ask);
             here()?;
+            if answer.is_err() && self.b.read(|v| projects::never_connected(self.b, v, machine))? {
+                return Err(reads::never(machine));
+            }
             return answer
         }
         if machine != self.me() { return Err(reads::away(machine)) }

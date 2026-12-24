@@ -68,7 +68,7 @@ describe.each([
     const host = document.body.appendChild(document.createElement('div'))
     const root = createRoot(host)
     const live = new Live({ hidden: () => false }, () => 0)
-    const data = { items: [], older: null, signed_out_machines: 0 }
+    const data = { items: [], older: null, signed_out_machines: 0, cut_off_machines: 0, troubled_machines: 0, unconnected_machines: 0 }
     vi.useFakeTimers()
     try {
       await i18n.changeLanguage(lang)

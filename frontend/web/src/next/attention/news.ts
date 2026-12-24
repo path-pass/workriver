@@ -1,7 +1,7 @@
 // A new row of "needs you" sounds and shows a desktop notification while the page is open,
 // each only while the user turned it on in settings (page.md 7.2, 18). The first answer is
 // what was there when the page loaded: not news. A row is new by its key; one that only
-// changes keeps it. A gate that waits again, or a sign-in that expires again, is a new coming
+// changes keeps it. A gate that waits again, a sign-in that expires again or a machine cut off again is a new coming
 // of its row (its `since`). The sound is shared by the open tabs (attention/sound.ts: one
 // plays); a notification by its tag (one per row). A notification is the browser's default
 // kind, never one that stays until clicked (an agent sets how many come), and it is closed
@@ -52,6 +52,13 @@ export function newsOf(n: AllNeeds, t: T): News[] {
       title: t('notify.message'),
       body: visible(m.text.split('\n')[0]!),
       open: () => goTo(m),
+    })),
+    ...n.cut_off.map(c => ({
+      key: `cut_off:${c.machine}`,
+      once: `cut_off:${c.machine}@${c.since_ms}`,
+      title: t('notify.cutOff'),
+      body: visible(c.name),
+      open: () => go({ kind: 'machines', machine: c.machine }),
     })),
     ...n.sign_in.map(s => ({
       key: `sign_in:${s.machine}:${s.harness}`,

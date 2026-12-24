@@ -6,7 +6,8 @@ import '@/i18n'
 import '@/i18n/next'
 import { Live } from '../api/live'
 import { LiveContext } from '../api/useLive'
-import type { Agent, IntentLine } from '../api/wire'
+import type { Agent, IntentLine, Machine } from '../api/wire'
+import { RAIL_TONE } from '../app/roles'
 import { IntentRow, SizeMark } from './IntentRow'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -48,6 +49,24 @@ describe("the picked row's menu, open while the row's read is refused", () => {
     expect(button('Actions of i13')).toBeUndefined()
     act(() => root.unmount())
     host.remove()
+  })
+})
+
+describe("an intent whose machine is cut off", () => {
+  it('says since when as its state, in orange, and its machine in orange; neither once it is back', () => {
+    const heard = new Date().setHours(14, 2, 0, 0)
+    const intent = { id: 'i', no: 13, project: 'p', title: 'Speed up', size: null, state: 'delegated', machine: 'n', needs: 0, acts: [] }
+    const machine = { id: 'n', name: 'north', state: 'active', version: null, connected: false, ever_connected: true, heard_at_ms: heard, harnesses: [] }
+    const draw = (shown: object, more: object = {}) => {
+      const host = document.createElement('div')
+      host.innerHTML = renderToStaticMarkup(<IntentRow intent={{ ...intent, shown } as unknown as IntentLine} machine={{ ...machine, ...more } as Machine} machines={[]} picked={false} />)
+      const at = host.querySelector('[data-machine]')!
+      return [at.previousElementSibling!.textContent, at.previousElementSibling!.classList.contains(RAIL_TONE.hold), at.textContent, at.classList.contains(RAIL_TONE.hold)]
+    }
+    expect(draw({ word: 'cut_off', since_ms: heard })).toEqual([expect.stringMatching(/^Cut off since 2:02\sPM$/), true, 'north', true])
+    expect(draw({ word: 'under_way' }, { connected: true })).toEqual(['Under way', false, 'north', false])
+    // Never connected is no cut.
+    expect(draw({ word: 'draft' }, { ever_connected: false })[3]).toBe(false)
   })
 })
 

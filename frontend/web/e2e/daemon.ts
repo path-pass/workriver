@@ -125,7 +125,7 @@ export async function hold(lock: string): Promise<Hold> {
  * stop's own: removed once every lock was taken and let go, so that the next daemon's hosts on
  * `data` live. A lock still held then throws, naming it, and nothing of `data` is removed.
  */
-async function endAgents(data: string) {
+export async function endAgents(data: string) {
   const all = locks(data)
   if (all.length === 0) return
   const file = join(data, 'end')

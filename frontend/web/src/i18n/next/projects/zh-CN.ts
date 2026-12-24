@@ -31,6 +31,7 @@ const zhCN: OneForm<typeof en> = {
 
   intent: {
     draft: '草稿', done: '已完成', abandoned: '已放弃',
+    cut_off: '从 {{since}} 起断线',
     waiting_to_start: '等待启动',
     under_way: '进行中',
     close_in_progress: '正在关闭',
@@ -56,7 +57,7 @@ const zhCN: OneForm<typeof en> = {
     split: '拆分…',
     done: '标记完成…',
   },
-  footer: { machines: '机器', settings: '设置', signedOut_other: '· {{count}} 台登录过期' },
+  footer: { machines: '机器', settings: '设置', signedOut_other: '· {{count}} 台登录过期', cutOff_other: '· {{count}} 台断线', troubled_other: '· {{count}} 台有问题', unconnected_other: '· {{count}} 台还没连上' },
   prefs: {
     title: '设置',
     theme: '主题',

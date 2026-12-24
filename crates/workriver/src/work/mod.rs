@@ -1215,14 +1215,7 @@ impl<B: WorkStore> Work<'_, B> {
     pub(crate) fn start_teams(&self, me: &MachineId) -> Result<Each<IntentId>, Error> {
         let ids = self.b.read(|view| self.b.delegated_to(O, view, me))?;
         let one = |id: &IntentId| {
-            let due = self.b.read(|view| {
-                let Some(intent) = self.b.intent(O, view, id)? else { return Ok::<_, Error>(false) };
-                Ok(match self.b.team(O, view, id, me)? {
-                    None => true,
-                    Some(t) => intent.start_try > t.tried && matches!(t.state, TeamState::Starting | TeamState::Working | TeamState::Failed),
-                })
-            })?;
-            if due {
+            if self.b.read(|view| start_due(self.b, view, me, id))? {
                 self.start_team(me, id)?;
             }
             Ok(())
@@ -1397,6 +1390,25 @@ pub(crate) fn machine_removed<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, machi
         b.update_team(O, unit, &team)?;
     }
     Ok(())
+}
+
+/// X1: whether `machine` has yet to take the start asked of it for an intent delegated there:
+/// no team, or one that has not taken the latest request.
+fn start_due<B: WorkStore>(b: &B, view: &B::View<'_>, machine: &MachineId, id: &IntentId) -> Result<bool, Fault> {
+    let Some(intent) = b.intent(O, view, id)? else { return Ok(false) };
+    Ok(match b.team(O, view, id, machine)? {
+        None => true,
+        Some(t) => intent.start_try > t.tried && matches!(t.state, TeamState::Starting | TeamState::Working | TeamState::Failed),
+    })
+}
+
+/// The intents whose start `machine` has yet to take.
+pub(crate) fn starts_due<B: WorkStore>(b: &B, view: &B::View<'_>, machine: &MachineId) -> Result<Vec<IntentId>, Fault> {
+    let mut due = Vec::new();
+    for id in b.delegated_to(O, view, machine)? {
+        if start_due(b, view, machine, &id)? { due.push(id); }
+    }
+    Ok(due)
 }
 
 /// The teams of the intents the sidebar has read.

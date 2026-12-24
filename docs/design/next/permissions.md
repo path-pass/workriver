@@ -298,7 +298,8 @@ A read resolves its target in one read snapshot and returns only the columns nam
 
 An agent has no read of "its pending messages": it is prompted; it does not poll.
 
-A read that a machine answers (O6) fails with "the machine is cut off" while it is
+A read that a machine answers (O6) fails with "the machine is cut off" while it is, and
+with "the machine has not connected yet" before its first connection
 ([services.md](services.md) 6.3).
 
 ## 7. Sidecar notices, machines, reactions

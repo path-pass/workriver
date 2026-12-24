@@ -21,6 +21,8 @@ const ja: OneForm<typeof en> = {
   },
   project: 'プロジェクト',
   on: '{{machine}} 上',
+  connected: '接続中',
+  waitsFor: '{{machine}} の接続後に {{intent}} を起動します。',
   noMachine: 'マシンなし',
   earlier: 'これは以前の試みで、放棄されました。',
   present: '現在の {{name}} へ',

@@ -17,6 +17,7 @@ import { CodeView } from '../code/View'
 import { Flow } from '../intents/Flow'
 import { AddProject, IntentAct } from '../projects/acts'
 import { Machines } from '../machines/Machines'
+import { useCutOff } from '../machines/text'
 import { Manager } from '../projects/Manager'
 import { Merges } from '../projects/Merges'
 import { NoIntents } from '../projects/NoIntents'
@@ -26,7 +27,7 @@ import { presentAttempt } from '../projects/sources'
 import type { TaskState } from '../api/wire'
 import type { Address, IntentView, ProjectView } from './address'
 import { FailedRead, isNotHere, NotHere, Placeholder } from './frames'
-import { CHOICE } from './roles'
+import { CHOICE, TONE } from './roles'
 import { go } from './route'
 import { useAppText } from './text'
 
@@ -150,12 +151,14 @@ function IntentMiddle({ address }: { address: Extract<Address, { kind: 'intent' 
     return { parts, machines: m.items, present }
   })
   const [delegating, setDelegating] = useState(false)
+  const cutOff = useCutOff()
   const view = intentView(address)
   if (live.error !== undefined && live.data === undefined) return isNotHere(live.error) ? <NotHere /> : <FailedRead error={live.error} retry={live.retry} />
   const d = live.data
   if (d && d.parts.intent.project !== address.project) return <NotHere />
   const i = d?.parts.intent
   const machine = i?.machine ? d!.machines.find(m => m.id === i.machine) : undefined
+  const cut = cutOff(machine)
   return (
     <>
       <TitleLine
@@ -181,7 +184,8 @@ function IntentMiddle({ address }: { address: Extract<Address, { kind: 'intent' 
             ) : (
               <span className="flex-none text-xs text-ink-2 italic">{t('noMachine')}</span>
             )}
-            {/* absent-part: the machine's state on the title line, "在线" / "离线，自 14:02" (GET /api/machines, R3: connection; N5) */}
+            {cut && <span className={cn('flex-none text-xs', TONE.hold)} data-cut-off="">{cut}</span>}
+            {machine?.connected && <span className="flex-none text-xs text-ink-2">{t('connected')}</span>}
             {view === 'flow' && d!.parts.task_counts && <Counts counts={d!.parts.task_counts} />}
           </>
         )}
@@ -192,6 +196,11 @@ function IntentMiddle({ address }: { address: Extract<Address, { kind: 'intent' 
           <button type="button" className="text-you-ink underline underline-offset-2" onClick={() => go({ kind: 'intent', project: address.project, intent: d.present!.id })}>
             {t('present', { name: `i${d.present.no}` })}
           </button>
+        </p>
+      )}
+      {cut && i!.state === 'delegated' && (!d!.parts.team || d!.parts.team.state === 'starting') && (
+        <p className="border-b border-line bg-sunken px-5 py-2 text-xs text-ink-2" data-waits-for="">
+          {t('waitsFor', { machine: visible(machine!.name), intent: `i${i!.no}` })}
         </p>
       )}
       {!d ? (

@@ -4,6 +4,9 @@ use super::*;
 use super::team::made;
 use std::fs;
 
+#[path = "unreachable.rs"]
+mod unreachable;
+
 struct Remote {
     data: PathBuf,
     exe: PathBuf,

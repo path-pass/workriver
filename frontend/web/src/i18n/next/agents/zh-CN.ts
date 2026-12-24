@@ -42,6 +42,8 @@ const zhCN: OneForm<typeof en> = {
     teamleadRemoved: '{{machine}} 已移除。请用新 intent 接替这个 intent，再委派新的。没有推送的工作仍在 {{machine}}。',
   },
   beside: {
+    cutOff: '机器从 {{since}} 起断线',
+    cutOffNamed: '{{machine}} 从 {{since}} 起断线',
     older: '这个 agent 的文件比已从中保存的记录更旧',
     quota: '等待额度，自 {{since}} 起',
     signIn: '它的登录已过期，自 {{since}} 起',

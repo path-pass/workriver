@@ -19,6 +19,8 @@ const en = {
   },
   project: 'project',
   on: 'on {{machine}}',
+  connected: 'connected',
+  waitsFor: 'Waiting for {{machine}} to connect before starting {{intent}}.',
   noMachine: 'no machine yet',
   earlier: 'This is an earlier attempt, abandoned.',
   present: 'Go to the present one, {{name}}',
