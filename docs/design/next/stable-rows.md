@@ -1,197 +1,292 @@
 # next: rows that do not move
 
-Status: a proposal, nothing built. Its rules go into [page.md](page.md) (4, 5.1, 5.3, 6.1, 6.2, 7,
-10, 11) before the branch is merged, and this file is removed.
+Status: a proposal, revised after its first review; nothing built. Its rules go into
+[page.md](page.md) (5.3, 6.2, 10, 11) before the branch is merged, and this file is removed.
 
 ## 1. In one page
 
-A click counts only when press and release land on the same element. On this page the data changes by
-itself, rows grow, come, go and change order, and what is under the pointer moves. Three known faults:
+The data of this page changes by itself; rows grow, come and go, and what is under the pointer moves.
+Three known faults:
 
-1. A click on a line's button is **lost** when a line above it changes height during the press.
+1. A click on a line's button is **lost** when a line above it changes height between press and release.
 2. A click aimed at Close lands on Stop turn, because the buttons' places depend on the state.
 3. On the machines, "Remove" in an open "⋯" menu leaves the window when the card above fills in.
 
-**The one rule: nothing the user can press changes its place unless the user acts.** Five rules carry it:
+**The rule: in the places this round builds, nothing the user can press changes its place unless the user
+acts.**
 
-| | Rule | Settles |
+| | | Settles |
 |---|---|---|
-| R1 | **A row has one height.** It has the same lines in every state; an absent text leaves its line empty, a long one is cut | 1 |
-| R2 | **Each act has one place.** An act not offered leaves its place empty; no other act ever stands there | 2 |
-| R3 | **A list keeps its rows while it is open.** What arrives waits behind "N new"; what leaves stays in its place, settled; the order is that of the opening | 1 |
-| R4 | **What fills in late has its room from the start.** A region of fixed height that scrolls within itself | 3 |
-| R5 | **What must move moves only when nothing is pressed.** Only for lists that follow their end | 1, there |
+| R1 | **A row has one height.** The same lines in every state: an absent text leaves its line empty, a long one is cut and whole one act away | 1 |
+| R2 | **Each act has one place.** Not offered, its place is empty; no other act ever stands there | 2 |
+| R3 | **A group keeps its rows and their order while it is open**; their states stay live. One control says that the list differs and redraws it | 1 |
+| R4 | **What fills in late has its room from the start**, or stands after every control it could push | 3 |
 
-Measured on a drawing of R1 and R2 made from the page's own lines, seven agents, one change of data,
-three languages, two widths, Chromium and WebKit: today 16 of 16 rows and buttons compared move; in the
-drawing 0 of 35. For R4: today "Remove" moves by 306 to 362 px, out of the window, in every run; in the
-drawing by 0.
+**What this round covers**
 
-## 2. How others do it
+| | Places |
+|---|---|
+| **Designed fully here, built now** | The agents list with its state block (3), what a press does (4), the machine cards (5), the connection bar (6), the rule's test (7) |
+| **The same rules, built after those are in use** (8.1) | The left column, to-dos, merges, project settings, recipients' menu, go to, needs you, the title line, the line key, an agent's waiting list |
+| **Not covered** (8.2) | The conversation, an agent's output, the flow. A click there can still be lost or land on something else |
 
-Read in their documentation on 2026-12-25; **no product was observed in use**.
+**Measured** in Chromium and WebKit, in en, zh-CN and ja, on drawings made from the page's own elements.
+They show places and look; they are not working code.
 
-| Source | Its words | What it gives us |
+| One change of data | Today | Drawn |
 |---|---|---|
-| [web.dev, CLS](https://web.dev/articles/cls) | "A layout shift is only bad if the user isn't expecting it." "Layout shifts that occur within 500 milliseconds of user input will have the hadRecentInput flag set" | The rule itself: only the user's act may move things |
-| [web.dev, Optimize CLS](https://web.dev/articles/optimize-cls) | "layout shifts can be avoided by reserving the space for them in the initial layout" | R1, R4 |
-| [GitHub Primer, data table](https://primer.style/product/components/data-table/guidelines) | "Ideally, the height of the cell will not change once the data is loaded." "Content truncation is available as a last resort when column widths are set." | R1; a warning on cutting |
-| [GitHub Primer, loading](https://primer.style/product/ui-patterns/loading) | "Avoid creating a jarring layout shift when the loaded content replaces the loading indicator." | R4 |
-| [IBM Carbon, disabled states](https://carbondesignsystem.com/patterns/disabled-states/) | "In a temporarily disabled scenario the component should never fully disappear from the user's view." | R2; against our empty place |
-| [IBM Carbon, overflow content](https://carbondesignsystem.com/patterns/overflow-content/) | "Truncation should not be used on page headers, titles, labels, error messages, validation messages, or notifications." | Against cutting a failure's text |
-| [GitLab Pajamas, table](https://design.gitlab.com/components/table/) | "A table row can include additional actions in the far-right column." "These actions should be visible at all times rather than showing on-hover." | R2: a fixed place, always shown |
-| [PatternFly (Red Hat), table](https://www.patternfly.org/components/table/design-guidelines) | "If a row includes actions (like an options menu), they should always be placed in the final column." | R2 |
-| [Elastic EUI, table layout](https://eui.elastic.co/docs/components/tables/layout-guidelines/) | "Predefined value columns like status badges displaying one of the known values, should set minWidth to fit the longest possible value without truncating." | R1: size for the longest known value |
-| [Grafana, live tail](https://grafana.com/docs/grafana/latest/explore/logs-integration/) | "Click Pause to pause live tailing and explore previous logs without interruptions." | R5 |
-| [Google Cloud Logging, streaming](https://docs.cloud.google.com/logging/docs/view/streaming-live-tailing) | "Logs continue streaming until you select the scroll bar on the logs panel." | R5: the reader's touch stops the movement |
-| [VS Code, status bar](https://code.visualstudio.com/api/ux-guidelines/status-bar) | "When needing to show discreet progress (progress happening in the background), it's recommended to show a Status Bar item" | The connection bar: a strip that is always there |
+| Agents list, 1440 and 700 px: rows and buttons that moved | 16 of 16 | 0 of 35 |
+| Machines, "Remove" in the open menu, 1440 and 1000 px | 306 to 362 px, out of the window every time | 0 |
+| Inside the open card: "remove harness"; "read again" | 54 to 72 px; 94 to 130 px | 0; 0 |
+| The connection bar comes (imitated on the machines page): buttons that moved | 18 of 20 | 0 of 20, in both forms of 6 |
 
-What they answer to the five questions: **row height**: one per table (Primer, Carbon's fixed sizes).
-**Row acts**: a fixed column at the end, always shown. **Long text**: they differ; cut as a last resort,
-the whole a step away; not for errors (Carbon). **New rows**: none of these guidelines says; the practice
-followed is this page's own, the user's rule of 2026-12-11 for "needs you". **Late content**: its space reserved.
+## 2. What others say
 
-The browser gives no help: it corrects the scroll only for "changes outside of the viewport"
-([MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Scroll_anchoring/Overview)), in Safari only
-from version 27 (MDN's compatibility data).
+Read in their documentation on 2026-12-25; **no product was observed in use**. Each says what stands here
+and no more.
 
-**Where this design departs from them, and why**
-- *An act not offered is not dimmed but absent, its place kept.* Both were drawn. Dimmed, every line
+| Source | Its words | About |
+|---|---|---|
+| [web.dev, CLS](https://web.dev/articles/cls) | "A layout shift is only bad if the user isn't expecting it." Shifts within 500 ms of input are flagged "so they can be excluded from calculations" | What a shift is, and how it is scored; the 500 ms is a rule of the score, not of design |
+| [web.dev, Optimize CLS](https://web.dev/articles/optimize-cls) | "layout shifts can be avoided by reserving the space for them in the initial layout" | Late content |
+| the same, **new content** | "Have the user initiate the load of new content, so they are not surprised by the shift (for example with a "Load more" or "Refresh" button)." "Seamlessly load the content offscreen and overlay a notice to the user that it's available" | New rows: the user brings them in, or is told they are there |
+| the same | "Remember to disable any links and controls until the transition has completed to prevent accidental clicks or taps while the new content is coming in." | Content being replaced |
+| [GitHub Primer, data table](https://primer.style/product/components/data-table/guidelines) | "Ideally, the height of the cell will not change once the data is loaded." "Content truncation is available as a last resort when column widths are set." | The first is about the placeholder shown while loading, not about later changes |
+| [IBM Carbon, disabled states](https://carbondesignsystem.com/patterns/disabled-states/) | "In a temporarily disabled scenario the component should never fully disappear from the user's view." | An act not offered now |
+| [IBM Carbon, overflow content](https://carbondesignsystem.com/patterns/overflow-content/) | "Truncation should not be used on page headers, titles, labels, error messages, validation messages, or notifications." | Cutting text |
+| [GitLab Pajamas, table](https://design.gitlab.com/components/table/) | "A table row can include additional actions in the far-right column." "These actions should be visible at all times rather than showing on-hover." | Where a row's acts stand |
+| [PatternFly, table](https://www.patternfly.org/components/table/design-guidelines) | "If a row includes actions (like an options menu), they should always be placed in the final column." | The same |
+| [Elastic EUI, table layout](https://eui.elastic.co/docs/components/tables/layout-guidelines/) | "Predefined value columns like status badges displaying one of the known values, should set minWidth to fit the longest possible value without truncating." | Room for the longest known value |
+| [WCAG 2.5.2](https://www.w3.org/WAI/WCAG22/Understanding/pointer-cancellation.html) | "completion of the function is on the up-event, and a mechanism is available to abort the function before completion" | What a press is (4) |
+
+Scroll anchoring adjusts for "changes outside of the viewport"
+([MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Scroll_anchoring/Overview)); it does not promise to keep
+a given button in place, and Safari has it only from version 27.
+
+**Taken from them**: reserved room; new rows brought in by the user with a notice; acts in a fixed place,
+always shown; an act that ends on the release and can be aborted.
+
+**This product's own choices, which no source asks for**
+- One height for every row, in every state, for as long as the list is open.
+- A strip for the connection that is always there (6).
+- *An act not offered is absent, its place kept*, against Carbon. Both were drawn: dimmed, every line
   carries four buttons, two or three of them dead, and the one that works is hard to find.
-- *A failure's text is cut in the list.* A reason can be a paragraph; room for it on every line would
-  halve the list. The whole text is one act away (3.1).
+- *A failure's reason is cut in the list*, against Carbon. That something failed is never cut (3.1); the
+  reason can be a paragraph, and room for it on every line would halve the list.
 
 ## 3. The agents list
 
 ### 3.1 The line (R1)
 
-Always these four, 113 px at the default width (today 97 to 189):
+Always these four, 113 px at the default width (today 97 to 191):
 
 1. **Name**: mark, name, role, start number, "copy id" on hover. As today.
-2. **State**: the state's words in their colour. One line, cut with "…".
-3. **One fact, and what waits.** On the left the first that holds, cut with "…"; "+N" when more hold. At
-   the right end, in its own place, "N waiting", which opens the waiting list as today.
-   The order: the refusal of the user's last act on this line; "may be stuck"; held at an unconfirmed
-   message; the machine cut off; its harness cannot be used; its file is older; leftovers; the last stop or
-   close; the note; blind.
+2. **State**: the state's words in their colour, cut with "…".
+3. **What to know**, left to right:
+   - **"not done"**, orange, while the user's last act on this line was refused, or its stop or close ended
+     without effect. Not for "that turn has ended": what was wanted holds. It goes with the next act.
+   - **"may be stuck"**, orange, as today past 30 s.
+   - One more fact in its colour, cut with "…", and "+N" for the others. In this order: a stop or close not
+     delivered because the agent cannot be reached (orange, with its words); held at an unconfirmed message;
+     the machine cut off; the harness cannot be used; its file is older; leftovers; another stop or close; the
+     note; blind.
+   - At the right end, in its own place, "N waiting", which opens the waiting list as today.
+
+   The first two are never cut and never counted in "+N"; the third gives way.
 4. **The acts** (3.2).
-
-**The whole text**: hover or focus on the name shows every fact in full, in today's hint. A click on the
-name opens the output, whose head gets a **state block**: every fact in full, the held message as a link,
-in a region of fixed height (four lines) that scrolls and takes the focus. For a screen reader nothing is
-cut: the line's text is whole, only its drawing is cut; "+N" is read with the facts it stands for.
-
-What changes for the user: the link to the held message moves from the line to the state block, one click
-further. Links inside a sentence have no fixed place, since the words before them change.
 
 ### 3.2 The acts (R2)
 
-Four places, in this order: **Close, Stop turn, Start again, End processes**. Close first because most
-states offer it. When each is offered does not change (page.md 5.3, 10).
+Four places, in this order: **Close, Stop turn, Start again, End processes**. Close first, since most states
+offer it. When each is offered does not change (page.md 5.3, 10).
 
-- "End its processes" and "End these processes" become one act, **"End processes"**: both open the output,
-  where the processes are ended. Japanese "もう一度起動" becomes "再起動". So the four fit on one line at the
-  default width in all three languages. Where they do not (en and ja in a narrow window) they take two
-  lines on **every** line of the list (141 px): the place never depends on the state.
-- All four buttons are always laid out; one not offered is invisible and takes no focus or click. So the
-  places need no measured widths and hold in any language.
-- **A button that has the press or the focus stays until it loses it**, though no longer offered
-  (`:active`, `:focus-visible`; checked in both browsers by mouse and by Space). Its click is sent and
-  refused in place, as page.md 10 has it, and the keyboard's focus is never lost.
+- "End its processes" and "End these processes" become **"End processes"**: both open the output, where the
+  processes are ended. Japanese "もう一度起動" becomes "再起動". So the four fit on one line at the default
+  width in all three languages. Where they do not (en and ja in a narrow window) they take two lines on
+  **every** line of the list (141 px): the height never depends on the state.
+- All four are always laid out. One not offered is not drawn and takes no focus and no click.
 
-### 3.3 The list (R3)
+### 3.3 The whole text
 
-- **"live (7) | closed (6)"** at the top, a switch, in place of the fold under the live lines: the closed
-  list is no longer pushed by the live one.
-- While a list is shown its lines stay. An agent that closes stays, with its state; one that starts waits
-  behind **"N new: show it"**, at the right end of that top row, its place kept from the start.
-  Showing them, the switch, or opening the view again draws the list anew in its order (teamlead first,
-  then by name). The counts change at once.
-- The states of the lines shown stay live.
+- **On the line**: hover or focus on the name shows every fact whole, in today's hint. It can be pointed at,
+  stays until the pointer or the focus leaves, and Escape closes it.
+- **The state block**, at the head of the output that a click or Enter on the name opens: every fact whole,
+  the held message as a link. Four lines high always; more scrolls inside. It takes the focus, scrolls by the
+  arrow keys, and Escape returns the focus to the name.
+- **For a screen reader** the line's text is whole, only its drawing is cut, and the name is described by it.
+  One quiet live region for the list says, with the agent's name, a "not done" with its reason and a "may be
+  stuck" when they appear, wherever the focus is; and, for the agent whose output is open, its whole
+  text when a fact changes. Not when only a counted time moves on.
 
-## 4. The machine cards (R1, R4)
+What changes for the user: the link to the held message moves into the state block, one click further.
+Inside a sentence it has no fixed place, since the words before it change.
 
-- **A card's head has one height**: its name row, one line for the connection, cut. A refused connection
-  or command takes that line, with "+N"; the whole is in the open card.
-- **The open card's content is a region of fixed height** (380 px drawn; at most 60 % of the window) that
-  scrolls within itself. Only the user opens a card, so only the user moves the cards below it.
-- **Inside**: the load has fixed room, its failure in the same room; each part's buttons stand in its
-  head row, above what grows; output files, without buttons, come last.
-- The user's decision that an open menu follows its button stays. Its button no longer moves.
+### 3.4 The groups (R3)
 
-Turned down: reserving each part's height without a region (the number of processes has no bound), and a
-list with the card beside it (a larger change of the page, no better against the fault).
+- The live lines above, the closed ones folded below, as today.
+- **Each group keeps its members and order while the view is open.** An agent that closes stays among the
+  live ones with its state; one that starts is not put in. States stay live.
+- **One control**, "list changed (2): redraw", at the right end of a row above the lines whose place is always
+  there. It shows when the list differs from what is drawn, also when nothing is new. **Its number counts the
+  agents that would come, go or change group**; when only the order differs it stands without a number.
+- Redrawing happens in place: both groups anew, in the order of today (teamlead first, then by name), the
+  fold and the picked agent as they were. Opening the view again does the same.
+- "closed (6)" counts the lines of that group as drawn; the control says the rest.
 
-## 5. Every other place
+## 4. What a press does
 
-Places are those of the survey made before this design; "lost" was measured in both browsers.
+The hold of a pressed line (`useHeldWhilePressed`, about 45 lines) is removed: R1 to R3 keep the button in its
+place, also against the lines above, which the hold never covered. Its other work, that the act done is the
+one the user saw, is said here. It holds for every act of an agent's line.
 
-| Place | What moved it | Rules | Answer |
-|---|---|---|---|
-| Left column, projects | the manager's line grows | R1, R3 | The manager's line is one line and one fact, cut |
-| Left column, intents | the same; rank; new ones | R1, R3 | The picked row keeps room for one line of note or refusal |
-| To-dos; archived to-dos | rows come and go; one or two lines of text | R1, R3 | Two lines for every row; the user's own change is drawn at once |
-| Merges | newest above; names wrap | R1, R3 | People cut to one line |
-| Project settings, repositories | rows go | R3 | As the list was when the dialog opened |
-| Recipients' menu; go to | rows come while open | R3 | As opened; typing draws anew |
-| Needs you | a settled row is 10 px lower | R1 | It keeps its rows already; a settled one keeps its height |
-| Output, what waits | first in line taken | R3 | A taken row stays, settled, until the list is opened again |
-| Title line's machine | the title's length | R2 | The machine at the right end, before the switch |
-| Line key | entries grow and wrap | R1 | Entries of one width, cut |
-| "Take back" on a message | the words before it | R2 | The button before the words |
-| **Conversation; output** | they follow their end | **R5** | Following waits while a button inside is pressed, and catches up at the release |
-| **Flow** | a new task lays it out anew | its own | The node under the pointer, else the picked one, keeps its place on the screen; the rest moves around it. New tasks are not held back: the graph is the live picture |
-| **Connection bar** | pushes the whole page 26 px | its own | A strip of its height at the foot of the page, always there, empty while all is well (question 3) |
+1. **The press records its target**: the line, the act, the start and the turn shown. A press is the primary
+   button going down on the act, or Space or Enter on it.
+2. **The act keeps its button** while its press is recorded or it has the focus, also when it is no longer
+   offered: the same element, in its place.
+3. **Only the click that ends that press does the act, once, on the recorded target**, and clears the
+   record. The click must reach the button itself: one that the browser gives to an element around it does
+   nothing.
+4. **Whatever else ends the press does nothing and clears the record**: a release elsewhere, a cancel, a
+   context menu, the window or the button losing the focus. So no later click finds an old target.
+5. **An activation with no press before it** (a screen reader, a voice command) takes what the line shows at
+   that moment, and goes the same way.
+6. **A target that has expired is refused in place, never passed on.** A stop and a close name their start
+   and turn, and the service refuses them, as today. "Start again" names none in its request: if the line's
+   start is no longer the recorded one, the page refuses it itself. Between that check and the service one
+   gap stays: a start made elsewhere in that moment; closing it would need the start number in the request, a
+   change of the API that this design does not ask for.
 
-R5 changes a tested rule: `e2e/chat.spec.ts` ("a_pointer_held_on_a_control_in_a_row_…") requires today that
-the conversation follows during a press (question 2). R3's rows of a list are one shared piece, the one
-"needs you" has today (`useKept`), moved out of it.
+Close asks first: its dialog is opened with the recorded target and names it, as today. "End processes" only
+opens the output of the recorded line. An open "⋯" menu keeps following its button, as the user decided. The
+tests of the hold stay as cases of these six rules (7).
 
-**What R3 costs the user**: a list left open for hours is not in its order and holds settled rows, until
-"N new" is pressed or the view opened again.
+## 5. The machine cards (R1, R4)
 
-## 6. What it replaces
+- **A card's head has one height**: its name row and one line, cut. The line shows the newest refusal (of
+  the connection or of a command) in orange, else the connection's words; "+N" counts what it leaves out.
+- **The open card is a region of fixed height** (420 px drawn; at most 60 % of the window) that scrolls
+  inside. The width of its scrollbar is always reserved. Only the user opens a card, so only the user moves
+  the cards below it.
+- **Inside, from the top. Nothing above a control changes its height:**
 
-**The hold of a pressed line (`useHeldWhilePressed`, about 45 lines) is removed.** It did two things:
+| Part | What keeps it still |
+|---|---|
+| The connection and refusals, whole | Three lines of room, scrolls inside, takes the focus |
+| Load | Fixed room, a line for a failed reading included. Its "try again" has a place in the head row |
+| Harnesses | "Add harness" in the head row; one line per harness, long cells cut and whole in a hint on hover and focus. An expired sign-in of a harness not in the table is said in the first part. The rows are those of the opening (R3) until the user adds or removes one |
+| Processes | Head row with "read again", "pick all" and "end N", each in its place; "try again" of a failed read is "read again". Then the list: agents, leftovers, sweeps, the sentence |
+| Output files | Last; no controls |
 
-- It kept the button in place: R1 and R2 do that, and also for the lines above, which it never covered.
-- It kept the target: the start and turn the user saw. That is still needed, since turn 8 can begin during
-  a press on "Stop turn" of turn 7. The act takes its target when the press begins (pointer or key down).
+- **The list of processes changes only by the user's act.** While "read again" runs, the list stays and its
+  boxes, "pick all" and "end N" are disabled until the answer is drawn. **This changes a rule of page.md
+  6.2**: when the connection comes back, the load is read again by itself, the processes are not; their part
+  says that the machine is back and to read again.
+- The page keeps its cards while it is open (R3): a machine added elsewhere is told by the same control, in
+  the row of "+ machine".
+- **The whole text**: hover or focus on the card's name shows its head's line whole; opening the card shows
+  it in the first part. A refusal that appears is said by the page's live region, with the machine's name.
 
-## 7. How it is held: one test of the rule
+## 6. The connection bar
 
-One page test, in both browsers, over a table of places: open the place, take the box of every control
-(`getBoundingClientRect`, keyed by row and act), change the data without any input, take them again:
+Today a bar comes at the top and pushes the whole page down: 26 px, more when it holds the button
+"Reload" or a text that wraps. It pushes the two places above too, so it belongs to this round. Drawn:
 
-- a control in both has the same box, to half a pixel;
-- no control stands where another one stood.
+| | A strip, always there | A notice over the page |
+|---|---|---|
+| Where | The foot of the page, over all columns; in a narrow window under the row of places | Over the foot of the middle, centred |
+| Size | 32 px, the height "Reload" needs; one line, cut, whole on hover and focus | As its text |
+| When all is well | "connected", quiet | Nothing |
+| Pushes | Nothing | Nothing |
+| Covers | Nothing | What lies under it, for as long as the outage or the pause lasts: rows of a list, in a narrow window the message box |
+| A press during its coming | Unharmed | Lost if it was under it; when it holds "Reload", the click can land on that |
+| Costs | 32 px of height always | No height |
 
-A new list is a new row of the table, not a new test. For R5 the same with a control pressed. Boxes, not the
-browser's layout-shift entries: those exist only in Chromium (MDN's compatibility data: Firefox and
-Safari none). For the agents list this measure was taken of today's page: 16 of 16 moved, so the test
-is red there. It has not been written as a test yet.
+**Recommended: the strip.** The notice still puts something new under the pointer, and a pause can last long.
+What the bar says, and which message goes first, does not change (page.md 11).
 
-## 8. What it costs
+## 7. How it is held: the rule's test
+
+One page test over a table of places, in both browsers. A new place is a new row of the table. Each row gives:
+how to open the place, the control to press, the change of data, and the sign that the change is drawn,
+which is awaited before anything is judged.
+
+**The places.** The boxes of all controls before and after the change, without any input: a control in both has
+the same box to half a pixel; no control stands where another stood; the scroll positions of the page and of
+the regions inside it are the same. A control may go, its place empty.
+
+**The act.** With the pointer on the control:
+
+| The change comes | Then | Expected |
+|---|---|---|
+| After the aim, before the press | press and release | The same point still hits the same control, the same element; the act is done once on what the line shows at the press, or, its place empty, nothing is |
+| After the press, before the release | release | Done once on the recorded target, or refused in place; never on a newer start or turn |
+| After the press | slide off, release; or cancel; or lose the focus | Nothing is done, and the next click does not carry the old target |
+| The same by Space and Enter, and an activation with no press | | The same |
+
+What was done is read from the requests the page sent, not from the page.
+
+**Counter-examples**, which the test must turn red on: a control's element replaced by another in the same
+box; a list scrolled by the product by some pixels.
+
+Boxes and not the browser's layout-shift entries, which only Chromium has. The first part, measured by hand on
+today's agents list, finds 16 of 16 moved, so it is red there. The test itself is not written yet.
+
+## 8. The other places
+
+### 8.1 Following the same rules, later
+
+After sections 3 to 6 are in use and seen. No new rule; until then these places are as exposed as today.
+
+- **Left column.** The manager's line and an intent's row keep one height, with "not done" short and never
+  cut; the picked row has room for its note. The whole text by the name's hint, by keyboard too, and
+  announced as in 3.3. Projects and intents stay as at the opening, with the redraw control.
+- **To-dos and merges.** Two lines of text for every to-do; a merge's people on one line; rows as at the
+  opening.
+- **Project settings, recipients' menu, go to.** The rows of the moment it was opened; typing draws anew.
+- **Needs you.** It keeps its rows already; a settled row keeps its height as well.
+- **Title line.** The machine has its place at the right, not after the title.
+- **Line key.** Entries of one width, cut, those of the opening; a new one joins by the redraw control.
+- **An agent's waiting list.** A row that was taken stays, settled; a refusal has its room; what stands above
+  it gets its room.
+
+### 8.2 Not covered, and what can happen there
+
+Each gets its own short design and its own question to the user when its turn comes.
+
+- **The conversation** follows new messages while the reader is at its end. *Before a press*: the pointer is on
+  "reply" of one message, a new one arrives, and the press lands on another message's button. *During a
+  press*: the button moves away and the click is lost. "Take back" is exposed in the same way, and moves
+  sideways too when the words before it change.
+- **An agent's output** follows its end as well, with the same two risks, and moves by hundreds of pixels at
+  once while an agent writes. The state block above it is covered; the processes and what follows are not.
+- **The flow** is laid out anew when a task or a dependency is added. A node can leave the pointer before or
+  during a press, and another node can stand there: the click opens the wrong task, or nothing. To weigh
+  then: the user starts a new layout.
+
+## 9. What it costs
 
 Estimates, with tests:
 
 | Slice | Files | Lines changed |
 |---|---|---|
-| 1. The rule's test; the agents list; the state block | `agents/AgentLine.tsx`, `acts.tsx`, `View.tsx`, `line.ts`, `output/Output.tsx`, a shared `kept`; three dictionaries | about 500 |
-| 2. The machine cards | `machines/Machines.tsx`, `Card.tsx`, `Load.tsx`, `Processes.tsx` | about 150 |
-| 3. The other lists by R1 to R3 | `projects/`, `chat/`, `app/GoTo.tsx`, `attention/Needs.tsx`, `intents/LineKey.tsx` | about 500 |
-| 4. Conversation, output, flow, connection bar | `chat/`, `agents/output/`, `intents/Flow.tsx`, `app/` | about 250 |
+| 1. The rule's test; the agents list, its state block, the press | `agents/AgentLine.tsx`, `acts.tsx`, `View.tsx`, `line.ts`, `output/Output.tsx`; `useKept` moved out of `attention/Needs.tsx`; three dictionaries; `e2e/` | about 700 |
+| 2. The machine cards | `machines/Machines.tsx`, `Card.tsx`, `Load.tsx`, `Processes.tsx` | about 250 |
+| 3. The connection bar | `app/Connection.tsx`, `App.tsx` | about 60 |
 
-Slices 1 and 2 settle the three known faults. Tests that change: `e2e/agents.spec.ts` and
-`e2e/menus.spec.ts` (what a line shows, the closed fold, the tests of the hold), `agents/view.test.tsx`,
-`e2e/manager.spec.ts`, `e2e/machine-states.spec.ts`, and in slice 4 the test named in section 5.
+Tests that change: `e2e/agents.spec.ts` and `e2e/menus.spec.ts` (what a line shows; the cases of the hold
+become cases of section 4), `agents/view.test.tsx`, `projects/manager.test.tsx`, `e2e/manager.spec.ts`,
+`e2e/machine-states.spec.ts`, `e2e/machines.spec.ts`, `machines/page.test.tsx`, `app/connection.test.tsx`.
 
-## 9. Questions for the user
+**What it costs the user**: lines are higher (113 px; an idle agent's is 97 today), so fewer fit; a reason is
+read whole only one act away; a list left open is not in its order until it is redrawn.
 
-1. **A new agent while the list is open**: behind "1 new: show it", or at the end of the list at once?
-   *Recommended: behind "1 new"*, as "needs you" does. At the end moves nothing either and shows it
-   sooner, but breaks the order.
-2. **Conversation and output while a button in them is pressed**: may they wait for the release?
-   *Recommended: yes.* Otherwise a click there stays lost whenever something arrives during it.
-3. **The connection bar**: a strip of 26 px always kept at the foot, or left as it is?
-   *Recommended: the strip.* Left as it is, a click can be lost at the moment the connection goes or comes back.
+## 10. Questions for the user
+
+1. **The look**: rows of one height, a reason cut to one line with the whole one act away, each button in a
+   fixed place that stays empty when it does not apply. *Recommended: yes.*
+2. **The connection bar**: a strip of 32 px always kept at the foot, a notice over the page, or left as it
+   is? *Recommended: the strip.* Left as it is, it goes on pushing everything when the connection goes or
+   comes back.
+3. **A new agent while the list is open**: told by "list changed (1): redraw", or put at the end at once?
+   *Recommended: the control*, as the user chose for "needs you". Adding at the end is safe only where
+   nothing stands below, and the closed agents stand below the live ones.
