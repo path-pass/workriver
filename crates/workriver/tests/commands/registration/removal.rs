@@ -259,8 +259,19 @@ fn remove_races_the_link_ends() {
     // A result waits for no confirmation that cannot come, and a kept command for no answer.
     let result = json!({"Selected":{"request":new_id(),"swept":{"of":null,"action":format!("order:{}", new_id()),
         "outcome":[],"incomplete":[],"superseded":false,"failed":null}}});
-    let over = r.sent("outcome", B, &table, &result);
-    assert!(over.starts_with("HTTP/1.1 410"), "{over}");
+    let end = json!({"End":{"agent":team.lead.id,"generation":1,"result":"NoChild","not_started":false}});
+    let never = json!({"End":{"agent":team.lead.id,"generation":0,"result":"NoChild","not_started":false}});
+    for body in [&result, &end, &never] {
+        for table in [table.as_str(), &new_id()] {
+            let over = r.sent("outcome", B, table, body);
+            assert!(over.starts_with("HTTP/1.1 410"), "{body}: {over}");
+        }
+    }
+    // The same of a machine that is not removed, or not known, stays an ordinary refusal.
+    for id in [A, node::C] {
+        let refused = r.sent("outcome", id, &new_id(), &end);
+        assert!(refused.starts_with("HTTP/1.1 401"), "{id}: {refused}");
+    }
     let mut head = r.head(1);
     head["machine"] = json!(B);
     head["table"] = json!(table);

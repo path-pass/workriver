@@ -852,38 +852,43 @@ async fn outcome(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Js
     let Some(machine) = header(&headers, wire::MACHINE).and_then(|s| MachineId::parse(s).ok()) else { return S::UNAUTHORIZED.into_response() };
     let selected = match &answer {
         Outcome::Selected { request, swept } if swept.of.is_none() && swept.action.0.starts_with("order:") =>
-            Some((swept.action.0.clone(), request.clone())),
-        Outcome::Selected { .. } => return S::UNAUTHORIZED.into_response(),
-        Outcome::Sweep(s) if s.action.0.starts_with("order:") => return S::UNAUTHORIZED.into_response(),
-        _ if &machine != parts.me => return S::UNAUTHORIZED.into_response(),
-        _ => None,
+            Ok(Some((swept.action.0.clone(), request.clone()))),
+        Outcome::Selected { .. } => Err(S::UNAUTHORIZED),
+        Outcome::Sweep(s) if s.action.0.starts_with("order:") => Err(S::UNAUTHORIZED),
+        _ if &machine != parts.me => Err(S::UNAUTHORIZED),
+        Outcome::Start { generation: 0, .. } => Err(S::BAD_REQUEST),
+        _ => Ok(None),
     };
     let parts = *parts;
     let id = machine.clone();
     let acted = match &answer {
-        Outcome::Start { generation: 0, .. } => return S::BAD_REQUEST.into_response(),
         Outcome::Start { agent, generation, .. } => Some((agent.clone(), *generation)),
         _ => None,
     };
     let checked = tokio::task::spawn_blocking(move || {
         access::reaching(parts.b, |unit| {
-            let m = projects::machine(parts.b, Sqlite::view(unit), &id)?.filter(|m| m.command_table.as_ref() == Some(&table));
-            let Some(m) = m else { return Ok::<_, access::Error>(None) };
-            if m.state == projects::MachineState::Removed { return Err(projects::removed(&id)) }
+            let Some(m) = projects::machine(parts.b, Sqlite::view(unit), &id)? else { return Ok(Err(S::UNAUTHORIZED)) };
+            // First, whatever else the report names: only this tells the machine of it.
+            if m.state == projects::MachineState::Removed { return Ok(Err(S::GONE)) }
+            if m.command_table.as_ref() != Some(&table) { return Ok(Err(S::UNAUTHORIZED)) }
+            let selected = match &selected {
+                Ok(selected) => selected.clone(),
+                Err(status) => return Ok(Err(*status)),
+            };
             let proof = match &acted {
                 Some((a, g)) => ahead(parts.b, unit, parts.me, a, *g)?,
                 None => None,
             };
-            Ok(Some(access::older(parts.b).or(proof)))
+            Ok::<_, access::Error>(Ok((selected, access::older(parts.b).or(proof))))
         })
     }).await;
-    match checked {
-        Ok(Ok(Some(None))) => {}
-        Ok(Ok(Some(Some(why)))) => return (S::SERVICE_UNAVAILABLE, why.to_string()).into_response(),
-        Ok(Ok(None)) => return S::UNAUTHORIZED.into_response(),
-        Ok(Err(access::Error::Invalid(why))) if why.code() == "projects.machine_removed" => return gone(),
+    let selected = match checked {
+        Ok(Ok(Ok((selected, None)))) => selected,
+        Ok(Ok(Ok((_, Some(why))))) => return (S::SERVICE_UNAVAILABLE, why.to_string()).into_response(),
+        Ok(Ok(Err(S::GONE))) => return gone(),
+        Ok(Ok(Err(status))) => return status.into_response(),
         _ => return S::SERVICE_UNAVAILABLE.into_response(),
-    }
+    };
     let event = match answer {
         Outcome::Start { agent, generation, result, before, left } => {
             queue.put(Event::Report { agent: agent.clone(), generation, report: Report::Accepted { left } });

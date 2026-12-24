@@ -263,6 +263,8 @@ fn a_machine_told_it_was_removed_keeps_no_new_command() {
             _ = m.gone() => {}
             _ = async { openings.recv().await; openings.recv().await } => panic!("it opens again: it was not told that it was removed"),
             end = client.run(&m.socket,&[],Some(&m)) => panic!("the machine service stays up: {end:?}"),
+            // Answered, the client opens no more: only this ends the wait when it told nobody.
+            _ = tokio::time::sleep(crate::link::SILENCE) => panic!("nothing told the machine that it was removed"),
         }
     });
     r.rt.block_on(call(&m,post(),410));
