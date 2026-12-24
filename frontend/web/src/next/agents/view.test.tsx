@@ -233,19 +233,6 @@ describe("the picked agent's line", () => {
       expect(stop()).toBeNull()
     })
 
-    it('a Space acts on the button it was pressed on, on no other', async () => {
-      await changed(pointer('pointerdown'))
-      const close = host.querySelector('li[data-agent="a1"] [data-act="close"]')!
-      const letGo = async (at: Element) => {
-        await fire(close, key('keydown'))
-        const up = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true })
-        await fire(at, up)
-        return !up.defaultPrevented
-      }
-      expect(await letGo(stop()!)).toBe(false)
-      expect(await letGo(close)).toBe(true)
-    })
-
     it("a write's answer is shown once the press is over", async () => {
       svc.live = [working]
       let refuse!: () => void

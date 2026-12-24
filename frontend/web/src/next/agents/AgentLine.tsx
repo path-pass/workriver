@@ -157,15 +157,13 @@ function OrderWords({ order }: { order: Parameters<typeof orderWords>[0] }) {
  * button of it is down: nothing moves from under the pointer, and a click acts on what was seen.
  */
 function useHeldWhilePressed() {
-  // What is down: a pointer by its id, or Space (which acts when it is let go), and on which button.
-  const down = useRef(new Map<unknown, Element>()).current
+  // What is down: a pointer by its id, or Space (which acts when it is let go).
+  const down = useRef(new Set<unknown>()).current
   const [held, setHeld] = useState<ReactElement | null>(null)
   useEffect(() => {
     if (!held) return
     const end = (e: Event) => {
       const by = e.type === 'keyup' ? (e as KeyboardEvent).key : (e as PointerEvent).pointerId
-      // Chromium lets a Space pressed on one button act on another that the mouse holds.
-      if (by === ' ' && !down.get(by)?.contains(e.target as Node)) e.preventDefault()
       // A context menu or another window takes every release; the focus moving within the page none.
       if (e.type === 'contextmenu' || (e.type === 'blur' && !(e.target instanceof Node))) down.clear()
       else down.delete(by)
@@ -182,7 +180,7 @@ function useHeldWhilePressed() {
     const button = (e.target as Element).closest('button')
     // A dialog's buttons are not the line's, though their events come through it.
     if (!button || !e.currentTarget.contains(button)) return
-    down.set(by, button)
+    down.add(by)
     setHeld(h => h ?? shown)
   }
   return { held, press }
