@@ -542,7 +542,7 @@ agents.
 
 **All twelve rows are built before the cutover** (the user, 2026-12-12, «a»). The data
 service computes which holds and the answer carries it; the page draws the word it is
-given and works none out. "Cut off" comes with the second machine (N5).
+given and works none out.
 
 In N4 an abandoned intent's row also shows "closing N agents", counting the team's agents
 still to close. The count is shown while it is above zero.

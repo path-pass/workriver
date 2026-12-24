@@ -450,13 +450,13 @@ Three facts, kept apart:
 
 | The fact | What a lost connection does to it |
 |---|---|
-| Whether the machine can be reached | The page shows "cut off since" the time it was last heard, on the machine and beside each of its agents. **A machine cut off for more than 2 minutes (manager: the number) that has agents not closed is one line under "needs you"**, with since when; the line leaves when the machine is back (U24). The data service cannot know why a machine is cut off, and says nothing of it. The 2 minutes are one timer set when the connection ends |
+| Whether the machine can be reached | The page shows "cut off since" the time it was last heard, on the machine and beside each of its agents. **A machine cut off for 2 minutes (manager: the number) while work waits for it (agents not closed, starts not yet taken) is one line under "needs you"**, with since when; the line leaves when the machine is back (U24), when the last of that work ends, and when the machine is removed. The data service cannot know why a machine is cut off, and says nothing of it. The 2 minutes are one timer ([machines.md](machines.md) 7.1) |
 | An agent's own state | An agent whose sidecar had a binding becomes `lost`: the connection is gone, and it is not known dead. Every other agent keeps its state: `starting`, stopped, closed |
 | A delivery's state | Nothing. The sidecar goes on with what its file has (decision 174); nothing written meanwhile reaches it, a stop, a close and a take-back included. When the connection is back it is given everything not ended and states each entry ([delivery.md](delivery.md) section 8) |
 
 A start, a sweep or a close that is owed stays owed. No new start is made for a `lost`
 agent, so nothing is started twice. A read that needs the machine fails with "the machine is cut
-off".
+off", or "the machine has not connected yet" for one that never was.
 
 ### 6.4 Reads the machine answers (S6)
 

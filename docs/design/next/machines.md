@@ -821,17 +821,23 @@ directories, including for a worker without an explicit directory. The opening
 reports its data directory for the teamlead's brief. The data service does
 not open that path. T2 checks a local repository against the intent's machine.
 
-The reminder below comes later in L4. **"Needs you" is a read, not a remembered event**: a machine whose `heard_at` is older
-than 2 minutes and that has an agent not closed (a start intended there counts), however
-it came to be unbound. The one timer that tells the page when the 2 minutes are over is
-set when a connection ends, when the data service starts, **and when a start is intended
-on a machine that is not bound**. A start already assigned before a cut counts even when it is
-still waiting for that machine.
+**"Needs you" is a read, not a remembered event**: an active machine that has been
+connected, is so no more, was last heard 2 minutes ago or longer, and has an agent not
+closed or a start that waits for it, however it came to be unbound (page.md 7.2 says what
+is counted). One timer tells the page when the 2 minutes are over: it waits for the nearest
+such moment of any machine cut off, and looks again after a change of a machine (a cut, a
+connection, a removal) and at the data service's start. At the moment it sends the notice of
+a change of kind `projects`, and the page reads again; it stores nothing and no delivery
+hears of it. It does not ask whether work waits: a machine with none costs one more read, and
+work that begins or ends to wait after the moment sends its own notice. It runs while work is
+paused (7.3).
+
+The development build holds the data service's clock where a test puts it (`<data>/clock`,
+milliseconds, taken and removed by the service), so no test waits the 2 minutes.
 
 Everything the page shows from it is listed in page.md (the footer's words, the intent's
 row, the middle's title, the machine's card, the line under an agent, the row under
-"needs you", the words beside a delivery, the reads a machine answers) and is built in
-N5 as it stands there.
+"needs you", the words beside a delivery, the reads a machine answers).
 
 ### 7.2 Clocks
 
