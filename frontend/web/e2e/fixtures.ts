@@ -4,25 +4,53 @@ import { basename, join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { test as base, expect, type Locator, type Page, type Route } from '@playwright/test'
 import type { Agent, ProjectLine } from '../src/next/api/wire'
-import { daemon, project, signIn, type Daemon, type Forward, type Options, type Profile } from './daemon'
+import { daemon, forward, project, signIn, type Daemon, type Forward, type Options, type Profile } from './daemon'
 import { attachInputs, watchInputs } from './inputState'
 
-export const test = base.extend<{ d: Daemon; seeded: { profile: Profile; options: Options } }>({
+const setupBudget = { timeout: 60_000 }
+
+export const test = base.extend<{
+  d: Daemon
+  second: Daemon
+  net: Forward
+  seeded: { profile: Profile; options: Options }
+  keep: <T>(start: Promise<T>, stop: (value: T) => Promise<void>) => Promise<T>
+}>({
   context: async ({ context }, use, info) => {
-    await watchInputs(context, info)
+    await context.addInitScript(watchInputs)
     await use(context)
-    await attachInputs(info)
+    await attachInputs(context, info)
   },
   seeded: [{ profile: 'small', options: {} }, { option: true }],
-  d: async ({ seeded }, use, info) => {
-    const d = await browserDaemon(seeded.profile, seeded.options)
-    try {
-      await use(d)
-      await attachInputs(info)
-    } finally {
-      await d.stop()
-    }
-  },
+  // An automatic fixture outlives the context and its failure snapshot in any
+  // argument order. Keep even a pending start: a fixture that times out before
+  // use() gets no teardown. A rejected start handles its own cleanup and error.
+  keep: [
+    async ({}, use) => {
+      const resources = new AsyncDisposableStack()
+      await use((start, stop) => resources.adopt(start, pending => pending.then(stop, () => {})))
+      await resources.disposeAsync()
+    },
+    { auto: true, ...setupBudget },
+  ],
+  d: [
+    async ({ keep, seeded }, use) => {
+      await use(await keep(browserDaemon(seeded.profile, seeded.options), d => d.stop()))
+    },
+    setupBudget,
+  ],
+  second: [
+    async ({ keep }, use) => {
+      await use(await keep(browserDaemon('demo'), d => d.stop()))
+    },
+    setupBudget,
+  ],
+  net: [
+    async ({ keep, d }, use) => {
+      await use(await keep(forward(d), net => net.close()))
+    },
+    setupBudget,
+  ],
 })
 export { expect }
 

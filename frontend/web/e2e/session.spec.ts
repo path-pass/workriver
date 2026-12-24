@@ -2,8 +2,8 @@
 // header to this origin's /api alone.
 import { createServer, type Server } from 'node:http'
 import type { Request, Response } from '@playwright/test'
-import { forward, freePort, project, signIn } from './daemon'
-import { browserDaemon, publicLog, enter, expect, fixedTest, test } from './fixtures'
+import { freePort, project, signIn } from './daemon'
+import { publicLog, enter, expect, fixedTest, test } from './fixtures'
 
 test('with_no_session_the_shell_shows_sign_in_and_no_data', async ({ page, d }) => {
   const api: string[] = []
@@ -26,16 +26,14 @@ test('a_reload_and_a_new_tab_keep_the_session', async ({ page, context, d }) => 
   expect(new URL(other.url()).pathname).not.toBe('/sign-in')
 })
 
-test('another_loopback_port_gets_nothing_of_the_session', async ({ page, context, d }) => {
-  // A plain server on a second port: it reads what it can of the browser's storage.
+test('another_loopback_port_gets_nothing_of_the_session', async ({ page, context, d, second: e }) => {
+  // A plain server on its own port: it reads what it can of the browser's storage.
   const plainPort = await freePort()
   const plain: Server = createServer((_, res) => {
     res.setHeader('content-type', 'text/html')
     res.end('<!doctype html><title>plain</title><p>plain</p>')
   })
   await new Promise<void>(ok => plain.listen(plainPort, '127.0.0.1', ok))
-  // A second daemon on a third.
-  const e = await browserDaemon('demo')
   const requests: Request[] = []
   context.on('request', r => requests.push(r))
   try {
@@ -72,7 +70,6 @@ test('another_loopback_port_gets_nothing_of_the_session', async ({ page, context
     }
     expect(requests.some(r => new URL(r.url()).origin === `http://127.0.0.1:${plainPort}`)).toBe(true)
   } finally {
-    await e.stop()
     plain.close()
   }
 })
@@ -108,37 +105,32 @@ test('fixture_waits_for_stored_session', async ({ page, d }) => {
   expect(new URL(page.url()).pathname).not.toBe('/sign-in')
 })
 
-fixedTest('restart_keeps_login_and_refreshes_positions', async ({ page, d }) => {
-  const net = await forward(d)
-  try {
-    await enter(page, d, 'harbor', net)
-    const chat = page.locator('[data-conversation-list]')
-    await expect(chat).toHaveAttribute('data-end', '')
-    net.cut()
-    await expect(page.locator('[data-connection="lost"]')).toBeVisible()
-    await d.restart()
-    // The old stream could not have announced this card.
-    const harbor = await project(d, 'harbor')
-    const add = await d.api.post(`/api/projects/${harbor.id}/todos`, { title: 'After restart' })
-    expect(add.status).toBe(200)
-    const start = await d.api.post(`/api/todos/${add.body.todo.id}/start`)
-    expect(start.status).toBe(200)
-    const opening = page.waitForResponse(r => new URL(r.url()).pathname === '/api/changes')
-    const resumed: Response[] = []
-    page.on('response', r => {
-      const url = new URL(r.url())
-      if (url.pathname === '/api/chat' && url.searchParams.has('after')) resumed.push(r)
-    })
-    net.restore()
-    expect((await opening).status()).toBe(200)
-    // The session outlives the process. Its positions use a process key.
-    await expect(chat).toHaveAttribute('data-last', start.body.card)
-    expect(resumed[0]?.status()).toBe(422)
-    expect((await resumed[0]!.json()).refused.code).toBe('position.invalid')
-    await expect(page.locator('[data-connection="lost"]')).toHaveCount(0)
-  } finally {
-    await net.close()
-  }
+fixedTest('restart_keeps_login_and_refreshes_positions', async ({ page, d, net }) => {
+  await enter(page, d, 'harbor', net)
+  const chat = page.locator('[data-conversation-list]')
+  await expect(chat).toHaveAttribute('data-end', '')
+  net.cut()
+  await expect(page.locator('[data-connection="lost"]')).toBeVisible()
+  await d.restart()
+  // The old stream could not have announced this card.
+  const harbor = await project(d, 'harbor')
+  const add = await d.api.post(`/api/projects/${harbor.id}/todos`, { title: 'After restart' })
+  expect(add.status).toBe(200)
+  const start = await d.api.post(`/api/todos/${add.body.todo.id}/start`)
+  expect(start.status).toBe(200)
+  const opening = page.waitForResponse(r => new URL(r.url()).pathname === '/api/changes')
+  const resumed: Response[] = []
+  page.on('response', r => {
+    const url = new URL(r.url())
+    if (url.pathname === '/api/chat' && url.searchParams.has('after')) resumed.push(r)
+  })
+  net.restore()
+  expect((await opening).status()).toBe(200)
+  // The session outlives the process. Its positions use a process key.
+  await expect(chat).toHaveAttribute('data-last', start.body.card)
+  expect(resumed[0]?.status()).toBe(422)
+  expect((await resumed[0]!.json()).refused.code).toBe('position.invalid')
+  await expect(page.locator('[data-connection="lost"]')).toHaveCount(0)
 })
 
 test('failed_browser_run_keeps_no_secrets', async ({ page }) => {

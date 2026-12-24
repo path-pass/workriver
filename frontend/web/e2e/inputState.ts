@@ -2,20 +2,8 @@ import { writeFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { BrowserContext, Page, TestInfo } from '@playwright/test'
 
-// Capture before the first teardown that could change the page. A test
-// may use the context without the daemon or request them in either order.
-const contexts = new WeakMap<TestInfo, BrowserContext>()
-
-export async function watchInputs(context: BrowserContext, info: TestInfo) {
-  await context.addInitScript(listen)
-  contexts.set(info, context)
-}
-
-export async function attachInputs(info: TestInfo) {
+export async function attachInputs(context: BrowserContext, info: TestInfo) {
   if (info.status !== 'failed' && info.status !== 'timedOut') return
-  const context = contexts.get(info)
-  if (!context) return
-  contexts.delete(info)
   await Promise.all(context.pages().map(async (page, index) => {
     const state = await readInputs(page)
     const name = `input-state-${index + 1}`
@@ -41,7 +29,7 @@ declare global {
   }
 }
 
-function listen() {
+export function watchInputs() {
   const nodes = new WeakMap<Node, number>()
   let next = 0
   function describe(node: Node | null) {
