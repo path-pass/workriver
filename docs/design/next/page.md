@@ -2014,7 +2014,8 @@ way.** The user has no token.
   Before each pending notice and at each 15-second keepalive the service reads the
   session again without renewing it. An idle stream ends by the next check. A read
   failure ends the stream too. The service logs the first reason it ends a stream
-  (including shutdown) or refuses one at either stream limit, without the session token.
+  (including an orderly `Node::stop`; a process ended by a signal writes nothing)
+  or refuses one at either stream limit, without the session token.
   A request from another tab can keep the session live.
 - **The command line carries nothing of the user's**, on any machine. Everything only the
   user may do is done on the page.

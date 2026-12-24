@@ -166,6 +166,7 @@ async fn expiry_reads_once_even_if_more_bytes_become_ready() {
     use futures_util::FutureExt;
     use hyper::rt::Timer;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::time::timeout;
 
     let (mut client, io) = tokio::net::UnixStream::pair().unwrap();
     let permit = Arc::new(Semaphore::new(1)).acquire_owned().await.unwrap();
@@ -178,19 +179,23 @@ async fn expiry_reads_once_even_if_more_bytes_become_ready() {
     assert!(stream.read(&mut part).now_or_never().is_none());
     client.write_all(NEXT).await.unwrap();
     assert_eq!(rustix::io::ioctl_fionread(&stream.io).unwrap(), NEXT.len() as u64);
-    tokio::time::advance(HEAD_WITHIN).await;
+    // Let the paused runtime fire the registered timer before the next poll.
+    tokio::time::sleep(HEAD_WITHIN).await;
     assert!(alarm.as_mut().now_or_never().is_none(), "timer closed before the final read");
-    stream.read_exact(&mut part).await.unwrap();
+    timeout(HEAD_WITHIN, stream.read_exact(&mut part)).await
+        .expect("the expiry read did not return the start of the queued head").unwrap();
     assert_eq!(&part, &NEXT[..2]);
     client.write_all(b"de").await.unwrap();
     stream.io.readable().await.unwrap();
     let mut rest = [0; NEXT.len() - 2];
-    stream.read_exact(&mut rest).await.unwrap();
+    timeout(HEAD_WITHIN, stream.read_exact(&mut rest)).await
+        .expect("the expiry read did not keep the rest of the queued head").unwrap();
     assert_eq!(rest, &NEXT[2..]);
     assert!(stream.read(&mut part).now_or_never().is_none());
     assert!(alarm.as_mut().now_or_never().is_some());
     // Only a parsed head lets the body or an upgrade read again.
     head.accepted();
-    stream.read_exact(&mut part).await.unwrap();
+    timeout(HEAD_WITHIN, stream.read_exact(&mut part)).await
+        .expect("accepting the head did not resume socket reads").unwrap();
     assert_eq!(&part, b"de");
 }
