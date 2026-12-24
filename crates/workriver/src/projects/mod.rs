@@ -365,6 +365,12 @@ pub fn manager_dir(data: &Path, project: &ProjectId) -> PathBuf {
 /// W33, before the request to the machine and again in X13's write.
 pub(crate) fn check_harnesses<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, id: &MachineId) -> Result<(), Error> {
     authorize(&caller.principal(view)?, Action::HarnessDetect, &Target::none())?;
+    on_card(b, view, id)
+}
+
+/// The machine of an act from its card: one removed meanwhile is said to be so.
+pub(crate) fn on_card<B: ProjectsStore>(b: &B, view: &B::View<'_>, id: &MachineId) -> Result<(), Error> {
+    if removed_name(b, view, id)?.is_some() { return Err(removed(id)) }
     registered(b, view, id).map(drop)
 }
 

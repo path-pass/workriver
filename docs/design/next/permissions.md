@@ -365,7 +365,7 @@ What a machine sends:
 | M4 | A start looked at: running, ended or not known; while it launches, the time left | the machine | — | X18 and X11, by runtime.md 12.3. The row is found by agent and start; one for a start the row has left changes nothing |
 | M5 | The harnesses found | the machine | The machine, command table and request on this connection | Show a path and version or a reason per selection. A repeated answer has no second effect |
 | M6 | An agent's command (L3) | the machine | Active local machine, registered table and an agent of that machine | Its own agent, under the row of sections 3 to 6 for the operation. The unit that applies it also records the position, mark and outcome. Only the same table, position and mark get the outcome again. A refusal of a command reported as kept tells its agent once ([services.md](services.md) section 7) |
-| M7 | A page of output | the machine | — | Kept by agent and file, appended in one transaction that moves the output's position ([services.md](services.md) 8.1) |
+| M7 | A page of output | the machine | Active, registered table, an agent of that machine and a start that agent has had | Kept by agent and file, appended in one transaction that moves the output's position ([services.md](services.md) 8.1) |
 | M8 | What came of an order | the machine | — | By the order's row below, found by the order's id. Check a reported start as at M1. A proof pauses work and M8 itself is refused during the pause (machines.md 7.3) |
 | M9 | The answer to a read | the machine | — | The reader's answer (O6), found by the read's id on the binding that asked |
 

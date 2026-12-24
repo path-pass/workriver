@@ -657,13 +657,7 @@ pub fn remove_machine<B: AgentsStore + InputsStore + AccessStore + WorkStore + P
         for agent in b.open(O, B::view(unit), id)? {
             let view = B::view(unit);
             let mut a = b.agent(O, view, &agent)?.ok_or_else(|| broken(format!("agent {agent} is not here")))?;
-            let mut unmade = a.state == AgentState::Starting;
-            if a.role() == Role::Manager {
-                let p = projects::project(b, view, &a.project)?.ok_or_else(|| broken(format!("project {} is not here", a.project)))?;
-                unmade |= a.launch_try < Some(p.start_try);
-                a.launch_try = Some(p.start_try);
-            }
-            if unmade {
+            if a.state == AgentState::Starting {
                 a.start_error = Some(work::MACHINE_REMOVED.into());
             }
             if a.state != AgentState::Closed {
@@ -675,6 +669,15 @@ pub fn remove_machine<B: AgentsStore + InputsStore + AccessStore + WorkStore + P
             b.update_agent(O, unit, &a)?;
             inputs::gone(b, unit, &agent, a.generation)?;
             access::end(b, unit, &agent, End::Closed)?;
+        }
+        // A start asked for and not taken up, whether its manager was closed just now or before.
+        for mut a in b.managers(O, B::view(unit), id)? {
+            let p = projects::project(b, B::view(unit), &a.project)?.ok_or_else(|| broken(format!("project {} is not here", a.project)))?;
+            if a.launch_try < Some(p.start_try) {
+                a.launch_try = Some(p.start_try);
+                a.start_error = Some(work::MACHINE_REMOVED.into());
+                b.update_agent(O, unit, &a)?;
+            }
         }
         work::machine_removed(b, unit, id)
     })
@@ -857,7 +860,7 @@ pub fn remove_harness<B: AgentsStore + ProjectsStore>(b: &B, caller: &Caller<'_,
     b.write(|unit| {
         let view = B::view(unit);
         authorize(&caller.principal(view)?, Action::HarnessRemove, &Target::none())?;
-        projects::registered(b, view, machine)?;
+        projects::on_card(b, view, machine)?;
         let mut h = b.harnesses(O, view, machine)?.into_iter()
             .find(|h| h.harness == name && h.registered())
             .ok_or_else(|| Error::Invalid(access::Why::new("agents.harness_not_added", "This harness has not been added on this machine.")))?;
@@ -1421,11 +1424,16 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
 
     pub(crate) fn ask(&self, machine: &MachineId, ask: reads::Ask, load: Option<&crate::metrics::Load>) -> Result<reads::Answer, Error> {
         if let Some(link) = self.runtime.machines() {
-            // A removal ends the link before the read is answered. Say which it was.
-            return match link.ask(machine, ask) {
-                Err(_) if self.b.read(|v| projects::machine(self.b, v, machine))?.is_some_and(|m| m.state == projects::MachineState::Removed) => Err(projects::removed(machine)),
-                answer => answer,
-            }
+            // Nothing is asked of a removed machine, and what it answers after the removal, or
+            // the end of its link, is not the read's answer.
+            let here = || match self.b.read(|v| projects::removed_name(self.b, v, machine))? {
+                Some(_) => Err(projects::removed(machine)),
+                None => Ok(()),
+            };
+            here()?;
+            let answer = link.ask(machine, ask);
+            here()?;
+            return answer
         }
         if machine != self.me() { return Err(reads::away(machine)) }
         ask.run(self.runtime, self.data, load)

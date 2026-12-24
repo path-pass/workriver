@@ -6,7 +6,9 @@ use node::world::Team;
 const REMOVED: &str = "its machine was removed";
 
 impl Rig {
-    fn ask_page(&self, method: &str, path: &str) -> (u16, Value) {
+    fn ask_page(&self, method: &str, path: &str) -> (u16, Value) { self.ask_with(method, path, "{}") }
+
+    fn ask_with(&self, method: &str, path: &str, body: &'static str) -> (u16, Value) {
         use axum::body::{Body, to_bytes};
         use hyper::service::Service;
         use hyper_util::service::TowerToHyperService;
@@ -15,7 +17,7 @@ impl Rig {
             let page = http::data_router(self.entry.clone(), self.server.clone());
             let req = axum::http::Request::builder().method(method).uri(path).header("host", "localhost")
                 .header("content-type", "application/json")
-                .header("authorization", format!("Bearer {}", token.expose())).body(Body::from("{}")).unwrap();
+                .header("authorization", format!("Bearer {}", token.expose())).body(Body::from(body)).unwrap();
             let res = TowerToHyperService::new(page).call(req).await.unwrap();
             (res.status().as_u16(), serde_json::from_slice(&to_bytes(res.into_body(), 100_000).await.unwrap()).unwrap())
         })
@@ -105,6 +107,16 @@ fn remove_in_one_write() {
         let second = projects::add_project(n.b, &w.here, &w.user, &crate::agents::RoleRows(n.b), &new).unwrap();
         db.execute("UPDATE agent SET machine_id=?1 WHERE project_id=?2", [B, second.as_str()]).unwrap();
         db.execute("UPDATE project SET start_try=2 WHERE id=?1", [second.as_str()]).unwrap();
+        // Closed and settled before: one asked for again since, one not.
+        let ended = ["three", "four"].map(|title| {
+            let new = projects::NewProject { title: title.into(), manager: model("claude", None), lead: model("codex", None) };
+            let id = projects::add_project(n.b, &w.here, &w.user, &crate::agents::RoleRows(n.b), &new).unwrap();
+            let manager = n.b.read(|v| crate::agents::role(n.b, v, &id, None)).unwrap().unwrap().id;
+            db.execute("UPDATE agent SET machine_id=?1,generation=1,(harness,dir,started_by)=(SELECT harness,dir,started_by FROM agent WHERE generation=1 LIMIT 1) WHERE project_id=?2", [B, id.as_str()]).unwrap();
+            n.set_life(&manager, "closed", true);
+            id
+        });
+        db.execute("UPDATE project SET start_try=start_try+2 WHERE id=?1", [ended[0].as_str()]).unwrap();
         node::world::sweep(w, &mid(B));
         projects::add_machine(n.b, &w.user, &mid(node::C), "c").unwrap();
 
@@ -130,6 +142,8 @@ fn remove_in_one_write() {
         assert_eq!(access::older(n.b).is_some(), mode == "paused");
         db.execute_batch("DROP TRIGGER stop").unwrap();
 
+        let columns = "state,closed_generation,close_outcome,state_since,launch_try,start_error";
+        let was: Vec<_> = ended.iter().map(|id| (id.clone(), r.rows(&format!("SELECT {columns} FROM agent WHERE project_id='{id}'")).remove(0))).collect();
         let (code, answer) = r.remove(B);
         assert_eq!((code, &answer["machine"]["state"]), (200, &json!("removed")), "{mode}: {answer}");
         assert_eq!(r.remove(B).0, 422, "{mode}: once");
@@ -141,6 +155,11 @@ fn remove_in_one_write() {
         }
         let manager = r.rows(&format!("SELECT state,closed_generation,close_outcome,start_error,launch_try FROM agent WHERE project_id='{second}'")).remove(0);
         assert_eq!(manager, [text("closed"), Cell::Integer(0), Cell::Null, text(REMOVED), Cell::Integer(2)], "{mode}");
+        for (id, taken) in [(&ended[0], true), (&ended[1], false)] {
+            let mut want = was.iter().find(|(of, _)| of == id).unwrap().1.clone();
+            if taken { want[4] = r.rows(&format!("SELECT start_try FROM project WHERE id='{id}'")).remove(0).remove(0); want[5] = text(REMOVED); }
+            assert_eq!(r.rows(&format!("SELECT {columns} FROM agent WHERE project_id='{id}'")).remove(0), want, "{mode}: {taken}");
+        }
         // Its intents: a start not made failed; what ran keeps its state; what ended is not touched.
         let team = |id: &str| r.rows(&format!("SELECT t.state,t.fail_reason,t.tried=i.start_try FROM team t JOIN intent i ON i.id=t.intent_id WHERE i.id='{id}'")).remove(0);
         assert_eq!(team(waiting.as_str()), [text("failed"), text(REMOVED), Cell::Integer(1)], "{mode}");
@@ -219,27 +238,90 @@ fn remove_races_the_link_ends() {
     r.rejected(node::C, &opening);
     assert_eq!(r.server.refused(&mid(node::C)).unwrap().reason.code(), "projects.table_used");
 
-    // Output sent before is history of the closed agent, by its own table alone.
+    // Whatever it names, nothing more is taken from it, by its own table or another.
     let file = "a".repeat(32);
-    let page = json!({"agent":team.lead.id,"generation":1,"file":file,"page":{"Rows":{"after":0,"through":1,"rows":[
-        {"Event":{"seq":1,"part":0,"generation":1,"turn":1,"kind":"delta","at":"then","body":"{}"}}]}}}).to_string();
-    let post = |path: &str, table: &str, body: &str| {
-        let mut s = UnixStream::connect(r.w.n.data.join("api.sock")).unwrap();
-        write!(s, "POST /api/v1/{path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\nx-workriver-machine: {B}\r\nx-workriver-command-table: {table}\r\n\r\n{body}", body.len()).unwrap();
-        let mut answer = String::new();
-        s.read_to_string(&mut answer).unwrap();
-        answer
-    };
+    let row = json!({"Event":{"seq":1,"part":0,"generation":1,"turn":1,"kind":"delta","at":"then","body":"{}"}});
+    let page = |g: u32| json!({"agent":team.lead.id,"generation":g,"file":file,"page":{"Rows":{"after":0,"through":1,"rows":[row]}}});
     let before = r.all();
-    assert!(post("output", &new_id(), &page).starts_with("HTTP/1.1 401"));
-    let kept = post("output", &table, &page);
-    assert!(kept.starts_with("HTTP/1.1 200"), "{kept}");
-    assert_eq!(r._open.parts().output.position(&team.lead.id, &file, 1).unwrap().seq, 1);
-    // A result waits for no confirmation that cannot come.
+    for body in [
+        page(1), page(2),
+        json!({"agent":team.lead.id,"generation":1,"file":file}),
+        json!({"agent":team.lead.id,"generation":1,"file":file,"stopped":"source"}),
+        json!({"compare":[[team.lead.id,file,1,1]]}),
+    ] {
+        for table in [table.as_str(), &new_id()] {
+            let answer = r.sent("output", B, table, &body);
+            assert!(answer.starts_with("HTTP/1.1 410"), "{body}: {answer}");
+        }
+    }
+    let output = crate::store::rusqlite::Connection::open(r.w.n.data.join("output.sqlite")).unwrap();
+    assert_eq!(output.query_row("SELECT (SELECT count(*) FROM output)+(SELECT count(*) FROM output_file)", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    // A result waits for no confirmation that cannot come, and a kept command for no answer.
     let result = json!({"Selected":{"request":new_id(),"swept":{"of":null,"action":format!("order:{}", new_id()),
-        "outcome":[],"incomplete":[],"superseded":false,"failed":null}}}).to_string();
-    let over = post("outcome", &table, &result);
+        "outcome":[],"incomplete":[],"superseded":false,"failed":null}}});
+    let over = r.sent("outcome", B, &table, &result);
     assert!(over.starts_with("HTTP/1.1 410"), "{over}");
+    let mut head = r.head(1);
+    head["machine"] = json!(B);
+    head["table"] = json!(table);
+    head["agent"] = json!(team.lead.id);
+    let mut answer = String::new();
+    r.begin(&head, &r.post()).read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 410"), "{answer}");
     assert_eq!(r.all(), before);
     assert!(r.server.bound(&mid(B)).is_none());
+}
+
+/// The removal's commit comes before the end of the link. What the page asks between the two
+/// never reaches the machine, and what it asked before is not answered by it any more.
+#[test]
+fn remove_races_a_live_read_before_the_link_ends() {
+    let r = Rig::new();
+    let mut opening = r.opening();
+    opening["machine"] = json!(B);
+    opening["command_table"] = json!(new_id());
+    let table = opening["command_table"].as_str().unwrap().to_owned();
+    let mut peer = r.opened(&opening);
+    let load = || r.ask_page("GET", &format!("/api/machines/{B}/load"));
+    let answered = |asked: Message| {
+        let Message::Text(asked) = asked else { panic!("no read arrived") };
+        let asked: Value = serde_json::from_str(&asked).unwrap();
+        let answer = json!({"request":asked["Processes"]["request"],"result":{"Ok":{"Load":{"samples":[],"error":null}}}});
+        let got = r.sent("processes", B, &table, &answer);
+        assert!(got.starts_with("HTTP/1.1 200"), "{got}");
+    };
+    std::thread::scope(|s| {
+        let read = s.spawn(load);
+        answered(reply(&mut peer));
+        assert_eq!(read.join().unwrap().0, 200, "the machine answers before it is removed");
+        let read = s.spawn(load);
+        let asked = reply(&mut peer);
+        // The commit alone: the route ends the link after it.
+        crate::agents::remove_machine(r.w.n.b, &r.w.user, &r.w.n.me, &mid(B)).unwrap();
+        answered(asked);
+        let removed = |(code, answer): (u16, Value)| assert_eq!((code, &answer["refused"]["code"]), (422, &json!("projects.machine_removed")), "{answer}");
+        removed(read.join().unwrap());
+        let late = s.spawn(load);
+        // A request handed over would stand before the close.
+        peer.get_ref().set_read_timeout(Some(Duration::from_millis(300))).unwrap();
+        match peer.read() {
+            Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            Ok(Message::Ping(_)) => {}
+            other => { r.server.removed(&mid(B)); panic!("the machine was asked: {other:?}") }
+        }
+        removed(late.join().unwrap());
+    });
+}
+
+/// The user's acts on its programs say what became of it, not that nobody knows it.
+#[test]
+fn a_removed_machines_programs_are_refused_by_name() {
+    let r = Rig::new();
+    assert_eq!(r.remove(B).0, 200);
+    for (id, code) in [(B, "projects.machine_removed"), (node::C, "projects.machine_not_registered")] {
+        for (method, path) in [("POST", "harnesses/codex/remove"), ("POST", "harnesses")] {
+            let (status, answer) = r.ask_with(method, &format!("/api/machines/{id}/{path}"), r#"{"programs":[{"harness":"codex","path":null}]}"#);
+            assert_eq!((status, &answer["refused"]["code"]), (422, &json!(code)), "{method} {path}: {answer}");
+        }
+    }
 }

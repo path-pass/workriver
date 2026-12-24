@@ -123,3 +123,14 @@ it('names the failed machine in the manager view as well as the rail', async () 
   await draw(<Manager project="p" />)
   expect(host.querySelector('[data-says]')!.textContent).toContain('Studio')
 })
+
+it('its machine removed, the reference line says the way out where "start again" would be', async () => {
+  const closed: Agent = { ...manager, state: 'closed', closed_generation: 1, situation: { row: 'closed', by: { kind: 'user' } } }
+  await draw(<ManagerLine project="p" manager={closed} />)
+  expect(host.querySelector('[data-note]')).toBeNull()
+  await draw(<ManagerLine project="p" manager={{ ...closed, removed_machine: `nor${RLO}th` }} />)
+  expect(host.querySelector('button')).toBeNull()
+  const note = host.querySelector('[data-note]')!.textContent!
+  expect(note).toContain('nor⟨U+202E⟩th was removed. Choose another machine in project settings')
+  expect(note).toContain('hasn’t been pushed stays on')
+})

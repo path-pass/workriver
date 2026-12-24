@@ -475,12 +475,14 @@ as the page. The measurement adds no request or grant to the service.
 
 ### 6.5 A machine that is removed
 
-Only an `active` machine is served (section 5.1), so for a `removed` machine nothing is
-given, of any kind, now or later: it is a property of the way out and not of each thing.
-Its connection, if any, is ended right after the commit, and every read still waiting on it
+Only an `active` machine is served (section 5.1): after the commit a `removed` machine is
+given nothing and nothing is taken from it, of any kind. Its opening, a command, a report
+and a page of output are answered 410 (section 7). A live read of it is refused before it is
+sent, and an answer that comes after the commit is not given to the page. Its connection, if any, is ended right after the commit, and every read still waiting on it
 with it. A give read before the commit and sent after it counts as sent just before the
 removal. Each write a machine causes reads in its own unit whether the machine is still
-`active`, so a report queued before the removal writes nothing after it.
+`active`, so a report queued before the removal writes nothing after it. A page of output
+whose check came before the commit counts as arrived just before it.
 
 What the removal writes, in one unit:
 
@@ -493,8 +495,8 @@ What the removal writes, in one unit:
 
 The pause this machine gave proof of is lifted; another machine's proof stands. Nothing on
 the machine is stopped or deleted: its processes may go on, and what it had not sent stays
-there. Output it sent before and that arrives late is kept as history of its closed agents,
-checked against its own command table; it changes nothing in the main store.
+there. Output that arrived before the commit stays readable; what comes after it is refused,
+since nothing proves which of it was already on its way.
 
 A machine joined again is a new machine: a new id and an empty directory. What the old
 one left on that computer is the user's to end and clear. A manager or an intent that
@@ -622,7 +624,7 @@ a lost refusal. A success never needs one.
 | The data service answers | The answer | — |
 | The machine cannot reach the data service, earlier work is pending, or this attempt gives no saved decision | The local number and an unconfirmed result. The write may already have committed | Sent in order, marked as kept. Recorded: nothing more; the result is read with `workriver kept N`. **Refused: its agent is told by one notice** (U3) |
 | The command itself fails | Its decision once saved | The second unit described above records the reason or finds an earlier decision. If neither can be returned, the machine still needs the answer to this command |
-| The machine was removed (L4) | "This machine was removed" | The data service answers 410, and only that tells a machine it was removed: a cut never does, and the machine goes on keeping commands until then. After it the machine keeps no new command, forwards no read and waits for no report's confirmation. Rows already kept are left as they are and can be read. One without an outcome shows `no answer yet. It may already be recorded.` |
+| The machine was removed (L4) | "This machine was removed" | The data service answers 410, on the opening, a command, a report or a page of output. Any of them tells the machine once, and nothing else does: after a cut or a 401 it goes on keeping commands. Told, it keeps no new command, one whose body it was still reading included, forwards no read, and every report still waiting for its confirmation ends. Rows already kept are left as they are and can be read. One without an outcome shows `no answer yet. It may already be recorded.` |
 | A forwarded read while cut off | The machine returns 503 when it knows the link is down | Nothing is kept |
 | A local lookup (R25) | The list or one receipt, even during a cut | The lookup adds no row |
 

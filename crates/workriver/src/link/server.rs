@@ -135,8 +135,8 @@ async fn upgrade(State(server): State<Arc<Server>>, Extension(mut accepted): Ext
     response.map(|_| axum::body::Body::empty())
 }
 
-/// The one answer that tells a machine it was removed: a cut never does. It stops keeping
-/// new work and waiting for what it reported (machines.md 3.2).
+/// The one answer that tells a machine it was removed, on whichever entry: a cut never does.
+/// It stops keeping new work and waiting for what it reported (machines.md 3.2).
 fn gone() -> Response { (StatusCode::GONE, projects::REMOVED).into_response() }
 
 #[derive(Clone)]
@@ -441,7 +441,10 @@ impl Server {
             b.check = Some(Check { request: request.clone(), programs, answer: Some(tx), shown: None });
             previous
         };
-        let result = rx.recv_timeout(wire::SILENCE).map_err(|_| offline())?.ok_or_else(stale)?;
+        let answer = rx.recv_timeout(wire::SILENCE);
+        // Removed meanwhile, its answer is not given, nor the lack of one.
+        db.read(|v| projects::check_harnesses(db, v, caller, id))?;
+        let result = answer.map_err(|_| offline())?.ok_or_else(stale)?;
         if previous.as_ref() != Some(&result.programs) {
             let mut all = self.bound.lock().unwrap();
             let c = all.get_mut(id).ok_or_else(offline)?.check.as_mut().filter(|c| c.request == request).ok_or_else(stale)?;
@@ -777,13 +780,14 @@ async fn output(State(server): State<Arc<Server>>, headers: HeaderMap, request: 
     let result = tokio::task::spawn_blocking(move || -> anyhow::Result<Response> {
         let (machine, owned) = parts.b.read(|v| {
             let mut owned = Vec::new();
-            for a in agent.iter().chain(compare.iter().flatten().map(|(a,_,_,_)| a)) {
-                owned.push(crate::agents::agent(parts.b,v,a)?.and_then(|a| a.machine).as_ref() == Some(&from));
+            // A start the agent never had is nobody's.
+            for (a, g) in agent.iter().map(|a| (a,generation)).chain(compare.iter().flatten().map(|(a,_,g,_)| (a,Some(*g)))) {
+                owned.push(crate::agents::agent(parts.b,v,a)?.is_some_and(|a| a.machine.as_ref() == Some(&from) && g <= Some(a.generation)));
             }
             Ok::<_, workriver_unit::Fault>((projects::machine(parts.b,v,&from)?,owned))
         })?;
-        // Output on its way when its machine was removed is history of its closed agents.
-        let Some(m) = machine.filter(|m| &from == parts.me || m.state == projects::MachineState::Removed) else {
+        if machine.as_ref().is_some_and(|m| m.state == projects::MachineState::Removed) { return Ok(gone()) }
+        let Some(m) = machine.filter(|_| &from == parts.me) else {
             return Ok((S::UNAUTHORIZED, "wrong machine").into_response())
         };
         let Some(known) = m.command_table else {
@@ -808,7 +812,7 @@ async fn output(State(server): State<Arc<Server>>, headers: HeaderMap, request: 
         let (Some(agent), Some(generation @ 1..)) = (agent,generation) else {
             return Ok((S::BAD_REQUEST, "expected an agent and its start number").into_response())
         };
-        if !owned[0] { return Ok((S::UNAUTHORIZED, "not this machine's agent").into_response()) }
+        if !owned[0] { return Ok((S::UNAUTHORIZED, "not this machine's agent, or a start it never had").into_response()) }
         if file.as_deref().is_some_and(|f| !valid(f)) {
             let reason = "invalid output file identity";
             parts.output.stop(&agent, None, generation, reason.into());
@@ -970,7 +974,7 @@ fn x13_rechecks_the_request_and_registration_even_after_m5() {
             if !remove { check.request = new_id() }
             drop(all);
             let e = confirm.join().unwrap().err().expect("a stale result was written");
-            assert_eq!(e.code(), if remove { "projects.machine_not_registered" } else { "projects.check_again" });
+            assert_eq!(e.code(), if remove { "projects.machine_removed" } else { "projects.check_again" });
         });
     }
 }

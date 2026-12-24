@@ -253,15 +253,38 @@ fn a_machine_told_it_was_removed_keeps_no_new_command() {
     // The service's own machine is never removed: only its answer to one that was is needed.
     r.w.n.raw().execute("UPDATE machine SET state='removed'",[]).unwrap();
     let client = crate::link::client::Client::new(m.id.clone(),m.sidecars.record().unwrap());
-    let told = m.clone();
-    let run = r.rt.spawn(async move { client.run(&told.socket,&[],Some(&told)).await });
-    while !m.is_removed() { assert!(!run.is_finished(), "the machine service stays up"); std::thread::yield_now() }
+    let (tx,mut openings) = tokio::sync::mpsc::unbounded_channel();
+    m.sidecars.gate(crate::agents::sidecars::Gates {
+        output: Some(Arc::new(move |at| if at == "opening" { let _ = tx.send(()); })), ..Default::default()
+    });
+    r.rt.block_on(async {
+        tokio::select! {
+            biased;
+            _ = m.gone() => {}
+            _ = async { openings.recv().await; openings.recv().await } => panic!("it opens again: it was not told that it was removed"),
+            end = client.run(&m.socket,&[],Some(&m)) => panic!("the machine service stays up: {end:?}"),
+        }
+    });
     r.rt.block_on(call(&m,post(),410));
     r.rt.block_on(call(&m,request("GET","/api/agents",token,"",""),410));
     assert_eq!(r.rt.block_on(call(&m,kept(),200)),before);
     assert!(before["outcome"].is_null() && before.get("blocked").is_none(), "{before}");
     r.rt.block_on(call(&m,request("GET","/api/kept/2",token,"",""),404));
-    run.abort();
+}
+
+/// The request passed the entry before the machine learnt it: the last check is where the
+/// command would be kept.
+#[test]
+fn a_command_whose_body_was_read_before_the_removal_is_not_kept() {
+    let r = Rig::new();
+    let m = open(&r);
+    let a = start(&r,&m,1);
+    let told = Arc::downgrade(&m);
+    m.sidecars.gate(crate::agents::sidecars::Gates {
+        output: Some(Arc::new(move |at| if at == "body-received" { told.upgrade().unwrap().was_removed() })), ..Default::default()
+    });
+    r.rt.block_on(call(&m,request("POST",POST,&a.1.agent_token,"application/json",r.post()),410));
+    assert!(m.sidecars.record().unwrap().pending().unwrap().is_none());
 }
 
 #[test]

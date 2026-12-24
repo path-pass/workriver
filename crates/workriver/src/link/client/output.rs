@@ -14,6 +14,8 @@ pub enum OutputError {
     Unavailable(anyhow::Error),
     #[error("output refused: {0}")]
     Refused(String),
+    #[error("this machine was removed")]
+    Removed,
     #[error("cannot read output: {1}")]
     Source(Option<String>, anyhow::Error),
 }
@@ -52,6 +54,7 @@ impl Output {
         let (status, answer) = exchange_post(socket, &head, &body, #[cfg(feature = "stand-in")] tap).await.map_err(OutputError::Unavailable)?;
         match status {
             200 => Ok(answer),
+            410 => Err(OutputError::Removed),
             400..=499 => Err(OutputError::Refused(format!("{status}: {}", String::from_utf8_lossy(&answer)))),
             _ => Err(OutputError::Unavailable(anyhow::anyhow!("{status}: {}", String::from_utf8_lossy(&answer)))),
         }

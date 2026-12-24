@@ -39,6 +39,8 @@ impl History {
         let dir = workriver::dev::instance(&r.w.n.data,&a).unwrap();
         let path = dir.join("output.sqlite");
         let (_,loaded) = Writer::open(&path,1).unwrap();
+        // The starts these tests make are the agent's own.
+        r.w.n.raw().execute("UPDATE agent SET generation=9 WHERE id=?1",[a.as_str()]).unwrap();
         let out = r._open.parts().output;
         Self { r,m,a,path,file:loaded.file,out }
     }

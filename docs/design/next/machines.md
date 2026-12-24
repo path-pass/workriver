@@ -247,7 +247,7 @@ when giving a previous answer.
 | What reaches the service | Answer |
 |---|---|
 | Invalid header or body never received in full | No decision (400 if still connected) |
-| Removed machine | 401 on the command route. The opening and the report of an outcome say 410, "This machine was removed." (services.md 7) |
+| Removed machine | 410, "This machine was removed.", whatever else the request names; the same on the opening, the report of an outcome and a page of output (services.md 7) |
 | Wrong machine, wrong table or agent without a row on this machine | 401 with the reason |
 | Handler or table not ready, position unreadable or decision cannot be saved | 503, no decision returned |
 | Any fault that may pass (503) in the operation, including a pause | 503, no decision. The same command can succeed once the fault passes |
@@ -358,6 +358,7 @@ The manager kept this client for M7. On `api.sock` alone, `POST /api/v1/output`
 takes `agent`, its positive start number `generation` and, for a query or
 page, the file identity (32 lower-case hex digits), never a path. A page
 contains only rows of that start. One mixed page is refused in full.
+A start its agent has not had is refused as an agent of another machine is: 401.
 The manager approved one pre-cutover format. A missing start number in a
 query, page, stop or comparison gives 400 with no progress or proof.
 For a single request with a missing or zero start number the response

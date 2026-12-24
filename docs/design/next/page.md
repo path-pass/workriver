@@ -1544,7 +1544,8 @@ sent all the same and refused in place.
 
 **Start again on a removed machine** ([services.md](services.md) 6.5). A project whose
 manager's machine is removed, or an intent delegated to a removed machine, still names it,
-and W6 and W13 are refused for it. The button is not shown; the line says why in its place and gives the way out:
+and W6 and W13 are refused for it. The button is not shown. Wherever it would be, on the agent's line, the manager's line where
+it is referred to and the picked intent's row, the line says why and gives the way out:
 for a manager, give it another machine in the project's settings (W2a, allowed while it is
 closed or stopped), then start it again; for an intent, supersede it (W15) and
 delegate the successor (W12). It also says that work not pushed stays on the removed
