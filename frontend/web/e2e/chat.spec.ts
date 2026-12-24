@@ -38,6 +38,17 @@ async function visibility(page: Page, state: 'hidden' | 'visible') {
 
 const list = (page: Page) => page.locator('[data-conversation-list]')
 
+// The wheel events the page has had, counted from the first turn on.
+const wheelTurns = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as { turns?: number }
+    if (w.turns === undefined) {
+      w.turns = 0
+      window.addEventListener('wheel', () => w.turns!++, { capture: true, passive: true })
+    }
+    return w.turns
+  })
+
 /**
  * The reader turns the mouse wheel over the list, `dy` pixels a turn down (up when negative),
  * until `done`. A browser moves the view a limited way at each turn (WebKit on Linux some
@@ -55,18 +66,8 @@ async function wheelUntil(page: Page, dy: number, done: () => boolean | Promise<
   const scroller = list(page).locator('[data-scroller]')
   const edge = dy > 0 ? 'data-last' : 'data-first'
   await scroller.hover()
-  // The wheel events the page has had, counted from the first turn on.
-  const had = () =>
-    page.evaluate(() => {
-      const w = window as unknown as { turns?: number }
-      if (w.turns === undefined) {
-        w.turns = 0
-        window.addEventListener('wheel', () => w.turns!++, { capture: true, passive: true })
-      }
-      return w.turns
-    })
   while (!(await done())) {
-    const before = await had()
+    const before = await wheelTurns(page)
     await page.mouse.wheel(0, dy)
     const at = await scroller.evaluate(
       (e, { before, edge }) =>
@@ -1210,14 +1211,15 @@ test('a_list_whose_pages_are_shorter_than_its_view_comes_to_rest_wherever_it_sta
   // service answers each with a line of its own, a while after: all of them come before the page
   // opens, so that what it reads at rest is its own doing alone.
   const place = `project:${harbor.id}`
-  const answers = async () => (await whole(d, place)).filter(m => m.author.kind === 'system').length
+  const answers = (rows: Message[]) => rows.filter(m => m.author.kind === 'system').length
   await managersRestarted(d, harbor.id)
-  const had = await answers()
+  const initial = await whole(d, place)
+  const oldest = initial[0]!.id
   for (let k = 1; k <= 160; k++) {
     const posted = await d.api.post(`/api/chat/post`, { place, text: `Line ${k}` })
     expect(posted.status).toBe(200)
   }
-  await expect.poll(answers).toBeGreaterThanOrEqual(had + 160)
+  await expect.poll(async () => answers(await whole(d, place))).toBeGreaterThanOrEqual(answers(initial) + 160)
   await signedIn(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
   await expect(list(page)).toHaveAttribute('data-end', '')
@@ -1233,10 +1235,20 @@ test('a_list_whose_pages_are_shorter_than_its_view_comes_to_rest_wherever_it_sta
   expect(view, 'the view is taller than 50 rows').toBeGreaterThan(fifty)
   // Up a third of a view at a time: at each place the list comes to rest, then asks nothing.
   await scroller.hover()
-  for (let k = 0; k < 12; k++) {
+  const before = await wheelTurns(page)
+  const turns = 12
+  for (let k = 0; k < turns; k++) {
     await page.mouse.wheel(0, -Math.round(view / 3))
     await settled(page)
   }
+  // A lull in requests can include an older page still on its way. After the
+  // last wheel reaches the page, the list owes reads until the upper zone is
+  // filled (one view above this one, page.md 7.1) or the oldest row is drawn.
+  await expect.poll(() => wheelTurns(page)).toBeGreaterThanOrEqual(before + turns)
+  await expect.poll(() => scroller.evaluate((s, oldest) => {
+    const first = s.querySelector<HTMLElement>('[data-rows] > [data-row]')!
+    return first.dataset.row === oldest || first.getBoundingClientRect().top <= s.getBoundingClientRect().top - s.clientHeight
+  }, oldest)).toBe(true)
   expect(await askedAtRest(page)).toEqual([])
 })
 
