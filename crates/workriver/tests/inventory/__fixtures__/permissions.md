@@ -7,6 +7,7 @@ All require the state "page machine, serving". Agents here are managers.
 | # | Operation | Action · canonical target | Allowed | Scope | State required |
 |---|---|---|---|---|---|
 | W1 | `project add` | project.make · the new project | user | — | — |
+| W2a | Move the manager | agent.machine · the project's manager | user | — | closed or stopped, different active machine, connected with the configured programme |
 | W2 | `project edit` (title, models) | project.edit · the project | user | — | not archived |
 | W3 | `project repo add`, `project repo edit`, `project repo remove` | project.repository · the repository (its project) | user | — | add: the name is free in that project, **is not `.local` and does not end in `.worktrees`**; a remote URL, or a local path with its machine. **The name is not changed afterwards** (the places follow from it). edit of the source, and remove: no line in that repository is open, **as synced here** (a line made on a team's machine while the change was on its way is shown as a crossing, not refused after the fact) |
 | W5 | `project archive` | project.archive · the project | user | — | open |

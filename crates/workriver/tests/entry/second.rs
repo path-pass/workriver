@@ -643,3 +643,66 @@ fn removal_fails_the_second_teams_waiting_start() {
     assert_eq!(post(s.port,&format!("{path}/start-again"),&user,&json!({})).code(),"work.machine_removed");
     assert!(!s.data.join("agents").join(id).exists());
 }
+
+/// One manager and three launches. A file may have rows from more than one
+/// start. A and B can use the same row numbers in different files.
+#[test]
+fn move_back_real_links() {
+    let (mut remote,fx) = Remote::new();
+    let (fx,s,user) = serve_fx(fx);
+    remote.connect(&s);
+    let p = ok(post(s.port,"/api/projects",&user,&json!({"title":"moving","manager":{"harness":"codex"},"lead":{"harness":"codex"}})));
+    let project = p["project"]["id"].as_str().unwrap();
+    let pid = workriver::ids::ProjectId::parse(project).unwrap();
+    let path = format!("/api/projects/{project}");
+    let manager = || ok(get(s.port,&path,&user))["manager"].clone();
+    let id = manager()["id"].as_str().unwrap().to_string();
+    let agent = AgentId::parse(&id).unwrap();
+    let output = format!("/api/agents/{id}/output");
+    let change = format!("{path}/manager-machine");
+    let mut rows = Vec::new();
+    let mut receipts = Vec::new();
+    for (g,machine,data) in [(1,A,&fx.data),(2,B,&remote.data),(3,A,&fx.data)] {
+        if g>1 {
+            ok(post(s.port,&format!("/api/agents/{id}/close"),&user,&json!({"generation":g-1})));
+            until("closed through",|| manager()["closed_generation"]==g-1 && manager()["state"]=="closed");
+            let target = json!({"machine":machine});
+            assert_eq!(post(machine_port(&fx,&s),&change,&user,&target).status,404);
+            ok(post(s.port,&change,&user,&target));
+            assert_eq!(manager()["generation"],g-1);
+            assert_eq!(manager()["id"],id);
+            ok(post(s.port,&format!("{path}/start-again"),&user,&json!({})));
+        }
+        until("manager claimed",|| manager()["generation"]==g);
+        let token = settled(&s,&user,&agent,g-1);
+        let launch:Value = serde_json::from_slice(&fs::read(data.join("agents").join(&id).join("launch.json")).unwrap()).unwrap();
+        assert_eq!(launch["generation"],g);
+        assert_eq!(launch["dir"],json!(projects::manager_dir(data,&pid)));
+        assert!(launch["resume"].is_null());
+        let port = launch["port"].as_u64().unwrap() as u16;
+        // Receipt 1 lives independently in A's and B's command tables.
+        // The same manager sees A's again with its new token on return.
+        if g < 3 {
+            assert_eq!(get(port,"/api/kept/1",&token).status,404);
+            let args = ["intent","add",project,"--title",machine,"--text","by this start"];
+            let intent = made(&run(&mut super::agent(port,&token,&args),0),"intent ");
+            receipts.push(intent);
+        }
+        let receipt = kept(port,&token,&["1"],0);
+        assert!(receipt.contains(&receipts[if g == 2 { 1 } else { 0 }]));
+        if g > 1 { assert!(!receipt.contains(&receipts[if g == 2 { 0 } else { 1 }])); }
+        let row = || ok(get(s.port,&output,&user))["items"].as_array().unwrap().iter().find(|r|r["generation"]==g).cloned();
+        until("a frame from this start",|| row().is_some());
+        rows.push(row().unwrap());
+        for r in &rows {
+            let source = format!("file={}&generation={}",r["file"].as_str().unwrap(),r["generation"]);
+            let raw = ok(get(s.port,&format!("{output}?raw=1&{source}"),&user));
+            let single = ok(get(s.port,&format!("{output}?row={}&{source}",r["seq"]),&user));
+            assert_eq!(single["item"]["generation"],r["generation"]);
+            assert!(raw["items"].as_array().unwrap().contains(&single["item"]));
+        }
+    }
+    remote.disconnect(&s,&user);
+    assert_eq!(get(s.port,&format!("{output}?row={}&file={}&generation=2",rows[1]["seq"],rows[1]["file"].as_str().unwrap()),&user).code(),"machine.cut_off");
+    assert!(ok(get(s.port,&output,&user))["items"].as_array().unwrap().contains(&rows[1]));
+}

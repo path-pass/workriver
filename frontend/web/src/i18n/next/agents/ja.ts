@@ -29,6 +29,7 @@ const ja: OneForm<typeof en> = {
     stopped: '停止',
     not_added: '{{machine}} で {{agent}} を起動できません。{{harness}} が追加されていません。',
     cannot_run: '{{machine}} で {{agent}} を起動できません。{{harness}} が見つからないか、実行できません。',
+    stoppedOn: '{{machine}} で停止：{{why}}',
     stoppedWhy: '停止：{{why}}',
     blocked: 'あなたを待っています',
     workingTurn: '作業中、ターン {{turn}}',
@@ -37,7 +38,7 @@ const ja: OneForm<typeof en> = {
   note: {
     staysClosed: '終了したままになります',
     leadCanResume: 'チームリードが再開するか置き換えられます',
-    managerRemoved: '{{machine}} は削除されました。プロジェクト設定で別のマシンを選び、マネージャーをもう一度起動してください。プッシュしていない作業は {{machine}} に残っています。',
+    managerRemoved: '{{machine}} は削除されました。プロジェクト設定で別のマシンを選び、manager をもう一度起動してください。プッシュしていない作業は {{machine}} に残っています。',
     teamleadRemoved: '{{machine}} は削除されました。この intent を新しい intent に置き換え、それを委任してください。プッシュしていない作業は {{machine}} に残っています。',
   },
   beside: {
@@ -94,6 +95,7 @@ const ja: OneForm<typeof en> = {
     close: '終了',
     closeSubmit: '終了する',
     closeTitle: '{{name}} を終了',
+    closeAway: 'manager を閉じますか？{{machine}} に残ったプロセスは実行を続けます。そのマシンのカードから終了できます。',
     closeAsk: '終了しますか？ターンは停止され、プロセスは終了されます。もう一度起動するまで終了したままです。',
     closeAskWorker: '{{name}} を終了しますか？ターンは停止され、プロセスは終了されます。終了したままになり、誰も再起動できません。チームリードがこのタスクに別のワーカーを起動できます。',
     startAgain: 'もう一度起動',

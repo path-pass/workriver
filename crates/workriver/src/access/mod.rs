@@ -609,6 +609,7 @@ pub enum End {
     LaunchFailed(u32),
     /// A sidecar of before a machine restart cannot bind again.
     MachineRestarted(u32),
+    Moved,
     /// The agent was closed: every token of it ends.
     Closed,
 }
@@ -619,6 +620,7 @@ impl End {
             End::NewGeneration(g) => format!("the agent started generation {g}"),
             End::LaunchFailed(_) => "the launch failed".into(),
             End::MachineRestarted(_) => "the machine service started again".into(),
+            End::Moved => "the manager moved to another machine".into(),
             End::Closed => "the agent was closed".into(),
         }
     }

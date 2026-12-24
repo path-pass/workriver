@@ -9,7 +9,7 @@ use workriver_unit::{Fault, FaultKind};
 
 use super::{AgentsStore, O, found, reference};
 use crate::access::{Action, Caller, Error, Target, Why, authorize};
-use crate::ids::{AgentId, MachineId};
+use crate::ids::AgentId;
 
 /// The identity of a row within this agent. For a forward read from the
 /// end, `seen` marks the writes already read and `through` bounds a batch
@@ -123,12 +123,6 @@ pub fn row(data: &Path, agent: &AgentId, seq: u64) -> Result<Option<(At,Item)>, 
     let id = r.file().map_err(|e| unreadable(agent, e))?;
     let got = r.read(&Read { raw: true, ..Read::page(file::Page::After(before), 1) }).map_err(|e| unreadable(agent, e))?;
     Ok(got.items.into_iter().next().filter(|i| i.seq() == seq).map(|i| located(&id,i)))
-}
-
-/// Before moves, all starts of an agent have the same owner. Resolve an
-/// original only after R13, never from a machine named by the caller.
-pub fn owner(a: &super::Agent) -> Result<&MachineId, Error> {
-    a.machine.as_ref().ok_or_else(unavailable)
 }
 
 fn file_of(data: &Path, agent: &AgentId) -> PathBuf {

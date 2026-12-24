@@ -6,9 +6,9 @@ use node::world::Team;
 const REMOVED: &str = "its machine was removed";
 
 impl Rig {
-    fn ask_page(&self, method: &str, path: &str) -> (u16, Value) { self.ask_with(method, path, "{}") }
+    pub(super) fn ask_page(&self, method: &str, path: &str) -> (u16, Value) { self.ask_with(method, path, "{}") }
 
-    fn ask_with(&self, method: &str, path: &str, body: &'static str) -> (u16, Value) {
+    pub(super) fn ask_with(&self, method: &str, path: &str, body: &'static str) -> (u16, Value) {
         use axum::body::{Body, to_bytes};
         use hyper::service::Service;
         use hyper_util::service::TowerToHyperService;
@@ -23,11 +23,11 @@ impl Rig {
         })
     }
 
-    fn remove(&self, id: &str) -> (u16, Value) {
+    pub(super) fn remove(&self, id: &str) -> (u16, Value) {
         self.ask_page("POST", &format!("/api/machines/{id}/remove"))
     }
 
-    fn rows(&self, sql: &str) -> Vec<Vec<Cell>> {
+    pub(super) fn rows(&self, sql: &str) -> Vec<Vec<Cell>> {
         let raw = self.w.n.raw();
         let mut st = raw.prepare(sql).unwrap();
         let n = st.column_count();
@@ -35,7 +35,7 @@ impl Rig {
     }
 
     /// Everything the removal may write, and everything it must leave.
-    fn all(&self) -> Vec<Vec<Vec<Cell>>> {
+    pub(super) fn all(&self) -> Vec<Vec<Vec<Cell>>> {
         ["machine", "project", "intent", "team", "agent", "token", "approval", "delivery", "message", "task", "sweep"]
             .iter().map(|t| self.rows(&format!("SELECT * FROM {t} ORDER BY 1"))).collect()
     }

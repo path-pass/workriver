@@ -28,8 +28,6 @@ export interface ProjectLevel {
   manager: Agent
   intents: IntentLine[]
   machines: Machine[]
-  /** This machine (the one that serves the page). */
-  here: string
   /** The ended count, "已结束 (N)" (GET /api/projects/{id}/sidebar, R1). */
   ended?: number
   /** The other projects' needs-you number beside "← 所有项目" (GET /api/projects/{id}/sidebar, R1). */
@@ -38,7 +36,7 @@ export interface ProjectLevel {
 
 export async function projectLevel(id: string): Promise<ProjectLevel> {
   const [{ project, manager }, side, m] = await Promise.all([calls.project(id), calls.sidebar(id), calls.machines()])
-  return { project, manager, intents: side.items, ended: side.ended, othersNeed: side.others_need, machines: m.items, here: m.this }
+  return { project, manager, intents: side.items, ended: side.ended, othersNeed: side.others_need, machines: m.items }
 }
 
 /** Only the picked row reads its teamlead for the chip. */

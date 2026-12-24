@@ -73,7 +73,7 @@ pub struct Projects {
     pub signed_out_machines: u32,
 }
 
-pub fn projects(b: &Sqlite, view: &View<'_>, chat: &workriver_chat::Chat<Sqlite>, c: &Caller<'_, Sqlite>, me: &MachineId, looks: &Looks, now: Instant) -> Result<Projects, Error> {
+pub fn projects(b: &Sqlite, view: &View<'_>, chat: &workriver_chat::Chat<Sqlite>, c: &Caller<'_, Sqlite>, looks: &Looks, now: Instant) -> Result<Projects, Error> {
     let open = projects::open_projects(b, view, c)?;
     let counts = needs::counts(b, view, chat, c, &open.iter().map(|p| p.id.clone()).collect())?;
     let items = open
@@ -81,7 +81,7 @@ pub fn projects(b: &Sqlite, view: &View<'_>, chat: &workriver_chat::Chat<Sqlite>
         .map(|project| {
             let under_way = work::count_intents(b, view, c, &project.id, work::Phase::UnderWay)?;
             let ended = work::count_intents(b, view, c, &project.id, work::Phase::Ended)?;
-            let manager = agent_parts(b, view, c, me, looks, now, agents::manager_of(b, view, c, &project.id)?)?;
+            let manager = agent_parts(b, view, c, looks, now, agents::manager_of(b, view, c, &project.id)?)?;
             Ok(ProjectRow { needs: counts.of_project(&project.id), manager, under_way, ended, project })
         })
         .collect::<Result<_, Error>>()?;
@@ -160,9 +160,9 @@ pub struct ProjectParts {
     pub repositories: Option<Vec<Repository>>,
 }
 
-pub fn project(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, me: &MachineId, looks: &Looks, now: Instant, id: &ProjectId) -> Result<ProjectParts, Error> {
+pub fn project(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, looks: &Looks, now: Instant, id: &ProjectId) -> Result<ProjectParts, Error> {
     let project = projects::show_project(b, view, c, id)?;
-    let manager = agent_parts(b, view, c, me, looks, now, agents::manager_of(b, view, c, id)?)?;
+    let manager = agent_parts(b, view, c, looks, now, agents::manager_of(b, view, c, id)?)?;
     let repositories = part(projects::repositories(b, view, c, id))?;
     Ok(ProjectParts { project, manager, repositories })
 }
@@ -195,6 +195,8 @@ pub fn intent(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &IntentId
 pub struct AgentParts {
     pub agent: Agent,
     pub start_again: bool,
+    pub move_automatic: Option<bool>,
+    pub stopped_on: Option<String>,
     /// The removed machine that alone keeps it from being started again.
     pub removed_machine: Option<String>,
     pub situation: agent::Situation,
@@ -207,7 +209,7 @@ pub struct AgentParts {
     pub waits: Option<delivery::Hold>,
 }
 
-fn agent_parts(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, me: &MachineId, looks: &Looks, now: Instant, agent: Agent) -> Result<AgentParts, Error> {
+fn agent_parts(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, looks: &Looks, now: Instant, agent: Agent) -> Result<AgentParts, Error> {
     let p = c.principal(view)?;
     let close_outcome = part(authorize(&p, Action::ReadLeftovers, &Target::agent(agents::reference(&agent))).map(|_| ()))?
         .map(|()| agent.close_outcome.as_deref().map(|text| CloseOutcome::of_json(text).ok_or_else(|| Error::Fault(Fault::new(FaultKind::Broken, format!("agent {}: its recorded close outcome cannot be read", agent.id))))).transpose())
@@ -217,8 +219,15 @@ fn agent_parts(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, me: &Machine
     let look = looks.of(&agent.id, agent.generation);
     let closes = agents::closes(b, view, &agent)?;
     let situation = agent::situation(&agent, &closes, read, &look, now);
+    let mut move_automatic = None;
     let again = match &agent.scope {
-        agents::RoleScope::Manager if p.who() == Who::User && agents::manager_ended(&agent, me) => Again::on(b, view, agent.machine.as_ref())?,
+        agents::RoleScope::Manager if p.who() == Who::User && agents::manager_ended(&agent) => {
+            if agents::claimable(&agent, &closes)
+                && let Some(pr) = projects::project(b, view, &agent.project)?.filter(|pr| pr.state == projects::ProjectState::Open) {
+                move_automatic = Some(agents::automatic(&agent, &closes, &pr));
+            }
+            Again::on(b, view, agent.machine.as_ref())?
+        }
         agents::RoleScope::Teamlead(id) if matches!(p.who(), Who::User | Who::Manager) => {
             let i = work::show_intent(b, view, c, id)?;
             let team = work::show_team(b, view, c, id)?;
@@ -233,19 +242,29 @@ fn agent_parts(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, me: &Machine
     let receipts = part(authorize(&p, Action::ReadReceipt, &Target::none()).map(|_| ()))?;
     let orders = receipts.map(|()| delivery::user_orders(b, view, &agent.id)).transpose()?;
     let waits = receipts.map(|()| delivery::waiting(b, view, &agent.id).map(|rows| delivery::Hold::of(&rows))).transpose()?;
-    Ok(AgentParts { agent, start_again, removed_machine, situation, file_refusal, close_outcome, leftovers, orders, waits })
+    let stopped_on = if agent.scope == agents::RoleScope::Manager && agent.state == agents::AgentState::Stopped {
+        match agents::start_machine(b, view, &agent, agent.generation)? {
+            Some(id) if Some(&id) != agent.machine.as_ref() => part(projects::show_machine(b, view, c, &id))?.map(|m| m.name),
+            _ => None,
+        }
+    } else { None };
+    let situation = if agent.machine_removed() && agent.scope == agents::RoleScope::Manager
+        && let Some(id) = &agent.machine && projects::active(b, view, id)? {
+        agent::Situation::Closed { by: closes.arrived }
+    } else { situation };
+    Ok(AgentParts { agent, start_again, move_automatic, stopped_on, removed_machine, situation, file_refusal, close_outcome, leftovers, orders, waits })
 }
 
 /// `looks`: what this machine last showed of its agents' starts; `now`: the time it is read at.
-pub fn agent(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, me: &MachineId, looks: &Looks, now: Instant, id: &AgentId) -> Result<AgentParts, Error> {
+pub fn agent(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, looks: &Looks, now: Instant, id: &AgentId) -> Result<AgentParts, Error> {
     let a = agents::show_agent(b, view, c, id)?;
-    agent_parts(b, view, c, me, looks, now, a)
+    agent_parts(b, view, c, looks, now, a)
 }
 
 /// A project's (or an intent's) live agents, or its closed ones (`closed`), each as
 /// [`agent`].
-pub fn agents(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, me: &MachineId, looks: &Looks, now: Instant, project: &ProjectId, intent: Option<&IntentId>, closed: bool) -> Result<Vec<AgentParts>, Error> {
-    agents::list_agents(b, view, c, project, intent, closed)?.into_iter().map(|a| agent_parts(b, view, c, me, looks, now, a)).collect()
+pub fn agents(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, looks: &Looks, now: Instant, project: &ProjectId, intent: Option<&IntentId>, closed: bool) -> Result<Vec<AgentParts>, Error> {
+    agents::list_agents(b, view, c, project, intent, closed)?.into_iter().map(|a| agent_parts(b, view, c, looks, now, a)).collect()
 }
 
 /// `approvals/{id}`: R10, the request with its answers and their deliveries' states. Its

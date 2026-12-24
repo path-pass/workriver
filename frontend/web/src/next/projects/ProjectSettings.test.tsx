@@ -33,20 +33,27 @@ async function settings(manager: Model = { harness: 'codex', model: null }) {
   root = createRoot(document.createElement('div'))
   await act(async () => root.render(
     <LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}>
-      <ProjectSettings open project={project} machines={machines} here="here" onOpenChange={() => {}} />
+      <ProjectSettings open project={project} machines={machines} manager={{ machine: 'here', state: 'working' }} onOpenChange={() => {}} />
     </LiveContext.Provider>,
   ))
   return document.querySelector('[role="dialog"]')!
 }
 
 it.each([
-  { role: 'manager', index: 0, names: ['alpha', 'codex'] },
+  { role: 'manager', index: 0, names: ['alpha', 'codex', 'remote'] },
   { role: 'teamlead', index: 1, names: ['alpha', 'codex', 'remote'] },
 ])('W2 offers registered harnesses on eligible active machines for the $role', async ({ index, names }) => {
   const dialog = await settings()
   const trigger = dialog.querySelectorAll('[role="combobox"]')[index]
   act(() => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
   expect([...document.querySelectorAll('[role="option"]')].map(o => o.textContent)).toEqual(names)
+})
+
+it('W2a tells the user why a working manager cannot move', async () => {
+  const dialog = await settings()
+  const change = [...dialog.querySelectorAll('button')].find(b => b.textContent === 'Change machine')
+  expect(change?.disabled).toBe(true)
+  expect(dialog.textContent).toContain('Close the manager or wait for it to stop before changing machines.')
 })
 
 it('W2 preserves a remote-only manager and model on a title edit', async () => {
@@ -97,5 +104,5 @@ it('remove_one_harness keeps the saved value visible without offering it in the 
   const trigger = dialog.querySelector('[role="combobox"]')!
   expect(trigger.textContent).toBe('absent')
   act(() => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
-  expect([...document.querySelectorAll('[role="option"]')].map(o => o.textContent)).toEqual(['alpha', 'codex'])
+  expect([...document.querySelectorAll('[role="option"]')].map(o => o.textContent)).toEqual(['alpha', 'codex', 'remote'])
 })

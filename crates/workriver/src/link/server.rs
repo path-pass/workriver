@@ -21,7 +21,7 @@ use workriver_unit::Backend;
 
 use super::harnesses::{HarnessRequest, Candidate, Inspection, Program};
 use super::wire::{self, Down, Frame, Link, Opening, Outcome, Up};
-use crate::access::{self, Caller, Connection, Facts, Secret};
+use crate::access::{self, Caller, Connection, Secret};
 use crate::agents::{ChildId, Conn, Event, Handle, MachineOrder, Report, Runtime, Seen, reads::{self, Machines, Ask, Answer}};
 use crate::http::Accepted;
 use crate::ids::MachineId;
@@ -147,8 +147,13 @@ pub struct Refusal {
 
 pub(crate) fn ahead(db: &Sqlite, unit: &mut crate::store::Unit<'_>, machine: &MachineId, id: &crate::ids::AgentId, generation: u32) -> Result<Option<access::Why>, access::Error> {
     let view = Sqlite::view(unit);
-    if crate::agents::agent(db, view, id)?.is_some_and(|a| a.generation >= generation) { return Ok(None) }
-    let m = projects::machine(db, view, machine)?.ok_or_else(|| access::Error::Invalid("unknown machine".into()))?;
+    let m = projects::registered(db, view, machine)?;
+    if let Some(a) = crate::agents::agent(db, view, id)? {
+        if crate::agents::start_machine(db, view, &a, generation)?.as_ref() == Some(machine) { return Ok(None) }
+        if generation <= a.generation || a.machine.as_ref() != Some(machine) {
+            return Err(access::Error::Invalid("not this machine's start".into()))
+        }
+    }
     Ok(Some(access::ahead(db, unit, &m, "older.start", format!("{} started an agent this data does not have", m.name))))
 }
 
@@ -540,16 +545,20 @@ impl Server {
         let target = match &order {
             MachineOrder::Start(l) => Some((&l.agent, l.generation)),
             MachineOrder::Kill(a, g) => Some((a, *g)),
-            _ => None,
+            MachineOrder::Observe { agent, generation, .. } | MachineOrder::Deadline { agent, generation }
+            | MachineOrder::Sweep(_, crate::agents::SweepTarget::Marker { agent, generation }
+                | crate::agents::SweepTarget::Before { agent, generation }, _) => Some((agent, *generation)),
+            MachineOrder::Sweep(_, crate::agents::SweepTarget::Processes(_), _) => None,
         };
         // W7 commits before unbinding. Even orders without a launch target
         // (deadlines and sweeps) must check the machine of this binding.
         match parts.b.read(|v| {
             if !projects::active(parts.b, v, id)? { return Ok::<_, workriver_unit::Fault>(false) }
             let Some((agent, generation)) = target else { return Ok(true) };
-            Ok(crate::agents::agent(parts.b, v, agent)?.is_some_and(|a|
-                a.machine.as_ref() == Some(id) && a.generation == generation
-                    && a.state == crate::agents::AgentState::Starting))
+            let Some(a) = crate::agents::agent(parts.b, v, agent)? else { return Ok(false) };
+            Ok(a.machine.as_ref() == Some(id) && a.generation == generation
+                && crate::agents::start_machine(parts.b, v, &a, generation)?.as_ref() == Some(id)
+                && (!matches!(order, MachineOrder::Start(_) | MachineOrder::Kill(..)) || a.state == crate::agents::AgentState::Starting))
         }) {
             Ok(true) => {}
             Ok(false) => return,
@@ -672,9 +681,10 @@ fn caller(parts: Parts, opening: &Opening, token: &Secret) -> Result<Caller<'sta
     parts.b.read(|view| {
         let wrong = || access::Error::NotAuthenticated("not a sidecar on this machine".into());
         let p = caller.principal(view)?;
-        let (id, _) = p.sidecar().ok_or_else(wrong)?;
-        let row = parts.facts.agent(view, id)?.ok_or_else(wrong)?;
-        let machine = row.agent.machine.filter(|m| m.as_str() == opening.machine).ok_or_else(wrong)?;
+        let (id, generation) = p.sidecar().ok_or_else(wrong)?;
+        let a = crate::agents::agent(parts.b, view, id)?.ok_or_else(wrong)?;
+        let machine = crate::agents::start_machine(parts.b, view, &a, generation)?
+            .filter(|m| m.as_str() == opening.machine && Some(m) == a.machine.as_ref() && a.generation == generation).ok_or_else(wrong)?;
         let m = projects::machine(parts.b, view, &machine)?.ok_or_else(wrong)?;
         if m.state != projects::MachineState::Active || m.command_table.as_ref() != Some(&opening.command_table) {
             return Err(wrong());
@@ -746,9 +756,12 @@ impl Binding<'_> {
                         Up::Observation { agent, generation, .. } | Up::Exited { agent, generation, .. } => (agent.clone(), *generation),
                         _ => unreachable!(),
                     };
-                    let valid = parts.b.read(|v| Ok::<_, workriver_unit::Fault>(parts.facts.agent(v, &agent)?.is_some_and(|r| {
-                        r.agent.machine.as_ref() == Some(&id) && r.agent.generation == generation
-                    })))?;
+                    let valid = parts.b.read(|v| {
+                        if !projects::active(parts.b, v, &id)? { return Ok::<_, workriver_unit::Fault>(false) }
+                        let Some(a) = crate::agents::agent(parts.b, v, &agent)? else { return Ok(false) };
+                        Ok(a.machine.as_ref() == Some(&id) && a.generation == generation
+                            && crate::agents::start_machine(parts.b, v, &a, generation)?.as_ref() == Some(&id))
+                    })?;
                     Ok::<_, anyhow::Error>(valid.then(|| match report {
                         Up::Observation { report, .. } => Event::Report { agent, generation, report },
                         Up::Exited { child, error, .. } => Event::ChildExited { agent, generation, child: ChildId(child), error },
@@ -805,7 +818,13 @@ async fn output(State(server): State<Arc<Server>>, headers: HeaderMap, request: 
             // The owner and the last start come from the same read as the machine.
             let mut owned = Vec::new();
             for (a, g) in agent.iter().map(|a| (a,generation)).chain(compare.iter().flatten().map(|(a,_,g,_)| (a,Some(*g)))) {
-                owned.push(crate::agents::agent(parts.b,v,a)?.is_some_and(|a| a.machine.as_ref() == Some(&source) && g <= Some(a.generation)));
+                owned.push(match crate::agents::agent(parts.b, v, a)? {
+                    Some(a) => match g {
+                        Some(g @ 1..) => crate::agents::start_machine(parts.b, v, &a, g)?.as_ref() == Some(&source),
+                        _ => a.machine.as_ref() == Some(&source), // malformed request, checked below
+                    },
+                    None => false,
+                });
             }
             Ok(Ok((m, owned)))
         })?;
@@ -891,11 +910,11 @@ async fn outcome(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Js
                 }
                 Outcome::Selected { .. } => return Ok(Err(S::UNAUTHORIZED)),
                 Outcome::Start { generation: 0, .. } => return Ok(Err(S::BAD_REQUEST)),
-                Outcome::Start { agent, .. } | Outcome::End { agent, .. } => Some(agent.clone()),
+                Outcome::Start { agent, generation, .. } | Outcome::End { agent, generation, .. } => Some((agent.clone(), *generation)),
                 Outcome::Sweep(s) => {
                     if let Some(launch) = s.action.launch_of() {
                         if s.of.as_ref().is_some_and(|target| target != &launch) { return Ok(Err(S::UNAUTHORIZED)) }
-                        Some(launch.0)
+                        Some(launch)
                     } else if let Some(thing) = crate::delivery::thing_of(&s.action.0)
                         && s.action.0 == crate::delivery::close_id(&thing) {
                         let Some(d) = parts.deliveries.delivery(view, &thing)? else { return Ok(Err(S::UNAUTHORIZED)) };
@@ -903,23 +922,25 @@ async fn outcome(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Js
                             || s.of.as_ref().is_some_and(|(a,g)| a != &d.agent || Some(*g) != d.generation) {
                             return Ok(Err(S::UNAUTHORIZED))
                         }
-                        Some(d.agent)
+                        Some((d.agent, d.generation.ok_or_else(|| access::Error::Invalid("missing close generation".into()))?))
                     } else {
                         return Ok(Err(S::UNAUTHORIZED))
                     }
                 }
             };
-            if let Some(agent) = &owner {
+            let mut proof = None;
+            if let Some((agent,g)) = &owner {
                 match crate::agents::agent(parts.b, view, agent)? {
-                    Some(a) if a.machine.as_ref() == Some(&id) => {}
-                    None if matches!(answer, Outcome::Start { .. }) => {} // M1's proof of older data.
+                    Some(a) if *g <= a.generation => {
+                        if crate::agents::start_machine(parts.b, view, &a, *g)?.as_ref() != Some(&id) { return Ok(Err(S::UNAUTHORIZED)) }
+                        // Acknowledge the original machine's late report without
+                        // handing a previous start to the current consumer.
+                        if a.generation != *g || a.machine.as_ref() != Some(&id) { return Ok(Err(S::OK)) }
+                    }
+                    _ if matches!(answer, Outcome::Start { .. }) => proof = ahead(parts.b, unit, &id, agent, *g)?,
                     _ => return Ok(Err(S::UNAUTHORIZED)),
                 }
             }
-            let proof = match &answer {
-                Outcome::Start { agent, generation, .. } => ahead(parts.b, unit, &id, agent, *generation)?,
-                _ => None,
-            };
             Ok::<_, access::Error>(Ok((selected, access::older(parts.b).or(proof))))
         });
         (answer, result)
@@ -927,6 +948,8 @@ async fn outcome(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Js
     let (answer, selected) = match checked {
         Ok((answer, Ok(Ok((selected, None))))) => (answer, selected),
         Ok((_, Ok(Ok((_, Some(why)))))) => return (S::SERVICE_UNAVAILABLE, why.to_string()).into_response(),
+        Ok((_, Err(access::Error::Invalid(_)))) => return S::UNAUTHORIZED.into_response(),
+        Ok((_, Ok(Err(S::OK)))) => return wire::confirmed(),
         Ok((_, Ok(Err(S::GONE)))) => return gone(),
         Ok((_, Ok(Err(status)))) => return status.into_response(),
         _ => return S::SERVICE_UNAVAILABLE.into_response(),

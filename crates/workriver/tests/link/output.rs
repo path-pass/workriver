@@ -1403,6 +1403,14 @@ pub fn raw_source() {
     let old = get(&format!("row=1&file={file}&generation=1"));
     assert_eq!(old.0,404,"old start opened the new frame: {old:?}");
     assert_eq!(old.1["refused"]["code"],"output.unavailable");
+    // A frame in the file alone cannot establish that the agent had this start.
+    let claim = |generation| {
+        let mut row = c.n.row_of(agent);
+        row.generation = generation;
+        c.n.put_row(&row);
+    };
+    assert_eq!(get(&format!("row=1&file={file}&generation=2")).0,404);
+    claim(2);
     let current = get(&format!("row=1&file={file}&generation=2"));
     assert_eq!(current.0,200);
     assert_eq!(current.1["item"]["file"],file);
@@ -1436,6 +1444,7 @@ pub fn raw_source() {
     // request for the other file must never read the one just opened.
     let saved = c.data.join("second");
     fs::rename(&path,&saved).unwrap();
+    claim(3);
     let third = source(&path,&[("delta","33")]);
     Connection::open(&path).unwrap().execute("UPDATE event SET generation=3",[]).unwrap();
     let next = Row::Event { generation:3,seq:1,turn:2,at:"then".into(),kind:"delta".into(),
@@ -1462,6 +1471,7 @@ pub fn raw_source() {
 
     // A late frame is a new start's row 101, never the previous start's
     // unfinished body. Only the real header proves its source.
+    claim(4);
     let tx = Connection::open(&path).unwrap();
     tx.execute("INSERT INTO event(seq,generation,turn,kind,at,body,raw) VALUES(101,4,1,'frame','then','{}','new frame')",[]).unwrap();
     let partial = Row::Event { generation:2,seq:101,turn:2,at:"then".into(),kind:"request".into(),
