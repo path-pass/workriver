@@ -10,12 +10,28 @@ import { join } from 'node:path'
 const NEED = 50
 /** What each kind of run has to have; a smoke run's past is shorter. */
 const PARTS = { page: () => ['day'], linux: smoke => ['size', ...(smoke ? [20, 100] : [20, 1000, 12000]).map(n => 'joining-' + n), 'day'] }
+/** The tests of each kind (two.perf.ts), by name. */
+const TESTS = {
+  size: ['the size of a year'],
+  ...Object.fromEntries([['page', 'on screen'], ['service', 'read']].map(([k, how]) => [k, [`the always-on machine with nothing kept, ${how}`, `the always-on machine while the second sends a day, ${how}`]])),
+}
 const LIMITS = { send: [8, '发出到显示进行中', 100, 500], other: [10, '他人提交到显示', 500, 1500] }
 
+/** What Playwright's JSON says became of each test: exactly those of the kind, each passed at its
+ *  first run. */
+export function ran(kind, result) {
+  const all = s => [...(s.specs ?? []), ...(s.suites ?? []).flatMap(all)]
+  const specs = all(result)
+  assert.deepEqual(specs.map(s => s.title), TESTS[kind], `跑的不是这些用例：${specs.map(s => s.title).join('；') || '一个也没有'}`)
+  assert(!result.errors?.length, '用例之外有错误')
+  for (const s of specs) assert(s.ok && s.tests.length === 1 && s.tests[0].status === 'expected' && s.tests[0].results.length === 1 && s.tests[0].results[0].status === 'passed', `没有通过：${s.title}`)
+}
+const example = kind => ({ errors: [], suites: [{ specs: TESTS[kind].map(title => ({ title, ok: true, tests: [{ status: 'expected', results: [{ status: 'passed' }] }] })) }] })
+
 /** Median, the 48th of 50 and the slowest. A smoke run has too few for the second. */
-export function stats(xs, smoke) {
+export function stats(xs, smoke, least = 0) {
   assert(smoke || xs.length === NEED, `样本 ${xs.length} 个，要 ${NEED} 个`)
-  assert(xs.length && xs.every(x => Number.isFinite(x) && x >= 0), '样本缺失或为负')
+  assert(xs.length && xs.every(x => Number.isFinite(x) && x >= least), '样本缺失或为负')
   const s = [...xs].sort((a, b) => a - b), r = x => Math.round(x * 100) / 100
   return { 中位数: r(s[Math.ceil(s.length / 2) - 1]), p95: smoke ? '样本少不列' : r(s[47]), 最慢: r(s.at(-1)) }
 }
@@ -29,8 +45,13 @@ function met(name, c, held) {
   assert(c.released - came >= held / 2 && c.ms >= c.released - came, `对照不灵：${name} 只被挡住 ${c.released - came} ms，量到 ${c.ms} ms`)
 }
 
-/** From the keypress to the drawing, by the times kept of one message. */
-const STEPS = [['sent', 'asked', '按下 → 请求发出'], ['asked', 'arrived', '→ 开始写入'], ['arrived', 'committed', '→ 提交'], ['committed', 'begun', '→ 进行中落库'], ['begun', 'answered', '→ 带进行中的回答到页'], ['answered', 'seen', '→ 画出']]
+/** From the keypress to the drawing, by the times kept of one message. `arrived` is reckoned back
+ *  from the commit's mark by the time the write says it took; `begun` is the time the update that
+ *  puts it in progress writes down (delivery.begun_at), before that update is itself committed. */
+const STEPS = [['sent', 'asked', '按下 → 请求发出'], ['asked', 'arrived', '→ 开始写入（按写耗时倒推）'], ['arrived', 'committed', '→ 消息提交后的标记'], ['committed', 'begun', '→ 进行中的时间戳（UPDATE 时，它自己提交之前）'], ['begun', 'answered', '→ 带进行中的回答到页'], ['answered', 'seen', '→ 画出']]
+/** The times are of one computer, read by the browser and by the services, and kept to about a
+ *  millisecond: ends that cross by more than this many ms are no order at all. */
+const CLOCK = 5
 
 export function day(control, backlog) {
   for (const k of ['read', 'count', 'smoke', 'platform', 'release', 'arch', 'cpus', 'memory']) assert.equal(control[k], backlog[k], '两组配置不同：' + k)
@@ -58,7 +79,7 @@ export function day(control, backlog) {
     `乙从连上到两队补完 ${(backlog.drained / 1000).toFixed(1)} 秒，逐行数、最后一行和每条命令结果都已核对。预热后两队积压都在的样本 ${during.length} 个${missing ? `，不足 ${NEED} 个，按缺样报，不给 p95` : ''}。`,
     `取样期间补发 ${moved[0]} 行，写回 ${moved[1]} 条命令。首个样本时还差 ${first.rows.from} 行、${first.from.commands} 条，末个样本后还差 ${last.rows.to} 行、${last.to.commands} 条。`, '',
     '|项|条件|样本|中位数 ms|第 48 个 ms|最慢 ms|目标 / 上限 ms|结果|', '|---|---|---:|---:|---:|---:|---|---|')
-  let over = false
+  let over = false, crossed = false
   for (const [k, [item, name, aim, limit]] of Object.entries(LIMITS)) {
     for (const [label, xs] of [['无积压', control.samples.slice(3)], ['乙在补发', during]]) {
       const few = s || label !== '无积压' && missing
@@ -76,16 +97,18 @@ export function day(control, backlog) {
     lines.push(`|第 ${item} 项 ${name}|输出已补完，只剩命令（参考）|${only.length}|${v.中位数}|不列|${v.最慢}|${aim} / ${limit}|${past ? `${past} 个超过上限` : '都在上限内'}|`)
   }
   if (backlog.read !== 'service') {
-    lines.push('', '第 8 项一条消息的各段，中位数 / 最慢 ms（只指出时间在哪一段，不说明原因）：', '',
+    lines.push('', `第 8 项一条消息的各段，中位数 / 最慢 ms（只指出时间在哪一段，不说明原因；原始差值，时钟容差 ${CLOCK} ms）：`, '',
       '|段|无积压|两队都在补发|只剩命令（参考）|', '|---|---:|---:|---:|')
     for (const [a, b, name] of STEPS) lines.push(`|${name}|` + [control.samples.slice(3), during, only].map(xs => {
-      // Two clocks' ends can cross by a millisecond or two.
-      const v = xs.length && stats(xs.map(x => Math.max(0, x.of.send[b] - x.of.send[a])), true)
-      return v ? `${Math.round(v.中位数)} / ${Math.round(v.最慢)}` : ''
+      if (!xs.length) return ''
+      const took = xs.map(x => x.of.send[b] - x.of.send[a]), least = Math.min(...took)
+      if (least < -CLOCK) { crossed = true; return `无效：倒序 ${Math.round(-least)} ms` }
+      const v = stats(took, true, -CLOCK)
+      return `${Math.round(v.中位数)} / ${Math.round(v.最慢)}`
     }).join('|') + '|')
   }
   lines.push('', `对照：各人为等 ${control.held} ms，消息确实被挡住过，放行后才出现。无积压组量到 ${control.control.send}、${control.control.other} ms，补发组 ${backlog.control.send}、${backlog.control.other} ms。同一台电脑，往返按 0 计，不代表跨机。`)
-  return { lines, over, missing }
+  return { lines, over, missing, crossed }
 }
 
 export function joining(text, count, smoke) {
@@ -149,7 +172,7 @@ export function report(dir) {
       assert(there(part + '.valid'), '没有跑完')
       if (part === 'day') {
         const d = day(json('control.json'), json('backlog.json'))
-        good &&= !d.over && !d.missing
+        good &&= !d.over && !d.missing && !d.crossed
         lines.push(...d.lines)
       } else lines.push(...(n ? joining(read(part + '.jsonl'), Number(n), smoke) : size(json('size.json'))))
     } catch (e) {
@@ -160,8 +183,14 @@ export function report(dir) {
   return { text: lines.join('\n').trim() + '\n', good }
 }
 
-const [dir] = process.argv.slice(2)
-if (import.meta.main && dir !== 'check') {
+const [dir, kind, file] = process.argv.slice(2)
+if (dir === 'ran') {
+  // Says why not, in a line; two.sh keeps it.
+  let result
+  try { result = JSON.parse(readFileSync(file, 'utf8')) } catch { console.log('用例结果读不了'); process.exit(1) }
+  try { ran(kind, result) } catch (e) { console.log(e.message.split('\n')[0]); process.exit(1) }
+} else if (dir === 'example') console.log(JSON.stringify(example(kind)))
+else if (import.meta.main && dir !== 'check') {
   const { text, good } = report(dir)
   writeFileSync(join(dir, 'summary.zh-CN.md'), text)
   console.log(text)
@@ -191,9 +220,23 @@ if (dir === 'check') {
   test('a time that is not between its ends', () => assert.throws(but(x => { x.samples[9].send++ }), /两端对不上/))
   test('the steps of a message', () => {
     const x = [g(false), g(true)].map(x => ({ ...x, read: 'chromium' }))
-    assert(day(...x).lines.some(l => l.startsWith('|→ 提交|1 / 1|1 / 1|')))
+    assert(day(...x).lines.some(l => l.startsWith('|→ 消息提交后的标记|1 / 1|1 / 1|')))
     delete x[1].samples[5].of.send.answered
     assert.throws(() => day(...x), /缺中间时刻/)
+  })
+  test('ends that cross: within the clocks as they are, beyond them no figure', () => {
+    const at = ms => { const x = [g(false), g(true)].map(x => ({ ...x, read: 'chromium' })); x[1].samples.forEach(s => { s.of.send.begun = s.of.send.committed - ms }); return day(...x) }
+    let r = at(2)
+    assert(!r.crossed && r.lines.some(l => l.startsWith('|→ 进行中的时间戳') && l.includes('|-2 / -2|')))
+    r = at(6)
+    assert(r.crossed && r.lines.some(l => l.startsWith('|→ 进行中的时间戳') && l.includes('|1 / 1|无效：倒序 6 ms|')))
+  })
+  test('the tests that were to run, each passed', () => {
+    const but = f => { const x = example('page'); f(x, x.suites[0].specs); return () => ran('page', x) }
+    but(() => {})()
+    for (const f of [(_, s) => s.pop(), (_, s) => s.push(s[0]), (_, s) => { s[1].title = 'another' }, x => { x.suites = [] }]) assert.throws(but(f), /跑的不是这些用例/)
+    for (const f of [s => { s.ok = false }, s => { s.tests[0].status = 'skipped' }, s => { s.tests[0].status = 'flaky' }, s => s.tests[0].results.push({}), s => { s.tests = [] }]) assert.throws(but((_, s) => f(s[1])), /没有通过/)
+    assert.throws(but(x => x.errors.push({})), /用例之外/)
   })
   test('another set-up', () => assert.throws(but(x => { x.count = 2 }, false), /配置不同/))
   test('the commands alone are listed too', () => assert(but(x => x.samples.slice(40).forEach(s => { s.rows = { from: 0, to: 0 }; slow(s, 'send', 600) }))().lines.some(l => /只剩命令.*13 个超过上限/.test(l))))
