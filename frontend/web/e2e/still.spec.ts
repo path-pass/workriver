@@ -4,7 +4,7 @@
 // under it changes, each kind of outcome judged by its own sign, since a refusal by the page and
 // a click that was lost both send nothing. A new place is a new row of a table here.
 import type { Locator, Page } from '@playwright/test'
-import { expect, fixedTest as test } from './fixtures'
+import { enter, expect, fixedTest as test, rewrite, settled } from './fixtures'
 import { aim, moved, places } from './still'
 import { harness, machinesScene, process, refusal, type Card } from './still-machines'
 import { agentsScene, held, idle, order, waiting, working, type Row } from './still-agents'
@@ -419,3 +419,33 @@ test('a machine added elsewhere waits behind "list changed" in the row of "+ mac
   await expect(s.card('new-one')).toBeVisible()
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
+
+// ---- The connection's strip ----------------------------------------------------------------------
+
+for (const [width, toWork] of WIDTHS)
+  test(`the strip at the foot moves nothing, whatever it says (${width} px)`, async ({ page, d, net }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    let older: object | null = null
+    await page.route('**/api/projects', r => (r.request().method() === 'GET' ? rewrite(r, body => void (body.older = older)) : r.fallback()))
+    await enter(page, d, 'harbor', net)
+    await page.keyboard.press('2')
+    await page.setViewportSize({ width, height: 900 })
+    await toWork(page)
+    const strip = page.locator('[data-connection]')
+    await expect(strip).toHaveAttribute('data-connection', 'connected')
+    await expect(page.locator('[data-todos]')).toBeVisible()
+    await settled(page)
+    const all = page.locator('.next-page')
+    await expect(strip).toHaveCSS('height', '32px')
+    const box = await strip.boundingBox()
+    const before = await places(all)
+    net.cut()
+    await expect(strip).toHaveAttribute('data-connection', 'lost')
+    await expect.poll(() => moved(all, before)).toEqual([])
+    older = { code: 'older.start', params: { machine: `desk-${'mini-'.repeat(40)}` } }
+    net.restore()
+    await expect(strip).toHaveAttribute('data-connection', 'older')
+    await expect.poll(() => moved(all, before)).toEqual([])
+    await expect.poll(() => strip.boundingBox()).toEqual(box)
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  })

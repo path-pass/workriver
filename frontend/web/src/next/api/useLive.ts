@@ -4,7 +4,7 @@
 // - **A view shows the answer to its latest read**, and nothing arrives after it closed: an
 //   answer for a key that is no longer the view's is dropped.
 // - What it showed stays while it reads again, and while the service cannot be reached (the
-//   connection's bar says why it is not new).
+//   connection's strip says why it is not new).
 // - **A read the service answered with a refusal (missing, not the reader's, a fault)
 //   replaces what was shown**: the view draws its frame (section 11), never stale content and
 //   its stale actions.

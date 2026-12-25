@@ -72,12 +72,18 @@ test('a file alone: lines between hunks from one read, "show 20", the whole file
   await expect(gap).toHaveAttribute('data-hidden', '490')
   expect(wholes).toHaveLength(0)
   await gap.locator('[data-show="top"]').click()
-  await expect(gap).toHaveAttribute('data-hidden', '470')
+  // The lines shown push the gap down, and the list draws only what is near the view: the reader scrolls to it.
+  const scroller = alone.locator('[data-virtuoso-scroller]')
+  await expect
+    .poll(async () => {
+      if ((await gap.count()) === 0) await scroller.evaluate(s => void (s.scrollTop += 60))
+      return gap.evaluateAll(gs => gs[0]?.getAttribute('data-hidden') ?? null)
+    })
+    .toBe('470')
   await expect(lineOf(page, 'export const v26 = 26')).toBeVisible()
   await gap.locator('[data-show="all"]').click()
   await expect(alone.locator('[data-gap="1"]')).toHaveCount(0)
   // The gap below the last hunk, its count known once the file is read whole (490 lines further down).
-  const scroller = alone.locator('[data-virtuoso-scroller]')
   await expect
     .poll(async () => {
       await scroller.evaluate(s => (s.scrollTop = s.scrollHeight))

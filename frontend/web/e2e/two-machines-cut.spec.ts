@@ -103,7 +103,7 @@ test('its service stops, then the data service restarts: what waited is done, pr
   await d.bounce(async () => { await expect(write.locator('[data-connection="lost"]')).toBeVisible() })
   await mini.is(true)
   await expect.poll(async () => (await d.api.get(`/api/machines`)).items.find((m: { id: string }) => m.id === here).connected).toBe(true)
-  await expect(write.locator('[data-connection]')).toHaveCount(0)
+  await expect(write.locator('[data-connection="connected"]')).toBeVisible()
   await say(write, 'trace' + '2'.repeat(32))
   await expect(message(write, '2'.repeat(32)).locator('[data-state]')).toContainText('took effect')
   expect((await agent(d, lead!.id)).generation).toBe(2)
