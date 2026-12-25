@@ -838,7 +838,9 @@ the message's own place are how it shows.
   Its reads are their own module, beside the conversation's (the manager's decision 2).
   The list opens at its end and holds it. Whenever its rows or its view change size,
   or it scrolls, it follows only as far as the virtual list has measured. A row still
-  to be measured stays in the window. The list lets go
+  to be measured stays in the window. When following moves the view, the virtual list is
+  told its new place in the same step, not at the browser's later scroll event: the last
+  rows once drawn stay drawn. A step that moves nothing tells nothing. The list lets go
   when the reader moves the view away with an upward wheel turn or key, a touch, or a
   pointer held on the list. Input that leaves the view in place does not count.
   When the reader returns to the end, the list holds it again.

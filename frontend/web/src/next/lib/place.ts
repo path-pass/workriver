@@ -69,9 +69,28 @@ export function usePlace(scroller: HTMLElement | null, place: RefObject<Place>) 
         wrote = scroller.scrollTop
         if (moved !== null) moved = wrote
       }
-      if (pointerTop !== null) pointerTop = scroller.scrollTop
+      const now = scroller.scrollTop
+      if (pointerTop !== null) pointerTop = now
+      if (now !== top) tell()
     }
-    const scrolled = () => keepPlace(true)
+    // Virtuoso chooses its rows by the place of the last scroll event, and the browser's comes
+    // later: until then it draws the rows of the old place and takes the last ones out. So it is
+    // told in the step that moves the view, once the move is recorded above. That event is ours,
+    // not the reader's: this hook skips it. The browser's own still comes, and is handled.
+    // A count, since the list can report a new height in answer and move the view again.
+    // Virtuoso's own scrollTo is no way to tell it: at a place that is no whole pixel it scrolls.
+    let telling = 0
+    const tell = () => {
+      telling++
+      try {
+        scroller.dispatchEvent(new Event('scroll'))
+      } finally {
+        telling--
+      }
+    }
+    const scrolled = () => {
+      if (!telling) keepPlace(true)
+    }
     resized.current = () => keepPlace(false)
     const sized = new ResizeObserver(resized.current)
     sized.observe(scroller)
