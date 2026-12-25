@@ -155,6 +155,36 @@ async function withPrepend(check: (list: HTMLElement, scroll: (top: number) => v
   })
 }
 
+it('moves with rows that come as its view gets shorter, and React has nothing to warn of', async () => {
+  const notes = (first: number, n: number) => Array.from({ length: n }, (_, i) => row(first + i, 'notice', { text: 'note' }))
+  pages.push({ items: notes(1, 10), upto: 'first' })
+  await withOutput(async ({ host, live, drain, scroll }) => {
+    const list = host.querySelector<HTMLElement>('[data-virtuoso-scroller]')!
+    let [view, whole, top] = [200, 400, 0]
+    Object.defineProperties(list, {
+      clientHeight: { get: () => view },
+      offsetHeight: { get: () => view },
+      scrollHeight: { get: () => whole },
+      scrollTop: { get: () => top, set: (y: number) => { top = Math.max(0, Math.min(y, whole - view)) } },
+    })
+    scroll(200)
+    const warned = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const told: number[] = []
+    list.addEventListener('scroll', () => told.push(top))
+    // In one commit: five rows more, whose height the list reports in its layout effect, before
+    // the room for them is there, and a head above that takes 40 px of the view.
+    view = 160
+    pages.push({ items: notes(11, 5), upto: 'second' })
+    await act(async () => live.notice({ kinds: ['output'] }))
+    // Moved as far as there is room, and told of it.
+    expect(told).toEqual([240])
+    whole = 600
+    drain()
+    expect(warned.mock.calls).toEqual([])
+    warned.mockRestore()
+  })
+})
+
 it('follows equal rows when Virtuoso announces their height before the DOM grows', async () => {
   await withPrepend(async (list, _, prepend) => {
     await prepend()
