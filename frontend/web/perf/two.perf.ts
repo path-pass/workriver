@@ -189,7 +189,7 @@ async function day(keep: Keep, backlog: boolean, page?: Page) {
       await expect.poll(() => left().commands, { intervals: [50] }).toBeLessThan(before)
     } else await b.is(true)
     const taken: Awaited<ReturnType<typeof pair>>[] = []
-    for (let i = 0; i < 3 + (smoke ? 3 : 50); i++) taken.push(await pair())
+    for (let i = 0; i < 3 + (smoke ? 7 : 50); i++) taken.push(await pair())
 
     // To the last row and the last command, whatever the samples say. Started again, an agent's
     // new rows (after `head`) can be stored before the end of its history: they do not count.

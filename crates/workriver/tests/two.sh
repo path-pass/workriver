@@ -265,7 +265,10 @@ case "${1:-}" in
         cargo test --offline --locked --release -p workriver --test process --no-run ;;
     linux)
         sample linux "${2:-}"
-        if [[ -n ${PERF_SMOKE:-} ]]; then counts='20 100' AGENTS=2 ROWS=40000 COMMANDS=400 PROFILE=year/10
+        # Each queue has to outlast a sample, or none has both waiting. A rented Linux machine (8 cores)
+        # sent 42,000 rows and 75 commands a second and took 0.42 s for a sample: it has room for all
+        # ten samples, and the small sample fails from about a million rows or 1,900 commands a second.
+        if [[ -n ${PERF_SMOKE:-} ]]; then counts='20 100' AGENTS=2 ROWS=216000 COMMANDS=400 PROFILE=year/10
         else
             counts='20 1000 12000' AGENTS=20 ROWS=216000 COMMANDS=1440 PROFILE=year
             df -Pk "$tmp" . | awk 'NR>1 { print "free KiB:", $4; if ($4<20971520) exit 1 }'
