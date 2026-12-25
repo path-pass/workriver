@@ -193,6 +193,35 @@ describe('to the newest (page.md 7.1)', () => {
   })
 })
 
+describe('a list read anew without an answer (page.md 11)', () => {
+  it.each(['to the newest', 'a position refused'])('%s: what is shown stays, and the next read shows the new list', async way => {
+    const s = service()
+    let owed: Promise<void> = Promise.resolve()
+    const seen: { held?: Held; error?: unknown }[] = []
+    const r: Reads = new Reads({ read: s.read, byId: s.byId, again: () => void (owed = r.read(ALWAYS)) }, undefined, (held, error) => seen.push({ held, error }))
+    void r.read(ALWAYS)
+    await s.answer(page(['a'], { older: 'o1', upto: 'u1' }))
+    void r.older(seen.at(-1)!.held!)
+    if (way === 'to the newest') r.newest()
+    else {
+      void r.read(ALWAYS)
+      await s.answer(refused('position.invalid'), 1)
+    }
+    const cut = expect(owed).rejects.toBeInstanceOf(Unreachable)
+    await s.answer(new Unreachable(), 1)
+    await cut
+    expect(ids(seen.at(-1)!.held)).toEqual(['a'])
+    // The old list's page up is not used, though that list still stands.
+    await s.answer(page(['old']))
+    expect(ids(seen.at(-1)!.held)).toEqual(['a'])
+    void r.read(ALWAYS)
+    expect(s.asked.at(-1)).toEqual({})
+    await s.answer(page(['z'], { upto: 'u9' }))
+    expect(ids(seen.at(-1)!.held)).toEqual(['z'])
+    expect(seen.every(x => x.error === undefined)).toBe(true)
+  })
+})
+
 describe('a page is asked for the list drawn', () => {
   it('a list drawn before, with the same first and last rows, asks for nothing', async () => {
     const s = service()

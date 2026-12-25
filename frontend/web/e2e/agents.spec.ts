@@ -775,12 +775,18 @@ replyTest('rows stored while the tab was hidden are read once it is shown, thoug
   expect((await d.api.post('/api/chat/post', { place: `intent:${i.id}`, to: `agent:${lead.id}`, text: 'say hi, then reply' })).status).toBe(200)
   await expect.poll(stored).toBeGreaterThan(before)
   await until(i, 'teamlead', readyForReply)
-  let cut = 0
-  await page.route(u => u.pathname === `/api/agents/${lead.id}/output` && u.searchParams.has('after'), r => (cut++ === 0 ? r.abort() : r.continue()))
+  const forward: (string | null)[] = []
+  await page.route(u => u.pathname === `/api/agents/${lead.id}/output` && u.searchParams.has('after'), r => {
+    forward.push(new URL(r.request().url()).searchParams.get('after'))
+    return forward.length === 1 ? r.abort() : r.continue()
+  })
   await visibility(page, 'visible')
   const reply = output(page).locator('[data-block="text"]').last()
   await expect(reply.locator('[data-prose]')).toHaveText('hi')
   await expect.poll(async () => Number(await reply.getAttribute('data-seq'))).toBeGreaterThan(before)
+  // The forward read was cut, and made again from the same position: not a list read anew.
+  expect(forward.length).toBeGreaterThan(1)
+  expect(forward[1]).toBe(forward[0])
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 

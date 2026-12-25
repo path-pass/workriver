@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Stop } from './build'
-import { client, SessionMoved, SignedOut, type Deps } from './client'
+import { client, type Deps, Refused, SessionMoved, SignedOut, together, Unreachable } from './client'
 import { signIn, TOKEN_KEY } from './session'
 import { connect, type StreamDeps } from './stream'
 
@@ -286,5 +286,19 @@ describe('one build (wire.md 3): an answer of another build stops the page; it n
       expect(s.notices).toEqual([{ kinds: ['work'] }])
       s.end()
     }
+  })
+})
+
+describe('the requests of one read, together', () => {
+  const no = (code: string) => new Refused(422, { kind: 'invalid', code, params: {}, message: code })
+  it('when they disagree: a refusal before no answer, wherever it stands; no answer before the answers; else all, in order', async () => {
+    const cut = new Unreachable()
+    const [one, two] = [no('one'), no('two')]
+    const end = (...parts: unknown[]) => together(parts.map(p => (p instanceof Error ? Promise.reject(p) : Promise.resolve(p)))).catch((e: unknown) => e)
+    expect(await end('answer', cut, one)).toBe(one)
+    expect(await end(one, cut, 'answer')).toBe(one)
+    expect(await end(cut, one, two)).toBe(one)
+    expect(await end('answer', cut)).toBe(cut)
+    expect(await end('a', 'b')).toEqual(['a', 'b'])
   })
 })

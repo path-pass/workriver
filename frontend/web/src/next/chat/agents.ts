@@ -7,6 +7,7 @@
 // and intent takes that one read (the agents view its closed ones), none reads them again.
 import { createContext, useContext } from 'react'
 import * as calls from '../api/calls'
+import { together } from '../api/client'
 import type { Agent } from '../api/wire'
 import { useLive } from '../api/useLive'
 
@@ -20,7 +21,7 @@ export interface Agents {
 
 /** One read of them, by id. */
 export async function readAgents(project: string, intent?: string): Promise<ReadonlyMap<string, Agent>> {
-  const [up, closed] = await Promise.all([calls.liveAgents(project), intent === undefined ? Promise.resolve([]) : calls.closedAgents(project, intent)])
+  const [up, closed] = await together([calls.liveAgents(project), intent === undefined ? Promise.resolve([]) : calls.closedAgents(project, intent)])
   return new Map([...closed, ...up].map(a => [a.id, a]))
 }
 
