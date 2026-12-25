@@ -7,8 +7,9 @@
 //
 // An answer is for the list shown when it was asked (`Gen`): an answer of another is neither
 // used nor clears anything. A failure ends its list: a position no longer taken reads the last
-// rows again; any other shows its frame, and the next read starts again. The service
-// unreachable: what is shown stays. A closed view's reads end.
+// rows again; any other shows its frame, and the next read starts again. No answer: what is
+// shown stays, and the reader's read is made again (live.ts); a page up is asked again by the
+// scroll. A closed view's reads end.
 import { Refused, SignedOut, Unreachable } from '../../api/client'
 import type { OutputWay } from '../../api/calls'
 import { going, type Life } from '../../api/live'
@@ -66,6 +67,8 @@ export class OutputReads {
     g.up = this.ask(g, { before: h.older }, p => this.set(g, before(g.held!, p)))
     try {
       await g.up
+    } catch (e) {
+      if (!(e instanceof Unreachable)) throw e
     } finally {
       g.up = undefined
     }
@@ -100,7 +103,7 @@ export class OutputReads {
     if (e instanceof SignedOut) return true
     if (e instanceof Unreachable) {
       if (g.held === undefined) this.shown(undefined, e)
-      return true
+      return false
     }
     if (!(e instanceof Refused)) return false
     this.gen = new Gen()

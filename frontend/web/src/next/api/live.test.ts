@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Refused, Unreachable } from './client'
 import { going, Live, READ_EVERY_MS, type Life } from './live'
-import { parseNotice, type Notice } from './stream'
+import { parseNotice, RETRY_MS, type Notice } from './stream'
 
 /** A read the test ends by hand. */
 function controlled() {
@@ -237,5 +238,139 @@ describe('the views and the stream (page.md 14.3, 21.2 rule 4)', () => {
     expect(parseNotice('{"kinds":["work","chat"]}')).toEqual({ kinds: ['work', 'chat'] })
     expect(parseNotice('nope')).toBeNull()
     expect(parseNotice('{"places":"everywhere"}')).toBeNull()
+  })
+})
+
+describe('a read that got no answer (page.md 11, 14.3)', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  /** A page connected and at rest, its one view's reads failing while `down` says how. */
+  async function connected() {
+    const s = { hidden: false, down: null as Error | null, reads: 0 }
+    const live = new Live({ hidden: () => s.hidden }, () => 0)
+    live.first()
+    const view = live.open({
+      kinds: ['work'],
+      read: async () => {
+        s.reads += 1
+        if (s.down) throw s.down
+      },
+    })
+    await pass()
+    expect([s.reads, vi.getTimerCount()], 'connected and idle: no timer').toEqual([1, 0])
+    return { s, live, view }
+  }
+  const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+
+  it('is made again with no notice, after the pauses of the stream, until it is answered; then no timer is left', async () => {
+    const { s, live } = await connected()
+    s.down = new Unreachable()
+    live.notice(task)
+    await tick()
+    expect(s.reads).toBe(2)
+    // The last pause repeats, however many tries got no answer.
+    let made = 2
+    for (const ms of [...RETRY_MS, RETRY_MS.at(-1)!, RETRY_MS.at(-1)!]) {
+      await wait(ms - 1)
+      expect(s.reads, `not before ${ms} ms`).toBe(made)
+      await wait(1)
+      expect(s.reads, `once after ${ms} ms`).toBe(++made)
+    }
+    s.down = null
+    await wait(RETRY_MS.at(-1)!)
+    expect(s.reads).toBe(++made)
+    await pass()
+    expect(vi.getTimerCount()).toBe(0)
+    // Answered: the next failure starts from the first pause again.
+    s.down = new Unreachable()
+    live.notice(task)
+    await wait(RETRY_MS[0])
+    expect(s.reads).toBe(made + 2)
+  })
+
+  it('is made by a notice that comes first, and not once more by the timer', async () => {
+    const { s, live } = await connected()
+    s.down = new Unreachable()
+    live.notice(task)
+    await pass()
+    s.down = null
+    live.notice(task)
+    await tick()
+    expect(s.reads).toBe(3)
+    await wait(60_000)
+    expect([s.reads, vi.getTimerCount()]).toEqual([3, 0])
+    // Nor is it owed any more.
+    live.shown()
+    await pass()
+    expect(s.reads).toBe(3)
+  })
+
+  it('sends nothing while hidden and sets no further timer; shown again it is read at once', async () => {
+    const { s, live } = await connected()
+    s.down = new Unreachable()
+    live.notice(task)
+    await pass()
+    s.hidden = true
+    await wait(60_000)
+    expect([s.reads, vi.getTimerCount()]).toEqual([2, 0])
+    s.hidden = false
+    s.down = null
+    live.shown()
+    await tick()
+    expect(s.reads).toBe(3)
+    await wait(60_000)
+    expect([s.reads, vi.getTimerCount()]).toEqual([3, 0])
+  })
+
+  it('that failed while the tab was hidden waits for the tab', async () => {
+    const { s, live } = await connected()
+    let fail!: () => void
+    live.open({ kinds: [], read: () => new Promise((_, no) => (fail = () => no(new Unreachable()))) })
+    await pass()
+    s.hidden = true
+    fail()
+    await tick()
+    expect(vi.getTimerCount()).toBe(0)
+    const again = fail
+    s.hidden = false
+    live.shown()
+    expect(fail, 'read again').not.toBe(again)
+  })
+
+  it('is not made again once its view closed', async () => {
+    const { s, live, view } = await connected()
+    s.down = new Unreachable()
+    live.notice(task)
+    await pass()
+    live.closeView(view)
+    expect(vi.getTimerCount()).toBe(0)
+    await wait(60_000)
+    expect(s.reads).toBe(2)
+  })
+
+  it('waits for the stream when that went away too, and is read on its first event', async () => {
+    const { s, live } = await connected()
+    s.down = new Unreachable()
+    live.notice(task)
+    await pass()
+    live.lost()
+    expect(vi.getTimerCount()).toBe(0)
+    // One that fails with the stream away sets none either.
+    live.notice(task)
+    await pass()
+    expect([s.reads, vi.getTimerCount()]).toEqual([3, 0])
+    s.down = null
+    live.first()
+    await pass()
+    expect([s.reads, vi.getTimerCount()]).toEqual([4, 0])
+  })
+
+  it('is not one the service refused: that is an answer', async () => {
+    const { s, live } = await connected()
+    s.down = new Refused(503, { kind: 'broken', code: 'http.503', params: {}, message: '' })
+    live.notice(task)
+    await wait(60_000)
+    expect([s.reads, vi.getTimerCount()]).toEqual([2, 0])
   })
 })

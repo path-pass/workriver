@@ -198,8 +198,10 @@ describe("an output's reads", () => {
     const { r, seen, seqs } = reads(s)
     void r.read(ALWAYS)
     await s.answer(page([8, 9]))
-    void r.read(ALWAYS)
+    // It tells its reader, which reads again (live.ts).
+    const cut = expect(r.read(ALWAYS)).rejects.toBeInstanceOf(Unreachable)
     await s.answer(new Unreachable())
+    await cut
     expect(seqs()).toEqual([8, 9])
     void r.read(ALWAYS)
     await s.answer(refused('position.invalid'))
@@ -209,6 +211,20 @@ describe("an output's reads", () => {
     void r.read(ALWAYS)
     await s.answer(refused('agents.not_found'))
     expect(seen.at(-1)).toEqual({ held: undefined, error: refused('agents.not_found') })
+  })
+
+  it('a page up without an answer is the scroll\'s to ask again, not owed', async () => {
+    const s = service()
+    const { r, seqs } = reads(s)
+    void r.read(ALWAYS)
+    await s.answer(page([8, 9], { older: 'o8' }))
+    for (let k = 1; k <= 2; k++) {
+      const one = r.older('a/1/8')
+      expect(s.asked).toHaveLength(1 + k)
+      await s.answer(new Unreachable())
+      await one
+    }
+    expect(seqs()).toEqual([8, 9])
   })
 
   it('a closed view uses no answer and reads nothing more', async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { Refused } from '../api/client'
+import { Refused, Unreachable } from '../api/client'
 import type { Way } from '../api/calls'
 import { ALWAYS, Stopped, type Life } from '../api/live'
 import type { ChatPage, Message } from '../api/wire'
@@ -536,5 +536,40 @@ describe('a notice of chat, deliveries or agents (page.md 21.2 rule 4)', () => {
     expect(s.byIds).toEqual([['b', 'c']])
     await s.answer([{ ...m('b', 2), replies: 3 }, m('c', 3)])
     expect(c.last().held!.items.map(x => x.replies)).toEqual([null, 3, null])
+  })
+})
+
+describe('no answer (page.md 11): the list stays, and the read is owed (live.ts)', () => {
+  it('catching up, and the rows read again by id, tell the reader', async () => {
+    const s = service()
+    const c = reads(s)
+    void c.r.read(ALWAYS)
+    await s.answer(page(['a'], { upto: 'u1' }))
+    const forward = expect(c.r.read(ALWAYS)).rejects.toBeInstanceOf(Unreachable)
+    await s.answer(new Unreachable())
+    await forward
+    const rows = expect(c.r.read(ALWAYS)).rejects.toBeInstanceOf(Unreachable)
+    await s.answer(page([], { upto: 'u1' }))
+    await s.answer(new Unreachable())
+    await rows
+    expect([ids(c.last().held), c.last().error]).toEqual([['a'], undefined])
+  })
+
+  it('a page up or on is the scroll\'s to ask again, not owed', async () => {
+    const s = service()
+    const c = reads(s, 'x')
+    void c.r.read(ALWAYS)
+    await s.answer(page(['x'], { older: 'o1', newer: 'n1', upto: 'n1' }))
+    const { held } = c.last()
+    for (const ask of [() => c.r.older(held!), () => c.r.onward(held!)]) {
+      const asked = s.asked.length
+      for (let k = 1; k <= 2; k++) {
+        const one = ask()
+        expect(s.asked).toHaveLength(asked + k)
+        await s.answer(new Unreachable())
+        await one
+      }
+    }
+    expect(c.last().held).toBe(held)
   })
 })
