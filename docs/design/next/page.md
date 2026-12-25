@@ -744,7 +744,7 @@ the message's own place are how it shows.
   «按你的»): "只停这一轮；等着的消息会接着给它" is not a fixed text beside the button; it is the
   button's hint on hover and on keyboard focus, and **only while something waits for that
   agent** (its waiting list is not empty, 5.3). With nothing waiting the button has no
-  hint.
+  hint, but the one that says why it is not available (10).
 - **Close** asks once. For a stopped manager now assigned elsewhere, say the processes
   stay on the original machine and can be ended from that machine's card. W2a warns
   of this before the move, including the choice to close first. The user's close
@@ -1630,13 +1630,18 @@ later; the conversation, an agent's output and the flow each need a design of th
   down on the act, or Space or Enter. The act keeps its button while it is pressed or has the
   focus, also when it is no longer offered.
 - Each pointer and each key has a press of its own, from its start to its click. Only the click
-  that ends that press does the act, once, on that target. A release elsewhere, a
-  cancel, a context menu, the window or the button losing the focus: nothing is done; nor by a
-  pointer's click that ends no press on record.
+  that ends that press does the act, once, on that target. A click that names its pointer ends
+  that pointer's press and no other. A release elsewhere, a cancel, a context menu, the window or
+  the button losing the focus, a release that no click follows within a second: nothing is done;
+  nor by a pointer's click that ends no press on record.
 - A press that begins while the act is not offered (its button is there for the focus alone), or
   while its write is on its way, does nothing, whatever has changed by its release.
-- An activation with no press before it (a screen reader, a voice command) takes what is shown
-  then, if it is offered.
+- There for the focus alone it looks unavailable, not on its way: struck through, its border
+  dashed. Its hint says why ("Not available now: what it acts on has changed.") in place of the one
+  it had, and opens by itself when the keyboard brought the focus. Tab and Shift+Tab leave it.
+- An activation with no press before it (a screen reader, a voice command) says that it is no
+  pointer's, whatever it counts, and takes what is shown then, if it is offered.
+- The rules are our own code: why not React Aria's `usePress`, with the sizes, is at its head.
 - Stop and close name the recorded start (a stop its turn), and that target is what protects: the
   service takes the user's order for an older start or turn too, and carries it out on that one
   only. So an order accepted is not yet an effect. A stop whose turn has ended is not delivered

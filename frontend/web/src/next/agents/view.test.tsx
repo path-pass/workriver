@@ -4,6 +4,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import i18n from 'i18next'
 import '@/i18n'
 import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
@@ -12,18 +13,18 @@ import { Live } from '../api/live'
 import type { Agent } from '../api/wire'
 import { LiveContext } from '../api/useLive'
 import type { Intent } from '../api/wire'
-import { SharedAgents } from '../chat/agents'
+import { readAgents, SharedAgents } from '../chat/agents'
 import { Acted } from './acted'
 import { AgentsView, Picked } from './View'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const svc = vi.hoisted(() => ({ agent: (): Promise<unknown> => new Promise(() => {}), live: [] as unknown[], mounts: 0, stops: [] as unknown[][], wait: null as Promise<void> | null, reads: { agents: 0, tasks: 0, closed: 0 } }))
+const svc = vi.hoisted(() => ({ agent: (): Promise<unknown> => new Promise(() => {}), live: [] as unknown[], project: null as unknown[] | null, closed: [] as unknown[], mounts: 0, stops: [] as unknown[][], wait: null as Promise<void> | null, reads: { agents: 0, tasks: 0, closed: 0 } }))
 vi.mock('../api/calls', () => ({
   agent: () => svc.agent(),
-  liveAgents: async () => {
+  liveAgents: async (_: string, intent?: string) => {
     svc.reads.agents++
-    return svc.live
+    return intent === undefined && svc.project !== null ? svc.project : svc.live
   },
   stopTurn: async (...args: unknown[]) => {
     svc.stops.push(args)
@@ -36,7 +37,7 @@ vi.mock('../api/calls', () => ({
   },
   closedAgents: async () => {
     svc.reads.closed++
-    return []
+    return svc.closed
   },
 }))
 
@@ -310,6 +311,107 @@ describe("the picked agent's line", () => {
       expect(svc.stops).toEqual([['a1', { generation: 2, turn: 7 }]])
     })
 
+    describe('a click that names its pointer (Pointer Events 4.2.12.1)', () => {
+      const clickOf = (id: number, pointerType = 'touch') => fire(line().querySelector('[data-place="stop"]')!, new PointerEvent('click', { bubbles: true, detail: 1, pointerId: id, pointerType }))
+      const turns = () => svc.stops.map(s => (s[1] as { turn: number }).turn)
+      const later = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+
+      it('of a pointer that went down while the write was on its way takes no other press', async () => {
+        let refuse!: () => void
+        svc.wait = new Promise(ok => (refuse = () => ok()))
+        await act(async () => stop()!.click())
+        await fire(stop()!, pointer('pointerdown', 1))
+        await act(async () => refuse())
+        await read({ ...working, turn: 8 })
+        svc.stops = []
+        await fire(stop()!, pointer('pointerdown', 37))
+        await fire(stop()!, pointer('pointerup', 37))
+        await fire(stop()!, pointer('pointerup', 1))
+        await clickOf(1)
+        expect(turns()).toEqual([])
+        await clickOf(37)
+        expect(turns()).toEqual([8])
+      })
+
+      it('of a cancelled pointer takes no other press', async () => {
+        await fire(stop()!, pointer('pointerdown', 1))
+        await fire(stop()!, pointer('pointercancel', 1))
+        await fire(stop()!, pointer('pointerdown', 37))
+        await fire(stop()!, pointer('pointerup', 37))
+        await clickOf(1)
+        expect(turns()).toEqual([])
+        await clickOf(37)
+        expect(turns()).toEqual([7])
+      })
+
+      it('of two that wait for theirs, each ends its own, in whatever order they come and some time later', async () => {
+        await fire(stop()!, pointer('pointerdown', 1))
+        await read({ ...working, turn: 8 })
+        await fire(stop()!, pointer('pointerdown', 37))
+        await fire(stop()!, pointer('pointerup', 1))
+        await fire(stop()!, pointer('pointerup', 37))
+        await later(300)
+        await clickOf(37)
+        await clickOf(1)
+        expect(turns()).toEqual([8, 7])
+      })
+
+      it('a release that no click follows ends: the button does not stay for it', async () => {
+        await fire(stop()!, pointer('pointerdown', 1))
+        await read(a1)
+        await fire(stop()!, pointer('pointerup', 1))
+        await later(300)
+        expect(stop()).not.toBeNull()
+        await later(1000)
+        expect(stop()).toBeNull()
+      })
+
+      it('one that says it is no pointer acts whatever its count; one of a pointer that pressed nothing here does not', async () => {
+        await clickOf(5, 'mouse')
+        expect(turns()).toEqual([])
+        await clickOf(-1, '')
+        expect(turns()).toEqual([7])
+      })
+    })
+
+    it.each([
+      ['en', 'Not available now: what it acts on has changed.'],
+      ['zh-CN', '现在不能用：它针对的内容已经变了。'],
+      ['ja', '今は使えません：対象の状態が変わりました。'],
+    ])('kept for the focus alone it says why, instead of its hint, and is offered again as before (%s)', async (lang, why) => {
+      const previous = i18n.language
+      try {
+        await act(async () => void (await i18n.changeLanguage(lang)))
+        const waits = { held: null, waiting: 2 }
+        await read({ ...working, waits })
+        await act(async () => stop()!.focus())
+        const node = stop()
+        const hint = () => document.getElementById(node!.getAttribute('aria-describedby') ?? '')?.textContent ?? null
+        expect(hint()).not.toBeNull()
+        expect(node!.hasAttribute('data-unavailable')).toBe(false)
+        await read({ ...a1, waits })
+        expect(stop()).toBe(node)
+        expect(node!.hasAttribute('data-unavailable')).toBe(true)
+        expect(hint()).toBe(why)
+        await read({ ...working, turn: 8 })
+        expect(node!.hasAttribute('data-unavailable')).toBe(false)
+        expect(hint()).toBeNull()
+        // With no hint open before, it says why too.
+        await read(a1)
+        expect(hint()).toBe(why)
+      } finally {
+        await act(async () => void (await i18n.changeLanguage(previous)))
+      }
+    })
+
+    it('held down, no longer offered, it is not said to be unavailable: its release still does it', async () => {
+      await act(async () => stop()!.focus())
+      await fire(stop()!, key('keydown'))
+      await read(a1)
+      expect(stop()!.hasAttribute('data-unavailable')).toBe(false)
+      expect(stop()!.hasAttribute('aria-disabled')).toBe(false)
+    })
+
     it('Space let go on it, pressed elsewhere, is no press of it', async () => {
       const up = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true })
       await fire(stop()!, up)
@@ -422,6 +524,49 @@ describe("the picked agent's line", () => {
       if (redraw()) await act(async () => redraw()!.click())
       expect([ids('live'), ids('closed')]).toEqual([['a1', 'a2'], []])
       expect(redraw()).toBeNull()
+    })
+
+    describe("and the names' own two reads straddle a close", () => {
+      const names = async () => answers.names([...(await readAgents('p', 'i')).values()])
+      const lead = { ...a1, id: 'm', name: 'manager', role: 'manager', intent: null }
+      const draw = async () => {
+        if (redraw()) await act(async () => redraw()!.click())
+      }
+      afterEach(() => {
+        svc.project = null
+        svc.closed = []
+      })
+
+      it('the live one from before it, the closed one from after it: the close counts', async () => {
+        await start(a1 as Agent)
+        svc.project = [lead, a1, other]
+        svc.closed = [shut]
+        await answers.live([other])
+        await names()
+        await draw()
+        expect([ids('live'), ids('closed')]).toEqual([['a2'], ['a1']])
+        expect(redraw()).toBeNull()
+      })
+
+      it('the live one from after it, the closed one from before it: the agent stays where it is until it is read again', async () => {
+        await start(a1 as Agent)
+        svc.project = [lead, other]
+        svc.closed = []
+        await answers.live([other])
+        await names()
+        await draw()
+        expect([ids('live'), ids('closed')]).toEqual([['a1', 'a2'], []])
+        svc.closed = [shut]
+        await names()
+        await draw()
+        expect([ids('live'), ids('closed')]).toEqual([['a2'], ['a1']])
+      })
+
+      it('a start after the close counts over it', async () => {
+        svc.project = [lead, again, other]
+        svc.closed = [shut]
+        expect((await readAgents('p', 'i')).get('a1')).toBe(again)
+      })
     })
 
     it('opened between the two answers, the agent is drawn once', async () => {

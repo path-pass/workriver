@@ -290,6 +290,41 @@ test('a stop kept for its focus alone, or whose write is on its way: no key pres
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
+for (const [lang, why] of [['en', 'Not available now: what it acts on has changed.'], ['zh-CN', '现在不能用：它针对的内容已经变了。'], ['ja', '今は使えません：対象の状態が変わりました。']] as const)
+  test(`a stop kept for its focus alone looks unavailable and says why, on the same button in the same place; Tab and Shift+Tab leave it (${lang})`, async ({ page, d }) => {
+    await speak(page, lang)
+    const s = await agentsScene(page, d)
+    const me = (more: Partial<Row>): Row => ({ name: ME, ...waiting(2), ...more })
+    const stop = s.act(ME, 'stop')
+    const place = s.line(ME).locator('[data-place="stop"]')
+    const hint = page.getByRole('tooltip')
+    await s.open([me(working(7))])
+    for (const key of ['Tab', 'Shift+Tab']) {
+      await s.draw([me(working(7))])
+      await stop.focus()
+      await expect(hint).toBeVisible()
+      await expect(hint).not.toHaveText(why)
+      await expect(stop).not.toHaveAttribute('data-unavailable')
+      const before = await places(s.list)
+      const node = await stop.elementHandle()
+      await s.draw([me(idle)])
+      await expect(hint).toHaveText(why)
+      await expect(stop).toHaveAccessibleDescription(why)
+      await expect(stop).toBeFocused()
+      await expect(stop).toHaveAttribute('data-unavailable', '')
+      await expect(stop).toHaveCSS('text-decoration-line', 'line-through')
+      // Not as one whose write is on its way.
+      await expect(stop).toHaveCSS('opacity', '1')
+      await expect.poll(() => stop.evaluate((e, was) => e === was, node)).toBe(true)
+      await expect.poll(() => moved(s.list, before)).toEqual([])
+      await page.keyboard.press(key)
+      await expect(place).not.toBeFocused()
+      await expect(place).toBeHidden()
+      await expect(hint.filter({ hasText: why })).toHaveCount(0)
+    }
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  })
+
 test("the state block's link to the held message keeps its place and its message while the facts beside it change; the new message comes by redraw", async ({ page, d }) => {
   test.slow()
   const s = await agentsScene(page, d)

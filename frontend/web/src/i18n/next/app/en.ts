@@ -6,6 +6,7 @@ const en = {
   tryAgain: 'Try again',
   listChanged_one: 'list changed ({{count}}): redraw',
   listChanged_other: 'list changed ({{count}}): redraw',
+  unavailable: 'Not available now: what it acts on has changed.',
   listReordered: 'list changed: redraw',
   notHere: 'This is not here: it does not exist, or it is not yours to see.',
   later: 'This part of the page comes in a later step.',

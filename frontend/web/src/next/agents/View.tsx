@@ -3,7 +3,7 @@
 // one read of the conversation's names (chat/agents.ts) and not read again: the fold only hides.
 // Both groups keep their agents and order while the view is open (lib/kept.ts), each agent with
 // its state as it is now; "list changed: redraw" takes the others.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import * as calls from '../api/calls'
 import type { Agent, IntentOne, Machine } from '../api/wire'
@@ -14,7 +14,7 @@ import { FailedRead, isNotHere, NotHere, Placeholder } from '../app/frames'
 import { Announced } from '../app/Announced'
 import { Redraw } from '../app/Placed'
 import { go } from '../app/route'
-import { useAgents } from '../chat/agents'
+import { joined, useAgents } from '../chat/agents'
 import { changes, useKept } from '../lib/kept'
 import { useActed } from './acted'
 import { AgentLine } from './AgentLine'
@@ -31,19 +31,15 @@ export function AgentsView(props: { address: IntentAddress; parts: IntentOne; ma
 const byId = (a: Agent) => a.id
 
 /**
- * The intent's agents by the group each belongs in, of the two reads, which for a moment may
- * not agree on one that closes or starts: the later start says, and of one start its close.
- * One that only the names' read has, not closed, is still among the live ones.
+ * The intent's agents by the group each belongs in, of the reads, which for a moment may not agree
+ * on one that closes or starts (`joined`). One known and in none of them closed or started between
+ * two answers: it stays as it was `known` until it is read again.
  */
-function united(live: Agent[], named: Iterable<Agent>, intent: string): { live: Agent[]; closed: Agent[] } {
-  const by = new Map(live.map(a => [a.id, a]))
-  for (const a of named) {
-    if (a.intent !== intent) continue
-    const has = by.get(a.id)
-    if (!has || a.generation > has.generation || (a.generation === has.generation && a.state === 'closed')) by.set(a.id, a)
-  }
+function united(live: Agent[], named: Iterable<Agent>, intent: string, known: ReadonlyMap<string, Agent>) {
+  const by = joined(live, [...named].filter(a => a.intent === intent))
+  for (const [id, a] of known) if (!by.has(id)) by.set(id, a)
   const all = [...by.values()]
-  return { live: all.filter(a => a.state !== 'closed'), closed: all.filter(a => a.state === 'closed') }
+  return { by, live: all.filter(a => a.state !== 'closed'), closed: all.filter(a => a.state === 'closed') }
 }
 
 function Agents({ address, parts, machines }: { address: IntentAddress; parts: IntentOne; machines?: Machine[] }) {
@@ -56,7 +52,11 @@ function Agents({ address, parts, machines }: { address: IntentAddress; parts: I
   const [waitingOf, setWaitingOf] = useState<string | null>(null)
   // The closed ones from the one read of the conversation's names (chat/agents.ts), not read again: the fold only hides them.
   const named = useAgents(address.project, address.intent)
-  const now = united(agents.data ?? [], named.byId?.values() ?? [], address.intent)
+  const known = useRef<ReadonlyMap<string, Agent>>(new Map())
+  const now = united(agents.data ?? [], named.byId?.values() ?? [], address.intent, known.current)
+  useLayoutEffect(() => {
+    known.current = now.by
+  })
   const closed = named.byId && now.closed
   const groups = { live: useKept(agents.data && listed(now.live), byId), closed: useKept(closed && listed(closed), byId) }
   // Each list opens with its own read: one that closed between the two stays where it is drawn already.

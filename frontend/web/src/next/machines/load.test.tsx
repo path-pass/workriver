@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import '@/i18n'
 import '@/i18n/next'
+import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Refused } from '../api/client'
 import type { Load } from '../api/wire'
 import { LOAD_EVERY_MS, LoadPart } from './Card'
@@ -56,7 +57,7 @@ const fail = (k: number, e: unknown) => act(async () => svc.fails[k](e))
 
 it('visible_load reads once per 15 s and on resume, never hidden or folded', async () => {
   hidden = true
-  act(() => root.render(<LoadPart machine="m" />))
+  act(() => root.render(<TooltipProvider><LoadPart machine="m" /></TooltipProvider>))
   act(() => vi.advanceTimersByTime(30_000))
   expect(svc.asked).toBe(0)
   show(false)
@@ -84,7 +85,7 @@ it('visible_load reads once per 15 s and on resume, never hidden or folded', asy
 })
 
 it.each(['machine.cut_off', 'machine.not_connected', 'machine.read_failed'])('visible_load replaces the last reading on %s', async code => {
-  act(() => root.render(<LoadPart machine="far" />))
+  act(() => root.render(<TooltipProvider><LoadPart machine="far" /></TooltipProvider>))
   await answer(0, { ...load, samples: [{ at: 1, cpu: 12, mem_used: 1, mem_total: 2, swap_used: 0, swap_total: 0, disks: [] }] })
   expect(host.querySelector('[data-load-now]')).not.toBeNull()
   act(() => vi.advanceTimersByTime(15_000))
@@ -94,7 +95,7 @@ it.each(['machine.cut_off', 'machine.not_connected', 'machine.read_failed'])('vi
 })
 
 it.each(['machine.cut_off', 'machine.not_connected', 'machine.read_failed'])('visible_load recovers from %s at the next visible tick', async code => {
-  act(() => root.render(<LoadPart machine="far" />))
+  act(() => root.render(<TooltipProvider><LoadPart machine="far" /></TooltipProvider>))
   await fail(0, new Refused(code === 'machine.read_failed' ? 503 : 422, { kind: code === 'machine.read_failed' ? 'unavailable' : 'invalid', code, params: { machine: 'far' }, message: 'unused' }))
   act(() => vi.advanceTimersByTime(15_000))
   expect(svc.asked).toBe(2)
@@ -104,8 +105,8 @@ it.each(['machine.cut_off', 'machine.not_connected', 'machine.read_failed'])('vi
 })
 
 it('visible_load ignores a late result for a card that has folded', async () => {
-  act(() => root.render(<LoadPart machine="m" />))
-  act(() => root.render(<LoadPart machine="far" />))
+  act(() => root.render(<TooltipProvider><LoadPart machine="m" /></TooltipProvider>))
+  act(() => root.render(<TooltipProvider><LoadPart machine="far" /></TooltipProvider>))
   await answer(1, load)
   await fail(0, refusal)
   expect(host.querySelector('[data-failed]')).toBeNull()
@@ -115,7 +116,7 @@ it('visible_load ignores a late result for a card that has folded', async () => 
 })
 
 it('asks once while a read is in flight, whatever shows the page again, and waits on one timer', async () => {
-  act(() => root.render(<LoadPart machine="m" />))
+  act(() => root.render(<TooltipProvider><LoadPart machine="m" /></TooltipProvider>))
   expect(svc.asked).toBe(1)
   show(true)
   show(false)
@@ -136,7 +137,7 @@ it('asks once while a read is in flight, whatever shows the page again, and wait
 })
 
 it('ends on a refusal, says its words, and reads again only when asked', async () => {
-  act(() => root.render(<LoadPart machine="m" />))
+  act(() => root.render(<TooltipProvider><LoadPart machine="m" /></TooltipProvider>))
   await fail(0, refusal)
   // The refusal's own words, by its code.
   expect(host.querySelector('[data-failed]')?.textContent).toContain(words.codes.projects_machine_removed)
@@ -153,7 +154,7 @@ it('ends on a refusal, says its words, and reads again only when asked', async (
 })
 
 it('keeps reading after a failure that is not a refusal', async () => {
-  act(() => root.render(<LoadPart machine="m" />))
+  act(() => root.render(<TooltipProvider><LoadPart machine="m" /></TooltipProvider>))
   await fail(0, new Error('no answer'))
   act(() => vi.advanceTimersByTime(LOAD_EVERY_MS))
   expect(svc.asked).toBe(2)
