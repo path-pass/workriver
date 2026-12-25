@@ -384,7 +384,8 @@ the head and the body.
 - Only a notice has `about <kind> ID`, from its `record_kind` and `record_id`.
   The events `assigned`, `delivered`, `gate` and `gate_answered` all name their
   task as `about task ID`. The assignment opens with `Assigned to you.` and gives
-  the commands to read, start and deliver that task, including the commit for a review.
+  the commands to read and start that task, record the evidence of each check and
+  deliver it, including the commit for a review.
   The stored kind and the page's card stay as they were.
   In `about merge_result ID`, the id is the merge request's.
 - After the text, slice L6 adds the paths of the message's files. Nothing else is added.
@@ -541,7 +542,11 @@ The blind reviewer reads `worker`. The manager kept the example of a reply to th
 user in `chat`. After review the manager clarified the roles. The teamlead makes
 the branch and worktree with Git before recording them with `line add`. The
 teamlead merges and pushes. The guides advise the teamlead to give implement tasks
-to workers it starts.
+to workers it starts. Starting a to-do makes its intent (W18a), so the manager adds
+an intent only for work that is on no to-do; `todo start` and `intent add` say so in
+their help.
+In `manager-work` each of the two is an example of its own, with the delegation of the intent
+it made: an agent follows an example line by line.
 If the user wants to check a candidate before merge, the manager puts that in the
 brief and the teamlead makes a gate for the user. When there is a review, the gate
 comes after it. Asking the user to run a command also takes a gate (page.md 21.9).
@@ -553,7 +558,7 @@ machine to fetch it.
 | `manager`, `teamlead`, `worker` | That role | Its start guide, the same file (5.3) | 240 |
 | `chat` | All | Places and threads; `--to` and who each word reaches; a here-document; `--attach`; file names, types and sizes in `chat show` | 250 |
 | `task` | Worker, teamlead | Show, start, evidence, a note, deliver; a review's findings by `--finding-file` and the commit reviewed; a blind review | 300 |
-| `manager-work` | Manager | A to-do to an intent; the brief of an intent; delegate (the teamlead is prompted by the notice; a post `--to teamlead` adds what the brief does not say); answering a merge request (wait, or merge now); supersede and split; done, after the notice that the team is closed | 400 |
+| `manager-work` | Manager | A to-do to an intent, and an intent added only for work on no to-do; the brief of an intent; delegate (the teamlead is prompted by the notice; a post `--to teamlead` adds what the brief does not say); answering a merge request (wait, or merge now); supersede and split; done, after the notice that the team is closed | 400 |
 | `plan` | Teamlead | Lines and the four branch prefixes; where the base and the worktrees are; tasks, `--after`, gates; starting, assigning, stopping, closing and resuming workers; an idle worker costs memory | 400 |
 | `review` | Teamlead | A review task; a blind review and its worker; deciding findings; a fix task with `--cause`; reading the delivered review with `task show --full` and making a gate for a user check | 300 |
 | `merge` | Teamlead | Close a line with its handoff; request; on "merge now": fetch, merge that commit, push, `merge done`; a failed push; `team finish`, its six conditions, the pending card | 350 |

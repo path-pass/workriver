@@ -4,7 +4,10 @@ use crate::{
     Harness,
     api::Api,
     control, path_script,
-    path_verdict::{Scene, Wait, answer_issued, approval_receipts, close_team, git, models, pending, rows, settled, tool_refusal},
+    path_verdict::{
+        Scene, Wait, answer_issued, approval_receipts, close_team, git, models, path_agents, path_intent, pending, rows, settled,
+        tool_refusal,
+    },
     report::{Report, Stop},
 };
 use serde_json::{Value, json};
@@ -228,6 +231,8 @@ impl Driver<'_> {
             }
         };
         agents.extend(self.agents("closed")?);
+        let set_aside: Vec<&str> = rows(&r, "set_aside")?.iter().filter_map(Value::as_str).collect();
+        let agents = path_agents(agents, &set_aside);
         let p = self.project;
         let id = r["intent"]["id"].as_str().ok_or("INVALID missing intent")?;
         let mut messages = self.messages(&format!("project:{p}"))?;
@@ -244,12 +249,11 @@ impl Driver<'_> {
         let p = self.project;
         let mut intents = self.list(&format!("/api/projects/{p}/intents?state=under_way"))?;
         intents.extend(self.list(&format!("/api/projects/{p}/intents?state=ended"))?);
-        let [intent] = &intents[..] else {
-            return Err(format!("expected one intent, got {}", intents.len()));
-        };
+        let (intent, set_aside) = path_intent(&intents)?;
         let id = intent["id"].as_str().ok_or("INVALID missing intent")?;
         let path = format!("/api/intents/{id}");
         let mut r = self.api.try_read(&path)?;
+        r["set_aside"] = json!(set_aside);
         if let Some(reason) = r["team"]["fail_reason"].as_str() {
             return Err(format!("INVALID team: {reason}"));
         }

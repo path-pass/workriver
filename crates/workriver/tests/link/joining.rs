@@ -113,12 +113,22 @@ pub(super) fn open<T>(root: &Path, open: impl FnOnce() -> T) -> T {
     machine
 }
 
+/// A measurement longer than the guard of its process still ends and prints both its lines.
+pub fn long() {
+    let run = Command::new(std::env::current_exe().unwrap()).args(["--joining", "2"])
+        .env("PERF_SMOKE", "1").env("CASE_SPENT", "1").stderr(std::process::Stdio::inherit()).output().unwrap();
+    assert!(run.status.success(), "{}", run.status);
+    let items: Vec<_> = String::from_utf8(run.stdout).unwrap().lines().filter(|l| l.starts_with('{'))
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["item"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(items, ["joining", "restart"]);
+}
+
 pub fn measure(count: usize) -> i32 {
     with_pair("joining", |_, _| {}, |server, w, port, _, _, root, run| {
         let ids = past(w, root, count);
         let log = root.join("joins");
         // `n` names the first work asked for: its own mark, and never an earlier round's.
-        let mut round = |n: usize| {
+        let round = |run: &mut Run, n: usize| {
             run.by = Instant::now() + 4 * Bounds::default().launch;
             run.machine.kill();
             fs::write(&log, "").unwrap();
@@ -142,14 +152,16 @@ pub fn measure(count: usize) -> i32 {
             let times = run.until("its first work begun", End::Event, || joined(&fs::read_to_string(&log).unwrap(), n));
             ([1, 2, 3, 4].map(|i| ms(times[i] - times[0])), ["look", "whole"].map(|k| looked[k].as_f64().unwrap()))
         };
-        let samples: Vec<_> = (1..=rounds()).map(&mut round).skip(WARM).collect();
+        let samples: Vec<_> = (1..=rounds()).map(|n| round(run, n)).skip(WARM).collect();
         // The controls: a known wait before the opening is sent, and one lock held by somebody
         // unknown, which is looked at until the bound.
         fs::write(root.join("hold"), "").unwrap();
         let dir = root.join("machine/agents").join(ids[0].as_str());
         // The service itself can have it for a moment, in a look of its own.
-        let held = Fixture.until("the lock", End::Released, || workriver_sidecar::host::lock::try_once(&dir).ok());
-        let control = round(rounds() + 1);
+        // The rounds may have taken longer than this process's own guard: this wait has its own.
+        run.by = Instant::now() + 4 * Bounds::default().launch;
+        let held = run.until("the lock", End::Released, || workriver_sidecar::host::lock::try_once(&dir).ok());
+        let control = round(run, rounds() + 1);
         drop(held);
         assert!(control.0[0] >= ms(HOLD.as_nanos() as u64), "the wait is not seen: {control:?}");
         assert!(control.1[0] >= ms(Bounds::default().look_most.as_nanos() as u64), "the lock is not seen: {control:?}");
