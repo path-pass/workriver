@@ -319,6 +319,7 @@ test('machine_states: a closed teamlead says its machine is cut off, beside what
   // Back: the start is taken; it is a live agent, on a machine that is there.
   await mini.connect()
   await expect.poll(async () => (await agents('live')).map(a => a.state)).toEqual(['idle'])
+  for (const p of pages) await p.locator('[data-act="redraw"]').click()
   await each(pages, p => p.locator(`[data-live] [data-agent="${lead.id}"]`), { en: 'teamlead', 'zh-CN': 'teamlead', ja: 'teamlead' })
   await none(pages, p => p.locator(`[data-agents] [data-agent="${lead.id}"] .text-hold-ink`))
   expect((await d.api.get<Needs>('/api/needs')).cut_off).toEqual([])

@@ -8,6 +8,7 @@ import '@/i18n/next'
 import { Live } from '../../api/live'
 import { LiveContext } from '../../api/useLive'
 import type { Agent, OutputPage } from '../../api/wire'
+import { Acted } from '../acted'
 import { Output } from './Output'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -48,7 +49,7 @@ async function withOutput(check: (view: { host: HTMLElement; live: Live; drain: 
     await act(async () => root.render(
       <LiveContext.Provider value={live}>
         <VirtuosoMockContext.Provider value={{ viewportHeight: 200, itemHeight: 40 }}>
-          <Output agent={agent} tasks={[]} intentNo={1} nameOf={id => id} waiting={false} onWaiting={() => {}} onMessage={() => {}} />
+          <Output acted={new Acted(() => {})} agent={agent} tasks={[]} intentNo={1} nameOf={id => id} waiting={false} onWaiting={() => {}} onMessage={() => {}} />
         </VirtuosoMockContext.Provider>
       </LiveContext.Provider>,
     ))

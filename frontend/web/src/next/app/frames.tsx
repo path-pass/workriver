@@ -4,7 +4,7 @@ import { visible } from '@/content/visible'
 import { CopyButton } from '@/ui/CopyButton'
 import { Button } from '@/ui/primitives/button'
 import { cn } from '@/lib/utils'
-import { Broken, Refused, SessionMoved, SignedOut, Unreachable } from '../api/client'
+import { Broken, Refused, SessionMoved, SignedOut, Superseded, Unreachable } from '../api/client'
 import { reasonText, useApiText } from '../api/text'
 import { useAppText } from './text'
 
@@ -32,6 +32,7 @@ export function useRefusalWords() {
     if (e instanceof Broken) return t('broken', { field: e.field })
     if (e instanceof SignedOut) return t('signedOut')
     if (e instanceof SessionMoved) return t('sessionMoved')
+    if (e instanceof Superseded) return t('superseded')
     if (e instanceof Refused) return reasonText(e.refusal)
     return t('unknown')
   }
@@ -55,14 +56,14 @@ export function RefusalLine({ error, dark = false }: { error: unknown; dark?: bo
   )
 }
 
-/** A failed read, in its place: "could not read: <words>" and "try again"; never an empty list. */
-export function FailedRead({ error, retry, dark = false }: { error: unknown; retry: () => void; dark?: boolean }) {
+/** A failed read, in its place: "could not read: <words>" and "try again", unless that has its own place; never an empty list. */
+export function FailedRead({ error, retry, dark = false }: { error: unknown; retry?: () => void; dark?: boolean }) {
   const words = useRefusalWords()
   const { t } = useAppText()
   return (
     <div role="alert" className={cn('flex flex-col items-start gap-2 px-4 py-3 text-xs', dark ? 'text-rail-ink' : 'text-ink')} data-failed="">
       <span>{t('couldNotRead', { words: words(error) })}</span>
-      <Button size="xs" variant="outline" onClick={retry}>{t('tryAgain')}</Button>
+      {retry && <Button size="xs" variant="outline" onClick={retry}>{t('tryAgain')}</Button>}
     </div>
   )
 }

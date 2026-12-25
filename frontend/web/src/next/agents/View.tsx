@@ -1,16 +1,22 @@
 // The middle's "agents" of an intent (page.md 5.3): the list on the left, the picked agent's
 // output beside it. The live agents always; the closed ones under them, folded, taken from the
 // one read of the conversation's names (chat/agents.ts) and not read again: the fold only hides.
+// Both groups keep their agents and order while the view is open (lib/kept.ts), each agent with
+// its state as it is now; "list changed: redraw" takes the others.
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import * as calls from '../api/calls'
-import type { Agent, IntentOne, Machine, TaskRow } from '../api/wire'
+import type { Agent, IntentOne, Machine } from '../api/wire'
 import { useLive } from '../api/useLive'
 import type { Address } from '../app/address'
 import { Unreachable } from '../api/client'
 import { FailedRead, isNotHere, NotHere, Placeholder } from '../app/frames'
+import { Announced } from '../app/Announced'
+import { Redraw } from '../app/Placed'
 import { go } from '../app/route'
 import { useAgents } from '../chat/agents'
+import { changes, useKept } from '../lib/kept'
+import { useActed } from './acted'
 import { AgentLine } from './AgentLine'
 import { listed } from './line'
 import { Output } from './output/Output'
@@ -18,7 +24,13 @@ import { useAgentsText } from './text'
 
 type IntentAddress = Extract<Address, { kind: 'intent' }>
 
-export function AgentsView({ address, parts, machines }: { address: IntentAddress; parts: IntentOne; machines?: Machine[] }) {
+export function AgentsView(props: { address: IntentAddress; parts: IntentOne; machines?: Machine[] }) {
+  return <Agents key={props.address.intent} {...props} />
+}
+
+const byId = (a: Agent) => a.id
+
+function Agents({ address, parts, machines }: { address: IntentAddress; parts: IntentOne; machines?: Machine[] }) {
   const { t } = useAgentsText()
   // Each read on the kinds of what it draws (page.md 14.3): the agents and what waits for them; the tasks on work.
   const agents = useLive(`agents:${address.intent}`, ['agents', 'deliveries', 'work', 'projects'], () => calls.liveAgents(address.project, address.intent))
@@ -28,54 +40,65 @@ export function AgentsView({ address, parts, machines }: { address: IntentAddres
   const [waitingOf, setWaitingOf] = useState<string | null>(null)
   // The closed ones from the one read of the conversation's names (chat/agents.ts), not read again: the fold only hides them.
   const named = useAgents(address.project, address.intent)
-  const closed = {
-    data: named.byId && [...named.byId.values()].filter(a => a.state === 'closed' && a.intent === address.intent),
-    error: named.error,
-    retry: named.retry,
-  }
+  const closed = named.byId && [...named.byId.values()].filter(a => a.state === 'closed' && a.intent === address.intent)
+  const groups = { live: useKept(agents.data && listed(agents.data), byId), closed: useKept(closed && listed(closed), byId) }
+  const acted = useActed()
+  const list = useRef<HTMLElement>(null)
   for (const r of [agents, tasks]) if (r.error !== undefined && r.data === undefined) return <FailedRead error={r.error} retry={r.retry} />
   if (agents.data === undefined || tasks.data === undefined) return <Placeholder />
   const live = { agents: agents.data, tasks: tasks.data }
-  const all = [...live.agents, ...(closed.data ?? [])]
+  const all = [...live.agents, ...(closed ?? [])]
   const nameOf = (id: string) => all.find(a => a.id === id)?.name ?? id.slice(0, 8)
   const pick = (a: Agent) => go({ ...address, view: 'agents', agent: a.id })
   const toMessage = (m: string) => go({ ...address, right: 'conversation', message: m })
-  const lines = (agents: Agent[], tasks: TaskRow[]) =>
-    listed(agents).map(a => (
-      <AgentLine key={a.id} agent={a} machines={machines} intentNo={parts.intent.no} tasks={tasks} nameOf={nameOf} picked={address.agent === a.id} onPick={() => pick(a)} onMessage={toMessage}
+  const about = (agent: Agent) => ({ agent, machines, intentNo: parts.intent.no, tasks: live.tasks, nameOf, acted: acted(agent.id) })
+  // An agent that left its group is as the other read has it: closed among the live ones, or started again among the closed.
+  const lines = (group: { shown: { row: Agent }[] }) =>
+    group.shown.map(({ row }) => live.agents.find(a => a.id === row.id) ?? named.byId?.get(row.id) ?? row).map(a => (
+      <AgentLine key={a.id} {...about(a)} picked={address.agent === a.id} open={address.agent === a.id} onPick={() => pick(a)}
         onWaiting={() => {
           setWaitingOf(a.id)
           pick(a)
         }}
       />
     ))
+  const kept = [groups.live, groups.closed]
+  const redraw = () => {
+    for (const g of kept) g.again()
+    list.current?.focus()
+  }
   return (
-    <div className="flex min-h-0 flex-1" data-agents="">
-      <section aria-label={t('list')} className="flex w-[min(46%,440px)] min-w-[280px] flex-none flex-col overflow-y-auto border-r border-line">
-        {live.agents.length === 0 ? <p className="px-4 py-6 text-sm text-ink-2">{t('none')}</p> : <ul data-live="">{lines(live.agents, live.tasks)}</ul>}
-        <button type="button" className="flex items-center gap-1 px-4 py-2 text-left text-xs text-ink-2 hover:text-ink" aria-expanded={open} onClick={() => setOpen(o => !o)} data-closed-fold="">
-          {open ? <ChevronDown aria-hidden size={12} /> : <ChevronRight aria-hidden size={12} />}
-          {closed.data ? t('closedCount', { count: closed.data.length }) : t('closed')}
-        </button>
-        {open &&
-          (closed.error !== undefined && closed.data === undefined ? (
-            <FailedRead error={closed.error} retry={closed.retry} />
-          ) : closed.data === undefined ? (
-            <Placeholder />
-          ) : closed.data.length === 0 ? (
-            <p className="px-4 pb-4 text-xs text-ink-2">{t('noneClosed')}</p>
+    <Announced>
+      <div className="flex min-h-0 flex-1" data-agents="">
+        <section ref={list} tabIndex={-1} aria-label={t('list')} className="flex w-[min(46%,440px)] min-w-[280px] flex-none flex-col overflow-y-auto border-r border-line outline-none">
+          <div className="flex h-7 flex-none items-center justify-end border-b border-line px-4">
+            <Redraw count={changes(...kept)} onAct={redraw} />
+          </div>
+          {groups.live.shown.length === 0 ? <p className="px-4 py-6 text-sm text-ink-2">{t('none')}</p> : <ul data-live="">{lines(groups.live)}</ul>}
+          <button type="button" className="flex items-center gap-1 px-4 py-2 text-left text-xs text-ink-2 hover:text-ink" aria-expanded={open} onClick={() => setOpen(o => !o)} data-closed-fold="">
+            {open ? <ChevronDown aria-hidden size={12} /> : <ChevronRight aria-hidden size={12} />}
+            {closed ? t('closedCount', { count: groups.closed.shown.length }) : t('closed')}
+          </button>
+          {open &&
+            (named.error !== undefined && closed === undefined ? (
+              <FailedRead error={named.error} retry={named.retry} />
+            ) : closed === undefined ? (
+              <Placeholder />
+            ) : groups.closed.shown.length === 0 ? (
+              <p className="px-4 pb-4 text-xs text-ink-2">{t('noneClosed')}</p>
+            ) : (
+              <ul data-closed="">{lines(groups.closed)}</ul>
+            ))}
+        </section>
+        <section className="min-w-0 flex-1">
+          {address.agent === undefined ? (
+            <p className="px-6 py-8 text-sm text-ink-2">{t('pick')}</p>
           ) : (
-            <ul data-closed="">{lines(closed.data, live.tasks)}</ul>
-          ))}
-      </section>
-      <section className="min-w-0 flex-1">
-        {address.agent === undefined ? (
-          <p className="px-6 py-8 text-sm text-ink-2">{t('pick')}</p>
-        ) : (
-          <Picked key={address.agent} id={address.agent} listed={all} tasks={live.tasks} intentNo={parts.intent.no} nameOf={nameOf} waiting={waitingOf === address.agent} onWaiting={o => setWaitingOf(o ? address.agent! : null)} onMessage={toMessage} />
-        )}
-      </section>
-    </div>
+            <Picked key={address.agent} id={address.agent} listed={all} machines={machines} tasks={live.tasks} intentNo={parts.intent.no} nameOf={nameOf} acted={acted(address.agent)} waiting={waitingOf === address.agent} onWaiting={o => setWaitingOf(o ? address.agent! : null)} onMessage={toMessage} />
+          )}
+        </section>
+      </div>
+    </Announced>
   )
 }
 

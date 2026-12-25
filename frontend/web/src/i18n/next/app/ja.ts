@@ -6,6 +6,8 @@ const ja: OneForm<typeof en> = {
   copyDetails: '詳細をコピー',
   couldNotRead: '読み込めませんでした：{{words}}',
   tryAgain: '再試行',
+  listChanged_other: '一覧が変わりました（{{count}}）：描き直す',
+  listReordered: '一覧が変わりました：描き直す',
   notHere: 'ここにはありません。存在しないか、閲覧できません。',
   later: 'ページのこの部分は後の段階で作られます。',
   pickProject: '左でプロジェクトを選んでください。',
