@@ -2,8 +2,8 @@
 # The measurements with two machine services (perf.md 5). From the checkout's root, with the
 # locked crates and node_modules there; nothing is installed and no network is used:
 #   two.sh prepare              the page and the release binaries
-#   two.sh linux [smoke]        a year's size, the two costs of joining, a day sent again (read)
-#   two.sh page [smoke]         a day of one agent sent again (Chromium, to the screen)
+#   two.sh linux [smoke]        a year's size, a backlog sent again (read), the two costs of joining
+#   two.sh page [smoke]         a backlog of one agent sent again (Chromium, to the screen)
 #   two.sh check                what makes a part count for nothing, each tried (also before a run)
 # Results: .local/perf/two/<name>.*/ (raw JSON and summary.zh-CN.md); its path is printed first.
 set -euo pipefail
@@ -21,6 +21,7 @@ last='' # the part that runs, or ran last
 leader='' # its process group
 away='' # the bystander of `check`, not of any part
 grace=150 # tenths of a second a process has to end in
+most='' # seconds a part may take; none: as long as it needs
 mkdir -p "$out"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/tw.XXXXXX")
 mkdir "$tmp/h"
@@ -120,7 +121,7 @@ ready() {
 # NAME.valid or NAME.failed says so: two.mjs reads that before any number. The other parts go on,
 # unless what this one left cannot be ended or told.
 part() {
-    local name=$1 kind=$2 files=$3 why='' f rc
+    local name=$1 kind=$2 files=$3 why='' f rc late='' from=$SECONDS
     shift 3
     last=$name
     if [[ -n $stopped ]]; then fail "$name" "没有跑：$stopped"; return; fi
@@ -138,7 +139,10 @@ part() {
     ) </dev/null &
     leader=$!
     set +m
-    while [[ ! -s $tmp/rc ]] && kill -0 "$leader" 2>/dev/null; do sleep 0.2; done
+    while [[ ! -s $tmp/rc ]] && kill -0 "$leader" 2>/dev/null; do
+        if [[ -n $most ]] && ((SECONDS - from >= most)); then late="没有跑完：超过 $most 秒，已停下"; break; fi
+        sleep 0.2
+    done
     kill -0 "$leader" 2>/dev/null || leader=''
     cat "$SAMPLE_DIR/$name.log"
     rc=$(cat "$tmp/rc" 2>/dev/null) || rc=不明
@@ -147,6 +151,8 @@ part() {
     for f in $files; do [[ -n $why || -s $SAMPLE_DIR/$f ]] || why="缺 $f"; done
     settle
     let_go
+    # What still ran then is what was stopped; what could not be stopped is said.
+    if [[ -n $late ]]; then why="$late${stopped:+；$stopped}"; fi
     if [[ -z $why ]]; then touch "$SAMPLE_DIR/$name.valid" || fail "$name" '写不了结果'
     else fail "$name" "$why"; fi
 }
@@ -178,6 +184,11 @@ check() {
     refused missing '缺 backlog.json' "$good; : >\"\$SAMPLE_DIR/backlog.json\""
     # Its command line has nothing of this run's: ended all the same, and the next part runs.
     refused running '有进程没有结束$' "$good; sleep 300 & echo \$! >'$tmp/pid'"
+    if kill -0 "$(cat "$tmp/pid")" 2>/dev/null; then must false; fi
+    # One that does not end is ended at its own limit, and is lost alone: the next one counts.
+    most=1
+    refused long '没有跑完：超过 1 秒，已停下$' "$good; sleep 300 & echo \$! >'$tmp/pid'; wait"
+    most=''
     if kill -0 "$(cat "$tmp/pid")" 2>/dev/null; then must false; fi
     part good service 'control.json backlog.json' sh -c "$good"
     must test -e "$SAMPLE_DIR/good.valid"
@@ -265,22 +276,36 @@ case "${1:-}" in
         cargo test --offline --locked --release -p workriver --test process --no-run ;;
     linux)
         sample linux "${2:-}"
-        if [[ -n ${PERF_SMOKE:-} ]]; then counts='20 100' AGENTS=2 ROWS=40000 COMMANDS=400 PROFILE=year/10
+        # Each queue has to outlast a sample, or none has both waiting. A rented Linux machine (8 cores)
+        # sent 42,000 rows and 75 commands a second and took 0.42 s for a sample: it has room for all
+        # ten samples, and the small sample fails from about a million rows or 1,900 commands a second.
+        if [[ -n ${PERF_SMOKE:-} ]]; then large=100 AGENTS=2 ROWS=216000 COMMANDS=400 PROFILE=year/10
         else
-            counts='20 1000 12000' AGENTS=20 ROWS=216000 COMMANDS=1440 PROFILE=year
+            # Two and a half days of rows (a day is 216,000) and a day of commands: both have to be there
+            # until the 53rd sample. Twenty agents slowed a sample to 1.0 s at 57,000 rows a second in a
+            # container; the worst that was reckoned for the rented machine is 2.6 s at 66,000: 63 samples.
+            large='1000 12000' AGENTS=20 ROWS=540000 COMMANDS=1440 PROFILE=year
             df -Pk "$tmp" . | awk 'NR>1 { print "free KiB:", $4; if ($4<20971520) exit 1 }'
         fi
         export AGENTS ROWS COMMANDS PROFILE
         ready
         part size size size.json perf size
-        for n in $counts; do ready; part "joining-$n" '' "joining-$n.jsonl" joining "$n"; done
+        ready
+        part joining-20 '' joining-20.jsonl joining 20
+        # The costs with a large past come last, each with a limit: what they take on a machine is
+        # known least, and neither may take the day or the report with it.
         ready
         part day service 'control.json backlog.json' perf service
+        # A Mac took 93 s and 381 s; a rented machine made the small year's data six times slower.
+        for n in $large; do ready; most=$((n > 1000 ? 2700 : 1200)); part "joining-$n" '' "joining-$n.jsonl" joining "$n"; done
+        most=''
         report ;;
     page)
         sample page "${2:-}"
-        export AGENTS=1 ROWS=216000 COMMANDS=1440
-        if [[ -n ${PERF_SMOKE:-} ]]; then COMMANDS=400; fi
+        # One agent's rows and commands until the 53rd sample: on a Mac up to 2.9 s a sample, 26,000
+        # rows and 26 commands a second. A day of them (216,000 and 1,440) was gone after a few.
+        export AGENTS=1 ROWS=4320000 COMMANDS=4320
+        if [[ -n ${PERF_SMOKE:-} ]]; then ROWS=216000 COMMANDS=400; fi
         ready
         part day page 'control.json backlog.json' perf page
         report ;;
