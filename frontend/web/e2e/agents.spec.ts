@@ -245,15 +245,13 @@ test.describe('a split output row', () => {
     const w = (await i.live()).find(a => a.name === 'worker-1')!
     await openAgents(page, d, i, w.id)
     const rows = output(page).locator('[data-seq][data-kind="notice"]').filter({ hasText: /before split|too large to show here|after split/ })
-    // Waits out a known fault of the page: a shown output takes its LAST rows out and puts them back
-    // when rows are measured taller than assumed (72 to 795 ms in WebKit in the page tests' image).
     await expect(rows).toHaveText([/before split/, /notice, 6\s*MB,/, /after split/])
   })
 
-  // That fault's own test, for the change that corrects it. Red today by chance, not each time:
-  // in the image's WebKit in 5 of 30 openings (`--repeat-each=30`; 20 of 60 in a probe before it);
-  // on a Mac in no plain opening, but for 1 to 32 ms when rows are appended to an open output.
-  test.fixme('while an output is shown and the reader does nothing, a row once drawn at its end is never taken out', async ({ page, d }) => {
+  // Before the page told the list its new place in the step that moves the view, the last rows went
+  // and came back when rows were measured taller than assumed: here in 5 of 30 openings in the
+  // image's WebKit, by chance. 'while rows are added to a shown output' below met it each time.
+  test('while an output is shown and the reader does nothing, a row once drawn at its end is never taken out', async ({ page, d }) => {
     // From the moment the row 'after split' is first drawn in the shown list: whether that row, by
     // its own file, start and number, is still drawn in the open output, whenever that changes.
     // Read at the page's changes, not at frames: the row can go and come between two of them, and
@@ -317,6 +315,52 @@ test('the output opens at its end, reads older pages above as it is scrolled up,
   await expect(launch).toBeVisible()
   await expect(launch).toHaveAttribute('data-kind', 'launch')
   expect(before.length).toBeGreaterThan(2)
+  // Each page above read once: told of a move twice (by the page, then by the browser), the list
+  // asks for no page again.
+  expect(new Set(before).size, before.join('\n')).toBe(before.length)
+})
+
+test('while rows are added to a shown output, the last rows drawn are never taken out', async ({ page, d }) => {
+  // The last row drawn, by its own number, at the page's changes and not at frames (as above).
+  await page.addInitScript(() => {
+    const w = window as unknown as { last: number[] }
+    w.last = []
+    new MutationObserver(() => {
+      const list = document.querySelector('[data-output-list] [data-testid="virtuoso-item-list"]')
+      if (!list || getComputedStyle(list).visibility === 'hidden') return
+      const last = Math.max(-1, ...[...list.querySelectorAll<HTMLElement>('[data-seq]')].map(e => Number(e.dataset.seq)))
+      if (last !== w.last.at(-1)) w.last.push(last)
+    }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'] })
+  })
+  const i = await intentOf(d, 13)
+  const w = (await i.live()).find(a => a.name === 'worker-1')!
+  // Made-up rows of many heights, most taller than the list assumes of a row it has not measured:
+  // a page of 60, then, once it is shown, 25 pages of 3, each its own change of the list.
+  const [opened, all] = [60, 135]
+  const rows = (from: number, to: number) =>
+    Array.from({ length: to - from + 1 }, (_, n) => from + n).map(seq => ({
+      file: 'a', generation: 1, seq, turn: 1, at: '2026-01-01T00:00:00Z', kind: 'notice',
+      body: { level: 'info', text: `row ${seq} ${'some words of a made-up line '.repeat((seq * 7) % 25)}` },
+    }))
+  let shown!: () => void
+  const more = new Promise<void>(ok => (shown = ok))
+  await page.route(u => u.pathname === `/api/agents/${w.id}/output`, async r => {
+    const after = new URL(r.request().url()).searchParams.get('after')
+    const [from, to] = after === null ? [1, opened] : [Number(after) + 1, Math.min(Number(after) + 3, all)]
+    if (after !== null) await more.then(() => new Promise(ok => setTimeout(ok, 100)))
+    await r.fulfill({ json: { items: rows(from, to), upto: String(to), ...(to < all ? { newer: String(to) } : {}) } })
+  })
+  await openAgents(page, d, i, w.id)
+  await expect(block(page, opened)).toBeInViewport()
+  await expect(block(page, opened)).toBeVisible()
+  shown()
+  await expect(block(page, all)).toBeInViewport()
+  await settled(page)
+  // once: what the page recorded, change by change.
+  const last = await page.evaluate(() => (window as unknown as { last: number[] }).last)
+  expect(last.length).toBeGreaterThan(10)
+  expect(last, 'the last row drawn never goes back').toEqual([...last].sort((a, b) => a - b))
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 test('the output is first drawn at its end and reads no page above until the reader goes up', async ({ page, d }) => {
