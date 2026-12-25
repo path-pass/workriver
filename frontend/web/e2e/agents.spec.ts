@@ -320,17 +320,38 @@ test('the output opens at its end, reads older pages above as it is scrolled up,
   expect(new Set(before).size, before.join('\n')).toBe(before.length)
 })
 
-test('while rows are added to a shown output, the last rows drawn are never taken out', async ({ page, d }) => {
+test('while rows are added to a shown output, the last rows drawn are never taken out, and no frame is painted with room below them', async ({ page, d }) => {
   // The last row drawn, by its own number, at the page's changes and not at frames (as above).
   await page.addInitScript(() => {
-    const w = window as unknown as { last: number[] }
+    const w = window as unknown as { last: number[]; room: number[]; read: number[] }
     w.last = []
+    w.room = []
+    w.read = []
     new MutationObserver(() => {
       const list = document.querySelector('[data-output-list] [data-testid="virtuoso-item-list"]')
       if (!list || getComputedStyle(list).visibility === 'hidden') return
       const last = Math.max(-1, ...[...list.querySelectorAll<HTMLElement>('[data-seq]')].map(e => Number(e.dataset.seq)))
       if (last !== w.last.at(-1)) w.last.push(last)
     }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'] })
+    // The room between the last row and the view's end in each frame, as it is painted: an observer
+    // made anew at each frame is called after every other of the page, and just before the paint.
+    let sizes: ResizeObserver | undefined
+    const frame = () => {
+      sizes?.disconnect()
+      sizes = new ResizeObserver(() => {
+        const list = document.querySelector('[data-output-list] [data-testid="virtuoso-item-list"]')
+        const view = list?.closest('[data-virtuoso-scroller]')
+        if (!list?.lastElementChild || !view || getComputedStyle(list).visibility === 'hidden') return
+        const room = Math.round(view.getBoundingClientRect().bottom - list.lastElementChild.getBoundingClientRect().bottom)
+        if (room > 1) w.room.push(room)
+        // What the reading saw: the last row there is.
+        const seq = Number(list.lastElementChild.querySelector<HTMLElement>('[data-seq]')?.dataset.seq)
+        if (seq !== w.read.at(-1)) w.read.push(seq)
+      })
+      sizes.observe(document.documentElement)
+      requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
   })
   const i = await intentOf(d, 13)
   const w = (await i.live()).find(a => a.name === 'worker-1')!
@@ -353,13 +374,26 @@ test('while rows are added to a shown output, the last rows drawn are never take
   await openAgents(page, d, i, w.id)
   await expect(block(page, opened)).toBeInViewport()
   await expect(block(page, opened)).toBeVisible()
+  // The page's errors from here on: a list told of its place while the browser delivers sizes makes
+  // it report a loop. Not before: WebKit reports the reads of the document replaced at sign-in.
+  const errors: string[] = []
+  page.on('pageerror', e => errors.push(e.message))
   shown()
   await expect(block(page, all)).toBeInViewport()
   await settled(page)
-  // once: what the page recorded, change by change.
-  const last = await page.evaluate(() => (window as unknown as { last: number[] }).last)
+  expect(errors).toEqual([])
+  // once: what the page recorded, change by change and frame by frame.
+  const { last, room, read } = await page.evaluate(() => {
+    const w = window as unknown as { last: number[]; room: number[]; read: number[] }
+    return { last: w.last, room: w.room, read: w.read }
+  })
   expect(last.length).toBeGreaterThan(10)
   expect(last, 'the last row drawn never goes back').toEqual([...last].sort((a, b) => a - b))
+  // The frames were read all along: with the rows it opened with, at most of the additions, and at the end.
+  expect(read).toContain(opened)
+  expect(read.filter(seq => seq > opened && seq < all).length, `frames read with ${JSON.stringify(read)}`).toBeGreaterThan(10)
+  expect(read.at(-1)).toBe(all)
+  expect(room, 'the room below the last row, in px, of each frame that showed any').toEqual([])
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 

@@ -14,6 +14,8 @@ let measured: (total: number) => void
 let whole: number
 let top: number
 let grain: number
+/** The browser delivers a change of size to the hook's observer. */
+let resize: () => void
 /** The place at each scroll event sent, by the page or by the test for the browser. */
 let heard: number[]
 
@@ -24,7 +26,13 @@ function Holder() {
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(seen: () => void) {
+      resize = seen
+    }
+    observe() {}
+    disconnect() {}
+  })
   whole = 300
   top = 200
   grain = 1
@@ -135,5 +143,101 @@ describe('an output held at its end', () => {
     top = 340
     native()
     expect([top, place.current.at]).toEqual([340, null])
+  })
+
+  // Told there, the list would draw anew and change the size observed inside the delivery of sizes:
+  // the browser then reports "ResizeObserver loop completed with undelivered notifications".
+  it('moves the view and sends nothing while the browser delivers sizes', () => {
+    // The height was reported before the rows' new padding reached the page.
+    grow(300, 400)
+    whole = 400
+    resize()
+    expect([top, heard]).toEqual([300, []])
+    // The browser's event tells the list: nothing is left to tell at its next report.
+    native()
+    measured(400)
+    expect([top, place.current.at, heard]).toEqual([300, 'bottom', [300]])
+  })
+
+  it('tells the list of that move at its next report, when that comes before the browser\'s event', () => {
+    grow(300, 400)
+    whole = 400
+    resize()
+    measured(400)
+    expect([top, heard]).toEqual([300, [300]])
+    measured(400)
+    expect(heard).toEqual([300])
+  })
+
+  // Else the observer moves the view just before the paint, and the list has no rows there yet.
+  it('moves the view and tells the list once the reported height is in the page, before the browser delivers sizes', async () => {
+    grow(300, 400)
+    expect([top, heard]).toEqual([200, []])
+    whole = 400
+    await Promise.resolve()
+    expect([top, heard]).toEqual([300, [300]])
+  })
+
+  it('leaves a reader where they went while the reported height was not in the page yet', async () => {
+    grow(300, 400)
+    scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -60 }))
+    top = 140
+    whole = 400
+    await Promise.resolve()
+    expect([top, place.current.at, heard]).toEqual([140, null, []])
+  })
+
+  describe("with the browser's event of the hook's own move still to come", () => {
+    /** The observer moves the view to 300, and 50 px are still to be measured. */
+    const pending = () => {
+      grow(300, 400)
+      whole = 450
+      resize()
+      expect([top, heard]).toEqual([300, []])
+    }
+    const wheelUp = () => scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -60 }))
+
+    it('follows on after a turn of the wheel that moved nothing', () => {
+      pending()
+      wheelUp()
+      native()
+      expect(place.current.at).toBe('bottom')
+      measured(450)
+      expect([top, place.current.at]).toEqual([350, 'bottom'])
+    })
+
+    it('lets the reader go at that very event when the wheel moved the view', () => {
+      pending()
+      wheelUp()
+      top = 240
+      native()
+      expect([top, place.current.at]).toEqual([240, null])
+      measured(450)
+      expect(top).toBe(240)
+    })
+
+    it("lets the reader go when the wheel's move comes after that event", () => {
+      pending()
+      wheelUp()
+      native()
+      top = 240
+      native()
+      expect([top, place.current.at]).toEqual([240, null])
+    })
+
+    it('takes two moves of its own under a held pointer, and their one event, for no drag; then a drag lets go', () => {
+      scroller.dispatchEvent(new Event('pointerdown'))
+      grow(300, 500)
+      whole = 400
+      resize()
+      whole = 450
+      resize()
+      expect([top, heard]).toEqual([350, []])
+      native()
+      expect(place.current.at).toBe('bottom')
+      top = 290
+      native()
+      expect([top, place.current.at]).toEqual([290, null])
+    })
   })
 })
