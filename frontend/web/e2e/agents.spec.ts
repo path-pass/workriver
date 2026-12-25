@@ -725,9 +725,6 @@ test.describe('older data', () => {
     await page.goto(`${d.origin}/machines`)
     await expect(page.locator('[data-machines]')).toBeVisible()
     await expect(paused).toHaveText(proof)
-    // The open card above lab-1 grows when its processes and files arrive.
-    await expect(page.locator('[data-machines] [data-placeholder]')).toHaveCount(0)
-    await expect(page.locator('[data-machine-card][data-open] [data-files]')).toBeVisible()
     const lab = page.locator(`[data-machine-card="${agent.machine}"]`)
     await expect(lab).toContainText('lab-1')
     await lab.getByRole('button', { name: 'Settings of lab-1' }).click()

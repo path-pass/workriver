@@ -1,6 +1,9 @@
 // The machines (page.md 6.2).
 const en = {
   add: 'machine',
+  list: 'The machines',
+  state: 'Its connection and refusals, whole',
+  more: '+{{count}}',
   addTitle: 'Add a machine',
   addSubmit: 'Add',
   name: 'Name',
@@ -72,6 +75,7 @@ const en = {
   processes: 'Processes',
   pick: 'Pick process {{pid}}',
   pickAll: 'pick all',
+  gone: 'gone',
   endPicked_one: 'End this one',
   endPicked_other: 'End these {{count}}',
   endTitle: 'End processes on this machine',

@@ -3,6 +3,9 @@ import type en from './en'
 
 const zhCN: OneForm<typeof en> = {
   add: '机器',
+  list: '机器',
+  state: '连接和拒绝的全文',
+  more: '+{{count}}',
   addTitle: '添加机器',
   addSubmit: '添加',
   name: '名称',
@@ -73,6 +76,7 @@ const zhCN: OneForm<typeof en> = {
   processes: '进程',
   pick: '选择进程 {{pid}}',
   pickAll: '全选',
+  gone: '已不在',
   endPicked_other: '结束这 {{count}} 个',
   endTitle: '结束这台机器上的进程',
   agentsProcesses: 'agent 的进程',

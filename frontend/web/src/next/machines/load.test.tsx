@@ -144,7 +144,7 @@ it('ends on a refusal, says its words, and reads again only when asked', async (
   show(true)
   show(false)
   expect(svc.asked).toBe(1)
-  act(() => (host.querySelector('[data-failed] button') as HTMLButtonElement).click())
+  act(() => (host.querySelector('[data-act="tryAgain"]') as HTMLButtonElement).click())
   expect(svc.asked).toBe(2)
   await answer(1, load)
   expect(host.querySelector('[data-failed]')).toBeNull()

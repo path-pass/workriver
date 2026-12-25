@@ -6,13 +6,14 @@
 import type { Locator, Page } from '@playwright/test'
 import { expect, fixedTest as test } from './fixtures'
 import { aim, moved, places } from './still'
+import { harness, machinesScene, process, refusal, type Card } from './still-machines'
 import { agentsScene, held, idle, order, waiting, working, type Row } from './still-agents'
 
 const LANGS = ['en', 'zh-CN', 'ja'] as const
 const speak = (page: Page, lang: string) => page.addInitScript(l => localStorage.setItem('workriver.lang', l), lang)
 /** The page's width, and how its work is brought up there: narrow, the conversation is shown first. */
 const WIDTHS = [[1440, async () => {}], [700, (page: Page) => page.locator('[data-width="narrow"] > nav button').nth(1).click()]] as const
-const long = 'the worktree /Users/me/code/harbor.worktrees/sync-offline could not be made: the branch is checked out in another worktree'
+const long = 'the worktree /srv/code/harbor.worktrees/sync-offline could not be made: the branch is checked out in another worktree'
 
 /** One change of data that touches everything a line says, and which agents there are. */
 const BEFORE: Row[] = [
@@ -304,5 +305,117 @@ test('an agent that starts, and one that closes, move nothing: "list changed" st
   await redraw.click()
   await expect.poll(drawn).toEqual(['a', 'b', 'zz-witness'])
   await expect(redraw).toHaveCount(0)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+// ---- The machine cards ---------------------------------------------------------------------------
+
+const FAR: Card = { name: 'far' }
+const CARDS: Card[] = [FAR, { name: 'gone-soon' }, { name: 'never', connected: false, ever_connected: false, heard_at_ms: Date.UTC(2026, 0, 1) }]
+const CARDS_AFTER: Card[] = [
+  {
+    ...FAR, connection_refused: refusal(Date.UTC(2026, 0, 2), long), command_refused: refusal(Date.UTC(2026, 0, 3), long),
+    harnesses: [harness('claude', { check_result: 'failed', check_summary: long, quota_seen_at_ms: Date.UTC(2026, 0, 1) }), harness('codex')],
+    sign_in: [{ harness: 'claude', since_ms: Date.UTC(2026, 0, 1), agents: 2 }, { harness: 'other', since_ms: Date.UTC(2026, 0, 1), agents: 1 }],
+  },
+  { name: 'gone-soon', state: 'removed' },
+  { name: 'new-one' },
+  { name: 'never', connected: false, heard_at_ms: Date.UTC(2026, 0, 1), command_refused: refusal(Date.UTC(2026, 0, 3), long) },
+]
+for (const lang of LANGS)
+  for (const width of [1440, 1000])
+    test(`the machine cards keep every control in its place, every head one height (${lang}, ${width} px)`, async ({ page, d }) => {
+      await speak(page, lang)
+      await page.setViewportSize({ width, height: 1000 })
+      const s = await machinesScene(page, d)
+      s.answers([process(1), process(2)])
+      await s.open(CARDS)
+      await expect(s.far.locator('[data-pid="1"]')).toBeVisible()
+      await expect(s.far.locator('[data-load-now]')).toBeVisible()
+      const heads = () => s.all.locator('[data-machine-head]').evaluateAll(hs => [...new Set(hs.map(e => e.getBoundingClientRect().height))])
+      await expect.poll(heads).toHaveLength(1)
+      const before = await places(s.all)
+      // Its machine is cut and back: the answer that comes by itself is another.
+      s.answers('cut')
+      await s.draw(CARDS_AFTER.map(c => (c.name === 'far' ? { ...c, connected: false, heard_at_ms: Date.UTC(2026, 0, 1) } : c)))
+      await expect(s.far.locator('[data-machine-processes] [data-failed]')).not.toBeEmpty()
+      await expect.poll(() => moved(s.all, before)).toEqual([])
+      s.answers([process(2, { command: long }), process(3)], 9)
+      await s.draw(CARDS_AFTER)
+      await expect(s.far.locator('[data-pid="1"] [data-gone]')).toBeVisible()
+      await expect(s.far.locator('[data-disk]')).toHaveCount(9)
+      await expect.poll(() => moved(s.all, before)).toEqual([])
+      await expect.poll(heads).toHaveLength(1)
+      await expect(page.locator('[data-announce]')).toContainText('far')
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+    })
+
+test("a menu open on a card, and its Remove pressed while everything about the machines changes: that machine's", async ({ page, d }) => {
+  const s = await machinesScene(page, d)
+  s.answers([process(1)])
+  await s.open(CARDS)
+  await s.card('gone-soon').getByRole('button', { name: /^Settings of / }).click()
+  const remove = page.getByRole('button', { name: 'Remove', exact: true })
+  await aim(page, remove)
+  s.answers([process(1), process(2)], 9)
+  await page.mouse.down()
+  await s.draw(CARDS_AFTER)
+  await page.mouse.up()
+  await expect(page.getByRole('dialog', { name: 'Remove gone-soon' })).toBeVisible()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('the processes at a reconnection: found again, gone, a pid used again, new; a selection holds only for what is confirmed', async ({ page, d }) => {
+  const s = await machinesScene(page, d)
+  const list = s.far.locator('[data-machine-processes]')
+  const box = (pid: number) => list.getByLabel(`Pick process ${pid}`)
+  const end = list.locator('[data-act="sweep"]')
+  s.answers([process(1), process(2), process(3)])
+  await s.open(CARDS)
+  await list.locator('[data-act="pickAll"]').click()
+  await expect(end).toHaveText('End these 3')
+  s.answers('cut')
+  await s.draw([{ ...FAR, connected: false }, ...CARDS.slice(1)])
+  await expect(list.locator('[data-failed]')).not.toBeEmpty()
+  await expect(end).toHaveAttribute('aria-disabled', 'true')
+  await expect(box(1)).toBeChecked()
+  await expect(box(1)).toBeDisabled()
+  // Back: 1 is found again, 2 is gone, 3 is another process's now, 4 is new.
+  s.answers([process(1), process(3, { start: 1_700_000_000_000_001 }), process(4)])
+  const release = s.holds()
+  await s.draw(CARDS)
+  await expect(end).toHaveAttribute('aria-disabled', 'true')
+  release()
+  await expect(end).toHaveText('End this one')
+  await expect(end).not.toHaveAttribute('aria-disabled', 'true')
+  await expect(box(1)).toBeChecked()
+  for (const pid of [2, 3]) {
+    await expect(list.locator(`li[data-pid="${pid}"] [data-gone]`)).toBeVisible()
+    await expect(box(pid)).not.toBeChecked()
+    await expect(box(pid)).toBeDisabled()
+  }
+  await expect(list.locator('[data-pid="4"]')).toHaveCount(0)
+  // 2 and the old 3 would go, the new 3 and 4 come.
+  const redraw = list.locator('[data-act="redraw"]')
+  await expect(redraw).toHaveText('list changed (4): redraw')
+  await end.click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.locator('li')).toHaveCount(1)
+  await expect(dialog.locator('li')).toHaveAttribute('data-pid', '1')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await redraw.click()
+  await expect(list.locator('[data-pid="4"]')).toBeVisible()
+  await expect(list.locator('[data-gone]')).toHaveCount(0)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('a machine added elsewhere waits behind "list changed" in the row of "+ machine"', async ({ page, d }) => {
+  const s = await machinesScene(page, d)
+  await s.open(CARDS)
+  await s.draw(CARDS_AFTER)
+  await expect(s.card('new-one')).toHaveCount(0)
+  await s.all.locator('[data-act="redraw"]').first().click()
+  await expect(s.card('new-one')).toBeVisible()
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })

@@ -3,6 +3,9 @@ import type en from './en'
 
 const ja: OneForm<typeof en> = {
   add: 'マシン',
+  list: 'マシン',
+  state: '接続と拒否の全文',
+  more: '+{{count}}',
   addTitle: 'マシンを追加',
   addSubmit: '追加',
   name: '名前',
@@ -73,6 +76,7 @@ const ja: OneForm<typeof en> = {
   processes: 'プロセス',
   pick: 'プロセス {{pid}} を選ぶ',
   pickAll: 'すべて選ぶ',
+  gone: 'なくなりました',
   endPicked_other: 'この {{count}} 件を終了',
   endTitle: 'このマシンのプロセスを終了',
   agentsProcesses: 'agent のプロセス',
