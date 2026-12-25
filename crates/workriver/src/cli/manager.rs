@@ -50,6 +50,7 @@ pub enum Todo {
     },
     Archive { #[arg(value_parser = TodoId::parse)] todo: TodoId },
     Restore { #[arg(value_parser = TodoId::parse)] todo: TodoId },
+    /// Make the to-do's intent; add no intent for it
     Start { #[arg(value_parser = TodoId::parse)] todo: TodoId },
 }
 
@@ -61,6 +62,7 @@ pub enum Intent {
         #[arg(long)]
         ended: bool,
     },
+    /// Add an intent for work that is on no to-do
     Add {
         #[arg(value_parser = ProjectId::parse)]
         project: ProjectId,
