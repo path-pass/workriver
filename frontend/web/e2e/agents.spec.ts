@@ -323,9 +323,10 @@ test('the output opens at its end, reads older pages above as it is scrolled up,
 test('while rows are added to a shown output, the last rows drawn are never taken out, and no frame is painted with room below them', async ({ page, d }) => {
   // The last row drawn, by its own number, at the page's changes and not at frames (as above).
   await page.addInitScript(() => {
-    const w = window as unknown as { last: number[]; room: number[] }
+    const w = window as unknown as { last: number[]; room: number[]; read: number[] }
     w.last = []
     w.room = []
+    w.read = []
     new MutationObserver(() => {
       const list = document.querySelector('[data-output-list] [data-testid="virtuoso-item-list"]')
       if (!list || getComputedStyle(list).visibility === 'hidden') return
@@ -343,6 +344,9 @@ test('while rows are added to a shown output, the last rows drawn are never take
         if (!list?.lastElementChild || !view || getComputedStyle(list).visibility === 'hidden') return
         const room = Math.round(view.getBoundingClientRect().bottom - list.lastElementChild.getBoundingClientRect().bottom)
         if (room > 1) w.room.push(room)
+        // What the reading saw: the last row there is.
+        const seq = Number(list.lastElementChild.querySelector<HTMLElement>('[data-seq]')?.dataset.seq)
+        if (seq !== w.read.at(-1)) w.read.push(seq)
       })
       sizes.observe(document.documentElement)
       requestAnimationFrame(frame)
@@ -379,12 +383,16 @@ test('while rows are added to a shown output, the last rows drawn are never take
   await settled(page)
   expect(errors).toEqual([])
   // once: what the page recorded, change by change and frame by frame.
-  const { last, room } = await page.evaluate(() => {
-    const w = window as unknown as { last: number[]; room: number[] }
-    return { last: w.last, room: w.room }
+  const { last, room, read } = await page.evaluate(() => {
+    const w = window as unknown as { last: number[]; room: number[]; read: number[] }
+    return { last: w.last, room: w.room, read: w.read }
   })
   expect(last.length).toBeGreaterThan(10)
   expect(last, 'the last row drawn never goes back').toEqual([...last].sort((a, b) => a - b))
+  // The frames were read all along: with the rows it opened with, at most of the additions, and at the end.
+  expect(read).toContain(opened)
+  expect(read.filter(seq => seq > opened && seq < all).length, `frames read with ${JSON.stringify(read)}`).toBeGreaterThan(10)
+  expect(read.at(-1)).toBe(all)
   expect(room, 'the room below the last row, in px, of each frame that showed any').toEqual([])
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })

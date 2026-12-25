@@ -85,8 +85,8 @@ export function usePlace(scroller: HTMLElement | null, place: RefObject<Place>) 
     // not the reader's: this hook skips it. The browser's own still comes, and is handled.
     // A count, since the list can report a new height in answer and move the view again.
     // Virtuoso's own scrollTo is no way to tell it: at a place that is no whole pixel it scrolls.
-    // Not inside the observer's callback: the list draws at once when told, which changes the size
-    // observed again within its delivery, and the browser reports a loop as an error. There the
+    // Not inside the observer's callback: the list is drawn right after it is told, which changes the
+    // size observed again within its delivery, and the browser reports a loop as an error. There the
     // browser's event is soon enough, since it comes before the next frame's callbacks, where
     // Virtuoso measures; a report of the list's that comes sooner still tells it.
     let observing = false
@@ -96,7 +96,12 @@ export function usePlace(scroller: HTMLElement | null, place: RefObject<Place>) 
       untold = false
       telling++
       try {
-        scroller.dispatchEvent(new Event('scroll'))
+        // `suppressFlushSync` is a property that Virtuoso's own scroll handler reads and its types do
+        // not name (read in 4.18.24): take the place now, and leave the drawing to React, which does
+        // it after this call and before the browser lays out. Without it the handler calls flushSync,
+        // also when the list reports a height from a layout effect, where React refuses to flush and
+        // warns. If a later version drops it, the test with the real list in output.test.tsx fails.
+        scroller.dispatchEvent(Object.assign(new Event('scroll'), { suppressFlushSync: true }))
       } finally {
         telling--
       }
@@ -109,6 +114,8 @@ export function usePlace(scroller: HTMLElement | null, place: RefObject<Place>) 
     // Virtuoso reports a height before the padding for it is in the page, and the move stops short.
     // So it is made again as soon as the padding is in, before the browser lays out: moved only
     // from the observer below, the view is painted once where the list has no rows yet.
+    // Safe because Virtuoso measures in an animation frame. With its skipAnimationFrameInResizeObserver
+    // on, its report, and this with it, would come while the browser delivers sizes: the loop above.
     let short = false
     resized.current = () => {
       keepPlace(false)
