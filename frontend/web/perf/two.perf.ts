@@ -1,6 +1,6 @@
 // Two measurements with a second machine service on this computer (perf.md 5): the size of a
-// year's data (TWO=size), and the always-on machine used as usual while the second one sends a
-// day it kept, against the same set-up with nothing kept (TWO=page, drawn; TWO=service, read).
+// year's data (TWO=size), and the always-on machine used as usual while the second one sends what
+// it kept, against the same set-up with nothing kept (TWO=page, drawn; TWO=service, read).
 // Only raw samples are written here; tests/two.sh runs it and tests/two.mjs judges them.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -332,7 +332,7 @@ async function otherOne(d: Daemon, l: Lead, page?: Page, hold = false) {
 }
 
 for (const backlog of [false, true]) {
-  const name = backlog ? 'the always-on machine while the second sends a day' : 'the always-on machine with nothing kept'
+  const name = backlog ? 'the always-on machine while the second sends what it kept' : 'the always-on machine with nothing kept'
   if (kind === 'page') test(`${name}, on screen`, async ({ keep, page }) => { test.setTimeout(LIMIT); await day(keep, backlog, page) })
   if (kind === 'service') test(`${name}, read`, async ({ keep }) => { test.setTimeout(LIMIT); await day(keep, backlog) })
 }

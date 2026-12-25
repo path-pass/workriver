@@ -8,12 +8,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const NEED = 50
+/** The rows one agent writes in a day, at one each 400 ms (perf.md 5). */
+const DAY = 216_000
 /** What each kind of run has to have; a smoke run's past is shorter. */
 const PARTS = { page: () => ['day'], linux: smoke => ['size', ...(smoke ? [20, 100] : [20, 1000, 12000]).map(n => 'joining-' + n), 'day'] }
 /** The tests of each kind (two.perf.ts), by name. */
 const TESTS = {
   size: ['the size of a year'],
-  ...Object.fromEntries([['page', 'on screen'], ['service', 'read']].map(([k, how]) => [k, [`the always-on machine with nothing kept, ${how}`, `the always-on machine while the second sends a day, ${how}`]])),
+  ...Object.fromEntries([['page', 'on screen'], ['service', 'read']].map(([k, how]) => [k, [`the always-on machine with nothing kept, ${how}`, `the always-on machine while the second sends what it kept, ${how}`]])),
 }
 const LIMITS = { send: [8, '发出到显示进行中', 100, 500], other: [10, '他人提交到显示', 500, 1500] }
 
@@ -76,14 +78,15 @@ export function day(control, backlog) {
   // machine sends much of its small backlog again in the time of those three.
   const counts = g => g.samples.slice(s ? 0 : 3)
   const counted = counts(backlog), during = counted.filter(waits)
-  const gone = [['行', s => s.rows.to], ['命令', s => s.to.commands]].filter(([, left]) => !counted.some(left)).map(([name]) => name)
-  assert(during.length, '没有一个样本取在两队都有积压时' + (gone.length ? `：取到样本之前，这台机器已经补完了${gone.join('和')}，要加大${gone.join('和').replace('命令', '命令数').replace('行', '行数')}` : ''))
+  const end = counted.at(-1), gone = [['行', end.rows.to], ['命令', end.to.commands]].filter(([, left]) => !left).map(([name]) => name)
+  const more = when => gone.length ? `：${when}之前，这台机器已经补完了${gone.join('和')}，要加大${gone.map(name => name + '数').join('和')}` : ''
+  assert(during.length, '没有一个样本取在两队都有积压时' + more('取到样本'))
   const [first, last] = [during[0], during.at(-1)]
   const moved = [first.rows.from - last.rows.to, first.from.commands - last.to.commands]
   assert(moved[0] > 0 && moved[1] > 0, '取样期间两队没有都前进')
   const missing = !s && during.length < NEED
-  lines.push(`甲 1 名 agent 收发，乙 ${backlog.count} 名 agent，每人 ${backlog.rows} 行、${backlog.each} 条命令，共 ${backlog.commands} 条命令。${backlog.read === 'service' ? '量到服务可读' : '量到 ' + backlog.read + ' 画出'}。`,
-    `乙从连上到两队补完 ${(backlog.drained / 1000).toFixed(1)} 秒，逐行数、最后一行和每条命令结果都已核对。${s ? '（小样不去掉预热）' : '预热后'}两队积压都在的样本 ${during.length} 个${missing ? `，不足 ${NEED} 个，按缺样报，不给 p95` : ''}。`,
+  lines.push(`甲 1 名 agent 收发，乙 ${backlog.count} 名 agent，每人 ${backlog.rows} 行（按一天 ${DAY} 行，是 ${+(backlog.rows / DAY).toFixed(1)} 天的量：样本取完之前不能补完）、${backlog.each} 条命令，共 ${backlog.commands} 条命令。${backlog.read === 'service' ? '量到服务可读' : '量到 ' + backlog.read + ' 画出'}。`,
+    `乙从连上到两队补完 ${(backlog.drained / 1000).toFixed(1)} 秒，逐行数、最后一行和每条命令结果都已核对。${s ? '（小样不去掉预热）' : '预热后'}两队积压都在的样本 ${during.length} 个${missing ? `，不足 ${NEED} 个${more('取完样本')}；按缺样报，不给 p95` : ''}。`,
     `取样期间补发 ${moved[0]} 行，写回 ${moved[1]} 条命令。首个样本时还差 ${first.rows.from} 行、${first.from.commands} 条，末个样本后还差 ${last.rows.to} 行、${last.to.commands} 条。`, '',
     '|项|条件|样本|中位数 ms|第 48 个 ms|最慢 ms|目标 / 上限 ms|结果|', '|---|---|---:|---:|---:|---:|---|---|')
   // Samples of item 10 that lean on the tolerance: how many, and by how much at most.
@@ -179,7 +182,7 @@ export function report(dir) {
   let good = true
   for (const part of PARTS[read('mode').trim()](smoke)) {
     const n = part.split('-')[1]
-    lines.push('', '## ' + (part === 'size' ? '一年数据的大小' : part === 'day' ? '乙补发一天，甲照常用' : `连入的两种成本：${n} 个历史 agent`), '')
+    lines.push('', '## ' + (part === 'size' ? '一年数据的大小' : part === 'day' ? '乙补发积压，甲照常用' : `连入的两种成本：${n} 个历史 agent`), '')
     try {
       // two.sh says it only after the part's end and clean-up: before that no number counts.
       assert(!there(part + '.failed'), there(part + '.failed') && read(part + '.failed').trim())
@@ -282,6 +285,13 @@ if (dir === 'check') {
     assert.throws(but(fast), /取到样本之前.*补完了行，要加大行数/)
     assert.throws(but(x => x.samples.forEach(s => { s.to.commands = 0 })), /取到样本之前.*补完了命令，要加大命令数/)
   })
+  test('too few samples: which queue was gone, and that it takes more', () => {
+    const line = (...keys) => but(x => x.samples.slice(20).forEach(s => { for (const k of keys) k === 'rows' ? s.rows.to = 0 : s.to.commands = 0 }))().lines.find(l => l.includes('不足 50 个'))
+    assert.match(line('rows'), /取完样本之前.*补完了行，要加大行数/)
+    assert.match(line('commands'), /补完了命令，要加大命令数/)
+    assert.match(line('rows', 'commands'), /补完了行和命令，要加大行数和命令数/)
+  })
+  test('how many days of rows it is, and why', () => assert(but(x => { x.rows = 540000 })().lines[0].includes('540000 行（按一天 216000 行，是 2.5 天的量：')))
   test('neither queue moved', () => assert.throws(but(x => x.samples.forEach(s => Object.assign(s, left(5, 5), { rows: { from: 5, to: 5 } }))), /没有都前进/))
   test('a sample missing without a backlog', () => assert.throws(but(x => { x.samples.pop() }, false), /样本 49 个/))
   const fifty = n => Array(50).fill(Array(n).fill(1))

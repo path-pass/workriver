@@ -2,8 +2,8 @@
 # The measurements with two machine services (perf.md 5). From the checkout's root, with the
 # locked crates and node_modules there; nothing is installed and no network is used:
 #   two.sh prepare              the page and the release binaries
-#   two.sh linux [smoke]        a year's size, the two costs of joining, a day sent again (read)
-#   two.sh page [smoke]         a day of one agent sent again (Chromium, to the screen)
+#   two.sh linux [smoke]        a year's size, the two costs of joining, a backlog sent again (read)
+#   two.sh page [smoke]         a backlog of one agent sent again (Chromium, to the screen)
 #   two.sh check                what makes a part count for nothing, each tried (also before a run)
 # Results: .local/perf/two/<name>.*/ (raw JSON and summary.zh-CN.md); its path is printed first.
 set -euo pipefail
@@ -270,7 +270,10 @@ case "${1:-}" in
         # ten samples, and the small sample fails from about a million rows or 1,900 commands a second.
         if [[ -n ${PERF_SMOKE:-} ]]; then counts='20 100' AGENTS=2 ROWS=216000 COMMANDS=400 PROFILE=year/10
         else
-            counts='20 1000 12000' AGENTS=20 ROWS=216000 COMMANDS=1440 PROFILE=year
+            # Two and a half days of rows (a day is 216,000) and a day of commands: both have to be there
+            # until the 53rd sample. Twenty agents slowed a sample to 1.0 s at 57,000 rows a second in a
+            # container; the worst that was reckoned for the rented machine is 2.6 s at 66,000: 63 samples.
+            counts='20 1000 12000' AGENTS=20 ROWS=540000 COMMANDS=1440 PROFILE=year
             df -Pk "$tmp" . | awk 'NR>1 { print "free KiB:", $4; if ($4<20971520) exit 1 }'
         fi
         export AGENTS ROWS COMMANDS PROFILE
@@ -282,8 +285,10 @@ case "${1:-}" in
         report ;;
     page)
         sample page "${2:-}"
-        export AGENTS=1 ROWS=216000 COMMANDS=1440
-        if [[ -n ${PERF_SMOKE:-} ]]; then COMMANDS=400; fi
+        # One agent's rows and commands until the 53rd sample: on a Mac up to 2.9 s a sample, 26,000
+        # rows and 26 commands a second. A day of them (216,000 and 1,440) was gone after a few.
+        export AGENTS=1 ROWS=4320000 COMMANDS=4320
+        if [[ -n ${PERF_SMOKE:-} ]]; then ROWS=216000 COMMANDS=400; fi
         ready
         part day page 'control.json backlog.json' perf page
         report ;;

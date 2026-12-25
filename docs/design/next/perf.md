@@ -1000,6 +1000,12 @@ increasing both queues by half would give about 173 s of output.
 This is a sizing estimate. Check actual progress and remaining work
 on every run.
 
+`two.sh` (two machine services on one computer) keeps the same rule: 53 samples, 50 of them with
+both queues waiting. A day of rows was too few there as well. Its full run on Linux has twenty
+agents with 540,000 rows (two and a half days) and 1,440 commands each, its page run one agent with
+4,320,000 rows (twenty days) and 4,320 commands. The sizes are chosen for the time the samples
+take, not as what anyone writes in a day. A run that is short of samples says which queue was gone.
+
 That second run completed replay and regression on 2026-12-22.
 Traffic smoke completed its method check with one measured pair and
 judged no tier (its one item 7 sample was 499 ms against the 300 ms tier).
