@@ -1006,6 +1006,10 @@ agents with 540,000 rows (two and a half days) and 1,440 commands each, its page
 4,320,000 rows (twenty days) and 4,320 commands. The sizes are chosen for the time the samples
 take, not as what anyone writes in a day. A run that is short of samples says which queue was gone.
 
+On Linux the backlog is measured before the costs of joining with 1,000 and 12,000 past agents.
+Each of those two has a time limit: one that passes it is stopped and reported as not finished,
+and the other parts and the report stand.
+
 That second run completed replay and regression on 2026-12-22.
 Traffic smoke completed its method check with one measured pair and
 judged no tier (its one item 7 sample was 499 ms against the 300 ms tier).

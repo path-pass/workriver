@@ -29,6 +29,8 @@ assert(kind === undefined || ['size', 'page', 'service'].includes(kind), `TWO=${
 assert(!kind || !process.env.RESEND, 'RESEND is of another measurement: no command here carries a file')
 /** The most a whole test takes; a wait that never ends is a failure, not a hang. */
 const LIMIT = smoke ? 120_000 : 60 * 60_000
+/** Before that, what a small sample may take to make its data: 101 s on a rented machine. */
+const SEED = 5 * 60_000
 const save = (name: string, x: object) => writeFileSync(join(out, name + '.json'), JSON.stringify({
   ...x, smoke, platform: platform(), release: release(), arch: arch(), cpus: cpus().length, memory: totalmem(),
 }))
@@ -96,13 +98,15 @@ function histories(data: string) {
 }
 
 if (kind === 'size') test('the size of a year', async ({ keep }) => {
-  test.setTimeout(LIMIT)
+  test.setTimeout(LIMIT + (smoke ? SEED : 0))
   const r = rig(keep)
   const profile = process.env.PROFILE ?? 'year'
   const dir = await r.keep(async () => mkdtempSync(join(tmpdir(), 'tw-')), async dir => { if (!r.stuck()) rmSync(dir, { recursive: true }) })
   const data = join(dir, 'data')
   mkdirSync(join(dir, 'home'))
-  const seed = JSON.parse(execFileSync(BINARY, ['seed', '--data', data, '--profile', profile, '--seed', '1'], { encoding: 'utf8' }))
+  const from = Date.now()
+  const seed = JSON.parse(execFileSync(BINARY, ['seed', '--data', data, '--profile', profile, '--seed', '1'], { encoding: 'utf8', timeout: smoke ? SEED : LIMIT }))
+  if (smoke) test.setTimeout(Date.now() - from + LIMIT)
   if (profile === 'year') expect(yearData(data)).toBe(true)
   const files = ['workriver', 'output'].map(name => join(data, name + '.sqlite'))
   const wal = () => files.map(f => existsSync(f + '-wal') ? statSync(f + '-wal').size : 0)
