@@ -545,6 +545,8 @@ teamlead merges and pushes. The guides advise the teamlead to give implement tas
 to workers it starts. Starting a to-do makes its intent (W18a), so the manager adds
 an intent only for work that is on no to-do; `todo start` and `intent add` say so in
 their help.
+In `manager-work` each of the two is an example of its own, with the delegation of the intent
+it made: an agent follows an example line by line.
 If the user wants to check a candidate before merge, the manager puts that in the
 brief and the teamlead makes a gate for the user. When there is a review, the gate
 comes after it. Asking the user to run a command also takes a gate (page.md 21.9).

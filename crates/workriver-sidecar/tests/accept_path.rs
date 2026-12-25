@@ -275,9 +275,18 @@ fn a_second_intent_that_was_delegated_or_a_set_aside_lead_that_ran_still_fails()
     let mut started = agents.clone();
     started[4]["generation"] = json!(1);
     assert_eq!(models(&path_agents(started, &["i2"]), "claude", "expected").unwrap_err(), "unexpected team");
-    let mut worker = agents;
+    let mut worker = agents.clone();
     worker[4]["role"] = json!("worker");
     assert_eq!(models(&path_agents(worker, &["i2"]), "claude", "expected").unwrap_err(), "unexpected team");
+    // A worker of the intent set aside that did start: only the unstarted lead is left out.
+    let mut extra = agents;
+    let mut stray = extra[2].clone();
+    stray["id"] = json!("writer2");
+    stray["intent"] = json!("i2");
+    extra.push(stray);
+    let team = path_agents(extra, &["i2"]);
+    assert_eq!(team.iter().map(|a| a["id"].as_str().unwrap()).collect::<Vec<_>>(), ["manager", "lead", "writer", "reader", "writer2"]);
+    assert_eq!(models(&team, "claude", "expected").unwrap_err(), "unexpected team");
 }
 
 #[test]

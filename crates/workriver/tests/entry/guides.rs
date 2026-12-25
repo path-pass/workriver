@@ -4,7 +4,7 @@ use clap::Subcommand;
 
 const GUIDES: [(&str, usize, usize); 9] = [
     ("manager", 240, 0), ("teamlead", 240, 0), ("worker", 240, 0),
-    ("chat", 250, 4), ("task", 300, 6), ("manager-work", 400, 5),
+    ("chat", 250, 4), ("task", 300, 6), ("manager-work", 400, 6),
     ("plan", 400, 9), ("review", 300, 5), ("merge", 350, 5),
 ];
 
@@ -187,6 +187,36 @@ fn all_guides_parse() {
 fn manager_leaves_the_users_check_to_the_gate() {
     let guide = run(&mut cli(&["guide","manager-work"]),0);
     assert!(guide.contains("The gate carries the check: do not ask the user to reply in the thread, and do not hold the team for the user's answer."));
+}
+
+/// The examples of a guide, each the lines of one fence.
+fn fences(text: &str) -> Vec<Vec<&str>> {
+    text.split("```").skip(1).step_by(2).map(|f| f.lines().skip(1).collect()).collect()
+}
+
+/// An example that makes an intent makes one, and delegates it: followed line by line, one
+/// that starts a to-do and adds an intent makes two for the same work.
+fn one_intent_each(text: &str) -> Result<usize,String> {
+    let mut ways = 0;
+    for example in fences(text) {
+        let at = |cmds: &[&str]| example.iter().enumerate()
+            .filter(|(_,l)| cmds.iter().any(|c| l.starts_with(c))).map(|(i,_)| i).collect::<Vec<_>>();
+        match (&at(&["workriver todo start ","workriver intent add "])[..], &at(&["workriver intent delegate "])[..]) {
+            ([],[]) => (),
+            ([made],[given]) if made < given => ways += 1,
+            _ => return Err(format!("not one intent made and then delegated: {example:?}")),
+        }
+    }
+    Ok(ways)
+}
+
+#[test]
+fn an_example_makes_one_intent_and_delegates_it() {
+    for name in ["manager","manager-work"] {
+        let guide = run(&mut cli(&["guide",name]),0);
+        let ways = one_intent_each(&guide).unwrap_or_else(|why| panic!("{name}: {why}"));
+        assert_eq!(ways, if name == "manager-work" { 2 } else { 0 }, "{name}");
+    }
 }
 
 #[test]
