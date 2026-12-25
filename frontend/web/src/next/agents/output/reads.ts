@@ -7,8 +7,9 @@
 //
 // An answer is for the list shown when it was asked (`Gen`): an answer of another is neither
 // used nor clears anything. A failure ends its list: a position no longer taken reads the last
-// rows again; any other shows its frame, and the next read starts again. The service
-// unreachable: what is shown stays. A closed view's reads end.
+// rows again; any other shows its frame, and the next read starts again. No answer: what is
+// shown stays, and the reader's read is made again (live.ts); a page up is asked again by the
+// scroll. A closed view's reads end.
 import { Refused, SignedOut, Unreachable } from '../../api/client'
 import type { OutputWay } from '../../api/calls'
 import { going, type Life } from '../../api/live'
@@ -28,6 +29,8 @@ class Gen {
 
 export class OutputReads {
   private gen: Gen | null = new Gen()
+  /** A list stands on the screen: the one shown, or the one before it while it is read anew. */
+  private stands = false
 
   constructor(
     private readonly deps: Deps,
@@ -66,6 +69,8 @@ export class OutputReads {
     g.up = this.ask(g, { before: h.older }, p => this.set(g, before(g.held!, p)))
     try {
       await g.up
+    } catch (e) {
+      if (!(e instanceof Unreachable)) throw e
     } finally {
       g.up = undefined
     }
@@ -82,7 +87,7 @@ export class OutputReads {
       p = await this.deps.read(way)
     } catch (e) {
       if (g !== this.gen) return
-      if (!this.failed(g, e)) throw e
+      if (!this.failed(e)) throw e
       return
     }
     // An older snapshot already on its way may lack these late rows.
@@ -93,19 +98,23 @@ export class OutputReads {
 
   private set(g: Gen, h: Held): void {
     g.held = h
+    this.stands = true
     this.shown(h)
   }
 
-  private failed(g: Gen, e: unknown): boolean {
+  private failed(e: unknown): boolean {
     if (e instanceof SignedOut) return true
     if (e instanceof Unreachable) {
-      if (g.held === undefined) this.shown(undefined, e)
-      return true
+      if (!this.stands) this.shown(undefined, e)
+      return false
     }
     if (!(e instanceof Refused)) return false
     this.gen = new Gen()
     if (e.refusal.code === 'position.invalid') this.deps.again()
-    else this.shown(undefined, e)
+    else {
+      this.stands = false
+      this.shown(undefined, e)
+    }
     return true
   }
 }

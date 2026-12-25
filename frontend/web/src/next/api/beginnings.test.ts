@@ -2,7 +2,8 @@
 import { describe, expect, it, vi } from 'vitest'
 
 const asked = vi.hoisted(() => [] as string[])
-vi.mock('./client', () => ({
+vi.mock('./client', async importOriginal => ({
+  ...(await importOriginal<typeof import('./client')>()),
   http: () => ({
     get: async (url: string) => {
       const u = new URL(url, 'http://x')

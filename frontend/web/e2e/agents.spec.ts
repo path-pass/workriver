@@ -9,7 +9,7 @@ import { request } from 'node:http'
 import { join } from 'node:path'
 import type { Agent } from '../src/next/api/wire'
 import { lostWorker, project, signIn, type Daemon } from './daemon'
-import { atFirstMeasured, expect, fixedTest, launchTest, placeOf, positioned, processSeed, rewrite, running, settled, test, workersStopped } from './fixtures'
+import { atFirstMeasured, expect, fixedTest, launchTest, placeOf, positioned, processSeed, rewrite, running, settled, test, visibility, workersStopped } from './fixtures'
 
 /** Harbor's intent `no`, and its live agents as the service lists them now. */
 async function intentOf(d: Daemon, no: number) {
@@ -761,6 +761,32 @@ test("rows 1 to 3 and 5 and a previous run's leftovers open the output, where it
   await line(page, c!.id).locator('[data-leftovers]').click()
   await expect(page).toHaveURL(new RegExp(`agent=${c!.id}`))
   await expect(page.locator(`[data-output="${c!.id}"]`)).toBeVisible()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+// No other notice helps it: the agent is idle again before the tab is shown.
+replyTest('rows stored while the tab was hidden are read once it is shown, though the first request gets no answer', async ({ page, d, started: { i, lead } }) => {
+  await openAgents(page, d, i, lead.id)
+  await expect(output(page).locator('[data-seq]').last()).toBeInViewport()
+  await settled(page)
+  const stored = async () => (await d.api.get<{ items: { seq: number }[] }>(`/api/agents/${lead.id}/output`)).items.at(-1)!.seq
+  const before = await stored()
+  await visibility(page, 'hidden')
+  expect((await d.api.post('/api/chat/post', { place: `intent:${i.id}`, to: `agent:${lead.id}`, text: 'say hi, then reply' })).status).toBe(200)
+  await expect.poll(stored).toBeGreaterThan(before)
+  await until(i, 'teamlead', readyForReply)
+  const forward: (string | null)[] = []
+  await page.route(u => u.pathname === `/api/agents/${lead.id}/output` && u.searchParams.has('after'), r => {
+    forward.push(new URL(r.request().url()).searchParams.get('after'))
+    return forward.length === 1 ? r.abort() : r.continue()
+  })
+  await visibility(page, 'visible')
+  const reply = output(page).locator('[data-block="text"]').last()
+  await expect(reply.locator('[data-prose]')).toHaveText('hi')
+  await expect.poll(async () => Number(await reply.getAttribute('data-seq'))).toBeGreaterThan(before)
+  // The forward read was cut, and made again from the same position: not a list read anew.
+  expect(forward.length).toBeGreaterThan(1)
+  expect(forward[1]).toBe(forward[0])
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 

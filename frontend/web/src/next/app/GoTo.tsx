@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import { visible } from '@/content/visible'
 import { Dialog, DialogContent, DialogTitle } from '@/ui/primitives/dialog'
 import * as calls from '../api/calls'
+import { together } from '../api/client'
 import { going, type Life } from '../api/live'
 import type { Intent, Project } from '../api/wire'
 import { useLive } from '../api/useLive'
@@ -22,7 +23,7 @@ interface Item {
 async function items(life: Life): Promise<Item[]> {
   const projects: Project[] = (await calls.projects()).items
   going(life)
-  const intents: Intent[][] = await Promise.all(projects.map(async p => (await calls.sidebar(p.id)).items))
+  const intents: Intent[][] = await together(projects.map(async p => (await calls.sidebar(p.id)).items))
   // absent-part: tasks by name in go to, `i14#5` (GET /api/names, R4/R7; A3b)
   return [
     ...projects.map(p => ({ key: p.id, name: '', title: p.title, go: () => go({ kind: 'project', project: p.id }) })),
