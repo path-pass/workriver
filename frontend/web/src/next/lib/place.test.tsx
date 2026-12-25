@@ -123,4 +123,17 @@ describe('an output held at its end', () => {
     grow(450)
     expect([top, place.current.at]).toEqual([240, null])
   })
+
+  it('still takes its first event for its own after a second one was sent inside it', () => {
+    // The list hears an event before the hook, as on the page: it answers the first with a new
+    // height, the hook moves the view and tells it again, and only then sees the first.
+    scroller.addEventListener('scroll', () => measured(500), { capture: true, once: true })
+    scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -60 }))
+    grow(500, 400)
+    expect(heard).toEqual([400, 400])
+    // The wheel's own move comes after both: the reader is let go, not pulled back.
+    top = 340
+    native()
+    expect([top, place.current.at]).toEqual([340, null])
+  })
 })
