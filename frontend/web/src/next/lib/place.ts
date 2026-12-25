@@ -71,7 +71,8 @@ export function usePlace(scroller: HTMLElement | null, place: RefObject<Place>) 
       }
       const now = scroller.scrollTop
       if (pointerTop !== null) pointerTop = now
-      if (now !== top) tell()
+      if (now !== top) untold = true
+      if (untold && !observing) tell()
     }
     // Virtuoso chooses its rows by the place of the last scroll event, and the browser's comes
     // later: until then it draws the rows of the old place and takes the last ones out. So it is
@@ -79,8 +80,15 @@ export function usePlace(scroller: HTMLElement | null, place: RefObject<Place>) 
     // not the reader's: this hook skips it. The browser's own still comes, and is handled.
     // A count, since the list can report a new height in answer and move the view again.
     // Virtuoso's own scrollTo is no way to tell it: at a place that is no whole pixel it scrolls.
+    // Not inside the observer's callback: the list draws at once when told, which changes the size
+    // observed again within its delivery, and the browser reports a loop as an error. There the
+    // browser's event is soon enough, since it comes before the next frame's callbacks, where
+    // Virtuoso measures; a report of the list's that comes sooner still tells it.
+    let observing = false
+    let untold = false
     let telling = 0
     const tell = () => {
+      untold = false
       telling++
       try {
         scroller.dispatchEvent(new Event('scroll'))
@@ -89,10 +97,19 @@ export function usePlace(scroller: HTMLElement | null, place: RefObject<Place>) 
       }
     }
     const scrolled = () => {
-      if (!telling) keepPlace(true)
+      if (telling) return
+      untold = false
+      keepPlace(true)
     }
     resized.current = () => keepPlace(false)
-    const sized = new ResizeObserver(resized.current)
+    const sized = new ResizeObserver(() => {
+      observing = true
+      try {
+        keepPlace(false)
+      } finally {
+        observing = false
+      }
+    })
     sized.observe(scroller)
     // Virtuoso can report the height before the new padding reaches the DOM.
     const rows = scroller.querySelector('[data-testid="virtuoso-item-list"]')

@@ -14,6 +14,8 @@ let measured: (total: number) => void
 let whole: number
 let top: number
 let grain: number
+/** The browser delivers a change of size to the hook's observer. */
+let resize: () => void
 /** The place at each scroll event sent, by the page or by the test for the browser. */
 let heard: number[]
 
@@ -24,7 +26,13 @@ function Holder() {
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(seen: () => void) {
+      resize = seen
+    }
+    observe() {}
+    disconnect() {}
+  })
   whole = 300
   top = 200
   grain = 1
@@ -135,5 +143,29 @@ describe('an output held at its end', () => {
     top = 340
     native()
     expect([top, place.current.at]).toEqual([340, null])
+  })
+
+  // Told there, the list would draw anew and change the size observed inside the delivery of sizes:
+  // the browser then reports "ResizeObserver loop completed with undelivered notifications".
+  it('moves the view and sends nothing while the browser delivers sizes', () => {
+    // The height was reported before the rows' new padding reached the page.
+    grow(300, 400)
+    whole = 400
+    resize()
+    expect([top, heard]).toEqual([300, []])
+    // The browser's event tells the list: nothing is left to tell at its next report.
+    native()
+    measured(400)
+    expect([top, place.current.at, heard]).toEqual([300, 'bottom', [300]])
+  })
+
+  it('tells the list of that move at its next report, when that comes before the browser\'s event', () => {
+    grow(300, 400)
+    whole = 400
+    resize()
+    measured(400)
+    expect([top, heard]).toEqual([300, [300]])
+    measured(400)
+    expect(heard).toEqual([300])
   })
 })
