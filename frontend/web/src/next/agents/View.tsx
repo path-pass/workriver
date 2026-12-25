@@ -30,6 +30,22 @@ export function AgentsView(props: { address: IntentAddress; parts: IntentOne; ma
 
 const byId = (a: Agent) => a.id
 
+/**
+ * The intent's agents by the group each belongs in, of the two reads, which for a moment may
+ * not agree on one that closes or starts: the later start says, and of one start its close.
+ * One that only the names' read has, not closed, is still among the live ones.
+ */
+function united(live: Agent[], named: Iterable<Agent>, intent: string): { live: Agent[]; closed: Agent[] } {
+  const by = new Map(live.map(a => [a.id, a]))
+  for (const a of named) {
+    if (a.intent !== intent) continue
+    const has = by.get(a.id)
+    if (!has || a.generation > has.generation || (a.generation === has.generation && a.state === 'closed')) by.set(a.id, a)
+  }
+  const all = [...by.values()]
+  return { live: all.filter(a => a.state !== 'closed'), closed: all.filter(a => a.state === 'closed') }
+}
+
 function Agents({ address, parts, machines }: { address: IntentAddress; parts: IntentOne; machines?: Machine[] }) {
   const { t } = useAgentsText()
   // Each read on the kinds of what it draws (page.md 14.3): the agents and what waits for them; the tasks on work.
@@ -40,21 +56,25 @@ function Agents({ address, parts, machines }: { address: IntentAddress; parts: I
   const [waitingOf, setWaitingOf] = useState<string | null>(null)
   // The closed ones from the one read of the conversation's names (chat/agents.ts), not read again: the fold only hides them.
   const named = useAgents(address.project, address.intent)
-  const closed = named.byId && [...named.byId.values()].filter(a => a.state === 'closed' && a.intent === address.intent)
-  const groups = { live: useKept(agents.data && listed(agents.data), byId), closed: useKept(closed && listed(closed), byId) }
+  const now = united(agents.data ?? [], named.byId?.values() ?? [], address.intent)
+  const closed = named.byId && now.closed
+  const groups = { live: useKept(agents.data && listed(now.live), byId), closed: useKept(closed && listed(closed), byId) }
+  // Each list opens with its own read: one that closed between the two stays where it is drawn already.
+  const inLive = new Set(groups.live.shown.map(s => s.row.id))
+  const shut = groups.closed.shown.filter(s => !inLive.has(s.row.id))
   const acted = useActed()
   const list = useRef<HTMLElement>(null)
   for (const r of [agents, tasks]) if (r.error !== undefined && r.data === undefined) return <FailedRead error={r.error} retry={r.retry} />
   if (agents.data === undefined || tasks.data === undefined) return <Placeholder />
-  const live = { agents: agents.data, tasks: tasks.data }
+  const live = { agents: now.live, tasks: tasks.data }
   const all = [...live.agents, ...(closed ?? [])]
   const nameOf = (id: string) => all.find(a => a.id === id)?.name ?? id.slice(0, 8)
   const pick = (a: Agent) => go({ ...address, view: 'agents', agent: a.id })
   const toMessage = (m: string) => go({ ...address, right: 'conversation', message: m })
   const about = (agent: Agent) => ({ agent, machines, intentNo: parts.intent.no, tasks: live.tasks, nameOf, acted: acted(agent.id) })
-  // An agent that left its group is as the other read has it: closed among the live ones, or started again among the closed.
-  const lines = (group: { shown: { row: Agent }[] }) =>
-    group.shown.map(({ row }) => live.agents.find(a => a.id === row.id) ?? named.byId?.get(row.id) ?? row).map(a => (
+  // An agent that left its group is as it is now: closed among the live ones, or started again among the closed.
+  const lines = (shown: { row: Agent }[]) =>
+    shown.map(({ row }) => all.find(a => a.id === row.id) ?? row).map(a => (
       <AgentLine key={a.id} {...about(a)} picked={address.agent === a.id} open={address.agent === a.id} onPick={() => pick(a)}
         onWaiting={() => {
           setWaitingOf(a.id)
@@ -74,20 +94,20 @@ function Agents({ address, parts, machines }: { address: IntentAddress; parts: I
           <div className="flex h-7 flex-none items-center justify-end border-b border-line px-4">
             <Redraw count={changes(...kept)} onAct={redraw} />
           </div>
-          {groups.live.shown.length === 0 ? <p className="px-4 py-6 text-sm text-ink-2">{t('none')}</p> : <ul data-live="">{lines(groups.live)}</ul>}
+          {groups.live.shown.length === 0 ? <p className="px-4 py-6 text-sm text-ink-2">{t('none')}</p> : <ul data-live="">{lines(groups.live.shown)}</ul>}
           <button type="button" className="flex items-center gap-1 px-4 py-2 text-left text-xs text-ink-2 hover:text-ink" aria-expanded={open} onClick={() => setOpen(o => !o)} data-closed-fold="">
             {open ? <ChevronDown aria-hidden size={12} /> : <ChevronRight aria-hidden size={12} />}
-            {closed ? t('closedCount', { count: groups.closed.shown.length }) : t('closed')}
+            {closed ? t('closedCount', { count: shut.length }) : t('closed')}
           </button>
           {open &&
             (named.error !== undefined && closed === undefined ? (
               <FailedRead error={named.error} retry={named.retry} />
             ) : closed === undefined ? (
               <Placeholder />
-            ) : groups.closed.shown.length === 0 ? (
+            ) : shut.length === 0 ? (
               <p className="px-4 pb-4 text-xs text-ink-2">{t('noneClosed')}</p>
             ) : (
-              <ul data-closed="">{lines(groups.closed)}</ul>
+              <ul data-closed="">{lines(shut)}</ul>
             ))}
         </section>
         <section className="min-w-0 flex-1">

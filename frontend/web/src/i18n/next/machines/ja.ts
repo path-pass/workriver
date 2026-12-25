@@ -34,6 +34,7 @@ const ja: OneForm<typeof en> = {
   removeHarness: 'ハーネスを外す',
   removeHarnessTitle: '{{machine}} から {{harness}} を外しますか？',
   removeHarnessAsk: 'プログラムはアンインストールされず、使用中の agent は動作を続けます。次回の起動には再追加が必要です。',
+  harnessGone: 'このハーネスはすでに外されています。何も送信されません。',
   programTitle: '{{name}} にハーネスを追加',
   programHint: '選択したプログラムをこのマシンで --version を付けて実行します。信頼できるパスだけを入力してください。',
   claude: 'Claude Code',

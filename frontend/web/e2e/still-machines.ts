@@ -2,7 +2,7 @@
 // `draw` changes them and returns once the page has drawn that answer: a last machine, which no
 // case touches, says which reading it is of.
 import { expect, type Page } from '@playwright/test'
-import type { Harness, Listed, Machine, MachineRefusal } from '../src/next/api/wire'
+import type { Harness, Listed, Machine, MachineProcesses, MachineRefusal } from '../src/next/api/wire'
 import { project, signIn, type Daemon } from './daemon'
 import { rewrite } from './fixtures'
 
@@ -26,6 +26,7 @@ export async function machinesScene(page: Page, d: Daemon) {
   let cards: Machine[] = []
   let list: Omit<Listed, 'machine'>[] | 'cut' = []
   let disks = 1
+  let tail: Partial<MachineProcesses> = {}
   let reading = 0
   let gate: Promise<void> | null = null
   await page.route('**/api/machines', r =>
@@ -35,9 +36,10 @@ export async function machinesScene(page: Page, d: Daemon) {
   )
   await page.route(`**/api/machines/${id(OPEN)}/processes`, async r => {
     const answer = list
+    const under = tail
     await gate
     if (answer === 'cut') return r.fulfill(CUT)
-    return r.fulfill({ json: { items: answer.map(p => ({ ...p, machine: id(OPEN) })), complete: true, files: [], total: 0, names: { a1: 'worker-1', a2: 'worker-2' } } })
+    return r.fulfill({ json: { items: answer.map(p => ({ ...p, machine: id(OPEN) })), complete: true, files: [], total: 0, names: { a1: 'worker-1', a2: 'worker-2' }, ...under } })
   })
   await page.route(`**/api/machines/${id(OPEN)}/load`, r =>
     list === 'cut'
@@ -55,10 +57,11 @@ export async function machinesScene(page: Page, d: Daemon) {
     far: card(OPEN),
     posts,
     all: page.locator('[data-machines]'),
-    /** What that machine answers from now on. */
-    answers(next: Omit<Listed, 'machine'>[] | 'cut', withDisks = 1) {
+    /** What that machine answers from now on. `under`: what is said under its processes. */
+    answers(next: Omit<Listed, 'machine'>[] | 'cut', withDisks = 1, under: Partial<MachineProcesses> = {}) {
       list = next
       disks = withDisks
+      tail = under
     },
     /** Holds the process answers back until the given function is called. */
     holds() {

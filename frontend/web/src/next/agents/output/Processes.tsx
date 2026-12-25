@@ -23,6 +23,12 @@ export function Processes({ agent }: { agent: Agent }) {
 // A start measured from boot can recur with the same pid after a restart.
 export const processKey = (p: Listed) => `${p.machine}:${p.boot}:${p.pid}:${p.start}`
 
+/** Whether every process of `taken` is, by its identity, among those the latest reading confirms. */
+export const isConfirmed = (taken: Listed[], confirmed: Listed[]) => {
+  const now = new Set(confirmed.map(processKey))
+  return taken.every(p => now.has(processKey(p)))
+}
+
 /** The machine card and the agent's output read once on open and on request only.
  * Never offer a sweep if the answer names a different machine. Another `connected` reads again by
  * itself. `list` is the answer to the latest reading, `last` the last one there was, and
@@ -63,7 +69,7 @@ export function useProcessList<T extends Read>(id: string, machine: string | nul
 function AgentProcesses({ agent }: { agent: Agent }) {
   const { t } = useAgentsText()
   const { list, error, read } = useProcessList(agent.id, agent.machine, calls.agentProcesses)
-  // The list and machine the dialog was opened on: what is ended, whatever is read meanwhile.
+  // The list and machine the dialog was opened on: what is ended, if the latest reading still has all of it.
   const [asking, setAsking] = useState<{ machine: string; items: Listed[] } | null>(null)
   const [sweep, setSweep] = useState<string | null>(null)
   const dialog = asking && (
@@ -74,6 +80,7 @@ function AgentProcesses({ agent }: { agent: Agent }) {
       ask={t('proc.endAsk', { count: asking.items.length })}
       submit={t('proc.endSubmit')}
       danger
+      invalid={list === undefined ? t('proc.notConfirmed') : isConfirmed(asking.items, list.items) ? null : t('proc.changed')}
       onSubmit={() => calls.sweep(asking.machine, asking.items).then(r => setSweep(r.sweep.id))}
     >
       <ul className="flex flex-col gap-0.5 text-xs">

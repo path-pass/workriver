@@ -124,6 +124,8 @@ const ja: OneForm<typeof en> = {
     end_other: 'この {{count}} 個を終了',
     endTitle: '{{name}} のプロセスを終了',
     endAsk_other: 'この {{count}} 個のプロセスを終了しますか？終了の信号を送ります。実行中の作業は失われます。',
+    notConfirmed: 'これらのプロセスは未確認です：最新の読み取りがまだ返っていないか、失敗しました。何も送信されません。',
+    changed: '一覧が変わりました：一部のプロセスはもうありません。何も送信されません。キャンセルして選び直してください。',
     endSubmit: '終了する',
     incomplete: 'この一覧は完全ではありません：調べたものの一部が読めませんでした。',
     listed: { generation: '今回の実行', leftover: '前の実行の残り', harness_left: 'harness の残り' },

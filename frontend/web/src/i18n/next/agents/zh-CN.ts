@@ -124,6 +124,8 @@ const zhCN: OneForm<typeof en> = {
     end_other: '结束这 {{count}} 个',
     endTitle: '结束 {{name}} 的进程',
     endAsk_other: '结束这 {{count}} 个进程？会给它们发结束信号，它们正在做的事会丢失。',
+    notConfirmed: '这些进程还没有得到确认：最近一次读取没有返回或失败了。不会发送任何请求。',
+    changed: '列表已经变了：这些进程不全在里面了。不会发送任何请求，请取消后重新选择。',
     endSubmit: '结束',
     incomplete: '这个列表不完整：查看的内容有一部分读不出来。',
     listed: { generation: '本次运行', leftover: '之前运行留下的', harness_left: 'harness 留下的' },

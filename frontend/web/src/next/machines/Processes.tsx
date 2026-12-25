@@ -9,7 +9,7 @@
 // is above 10 GiB (sidecar.md). A refusal: its own words, never an empty list.
 // The rows are those the user opened or read: a reading that comes by itself, at a reconnection,
 // confirms each by its identity or marks it gone, and what is new waits (lib/kept.ts). Until a
-// reading has answered nothing can be picked or ended.
+// reading has answered nothing can be picked or ended, by an open "end" neither.
 import { useEffect, useId, useRef, useState } from 'react'
 import { visible, visibleStrict } from '@/content/visible'
 import { cn } from '@/lib/utils'
@@ -21,7 +21,7 @@ import { Placed, Redraw } from '../app/Placed'
 import { TONE } from '../app/roles'
 import { useAppText } from '../app/text'
 import { changes, useKept } from '../lib/kept'
-import { One, processKey as key, SweepFailed, sweepWord, useProcessList, useSweepWords } from '../agents/output/Processes'
+import { isConfirmed, One, processKey as key, SweepFailed, sweepWord, useProcessList, useSweepWords } from '../agents/output/Processes'
 import { useAgentsText } from '../agents/text'
 import { ActDialog } from '../projects/forms'
 import { bytes } from './Load'
@@ -32,13 +32,17 @@ import { useText } from '@/i18n/next'
 /** Above this total the output files are warned of (page.md 6.2, sidecar.md). */
 const FILES_WARN = 10 * 1024 ** 3
 
-/** Its agents' processes by agent, in the order listed, then the agents `unread` names without one; and the leftovers. */
-export function groups(items: Listed[], unread: string[] = []): { agents: [string, Listed[]][]; leftovers: Listed[] } {
+/** The group a process is listed in: its agent's, or the leftovers (null). */
+const groupOf = (p: Listed) => (p.listed === 'generation' ? p.agent : null)
+
+/** Its agents' processes by agent, in the order listed, then the agents `unread` names without one; and the leftovers. `as`: the reading of a process that says its group. */
+export function groups(items: Listed[], unread: string[] = [], as = (p: Listed) => p): { agents: [string, Listed[]][]; leftovers: Listed[] } {
   const by = new Map<string, Listed[]>()
   const leftovers: Listed[] = []
   for (const p of items) {
-    if (p.listed !== 'generation') leftovers.push(p)
-    else by.set(p.agent, [...(by.get(p.agent) ?? []), p])
+    const agent = groupOf(as(p))
+    if (agent === null) leftovers.push(p)
+    else by.set(agent, [...(by.get(agent) ?? []), p])
   }
   for (const agent of unread) if (!by.has(agent)) by.set(agent, [])
   return { agents: [...by], leftovers }
@@ -58,7 +62,7 @@ export function MachineProcesses({ machine, connected }: { machine: string; conn
   const part = useRef<HTMLElement>(null)
   const rowId = useId()
   const [picked, setPicked] = useState<Set<string>>(new Set())
-  // The list the dialog was opened on: what is ended, whatever is read meanwhile.
+  // The list the dialog was opened on: what is ended, if the latest reading confirms all of it.
   const [asking, setAsking] = useState<Listed[] | null>(null)
   const [sweep, setSweep] = useState<string | null>(null)
   const words = useSweepWords(sweep)
@@ -82,10 +86,15 @@ export function MachineProcesses({ machine, connected }: { machine: string; conn
         ))}
       </>
     ) : null
-  const asked = asking && groups(asking)
+  // Under the same headings as in the list.
+  const asked = asking && groups(asking, [], p => rows.get(key(p))?.first ?? p)
   // Only a row the latest reading confirms can be picked or ended; until it answers, none is.
   const confirmed = kept.shown.filter(s => !s.settled).map(s => s.row)
   const chosen = confirmed.filter(p => picked.has(key(p)))
+  // What was taken when a press or the dialog began is checked against the latest reading as it acts.
+  const holds = (taken: Listed[]) => list !== undefined && isConfirmed(taken, confirmed)
+  // One that stays and is of another group now: its row waits for the redraw like one that goes.
+  const moved = { came: [], left: kept.shown.filter(s => !s.settled && groupOf(s.row) !== groupOf(s.first)).map(s => key(s.row)), reordered: false }
   const ended = useRef(chosen.length)
   if (chosen.length > 0) ended.current = chosen.length
   const toggle = (p: Listed) =>
@@ -130,14 +139,14 @@ export function MachineProcesses({ machine, connected }: { machine: string; conn
           </Placed>
           <div className="ml-auto flex items-center gap-2">
             <Redraw
-              count={changes(kept) ?? (changes(notes) === null ? null : 0)}
+              count={changes(kept, moved) ?? (changes(notes) === null ? null : 0)}
               onAct={() => {
                 kept.again()
                 notes.again()
                 part.current?.focus()
               }}
             />
-            <Placed name="sweep" offered={chosen.length > 0} target={chosen} busy={list === undefined} onAct={setAsking} className="w-32 flex-none">
+            <Placed name="sweep" offered={chosen.length > 0} target={chosen} busy={list === undefined} onAct={taken => holds(taken) && setAsking(taken)} className="w-32 flex-none">
               {t('endPicked', { count: ended.current })}
             </Placed>
           </div>
@@ -222,6 +231,7 @@ export function MachineProcesses({ machine, connected }: { machine: string; conn
           ask={say('proc.endAsk', { count: asking.length })}
           submit={say('proc.endSubmit')}
           danger
+          invalid={holds(asking) ? null : say(list === undefined ? 'proc.notConfirmed' : 'proc.changed')}
           onSubmit={() =>
             calls.sweep(machine, asking).then(r => {
               setSweep(r.sweep.id)

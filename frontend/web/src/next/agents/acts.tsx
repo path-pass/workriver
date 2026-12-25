@@ -48,7 +48,9 @@ export function LineActs({ agent, acts, waiting, busy, onStop, onStartAgain, onC
             onClosing()
             return calls.closeAgent(closing.id, { generation: closing.generation })
           }}
-        />
+        >
+          <p className="font-mono text-xs text-ink-2 tabular-nums" data-start="">{t('start', { n: closing.generation })}</p>
+        </ActDialog>
       )}
     </div>
   )

@@ -34,6 +34,7 @@ const zhCN: OneForm<typeof en> = {
   removeHarness: '去掉 harness',
   removeHarnessTitle: '从 {{machine}} 去掉 {{harness}}？',
   removeHarnessAsk: '程序不会卸载，已经使用它的 agent 会继续运行。以后要用它启动，得先加回来。',
+  harnessGone: '这个 harness 已经被去掉了。不会发送任何请求。',
   programTitle: '为 {{name}} 添加 Harness',
   programHint: '勾选后会在这台机器上运行程序的 --version 命令。只填写你信任的程序路径。',
   claude: 'Claude Code',

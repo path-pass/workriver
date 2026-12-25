@@ -725,6 +725,8 @@ test("rows 1 to 3 and 5, and the name of one with a previous run's leftovers, op
     }),
   )
   await openAgents(page, d, i)
+  // Row 5 is a closed agent's: among the closed ones, folded.
+  await page.locator('[data-closed-fold]').click()
   await line(page, a!.id).locator('[data-act="endProcesses"]').click()
   await expect(page).toHaveURL(new RegExp(`agent=${a!.id}`))
   await line(page, b!.id).locator('[data-act="endProcesses"]').click()

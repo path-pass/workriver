@@ -1,39 +1,45 @@
 // What a press does (page.md 10): the act done is the one the user saw when the press began,
 // whatever the page read meanwhile. A press is the primary button going down on the act, or
-// Space or Enter on it; it records its target. Only the click that ends that press does the act,
-// once, on that target; whatever else ends it (a release elsewhere, a cancel, a context menu,
-// the window or the button losing the focus) does nothing. An activation with no press before
-// it (a screen reader, a voice command) takes what is shown at that moment.
+// Space or Enter on it, while the act is open; it records its target. Each pointer and each key
+// has a press of its own, from its start to its click: only the click that ends that press does
+// the act, once, on that target. Whatever else ends it (a release elsewhere, a cancel, a context
+// menu, the window or the button losing the focus) forgets it, and a pointer's click with no
+// press on record does nothing. An activation that is no pointer's and no key's (a screen
+// reader, a voice command) takes what is shown at that moment, if the act is open then.
 import { useEffect, useReducer, useRef, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react'
 
 interface Press<T> {
   target: T
-  /** The pointer, or the key, whose release ends it. */
-  by: unknown
-  /** Something else ended it: the click the browser may still send does nothing. */
-  over: boolean
+  /** Its click comes next: its pointer was let go on the button, or its key clicks now. */
+  ending: boolean
 }
 
+/** A pointer by its id, a key by its name. */
+type By = number | string
+const isKey = (by: By) => typeof by === 'string'
+
 /**
- * The handlers of a button whose act is about `shown`. `kept`: a press of it is down, or it has
- * the focus, so it stays as it is though it is no longer offered.
+ * The handlers of a button whose act is about `shown`. `open`: the act applies and may be done
+ * now; a press that begins while it is not starts nothing. `kept`: a press of it is down, or it
+ * has the focus, so it stays as it is though it is no longer offered.
  */
-export function usePress<T>(shown: T, act: (target: T) => void) {
+export function usePress<T>(shown: T, open: boolean, act: (target: T) => void) {
   const [, redraw] = useReducer((n: number) => n + 1, 0)
-  // A pointer's press and a key's can overlap; the click says which of the two it ends.
-  const at = useRef<{ pointer: Press<T> | null; key: Press<T> | null; focused: boolean; watch: AbortController | null }>({ pointer: null, key: null, focused: false, watch: null }).current
+  const at = useRef<{ presses: Map<By, Press<T>>; focused: boolean; watch: AbortController | null }>({ presses: new Map(), focused: false, watch: null }).current
   useEffect(() => () => at.watch?.abort(), [at])
 
-  const clear = (kind: 'pointer' | 'key') => {
-    at[kind] = null
-    if (!at.pointer && !at.key) {
+  /** Forgets the presses that `which` names. */
+  const forget = (which: (by: By, press: Press<T>) => boolean) => {
+    for (const [by, press] of [...at.presses]) if (which(by, press)) at.presses.delete(by)
+    if (at.presses.size === 0) {
       at.watch?.abort()
       at.watch = null
     }
     redraw()
   }
-  const lose = (kind: 'pointer' | 'key') => {
-    if (at[kind]) at[kind].over = true
+  const begin = (by: By, button: Element, ending = false) => {
+    at.presses.set(by, { target: shown, ending })
+    watch(button)
     redraw()
   }
 
@@ -41,56 +47,58 @@ export function usePress<T>(shown: T, act: (target: T) => void) {
   const watch = (button: Element) => {
     if (at.watch) return
     at.watch = new AbortController()
-    const on = (type: string, f: (e: Event) => void) => window.addEventListener(type, f, { capture: true, signal: at.watch!.signal })
-    // A press before this one that no click ended.
-    on('pointerdown', () => at.pointer && clear('pointer'))
-    on('pointerup', e => {
+    const on = <E extends Event>(type: string, f: (e: E) => void) => window.addEventListener(type, f as (e: Event) => void, { capture: true, signal: at.watch!.signal })
+    // Presses before this one that no click ended: the same pointer's, and those let go.
+    on<globalThis.PointerEvent>('pointerdown', e => forget((by, p) => by === e.pointerId || (!isKey(by) && p.ending)))
+    on<globalThis.PointerEvent>('pointerup', e => {
+      const press = at.presses.get(e.pointerId)
+      if (!press) return
       // On the button itself, its click follows.
-      if (at.pointer?.by === (e as unknown as PointerEvent).pointerId && !(e.target instanceof Node && button.contains(e.target))) clear('pointer')
+      if (e.target instanceof Node && button.contains(e.target)) press.ending = true
+      else forget(by => by === e.pointerId)
     })
-    on('pointercancel', e => at.pointer?.by === (e as unknown as PointerEvent).pointerId && lose('pointer'))
-    on('keyup', e => {
-      const press = at.key
-      // The click of a key comes with its release, in the same task: after it.
-      if (press?.by === (e as unknown as KeyboardEvent).key) setTimeout(() => at.key === press && clear('key'))
+    on<globalThis.PointerEvent>('pointercancel', e => forget(by => by === e.pointerId))
+    on<globalThis.KeyboardEvent>('keyup', e => {
+      const press = at.presses.get(e.key)
+      if (!press) return
+      press.ending = true
+      // The click of Space comes with its release, in the same task: after it.
+      setTimeout(() => forget((by, p) => by === e.key && p === press))
     })
-    on('contextmenu', () => {
-      lose('pointer')
-      lose('key')
-    })
+    on('contextmenu', () => forget(() => true))
     on('blur', e => {
-      if (e.target instanceof Node) return
-      lose('pointer')
-      if (at.key) clear('key')
+      if (!(e.target instanceof Node)) forget(() => true)
     })
   }
 
+  /** The press this click ends: the one whose click was to come, if there is just one. */
+  const ended = (e: MouseEvent<HTMLElement>): [By, Press<T>] | undefined => {
+    const pointers = e.detail > 0
+    const coming = [...at.presses].filter(([by, p]) => p.ending && isKey(by) !== pointers)
+    // Chromium's click names its pointer; WebKit's does not.
+    const id = (e.nativeEvent as Partial<globalThis.PointerEvent>).pointerId
+    return coming.find(([by]) => by === id) ?? (coming.length === 1 ? coming[0] : undefined)
+  }
+
   return {
-    kept: at.focused || (at.pointer !== null && !at.pointer.over) || (at.key !== null && !at.key.over),
+    kept: at.focused || at.presses.size > 0,
     handlers: {
       onPointerDown: (e: PointerEvent<HTMLElement>) => {
         if (e.button !== 0) return
         // A finger's release is then given to what is under it, as the mouse's is.
         if (e.currentTarget.hasPointerCapture?.(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
-        at.pointer = { target: shown, by: e.pointerId, over: false }
-        watch(e.currentTarget)
-        redraw()
+        if (open) begin(e.pointerId, e.currentTarget)
       },
       onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
         if (e.key !== ' ' && e.key !== 'Enter') return
-        if (e.repeat) {
-          // A key held down is one press: the browser would click at each repeated Enter.
-          if (e.key === 'Enter') e.preventDefault()
-          return
-        }
-        at.key = { target: shown, by: e.key, over: false }
-        watch(e.currentTarget)
-        redraw()
+        // Enter clicks as it goes down, and again at each repeat: held down it is one press.
+        if (e.key === 'Enter' && (e.repeat || !open)) e.preventDefault()
+        else if (!e.repeat && open) begin(e.key, e.currentTarget, e.key === 'Enter')
       },
       onKeyUp: (e: KeyboardEvent<HTMLElement>) => {
-        // Space went down on another control, or its press is no more: the browser would still
-        // click here, at a button the mouse holds.
-        if (e.key === ' ' && !at.key) e.preventDefault()
+        // Space went down on another control, or began nothing here, or its press is no more:
+        // the browser would still click.
+        if (e.key === ' ' && !at.presses.has(' ')) e.preventDefault()
       },
       onFocus: () => {
         at.focused = true
@@ -98,17 +106,15 @@ export function usePress<T>(shown: T, act: (target: T) => void) {
       },
       onBlur: (e: FocusEvent<HTMLElement>) => {
         at.focused = false
-        if (at.key) clear('key')
         // To nothing: WebKit takes the focus off a button the mouse presses.
-        if (e.relatedTarget) lose('pointer')
-        redraw()
+        forget(by => isKey(by) || e.relatedTarget !== null)
       },
       onClick: (e: MouseEvent<HTMLElement>) => {
-        const kind = e.detail > 0 ? 'pointer' : 'key'
-        const press = at[kind]
-        if (press) clear(kind)
-        if (press?.over) return
-        act(press ? press.target : shown)
+        const press = ended(e)
+        if (press) {
+          forget(by => by === press[0])
+          act(press[1].target)
+        } else if (e.detail === 0 && open) act(shown)
       },
     },
   }

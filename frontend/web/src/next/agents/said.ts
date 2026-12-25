@@ -84,8 +84,8 @@ export function useSaid({ agent: a, machines, intentNo, tasks, nameOf, acted }: 
     facts,
     /** Everything, in the order it is read. */
     whole,
-    /** What is told when it appears; it does not change when only a counted time moves on. */
-    news: { ended: ended?.text ?? null, stuck, all: whole.map(f => (f.id === 'held' ? h!.message : f.text)).join('\n') },
+    /** What is told when it appears. `facts` changes when any of `all` does, not when only a counted time moves on. */
+    news: { ended: ended?.text ?? null, stuck, facts: whole.map(f => (f.id === 'held' ? h!.message : f.text)).join('\n'), all: whole.map(f => f.text).join('\n') },
     held: h,
     waiting,
   }

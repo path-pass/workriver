@@ -129,6 +129,8 @@ const en = {
     endTitle: 'End the processes of {{name}}',
     endAsk_one: 'End this process? It is signalled to end; what it was doing is lost.',
     endAsk_other: 'End these {{count}} processes? They are signalled to end; what they were doing is lost.',
+    notConfirmed: 'These processes are not confirmed: the latest reading has not answered or failed. Nothing is sent.',
+    changed: 'The list has changed: not all of these processes are in it any more. Nothing is sent; cancel and pick again.',
     endSubmit: 'End them',
     incomplete: 'This list is not complete: some of what was looked at could not be read.',
     listed: { generation: 'its run', leftover: 'left from a run before', harness_left: 'left by its harness' },

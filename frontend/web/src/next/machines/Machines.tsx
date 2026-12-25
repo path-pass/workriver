@@ -83,7 +83,7 @@ export function Machines({ open }: { open?: string }) {
           onClose={() => setAdding(false)}
           onMade={m => {
             setMade(m)
-            kept.own(m.id)
+            kept.own(m.id, 'comes')
           }}
         />
       )}

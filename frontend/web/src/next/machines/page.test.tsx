@@ -340,6 +340,111 @@ it('a reading at a reconnection marks what is gone, holds what is new, and "read
   expect(control('redraw')).toBeNull()
 })
 
+/** The far card with 5 and 6 picked, and its machine cut and back by hand. */
+const picked = async () => {
+  const { sweep } = await import('../api/calls')
+  vi.mocked(sweep).mockClear()
+  const far = (pid: number, over: Partial<Listed> = {}) => ({ ...proc(pid, 'a1'), machine: 'far', ...over })
+  svc.details = { connected: true, ever_connected: true }
+  svc.processes = processes({ items: [far(5), far(6)] })
+  await show('far')
+  const control = (name: string) => card('far').querySelector<HTMLButtonElement>(`[data-machine-processes] [data-place="${name}"]`)!
+  await act(async () => control('pickAll').click())
+  return {
+    sweep, far, control,
+    dialog: () => document.querySelector('[role="dialog"]'),
+    submit: () => document.querySelector<HTMLButtonElement>('[role="dialog"] button[type="submit"]')!,
+    send: () => act(async () => void document.querySelector('[role="dialog"] form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))),
+    cut: async () => {
+      svc.details.connected = false
+      svc.refuse = new Refused(422, { kind: 'invalid', code: 'machine.cut_off', params: { machine: 'far' }, message: 'unused' })
+      await show('far')
+    },
+    back: async (read: unknown) => {
+      svc.details.connected = true
+      svc.refuse = null
+      svc.processes = read
+      await show('far')
+    },
+  }
+}
+
+it.each([
+  ['one is gone', (far: (pid: number, over?: Partial<Listed>) => Listed) => processes({ items: [far(5)] })],
+  ['a pid is another process now', (far: (pid: number, over?: Partial<Listed>) => Listed) => processes({ items: [far(5), far(6, { start: 1 })] })],
+  ['the reading has not answered', () => new Promise(() => {})],
+])('an open "end" sends nothing when %s: it says so in place', async (_, read) => {
+  const x = await picked()
+  await act(async () => x.control('sweep').click())
+  expect(x.submit().disabled).toBe(false)
+  await x.cut()
+  // The latest reading failed.
+  expect(x.submit().disabled).toBe(true)
+  await x.send()
+  await x.back(read(x.far))
+  expect(x.submit().disabled).toBe(true)
+  expect(x.dialog()!.querySelector('[data-invalid]')!.textContent).not.toBe('')
+  // What was asked about is not exchanged for something else.
+  expect(x.dialog()!.querySelectorAll('[data-asking] [data-pid]')).toHaveLength(2)
+  await x.send()
+  expect(x.sweep).not.toHaveBeenCalled()
+})
+
+it('an open "end" goes on once a reading confirms every process again, and sends those', async () => {
+  const x = await picked()
+  await act(async () => x.control('sweep').click())
+  await x.cut()
+  await x.back(processes({ items: [x.far(6), x.far(5), x.far(7)] }))
+  expect(x.dialog()!.querySelector('[data-invalid]')).toBeNull()
+  await x.send()
+  expect(x.sweep).toHaveBeenCalledExactlyOnceWith('far', [x.far(5), x.far(6)])
+})
+
+it('"end" held across a reading that has one no more opens nothing', async () => {
+  const x = await picked()
+  const pointer = (type: string) => act(async () => void x.control('sweep').dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1 })))
+  await pointer('pointerdown')
+  await x.cut()
+  await x.back(processes({ items: [x.far(5)] }))
+  await pointer('pointerup')
+  await act(async () => void x.control('sweep').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })))
+  expect(x.dialog()).toBeNull()
+  await act(async () => x.control('sweep').click())
+  expect(x.dialog()!.querySelectorAll('[data-asking] [data-pid]')).toHaveLength(1)
+})
+
+it('a process that stays and changes its group waits for the redraw, and the question names it where the list does', async () => {
+  const x = await picked()
+  await x.cut()
+  await x.back(processes({ items: [x.far(5), x.far(6, { listed: 'leftover' })] }))
+  const group = (of: ParentNode) => of.querySelector('[data-pid="6"]')!.closest('[data-group]')!.getAttribute('data-group')
+  expect(group(card('far'))).toBe('agents')
+  expect(x.control('redraw').textContent).toBe('list changed (1): redraw')
+  await act(async () => x.control('sweep').click())
+  expect(x.dialog()!.querySelector('[data-asking]')!.children).toHaveLength(1)
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] form button[type="button"]')][0]!.click())
+  await act(async () => x.control('redraw').click())
+  expect(group(card('far'))).toBe('leftovers')
+  expect(card('far').querySelector('[data-machine-processes] [data-act="redraw"]')).toBeNull()
+})
+
+it('an open card of a machine removed elsewhere keeps the room of its load, and reads it no more', async () => {
+  const { load } = await import('../api/calls')
+  svc.details = { connected: true, ever_connected: true }
+  await show('far')
+  const room = card('far').querySelector('[data-load]')!
+  vi.mocked(load).mockClear()
+  svc.details = { state: 'removed', ever_connected: true }
+  await show('far')
+  expect(card('far').querySelector('[data-load]')).toBe(room)
+  expect(room.classList.contains('invisible')).toBe(true)
+  expect(load).not.toHaveBeenCalled()
+  // Opened again it has none.
+  await show('here')
+  await show('far')
+  expect(card('far').querySelector('[data-load]')).toBeNull()
+})
+
 it('what could not be read of an agent, no longer so at a reconnection, leaves its place empty until the reader redraws', async () => {
   svc.details = { connected: true, ever_connected: true }
   svc.processes = processes({ items: [{ ...proc(5, 'a1'), machine: 'far' }], complete: false, incomplete_by_agent: { a1: ['cannot read'] } })
@@ -629,6 +734,61 @@ it.each([
   }
 })
 
+it('remove_one_harness: a row removed elsewhere is inert, and its open question sends nothing', async () => {
+  const { removeHarness } = await import('../api/calls')
+  vi.mocked(removeHarness).mockClear()
+  svc.details = { harnesses: here.harnesses }
+  await show('far')
+  const remove = () => card('far').querySelector<HTMLButtonElement>('[data-harness="codex"] [data-act="removeHarness"]')
+  await act(async () => remove()!.click())
+  svc.details = { harnesses: [here.harnesses[1]!] }
+  await show('far')
+  const dialog = () => document.querySelector('[role="dialog"]')
+  expect(dialog()!.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true)
+  expect(dialog()!.querySelector('[data-invalid]')!.textContent).not.toBe('')
+  await act(async () => void dialog()!.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+  expect(removeHarness).not.toHaveBeenCalled()
+  svc.details = { harnesses: here.harnesses, state: 'removed' }
+  await show('far')
+  expect(dialog()!.querySelector('[data-invalid]')!.textContent).toBe('This machine was removed.')
+  await act(async () => dialog()!.querySelector<HTMLButtonElement>('form button[type="button"]')!.click())
+  await act(async () => void document.activeElement?.dispatchEvent(new FocusEvent('focusout', { bubbles: true })))
+  expect(remove()).toBeNull()
+})
+
+it("remove_one_harness: a refusal is shown where it was asked, and the reader's own only once it is done", async () => {
+  const { removeHarness } = await import('../api/calls')
+  let refuse!: (e: unknown) => void
+  vi.mocked(removeHarness).mockImplementationOnce(() => new Promise((_, no) => (refuse = no)))
+  svc.details = { harnesses: here.harnesses }
+  await show('far')
+  await act(async () => card('far').querySelector<HTMLButtonElement>('[data-harness="codex"] [data-act="removeHarness"]')!.click())
+  await act(async () => document.querySelector<HTMLButtonElement>('[role="dialog"] button[type="submit"]')!.click())
+  // Removed elsewhere while its own answer is on its way.
+  svc.details = { harnesses: [here.harnesses[1]!] }
+  await show('far')
+  await act(async () => refuse(new Refused(422, { kind: 'refused', code: 'made.up', params: {}, message: 'made up' })))
+  expect(document.querySelector('[role="dialog"]')!.textContent).toContain('made up')
+  expect(card('far').querySelector('[data-harness="codex"]')).not.toBeNull()
+  expect(card('far').querySelector('[data-act="redraw"]')).not.toBeNull()
+})
+
+it('a harness the reader adds that is there already does not redraw the list at a later change that is not theirs', async () => {
+  const { harnesses } = await import('../api/calls')
+  svc.details = { harnesses: here.harnesses }
+  await show('far')
+  const click = (sel: string) => act(async () => document.querySelector<HTMLElement>(sel)!.click())
+  await act(async () => card('far').querySelector<HTMLElement>('[data-add-harness]')!.click())
+  await click('[role="dialog"] input[value="claude"]')
+  vi.mocked(harnesses).mockResolvedValueOnce('added' as never)
+  await click('[role="dialog"] [data-confirm]')
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+  svc.details = { harnesses: [here.harnesses[0]!] }
+  await show('far')
+  expect(card('far').querySelectorAll('[data-harness]')).toHaveLength(2)
+  expect(card('far').querySelector('[data-act="redraw"]')!.textContent).toBe('list changed (1): redraw')
+})
+
 it('remove_one_harness keeps the row and its open question when another reading has it no more; the reader redraws', async () => {
   const { removeHarness } = await import('../api/calls')
   vi.mocked(removeHarness).mockClear()
@@ -648,5 +808,5 @@ it('remove_one_harness keeps the row and its open question when another reading 
   expect(removeHarness).not.toHaveBeenCalled()
   svc.details = { harnesses: here.harnesses, state: 'removed' }
   await show('far')
-  expect(c.querySelector('[data-harness] button')).toBeNull()
+  expect(c.querySelector('[data-harness] [data-act="removeHarness"]')).toBeNull()
 })

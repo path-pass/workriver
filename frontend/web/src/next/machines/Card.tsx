@@ -6,10 +6,9 @@
 // machine; a removed one is read no more, and its card says which processes it was asked to end
 // and never answered for.
 import { visible } from '@/content/visible'
-import { Button } from '@/ui/primitives/button'
 import { Tip } from '@/ui/Tip'
 import { cn } from '@/lib/utils'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type UIEvent } from 'react'
 import { contentLang } from '@/i18n'
 import * as calls from '../api/calls'
 import { Refused } from '../api/client'
@@ -41,11 +40,20 @@ export interface Fact {
 
 export function Card({ machine: m, said }: { machine: Machine; said: Fact[] }) {
   const kept = useKept(m.harnesses, h => h.harness)
+  // Opened on a machine there was: its load keeps its room should the machine be removed.
+  const [had] = useState(m.state !== 'removed')
+  const inside = useRef<HTMLDivElement>(null)
+  // What is read under the reader's place gets shorter: the room down to that place stays until
+  // they scroll up, or the browser would move the rows to fill it.
+  const hold = (e: UIEvent<HTMLElement>) => {
+    const { scrollTop, scrollHeight, clientHeight } = e.currentTarget
+    inside.current!.style.minHeight = `calc(100% + ${Math.max(0, Math.min(Math.ceil(scrollTop), scrollHeight - clientHeight))}px)`
+  }
   return (
-    <div className="h-[min(420px,60vh)] overflow-y-auto border-t border-line [scrollbar-gutter:stable]" data-card={m.id}>
-      <div className="flex flex-col gap-4 px-3 py-3">
+    <div onScroll={hold} className="h-[min(420px,60vh)] overflow-y-auto border-t border-line [scrollbar-gutter:stable]" data-card={m.id}>
+      <div ref={inside} className="flex flex-col gap-4 px-3 py-3">
         <Said machine={m} said={said} drawn={new Set(kept.shown.map(s => s.row.harness))} />
-        {m.state !== 'removed' && <LoadPart machine={m.id} connected={m.connected} />}
+        {had && <LoadPart machine={m.id} connected={m.connected} over={m.state === 'removed'} />}
         <Harnesses machine={m} kept={kept} />
         {m.state === 'removed' ? <Unanswered sweeps={m.unanswered ?? []} /> : <MachineProcesses machine={m.id} connected={m.connected} />}
       </div>
@@ -92,7 +100,7 @@ function Harnesses({ machine: m, kept }: { machine: Machine; kept: ReturnType<ty
     <section ref={part} tabIndex={-1} aria-label={t('harnesses')} className="flex flex-col gap-1 outline-none">
       <div className="flex h-6 items-center gap-2">
         <h3 className="text-xs text-ink-2">{t('harnesses')}</h3>
-        {active && <AddHarness machine={m} onAdded={added => added.forEach(kept.own)} />}
+        {active && <AddHarness machine={m} onAdded={added => added.forEach(h => kept.own(h, 'comes'))} />}
         <div className="ml-auto flex">
           <Redraw
             count={changes(kept)}
@@ -119,7 +127,7 @@ function Harnesses({ machine: m, kept }: { machine: Machine; kept: ReturnType<ty
               </tr>
             </thead>
             <tbody>
-              {kept.shown.map(({ row: h }) => {
+              {kept.shown.map(({ row: h, settled }) => {
                 const s = m.sign_in.find(r => r.harness === h.harness)
                 return (
                   <tr key={h.harness} className="h-8 border-t border-line" data-harness={h.harness}>
@@ -136,7 +144,7 @@ function Harnesses({ machine: m, kept }: { machine: Machine; kept: ReturnType<ty
                     <td data-sign-in="">
                       {s ? <Cut className={TONE.hold} text={t('signedOut', { since: shortTime(s.since_ms, lang), count: s.agents })} /> : <span className="text-ink-2">—</span>}
                     </td>
-                    <td className="pl-3 text-right">{active && <RemoveHarness machine={m} harness={h.harness} onRemoved={() => kept.own(h.harness)} />}</td>
+                    <td className="pl-3 text-right"><RemoveHarness machine={m} harness={h.harness} here={active && !settled} onRemoved={() => kept.own(h.harness, 'goes')} /></td>
                   </tr>
                 )
               })}
@@ -148,15 +156,15 @@ function Harnesses({ machine: m, kept }: { machine: Machine; kept: ReturnType<ty
   )
 }
 
-/** Its confirmation belongs to this row. */
-function RemoveHarness({ machine, harness, onRemoved }: { machine: Machine; harness: string; onRemoved: () => void }) {
+/** Its confirmation belongs to this row. `here`: the latest read has it, so it can be removed. */
+function RemoveHarness({ machine, harness, here, onRemoved }: { machine: Machine; harness: string; here: boolean; onRemoved: () => void }) {
   const { t } = useMachinesText()
   const [open, setOpen] = useState(false)
   return (
     <>
-      <Button type="button" variant="outline" size="xs" onClick={() => setOpen(true)}>
+      <Placed name="removeHarness" offered={here} target={null} onAct={() => setOpen(true)}>
         {t('removeHarness')}
-      </Button>
+      </Placed>
       {open && (
         <ActDialog
           open
@@ -165,10 +173,8 @@ function RemoveHarness({ machine, harness, onRemoved }: { machine: Machine; harn
           ask={t('removeHarnessAsk')}
           submit={t('removeHarness')}
           danger
-          onSubmit={() => {
-            onRemoved()
-            return calls.removeHarness(machine.id, harness)
-          }}
+          invalid={here ? null : t(machine.state === 'removed' ? 'wasRemoved' : 'harnessGone')}
+          onSubmit={() => calls.removeHarness(machine.id, harness).then(onRemoved)}
         />
       )}
     </>
@@ -192,13 +198,15 @@ function test(h: Harness, t: ReturnType<typeof useMachinesText>['t']) {
  * The load part: read now, then every 15 s while drawn and the page visible; nothing runs while
  * hidden. Every trigger (the open, the timer, the page shown again, "try again") goes through one
  * entry: one request in flight, one timer. A cut or a failed read can clear on the next tick.
+ * `over`: its machine was removed; nothing is read or drawn, and its room stays.
  */
-export function LoadPart({ machine, connected }: { machine: string; connected?: boolean }) {
+export function LoadPart({ machine, connected, over = false }: { machine: string; connected?: boolean; over?: boolean }) {
   const { t } = useMachinesText()
   const { t: app } = useAppText()
   const [got, setGot] = useState<{ load?: LoadRead; error?: unknown }>({})
   const again = useRef(() => {})
   useEffect(() => {
+    if (over) return
     let alive = true
     let pending = false
     let refused = false
@@ -242,9 +250,9 @@ export function LoadPart({ machine, connected }: { machine: string; connected?: 
       clearTimeout(timer)
       document.removeEventListener('visibilitychange', shown)
     }
-  }, [machine, connected])
+  }, [machine, connected, over])
   return (
-    <section aria-label={t('load')} className="flex flex-col gap-1" data-load="">
+    <section aria-label={t('load')} className={cn('flex flex-col gap-1', over && 'invisible')} data-load="">
       <div className="flex h-6 items-center gap-2">
         <h3 className="min-w-0 truncate text-xs text-ink-2">{t('loadEvery', { seconds: LOAD_EVERY_MS / 1000 })}</h3>
         <Placed name="tryAgain" offered={got.error !== undefined} target={null} onAct={() => again.current()} className="ml-auto flex-none">

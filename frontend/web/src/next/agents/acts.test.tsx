@@ -47,6 +47,7 @@ describe('close asks once, about the start it was opened on', () => {
     act(() => root.render(<TooltipProvider><LineActs agent={agent(4)} {...none} acts={['close']} /></TooltipProvider>))
     act(() => host.querySelector<HTMLButtonElement>('[data-act="close"]')!.click())
     act(() => root.render(<TooltipProvider><LineActs agent={agent(5)} {...none} acts={['close']} /></TooltipProvider>))
+    expect(document.querySelector('[role="dialog"] [data-start]')!.textContent).toBe('start 4')
     await act(async () => button('Close it').click())
     expect(sent.close).toEqual([['a1', { generation: 4 }]])
   })

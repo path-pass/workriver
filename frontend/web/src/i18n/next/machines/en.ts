@@ -32,6 +32,7 @@ const en = {
   removeHarness: 'Remove harness',
   removeHarnessTitle: 'Remove {{harness}} from {{machine}}?',
   removeHarnessAsk: 'This won’t uninstall it or stop agents already using it. Future starts will need it added again.',
+  harnessGone: 'This harness has already been removed. Nothing is sent.',
   programTitle: 'Add a harness to {{name}}',
   programHint: 'Select programs to run them with --version on this machine. Only enter paths you trust.',
   claude: 'Claude Code',

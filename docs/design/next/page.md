@@ -983,7 +983,9 @@ Reached from "machines" at the bottom of the left column. The whole middle's wid
   harnesses, one line each, long cells cut and whole on hover and focus; the processes; the
   output files. "Try again" and "read again" have their places in the head rows. The cards and
   the harnesses are those of the opening: one added or removed elsewhere waits behind "list
-  changed: redraw"; the user's own add or remove shows at once.
+  changed: redraw", and a removed harness has no "remove" any more; the user's own add or remove
+  is drawn once it has succeeded and is read, a refusal is said where it was asked. An open card
+  whose machine is removed elsewhere keeps the room of its load.
   One card is open, the others folded. Keep "add harness" (W33) and "remove"
   (W7, except on the always-on machine). **Remove** asks once, saying what happens (services.md 6.5): its agents are marked closed and
   pending starts fail; processes may keep running there; what was not sent and work not pushed
@@ -1016,7 +1018,8 @@ Reached from "machines" at the bottom of the left column. The whole middle's wid
     again", never polled. While a reading runs or after it failed the rows stay and nothing can be
     picked or ended. A reading that comes by itself confirms each row by the process's identity
     (pid and start, never the pid alone): its pick holds again; one that is gone keeps its row,
-    marked "gone", and is picked no more; new ones, another order or another note wait behind
+    marked "gone", and is picked no more; new ones, one that is of another group now (its start was
+    stopped), another order or another note wait behind
     "list changed (2): redraw". "Read again" draws the list anew. They are in
     two groups: agents' processes (by agent, by its name, which the read's answer carries)
     and leftovers (whose marker names an agent that is not there, a start its row has left,
@@ -1605,8 +1608,10 @@ seven, a receipt's three), or the answer comes back at once and a refusal shows 
 **What the user can press changes its place only when the user acts** (the user, 2026-12-25). So
 a row has one height in every state; each act has its own place, empty while it is not offered
 (`app/Placed.tsx`); a list keeps its rows and their order while it is open, one that left settled
-in its place, one that came behind a control the user presses (`lib/kept.ts`); what comes late
-has its room from the start. It holds for the agents (5.3), the machines (6.2), "needs you" (7.2)
+in its place, one that came or changed its group behind a control the user presses
+(`lib/kept.ts`); what comes late has its room from the start, and what goes leaves its room until
+the user acts: above a control always, below it as far as the user has scrolled, or the browser
+would move the rows to fill it. It holds for the agents (5.3), the machines (6.2), "needs you" (7.2)
 and the connection's strip (11). The left column, the to-dos, the merges, the settings, the
 recipients' menu, go to, the title line, the line key and an agent's waiting list follow it
 later; the conversation, an agent's output and the flow each need a design of their own.
@@ -1617,12 +1622,25 @@ later; the conversation, an agent's output and the flow each need a design of th
 - It records its target (the agent, its start and turn) when it begins: the primary button going
   down on the act, or Space or Enter. The act keeps its button while it is pressed or has the
   focus, also when it is no longer offered.
-- Only the click that ends that press does the act, once, on that target. A release elsewhere, a
-  cancel, a context menu, the window or the button losing the focus: nothing is done.
-- An activation with no press before it (a screen reader, a voice command) takes what is shown then.
-- Stop and close name the recorded start (a stop its turn), and the service refuses one that has
-  expired. "Start again" names none: the page sends nothing when it knows of another start or
-  the act is no longer offered, and says so on the line.
+- Each pointer and each key has a press of its own, from its start to its click. Only the click
+  that ends that press does the act, once, on that target. A release elsewhere, a
+  cancel, a context menu, the window or the button losing the focus: nothing is done; nor by a
+  pointer's click that ends no press on record.
+- A press that begins while the act is not offered (its button is there for the focus alone), or
+  while its write is on its way, does nothing, whatever has changed by its release.
+- An activation with no press before it (a screen reader, a voice command) takes what is shown
+  then, if it is offered.
+- Stop and close name the recorded start (a stop its turn), and that target is what protects: the
+  service takes the user's order for an older start or turn too, and carries it out on that one
+  only. So an order accepted is not yet an effect. A stop whose turn has ended is not delivered
+  (the line says so); a close of an older start leaves the newer one untouched, and of one closed
+  already it answers so. "Start again" names none: the page sends nothing when it knows of another
+  start or the act is no longer offered, and says so on the line.
+- A question that asks once (`ActDialog`) keeps the target it was opened on and shows it: a close
+  its start's number. Ending processes and removing a harness are also checked against the latest
+  reading, when the question opens and when it is confirmed: a process that reading does not
+  confirm, by its identity, or a harness it has no more, and the question says so in its place and
+  sends nothing. It never takes another target instead.
 
 A menu "⋯" (an intent's, a to-do's, a machine's, a file's: `ui/ActionMenu`) keeps the items it
 opened with until it closes, whatever is read meanwhile; its place follows its button. One thing

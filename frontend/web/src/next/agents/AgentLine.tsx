@@ -98,9 +98,9 @@ function useNews(name: string, news: ReturnType<typeof useSaid>['news'], open: b
   useEffect(() => {
     const before = was.current
     was.current = news
-    const texts = open && news.all !== before.all
+    const texts = open && news.facts !== before.facts
       ? [news.all]
       : [news.ended !== before.ended && news.ended, news.stuck && !before.stuck && t('stuckWhole')].filter(x => !!x)
     for (const text of texts) announce(`${visible(name)}: ${(text as string).replaceAll('\n', '. ')}`)
-  }, [news.all, news.ended, news.stuck])
+  }, [news.facts, news.ended, news.stuck])
 }

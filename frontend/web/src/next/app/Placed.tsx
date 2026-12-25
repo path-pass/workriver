@@ -1,6 +1,7 @@
 // A control with a place of its own (page.md 10): always laid out, so that nothing beside it
 // moves when it comes or goes and no other control ever stands there. Not offered, it is not
-// drawn and takes no focus and no click; it stays drawn while it is pressed or has the focus.
+// drawn and takes no focus and no click; it stays drawn while it is pressed or has the focus, but
+// a press that begins then does nothing.
 import type { ReactNode } from 'react'
 import { Button } from '@/ui/primitives/button'
 import { Tip } from '@/ui/Tip'
@@ -26,13 +27,13 @@ export function Placed<T>({ name, offered, target, onAct, busy = false, tip, lin
   className?: string
   children: ReactNode
 }) {
-  const press = usePress(target, t => !busy && onAct(t))
+  const press = usePress(target, offered && !busy, t => !busy && onAct(t))
   const drawn = offered || press.kept
   const props = {
     type: 'button' as const,
     'data-place': name,
     'data-act': drawn ? name : undefined,
-    'aria-disabled': busy || undefined,
+    'aria-disabled': busy || (drawn && !offered) || undefined,
     className: cn(link ? LINK : 'transition-colors', busy && 'opacity-50', !drawn && 'invisible', className),
     ...press.handlers,
     children,
