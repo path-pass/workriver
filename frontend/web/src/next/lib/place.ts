@@ -1,5 +1,6 @@
 // The end of an agent's output (page.md 5). The conversation has its own scroller.
 import { useCallback, useEffect, useRef, type RefObject } from 'react'
+import { flushSync } from 'react-dom'
 
 /** The keys that scroll a list that has the focus. */
 const SCROLLING_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '])
@@ -25,6 +26,8 @@ export function usePlace(scroller: HTMLElement | null, place: RefObject<Place>) 
     if (!scroller) return
     let moved: number | null = null
     let wrote: number | null = null
+    // The place of our last write until the browser's event of it: unlike `wrote`, kept at input.
+    let echo: number | null = null
     let pointerTop: number | null = null
     let touchTop: number | null = null
     // At the end, a downward wheel turn or key cannot move the reader away.
@@ -54,19 +57,21 @@ export function usePlace(scroller: HTMLElement | null, place: RefObject<Place>) 
       // A resize can see the reader's move before the scroll event. Conversely a prepend
       // can move the view after its last resize, with no input from the reader.
       // The list can grow again before our own scroll event arrives.
+      // Our event at the input's own base says nothing of the reader: their move may still come.
+      const ours = onScroll && top === echo && top === moved
       if (onScroll) {
         if (top === wrote) moved = null
-        wrote = null
+        wrote = echo = null
       }
       if (onScroll && atBottom) {
         if (place.current.at !== 'bottom') moved = null
         place.current.at = 'bottom'
-      } else if (!atBottom && ((moved !== null && (onScroll || top !== moved)) || (pointerTop !== null && top !== pointerTop))) {
+      } else if (!atBottom && ((moved !== null && ((onScroll && !ours) || top !== moved)) || (pointerTop !== null && top !== pointerTop))) {
         place.current.at = null
         moved = null
       } else if (!atBottom && place.current.at === 'bottom' && height.current > end) {
         scroller.scrollTop = height.current - scroller.clientHeight
-        wrote = scroller.scrollTop
+        wrote = echo = scroller.scrollTop
         if (moved !== null) moved = wrote
       }
       const now = scroller.scrollTop
@@ -101,7 +106,21 @@ export function usePlace(scroller: HTMLElement | null, place: RefObject<Place>) 
       untold = false
       keepPlace(true)
     }
-    resized.current = () => keepPlace(false)
+    // Virtuoso reports a height before the padding for it is in the page, and the move stops short.
+    // So it is made again as soon as the padding is in, before the browser lays out: moved only
+    // from the observer below, the view is painted once where the list has no rows yet.
+    let short = false
+    resized.current = () => {
+      keepPlace(false)
+      if (short || place.current.at !== 'bottom' || height.current <= scroller.scrollTop + scroller.clientHeight) return
+      short = true
+      queueMicrotask(() => {
+        short = false
+        if (resized.current === null) return
+        flushSync(() => {})
+        keepPlace(false)
+      })
+    }
     const sized = new ResizeObserver(() => {
       observing = true
       try {

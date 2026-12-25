@@ -843,7 +843,11 @@ the message's own place are how it shows.
   rows once drawn stay drawn. A step that moves nothing tells nothing. One exception: while
   the browser delivers sizes to the page's own observer, nothing is told, since the list
   would change those sizes again within the delivery and the browser reports that as an
-  error; its scroll event, or a height the list reports before it, tells the list. The list lets go
+  error; its scroll event, or a height the list reports before it, tells the list. The list
+  reports a height before the room for it is in the page: the view is moved the rest of the way
+  as soon as it is, before the browser lays out, so rows added are painted with the view at
+  them, never as empty room. Not reached: when rows already drawn get shorter all at once, a
+  frame can show room below them until the list has measured them. The list lets go
   when the reader moves the view away with an upward wheel turn or key, a touch, or a
   pointer held on the list. Input that leaves the view in place does not count.
   When the reader returns to the end, the list holds it again.
