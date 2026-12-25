@@ -226,6 +226,60 @@ fn only_idle_members_with_no_deliveries_end_a_model_step() {
     assert!(settled(&[json!({"state":"stopped","start_error":"launch failed"})]).is_err());
 }
 
+// The shape of a real run: the manager started a to-do, which made intent "i1", added "i2"
+// for the same work, and abandoned "i2" before it was ever delegated. Every intent has a
+// teamlead row from its making; i2's was never started.
+fn a_stray_draft() -> (Vec<Value>, Vec<Value>) {
+    let intents = vec![
+        json!({"id":"i1","state":"delegated","machine":"m"}),
+        json!({"id":"i2","state":"abandoned","machine":null}),
+    ];
+    let ran = |id: &str, role: &str, intent: Value| json!({
+        "id":id,"role":role,"intent":intent,"state":"idle","generation":1,
+        "harness":"claude","runs_model":"expected","runs_version":"1"
+    });
+    let agents = vec![
+        ran("manager", "manager", Value::Null),
+        ran("lead", "teamlead", json!("i1")),
+        ran("writer", "worker", json!("i1")),
+        ran("reader", "worker", json!("i1")),
+        json!({"id":"lead2","role":"teamlead","intent":"i2","state":"closed","generation":0,
+            "harness":null,"runs_model":null,"runs_version":null}),
+    ];
+    (intents, agents)
+}
+
+#[test]
+fn an_intent_given_up_before_it_was_delegated_is_not_the_paths() {
+    let (intents, agents) = a_stray_draft();
+    let (intent, set_aside) = path_intent(&intents).unwrap();
+    assert_eq!((&intent["id"], set_aside.as_slice()), (&json!("i1"), &["i2"][..]));
+    let team = path_agents(agents, &set_aside);
+    assert_eq!(team.iter().map(|a| a["id"].as_str().unwrap()).collect::<Vec<_>>(), ["manager", "lead", "writer", "reader"]);
+    models(&team, "claude", "expected").unwrap();
+}
+
+#[test]
+fn a_second_intent_that_was_delegated_or_a_set_aside_lead_that_ran_still_fails() {
+    let (intents, agents) = a_stray_draft();
+    for (state, machine) in [("abandoned", json!("m")), ("delegated", json!("m")), ("draft", Value::Null), ("done", json!("m"))] {
+        let mut intents = intents.clone();
+        intents[1]["state"] = json!(state);
+        intents[1]["machine"] = machine;
+        assert_eq!(path_intent(&intents).unwrap_err(), "expected one intent, got 2", "{state}");
+    }
+    let mut only = intents.clone();
+    only[0] = only[1].clone();
+    only[0]["id"] = json!("i0");
+    assert_eq!(path_intent(&only).unwrap_err(), "expected one intent, got 0");
+    let mut started = agents.clone();
+    started[4]["generation"] = json!(1);
+    assert_eq!(models(&path_agents(started, &["i2"]), "claude", "expected").unwrap_err(), "unexpected team");
+    let mut worker = agents;
+    worker[4]["role"] = json!("worker");
+    assert_eq!(models(&path_agents(worker, &["i2"]), "claude", "expected").unwrap_err(), "unexpected team");
+}
+
 #[test]
 fn check_the_model_the_harness_reports() {
     let mut team: Vec<_> = ["worker", "teamlead", "worker", "manager"].into_iter()

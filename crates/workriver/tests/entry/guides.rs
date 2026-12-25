@@ -4,7 +4,7 @@ use clap::Subcommand;
 
 const GUIDES: [(&str, usize, usize); 9] = [
     ("manager", 240, 0), ("teamlead", 240, 0), ("worker", 240, 0),
-    ("chat", 250, 4), ("task", 300, 6), ("manager-work", 400, 4),
+    ("chat", 250, 4), ("task", 300, 6), ("manager-work", 400, 5),
     ("plan", 400, 9), ("review", 300, 5), ("merge", 350, 5),
 ];
 
@@ -187,6 +187,22 @@ fn all_guides_parse() {
 fn manager_leaves_the_users_check_to_the_gate() {
     let guide = run(&mut cli(&["guide","manager-work"]),0);
     assert!(guide.contains("The gate carries the check: do not ask the user to reply in the thread, and do not hold the team for the user's answer."));
+}
+
+#[test]
+fn starting_a_to_do_is_said_to_make_its_intent() {
+    let guide = run(&mut cli(&["guide","manager-work"]),0);
+    assert!(guide.contains("Starting a to-do makes its intent, so add no intent for it. Add an intent only for work that is on no to-do."),"{guide}");
+    assert!(!guide.contains("Start a to-do or create an intent."));
+    for (command, says) in [(["todo","--help"],"Make the to-do's intent; add no intent for it"),
+        (["todo","start"],"Make the to-do's intent; add no intent for it"),
+        (["intent","--help"],"Add an intent for work that is on no to-do"),
+        (["intent","add"],"Add an intent for work that is on no to-do")] {
+        let mut args = command.to_vec();
+        if args[1] != "--help" { args.push("--help"); }
+        let help = run(&mut cli(&args),0);
+        assert!(help.contains(says),"{args:?}: {help}");
+    }
 }
 
 #[test]
