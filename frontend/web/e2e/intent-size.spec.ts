@@ -20,6 +20,7 @@ test('new intent carries its size into the list and edit can clear it', async ({
   await expect(form).toBeHidden()
   await expect(picked).toContainText('Index')
   await expect(picked.locator('[data-size]')).toHaveCount(0)
+  // once: the intent's id, at the address waited for above.
   const id = new URL(page.url()).pathname.split('/').pop()
   expect((await d.api.get(`/api/intents/${id}`)).intent.size).toBeNull()
 })

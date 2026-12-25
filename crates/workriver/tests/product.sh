@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Run from the workspace after building the page and the development binary.
-# The release file stays in its own target. Nothing here installs it.
+# The release file stays in its own target, removed at the end. Nothing here installs it. With a
+# path as argument, the file that passed every check is left there too, for what runs next.
 set -euo pipefail
+keep=${1:-}
 for tool in nm strings; do
     command -v "$tool" >/dev/null || { echo "product.sh requires $tool to inspect the release binary" >&2; exit 1; }
 done
@@ -47,3 +49,7 @@ export PRODUCT_NODE
 PRODUCT_NODE=$(node -p 'process.execPath')
 WORKRIVER_PRODUCT="$product" cargo test --locked -p workriver --test entry -- --ignored product:: --test-threads=1 | tee "$target/result"
 grep -Fq 'test result: ok. 12 passed;' "$target/result"
+if [[ -n $keep ]]; then
+    mkdir -p -- "$(dirname -- "$keep")"
+    cp -- "$product" "$keep"
+fi

@@ -152,6 +152,7 @@ for (const [what, by, begin, meanwhile] of [
     await meanwhile(page)
     turn = 8
     await again()
+    // once: what the line says while the button is held.
     const held = await line.locator('[data-says]').innerText()
     const sent = stopped()
     await (by === 'mouse' ? page.mouse.up() : page.keyboard.up('Space'))
@@ -192,6 +193,7 @@ for (const tabs of [0, 2, 3])
     })
     await page.mouse.up()
     await expect(line.locator('[data-says]')).toContainText('turn 9')
+    // once: what the page recorded at the release.
     const { reached, over } = await hit.evaluate(result => result)
     expect(over, 'the button is still under the pointer, covered or not').toBe(true)
     expect(reached).toBeDefined()
@@ -267,8 +269,10 @@ test('the message pressed is the message opened, though another is held by the r
   message = 'm8'
   await again()
   await page.mouse.up()
-  await expect.poll(() => new URL(page.url()).hash).not.toBe('')
-  expect(new URL(page.url()).hash).toBe('#m-m7')
+  let opened = ''
+  await expect.poll(() => (opened = new URL(page.url()).hash)).not.toBe('')
+  // once: the first message opened, which passed above.
+  expect(opened).toBe('#m-m7')
   await expect(link).toHaveAttribute('data-message-link', 'm8')
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
@@ -282,13 +286,16 @@ test('stop names its hint while something waits, and none otherwise', async ({ p
   await stop.focus()
   await expect(stop).toBeFocused()
   await page.evaluate(() => new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(ok))))
+  // once: two frames after the focus, there is still none.
   expect(await hint()).toBe('none')
   await line.locator('[data-pick]').focus()
   waiting = 1
   await again()
   await expect(line.locator('[data-waiting]')).toBeVisible()
   await stop.focus()
-  await expect.poll(hint).not.toBe('none')
-  expect(await hint()).not.toBe('missing')
+  let named = ''
+  await expect.poll(async () => (named = await hint())).not.toBe('none')
+  // once: the first it named, which passed above.
+  expect(named).not.toBe('missing')
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })

@@ -11,6 +11,7 @@ test('back_to_level_one_keeps_the_middle', async ({ page, d }) => {
   await page.getByRole('button', { name: 'All projects' }).click()
   await expect(page.locator('[data-level="one"]')).toBeVisible()
   await expect(middle).toContainText('Speed up the cache')
+  // once: with the first level drawn, the address has not changed.
   expect(page.url()).toBe(url)
   // Esc on the left column does the same.
   await page.locator('[data-level="one"] [data-project="lantern"] .row-main').click()

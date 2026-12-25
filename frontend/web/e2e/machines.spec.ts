@@ -40,8 +40,8 @@ fixedTest('an unowned read failure is shown with the leftovers', async ({ page, 
     const list = page.locator('[data-machine-processes]')
     await expect(list).toContainText(id)
     const note = 'This list is not complete: some of what was looked at could not be read.'
-    expect(await list.getByText(note).count()).toBe(1)
-    expect(await list.locator('[data-group="leftovers"]').getByText(note).count()).toBe(1)
+    await expect(list.getByText(note)).toHaveCount(1)
+    await expect(list.locator('[data-group="leftovers"]').getByText(note)).toHaveCount(1)
   } finally {
     await lock.release()
   }
@@ -212,8 +212,8 @@ test('W7: a machine added shows the id the page made; removed, asked once', asyn
   await dialog.getByRole('button', { name: 'Add' }).click()
   const made = page.locator('[data-made]')
   await expect(made).toBeVisible()
-  const id = (await made.getAttribute('data-made'))!
-  expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+  let id = ''
+  await expect.poll(async () => (id = (await made.getAttribute('data-made'))!)).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
   expect((await machines(d)).items.find(x => x.id === id)).toMatchObject({ name: 'far', state: 'active' })
   // Remove from its "⋯": asked once, then removed.
   const card = page.locator(`[data-machine-card="${id}"]`)
@@ -364,15 +364,19 @@ fixedTest('the open settings menu follows its machine card', async ({ page, d })
   })
   const start = await position()
   const follows = () => expect.poll(async () => (await position()).gap).toEqual(start.gap)
+  // The place that passed is the one the next step is held against.
+  const below = async (from: typeof start) => {
+    let at = from
+    await expect.poll(async () => (at = await position()).y).toBeGreaterThan(from.y)
+    return at
+  }
   load()
   await expect(page.locator('[data-load-chart]')).toBeVisible()
-  const loaded = await position()
-  expect(loaded.y).toBeGreaterThan(start.y)
+  const loaded = await below(start)
   await follows()
   processes()
   await expect(page.locator('[data-files] h3')).toContainText('in all')
-  const both = await position()
-  expect(both.y).toBeGreaterThan(loaded.y)
+  const both = await below(loaded)
   await follows()
   await page.setViewportSize({ width: 1280, height: 1800 })
   await expect.poll(async () => (await position()).x).toBeLessThan(both.x)

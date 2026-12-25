@@ -83,7 +83,7 @@ it('the footer says one kind of trouble in its own words, two kinds in one numbe
   const none = { signed_out_machines: 0, cut_off_machines: 0, troubled_machines: 0, unconnected_machines: 0 }
   const said = async (n: Partial<typeof none>, lang = 'en') => {
     await act(async () => void (await i18n.changeLanguage(lang)))
-    await act(async () => root.render(<Footer machinesOpen={false} openMachines={() => {}} openSettings={() => {}} counts={{ ...answers.projects, ...none, ...n }} />))
+    await act(async () => root.render(<TooltipProvider><Footer machinesOpen={false} openMachines={() => {}} openSettings={() => {}} counts={{ ...answers.projects, ...none, ...n }} /></TooltipProvider>))
     const el = host.querySelector('[data-trouble]')
     return el && [text(el), el.classList.contains('text-hold')]
   }

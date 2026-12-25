@@ -76,18 +76,20 @@ test('a sidecar that does not answer turns the hollow dot and words orange, a pl
   const check = async (id: string, words: string, ink: string) => {
     const line = page.locator(`[data-message="${id}"] [data-state="not_delivered"]`)
     await expect(line).toContainText(words)
-    const colours = await line.evaluate((el, ink) => {
-      const probe = document.createElement('span')
-      probe.style.color = `var(${ink})`
-      el.append(probe)
-      const expected = getComputedStyle(probe).color
-      probe.remove()
-      const dot = getComputedStyle(el.querySelector('.said-dot')!)
-      return { expected, words: getComputedStyle(el.querySelector('span:not([aria-hidden])')!).color, border: dot.borderTopColor, fill: dot.backgroundColor }
-    }, ink)
-    expect(colours.fill).toBe('rgba(0, 0, 0, 0)')
-    expect(colours.border).toBe(colours.expected)
-    expect(colours.words).toBe(colours.expected)
+    await expect(async () => {
+      const colours = await line.evaluate((el, ink) => {
+        const probe = document.createElement('span')
+        probe.style.color = `var(${ink})`
+        el.append(probe)
+        const expected = getComputedStyle(probe).color
+        probe.remove()
+        const dot = getComputedStyle(el.querySelector('.said-dot')!)
+        return { expected, words: getComputedStyle(el.querySelector('span:not([aria-hidden])')!).color, border: dot.borderTopColor, fill: dot.backgroundColor }
+      }, ink)
+      expect(colours.fill).toBe('rgba(0, 0, 0, 0)')
+      expect(colours.border).toBe(colours.expected)
+      expect(colours.words).toBe(colours.expected)
+    }).toPass()
   }
   await check(waiting, '2nd in line', '--ink-2')
   await check(lost, 'its sidecar does not answer', '--hold-ink')
@@ -108,6 +110,7 @@ test('a restart tells the user and keeps the instructions to the manager behind 
   await open(page, d, path)
   const message = (m: Message) => page.locator(`[data-conversation-list] [data-message="${m.id}"]`)
   for (const m of toUser) await expect(message(m)).toBeVisible()
+  // once: with the others drawn, it is not among them.
   expect(await message(instructions).count()).toBe(0)
   const toggle = page.getByRole('switch', { name: 'Show workriver messages to agents' })
   await expect(toggle).not.toBeChecked()
@@ -131,6 +134,7 @@ for (const role of ['manager', 'teamlead'])
     await page.locator('[data-recipient-chip]').click()
     const picker = page.locator('[data-picker]')
     await expect(picker.locator('[data-pick=""]')).toHaveText(`to the ${role}`)
+    // once: with the picker drawn, it is not in it.
     expect(await picker.locator(`[data-pick="${role}"]`).count()).toBe(0)
     if (role === 'teamlead') await expect(picker.locator('[data-pick="manager"]')).toBeVisible()
   })
@@ -146,6 +150,7 @@ test('W22_and_W25_a_post_shows_at_once_waits_its_turn_and_is_taken_back', async 
   await expect(page.locator('[data-back]')).toBeVisible()
   const held = row(page, 'keep this turn open')
   await expect(held.locator('[data-state="in_progress"]')).toBeVisible()
+  // once: the root's id, for the service.
   const root = (await held.getAttribute('data-message'))!
   await box(page).fill('first of two')
   await box(page).press('Enter')
@@ -213,6 +218,7 @@ test('the_users_own_message_sent_while_the_list_puts_itself_at_its_bottom_is_dra
   // Once the list has put itself in place with that row in it: the row whole in view, the view at
   // the bottom of a list longer than the view.
   await positioned(page, '[data-conversation-list]', at)
+  // once: the edges at one instant, the list at rest.
   const p = await placeOf(page, '[data-conversation-list]', at)
   expect(p.overflow).toBeGreaterThan(0)
   expect(p.above).toBeGreaterThanOrEqual(-0.5)
@@ -228,7 +234,7 @@ test('W32_files_go_with_their_message_and_open_without_running', async ({ page, 
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
   await page.locator('[data-attach]').setInputFiles([
     { name: 'dot.png', mimeType: 'image/png', buffer: png },
-    { name: 'page.html', mimeType: 'text/html', buffer: Buffer.from('<script>document.title="ran"</script>') },
+    { name: 'page.html', mimeType: 'text/html', buffer: Buffer.from('<script>top.ran = true</script>') },
   ])
   await expect(page.locator('[data-attached]')).toContainText('dot.png')
   // A post always has a text: the files alone are refused, and stay.
@@ -242,13 +248,14 @@ test('W32_files_go_with_their_message_and_open_without_running', async ({ page, 
   await expect(r.locator('[data-files] img')).toHaveAttribute('src', /^blob:/)
   // The HTML is shown as text in the viewer, never run.
   await r.locator('[data-files] button', { hasText: 'page.html' }).click()
-  await expect(page.locator('[data-viewer] pre')).toHaveText('<script>document.title="ran"</script>')
-  expect(await page.title()).not.toBe('ran')
+  await expect(page.locator('[data-viewer] pre')).toHaveText('<script>top.ran = true</script>')
   // "Download" gives the bytes under the file's name.
   const download = page.waitForEvent('download')
   await page.locator('[data-viewer]').getByRole('button', { name: 'Download' }).click()
   expect((await download).suggestedFilename()).toBe('page.html')
   await expect(page.locator('[data-viewer] iframe')).toHaveCount(0)
+  // once: what the script would have left for good, had it run at any time.
+  expect(await page.evaluate(() => 'ran' in window)).toBe(false)
   expect(opened).toEqual([])
 })
 
@@ -276,9 +283,12 @@ test("a_picture's_URL_opens_nothing_once_it_has_loaded", async ({ page, d }) => 
   }
   // The control: a blob of the same bytes and type that is still alive opens as an SVG document.
   const alive = await page.evaluate(s => URL.createObjectURL(new Blob([s], { type: 'image/svg+xml' })), svg)
+  // once: a tab of its own, opened, loaded and closed.
   expect(await tab(alive)).toBe('svg')
   // The picture's own URL was let go when it loaded: a tab at it opens nothing, and the picture stays.
+  // once: as above.
   expect(await tab((await img.getAttribute('src'))!)).not.toBe('svg')
+  // once: it is still there, its URL let go.
   expect(await img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(8)
 })
 
@@ -353,15 +363,16 @@ test.describe('a row taller than the list', () => {
     await expect(list).toHaveAttribute('data-end', '')
     // The reader turns the wheel up until the tall row's top edge is inside the list.
     await list.locator('[data-scroller]').hover()
+    let b = await boxes(list, tall!.id)
     await expect
       .poll(async () => {
-        const b = await boxes(list, tall!.id)
+        b = await boxes(list, tall!.id)
         if (b && b.t.y >= b.l.y && b.t.y < b.l.y + b.l.height) return true
         await page.mouse.wheel(0, -300)
         return false
       }, { intervals: [100] })
       .toBe(true)
-    const b = await boxes(list, tall!.id)
+    // once: the two boxes that passed above.
     expect(b!.t.height).toBeGreaterThan(4 * b!.l.height)
     // The tall one has been on screen by its top: the place is read past it. (Whether a row
     // below it was ever whole on screen depends on how the wheel passed it: W24's test above.)
@@ -380,6 +391,7 @@ test('a new channel post opens its thread and Esc goes back', async ({ page, d }
   await expect(page.locator('[data-back]')).toBeVisible()
   const root = row(page, 'a root for a thread')
   await expect(root).not.toHaveAttribute('data-message', /^draft:/)
+  // once: the root's id, for the service.
   const id = (await root.getAttribute('data-message'))!
   // The written root opens its own thread, without a second click.
   await expect(page).toHaveURL(new RegExp(`thread=${id}`))
@@ -440,8 +452,9 @@ test('a service of another build stops the page: what is on screen and the draft
   const flow = page.locator('[data-flow]')
   await expect(flow).toBeVisible()
   await box(page).fill('a draft the stop keeps')
-  const rows = await page.locator('[data-conversation-list] [data-message]').count()
-  expect(rows).toBeGreaterThan(0)
+  const rows = page.locator('[data-conversation-list] [data-message]')
+  let shown = 0
+  await expect.poll(async () => (shown = await rows.count())).toBeGreaterThan(0)
   // From here the service names another build on every answer.
   const other = (u: URL) => u.pathname === '/api' || u.pathname.startsWith('/api/')
   await page.route(other, async r => {
@@ -464,7 +477,8 @@ test('a service of another build stops the page: what is on screen and the draft
   await expect(line).toContainText('workriver was updated: reload this page')
   // Stopped: what was shown stays, the draft too; another view's read sends nothing.
   await expect(box(page)).toHaveValue('a draft the stop keeps')
-  expect(await page.locator('[data-conversation-list] [data-message]').count()).toBe(rows)
+  // once: stopped, nothing of it has gone; not that it comes back.
+  expect(await rows.count()).toBe(shown)
   const before = sent.length
   // Code reads on mount. Leave it again so its effect has run, even though a stopped read never settles.
   await tabs.nth(1).click()
@@ -492,7 +506,7 @@ test('sending clears the unknown id hint together with the box', async ({ page, 
   const withoutHint = await bottom()
   await box(page).fill('look at i99999')
   await expect(page.locator('[data-unresolved="i99999"]')).toBeVisible()
-  expect(await bottom()).toBeLessThan(withoutHint)
+  await expect.poll(bottom).toBeLessThan(withoutHint)
 
   // Read the first change with an empty box, before a later render can clear the hint.
   const sent = await list.evaluateHandle(el => {
@@ -508,6 +522,7 @@ test('sending clears the unknown id hint together with the box', async ({ page, 
     return { first }
   })
   await box(page).press('Enter')
+  // once: what the page recorded as the box was cleared.
   expect(await sent.evaluate(s => s.first)).toEqual({ hint: false, bottom: withoutHint })
   await expect(row(page, 'look at i99999')).toBeVisible()
 })

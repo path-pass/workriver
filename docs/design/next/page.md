@@ -257,17 +257,24 @@ are listed (decision 101).
   is not built.
 - **The footer, on both levels** (the user's input on the mock, 2026-12-02: «这块太丑了»):
   one compact row under a hairline, aligned with the rows above (the same 8 px inset and
-  row height), two buttons, each an icon with its label:
-  - **"机器"** (the correction to decision 101): it opens the machines in the middle. When
-    something is wrong it says what, in words, in orange (`--hold`, the colour of "cannot
-    be reached" everywhere, section 2): "机器 · 1 台断线", "机器 · 1 台登录过期", "机器 · 2 台有问题"
+  row height), two buttons:
+  - **"机器"**, an icon with its label (the correction to decision 101): it opens the machines
+    in the middle. When something is wrong it says what, in words, in orange (`--hold`, the
+    colour of "cannot be reached" everywhere, section 2): "机器 · 1 台断线", "机器 · 1 台登录过期", "机器 · 2 台有问题"
     when the kinds differ (each machine counted once); when nothing is wrong, the label alone,
     or, quietly and in the ink of the label, "机器 · 1 台还没连上": a machine never connected is no
     trouble and is said only when there is none. No unexplained dot. It
     carries no needs-you number: a machine cut off and a sign-in expired belong to no
     project, and are said by these words and by their rows in "needs you" (7.2).
     A cut is counted here at once; "needs you" waits its two minutes and for work (7.2).
-  - **"设置"** (theme, language, sound), at the row's right end.
+    The row has one height and its buttons one place, whatever it says and in whatever font:
+    "机器" has all the room left of "设置", so that no edge moves when a trouble comes or goes,
+    and a press on it holds when the words under it go. The number is never cut; the words
+    after it are, with "…", and at the narrowest the icon gives way too. Hover or focus shows
+    the whole, and a screen reader has it whole.
+  - **"设置"** (theme, language, sound), at the row's right end: its icon alone, always, so
+    that the words beside it have the room; its name on hover and on focus, and for a screen
+    reader.
   Picked (the machines open in the middle), "机器" is drawn as a picked row is.
 
 **Level two: one project's intents.** The user, 2026-12-02: «project和intent不要放在同一层级».

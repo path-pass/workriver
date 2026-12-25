@@ -19,6 +19,8 @@
 #   ec2.sh WORK status                 what the manifest holds, and which step may run next
 #   ec2.sh WORK destroy                delete what the manifest names, checking the tag first
 #   ec2.sh WORK verify                 check that each recorded thing is gone
+#   ec2.sh WORK inventory              read only: what there is of the run's names and tag, with
+#                                      ids, tags, times and creation events (accept-ec2.md section 5.1)
 #
 # WORK: the manager's scratch folder for this one run (missing or empty before `bundle`). It
 # holds the manifest (WORK/manifest: each thing recorded as it is made), each step's record
@@ -94,7 +96,7 @@ nap() { sleep "${EC2_NAP:-$1}"; }
 die() { echo "ec2: $*" >&2; exit 2; }
 
 WORK=${1:?the run\'s scratch folder}
-verb=${2:?bundle, create, put, run, fetch, collect, open, status, destroy or verify}
+verb=${2:?bundle, create, put, run, fetch, collect, open, status, destroy, verify or inventory}
 M=$WORK/manifest
 
 # --- the manifest: key=value lines, appended as things are made; the last value counts -------
@@ -130,7 +132,7 @@ gone() {
 must() { call "$@" || die "aws $1 $2: ${ERR:0:300}"; }
 
 # The role carries no managed policy (accept-ec2.md 2.5), read in one place: `load`, which every
-# subcommand that reads a manifest passes through; destroy and verify alone skip it. One there (a
+# subcommand that reads a manifest passes through; destroy, verify and inventory alone skip it. One there (a
 # role of the shape before 2.5, resumed) is a refusal, never detached here: destroy removes it
 # with the role. A failed read is the same refusal, whatever AWS answered (a refusal included).
 # A run that has not made its role yet has nothing to read: create makes it with none.
@@ -154,13 +156,16 @@ the_account() {
 
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
-# --- the tag: wr-accept=RUN on every thing made; checked before each deletion ----------------
+# --- the tag: wr-accept=RUN.CREATION on every thing made; checked before each deletion --------
+# CREATION is 128 bits made for this one create and kept in the manifest: it is in every name and
+# in the tag, so a run number met twice in a day names other things. (A manifest from before it
+# has RUN alone: it can be looked at, and neither gone on with nor destroyed from.)
 TAGK=wr-accept
-tagged_role() { call iam list-role-tags --role-name "$1" --query "Tags[?Key=='$TAGK'].Value" --output text && [ "$OUT" = "$RUN" ]; }
-tagged_profile() { call iam list-instance-profile-tags --instance-profile-name "$1" --query "Tags[?Key=='$TAGK'].Value" --output text && [ "$OUT" = "$RUN" ]; }
-tagged_instance() { call ec2 describe-instances --instance-ids "$1" --query "Reservations[0].Instances[0].Tags[?Key=='$TAGK'].Value | [0]" --output text && [ "$OUT" = "$RUN" ]; }
-tagged_group() { call ec2 describe-security-groups --group-ids "$1" --query "SecurityGroups[0].Tags[?Key=='$TAGK'].Value | [0]" --output text && [ "$OUT" = "$RUN" ]; }
-tagged_bucket() { call s3api get-bucket-tagging --bucket "$1" --expected-bucket-owner "$ACCOUNT" --query "TagSet[?Key=='$TAGK'].Value" --output text && [ "$OUT" = "$RUN" ]; }
+tagged_role() { call iam list-role-tags --role-name "$1" --query "Tags[?Key=='$TAGK'].Value" --output text && [ "$OUT" = "$TAG" ]; }
+tagged_profile() { call iam list-instance-profile-tags --instance-profile-name "$1" --query "Tags[?Key=='$TAGK'].Value" --output text && [ "$OUT" = "$TAG" ]; }
+tagged_instance() { call ec2 describe-instances --instance-ids "$1" --query "Reservations[0].Instances[0].Tags[?Key=='$TAGK'].Value | [0]" --output text && [ "$OUT" = "$TAG" ]; }
+tagged_group() { call ec2 describe-security-groups --group-ids "$1" --query "SecurityGroups[0].Tags[?Key=='$TAGK'].Value | [0]" --output text && [ "$OUT" = "$TAG" ]; }
+tagged_bucket() { call s3api get-bucket-tagging --bucket "$1" --expected-bucket-owner "$ACCOUNT" --query "TagSet[?Key=='$TAGK'].Value" --output text && [ "$OUT" = "$TAG" ]; }
 
 # --- SSM: one command, polled to a terminal status with a deadline -----------------------------
 # send STEP SECONDS LINE... : the lines run as root under sh; STATUS, CODE, and the output in
@@ -200,10 +205,11 @@ send() {
 
 load() {
   [ -f "$M" ] || die "no manifest in $WORK: create first"
-  RUN=$(m run) NAME=$(m name) BUCKET=$(m bucket) ID=$(m instance)
+  RUN=$(m run) NAME=$(m name) BUCKET=$(m bucket) ID=$(m instance) CREATION=$(m creation)
+  TAG=$RUN${CREATION:+.$CREATION}
   if [ "$(m browser)" = 1 ]; then BUILD_ENV+=" PLAYWRIGHT_BROWSERS_PATH=/home/wrbuild/pw-browsers"; fi
   the_account
-  case "$verb" in destroy|verify) ;; *) no_managed ;; esac
+  case "$verb" in destroy|verify|inventory) ;; *) no_managed ;; esac
 }
 
 # --- bundle ------------------------------------------------------------------------------------
@@ -263,29 +269,50 @@ do_create() {
   else
     mkdir -p "$WORK"
     the_account
-    local run; run=$(date -u +%Y%m%d)-$(python3 -I -c 'import secrets; print(secrets.token_hex(3))')
+    local run creation=${ACCEPT_CREATION:-}
+    run=$(date -u +%Y%m%d)-$(python3 -I -c 'import secrets; print(secrets.token_hex(3))')
+    [ -n "$creation" ] || creation=$(python3 -I -c 'import secrets; print(secrets.token_hex(16))')
+    [[ "$creation" =~ ^[0-9a-f]{32}$ ]] || die "ACCEPT_CREATION: 32 hex digits, made for this create alone"
     { echo "# wr-accept manifest: what this run made, recorded as it was made"
-      echo "account=$ACCOUNT"; echo "region=$AWS_REGION"; echo "run=$run"; echo "mode=$mode"
-      echo "name=wr-accept-$run"; echo "bucket=wr-accept-$run"; echo "bundle_sha=$sha"
+      echo "account=$ACCOUNT"; echo "region=$AWS_REGION"; echo "run=$run"; echo "creation=$creation"; echo "mode=$mode"
+      # 58 characters: a bucket may have 63, a role 64.
+      echo "name=wr-accept-$run-$creation"; echo "bucket=wr-accept-$run-$creation"; echo "bundle_sha=$sha"
       if [ "$mode" = build ]; then echo "type=$type"; echo "minutes=$LIFETIME_MIN"; echo "page=$page"; echo "browser=$browser"; fi
     } > "$M"
   fi
   load
-  local tag="Key=$TAGK,Value=$RUN"
+  [ -n "$CREATION" ] || die "this manifest has no creation mark: not gone on with; look with: $0 $WORK inventory"
+  local tag="Key=$TAGK,Value=$TAG"
 
-  # The bucket: only one this run made (none of the name before it), tagged, private.
+  # The bucket, the first thing made: only one this run made (none of the name before it), tagged,
+  # private. What the manifest says of it tells who owns the names: `bucket.refused` (it was there
+  # before: another's), `bucket.asked` alone (asked for, no answer kept: unknown), `bucket.made`.
   if [ -z "$(m bucket.made)" ]; then
-    if call s3api head-bucket --bucket "$BUCKET"; then die "a bucket $BUCKET exists already: not this run's"; fi
+    if call s3api head-bucket --bucket "$BUCKET"; then
+      [ -n "$(m bucket.asked)" ] || rec bucket.refused exists
+      die "a bucket $BUCKET exists already: not known to be this run's"
+    fi
     grep -q -e "Not Found" -e "(404)" <<<"$ERR" || die "the bucket name is taken or unreadable: ${ERR:0:200}"
-    must s3api create-bucket --bucket "$BUCKET"
+    rec bucket.asked 1
+    if ! call s3api create-bucket --bucket "$BUCKET"; then
+      case "$ERR" in *BucketAlreadyExists*|*BucketAlreadyOwnedByYou*) rec bucket.refused exists ;; esac
+      die "aws s3api create-bucket: ${ERR:0:300}"
+    fi
     rec bucket.made 1
   fi
   if [ -z "$(m bucket.tagged)" ]; then
+    # us-east-1 answers "created" for a bucket the account has already. The name is this creation's
+    # alone; one that carries another tag all the same is not taken.
+    if call s3api get-bucket-tagging --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT" --query "TagSet[?Key=='$TAGK'].Value" --output text; then
+      [ "$OUT" = "$TAG" ] || die "the bucket $BUCKET carries another tag: not used"
+    else
+      grep -q NoSuchTagSet <<<"$ERR" || die "the bucket's tags cannot be read: ${ERR:0:200}"
+    fi
     must s3api put-bucket-tagging --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT" --tagging "TagSet=[{$tag}]"
     rec bucket.tagged 1
   fi
   # On a resume too: nothing existing is used before its tag is read again.
-  tagged_bucket "$BUCKET" || die "the bucket $BUCKET does not carry $TAGK=$RUN: not used"
+  tagged_bucket "$BUCKET" || die "the bucket $BUCKET does not carry $TAGK=$TAG: not used"
   must s3api put-public-access-block --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT" --public-access-block-configuration \
     BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
   if [ "$mode" != build ] && [ -z "$(m bundle.put)" ]; then
@@ -345,7 +372,7 @@ print(json.dumps({"Version": "2012-10-17", "Statement": {"codex": codex, "claude
     must iam create-role --role-name "$NAME" --assume-role-policy-document "$trust" --tags "$tag"
     rec role.made 1
   fi
-  tagged_role "$NAME" || die "the role $NAME does not carry $TAGK=$RUN: not used"
+  tagged_role "$NAME" || die "the role $NAME does not carry $TAGK=$TAG: not used"
   must iam put-role-policy --role-name "$NAME" --policy-name "$NAME" --policy-document "$policy"
   rec role.policy 1
   if [ -z "$(m profile.made)" ]; then
@@ -354,7 +381,7 @@ print(json.dumps({"Version": "2012-10-17", "Statement": {"codex": codex, "claude
     must iam create-instance-profile --instance-profile-name "$NAME" --tags "$tag"
     rec profile.made 1
   fi
-  tagged_profile "$NAME" || die "the instance profile $NAME does not carry $TAGK=$RUN: not used"
+  tagged_profile "$NAME" || die "the instance profile $NAME does not carry $TAGK=$TAG: not used"
   if [ -z "$(m profile.role)" ]; then
     must iam add-role-to-instance-profile --instance-profile-name "$NAME" --role-name "$NAME"
     rec profile.role 1
@@ -371,7 +398,7 @@ print(json.dumps({"Version": "2012-10-17", "Statement": {"codex": codex, "claude
       --tag-specifications "ResourceType=security-group,Tags=[{$tag}]" --query GroupId --output text
     rec sg "$OUT"
   fi
-  tagged_group "$(m sg)" || die "the group $(m sg) does not carry $TAGK=$RUN: not used"
+  tagged_group "$(m sg)" || die "the group $(m sg) does not carry $TAGK=$TAG: not used"
 
   # The instance: the run's client token (a lost answer is recovered by the same call), its own
   # end after LIFETIME_MIN (shutdown, then terminate), IMDSv2 only.
@@ -392,7 +419,7 @@ print(json.dumps({"Version": "2012-10-17", "Statement": {"codex": codex, "claude
     TYPE=$(m type) ami=$(m ami)
     ud=$(printf '#!/bin/bash\nshutdown -h +%s\n' "$LIFETIME_MIN")
     while :; do
-      if call ec2 run-instances --client-token "$RUN" --image-id "$ami" --instance-type "$TYPE" \
+      if call ec2 run-instances --client-token "$TAG" --image-id "$ami" --instance-type "$TYPE" \
           --iam-instance-profile "Name=$NAME" --security-group-ids "$(m sg)" \
           --metadata-options HttpTokens=required,HttpPutResponseHopLimit=1,HttpEndpoint=enabled \
           --block-device-mappings '[{"DeviceName":"/dev/sda1","Ebs":{"VolumeSize":'"$disk"',"VolumeType":"gp3","Encrypted":true,"DeleteOnTermination":true}}]' \
@@ -412,7 +439,7 @@ print(json.dumps({"Version": "2012-10-17", "Statement": {"codex": codex, "claude
   while :; do
     if call ec2 describe-instances --instance-ids "$ID" --output text \
         --query "Reservations[0].Instances[0].[State.Name, BlockDeviceMappings[0].Ebs.VolumeId, NetworkInterfaces[0].NetworkInterfaceId, LaunchTime, Tags[?Key=='$TAGK'].Value | [0]]"; then
-      [ "$(cut -f5 <<<"$OUT")" = "$RUN" ] || die "the instance does not carry $TAGK=$RUN: not used"
+      [ "$(cut -f5 <<<"$OUT")" = "$TAG" ] || die "the instance does not carry $TAGK=$TAG: not used"
       [ "$(cut -f1 <<<"$OUT")" = running ] && break
     elif [[ "$ERR" != *"(InvalidInstanceID.NotFound)"* ]]; then
       die "describe-instances: ${ERR:0:300}"
@@ -493,7 +520,7 @@ apt-get install -y -qq --no-install-recommends libasound2t64 libatk-bridge2.0-0t
   fi
   send build-setup 1200 'set -e; export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq build-essential curl python3-boto3 iptables xz-utils openssl pkg-config libssl-dev zlib1g-dev >/dev/null'"$packages"'
+apt-get install -y -qq build-essential curl python3-boto3 iptables xz-utils openssl pkg-config libssl-dev sqlite3 zlib1g-dev >/dev/null'"$packages"'
 # Ubuntu 24.04 ships Git 2.43. The code reader needs --no-lazy-fetch (2.45).
 curl -fsS https://www.kernel.org/pub/software/scm/git/git-2.55.1.tar.xz -o /opt/git.tar.xz
 echo "7bc345dba23c9089fa71bcf4e793d13d204fdc99b96abc118b3a29c18159eb16  /opt/git.tar.xz" | sha256sum -c -
@@ -890,19 +917,25 @@ retry_until() {  # retry_until SECONDS WHAT aws-args...: until done or gone
 }
 
 live_instances() {
-  must ec2 describe-instances --filters "Name=tag:$TAGK,Values=$RUN" \
+  must ec2 describe-instances --filters "Name=tag:$TAGK,Values=$TAG" \
     Name=instance-state-name,Values=pending,running,stopping,stopped,shutting-down \
     --query 'Reservations[].Instances[].InstanceId' --output text
 }
 
 do_destroy() {
   load
+  # A run number alone may be another run's too.
+  [ -n "$CREATION" ] || die "this manifest has no creation mark: whose the things of its name are cannot be told: nothing touched; look with: $0 $WORK inventory"
+  # The bucket is made first: without it nothing of these names is known to be this run's.
+  if [ -z "$(m bucket.made)" ]; then
+    die "this run has no bucket on record as made ($( [ -n "$(m bucket.refused)" ] && echo "the name was another's" || echo "whose it is, is unknown")): nothing touched; look with: $0 $WORK inventory"
+  fi
   # First, before anything that can stop it: the role's inline policy, the grant the short-term
   # key inherits. Removing it is what ends the key's use (the key itself lives up to 12 hours).
   if tagged_role "$NAME"; then
     call iam delete-role-policy --role-name "$NAME" --policy-name "$NAME" || gone || die "delete-role-policy: ${ERR:0:300}"
     say "the role's policy removed: the bearer can do nothing more"
-  elif ! gone; then die "the role $NAME does not carry $TAGK=$RUN: not touched"; fi
+  elif ! gone; then die "the role $NAME does not carry $TAGK=$TAG: not touched"; fi
   local s
   for s in $STEPS; do
     if [ -f "$WORK/steps/$s.rec" ] && [ -n "$(sr "$s" archive)" ] && [ "$(sr "$s" collected)" != yes ]; then
@@ -929,14 +962,23 @@ do_destroy() {
       done
       say "instance terminated"
     elif gone; then say "instance gone already"
-    else die "the instance does not carry $TAGK=$RUN: not touched"; fi
+    else die "the instance does not carry $TAGK=$TAG: not touched"; fi
   done
   set +f
   local sg; sg=$(m sg)
+  # Made, and its answer lost before it was kept: the one group with this creation's tag.
+  if [ -z "$sg" ]; then
+    must ec2 describe-security-groups --filters "Name=tag:$TAGK,Values=$TAG" --query 'SecurityGroups[].GroupId' --output text
+    case "$OUT" in
+      "") ;;
+      *[[:space:]]*) die "more than one group carries $TAGK=$TAG: not touched" ;;
+      *) sg=$OUT; rec sg "$sg"; say "the group $sg carries this creation's tag: written back" ;;
+    esac
+  fi
   if [ -n "$sg" ]; then
     if tagged_group "$sg"; then retry_until 600 "delete the group" ec2 delete-security-group --group-id "$sg"; say "group deleted"
     elif gone; then say "group gone already"
-    else die "the group does not carry $TAGK=$RUN: not touched"; fi
+    else die "the group does not carry $TAGK=$TAG: not touched"; fi
   fi
   # The profile, the role and the bucket by their names, which the manifest holds from its first
   # line, whatever create recorded of them.
@@ -945,7 +987,7 @@ do_destroy() {
     call iam delete-instance-profile --instance-profile-name "$NAME" || gone || die "delete-instance-profile: ${ERR:0:300}"
     say "instance profile deleted"
   elif gone; then say "no instance profile $NAME"
-  else die "the instance profile $NAME does not carry $TAGK=$RUN: not touched"; fi
+  else die "the instance profile $NAME does not carry $TAGK=$TAG: not touched"; fi
   if tagged_role "$NAME"; then
     call iam delete-role-policy --role-name "$NAME" --policy-name "$NAME" || gone || die "delete-role-policy: ${ERR:0:300}"
     # The one place a managed policy is detached (a role of the shape before accept-ec2.md 2.5):
@@ -954,13 +996,13 @@ do_destroy() {
     retry_until 120 "delete the role" iam delete-role --role-name "$NAME"
     say "role deleted"
   elif gone; then say "no role $NAME"
-  else die "the role $NAME does not carry $TAGK=$RUN: not touched"; fi
+  else die "the role $NAME does not carry $TAGK=$TAG: not touched"; fi
   if tagged_bucket "$BUCKET"; then
     empty_bucket
     retry_until 120 "delete the bucket" s3api delete-bucket --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT"
     say "bucket deleted"
   elif gone; then say "no bucket $BUCKET"
-  else die "the bucket $BUCKET does not carry $TAGK=$RUN: not touched"; fi
+  else die "the bucket $BUCKET does not carry $TAGK=$TAG: not touched"; fi
   rec destroyed "$(date -u +%FT%TZ)"
   say "destroyed; next: $0 $WORK verify"
 }
@@ -1012,9 +1054,9 @@ do_verify() {
   elif grep -q -e "Not Found" -e "(404)" <<<"$ERR"; then check ok bucket
   else check "${ERR:0:80}" bucket; fi
   set -f
-  for k in "ec2 describe-volumes --filters Name=tag:$TAGK,Values=$RUN --query Volumes[].VolumeId" \
-           "ec2 describe-network-interfaces --filters Name=tag:$TAGK,Values=$RUN --query NetworkInterfaces[].NetworkInterfaceId" \
-           "ec2 describe-security-groups --filters Name=tag:$TAGK,Values=$RUN --query SecurityGroups[].GroupId"; do
+  for k in "ec2 describe-volumes --filters Name=tag:$TAGK,Values=$TAG --query Volumes[].VolumeId" \
+           "ec2 describe-network-interfaces --filters Name=tag:$TAGK,Values=$TAG --query NetworkInterfaces[].NetworkInterfaceId" \
+           "ec2 describe-security-groups --filters Name=tag:$TAGK,Values=$TAG --query SecurityGroups[].GroupId"; do
     # shellcheck disable=SC2086
     must $k --output text
     [ -z "$OUT" ] && check ok "anything tagged ($(cut -d' ' -f2 <<<"$k"))" || check "tagged: $OUT" "$(cut -d' ' -f2 <<<"$k")"
@@ -1030,6 +1072,44 @@ do_verify() {
   fi
 }
 
+# --- inventory ---------------------------------------------------------------------------------
+# For the manager, when destroy or verify stops: what there is, changed by nothing. Whatever
+# cannot be read is said, and then the exit is not 0.
+do_inventory() {
+  load
+  local bad=0 none="(none)"
+  see() {  # see WHAT aws-args...
+    local what=$1 got e; shift
+    e=$(mktemp "${TMPDIR:-/tmp}/ec2.XXXXXX")
+    if got=$(aws "$@" --output text 2>"$e"); then :
+    else
+      ERR=$(cat "$e") got=""
+      gone || [[ "$ERR" == *NoSuchTagSet* ]] || { got="COULD NOT BE READ: $(head -c 200 <<<"$ERR" | tr '\n' ' ')"; bad=1; }
+    fi
+    rm -f "$e"
+    if [ -z "$got" ] || [ "$got" = None ]; then got=$none; fi
+    say "$what: $(tr '\n\t' '; ' <<<"$got")"
+  }
+  say "run $RUN, account $ACCOUNT, region $AWS_REGION; what is this creation's carries $TAGK=$TAG"
+  say "on record: $(grep -E '^(bucket|role|profile)\.|^(sg|instance|volume|eni|launched)=' "$M" | tr '\n' ' ')"
+  see "bucket $BUCKET, made" s3api list-buckets --query "Buckets[?Name=='$BUCKET'].CreationDate"
+  see "bucket $BUCKET, tags" s3api get-bucket-tagging --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT" --query 'TagSet[].[Key, Value]'
+  see "role $NAME, id and time" iam get-role --role-name "$NAME" --query 'Role.[RoleId, CreateDate]'
+  see "role $NAME, tags" iam list-role-tags --role-name "$NAME" --query 'Tags[].[Key, Value]'
+  see "profile $NAME, id and time" iam get-instance-profile --instance-profile-name "$NAME" --query 'InstanceProfile.[InstanceProfileId, CreateDate]'
+  see "profile $NAME, tags" iam list-instance-profile-tags --instance-profile-name "$NAME" --query 'Tags[].[Key, Value]'
+  local f q="[GroupId, GroupName, Tags[?Key=='$TAGK'].Value | [0]]"
+  for f in "Name=group-name,Values=$NAME" "Name=tag:$TAGK,Values=$TAG"; do
+    see "groups by ${f%%,*}" ec2 describe-security-groups --filters "$f" --query "SecurityGroups[].$q"
+  done
+  see "instances by the tag" ec2 describe-instances --filters "Name=tag:$TAGK,Values=$TAG" --query 'Reservations[].Instances[].[InstanceId, State.Name, LaunchTime]'
+  see "volumes by the tag" ec2 describe-volumes --filters "Name=tag:$TAGK,Values=$TAG" --query 'Volumes[].VolumeId'
+  see "network interfaces by the tag" ec2 describe-network-interfaces --filters "Name=tag:$TAGK,Values=$TAG" --query 'NetworkInterfaces[].NetworkInterfaceId'
+  see "events of $NAME (they come up to 15 min late)" cloudtrail lookup-events --lookup-attributes "AttributeKey=ResourceName,AttributeValue=$NAME" \
+    --query 'Events[].[EventTime, EventName, Username, EventId]'
+  [ "$bad" = 0 ] || die "the inventory is not complete"
+}
+
 case "$verb" in
   bundle) do_bundle "${3:-}" ;;
   create) do_create "${3:-}" ;;
@@ -1041,5 +1121,6 @@ case "$verb" in
   open) do_open "${3:-}" ;;
   destroy) do_destroy ;;
   verify) do_verify ;;
+  inventory) do_inventory ;;
   *) die "no verb $verb" ;;
 esac

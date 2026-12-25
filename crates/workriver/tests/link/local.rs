@@ -108,7 +108,8 @@ pub fn machine_service(args: &[String]) -> i32 {
     // actual spawn fail so it is the Start report that settles the launch.
     let program = if args[2] == "Start" { root.join("absent") } else { std::env::current_exe().unwrap() };
     let command = vec![program.into_os_string(), "--host".into(), "--link-host".into()];
-    let machine = workriver::machine::Machine::open_with(&data, args[1].parse().unwrap(), command).unwrap();
+    let open = || workriver::machine::Machine::open_with(&data, args[1].parse().unwrap(), command).unwrap();
+    let machine = if args[2] == "joining" { joining::open(&root, open) } else { open() };
     // Check before a replacement can take the same lock. A dying sidecar
     // can still appear to be running after the kernel freed its lock.
     for agent in &args[3..] {
@@ -190,6 +191,7 @@ pub fn machine_service(args: &[String]) -> i32 {
         })),
         ..Default::default()
     });
+    if args[2] == "joining" { rt.gate(joining::gates(&root)); }
     if matches!(args[2].as_str(), "Start" | "End" | "Sweep") {
         let end = args[2] == "End";
         let record = output::observe(root.clone());

@@ -201,16 +201,25 @@ test('W14: abandon an intent', async ({ page, d }) => {
 test('W15: supersede an intent', async ({ page, d }) => {
   await enter(page, d, 'harbor')
   await pick(page, 'i13')
-  const before = new URL(page.url()).pathname.split('/').pop()!
+  const before = new URL(page.url()).pathname
+  const old = before.split('/').pop()!
   await act(page, 'i13', 'Supersede…')
   const dialog = page.getByRole('dialog', { name: 'Supersede i13' })
   await dialog.getByLabel('Title').fill('Speed up the cache, done right')
   await dialog.getByLabel('Goal').fill('The export, as the last attempt should have been.')
+  const answered = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(`/api/intents/${old}/supersede`))
   await dialog.getByRole('button', { name: 'Supersede' }).click()
-  // The new intent takes the place and the name of the one it supersedes; its address is new.
-  await expect(page.locator('[data-level="two"] .picked')).toContainText('Speed up the cache, done right')
-  expect(new URL(page.url()).pathname).not.toContain(before)
-  await expect(page.locator('[data-level="two"] [data-intent]').filter({ hasText: /Speed up the cache$/ })).toHaveCount(0)
+  const { id } = ((await (await answered).json()) as { intent: { id: string } }).intent
+  expect(id).toBeTruthy()
+  expect(id).not.toBe(old)
+  // The new intent takes the place and the name of the one it supersedes; its address is new. All
+  // at one time: picked, at its own address in the same project, and the old one's row gone.
+  const intents = page.locator('[data-level="two"] [data-intent]')
+  await expect(async () => {
+    expect(await page.locator('[data-level="two"] .picked').allTextContents()).toEqual([expect.stringContaining('Speed up the cache, done right')])
+    expect(new URL(page.url()).pathname).toBe(before.replace(old, id))
+    expect(await intents.filter({ hasText: /Speed up the cache$/ }).count()).toBe(0)
+  }).toPass()
 })
 
 test('W16: split an intent', async ({ page, d }) => {

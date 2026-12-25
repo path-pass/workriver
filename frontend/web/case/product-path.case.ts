@@ -1,6 +1,8 @@
 // The product-path case (docs/design/next/product-path.md 4), step by step: the numbers, the
 // words and the limits are the document's. The user acts by a control's role and visible name.
 // A failed step ends the case, and its name in the report has its number.
+// Not in `pnpm e2e`: that suite runs on the development daemon, this case on the release build,
+// which has to be made first. It takes seconds and calls no model (the harness is a script).
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test as base, expect, type BrowserContext, type Locator, type Page } from '@playwright/test'
@@ -111,6 +113,18 @@ test('the product path', async ({ page, beside, c }) => {
   /** A line under the agents' "closed" fold. */
   const closed = middle.locator('[data-closed]').getByRole('listitem')
   const message = (text: string) => right.locator('[data-message]').filter({ hasText: text })
+  /**
+   * What workriver writes to an agent is in the channel, and hidden until the user asks for it.
+   * Read with the switch on, then hidden again: every other step sees the page as it is by default.
+   */
+  const toAgent = async (text: string) => {
+    const shown = right.getByRole('switch', { name: 'Show workriver messages to agents' })
+    await expect(shown).not.toBeChecked()
+    await shown.click()
+    await expect(message(text)).toBeVisible()
+    await shown.click()
+    await expect(message(text)).toHaveCount(0)
+  }
   const choose = async (within: Locator, field: string, option: string) => {
     await within.getByRole('combobox', { name: field }).click()
     await page.getByRole('option', { name: option, exact: true }).click()
@@ -270,7 +284,7 @@ test('the product path', async ({ page, beside, c }) => {
     await watch(agents, 'Agents')
     c.release('teamlead')
     await says('i1 Second line S', 'Under way', 'case-host')
-    await expect(message('This intent is delegated to you.')).toBeVisible()
+    await toAgent('This intent is delegated to you.')
   })
 
   await step(11, 'the line, its tasks and a worker', TURN, async () => {
@@ -362,7 +376,7 @@ test('the product path', async ({ page, beside, c }) => {
     await view('Agents')
     await middle.getByRole('button', { name: /^closed/ }).click()
     await expect(closed.filter({ hasText: 'teamlead' }).filter({ hasNotText: 'w-impl' })).toContainText('closed by workriver')
-    await expect(message('The team is closed: the intent can be done.')).toBeVisible()
+    await toAgent('The team is closed: the intent can be done.')
   })
 
   await step(20, 'the intent is done, the user told', TURN, async () => {

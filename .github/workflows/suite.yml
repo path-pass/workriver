@@ -114,10 +114,10 @@ jobs:
           retention-days: 14
 
   e2e:
-    runs-on: ubuntu-latest
+    # The release of the tests' image (.github/e2e/Dockerfile): the daemon built here runs in it.
+    # Change the two together.
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
-    env:
-      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.local/pw-browsers
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -137,30 +137,49 @@ jobs:
           touch crates/workriver/src/http/shell.rs
           cargo build --locked -p workriver --features dev --bin workriver-next
       - name: Check the isolated release and restart its machine service
-        run: bash crates/workriver/tests/product.sh
-      # The browsers, with the system libraries they need. (perl and sqlite3, which the specs
-      # run, are in the image.)
-      - name: Install the browsers
+        run: bash crates/workriver/tests/product.sh .local/product/workriver
+      # The browsers, fonts and tools of the page's tests: the same image as a run on a
+      # developer's machine, so that a text is as wide there as here.
+      - id: image
+        name: Build the tests' image
+        run: .github/e2e/image.sh workriver-e2e
+      # The whole path of the product, on the release build product.sh has just checked
+      # (docs/design/next/product-path.md). A failure here does not keep the page's tests from
+      # their result.
+      - id: case
+        name: playwright test, the product path on the release build (chromium, webkit)
         working-directory: frontend/web
-        run: pnpm exec playwright install --with-deps chromium-headless-shell webkit
-      - id: e2e
-        name: playwright test (chromium, webkit)
-        working-directory: frontend/web
-        timeout-minutes: 40
-        env:
-          WORKRIVER_E2E_TMP: ${{ runner.temp }}/e2e-tmp
+        timeout-minutes: 25
         run: |
           mkdir -p ../../logs
-          ulimit -n 65536
-          pnpm exec playwright test --reporter=line 2>&1 | tee ../../logs/e2e.log
+          docker run --rm --init --network none --shm-size=1g --ulimit nofile=65536:65536 \
+            --user "$(id -u)" -e HOME=/home/pwuser -e CI \
+            -e WORKRIVER_PRODUCT="$GITHUB_WORKSPACE/.local/product/workriver" \
+            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$PWD" workriver-e2e \
+            node_modules/.bin/playwright test -c case/case.config.ts 2>&1 | tee ../../logs/case.log
+      - id: e2e
+        name: playwright test (chromium, webkit)
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
+        working-directory: frontend/web
+        timeout-minutes: 40
+        run: |
+          mkdir -p ../../logs
+          docker run --rm --init --network none --shm-size=1g --ulimit nofile=65536:65536 \
+            --user "$(id -u)" -e HOME=/home/pwuser -e CI -e WORKRIVER_E2E_TMP=/tmp/e2e \
+            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$PWD" workriver-e2e \
+            node_modules/.bin/playwright test --reporter=line 2>&1 | tee ../../logs/e2e.log
       - name: Summary
         if: ${{ !cancelled() }}
         run: |
           set +e
           {
-            echo "e2e: ${{ steps.e2e.outcome }}"
-            # Playwright's closing block: the totals, each failed and flaky test by name.
-            [ -f logs/e2e.log ] && sed -E 's/\x1b\[[0-9;]*m//g' logs/e2e.log | awk '/^  [0-9]+ (failed|flaky|interrupted|skipped|did not run|passed)/ {f = 1} f'
+            echo "case: ${{ steps.case.outcome }}; e2e: ${{ steps.e2e.outcome }}"
+            # Playwright's closing block of each: the totals, each failed and flaky test by name.
+            for run in case e2e; do
+              [ -f logs/$run.log ] || continue
+              echo "$run:"
+              sed -E 's/\x1b\[[0-9;]*m//g' logs/$run.log | awk '/^  [0-9]+ (failed|flaky|interrupted|skipped|did not run|passed)/ {f = 1} f'
+            done
           } > logs/summary.txt
           cat logs/summary.txt
           { echo '```'; cat logs/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
@@ -174,5 +193,6 @@ jobs:
           path: |
             logs/
             .local/e2e-results/
+            .local/case-results/
           retention-days: 14
           if-no-files-found: ignore

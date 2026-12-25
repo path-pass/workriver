@@ -1,80 +1,17 @@
 // What the user sees of a second machine in each of its states (page.md 4, 5.3, 6.2, 7.2, 9),
 // in three pages left open, one per language: two real machine services, the data service's
 // clock held by the test, the page's minute brought by the test. Nothing waits two minutes.
-import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import type { BrowserContext, Locator, Page } from '@playwright/test'
 import type { Agent, IntentLine, Machines, Needs } from '../src/next/api/wire'
-import { BINARY, endAgents, endChild, project, signIn, type Daemon } from './daemon'
+import { endChild, project, signIn, type Daemon } from './daemon'
 import { expect, fixedTest, stopManagers } from './fixtures'
+import { Clock, Second } from './second'
 
 const ID = '0c9d1f5e-3b7a-4c11-9a52-6e0f7b1d2a34'
 const TWO_MINUTES = 120_000
 const LANGS = ['en', 'zh-CN', 'ja'] as const
 type Lang = (typeof LANGS)[number]
 type Words = Record<Lang, string | RegExp>
-
-/** The second machine: its own directory and home, the first one's harnesses. */
-class Second {
-  child: ChildProcess | null = null
-  readonly data: string
-  readonly d: Daemon
-  constructor(d: Daemon, name = 'mini') {
-    this.d = d
-    this.data = join(d.dir, name)
-    for (const dir of [this.data, `${this.data}-home`]) mkdirSync(dir, { mode: 0o700 })
-    writeFileSync(join(this.data, 'workriver.json'), JSON.stringify({ machine_id: ID, machine_name: name, socket: join(d.data, 'api.sock'), page_port: 0 }), { mode: 0o600 })
-  }
-  start() {
-    this.child = spawn(BINARY, ['machine', '--data', this.data, '--port', '0'], {
-      env: { HOME: `${this.data}-home`, PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, SHELL: '/bin/sh' },
-      stdio: 'ignore',
-    })
-  }
-  async connect() {
-    this.start()
-    await this.is(true)
-  }
-  /** Killed, as when its power goes: also while it is held still. */
-  async cut() {
-    const gone = new Promise(ok => this.child!.once('exit', ok))
-    this.child!.kill('SIGKILL')
-    await gone
-    // On record, not only unbound: the link is gone a moment before the time is written.
-    await expect.poll(async () => { const m = await this.row(); return !m.connected && m.heard_at_ms !== null && m.heard_at_ms !== undefined }).toBe(true)
-  }
-  is = (connected: boolean) => expect.poll(async () => (await this.row()).connected).toBe(connected)
-  row = async () => (await this.d.api.get<Machines>('/api/machines')).items.find(m => m.id === ID)!
-  async end() {
-    await endChild(this.child)
-    await endAgents(this.data)
-  }
-}
-
-/** The data service's clock, held; the pages' own goes with it. */
-class Clock {
-  private readonly from = Date.now()
-  at = this.from
-  readonly d: Daemon
-  readonly pages: Page[]
-  constructor(d: Daemon, pages: Page[]) {
-    this.d = d
-    this.pages = pages
-  }
-  /** Returns once the service has taken it. */
-  async pass(ms: number) {
-    this.at += ms
-    const file = join(this.d.data, 'clock')
-    writeFileSync(`${file}.new`, String(this.at))
-    renameSync(`${file}.new`, file)
-    await expect.poll(() => existsSync(file)).toBe(false)
-  }
-  /** The pages' minute comes, at the service's time. */
-  async minute() {
-    for (const p of this.pages) await p.evaluate(ms => (window as unknown as { minute(ms: number): void }).minute(ms), this.at - this.from)
-  }
-}
 
 /** Run in the page before it loads: its language, what it copied, and its one timer of shown
  *  times (lib/clock.ts), which alone waits for the next whole minute of the time just read. */
@@ -134,15 +71,17 @@ const card = (p: Page) => p.locator(`[data-machine-card="${ID}"]`)
 const footer = (p: Page) => p.locator('[data-trouble]')
 /** In the orange of its ground: the dark left column's, or the light middle's. */
 const orange = async (l: Locator, name: 'text-hold' | 'text-hold-ink') => {
-  const [is, hold] = await l.evaluate((el, name) => {
-    const probe = el.ownerDocument.createElement('i')
-    probe.className = name
-    el.parentElement!.append(probe)
-    const both = [getComputedStyle(el).color, getComputedStyle(probe).color]
-    probe.remove()
-    return both
-  }, name)
-  expect(is).toBe(hold)
+  await expect(async () => {
+    const [is, hold] = await l.evaluate((el, name) => {
+      const probe = el.ownerDocument.createElement('i')
+      probe.className = name
+      el.parentElement!.append(probe)
+      const both = [getComputedStyle(el).color, getComputedStyle(probe).color]
+      probe.remove()
+      return both
+    }, name)
+    expect(is).toBe(hold)
+  }).toPass()
 }
 
 async function visibility(page: Page, state: 'hidden' | 'visible') {
@@ -166,7 +105,7 @@ const test = fixedTest.extend<{ mini: Second }>({
     },
   },
   mini: async ({ keep, d }, use) => {
-    await use(await keep(async () => new Second(d), m => m.end()))
+    await use(await keep(async () => new Second(d, ID), m => m.end()))
   },
 })
 
@@ -181,7 +120,7 @@ test('machine_states: added, connected, refused beside connected', async ({ cont
     await card(p).locator('[aria-haspopup]').first().click()
     const copy = p.getByRole('dialog').getByRole('button').first()
     await copy.click()
-    expect(await p.evaluate(() => (window as unknown as { copied: string[] }).copied)).toEqual([JSON.stringify({ machine_id: ID, socket })])
+    await expect.poll(() => p.evaluate(() => (window as unknown as { copied: string[] }).copied)).toEqual([JSON.stringify({ machine_id: ID, socket })])
     await p.keyboard.press('Escape')
   }
 
@@ -194,7 +133,7 @@ test('machine_states: added, connected, refused beside connected', async ({ cont
   }
 
   // Another start joins under the same id: refused, said beside "connected", which stays.
-  const other = new Second(d, 'other')
+  const other = new Second(d, ID, 'other')
   other.start()
   try {
     await each(pages, card, { en: /Last connection refused at .+ · this machine is connected from another start/, 'zh-CN': /上次连接被拒于 .+ · 这台机器已有另一次启动连着/, ja: /接続の最終拒否日時 / })
@@ -240,12 +179,8 @@ test('machine_states: cut off with work waiting, told after two minutes, back, r
   const time = (lang: Lang) => new Intl.DateTimeFormat(lang, { timeStyle: 'short' }).format(cut)
   const since: Words = { en: `cut off since ${time('en')}`, 'zh-CN': `从 ${time('zh-CN')} 起断线`, ja: `${time('ja')} から切断中` }
 
-  // Said at once, wherever the machine is: the footer, the intent's row, the title line.
+  // Said at once, wherever the machine is: the footer (how it is cut: footer.spec.ts), the intent's row, the title line.
   await each(pages, footer, { en: '1 cut off', 'zh-CN': '1 台断线', ja: '1 台が切断中' })
-  for (const p of pages) {
-    // Whole, on the footer's one line.
-    expect(await footer(p).evaluate(el => ({ cut: el.scrollWidth > el.clientWidth, lines: Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)) }))).toEqual({ cut: false, lines: 1 })
-  }
   await each(pages, p => p.locator('main [data-cut-off]'), since)
   for (const p of pages) {
     await orange(p.locator('main [data-cut-off]'), 'text-hold-ink')

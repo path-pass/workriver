@@ -165,6 +165,7 @@ test('old_fragment_never_signs_in', async ({ page, d }) => {
       window.addEventListener('hashchange', () => resolve(), { once: true })
       location.hash = next
     }), hash)
+    // once: the page has heard of it, and leaves it.
     expect(new URL(page.url()).hash).toBe(hash)
   }
   expect(sent).toEqual([])
@@ -188,12 +189,13 @@ test('sign out ends the session at the daemon and in this browser, then shows th
   await page.getByRole('button', { name: 'Settings' }).click()
   // The old token is kept by the test only to ask the daemon about it; it is never printed.
   await page.evaluate(() => ((window as unknown as { kept: string | null }).kept = localStorage.getItem('workriver.session')))
+  // once: the token kept just above.
   const kept = await page.evaluate(() => (window as unknown as { kept: string | null }).kept)
   await page.getByRole('dialog').getByRole('button', { name: 'Sign out' }).click()
   // A concurrent read can also send the browser to sign-in. Check where it arrived.
   await expect(page).toHaveURL(`${d.origin}/sign-in`)
   await expect(page.getByLabel('Account name')).toBeVisible()
-  expect(await page.evaluate(() => localStorage.getItem('workriver.session'))).toBeNull()
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('workriver.session') === null)).toBe(true)
   const status = (await fetch(`${d.origin}/api/projects`, { headers: { authorization: `Bearer ${kept}` } })).status
   expect(status).toBe(401)
 })
@@ -204,6 +206,7 @@ test('native_submit_sends_nothing', async ({ page, d }) => {
   await page.getByLabel('Password', { exact: true }).fill('synthetic example')
   const sent: string[] = []
   page.on('request', r => { if (r.isNavigationRequest() || r.url().includes('/api/')) sent.push(r.method()) })
+  // once: what the act itself gave.
   const rule = await page.evaluate(() => new Promise<string>(resolve => {
     document.addEventListener('securitypolicyviolation', e => resolve(e.violatedDirective), { once: true })
     document.querySelector('form')!.submit()
@@ -329,13 +332,15 @@ async function pickedColours(page: import('@playwright/test').Page) {
 }
 
 async function expectInk(page: import('@playwright/test').Page, count: number) {
-  const all = await pickedColours(page)
-  expect(all.map(c => c.what)).toHaveLength(count)
-  for (const c of all) {
-    expect(c.ink).not.toBe(c.you)
-    expect(c.color, `${c.what}: its text is the ink`).toBe(c.ink)
-    expect(c.marks, `${c.what}: no mark of it is violet`).not.toContain(c.you)
-  }
+  await expect(async () => {
+    const all = await pickedColours(page)
+    expect(all.map(c => c.what)).toHaveLength(count)
+    for (const c of all) {
+      expect(c.ink).not.toBe(c.you)
+      expect(c.color, `${c.what}: its text is the ink`).toBe(c.ink)
+      expect(c.marks, `${c.what}: no mark of it is violet`).not.toContain(c.you)
+    }
+  }).toPass()
 }
 
 test('every switch draws its picked choice in ink, never violet: wide', async ({ page, d }) => {
