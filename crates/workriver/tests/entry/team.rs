@@ -282,6 +282,8 @@ fn task_input() {
     too_large(&deliver);
     std::fs::write(&path,vec![b'"';(1 << 20) + 1]).unwrap();
     too_large(&deliver);
+    // The findings' file is not what is sent: only what is read of it is measured.
+    std::fs::write(&path,findings(&[("P1",&"\"".repeat(1 << 19))])).unwrap();
     too_large(&["task","deliver",t,"--text","n","--findings",path.to_str().unwrap()]);
     for args in [&["task","note",t][..], &["task","note",t,"--file","-","--text","hi"],
         &["task","show","short"], &["task","list",t,"--state","other"]] {
@@ -337,7 +339,7 @@ fn a_task_of_each_kind_from_the_command_line() {
     call(&["task","deliver",&t,"--text","ran them","--reviewed",&on,"--findings",&findings_file(&fx,&[("P2","it fails twice")])],0);
     let text = call(&["task","show",&t],0);
     assert!(text.contains(&format!("\nTests ran on commit: \"{on}\"")) && !text.contains("Reviewed commit"),"{text}");
-    assert!(text.contains("\nStarted: ") && text.contains("\nDelivered: ") && text.contains(" P2 open"),"{text}");
+    assert!(text.contains("\nStarted: ") && text.contains("\nDelivered: ") && text.contains(" P2-1 open"),"{text}");
 }
 
 #[test]
