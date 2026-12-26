@@ -8,6 +8,7 @@ import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import type { Agent } from '../api/wire'
 import { LineActs } from './acts'
+import type { Act } from './line'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -38,14 +39,15 @@ afterEach(() => {
 })
 
 /** No write of the line. */
-const none = { busy: false, error: null, onStop: () => {}, onStartAgain: () => {} }
+const none = { waiting: 0, busy: false, onStop: () => {}, onStartAgain: () => {}, onClosing: () => {}, onProcesses: () => {} }
 const button = (text: string) => [...document.querySelectorAll('button')].find(b => b.textContent === text)!
 
 describe('close asks once, about the start it was opened on', () => {
   it('submits the id and start number taken when the dialog opened, though the line moved on to the next start', async () => {
-    act(() => root.render(<LineActs agent={agent(4)} {...none} acts={['close']} onPick={() => {}} />))
+    act(() => root.render(<TooltipProvider><LineActs agent={agent(4)} {...none} acts={['close']} /></TooltipProvider>))
     act(() => host.querySelector<HTMLButtonElement>('[data-act="close"]')!.click())
-    act(() => root.render(<LineActs agent={agent(5)} {...none} acts={['close']} onPick={() => {}} />))
+    act(() => root.render(<TooltipProvider><LineActs agent={agent(5)} {...none} acts={['close']} /></TooltipProvider>))
+    expect(document.querySelector('[role="dialog"] [data-start]')!.textContent).toBe('start 4')
     await act(async () => button('Close it').click())
     expect(sent.close).toEqual([['a1', { generation: 4 }]])
   })
@@ -54,7 +56,7 @@ describe('close asks once, about the start it was opened on', () => {
 describe('the stop button', () => {
   it('is one element with and without its hint, so a press begun on it ends on it', () => {
     const draw = (waiting: number) =>
-      act(() => root.render(<TooltipProvider><LineActs agent={{ ...agent(4), waits: { held: null, waiting } } as Agent} {...none} acts={['stop', 'close']} onPick={() => {}} /></TooltipProvider>))
+      act(() => root.render(<TooltipProvider><LineActs agent={agent(4)} {...none} waiting={waiting} acts={['stop', 'close']} /></TooltipProvider>))
     draw(1)
     const stop = host.querySelector('[data-act="stop"]')
     draw(0)
@@ -65,7 +67,7 @@ describe('the stop button', () => {
 
   it('names its hint only while there is one', () => {
     const draw = (waiting: number) =>
-      act(() => root.render(<TooltipProvider><LineActs agent={{ ...agent(4), waits: { held: null, waiting } } as Agent} {...none} acts={['stop']} onPick={() => {}} /></TooltipProvider>))
+      act(() => root.render(<TooltipProvider><LineActs agent={agent(4)} {...none} waiting={waiting} acts={['stop']} /></TooltipProvider>))
     const stop = () => host.querySelector<HTMLButtonElement>('[data-act="stop"]')!
     const hint = () => stop().getAttribute('aria-describedby')
     draw(0)
@@ -81,5 +83,30 @@ describe('the stop button', () => {
     act(() => stop().blur())
     draw(1)
     expect(hint()).toBeNull()
+  })
+})
+
+describe("each act's place", () => {
+  const place = (name: string) => host.querySelector<HTMLElement>(`[data-place="${name}"]`)!
+  const draw = (...acts: Act[]) => act(() => root.render(<TooltipProvider><LineActs agent={agent(4)} {...none} acts={acts} /></TooltipProvider>))
+  const drawn = () => [...host.querySelectorAll('[data-place]')].filter(e => !e.classList.contains('invisible')).map(e => e.getAttribute('data-place'))
+
+  it('all four are laid out in one order whatever the state offers; one not offered is not drawn', () => {
+    const order = ['close', 'stop', 'startAgain', 'endProcesses']
+    draw('stop', 'close')
+    expect([...host.querySelectorAll('[data-place]')].map(e => e.getAttribute('data-place'))).toEqual(order)
+    expect(drawn()).toEqual(['close', 'stop'])
+    draw('startAgain')
+    expect([...host.querySelectorAll('[data-place]')].map(e => e.getAttribute('data-place'))).toEqual(order)
+    expect(drawn()).toEqual(['startAgain'])
+  })
+
+  it('an act that has the focus stays drawn, no longer offered, until the focus leaves', () => {
+    draw('stop', 'close')
+    act(() => place('stop').focus())
+    draw('close')
+    expect(drawn()).toEqual(['close', 'stop'])
+    act(() => place('stop').blur())
+    expect(drawn()).toEqual(['close'])
   })
 })

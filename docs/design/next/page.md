@@ -639,11 +639,11 @@ so its output stays open.
 
 | # | Situation | The line says | Colour | Actions for the user |
 |---|---|---|---|---|
-| 1 | A close accepted that cannot complete: the sidecar does not answer (no binding for 45 s while its lock is held) | "closing: it cannot complete: its sidecar does not answer" | orange | "end its processes" (below) |
-| 2 | A close accepted that cannot complete: the sidecar is gone and its harness still runs | "closing: it cannot complete: its harness process is still running" | orange | "end its processes" (below) |
-| 3 | A close accepted that cannot complete: `starting` past the launch deadline, and its machine cannot end the sidecar ([services.md](services.md) 6.2) | "closing: it cannot complete: it did not come up" | orange | "end its processes" (below) |
+| 1 | A close accepted that cannot complete: the sidecar does not answer (no binding for 45 s while its lock is held) | "closing: it cannot complete: its sidecar does not answer" | orange | "end processes" (below) |
+| 2 | A close accepted that cannot complete: the sidecar is gone and its harness still runs | "closing: it cannot complete: its harness process is still running" | orange | "end processes" (below) |
+| 3 | A close accepted that cannot complete: `starting` past the launch deadline, and its machine cannot end the sidecar ([services.md](services.md) 6.2) | "closing: it cannot complete: it did not come up" | orange | "end processes" (below) |
 | 4 | A close written (the fence) that has not taken effect: its delivery `waiting` or `begun`, also while the row already says `closed` | "closing…", with the close's state (section 9); while `starting`: "closing…: it closes as soon as it has started" | amber | none |
-| 5 | `closed`, and its close's outcome lists processes still running | "closed; N processes are still running", with the list (the rule for those with no marker, below) | orange | For a manager or a teamlead, "start again" under the same conditions as in row 6. For all roles, "end these processes" (below) |
+| 5 | `closed`, and its close's outcome lists processes still running | "closed; N processes are still running", with the list (the rule for those with no marker, below) | orange | For a manager or a teamlead, "start again" under the same conditions as in row 6. For all roles, "end processes" (below) |
 | 6 | `closed` | "closed by you / by its teamlead / by workriver". **With start number 0** (a role's row never started, [data.md](data.md) 6.1) the line says no state: nobody closed it, and the 0 beside it says that it never started (decision 186: no word and no state of its own for that) | neutral | a manager: "start again" (W6, the project open). A teamlead: "start again" (W13) **only while its team is neither `finished` nor `stopped`** (permissions.md W13; the same condition as row 11). A worker: none, and nobody else can either: "it stays closed" |
 | 7 | `starting` | "starting" | amber | close |
 | 8 | `lost`, no binding for 45 s while its lock is held | "its sidecar does not answer" | orange | close |
@@ -665,17 +665,54 @@ agent whose sidecar had a binding is `lost`, every other keeps its state). Under
 a start with leftovers of the start before adds "N processes of its previous run are
 still running", counted from the recorded outcome of the sweep before that start
 (`alive` and `unverifiable`), never from a scan; the live list is read when the agent's
-output view opens, and "end these processes" is offered there (below). "Start again" on
+output view opens, and they are ended there (below). "Start again" on
 rows 6 and 11 is refused for a project or an intent whose machine is removed: the line shows
 the way out in the button's place (section 10). An agent closed by the removal says "its
 machine was removed" (row 6).
 
+**The list holds still** (the user, 2026-12-25; the rule is section 10's). Every line has the
+same four rows of one text line each, whatever its state (113 px at the default width; where the
+acts take two lines, they do on every line):
+
+1. Its mark, name, role, start number; "copy id" on hover.
+2. The state's words, in their colour, cut with "…"; "+N" at the right end counts the facts the
+   next row leaves out.
+3. What to know, from the left:
+   - **How the user's last act on the line ended**, when it did not do what was asked: "not done"
+     (orange: refused, or a stop or close that ended without effect), or "turn 7 ended" (ink: the
+     turn to stop had ended by itself, which is no failure). It goes with the next act. Then
+     "may be stuck". Neither is ever cut or counted in "+N".
+   - One more fact, cut, in this order: why the act was not done; a stop or close not delivered
+     because the agent cannot be reached; held at an unconfirmed message; the machine cut off;
+     the harness cannot be used; its file is older; leftovers; another stop or close; the note;
+     blind.
+   - In its own place at the right end, "3 waiting".
+4. The acts, each always in its place: close, stop turn, start again, end processes. One not
+   offered is not drawn and takes no focus and no click; its place stays empty.
+
+What is cut is whole in the hint of the name (hover and focus) and in **the state block** at the
+head of the agent's output: a row for the link to the message it is held at, then the facts in
+three lines that scroll by themselves and take the focus (Escape gives it back to the name). The
+link keeps the message it was drawn with; "redraw" beside it takes the new one. "Copy details" of
+a refusal has its place in that row.
+
+One quiet live region says, with the agent's name, a "not done" with its reason, a "turn 7 ended"
+and a "may be stuck" when they appear; and for the agent whose output is open its whole text when
+a fact changes, not when only a counted time moves on.
+
+The two groups, live and closed, **keep their agents and order while the view is open**, each
+agent with its state as it is now: one that closes stays among the live, one that starts waits
+behind "list changed (2): redraw", at the right end of a row over the lines that is always there.
+Its number counts the agents that would come, go or change group; with another order alone it has
+none. "closed (6)" counts the lines drawn.
+
 **What waits for the agent, under any row** ([delivery.md](delivery.md); read with the
-agent, section 14.1). Quiet lines under the state, each shown only when it holds:
+agent, section 14.1). Facts of the line's third row and of the state block (below), each
+shown only when it holds:
 
 | Holds | The line says |
 |---|---|
-| A message of this agent is `begun` and its evidence has not come: the model's first output after it ([delivery.md](delivery.md) section 5; no time ends it). The time is counted from when `begun` was recorded | "held at an unconfirmed message for 6 min; 3 wait behind it", the message a link: a fact, shown from the first second in ordinary ink (decision 137). **Past 30 s unconfirmed, an orange "may be stuck" beside it, pointing to stop and close** (decision 149): a hint, nothing is done by itself. **It is shown only on the agent's line**; the user's message shows "in progress · N min" and does not turn orange (the user, 2026-12-13: «保持现在这样», asked again because no answer of the user's was found for the note of 2026-12-10 that placed it). 30 s is the manager's estimate, measured again when N2.4 has the real Codex, with how long the model's first output takes ([delivery.md](delivery.md) section 10). The user's close ends it; a stop of that turn waits ("not delivered", waiting) until the harness names the turn, and is then carried out (decision 137) |
+| A message of this agent is `begun` and its evidence has not come: the model's first output after it ([delivery.md](delivery.md) section 5; no time ends it). The time is counted from when `begun` was recorded | "held at an unconfirmed message for 6 min", the link to the message in the state block: a fact, shown from the first second in ordinary ink (decision 137). **Past 30 s unconfirmed, an orange "may be stuck" before it, whole "may be stuck: stop its turn or close it"** (decision 149): a hint, nothing is done by itself. **It is shown only on the agent's line**; the user's message shows "in progress · N min" and does not turn orange (the user, 2026-12-13: «保持现在这样», asked again because no answer of the user's was found for the note of 2026-12-10 that placed it). 30 s is the manager's estimate, measured again when N2.4 has the real Codex, with how long the model's first output takes ([delivery.md](delivery.md) section 10). The user's close ends it; a stop of that turn waits ("not delivered", waiting) until the harness names the turn, and is then carried out (decision 137) |
 | Deliveries wait for it | "3 waiting", which opens the waiting list (below) |
 
 **The waiting list** (the user, 2026-12-02: «行»), at the top of the agent's output view, folded to its
@@ -707,7 +744,7 @@ the message's own place are how it shows.
   «按你的»): "只停这一轮；等着的消息会接着给它" is not a fixed text beside the button; it is the
   button's hint on hover and on keyboard focus, and **only while something waits for that
   agent** (its waiting list is not empty, 5.3). With nothing waiting the button has no
-  hint.
+  hint, but the one that says why it is not available (10).
 - **Close** asks once. For a stopped manager now assigned elsewhere, say the processes
   stay on the original machine and can be ended from that machine's card. W2a warns
   of this before the move, including the choice to close first. The user's close
@@ -721,20 +758,18 @@ the message's own place are how it shows.
   T17: a worker is resumed only when it is `stopped` with no close accepted.)
 - **End its processes** (decision 95, W30). **One rule: a process workriver can name has
   an end button, wherever it is listed.** An agent's processes are listed, and so have the
-  button, in three places on its line: rows 1 to 3 ("end its processes"), row 5 ("end these
-  processes"), and its previous run's leftovers under any row ("end these processes", in
-  the output view where the live list is read). The machine's leftovers (6.2) follow the
+  button: rows 1 to 3 and row 5 ("end processes" on the line, which opens the output), and its
+  previous run's leftovers under any row (in the output view, where the live list is read). The machine's leftovers (6.2) follow the
   same rule. The button lists the processes the read found (pid, started, command, how
   tied) and asks once; it is a sweep of the list it was opened on. After it on rows 1 to
   3, the agent is `closed` and stays so; row 6 applies. **As built (P5)**: the button on the
-  line, and the leftovers' sentence, open the agent's output, where the list is read and
-  "end these N" asks once with it; each process then says its word from the sweep's receipt.
+  line opens the agent's output, where the list is read and "end these N" asks once with it; each process then says its word from the sweep's receipt.
 - **Every process listed can be ended**: the read lists only what workriver can name, by
   its marker or by the record its maker wrote (`found: record`, the harness a sidecar that
   is gone left: rows 2 and 9), and the service ends both alike (sidecar.md 6.4); the page
   does not decide again which it can end. A process without a readable marker and no record
   (sidecar.md 6.1 step 7) is not listed. The button counts them all ("end these 2").
-- **A stop's and a close's state**: they are deliveries (decision 106). The line shows the
+- **A stop's and a close's state**: they are deliveries (decision 106). The line, or its state block, shows the
   user's own stop or close that has not ended, and the last that ended, each with its
   words (section 9; read with the agent, section 14.1). No "take back" for them (decision
   111). One that did not get through is also told by a notice that @s the user (section
@@ -744,7 +779,7 @@ the message's own place are how it shows.
 
 **The output** (R13), beside the list, for the agent picked:
 
-- At its top, above the record and drawn by the page: the agent's task (its chip) or "no task" (the manager's decision E: a blind worker's one task whatever its state; else the intent's task whose agent it is, `doing`; else "no task"), then its processes, then the waiting list folded to its count (above).
+- At its top, above the record and drawn by the page: the state block (above), the agent's task (its chip) or "no task" (the manager's decision E: a blind worker's one task whatever its state; else the intent's task whose agent it is, `doing`; else "no task"), then its processes, then the waiting list folded to its count (above).
   The processes come before the waiting list so their buttons stay in place when the waiting
   row appears or goes away (the user, 2026-12-20). The page reads the processes (pid, started,
   command, how found) from the agent's machine when the view opens and by "read again" (never
@@ -946,6 +981,18 @@ Reached from "machines" at the bottom of the left column. The whole middle's wid
   connection and command order error separately with their times and reasons
   (machines.md 3.3). Translate by code with parameters. Show an unknown reason
   as text with its code. Only the user gets these details and the socket path.
+  **A card's height does not depend on what is read** (the user, 2026-12-25). Its head is the name
+  and one line, cut: the newest refusal in orange, else the connection's words; "+N" counts the
+  rest, which the name's hint and the open card's first part say whole. A refusal that appears
+  is said by a quiet live region with the machine's name. The open card is a region of one height
+  (420 px, at most 60 % of the window) that scrolls inside. In it, from the top: what is said of
+  the machine, whole, in three lines that scroll; the load, in a room of one height; the
+  harnesses, one line each, long cells cut and whole on hover and focus; the processes; the
+  output files. "Try again" and "read again" have their places in the head rows. The cards and
+  the harnesses are those of the opening: one added or removed elsewhere waits behind "list
+  changed: redraw", and a removed harness has no "remove" any more; the user's own add or remove
+  is drawn once it has succeeded and is read, a refusal is said where it was asked. An open card
+  whose machine is removed elsewhere keeps the room of its load.
   One card is open, the others folded. Keep "add harness" (W33) and "remove"
   (W7, except on the always-on machine). **Remove** asks once, saying what happens (services.md 6.5): its agents are marked closed and
   pending starts fail; processes may keep running there; what was not sent and work not pushed
@@ -974,11 +1021,17 @@ Reached from "machines" at the bottom of the left column. The whole middle's wid
     ([two-way]); CPU and memory over the hour the service keeps as two lines, swap and
     each filesystem's free space as text, no threshold and no colour of level (the manager's
     answer for P7);
-  - **processes** (R19), read when the card opens and by "read again", never polled, in
+  - **processes** (R19), read when the card opens, when its connection comes or goes and by "read
+    again", never polled. While a reading runs or after it failed the rows stay and nothing can be
+    picked or ended. A reading that comes by itself confirms each row by the process's identity
+    (pid and start, never the pid alone): its pick holds again; one that is gone keeps its row,
+    marked "gone", and is picked no more; new ones, one that is of another group now (its start was
+    stopped), another order or another note wait behind
+    "list changed (2): redraw". "Read again" draws the list anew. They are in
     two groups: agents' processes (by agent, by its name, which the read's answer carries)
     and leftovers (whose marker names an agent that is not there, a start its row has left,
     or a start stopped or closed); select one or all, "end" (W30, asked once with the list,
-    under whose each process is), then each "ended", "still running" or
+    under whose each process is), each process on one line, then each "ended", "still running" or
     "could not be checked: not signalled". The amber note and the lines of what could
     not be read go under the agent they concern, even with no process listed (the user,
     2026-12-21). Its instance directory, harness record or a marker of this data directory
@@ -994,7 +1047,7 @@ Reached from "machines" at the bottom of the left column. The whole middle's wid
     `-wal`), the total the service gives, a warning when that total is above 10 GiB
     (sidecar.md).
 - **Load, processes and output files are read from that machine** ([services.md](services.md)
-  6.4). A cut replaces the old readings with `machine.cut_off`; a machine that never
+  6.4). A cut replaces the load with `machine.cut_off` and says it over the processes, whose rows stay; a machine that never
   connected answers `machine.not_connected`. A read that failed
   says `machine.read_failed`, or `machine.read_too_large` when the reply was too large to send. Only a successful read can show an empty list.
   A change of connection reads the open card again.
@@ -1559,15 +1612,52 @@ Every user row of [permissions.md](permissions.md) and every input of
 [inputs.md](inputs.md). "States": the words of section 9 apply (an input: a delivery's
 seven, a receipt's three), or the answer comes back at once and a refusal shows in place.
 
-**What the user is acting on holds still.** A menu "⋯" (an intent's, a to-do's, a machine's,
-a file's: `ui/ActionMenu`) keeps the items it opened with until it closes, whatever is read
-meanwhile; its place follows its button. One thing of an item is live: it is disabled while a
-write is on its way. While any press that began on a button of an agent's
-line is down, that line alone stays as it was drawn at the first of them: the agent as read, the
-clock's words, every button and link, a write's own answer. A press ends with its own release or
-cancel; a context menu or another window ends them all. A click acts on what the line shows when
-it comes. So the act pressed is the act done, on the target the user saw; one no longer allowed is
-sent all the same and refused in place.
+**What the user can press changes its place only when the user acts** (the user, 2026-12-25). So
+a row has one height in every state; each act has its own place, empty while it is not offered
+(`app/Placed.tsx`); a list keeps its rows and their order while it is open, one that left settled
+in its place, one that came or changed its group behind a control the user presses
+(`lib/kept.ts`); what comes late has its room from the start, and what goes leaves its room until
+the user acts: above a control always, below it as far as the user has scrolled, or the browser
+would move the rows to fill it. It holds for the agents (5.3), the machines (6.2), "needs you" (7.2)
+and the connection's strip (11). The left column, the to-dos, the merges, the settings, the
+recipients' menu, go to, the title line, the line key and an agent's waiting list follow it
+later; the conversation, an agent's output and the flow each need a design of their own.
+`e2e/still.spec.ts` holds it: a new place is a new row there.
+
+**What a press does** (`lib/press.ts`), on an act of an agent's line and every other placed act:
+
+- It records its target (the agent, its start and turn) when it begins: the primary button going
+  down on the act, or Space or Enter. The act keeps its button while it is pressed or has the
+  focus, also when it is no longer offered.
+- Each pointer and each key has a press of its own, from its start to its click. Only the click
+  that ends that press does the act, once, on that target. A click that names its pointer ends
+  that pointer's press and no other. A release elsewhere, a cancel, a context menu, the window or
+  the button losing the focus, a release that no click follows within a second: nothing is done;
+  nor by a pointer's click that ends no press on record.
+- A press that begins while the act is not offered (its button is there for the focus alone), or
+  while its write is on its way, does nothing, whatever has changed by its release.
+- There for the focus alone it looks unavailable, not on its way: struck through, its border
+  dashed. Its hint says why ("Not available now: what it acts on has changed.") in place of the one
+  it had, and opens by itself when the keyboard brought the focus. Tab and Shift+Tab leave it.
+- An activation with no press before it (a screen reader, a voice command) says that it is no
+  pointer's, whatever it counts, and takes what is shown then, if it is offered.
+- The rules are our own code: why not React Aria's `usePress`, with the sizes, is at its head.
+- Stop and close name the recorded start (a stop its turn), and that target is what protects: the
+  service takes the user's order for an older start or turn too, and carries it out on that one
+  only. So an order accepted is not yet an effect. A stop whose turn has ended is not delivered
+  (the line says so); a close of an older start leaves the newer one untouched, and of one closed
+  already it answers so. "Start again" names none: the page sends nothing when it knows of another
+  start or the act is no longer offered, and says so on the line.
+- A question that asks once (`ActDialog`) keeps the target it was opened on and shows it: a close
+  its start's number. Ending processes and removing a harness are also checked against the latest
+  reading, when the question opens and when it is confirmed: a process that reading does not
+  confirm, by its identity, or a harness it has no more, and the question says so in its place and
+  sends nothing. It never takes another target instead.
+
+A menu "⋯" (an intent's, a to-do's, a machine's, a file's: `ui/ActionMenu`) keeps the items it
+opened with until it closes, whatever is read meanwhile; its place follows its button. One thing
+of an item is live: it is disabled while a write is on its way. An act no longer allowed is sent
+all the same and refused in place.
 
 | Row | Action | Where | Asks | States |
 |---|---|---|---|---|
@@ -1638,8 +1728,9 @@ on the page. The user asks the teamlead in its channel.
 | An intent with no lines yet | Flow: "the teamlead has made no line yet" |
 | Loading a view | The view's frame at once (title line, switch, input box), a quiet placeholder where the list will be; never a spinner over the page. A list keeps what it shows while it reads again |
 | Loading a page of history | A thin line at the top of the list; the anchor holds. The line comes **after the cutover** (the user, 2026-12-13, «a»: of six small page parts only a task's delivery note open by default comes before it) |
-| The page service cannot be reached | A bar across the top: "not connected, trying again", and the time the last update was received, said as that and never as the time of the loss (the user, 2026-12-25). A different build takes precedence. Until the stream returns, this bar takes precedence over the pause in [machines.md](machines.md) 7.3. What is shown stays; input boxes keep their drafts; sending is held "not sent yet" until back; then every open view reads again. **A post held or sending does not survive a reload, and nothing is stored for it; while there is one, the page asks for the browser's own leave warning (`beforeunload`), registered only then and removed when there is none** (the user, 2026-12-10, "for now"). The session is still good ([services.md](services.md) 4). In the client, the client's own bar at the window's bottom also says so; the client neither replaces the page nor loads it again ([client.md](client.md) 2) |
-| Data older than what machines have applied | On every connected view, name the machine and the missing start or delivery ([machines.md](machines.md) 7.3). End the same line with “Work assignments are paused, but you can still read everything.” In Chinese, «已暂停派活，仍可查看。» (2026-12-14, user: «加»). Recovery instructions belong in the skill. During the pause M6 waits and M7 still copies output. A command gap or a different mark blocks one machine’s commands without raising this banner. The refusal on its machine card comes in L4 |
+| The page service cannot be reached | **The strip at the foot of the page** (the user, 2026-12-25), 32 px, always there, over all columns (narrow, under the row of places), one line, cut, whole on hover and focus: quietly "connected" while all is well, so that nothing moves when it has something to say. Here: "not connected, trying again", and the time the last update was received, said as that and never as the time of the loss (the user, 2026-12-25). A different build takes precedence, with "reload". Until the stream returns, this takes precedence over the pause in [machines.md](machines.md) 7.3. What is shown stays; input boxes keep their drafts; sending is held "not sent yet" until back; then every open view reads again. **A post held or sending does not survive a reload, and nothing is stored for it; while there is one, the page asks for the browser's own leave warning (`beforeunload`), registered only then and removed when there is none** (the user, 2026-12-10, "for now"). The session is still good ([services.md](services.md) 4). In the client, the client's own bar at the window's bottom also says so; the client neither replaces the page nor loads it again ([client.md](client.md) 2) |
+| One read gets no answer while the change stream stays connected | What is shown stays, with no hint; with nothing shown yet, "A failed read" below. **The read is owed and made again** after the stream's own pauses (0.25, 1, 2, then every 5 s) until it is answered; a refusal is an answer. A read of several requests ends when all of them have, and a refusal among them is its answer. A list being read anew keeps the one shown. One timer a view at most, set only by a read without an answer and ended by the next read, by the view closing and by the stream going away (its first event reads again). In a hidden tab nothing is sent: a timer already set may run out once, the read stays owed and is made when the tab is shown. A page asked by scrolling is asked again by the next scroll |
+| Data older than what machines have applied | On every connected view, name the machine and the missing start or delivery ([machines.md](machines.md) 7.3). In the same strip. End the same line with “Work assignments are paused, but you can still read everything.” In Chinese, «已暂停派活，仍可查看。» (2026-12-14, user: «加»). Recovery instructions belong in the skill. During the pause M6 waits and M7 still copies output. A command gap or a different mark blocks one machine’s commands without raising this banner. The refusal on its machine card comes in L4 |
 | Not signed in, or the session ended | The sign-in form (C3): the account's name and password ([services.md](services.md) 4.2) |
 | A machine cut off (L4) | On the machine's card, its intents' rows and beside each of its agents: "cut off since 14:02"; after 2 minutes with work waiting for it, a row of "needs you" (7.2); its inputs "not delivered: <machine> cut off"; its reads (6.2, a diff, a raw frame) "the machine is cut off" ([services.md](services.md) 6.3, 6.4) |
 | A refusal of a write | In place, in the service's words from the dictionaries; the code kept for "copy details" |
@@ -1789,7 +1880,8 @@ in a page carries `attachments`, each `{id, name, mime, size}`, in the order pos
   rule 4). **The one exception** (the manager, 2026-12-10): the one read of "needs you"
   (7.2) reads in a hidden tab too, while the sound or the notification is on, so either
   can tell of a new row while the user looks elsewhere; with both off it is hidden as any
-  view. With nothing changing it reads nothing (the idle bound, 15).
+  view. With nothing changing it reads nothing (the idle bound, 15). The one read made with no
+  notice is one that got no answer (11): a view that has its answers runs no timer.
 - **Read when asked, never polled**: processes, the whole request, a diff, a long message,
   `raw`.
 - **Read on a timer while visible**: load, every 15 s on an open machine card ([two-way]).

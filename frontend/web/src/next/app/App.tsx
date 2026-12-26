@@ -1,11 +1,11 @@
 // The page put together (page.md 3): the address, the three columns, the keys, go to and the
-// connection's bar. Which project the left column shows follows the address, but going back to
+// connection's strip. Which project the left column shows follows the address, but going back to
 // the projects (level one) keeps the middle as it is.
 import { useEffect, useState } from 'react'
 import { Column } from '../projects/Column'
 import { projectOf, type Address } from './address'
 import { Columns, useWidth, type Folds } from './Columns'
-import { ConnectionBar } from './Connection'
+import { ConnectionStrip } from './Connection'
 import { GoTo } from './GoTo'
 import { Middle, intentView } from './Middle'
 import { Right, type Conversation } from './Right'
@@ -145,7 +145,6 @@ export function App() {
   )
   return (
     <div className="next-page flex h-dvh flex-col bg-canvas text-ink">
-      <ConnectionBar older={projects.data?.older} />
       <SharedProjects.Provider value={projects}>
         <SharedNeeds.Provider value={needs}>
           <SharedAgents.Provider value={conversation && { ...conversation, agents }}>
@@ -153,6 +152,7 @@ export function App() {
           </SharedAgents.Provider>
         </SharedNeeds.Provider>
       </SharedProjects.Provider>
+      <ConnectionStrip older={projects.data?.older} />
       <GoTo open={goTo} onOpenChange={setGoTo} />
     </div>
   )

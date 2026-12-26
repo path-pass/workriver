@@ -3,6 +3,9 @@ import type en from './en'
 
 const zhCN: OneForm<typeof en> = {
   add: '机器',
+  list: '机器',
+  state: '连接和拒绝的全文',
+  more: '+{{count}}',
   addTitle: '添加机器',
   addSubmit: '添加',
   name: '名称',
@@ -31,6 +34,7 @@ const zhCN: OneForm<typeof en> = {
   removeHarness: '去掉 harness',
   removeHarnessTitle: '从 {{machine}} 去掉 {{harness}}？',
   removeHarnessAsk: '程序不会卸载，已经使用它的 agent 会继续运行。以后要用它启动，得先加回来。',
+  harnessGone: '这个 harness 已经被去掉了。不会发送任何请求。',
   programTitle: '为 {{name}} 添加 Harness',
   programHint: '勾选后会在这台机器上运行程序的 --version 命令。只填写你信任的程序路径。',
   claude: 'Claude Code',
@@ -73,6 +77,7 @@ const zhCN: OneForm<typeof en> = {
   processes: '进程',
   pick: '选择进程 {{pid}}',
   pickAll: '全选',
+  gone: '已不在',
   endPicked_other: '结束这 {{count}} 个',
   endTitle: '结束这台机器上的进程',
   agentsProcesses: 'agent 的进程',

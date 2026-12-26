@@ -3,6 +3,7 @@ const en = {
   unreachable: 'the service does not answer',
   signedOut: 'the session ended; sign in again',
   sessionMoved: 'this browser signed in again meanwhile; nothing was sent, try again',
+  superseded: 'nothing was sent: the agent was started or closed meanwhile',
   unknown: 'something went wrong',
   broken: 'the service answered without {{field}}',
   codes: {

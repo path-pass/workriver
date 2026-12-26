@@ -4,6 +4,7 @@
 import { useEffect, useMemo, type ReactNode } from 'react'
 import { isField } from '@/lib/isField'
 import * as calls from '../api/calls'
+import { together } from '../api/client'
 import { useLive } from '../api/useLive'
 import { FailedRead, isNotHere, NotHere, Placeholder } from '../app/frames'
 import type { Agents } from './agents'
@@ -57,7 +58,7 @@ export function Thread({ of, root, at, back, talk }: { of: ChannelOf; root: stri
 /** A task's thread: its head and its list, once the task is read; "not here" when it cannot be. */
 export function TaskThread({ of, task, at, back, talk }: { of: ChannelOf & { intent: string }; task: string; at?: string; back: Back; talk: Talk }) {
   const read = useLive(`task:${task}`, ['work'], async () => {
-    const [t, tasks] = await Promise.all([calls.task(task), calls.tasks(of.intent)])
+    const [t, tasks] = await together([calls.task(task), calls.tasks(of.intent)])
     return { task: t, tasks }
   })
   const d = read.data

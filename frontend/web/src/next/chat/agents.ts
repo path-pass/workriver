@@ -7,6 +7,7 @@
 // and intent takes that one read (the agents view its closed ones), none reads them again.
 import { createContext, useContext } from 'react'
 import * as calls from '../api/calls'
+import { together } from '../api/client'
 import type { Agent } from '../api/wire'
 import { useLive } from '../api/useLive'
 
@@ -18,10 +19,23 @@ export interface Agents {
   retry(): void
 }
 
-/** One read of them, by id. */
+/**
+ * Several lists as one, by id: of an agent in more than one, the later start says, and of one start
+ * its close, for that comes after everything else; else the first list named.
+ */
+export function joined(...lists: Iterable<Agent>[]): Map<string, Agent> {
+  const by = new Map<string, Agent>()
+  for (const a of lists.flatMap(l => [...l])) {
+    const has = by.get(a.id)
+    if (!has || a.generation > has.generation || (a.generation === has.generation && a.state === 'closed')) by.set(a.id, a)
+  }
+  return by
+}
+
+/** One read of them, by id: two answers, between which one may have closed or started. */
 export async function readAgents(project: string, intent?: string): Promise<ReadonlyMap<string, Agent>> {
-  const [up, closed] = await Promise.all([calls.liveAgents(project), intent === undefined ? Promise.resolve([]) : calls.closedAgents(project, intent)])
-  return new Map([...closed, ...up].map(a => [a.id, a]))
+  const [up, closed] = await together([calls.liveAgents(project), intent === undefined ? Promise.resolve([]) : calls.closedAgents(project, intent)])
+  return joined(up, closed)
 }
 
 /** The one read of the conversation the page shows, with the project and intent it is of. */

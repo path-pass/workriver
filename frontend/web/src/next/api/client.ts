@@ -34,6 +34,18 @@ export class Refused extends Error {
 /** A request that got no answer: the service cannot be reached. */
 export class Unreachable extends Error {}
 
+/**
+ * The requests of one read, together: it ends when all of them have (Promise.all ends at the
+ * first failure, the others still on their way). A failure that is an answer, a refusal, is told
+ * before one that is none.
+ */
+export async function together<T extends readonly unknown[]>(requests: readonly [...T]): Promise<{ -readonly [K in keyof T]: Awaited<T[K]> }> {
+  const ends = await Promise.allSettled(requests)
+  const failures = ends.flatMap(e => (e.status === 'rejected' ? [e.reason as unknown] : []))
+  if (failures.length > 0) throw failures.find(e => !(e instanceof Unreachable)) ?? failures[0]
+  return Promise.all(requests)
+}
+
 /** An answer without a field its route always sends: the service's fault, never filled in (wire.md 3). */
 export class Broken extends Error {
   constructor(readonly field: string) {
@@ -46,6 +58,9 @@ export class SignedOut extends Error {}
 
 /** A write sent with a session that another sign-in replaced meanwhile: not sent again. */
 export class SessionMoved extends Error {}
+
+/** A press the page knows to be stale: what it was on has moved on, and nothing was sent. */
+export class Superseded extends Error {}
 
 /** What a write answers: the row read after the commit, or that it was written. */
 export type Receipt<T> = T | { written: Record<string, unknown>; not_read: RefusalBody }

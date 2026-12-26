@@ -1,6 +1,6 @@
 // Two measurements with a second machine service on this computer (perf.md 5): the size of a
-// year's data (TWO=size), and the always-on machine used as usual while the second one sends a
-// day it kept, against the same set-up with nothing kept (TWO=page, drawn; TWO=service, read).
+// year's data (TWO=size), and the always-on machine used as usual while the second one sends what
+// it kept, against the same set-up with nothing kept (TWO=page, drawn; TWO=service, read).
 // Only raw samples are written here; tests/two.sh runs it and tests/two.mjs judges them.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -29,6 +29,8 @@ assert(kind === undefined || ['size', 'page', 'service'].includes(kind), `TWO=${
 assert(!kind || !process.env.RESEND, 'RESEND is of another measurement: no command here carries a file')
 /** The most a whole test takes; a wait that never ends is a failure, not a hang. */
 const LIMIT = smoke ? 120_000 : 60 * 60_000
+/** Before that, what a small sample may take to make its data: 101 s on a rented machine. */
+const SEED = 5 * 60_000
 const save = (name: string, x: object) => writeFileSync(join(out, name + '.json'), JSON.stringify({
   ...x, smoke, platform: platform(), release: release(), arch: arch(), cpus: cpus().length, memory: totalmem(),
 }))
@@ -96,13 +98,15 @@ function histories(data: string) {
 }
 
 if (kind === 'size') test('the size of a year', async ({ keep }) => {
-  test.setTimeout(LIMIT)
+  test.setTimeout(LIMIT + (smoke ? SEED : 0))
   const r = rig(keep)
   const profile = process.env.PROFILE ?? 'year'
   const dir = await r.keep(async () => mkdtempSync(join(tmpdir(), 'tw-')), async dir => { if (!r.stuck()) rmSync(dir, { recursive: true }) })
   const data = join(dir, 'data')
   mkdirSync(join(dir, 'home'))
-  const seed = JSON.parse(execFileSync(BINARY, ['seed', '--data', data, '--profile', profile, '--seed', '1'], { encoding: 'utf8' }))
+  const from = Date.now()
+  const seed = JSON.parse(execFileSync(BINARY, ['seed', '--data', data, '--profile', profile, '--seed', '1'], { encoding: 'utf8', timeout: smoke ? SEED : LIMIT }))
+  if (smoke) test.setTimeout(Date.now() - from + LIMIT)
   if (profile === 'year') expect(yearData(data)).toBe(true)
   const files = ['workriver', 'output'].map(name => join(data, name + '.sqlite'))
   const wal = () => files.map(f => existsSync(f + '-wal') ? statSync(f + '-wal').size : 0)
@@ -189,7 +193,7 @@ async function day(keep: Keep, backlog: boolean, page?: Page) {
       await expect.poll(() => left().commands, { intervals: [50] }).toBeLessThan(before)
     } else await b.is(true)
     const taken: Awaited<ReturnType<typeof pair>>[] = []
-    for (let i = 0; i < 3 + (smoke ? 3 : 50); i++) taken.push(await pair())
+    for (let i = 0; i < 3 + (smoke ? 7 : 50); i++) taken.push(await pair())
 
     // To the last row and the last command, whatever the samples say. Started again, an agent's
     // new rows (after `head`) can be stored before the end of its history: they do not count.
@@ -332,7 +336,7 @@ async function otherOne(d: Daemon, l: Lead, page?: Page, hold = false) {
 }
 
 for (const backlog of [false, true]) {
-  const name = backlog ? 'the always-on machine while the second sends a day' : 'the always-on machine with nothing kept'
+  const name = backlog ? 'the always-on machine while the second sends what it kept' : 'the always-on machine with nothing kept'
   if (kind === 'page') test(`${name}, on screen`, async ({ keep, page }) => { test.setTimeout(LIMIT); await day(keep, backlog, page) })
   if (kind === 'service') test(`${name}, read`, async ({ keep }) => { test.setTimeout(LIMIT); await day(keep, backlog) })
 }

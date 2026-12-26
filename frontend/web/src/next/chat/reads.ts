@@ -53,6 +53,11 @@ export interface Deps {
   again(): void
 }
 
+/** A page asked by the scroll that got no answer is not owed: the next scroll asks again. */
+const unanswered = (e: unknown) => {
+  if (!(e instanceof Unreachable)) throw e
+}
+
 const code = (e: unknown) => (e instanceof Refused ? e.refusal.code : undefined)
 
 /** One list, and what it has on its way. */
@@ -74,6 +79,8 @@ class Gen {
 export class Reads {
   /** The list shown; none once the reads ended (the view closed). */
   private gen: Gen | null = new Gen(0)
+  /** A list stands on the screen: the one shown, or the one before it while it is read anew. */
+  private stands = false
 
   constructor(
     private readonly deps: Deps,
@@ -156,7 +163,7 @@ export class Reads {
       () => this.deps.read({ before: from }),
       p => this.set(g, before(g.held!, p)),
       () => older(g.held!) === from,
-    )
+    ).catch(unanswered)
     g.up = false
   }
 
@@ -176,7 +183,7 @@ export class Reads {
         if (g.held!.end && g.heard) this.deps.again()
       },
       () => !g.held!.end && forward(g.held!) === from,
-    )
+    ).catch(unanswered)
     g.on = false
   }
 
@@ -201,7 +208,8 @@ export class Reads {
    * One request for the list `g`; its answer is used (`use`) or handled as a failure only while
    * `g` is the list shown and, for a page, while the edge it was asked from is still there
    * (`edge`), checked in the same step. A failure that is not the list's to handle (a read stopped
-   * because its view closed or hid) goes on up. Whether the answer was used.
+   * because its view closed or hid, or one without an answer, which is owed) goes on up. Whether
+   * the answer was used.
    */
   private async ask<T>(g: Gen, request: () => Promise<T>, use: (answer: T) => void, edge: () => boolean = () => true): Promise<boolean> {
     let p: T
@@ -219,6 +227,7 @@ export class Reads {
 
   private set(g: Gen, h: Held) {
     g.held = h
+    this.stands = true
     // A list that reaches the newest has read what was heard.
     if (h.end) g.marked = false
     this.shown(h, undefined, g.n, g.marked)
@@ -236,22 +245,25 @@ export class Reads {
   }
 
   /**
-   * A failure for the list shown; false when it is not this list's to handle. The service
-   * unreachable: what is shown stays (with nothing shown, the failure is). The session ended:
-   * the page is leaving. Any refusal ends the list: a position no longer taken reads from the
-   * newest again (what is shown stays until then); any other replaces the list with its frame,
-   * and the next read starts again.
+   * A failure for the list shown; false when it is not this list's to handle. No answer: the list
+   * that stands stays, also while it is read anew (with none, the failure is shown), and the
+   * reader owes the read. The session ended: the page is leaving. Any refusal ends the list: a
+   * position no longer taken reads from the newest again (what is shown stays until then); any
+   * other replaces the list with its frame, and the next read starts again.
    */
   private failed(g: Gen, e: unknown): boolean {
     if (e instanceof SignedOut) return true
     if (e instanceof Unreachable) {
-      if (g.held === undefined) this.shown(undefined, e)
-      return true
+      if (!this.stands) this.shown(undefined, e)
+      return false
     }
     if (!(e instanceof Refused)) return false
     this.gen = new Gen(g.n + 1)
     if (code(e) === 'position.invalid') this.deps.again()
-    else this.shown(undefined, e)
+    else {
+      this.stands = false
+      this.shown(undefined, e)
+    }
     return true
   }
 }

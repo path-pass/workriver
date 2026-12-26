@@ -89,6 +89,8 @@ test('its service stops, then the data service restarts: what waited is done, pr
   const [lead] = await teams(d, [SECOND])
   const { write, output } = await views(page, d, lead!)
   await say(write, 'trace' + '0'.repeat(32))
+  // Before it has reached the machine, the lead is idle too, with no row to copy.
+  await expect(message(write, '0'.repeat(32)).locator('[data-state]')).toContainText('took effect')
   await whole(d, mini, lead!)
 
   await mini.leave()
@@ -103,7 +105,7 @@ test('its service stops, then the data service restarts: what waited is done, pr
   await d.bounce(async () => { await expect(write.locator('[data-connection="lost"]')).toBeVisible() })
   await mini.is(true)
   await expect.poll(async () => (await d.api.get(`/api/machines`)).items.find((m: { id: string }) => m.id === here).connected).toBe(true)
-  await expect(write.locator('[data-connection]')).toHaveCount(0)
+  await expect(write.locator('[data-connection="connected"]')).toBeVisible()
   await say(write, 'trace' + '2'.repeat(32))
   await expect(message(write, '2'.repeat(32)).locator('[data-state]')).toContainText('took effect')
   expect((await agent(d, lead!.id)).generation).toBe(2)

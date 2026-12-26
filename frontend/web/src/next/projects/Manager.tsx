@@ -5,6 +5,8 @@
 // (decision 76).
 import * as calls from '../api/calls'
 import { useLive } from '../api/useLive'
+import { Announced } from '../app/Announced'
+import { useActed } from '../agents/acted'
 import { AgentLine } from '../agents/AgentLine'
 import { Output } from '../agents/output/Output'
 import { FailedRead, Placeholder } from '../app/frames'
@@ -17,19 +19,23 @@ export function Manager({ project }: { project: string }) {
   const machines = useLive(live.data?.harness_error ? 'manager:machines' : null, ['projects'], () => calls.machines())
   const named = useAgents(project)
   const [waiting, setWaiting] = useState(false)
+  const acted = useActed()
   if (live.error !== undefined && live.data === undefined) return <FailedRead error={live.error} retry={live.retry} />
   if (live.data === undefined) return <Placeholder />
   const m = live.data
   const nameOf = (id: string) => named.byId?.get(id)?.name ?? id.slice(0, 8)
   const toMessage = (message: string) => go({ kind: 'project', project, view: 'manager', right: 'conversation', message })
+  const about = { agent: m, machines: machines.data?.items, intentNo: 0, tasks: [], nameOf, acted: acted(m.id) }
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-manager="">
-      <ul className="flex-none">
-        <AgentLine agent={m} machines={machines.data?.items} intentNo={0} tasks={[]} nameOf={nameOf} picked={false} onPick={() => {}} onWaiting={() => setWaiting(true)} onMessage={toMessage} />
-      </ul>
-      <section className="min-h-0 flex-1">
-        <Output key={m.id} agent={m} tasks={[]} intentNo={0} nameOf={nameOf} waiting={waiting} onWaiting={setWaiting} onMessage={toMessage} />
-      </section>
-    </div>
+    <Announced>
+      <div className="flex min-h-0 flex-1 flex-col" data-manager="">
+        <ul className="flex-none">
+          <AgentLine {...about} picked={false} open onPick={() => {}} onWaiting={() => setWaiting(true)} />
+        </ul>
+        <section className="min-h-0 flex-1">
+          <Output key={m.id} {...about} waiting={waiting} onWaiting={setWaiting} onMessage={toMessage} />
+        </section>
+      </div>
+    </Announced>
   )
 }

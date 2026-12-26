@@ -43,6 +43,8 @@ test.describe('closed', () => {
   })
 
   restartedTest("the closed manager's line, which the project's read carries, has W6; started, it shows idle and no W6", async ({ started: view }) => {
+    // The button pressed keeps its place while it has the focus (page.md 10).
+    await view.locator('[data-pick]').focus()
     await expect(view.locator('[data-act="startAgain"]')).toHaveCount(0)
   })
 })
