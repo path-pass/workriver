@@ -1218,6 +1218,10 @@ conversation stays the one that was open.
   2026-12-13). The manager's reading: enter when the post's answer or the list first
   shows the user's own new message written. Do not enter on a failed send, after the
   user has left that conversation or started another draft, or for a reply in a thread.
+  **The focus goes with the user** (the user, 2026-12-26): when the channel's box has it as
+  the thread opens, the thread's box takes it in the same step, the caret after a draft that
+  is there, so what is typed on goes into the thread. A focus put elsewhere stays there, and
+  a thread the user opens by hand takes none.
 - **Several messages in a row** (the user's input of 2026-12-02). Sending never waits for
   an earlier message: the box is free again at once, and the user can send the next. Each
   message shows at once at the bottom with its own state line. They are handled **one per

@@ -93,15 +93,26 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
   // Follow only the last new channel post from this box. Starting another draft cancels
   // the jump, and leaving the conversation unmounts the box that would have opened it.
   const { openThread } = useContext(RowContext)
+  const openBox = useContext(OpenBoxContext)
   const follow = useRef<string | null>(null)
   const [written, setWritten] = useState<{ draft: string; id: string }>()
   useLayoutEffect(() => {
     if (text || files.length || picking) follow.current = null
     if (written && written.draft === follow.current) {
       follow.current = null
+      openBox.goesOn = document.activeElement === box.current ? written.id : null
       openThread?.(written.id)
     }
-  }, [text, files, picking, written, openThread])
+  }, [text, files, picking, written, openThread, openBox])
+  // The user was in the channel's box when this thread opened: they go on typing here. Before
+  // the browser takes the next key, so none falls between the two boxes.
+  useLayoutEffect(() => {
+    if (place.root !== undefined && openBox.goesOn === place.root) {
+      box.current!.focus()
+      box.current!.setSelectionRange(box.current!.value.length, box.current!.value.length)
+    }
+    openBox.goesOn = null
+  }, [openBox, place.root])
   const fileInput = useRef<HTMLInputElement>(null)
   // Where a pick puts the caret: set in the same commit as the pick's text, before the browser
   // takes the next key, so a letter typed at once lands after the name.
@@ -117,7 +128,6 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
 
   // This box is the open one while it is drawn: what another part adds (the code view's
   // picked lines, 5.2) goes after its text, and the box takes the focus, its caret at the end.
-  const openBox = useContext(OpenBoxContext)
   useEffect(
     () =>
       openBox.open(added => {
