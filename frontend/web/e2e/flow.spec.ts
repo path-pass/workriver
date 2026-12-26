@@ -565,6 +565,55 @@ test('a finding says what is left, where, and what was added to it, with its pic
   await expect.poll(() => picture.evaluate((x: HTMLImageElement) => x.naturalWidth)).toBeGreaterThan(0)
 })
 
+// An addition with its picture and a decision of the teamlead come while the user is about to press.
+test('what comes to an unfolded finding moves neither its buttons nor its Undo', async ({ page, d }) => {
+  const i = await addedTo(d)
+  let step = 0
+  await page.route(`**/api/tasks/${i.task}`, r => rewrite(r, b => {
+    const f = b.task.findings.find((f: { id: string }) => f.id === i.f.id)
+    const open = { state: 'open', decided_by: null, decided_at: null, decided_note: null, decided_before: null, leads_to: [] }
+    Object.assign(f, { text: 'the token is still taken after it has run out '.repeat(12), suggestion: { decision: 'reject', reason: 'rare' } }, step < 2 ? open : { state: 'accepted', decided_by: b.task.agent, decided_at: '2026-12-20T10:00:00Z', decided_note: 'real', decided_before: null, leads_to: [] })
+    if (step === 0) delete f.notes
+  }))
+  // Three seconds are the page's; here they do not pass, so that "Undo" stays to be looked at.
+  await page.addInitScript(() => { const real = window.setTimeout; window.setTimeout = ((f: () => void, ms?: number, ...a: unknown[]) => real(f, ms === 3000 ? 600_000 : ms, ...a)) as typeof window.setTimeout })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFlow(page, d, i.project, i.id, `&task=${i.task}&finding=${i.f.id}`)
+  const row = panel(page, i.task).locator(`[data-finding="${i.f.id}"]`)
+  const came = row.locator('[data-came]')
+  const top = async (name: string) => { const [a, b] = [await row.boundingBox(), await row.getByRole('button', { name }).boundingBox()]; return [Math.round(b!.x - a!.x), Math.round(b!.y - a!.y), Math.round(a!.height)] }
+  const comes = async (to: number, said: RegExp) => {
+    step = to
+    expect((await d.api.post(`/api/intents/${i.id}/edit`, { goal: `A goal changed, ${Math.random()}.` })).status).toBe(200)
+    await expect(came).toHaveText(said)
+    await settled(page)
+  }
+  await expect(row.locator('[data-decide]')).toBeVisible()
+  await settled(page)
+  for (const [name, all] of [['Accept', /new addition/], ['Undo', /new addition/]] as const) {
+    const before = await top(name)
+    await comes(1, all)
+    // once: one layout, already still.
+    expect(await top(name)).toEqual(before)
+    await comes(2, /new addition.* · The decision changed/)
+    // once: one layout, already still.
+    expect(await top(name)).toEqual(before)
+    if (name === 'Undo') break
+    step = 0
+    await page.reload()
+    await expect(row.locator('[data-decide]')).toBeVisible()
+    await expect(came).toHaveCount(0)
+    await row.getByRole('button', { name: 'Accept' }).click()
+    await expect(row.getByRole('button', { name: 'Undo' })).toBeVisible()
+    await settled(page)
+  }
+  await came.click()
+  await expect(row.locator('li img')).toHaveCount(1)
+  await expect(row).toContainText('Note: real')
+  await row.getByRole('button', { name: 'Undo' }).click()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
 // The service's own record, from the page: held, taken back, sent; then over the teamlead's.
 test('the user decides an open finding with a note, and changes a decision of the teamlead', async ({ page, d }) => {
   type F = { id: string; name: string; state: string; decided_by: string | null; decided_before: string | null; decided_note: string | null }

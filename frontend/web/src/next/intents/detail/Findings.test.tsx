@@ -275,6 +275,73 @@ describe('the user decides', () => {
     expect(became().querySelector('.text-you-ink') !== null).toBe(you)
   })
 
+  it.each(['\u200b', ' \u2060 ', '\u202e'])('a note of nothing to be seen is none: revise stays off (%j)', invisible => {
+    show(review(finding()))
+    open()
+    enter(note()!, invisible)
+    expect(button('Revise').disabled).toBe(true)
+    enter(note()!, `${invisible}Use a set`)
+    expect(button('Revise').disabled).toBe(false)
+    enter(note()!, invisible)
+    expect(button('Revise').disabled).toBe(true)
+  })
+
+  const at = '2026-12-20T10:00:00Z'
+  const added = [{ id: 'n1', by: 'rev', at, text: 'An expired one too' }]
+  const theirs = { state: 'accepted', decidedBy: 'agent', decider: 'lead-9', decidedAt: at, note: 'real' } as const
+  const details = () => row().querySelector('[data-came-place]')!.parentElement!.textContent
+  const said = () => row().querySelector('[data-came]')?.textContent
+
+  it.each([false, true])('what comes while it is unfolded waits behind a line; the buttons keep their place (on its way: %s)', async pending => {
+    const suggestion = { recommendation: { decision: 'reject', reason: 'rare' } } as const
+    show(review(finding(suggestion)))
+    open()
+    if (pending) click(button('Reject(the agent suggests this)'))
+    const before = details()
+    expect(said()).toBeUndefined()
+    show(review(finding({ ...suggestion, notes: added })))
+    expect(said()).toBe('1 new addition')
+    show(review(finding({ ...suggestion, notes: added, ...theirs })))
+    expect(said()).toBe('1 new addition · The decision changed')
+    // The row says it at once, on a line of its own height.
+    expect(became().textContent).toBe('Accepted by the teamlead')
+    expect(details()!.replace(said()!, '')).toBe(before)
+    expect(row().querySelector('[data-added]')).toBeNull()
+    click(row().querySelector('[data-came]')!)
+    expect(said()).toBeUndefined()
+    for (const text of ['An expired one too', 'Decided by lead-9 · ', 'Note: real']) expect(row().textContent).toContain(text)
+    expect(row().querySelector('[data-decision]') !== null).toBe(pending)
+  })
+
+  it("folded and unfolded again it is as it is now; the user's own decision is drawn at once, over one that came", async () => {
+    show(review(finding()))
+    open()
+    show(review(finding({ notes: added })))
+    open(); open()
+    expect(said()).toBeUndefined()
+    expect(row().textContent).toContain('An expired one too')
+    show(review(finding({ notes: added, ...theirs })))
+    click(button('Reject'))
+    await later(HOLD_MS)
+    // Recorded and not read yet: nothing is offered again.
+    expect(row().querySelector('[data-decision="recorded"]')).not.toBeNull()
+    show(review(finding({ notes: added, state: 'rejected', decidedBy: 'user', decidedAt: '2026-12-20T11:00:00Z', decidedBefore: 'accepted' })))
+    expect(row().querySelector('[data-decide], [data-decision], [data-came]')).toBeNull()
+    expect(row().textContent).toContain('Decided by you · ')
+    expect(row().textContent).toContain('Before you changed it: accepted')
+  })
+
+  it('says who decided, by the name recorded, for a pointer, the keyboard and a screen reader, and when', () => {
+    show(review(finding(theirs)), { lead: 'lead-14' })
+    const who = became().querySelector<HTMLElement>('[data-decider]')!
+    expect([who.getAttribute('aria-label'), who.tabIndex]).toEqual(['lead-9', 0])
+    expect(row().textContent).not.toContain('Decided by')
+    open()
+    expect(row().querySelector('[data-decided]')!.textContent).toMatch(/^Decided by lead-9 · .*2026/)
+    show(review(finding({ state: 'rejected', decidedBy: 'user', decidedAt: at })))
+    expect(became().querySelector('[data-decider]')).toBeNull()
+  })
+
   it('keeps the note with its finding while it is folded, and gives it to no other', () => {
     show(review(finding(), finding({ id: 'f2', name: 'P2-2' })))
     open(); open('P2-2')

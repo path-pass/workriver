@@ -515,8 +515,28 @@ describe('its output', () => {
     act(() => root.render(null))
     await draw(whole({ ...over, notes: [], causes: ['f1'], cause_findings: [{ ...found, task: ID(3), files: [], notes: added }] } as unknown as Partial<TaskDetail>))
     const cause = host.querySelector('[data-cause]')!
-    expect(cause.querySelector('li')!.textContent).toMatch(/P1-1 .* added · .*and here/)
+    expect(cause.querySelector('[data-cause-of="f1"] li')!.textContent).toMatch(/ added · .*and here/)
     expect(filesIn(cause)).toEqual(['more.log'])
+  })
+
+  it('a decision names the agent the record says, closed since and in no list', async () => {
+    const f = { ...found, files: [], state: 'accepted', decided_by: 'gone', decided_at: '2026-12-20T10:00:00Z' }
+    await draw(whole({ kind: 'review', state: 'delivered', findings: [f] } as unknown as Partial<TaskDetail>, { gone: { kind: 'agent', name: 'lead-9' } }))
+    expect(output().querySelector('[data-decider]')!.getAttribute('aria-label')).toBe('lead-9')
+  })
+
+  it('two causes of one name, of two reviews: each has its own additions and files under it, held at any width', async () => {
+    const cause = (id: string, review: number, more: object = {}) => ({ ...found, id, name: 'P2-1', task: ID(review), text: `of ${review}`, files: [file(`${id}.log`)], notes: [], ...more })
+    const task = (...of: object[]) => whole({ causes: ['f1', 'f2'], cause_findings: of } as unknown as Partial<TaskDetail>)
+    await draw(task(cause('f1', 3), cause('f2', 2)))
+    await again(task(cause('f1', 3, { notes: [{ id: 'n1', by: 'w', at: '2026-12-20T10:00:00Z', text: 'only here', files: [file('more.log')] }] }), cause('f2', 2)))
+    const of = (id: string) => host.querySelector(`[data-cause-of="${id}"]`)!
+    expect(of('f1').querySelector('ul')!.className).toMatch(/(^| )hidden( |$)/)
+    expect(of('f1').querySelector('ul')!.className).not.toContain('@min-')
+    expect(input().querySelector('[data-came-place]')!.className).not.toContain('hidden')
+    await press(input().querySelector('[data-came]'))
+    expect([filesIn(of('f1')), filesIn(of('f2'))]).toEqual([['f1.log', 'more.log'], ['f2.log']])
+    expect([of('f1').textContent!.includes('only here'), of('f2').textContent!.includes('only here')]).toEqual([true, false])
   })
 
   it("an outside tracker's address an agent wrote is a link of the web, or no link", async () => {

@@ -2913,7 +2913,16 @@ fn t8_to_t11_a_tasks_work_through_http() {
     // W36: whose it is comes from the session; a request that names another is no request.
     assert_eq!(f["finding"]["decided_by"], json!(fx.team.lead.id.as_str()));
     assert_eq!(post(s.port, &path, tl, &json!({"decision": "rejected", "note": "x", "decided_by": "user"})).code(), "http.bad_body");
+    let fix = ok(post(s.port, &format!("/api/intents/{}/tasks", fx.team.intent.as_str()), tl, &json!({"kind": "implement", "title": "fix", "text": "fix it", "causes": [finding]})))["task"]["id"].as_str().unwrap().to_string();
     let f = ok(post(s.port, &path, &user, &json!({"decision": "rejected"})));
+    // The teamlead is told which work was made for it and how far it is; the blind reviewer, who
+    // reads its review's thread still, finds neither there nor by the message's id.
+    let (id, text): (String, String) = store(&fx).query_row("SELECT id, text FROM message WHERE record_kind = 'finding_decided'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert!(text.contains(&format!("{fix} (todo)")), "{text}");
+    assert_eq!((get(s.port, &format!("/api/messages/{id}"), tl).status, get(s.port, &format!("/api/messages/{id}"), &fx.blind).status), (200, 403));
+    let root = ok(get(s.port, &format!("/api/tasks/{b}"), &fx.blind))["task"]["thread_root"].as_str().unwrap().to_string();
+    let read = ok(get(s.port, &format!("/api/chat?place=intent:{}&root={root}", fx.team.intent.as_str()), &fx.blind)).to_string();
+    assert!(read.contains("it breaks") && !read.contains(&fix) && !read.contains(&id), "{read}");
     assert_eq!((f["finding"]["state"].clone(), f["finding"]["decided_by"].clone(), f["finding"]["decided_before"].clone()), (json!("rejected"), json!("user"), json!("accepted")), "{f}");
 }
 

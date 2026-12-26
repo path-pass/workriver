@@ -832,8 +832,23 @@ fn w36_the_user_decides_a_finding_and_changes_a_decision() {
         assert!(text.contains(part), "{part}\n--\n{text}");
     }
     assert_eq!(task_of(&w, &w.user, &fix).unwrap().task.state, TaskState::Todo, "the work itself is the teamlead's to stop");
+    // Sent again after a lost answer, it is no change; nor is it one with what chat takes away.
+    let once = (row(0).decided_at, row(0).decided_before, told().len());
+    for same in ["Use a set", " Use a\u{200b} set "] {
+        decide(&w.user, 0, FindingState::Revised, Some(same)).unwrap();
+        assert_eq!((row(0).decided_at, row(0).decided_before, told().len()), once);
+    }
+    decide(&w.user, 1, FindingState::Rejected, None).unwrap();
+    assert_eq!((row(1).decided_before, told().len()), (None, once.2));
+    // Another note is, and so is the teamlead's own words said by the user.
     decide(&w.user, 0, FindingState::Revised, Some("Use a map")).unwrap();
-    assert_eq!(row(0).decided_note.as_deref(), Some("Use a map"));
+    assert_eq!((row(0).decided_note.as_deref(), told().len()), (Some("Use a map"), once.2 + 1));
+    let (_, g, _) = found(&w, &t, &[Level::P1]);
+    for c in [&t.tl, &w.user] {
+        w.work().decide(c, &g[0], FindingState::Revised, Some("Use a list")).unwrap();
+    }
+    let g = w.n.b.read(|v| work::show_finding(w.n.b, v, &w.user, &g[0])).unwrap();
+    assert_eq!((g.decided_by, g.decided_before), (Some(By::Human), Some(FindingState::Revised)));
 }
 
 /// One task for several findings, of several reviews: kept in the order given, once each, and
@@ -2053,6 +2068,19 @@ fn a_revision_is_said_and_never_read_from_an_edge() {
     let e = d.answering(Kind::Design, &found[0]);
     d.done(&e);
     assert_eq!(d.before(&d.plain(Kind::Implement, &[&e])), [b.clone(), e]);
+
+    // One for findings about two designs has to say which: neither is it because it comes first.
+    // Several findings of one design, a revision said, and work of another kind need nothing.
+    let two = |on: &TaskId| (0..2).map(|_| { let f = d.done(&d.review(on)).remove(0); w.work().decide(&d.t.tl, &f, FindingState::Accepted, Some("right")).unwrap(); f }).collect::<Vec<_>>();
+    let (of_a, of_b) = (two(&a), two(&b));
+    let made = |kind: Kind, causes: &[&FindingId], revises: Option<&TaskId>| w.work().add_task(&d.t.tl, &d.t.intent, &NewTask { causes: causes.iter().map(|f| (*f).clone()).collect(), revises: revises.cloned(), ..new_task(kind, "answers") });
+    for causes in [[&of_a[0], &of_b[0]], [&of_b[0], &of_a[0]]] {
+        let no = made(Kind::Design, &causes, None).unwrap_err().to_string();
+        assert!(no.contains("about different designs") && no.contains("--revises"), "{no}");
+        made(Kind::Design, &causes, Some(&b)).unwrap();
+        made(Kind::Implement, &causes, None).unwrap();
+    }
+    made(Kind::Design, &[&of_a[0], &of_a[1]], None).unwrap();
 
     // Only a design revises, only a design, of the same intent.
     let other = Designing { w: &w, t: w.team("two") };

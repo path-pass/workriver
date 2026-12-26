@@ -623,7 +623,7 @@ the present page's panel: the same order, words and marks, on what the new recor
   differently:", and one the user changed says what it was. What became of it: **open**, the
   teamlead's mark and "The teamlead decides", or in violet "Waiting for you" when the intent's
   findings are the user's (no control sets that yet, task-panel.md 2.11) and "No teamlead running: yours to decide";
-  **accepted**, the agent icon, "Accepted by the teamlead" ("by you", with no icon, of the
+  **accepted**, the agent icon (the agent that decided, by name, on hover and focus), "Accepted by the teamlead" ("by you", with no icon, of the
   user's), and once it caused any,
   "Leads to" with **every** task it caused, each by its name and state, a link; **revised**, the
   same with a pencil and "Revise"; **rejected**, its text quiet and struck through;
@@ -641,7 +641,8 @@ the present page's panel: the same order, words and marks, on what the new recor
 - **Input and output** stand side by side from 560 px of the panel's own width, a review's
   output twice as wide as its input, else one under the other. One under the other, an
   addition that comes while the panel is open, to the task or to a finding that caused it, waits
-  behind "1 new addition", in a place that was there: nothing below it moves (10). A delivery note that comes does move the checks under it.
+  behind "1 new addition", in a place that was there: nothing below it moves (10). With several causes it waits so
+  at any width, and in an unfolded finding too, with a decision made meanwhile (task-panel.md 2.11). A delivery note that comes does move the checks under it.
 - **What it reads**: `GET /api/tasks/{id}`, again on a `work` or an `inputs` notice. Ids in its
   texts are drawn by that read's names; a blind reviewer's read has none, and no cause, so
   they stay as written (3.4). A task the reader may not read, or of another intent, says "not

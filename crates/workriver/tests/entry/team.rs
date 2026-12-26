@@ -396,19 +396,19 @@ mod earlier_reader {
     pub struct Detail {
         #[serde(flatten)] pub row: Row,
         text: String, thread_root: String, after: Vec<String>, predecessor_dropped: bool,
-        cause: Option<String>, reviews: Option<String>, reviewed_sha: Option<String>,
+        pub cause: Option<String>, reviews: Option<String>, reviewed_sha: Option<String>,
         delivery: Option<String>, delivery_note: Option<String>, #[serde(default)] delivery_long: bool, result: Option<String>,
         asked: Option<Model>, ran_model: Option<String>,
-        evidence: Vec<Evidence>, findings: Vec<Finding>, notes: Vec<Note>,
+        evidence: Vec<Evidence>, pub findings: Vec<Finding>, pub cause_finding: Option<Finding>, notes: Vec<Note>,
     }
     #[derive(Deserialize)]
     struct Model { harness: String, model: Option<String> }
     #[derive(Deserialize)]
     struct Evidence { id: String, by: String, command: String, result: String }
     #[derive(Deserialize)]
-    struct Finding { id: String, level: String, state: String, text: String, decided_note: Option<String>, fix_task: Option<String> }
+    pub struct Finding { pub id: String, level: String, state: String, pub text: String, decided_note: Option<String>, pub fix_task: Option<String>, #[serde(default)] pub notes: Vec<Note> }
     #[derive(Deserialize)]
-    struct Note { id: String, by: String, text: String }
+    pub struct Note { id: String, by: String, pub text: String }
     #[derive(Deserialize)]
     pub struct Brief { pub tasks: Items }
 }
@@ -437,6 +437,40 @@ fn an_earlier_command_line_reads_the_new_kinds() {
         let one: Detail = serde_json::from_value(read(&format!("/api/tasks/{t}"))["task"].clone()).unwrap();
         assert_eq!(one.row.kind,*named);
     }
+}
+
+/// It knew one cause of a task and one task of a finding: one is there whole, and of several it
+/// prints, where the one was, that it must be updated, never some of them as if they were all.
+#[test]
+fn an_earlier_command_line_reads_one_cause_whole_and_is_told_of_several() {
+    use earlier_reader::Detail;
+    let (fx,s,_) = served_up();
+    let port = machine_port(&fx,&s);
+    let i = fx.team.intent.as_str();
+    let lead = |args:&[&str]| run(&mut agent(port,&fx.teamlead,args),0);
+    let review = made(&lead(&["task","add",i,"--kind","tests","--title","try it","--text","all"]),"task ");
+    lead(&["task","start",&review]);
+    lead(&["task","deliver",&review,"--text","tried","--findings",&findings_file(&fx,&[("P2","it is slow"),("P2","it breaks")])]);
+    let read = |t:&str| -> Detail { serde_json::from_value(ok(get(s.port,&format!("/api/tasks/{t}"),&fx.teamlead))["task"].clone()).unwrap() };
+    let f: Vec<String> = read(&review).findings.into_iter().map(|f| f.id).collect();
+    for f in &f { lead(&["finding","decide",f,"accept","--text","real"]); }
+    lead(&["finding","note",&f[0],"--text","only at night"]);
+    // Asked for as that command line does, and as this one does.
+    let fix = |causes: Value| { let mut b = json!({"kind":"implement","title":"fix","text":"fix"}); b.as_object_mut().unwrap().extend(causes.as_object().unwrap().clone()); ok(post(s.port,&format!("/api/intents/{i}/tasks"),&fx.teamlead,&b))["task"]["id"].as_str().unwrap().to_owned() };
+    let one = fix(json!({"cause":f[0]}));
+    let shown = read(&one);
+    let why = shown.cause_finding.unwrap();
+    assert_eq!((shown.cause.as_deref(),why.id.as_str(),why.text.as_str(),why.notes[0].text.as_str()),(Some(f[0].as_str()),f[0].as_str(),"it is slow","only at night"));
+    assert_eq!(read(&review).findings.into_iter().map(|f| f.fix_task).collect::<Vec<_>>(),[Some(one.clone()),None]);
+    assert!(lead(&["task","show",&one]).contains(&format!("\nCause: finding {}\n",f[0])));
+    let both = made(&lead(&["task","add",i,"--kind","implement","--title","both","--text","fix","--cause",&f[0],"--cause",&f[1]]),"task ");
+    let shown = read(&both);
+    assert!(shown.cause_finding.is_none());
+    let told = "(one of 2: this workriver is too old to show them; update it, then read this again)";
+    assert_eq!(shown.cause.as_deref(),Some(told));
+    assert_eq!(read(&review).findings.into_iter().map(|f| f.fix_task).collect::<Vec<_>>(),[Some(told.to_owned()),Some(both.clone())]);
+    let text = lead(&["task","show",&both,"--full"]);
+    assert!(!text.contains("too old") && f.iter().all(|f| text.contains(&format!("\nCause: finding {f}\n"))),"{text}");
 }
 
 /// Whose the findings are, where the teamlead reads: its brief and the intent; a decision of its

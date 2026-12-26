@@ -12,6 +12,9 @@ import { HOLD_MS } from './answers'
 export const DECISIONS = { accept: 'accepted', revise: 'revised', reject: 'rejected' } as const satisfies Record<string, FindingState>
 export type Decision = keyof typeof DECISIONS
 
+/** The note as it is sent: "Revise" needs one of this, not of what is only typed. */
+export const written = (note: string | undefined) => clean(note ?? '').trim()
+
 /** `at`: when the finding was decided as it stood, so the read that has this decision is known. */
 export interface Made { decision: Decision; note: string; at?: string; step: 'pending' | 'sending' | 'recorded' | 'failed'; error?: unknown }
 
@@ -39,7 +42,7 @@ export function useDecisions(): Decisions {
     decide(finding: string, decision: Decision, at?: string) {
       if (held.current.has(finding)) return
       // What was written stays until the service has it: taken back or refused, it is there again.
-      const note = clean(notes.get(finding) ?? '').trim()
+      const note = written(notes.get(finding))
       const step = (step: Made['step'], error?: unknown) => {
         if (step === 'recorded' || step === 'failed') held.current.delete(finding)
         setMade(all => ({ ...all, [finding]: { decision, note, at, step, error } }))

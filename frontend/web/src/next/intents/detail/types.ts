@@ -45,8 +45,9 @@ export interface Finding {
   state: FindingState;
   /** The decision's note. */
   note?: string;
-  /** Whose the decision is, and when; what it was before the user changed it. */
+  /** Whose the decision is (`decider`: the agent's name, also of one that is closed), and when; what it was before the user changed it. */
   decidedBy?: 'user' | 'agent';
+  decider?: string;
   decidedAt?: string;
   decidedBefore?: FindingState;
   /** Tasks it caused. */

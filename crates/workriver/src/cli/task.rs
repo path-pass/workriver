@@ -164,12 +164,24 @@ impl Command {
                 for (name,given,of) in [("--reviewer",&reviewer,"review"),("--gate",&gate,"gate")] {
                     if given.is_some() && kind != of { return Err((2,format!("{name} is for --kind {of}"))) }
                 }
+                let (name,given) = caused_by(&cause);
                 let id = post(&format!("/api/intents/{intent}/tasks"),json!({"kind":kind,"subkind":reviewer.or(gate),"title":title,"text":body.read()?,
-                    "line":line,"after":after,"blind":blind,"reviews":reviews,"revises":revises,"causes":cause}))?;
+                    "line":line,"after":after,"blind":blind,"reviews":reviews,"revises":revises,name:given}))?;
                 Ok(format!("task {} todo",string(&id)?))
             }
         }
     }
+}
+
+/// The findings a new task answers, as asked for: one under its earlier name, which a service of
+/// an earlier build knows; several, which that one refuses.
+fn caused_by(all: &[String]) -> (&'static str, Value) {
+    if all.len() > 1 { ("causes",json!(all)) } else { ("cause",json!(all.first())) }
+}
+
+/// The several a service says, or the one a service of an earlier build does.
+fn or_one<T>(all: Vec<T>, one: Option<T>) -> Vec<T> {
+    if all.is_empty() { one.into_iter().collect() } else { all }
 }
 
 #[derive(Deserialize)]
@@ -177,7 +189,8 @@ struct Detail {
     #[serde(flatten)] row: Row,
     text: String, thread_root: String, made_by: Option<String>, made_at: String,
     started_at: Option<String>, delivered_at: Option<String>, after: Vec<String>, predecessor_dropped: bool,
-    causes: Vec<String>, reviews: Option<String>, revises: Option<String>, reviewed_sha: Option<String>,
+    // `cause`, `cause_finding` and a finding's `fix_task`: what a service of an earlier build says instead.
+    #[serde(default)] causes: Vec<String>, cause: Option<String>, cause_finding: Option<Finding>, reviews: Option<String>, revises: Option<String>, reviewed_sha: Option<String>,
     delivery: Option<String>, delivery_note: Option<String>, #[serde(default)] delivery_files: Vec<File>, #[serde(default)] delivery_long: bool, result: Option<String>,
     asked: Option<Model>, ran_model: Option<String>,
     evidence: Vec<Evidence>, findings: Vec<Finding>, #[serde(default)] cause_findings: Vec<Finding>, notes: Vec<Note>, #[serde(default)] earlier: Vec<Earlier>, asks: Option<Vec<Earlier>>,
@@ -190,7 +203,7 @@ struct Evidence { id: String, by: String, command: String, result: String, outco
 struct Finding {
     id: String, name: Option<String>, level: String, state: String, text: String,
     #[serde(default)] impact: String, #[serde(default)] places: Vec<String>, suggestion: Option<Suggestion>, external: Option<External>,
-    decided_note: Option<String>, #[serde(default)] leads_to: Vec<String>, #[serde(default)] files: Vec<File>, #[serde(default)] notes: Vec<Note>,
+    decided_note: Option<String>, #[serde(default)] leads_to: Vec<String>, fix_task: Option<String>, #[serde(default)] files: Vec<File>, #[serde(default)] notes: Vec<Note>,
 }
 #[derive(Deserialize)]
 struct Earlier {
@@ -237,7 +250,7 @@ impl Note {
 impl Finding {
     fn show(self, out: &mut String, budget: &mut Budget, head: &str) {
         *out += &format!("\n{head}: {} {} {}",self.id,self.name.unwrap_or_else(|| self.level.to_uppercase()),self.state);
-        for t in self.leads_to { *out += &format!(" leads to task {t}"); }
+        for t in or_one(self.leads_to,self.fix_task) { *out += &format!(" leads to task {t}"); }
         if let Some(e) = self.external { *out += &format!(" {}",quoted(format!("{}:{}",e.system,e.key))); }
         budget.body(out,&self.text);
         *out += "\nIf left:";
@@ -274,7 +287,7 @@ impl Detail {
         if self.predecessor_dropped { out += "\nPredecessor dropped"; }
         if let Some(t) = self.reviews { out += &format!("\nReviews task {t}"); }
         if let Some(t) = self.revises { out += &format!("\nRevises task {t}"); }
-        for f in self.causes { out += &format!("\nCause: finding {f}"); }
+        for f in or_one(self.causes,self.cause) { out += &format!("\nCause: finding {f}"); }
         if let Some(s) = self.reviewed_sha { out += &format!("\n{}: {}",if tests { "Tests ran on commit" } else { "Reviewed commit" },quoted(s)); }
         if let Some(m) = self.asked {
             out += &format!("\nModel settings: {}",quoted(m.harness));
@@ -283,7 +296,7 @@ impl Detail {
         if let Some(s) = self.ran_model { out += &format!("\nRan model: {}",quoted(s)); }
         let mut budget = Budget::new(full);
         budget.body(&mut out,&self.text);
-        for f in self.cause_findings { f.show(&mut out,&mut budget,"A finding that caused it"); }
+        for f in or_one(self.cause_findings,self.cause_finding) { f.show(&mut out,&mut budget,"A finding that caused it"); }
         if let Some(m) = self.delivery {
             out += &format!("\nDelivery: {m}");
             if let Some(note) = self.delivery_note { preview(&mut out,&note,self.delivery_long,Some(&format!("chat show {m}"))); }
@@ -314,5 +327,34 @@ impl Detail {
         }
         budget.finish(&mut out,&cmd);
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_cause_is_asked_for_as_an_earlier_service_takes_it() {
+        let ask = |all: &[&str]| caused_by(&all.iter().map(ToString::to_string).collect::<Vec<_>>());
+        assert_eq!([ask(&[]),ask(&["f1"]),ask(&["f1","f2"])],[("cause",Value::Null),("cause",json!("f1")),("causes",json!(["f1","f2"]))]);
+    }
+
+    /// A task as a service of the build before a task had several causes says it.
+    #[test]
+    fn an_earlier_services_one_cause_is_shown_whole() {
+        let finding = |id: &str| json!({"id":id,"name":"P2-1","level":"p2","state":"accepted","text":"it is slow","impact":"a wait","places":["a.rs"],"decided_note":"real","fix_task":"t2"});
+        let earlier = json!({"id":"t1","state":"todo","kind":"implement","title":"fix","agent":null,"line":null,"blind":false,
+            "text":"fix it","thread_root":"m1","made_at":"2026-01-01T00:00:00Z","after":[],"predecessor_dropped":false,
+            "cause":"f1","cause_finding":finding("f1"),"reviews":null,"revises":null,"reviewed_sha":null,"delivery":null,"delivery_note":null,"result":null,
+            "asked":null,"ran_model":null,"evidence":[],"findings":[finding("f2")],"notes":[]});
+        let text = serde_json::from_value::<Detail>(earlier).unwrap().show(true);
+        for part in ["
+Cause: finding f1
+","
+A finding that caused it: f1 P2-1 accepted leads to task t2","
+Findings: f2 P2-1 accepted leads to task t2","it is slow"] {
+            assert!(text.contains(part),"{part}: {text}");
+        }
     }
 }

@@ -436,7 +436,14 @@ what the user put off would be listed nowhere. The teamlead defers as before, an
 - **On the page**, in the unfolded finding: the note's field and the four buttons, the suggested one
   marked, "Revise" off until there is a note. On an open one; and on one the teamlead decided, under
   "Decided by the teamlead. You can decide differently:". Undo as 2.4.
-- **The teamlead is told** in the review's thread, as the manager is now: the decision, "This changes the
+- **What comes while it is unfolded moves no button** (page.md 10): an addition, or a decision made meanwhile,
+  waits behind "1 new addition · The decision changed", in a place every unfolded finding has under its additions;
+  the row above says the new state at once. The user's own decision made there is drawn as it is read.
+- **Who and when**: the row's agent icon names the agent that decided, as recorded, for a pointer, the keyboard and a
+  screen reader; the details begin the decision with "Decided by … · time".
+- **The same decision sent again** by the user (the same note, as cleaned) changes nothing and is answered as the first.
+- **The teamlead is told** in the review's thread (**a blind review's: in the intent's channel**, for the message names
+  other tasks and their states, and a blind reviewer reads its thread still), as the manager is now: the decision, "This changes the
   earlier decision (it was …); the user's decision stands", the tasks already made for it with
   their states, what to do next, and the user's note.
 - `POST /api/findings/{id}/decide`, the same route; `finding decide FINDING revise TEXT`.
@@ -452,6 +459,12 @@ caused is delivered) or **drops** them with a reason. The teamlead may drop one 
 
 **A task answers several findings, of several reviews**, as now: `task_cause` (task, finding) takes the
 place of `task.cause`; `task add --cause FINDING…`. `finding.fix_task` goes: "leads to" is read from it.
+Reads keep `cause`, `cause_finding` and `fix_task` for a command line of an earlier build, which knows of one: the one
+when there is one; of several, a sentence in its place that it must be updated, and no finding. This build's reads them
+from an earlier service, and names a single cause as that one takes it.
+**A design** whose findings are about different designs is refused without `--revises`: it revises one, and which
+is never the order of `--cause`. Under a task, each finding that caused it has its own files and additions below it;
+with several, what is added while the panel is open is held at any width.
 
 ### 2.12 Who, when, why: columns on the rows
 

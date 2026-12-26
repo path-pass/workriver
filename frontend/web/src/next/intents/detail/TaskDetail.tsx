@@ -64,16 +64,17 @@ export function Traced({ trace }: { trace: Trace }) {
  * it asked first, never merged into it; each with its author's mark and time, oldest first.
  * Where the output is under the input (a narrow panel), one that comes while it is open waits
  * behind "1 new addition", in a place that was there: nothing under it moves. `came`: those, and
- * those of the findings that caused the task, whose list is under this one.
+ * those of the findings that caused the task, whose list is under this one. `always`: at any
+ * width, for several causes, an addition to one being above the next.
  */
-export function Added({ n, came, again }: { n: Task; came: string[]; again: () => void }) {
+export function Added({ n, came, always = false, again }: { n: Task; came: string[]; always?: boolean; again: () => void }) {
   const { t, when } = useIntentText()
   const list = n.input.notes
-  const held = (id: string) => came.includes(id) && 'hidden @min-[560px]/task:block'
+  const held = (id: string) => came.includes(id) && (always ? 'hidden' : 'hidden @min-[560px]/task:block')
   return (
     <>
       {list.length > 0 && (
-        <ul className={cn('mt-2 flex flex-col gap-2 border-l-2 border-line pl-2.5', list.every(x => came.includes(x.id)) && 'hidden @min-[560px]/task:flex')} aria-label={t('task.addedList')}>
+        <ul className={cn('mt-2 flex flex-col gap-2 border-l-2 border-line pl-2.5', list.every(x => came.includes(x.id)) && (always ? 'hidden' : 'hidden @min-[560px]/task:flex'))} aria-label={t('task.addedList')}>
           {list.map(x => (
             <li key={x.id} className={cn(held(x.id))} data-held={came.includes(x.id) || undefined}>
               <div className="flex items-center gap-1.5 text-xs text-ink-2">
@@ -86,7 +87,7 @@ export function Added({ n, came, again }: { n: Task; came: string[]; again: () =
           ))}
         </ul>
       )}
-      <div className="h-5 text-xs @min-[560px]/task:hidden" data-came-place="">
+      <div className={cn('h-5 text-xs', !always && '@min-[560px]/task:hidden')} data-came-place="">
         {came.length > 0 && <button type="button" className="underline underline-offset-2" onClick={again} data-came="">{t('task.came', { count: came.length })}</button>}
       </div>
     </>
@@ -175,12 +176,14 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
     return by ? findingsOf(by).filter(f => c.findings.includes(f.id)).map(f => ({ by, f })) : []
   })
   const { came, again } = useKept([...n.input.notes, ...causes.flatMap(c => c.f.notes ?? [])], x => x.id)
+  const several = causes.length > 1
   const caused = causes.length > 0 && (
     <div className="mt-2" data-cause="">
       <h4 className="text-xs text-ink-2">{t('finding.causes')}</h4>
       {causes.map(({ by, f }) => (
         // The way to its review beside its text, not around it: the text has links of its own.
-        <div key={by.id + f.id} className="cause">
+        <div key={by.id + f.id} data-cause-of={f.id}>
+        <div className="cause">
           <button type="button" className="flex flex-none items-baseline gap-1.5" onClick={() => onPick(by.id, f.id)}>
             <Icon name={glyph(by)} />
             <span className="flex-none">{finderLabel(t, by)}</span>
@@ -188,9 +191,10 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
           </button>
           <div className="min-w-0"><Prose text={f.problem} fold={false} /></div>
         </div>
+        <Files list={f.files ?? []} />
+        <FindingNotes f={f} came={came} always={several} />
+        </div>
       ))}
-      <Files list={causes.flatMap(c => c.f.files ?? [])} />
-      {causes.map(({ f }) => <FindingNotes key={f.id} f={f} id came={came} />)}
     </div>
   )
   // The delivery's, under its note.
@@ -199,7 +203,7 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
   if (n.kind === 'review') {
     const of = n.input.of
     head = <><Icon name={glyph(n)} /><Title kind={finderLabel(t, n)} agent={n.agent} state={t(`state.${n.state}`)} /></>
-    input = <>{of && <div className="mb-1"><Slot text={t('io.changesOf', { label: SLOT })}>{chip(of)}</Slot>{n.input.sha && <span className="font-mono text-xs text-ink-2"> · {visible(n.input.sha.slice(0, 8))}</span>}</div>}<Prose text={n.input.text || n.title} /><Added n={n} came={came} again={again} />{caused}</>
+    input = <>{of && <div className="mb-1"><Slot text={t('io.changesOf', { label: SLOT })}>{chip(of)}</Slot>{n.input.sha && <span className="font-mono text-xs text-ink-2"> · {visible(n.input.sha.slice(0, 8))}</span>}</div>}<Prose text={n.input.text || n.title} /><Added n={n} came={came} always={several} again={again} />{caused}</>
     const note = n.output.note && <div className="mt-2"><Delivered note={n.output.note} whole={n.output.whole} />{files}</div>
     // Tests report first; what they found is after it.
     const tests = n.its.kind === 'tests'
@@ -216,7 +220,7 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
       {/* It never comes to wait then: this is why. One that waits already can still be answered. */}
       {n.input.predecessorDropped && (n.state === 'todo' || n.state === 'waiting') && <p className="mb-1 text-xs text-hold-ink">{t(n.state === 'waiting' ? 'task.predecessorDroppedWaits' : 'task.predecessorDropped')}</p>}
       <Prose text={n.input.text || n.title} />
-      <Added n={n} came={came} again={again} />
+      <Added n={n} came={came} always={several} again={again} />
       {n.input.asks && (
         <div className="mt-2" data-asks="">
           <h4 className="text-xs text-ink-2">{t(n.input.asks.length ? 'gate.asks' : 'gate.asksNone')}</h4>
@@ -235,7 +239,7 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
     head = <>{n.agent ? <Who name={n.agent} /> : <Icon name={glyph(n)} />}<Title kind={finderLabel(t, n)} agent={n.agent} state={t(`state.${n.state}`)} /></>
     input = <>
       <Prose text={n.input.text || n.title} />
-      <Added n={n} came={came} again={again} />
+      <Added n={n} came={came} always={several} again={again} />
       {caused}
     </>
     output = <>

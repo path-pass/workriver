@@ -195,7 +195,7 @@ pub trait Posts<B: Backend>: Send + Sync {
     fn finding(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, finding: &Finding) -> Result<MessageId, Error>;
     /// What a finding's reviewer added to it, in the review's thread, to the teamlead.
     fn finding_noted(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, finding: &FindingId, text: &str) -> Result<MessageId, Error>;
-    /// What the user decided of a finding, in the review's thread, to the teamlead.
+    /// What the user decided of a finding, in the review's thread (a blind one's: the intent's channel), to the teamlead.
     fn finding_decided(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, finding: &FindingId, text: &str) -> Result<MessageId, Error>;
     /// That the finding which caused `task` was added to, in `task`'s thread, to `agent`.
     fn cause_noted(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, finding: &FindingId, task: &TaskId, agent: &AgentRef) -> Result<MessageId, Error>;
@@ -957,6 +957,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 of_intent("a task it comes after", &found("task", t, self.b.task(O, view, t)?)?.intent)?;
             }
             let mut causes: Vec<FindingId> = Vec::new();
+            let mut designs: Vec<TaskId> = Vec::new();
             for f in &new.causes {
                 let finding = found("finding", f, self.b.finding(O, view, f)?)?;
                 of_intent("the finding", &found("task", &finding.task, self.b.task(O, view, &finding.task)?)?.intent)?;
@@ -966,6 +967,13 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 if !causes.contains(f) {
                     causes.push(f.clone());
                 }
+                if new.kind == Kind::Design && new.revises.is_none() {
+                    designs.extend(self.design_found_in(view, &finding.task)?.filter(|d| !designs.contains(d)));
+                }
+            }
+            if designs.len() > 1 {
+                let of: Vec<_> = designs.iter().map(ToString::to_string).collect();
+                return Err(Error::Invalid(format!("{row}: its findings are about different designs ({}); a design revises one: name it with --revises", of.join(", ")).into()));
             }
             let id = TaskId::new();
             let no = next(self.b.last_task_no(O, view, intent)?, "the intent's task number")?;
@@ -1326,6 +1334,16 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         })
     }
 
+    /// The design the review `task` is of, through the reviews of reviews; none when it is of other work.
+    fn design_found_in(&self, view: &B::View<'_>, task: &TaskId) -> Result<Option<TaskId>, Error> {
+        let mut at = found("task", task, self.b.task(O, view, task)?)?;
+        while at.kind == Kind::Review {
+            let Some(of) = &at.reviews else { return Ok(None) };
+            at = found("task", of, self.b.task(O, view, of)?)?;
+        }
+        Ok((at.kind == Kind::Design).then_some(at.id))
+    }
+
     /// The task a note is written on, and its finding when it is on one.
     fn note_place<'n>(&self, view: &B::View<'_>, on: &NoteOn<'n>) -> Result<(TaskId, Option<&'n FindingId>), Error> {
         Ok(match on {
@@ -1379,6 +1397,10 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             }
             let note = note.map(clean);
             let note = note.as_deref().map(str::trim).filter(|n| !n.is_empty());
+            // The same again, after an answer that did not arrive: decided so, and told, already.
+            if user && finding.state == decision && finding.decided_by == Some(By::Human) && finding.decided_note.as_deref() == note {
+                return Ok(());
+            }
             let before = match finding.state {
                 Open => None,
                 was if !user => return Err(Error::Invalid(format!("{row}: finding {id} is {was:?}, not open; only the user changes a decision").into())),
@@ -1397,7 +1419,9 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             self.b.decide_finding(O, unit, id, decision, &by, note, before)?;
             if user && intent.state == IntentState::Delegated {
                 let text = self.user_decided(B::view(unit), &finding, decision, note, before)?;
-                self.posts.finding_decided(unit, &system()?, &thread(&intent, &task), id, &text)?;
+                // It names other tasks and their states, and a blind review's thread is read by its reviewer.
+                let place = if task.blind { channel(&intent) } else { thread(&intent, &task) };
+                self.posts.finding_decided(unit, &system()?, &place, id, &text)?;
             }
             Ok(())
         })
