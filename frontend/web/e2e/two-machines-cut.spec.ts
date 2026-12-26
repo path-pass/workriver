@@ -89,6 +89,8 @@ test('its service stops, then the data service restarts: what waited is done, pr
   const [lead] = await teams(d, [SECOND])
   const { write, output } = await views(page, d, lead!)
   await say(write, 'trace' + '0'.repeat(32))
+  // Before it has reached the machine, the lead is idle too, with no row to copy.
+  await expect(message(write, '0'.repeat(32)).locator('[data-state]')).toContainText('took effect')
   await whole(d, mini, lead!)
 
   await mini.leave()
