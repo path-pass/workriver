@@ -31,7 +31,7 @@ pub fn new_intent(title: &str) -> NewIntent {
 
 pub fn new_task(kind: Kind, title: &str) -> NewTask {
     let subkind = (kind == Kind::Gate).then(|| "test".to_string());
-    NewTask { kind, subkind, title: title.into(), text: format!("do {title}"), line: None, blind: false, after: Vec::new(), reviews: None, revises: None, cause: None }
+    NewTask { kind, subkind, title: title.into(), text: format!("do {title}"), line: None, blind: false, after: Vec::new(), reviews: None, revises: None, causes: Vec::new() }
 }
 
 /// `--findings` as a review writes it: each a level and a problem, with what else it needs.

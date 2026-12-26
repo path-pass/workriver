@@ -523,7 +523,7 @@ test('the line of the finding that caused a task opens its review with that find
   // No seeded task has a cause.
   const { task: review } = await d.api.get<{ task: { findings: { id: string }[] } }>(`/api/tasks/${i.task}`)
   await page.route(`**/api/tasks/${t.id}`, r => rewrite(r, b => {
-    b.task.cause = i.f.id
+    b.task.causes = [i.f.id]
     b.task.cause_finding = review.findings.find(f => f.id === i.f.id)
   }))
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -563,6 +563,97 @@ test('a finding says what is left, where, and what was added to it, with its pic
   const picture = row.locator('li img')
   await expect(picture).toHaveCount(1)
   await expect.poll(() => picture.evaluate((x: HTMLImageElement) => x.naturalWidth)).toBeGreaterThan(0)
+})
+
+// An addition with its picture and a decision of the teamlead come while the user is about to press.
+test('what comes to an unfolded finding moves neither its buttons nor its Undo', async ({ page, d }) => {
+  const i = await addedTo(d)
+  let step = 0
+  await page.route(`**/api/tasks/${i.task}`, r => rewrite(r, b => {
+    const f = b.task.findings.find((f: { id: string }) => f.id === i.f.id)
+    const open = { state: 'open', decided_by: null, decided_at: null, decided_note: null, decided_before: null, leads_to: [] }
+    Object.assign(f, { text: 'the token is still taken after it has run out '.repeat(12), suggestion: { decision: 'reject', reason: 'rare' } }, step < 2 ? open : { state: 'accepted', decided_by: b.task.agent, decided_at: '2026-12-20T10:00:00Z', decided_note: 'real', decided_before: null, leads_to: [] })
+    if (step === 0) delete f.notes
+  }))
+  // Three seconds are the page's; here they do not pass, so that "Undo" stays to be looked at.
+  await page.addInitScript(() => { const real = window.setTimeout; window.setTimeout = ((f: () => void, ms?: number, ...a: unknown[]) => real(f, ms === 3000 ? 600_000 : ms, ...a)) as typeof window.setTimeout })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFlow(page, d, i.project, i.id, `&task=${i.task}&finding=${i.f.id}`)
+  const row = panel(page, i.task).locator(`[data-finding="${i.f.id}"]`)
+  const came = row.locator('[data-came]')
+  const top = async (name: string) => { const [a, b] = [await row.boundingBox(), await row.getByRole('button', { name }).boundingBox()]; return [Math.round(b!.x - a!.x), Math.round(b!.y - a!.y), Math.round(a!.height)] }
+  const comes = async (to: number, said: RegExp) => {
+    step = to
+    expect((await d.api.post(`/api/intents/${i.id}/edit`, { goal: `A goal changed, ${Math.random()}.` })).status).toBe(200)
+    await expect(came).toHaveText(said)
+    await settled(page)
+  }
+  await expect(row.locator('[data-decide]')).toBeVisible()
+  await settled(page)
+  for (const [name, all] of [['Accept', /new addition/], ['Undo', /new addition/]] as const) {
+    const before = await top(name)
+    await comes(1, all)
+    // once: one layout, already still.
+    expect(await top(name)).toEqual(before)
+    await comes(2, /new addition.* · The decision changed/)
+    // once: one layout, already still.
+    expect(await top(name)).toEqual(before)
+    if (name === 'Undo') break
+    step = 0
+    await page.reload()
+    await expect(row.locator('[data-decide]')).toBeVisible()
+    await expect(came).toHaveCount(0)
+    await row.getByRole('button', { name: 'Accept' }).click()
+    await expect(row.getByRole('button', { name: 'Undo' })).toBeVisible()
+    await settled(page)
+  }
+  await came.click()
+  await expect(row.locator('li img')).toHaveCount(1)
+  await expect(row).toContainText('Note: real')
+  await row.getByRole('button', { name: 'Undo' }).click()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+// The service's own record, from the page: held, taken back, sent; then over the teamlead's.
+test('the user decides an open finding with a note, and changes a decision of the teamlead', async ({ page, d }) => {
+  type F = { id: string; name: string; state: string; decided_by: string | null; decided_before: string | null; decided_note: string | null }
+  const { project, intent } = await idleTeamlead(d)
+  await workersStopped(d, { project, id: intent })
+  const lead = async (path: string, body: object) => expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST ${path} ${JSON.stringify(body)}` })).status).toBe(200)
+  await lead(`/api/intents/${intent}/tasks`, { kind: 'tests', title: 'try all of it', text: 'all of it' })
+  const made = async () => (await d.api.get<{ items: { id: string; title: string; state: string }[] }>(`/api/intents/${intent}/tasks`)).items.find(t => t.title === 'try all of it')
+  await expect.poll(async () => (await made())?.state).toBe('todo')
+  const task = (await made())!.id
+  await lead(`/api/tasks/${task}/start`, {})
+  await expect.poll(async () => (await made())!.state).toBe('doing')
+  await lead(`/api/tasks/${task}/deliver`, { note: 'tried', findings: ['it is slow', 'it breaks'].map(text => ({ level: 'p2', text, impact: 'a wait', places: ['a.rs'] })) })
+  await expect.poll(async () => (await made())!.state).toBe('delivered')
+  const read = async () => (await d.api.get<{ task: { findings: F[] } }>(`/api/tasks/${task}`)).task.findings
+  const [mine, theirs] = (await read()).map(f => f.id) as [string, string]
+  await lead(`/api/findings/${theirs}/decide`, { decision: 'accepted', note: 'real' })
+  const now = async (id: string) => { const f = (await read()).find(f => f.id === id)!; return [f.state, f.decided_by === 'user', f.decided_before, f.decided_note] }
+  await expect.poll(() => now(theirs)).toEqual(['accepted', false, null, 'real'])
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFlow(page, d, project, intent, `&task=${task}&finding=${mine}`)
+  const row = (id: string) => panel(page, task).locator(`[data-finding="${id}"]`)
+  await expect(row(mine).getByRole('button', { name: 'Revise' })).toBeDisabled()
+  await expect(row(mine).locator('[data-decide]').getByRole('button')).toHaveText(['Accept', 'Revise', 'Reject'])
+  await row(mine).getByRole('textbox').fill('use a set')
+  await row(mine).getByRole('button', { name: 'Revise' }).click()
+  await row(mine).getByRole('button', { name: 'Undo' }).click()
+  await expect(row(mine).getByRole('textbox')).toHaveValue('use a set')
+  await row(mine).getByRole('button', { name: 'Revise' }).click()
+  await expect.poll(() => now(mine), { timeout: 15_000 }).toEqual(['revised', true, null, 'use a set'])
+  await expect(row(mine).locator('[data-became]')).toContainText('Revise')
+  await expect(row(mine).locator('[data-decide], [data-decision]')).toHaveCount(0)
+
+  await row(theirs).locator('.fchev').click()
+  await expect(row(theirs)).toContainText('You can decide differently')
+  await row(theirs).getByRole('button', { name: 'Reject' }).click()
+  await expect.poll(() => now(theirs), { timeout: 15_000 }).toEqual(['rejected', true, 'accepted', null])
+  await expect(row(theirs).locator('[data-became]')).toContainText('Rejected by you')
+  await expect(row(theirs)).toContainText('Before you changed it: accepted')
 })
 
 const REVIEWERS = {

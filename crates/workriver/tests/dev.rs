@@ -854,7 +854,7 @@ const NOT_RECORDS: &[&str] = &["agent_position", "meta", "token"];
 /// its rows here (a whole table, or a filter on a table that existed) and its new columns;
 /// the pinned digests never change.
 // The inputs' tables (A2), attachments (A5b) and page accounts and sessions.
-const LATER_TABLES: &[&str] = &["todo", "approval", "approval_answer", "gate_answer", "sweep", "attachment", "account", "session", "manager_move"];
+const LATER_TABLES: &[&str] = &["todo", "approval", "approval_answer", "gate_answer", "sweep", "attachment", "account", "session", "manager_move", "task_cause"];
 const LATER_COLUMNS: &[(&str, &str)] = &[
     ("intent", "size"),
     // The command table bound at the first machine opening (machines.md 3.3).
@@ -892,7 +892,11 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     // What a finding says besides its text, and the finding a note was added to (data.md 6).
     ("finding", "impact"), ("finding", "places"), ("finding", "suggestion"), ("finding", "external"),
     ("note", "finding_id"),
+    // Whose an intent's findings are to decide; who decided one, when, and what it was before.
+    ("intent", "findings"), ("finding", "decided_by"), ("finding", "decided_at"), ("finding", "decided_before"),
 ];
+/// The columns gone since, empty in every row pinned: (table, column, the one it followed).
+const GONE_COLUMNS: &[(&str, &str, &str)] = &[("task", "cause", "reviewed_sha"), ("finding", "fix_task_id", "decided_note")];
 const LATER_ROWS: &[(&str, &str)] = &[
     // A started to-do's draft, its record card and the card's place in the order.
     ("intent", "id NOT IN (SELECT intent_id FROM todo WHERE intent_id IS NOT NULL)"),
@@ -942,7 +946,7 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
     use sha2::{Digest, Sha256};
     let at = data.canonicalize().unwrap().display().to_string();
     let digest = |c: &rusqlite::Connection, t: &str| -> String {
-        let cols: Vec<String> = c
+        let mut cols: Vec<String> = c
             .prepare(&format!("SELECT name FROM pragma_table_info('{t}') ORDER BY cid"))
             .unwrap()
             .query_map([], |r| r.get(0))
@@ -954,9 +958,14 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
         let filter = if filter.is_empty() { String::new() } else { format!(" WHERE {}", filter.join(" AND ")) };
         // An odd task was research; since the kinds came it is a design or tests in turn.
         // Some accepted findings are revised since that decision came.
+        for (_, gone, after) in GONE_COLUMNS.iter().filter(|(x, ..)| *x == t) {
+            let at = cols.iter().position(|n| n == after).unwrap();
+            cols.insert(at + 1, gone.to_string());
+        }
         let list = cols.iter().map(|n| match (t, n.as_str()) {
             ("task", "kind") => "CASE WHEN kind IN ('design','tests') THEN 'research' ELSE kind END".to_string(),
             ("finding", "state") => "CASE state WHEN 'revised' THEN 'accepted' ELSE state END".to_string(),
+            (t, n) if GONE_COLUMNS.iter().any(|(x, gone, _)| (*x, *gone) == (t, n)) => "NULL".to_string(),
             _ => format!("\"{n}\""),
         }).collect::<Vec<_>>().join(", ");
         let mut st = c.prepare(&format!("SELECT {list} FROM \"{t}\"{filter}")).unwrap();

@@ -430,7 +430,7 @@ pub struct TaskParts {
     pub answers: Option<Vec<inputs::GateAnswer>>,
     /// The finding that caused it, by its own review's row (R7). The task's own read alone
     /// fills it ([`task_alone`]): a conversation's cards do not draw it.
-    pub cause: Option<work::Finding>,
+    pub causes: Vec<work::Finding>,
     /// What was added to that finding.
     pub cause_notes: Vec<work::Note>,
     /// The tasks its findings led to, in the task's own read too; none for a blind worker, who
@@ -452,7 +452,7 @@ pub struct TaskParts {
 pub fn task(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, id: &TaskId) -> Result<TaskParts, Error> {
     let detail = work::show_task(b, view, others, c, id)?;
     let answers = if detail.task.kind == work::Kind::Gate { part(inputs::gate_answers(b, view, c, id))? } else { None };
-    Ok(TaskParts { detail, answers, cause: None, cause_notes: Vec::new(), led_to: None, told: BTreeMap::new(), files: BTreeMap::new(), earlier: Vec::new(), asks: None })
+    Ok(TaskParts { detail, answers, causes: Vec::new(), cause_notes: Vec::new(), led_to: None, told: BTreeMap::new(), files: BTreeMap::new(), earlier: Vec::new(), asks: None })
 }
 
 /// The task's own read (`tasks/{id}`): [`task`] with the finding that caused it, and the names
@@ -460,10 +460,10 @@ pub fn task(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &
 /// gets neither: each of the two reads refuses it (R8).
 pub fn task_alone(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, id: &TaskId) -> Result<(TaskParts, Option<BTreeMap<String, names::Named>>), Error> {
     let mut parts = task(b, view, others, c, id)?;
-    if let Some(f) = &parts.detail.task.cause {
-        parts.cause = part(work::show_finding(b, view, c, f))?;
-        if let Some(f) = &parts.cause {
-            parts.cause_notes = work::additions(b, view, c, f)?;
+    for f in &parts.detail.task.causes {
+        if let Some(f) = part(work::show_finding(b, view, c, f))? {
+            parts.cause_notes.extend(work::additions(b, view, c, &f)?);
+            parts.causes.push(f);
         }
     }
     let history = work::earlier(b, view, others, c, &parts.detail)?;
@@ -476,7 +476,7 @@ pub fn task_alone(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>
     let notes = || d.notes.iter().chain(&d.additions).chain(&parts.cause_notes);
     let owners: Vec<Owner> = d.task.delivery.iter().cloned().map(Owner::Message)
         .chain(d.evidence.iter().map(|e| Owner::Evidence(e.id.clone())))
-        .chain(d.findings.iter().chain(&parts.cause).map(|f| Owner::Finding(f.id.clone())))
+        .chain(d.findings.iter().chain(&parts.causes).map(|f| Owner::Finding(f.id.clone())))
         .chain(notes().map(|n| Owner::Note(n.id.clone())))
         .collect();
     parts.files = files::of(b, view, &owners)?;
@@ -487,9 +487,9 @@ pub fn task_alone(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>
     }
     let d = &parts.detail;
     let notes = || d.notes.iter().chain(&d.additions).chain(&parts.cause_notes);
-    let found = d.findings.iter().chain(&parts.cause).flat_map(|f| [Some(f.text.as_str()), Some(f.impact.as_str()), f.suggestion.as_ref().map(|s| s.reason.as_str()), f.decided_note.as_deref()]).flatten();
+    let found = d.findings.iter().chain(&parts.causes).flat_map(|f| [Some(f.text.as_str()), Some(f.impact.as_str()), f.suggestion.as_ref().map(|s| s.reason.as_str()), f.decided_note.as_deref()]).flatten();
     let answers = parts.answers.iter().flatten().filter_map(|a| a.verdict.note());
-    let writers = notes().map(|n| n.by.as_str()).chain(d.evidence.iter().map(|e| e.by.as_str())).chain(d.task.agent.as_ref().map(AgentId::as_str)).chain(match &d.task.made_by { Some(work::By::Agent(a)) => Some(a.as_str()), _ => None });
+    let writers = notes().map(|n| n.by.as_str()).chain(d.evidence.iter().map(|e| e.by.as_str())).chain(d.task.agent.as_ref().map(AgentId::as_str)).chain(d.findings.iter().chain(&parts.causes).filter_map(|f| match &f.decided_by { Some(work::By::Agent(a)) => Some(a.as_str()), _ => None })).chain(match &d.task.made_by { Some(work::By::Agent(a)) => Some(a.as_str()), _ => None });
     let texts = std::iter::once(d.task.text.as_str()).chain(d.delivery_note.as_deref()).chain(notes().map(|n| n.text.as_str())).chain(found).chain(answers).chain(writers).chain(parts.asks.iter().flatten().filter_map(|(e, _)| Some(e.note.as_ref()?.0.as_str())));
     let names = names::of_texts(b, view, c, texts)?;
     if names.is_some() {
@@ -579,7 +579,7 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
                 Some(r) => card(&message.id, task(b, view, others, c, &TaskId::parse(&r.id).map_err(|_| bad(&r.id))?))?,
                 None => None,
             };
-            let finding = match of(RecordKind::Finding).or(of(RecordKind::FindingNoted)) {
+            let finding = match [RecordKind::Finding, RecordKind::FindingNoted, RecordKind::FindingDecided].into_iter().find_map(of) {
                 Some(r) => card(&message.id, work::show_finding(b, view, c, &FindingId::parse(&r.id).map_err(|_| bad(&r.id))?))?,
                 None => None,
             };

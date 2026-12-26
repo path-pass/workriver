@@ -168,7 +168,7 @@ uses it (agents-cli.md 4).
 | Line add, edit, close, drop, reopen | Teamlead | T2–T4 |
 | Task add, edit, assign, assign a new blind reviewer, drop | Teamlead | T5, T6, T6a, T7 |
 | Task start, deliver, add evidence, add a note | Teamlead, worker or blind worker, each on the tasks its row allows | T8–T10 |
-| Decide a finding | Teamlead | T11 |
+| Decide a finding | Teamlead; the user, also one already decided | T11, W36 |
 | Request a merge, withdraw it, report success or failure | Teamlead | T12, T13, T13a |
 | Start a worker, stop a turn, close, resume | Teamlead | T14–T17 |
 | Post a message with or without files | Manager in its project, teamlead or worker in its intent, blind worker in its task thread | W23, W32, T18–T20 |
@@ -197,7 +197,7 @@ Agents here are managers.
 | W7 | `machine add` | machine.register · the new machine | user | — | The user can copy the new machine's id and the data service's socket path together from the page. Joining over ssh comes later ([services.md](services.md) section 10). An id registered once, removed or not, is refused (`projects.machine_registered`): a machine joined again is a new machine ([services.md](services.md) 6.5) |
 | W7a | `machine remove`. **As built it is authorized as W7's `machine.register`, the user alone: the table has no action of its own for it, and no right differs** | machine.remove · the machine | user | — | `active`; **not the always-on machine's own row**: not offered, and refused by the service (`projects.machine_here`, [services.md](services.md) section 10). **One unit** ([services.md](services.md) 6.5), and its connection, if any, ended after it: the machine `removed`; each of its agents not closed is closed, "its machine was removed"; nothing is written of their deliveries; each start intended there and not made is ended as a failed start. Nothing is given to a `removed` machine afterwards, of any kind. A machine joined again is a new machine. |
 | W8 | `intent add` | intent.make · the new intent in a project | user; manager | its project | project open. The same unit makes its teamlead's agent row, `closed` with start number 0 ([data.md](data.md) 6.1); so does every row that makes an intent (W15, W16, W18a) |
-| W9 | `intent edit` (title, goal, brief, size) | intent.edit · the intent | user; manager | its project | draft or delegated |
+| W9 | `intent edit` (title, goal, brief, size); by the route alone, who decides its findings | intent.edit · the intent | user; manager | its project | draft or delegated. `findings` is the user's alone: from an agent the whole edit is refused |
 | W10 | `intent lead --harness H [--model M]` | intent.lead_model · the intent | user; manager | its project | draft |
 | W11 | `intent rank` | intent.rank · the intent | user; manager | its project | draft or delegated |
 | W12 | `intent delegate --machine` | intent.delegate · the intent and the machine | user; manager | the intent is in its project | draft; the machine registered and active. W12 checks the live connection (user decision, 2026-12-22) and registration of the final teamlead harness, including a change in this request, inside the write. A later disconnect leaves the work on the chosen machine. (Nothing about repositories is checked here: which ones an intent needs is not known yet; T2 refuses a line in a local-path repository of another machine) |
@@ -221,6 +221,7 @@ Agents here are managers.
 | W33 | "add harness" (replaces `harness detect`, "detect again": the user's design of 2026-12-13, [runtime.md](runtime.md) section 9) | harness.detect · a machine | user | — | the machine registered and connected. O5 checks the selection and checks it again at confirmation. Only the user may do either |
 | W33a | Remove a harness | harness.remove · one machine and harness | user | — | In the write, check the session, the active machine and the registered path. The machine may be offline. Clear only that path |
 | W34 | `harness check` (the behaviour test) | harness.check · a machine and a harness | user | — | that harness is installed there; carried out by O5 |
+| W36 | the page's decision on a finding | finding.decide · the finding | user | — | `open`, or decided and not yet scheduled, done or dropped: to another decision, or `revise` again with another note; to revise it needs a note. The teamlead is told while the intent is under way |
 
 ## 4. The one local command
 
@@ -248,7 +249,7 @@ operation that adds work, agents or turns is fenced by it.**
 | T8 | `task start` | task.start · the task | worker: its task. blind worker: its blind task. **teamlead: any task of its intent that is its own or unassigned, never a blind task** | as said | team working; the task `todo` |
 | T9 | `task deliver` | task.deliver · the task | worker: its task. blind worker: its blind task. **teamlead: a task of its intent whose `agent_id` it is** | as said | team working (a closed teamlead does not change that: its workers deliver what they hold); `doing`; a note; a review: its findings and the full id of the reviewed commit (40 or 64 lowercase hex digits); `tests`: their findings, and the commit if they name it; no other kind has either |
 | T10 | `task evidence`, `task note`, `finding note` (an addition to a finding, whatever was decided of it: asked on the task that found it) | task.annotate · the task | worker: its task. blind worker: its blind task, also after it delivered. teamlead: any task of its intent | as said | not dropped |
-| T11 | `finding decide` | finding.decide · the finding | teamlead | the finding's task is in its intent | `open`; to revise it needs a note |
+| T11 | `finding decide` | finding.decide · the finding | teamlead | the finding's task is in its intent | `open`, and the intent's findings are the teamlead's to decide (`intent.findings`, the user's alone to set); it needs its reason |
 | T12 | `merge request` | merge.request · the line | teamlead | its intent | team working; the line closed; **the line names a repository**; **its branch is not `spike/…`** (a spike is never merged). The candidate is a full commit id (40 or 64 lowercase hex digits) |
 | T13 | `merge withdraw` | merge.withdraw · the merge request | teamlead | its intent | `requested`; no result |
 | T13a | `merge done --sha --how`, `merge failed REQUEST TEXT` | merge.result · the merge request | teamlead | its intent | team working; the request `requested`, with no result yet. For `merge done`, the resulting commit is a full id (40 or 64 lowercase hex digits). Writes `merge_result` and a message in the intent's channel to the manager, in one transaction. The teamlead may have a worker do the merge; the teamlead records it |

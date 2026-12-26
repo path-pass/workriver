@@ -58,7 +58,7 @@ export const nulls = {
   projectEdit: { title: null, manager: null, lead: null } satisfies W.ProjectEditIn,
   line: { title: 't', repository: null, branch: null, base: null, worktree: null } satisfies W.LineIn,
   lineEdit: { title: null, branch: null, base: null, worktree: null } satisfies W.LineEditIn,
-  task: { kind: 'implement', title: 't', text: 't', line: null, reviews: null, cause: null } satisfies W.TaskIn,
+  task: { kind: 'implement', title: 't', text: 't', line: null, reviews: null, causes: [] } satisfies W.TaskIn,
   taskEdit: { title: null, text: null } satisfies W.TaskEditIn,
   worker: { name: 'n', harness: 'h', model: null, dir: null } satisfies W.WorkerIn,
   deliver: { note: 'n', reviewed_sha: null } satisfies W.DeliverIn,

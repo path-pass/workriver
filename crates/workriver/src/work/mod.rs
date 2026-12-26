@@ -1,6 +1,6 @@
 //! `work` (code.md 4.3): intents, teams, lines, tasks and what is recorded of them.
 //!
-//! It owns `intent` (the project stream's) and `team`, `line`, `task`, `task_dep`,
+//! It owns `intent` (the project stream's) and `team`, `line`, `task`, `task_dep`, `task_cause`,
 //! `evidence`, `finding` and `note` (the team's machine's; data.md 2 and 6). Its commands
 //! are permissions.md W8-W17, and T1-T11 on the team's machine; its
 //! reactions X1 (start a team), X2's first target (stop a team) and X17 (make a gate wait),
@@ -35,7 +35,7 @@ pub(crate) mod store;
 
 pub use designs::{Earlier, History};
 pub use posts::{ChatPosts, RecordKind};
-pub use store::{Copied, Counted, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};
+pub use store::{Copied, Counted, Decider, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::SystemTime;
@@ -195,6 +195,8 @@ pub trait Posts<B: Backend>: Send + Sync {
     fn finding(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, finding: &Finding) -> Result<MessageId, Error>;
     /// What a finding's reviewer added to it, in the review's thread, to the teamlead.
     fn finding_noted(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, finding: &FindingId, text: &str) -> Result<MessageId, Error>;
+    /// What the user decided of a finding, in the review's thread (a blind one's: the intent's channel), to the teamlead.
+    fn finding_decided(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, finding: &FindingId, text: &str) -> Result<MessageId, Error>;
     /// That the finding which caused `task` was added to, in `task`'s thread, to `agent`.
     fn cause_noted(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, finding: &FindingId, task: &TaskId, agent: &AgentRef) -> Result<MessageId, Error>;
     /// A line's handoff, in the intent's channel, to the manager.
@@ -360,6 +362,8 @@ pub struct IntentEdit {
     pub brief: Option<String>,
     /// `Some(None)` takes the size away.
     pub size: Option<Option<Size>>,
+    /// Who decides its findings: the user's alone to say.
+    pub findings: Option<Decider>,
 }
 
 /// What `line add` makes. As built, a line that produces no code names no repository, and
@@ -403,8 +407,8 @@ pub struct NewTask {
     /// A design: the design it is a new version of. One that answers a finding of a design's
     /// review revises that design without it.
     pub revises: Option<TaskId>,
-    /// The accepted finding it fixes.
-    pub cause: Option<FindingId>,
+    /// The accepted findings it answers, of any reviews of the intent.
+    pub causes: Vec<FindingId>,
 }
 
 /// What `task edit` changes; a field left out stays.
@@ -512,6 +516,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             start_try: 0,
             start_by: None,
             close_note: None,
+            findings: Decider::default(),
         })
     }
 
@@ -551,8 +556,14 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
     /// W9 `intent edit` (title, goal, brief, size): draft or delegated.
     pub fn edit_intent(&self, c: &Caller<'_, B>, id: &IntentId, edit: &IntentEdit) -> Result<(), Error> {
-        self.intent_write(c, id, Action::IntentEdit, |unit, _, row, mut intent| {
+        self.intent_write(c, id, Action::IntentEdit, |unit, by, row, mut intent| {
             open(row, &intent)?;
+            if let Some(findings) = edit.findings {
+                if by.agent.is_some() {
+                    return Err(Error::Invalid(Why::new("work.decider_is_the_users", "only the user says who decides an intent's findings")));
+                }
+                intent.findings = findings;
+            }
             if let Some(title) = &edit.title {
                 nonempty("the title", title)?;
                 intent.title = title.clone();
@@ -945,17 +956,25 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             for t in &new.after {
                 of_intent("a task it comes after", &found("task", t, self.b.task(O, view, t)?)?.intent)?;
             }
-            let mut cause = match &new.cause {
-                Some(f) => {
-                    let finding = found("finding", f, self.b.finding(O, view, f)?)?;
-                    of_intent("the finding", &found("task", &finding.task, self.b.task(O, view, &finding.task)?)?.intent)?;
-                    if !finding.state.leads_to_work() {
-                        return Err(Error::Invalid(format!("{row}: finding {f} is {:?}, not accepted", finding.state).into()));
-                    }
-                    Some(finding)
+            let mut causes: Vec<FindingId> = Vec::new();
+            let mut designs: Vec<TaskId> = Vec::new();
+            for f in &new.causes {
+                let finding = found("finding", f, self.b.finding(O, view, f)?)?;
+                of_intent("the finding", &found("task", &finding.task, self.b.task(O, view, &finding.task)?)?.intent)?;
+                if !finding.state.leads_to_work() {
+                    return Err(Error::Invalid(format!("{row}: finding {f} is {:?}, not accepted", finding.state).into()));
                 }
-                None => None,
-            };
+                if !causes.contains(f) {
+                    causes.push(f.clone());
+                }
+                if new.kind == Kind::Design && new.revises.is_none() {
+                    designs.extend(self.design_found_in(view, &finding.task)?.filter(|d| !designs.contains(d)));
+                }
+            }
+            if designs.len() > 1 {
+                let of: Vec<_> = designs.iter().map(ToString::to_string).collect();
+                return Err(Error::Invalid(format!("{row}: its findings are about different designs ({}); a design revises one: name it with --revises", of.join(", ")).into()));
+            }
             let id = TaskId::new();
             let no = next(self.b.last_task_no(O, view, intent)?, "the intent's task number")?;
             let sys = system()?;
@@ -980,7 +999,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 reviewed_sha: None,
                 revises: new.revises.clone(),
                 asks: Vec::new(),
-                cause: new.cause.clone(),
+                causes,
                 asked: None,
                 ran_model: None,
                 delivery: None,
@@ -995,10 +1014,6 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             after.dedup();
             for a in &after {
                 self.b.put_dep(O, unit, &id, a)?;
-            }
-            if let Some(f) = cause.as_mut().filter(|f| f.fix_task.is_none()) {
-                f.fix_task = Some(id.clone());
-                self.b.update_finding(O, unit, f)?;
             }
             Ok(id)
         })
@@ -1241,7 +1256,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 let no = i64::try_from(n).ok().and_then(|n| n.checked_add(1)).ok_or_else(|| broken("too many findings to number".into()))?;
                 let place_in_level = places.entry(f.level).or_default();
                 *place_in_level += 1;
-                let finding = Finding { id: FindingId::new(), task: id.clone(), no, level: f.level, place: *place_in_level, text: f.text.clone(), impact: f.impact.clone(), places: f.places.clone(), suggestion: f.suggestion.clone(), external: f.external.clone(), state: FindingState::Open, decided_note: None, fix_task: None };
+                let finding = Finding { id: FindingId::new(), task: id.clone(), no, level: f.level, place: *place_in_level, text: f.text.clone(), impact: f.impact.clone(), places: f.places.clone(), suggestion: f.suggestion.clone(), external: f.external.clone(), state: FindingState::Open, decided_note: None, decided_by: None, decided_at: None, decided_before: None };
                 self.b.insert_finding(O, unit, &finding)?;
                 if let Some(its) = files.findings.get(n) {
                     files::attach(self.b, unit, &Owner::Finding(finding.id.clone()), its)?;
@@ -1319,6 +1334,16 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         })
     }
 
+    /// The design the review `task` is of, through the reviews of reviews; none when it is of other work.
+    fn design_found_in(&self, view: &B::View<'_>, task: &TaskId) -> Result<Option<TaskId>, Error> {
+        let mut at = found("task", task, self.b.task(O, view, task)?)?;
+        while at.kind == Kind::Review {
+            let Some(of) = &at.reviews else { return Ok(None) };
+            at = found("task", of, self.b.task(O, view, of)?)?;
+        }
+        Ok((at.kind == Kind::Design).then_some(at.id))
+    }
+
     /// The task a note is written on, and its finding when it is on one.
     fn note_place<'n>(&self, view: &B::View<'_>, on: &NoteOn<'n>) -> Result<(TaskId, Option<&'n FindingId>), Error> {
         Ok(match on {
@@ -1349,31 +1374,82 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         Ok(())
     }
 
-    /// T11 `finding decide`: the teamlead; the finding `open`; accepted, rejected, deferred, or
-    /// revised: accepted, to be fixed in the way the note gives, which it needs. A fix is a task added with the finding as its cause.
+    /// T11 `finding decide`: the teamlead, once, with its reason, while the intent's findings
+    /// are its to decide. W36: the user, any finding, and again after a decision, the
+    /// teamlead's or their own; the teamlead is told while the intent is under way. A fix is a
+    /// task added with the finding as its cause.
     pub fn decide(&self, c: &Caller<'_, B>, id: &FindingId, decision: FindingState, note: Option<&str>) -> Result<(), Error> {
+        use FindingState::{Accepted, Deferred, Open, Rejected, Revised};
         c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
-            let mut finding = found("finding", id, self.b.finding(O, view, id)?)?;
+            let finding = found("finding", id, self.b.finding(O, view, id)?)?;
             let task = found("task", &finding.task, self.b.task(O, view, &finding.task)?)?;
             let intent = self.intent(view, &task.intent)?;
             let row = authorize(&p, Action::FindingDecide, &Target::intent(&intent.project, &intent.id))?;
-            require_on_machine(&p, intent.target_machine()?, row)?;
-            if finding.state != FindingState::Open {
-                return Err(Error::Invalid(format!("{row}: finding {id} is {:?}, not open", finding.state).into()));
+            let by = acting(&p)?.by();
+            let user = by == By::Human;
+            if !user {
+                require_on_machine(&p, intent.target_machine()?, row)?;
             }
-            if decision == FindingState::Open {
+            if !matches!(decision, Accepted | Rejected | Deferred | Revised) {
                 return Err(Error::Invalid(format!("{row}: a decision accepts, rejects, defers or revises").into()));
             }
-            if decision == FindingState::Revised && note.is_none_or(|n| n.trim().is_empty()) {
+            let note = note.map(clean);
+            let note = note.as_deref().map(str::trim).filter(|n| !n.is_empty());
+            // The same again, after an answer that did not arrive: decided so, and told, already.
+            if user && finding.state == decision && finding.decided_by == Some(By::Human) && finding.decided_note.as_deref() == note {
+                return Ok(());
+            }
+            let before = match finding.state {
+                Open => None,
+                was if !user => return Err(Error::Invalid(format!("{row}: finding {id} is {was:?}, not open; only the user changes a decision").into())),
+                was if was == decision && decision != Revised => return Err(Error::Invalid(Why::new("work.decided_so_already", format!("finding {id} is already {was:?}")))),
+                was => Some(was),
+            };
+            if decision == Revised && note.is_none() {
                 return Err(Error::Invalid(Why::new("revise_without_note", "revise needs a note saying how it is to be fixed")));
             }
-            finding.state = decision;
-            finding.decided_note = note.map(str::to_string);
-            self.b.update_finding(O, unit, &finding)?;
+            if !user && intent.findings == Decider::User {
+                return Err(Error::Invalid(format!("{row}: the findings of this intent are the user's to decide, on the page").into()));
+            }
+            if !user && note.is_none() {
+                return Err(Error::Invalid(format!("{row}: a decision needs its reason").into()));
+            }
+            self.b.decide_finding(O, unit, id, decision, &by, note, before)?;
+            if user && intent.state == IntentState::Delegated {
+                let text = self.user_decided(B::view(unit), &finding, decision, note, before)?;
+                // It names other tasks and their states, and a blind review's thread is read by its reviewer.
+                let place = if task.blind { channel(&intent) } else { thread(&intent, &task) };
+                self.posts.finding_decided(unit, &system()?, &place, id, &text)?;
+            }
             Ok(())
         })
+    }
+
+    /// What the teamlead is told of the user's decision: the decision, what it changes and what
+    /// was made for the earlier one, what is next, then the user's note.
+    fn user_decided(&self, view: &B::View<'_>, f: &Finding, decision: FindingState, note: Option<&str>, before: Option<FindingState>) -> Result<String, Error> {
+        let (name, id) = (f.name(), &f.id);
+        let word = |s: FindingState| format!("{s:?}").to_lowercase();
+        let mut said = match decision {
+            FindingState::Revised => format!("The user wants finding {name} fixed their way: follow what the user wrote below, not the finding's suggestion."),
+            d => format!("The user {} finding {name}.", word(d)),
+        };
+        if let Some(was) = before {
+            said += &format!("\nThis changes the earlier decision (it was {}); the user's decision stands.", word(was));
+            let caused: Vec<TaskId> = self.b.caused_by(O, view, std::slice::from_ref(id))?.into_iter().map(|(_, task)| task).collect();
+            let made: Vec<String> = self.b.tasks_in(O, view, &caused)?.iter().map(|t| format!("{} ({})", t.id, format!("{:?}", t.state).to_lowercase())).collect();
+            if !made.is_empty() {
+                said += &format!(" Work already handed out for it: {}. Stop or adjust what is still open, and tell its agents.", made.join(", "));
+            }
+        }
+        said += match decision {
+            FindingState::Rejected => "\nNo work is needed for it; tell whoever waits on it, if anyone does.",
+            FindingState::Deferred => "\nLeave it for now, until the user picks it.",
+            _ => "\nNext: make a task for it with `workriver task add`, this finding its `--cause`, and assign it. See `workriver guide review`.",
+        };
+        Ok(note.map_or(said.clone(), |n| format!("{said}\n\n{n}")))
     }
 
     // --- gates (X5's part; X17 is below) ---
@@ -2053,7 +2129,7 @@ fn decided(gate: &Task, designs: &[TaskId], result: GateResult) -> String {
 pub fn earlier<B: WorkStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, c: &Caller<'_, B>, t: &TaskDetail) -> Result<History, Error> {
     let p = c.principal(view)?;
     // One that follows nothing has nothing before it; a gate says that it asks about nothing.
-    if p.blind().is_some() || (t.task.kind != Kind::Gate && t.after.is_empty() && t.task.reviews.is_none() && t.task.revises.is_none() && t.task.cause.is_none()) {
+    if p.blind().is_some() || (t.task.kind != Kind::Gate && t.after.is_empty() && t.task.reviews.is_none() && t.task.revises.is_none() && t.task.causes.is_empty()) {
         return Ok(History::default());
     }
     let mut out = designs::Graph::read(b, view, &t.task.intent)?.history(&t.task.id);

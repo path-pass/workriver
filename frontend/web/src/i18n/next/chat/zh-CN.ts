@@ -144,6 +144,7 @@ const zhCN: OneForm<typeof en> = {
       gate_answered: '要你动手的事已回答',
       finding: '一个发现',
       finding_noted: '对一条发现的补充',
+      finding_decided: '你对一条发现的决定',
       line: '一条线已关闭',
       team: '团队已完成',
       intent: '意图已结束',
@@ -163,6 +164,7 @@ const zhCN: OneForm<typeof en> = {
     finding: {
       state: { open: '待定', accepted: '已接受', rejected: '已拒绝', deferred: '已推迟', revised: '按指定方式修改' },
       added: '对 {{name}} 的补充',
+      decided: '你对 {{name}} 做了决定',
       see: '看这个发现',
     },
     gate: { done: '做完了', problem: '有问题', answer: '去回答', see: '去看' },

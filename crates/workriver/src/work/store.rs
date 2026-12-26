@@ -78,6 +78,18 @@ pub struct Intent {
     pub start_try: i64,
     pub start_by: Option<By>,
     pub close_note: Option<String>,
+    /// Who decides its findings.
+    pub findings: Decider,
+}
+
+/// Who decides an intent's findings: set by the user alone. The user may decide any all the same.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
+pub enum Decider {
+    #[default]
+    Teamlead,
+    User,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
@@ -278,7 +290,7 @@ pub struct Task {
     /// as they were when it began to.
     pub asks: Vec<TaskId>,
     /// The finding that led to it.
-    pub cause: Option<FindingId>,
+    pub causes: Vec<FindingId>,
     /// Copied from its agent at delivery: what it was started with.
     pub asked: Option<Model>,
     /// Copied from its agent at delivery: what the harness reported it ran; none when not
@@ -375,7 +387,11 @@ pub struct Finding {
     pub external: Option<External>,
     pub state: FindingState,
     pub decided_note: Option<String>,
-    pub fix_task: Option<TaskId>,
+    /// Whose the decision is, and when; none while it is open.
+    pub decided_by: Option<By>,
+    pub decided_at: Option<String>,
+    /// What it was before the user changed it.
+    pub decided_before: Option<FindingState>,
 }
 
 impl Finding {
@@ -553,8 +569,9 @@ pub trait Port: Backend {
     fn results_by(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault>;
 
     fn insert_finding(&self, own: Own, unit: &mut Self::Unit<'_>, finding: &Finding) -> Result<(), Fault>;
-    /// Writes a finding's state, decided note and fix task.
-    fn update_finding(&self, own: Own, unit: &mut Self::Unit<'_>, finding: &Finding) -> Result<(), Fault>;
+    /// Writes a decision: the state, whose, now, its note, and the state it changed, if one.
+    #[allow(clippy::too_many_arguments)]
+    fn decide_finding(&self, own: Own, unit: &mut Self::Unit<'_>, id: &FindingId, to: FindingState, by: &By, note: Option<&str>, before: Option<FindingState>) -> Result<(), Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits.
     fn finding(&self, own: Own, view: &Self::View<'_>, id: &FindingId) -> Result<Option<Finding>, Fault>;
     /// The findings of `tasks`, each task's by number, then id.
@@ -620,7 +637,7 @@ mod tests {
                 split_from: split_from.cloned(),
                 start_try: 0,
                 start_by: None,
-                close_note: None,
+                close_note: None, findings: Default::default(),
             };
             b.write(|u| b.insert_intent(O, u, &i)).unwrap();
             i.id
@@ -665,7 +682,7 @@ mod tests {
             split_from: None,
             start_try: 0,
             start_by: None,
-            close_note: None,
+            close_note: None, findings: Default::default(),
         };
         b.write(|u| b.insert_intent(O, u, &intent)).unwrap();
         let t = Team { id: TeamId::new(), intent: intent.id.clone(), machine: b_.clone(), state: TeamState::Starting, tried: 0, fail_reason: None, handoff: None };

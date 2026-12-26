@@ -16,6 +16,7 @@ struct Detail {
 struct Record {
     id: String, state: String, title: String, project: String, goal: String, brief: Option<String>,
     machine: Option<String>, supersedes: Option<String>, split_from: Option<String>, close_note: Option<String>,
+    #[serde(default)] findings: String,
 }
 #[derive(Deserialize)]
 struct Team {
@@ -37,6 +38,8 @@ impl Intent {
         out += &format!(" project {}",i.project);
         if let Some(id) = i.supersedes { out += &format!("\nSupersedes intent {id}"); }
         if let Some(id) = i.split_from { out += &format!("\nSplit from intent {id}"); }
+        // The default is not said: the teamlead decides them (the user may always).
+        if i.findings == "user" { out += "\nFindings: the user decides them, not the teamlead"; }
         let mut budget = Budget::new(full);
         out += "\nGoal:";
         budget.body(&mut out,&i.goal);

@@ -272,9 +272,9 @@ fn a_request_shows_its_reviews_findings_and_models_and_is_never_refused_for_them
     assert_eq!(v.reviews.iter().map(|r| (r.task.clone(), r.ran_model.clone())).collect::<Vec<_>>(), vec![(review, Some("gpt-5-real".into()))]);
     assert_eq!((v.findings.open, v.findings.unhandled), (1, 1));
     // Accepted with its fix not delivered: still unhandled; once delivered, handled.
-    w.work().decide(&t.tl, &found[0], workriver::work::FindingState::Accepted, None).unwrap();
+    w.work().decide(&t.tl, &found[0], workriver::work::FindingState::Accepted, Some("right")).unwrap();
     w.work().reopen_line(&t.tl, &line).unwrap();
-    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { cause: Some(found[0].clone()), line: Some(line.clone()), ..new_task(Kind::Implement, "fix") }).unwrap();
+    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![found[0].clone()], line: Some(line.clone()), ..new_task(Kind::Implement, "fix") }).unwrap();
     let f = shows(shown(&w, &w.mc, &id)).findings;
     assert_eq!((f.accepted, f.unhandled), (1, 1));
     let _ = w.work().assign(&t.tl, &fix, &worker.id).unwrap();
@@ -299,10 +299,10 @@ fn an_accepted_finding_is_handled_when_any_of_its_fixes_is_delivered() {
         .work()
         .deliver(&rc, &review, &Delivery { note: "n".into(), findings: vec![finding(workriver::work::Level::P2, "x")], reviewed_sha: Some(sha("c1")) })
         .unwrap();
-    w.work().decide(&t.tl, &f[0], workriver::work::FindingState::Accepted, None).unwrap();
-    let first = w.work().add_task(&t.tl, &t.intent, &NewTask { cause: Some(f[0].clone()), line: Some(line.clone()), ..new_task(Kind::Implement, "fix") }).unwrap();
+    w.work().decide(&t.tl, &f[0], workriver::work::FindingState::Accepted, Some("right")).unwrap();
+    let first = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone()], line: Some(line.clone()), ..new_task(Kind::Implement, "fix") }).unwrap();
     w.work().drop_task(&t.tl, &first).unwrap();
-    let second = w.work().add_task(&t.tl, &t.intent, &NewTask { cause: Some(f[0].clone()), line: Some(line.clone()), ..new_task(Kind::Implement, "fix again") }).unwrap();
+    let second = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone()], line: Some(line.clone()), ..new_task(Kind::Implement, "fix again") }).unwrap();
     let _ = w.work().start_task(&t.tl, &second).unwrap();
     let _ = w.work().deliver(&t.tl, &second, &note("fixed")).unwrap();
     let _ = w.work().close_line(&t.tl, &line, "h").unwrap();

@@ -90,7 +90,7 @@ fn merge_id(s: &str) -> Result<MergeRequestId, Refusal> {
 }
 
 /// One of `all` by its name on the wire ([`word`]), or the one refusal of a body.
-fn one_of<T: serde::Serialize + Copy>(given: &str, all: &[T], what: &str) -> Result<T, Refusal> {
+pub(super) fn one_of<T: serde::Serialize + Copy>(given: &str, all: &[T], what: &str) -> Result<T, Refusal> {
     all.iter().copied().find(|t| word(t) == given).ok_or_else(|| {
         let names: Vec<String> = all.iter().map(word).collect();
         Refusal::invalid("http.bad_body", format!("{given:?} is not a {what}: one of {}", names.join(", ")))
@@ -369,7 +369,13 @@ pub(super) struct TaskIn {
     /// A design: the design it is a new version of.
     #[serde(default)]
     revises: Option<String>,
+    /// The findings it answers.
     #[serde(default)]
+    #[ts(optional = nullable)]
+    causes: Vec<String>,
+    /// The one a command line of an earlier build names, or its null.
+    #[serde(default)]
+    #[ts(skip)]
     cause: Option<String>,
 }
 
@@ -387,7 +393,7 @@ async fn add_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<St
         after: x.after.iter().map(|t| task_id(t)).collect::<Result<_, _>>()?,
         reviews: x.reviews.as_deref().map(task_id).transpose()?,
         revises: x.revises.as_deref().map(task_id).transpose()?,
-        cause: x.cause.as_deref().map(finding_id).transpose()?,
+        causes: x.causes.iter().chain(&x.cause).map(|f| finding_id(f)).collect::<Result<_, _>>()?,
     };
     blocking(move || {
         let made = e.parts.work.add_task(&called.caller, &id, &new)?;

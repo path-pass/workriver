@@ -33,6 +33,8 @@ pub struct Intent {
     pub supersedes: Option<String>,
     pub split_from: Option<String>,
     pub close_note: Option<String>,
+    /// Who decides its findings.
+    pub findings: work::Decider,
 }
 
 impl From<&work::Intent> for Intent {
@@ -52,6 +54,7 @@ impl From<&work::Intent> for Intent {
             supersedes: i.supersedes.as_ref().map(ToString::to_string),
             split_from: i.split_from.as_ref().map(ToString::to_string),
             close_note: i.close_note.clone(),
+            findings: i.findings,
         }
     }
 }
@@ -159,13 +162,21 @@ pub struct Finding {
     pub external: Option<work::External>,
     pub state: FindingState,
     pub decided_note: Option<String>,
-    pub fix_task: Option<TaskId>,
+    /// Whose the decision is, `user` or an agent's id, and when.
+    pub decided_by: Option<String>,
+    pub decided_at: Option<String>,
+    /// What it was before the user changed it.
+    pub decided_before: Option<FindingState>,
     /// Its level and its place within it, `P2-1`.
     pub name: String,
     /// Every task it caused: in its review's own read.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub leads_to: Option<Vec<TaskId>>,
+    /// The same for a command line of an earlier build, which knows of one (`one_of`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub fix_task: Option<String>,
     /// Its files, in the task's own read; absent when it has none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<Attachment>>")]
@@ -176,9 +187,26 @@ pub struct Finding {
     pub notes: Vec<Note>,
 }
 
+/// What a command line of an earlier build, which knows of one only, is given of `all`: the one;
+/// of several, in its place, that it must be updated to show them. It prints this as it is.
+fn one_of<T: ToString>(all: &[T]) -> Option<String> {
+    match all {
+        [] => None,
+        [one] => Some(one.to_string()),
+        _ => Some(format!("(one of {}: this workriver is too old to show them; update it, then read this again)", all.len())),
+    }
+}
+
+fn by(b: &work::By) -> String {
+    match b {
+        work::By::Human => "user".into(),
+        work::By::Agent(a) => a.to_string(),
+    }
+}
+
 impl From<&work::Finding> for Finding {
     fn from(f: &work::Finding) -> Finding {
-        Finding { id: f.id.clone(), task: f.task.clone(), no: f.no, level: f.level, text: f.text.clone(), impact: f.impact.clone(), places: f.places.clone(), suggestion: f.suggestion.clone(), external: f.external.clone(), state: f.state, decided_note: f.decided_note.clone(), fix_task: f.fix_task.clone(), name: f.name(), leads_to: None, files: Vec::new(), notes: Vec::new() }
+        Finding { id: f.id.clone(), task: f.task.clone(), no: f.no, level: f.level, text: f.text.clone(), impact: f.impact.clone(), places: f.places.clone(), suggestion: f.suggestion.clone(), external: f.external.clone(), state: f.state, decided_note: f.decided_note.clone(), decided_by: f.decided_by.as_ref().map(by), decided_at: f.decided_at.clone(), decided_before: f.decided_before, name: f.name(), leads_to: None, fix_task: None, files: Vec::new(), notes: Vec::new() }
     }
 }
 
@@ -283,11 +311,20 @@ pub struct TaskDetail {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub revises: Option<TaskId>,
-    pub cause: Option<FindingId>,
-    /// The finding that caused it, whole: in the task's own read, for a reader of its review.
+    pub causes: Vec<FindingId>,
+    /// The findings that caused it, whole, when they are several: in the task's own read, for a reader of their
+    /// reviews. One alone is `cause_finding`: each is sent once, whatever its size.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<Finding>>")]
+    pub cause_findings: Vec<Finding>,
+    /// `causes` for a command line of an earlier build, which knows of one (`one_of`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub cause: Option<String>,
+    /// The one finding that caused it, whole; as an earlier build knows it.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub cause_finding: Option<Finding>,
+    pub cause_finding: Option<Box<Finding>>,
     pub asked: Option<Model>,
     pub ran_model: Option<String>,
     pub delivery: Option<String>,
@@ -385,17 +422,16 @@ impl From<&work::TaskDetail> for TaskDetail {
             row: TaskRow::of(t, &d.after),
             text: t.text.clone(),
             thread_root: t.thread_root.to_string(),
-            made_by: t.made_by.as_ref().map(|b| match b {
-                work::By::Human => "user".into(),
-                work::By::Agent(a) => a.to_string(),
-            }),
+            made_by: t.made_by.as_ref().map(by),
             made_at: t.times.made.clone(),
             started_at: t.times.started.clone(),
             delivered_at: t.times.delivered.clone(),
             reviews: t.reviews.clone(),
             reviewed_sha: t.reviewed_sha.clone(),
             revises: t.revises.clone(),
-            cause: t.cause.clone(),
+            causes: t.causes.clone(),
+            cause_findings: Vec::new(),
+            cause: one_of(&t.causes),
             cause_finding: None,
             asked: t.asked.as_ref().map(Model::from),
             ran_model: t.ran_model.clone(),
@@ -432,10 +468,11 @@ impl From<&TaskParts> for TaskDetail {
             evidence: t.detail.evidence.iter().map(|e| Evidence { files: files(Owner::Evidence(e.id.clone())), ..Evidence::from(e) }).collect(),
             answers: t.answers.as_ref().map(|a| a.iter().map(answer).collect()),
             notes: t.detail.notes.iter().map(note).collect(),
-            cause_finding: t.cause.as_ref().map(finding),
+            cause_findings: if t.causes.len() > 1 { t.causes.iter().map(finding).collect() } else { Vec::new() },
+            cause_finding: if let [one] = &t.causes[..] { Some(Box::new(finding(one))) } else { None },
             earlier: t.earlier.iter().map(|(e, files)| Earlier::of(e, files)).collect(),
             asks: t.asks.as_ref().map(|a| a.iter().map(|(e, files)| Earlier::of(e, files)).collect()),
-            findings: t.detail.findings.iter().map(|f| Finding { leads_to: led_to(f), ..finding(f) }).collect(),
+            findings: t.detail.findings.iter().map(|f| { let to = led_to(f); Finding { fix_task: to.as_deref().and_then(one_of), leads_to: to, ..finding(f) } }).collect(),
             ..TaskDetail::from(&t.detail)
         }
     }

@@ -109,7 +109,7 @@ One term per concept, used in every file.
 | spike | A line whose branch is `spike/…`: an experiment. It is never merged and is closed with what was learned | `line.branch` |
 | task | One thing for one agent (implement, review, research), or a gate | `task` |
 | gate | A task only the user can do | `task` |
-| finding | A problem a review found; the teamlead accepts, rejects, defers or revises it | `finding` |
+| finding | A problem a review found; the teamlead accepts, rejects, defers or revises it; the user decides it too, and changes the teamlead's decision | `finding` |
 | merge request | A teamlead's request to merge one exact pushed commit of a line. The manager answers in the intent's channel; the team then merges and records the **result** | `merge_request`, `merge_result` |
 | delivery note | The sentence a task is delivered with; a message in its thread | `message` |
 | handoff | What a line's close and a team's finish must write; a message | `message` |
@@ -681,7 +681,7 @@ remote, and the teamlead records what happened.
   product records each request and each result.
 - **The product refuses no merge request for lack of review.** The request shows, as they
   are: the review tasks **of this line** whose `reviewed_sha` is this commit; findings of
-  this line by state (`open`, and `accepted` or `revised` with no delivered task whose `cause` is that
+  this line by state (`open`, and `accepted` or `revised` with no delivered task among whose causes is that
   finding, count as unhandled: a fix that was dropped and replaced is handled by the
   replacement); what the implementation and each review were started with and what the
   harness reported it ran ("not reported" where it said nothing).

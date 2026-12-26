@@ -55,6 +55,7 @@ fn post_kind(record: Option<&str>, recipient: Option<&str>, text: &str) -> &'sta
         (Some("assigned"), _) => "assigned",
         (Some("finding"), _) => "finding",
         (Some("finding_noted"), _) => "finding_noted",
+        (Some("finding_decided"), _) => "finding_decided",
         (Some("line"), _) => "line_closed",
         (Some("team"), _) => "team_finished",
         (Some("intent"), _) => "intent_ended",

@@ -168,7 +168,7 @@ mod tests {
             id: IntentId::new(), project: ProjectId::new(), no: 1, title: "one".into(), goal: "go".into(),
             state: IntentState::Delegated, rank: 1, size: None, machine: Some(machine.clone()), brief: None,
             lead: Model { harness: "test".into(), model: None }, supersedes: None, split_from: None,
-            start_try: 0, start_by: None, close_note: None,
+            start_try: 0, start_by: None, close_note: None, findings: Default::default(),
         };
         let t = Team { id: TeamId::new(), intent: i.id.clone(), machine: machine.clone(), state: TeamState::Working, tried: 0, fail_reason: None, handoff: None };
         let a = Agent {

@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import '@/i18n'
 import '@/i18n/next'
-import { editProject } from '../api/calls'
+import { editIntent, editProject } from '../api/calls'
 import { Live } from '../api/live'
 import { LiveContext } from '../api/useLive'
 import type { Harness, Machine, Model, Project } from '../api/wire'
@@ -11,7 +11,7 @@ import { ProjectSettings } from './ProjectSettings'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-vi.mock('../api/calls', () => ({ project: async () => ({ repositories: [] }), editProject: vi.fn() }))
+vi.mock('../api/calls', () => ({ project: async () => ({ repositories: [] }), editProject: vi.fn(), editIntent: vi.fn() }))
 
 const harness = (name: string): Harness => ({
   harness: name, path: `/bin/${name}`, version: '1.0', models: null,
@@ -88,7 +88,7 @@ it.each([
   const { IntentAct } = await import('./acts')
   const intent = {
     id: 'i', project: 'p', no: 1, title: 'Draft', goal: 'Goal', state: 'draft' as const, rank: 1, size: null,
-    machine: null, brief: null, lead: { harness: 'remote', model: null }, supersedes: null, split_from: null, close_note: null,
+    machine: null, brief: null, lead: { harness: 'remote', model: null }, supersedes: null, split_from: null, close_note: null, findings: 'teamlead' as const,
   }
   const choices = [
     { ...machines[0], connected: online, heard_at_ms: online ? null : 123, harnesses: installed ? machines[0].harnesses : [] },
@@ -108,6 +108,26 @@ it.each([
   expect(options[2].textContent).toContain('Add remote on desk')
   if (!online) expect(options[0].textContent).toContain('cut off since')
   else if (!installed) expect(options[0].textContent).toContain('Add remote on server')
+})
+
+// Until a finding that waits for the user is a row of "needs you", nothing would call them to it.
+it("an intent's edit dialog does not ask who decides its findings, whoever it is", async () => {
+  const { IntentAct } = await import('./acts')
+  for (const findings of ['teamlead', 'user'] as const) {
+    const intent = {
+      id: 'i', project: 'p', no: 1, title: 'Draft', goal: 'Goal', state: 'draft' as const, rank: 1, size: null,
+      machine: null, brief: null, lead: { harness: 'remote', model: null }, supersedes: null, split_from: null, close_note: null, findings,
+    }
+    root = createRoot(document.createElement('div'))
+    await act(async () => root.render(<IntentAct act="edit" intent={intent} machines={[]} onClose={() => {}} />))
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.querySelectorAll('input, textarea')).toHaveLength(3)
+    expect(dialog.textContent).toContain('Delegation note')
+    expect(dialog.textContent).not.toMatch(/finding|teamlead/i)
+    await act(async () => [...dialog.querySelectorAll('button')].find(b => b.textContent === 'Save')!.click())
+    expect(editIntent).toHaveBeenLastCalledWith('i', { title: 'Draft', goal: 'Goal', size: null, brief: '' })
+    act(() => root.unmount())
+  }
 })
 
 it('remove_one_harness keeps the saved value visible without offering it in the picker', async () => {

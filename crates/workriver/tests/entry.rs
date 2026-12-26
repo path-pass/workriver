@@ -2903,11 +2903,27 @@ fn t8_to_t11_a_tasks_work_through_http() {
     assert_eq!(a["task"]["state"], json!("delivered"), "{a}");
     // T11 finding decide.
     let path = format!("/api/findings/{finding}/decide");
-    refused_but(&fx, &s, &user, &path, &json!({"decision": "accepted"}), &["the teamlead"], "T11");
+    refused_but(&fx, &s, &user, &path, &json!({"decision": "accepted"}), &["the teamlead", "the user", "the other intent's teamlead"], "W36,T11");
+    let other = post(s.port, &path, &fx.other_teamlead, &json!({"decision": "accepted", "note": "n"}));
+    assert_eq!((other.status, other.json()["refused"]["params"]["row"].clone()), (403, json!("T11")), "{}", other.body);
     let f = ok(post(s.port, &path, tl, &json!({"decision": "accepted", "note": "fix it"})));
     assert_eq!((f["finding"]["state"].clone(), f["finding"]["decided_note"].clone(), f["finding"]["level"].clone()), (json!("accepted"), json!("fix it"), json!("p1")), "{f}");
     refused_in_state(post(s.port, &path, tl, &json!({"decision": "rejected"})), "not open");
     assert_eq!(post(s.port, &path, tl, &json!({"decision": "open"})).code(), "http.bad_body");
+    // W36: whose it is comes from the session; a request that names another is no request.
+    assert_eq!(f["finding"]["decided_by"], json!(fx.team.lead.id.as_str()));
+    assert_eq!(post(s.port, &path, tl, &json!({"decision": "rejected", "note": "x", "decided_by": "user"})).code(), "http.bad_body");
+    let fix = ok(post(s.port, &format!("/api/intents/{}/tasks", fx.team.intent.as_str()), tl, &json!({"kind": "implement", "title": "fix", "text": "fix it", "causes": [finding]})))["task"]["id"].as_str().unwrap().to_string();
+    let f = ok(post(s.port, &path, &user, &json!({"decision": "rejected"})));
+    // The teamlead is told which work was made for it and how far it is; the blind reviewer, who
+    // reads its review's thread still, finds neither there nor by the message's id.
+    let (id, text): (String, String) = store(&fx).query_row("SELECT id, text FROM message WHERE record_kind = 'finding_decided'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert!(text.contains(&format!("{fix} (todo)")), "{text}");
+    assert_eq!((get(s.port, &format!("/api/messages/{id}"), tl).status, get(s.port, &format!("/api/messages/{id}"), &fx.blind).status), (200, 403));
+    let root = ok(get(s.port, &format!("/api/tasks/{b}"), &fx.blind))["task"]["thread_root"].as_str().unwrap().to_string();
+    let read = ok(get(s.port, &format!("/api/chat?place=intent:{}&root={root}", fx.team.intent.as_str()), &fx.blind)).to_string();
+    assert!(read.contains("it breaks") && !read.contains(&fix) && !read.contains(&id), "{read}");
+    assert_eq!((f["finding"]["state"].clone(), f["finding"]["decided_by"].clone(), f["finding"]["decided_before"].clone()), (json!("rejected"), json!("user"), json!("accepted")), "{f}");
 }
 
 #[test]
@@ -3737,7 +3753,7 @@ fn with_a_fix() -> (Fx, Fix) {
         let findings = [(Level::P1, "it breaks"), (Level::P2, "slow"), (Level::P1, "it breaks again"), (Level::P2, "unclear")].map(|(level, text)| finding(level, text));
         let found = w.work().deliver(&rc, &review, &Delivery { findings: findings.into(), reviewed_sha: Some(sha("abc123")), ..note("four problems") }).unwrap();
         w.work().decide(&team.tl, &found[0], FindingState::Accepted, Some("right")).unwrap();
-        let caused = |kind, blind| w.work().add_task(&team.tl, &team.intent, &NewTask { cause: Some(found[0].clone()), blind, ..new_task(kind, "after the finding") }).unwrap();
+        let caused = |kind, blind| w.work().add_task(&team.tl, &team.intent, &NewTask { causes: vec![found[0].clone()], blind, ..new_task(kind, "after the finding") }).unwrap();
         let fix = caused(Kind::Implement, false);
         let blind = caused(Kind::Review, true);
         let (_, blind_caller) = w.blind_worker(team, &blind, &model("claude", None));
@@ -3762,7 +3778,7 @@ fn a_tasks_own_read_names_its_ids_and_gives_its_cause_whole() {
     let path = format!("/api/tasks/{}", n.fix.as_str());
     let mine = ok(get(s.port, &path, &user));
     let task = &mine["task"];
-    assert_eq!((&task["cause"], &task["cause_finding"]["id"]), (&json!(n.finding.as_str()), &json!(n.finding.as_str())), "{mine}");
+    assert_eq!((&task["causes"], &task["cause_finding"]["id"]), (&json!([n.finding.as_str()]), &json!(n.finding.as_str())), "{mine}");
     assert_eq!((&task["cause_finding"]["text"], &task["cause_finding"]["decided_note"]), (&json!("it breaks"), &json!("right")));
     let note = &task["notes"][0];
     assert!(note["at"].as_str().is_some_and(|at| at.starts_with("20") && at.ends_with('Z')), "{note}");
@@ -3779,7 +3795,34 @@ fn a_tasks_own_read_names_its_ids_and_gives_its_cause_whole() {
 
     // A task no finding caused carries none.
     let plain = ok(get(s.port, &format!("/api/tasks/{}", fx.implement.as_str()), &user));
-    assert!(plain["task"].get("cause_finding").is_none(), "{plain}");
+    assert!(plain["task"].get("cause_findings").is_none() && plain["task"].get("cause_finding").is_none(), "{plain}");
+}
+
+/// A finding of the largest texts with its additions is in the answer once, alone or with others:
+/// a second copy of it would not fit what the command line takes (5 MiB).
+#[test]
+fn the_findings_that_caused_a_task_are_sent_once() {
+    let (fx, s, user) = served();
+    let (tl, b) = (&fx.teamlead, fx.blind_task.as_str());
+    ok(post(s.port, &format!("/api/tasks/{b}/start"), &fx.blind, &json!({})));
+    let long = |c: &str| c.repeat(900 * 1024);
+    let found = |text: &str| json!({"level": "p1", "text": text, "impact": "i", "places": ["a.rs"]});
+    let made = ok(post(s.port, &format!("/api/tasks/{b}/deliver"), &fx.blind, &json!({"note": "seen", "findings": [found(&long("x")), found("small")], "reviewed_sha": sha("a1")})));
+    let made: Vec<&str> = made["findings_made"].as_array().unwrap().iter().map(|f| f.as_str().unwrap()).collect();
+    for c in ["y", "z"] {
+        ok(post(s.port, &format!("/api/findings/{}/notes", made[0]), tl, &json!({"text": long(c)})));
+    }
+    for f in &made {
+        ok(post(s.port, &format!("/api/findings/{f}/decide"), tl, &json!({"decision": "accepted", "note": "right"})));
+    }
+    let fix = |causes: &[&str]| ok(post(s.port, &format!("/api/intents/{}/tasks", fx.team.intent), tl, &json!({"kind": "implement", "title": "fix", "text": "t", "causes": causes})))["task"]["id"].as_str().unwrap().to_string();
+    for (causes, whole, not) in [(&made[..1], "cause_finding", "cause_findings"), (&made[..], "cause_findings", "cause_finding")] {
+        let read = get(s.port, &format!("/api/tasks/{}", fix(causes)), &user);
+        assert_eq!(["x", "y", "z"].map(|c| read.body.matches(&long(c)).count()), [1, 1, 1], "{whole}");
+        assert!(read.body.len() < 3 << 20, "{whole}: {} bytes", read.body.len());
+        let task = ok(read)["task"].clone();
+        assert!(!task[whole].is_null() && task.get(not).is_none(), "{whole}");
+    }
 }
 
 /// A review's own read names each finding by its place within its level, and says every task
@@ -3804,8 +3847,8 @@ fn a_blind_reviewers_task_carries_no_names_and_no_cause() {
     let (fx, n) = with_a_fix();
     let b = fx.w.n.b;
     let (parts, names) = b.read(|v| views::task_alone(b, v, fx.w.n.others, &n.blind_caller, &n.blind)).unwrap();
-    assert_eq!(parts.detail.task.cause, Some(n.finding.clone()));
-    assert!(parts.cause.is_none() && parts.led_to.is_none() && names.is_none(), "{names:?}");
+    assert_eq!(parts.detail.task.causes, [n.finding.clone()]);
+    assert!(parts.causes.is_empty() && parts.led_to.is_none() && names.is_none(), "{names:?}");
 }
 
 /// A typed name resolves to what it names now in the project: an intent's number to its
@@ -5348,7 +5391,7 @@ fn files_of_a_note_are_read_by_whoever_reads_the_note() {
     let made = ok(send_to(on_finding(), &fx.blind, "its own", &[("b.log", b"bee")]));
     assert_eq!((made["finding"]["id"].as_str(), made["note_made"].is_string()), (Some(f.as_str()), true));
     let _ = ok(post(s.port, &format!("/api/findings/{f}/decide"), &fx.teamlead, &json!({"decision": "revised", "note": "with a set"})));
-    let fix = ok(post(s.port, &format!("/api/intents/{}/tasks", fx.team.intent), &fx.teamlead, &json!({"kind": "implement", "title": "fix", "text": "t", "cause": f})))["task"]["id"].as_str().unwrap().to_string();
+    let fix = ok(post(s.port, &format!("/api/intents/{}/tasks", fx.team.intent), &fx.teamlead, &json!({"kind": "implement", "title": "fix", "text": "t", "causes": [f]})))["task"]["id"].as_str().unwrap().to_string();
 
     let detail = |t: &str, token: &str| ok(get(s.port, &format!("/api/tasks/{t}"), token))["task"].clone();
     let texts = |v: &Value| v.as_array().map(|a| a.iter().map(|n| format!("{}: {}", n["text"].as_str().unwrap(), n["files"][0]["name"].as_str().unwrap())).collect::<Vec<_>>()).unwrap_or_default();

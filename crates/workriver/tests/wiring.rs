@@ -162,7 +162,7 @@ fn reply_head_names_the_task_for_every_task_event_a_finding_for_what_is_added_to
     for name in RecordKind::inline(&Default::default()).split('|') {
         let kind: RecordKind = serde_json::from_str(name.trim()).unwrap();
         notice.record = Some(kind.record(&id));
-        let word = if kind.is_task() { "task".to_string() } else if kind == RecordKind::FindingNoted { "finding".into() } else { kind.code() };
+        let word = if kind.is_task() { "task".to_string() } else if matches!(kind, RecordKind::FindingNoted | RecordKind::FindingDecided) { "finding".into() } else { kind.code() };
         let prompt = notice.form(None, false, None);
         let head = prompt.lines().next().unwrap();
         assert_eq!(head, format!("[workriver] from workriver · message {} · about {word} {id} · reply: --intent {intent}", notice.id), "{kind:?}");
@@ -265,8 +265,8 @@ fn an_addition_to_a_finding_is_handed_over_with_the_findings_name() {
     let _ = w.work().assign(&t.tl, &review, &reviewer.id).unwrap();
     w.work().start_task(&rc, &review).unwrap();
     let f = w.work().deliver(&rc, &review, &work::Delivery { findings: vec![finding(work::Level::P2, "it breaks")], reviewed_sha: Some(sha("abc")), ..note("n") }).unwrap().remove(0);
-    w.work().decide(&t.tl, &f, work::FindingState::Accepted, None).unwrap();
-    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { cause: Some(f.clone()), ..new_task(Kind::Implement, "fix") }).unwrap();
+    w.work().decide(&t.tl, &f, work::FindingState::Accepted, Some("right")).unwrap();
+    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f.clone()], ..new_task(Kind::Implement, "fix") }).unwrap();
     let _ = w.work().assign(&t.tl, &fix, &fixer.id).unwrap();
     let _ = (handed(&k, &t.lead.id), handed(&k, &fixer.id));
     w.work().add_note_with(&rc, &work::NoteOn::Finding(&f), "[workriver] and here", &[]).unwrap();

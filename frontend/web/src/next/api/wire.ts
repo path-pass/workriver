@@ -244,6 +244,11 @@ export type Counted = { passed: number, failed: number, not_said: number, p1: nu
 
 export type DecideIn = { decision: string, note?: string | null, };
 
+/**
+ * Who decides an intent's findings: set by the user alone. The user may decide any all the same.
+ */
+export type Decider = "teamlead" | "user";
+
 export type DelegateIn = { machine: string, lead?: ModelIn | null, brief?: string | null, };
 
 export type DeliverIn = { note: string, 
@@ -360,7 +365,15 @@ places: Array<string>,
 /**
  * What its reviewer suggests be decided.
  */
-suggestion?: Suggestion, external?: External, state: FindingState, decided_note: string | null, fix_task: TaskId | null, 
+suggestion?: Suggestion, external?: External, state: FindingState, decided_note: string | null, 
+/**
+ * Whose the decision is, `user` or an agent's id, and when.
+ */
+decided_by: string | null, decided_at: string | null, 
+/**
+ * What it was before the user changed it.
+ */
+decided_before: FindingState | null, 
 /**
  * Its level and its place within it, `P2-1`.
  */
@@ -499,15 +512,27 @@ export type InputOne = { input: Input, };
 
 export type Inspection = { machine: string, request: string, programs: Array<Candidate>, };
 
-export type Intent = { id: string, project: string, no: number, title: string, goal: string, state: IntentState, rank: number, size: Size | null, machine: string | null, brief: string | null, lead: Model, supersedes: string | null, split_from: string | null, close_note: string | null, };
+export type Intent = { id: string, project: string, no: number, title: string, goal: string, state: IntentState, rank: number, size: Size | null, machine: string | null, brief: string | null, lead: Model, supersedes: string | null, split_from: string | null, close_note: string | null, 
+/**
+ * Who decides its findings.
+ */
+findings: Decider, };
 
 export type IntentAct = "edit" | "lead" | "delegate" | "start_again" | "abandon" | "supersede" | "split" | "done";
 
-export type IntentEditIn = { title?: string | null, goal?: string | null, brief?: string | null, size?: string | null, };
+export type IntentEditIn = { title?: string | null, goal?: string | null, brief?: string | null, size?: string | null, 
+/**
+ * Who decides its findings, `teamlead` or `user`: the user's alone to say.
+ */
+findings?: string | null, };
 
 export type IntentIn = { title: string, goal: string, lead?: ModelIn | null, note?: string | null, size?: string | null, };
 
-export type IntentLine = { needs: number, shown: Shown, acts: Array<IntentAct>, id: string, project: string, no: number, title: string, goal: string, state: IntentState, rank: number, size: Size | null, machine: string | null, brief: string | null, lead: Model, supersedes: string | null, split_from: string | null, close_note: string | null, };
+export type IntentLine = { needs: number, shown: Shown, acts: Array<IntentAct>, id: string, project: string, no: number, title: string, goal: string, state: IntentState, rank: number, size: Size | null, machine: string | null, brief: string | null, lead: Model, supersedes: string | null, split_from: string | null, close_note: string | null, 
+/**
+ * Who decides its findings.
+ */
+findings: Decider, };
 
 export type IntentNoteIn = { note?: string | null, };
 
@@ -539,7 +564,7 @@ export type Items<T> = { items: Array<T>, };
  */
 export type LargeSizes = { body: number, raw: number, };
 
-export type LeadBrief = { agent: BriefAgent, state: AgentState, project: string, project_title: Short, intent: string, title: Short, goal: BriefBody, brief: BriefBody | null, model: BriefModel, source: BriefBody | null, supersedes: string | null, split_from: string | null, repositories: BriefList<BriefPaths>, local: Short, harnesses: BriefList<BriefHarness>, team: TeamState, lines: BriefList<BriefLine>, tasks: BriefList<BriefTask>, findings: BriefList<BriefFinding>, finding_tasks: BriefList<TaskId>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, merges: BriefList<BriefMerge>, agents: BriefList<BriefMember>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, notes: Array<BriefNote>, };
+export type LeadBrief = { agent: BriefAgent, state: AgentState, project: string, project_title: Short, intent: string, title: Short, goal: BriefBody, brief: BriefBody | null, model: BriefModel, source: BriefBody | null, supersedes: string | null, split_from: string | null, repositories: BriefList<BriefPaths>, local: Short, harnesses: BriefList<BriefHarness>, team: TeamState, lines: BriefList<BriefLine>, tasks: BriefList<BriefTask>, decider: Decider, findings: BriefList<BriefFinding>, finding_tasks: BriefList<TaskId>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, merges: BriefList<BriefMerge>, agents: BriefList<BriefMember>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, notes: Array<BriefNote>, };
 
 /**
  * An intent whose teamlead does not run, and the left column's word for why.
@@ -926,7 +951,7 @@ export type Record = { kind: RecordKind, id: string, task?: TaskDetail, finding?
  * task, so the page draws the card without reading who sent it to whom; each carries the
  * task (R7).
  */
-export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "finding_noted" | "line" | "team" | "intent" | "todo" | "merge_request" | "merge_result" | "agent" | "approval" | "delivery_failed";
+export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "finding_noted" | "finding_decided" | "line" | "team" | "intent" | "todo" | "merge_request" | "merge_result" | "agent" | "approval" | "delivery_failed";
 
 /**
  * Every refusal's body: `{ refused }`.
@@ -1141,9 +1166,14 @@ delivered_at?: string, reviews: TaskId | null, reviewed_sha: string | null,
 /**
  * The design it was said to revise.
  */
-revises?: TaskId, cause: FindingId | null, 
+revises?: TaskId, causes: Array<FindingId>, 
 /**
- * The finding that caused it, whole: in the task's own read, for a reader of its review.
+ * The findings that caused it, whole, when they are several: in the task's own read, for a reader of their
+ * reviews. One alone is `cause_finding`: each is sent once, whatever its size.
+ */
+cause_findings?: Array<Finding>, 
+/**
+ * The one finding that caused it, whole; as an earlier build knows it.
  */
 cause_finding?: Finding, asked: Model | null, ran_model: string | null, delivery: string | null, 
 /**
@@ -1196,7 +1226,11 @@ subkind?: string | null, title: string, text: string, line?: string | null, blin
 /**
  * A design: the design it is a new version of.
  */
-revises?: string | null, cause?: string | null, };
+revises?: string | null, 
+/**
+ * The findings it answers.
+ */
+causes?: Array<string>, };
 
 export type TaskKind = "implement" | "review" | "tests" | "gate" | "design" | "research";
 

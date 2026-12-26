@@ -153,6 +153,7 @@ const en = {
       gate_answered: 'a manual step answered',
       finding: 'a finding',
       finding_noted: 'an addition to a finding',
+      finding_decided: 'your decision on a finding',
       line: 'a line closed',
       team: 'a team finished',
       intent: 'the intent ended',
@@ -173,6 +174,7 @@ const en = {
     finding: {
       state: { open: 'open', accepted: 'accepted', rejected: 'rejected', deferred: 'deferred', revised: 'revised' },
       added: 'An addition to {{name}}',
+      decided: 'You decided on {{name}}',
       see: 'see the finding',
     },
     gate: { done: 'done', problem: 'problem', answer: 'answer it', see: 'see it' },
