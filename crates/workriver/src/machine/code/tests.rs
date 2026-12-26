@@ -21,6 +21,12 @@ impl Code {
     /// Whether it has a list to look by.
     pub(crate) fn listed(&self) -> bool { self.state.lock().unwrap().list != 0 }
 
+    /// Whether the list it has names the line. None: it has no list.
+    pub(crate) fn has(&self, line: &LineId) -> Option<bool> {
+        let state = self.state.lock().unwrap();
+        (state.list != 0).then(|| state.repositories.values().any(|r| r.lines.contains_key(line.as_str())))
+    }
+
     /// Puts `push` in the place of git's, before the service runs.
     pub(crate) fn pushes_by(&mut self, push: impl Fn(&Path, &Path, &Path, &str, &Pair, Option<&str>, Duration) -> Pushed + Send + Sync + 'static) {
         self.push = Box::new(push);
@@ -68,12 +74,16 @@ pub(crate) fn repository(place: &Path) {
 
 fn of(branch: &str) -> Definition { Definition { branch: branch.into(), base: Some("main".into()) } }
 
-fn arrived(line: &str) -> Outcome { Outcome::Arrived { line: line.into() } }
+fn arrived(line: &str) -> Outcome { Outcome::Arrived { line: line.into(), ended: None } }
+fn over_and_arrived(line: &str) -> Outcome { arrived_by(line, "end") }
+fn arrived_by(line: &str, end: &str) -> Outcome { Outcome::Arrived { line: line.into(), ended: Some(end.into()) } }
 fn stale(line: &str) -> Outcome { Outcome::Stale { line: line.into() } }
 fn failed(line: &str, reason: Reason) -> Outcome { Outcome::Failed { line: line.into(), reason } }
 
-fn over(mut repository: Listed) -> Listed {
-    for l in &mut repository.lines { l.ended = true }
+fn over(repository: Listed) -> Listed { over_by(repository, "end") }
+
+fn over_by(mut repository: Listed, end: &str) -> Listed {
+    for l in &mut repository.lines { l.ended = Some(end.into()) }
     repository
 }
 
@@ -124,7 +134,7 @@ impl Rig {
         Listed {
             id: id.to_string(), project: self.project.to_string(), name: "app".into(),
             path: Some(place.to_str().unwrap().into()), mirror, format,
-            lines: lines.iter().map(|(line, of)| ListedLine { line: line.to_string(), of: of.clone(), ended: false, held: held.get(*line).cloned().unwrap_or(Holds::Nothing) }).collect(),
+            lines: lines.iter().map(|(line, of)| ListedLine { line: line.to_string(), of: of.clone(), ended: None, held: held.get(*line).cloned().unwrap_or(Holds::Nothing) }).collect(),
         }
     }
 
@@ -196,6 +206,10 @@ impl Rig {
             Holds::Nothing => None,
             other => panic!("{other:?}"),
         }
+    }
+
+    fn decides(&self, job: &Job, l: &Asked, pair: &Pair) {
+        self.code.step(job, l, pair, Format::Sha1, &mut false, self.now.get(), &mut None);
     }
 
     fn pushed(&self) -> usize { self.pushes.lock().unwrap().len() }
@@ -430,7 +444,7 @@ fn an_ended_lines_push_that_failed_arrives_after_a_cut_and_not_before_its_pause(
     assert_eq!((r.pushed(), r.said()), (1, vec![(1, failed(L1, Reason::Locked))]), "a new link does not end the pause");
     r.after(PAUSE - SECOND * 2);
     r.looks();
-    assert_eq!((r.pair(L1), r.said()), (Some(Pair { head, base: Some(base), of: of("feat/x") }), vec![(1, arrived(L1))]));
+    assert_eq!((r.pair(L1), r.said()), (Some(Pair { head, base: Some(base), of: of("feat/x") }), vec![(1, over_and_arrived(L1))]));
 }
 
 #[test]
@@ -583,7 +597,7 @@ fn an_ended_line_is_looked_at_no_more_once_its_code_arrived() {
     for (n, branch) in [(1, "feat/x"), (2, "feat/x"), (3, "feat/z")] {
         r.ended(&[(L1, of(branch))]);
         r.looks();
-        assert_eq!(r.said(), [(n, arrived(L1))]);
+        assert_eq!(r.said(), [(n, over_and_arrived(L1))]);
         // The name is used again before the data service took the line from its list.
         sh(&r.place(), &["checkout", "-qB", branch, "main"]);
         commit(&r.place(), &format!("other work {n}"));
@@ -625,18 +639,18 @@ fn what_a_line_ended_with_is_what_a_later_list_gets_too() {
     let reused = commit(&r.place(), "other work");
     r.ended(&lines);
     r.looks();
-    assert_eq!((r.said(), r.pushed(), r.holds(L1)), (vec![(3, arrived(L1))], 1, Some(last.clone())));
+    assert_eq!((r.said(), r.pushed(), r.holds(L1)), (vec![(3, over_and_arrived(L1))], 1, Some(last.clone())));
     // A list that finds the mirror without it is given the same.
     std::fs::remove_dir_all(r.mirror()).unwrap();
     r.make();
     r.ended(&lines);
     r.looks();
-    assert_eq!((r.said(), r.holds(L1)), (vec![(4, arrived(L1))], Some(last)));
+    assert_eq!((r.said(), r.holds(L1)), (vec![(4, over_and_arrived(L1))], Some(last)));
     // Not over a cut, in which the line can have been opened and ended again.
     r.relinked();
     r.ended(&lines);
     r.looks();
-    assert_eq!((r.said(), r.holds(L1)), (vec![(1, arrived(L1))], Some(reused)));
+    assert_eq!((r.said(), r.holds(L1)), (vec![(1, over_and_arrived(L1))], Some(reused)));
 }
 
 #[test]
@@ -652,7 +666,7 @@ fn a_look_from_before_the_end_is_not_the_one_after_it() {
     assert_eq!((r.said(), r.pushed()), (vec![], 0));
     let last = commit(&r.place(), "last");
     r.looks();
-    assert_eq!((r.said(), r.holds(L1)), (vec![(2, arrived(L1))], Some(last)));
+    assert_eq!((r.said(), r.holds(L1)), (vec![(2, over_and_arrived(L1))], Some(last)));
 }
 
 #[test]
@@ -683,7 +697,7 @@ fn a_push_to_one_mirror_says_nothing_of_another() {
     (r._link, r.up) = (link, up);
     assert_eq!(r.said(), []);
     r.looks();
-    assert_eq!(r.said(), [(1, arrived(L1))]);
+    assert_eq!(r.said(), [(1, over_and_arrived(L1))]);
     for mirror in [&old, &moved.mirror] {
         assert!(matches!(mirror::pair(mirror, L1), Ok(Holds::Pair(held)) if held.pair.head == head), "{mirror:?}");
     }
@@ -885,6 +899,7 @@ fn a_mirror_where_the_pushes_are_made_from_keeps_all_it_has() {
     let pair = match mirror::look(&r.place(), &[of("feat/x")]).unwrap().lines.remove(0) { Seen::Pair(p) => p, other => panic!("{other:?}") };
     let own = r.dir.path().join("own");
     let Pushed::Done { id } = mirror::push(&own, &r.place(), &mirror, L1, &pair, None, SECOND * 60) else { panic!() };
+    let first = pair.head.clone();
     let before = contents(&pushes);
     commit(&r.place(), "two");
     r.relinked();
@@ -893,8 +908,10 @@ fn a_mirror_where_the_pushes_are_made_from_keeps_all_it_has() {
     listed.lines[0].held = held;
     r.give(vec![listed]);
     r.looks();
-    assert!(matches!(&r.said()[..], [(1, Outcome::Failed { .. })]));
-    assert_eq!(contents(&pushes), before);
+    assert_eq!(r.said(), [(1, arrived(L1))]);
+    let after = contents(&pushes);
+    assert!(before.lines().filter(|had| !had.contains("/logs/") && !had.contains("/refs/")).all(|had| after.contains(had)));
+    sh(&pushes.join(format!("{}.git", r.id)), &["ls-tree", &first]);
 }
 
 #[test]
@@ -978,6 +995,8 @@ fn a_list_that_is_not_as_the_data_service_writes_one_changes_nothing() {
     let line = |id: &str| { let mut l = good.clone(); l.lines[0].line = id.into(); l };
     let twice = { let mut l = good.clone(); l.lines.push(l.lines[0].clone()); l };
     let other = Listed { id: RepositoryId::new().to_string(), ..good.clone() };
+    let bare = List { number: 1, repositories: vec![] };
+    let around = serde_json::to_vec(&crate::link::wire::Down::Lines(bare.clone())).unwrap().len() - serde_json::to_vec(&bare).unwrap().len();
     for (what, number, repositories, size) in [
         ("no number", 0, vec![], SHORT),
         ("the number there is", 2, vec![], SHORT),
@@ -987,15 +1006,19 @@ fn a_list_that_is_not_as_the_data_service_writes_one_changes_nothing() {
         ("a line in two repositories", 3, vec![good.clone(), other], SHORT),
         ("an id with a path in it", 3, vec![Listed { id: format!("../{}", r.id), ..good.clone() }], SHORT),
         ("an id in capitals", 3, vec![Listed { id: r.id.to_string().to_uppercase(), ..good.clone() }], SHORT),
+        ("a project's id that is not one", 3, vec![Listed { project: "../..".into(), ..good.clone() }], SHORT),
         ("a line's id with a path in it", 3, vec![line("../heads/main")], SHORT),
         ("a line's id in capitals", 3, vec![line(&L1.replace('f', "F"))], SHORT),
-        ("a list too long", 3, vec![], LIST_MOST + AROUND + 1),
+        ("a list too long", 3, vec![], LIST_MOST + around + 1),
     ] {
         r.code.list(List { number, repositories }, size);
         assert_eq!(r.code.state.lock().unwrap().list, 2, "{what}");
     }
     r.looks();
     assert_eq!(r.said(), [(2, arrived(L1))], "the one before is still the list");
+    r.code.list(List { number: 3, repositories: vec![good.clone()] }, LIST_MOST + around);
+    r.looks();
+    assert_eq!(r.said(), [(3, arrived(L1))], "as long as one may be");
     // A new link counts from 1 again.
     r.relinked();
     r.give(vec![good]);
@@ -1046,4 +1069,172 @@ fn twenty_thousand_lines_and_a_burst_of_turns_hold_up_no_report() {
     looked.join().unwrap();
     eprintln!("{LINES} lines in {:?}, a turn's end at most {longest:?}", began.elapsed());
     assert!(longest < SECOND, "a turn's end took {longest:?}");
+}
+
+// ---- Which end, which list and which mirror an answer is of
+
+#[test]
+fn a_second_end_is_not_answered_with_the_firsts_code() {
+    let during = During::default();
+    let mut r = Rig::pushing(and_then(&during));
+    r.make();
+    let first = commit(&r.place(), "first end");
+    let lines = [(L1, of("feat/x"))];
+    r.give(vec![over_by(r.listed(&lines), "a")]);
+    r.looks();
+    assert_eq!((r.said(), r.holds(L1)), (vec![(1, arrived_by(L1, "a"))], Some(first)));
+    // Opened, committed to and ended again, with no list between.
+    let second = commit(&r.place(), "second end");
+    r.give(vec![over_by(r.listed(&lines), "b")]);
+    r.looks();
+    assert_eq!((r.said(), r.holds(L1)), (vec![(2, arrived_by(L1, "b"))], Some(second)));
+    // The same while the look or the push for the one before it runs.
+    let of_b = r.listed(&lines);
+    r.give(vec![over_by(of_b.clone(), "c")]);
+    let old = r.take().unwrap();
+    let third = commit(&r.place(), "third end");
+    r.give(vec![over_by(of_b.clone(), "d")]);
+    r.look(old);
+    assert_eq!(r.said(), []);
+    let code = r.code.clone();
+    *during.lock().unwrap() = Some(Box::new(move || code.list(List { number: 5, repositories: vec![over_by(of_b, "e")] }, SHORT)));
+    r.looks();
+    assert_eq!((r.said(), r.holds(L1)), (vec![(5, stale(L1))], Some(third)));
+    let last = commit(&r.place(), "the last end");
+    r.lists.set(5);
+    r.give(vec![over_by(r.listed(&lines), "e")]);
+    r.looks();
+    assert_eq!((r.said(), r.holds(L1)), (vec![(6, arrived_by(L1, "e"))], Some(last)));
+}
+
+#[test]
+fn a_push_that_ends_after_a_cut_is_not_the_final_copy_of_the_next_link() {
+    let during = During::default();
+    let mut r = Rig::pushing(and_then(&during));
+    r.make();
+    commit(&r.place(), "as it was before the cut");
+    let lines = [(L1, of("feat/x"))];
+    r.ended(&lines);
+    let (code, given) = (r.code.clone(), over(r.listed(&lines)));
+    let (link, up) = mpsc::channel(64);
+    let weak = link.downgrade();
+    *during.lock().unwrap() = Some(Box::new(move || {
+        code.linked(weak);
+        code.list(List { number: 1, repositories: vec![given] }, SHORT);
+    }));
+    let job = r.take().unwrap();
+    r.look(job);
+    (r._link, r.up) = (link, up);
+    assert_eq!(r.said(), [(1, stale(L1))]);
+    let last = commit(&r.place(), "last");
+    r.ended(&lines);
+    r.looks();
+    assert_eq!((r.said(), r.holds(L1)), (vec![(2, over_and_arrived(L1))], Some(last)));
+}
+
+/// Two lists in turn: by one the mirror holds the pair, by the next, a mirror made anew, nothing.
+#[test]
+fn an_answer_has_the_number_of_the_list_it_was_compared_with() {
+    const LINES: usize = 500;
+    let r = Rig::pushing(|_, _, _, _, _, _, _| Pushed::Stale);
+    r.make();
+    let pair = Pair { head: commit(&r.place(), "one"), base: None, of: of("feat/x") };
+    let ids: Vec<_> = (0..LINES).map(|_| LineId::new().to_string()).collect();
+    let holds = |held: Holds| {
+        let mut all = r.listed(&ids.iter().map(|id| (id.as_str(), of("feat/x"))).collect::<Vec<_>>());
+        for l in &mut all.lines { l.held = held.clone() }
+        all
+    };
+    let (has, empty) = (holds(Holds::Pair(Held { id: pair.head.clone(), pair: pair.clone() })), holds(Holds::Nothing));
+    let (link, mut up) = mpsc::channel(LINES * 4);
+    r.code.linked(link.downgrade());
+    let (code, stop) = (r.code.clone(), Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    let ended = stop.clone();
+    code.list(List { number: 1, repositories: vec![has.clone()] }, SHORT);
+    let lists = std::thread::spawn(move || {
+        for number in 2.. {
+            if ended.load(std::sync::atomic::Ordering::Relaxed) { return number }
+            code.list(List { number, repositories: vec![if number % 2 == 1 { has.clone() } else { empty.clone() }] }, SHORT);
+        }
+        0
+    });
+    let (mut told, by) = (0, Instant::now() + SECOND * 20);
+    while told < 20_000 {
+        assert!(Instant::now() < by, "{told} answers");
+        let Some(job) = r.take() else { continue };
+        let look = mirror::Look { format: Format::Sha1, lines: vec![Seen::Pair(pair.clone()); LINES] };
+        let wake = r.code.answer(&job, Path::new("/"), Path::new("/"), look, &|| r.now.get());
+        r.code.finish(job, wake, r.now.get());
+        r.after(AGAIN_AFTER);
+        while let Ok(Up::Code(Answer { list, result })) = up.try_recv() {
+            if matches!(result, Outcome::Arrived { .. }) { told += 1; assert_eq!(list % 2, 1, "list {list} says that the mirror holds nothing") }
+        }
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(lists.join().unwrap() > 2);
+}
+
+#[test]
+fn twenty_thousand_lines_of_an_empty_mirror_are_decided_on_in_one_pass() {
+    const LINES: usize = 20_000;
+    let r = Rig::new();
+    r.make();
+    let pair = Pair { head: commit(&r.place(), "one"), base: None, of: of("feat/x") };
+    let ids: Vec<_> = (0..LINES).map(|_| LineId::new().to_string()).collect();
+    let all = r.listed(&ids.iter().map(|id| (id.as_str(), of("feat/x"))).collect::<Vec<_>>());
+    // To push to, and one that there is none of.
+    for format in [Some(Format::Sha1), None] {
+        r.give(vec![Listed { format, ..all.clone() }]);
+        let job = r.take().unwrap();
+        let began = Instant::now();
+        for l in &job.lines { r.decides(&job, l, &pair); assert!(began.elapsed() < SECOND * 5, "a pass for each line") }
+        r.code.finish(job, None, r.now.get());
+    }
+}
+
+fn set_mirrors(data: &Path, to: &Path) {
+    let file = data.join(crate::settings::FILE);
+    let mut settings: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    settings["mirrors"] = to.to_str().unwrap().into();
+    std::fs::write(&file, settings.to_string()).unwrap();
+}
+
+#[test]
+fn settings_that_cannot_be_read_stop_the_copies_of_that_link() {
+    let mut r = Rig::new();
+    r.make();
+    let head = commit(&r.place(), "one");
+    let file = r.dir.path().join("data").join(crate::settings::FILE);
+    let good = std::fs::read(&file).unwrap();
+    std::fs::write(&file, "{").unwrap();
+    r.relinked();
+    // The directory there is when nothing is set.
+    r.list(&[(L1, of("feat/x"))]);
+    r.looks();
+    assert!(matches!(&r.said()[..], [(1, Outcome::Failed { .. })]));
+    assert_eq!((r.pushed(), r.holds(L1)), (0, None));
+    std::fs::write(&file, good).unwrap();
+    r.relinked();
+    r.list(&[(L1, of("feat/x"))]);
+    r.looks();
+    assert_eq!((r.said(), r.holds(L1)), (vec![(1, arrived(L1))], Some(head)));
+}
+
+#[test]
+fn a_mirrors_name_that_is_a_link_leads_nowhere() {
+    let mut r = Rig::new();
+    let (set, outside) = (r.dir.path().join("set"), r.dir.path().join("outside"));
+    for dir in [&set, &outside] { std::fs::create_dir(dir).unwrap() }
+    set_mirrors(&r.dir.path().join("data"), &set);
+    commit(&r.place(), "one");
+    mirror::make(&outside, r.id.as_str(), Format::Sha1).unwrap();
+    let name = format!("{}.git", r.id);
+    std::os::unix::fs::symlink(outside.join(&name), set.join(&name)).unwrap();
+    r.relinked();
+    for path in [format!("{name}/"), name.clone(), format!("{name}/.")] {
+        r.give(vec![Listed { mirror: format!("{}/{path}", set.display()).into(), format: Some(Format::Sha1), ..r.listed(&[(L1, of("feat/x"))]) }]);
+        r.looks();
+        assert!(matches!(&r.said()[..], [(_, Outcome::Failed { .. })]), "{path}");
+        assert_eq!(mirror::pairs(&outside.join(&name)), Ok(vec![]), "{path}");
+    }
 }

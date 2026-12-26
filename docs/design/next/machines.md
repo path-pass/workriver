@@ -680,21 +680,25 @@ Turned down:
   says was read before the push or after it, and no one can tell. The line is `stale`, and the next
   list says what is there. A push's end says nothing of another mirror than the one it went to.
 - **A look is good for as long as the newest list of its link says the same** of the repository
-  (its place, its mirror, the mirror's format) and of the line (its branch and base, whether it
-  ended). Its answers name the newest list. A list asks for a look of every repository all the
+  (its place, its mirror, the mirror's format) and of the line (its branch and base, which end it
+  has). An answer has the number of the list by which it was compared with what the mirror holds,
+  the newest at that moment. A list asks for a look of every repository all the
   same, so that each line is answered for it; a repository that waits keeps its turn whatever
   lists come.
 - **An ended line is over once a look after its end arrived**, in the machine too: its branch's
   name may go on to other work, so it is looked at no more. A later list of the same link that
   still has the line (after a `stale`, or with the mirror made anew) is answered by what that look
-  found, compared with what the list says is held and pushed if they differ. Over a new link it is
-  looked at again: the line can have been opened and ended in between.
+  found, compared with what the list says is held and pushed if they differ. **That holds for one
+  end on one link**: when the list names another end, or over a new link, its branch is looked at
+  again.
 - **A link that was cut, or a machine that was removed, begins no push.** One that runs may end
   (5.4). The pauses stay.
 - **What a list may name.** A list that is not as the data service writes one (its size, a number
   that is not a later one of its link, an id that is not one or is there twice) changes nothing,
   and the one before stays. The mirrors are pushed to only in the directory this machine's own
-  `workriver.json` gives, read again at every link. A clone of workriver's own (`repos/`) is used
+  `workriver.json` gives, read again at every link: the list's path must be in it, and the path git
+  gets is made here of that directory and the repository's id. While the file cannot be read
+  nothing is copied on that link, and the reason is told for each line. A clone of workriver's own (`repos/`) is used
   only while its directories and its `.git` are directories and no links. **That a local path is one
   the user registered is checked by the data service alone**: the machine keeps no list of them.
 
@@ -714,9 +718,17 @@ git --git-dir=<data>/pushes/<repository id>.git push --porcelain --no-verify \
   lookup. **The lease, and no `--force`**: a push made from an older state is refused and is
   `stale`; it never undoes the newer.
 - **`<data>/pushes/` is this service's alone**: private to the account and no link. A directory in
-  it is kept between pushes, and made again when it is not as a push needs it. **Only one with
-  the mark workriver puts in it first is ever taken away**, and the repository, its mirror and
-  this directory must be three by the file system's own identity; else the line fails.
+  it is kept between pushes. One that is not as a push needs it (its settings, its format, the cut
+  of a shallow clone that has moved) is left as it is, and the next name is used:
+  `<repository id>.git`, `.git.1`, `.git.2`.
+- **workriver never takes away a directory it finds**, not here and not among the mirrors. A
+  directory is made under a name nothing has, `.unfinished-<its name>.<a number>`, and renamed when
+  it is whole; only the call that made one takes it away, when it fails. **What a crash leaves**: the
+  directory being made at that moment, an empty repository of some kilobytes, beside where it was to
+  be: in the mirrors' directory (one at a time is made) or in `<data>/pushes/` (two at a time). One is
+  made once for each repository, or for each cut, and not at each start, so a crash leaves three at
+  most and mostly none. Nothing reads them and nothing clears them: a person may, while workriver is
+  stopped.
 - **Each git of a look has 30 s. A push has five minutes, and an hour while the mirror holds
   nothing of the repository** **[two-way]**: a line's new commits took 0.1 to 0.3 s and a first copy
   of 22 MB 2.4 s, so an hour is some 30 GB; a push that is ended begins again from nothing.
@@ -1551,7 +1563,9 @@ and above; no line was counted, and L1's is the least sure.
 The plan the user accepted as a whole on 2026-12-16 («先这样») allowed
 only planning in parallel for L2 and L3. Implementation of L3 followed L2. L5 and L6 may be built together. L1 is the one
 that cannot be divided further than its plan finds: the trait and its callers change
-together. **From L1 to L5 the diff is read as built**, at the place on the data
+together. **Within L5 nothing switches the copies on**: they are made from the merge of the list, the
+look and the push, by every machine that says it takes the list, before the page reads any of them.
+**From L1 to L5 the diff is read as built**, at the place on the data
 service's own computer (section 10): a line of another machine has no code on the page
 until L5.
 

@@ -6,7 +6,7 @@ use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc;
-use workriver_scan::mirror::{self, Definition, Format, Held, Holds, Pair, Pushed, Reason, Seen};
+use workriver_scan::mirror::{self, Definition, Format, Held, Holds, Look, Pair, Pushed, Reason, Seen};
 use workriver_sidecar::backoff::Backoff;
 use workriver_sidecar::dir::{Policy, private};
 
@@ -21,8 +21,8 @@ pub(super) const AT_ONCE: usize = 2;
 /// in a row, up to the time between two looks. **Whatever its commits are then**: a push that
 /// fails brings a list, a list a look, and a look a push.
 const PAUSE: Duration = Duration::from_secs(5);
-/// What a list's frame has around the list, at most: its kind's name and the brackets.
-const AROUND: usize = 64;
+/// What a list's frame has around the list.
+const AROUND: usize = r#"{"Lines":}"#.len();
 /// How many of the repositories left out are named in the log.
 const NAMED: usize = 3;
 
@@ -44,8 +44,9 @@ struct State {
     link: u64,
     /// The newest list's number. 0: there is no link, or it has given none.
     list: u64,
-    /// Where the mirrors are, by this machine's own settings.
-    root: PathBuf,
+    /// Where the mirrors are, by this machine's own settings. None: they could not be read as the
+    /// link opened, and nothing is copied on it.
+    root: Option<PathBuf>,
     repositories: HashMap<String, Repository>,
     /// To be looked at now, each once, the longest asked for first, whatever lists come.
     asked: VecDeque<String>,
@@ -64,6 +65,8 @@ struct Repository {
     mirror: PathBuf,
     format: Option<Format>,
     lines: HashMap<String, Line>,
+    /// The mirror holds a pair of one of them.
+    holds: bool,
     asked: bool,
     /// When it is looked at with nobody asking. None: it is being, or is asked for.
     next: Option<Instant>,
@@ -78,9 +81,11 @@ struct Line {
     /// Its place in the list.
     at: usize,
     of: Definition,
-    ended: bool,
-    /// What the look found by which its code arrived after its end. **Its branch is looked at no
-    /// more**, for the name may go on to other work: a later list is answered by this.
+    /// Which end it has, as the list names it.
+    ended: Option<String>,
+    /// What the look found by which its code arrived after this end, on this link. **Its branch
+    /// is looked at no more**, for the name may go on to other work: a later list is answered by
+    /// this.
     last: Option<Seen>,
     /// What the mirror holds for it: from the list, then from each push.
     held: Holds,
@@ -108,7 +113,7 @@ struct Job {
     clone: bool,
     mirror: PathBuf,
     format: Option<Format>,
-    root: PathBuf,
+    root: Option<PathBuf>,
     lines: Vec<Asked>,
 }
 
@@ -116,9 +121,18 @@ struct Job {
 struct Asked {
     line: String,
     of: Definition,
-    ended: bool,
+    ended: Option<String>,
     last: Option<Seen>,
 }
+
+impl Asked {
+    fn arrived(&self) -> Outcome { Outcome::Arrived { line: self.line.clone(), ended: self.ended.clone() } }
+}
+
+/// An answer with the number of the list it is by. **It is made where what it says was checked,
+/// under one hold of the lock**, and sent after it: a list that came between would else get the
+/// answer to the one before.
+type Told = Option<(mpsc::Sender<Up>, Answer)>;
 
 impl State {
     fn sender(&self) -> Option<mpsc::Sender<Up>> { self.up.as_ref()?.upgrade() }
@@ -141,8 +155,20 @@ impl State {
     }
 
     fn line(&mut self, job: &Job, asked: &Asked) -> Option<&mut Line> {
-        self.repository(job)?.lines.get_mut(&asked.line).filter(|l| (&l.of, l.ended) == (&asked.of, asked.ended))
+        self.repository(job)?.lines.get_mut(&asked.line).filter(|l| (&l.of, &l.ended) == (&asked.of, &asked.ended))
     }
+
+    /// Of a line, by the newest list, once for each and then when it changes. `seen` is what was
+    /// found of it, for one that ended and whose code arrived.
+    fn tell(&mut self, job: &Job, asked: &Asked, seen: Option<Seen>, outcome: Outcome) -> Told {
+        let l = self.line(job, asked)?;
+        if l.ended.is_some() && matches!(outcome, Outcome::Arrived { .. }) { l.last = seen.or(l.last.take()) }
+        if l.said.as_ref() == Some(&outcome) { return None }
+        l.said = Some(outcome.clone());
+        self.answer(outcome)
+    }
+
+    fn answer(&self, result: Outcome) -> Told { Some((self.sender()?, Answer { list: self.list, result })) }
 }
 
 /// Makes the pause longer, by the rule or, of what may be one line's own, not.
@@ -162,6 +188,7 @@ fn wrong(list: &List, size: usize) -> Option<&'static str> {
     let (mut repositories, mut lines) = (HashSet::new(), HashSet::new());
     for r in &list.repositories {
         if RepositoryId::parse(&r.id).is_err() { return Some("a repository's id is not one") }
+        if ProjectId::parse(&r.project).is_err() { return Some("a project's id is not one") }
         if !repositories.insert(&r.id) { return Some("it has a repository twice") }
         for l in &r.lines {
             if LineId::parse(&l.line).is_err() { return Some("a line's id is not one") }
@@ -174,8 +201,7 @@ fn wrong(list: &List, size: usize) -> Option<&'static str> {
 /// What is to be done for a line whose branch and base were found.
 enum Next {
     Nothing,
-    Say(Outcome),
-    NoMirror,
+    Say(Told),
     /// `by` is the list there is as the push begins.
     Push { expected: Option<String>, limit: Duration, by: u64 },
 }
@@ -188,10 +214,11 @@ impl Code {
     /// A link opened. Nothing is looked at before its list. **The settings are read again**: the
     /// data service of the link has read them at its start.
     pub fn linked(&self, up: mpsc::WeakSender<Up>) {
-        let set = crate::settings::read(&self.data).ok().and_then(|s| s.mirrors);
+        let set = crate::settings::read(&self.data).map(|s| s.mirrors.unwrap_or_else(|| self.data.join("mirror")));
+        if let Err(why) = &set { tracing::error!(%why, "this machine's settings cannot be read: no code is copied before the next link") }
         let mut state = self.state.lock().unwrap();
         (state.up, state.list) = (Some(up), 0);
-        state.root = set.unwrap_or_else(|| self.data.join("mirror"));
+        state.root = set.ok();
         // While there was no link a line can have been opened and ended again.
         for l in state.repositories.values_mut().flat_map(|r| r.lines.values_mut()) { l.last = None }
         state.link += 1;
@@ -223,9 +250,10 @@ impl Code {
             };
             // What failed and what waits is of the mirror it was pushed to.
             let mut old = before.remove(&r.id).filter(|old| old.mirror == r.mirror);
+            let holds = r.lines.iter().any(|l| matches!(l.held, Holds::Pair(_)));
             let lines = r.lines.into_iter().enumerate().map(|(at, l)| {
                 let old = old.as_mut().and_then(|old| old.lines.remove(&l.line));
-                let last = old.as_ref().filter(|old| l.ended && old.of == l.of).and_then(|old| old.last.clone());
+                let last = old.as_ref().filter(|old| l.ended.is_some() && (&old.of, &old.ended) == (&l.of, &l.ended)).and_then(|old| old.last.clone());
                 let (pause, pushed) = old.map_or((None, 0), |old| (old.pause, old.pushed));
                 (l.line, Line { at, of: l.of, ended: l.ended, last, held: l.held, lost: false, pause, pushed, said: None })
             }).collect();
@@ -233,7 +261,7 @@ impl Code {
             all.push(r.id.clone());
             let clone = r.path.is_none();
             state.repositories.insert(r.id, Repository {
-                place, clone, mirror: r.mirror, format: r.format, lines, asked: false, next: None, pause, met,
+                place, clone, mirror: r.mirror, format: r.format, lines, holds, asked: false, next: None, pause, met,
             });
         }
         // Those that waited keep their turn; the rest come after them.
@@ -260,11 +288,13 @@ impl Code {
     }
 
     /// Before a repository is read or pushed: its clone and its mirror are where this service
-    /// has them, whatever stands on the way there now. Where the pushes are made from.
-    fn checked(&self, job: &Job) -> Result<PathBuf, Reason> {
+    /// has them, whatever stands on the way there now. Where the pushes are made from, and the
+    /// mirror, **by a path made here** of this machine's own directory and the repository's id.
+    fn checked(&self, job: &Job) -> Result<(PathBuf, PathBuf), Reason> {
         let no = |detail: &str| Err(Reason::Other { detail: detail.into() });
         let above = job.mirror.parent().expect("it is absolute and has a name");
-        if above != job.root && !mirror::same(above, &job.root) { return Err(Reason::NoRoot) }
+        let Some(root) = &job.root else { return no("this machine's settings could not be read") };
+        if above != root && !mirror::same(above, root) { return Err(Reason::NoRoot) }
         if job.clone {
             // Each a directory of its own: a link, or a file that names another git directory,
             // leads to a checkout that is not this repository's.
@@ -278,7 +308,8 @@ impl Code {
             tracing::error!(%why, "the directory the pushes are made from cannot be used");
             return no("the directory the pushes are made from cannot be used");
         }
-        Ok(pushes.join(format!("{}.git", job.repository)))
+        let name = format!("{}.git", job.repository);
+        Ok((pushes.join(&name), root.join(name)))
     }
 
     /// An agent's turn on this machine ended. Which repositories it wrote to is not known.
@@ -335,7 +366,7 @@ impl Code {
         lines.sort_by_key(|(_, l)| (l.pushed, l.at));
         Ok(Job {
             link: *link, repository: id, place: r.place.clone(), clone: r.clone, mirror: r.mirror.clone(), format: r.format, root: root.clone(),
-            lines: lines.into_iter().map(|(id, l)| Asked { line: id.clone(), of: l.of.clone(), ended: l.ended, last: l.last.clone() }).collect(),
+            lines: lines.into_iter().map(|(id, l)| Asked { line: id.clone(), of: l.of.clone(), ended: l.ended.clone(), last: l.last.clone() }).collect(),
         })
     }
 
@@ -351,33 +382,30 @@ impl Code {
     /// Looks, and pushes what is new. When a line that has to wait may be pushed again.
     fn work(&self, job: &Job, now: &dyn Fn() -> Instant) -> Option<Instant> {
         if job.lines.is_empty() { return None }
-        let failed = |l: &Asked, reason| Outcome::Failed { line: l.line.clone(), reason };
         let of: Vec<_> = job.lines.iter().map(|l| l.of.clone()).collect();
-        let (own, look) = match self.checked(job).and_then(|own| Ok((own, mirror::look(&job.place, &of)?))) {
-            Ok(found) => found,
+        match self.checked(job).and_then(|(own, mirror)| Ok((own, mirror, mirror::look(&job.place, &of)?))) {
+            Ok((own, mirror, look)) => self.answer(job, &own, &mirror, look, now),
             Err(why) => {
-                for l in &job.lines { self.say(job, l, None, failed(l, why.clone())) }
-                return None;
+                for l in &job.lines { self.say(job, l, None, Outcome::Failed { line: l.line.clone(), reason: why.clone() }) }
+                None
             }
-        };
+        }
+    }
+
+    /// Answers for each line what the look found of it, and pushes what is new.
+    fn answer(&self, job: &Job, own: &Path, mirror: &Path, look: Look, now: &dyn Fn() -> Instant) -> Option<Instant> {
         let (mut wake, mut asked) = (None, false);
         for (l, seen) in job.lines.iter().zip(look.lines) {
             let pair = match l.last.clone().unwrap_or(seen) {
                 Seen::Pair(pair) => pair,
-                Seen::NoBranch => { self.say(job, l, Some(Seen::NoBranch), Outcome::Arrived { line: l.line.clone() }); continue }
-                Seen::Failed(why) => { self.say(job, l, None, failed(l, why)); continue }
+                Seen::NoBranch => { self.say(job, l, Some(Seen::NoBranch), l.arrived()); continue }
+                Seen::Failed(reason) => { self.say(job, l, None, Outcome::Failed { line: l.line.clone(), reason }); continue }
             };
-            match self.step(job, l, &pair, now(), &mut wake) {
+            match self.step(job, l, &pair, look.format, &mut asked, now(), &mut wake) {
                 Next::Nothing => {}
-                Next::Say(outcome) => self.say(job, l, Some(Seen::Pair(pair)), outcome),
-                Next::NoMirror if asked => {}
-                Next::NoMirror => {
-                    asked = true;
-                    let (list, up) = { let mut state = self.state.lock().unwrap(); (state.list, state.repository(job).is_some().then(|| state.sender()).flatten()) };
-                    send(up, list, Outcome::NoMirror { repository: job.repository.clone(), format: look.format });
-                }
+                Next::Say(told) => send(told),
                 Next::Push { expected, limit, by } => {
-                    let end = (self.push)(&own, &job.place, &job.mirror, &l.line, &pair, expected.as_deref(), limit);
+                    let end = (self.push)(own, &job.place, mirror, &l.line, &pair, expected.as_deref(), limit);
                     self.pushed(job, l, pair, by, end, now(), &mut wake);
                 }
             }
@@ -385,12 +413,13 @@ impl Code {
         wake
     }
 
-    fn step(&self, job: &Job, asked: &Asked, pair: &Pair, now: Instant, wake: &mut Option<Instant>) -> Next {
+    /// `named`: the look has asked for the mirror, of the repository's `format`, already.
+    #[allow(clippy::too_many_arguments)]
+    fn step(&self, job: &Job, asked: &Asked, pair: &Pair, format: Format, named: &mut bool, now: Instant, wake: &mut Option<Instant>) -> Next {
         let mut state = self.state.lock().unwrap();
         let (by, push) = (state.list, state.pushes + 1);
         if state.line(job, asked).is_none() { return Next::Nothing }
         let r = state.repository(job).expect("its line was just found");
-        let first = !r.lines.values().any(|l| matches!(l.held, Holds::Pair(_)));
         let l = r.lines.get_mut(&asked.line).expect("just found");
         let (held, expected) = match &l.held {
             Holds::Nothing => (None, None),
@@ -400,16 +429,21 @@ impl Code {
         if l.lost { return Next::Nothing }
         if !pair.replaces(held) {
             l.pause = None;
-            return Next::Say(Outcome::Arrived { line: asked.line.clone() });
+            return Next::Say(state.tell(job, asked, Some(Seen::Pair(pair.clone())), asked.arrived()));
         }
-        if job.format.is_none() { return Next::NoMirror }
+        if job.format.is_none() {
+            if std::mem::replace(named, true) { return Next::Nothing }
+            return Next::Say(state.answer(Outcome::NoMirror { repository: job.repository.clone(), format }));
+        }
         if let Some(pause) = r.pause.iter().chain(&l.pause).filter(|p| p.until > now).max_by_key(|p| p.until) {
             sooner(wake, pause.until);
-            return Next::Say(Outcome::Failed { line: asked.line.clone(), reason: pause.why.clone() });
+            let reason = pause.why.clone();
+            return Next::Say(state.tell(job, asked, None, Outcome::Failed { line: asked.line.clone(), reason }));
         }
         l.pushed = push;
+        let limit = if r.holds { mirror::PUSH_LIMIT } else { mirror::FIRST_PUSH_LIMIT };
         state.pushes = push;
-        Next::Push { expected, limit: if first { mirror::FIRST_PUSH_LIMIT } else { mirror::PUSH_LIMIT }, by }
+        Next::Push { expected, limit, by }
     }
 
     /// The end of a push, which may be later than lists and links that came. **It is of the
@@ -420,7 +454,8 @@ impl Code {
     #[allow(clippy::too_many_arguments)]
     fn pushed(&self, job: &Job, asked: &Asked, pair: Pair, by: u64, end: Pushed, now: Instant, wake: &mut Option<Instant>) {
         let mut state = self.state.lock().unwrap();
-        let (list, overtaken) = (state.list, (state.link, state.list) != (job.link, by));
+        let same_link = state.link == job.link;
+        let overtaken = !same_link || state.list != by;
         let Some(r) = state.repositories.get_mut(&job.repository).filter(|r| r.mirror == job.mirror) else { return };
         let Some(l) = r.lines.get_mut(&asked.line) else { return };
         let line = asked.line.clone();
@@ -432,11 +467,13 @@ impl Code {
         let (outcome, lost) = match end {
             Pushed::Done { id } => {
                 (l.pause, r.pause, r.met) = (None, None, None);
-                if asked.ended && l.ended && l.of == asked.of { l.last = Some(Seen::Pair(pair.clone())) }
+                r.holds = true;
+                // Not what was found for another end, or before a cut.
+                if same_link && l.ended.is_some() && (&l.of, &l.ended) == (&asked.of, &asked.ended) { l.last = Some(Seen::Pair(pair.clone())) }
                 let held = Holds::Pair(Held { id, pair });
                 let lost = overtaken && l.held != held;
                 l.held = held;
-                ((!lost).then_some(Outcome::Arrived { line }), lost)
+                ((!lost).then(|| asked.arrived()), lost)
             }
             Pushed::Stale => {
                 again(&mut l.pause, &Reason::Other { detail: "the copy is not as it was last known here".into() }, now, true);
@@ -451,30 +488,23 @@ impl Code {
             Pushed::Unknown(why) => { stopped(l, &why); (Some(Outcome::Failed { line, reason: why }), true) }
         };
         if lost { (l.lost, l.said) = (true, None) }
-        let up = state.sender().filter(|_| lost && list != 0);
-        drop(state);
-        if let Some(outcome) = outcome { self.say(job, asked, None, outcome) }
+        let told = outcome.and_then(|outcome| state.tell(job, asked, None, outcome));
         // A link that has ended needs none: the next begins with a list.
-        send(up, list, Outcome::Stale { line: asked.line.clone() });
+        let stale = (lost && state.list != 0).then(|| state.answer(Outcome::Stale { line: asked.line.clone() })).flatten();
+        drop(state);
+        send(told);
+        send(stale);
     }
 
-    /// Of a line, by the newest list, once for each and then when it changes. `seen` is what was
-    /// found of it, for one that ended and whose code arrived.
+    /// Of what does not depend on what the mirror holds.
     fn say(&self, job: &Job, asked: &Asked, seen: Option<Seen>, outcome: Outcome) {
-        let (list, up) = {
-            let mut state = self.state.lock().unwrap();
-            let Some(l) = state.line(job, asked) else { return };
-            if l.ended && matches!(outcome, Outcome::Arrived { .. }) { l.last = seen.or(l.last.take()) }
-            if l.said.as_ref() == Some(&outcome) { return }
-            l.said = Some(outcome.clone());
-            (state.list, state.sender())
-        };
-        send(up, list, outcome);
+        let told = self.state.lock().unwrap().tell(job, asked, seen, outcome);
+        send(told);
     }
 }
 
-fn send(up: Option<mpsc::Sender<Up>>, list: u64, result: Outcome) {
-    if let Some(up) = up { drop(up.blocking_send(Up::Code(Answer { list, result }))) }
+fn send(told: Told) {
+    if let Some((up, answer)) = told { drop(up.blocking_send(Up::Code(answer))) }
 }
 
 #[cfg(test)]

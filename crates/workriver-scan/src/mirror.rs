@@ -161,14 +161,12 @@ const ELSEWHERE: &[&str] = &[".git", "commondir", "config.worktree", "objects/in
 const CUT_MOST: u64 = 4 << 20;
 /// The settings of the directory a machine pushes from.
 const OWN: &[(&str, &str, &str)] = &[("core", "hooksPath", "/dev/null")];
-/// The empty file that says a directory was begun here, and what for. **It alone allows one to be
-/// taken away** ([`clear`]).
-const MIRROR_MARK: &str = "workriver-mirror";
-const OWN_MARK: &str = "workriver-push";
+/// How the name of a directory of ours begins until it is whole. **Nothing that is there already is
+/// ever taken away**, so one that a crash left stays, and says by its name what it is.
+const UNFINISHED: &str = ".unfinished-";
 
 /// Makes the mirror `<root>/<id>.git` of `format`, empty. `root` is an absolute path of a
-/// directory that is there; nothing above the mirror is ever made. It is made aside, its settings
-/// read back, and renamed into place, so a mirror found by its name is whole. One that is there
+/// directory that is there; nothing above the mirror is ever made. One that is there
 /// already is left as it is: `OtherFormat` when it is not of `format`, `NotOurs` when it is no
 /// mirror as this makes one. **One call at a time per
 /// `id`**: the caller sees to it.
@@ -184,10 +182,7 @@ pub fn make(root: &Path, id: &str, format: Format) -> Result<(), Reason> {
         Err(Reason::NoMirror) => {}
         Err(why) => return Err(why),
     }
-    let aside = root.join(format!(".new-{id}"));
-    clear(&aside, MIRROR_MARK)?;
-    init(&aside, format, MIRROR, MIRROR_MARK)?;
-    std::fs::rename(&aside, &mirror).map_err(io)
+    made(&mirror, format, MIRROR, None)
 }
 
 /// The format of the mirror at `mirror`: `NoMirror` when none is there, `NotOurs` when what is
@@ -284,17 +279,17 @@ fn base_ids(ask: &dyn Fn(&[&str], &[i32]) -> Result<Output, Reason>, absent: &dy
 }
 
 /// Pushes `pair` of the repository at `place` as line `line`'s into `mirror`, if the line's ref
-/// there is `expected` now (none: the line has no ref yet). `own` is a git directory of
-/// workriver's own for this repository, made here when missing. **It is kept between pushes**:
+/// there is `expected` now (none: the line has no ref yet). `own` is where a git directory of
+/// workriver's own for this repository is, or is made ([`kept`]). **It is kept between pushes**:
 /// with a new one git sends the whole history again. The directory it is in is there. The push
 /// itself is ended after `limit`. One push at a time per `own`.
 pub fn push(own: &Path, place: &Path, mirror: &Path, line: &str, pair: &Pair, expected: Option<&str>, limit: Duration) -> Pushed {
-    let ready = || -> Result<(String, PathBuf), Reason> {
+    let ready = || -> Result<(String, PathBuf, PathBuf), Reason> {
         named(line)?;
         let (format, objects, common, cut) = borrowed(place)?;
-        // Before anything of `own` is made again, whatever the paths look like.
-        if same(own, mirror) || same(own, &common) || same(mirror, &common) {
-            return Err(other("the repository, its copy and the directory it is pushed from are not three"));
+        // Whatever the paths look like.
+        if same(mirror, &common) {
+            return Err(other("the repository and its copy are one"));
         }
         if format_of(mirror)? != format {
             return Err(Reason::OtherFormat);
@@ -306,11 +301,11 @@ pub fn push(own: &Path, place: &Path, mirror: &Path, line: &str, pair: &Pair, ex
         if commit.len() > PAIR_MOST {
             return Err(other("the line's names are too long"));
         }
-        keep_own(own, format, cut.as_deref())?;
-        let id = run(git(own, &["hash-object", "-t", "commit", "-w", "--stdin"]), commit.as_bytes(), LOOK_LIMIT, &[])?;
-        Ok((text(&id.stdout), objects))
+        let own = kept(own, format, cut.as_deref())?;
+        let id = run(git(&own, &["hash-object", "-t", "commit", "-w", "--stdin"]), commit.as_bytes(), LOOK_LIMIT, &[])?;
+        Ok((text(&id.stdout), objects, own))
     };
-    let (id, objects) = match ready() {
+    let (id, objects, own) = match ready() {
         Ok(ready) => ready,
         Err(why) => return Pushed::Failed(why),
     };
@@ -319,7 +314,7 @@ pub fn push(own: &Path, place: &Path, mirror: &Path, line: &str, pair: &Pair, ex
     let name = format!("{LINES}{line}");
     let lease = format!("--force-with-lease={name}:{}", expected.unwrap_or_default());
     let receive = format!("--receive-pack={RECEIVE}");
-    let mut cmd = git(own, &["-c", "protocol.allow=never", "-c", "protocol.file.allow=always", "push", "--porcelain", "--no-verify", &lease, &receive, "--"]);
+    let mut cmd = git(&own, &["-c", "protocol.allow=never", "-c", "protocol.file.allow=always", "push", "--porcelain", "--no-verify", &lease, &receive, "--"]);
     cmd.arg(mirror).arg(format!("{id}:{name}")).env("GIT_ALTERNATE_OBJECT_DIRECTORIES", quoted(&objects));
     let out = match run(cmd, b"", limit, &[1, 128]) {
         Ok(out) => out,
@@ -532,33 +527,6 @@ fn as_made(dir: &Path, settings: &[(&str, &str, &str)]) -> Result<Format, Reason
     of("extensions.objectformat").first().map_or(Ok(Format::Sha1), |name| format_named(name.as_bytes()))
 }
 
-fn marked(dir: &Path, mark: &str) -> bool {
-    std::fs::symlink_metadata(dir.join(mark)).is_ok_and(|m| m.is_file())
-}
-
-/// Takes away what is at `dir`, **only if it was begun here**: a directory, no link, with `mark`
-/// in it, which is the first that is written there and the last that goes, so one left half made
-/// or half taken away is still known. An empty directory is one ended before its mark. Anything
-/// else is `NotOurs` and stays as it is.
-fn clear(dir: &Path, mark: &str) -> Result<(), Reason> {
-    let there = match std::fs::symlink_metadata(dir) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        there => there.map_err(io)?,
-    };
-    if there.is_dir() && marked(dir, mark) {
-        for entry in std::fs::read_dir(dir).map_err(io)? {
-            let entry = entry.map_err(io)?;
-            if entry.file_name() != mark {
-                let whole = entry.file_type().map_err(io)?.is_dir();
-                if whole { std::fs::remove_dir_all(entry.path()) } else { std::fs::remove_file(entry.path()) }.map_err(io)?;
-            }
-        }
-        std::fs::remove_file(dir.join(mark)).map_err(io)?;
-    }
-    // It takes an empty directory and nothing else.
-    std::fs::remove_dir(dir).map_err(|_| Reason::NotOurs)
-}
-
 /// Whether both are there and are one directory, by whatever path.
 pub fn same(a: &Path, b: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
@@ -566,13 +534,29 @@ pub fn same(a: &Path, b: &Path) -> bool {
     of(a).is_some_and(|a| of(b) == Some(a))
 }
 
-/// A new bare repository at `dir`, private to the account, with `settings` and no template's
-/// files; nothing is there. Its settings are read back before it is used.
-fn init(dir: &Path, format: Format, settings: &[(&str, &str, &str)], mark: &str) -> Result<(), Reason> {
-    use std::io::Write;
+/// A new repository of ours at `at`, with `settings` and cut at `cut`, whole once it has that name:
+/// it is made beside it under a name nothing has, its settings are read back, and it is renamed.
+/// **When that fails, what this call made is taken away, and never anything else.**
+fn made(at: &Path, format: Format, settings: &[(&str, &str, &str)], cut: Option<&str>) -> Result<(), Reason> {
     use std::os::unix::fs::DirBuilderExt;
-    std::fs::DirBuilder::new().mode(0o700).create(dir).map_err(io)?;
-    std::fs::File::create_new(dir.join(mark)).map_err(io)?;
+    let name = at.file_name().ok_or_else(|| other("not a directory's name"))?.to_string_lossy();
+    let free = (0..).map(|n| at.with_file_name(format!("{UNFINISHED}{name}.{n}"))).find_map(|dir| match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => None,
+        made => Some(made.map(|()| dir)),
+    });
+    let dir = free.expect("the numbers do not end").map_err(io)?;
+    let whole = init(&dir, format, settings)
+        .and_then(|()| cut.map_or(Ok(()), |cut| std::fs::write(dir.join("shallow"), cut).map_err(io)))
+        .and_then(|()| std::fs::rename(&dir, at).map_err(io));
+    if whole.is_err() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    whole
+}
+
+/// A bare repository in the empty directory `dir`, with `settings` and no template's files.
+fn init(dir: &Path, format: Format, settings: &[(&str, &str, &str)]) -> Result<(), Reason> {
+    use std::io::Write;
     let of = if format == Format::Sha1 { "--object-format=sha1" } else { "--object-format=sha256" };
     run(git(dir, &["init", "--quiet", "--bare", "--template=", "--initial-branch=main", "--ref-format=files", of]), b"", LOOK_LIMIT, &[])?;
     let lines: String = settings.iter().map(|(section, name, value)| format!("[{section}]\n\t{name} = {value}\n")).collect();
@@ -595,19 +579,26 @@ fn borrowed(place: &Path) -> Result<(Format, PathBuf, PathBuf, Option<String>), 
     Ok((format, path(objects), common, cut))
 }
 
-/// The directory a machine pushes from, as a push needs it: as we make it, of the place's format
-/// and cut where the place is. One of ours that is not so is made anew: nothing is kept there but
-/// what git would send again, and a push from a cut that moved fails without that.
-fn keep_own(own: &Path, format: Format, cut: Option<&str>) -> Result<(), Reason> {
-    let shallow = own.join("shallow");
-    match there(own).and_then(|()| as_made(own, OWN)) {
-        Ok(of) if of == format && marked(own, OWN_MARK) && cut_at(&shallow, format).is_ok_and(|have| have.as_deref() == cut) => return Ok(()),
-        Err(why @ (Reason::NoGit | Reason::GitTooOld { .. })) => return Err(why),
-        _ => {}
+/// The directory a machine pushes from: the first of `own`, `own.1`, `own.2` … that is as we make
+/// it, of the place's format and cut where the place is (a push from a cut that moved fails
+/// without that); made under the first name that nothing has. **What is not so is left as it is.**
+fn kept(own: &Path, format: Format, cut: Option<&str>) -> Result<PathBuf, Reason> {
+    let mut at = own.to_path_buf();
+    for n in 1.. {
+        match there(&at).and_then(|()| as_made(&at, OWN)) {
+            Ok(of) if of == format && cut_at(&at.join("shallow"), format).is_ok_and(|have| have.as_deref() == cut) => break,
+            Err(Reason::NoMirror) => {
+                made(&at, format, OWN, cut)?;
+                break;
+            }
+            Ok(_) | Err(Reason::NotOurs) => {}
+            Err(why) => return Err(why),
+        }
+        let mut next = own.as_os_str().to_owned();
+        next.push(format!(".{n}"));
+        at = next.into();
     }
-    clear(own, OWN_MARK).map_err(|_| other("what stands where the pushes are made from was not made by workriver"))?;
-    init(own, format, OWN, OWN_MARK)?;
-    cut.map_or(Ok(()), |cut| std::fs::write(&shallow, cut).map_err(io))
+    Ok(at)
 }
 
 /// The commits at which a history is cut, as the file `path` says them, one full id a line; None

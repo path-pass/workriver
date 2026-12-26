@@ -179,6 +179,32 @@ fn a_last_commit_whose_push_fails_arrives_after_the_close_and_a_cut() {
 }
 
 #[test]
+fn a_line_opened_and_closed_again_between_two_lists_leaves_its_second_end() {
+    let b = Both::new(true);
+    let line = b.line();
+    let (work, tl) = (b.r.w.work(), &b.t.tl);
+    commit(&b.place(), "first end");
+    work.close_line(tl, &line, "the first").unwrap();
+    b.start();
+    // Once on a link that stays, once over a cut.
+    for (n, cut) in [(2, false), (3, true)] {
+        // The data service lists it no more once it was told.
+        b.until("the end before is told", || b.m.code.has(&line) == Some(false));
+        let last = commit(&b.place(), &format!("end {n}"));
+        if cut { b.m.disconnected() }
+        work.reopen_line(tl, &line).unwrap();
+        work.close_line(tl, &line, "the next").unwrap();
+        b.arrives(&line, &last);
+        // Its branch's name goes on to other work.
+        commit(&b.place(), "other work");
+        b.turn_ends();
+        b.until("it is told", || b.m.code.has(&line) == Some(false));
+        assert_eq!(b.holds(&line), Some(last));
+        sh(&b.place(), &["reset", "-q", "--hard", "HEAD~1"]);
+    }
+}
+
+#[test]
 fn a_push_whose_answer_is_lost_is_settled_by_the_list_the_data_service_gives() {
     let mut b = Both::new(true);
     let line = b.line();

@@ -219,13 +219,10 @@ impl Drop for Go<'_> {
 #[test]
 fn a_mirror_is_made_whole_with_its_settings() {
     let tmp = tempfile::tempdir().unwrap();
-    // What a crash left, a file and a folder in it, is made over.
-    write(&tmp.path().join(format!(".new-{REPO}/objects/half")), "x");
-    write(&tmp.path().join(format!(".new-{REPO}/{MIRROR_MARK}")), "");
     make(tmp.path(), REPO, Format::Sha1).unwrap();
     let mirror = tmp.path().join(format!("{REPO}.git"));
     assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1, "nothing else is left");
-    assert!(!mirror.join("objects/half").exists() && !mirror.join("hooks").exists());
+    assert!(!mirror.join("hooks").exists());
     assert_eq!(std::fs::metadata(&mirror).unwrap().permissions().mode() & 0o777, 0o700);
     for (name, value) in [("core.logAllRefUpdates", "always"), ("gc.reflogExpire", "never"), ("gc.reflogExpireUnreachable", "never"), ("core.hooksPath", "/dev/null"), ("receive.shallowUpdate", "true"), ("core.bare", "true")] {
         assert_eq!(sh(&mirror, &["config", "--local", name]), value, "{name}");
@@ -361,7 +358,7 @@ fn a_mirrors_format_is_the_one_git_has_in_effect() {
 }
 
 #[test]
-fn a_sending_directory_that_is_not_as_we_made_it_is_made_anew() {
+fn a_sending_directory_that_is_not_as_we_made_it_is_left_and_another_made() {
     let rig = Rig::new();
     rig.sent(L1);
     let own = rig.path("own");
@@ -369,7 +366,7 @@ fn a_sending_directory_that_is_not_as_we_made_it_is_made_anew() {
         write(&own.join(name), text);
         commit(&rig.place, "a.txt", name);
         rig.sent(L1);
-        assert!(std::fs::read_to_string(own.join(name)).unwrap_or_default() != text, "{name}");
+        assert_eq!(std::fs::read_to_string(own.join(name)).unwrap(), text, "{name}");
         assert_eq!(held(&rig.mirror, L1).pair, seen(&rig.place, &def("work", "main")));
     }
 }
@@ -872,10 +869,14 @@ fn our_git_directory_is_kept_until_the_clones_cut_moves() {
     commit(&rig.place, "b.txt", "three");
     rig.sent(L1);
     assert!(mark.exists());
-    // One that cannot be read any more is made anew.
+    assert!(!rig.path("own.1").exists());
+    // One that cannot be read any more is left, and the next is kept in its place.
     std::fs::write(rig.path("own/config"), "[core").unwrap();
     rig.sent(L2);
-    assert!(!mark.exists());
+    assert!(mark.exists() && rig.path("own.1").exists());
+    commit(&rig.place, "b.txt", "four");
+    rig.sent(L1);
+    assert!(!rig.path("own.2").exists());
 }
 
 // ---- Repositories that are not whole
@@ -926,11 +927,12 @@ fn a_clone_deepened_in_place_still_arrives() {
     std::fs::write(own.join("mark"), "").unwrap();
     commit(&cut, "b.txt", "more");
     let two = send(Some(&one));
-    assert!(own.join("mark").exists(), "the same cut: the same directory");
+    let next = rig.path("own cut.1");
+    assert!(!next.exists(), "the same cut: the same directory");
     sh(&cut, &["fetch", "-q", "--unshallow"]);
     commit(&cut, "b.txt", "more again");
     send(Some(&two));
-    assert!(!own.join("mark").exists());
+    assert!(own.join("mark").exists() && next.exists());
 }
 
 #[test]
@@ -1340,57 +1342,69 @@ fn contents(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     all
 }
 
-/// A push makes its own directory again when it is not as it should be: whatever else stands
-/// there loses nothing.
+/// The directory a push is made from is chosen by its name: whatever else stands there loses
+/// nothing, and the push goes on beside it.
 #[test]
-fn nothing_that_is_not_a_pushs_own_directory_is_taken_away() {
+fn nothing_that_stands_where_a_push_is_made_from_is_changed() {
     let rig = Rig::new();
-    let first = rig.sent(L1);
-    commit(&rig.place, "a.txt", "three");
-    let of = seen(&rig.place, &def("work", "main"));
-    let send = |own: &Path| push(own, &rig.place, &rig.mirror, L1, &of, Some(&first));
+    let mut expected = rig.sent(L1);
     let other = Rig::new();
     other.sent(L1);
     let file = rig.path("a file");
     write(&file, "kept");
+    // It has the names of ours in it, and what is somebody's.
     let folder = rig.path("a folder");
-    write(&folder.join("kept"), "kept");
-    symlink(&other.mirror, rig.path("a link")).unwrap();
-    symlink(&rig.mirror, rig.path("a link to the mirror")).unwrap();
-    // One git would push from, and not one made here.
-    let bare = rig.path("bare");
-    init(&bare, Format::Sha1, OWN, MIRROR_MARK).unwrap();
-    for own in [&rig.mirror, &other.mirror, &rig.place, &rig.place.join(".git"), &file, &folder, &rig.path("a link"), &rig.path("a link to the mirror"), &bare] {
-        let before = (contents(rig.tmp.path()), contents(other.tmp.path()));
-        assert!(matches!(send(own), Pushed::Failed(Reason::Other { .. })), "{own:?}");
-        assert!((contents(rig.tmp.path()), contents(other.tmp.path())) == before, "{own:?}: something changed");
+    for (name, text) in [("workriver-push", ""), ("workriver-mirror", "notes"), ("HEAD", "x"), ("kept", "kept")] {
+        write(&folder.join(name), text);
     }
-    // Nor is the mirror pushed to itself.
+    symlink(&other.mirror, rig.path("a link")).unwrap();
+    for own in [&other.mirror, &rig.place, &rig.place.join(".git"), &file, &folder, &rig.path("a link")] {
+        commit(&rig.place, "a.txt", &own.display().to_string());
+        let of = seen(&rig.place, &def("work", "main"));
+        let before = (contents(rig.tmp.path()), contents(&other.mirror));
+        expected = done(push(own, &rig.place, &rig.mirror, L1, &of, Some(&expected)));
+        let after = contents(rig.tmp.path());
+        for had in before.0.iter().filter(|(at, _)| !at.starts_with(&rig.mirror)) { assert!(after.contains(had), "{own:?}: {:?} changed", had.0) }
+        assert!(contents(&other.mirror) == before.1, "{own:?}");
+    }
+    // The copy itself, which gets its pair as from anywhere and keeps those it had.
+    let first = held(&rig.mirror, L1).pair.head;
+    commit(&rig.place, "a.txt", "the last");
+    done(push(&rig.mirror, &rig.place, &rig.mirror, L1, &seen(&rig.place, &def("work", "main")), Some(&expected)));
+    sh(&rig.mirror, &["ls-tree", "-r", &first]);
+    // It is not pushed to itself.
     let own = seen(&rig.place, &def("main", "main"));
     assert!(matches!(push(&rig.path("own"), &rig.mirror, &rig.mirror, L2, &own, None), Pushed::Failed(Reason::Other { .. })));
-    done(send(&rig.path("own")));
 }
 
-/// Ended at any moment, the making and the taking away of a directory leave one that is known.
 #[test]
-fn a_directory_left_half_made_or_half_taken_away_is_made_again() {
+fn nothing_that_stands_where_a_mirror_is_made_aside_is_taken_away() {
     let rig = Rig::new();
-    let of = seen(&rig.place, &def("work", "main"));
-    let own = rig.path("own");
-    std::fs::create_dir(&own).unwrap();
-    let one = done(rig.push(L1, &of, None));
-    for gone in ["config", "HEAD", "objects", "refs"] {
-        let _ = std::fs::remove_dir_all(own.join(gone)).or_else(|_| std::fs::remove_file(own.join(gone)));
-        commit(&rig.place, "a.txt", gone);
-        let now = seen(&rig.place, &def("work", "main"));
-        let expected = held(&rig.mirror, L1).id;
-        done(rig.push(L1, &now, Some(&expected)));
+    rig.sent(L1);
+    let root = rig.mirror.parent().unwrap();
+    // A whole mirror somebody set aside there; somebody's folder with the names of ours in it.
+    std::fs::rename(&rig.mirror, root.join(format!("{UNFINISHED}{REPO}.git.0"))).unwrap();
+    for (dir, mark) in [(format!(".new-{REPO}"), "notes"), (format!("{UNFINISHED}{REPO}.git.1"), "")] {
+        write(&root.join(&dir).join("workriver-mirror"), mark);
+        write(&root.join(&dir).join("kept/it"), "kept");
     }
-    assert_ne!(held(&rig.mirror, L1).id, one);
-    // A mirror's: what stands in the way and was not begun here is left.
-    let root = rig.path("mirrors");
-    let aside = root.join(".new-x");
-    write(&aside.join("kept"), "kept");
-    assert_eq!(make(&root, "x", Format::Sha1), Err(Reason::NotOurs));
-    assert_eq!(std::fs::read_to_string(aside.join("kept")).unwrap(), "kept");
+    let before = contents(root);
+    make(root, REPO, Format::Sha1).unwrap();
+    assert_eq!(pairs(&rig.mirror), Ok(vec![]));
+    let after = contents(root);
+    assert!(before.iter().all(|had| after.contains(had)));
+    assert_eq!(std::fs::read_dir(root).unwrap().count(), 4, "nothing of its own is left aside");
+}
+
+/// What could not be finished is taken away by the call that began it.
+#[test]
+fn a_directory_that_cannot_be_made_leaves_nothing() {
+    let rig = Rig::new();
+    let root = rig.path("root");
+    std::fs::create_dir(&root).unwrap();
+    // Its place is taken between the look at it and the end of its making.
+    let at = root.join("x");
+    write(&at.join("kept"), "kept");
+    assert!(made(&at, Format::Sha1, OWN, None).is_err());
+    assert_eq!(contents(&root).len(), 2);
 }
