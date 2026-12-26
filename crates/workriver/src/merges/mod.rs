@@ -280,6 +280,7 @@ fn views<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, list: Vec<MergeR
             FindingState::Done => c.accepted += n,
             FindingState::Rejected | FindingState::Dropped => c.rejected += n,
             FindingState::Deferred | FindingState::Scheduled => c.deferred += n,
+            FindingState::Replaced => {}
         }
     }
     // Each line's implementations and each commit's reviews, indexed once, in their order.

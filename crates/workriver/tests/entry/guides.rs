@@ -4,7 +4,7 @@ use clap::Subcommand;
 
 const GUIDES: [(&str, usize, usize); 9] = [
     ("manager", 240, 0), ("teamlead", 240, 0), ("worker", 240, 0),
-    ("chat", 250, 4), ("task", 300, 8), ("manager-work", 400, 6),
+    ("chat", 250, 4), ("task", 300, 10), ("manager-work", 400, 6),
     ("plan", 450, 12), ("review", 300, 7), ("merge", 350, 5),
 ];
 
@@ -83,7 +83,7 @@ fn parse(line: &str) -> Result<(),String> {
         ("T",tasks), ("REVIEW",tasks), ("M",messages), ("ROOT",messages),
         ("I",&["intent"]), ("P",&["project"]), ("L",&["line"]), ("A",&["agent"]),
         ("R",&["repository"]), ("D",&["todo"]), ("F",&["finding","cause"]),
-        ("Q",&["request"]), ("MACHINE",&["machine"]),
+        ("Q",&["request"]), ("E",&["instead"]), ("MACHINE",&["machine"]),
     ].map(|(name,fields)| (name,fields,workriver_unit::new_id()));
     let mut args = Vec::new();
     for word in line.split_whitespace() {

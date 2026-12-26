@@ -25,6 +25,8 @@ pub enum RecordKind {
     Task,
     Assigned,
     Delivered,
+    /// A delivery corrected, to the teamlead.
+    TaskAmended,
     /// A gate waits for the user.
     Gate,
     /// A gate answered, to the teamlead.
@@ -72,7 +74,7 @@ impl RecordKind {
 
     /// One of a task's events, whose card carries the task.
     pub fn is_task(self) -> bool {
-        matches!(self, RecordKind::Task | RecordKind::Assigned | RecordKind::Delivered | RecordKind::Gate | RecordKind::GateAnswered | RecordKind::TaskNoted | RecordKind::TaskDropped)
+        matches!(self, RecordKind::Task | RecordKind::Assigned | RecordKind::Delivered | RecordKind::TaskAmended | RecordKind::Gate | RecordKind::GateAnswered | RecordKind::TaskNoted | RecordKind::TaskDropped)
     }
 }
 
@@ -124,8 +126,9 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Posts<B> for ChatPosts<'_, B> {
         self.post(unit, by, Recipient::Agent(agent.id.clone()), Post { place: thread, agent: Some(agent), text, kind: RecordKind::Assigned, id: task.to_string() })
     }
 
-    fn delivered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, note: &str) -> Result<MessageId, Error> {
-        self.post(unit, by, Recipient::Teamlead, Post { place: thread, agent: None, text: note, kind: RecordKind::Delivered, id: task.to_string() })
+    fn delivered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, note: &str, amended: bool) -> Result<MessageId, Error> {
+        let kind = if amended { RecordKind::TaskAmended } else { RecordKind::Delivered };
+        self.post(unit, by, Recipient::Teamlead, Post { place: thread, agent: None, text: note, kind, id: task.to_string() })
     }
 
     fn finding(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, _: &TaskId, finding: &Finding) -> Result<MessageId, Error> {

@@ -274,6 +274,15 @@ pub struct Counted {
     pub p3: u32,
 }
 
+/// What a message that hands a task's work in says beside its words; what is recorded later changes
+/// none of it, so that the message given again says the same.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Handed {
+    pub counted: Counted,
+    /// Of a correction: which parts it changed.
+    pub changed: Option<String>,
+}
+
 /// A task that is no longer needed: who said so, when, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Dropped {
@@ -298,6 +307,8 @@ pub struct Task {
     pub made_by: Option<By>,
     pub dropped: Option<Dropped>,
     pub times: Times,
+    /// When its delivery was last corrected: written with the message `delivery` then names.
+    pub amended: Option<String>,
     /// An agent of the same machine; none for a gate.
     pub agent: Option<AgentId>,
     pub blind: bool,
@@ -320,10 +331,8 @@ pub struct Task {
     /// Copied from its agent at delivery: what the harness reported it ran; none when not
     /// reported.
     pub ran_model: Option<String>,
-    /// Set by `task deliver` only.
+    /// Set by `task deliver` only; a correction (T10) names its own.
     pub delivery: Option<MessageId>,
-    /// What the delivery counted, written with it; none when its reader is not told.
-    pub counted: Option<Counted>,
     /// A gate: its result, and the answer that completed it.
     pub result: Option<GateResult>,
     /// The option the answer picked.
@@ -359,6 +368,8 @@ pub enum FindingState {
     Done,
     /// Put off, and given up by the user: its note is why.
     Dropped,
+    /// Nobody had decided it when a correction put others in its place: no list has it.
+    Replaced,
 }
 
 impl FindingState {
@@ -454,6 +465,8 @@ pub struct Evidence {
     pub result: String,
     /// None of a command line that did not say it.
     pub outcome: Option<Outcome>,
+    /// The check recorded in its place: no list has this one.
+    pub replaced_by: Option<EvidenceId>,
 }
 
 /// A note on a task.
@@ -604,6 +617,11 @@ pub trait Port: Backend {
     /// The designs and research `agent` delivered, by number.
     fn results_by(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault>;
 
+    /// What `message`, which hands in `task`, says beside its words.
+    fn insert_handed(&self, own: Own, unit: &mut Self::Unit<'_>, message: &MessageId, task: &TaskId, handed: &Handed) -> Result<(), Fault>;
+    /// The same of each of `messages` that hands in a task.
+    fn handed(&self, own: Own, view: &Self::View<'_>, messages: &[MessageId]) -> Result<Vec<(MessageId, Handed)>, Fault>;
+
     fn insert_finding(&self, own: Own, unit: &mut Self::Unit<'_>, finding: &Finding) -> Result<(), Fault>;
     /// Writes a decision: the state, whose, now, its note, and the state it changed, if one.
     #[allow(clippy::too_many_arguments)]
@@ -614,7 +632,7 @@ pub trait Port: Backend {
     fn findings_in(&self, own: Own, view: &Self::View<'_>, intents: &[IntentId], states: &[FindingState]) -> Result<Vec<Finding>, Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits.
     fn finding(&self, own: Own, view: &Self::View<'_>, id: &FindingId) -> Result<Option<Finding>, Fault>;
-    /// The findings of `tasks`, each task's by number, then id.
+    /// The findings of `tasks` that stand, each task's by number, then id.
     fn findings_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<Finding>, Fault>;
     /// The tasks each of `findings` caused, each finding's by number: (finding, task).
     fn caused_by(&self, own: Own, view: &Self::View<'_>, findings: &[FindingId]) -> Result<Vec<(FindingId, TaskId)>, Fault>;
@@ -623,8 +641,10 @@ pub trait Port: Backend {
     fn finding_counts(&self, own: Own, view: &Self::View<'_>, lines: &[LineId]) -> Result<Vec<(LineId, FindingState, bool, i64)>, Fault>;
 
     fn insert_evidence(&self, own: Own, unit: &mut Self::Unit<'_>, evidence: &Evidence) -> Result<(), Fault>;
+    /// `by` stands in the place of `id`.
+    fn replace_evidence(&self, own: Own, unit: &mut Self::Unit<'_>, id: &EvidenceId, by: &EvidenceId) -> Result<(), Fault>;
     fn evidence(&self, own: Own, view: &Self::View<'_>, id: &EvidenceId) -> Result<Option<Evidence>, Fault>;
-    /// The evidence of `tasks` (added by `by` alone when it is set), each task's in the
+    /// The evidence of `tasks` that stands (added by `by` alone when it is set), each task's in the
     /// order added (by id: ids sort as they were made).
     fn evidence_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId], by: Option<&AgentId>) -> Result<Vec<Evidence>, Fault>;
 

@@ -4566,7 +4566,7 @@ fn a_page_carries_reads_and_holds_each_record_once() {
     assert!(got.held < title.len() + LONG + 8 * 1024, "{} bytes held", got.held);
     assert_eq!(got.reads, 1);
     assert_eq!(keys(&got.wire["records"]["findings"][f[0].as_str()]), set(&["id", "task", "name", "state"]));
-    assert_eq!(keys(&got.wire["records"]["tasks"][task.as_str()]), set(&[&always[..], &["counted"]].concat()));
+    assert_eq!(keys(&got.wire["records"]["tasks"][task.as_str()]), set(&always));
 
     // Many findings of one review, each with a card of its own: the review is read once for them
     // and for its own card, also where no card shows it, and then it is no part of the answer.

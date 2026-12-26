@@ -75,6 +75,7 @@ const en = {
   io: {
     input: 'Input',
     output: 'Output',
+    amended: 'amended {{when}}',
     changesOf: 'Changes from {{label}}',
     notStarted: 'Not started yet.',
     notDelivered: 'Not delivered yet.',

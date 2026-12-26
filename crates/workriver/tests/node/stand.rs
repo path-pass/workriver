@@ -50,6 +50,7 @@ fn post_kind(record: Option<&str>, recipient: Option<&str>, text: &str) -> &'sta
         (Some("intent"), _) if text == "The team is closed: the intent can be done." => "team_closed",
         (Some("task"), _) => "task_made",
         (Some("delivered"), _) => "delivered",
+        (Some("task_amended"), _) => "task_amended",
         (Some("gate"), _) => "gate_waits",
         (Some("gate_answered"), _) => "gate_answered",
         (Some("assigned"), _) => "assigned",

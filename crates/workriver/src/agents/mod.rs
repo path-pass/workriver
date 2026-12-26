@@ -182,6 +182,14 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + DeliveryStore + Ch
         Ok(out)
     }
 
+    fn said(&self, view: &B::View<'_>, id: &MessageId) -> Result<String, Fault> {
+        match self.chat.given(view, id) {
+            Ok(m) => m.map(|m| m.text).ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {id}, which a task names, is not there"))),
+            Err(workriver_chat::Error::Refused(r)) => Err(Fault::new(FaultKind::Refused, r.to_string())),
+            Err(workriver_chat::Error::Fault(f)) => Err(f),
+        }
+    }
+
     fn claim_teamlead(&self, unit: &mut B::Unit<'_>, project: &ProjectId, intent: &IntentId, lead: &Model) -> Result<AgentId, Fault> {
         let machine = delegated_to(self.b, unit, intent)?;
         let data = match self.runtime.and_then(Runtime::machines) {
@@ -229,7 +237,7 @@ impl<B: AgentsStore + InputsStore + WorkStore> Things<B> for AgentThings<'_, B> 
 
     fn said_with(&self, view: &B::View<'_>, message: &MessageId, record: &workriver_chat::RecordRef) -> Result<Option<String>, Fault> {
         match work::RecordKind::of(&record.kind) {
-            Some(work::RecordKind::Delivered) => {}
+            Some(work::RecordKind::Delivered | work::RecordKind::TaskAmended) => {}
             Some(work::RecordKind::FindingNoted) => {
                 let finding = FindingId::parse(&record.id).map_err(|_| Fault::new(FaultKind::Broken, format!("message {message} names no finding")))?;
                 return work::noted_with(self.b, view, &finding);
@@ -237,7 +245,7 @@ impl<B: AgentsStore + InputsStore + WorkStore> Things<B> for AgentThings<'_, B> 
             _ => return Ok(None),
         }
         let task = TaskId::parse(&record.id).map_err(|_| Fault::new(FaultKind::Broken, format!("message {message} names no task")))?;
-        work::delivered_with(self.b, view, &task)
+        work::delivered_with(self.b, view, message, &task)
     }
 
     fn place_for(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Place, Fault> {

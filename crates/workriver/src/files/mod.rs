@@ -93,6 +93,13 @@ pub struct Posted {
     pub stored: Stored,
 }
 
+impl Posted {
+    /// The file `a` once more, for another record: its bytes are kept already.
+    pub fn again(a: &Attachment) -> Posted {
+        Posted { name: a.name.clone(), stored: Stored { sha256: a.sha256.clone(), size: a.size } }
+    }
+}
+
 /// What a file is shown as: taken from its name's extension, never from what the poster
 /// claims (data.md 6.1); an extension not known is `application/octet-stream`.
 pub fn mime(name: &str) -> String {

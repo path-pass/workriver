@@ -328,7 +328,11 @@ files?: Array<Attachment>, };
  */
 export type EvidenceId = string;
 
-export type EvidenceIn = { command: string, result: string, outcome?: Outcome | null, };
+export type EvidenceIn = { command: string, result: string, outcome?: Outcome | null, 
+/**
+ * The check of the same task that this one takes the place of.
+ */
+instead?: string | null, };
 
 /**
  * A finding's number in an outside tracker: only kept and shown.
@@ -435,7 +439,7 @@ export type FindingLevel = "p1" | "p2" | "p3";
  */
 export type FindingNow = { finding: Finding, note_made?: NoteId, };
 
-export type FindingState = "open" | "accepted" | "rejected" | "deferred" | "revised" | "scheduled" | "done" | "dropped";
+export type FindingState = "open" | "accepted" | "rejected" | "deferred" | "revised" | "scheduled" | "done" | "dropped" | "replaced";
 
 /**
  * A review whose open findings are the user's to decide.
@@ -787,7 +791,11 @@ recipient: string | null, created_at: string, pos: number,
 /**
  * A root's: its thread's replies, and those of them the page does not fold (chat.md 3.4).
  */
-replies: number | null, replies_shown: number | null, draft: string | null, attachments: Array<Attachment>, delivery?: Said, head?: string, };
+replies: number | null, replies_shown: number | null, draft: string | null, attachments: Array<Attachment>, delivery?: Said, 
+/**
+ * What it counted, of one that hands in a task's work; absent for a blind worker.
+ */
+counted?: Counted, head?: string, };
 
 /**
  * A list of messages with the names its texts use.
@@ -1030,7 +1038,7 @@ export type Record = { kind: RecordKind, id: string, failed?: Failed, };
  * task, so the page draws the card without reading who sent it to whom; each carries the
  * task (R7).
  */
-export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "task_noted" | "task_dropped" | "finding_noted" | "finding_decided" | "line" | "team" | "intent" | "todo" | "merge_request" | "merge_result" | "agent" | "approval" | "delivery_failed";
+export type RecordKind = "task" | "assigned" | "delivered" | "task_amended" | "gate" | "gate_answered" | "finding" | "task_noted" | "task_dropped" | "finding_noted" | "finding_decided" | "line" | "team" | "intent" | "todo" | "merge_request" | "merge_result" | "agent" | "approval" | "delivery_failed";
 
 /**
  * The records that the cards of a list show, by id: each once, however many messages name it.
@@ -1238,7 +1246,7 @@ export type TakeBack = "offered" | "asked" | "too_late";
  * What a card draws of its task, not
  * what the task asks, its notes or anything else of its own read (`tasks/{id}`).
  */
-export type TaskCard = { id: TaskId, intent: string, no: number, kind: TaskKind, subkind?: string, title: string, state: TaskState, agent: string | null, thread_root: string, reviewed_sha: string | null, counted?: Counted, result: GateResult | null, 
+export type TaskCard = { id: TaskId, intent: string, no: number, kind: TaskKind, subkind?: string, title: string, state: TaskState, agent: string | null, thread_root: string, reviewed_sha: string | null, result: GateResult | null, 
 /**
  * A gate that offers options.
  */
@@ -1279,9 +1287,9 @@ cause_findings?: Array<Finding>,
  */
 cause_finding?: Finding, asked: Model | null, ran_model: string | null, delivery: string | null, 
 /**
- * What the delivery counted, as written with it; absent before it and for a blind worker.
+ * When its delivery was last corrected; absent for a blind worker.
  */
-counted?: Counted, result: GateResult | null, 
+amended_at?: string, result: GateResult | null, 
 /**
  * A gate's options, in the order given, and the one picked (`other`: none of them).
  */

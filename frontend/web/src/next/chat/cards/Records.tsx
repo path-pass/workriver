@@ -65,6 +65,7 @@ export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
     case 'task':
     case 'assigned':
     case 'delivered':
+    case 'task_amended':
     case 'gate':
     case 'gate_answered':
     case 'task_noted':
@@ -81,7 +82,8 @@ export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
             <span className="font-mono text-ink">{visible(r.finding.name)}</span>
             <span>· {t(`card.finding.state.${r.finding.state}`)}</span>
           </> : <span className="text-ink">{t(kind === 'finding_noted' ? 'card.finding.added' : 'card.finding.decided', { name: visible(r.finding.name) })}</span>}
-          <Link to={() => goToTask(m.project, { id: r.finding!.task, intent: m.place.channel.id, root, finding: r.finding!.id })}>{t('card.finding.see')}</Link>
+          {/* One that was replaced is in no panel. */}
+          {r.finding.state !== 'replaced' && <Link to={() => goToTask(m.project, { id: r.finding!.task, intent: m.place.channel.id, root, finding: r.finding!.id })}>{t('card.finding.see')}</Link>}
         </Head>
       ) : (
         <Hidden m={m} />
@@ -149,7 +151,7 @@ function agentAddress(m: Message, agent: string): Address {
 }
 
 /** A task's event: made (a thread's root), assigned, delivered, a gate waiting, a gate answered. */
-function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | 'delivered' | 'gate' | 'gate_answered' | 'task_noted' | 'task_dropped'; task: TaskCard }) {
+function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | 'delivered' | 'task_amended' | 'gate' | 'gate_answered' | 'task_noted' | 'task_dropped'; task: TaskCard }) {
   const { t } = useChatText()
   const name = useTaskName(task)
   const intents = useIntentText()
@@ -177,15 +179,17 @@ function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | '
           <span>{t('card.assignedTo')} <AgentName id={(m.recipient ?? '').replace(/^agent:/, '')} /></span>
         </Head>
       )
-    case 'delivered': {
-      // What it counted, written with it: nothing recorded since changes the line.
-      const { passed, failed, p1, p2, p3 } = task.counted ?? { passed: 0, failed: 0, p1: 0, p2: 0, p3: 0 }
+    case 'delivered':
+    case 'task_amended': {
+      // What it counted, written with this message: nothing recorded since, a correction included, changes the line.
+      const { passed, failed, p1, p2, p3 } = m.counted ?? { passed: 0, failed: 0, p1: 0, p2: 0, p3: 0 }
       const found = p1 + p2 + p3
       const byLevel = Object.entries({ P1: p1, P2: p2, P3: p3 }).filter(([, n]) => n > 0).map(([l, n]) => `${l} ${n}`).join(', ')
       return (
         <Head>
           <span className="font-mono text-ink">{name}</span>
-          {task.agent !== null && <span>{t('card.deliveredBy')} <AgentName id={task.agent} /></span>}
+          {kind === 'task_amended' ? m.author.kind === 'agent' && <span>{t('card.amendedBy')} <AgentName id={m.author.agent} /></span>
+            : task.agent !== null && <span>{t('card.deliveredBy')} <AgentName id={task.agent} /></span>}
           {task.kind === 'review' && task.reviewed_sha !== null && <span className="font-mono">· {task.reviewed_sha.slice(0, 8)}</span>}
           {(task.kind === 'review' || (task.kind === 'tests' && found > 0)) && <span>· {t('card.findings', { count: found })}{byLevel && `: ${byLevel}`}</span>}
           {passed + failed > 0 && <span>· {t('card.checks', { passed, failed })}</span>}

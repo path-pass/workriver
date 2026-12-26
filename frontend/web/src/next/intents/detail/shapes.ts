@@ -66,7 +66,8 @@ const findingOf = (f: Found, a: Around): Finding => ({
   id: f.id, name: f.name, severity: f.level.toUpperCase(), problem: f.text, impact: f.impact, evidence: f.places, recommendation: f.suggestion,
   // An agent wrote the link: one of the web, or none.
   external: f.external && { ...f.external, url: /^https?:\/\//i.test(f.external.url ?? '') ? f.external.url : undefined },
-  state: f.state, note: f.decided_note ?? undefined, decidedBy: f.decided_by === null ? undefined : f.decided_by === 'user' ? 'user' : 'agent', decider: !f.decided_by || f.decided_by === 'user' ? undefined : agentName(f.decided_by, a), decidedAt: f.decided_at ?? undefined, decidedBefore: (f.decided_before ?? undefined) as Finding['decidedBefore'], leadsTo: f.leads_to ?? [], files: f.files, notes: f.notes?.map(x => noteOf(x, a)),
+  // No read has a finding that was replaced.
+  state: f.state as Finding['state'], note: f.decided_note ?? undefined, decidedBy: f.decided_by === null ? undefined : f.decided_by === 'user' ? 'user' : 'agent', decider: !f.decided_by || f.decided_by === 'user' ? undefined : agentName(f.decided_by, a), decidedAt: f.decided_at ?? undefined, decidedBefore: (f.decided_before ?? undefined) as Finding['decidedBefore'], leadsTo: f.leads_to ?? [], files: f.files, notes: f.notes?.map(x => noteOf(x, a)),
 })
 
 /** A gate's options in the form the present page's component reads (content/choice), their words as they may be shown. */
@@ -86,6 +87,7 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
     branch: line && lineName(line),
     trace: traceOf(t, a.agents),
     times: { you: t.made_by === 'user', by: t.made_by === undefined ? undefined : agentName(t.made_by, a), made: t.made_at, started: t.started_at, delivered: t.delivered_at },
+    amended: t.amended_at,
     dropped: t.dropped && { by: agentName(t.dropped.by, a), you: t.dropped.by === 'user', at: t.dropped.at, why: t.dropped.why },
     input: {
       text: t.text,

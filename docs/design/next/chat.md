@@ -433,6 +433,7 @@ only from a credential.
 | The teamlead to the worker | Teamlead | Text, @worker | The worker |
 | The worker's questions and reports | Worker | Text, @teamlead | The teamlead |
 | Delivery | `task deliver` | System message: the delivery note | The teamlead |
+| A delivery corrected | `task deliver --amend`, `task evidence --instead` | System message: the whole note as it stands, with its files; the one before stays | The teamlead |
 | Findings | The review's delivery, one each | Record cards: system messages with no recipient | Nobody (the delivery's message prompts the teamlead once) |
 | An addition to a finding | `finding note` | By its reviewer: a system message of its text, in the review's thread. To whoever works on a task it caused: a fixed sentence naming that task, in the task's thread | The teamlead; that task's agent |
 | A gate waiting / answered | The system | Waiting: a record card. Answered: a notice | Waiting: nobody. Answered: the teamlead |

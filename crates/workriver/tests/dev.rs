@@ -854,7 +854,7 @@ const NOT_RECORDS: &[&str] = &["agent_position", "meta", "token"];
 /// its rows here (a whole table, or a filter on a table that existed) and its new columns;
 /// the pinned digests never change.
 // The inputs' tables (A2), attachments (A5b) and page accounts and sessions.
-const LATER_TABLES: &[&str] = &["todo", "approval", "approval_answer", "gate_answer", "sweep", "attachment", "account", "session", "manager_move", "task_cause"];
+const LATER_TABLES: &[&str] = &["todo", "approval", "approval_answer", "gate_answer", "sweep", "attachment", "account", "session", "manager_move", "task_cause", "task_delivery"];
 const LATER_COLUMNS: &[(&str, &str)] = &[
     ("intent", "size"),
     // The command table bound at the first machine opening (machines.md 3.3).
@@ -886,9 +886,9 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     ("merge_request", "project_id"),
     // What a task's kind says more, who made it, when it was started and delivered (data.md, `task`).
     ("task", "subkind"), ("task", "made_by"), ("task", "started_at"), ("task", "delivered_at"),
-    ("task", "revises"), ("task", "asks"), ("task", "counted"),
+    ("task", "revises"), ("task", "asks"), ("task", "amended_at"),
     // What came of a check (data.md, `evidence`).
-    ("evidence", "outcome"),
+    ("evidence", "outcome"), ("evidence", "replaced_by"),
     // What a finding says besides its text, and the finding a note was added to (data.md 6).
     ("finding", "impact"), ("finding", "places"), ("finding", "suggestion"), ("finding", "external"),
     ("note", "finding_id"),
@@ -930,7 +930,7 @@ const LATER_ROWS: &[(&str, &str)] = &[
     // The questions with options.
     ("task", "options IS NULL"),
     ("message", workriver::store::seed::NOT_AN_ADDITION),
-    ("delivery", "thing_id NOT IN (SELECT id FROM message WHERE record_kind IN ('finding_noted', 'task_noted', 'task_dropped'))"),
+    ("delivery", "thing_id NOT IN (SELECT id FROM message WHERE record_kind IN ('finding_noted', 'task_noted', 'task_dropped', 'task_amended'))"),
     // The findings put off that the user picked, told their teamleads.
     ("message", workriver::store::seed::NOT_PICKED),
     ("delivery", "thing_id NOT IN (SELECT id FROM message WHERE record_kind = 'intent' AND text LIKE 'The user picked %')"),
@@ -975,6 +975,9 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
         let list = cols.iter().map(|n| match (t, n.as_str()) {
             ("task", "kind") => "CASE WHEN kind IN ('design','tests') THEN 'research' ELSE kind END".to_string(),
             ("finding", "state") => "CASE WHEN state = 'revised' THEN 'accepted' WHEN state IN ('scheduled', 'done') THEN 'deferred' ELSE state END".to_string(),
+            // One amended was last written when it was delivered, with that message.
+            ("task", "delivery_message_id") => "coalesce((SELECT d.message_id FROM task_delivery d WHERE d.task_id = task.id AND d.changed IS NULL), delivery_message_id)".to_string(),
+            ("task", "updated_at") => "CASE WHEN amended_at IS NULL THEN updated_at ELSE delivered_at END".to_string(),
             // One picked was last written when it was put off.
             ("finding", "updated_at") => "CASE WHEN state IN ('scheduled', 'done') THEN decided_at ELSE updated_at END".to_string(),
             // The pick is told among the kinds before it: each delivery after it is one further on.
@@ -1370,6 +1373,9 @@ fn has_shape(data: &Path, want: &Shape) {
     assert_eq!(n("SELECT COUNT(*) FROM note WHERE agent_id IS NULL AND finding_id IS NOT NULL"), 1);
     assert_eq!(n("SELECT COUNT(*) FROM note n JOIN task t ON t.id = n.task_id WHERE n.agent_id IS NULL AND n.finding_id IS NULL AND t.state = 'doing'"), 1);
     assert!(n("SELECT COUNT(*) FROM finding WHERE state = 'revised'") > 0);
+    // One delivery amended: the message its task names, the one before beside it.
+    assert_eq!(n("SELECT COUNT(*) FROM task t JOIN message m ON m.id = t.delivery_message_id JOIN message b ON b.record_id = t.id AND b.record_kind = 'delivered' WHERE t.amended_at IS NOT NULL AND m.record_kind = 'task_amended'"), 1);
+    assert_eq!(n("SELECT COUNT(*) FROM task WHERE amended_at IS NOT NULL"), 1);
     // Findings put off: some still are, some are picked, some of those done, each by a task delivered.
     let picked = format!("SELECT COUNT(*) FROM message WHERE NOT ({})", workriver::store::seed::NOT_PICKED);
     for state in ["deferred", "scheduled", "done"] {

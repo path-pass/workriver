@@ -50,8 +50,8 @@ model and its text. This replaces `--note` and `--handoff-file` of
 | `task show TASK [--full]` | `GET /api/tasks/{id}` | R7; R8 |
 | `task list INTENT [--state todo\|doing\|waiting\|answered\|delivered\|dropped]` | `GET /api/intents/{id}/tasks` | R7; R8 |
 | `task start TASK` | `POST /api/tasks/{id}/start` | T8 |
-| `task deliver TASK TEXT [--findings FILE] [--reviewed SHA] [--attach PATH]…` | `POST /api/tasks/{id}/deliver` | T9; files T20 |
-| `task evidence TASK --command C --result R --passed\|--failed [--attach PATH]…` | `POST /api/tasks/{id}/evidence` | T10; files T20 |
+| `task deliver TASK TEXT [--findings FILE] [--reviewed SHA] [--attach PATH]…`; a correction: the same with --amend, the text optional, --add-findings FILE in place of --findings, no --reviewed | `POST /api/tasks/{id}/deliver`; `POST /api/tasks/{id}/amend` | T9; a correction T10; files T20 |
+| `task evidence TASK --command C --result R --passed\|--failed [--instead EVIDENCE] [--attach PATH]…` | `POST /api/tasks/{id}/evidence` | T10; files T20 |
 | `task note TASK [TEXT] [--attach PATH]…` (a text, files or both; neither, or a blank text alone: "a requirement needs its text", naming --text and --attach) | `POST /api/tasks/{id}/notes` | T10; files T20 |
 | `finding note FINDING [TEXT] [--attach PATH]…` (the same; "a note needs its text") | `POST /api/findings/{id}/notes` | T10; files T20 |
 
@@ -59,6 +59,10 @@ model and its text. This replaces `--note` and `--handoff-file` of
   argument parser refuses a post without it, so a post that prompts no one is never an
   accident (README 9.1 item 15 stays: `nobody` prompts no one).
 - `task evidence` needs one of `--passed` and `--failed`; the argument parser refuses it without.
+- `--amend` corrects a task that is delivered: what is given takes the place of what was there
+  (files are added), the rest stays. `--add-findings` adds after those there are, decided or not.
+  `--instead` names the check this one replaces. The teamlead gets one new message for each correction, with the whole note
+  and what is delivered now; `task show` says `Amended:` with the time. The same correction again writes nothing.
 - `--findings FILE` (`-`: standard input) is a JSON list of `{severity, problem, impact, where,
   suggestion?, external?, attachments?}`: `where` a list of file paths, `suggestion` a `decision`
   (`accept`, `reject`, `defer`) with its `reason`, `external` a `system` with its `key` and `url?`,
@@ -399,7 +403,7 @@ the head and the body.
   `workriver chat show ID` at the cut. Only that command adds the size,
   type and quoted name of each file. Neither command takes file contents.
 - Only a notice has `about <kind> ID`, from its `record_kind` and `record_id`.
-  The events `assigned`, `delivered`, `gate` and `gate_answered` all name their
+  The events `assigned`, `delivered`, `task_amended`, `gate` and `gate_answered` all name their
   task as `about task ID`. The assignment opens with `Assigned to you.` and gives
   the commands to read and start that task, record the evidence of each check and
   deliver it, including the commit for a review. `finding_noted` names its finding, as
@@ -411,8 +415,9 @@ the head and the body.
   check whose outcome was not said is counted as `1 not said`; an implementation, a
   review or tests delivered with no check is `No checks run.`, with its findings after it; a design
   and research hand in a note, not checks, and with nothing to say there is no line. The counts
-  are written with the delivery (`task.counted`), so a message given again says the same. A note that
-  writes such a line is under the blank line, as all of an agent's text. Only the prompt has
+  are written with the delivery (`task_delivery`), so a message given again says the same. A note that
+  writes such a line is under the blank line, as all of an agent's text. A correction's line begins `The delivery was
+  amended: the note, 1 finding added. This takes the place of the one before.` Only the prompt has
   it: the head in a brief and in `chat read` does not. With an addition to a finding the line is
   `[workriver] Added to finding P2-1 of task ID.`
 - After the text, slice L6 adds the paths of the message's files. Nothing else is added.

@@ -119,7 +119,8 @@ impl Gen {
 
     /// What was given up and what the user added, on its own stream, after the additions: in the
     /// last live intent with a finding and a task at work, two tasks made, one dropped by the
-    /// teamlead and one by the user, and a line of the user's on that task and on that finding.
+    /// teamlead and one by the user, a line of the user's on that task and on that finding,
+    /// and a delivery corrected by the agent that made it.
     pub(super) fn drops(&mut self) -> anyhow::Result<()> {
         seeded::kind("drops", || {
             let mut at = UNIX_EPOCH + Duration::from_secs(BEGIN) + Duration::from_secs_f64(self.p.days as f64 * 86_400.0 * 0.998);
@@ -145,6 +146,12 @@ impl Gen {
                 m("the user's addition", mx.work().add_note(&self.user, &t.task.id, "Keep the old name working for one release."))?;
                 tick();
                 m("the user's addition", mx.work().add_note_with(&self.user, &work::NoteOn::Finding(&f.id), "It happened to me with an empty list too.", &[]))?;
+                // A delivery corrected by its agent; the message before stays.
+                let Some((done, by)) = tasks.iter().filter(|t| t.task.kind == Kind::Implement && t.task.state == TaskState::Delivered).find_map(|t| Some((&t.task.id, t.task.agent.as_ref()?))) else { return Ok(()) };
+                let by = mx.b.read(|v| agents::agent(mx.b, v, by))?.ok_or_else(|| anyhow!("the agent {by} is not here"))?;
+                tick();
+                let more = work::Amendment { note: Some("The empty list is handled as well now; the rest is as it was delivered.".into()), ..Default::default() };
+                m("a correction", mx.work().amend(&mx.caller(&agents::reference(&by))?, done, &more, &Default::default()))?;
                 return Ok(());
             }
             Ok(())

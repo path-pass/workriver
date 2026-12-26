@@ -130,6 +130,8 @@ export interface Task {
   after: string[];
   /** Who made it and when; when it was started and first delivered. */
   times?: { by?: string; you: boolean; made: string; started?: string; delivered?: string };
+  /** When its delivery was last corrected: what shows is the latest. */
+  amended?: string;
   /** Who said it is no longer needed, when, and why. */
   dropped?: { by: string; you: boolean; at: string; why: string };
   /** Done without seeing other work (notes, evidence, other findings): an independent view. */

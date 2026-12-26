@@ -401,6 +401,8 @@ pub struct MessageParts {
     /// part of what the message holds (rule 1's table, `chat`).
     pub attachments: Vec<Attachment>,
     pub delivery: Option<said::Said>,
+    /// What it counted, of one that hands in a task's work (not told a blind worker).
+    pub counted: Option<work::Counted>,
     /// The notice of what the user sent and did not get through (`delivery_failed`), R24's
     /// part: how it ended, and what it was.
     pub failed: Option<Failed>,
@@ -622,6 +624,9 @@ pub fn messages(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, messages: V
     let said = deliveries(b, view, c, messages.iter().map(|m| (&m.id, m.author == Author::Human, m.void_requested)))?;
     let failed = failures(b, view, c, &messages)?;
     let files = files::of_messages(b, view, &messages.iter().map(|m| m.id.clone()).collect::<Vec<_>>())?;
+    let handing = |m: &Message| m.record.as_ref().is_some_and(|r| matches!(RecordKind::of(&r.kind), Some(RecordKind::Delivered | RecordKind::TaskAmended)));
+    let handing: Vec<MessageId> = messages.iter().filter(|m| p.blind().is_none() && handing(m)).map(|m| m.id.clone()).collect();
+    let counted = work::counted_by(b, view, &handing)?;
     let mut records = Records::default();
     let items = messages
         .into_iter()
@@ -641,7 +646,8 @@ pub fn messages(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, messages: V
             // A message named twice is answered twice, each with its files.
             let attachments = files.get(&message.id).cloned().unwrap_or_default();
             let head = head.as_ref().map(|heads| heads.of(&message)).transpose()?;
-            Ok(MessageParts { message, head, kind, attachments, delivery, failed })
+            let counted = counted.get(&message.id).cloned();
+            Ok(MessageParts { message, head, kind, attachments, delivery, counted, failed })
         })
         .collect::<Result<Vec<_>, Error>>()?;
     let names = names::of_texts(b, view, c, items.iter().map(|p| p.message.text.as_str()).chain(also.iter().map(String::as_str)))?;

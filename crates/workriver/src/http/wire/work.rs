@@ -347,10 +347,10 @@ pub struct TaskDetail {
     pub asked: Option<Model>,
     pub ran_model: Option<String>,
     pub delivery: Option<String>,
-    /// What the delivery counted, as written with it; absent before it and for a blind worker.
+    /// When its delivery was last corrected; absent for a blind worker.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub counted: Option<work::Counted>,
+    pub amended_at: Option<String>,
     pub result: Option<GateResult>,
     /// A gate's options, in the order given, and the one picked (`other`: none of them).
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -463,7 +463,7 @@ impl From<&work::TaskDetail> for TaskDetail {
             asked: t.asked.as_ref().map(Model::from),
             ran_model: t.ran_model.clone(),
             delivery: t.delivery.as_ref().map(ToString::to_string),
-            counted: t.counted.clone(),
+            amended_at: t.amended.clone(),
             result: t.result,
             options: t.options.clone(),
             picked: t.picked.clone(),

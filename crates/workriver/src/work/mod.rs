@@ -37,7 +37,7 @@ pub(crate) mod store;
 pub use designs::{Earlier, History};
 pub use posts::{ChatPosts, RecordKind};
 pub use options::{GateOption, OTHER};
-pub use store::{Copied, Counted, Decider, Dropped, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};
+pub use store::{Copied, Counted, Decider, Dropped, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Handed, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::SystemTime;
@@ -153,6 +153,8 @@ pub trait Others<B: Backend>: Send + Sync {
     /// here and that it may read, as a page of a channel gives them, a long one as its
     /// beginning (`beginnings`, in batches of its bound).
     fn texts(&self, view: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<(MessageId, (String, bool))>, Fault>;
+    /// The chat crate: the whole text of the message `id`, for a write that says it again where it stands.
+    fn said(&self, view: &B::View<'_>, id: &MessageId) -> Result<String, Fault>;
     /// `agents`, X1: claims the launch of an intent's teamlead, in the caller's unit: the row
     /// made with the intent, `starting` with a new generation. Spawns nothing:
     /// `agents` finds the claim (X25). Returns its id.
@@ -191,8 +193,8 @@ pub trait Posts<B: Backend>: Send + Sync {
     fn task_made(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, task: &TaskId) -> Result<MessageId, Error>;
     /// "Assigned to you", in the task's thread, to `agent` (chat.md 6).
     fn assigned(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, agent: &AgentRef) -> Result<MessageId, Error>;
-    /// A delivery note, in the task's thread, to the teamlead.
-    fn delivered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, note: &str) -> Result<MessageId, Error>;
+    /// A delivery note, in the task's thread, to the teamlead; `amended`: the delivery's, corrected.
+    fn delivered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, note: &str, amended: bool) -> Result<MessageId, Error>;
     /// The record card of one finding of a review's delivery, in its thread. No recipient.
     fn finding(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, finding: &Finding) -> Result<MessageId, Error>;
     /// What a finding's reviewer added to it, in the review's thread, to the teamlead.
@@ -454,6 +456,16 @@ pub struct NewFinding {
 }
 
 impl NewFinding {
+    fn cleaned(all: &[NewFinding]) -> Vec<NewFinding> {
+        all.iter().map(|f| NewFinding {
+            text: clean(&f.text),
+            impact: clean(&f.impact),
+            places: f.places.iter().map(|p| clean(p)).collect(),
+            suggestion: f.suggestion.as_ref().map(|s| Suggestion { reason: clean(&s.reason), ..s.clone() }),
+            ..f.clone()
+        }).collect()
+    }
+
     /// What it lacks, by the present version's rule.
     fn lacks(&self) -> Option<&'static str> {
         let blank = |s: &String| shows_nothing(s);
@@ -474,14 +486,22 @@ impl Delivery {
     /// Its texts as chat keeps them, without what hides: what is asked of them, stored and posted
     /// is one text.
     fn cleaned(&self) -> Delivery {
-        let findings = self.findings.iter().map(|f| NewFinding {
-            text: clean(&f.text),
-            impact: clean(&f.impact),
-            places: f.places.iter().map(|p| clean(p)).collect(),
-            suggestion: f.suggestion.as_ref().map(|s| Suggestion { reason: clean(&s.reason), ..s.clone() }),
-            ..f.clone()
-        });
-        Delivery { note: clean(&self.note), findings: findings.collect(), reviewed_sha: self.reviewed_sha.clone() }
+        Delivery { note: clean(&self.note), findings: NewFinding::cleaned(&self.findings), reviewed_sha: self.reviewed_sha.clone() }
+    }
+}
+
+/// What `task deliver --amend` carries: a new note; findings in the place of those there; or more of
+/// them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Amendment {
+    pub note: Option<String>,
+    pub findings: Option<Vec<NewFinding>>,
+    pub add: Vec<NewFinding>,
+}
+
+impl Amendment {
+    fn cleaned(&self) -> Amendment {
+        Amendment { note: self.note.as_deref().map(clean), findings: self.findings.as_deref().map(NewFinding::cleaned), add: NewFinding::cleaned(&self.add) }
     }
 }
 
@@ -1036,7 +1056,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 asked: None,
                 ran_model: None,
                 delivery: None,
-                counted: None,
+                amended: None,
                 result: None,
                 picked: None,
                 answer: None,
@@ -1321,14 +1341,181 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             }
             require_commit("the commit the tests ran on", sha)?;
         }
-        for (n, f) in d.findings.iter().enumerate() {
-            if let Some(what) = f.lacks() {
-                // A command line made before a finding had these fields sends neither.
-                let older = if f.impact.is_empty() && f.places.is_empty() { "; if the command line has no --findings, update workriver on this machine" } else { "" };
-                return Err(Error::Invalid(format!("{row}: a finding needs a problem, an impact and at least one where (a file path); finding {} of the list has no {what}{older}", n + 1).into()));
-            }
+        whole(row, &d.findings)
+    }
+
+    /// What T10 asks of a correction: the team at work, the task delivered, and each part as its
+    /// delivery needs it. Findings are put in the place of others only while nobody has decided any,
+    /// and are added by the agent that found the first.
+    fn amendable(&self, view: &B::View<'_>, row: &Row, intent: &Intent, task: &Task, by: Option<&AgentId>, a: &Amendment, files: bool) -> Result<(), Error> {
+        self.working(view, row, intent)?;
+        let refuse = |why: String| Err(Error::Invalid(format!("{row}: {why}").into()));
+        let no = task.no;
+        if task.kind == Kind::Gate || task.state != TaskState::Delivered {
+            return refuse(format!("task {no} is not a delivered task; only a delivered task can be amended"));
+        }
+        if a.note.is_none() && a.findings.is_none() && a.add.is_empty() && !files {
+            return refuse("nothing to amend: give a note, findings or a file".into());
+        }
+        if a.findings.is_some() && !a.add.is_empty() {
+            return refuse("either replace the findings (--findings) or add to them (--add-findings), not both".into());
+        }
+        if let Some(note) = &a.note {
+            nonempty("the delivery note", note)?;
+        }
+        if (a.findings.is_some() || !a.add.is_empty()) && !task.kind.finds() {
+            return refuse("findings belong to a review or tests task; record a review task and deliver them there".into());
+        }
+        whole(row, a.findings.as_deref().unwrap_or(&a.add))?;
+        if a.findings.is_some() && self.b.findings_of(O, view, std::slice::from_ref(&task.id))?.iter().any(|f| f.state != FindingState::Open) {
+            return refuse(format!(
+                "some findings of task {no} are already decided, so they cannot be replaced; add new ones with `workriver task deliver {id} --amend --add-findings FILE`, or add to a finding with `workriver finding note FINDING --text TEXT`",
+                id = task.id
+            ));
+        }
+        if !a.add.is_empty() && by != task.agent.as_ref() {
+            return refuse(format!("findings of task {no} are added by the agent that delivered it"));
         }
         Ok(())
+    }
+
+    /// [`Work::may_deliver`] for a correction.
+    pub fn may_amend(&self, view: &B::View<'_>, c: &Caller<'_, B>, id: &TaskId, a: &Amendment) -> Result<(), Error> {
+        let (row, intent, task) = self.may_write_files(view, c, id, Action::TaskAnnotate)?;
+        let by = acting(&c.principal(view)?)?.agent;
+        self.amendable(view, row, &intent, &task, by.as_ref(), &a.cleaned(), true)
+    }
+
+    /// T10 `task deliver --amend`: its agent, or the teamlead for any task of its intent. What is
+    /// given takes the place of what was there, the rest stays, and the teamlead is told once. A
+    /// part that stands already is not written again; with nothing left, nothing is written. Returns
+    /// the findings given.
+    pub fn amend(&self, c: &Caller<'_, B>, id: &TaskId, a: &Amendment, files: &DeliveryFiles) -> Result<Vec<FindingId>, Error>
+    where
+        B: FilesStore,
+    {
+        let a = &a.cleaned();
+        self.task_unit(c, id, Action::TaskAnnotate, Self::plain, |unit, by, row, intent, task| {
+            let view = B::view(unit);
+            let with_files = !files.note.is_empty() || files.findings.iter().any(|f| !f.is_empty());
+            if with_files {
+                may_attach(&c.principal(view)?, &intent, &task)?;
+            }
+            self.amendable(view, row, &intent, &task, by.agent.as_ref(), a, !files.note.is_empty())?;
+            let stand = self.b.findings_of(O, view, std::slice::from_ref(id))?;
+            let given = a.findings.as_deref().unwrap_or(&a.add);
+            let mut ids = if a.findings.is_none() { self.standing(view, stand.get(stand.len().saturating_sub(given.len())..), given, files)? } else { self.standing(view, Some(&stand), given, files)? };
+            let mut changed = Vec::new();
+            let old = task.delivery.as_ref().ok_or_else(|| broken(format!("task {id} is delivered with no message")))?;
+            let was = self.others.said(view, old)?;
+            let note = a.note.as_ref().filter(|n| **n != was);
+            if note.is_some() {
+                changed.push("the note".to_string());
+            }
+            let more = self.not_held(view, Owner::Message(old.clone()), &files.note)?;
+            if !more.is_empty() {
+                changed.push(format!("{} more", several(more.len(), "file")));
+            }
+            let findings = ids.is_none().then_some(given);
+            if findings.is_some() {
+                changed.push(if a.findings.is_some() { format!("its findings, now {}", given.len()) } else { format!("{} added", several(given.len(), "finding")) });
+            }
+            if changed.is_empty() {
+                return Ok(ids.unwrap_or_default());
+            }
+            if findings.is_some() && a.findings.is_some() {
+                self.b.move_findings(O, unit, &stand.into_iter().map(|f| f.id).collect::<Vec<_>>(), FindingState::Replaced)?;
+            }
+            self.say_again(unit, &by, &intent, task, note.map(String::as_str), &more, &changed.join(", "), |unit, place| {
+                if let Some(given) = findings {
+                    ids = Some(self.put_findings(unit, &by, place, id, given, &files.findings)?);
+                }
+                Ok(())
+            })?;
+            Ok(ids.unwrap_or_default())
+        })
+    }
+
+    /// One new message for a delivery corrected (`changed`: in which parts): its note, `note` or the
+    /// one it had, with the files it had and `more`; then `rest`, and what it counts now. The message
+    /// before stays as it was.
+    #[allow(clippy::too_many_arguments)]
+    fn say_again(&self, unit: &mut B::Unit<'_>, by: &Acting, intent: &Intent, task: Task, note: Option<&str>, more: &[Posted], changed: &str, rest: impl FnOnce(&mut B::Unit<'_>, &Place) -> Result<(), Error>) -> Result<(), Error>
+    where
+        B: FilesStore,
+    {
+        let old = task.delivery.clone().ok_or_else(|| broken(format!("task {} is delivered with no message", task.id)))?;
+        let note = note.map_or_else(|| self.others.said(B::view(unit), &old), |n| Ok(n.to_string()))?;
+        let had = files::of_messages(self.b, B::view(unit), std::slice::from_ref(&old))?.remove(&old).unwrap_or_default();
+        let all: Vec<Posted> = had.iter().map(Posted::again).chain(more.iter().cloned()).collect();
+        let place = thread(intent, &task);
+        let message = self.posts.delivered(unit, by.poster()?, &place, &task.id, &note, true)?;
+        files::attach(self.b, unit, &Owner::Message(message.clone()), &all)?;
+        rest(unit, &place)?;
+        self.handed_in(unit, task, message, Some(changed))
+    }
+
+    /// The files of `given` that the record `owner` does not have yet, by name and bytes.
+    fn not_held(&self, view: &B::View<'_>, owner: Owner, given: &[Posted]) -> Result<Vec<Posted>, Fault>
+    where
+        B: FilesStore,
+    {
+        let had = if given.is_empty() { Vec::new() } else { files::of(self.b, view, std::slice::from_ref(&owner))?.remove(&owner).unwrap_or_default() };
+        Ok(given.iter().filter(|g| !had.iter().any(|h| h.name == g.name && h.sha256 == g.stored.sha256())).cloned().collect())
+    }
+
+    /// The ids of `stand` when they are the findings `given`, each with its files.
+    fn standing(&self, view: &B::View<'_>, stand: Option<&[Finding]>, given: &[NewFinding], files: &DeliveryFiles) -> Result<Option<Vec<FindingId>>, Fault>
+    where
+        B: FilesStore,
+    {
+        let Some(stand) = stand.filter(|s| s.len() == given.len()) else { return Ok(None) };
+        for (n, (f, g)) in stand.iter().zip(given).enumerate() {
+            let same = (f.level, &f.text, &f.impact, &f.places, &f.suggestion, &f.external) == (g.level, &g.text, &g.impact, &g.places, &g.suggestion, &g.external);
+            if !same || !self.not_held(view, Owner::Finding(f.id.clone()), files.findings.get(n).map_or(&[], Vec::as_slice))?.is_empty() {
+                return Ok(None);
+            }
+        }
+        Ok(Some(stand.iter().map(|f| f.id.clone()).collect()))
+    }
+
+    /// Findings of the task `id`, numbered after those that stand, each with its files and its card
+    /// in `place`.
+    fn put_findings(&self, unit: &mut B::Unit<'_>, by: &Acting, place: &Place, id: &TaskId, given: &[NewFinding], files: &[Vec<Posted>]) -> Result<Vec<FindingId>, Error>
+    where
+        B: FilesStore,
+    {
+        let stand = self.b.findings_of(O, B::view(unit), std::slice::from_ref(id))?;
+        let mut no = stand.iter().map(|f| f.no).max().unwrap_or(0);
+        let mut places: HashMap<Level, i64> = HashMap::new();
+        for f in &stand {
+            *places.entry(f.level).or_default() += 1;
+        }
+        let mut ids = Vec::new();
+        for (n, f) in given.iter().enumerate() {
+            no = no.checked_add(1).ok_or_else(|| broken("too many findings to number".into()))?;
+            let place_in_level = places.entry(f.level).or_default();
+            *place_in_level += 1;
+            let finding = Finding { id: FindingId::new(), task: id.clone(), no, level: f.level, place: *place_in_level, text: f.text.clone(), impact: f.impact.clone(), places: f.places.clone(), suggestion: f.suggestion.clone(), external: f.external.clone(), state: FindingState::Open, decided_note: None, decided_by: None, decided_at: None, decided_before: None };
+            self.b.insert_finding(O, unit, &finding)?;
+            if let Some(its) = files.get(n) {
+                files::attach(self.b, unit, &Owner::Finding(finding.id.clone()), its)?;
+            }
+            self.posts.finding(unit, by.poster()?, place, id, &finding)?;
+            ids.push(finding.id);
+        }
+        Ok(ids)
+    }
+
+    /// `task` with `message` as its delivery, and what that counts, of the checks and the findings
+    /// that stand now.
+    fn handed_in(&self, unit: &mut B::Unit<'_>, mut task: Task, message: MessageId, changed: Option<&str>) -> Result<(), Error> {
+        let view = B::view(unit);
+        let id = std::slice::from_ref(&task.id);
+        let counted = counted(&self.b.evidence_of(O, view, id, None)?, &self.b.findings_of(O, view, id)?);
+        self.b.insert_handed(O, unit, &message, &task.id, &Handed { counted, changed: changed.map(str::to_string) })?;
+        task.delivery = Some(message);
+        Ok(self.b.update_task(O, unit, &task)?)
     }
 
     /// Whether `c` may make this delivery with files now, by everything its write asks again:
@@ -1374,32 +1561,17 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let agent = task.agent.clone().ok_or_else(|| broken(format!("task {id} is doing with no agent")))?;
             let a = self.others.agent(view, &agent)?.ok_or_else(|| broken(format!("the agent {agent} of task {id} is not here")))?;
             let place = thread(&intent, &task);
-            let message = self.posts.delivered(unit, by.poster()?, &place, id, &d.note)?;
+            let message = self.posts.delivered(unit, by.poster()?, &place, id, &d.note, false)?;
             files::attach(self.b, unit, &Owner::Message(message.clone()), &files.note)?;
-            let mut ids = Vec::new();
-            let mut places: HashMap<Level, i64> = HashMap::new();
-            for (n, f) in d.findings.iter().enumerate() {
-                let no = i64::try_from(n).ok().and_then(|n| n.checked_add(1)).ok_or_else(|| broken("too many findings to number".into()))?;
-                let place_in_level = places.entry(f.level).or_default();
-                *place_in_level += 1;
-                let finding = Finding { id: FindingId::new(), task: id.clone(), no, level: f.level, place: *place_in_level, text: f.text.clone(), impact: f.impact.clone(), places: f.places.clone(), suggestion: f.suggestion.clone(), external: f.external.clone(), state: FindingState::Open, decided_note: None, decided_by: None, decided_at: None, decided_before: None };
-                self.b.insert_finding(O, unit, &finding)?;
-                if let Some(its) = files.findings.get(n) {
-                    files::attach(self.b, unit, &Owner::Finding(finding.id.clone()), its)?;
-                }
-                self.posts.finding(unit, by.poster()?, &place, id, &finding)?;
-                ids.push(finding.id);
-            }
+            let ids = self.put_findings(unit, &by, &place, id, &d.findings, &files.findings)?;
             task.state = TaskState::Delivered;
-            task.delivery = Some(message);
             // What the user picked to be done, and this work answers, is done.
             let done: Vec<FindingId> = task.causes.iter().filter_map(|f| self.b.finding(O, B::view(unit), f).transpose()).collect::<Result<Vec<_>, _>>()?.into_iter().filter(|f| f.state == FindingState::Scheduled).map(|f| f.id).collect();
             self.b.move_findings(O, unit, &done, FindingState::Done)?;
-            task.counted = Some(counted(&self.b.evidence_of(O, B::view(unit), std::slice::from_ref(id), None)?, &d.findings));
             task.reviewed_sha = d.reviewed_sha.clone();
             task.asked = a.asked;
             task.ran_model = a.runs_model;
-            self.b.update_task(O, unit, &task)?;
+            self.handed_in(unit, task, message, None)?;
             Ok(ids)
         })
     }
@@ -1410,11 +1582,13 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     where
         B: FilesStore,
     {
-        self.add_evidence_with(c, id, command, result, outcome, &[])
+        self.add_evidence_with(c, id, command, result, outcome, &[], None)
     }
 
-    /// [`Work::add_evidence`] with files (T20).
-    pub fn add_evidence_with(&self, c: &Caller<'_, B>, id: &TaskId, command: &str, result: &str, outcome: Option<Outcome>, files: &[Posted]) -> Result<EvidenceId, Error>
+    /// [`Work::add_evidence`] with files (T20), or in the place of `instead`, a check of the same task
+    /// that stands. Of a delivered task that corrects the delivery: the teamlead is told, with what it
+    /// counts now. The same again gives the check that took the place.
+    pub fn add_evidence_with(&self, c: &Caller<'_, B>, id: &TaskId, command: &str, result: &str, outcome: Option<Outcome>, files: &[Posted], instead: Option<&EvidenceId>) -> Result<EvidenceId, Error>
     where
         B: FilesStore,
     {
@@ -1423,10 +1597,31 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if !files.is_empty() {
                 may_attach(&c.principal(B::view(unit))?, &intent, &task)?;
             }
-            let by = by.agent.ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
-            let evidence = Evidence { id: EvidenceId::new(), task: id.clone(), by, command: command.to_string(), result: result.to_string(), outcome };
+            let agent = by.agent.clone().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
+            if let Some(old) = instead {
+                let view = B::view(unit);
+                let mine = only_by(&c.principal(view)?);
+                let was = found("evidence", old, self.b.evidence(O, view, old)?.filter(|e| e.task == *id && mine.is_none_or(|me| me == e.by)))?;
+                if let Some(new) = &was.replaced_by {
+                    let now = found("evidence", new, self.b.evidence(O, view, new)?)?;
+                    if (now.command.as_str(), now.result.as_str(), now.outcome) == (command, result, outcome) && self.not_held(view, Owner::Evidence(now.id.clone()), files)?.is_empty() {
+                        return Ok(now.id);
+                    }
+                    return Err(Error::Invalid(format!("{row}: {old} was replaced by {new}; name that one").into()));
+                }
+                if task.state == TaskState::Delivered {
+                    self.working(view, row, &intent)?;
+                }
+            }
+            let evidence = Evidence { id: EvidenceId::new(), task: id.clone(), by: agent, command: command.to_string(), result: result.to_string(), outcome, replaced_by: None };
             self.b.insert_evidence(O, unit, &evidence)?;
             files::attach(self.b, unit, &Owner::Evidence(evidence.id.clone()), files)?;
+            if let Some(old) = instead {
+                self.b.replace_evidence(O, unit, old, &evidence.id)?;
+                if task.state == TaskState::Delivered {
+                    self.say_again(unit, &by, &intent, task, None, &[], "a check", |_, _| Ok(()))?;
+                }
+            }
             Ok(evidence.id)
         })
     }
@@ -1493,7 +1688,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     fn note_place<'n>(&self, view: &B::View<'_>, on: &NoteOn<'n>) -> Result<(TaskId, Option<&'n FindingId>), Error> {
         Ok(match on {
             NoteOn::Task(id) => ((*id).clone(), None),
-            NoteOn::Finding(id) => (found("finding", *id, self.b.finding(O, view, id)?)?.task, Some(id)),
+            // One that was replaced is shown nowhere: what is added to it would be lost.
+            NoteOn::Finding(id) => (found("finding", *id, self.b.finding(O, view, id)?.filter(|f| f.state != FindingState::Replaced))?.task, Some(id)),
         })
     }
 
@@ -1532,7 +1728,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// teamlead's or their own; the teamlead is told while the intent is under way. A fix is a
     /// task added with the finding as its cause.
     pub fn decide(&self, c: &Caller<'_, B>, id: &FindingId, decision: FindingState, note: Option<&str>) -> Result<(), Error> {
-        use FindingState::{Accepted, Deferred, Done, Dropped, Open, Rejected, Revised, Scheduled};
+        use FindingState::{Accepted, Deferred, Done, Dropped, Open, Rejected, Replaced, Revised, Scheduled};
         c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
@@ -1557,7 +1753,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let before = match finding.state {
                 Open => None,
                 was if !user => return Err(Error::Invalid(format!("{row}: finding {id} is {was:?}, not open; only the user changes a decision").into())),
-                was @ (Scheduled | Done | Dropped) => return Err(Error::Invalid(Why::new("work.finding_past_deciding", format!("finding {id} is {was:?}: that is no longer changed here")))),
+                was @ (Scheduled | Done | Dropped | Replaced) => return Err(Error::Invalid(Why::new("work.finding_past_deciding", format!("finding {id} is {was:?}: that is no longer changed here")))),
                 was if was == decision && decision != Revised => return Err(Error::Invalid(Why::new("work.decided_so_already", format!("finding {id} is already {was:?}")))),
                 was => Some(was),
             };
@@ -2088,6 +2284,23 @@ fn notable(row: &Row, intent: &Intent, task: &Task, asked: bool, text: &str, fil
 }
 
 /// What T10 asks of the task and the evidence itself.
+/// "1 finding", "2 findings".
+fn several(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+/// Whether each of `findings` says what a finding must.
+fn whole(row: &Row, findings: &[NewFinding]) -> Result<(), Error> {
+    for (n, f) in findings.iter().enumerate() {
+        if let Some(what) = f.lacks() {
+            // A command line made before a finding had these fields sends neither.
+            let older = if f.impact.is_empty() && f.places.is_empty() { "; if the command line has no --findings, update workriver on this machine" } else { "" };
+            return Err(Error::Invalid(format!("{row}: a finding needs a problem, an impact and at least one where (a file path); finding {} of the list has no {what}{older}", n + 1).into()));
+        }
+    }
+    Ok(())
+}
+
 fn provable(row: &Row, task: &Task, command: &str, result: &str) -> Result<(), Error> {
     annotatable(row, task)?;
     nonempty("the command", command)?;
@@ -2231,7 +2444,7 @@ pub struct TaskRow {
 }
 
 /// What a delivery with these checks and findings counts.
-fn counted(checks: &[Evidence], findings: &[NewFinding]) -> Counted {
+fn counted(checks: &[Evidence], findings: &[Finding]) -> Counted {
     let mut n = Counted::default();
     for e in checks {
         *match e.outcome {
@@ -2252,10 +2465,10 @@ fn counted(checks: &[Evidence], findings: &[NewFinding]) -> Counted {
 
 /// What the teamlead is told with the delivery of task `id`, before its note: what the
 /// delivery counted, so a message given again says the same.
-pub fn delivered_with<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId) -> Result<Option<String>, Fault> {
+pub fn delivered_with<B: WorkStore>(b: &B, view: &B::View<'_>, message: &MessageId, id: &TaskId) -> Result<Option<String>, Fault> {
     let Some(task) = b.task(O, view, id)? else { return Ok(None) };
-    let Some(n) = task.counted else { return Ok(None) };
-    let mut said = Vec::new();
+    let Some((_, Handed { counted: n, changed })) = b.handed(O, view, std::slice::from_ref(message))?.pop() else { return Ok(None) };
+    let mut said: Vec<String> = changed.iter().map(|what| format!("The delivery was amended: {what}. This takes the place of the one before.")).collect();
     if n.passed + n.failed + n.not_said > 0 {
         let more = if n.not_said > 0 { format!(", {} not said", n.not_said) } else { String::new() };
         said.push(format!("Evidence: {} passed, {} failed{more}.", n.passed, n.failed));
@@ -2268,6 +2481,11 @@ pub fn delivered_with<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId) -> R
         said.push(format!("Findings: {}.", per.join(", ")));
     }
     Ok((!said.is_empty()).then(|| said.join(" ")))
+}
+
+/// What each of `messages` that hands in a task's work counted: of messages their reader was given.
+pub(crate) fn counted_by<B: WorkStore>(b: &B, view: &B::View<'_>, messages: &[MessageId]) -> Result<HashMap<MessageId, Counted>, Fault> {
+    Ok(if messages.is_empty() { Vec::new() } else { b.handed(O, view, messages)? }.into_iter().map(|(m, h)| (m, h.counted)).collect())
 }
 
 /// The one writer whose evidence a reader is limited to, if any (R8: a blind worker reads
@@ -2333,7 +2551,7 @@ fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn
             task.asked = None;
             task.ran_model = None;
             task.delivery = None;
-            task.counted = None;
+            task.amended = None;
             task.made_by = None;
         }
         out.push(TaskDetail { task, after, delivery_note, delivery_long, evidence, findings, notes, additions, predecessor_dropped });
@@ -2365,7 +2583,7 @@ pub fn tasks<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller
                 task.asked = None;
                 task.ran_model = None;
                 task.delivery = None;
-                task.counted = None;
+                task.amended = None;
                 task.made_by = None;
             }
             let after = deps.remove(&task.id).unwrap_or_default().into_iter().map(|(_, id, _)| id).collect();
@@ -2589,9 +2807,6 @@ pub fn task_card<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id:
     let p = c.principal(view)?;
     let mut task = readable(b, view, &p, id)?;
     task.text.clear();
-    if p.blind().is_some() {
-        task.counted = None;
-    }
     Ok(task)
 }
 

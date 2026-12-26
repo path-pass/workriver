@@ -207,6 +207,15 @@ describe('who made it, and its times', () => {
     await draw(whole({ made_by: 'user', made_at: '2026-11-20T10:00:00Z', started_at: '2026-11-20T11:00:00Z', delivered_at: '2026-11-20T12:00:00Z' }))
     expect(times()).toMatch(/^Made by you · .* · started .* · delivered /)
   })
+
+  it('a delivery corrected says when, beside Output', async () => {
+    const output = () => host.querySelector('[data-io="output"] h3')!.textContent!
+    await draw(whole({}))
+    expect(output()).toBe('Output')
+    act(() => root.render(null))
+    await draw(whole({ amended_at: '2026-11-20T13:00:00Z' }))
+    expect(output()).toMatch(/^Outputamended .*2026/)
+  })
 })
 
 describe('a request its agent waits on', () => {

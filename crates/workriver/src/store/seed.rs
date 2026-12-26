@@ -23,9 +23,9 @@ pub const NOT_AN_INPUT: &str = "record_kind IS NOT 'approval' AND coalesce(recor
 /// messages; a delivery with files is one of them (a post shows no record).
 pub const NOT_WITH_FILES: &str = "(record_kind IS NOT NULL OR id NOT IN (SELECT owner_id FROM attachment))";
 
-/// What is added to findings and tasks, and the tasks dropped (`additions` and `drops` there; no
-/// kind before drops one), and the question left waiting (`questions` there), beside the messages too.
-pub const NOT_AN_ADDITION: &str = "coalesce(record_kind, '') NOT IN ('finding_noted', 'task_noted') AND coalesce(record_id, '') NOT IN (SELECT id FROM task WHERE state = 'dropped' OR (options IS NOT NULL AND state = 'waiting'))";
+/// What is added to findings and tasks, the tasks dropped and a delivery amended (`additions` and
+/// `drops` there; no kind before drops one), and the question left waiting (`questions` there), beside the messages too.
+pub const NOT_AN_ADDITION: &str = "coalesce(record_kind, '') NOT IN ('finding_noted', 'task_noted', 'task_amended') AND coalesce(record_id, '') NOT IN (SELECT id FROM task WHERE state = 'dropped' OR (options IS NOT NULL AND state = 'waiting'))";
 
 /// The message of findings put off that the user picked (`pick` there), beside the messages too.
 pub const NOT_PICKED: &str = "(record_kind IS NOT 'intent' OR text NOT LIKE 'The user picked %')";

@@ -124,6 +124,59 @@ fn task_files() {
     assert!(lead(&["brief"],0).len() < 64 << 10);
 }
 
+/// A delivered task corrected from the command line: its text, a file more, findings in the place
+/// of others or after them, a check in the place of another; the page's reads have each.
+#[test]
+fn an_amended_delivery_from_the_command_line() {
+    let (fx,s,user) = served_up();
+    let port = machine_port(&fx,&s);
+    let call = |args:&[&str],code| run(&mut agent(port,&fx.teamlead,args),code);
+    let dir = tempfile::tempdir().unwrap();
+    let names = |v: &Value| v.as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    let file = |name:&str,text:&str| { let p = dir.path().join(name); std::fs::write(&p,text).unwrap(); p.to_str().unwrap().to_string() };
+    let t = made(&call(&["task","add",fx.team.intent.as_str(),"--kind","tests","--title","all","--text","of it"],0),"task ");
+    let read = || ok(get(s.port,&format!("/api/tasks/{t}"),&user))["task"].take();
+    let (log,more) = (file("run.log","in run.log"),file("more.log","in more.log"));
+    let amend = |args:&[&str],code| call(&[&["task","deliver",&t,"--amend"],args].concat(),code);
+    assert!(call(&["task","deliver",&t],2).contains("--amend"),"a text, or a correction");
+    assert!(call(&["task","deliver",&t,"--text","x","--add-findings",&log],2).contains("--amend"));
+    assert!(amend(&["--text","x"],1).contains("only a delivered task can be amended"));
+    call(&["task","start",&t],0);
+    let check = made(&call(&["task","evidence",&t,"--command","npm test","--result","1 failed","--failed"],0),&format!("task {t} evidence "));
+    let list = file("list.json",&findings(&[("P2","slow")]));
+    call(&["task","deliver",&t,"--text","first","--findings",&list,"--attach",&log],0);
+    assert!(!call(&["task","show",&t],0).contains("Amended:") && read()["amended_at"].is_null());
+
+    assert!(amend(&[],1).contains("nothing to amend"));
+    assert!(amend(&["--reviewed","a"],2).contains("cannot be used with"));
+    assert!(amend(&["--findings",&list,"--add-findings",&list],2).contains("cannot be used with"));
+    // The one before was a list the same: it stands.
+    let ids = |t:&Value| t["findings"].as_array().unwrap().iter().map(|f| f["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    assert_eq!(amend(&["--findings",&list],0),format!("task {t} amended; findings {}\n",ids(&read())[0]));
+    assert!(read()["amended_at"].is_null(),"nothing is written");
+    assert_eq!(amend(&["--text","second","--attach",&more],0),format!("task {t} amended\n"));
+    let row = read();
+    assert_eq!((row["delivery_note"].clone(),names(&row["delivery_files"])),(json!("second"),vec!["run.log".to_owned(),"more.log".to_owned()]));
+    let extra = file("extra.json",&findings(&[("P1","wrong"),("P2","late")]));
+    let said = amend(&["--add-findings",&extra],0);
+    let row = read();
+    assert_eq!(said,format!("task {t} amended; findings {}\n",ids(&row)[1..].join(" ")));
+    assert_eq!((row["delivery_note"].clone(),ids(&row).len()),(json!("second"),3));
+    call(&["finding","decide",&ids(&row)[0],"accept","--text","yes"],0);
+    assert!(amend(&["--findings",&list],1).contains("so they cannot be replaced; add new ones with"));
+    let again = |id:&str,code| call(&["task","evidence",&t,"--command","npm test","--result","12 passed","--passed","--instead",id],code);
+    let now = made(&again(&check,0),&format!("task {t} evidence "));
+    let row = read();
+    assert_eq!((row["evidence"].as_array().unwrap().len(),row["evidence"][0]["id"].clone()),(1,json!(now)));
+    let show = call(&["task","show",&t],0);
+    assert!(show.contains(&format!("\nAmended: {}",row["amended_at"].as_str().unwrap())),"{show}");
+    // The conversation keeps each as it was then.
+    let page = ok(get(s.port,&format!("/api/chat?place=intent:{}&root={}",fx.team.intent.as_str(),row["thread_root"].as_str().unwrap()),&user));
+    let lines: Vec<_> = page["messages"].as_array().unwrap().iter().filter(|m| ["delivered","task_amended"].iter().any(|k| m["record"]["kind"] == *k))
+        .map(|m| (m["text"].as_str().unwrap().to_owned(),m["counted"]["passed"].as_i64().unwrap(),m["counted"]["p2"].as_i64().unwrap())).collect();
+    assert_eq!(lines,[("first".to_owned(),0,1),("second".to_owned(),0,1),("second".to_owned(),0,2),("second".to_owned(),1,2)]);
+}
+
 #[test]
 fn task_round_trip() {
     let (fx,s,user) = served_up();

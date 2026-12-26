@@ -73,6 +73,7 @@ const zh: OneForm<typeof en> = {
   io: {
     input: '输入',
     output: '输出',
+    amended: '{{when}} 改过',
     changesOf: '{{label}} 的改动',
     notStarted: '还没有开始。',
     notDelivered: '还没有交付。',

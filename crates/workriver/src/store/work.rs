@@ -10,7 +10,7 @@ use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
 use crate::store::{NOW, Sqlite, Table, Unit, View, broken, fault, id, json, one};
 use workriver_unit::{Fault, FaultKind};
 
-use crate::work::store::{Copied, Decider, Dropped, Evidence, Finding, FindingState, GateResult, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Outcome, Own, Port, By, Task, TaskState, Team, TeamState, Times, WaitingGate};
+use crate::work::store::{Copied, Decider, Dropped, Evidence, Finding, FindingState, GateResult, Handed, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Outcome, Own, Port, By, Task, TaskState, Team, TeamState, Times, WaitingGate};
 use crate::ids::{AgentId, EvidenceId, FindingId, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
 use crate::projects::{Model, Size};
 
@@ -81,7 +81,7 @@ const TASK: Table = Table {
         "delivered_at",
         "revises",
         "asks",
-        "counted",
+        "amended_at",
         "dropped_by",
         "dropped_at",
         "dropped_why",
@@ -93,7 +93,9 @@ const TASK: Table = Table {
 const TASK_DEP: Table = Table { name: "task_dep", columns: &["task_id", "after_id", "created_at"], key: &["task_id", "after_id"] };
 /// What a task answers, in the order it was given.
 const TASK_CAUSE: Table = Table { name: "task_cause", columns: &["task_id", "no", "finding_id"], key: &["task_id", "no"] };
-const EVIDENCE: Table = Table { name: "evidence", columns: &["id", "created_at", "task_id", "agent_id", "command", "result", "outcome"], key: &["id"] };
+/// What each message that delivered a task, or corrected its delivery, says beside its words.
+const TASK_DELIVERY: Table = Table { name: "task_delivery", columns: &["message_id", "task_id", "counted", "changed"], key: &["message_id"] };
+const EVIDENCE: Table = Table { name: "evidence", columns: &["id", "created_at", "task_id", "agent_id", "command", "result", "outcome", "replaced_by"], key: &["id"] };
 const FINDING: Table = Table {
     name: "finding",
     columns: &["id", "created_at", "updated_at", "task_id", "no", "level", "text", "state", "decided_note", "decided_by", "decided_at", "decided_before", "impact", "places", "suggestion", "external"],
@@ -102,7 +104,7 @@ const FINDING: Table = Table {
 const NOTE: Table = Table { name: "note", columns: &["id", "created_at", "intent_id", "task_id", "finding_id", "agent_id", "text"], key: &["id"] };
 
 /// The tables `work` registers at schema version 1.
-pub const V1: &[Table] = &[INTENT, TEAM, LINE, TASK, TASK_DEP, TASK_CAUSE, EVIDENCE, FINDING, NOTE];
+pub const V1: &[Table] = &[INTENT, TEAM, LINE, TASK, TASK_DEP, TASK_CAUSE, TASK_DELIVERY, EVIDENCE, FINDING, NOTE];
 
 /// Schema version 1 of `work`'s tables.
 pub fn v1(conn: &Connection) -> SqlResult<()> {
@@ -137,7 +139,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             text TEXT NOT NULL, state TEXT NOT NULL, agent_id TEXT, blind INTEGER NOT NULL, thread_root TEXT NOT NULL,
             reviews TEXT, reviewed_sha TEXT, asked_harness TEXT, asked_model TEXT, ran_model TEXT,
             delivery_message_id TEXT, result TEXT, answer_id TEXT, card_message_id TEXT,
-            subkind TEXT, made_by TEXT NOT NULL, started_at TEXT, delivered_at TEXT, revises TEXT, asks TEXT, counted TEXT,
+            subkind TEXT, made_by TEXT NOT NULL, started_at TEXT, delivered_at TEXT, revises TEXT, asks TEXT, amended_at TEXT,
             dropped_by TEXT, dropped_at TEXT, dropped_why TEXT, options TEXT, picked TEXT);
          CREATE INDEX task_intent ON task(intent_id, no, id);
          CREATE INDEX task_agent ON task(agent_id, blind, state);
@@ -151,9 +153,11 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             task_id TEXT NOT NULL, no INTEGER NOT NULL, finding_id TEXT NOT NULL,
             PRIMARY KEY (task_id, no));
          CREATE INDEX task_cause_finding ON task_cause(finding_id, task_id);
+         CREATE TABLE task_delivery(
+            message_id TEXT NOT NULL PRIMARY KEY, task_id TEXT NOT NULL, counted TEXT NOT NULL, changed TEXT);
          CREATE TABLE evidence(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL,
-            task_id TEXT NOT NULL, agent_id TEXT NOT NULL, command TEXT NOT NULL, result TEXT NOT NULL, outcome TEXT);
+            task_id TEXT NOT NULL, agent_id TEXT NOT NULL, command TEXT NOT NULL, result TEXT NOT NULL, outcome TEXT, replaced_by TEXT);
          CREATE INDEX evidence_task ON evidence(task_id, id);
          CREATE INDEX evidence_writer ON evidence(task_id, agent_id, id);
          CREATE TABLE finding(
@@ -203,7 +207,7 @@ const RESULTS: &[(GateResult, &str)] = &[(GateResult::Done, "done"), (GateResult
 const OUTCOMES: &[(Outcome, &str)] = &[(Outcome::Passed, "passed"), (Outcome::Failed, "failed")];
 const LEVELS: &[(Level, &str)] = &[(Level::P1, "P1"), (Level::P2, "P2"), (Level::P3, "P3")];
 const DECIDERS: &[(Decider, &str)] = &[(Decider::Teamlead, "teamlead"), (Decider::User, "user")];
-const FINDING_STATES: &[(FindingState, &str)] = &[(FindingState::Open, "open"), (FindingState::Accepted, "accepted"), (FindingState::Rejected, "rejected"), (FindingState::Deferred, "deferred"), (FindingState::Revised, "revised"), (FindingState::Scheduled, "scheduled"), (FindingState::Done, "done"), (FindingState::Dropped, "dropped")];
+const FINDING_STATES: &[(FindingState, &str)] = &[(FindingState::Open, "open"), (FindingState::Accepted, "accepted"), (FindingState::Rejected, "rejected"), (FindingState::Deferred, "deferred"), (FindingState::Revised, "revised"), (FindingState::Scheduled, "scheduled"), (FindingState::Done, "done"), (FindingState::Dropped, "dropped"), (FindingState::Replaced, "replaced")];
 
 /// Reads the rows `sql` selects with `args`, each as `row` makes it, then converts them.
 fn all<R, T>(view: &View<'_>, sql: &str, args: impl rusqlite::Params, row: fn(&Row<'_>) -> SqlResult<R>, convert: fn(R) -> Result<T, Fault>) -> Result<Vec<T>, Fault> {
@@ -357,7 +361,7 @@ fn line(r: LineRow) -> Result<Line, Fault> {
 const TASK_COLUMNS: &str = "id, intent_id, no, line_id, kind, title, text, state, agent_id, blind, thread_root, reviews, reviewed_sha, \
                             (SELECT json_group_array(finding_id) FROM (SELECT finding_id FROM task_cause c WHERE c.task_id = task.id ORDER BY c.no)), \
                             asked_harness, asked_model, ran_model, delivery_message_id, result, answer_id, card_message_id, \
-                            subkind, made_by, created_at, started_at, delivered_at, revises, asks, counted, dropped_by, dropped_at, dropped_why, options, picked";
+                            subkind, made_by, created_at, started_at, delivered_at, revises, asks, amended_at, dropped_by, dropped_at, dropped_why, options, picked";
 
 struct TaskRow {
     id: String,
@@ -386,7 +390,7 @@ struct TaskRow {
     times: Times,
     revises: Option<String>,
     asks: Option<String>,
-    counted: Option<String>,
+    amended: Option<String>,
     dropped: (Option<String>, Option<String>, Option<String>),
     options: Option<String>,
     picked: Option<String>,
@@ -420,7 +424,7 @@ fn task_row(r: &Row<'_>) -> SqlResult<TaskRow> {
         times: Times { made: r.get(23)?, started: r.get(24)?, delivered: r.get(25)? },
         revises: r.get(26)?,
         asks: r.get(27)?,
-        counted: r.get(28)?,
+        amended: r.get(28)?,
         dropped: (r.get(29)?, r.get(30)?, r.get(31)?),
         options: r.get(32)?,
         picked: r.get(33)?,
@@ -458,12 +462,12 @@ fn task(r: TaskRow) -> Result<Task, Fault> {
         subkind: r.subkind,
         made_by: Some(by_of(T, &r.made_by)?),
         times: r.times,
+        amended: r.amended,
         revises: opt(T, r.revises, TaskId::parse)?,
         asks: match r.asks {
             Some(list) => serde_json::from_str::<Vec<String>>(&list).map_err(|_| broken(T, "what a gate asks about"))?.iter().map(|t| id(T, t, TaskId::parse)).collect::<Result<_, _>>()?,
             None => Vec::new(),
         },
-        counted: r.counted.map(|c| of_json(T, "what a delivery counted", &c)).transpose()?,
         options: r.options.map(|o| of_json(T, "what a gate offers", &o)).transpose()?.unwrap_or_default(),
         picked: r.picked,
         dropped: match r.dropped {
@@ -476,10 +480,12 @@ fn task(r: TaskRow) -> Result<Task, Fault> {
 // --- finding, evidence, note ---
 
 const FINDING_BY_ID: &str = "SELECT id, task_id, no, level, text, state, decided_note, impact, places, suggestion, external, decided_by, decided_at, decided_before,
-    (SELECT count(*) FROM finding f WHERE f.task_id = finding.task_id AND f.level = finding.level AND f.no <= finding.no) FROM finding WHERE id = ?1";
+    (SELECT count(*) FROM finding f WHERE f.task_id = finding.task_id AND f.level = finding.level AND f.no <= finding.no AND (f.state = 'replaced') = (finding.state = 'replaced')) FROM finding WHERE id = ?1";
 const UNCHECKED_IN: &str = "SELECT id FROM task WHERE intent_id = ?1 AND kind = 'implement' AND state = 'delivered' AND NOT EXISTS (SELECT 1 FROM evidence e WHERE e.task_id = task.id)";
 const CAUSES_IN: &str = "SELECT t.id, f.task_id FROM task t JOIN task_cause c ON c.task_id = t.id JOIN finding f ON f.id = c.finding_id WHERE t.intent_id = ?1 ORDER BY t.no, t.id, c.no";
 const CAUSED_BY: &str = "SELECT c.finding_id, t.id FROM task_cause c JOIN task t ON t.id = c.task_id WHERE c.finding_id IN (SELECT value FROM json_each(?1)) ORDER BY c.finding_id, t.no, t.id";
+
+const HANDED: &str = "SELECT message_id, counted, changed FROM task_delivery WHERE message_id IN (SELECT value FROM json_each(?1))";
 
 struct FindingRow {
     id: String,
@@ -497,9 +503,10 @@ struct FindingRow {
     place: i64,
 }
 
-/// Each with its place within its level, as `FINDING_BY_ID`'s, counted in one pass.
+/// Each that stands (not `replaced`) with its place within its level, as `FINDING_BY_ID`'s, counted
+/// in one pass.
 const FINDINGS_OF: &str = "SELECT id, task_id, no, level, text, state, decided_note, impact, places, suggestion, external, decided_by, decided_at, decided_before,
-    row_number() OVER (PARTITION BY task_id, level ORDER BY no) FROM finding WHERE task_id IN (SELECT value FROM json_each(?1)) ORDER BY task_id, no, id";
+    row_number() OVER (PARTITION BY task_id, level ORDER BY no) FROM finding WHERE state <> 'replaced' AND task_id IN (SELECT value FROM json_each(?1)) ORDER BY task_id, no, id";
 
 fn as_json(v: &impl serde::Serialize) -> String {
     serde_json::to_string(v).expect("a list or an object of texts")
@@ -548,17 +555,17 @@ fn finding(r: FindingRow) -> Result<Finding, Fault> {
     })
 }
 
-type EvidenceRow = (String, String, String, String, String, Option<String>);
+type EvidenceRow = (String, String, String, String, String, Option<String>, Option<String>);
 
 fn evidence_row(r: &Row<'_>) -> SqlResult<EvidenceRow> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
 }
 
 fn evidence(r: EvidenceRow) -> Result<Evidence, Fault> {
     const T: &str = "evidence";
-    let (id_, task, by, command, result, outcome) = r;
+    let (id_, task, by, command, result, outcome, replaced) = r;
     let outcome = outcome.map(|o| from_text(T, "an outcome", OUTCOMES, &o)).transpose()?;
-    Ok(Evidence { id: id(T, &id_, EvidenceId::parse)?, task: id(T, &task, TaskId::parse)?, by: id(T, &by, AgentId::parse)?, command, result, outcome })
+    Ok(Evidence { id: id(T, &id_, EvidenceId::parse)?, task: id(T, &task, TaskId::parse)?, by: id(T, &by, AgentId::parse)?, command, result, outcome, replaced_by: opt(T, replaced, EvidenceId::parse)? })
 }
 
 type NoteRow = (String, String, Option<String>, Option<String>, Option<String>, String, String);
@@ -621,25 +628,25 @@ const COPIED_LINES: &str = "SELECT l.id, l.intent_id, l.no, l.title, l.repositor
 const TASKS: &str = "SELECT id, intent_id, no, line_id, kind, title, text, state, agent_id, blind, thread_root, reviews, reviewed_sha,
             (SELECT json_group_array(finding_id) FROM (SELECT finding_id FROM task_cause c WHERE c.task_id = task.id ORDER BY c.no)),
             asked_harness, asked_model, ran_model, delivery_message_id, result, answer_id, card_message_id,
-            subkind, made_by, created_at, started_at, delivered_at, revises, asks, counted, dropped_by, dropped_at, dropped_why, options, picked
+            subkind, made_by, created_at, started_at, delivered_at, revises, asks, amended_at, dropped_by, dropped_at, dropped_why, options, picked
      FROM task WHERE intent_id = ?1 ORDER BY no, id";
 
 /// The delivered reviews of (line, commit) pairs, and the tests that named the commit they ran on.
 const REVIEWS_OF: &str = "SELECT t.id, t.intent_id, t.no, t.line_id, t.kind, t.title, t.text, t.state, t.agent_id, t.blind, t.thread_root, t.reviews,
             t.reviewed_sha, (SELECT json_group_array(finding_id) FROM (SELECT finding_id FROM task_cause c WHERE c.task_id = t.id ORDER BY c.no)), t.asked_harness, t.asked_model, t.ran_model, t.delivery_message_id, t.result, t.answer_id, t.card_message_id,
-            t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.revises, t.asks, t.counted, t.dropped_by, t.dropped_at, t.dropped_why, t.options, t.picked
+            t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.revises, t.asks, t.amended_at, t.dropped_by, t.dropped_at, t.dropped_why, t.options, t.picked
      FROM json_each(?1) j JOIN task t ON t.line_id = json_extract(j.value, '$[0]') AND t.reviewed_sha = json_extract(j.value, '$[1]')
      WHERE t.kind IN ('review', 'tests') AND t.state = 'delivered' ORDER BY t.no, t.id";
 
 /// The findings of lines' reviews and tests, counted by state and by whether a delivered task fixes them.
 const FINDING_COUNTS: &str = "SELECT t.line_id, f.state, EXISTS (SELECT 1 FROM task_cause c JOIN task x ON x.id = c.task_id WHERE c.finding_id = f.id AND x.state = 'delivered') AS handled, count(*)
-     FROM json_each(?1) j JOIN task t ON t.line_id = j.value AND t.kind IN ('review', 'tests') JOIN finding f ON f.task_id = t.id
+     FROM json_each(?1) j JOIN task t ON t.line_id = j.value AND t.kind IN ('review', 'tests') JOIN finding f ON f.task_id = t.id AND f.state <> 'replaced'
      GROUP BY t.line_id, f.state, handled ORDER BY t.line_id";
 
 /// The implementation tasks of the lines of the list `?1`.
 const IMPLEMENTATIONS_OF: &str = "SELECT t.id, t.intent_id, t.no, t.line_id, t.kind, t.title, t.text, t.state, t.agent_id, t.blind, t.thread_root, t.reviews,
             t.reviewed_sha, (SELECT json_group_array(finding_id) FROM (SELECT finding_id FROM task_cause c WHERE c.task_id = t.id ORDER BY c.no)), t.asked_harness, t.asked_model, t.ran_model, t.delivery_message_id, t.result, t.answer_id, t.card_message_id,
-            t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.revises, t.asks, t.counted, t.dropped_by, t.dropped_at, t.dropped_why, t.options, t.picked
+            t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.revises, t.asks, t.amended_at, t.dropped_by, t.dropped_at, t.dropped_why, t.options, t.picked
      FROM json_each(?1) j JOIN task t ON t.line_id = j.value WHERE t.kind = 'implement' ORDER BY t.line_id, t.no, t.id";
 
 /// The findings in one of the states `?2` of the tasks of the intents `?1`.
@@ -653,7 +660,7 @@ fn findings_in_sql() -> String {
 /// of the list `?1`.
 const WAITING_GATES: &str = "SELECT t.id, t.intent_id, t.no, t.line_id, t.kind, t.title, t.text, t.state, t.agent_id, t.blind, t.thread_root, t.reviews,
             t.reviewed_sha, (SELECT json_group_array(finding_id) FROM (SELECT finding_id FROM task_cause c WHERE c.task_id = t.id ORDER BY c.no)), t.asked_harness, t.asked_model, t.ran_model, t.delivery_message_id, t.result, t.answer_id, t.card_message_id,
-            t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.revises, t.asks, t.counted, t.dropped_by, t.dropped_at, t.dropped_why, t.options, t.picked, t.updated_at
+            t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.revises, t.asks, t.amended_at, t.dropped_by, t.dropped_at, t.dropped_why, t.options, t.picked, t.updated_at
      FROM task t INDEXED BY task_gate_waiting JOIN intent i ON i.id = t.intent_id
      WHERE t.kind = 'gate' AND t.state = 'waiting' AND i.state IN ('draft', 'delegated')
        AND i.project_id IN (SELECT value FROM json_each(?1)) ORDER BY t.updated_at, t.id";
@@ -977,7 +984,8 @@ impl Port for Sqlite {
                 &format!(
                     "UPDATE task SET updated_at = {NOW}, line_id = ?2, title = ?3, text = ?4, state = ?5, agent_id = ?6,
                             reviews = ?7, reviewed_sha = ?8, asked_harness = ?9, asked_model = ?10, ran_model = ?11,
-                            delivery_message_id = ?12, result = ?13, answer_id = ?14, card_message_id = ?15, asks = ?16, counted = ?17, options = ?18, picked = ?19,
+                            delivery_message_id = ?12, result = ?13, answer_id = ?14, card_message_id = ?15, asks = ?16, options = ?17, picked = ?18,
+                            amended_at = CASE WHEN delivery_message_id <> ?12 THEN {NOW} ELSE amended_at END,
                             started_at = CASE WHEN ?5 = 'doing' THEN coalesce(started_at, {NOW}) ELSE started_at END,
                             delivered_at = CASE WHEN ?5 = 'delivered' THEN coalesce(delivered_at, {NOW}) ELSE delivered_at END
                      WHERE id = ?1"
@@ -999,7 +1007,6 @@ impl Port for Sqlite {
                     t.answer.as_ref().map(|x| x.as_str()),
                     t.card.as_ref().map(|x| x.as_str()),
                     (!t.asks.is_empty()).then(|| json(&t.asks)),
-                    t.counted.as_ref().map(|c| serde_json::json!(c).to_string()),
                     (!t.options.is_empty()).then(|| as_json(&t.options)),
                     t.picked
                 ],
@@ -1139,6 +1146,25 @@ impl Port for Sqlite {
         Ok(())
     }
 
+    fn replace_evidence(&self, _: Own, unit: &mut Unit<'_>, id: &EvidenceId, by: &EvidenceId) -> Result<(), Fault> {
+        one(unit.conn().execute("UPDATE evidence SET replaced_by = ?2 WHERE id = ?1", [id.as_str(), by.as_str()]).map_err(fault)?, "evidence")
+    }
+
+    fn insert_handed(&self, _: Own, unit: &mut Unit<'_>, message: &MessageId, task: &TaskId, h: &Handed) -> Result<(), Fault> {
+        unit.conn()
+            .execute("INSERT INTO task_delivery(message_id, task_id, counted, changed) VALUES (?1, ?2, ?3, ?4)", params![message.as_str(), task.as_str(), as_json(&h.counted), h.changed])
+            .map_err(fault)?;
+        Ok(())
+    }
+
+    fn handed(&self, _: Own, view: &View<'_>, messages: &[MessageId]) -> Result<Vec<(MessageId, Handed)>, Fault> {
+        const T: &str = "task_delivery";
+        let row = |r: &Row<'_>| Ok((r.get(0)?, r.get(1)?, r.get(2)?));
+        all(view, HANDED, [json(messages)], row, |(m, counted, changed): (String, String, Option<String>)| {
+            Ok((id(T, &m, MessageId::parse)?, Handed { counted: of_json(T, "what a delivery counted", &counted)?, changed }))
+        })
+    }
+
     fn insert_note(&self, _: Own, unit: &mut Unit<'_>, id: &NoteId, task: &Task, finding: Option<&FindingId>, by: &By, text: &str) -> Result<(), Fault> {
         unit.conn()
             .execute(
@@ -1261,13 +1287,13 @@ impl Port for Sqlite {
     }
 
     fn evidence(&self, _: Own, view: &View<'_>, id: &EvidenceId) -> Result<Option<Evidence>, Fault> {
-        first(view, "SELECT id, task_id, agent_id, command, result, outcome FROM evidence WHERE id = ?1", [id.as_str()], evidence_row, evidence)
+        first(view, "SELECT id, task_id, agent_id, command, result, outcome, replaced_by FROM evidence WHERE id = ?1", [id.as_str()], evidence_row, evidence)
     }
 
     fn evidence_of(&self, _: Own, view: &View<'_>, tasks: &[TaskId], by: Option<&AgentId>) -> Result<Vec<Evidence>, Fault> {
         all(
             view,
-            "SELECT id, task_id, agent_id, command, result, outcome FROM evidence WHERE task_id IN (SELECT value FROM json_each(?1)) AND (?2 IS NULL OR agent_id = ?2) ORDER BY task_id, id",
+            "SELECT id, task_id, agent_id, command, result, outcome, replaced_by FROM evidence WHERE task_id IN (SELECT value FROM json_each(?1)) AND replaced_by IS NULL AND (?2 IS NULL OR agent_id = ?2) ORDER BY task_id, id",
             params![json(tasks), by.map(|a| a.as_str())],
             evidence_row,
             evidence,
@@ -1326,6 +1352,7 @@ mod tests {
             ("causes_in", CAUSES_IN, vec![&"i"], false),
             ("caused_by", CAUSED_BY, vec![&one], false),
             ("findings_of", FINDINGS_OF, vec![&one], false),
+            ("handed", HANDED, vec![&one], false),
             ("findings_in", &findings_in, vec![&one, &one], false),
         ];
         // A window function's rows, found by an index already, are gone over as "(subquery-N)": no table.

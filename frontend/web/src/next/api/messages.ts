@@ -19,6 +19,7 @@ function recordOf(r: wire.Record, { tasks, findings, todos, approvals }: wire.Re
     case 'task':
     case 'assigned':
     case 'delivered':
+    case 'task_amended':
     case 'gate':
     case 'gate_answered':
     case 'task_noted':

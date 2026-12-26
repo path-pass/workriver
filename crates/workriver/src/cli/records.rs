@@ -117,9 +117,13 @@ impl Text {
         }
     }
 
+    pub(super) fn given(&self) -> bool {
+        self.text.is_some() || self.file.is_some()
+    }
+
     /// [`Text::read_to`] of what can come without: empty when neither is given.
     pub(super) fn any_to(self, route: &str) -> Result<String,Failure> {
-        if self.text.is_none() && self.file.is_none() { return Ok(String::new()) }
+        if !self.given() { return Ok(String::new()) }
         self.read_to(route)
     }
 

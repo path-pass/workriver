@@ -73,6 +73,7 @@ const ja: OneForm<typeof en> = {
   io: {
     input: '入力',
     output: '出力',
+    amended: '{{when}} に修正',
     changesOf: '{{label}} による変更',
     notStarted: 'まだ開始していません。',
     notDelivered: 'まだ納品されていません。',

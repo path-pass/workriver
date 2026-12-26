@@ -530,17 +530,27 @@ of a decision that was changed; an earlier correction; an earlier end of a line 
 
 ### 2.13 A delivery corrected afterwards
 
-**PRESENT.** `task deliver TASK TEXT --amend`, on a delivered task that is not a gate, by the agent that delivered it or its
+`task deliver TASK [TEXT] --amend`, on a delivered task that is not a gate, by its agent or its
 teamlead: what is given replaces what was there, the rest stays.
 
 - **The note**: a new message to the teamlead; `delivery_message_id` names the newest. The earlier message stays in the
-  thread; its line there is as it was.
+  thread with its text, its files and what it counted then. Files given are added to those it had.
 - **A check**: `task evidence TASK --instead EVIDENCE …`; `evidence.replaced_by?`. The panel shows those not
   replaced.
 - **Findings**: `--findings` replaces them while none is decided (the old rows get the state `replaced`, shown
-  nowhere); after that `--add-findings`, by the agent that found the first ones, numbered after them. The
-  teamlead is told "added 2 findings to `i14#10`".
-- **Shown** as now: "corrected <time>" beside "Output", from `amended_at`, the newest time.
+  nowhere; the new list is numbered from 1, as a first one); after that `--add-findings`, by the agent that delivered,
+  numbered after them. Neither changes a decision, the reviewed commit, or what a finding led to.
+- **Every correction is one message**, with the note as it stands, the counts of then and what was corrected.
+  The same correction again writes nothing.
+- **Shown**: "amended <time>" beside "Output", from `amended_at`, the newest time; in the thread a line of its own,
+  "delivery amended by <agent>", with its counts, folded with the agents' messages.
+
+| Present | Here | Why |
+|---|---|---|
+| Any agent may amend a task; only added findings are its agent's | Its agent, or its teamlead | Row T10, as for a check or an addition |
+| Added findings are told in one line, "added 2 findings to …"; a note or a check corrected tells nobody but for a result being discussed | Every correction: the whole note again, with the counts | One message says all that is delivered now; the earlier one is not looked for |
+| A check is replaced among the evidence of an amendment | `task evidence --instead` | A check is a command of its own here |
+
 - **A review that read the earlier text says so.** A review's row gets `read_delivery?`, the delivery message of the reviewed task
   when the review started. When it is no longer that task's, the panel and `task show` say "it read an earlier
   delivery", and so does the message to the teamlead, with what to do about a gate that waits.

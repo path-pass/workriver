@@ -332,7 +332,7 @@ line whose branch is `spike/…` is a spike. No column says either.
 | `asks?` | A `decide` gate: the designs and research it asks the user about, a JSON list of task ids, written once with `state = waiting` (X17): the newest delivered form of each. The answer stays with them, whatever is delivered later. Empty when it asks about none, and for any other task |
 | `asked_harness?`, `asked_model?`, `ran_model?` | Copied from its agent at delivery: what it was started with, and what the harness reported it ran (empty when not reported) |
 | `delivery_message_id?` | Set by `task deliver` only |
-| `counted?` | What the delivery counted, written in its unit: the checks recorded by then (`passed`, `failed`, `not_said`) and its findings (`p1`, `p2`, `p3`), a JSON object. The teamlead's notice, given again or not, and the page's line of the delivery read it; what is recorded later changes none of it, and no id or clock says what came before. A task is delivered once |
+| `amended_at?` | When its delivery was last corrected (`task deliver --amend`, `task evidence --instead`): `delivery_message_id` is the correction's message then |
 | `dropped_by?`, `dropped_at?`, `dropped_why?` | Who said it is no longer needed (`human` or an agent), when, and why, written once with `state = dropped`. Empty in a row dropped before these were kept |
 | `options?`, `picked?` | A `decide` gate that asks which (task-panel.md 2.5): a JSON list of `{id, label, needs_note}` in the order shown, edited only before it waits; and the id its answer picked, or `other` |
 | `result?`, `answer_id?` | A gate: `done` / `problem` / `answered`, and the answer that completed it |
@@ -351,9 +351,16 @@ the moment it waits (T5).
 **`task_cause`** — key: `task_id`, `no`; `finding_id`. The findings a task answers, of one review or of
 several, in the order given.
 
+**`task_delivery`** — `message_id` (its key: a delivery's or a correction's message), `task_id`, `counted`,
+`changed?`. Written in the unit of the message. `counted`: the checks recorded by then (`passed`, `failed`,
+`not_said`) and its findings (`p1`, `p2`, `p3`), a JSON object; `changed`: what a correction corrected, in
+workriver's words. The teamlead's notice, given again or not, and the page's line of that message read it;
+what is recorded later changes none of it, and no id or clock says what came before.
+
 **`evidence`** — `task_id`, `agent_id` (who added it: a blind worker reads only its own),
 `command`, `result`, `outcome?` (`passed` or `failed`, by the word of the agent that ran it; empty when
-its command line did not say: never made up, and nothing is concluded from it), `commit?`. **`commit` is the head of the task's line when the task was
+its command line did not say: never made up, and nothing is concluded from it), `replaced_by?` (the check of the same
+task given in its place: it is then in no list and no count), `commit?`. **`commit` is the head of the task's line when the task was
 delivered** (the user's decision of 2026-12-06): written by `task deliver` on each piece
 of the task's evidence that has none; a piece added later gets the head as it is then;
 empty for a task with no line. It is recorded and shown, and nothing is concluded from it:
@@ -372,7 +379,8 @@ opened by the service), `suggestion?` (JSON: its reviewer's `decision`, one of `
 and shown), `state`: `open` / `accepted` / `rejected` / `deferred` / `revised` (to be fixed in the way
 the note gives; it leads to work as an accepted one) / `scheduled` (a `deferred` one the user picked to be
 done; it leads to work) / `done` (a `scheduled` one, when a task it caused is delivered) / `dropped` (a
-`deferred` or `scheduled` one the user gave up; its note is why). A move to `scheduled` or `done` leaves
+`deferred` or `scheduled` one the user gave up; its note is why) / `replaced` (an `open` one of a list that a correction
+replaced whole: in no list and no count, and nothing more is done to it). A move to `scheduled` or `done` leaves
 the decision's columns as they are. `decided_note?` (never empty of a revised one),
 `decided_by?` (`user` or an agent's id), `decided_at?`, `decided_before?` (the state it had when the user
 changed a decision). What it led to, and whether it is handled, is read from `task_cause` (README section 5.6).

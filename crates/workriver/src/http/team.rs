@@ -11,6 +11,7 @@ use axum::extract::{DefaultBodyLimit, Path, Request, State};
 use axum::routing::post;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+use crate::files::Posted;
 use crate::store::Sqlite;
 use workriver_unit::Backend;
 
@@ -27,7 +28,7 @@ use crate::agents::CloseAccepted;
 use crate::ids::{AgentId, EvidenceId, FindingId, IntentId, LineId, MergeRequestId, NoteId, RepositoryId, TaskId};
 use crate::merges::{self, Way};
 use crate::views;
-use crate::work::{GateOption, self, Delivery, DeliveryFiles, FindingState, Kind, Level, LineEdit, NewFinding, NewLine, NewTask, NewWorker, NoteOn, Outcome, TaskEdit};
+use crate::work::{GateOption, self, Amendment, Delivery, DeliveryFiles, FindingState, Kind, Level, LineEdit, NewFinding, NewLine, NewTask, NewWorker, NoteOn, Outcome, TaskEdit};
 
 type View<'v> = <Sqlite as Backend>::View<'v>;
 
@@ -46,6 +47,7 @@ pub(super) fn routes() -> super::Operations {
         ("/api/tasks/{id}/drop", post(drop_task)),
         ("/api/tasks/{id}/start", post(start_task)),
         ("/api/tasks/{id}/deliver", post(deliver).layer(DefaultBodyLimit::disable())),
+        ("/api/tasks/{id}/amend", post(amend).layer(DefaultBodyLimit::disable())),
         ("/api/tasks/{id}/evidence", post(add_evidence).layer(DefaultBodyLimit::disable())),
         ("/api/tasks/{id}/notes", post(add_note).layer(DefaultBodyLimit::disable())),
         ("/api/findings/{id}/notes", post(add_to_finding).layer(DefaultBodyLimit::disable())),
@@ -83,6 +85,10 @@ fn agent_id(s: &str) -> Result<AgentId, Refusal> {
 
 fn finding_id(s: &str) -> Result<FindingId, Refusal> {
     id(s, FindingId::parse, "finding id")
+}
+
+fn evidence_id(s: &str) -> Result<EvidenceId, Refusal> {
+    id(s, EvidenceId::parse, "evidence id")
 }
 
 fn merge_id(s: &str) -> Result<MergeRequestId, Refusal> {
@@ -547,27 +553,80 @@ pub(super) struct DeliverIn {
     reviewed_sha: Option<String>,
 }
 
-/// T9 `task deliver`, as JSON or with files (`chat::sent`).
-async fn deliver(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, request: Request) -> Answer<Receipt<TaskNow>> {
-    let id = task_id(&id)?;
-    let (x, sent) = sent::<DeliverIn>(request, "deliver").await?;
-    let of_findings: Vec<Vec<usize>> = x.findings.iter().map(|f| f.files.clone()).collect();
-    let mut named: Vec<usize> = x.files.iter().chain(of_findings.iter().flatten()).copied().collect();
+/// Which of the files sent are whose: the note's, and each finding's.
+struct Named {
+    note: Vec<usize>,
+    findings: Vec<Vec<usize>>,
+}
+
+/// Each file sent is named once.
+fn named(sent: &Sent, note: &[usize], findings: &[FindingIn]) -> Result<Named, Refusal> {
+    let all = Named { note: note.to_vec(), findings: findings.iter().map(|f| f.files.clone()).collect() };
+    let mut named: Vec<usize> = all.note.iter().chain(all.findings.iter().flatten()).copied().collect();
     named.sort_unstable();
     if !named.into_iter().eq(0..sent.len()) {
         return Err(Refusal::invalid("http.files_named_once", "each file sent is named once, by the note or by one finding, by its place from 0"));
     }
-    let findings = x.findings.into_iter().map(|f| Ok(NewFinding { level: one_of(&f.level, &[Level::P1, Level::P2, Level::P3], "finding level")?, text: f.text, impact: f.impact, places: f.places, suggestion: f.suggestion, external: f.external })).collect::<Result<_, Refusal>>()?;
+    Ok(all)
+}
+
+impl Named {
+    fn of(&self, all: &[Posted]) -> DeliveryFiles {
+        let of = |places: &Vec<usize>| places.iter().map(|&n| all[n].clone()).collect();
+        DeliveryFiles { note: of(&self.note), findings: self.findings.iter().map(of).collect() }
+    }
+}
+
+fn found(findings: Vec<FindingIn>) -> Result<Vec<NewFinding>, Refusal> {
+    findings.into_iter().map(|f| Ok(NewFinding { level: one_of(&f.level, &[Level::P1, Level::P2, Level::P3], "finding level")?, text: f.text, impact: f.impact, places: f.places, suggestion: f.suggestion, external: f.external })).collect()
+}
+
+/// T9 `task deliver`, as JSON or with files (`chat::sent`).
+async fn deliver(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, request: Request) -> Answer<Receipt<TaskNow>> {
+    let id = task_id(&id)?;
+    let (x, sent) = sent::<DeliverIn>(request, "deliver").await?;
+    let named = named(&sent, &x.files, &x.findings)?;
+    let findings = found(x.findings)?;
     let d = Delivery { note: x.note, findings, reviewed_sha: x.reviewed_sha };
     blocking(move || {
         if !sent.is_empty() {
             e.parts.b.read(|v| e.parts.work.may_deliver(v, &called.caller, &id, &d))?;
         }
-        let all = stored(&e, &sent)?;
-        let of = |places: &[usize]| places.iter().map(|&n| all[n].clone()).collect();
-        let files = DeliveryFiles { note: of(&x.files), findings: of_findings.iter().map(|f| of(f)).collect() };
-        let found = e.parts.work.deliver_with(&called.caller, &id, &d, &files)?;
+        let found = e.parts.work.deliver_with(&called.caller, &id, &d, &named.of(&stored(&e, &sent)?))?;
         task_now(&e, &called, &id, TaskMore { findings_made: Some(found), ..TaskMore::default() })
+    })
+    .await
+}
+
+#[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
+pub(super) struct AmendIn {
+    note: Option<String>,
+    /// More of the note's files, as `DeliverIn` names them; those it had stay.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    files: Vec<usize>,
+    /// In the place of those there (none: there are none any more), or `add`: after them.
+    findings: Option<Vec<FindingIn>>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    add: Vec<FindingIn>,
+}
+
+/// T10 `task deliver --amend`, as [`deliver`].
+async fn amend(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, request: Request) -> Answer<Receipt<TaskNow>> {
+    let id = task_id(&id)?;
+    let (x, sent) = sent::<AmendIn>(request, "amend").await?;
+    // Both are refused by the write.
+    let named = named(&sent, &x.files, x.findings.as_deref().unwrap_or(&x.add))?;
+    let a = Amendment { note: x.note, findings: x.findings.map(found).transpose()?, add: found(x.add)? };
+    blocking(move || {
+        if !sent.is_empty() {
+            e.parts.b.read(|v| e.parts.work.may_amend(v, &called.caller, &id, &a))?;
+        }
+        let made = e.parts.work.amend(&called.caller, &id, &a, &named.of(&stored(&e, &sent)?))?;
+        task_now(&e, &called, &id, TaskMore { findings_made: Some(made), ..TaskMore::default() })
     })
     .await
 }
@@ -579,18 +638,21 @@ pub(super) struct EvidenceIn {
     command: String,
     result: String,
     outcome: Option<Outcome>,
+    /// The check of the same task that this one takes the place of.
+    instead: Option<String>,
 }
 
 /// T10 `task evidence`, as JSON or with files, all of them its own.
 async fn add_evidence(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, request: Request) -> Answer<Receipt<TaskNow>> {
     let id = task_id(&id)?;
     let (x, sent) = sent::<EvidenceIn>(request, "evidence").await?;
+    let instead = x.instead.as_deref().map(evidence_id).transpose()?;
     blocking(move || {
         if !sent.is_empty() {
             e.parts.b.read(|v| e.parts.work.may_add_evidence(v, &called.caller, &id, &x.command, &x.result))?;
         }
         let files = stored(&e, &sent)?;
-        let made = e.parts.work.add_evidence_with(&called.caller, &id, &x.command, &x.result, x.outcome, &files)?;
+        let made = e.parts.work.add_evidence_with(&called.caller, &id, &x.command, &x.result, x.outcome, &files, instead.as_ref())?;
         task_now(&e, &called, &id, TaskMore { evidence_made: Some(made), ..TaskMore::default() })
     })
     .await

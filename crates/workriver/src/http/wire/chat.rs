@@ -110,9 +110,6 @@ pub struct TaskCard {
     pub agent: Option<String>,
     pub thread_root: String,
     pub reviewed_sha: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub counted: Option<Counted>,
     pub result: Option<GateResult>,
     /// A gate that offers options.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -137,7 +134,6 @@ impl From<&crate::work::Task> for TaskCard {
             agent: t.agent.as_ref().map(ToString::to_string),
             thread_root: t.thread_root.to_string(),
             reviewed_sha: t.reviewed_sha.clone(),
-            counted: t.counted.clone(),
             result: t.result,
             choice: !t.options.is_empty(),
             picked: t.options.iter().find(|o| Some(&o.id) == t.picked.as_ref()).map(|o| o.label.clone()),
@@ -228,6 +224,10 @@ pub struct Message {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub delivery: Option<Said>,
+    /// What it counted, of one that hands in a task's work; absent for a blind worker.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub counted: Option<Counted>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub head: Option<String>,
@@ -268,6 +268,7 @@ impl From<&MessageParts> for Message {
             draft: m.draft.clone(),
             attachments: p.attachments.iter().map(Attachment::from).collect(),
             delivery: p.delivery.as_ref().map(Said::from),
+            counted: p.counted.clone(),
         }
     }
 }

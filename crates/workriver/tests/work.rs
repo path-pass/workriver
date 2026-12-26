@@ -551,9 +551,7 @@ fn a_blind_task_of_each_kind_has_a_worker_of_its_own_that_reaches_nothing_else()
             assert_eq!(seen.iter().map(|d| d.task.id.clone()).collect::<Vec<_>>(), [blind.clone()], "{kind:?} {when}");
             assert_eq!(task_of(&w, &c, &blind).unwrap().task.made_by, None, "{kind:?} {when}: names nobody");
             // Its evidence is its own alone, so it is not told how much there is in all.
-            assert_eq!(task_of(&w, &c, &blind).unwrap().task.counted, None, "{kind:?} {when}");
-            let listed = w.n.b.read(|v| workriver::work::tasks(w.n.b, v, &c, &t.intent)).unwrap();
-            assert_eq!(listed[0].task.counted, None, "{kind:?} {when}");
+            assert_eq!(task_of(&w, &c, &blind).unwrap().task.amended, None, "{kind:?} {when}");
             not_allowed(w.work().start_task(&c, &other));
             not_allowed(w.work().add_task(&c, &t.intent, &new_task(Kind::Research, "x")));
         };
@@ -693,6 +691,135 @@ fn t10_evidence_and_notes_on_a_task_not_dropped() {
     w.work().drop_task(&t.tl, &task, "not needed").unwrap();
     invalid(w.work().add_note(&wc, &task, "late"), "dropped");
     invalid(w.work().drop_task(&t.tl, &task, "not needed"), "Dropped");
+}
+
+/// What the teamlead reads with the newest delivery of `task`, and how many messages deliver it.
+fn told(w: &World, task: &TaskId) -> (String, usize) {
+    let all: Vec<_> = ["delivered", "task_amended"].iter().flat_map(|k| w.n.posted(k)).filter(|m| m.record.as_deref() == Some(task.as_str())).collect();
+    assert!(all.iter().all(|m| m.recipient.as_deref() == Some("teamlead")));
+    let newest = task_of(w, &w.user, task).unwrap().task.delivery.unwrap();
+    (w.n.b.read(|v| work::delivered_with(w.n.b, v, &newest, task)).unwrap().unwrap_or_default(), all.len())
+}
+
+/// `task deliver --amend` is for a delivered task that is no gate, of a working team, by its agent
+/// or its teamlead; what it may bring depends on the kind and on who brings it.
+#[test]
+fn t10_who_may_amend_a_delivery_and_when() {
+    use workriver::work::Amendment;
+    let w = World::new();
+    let t = w.team("one");
+    let (worker, wc) = w.worker(&t, &model("codex", None));
+    let (_, other) = w.worker(&t, &model("codex", None));
+    let noted = |s: &str| Amendment { note: Some(s.into()), ..Amendment::default() };
+    let amend = |c: &Calling, id: &TaskId, a: &Amendment| w.work().amend(c, id, a, &Default::default());
+    let task = w.task(&t, Kind::Implement, None);
+    let gate = w.task(&t, Kind::Gate, None);
+    let _ = w.work().assign(&t.tl, &task, &worker.id).unwrap();
+    let no = "is not a delivered task; only a delivered task can be amended";
+    invalid(amend(&t.tl, &gate, &noted("x")), no);
+    invalid(amend(&wc, &task, &noted("x")), no);
+    w.work().start_task(&wc, &task).unwrap();
+    invalid(amend(&wc, &task, &noted("x")), no);
+    w.work().deliver(&wc, &task, &note("done")).unwrap();
+    for c in [&other, &w.mc, &w.user] {
+        not_allowed(amend(c, &task, &noted("x")));
+    }
+    let one = || vec![finding(Level::P2, "f")];
+    for (a, says) in [
+        (Amendment::default(), "nothing to amend"),
+        (noted("\u{200d}"), "the delivery note is empty"),
+        (Amendment { findings: Some(one()), ..Amendment::default() }, "findings belong to a review or tests task"),
+        (Amendment { add: one(), ..Amendment::default() }, "findings belong to a review or tests task"),
+        (Amendment { findings: Some(one()), add: one(), ..Amendment::default() }, "not both"),
+    ] {
+        invalid(amend(&wc, &task, &a), says);
+    }
+    assert_eq!((told(&w, &task).1, task_of(&w, &w.user, &task).unwrap().task.amended), (1, None), "nothing refused is written");
+    amend(&wc, &task, &noted("by its agent")).unwrap();
+    amend(&t.tl, &task, &noted("by its teamlead")).unwrap();
+    assert_eq!(told(&w, &task), ("The delivery was amended: the note. This takes the place of the one before. No checks run.".into(), 3));
+    w.work().drop_task(&t.tl, &gate, "no").unwrap();
+    w.n.raw().execute("UPDATE team SET state = 'finished' WHERE intent_id = ?1", [t.intent.as_str()]).unwrap();
+    assert!(amend(&wc, &task, &noted("late")).is_err());
+    assert_eq!(told(&w, &task).1, 3);
+}
+
+/// A correction is one new message with the whole of what is delivered now; the one before stays
+/// with its text and what it counted then. The same one again writes nothing.
+#[test]
+fn t10_an_amendment_is_told_once_and_leaves_the_delivery_before_as_it_was() {
+    use workriver::work::Amendment;
+    let w = World::new();
+    let t = w.team("one");
+    let (worker, wc) = w.worker(&t, &model("codex", None));
+    let review = w.task(&t, Kind::Review, None);
+    let _ = w.work().assign(&t.tl, &review, &worker.id).unwrap();
+    w.work().start_task(&wc, &review).unwrap();
+    let check = w.work().add_evidence(&wc, &review, "cargo test", "1 failed", Some(Outcome::Failed)).unwrap();
+    let old = w.work().deliver(&wc, &review, &Delivery { findings: vec![finding(Level::P1, "a"), finding(Level::P2, "b")], reviewed_sha: Some(sha("c1")), ..note("first") }).unwrap();
+    let first = task_of(&w, &w.user, &review).unwrap().task;
+    let said = |id: &workriver_chat::MessageId| w.n.b.read(|v| work::delivered_with(w.n.b, v, id, &review)).unwrap().unwrap();
+    let before = said(first.delivery.as_ref().unwrap());
+    assert_eq!(before, "Evidence: 0 passed, 1 failed. Findings: P1 1, P2 1.");
+    let head = |what: &str| format!("The delivery was amended: {what}. This takes the place of the one before. ");
+
+    // Its findings, replaced: a list of its own, numbered from 1 as a first one; the others show nowhere.
+    let a = Amendment { findings: Some(vec![finding(Level::P2, "c")]), ..Amendment::default() };
+    let new = w.work().amend(&wc, &review, &a, &Default::default()).unwrap();
+    assert_eq!(told(&w, &review), (head("its findings, now 1") + "Evidence: 0 passed, 1 failed. Findings: P2 1.", 2));
+    let d = task_of(&w, &w.user, &review).unwrap();
+    assert_eq!(d.findings.iter().map(|f| (f.id.clone(), f.no, f.place)).collect::<Vec<_>>(), [(new[0].clone(), 1, 1)]);
+    assert_eq!((d.task.reviewed_sha.clone(), d.task.state, d.task.times.delivered.is_some(), d.task.amended.is_some()), (first.reviewed_sha.clone(), TaskState::Delivered, true, true));
+    assert_eq!(w.n.posted("task_amended")[0].text, "first", "the note as it stands");
+    assert_eq!(w.work().amend(&wc, &review, &a, &Default::default()).unwrap(), new, "given again: the same findings");
+    for c in [&t.tl, &w.user] {
+        assert!(matches!(w.work().decide(c, &old[0], FindingState::Accepted, Some("x")), Err(Error::Invalid(_))));
+    }
+    assert!(matches!(w.work().add_note_with(&wc, &NoteOn::Finding(&old[0]), "x", &[]), Err(Error::Missing(_))));
+
+    // A check, in the place of another.
+    let instead = |of: &workriver::ids::EvidenceId, says: &str| w.work().add_evidence_with(&wc, &review, "cargo test", says, Some(Outcome::Passed), &[], Some(of));
+    let now = instead(&check, "12 passed").unwrap();
+    assert_eq!(told(&w, &review), (head("a check") + "Evidence: 1 passed, 0 failed. Findings: P2 1.", 3));
+    assert_eq!(instead(&check, "12 passed").unwrap(), now, "given again");
+    invalid(instead(&check, "13 passed"), "was replaced by");
+    assert_eq!(task_of(&w, &w.user, &review).unwrap().evidence.iter().map(|e| e.id.clone()).collect::<Vec<_>>(), [now]);
+    // The note and more findings at once: one message.
+    let a = Amendment { note: Some("second".into()), add: vec![finding(Level::P2, "d")], ..Amendment::default() };
+    let added = w.work().amend(&wc, &review, &a, &Default::default()).unwrap();
+    assert_eq!(told(&w, &review), (head("the note, 1 finding added") + "Evidence: 1 passed, 0 failed. Findings: P2 2.", 4));
+    assert_eq!(w.work().amend(&wc, &review, &a, &Default::default()).unwrap(), added);
+    assert_eq!(told(&w, &review).1, 4);
+    assert_eq!(said(first.delivery.as_ref().unwrap()), before, "what the first one counted then");
+    assert_eq!((w.n.posted("delivered")[0].text.as_str(), w.n.posted("task_amended").last().unwrap().text.as_str()), ("first", "second"));
+}
+
+/// Findings are replaced only while nothing was decided of any; more are added whatever was, by
+/// the agent that found the first ones.
+#[test]
+fn t10_what_was_decided_of_a_finding_is_never_undone_by_an_amendment() {
+    use workriver::work::Amendment;
+    for (state, replaced) in [("open", true), ("accepted", false), ("rejected", false), ("deferred", false), ("revised", false), ("scheduled", false), ("done", false), ("dropped", false)] {
+        let w = World::new();
+        let t = w.team("one");
+        let (review, ids, rc) = found(&w, &t, &[Level::P1, Level::P2]);
+        w.n.raw().execute("UPDATE finding SET state = ?1 WHERE id = ?2", [state, ids[1].as_str()]).unwrap();
+        let of = |findings: Option<Vec<NewFinding>>, add: Vec<NewFinding>| Amendment { note: None, findings, add };
+        let more = of(None, vec![finding(Level::P2, "more")]);
+        invalid(w.work().amend(&t.tl, &review, &more, &Default::default()), "are added by the agent that delivered it");
+        w.work().amend(&rc, &review, &more, &Default::default()).unwrap();
+        let now = || task_of(&w, &w.user, &review).unwrap().findings.iter().map(|f| (f.text.clone(), f.no, f.place)).collect::<Vec<_>>();
+        let had = now();
+        assert_eq!((had.len(), &had[2]), (3, &("more".to_string(), 3, 2)), "{state}");
+        let got = w.work().amend(&rc, &review, &of(Some(Vec::new()), Vec::new()), &Default::default());
+        if replaced {
+            got.unwrap();
+            assert_eq!(now(), [], "{state}: none any more");
+        } else {
+            invalid(got, "are already decided, so they cannot be replaced; add new ones with");
+            assert_eq!(now(), had, "{state}");
+        }
+    }
 }
 
 /// T10 on a finding, whatever was decided of it: its reviewer and the teamlead add to it, each

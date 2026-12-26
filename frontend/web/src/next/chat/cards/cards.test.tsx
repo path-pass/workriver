@@ -152,7 +152,7 @@ describe("a task's events", () => {
     expect(moved.pop()).toEqual({ project: m.project, task: { id: m.record!.id, intent: m.place.channel.id, root: m.place.root } })
     expect(shown).toHaveBeenCalledOnce()
     // What the delivery counted, whatever checks and findings there are now.
-    await draw({ ...m, record: { ...m.record!, task: { ...m.record!.task!, counted: { passed: 2, failed: 1, not_said: 1, p1: 0, p2: 0, p3: 0 } } } })
+    await draw({ ...m, counted: { passed: 2, failed: 1, not_said: 1, p1: 0, p2: 0, p3: 0 } })
     expect(text()).toContain('· 2 passed, 1 failedsee the result')
     // Its files are its panel's.
     await draw({ ...m, attachments: [{ id: 'f1', name: 'blank.png', mime: 'image/png', size: 1 }] })
@@ -234,6 +234,16 @@ it('something added to a task, and one no longer needed: which, with the way to 
     await click('see it')
     expect(moved.pop()).toMatchObject({ project: m.project, task: { id: m.record!.task!.id } })
   }
+})
+
+it('a delivery amended: by whom, with what it counted then', async () => {
+  const m = of(f.threads.done, 'delivered')
+  await draw({ ...m, author: { kind: 'agent', agent: failedTo }, counted: { passed: 3, failed: 0, not_said: 0, p1: 0, p2: 0, p3: 0 }, record: { ...m.record!, kind: 'task_amended' } })
+  expect(text()).toContain('delivery amended by ')
+  expect(text()).not.toContain('delivered by')
+  expect(text()).toContain('· 3 passed, 0 failedsee the result')
+  await click('see the result')
+  expect(moved.pop()).toMatchObject({ task: { id: m.record!.id } })
 })
 
 it("the user's decision on a finding: on which, with the same link", async () => {

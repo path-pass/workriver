@@ -176,7 +176,7 @@ function Title({ kind, agent, state }: { kind: string; agent: string | null; sta
  * is in the graph's place, and closing it goes back there.
  */
 export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, narrow = false }: { unit: Unit; n: Task; finding?: string; onPick: (task: string, finding?: string) => void; link?: string; waits?: ReactNode; onClose?: () => void; narrow?: boolean }) {
-  const { t } = useIntentText()
+  const { t, when } = useIntentText()
   // Work not done when it was opened keeps the lines that may come and go, whatever becomes of it: nothing under them moves.
   const [open] = useState(n.kind !== 'gate' && (n.state === 'todo' || n.state === 'running'))
   const { facts, box } = useKeptHeight(open, unit.read)
@@ -304,7 +304,10 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
       <div className={cn('grid text-sm wrap-anywhere', n.kind === 'review' ? '@min-[560px]/task:grid-cols-[1fr_2fr]' : '@min-[560px]/task:grid-cols-2')}>
         <div className="min-w-0 p-3" data-io="input"><h3 className="mb-1.5 text-xs font-semibold text-ink-2">{t('io.input')}</h3>{input}</div>
         <div className="min-w-0 border-t border-line p-3 @min-[560px]/task:border-t-0 @min-[560px]/task:border-l" data-io="output">
-          <h3 className="mb-1.5 text-xs font-semibold text-ink-2">{t('io.output')}</h3>
+          <h3 className="mb-1.5 flex items-baseline gap-2 text-xs font-semibold text-ink-2">
+            {t('io.output')}
+            {n.amended && <span className="font-normal">{t('io.amended', { when: when(Date.parse(n.amended)) })}</span>}
+          </h3>
           {output}
         </div>
       </div>

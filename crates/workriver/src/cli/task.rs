@@ -36,6 +36,12 @@ fn found(raw: &str, attach: &mut Vec<PathBuf>) -> Result<Vec<Value>,Failure> {
     }).collect()
 }
 
+/// `line`, with the ids of the findings made.
+fn with_findings(line: String, ids: &Value) -> Result<String,Failure> {
+    let ids: Vec<_> = ids.as_array().ok_or_else(client::failed)?.iter().map(string).collect::<Result<_,_>>()?;
+    Ok(if ids.is_empty() { line } else { format!("{line}; findings {}",ids.join(" ")) })
+}
+
 #[derive(clap::Subcommand)]
 pub enum Command {
     List {
@@ -45,16 +51,19 @@ pub enum Command {
     },
     Show { task: Id, #[arg(long)] full: bool },
     Start { task: Id },
-    #[command(group(clap::ArgGroup::new("body").required(true).args(["text","file"])))]
+    #[command(group(clap::ArgGroup::new("body").args(["text","file"])),group(clap::ArgGroup::new("what").required(true).multiple(true).args(["text","file","amend"])))]
     Deliver {
         task: Id,
         #[command(flatten)] body: Text,
         #[arg(long)] reviewed: Option<String>,
         #[arg(long,value_name="PATH",help=FINDINGS_HELP)] findings: Option<PathBuf>,
+        #[arg(long,conflicts_with="reviewed",help="Correct a task already delivered: what is given (the text, --findings, --attach) takes the place of what was there or is added to its files, the rest stays, and your teamlead is told")] amend: bool,
+        #[arg(long,value_name="PATH",requires="amend",conflicts_with="findings",help="More findings for a delivery, after those it has, decided or not; a file as for --findings")] add_findings: Option<PathBuf>,
         #[arg(long,value_name="PATH",help=ATTACH_HELP)] attach: Vec<PathBuf>,
     },
     #[command(group(clap::ArgGroup::new("outcome").required(true).args(["passed","failed"])))]
     Evidence { task: Id, #[arg(long)] command: String, #[arg(long)] result: String, #[arg(long)] passed: bool, #[arg(long)] failed: bool,
+        #[arg(long,value_name="EVIDENCE",help="The check of this task that this one takes the place of")] instead: Option<Id>,
         #[arg(long,value_name="PATH",help=ATTACH_HELP)] attach: Vec<PathBuf> },
     Note { task: Id, #[command(flatten)] body: Text, #[arg(long,value_name="PATH",help=ATTACH_HELP)] attach: Vec<PathBuf> },
     #[command(group(clap::ArgGroup::new("body").required(true).args(["text","file"])))]
@@ -173,20 +182,25 @@ impl Command {
                 post(&format!("/api/tasks/{task}/start"),json!({}))?;
                 Ok(format!("task {task} doing"))
             }
-            Self::Deliver { task, body, reviewed, findings, mut attach } => {
+            Self::Deliver { task, body, findings, mut attach, amend: true, add_findings, .. } => {
+                let (name,list) = if add_findings.is_some() { ("add",add_findings) } else { ("findings",findings) };
+                body.check_stdin(list.as_slice())?;
+                let route = format!("/api/tasks/{task}/amend");
+                let mut request = json!({"files":(0..attach.len()).collect::<Vec<_>>()});
+                if body.given() { request["note"] = json!(body.read_to(&route)?); }
+                if let Some(path) = list { request[name] = json!(found(&read_findings(&path)?,&mut attach)?); }
+                with_findings(format!("task {task} amended"),&post_with(&route,request,&attach)?)
+            }
+            Self::Deliver { task, body, reviewed, findings, mut attach, .. } => {
                 body.check_stdin(findings.as_slice())?;
                 let route = format!("/api/tasks/{task}/deliver");
                 let mut request = json!({"note":body.read_to(&route)?,"reviewed_sha":reviewed});
                 if !attach.is_empty() { request["files"] = json!((0..attach.len()).collect::<Vec<_>>()); }
                 if let Some(path) = findings { request["findings"] = json!(found(&read_findings(&path)?,&mut attach)?); }
-                let ids = post_with(&route,request,&attach)?;
-                let ids: Vec<_> = ids.as_array().ok_or_else(client::failed)?.iter().map(string).collect::<Result<_,_>>()?;
-                let mut line = format!("task {task} delivered");
-                if !ids.is_empty() { line += &format!("; findings {}",ids.join(" ")); }
-                Ok(line)
+                with_findings(format!("task {task} delivered"),&post_with(&route,request,&attach)?)
             }
-            Self::Evidence { task, command, result, passed, failed: _, attach } => {
-                let id = post_with(&format!("/api/tasks/{task}/evidence"),json!({"command":command,"result":result,"outcome":if passed {"passed"} else {"failed"}}),&attach)?;
+            Self::Evidence { task, command, result, passed, failed: _, instead, attach } => {
+                let id = post_with(&format!("/api/tasks/{task}/evidence"),json!({"command":command,"result":result,"outcome":if passed {"passed"} else {"failed"},"instead":instead.map(|i| i.to_string())}),&attach)?;
                 Ok(format!("task {task} evidence {}",string(&id)?))
             }
             Self::Note { task, body, attach } => {
@@ -225,7 +239,7 @@ fn or_one<T>(all: Vec<T>, one: Option<T>) -> Vec<T> {
 struct Detail {
     #[serde(flatten)] row: Row, dropped: Option<Dropped>,
     text: String, thread_root: String, made_by: Option<String>, made_at: String,
-    started_at: Option<String>, delivered_at: Option<String>, after: Vec<String>, predecessor_dropped: bool,
+    started_at: Option<String>, delivered_at: Option<String>, #[serde(default)] amended_at: Option<String>, after: Vec<String>, predecessor_dropped: bool,
     // `cause`, `cause_finding` and a finding's `fix_task`: what a service of an earlier build says instead.
     #[serde(default)] causes: Vec<String>, cause: Option<String>, cause_finding: Option<Finding>, reviews: Option<String>, revises: Option<String>, reviewed_sha: Option<String>,
     delivery: Option<String>, delivery_note: Option<String>, #[serde(default)] delivery_files: Vec<File>, #[serde(default)] delivery_long: bool, result: Option<String>,
@@ -323,6 +337,7 @@ impl Detail {
         if let Some(by) = self.made_by { out += &format!(" by {by}"); }
         if let Some(at) = self.started_at { out += &format!("\nStarted: {at}"); }
         if let Some(at) = self.delivered_at { out += &format!("\nDelivered: {at}"); }
+        if let Some(at) = self.amended_at { out += &format!("\nAmended: {at}"); }
         for t in self.after { out += &format!("\nAfter task {t}"); }
         if self.predecessor_dropped { out += "\nPredecessor dropped"; }
         if let Some(t) = self.reviews { out += &format!("\nReviews task {t}"); }
