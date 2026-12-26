@@ -112,6 +112,8 @@ test('the product path', async ({ page, beside, c }) => {
   const task = (name: string) => middle.getByRole('button', { name: new RegExp(`^${name} `) })
   /** A line under the agents' "closed" fold. */
   const closed = middle.locator('[data-closed]').getByRole('listitem')
+  /** An agent's line in either group: one that closes while the list is open keeps its place. */
+  const agent = middle.locator('[data-agents] li[data-agent]')
   const message = (text: string) => right.locator('[data-message]').filter({ hasText: text })
   /**
    * What workriver writes to an agent is in the channel, and hidden until the user asks for it.
@@ -320,7 +322,7 @@ test('the product path', async ({ page, beside, c }) => {
   await step(14, 'the worker is closed', TURN, async () => {
     await view('Agents')
     await middle.getByRole('button', { name: /^closed/ }).click()
-    await expect(closed.filter({ hasText: 'w-impl' })).toContainText('closed by its teamlead')
+    await expect(agent.filter({ hasText: 'w-impl' })).toContainText('closed by its teamlead')
   })
 
   await step(15, 'the user passes the gate', PAGE, async () => {
@@ -375,7 +377,7 @@ test('the product path', async ({ page, beside, c }) => {
     await i1.click()
     await view('Agents')
     await middle.getByRole('button', { name: /^closed/ }).click()
-    await expect(closed.filter({ hasText: 'teamlead' }).filter({ hasNotText: 'w-impl' })).toContainText('closed by workriver')
+    await expect(agent.filter({ hasText: 'teamlead' }).filter({ hasNotText: 'w-impl' })).toContainText('closed by workriver')
     await toAgent('The team is closed: the intent can be done.')
   })
 
