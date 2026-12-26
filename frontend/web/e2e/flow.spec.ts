@@ -376,8 +376,8 @@ test("a delivery's files are under its note and a check's on its row; none of th
   // Of one record the chips come before the pictures, as under a message.
   const ids = async (l: Locator) => (await l.evaluateAll(all => all.map(x => x.getAttribute('data-file')))).sort()
   await expect(out.locator('.check [data-file]')).toHaveCount(i.check.length)
-  expect(await ids(out.locator('.check [data-file]'))).toEqual([...i.check].sort())
-  expect(await ids(out.locator('[data-file]'))).toEqual([...i.note, ...i.check].sort())
+  await expect.poll(() => ids(out.locator('.check [data-file]'))).toEqual([...i.check].sort())
+  await expect.poll(() => ids(out.locator('[data-file]'))).toEqual([...i.note, ...i.check].sort())
   const picture = out.locator('.check img')
   await expect(picture).toHaveAttribute('src', /^blob:/)
   await expect.poll(() => picture.evaluate((x: HTMLImageElement) => x.naturalWidth)).toBeGreaterThan(0)
@@ -582,6 +582,7 @@ for (const [lang, words] of Object.entries(REVIEWERS)) {
       await at.focus()
       await expect(tip).toBeVisible()
     }
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
   })
 }
 
