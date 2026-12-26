@@ -36,8 +36,8 @@ LIMIT = 4
 # The broker's connection bound and read timeout, shortened here (module constants).
 TIMEOUT = 2
 ORG = "org-mark-6a7b"
-# HTTPServer asks the resolver for the name of its address as it binds, and uses it for nothing
-# here: 35 s on GitHub's macOS.
+# For the stand-in upstream alone: HTTPServer asks the resolver for the name of its address as it
+# binds, and uses it for nothing here (35 s on GitHub's macOS). The broker itself must not ask.
 socket.getfqdn = lambda name="": name
 
 
@@ -135,7 +135,13 @@ def free_port():
 # (SLOTS), so the test waits on what the broker holds, not on a fixed time.
 BROKER = """
 import os, socket, ssl, sys, threading
-socket.getfqdn = lambda name="": name  # as in broker_test.py
+
+def looked_up(*_):
+    raise RuntimeError("the broker looked up the name of an address")
+
+# The broker binds as on the machine, and must ask no resolver: a slow one would keep it from
+# listening for longer than run.sh waits.
+socket.gethostbyaddr = looked_up
 sys.path.insert(0, sys.argv[1])
 import broker
 
