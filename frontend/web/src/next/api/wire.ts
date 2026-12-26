@@ -293,14 +293,14 @@ under_review: boolean, revises: boolean, revised_in?: TaskId,
  */
 in_place_of?: TaskId, };
 
-export type Evidence = { id: EvidenceId, task: TaskId, by: string, command: string, result: string, };
+export type Evidence = { id: EvidenceId, task: TaskId, by: string, command: string, result: string, outcome: Outcome | null, };
 
 /**
  * On the wire, its text (wire.md 2 item 3).
  */
 export type EvidenceId = string;
 
-export type EvidenceIn = { command: string, result: string, };
+export type EvidenceIn = { command: string, result: string, outcome?: Outcome | null, };
 
 /**
  * What did not get through, on its `delivery_failed` card: its words, and the card of the
@@ -734,6 +734,11 @@ export type Opened = { stream: string, build: string, };
  * A stop or a close the user ordered, with its delivery's state and words.
  */
 export type Order = { id: string, kind: DeliveryKind, generation: number | null, turn: number | null, state: DeliveryState, reason: string | null, word: Word, };
+
+/**
+ * What came of a check, by the word of the agent that ran it.
+ */
+export type Outcome = "passed" | "failed";
 
 /**
  * What the output route answers: a page, or one row.

@@ -156,6 +156,7 @@ const zhCN: OneForm<typeof en> = {
     notAssigned: '未指派',
     assignedTo: '指派给',
     deliveredBy: '交付者',
+    checks: '检查 {{passed}} 项通过、{{failed}} 项失败',
     findings_other: '{{count}} 个发现',
     result: '看结果',
     finding: {

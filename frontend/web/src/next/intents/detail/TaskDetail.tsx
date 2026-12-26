@@ -33,7 +33,8 @@ function Checks({ n }: { n: Task }) {
   return (
     <ul className="mt-2 flex flex-col gap-1" aria-label={t('evidence.label')}>
       {list.map((e, k) => (
-        <li key={k} className="check">
+        <li key={k} className="check" data-result={e.result}>
+          {e.result && <><Icon name={e.result === 'passed' ? 'check' : 'no'} className="size-3.5" /><span className="sr-only">{t(`evidence.${e.result}`)}</span></>}
           <code className="min-w-0 truncate" title={visible(e.command)}>{visible(e.command)}</code>
           <CopyButton text={e.command} />
           <span className="flex-none text-ink-2" lang={contentLang(e.summary)}>{visible(e.summary)}</span>

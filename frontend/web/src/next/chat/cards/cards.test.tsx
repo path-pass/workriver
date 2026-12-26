@@ -150,6 +150,11 @@ describe("a task's events", () => {
     await click('see the result')
     expect(moved.pop()).toEqual({ project: m.project, task: { id: m.record!.id, intent: m.place.channel.id, root: m.place.root } })
     expect(shown).toHaveBeenCalledOnce()
+    // Its checks, of those recorded by then that say what came of them (ids sort as they were made).
+    const check = (id: string, outcome: 'passed' | 'failed' | null) => ({ id, task: m.record!.id, by: 'w', command: 'c', result: 'r', outcome })
+    const evidence = [check('0', 'passed'), check('00', 'passed'), check('01', 'failed'), check('02', null), check('z', 'failed')]
+    await draw({ ...m, record: { ...m.record!, task: { ...m.record!.task!, evidence } } })
+    expect(text()).toContain('· 2 passed, 1 failedsee the result')
     const review = of(f.threads.review, 'delivered')
     await draw(review)
     expect(text()).toContain('· a1b2c3d4· 1 finding: P1 1see the result')

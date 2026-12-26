@@ -10,7 +10,7 @@ use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
 use crate::store::{NOW, Sqlite, Table, Unit, View, broken, fault, id, json, one};
 use workriver_unit::{Fault, FaultKind};
 
-use crate::work::store::{Copied, Evidence, Finding, FindingState, GateResult, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Own, Port, By, Task, TaskState, Team, TeamState, Times, WaitingGate};
+use crate::work::store::{Copied, Evidence, Finding, FindingState, GateResult, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Outcome, Own, Port, By, Task, TaskState, Team, TeamState, Times, WaitingGate};
 use crate::ids::{AgentId, EvidenceId, FindingId, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
 use crate::projects::{Model, Size};
 
@@ -85,7 +85,7 @@ const TASK: Table = Table {
     key: &["id"],
 };
 const TASK_DEP: Table = Table { name: "task_dep", columns: &["task_id", "after_id", "created_at"], key: &["task_id", "after_id"] };
-const EVIDENCE: Table = Table { name: "evidence", columns: &["id", "created_at", "task_id", "agent_id", "command", "result"], key: &["id"] };
+const EVIDENCE: Table = Table { name: "evidence", columns: &["id", "created_at", "task_id", "agent_id", "command", "result", "outcome"], key: &["id"] };
 const FINDING: Table = Table {
     name: "finding",
     columns: &["id", "created_at", "updated_at", "task_id", "no", "level", "text", "state", "decided_note", "fix_task_id"],
@@ -141,7 +141,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             PRIMARY KEY (task_id, after_id));
          CREATE TABLE evidence(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL,
-            task_id TEXT NOT NULL, agent_id TEXT NOT NULL, command TEXT NOT NULL, result TEXT NOT NULL);
+            task_id TEXT NOT NULL, agent_id TEXT NOT NULL, command TEXT NOT NULL, result TEXT NOT NULL, outcome TEXT);
          CREATE INDEX evidence_task ON evidence(task_id, id);
          CREATE INDEX evidence_writer ON evidence(task_id, agent_id, id);
          CREATE TABLE finding(
@@ -188,6 +188,7 @@ const TASK_STATES: &[(TaskState, &str)] = &[
     (TaskState::Answered, "answered"),
 ];
 const RESULTS: &[(GateResult, &str)] = &[(GateResult::Done, "done"), (GateResult::Problem, "problem")];
+const OUTCOMES: &[(Outcome, &str)] = &[(Outcome::Passed, "passed"), (Outcome::Failed, "failed")];
 const LEVELS: &[(Level, &str)] = &[(Level::P1, "P1"), (Level::P2, "P2"), (Level::P3, "P3")];
 const FINDING_STATES: &[(FindingState, &str)] = &[(FindingState::Open, "open"), (FindingState::Accepted, "accepted"), (FindingState::Rejected, "rejected"), (FindingState::Deferred, "deferred")];
 
@@ -474,10 +475,11 @@ fn finding(r: FindingRow) -> Result<Finding, Fault> {
     })
 }
 
-fn evidence(r: (String, String, String, String, String)) -> Result<Evidence, Fault> {
+fn evidence(r: (String, String, String, String, String, Option<String>)) -> Result<Evidence, Fault> {
     const T: &str = "evidence";
-    let (id_, task, by, command, result) = r;
-    Ok(Evidence { id: id(T, &id_, EvidenceId::parse)?, task: id(T, &task, TaskId::parse)?, by: id(T, &by, AgentId::parse)?, command, result })
+    let (id_, task, by, command, result, outcome) = r;
+    let outcome = outcome.map(|o| from_text(T, "an outcome", OUTCOMES, &o)).transpose()?;
+    Ok(Evidence { id: id(T, &id_, EvidenceId::parse)?, task: id(T, &task, TaskId::parse)?, by: id(T, &by, AgentId::parse)?, command, result, outcome })
 }
 
 fn note(r: (String, String, Option<String>, String, String, String)) -> Result<Note, Fault> {
@@ -488,12 +490,6 @@ fn note(r: (String, String, Option<String>, String, String, String)) -> Result<N
 
 fn note_row(r: &Row<'_>) -> SqlResult<(String, String, Option<String>, String, String, String)> {
     Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
-}
-
-fn five<A: rusqlite::types::FromSql, B: rusqlite::types::FromSql, C: rusqlite::types::FromSql, D: rusqlite::types::FromSql, E: rusqlite::types::FromSql>(
-    r: &Row<'_>,
-) -> SqlResult<(A, B, C, D, E)> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
 }
 
 /// A list of texts as a JSON array, for `json_each`: one parameter however long the list.
@@ -1002,8 +998,8 @@ impl Port for Sqlite {
     fn insert_evidence(&self, _: Own, unit: &mut Unit<'_>, e: &Evidence) -> Result<(), Fault> {
         unit.conn()
             .execute(
-                &format!("INSERT INTO evidence(id, created_at, task_id, agent_id, command, result) VALUES (?1, {NOW}, ?2, ?3, ?4, ?5)"),
-                params![e.id.as_str(), e.task.as_str(), e.by.as_str(), e.command, e.result],
+                &format!("INSERT INTO evidence(id, created_at, task_id, agent_id, command, result, outcome) VALUES (?1, {NOW}, ?2, ?3, ?4, ?5, ?6)"),
+                params![e.id.as_str(), e.task.as_str(), e.by.as_str(), e.command, e.result, e.outcome.map(|o| text(OUTCOMES, o))],
             )
             .map_err(fault)?;
         Ok(())
@@ -1129,9 +1125,9 @@ impl Port for Sqlite {
     fn evidence_of(&self, _: Own, view: &View<'_>, tasks: &[TaskId], by: Option<&AgentId>) -> Result<Vec<Evidence>, Fault> {
         all(
             view,
-            "SELECT id, task_id, agent_id, command, result FROM evidence WHERE task_id IN (SELECT value FROM json_each(?1)) AND (?2 IS NULL OR agent_id = ?2) ORDER BY task_id, id",
+            "SELECT id, task_id, agent_id, command, result, outcome FROM evidence WHERE task_id IN (SELECT value FROM json_each(?1)) AND (?2 IS NULL OR agent_id = ?2) ORDER BY task_id, id",
             params![json(tasks), by.map(|a| a.as_str())],
-            five,
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
             evidence,
         )
     }

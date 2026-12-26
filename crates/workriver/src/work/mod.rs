@@ -35,7 +35,7 @@ pub(crate) mod store;
 
 pub use designs::{Earlier, History};
 pub use posts::{ChatPosts, RecordKind};
-pub use store::{Copied, Evidence, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Phase, By, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};
+pub use store::{Copied, Evidence, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Phase, By, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::SystemTime;
@@ -1151,13 +1151,13 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
     /// T10 `evidence add`: its agent, or the teamlead for any task of its intent; the task
     /// not dropped.
-    pub fn add_evidence(&self, c: &Caller<'_, B>, id: &TaskId, command: &str, result: &str) -> Result<EvidenceId, Error> {
+    pub fn add_evidence(&self, c: &Caller<'_, B>, id: &TaskId, command: &str, result: &str, outcome: Option<Outcome>) -> Result<EvidenceId, Error> {
         self.task_unit(c, id, Action::TaskAnnotate, Self::plain, |unit, by, row, _, task| {
             annotatable(row, &task)?;
             nonempty("the command", command)?;
             nonempty("the result", result)?;
             let by = by.agent.ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
-            let evidence = Evidence { id: EvidenceId::new(), task: id.clone(), by, command: command.to_string(), result: result.to_string() };
+            let evidence = Evidence { id: EvidenceId::new(), task: id.clone(), by, command: command.to_string(), result: result.to_string(), outcome };
             self.b.insert_evidence(O, unit, &evidence)?;
             Ok(evidence.id)
         })
@@ -1664,6 +1664,36 @@ pub struct TaskRow {
     pub after: Vec<TaskId>,
     /// An implement task delivered with no check run; not said to a blind worker.
     pub untested: bool,
+}
+
+/// What the teamlead is told with the delivery `message` of task `id`, before its note: the
+/// checks recorded by then, by what came of them, and the findings, by level. A check added
+/// later has a later id, so a message given again says the same.
+pub fn delivered_with<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId, message: &MessageId) -> Result<Option<String>, Fault> {
+    let Some(task) = b.task(O, view, id)? else { return Ok(None) };
+    let ids = [id.clone()];
+    let mut checks = b.evidence_of(O, view, &ids, None)?;
+    checks.retain(|e| e.id.as_str() < message.as_str());
+    let mut said = Vec::new();
+    let of = |o: Option<Outcome>| checks.iter().filter(|e| e.outcome == o).count();
+    if !checks.is_empty() {
+        let unsaid = of(None);
+        let more = if unsaid > 0 { format!(", {unsaid} not said") } else { String::new() };
+        said.push(format!("Evidence: {} passed, {} failed{more}.", of(Some(Outcome::Passed)), of(Some(Outcome::Failed))));
+    } else if task.kind == Kind::Implement {
+        said.push("No checks run.".to_string());
+    }
+    let findings = b.findings_of(O, view, &ids)?;
+    let per: Vec<String> = [(Level::P1, "P1"), (Level::P2, "P2"), (Level::P3, "P3")]
+        .into_iter()
+        .map(|(l, name)| (name, findings.iter().filter(|f| f.level == l).count()))
+        .filter(|(_, n)| *n > 0)
+        .map(|(name, n)| format!("{name} {n}"))
+        .collect();
+    if !per.is_empty() {
+        said.push(format!("Findings: {}.", per.join(", ")));
+    }
+    Ok((!said.is_empty()).then(|| said.join(" ")))
 }
 
 /// The one writer whose evidence a reader is limited to, if any (R8: a blind worker reads

@@ -151,7 +151,7 @@ const worker: Rules = async ({ head, text }) => {
     run(story.change)
     run(`${GIT} commit -a -m '${story.task}'`)
     const result = await (story.asks ? ask : run)(story.check)
-    run(`workriver task evidence ${task} --command '${story.check}' --result '${result}'`)
+    run(`workriver task evidence ${task} --command '${story.check}' --result '${result}' --passed`)
     run(`workriver task deliver ${task} --text '${story.delivered}'`)
     return 'W1'
   }

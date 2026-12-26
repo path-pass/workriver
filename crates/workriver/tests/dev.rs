@@ -887,6 +887,8 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     // What a task's kind says more, who made it, when it was started and delivered (data.md, `task`).
     ("task", "subkind"), ("task", "made_by"), ("task", "started_at"), ("task", "delivered_at"),
     ("task", "revises"), ("task", "asks"),
+    // What came of a check (data.md, `evidence`).
+    ("evidence", "outcome"),
 ];
 const LATER_ROWS: &[(&str, &str)] = &[
     // A started to-do's draft, its record card and the card's place in the order.
@@ -907,6 +909,8 @@ const LATER_ROWS: &[(&str, &str)] = &[
     ("task", "NOT (kind = 'gate' AND state <> 'waiting')"),
     ("task_dep", "task_id NOT IN (SELECT id FROM task WHERE kind = 'gate' AND state <> 'waiting')"),
     ("message", workriver::store::seed::NOT_AN_INPUT),
+    // The checks that failed: every check of the kinds before passed.
+    ("evidence", "outcome = 'passed'"),
     // The attachments (A5b): their posts, to nobody (no delivery).
     ("message", workriver::store::seed::NOT_WITH_FILES),
     (
@@ -1134,7 +1138,9 @@ const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     // as human again gives the previous digest (3cca7fb9…). Approval cards are outside this pin.
     // The 44 assignments now also name the evidence command. Reading their text without
     // that sentence again gives the previous digest (9f85be01…).
-    ("store/message", "400 e20e887774ae87c2d61890b68ac1e9a2b2d1350a3ff686fdaa9707f8c37b2721"),
+    // They now also say how a check that passed or failed is recorded; with the sentence as it
+    // was the digest is the one before (e20e8877…).
+    ("store/message", "400 8a4659032582ac9af829a516ef555efa122fe395dba912be5358ffcfb449276d"),
     ("store/note", "0 0bb5e864c14bf4ffc6f9ffb1bb1a3c672732fb22ac12c0954709b72b698befd6"),
     ("store/project", "2 e295245d16c85166723c800cb3ec844adf29fda1ea7a09eef28fcf666e648ef0"),
     ("store/reminder", "0 dc290a8e49d711500b631084284873d9854e05e3083d0ae09cb34eec1c0ca6ff"),
@@ -1186,6 +1192,7 @@ fn a_kind_added_to_the_generator_moves_no_earlier_row() {
     ]);
     assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM task WHERE made_by = '' OR (state = 'delivered') != (delivered_at IS NOT NULL) OR (state IN ('doing', 'delivered') AND started_at IS NULL)"), 0);
     assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM task WHERE revises IS NOT NULL OR asks IS NOT NULL"), 0, "the sample revises no design and decides none");
+    assert!(one::<i64>(&c, "SELECT COUNT(*) FROM evidence WHERE outcome = 'failed'") > 0, "a check that failed is there to be drawn");
     // The to-dos are there beside them, with their drafts and cards.
     assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM todo"), 9);
     assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM message WHERE record_kind = 'todo'"), 2);

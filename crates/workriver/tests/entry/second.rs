@@ -151,7 +151,7 @@ fn delegate_to_second() {
     lead(&["task","assign",&task,&a]);
     let worker = |args:&[&str]| run(&mut agent(pb,&author,args),0);
     worker(&["task","start",&task]);
-    worker(&["task","evidence",&task,"--command","check","--result","found"]);
+    worker(&["task","evidence",&task,"--command","check","--result","found","--passed"]);
     worker(&["task","deliver",&task,"--text","done"]);
     assert_eq!(task_row(&s,&user,&task)["evidence"][0]["result"],"found");
     let review = made(&lead(&["task","add",&i,"--line",&l,"--kind","review","--reviews",&task,"--blind","--title","Check","--text","Read"]),"task ");

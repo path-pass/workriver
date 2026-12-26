@@ -78,7 +78,7 @@ fn work_is_told_of_its_tables_and_not_of_others() {
         || {
             let _ = w.work().assign(&t.tl, &task, &x.id).unwrap();
             let _ = w.work().start_task(&xc, &task).unwrap();
-            w.work().add_evidence(&xc, &task, "cargo test", "12 passed").unwrap();
+            w.work().add_evidence(&xc, &task, "cargo test", "12 passed", None).unwrap();
         },
         || {
             projects::add_repository(w.n.b, &w.user, &w.project, "docs", &Source::Remote { url: "https://example.org/docs.git".into() }).unwrap();

@@ -142,7 +142,7 @@ of the page is "Needs you", which only the user ends.
 - **W1**, when the head has `about task` and the first line of the text is `Assigned to you.`: `$T` from
   the head; it works in its own folder (`--dir`). `workriver task start $T`; `printf
   'two\n' >> notes.txt`; `git add notes.txt`; `git commit -m 'Add the second line'`; `workriver task evidence $T
-  --command 'grep -c . notes.txt' --result 2`; `workriver task deliver $T --text 'Added
+  --command 'grep -c . notes.txt' --result 2 --passed`; `workriver task deliver $T --text 'Added
   the line two to notes.txt.'`
 
 The repository is a local path (data.md 6.1, `repository`: its base is the path itself), because a remote

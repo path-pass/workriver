@@ -345,7 +345,8 @@ edited after (`task edit`); such an edit moves it, a limit accepted.
 **`task_dep`** — key: `task_id`, `after_id`.
 
 **`evidence`** — `task_id`, `agent_id` (who added it: a blind worker reads only its own),
-`command`, `result`, `commit?`. **`commit` is the head of the task's line when the task was
+`command`, `result`, `outcome?` (`passed` or `failed`, by the word of the agent that ran it; empty when
+its command line did not say: never made up, and nothing is concluded from it), `commit?`. **`commit` is the head of the task's line when the task was
 delivered** (the user's decision of 2026-12-06): written by `task deliver` on each piece
 of the task's evidence that has none; a piece added later gets the head as it is then;
 empty for a task with no line. It is recorded and shown, and nothing is concluded from it:

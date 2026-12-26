@@ -13,7 +13,7 @@ use crate::inputs;
 use crate::ids::{EvidenceId, FindingId, LineId, NoteId, TaskId};
 use crate::projects::Size;
 use crate::views::TaskParts;
-use crate::work::{self, FindingState, GateResult, IntentState, Kind, LineState, Level, TaskState, TeamState};
+use crate::work::{self, FindingState, GateResult, IntentState, Kind, LineState, Level, Outcome, TaskState, TeamState};
 
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
@@ -124,11 +124,12 @@ pub struct Evidence {
     pub by: String,
     pub command: String,
     pub result: String,
+    pub outcome: Option<Outcome>,
 }
 
 impl From<&work::Evidence> for Evidence {
     fn from(e: &work::Evidence) -> Evidence {
-        Evidence { id: e.id.clone(), task: e.task.clone(), by: e.by.to_string(), command: e.command.clone(), result: e.result.clone() }
+        Evidence { id: e.id.clone(), task: e.task.clone(), by: e.by.to_string(), command: e.command.clone(), result: e.result.clone(), outcome: e.outcome }
     }
 }
 

@@ -26,7 +26,7 @@ use crate::agents::CloseAccepted;
 use crate::ids::{AgentId, EvidenceId, FindingId, IntentId, LineId, MergeRequestId, NoteId, RepositoryId, TaskId};
 use crate::merges::{self, Way};
 use crate::views;
-use crate::work::{self, Delivery, FindingState, Kind, Level, LineEdit, NewFinding, NewLine, NewTask, NewWorker, TaskEdit};
+use crate::work::{self, Delivery, FindingState, Kind, Level, LineEdit, NewFinding, NewLine, NewTask, NewWorker, Outcome, TaskEdit};
 
 type View<'v> = <Sqlite as Backend>::View<'v>;
 
@@ -517,6 +517,7 @@ async fn deliver(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Str
 pub(super) struct EvidenceIn {
     command: String,
     result: String,
+    outcome: Option<Outcome>,
 }
 
 /// T10 `task evidence`.
@@ -524,7 +525,7 @@ async fn add_evidence(State(e): State<Arc<Entry>>, called: Called, Path(id): Pat
     let id = task_id(&id)?;
     let x: EvidenceIn = body(&b)?;
     blocking(move || {
-        let made = e.parts.work.add_evidence(&called.caller, &id, &x.command, &x.result)?;
+        let made = e.parts.work.add_evidence(&called.caller, &id, &x.command, &x.result, x.outcome)?;
         task_now(&e, &called, &id, TaskMore { evidence_made: Some(made), ..TaskMore::default() })
     })
     .await

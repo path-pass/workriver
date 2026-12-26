@@ -326,7 +326,7 @@ fn a_full_reply_head_is_never_cut() {
     let want = format!("[workriver] from agent {agent} (teamlead) · message {id} · about delivery_failed {record} · reply: --project {project} --thread {root} --to agent:{agent}");
     assert_eq!(want.len(), 331);
     let role = Some(chat::Role::Teamlead);
-    assert_eq!(m.form(role, false), format!("{want}\n\nbody"));
+    assert_eq!(m.form(role, false, None), format!("{want}\n\nbody"));
     let head = m.head(role, false);
     let row = serde_json::to_value(message((m, head))).unwrap();
     assert_eq!(row["head"], want);

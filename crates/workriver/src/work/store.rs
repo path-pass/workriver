@@ -324,7 +324,16 @@ impl Finding {
     }
 }
 
-/// A check run on a task's work: the command and its result.
+/// What came of a check, by the word of the agent that ran it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
+pub enum Outcome {
+    Passed,
+    Failed,
+}
+
+/// A check run on a task's work: the command, what came of it and its result in words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Evidence {
     pub id: EvidenceId,
@@ -333,6 +342,8 @@ pub struct Evidence {
     pub by: AgentId,
     pub command: String,
     pub result: String,
+    /// None of a command line that did not say it.
+    pub outcome: Option<Outcome>,
 }
 
 /// A note on a task.
