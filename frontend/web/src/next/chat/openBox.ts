@@ -8,6 +8,8 @@ export type Add = (text: string) => void
 export class OpenBox {
   private add: Add | null = null
   private readonly told = new Set<() => void>()
+  /** The thread that opens by itself while the user is in the box: its box takes the focus when it is drawn. */
+  goesOn: string | null = null
 
   /** The box now drawn gives its way in; the function returned takes it away again. */
   open(add: Add) {

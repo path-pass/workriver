@@ -180,7 +180,7 @@ export class Reader {
 export interface Connection {
   /** null: not connected yet since the page loaded. */
   connected: boolean | null
-  /** When the last notice came (ms), for "the time of the last change seen". */
+  /** When the last notice came (ms): the last update received, not when the stream was lost. */
   lastChange: number | null
 }
 

@@ -34,7 +34,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant, SystemTime};
 
-use workriver_sidecar::protocol::{FromDaemon, Hello, Live};
+use workriver_sidecar::protocol::{FromDaemon, Hello, Live, PROTOCOL};
 
 use super::*;
 
@@ -265,7 +265,7 @@ impl Consumer {
             // S1-S8 remain live. The next pass after removal looks again
             // and reads all the work owed, as at a link opening.
             match &event {
-                Event::Connected { .. } | Event::Frame { .. } | Event::Disconnected { .. } | Event::LinkLost { .. } => {}
+                Event::Connected { .. } | Event::OtherProtocol { .. } | Event::Frame { .. } | Event::Disconnected { .. } | Event::LinkLost { .. } => {}
                 Event::Swept(_) | Event::Report { report: Report::Spawned(..) | Report::Killed(..), .. } => {
                     out.failures.push(why.to_string());
                     return out;
@@ -282,6 +282,13 @@ impl Consumer {
                 let r = self.connected(ag, conn, &agent, generation, &hello, &mut out);
                 self.failed(ag, &agent, r, &mut out);
             }
+            Event::OtherProtocol { conn, agent, generation, protocol } => {
+                tracing::warn!(agent = %agent, generation, protocol, "a hello of another protocol is refused");
+                let r = ag.other_protocol_said(&agent, generation, protocol);
+                ag.runtime.publish(conn, FromDaemon::Refused { reason: "protocol".into() });
+                ag.runtime.hang_up(conn);
+                self.failed(ag, &agent, r, &mut out);
+            }
             Event::Frame { conn, frame } => {
                 let bound = self.conns.get(&conn).and_then(|a| Some((a.clone(), self.agents.get(a)?.bound.clone().filter(|b| b.conn == conn)?)));
                 let Some((agent, b)) = bound else {
@@ -291,7 +298,12 @@ impl Consumer {
                     ag.runtime.hang_up(conn);
                     return out;
                 };
-                let r = self.apply(ag, &agent, b.generation, &b.file, &frame);
+                let r = self.apply(ag, &agent, b.generation, &b.file, &frame).map(|up| {
+                    // After the commit: the sidecar begins no message before it (3.4).
+                    if let Some(seq) = up {
+                        ag.runtime.publish(conn, FromDaemon::Recorded { seq });
+                    }
+                });
                 self.failed(ag, &agent, r, &mut out);
             }
             Event::LinkOpened { .. } | Event::Changed => self.pass(ag, now, &mut out),
@@ -458,8 +470,8 @@ impl Consumer {
         out.deadlines.push(agent.clone());
     }
 
-    /// S1: a `hello` (of this daemon's protocol: another is refused where the connection reads
-    /// it, sidecar.md 3.2) binds its connection, in one unit with what it says of
+    /// S1: a `hello` (of this daemon's protocol: another is an `OtherProtocol`, sidecar.md
+    /// 3.2) binds its connection, in one unit with what it says of
     /// the agent (whether its harness can be used: what a `hello` states is what holds,
     /// sidecar.md 8.2); then one `give` of every delivery of the agent not ended (delivery.md
     /// R2) and `events` from the position in this file (0 when it names another). The first hello of
@@ -570,16 +582,22 @@ impl Consumer {
             let view = B::view(unit);
             let given = if paused { Vec::new() } else { ag.delivery.given(view, id)? };
             let after = first.then(|| at(ag, view, id, b.generation, &b.file)).transpose()?;
-            let starting = lifting && ag.row(view, id)?.state == AgentState::Starting;
-            Ok::<_, Error>(Some((given, after, starting)))
+            let a = ag.row(view, id)?;
+            let starting = lifting && a.state == AgentState::Starting;
+            Ok::<_, Error>(Some((given, after, starting, ag.start_recorded(view, &a)?)))
         })?;
-        let Some((given, after, starting)) = batch else { return Ok(()) };
+        let Some((given, after, starting, recorded)) = batch else { return Ok(()) };
         if first || !given.is_empty() {
             ag.runtime.publish(b.conn, seam::give(&given));
         }
         if let Some(after) = after {
             self.entry(id).bound.as_mut().unwrap().waiting = false;
             ag.runtime.publish(b.conn, FromDaemon::Events { after });
+            // The one that followed the commit may be lost. The row and its closes say it, never
+            // the position: that passes a `state` whose start a close owed left as it was.
+            if recorded {
+                ag.runtime.publish(b.conn, FromDaemon::Recorded { seq: after });
+            }
         }
         if starting {
             // A timer or its answer can have arrived during the pause.
@@ -600,7 +618,7 @@ impl Consumer {
     /// any other exit and in the unit that writes; one after the close is accounted for is
     /// evidence of nothing of the agent, and what it states of a delivery is taken as any
     /// other (R6).
-    fn apply<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, generation: u32, file: &str, frame: &ToDaemon) -> Result<(), Error>
+    fn apply<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, generation: u32, file: &str, frame: &ToDaemon) -> Result<Option<u64>, Error>
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
@@ -634,17 +652,17 @@ impl Consumer {
             return Err(left());
         }
         if ag.b.read(|view| Ok::<_, Error>(applied(view)?))? {
-            return Ok(());
+            return Ok(None);
         }
         let statement = seam::statement(frame);
         access::reaching(ag.b, |unit| {
             if applied(B::view(unit))? {
-                return Ok(());
+                return Ok(None);
             }
             present(B::view(unit))?;
             // Queued before its machine was removed: it writes nothing after.
             if !ag.served(B::view(unit), id)? {
-                return Ok(());
+                return Ok(None);
             }
             // What it says of the agent is evidence only before that generation's close is
             // accounted for (permissions.md 7.1: rule_in's arms ask `live`); an `entry` is
@@ -656,7 +674,11 @@ impl Consumer {
                 access::ahead(ag.b, unit, &m, "older.delivery", format!("an agent on {} holds a message this data does not have", m.name));
             }
             moved(unit)?;
-            Ok::<_, Error>(())
+            // The first `state` is the one with the session.
+            Ok::<_, Error>(match frame {
+                ToDaemon::State { seq, session: Some(_), .. } if ag.start_recorded(B::view(unit), &ag.row(B::view(unit), id)?)? => Some(*seq),
+                _ => None,
+            })
         })
     }
 
@@ -1288,6 +1310,12 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         Ok(())
     }
 
+    /// What `recorded` says (sidecar.md 3.4): `a` runs by its present start and no close of it
+    /// is owed. A close can be owed that a `give` cannot bring yet, during a pause of work.
+    fn start_recorded(&self, view: &B::View<'_>, a: &Agent) -> Result<bool, Fault> {
+        Ok(running(a) && !closes(self.b, view, a)?.owed())
+    }
+
     /// Agent `agent`'s row and whether a close of it is owed, when the row is of `generation`
     /// and its close is not accounted for (permissions.md 7.1), in the writing unit; none
     /// otherwise.
@@ -1352,20 +1380,48 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// X11's failure, in its own unit, while the row is still `starting` for that generation
     /// with no close owed. A failed start never changes a registration.
     fn fail_launch(&self, id: &AgentId, generation: u32, why: &Fail) -> Result<(), Error> {
-        self.b.write(|unit| {
+        self.b.write(|unit| self.fail_launch_in(unit, id, generation, why))
+    }
+
+    fn fail_launch_in(&self, unit: &mut B::Unit<'_>, id: &AgentId, generation: u32, why: &Fail) -> Result<(), Error> {
+        let mut a = self.row(B::view(unit), id)?;
+        if a.state != AgentState::Starting || a.generation != generation || closes(self.b, B::view(unit), &a)?.closed() {
+            return Ok(());
+        }
+        let reason = match why {
+            Fail::Failed(text) => text.clone(),
+            Fail::Harness(error) => {
+                a.harness_error = Some(*error);
+                let harness = &a.start.as_ref().expect("a starting row has its start").harness;
+                format!("Cannot start {} on {}. {harness} {why}.", a.name, a.on()?)
+            }
+        };
+        self.settle_launch(unit, a, Err(reason))
+    }
+
+    /// A `hello` of another protocol came from this start (sidecar.md 3.2). Its machine and the
+    /// data service are of different builds: the agent keeps which one to update. A start still
+    /// `starting` fails with it; a running one shows it once its sidecar has ended. It is seen
+    /// of a sidecar as its reports are, so it is recorded through a pause as they are: at the
+    /// lift nothing would tell the number.
+    fn other_protocol_said(&self, id: &AgentId, generation: u32, protocol: u32) -> Result<(), Error> {
+        access::reaching(self.b, |unit| {
             let mut a = self.row(B::view(unit), id)?;
-            if a.state != AgentState::Starting || a.generation != generation || closes(self.b, B::view(unit), &a)?.closed() {
+            if a.generation != generation {
                 return Ok(());
             }
-            let reason = match why {
-                Fail::Failed(text) => text.clone(),
-                Fail::Harness(error) => {
-                    a.harness_error = Some(*error);
-                    let harness = &a.start.as_ref().expect("a starting row has its start").harness;
-                    format!("Cannot start {} on {}. {harness} {why}.", a.name, a.on()?)
-                }
+            let on = a.on()?;
+            let name = projects::machine(self.b, B::view(unit), on)?.ok_or_else(|| broken(format!("no machine {on}")))?.name;
+            let why = if protocol < PROTOCOL {
+                format!("Update workriver on {name}: it is older than where the data service runs.")
+            } else {
+                format!("Update workriver where the data service runs: {name} has a newer one.")
             };
-            self.settle_launch(unit, a, Err(reason))
+            if running(&a) {
+                a.start_error = Some(why);
+                return Ok(self.b.update_agent(O, unit, &a)?);
+            }
+            self.fail_launch_in(unit, id, generation, &Fail::Failed(why))
         })
     }
 

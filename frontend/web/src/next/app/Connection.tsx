@@ -1,7 +1,8 @@
 // The strip at the page's foot (page.md 11, 21.2): one line, one height, always there, so that
 // nothing moves when it has something to say: "connected"; while the stream is lost, that what
-// is shown may be old, with the time of the last change seen (its first event when it is back
-// makes every view read again); a pause (machines.md 7.3). What is cut is whole in its hint.
+// is shown may be old, with the time the last update was received, not that of the loss (its
+// first event when it is back makes every view read again); a pause (machines.md 7.3). What is
+// cut is whole in its hint.
 //
 // The page's stop (build.ts): once the service is another build, the strip says so, with the
 // control that loads the page again. The page never does that on its own.
@@ -24,7 +25,7 @@ export function ConnectionStrip({ older, stop = STOP, reload = () => window.loca
   const [state, text] = stopped
     ? ['updated', t('updated')]
     : c.connected === false
-      ? ['lost', c.lastChange !== null ? t('lostSince', { time: when(c.lastChange) }) : t('lost')]
+      ? ['lost', c.lastChange !== null ? t('lostUpdated', { time: when(c.lastChange) }) : t('lost')]
       : older
         ? ['older', visible(reasonText(older))]
         : c.connected

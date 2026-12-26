@@ -94,9 +94,10 @@ show fails its step by rule 7's limit, and the stand-in is ended with the run.
 | `M1` | Before M1's command | Step 16, "requested" | As L1: step 16's 60 s, then step 17's |
 | `M2` | Before M2's first command | Step 18, "Finished, with the manager" | As L1: from step 18 to step 20, 60 s each |
 
-`second-machine.case.ts` holds at `L1` alone, until the page shows "Under way". A teamlead is
-given its first message once its harness is up, and until the data service has recorded that,
-`line add` is refused (permissions.md T2: the team is not working). The script gets there first.
+`second-machine.case.ts` has no hold: its script runs its first command as soon as it has its
+first message, so it also shows that a start is recorded before that ([sidecar.md](sidecar.md) 3.4).
+It therefore waits for no state that an agent's next command ends ("Under way"): the first it asks
+of the page is "Needs you", which only the user ends.
 
 **Manager**
 

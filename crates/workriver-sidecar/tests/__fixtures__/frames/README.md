@@ -1,4 +1,4 @@
-The frames of the sidecar protocol, version 2 (docs/design/next/sidecar.md 3.2 to 3.4), one
+The frames of the sidecar protocol, version 3 (docs/design/next/sidecar.md 3.2 to 3.4), one
 frame per file as it travels in a WebSocket text frame. Both sides' tests read them: the
 sidecar's (`crates/workriver-sidecar/tests/frames.rs`) and the daemon's.
 

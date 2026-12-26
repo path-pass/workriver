@@ -1514,19 +1514,31 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             | ToDaemon::Compacted { .. }
             | ToDaemon::Head { .. } => Action::SidecarState,
         };
-        let (agent, generation) = self.b.read(|view| {
-            let p = c.principal(view)?;
-            let (agent, generation) = p.sidecar().map(|(a, g)| (a.clone(), g)).ok_or_else(|| Error::NotAllowed("not a sidecar".into()))?;
-            let a = self.row(view, &agent)?;
-            authorize(&p, action, &Target::agent(reference(&a)))?;
-            Ok::<_, Error>((agent, generation))
-        })?;
+        let (agent, generation) = self.sidecar_of(c, action)?;
         let event = match frame {
             ToDaemon::Hello(hello) => Event::Connected { conn, agent: agent.clone(), generation, hello: Box::new(hello) },
             // Whose a frame is, is the binding's: the consumer's map of connections.
             frame => Event::Frame { conn, frame },
         };
         Ok((agent, event))
+    }
+
+    /// What the entry does with a `hello` of another protocol: the token's agent and start, as
+    /// for any `hello`, and the number, the one thing read of it (sidecar.md 3.2).
+    pub fn other_protocol(&self, c: &Caller<'_, B>, conn: Conn, protocol: u32) -> Result<(AgentId, Event), Error> {
+        let (agent, generation) = self.sidecar_of(c, Action::SidecarHello)?;
+        Ok((agent.clone(), Event::OtherProtocol { conn, agent, generation, protocol }))
+    }
+
+    /// The agent and start of a sidecar's token, which may do `action`.
+    fn sidecar_of(&self, c: &Caller<'_, B>, action: Action) -> Result<(AgentId, u32), Error> {
+        self.b.read(|view| {
+            let p = c.principal(view)?;
+            let (agent, generation) = p.sidecar().map(|(a, g)| (a.clone(), g)).ok_or_else(|| Error::NotAllowed("not a sidecar".into()))?;
+            let a = self.row(view, &agent)?;
+            authorize(&p, action, &Target::agent(reference(&a)))?;
+            Ok::<_, Error>((agent, generation))
+        })
     }
 
     fn restarted(&self, unit: &mut B::Unit<'_>, a: &Agent) -> Result<(), Error> {

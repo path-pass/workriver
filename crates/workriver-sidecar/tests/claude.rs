@@ -56,6 +56,7 @@ struct Lines {
 fn rig(l: Launch) -> Lines {
     let dir = tempfile::tempdir().unwrap();
     let mut r = Rig::adapted(&dir.path().join("output.sqlite"), l.clone(), Box::new(Claude::new(&l)));
+    r.records = true;
     r.step(Input::Connected);
     r.give(vec![]);
     r.frame(FromDaemon::Events { after: 0 });

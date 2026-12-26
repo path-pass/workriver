@@ -663,7 +663,7 @@ impl Drop for Daemon {
 
 fn conn_of(e: &Event) -> Option<Conn> {
     match e {
-        Event::Connected { conn, .. } | Event::Frame { conn, .. } => Some(*conn),
+        Event::Connected { conn, .. } | Event::OtherProtocol { conn, .. } | Event::Frame { conn, .. } => Some(*conn),
         Event::Disconnected { .. }
         | Event::LinkLost { .. } | Event::LinkOpened { .. }
         | Event::ChildExited { .. }
