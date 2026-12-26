@@ -5330,17 +5330,46 @@ fn a_deliverys_files_are_each_named_once_and_have_a_posts_limits() {
         assert_eq!(write_with_files(s.port, &fx.worker, &task, write, &json, &many).code(), "http.too_many_files", "{write}");
         assert_eq!(write_with_files(s.port, &fx.worker, &task, write, &json, &[(&long, b"x")]).code(), "http.name_too_long", "{write}");
     }
+    // Known bad before any is stored: an implementation has no findings and names no commit.
+    for json in [json!({"note": "n", "findings": [{"level": "p1", "text": "t", "files": [0]}]}), json!({"note": " ", "files": [0]}), json!({"note": "n", "files": [0], "reviewed_sha": sha("a")})] {
+        assert_eq!(deliver(json.clone(), &[("a.txt", b"a")]).status, 422, "{json}");
+    }
+    assert_eq!(write_with_files(s.port, &fx.worker, &task, "evidence", &json!({"command": "c", "result": " "}), &[("a.txt", b"a")]).status, 422);
     assert_eq!(files_on_disk(&fx), BTreeSet::new(), "nothing stored of a refused one");
-    // An implementation has no findings: refused in its unit, and no row is left.
-    assert_eq!(deliver(json!({"note": "n", "findings": [{"level": "p1", "text": "t", "files": [0]}]}), &[("a.txt", b"a")]).status, 422);
     let rows = || store(&fx).query_row("SELECT count(*) FROM attachment", [], |r| r.get::<_, i64>(0)).unwrap();
     assert_eq!(rows(), 0);
     // More than every other route's 1 MiB.
     let big = vec![b'x'; 2 << 20];
     let _ = ok(write_with_files(s.port, &fx.worker, &task, "evidence", &json!({"command": "c", "result": "r"}), &[("big.log", &big)]));
     let _ = ok(deliver(json!({"note": "n", "files": [0]}), &[("big.log", &big)]));
-    // Beside the bytes of the refused one, which the next start removes (nothing names them).
-    assert_eq!((rows(), files_on_disk(&fx).len()), (2, 1 + 1), "two rows, one file");
+    assert_eq!((rows(), files_on_disk(&fx).len()), (2, 1), "two rows, one file");
+    // Delivered: not again, and no byte of it; a check still may be added.
+    let again = deliver(json!({"note": "n", "files": [0]}), &[("again.txt", b"again")]);
+    assert!(again.status == 422 && again.body.contains("not doing"), "{}", again.body);
+    assert_eq!(files_on_disk(&fx).len(), 1);
+}
+
+/// What is refused for the state its task or team is in already leaves no byte: a dropped task
+/// (its agent stays on it) and a team that works no more.
+#[test]
+fn files_for_a_dropped_task_or_a_stopped_team_are_not_stored() {
+    let (fx, s, user, task) = served_with_work();
+    let file: &[(&str, &[u8])] = &[("late.txt", b"late")];
+    let check = json!({"command": "c", "result": "r"});
+    let note = json!({"note": "n", "files": [0]});
+    let refused = |write: &str, json: &Value, why: &str| {
+        let r = write_with_files(s.port, &fx.worker, &task, write, json, file);
+        assert!(r.status == 422 && r.body.contains(why), "{write}: {}", r.body);
+        assert_eq!(files_on_disk(&fx), BTreeSet::new(), "{write}: {why}");
+    };
+    let state = |sql: &str, id: &str| assert_eq!(store(&fx).execute(sql, [id]).unwrap(), 1);
+    state("UPDATE team SET state = 'stopped' WHERE intent_id = ?1", fx.team.intent.as_str());
+    refused("deliver", &note, "not working");
+    state("UPDATE team SET state = 'working' WHERE intent_id = ?1", fx.team.intent.as_str());
+    let _ = ok(post(s.port, &format!("/api/tasks/{task}/drop"), &fx.teamlead, &json!({})));
+    assert!(ok(get(s.port, &format!("/api/tasks/{task}"), &user))["task"]["agent"].is_string());
+    refused("deliver", &note, "not doing");
+    refused("evidence", &check, "is dropped");
 }
 
 /// A gate's answer has a post's budget and its limits on files, for a caller its token names.

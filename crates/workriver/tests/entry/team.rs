@@ -63,6 +63,13 @@ fn task_files() {
     lead(&["task","start",&other],0);
     lead(&["task","evidence",&other,"--command","npm test","--result","all","--passed","--attach",&big],0);
     assert_eq!(ok(get(s.port,&format!("/api/tasks/{other}"),&user))["task"]["evidence"][0]["files"][0]["size"],2 << 20);
+    // So have its texts: each fits a request of 1 MiB, the two together do not.
+    let (note,finding) = (file("note.md"),file("finding.md"));
+    std::fs::write(&note,"n".repeat(600 << 10)).unwrap();
+    std::fs::write(&finding,format!("P1 {}","f".repeat(600 << 10))).unwrap();
+    lead(&["task","deliver",&other,"--file",&note,"--finding-file",&finding,"--finding-attach",&format!("1={odd}")],0);
+    let row = ok(get(s.port,&format!("/api/tasks/{other}"),&user))["task"].take();
+    assert_eq!((row["findings"][0]["text"].as_str().unwrap().len(),names(&row["findings"][0]["files"])),(600 << 10,vec!["it's odd.txt".to_owned()]));
 }
 
 #[test]
@@ -212,6 +219,9 @@ fn task_input() {
     // Just over the limit only after JSON escaping.
     std::fs::write(&path,vec![b'"';1<<19]).unwrap();
     assert_eq!(run(&mut cli(&args),2),"a body holds at most 1048576 bytes\n");
+    // A write that may carry files has a post's budget for all of it.
+    std::fs::write(&path,vec![b'"';16 << 20]).unwrap();
+    assert_eq!(run(&mut cli(&["task","deliver",t,"--file",path.to_str().unwrap()]),2),"the whole post must fit in 32 MiB\n");
     for args in [&["task","note",t][..], &["task","note",t,"--file","-","--text","hi"],
         &["task","show","short"], &["task","list",t,"--state","other"]] {
         assert_ne!(run(&mut cli(args),2),MISSING);

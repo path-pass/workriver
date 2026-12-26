@@ -119,8 +119,9 @@ impl Command {
             }
             Self::Deliver { task, body, reviewed, finding, finding_file, mut attach, finding_attach } => {
                 body.check_stdin(&finding_file)?;
+                let route = format!("/api/tasks/{task}/deliver");
                 let mut findings = Vec::new();
-                for raw in finding.into_iter().map(Ok).chain(finding_file.iter().map(|f| read(f))) {
+                for raw in finding.into_iter().map(Ok).chain(finding_file.iter().map(|f| read_for(&route,f))) {
                     let raw = raw?;
                     let (level,text) = raw.trim_start().split_once(char::is_whitespace).unwrap_or_default();
                     if !matches!(level,"P1"|"P2"|"P3") || text.trim().is_empty() {
@@ -128,7 +129,7 @@ impl Command {
                     }
                     findings.push(json!({"level":level.to_ascii_lowercase(),"text":text.trim_start()}));
                 }
-                let mut request = json!({"note":body.read()?,"reviewed_sha":reviewed});
+                let mut request = json!({"note":body.read_to(&route)?,"reviewed_sha":reviewed});
                 if !attach.is_empty() { request["files"] = json!((0..attach.len()).collect::<Vec<_>>()); }
                 // The files after the note's, each named by its finding.
                 for (n,path) in finding_attach {
@@ -142,7 +143,7 @@ impl Command {
                     attach.push(path);
                 }
                 request["findings"] = json!(findings);
-                let ids = post_with(&format!("/api/tasks/{task}/deliver"),request,&attach)?;
+                let ids = post_with(&route,request,&attach)?;
                 let ids: Vec<_> = ids.as_array().ok_or_else(client::failed)?.iter().map(string).collect::<Result<_,_>>()?;
                 let mut line = format!("task {task} delivered");
                 if !ids.is_empty() { line += &format!("; findings {}",ids.join(" ")); }

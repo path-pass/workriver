@@ -308,7 +308,9 @@ words must say it, and the guides do ("an agent cannot open a file; say in words
 **As built (step 7)**: the three owners `message`, `evidence` and `finding`; `note` comes with the
 additions (step 8), and so do `task note --attach` and `finding note`. Until a finding has an entry
 of its own (2.9) its file is given as `--finding-attach N=PATH`. Every file sent with evidence is
-the evidence's, so its JSON names none.
+the evidence's, so its JSON names none. What the write asks (the right, the states, the texts) is
+one function, asked before the bytes are stored and again in the write. The budget is the route's,
+for its texts and files together, with files or without, in the command line as in the service.
 
 ### 2.7 Where it differs from the present panel, and why
 

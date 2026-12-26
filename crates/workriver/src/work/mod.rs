@@ -979,13 +979,18 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
-            let task = found("task", id, self.b.task(O, view, id)?)?;
-            let intent = self.intent(view, &task.intent)?;
-            let row = authorize(&p, action, &target(view, &intent, &task)?)?;
-            require_on_machine(&p, intent.target_machine()?, row)?;
+            let (row, intent, task) = self.allowed(view, &p, id, action, &target)?;
             let by = acting(&p)?;
             f(unit, by, row, intent, task)
         })
+    }
+
+    fn allowed(&self, view: &B::View<'_>, p: &Principal<'_>, id: &TaskId, action: Action, target: impl Fn(&B::View<'_>, &Intent, &Task) -> Result<Target, Error>) -> Result<(&'static Row, Intent, Task), Error> {
+        let task = found("task", id, self.b.task(O, view, id)?)?;
+        let intent = self.intent(view, &task.intent)?;
+        let row = authorize(p, action, &target(view, &intent, &task)?)?;
+        require_on_machine(p, intent.target_machine()?, row)?;
+        Ok((row, intent, task))
     }
 
     fn plain(_: &B::View<'_>, intent: &Intent, task: &Task) -> Result<Target, Error> {
@@ -1119,6 +1124,50 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         self.deliver_with(c, id, d, &DeliveryFiles::default())
     }
 
+    /// What T9 asks of the team, the task and the delivery itself.
+    fn deliverable(&self, view: &B::View<'_>, row: &Row, intent: &Intent, task: &Task, d: &Delivery) -> Result<(), Error> {
+        self.working(view, row, intent)?;
+        if task.state != TaskState::Doing {
+            return Err(Error::Invalid(format!("{row}: task {} is {:?}, not doing", task.no, task.state).into()));
+        }
+        nonempty("the delivery note", &d.note)?;
+        if !d.findings.is_empty() && !task.kind.finds() {
+            return Err(Error::Invalid(format!("{row}: findings belong to a review or tests task; record a review task and deliver them there").into()));
+        }
+        if task.kind == Kind::Review {
+            require_commit("the reviewed commit", d.reviewed_sha.as_deref().unwrap_or(""))?;
+        } else if let Some(sha) = &d.reviewed_sha {
+            if task.kind != Kind::Tests {
+                return Err(Error::Invalid(format!("{row}: only a review or tests task names a commit it looked at").into()));
+            }
+            require_commit("the commit the tests ran on", sha)?;
+        }
+        for f in &d.findings {
+            nonempty("a finding's text", &f.text)?;
+        }
+        Ok(())
+    }
+
+    /// Whether `c` may make this delivery with files now, by everything its write asks again:
+    /// asked alone before a route stores any, so that a refusal known by then leaves no byte.
+    pub fn may_deliver(&self, view: &B::View<'_>, c: &Caller<'_, B>, id: &TaskId, d: &Delivery) -> Result<(), Error> {
+        let (row, intent, task) = self.may_write_files(view, c, id, Action::TaskDeliver)?;
+        self.deliverable(view, row, &intent, &task, d)
+    }
+
+    /// [`Work::may_deliver`] for evidence.
+    pub fn may_add_evidence(&self, view: &B::View<'_>, c: &Caller<'_, B>, id: &TaskId, command: &str, result: &str) -> Result<(), Error> {
+        let (row, _, task) = self.may_write_files(view, c, id, Action::TaskAnnotate)?;
+        provable(row, &task, command, result)
+    }
+
+    fn may_write_files(&self, view: &B::View<'_>, c: &Caller<'_, B>, id: &TaskId, action: Action) -> Result<(&'static Row, Intent, Task), Error> {
+        let p = c.principal(view)?;
+        let (row, intent, task) = self.allowed(view, &p, id, action, Self::plain)?;
+        may_attach(&p, &intent, &task)?;
+        Ok((row, intent, task))
+    }
+
     /// [`Work::deliver`] with files (T20), each written with the record it belongs to: the
     /// note's with its message, a finding's with the finding.
     pub fn deliver_with(&self, c: &Caller<'_, B>, id: &TaskId, d: &Delivery, files: &DeliveryFiles) -> Result<Vec<FindingId>, Error>
@@ -1130,25 +1179,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if !files.note.is_empty() || files.findings.iter().any(|f| !f.is_empty()) {
                 may_attach(&c.principal(view)?, &intent, &task)?;
             }
-            self.working(view, row, &intent)?;
-            if task.state != TaskState::Doing {
-                return Err(Error::Invalid(format!("{row}: task {} is {:?}, not doing", task.no, task.state).into()));
-            }
-            nonempty("the delivery note", &d.note)?;
-            if !d.findings.is_empty() && !task.kind.finds() {
-                return Err(Error::Invalid(format!("{row}: findings belong to a review or tests task; record a review task and deliver them there").into()));
-            }
-            if task.kind == Kind::Review {
-                require_commit("the reviewed commit", d.reviewed_sha.as_deref().unwrap_or(""))?;
-            } else if let Some(sha) = &d.reviewed_sha {
-                if task.kind != Kind::Tests {
-                    return Err(Error::Invalid(format!("{row}: only a review or tests task names a commit it looked at").into()));
-                }
-                require_commit("the commit the tests ran on", sha)?;
-            }
-            for f in &d.findings {
-                nonempty("a finding's text", &f.text)?;
-            }
+            self.deliverable(view, row, &intent, &task, d)?;
             let agent = task.agent.clone().ok_or_else(|| broken(format!("task {id} is doing with no agent")))?;
             let a = self.others.agent(view, &agent)?.ok_or_else(|| broken(format!("the agent {agent} of task {id} is not here")))?;
             let place = thread(&intent, &task);
@@ -1194,12 +1225,10 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         B: FilesStore,
     {
         self.task_unit(c, id, Action::TaskAnnotate, Self::plain, |unit, by, row, intent, task| {
-            annotatable(row, &task)?;
+            provable(row, &task, command, result)?;
             if !files.is_empty() {
                 may_attach(&c.principal(B::view(unit))?, &intent, &task)?;
             }
-            nonempty("the command", command)?;
-            nonempty("the result", result)?;
             let by = by.agent.ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
             let evidence = Evidence { id: EvidenceId::new(), task: id.clone(), by, command: command.to_string(), result: result.to_string(), outcome };
             self.b.insert_evidence(O, unit, &evidence)?;
@@ -1575,6 +1604,13 @@ fn annotatable(row: &Row, task: &Task) -> Result<(), Error> {
         return Err(Error::Invalid(format!("{row}: task {} is dropped", task.no).into()));
     }
     Ok(())
+}
+
+/// What T10 asks of the task and the evidence itself.
+fn provable(row: &Row, task: &Task, command: &str, result: &str) -> Result<(), Error> {
+    annotatable(row, task)?;
+    nonempty("the command", command)?;
+    nonempty("the result", result)
 }
 
 // --- reads (R4-R8) ---
@@ -2056,17 +2092,6 @@ fn readable<B: WorkStore>(b: &B, view: &B::View<'_>, p: &Principal<'_>, id: &Tas
 fn may_attach(p: &Principal<'_>, intent: &Intent, task: &Task) -> Result<(), Error> {
     authorize(p, Action::AttachmentAdd, &Target::place(&intent.project, thread(intent, task)))?;
     Ok(())
-}
-
-/// Whether `c` may do `action` (T9, T10) on the task with files, asked alone before a route
-/// stores any: whoever may not leaves no byte here. The write asks it again in its unit.
-pub fn may_write_files<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &TaskId, action: Action) -> Result<(), Error> {
-    let p = c.principal(view)?;
-    let task = found("task", id, b.task(O, view, id)?)?;
-    let intent = found("intent", &task.intent, b.intent(O, view, &task.intent)?)?;
-    let row = authorize(&p, action, &task_target(&intent, &task))?;
-    require_on_machine(&p, intent.target_machine()?, row)?;
-    may_attach(&p, &intent, &task)
 }
 
 /// R16 for a file of a record of `work`: its owner by the owner's own read (R7; R8 for a blind

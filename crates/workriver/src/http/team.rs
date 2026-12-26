@@ -16,15 +16,14 @@ use workriver_unit::Backend;
 
 use super::Entry;
 use super::answer::{Answer, Called, Receipt, Refusal, Written, blocking, receipt};
-use super::chat::{Sent, sent, stored};
+use super::chat::{sent, stored};
 use super::projects::body;
 use super::wire::agents::Agent;
 use super::wire::merges::MergeRequest;
 use super::wire::work::{Finding, Line, TaskDetail, Team};
 use super::wire::{id, word};
-use crate::access::{Action, Error};
+use crate::access::Error;
 use crate::agents::CloseAccepted;
-use crate::files::Posted;
 use crate::ids::{AgentId, EvidenceId, FindingId, IntentId, LineId, MergeRequestId, NoteId, RepositoryId, TaskId};
 use crate::merges::{self, Way};
 use crate::views;
@@ -509,14 +508,6 @@ pub(super) struct DeliverIn {
     reviewed_sha: Option<String>,
 }
 
-/// The files of a write on `task`, stored once the caller may write them (`action`: T9, T10).
-fn stored_for(e: &Entry, called: &Called, task: &TaskId, action: Action, sent: &Sent) -> Result<Vec<Posted>, Refusal> {
-    if !sent.is_empty() {
-        e.parts.b.read(|v| work::may_write_files(e.parts.b, v, &called.caller, task, action))?;
-    }
-    Ok(stored(e, sent)?)
-}
-
 /// T9 `task deliver`, as JSON or with files (`chat::sent`).
 async fn deliver(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, request: Request) -> Answer<Receipt<TaskNow>> {
     let id = task_id(&id)?;
@@ -530,7 +521,10 @@ async fn deliver(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Str
     let findings = x.findings.into_iter().map(|f| Ok(NewFinding { level: one_of(&f.level, &[Level::P1, Level::P2, Level::P3], "finding level")?, text: f.text })).collect::<Result<_, Refusal>>()?;
     let d = Delivery { note: x.note, findings, reviewed_sha: x.reviewed_sha };
     blocking(move || {
-        let all = stored_for(&e, &called, &id, Action::TaskDeliver, &sent)?;
+        if !sent.is_empty() {
+            e.parts.b.read(|v| e.parts.work.may_deliver(v, &called.caller, &id, &d))?;
+        }
+        let all = stored(&e, &sent)?;
         let of = |places: &[usize]| places.iter().map(|&n| all[n].clone()).collect();
         let files = DeliveryFiles { note: of(&x.files), findings: of_findings.iter().map(|f| of(f)).collect() };
         let found = e.parts.work.deliver_with(&called.caller, &id, &d, &files)?;
@@ -553,7 +547,10 @@ async fn add_evidence(State(e): State<Arc<Entry>>, called: Called, Path(id): Pat
     let id = task_id(&id)?;
     let (x, sent) = sent::<EvidenceIn>(request, "evidence").await?;
     blocking(move || {
-        let files = stored_for(&e, &called, &id, Action::TaskAnnotate, &sent)?;
+        if !sent.is_empty() {
+            e.parts.b.read(|v| e.parts.work.may_add_evidence(v, &called.caller, &id, &x.command, &x.result))?;
+        }
+        let files = stored(&e, &sent)?;
         let made = e.parts.work.add_evidence_with(&called.caller, &id, &x.command, &x.result, x.outcome, &files)?;
         task_now(&e, &called, &id, TaskMore { evidence_made: Some(made), ..TaskMore::default() })
     })

@@ -222,7 +222,7 @@ are exercised at the client until the first write command in slice 3.
 | An answer over the client's limit | `the answer is larger than 5 MiB: read it in parts` | 5 |
 | A text file the caller cannot read | `cannot read PATH: ERROR` | 2 |
 | A team command over its route’s body budget, measured as encoded | `a body holds at most 1048576 bytes` | 2 |
-| A post over the request budget, measured as encoded | `the whole post must fit in 32 MiB` | 2 |
+| A post, a delivery or evidence, with files or without, over the request budget, its texts and files together, measured as encoded | `the whole post must fit in 32 MiB` | 2 |
 | A local error writing the answer, except a broken pipe | `cannot write to standard output: ERROR` with the operating system's reason | 5 |
 | A write whose exchange failed after connection, even if the machine may have saved it | `result unknown. Check workriver kept before sending another command.` | 5 |
 
@@ -293,7 +293,7 @@ As built today (`workriver-sidecar/src/host/harness.rs`, `environment`), and L3 
   headers of the parts and the delimiters. A local error sends nothing.
   The machine keeps the names, media type and body together for replay.
   A decision releases the body. The data service stores bytes before
-  the write (of a delivery and of evidence only once the caller may write them). A refusal gives no record or right to read the files.
+  the write (of a delivery and of evidence only once everything the write asks is so: the caller's right, the task's and the team's state, the texts). A refusal gives no record or right to read the files.
 - For Codex the five values are set through the thread's shell environment policy
   ([sidecar.md](sidecar.md) 5.1). A shell start-up file that replaces `PATH` or one of
   the names wins over it, and that agent's first command fails: a stated limit until the

@@ -114,6 +114,37 @@ fn delivery_returns_one_set_of_findings() {
           &[result[0].as_str().unwrap(), t.lead.id.as_str()]);
 }
 
+/// Two copies of one delivery with a file: the one that comes to its checks after the other was
+/// written is refused there ("not doing"), and answers what was written all the same.
+#[test]
+fn a_late_copy_of_a_delivery_with_a_file_answers_the_first() {
+    let r = Rig::new();
+    let w = &r.w;
+    let t = w.team("copies");
+    let task = w.task(&t, work::Kind::Implement, None);
+    w.work().start_task(&t.tl, &task).unwrap();
+    let h = r.command(&t.lead.id, &format!("/api/tasks/{task}/deliver"));
+    let media = "multipart/form-data; boundary=B";
+    let body = "--B\r\nContent-Disposition: form-data; name=\"deliver\"\r\n\r\n{\"note\":\"made\",\"files\":[0]}\r\n--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\r\nabc\r\n--B--\r\n";
+    let (ready, reached) = mpsc::channel();
+    let (resume, wait) = mpsc::channel();
+    let wait = Mutex::new(wait);
+    let first = std::sync::atomic::AtomicBool::new(true);
+    r.server.gates.command_test.set(Box::new(move |_, stage, _| {
+        if stage == "ready" && first.swap(false, Relaxed) {
+            ready.send(()).unwrap();
+            wait.lock().unwrap().recv().unwrap();
+        }
+    })).ok().unwrap();
+    let held = r.begin_as(&h, media, body);
+    reached.recv().unwrap();
+    let second = Rig::answer(r.begin_as(&h, media, body), &h, 200);
+    assert_eq!(second["recorded"], json!([]));
+    resume.send(()).unwrap();
+    assert_eq!(Rig::answer(held, &h, 200), second);
+    r.one("SELECT count(*) FROM attachment", &[]);
+}
+
 #[test]
 fn close_answers_for_that_start_before_execution() {
     let r = Rig::new();

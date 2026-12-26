@@ -52,7 +52,7 @@ fn recipient(s: &str) -> Result<String,&'static str> {
     }
 }
 
-fn too_large() -> client::Failure {
+pub(super) fn too_large() -> client::Failure {
     (2,format!("the whole post must fit in {} MiB", POST_BUDGET.0 >> 20))
 }
 
