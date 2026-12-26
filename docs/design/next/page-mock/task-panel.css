@@ -49,3 +49,32 @@
 .notices i::after { content: ""; position: absolute; left: 2px; top: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--surface); }
 body:not(:has(.screen:target)) #s-implement { display: block; }
 .nm .kd { font-family: system-ui, "PingFang SC", sans-serif; font-weight: 400; opacity: .8; }
+/* a gate's answer, as the present version's form; the same in "needs you" */
+.gform { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; font-size: 12px; }
+.tog { display: flex; gap: 8px; } .tog > span { padding: 4px 12px; border: 1px solid var(--line-2); border-radius: 6px; font-weight: 600; }
+.tog .ok { background: var(--add-row); color: var(--add); border-color: var(--add); } .tog .no { background: var(--del-row); color: var(--del); border-color: var(--del); }
+.gform .note { min-height: 48px; padding: 6px 8px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--surface); color: var(--ink-2); }
+.gform .note.has { color: var(--ink); }
+.gbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } .gbar .q { margin-left: 8px; }
+.thumb { position: relative; display: inline-flex; margin-top: 4px; }
+.thumb i { width: 56px; height: 56px; border-radius: 6px; border: 1px solid var(--line-2); background: linear-gradient(var(--hold) 0 14px, var(--sunken) 14px 20px, var(--surface) 20px); }
+.thumb .xx { position: absolute; top: -6px; right: -6px; display: inline-flex; padding: 2px; border-radius: 8px; background: var(--ink); color: var(--canvas); } .tp .thumb .xx svg { width: 12px; height: 12px; }
+.ctx { display: inline-flex; gap: 3px; align-items: center; height: 20px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--sunken); color: var(--ink-2); font: 500 11px/1 var(--mono); } .tp .ctx svg.ic { width: 12px; height: 12px; }
+.opts { display: flex; flex-direction: column; gap: 6px; font-size: 13px; } .opt { display: flex; gap: 8px; align-items: center; } .opt .q { font-size: 12px; }
+.opt i { flex: none; box-sizing: border-box; width: 16px; height: 16px; border: 1px solid var(--line-2); border-radius: 50%; } .opt.on i { border: 5px solid var(--you); }
+.ngh { margin: 10px 14px 6px; font-size: 12px; }
+.ngate { margin: 0 14px 10px; padding: 8px 10px 4px; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; } .ngate .gform { margin-top: 6px; }
+/* icons as the built page draws them (lucide): one size; the chevron of a row that folds has a column of its own */
+.tp svg.ic { width: 14px; height: 14px; flex: none; vertical-align: -2px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.fr .fchev { flex: none; align-self: center; width: 14px; height: 14px; color: var(--ink-2); } .fr .fchev svg { display: block; }
+.fr .no, .causel .no { font: 600 12px var(--mono); flex: none; } .fr .tx { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .fr.open .tx { white-space: normal; }
+.fr .sta { display: flex; gap: 4px; align-items: center; } .fr.rej .tx { text-decoration: line-through; color: var(--ink-2); } .fr.quiet .tx { color: var(--ink-2); }
+.tp .fd { padding-left: 20px; } .evs { margin-top: 10px; } .ev { align-items: center; } .causel { align-items: center; }
+.tp .fr { align-items: flex-start; line-height: 22px; } .fr .no, .fr .sta { line-height: 22px; } .tp .fr .fchev { align-self: flex-start; margin-top: 4px; }
+.fr .sta { min-height: 22px; } .fr .sta .tchip { line-height: 18px; }
+.okm { color: var(--water); } .nom { color: var(--del); } .okm svg, .nom svg { display: block; }
+.tpf { display: flex; gap: 6px; align-items: center; justify-content: flex-end; padding: 8px 14px; border-top: 1px solid var(--line); font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.dropd { padding: 8px 14px; border-bottom: 1px solid var(--line); font-size: 13px; } .dropd p { margin: 0; } .dropd .q { font-size: 12px; }
+.fr .sta .mark { flex: none; }
+.tpanel .tph.you { background: var(--you-bg); color: var(--you-ink); } .tpanel .tph.you .acts { color: var(--you-ink); }
+.dnode.drop { opacity: .6; border-style: dashed; } .dnode.drop .tt { text-decoration: line-through; }
