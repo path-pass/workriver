@@ -17,7 +17,9 @@ export default defineConfig({
   timeout: 10 * 60_000,
   expect: { timeout: 0 },
   reporter: [['list', { printSteps: true }]],
-  use: { headless: true, trace: 'off', screenshot: 'only-on-failure' },
+  // As the page's tests: one more run in CI, named flaky when it passes (playwright.config.ts).
+  retries: process.env.CI ? 1 : 0,
+  use: { headless: true, trace: process.env.CI ? 'on-first-retry' : 'off', screenshot: 'only-on-failure' },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'], ...page } },
     { name: 'webkit', use: { ...devices['Desktop Safari'], ...page } },

@@ -36,6 +36,9 @@ LIMIT = 4
 # The broker's connection bound and read timeout, shortened here (module constants).
 TIMEOUT = 2
 ORG = "org-mark-6a7b"
+# For the stand-in upstream alone: HTTPServer asks the resolver for the name of its address as it
+# binds, and uses it for nothing here (35 s on GitHub's macOS). The broker itself must not ask.
+socket.getfqdn = lambda name="": name
 
 
 def fail(why):
@@ -131,7 +134,14 @@ def free_port():
 # connections' slots are watched: how many are held is written to a file of the test's own
 # (SLOTS), so the test waits on what the broker holds, not on a fixed time.
 BROKER = """
-import os, ssl, sys, threading
+import os, socket, ssl, sys, threading
+
+def looked_up(*_):
+    raise RuntimeError("the broker looked up the name of an address")
+
+# The broker binds as on the machine, and must ask no resolver: a slow one would keep it from
+# listening for longer than run.sh waits.
+socket.gethostbyaddr = looked_up
 sys.path.insert(0, sys.argv[1])
 import broker
 
@@ -176,6 +186,16 @@ def start_broker(d, up_port, port, key, log_path):
     return p
 
 
+class Whole(http.client.HTTPConnection):
+    """Sends a request's head and body in one write. The broker refuses some before it has read the
+    body and closes; a body written after that, by a slow machine, would meet a closed connection."""
+
+    whole = b""
+
+    def send(self, data):
+        self.whole += data
+
+
 def ask(port, method, path, body=None, headers=None, raw=None):
     """One request to the broker; (status, headers, body)."""
     if raw is not None:
@@ -190,8 +210,10 @@ def ask(port, method, path, body=None, headers=None, raw=None):
         s.close()
         head, _, rest = got.partition(b"\r\n\r\n")
         return int(head.split()[1]), head.decode("latin-1"), rest
-    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    c = Whole("127.0.0.1", port, timeout=10)
+    c.connect()
     c.request(method, path, body=body, headers=headers or {})
+    c.sock.sendall(c.whole)
     r = c.getresponse()
     out = (r.status, dict((k.lower(), v) for k, v in r.getheaders()), r.read())
     c.close()
@@ -354,7 +376,8 @@ def run(port, up, d):
     for _ in range(8):
         idle.append(socket.create_connection(("127.0.0.1", port), timeout=10))
     held_slots(d, 8)
-    status, _, body = ask(port, "POST", "/v1/messages", messages(), {"content-type": "application/json"})
+    # Refused before anything is read, so nothing is sent.
+    status, _, body = ask(port, "", "", raw=b"")
     if status != 503 or b"Refused by the accept broker: busy" not in body:
         fail("past the connections' bound: %d %r" % (status, body))
     for c in idle:

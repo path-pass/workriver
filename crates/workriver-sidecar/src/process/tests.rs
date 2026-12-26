@@ -2467,6 +2467,129 @@ fn a_late_look_gives_term_and_kill_in_turn_the_leader_first() {
     assert_eq!(order, [(HARNESS, term), (HARNESS, kill), (MEMBER, term), (MEMBER, kill), (MEMBER + 1, term), (MEMBER + 1, kill), (MEMBER + 2, term), (MEMBER + 2, kill)]);
 }
 
+// ---- a close on a slow table (sidecar.md 6.1.1), on a clock of the test's own -------------
+
+/// The harness's child in a session of its own, that child's child, and the one the harness
+/// forks after the snapshot.
+const CHILD: u32 = 250;
+const GRANDCHILD: u32 = 251;
+const LATE: u32 = 260;
+/// Processes of this account that nothing ties, below and above ours in the listing.
+const UNRELATED: [std::ops::Range<u32>; 2] = [110..190, 400..480];
+
+/// [`world`] on the whole table with the harness, its child and that one's child, each ended by
+/// KILL alone, and [`UNRELATED`]. [`LATE`] is forked as the harness's TERM is sent: after the
+/// snapshot and before the TERM's listing, whatever the machine's speed.
+fn slow_table() -> Scripted {
+    let t = world();
+    t.whole();
+    t.remove(201);
+    for pid in UNRELATED.into_iter().flatten() {
+        t.add(pid, 1, pid, pid, 40, Some(&[("HOME", "/h")]));
+    }
+    t.add(CHILD, HARNESS, CHILD, CHILD, 50, Some(&[("HOME", "/h")]));
+    t.add(GRANDCHILD, CHILD, CHILD, CHILD, 51, Some(&[("HOME", "/h")]));
+    t.add(LATE, HARNESS, LATE, LATE, 60, Some(&[("HOME", "/h")]));
+    for pid in [HARNESS, CHILD, GRANDCHILD, LATE] {
+        t.edit(pid, |p| p.dies_at = Some(libc::SIGKILL));
+    }
+    let mut late = None;
+    t.edit(LATE, |p| late = Some(p.clone()));
+    t.remove(LATE);
+    t.at(&format!("child {HARNESS}"), Box::new(move |procs, _| procs.extend(late.take().map(|p| (LATE, p)))));
+    t
+}
+
+/// The end of a close as its host runs it, a look at a time ([`Ending`] is told the time of each
+/// look): the harness, its child and its child's child have a moment's signal before that
+/// moment's listing; the one forked late has it as soon as the listing shows it, before any
+/// process that nothing ties is read, so however long those take keeps no signal; each has
+/// TERM once and KILL once, at their times and no earlier; all four are `ended`.
+///
+/// The end begins an hour ahead of the machine's clock, so the bounds it sets are never reached
+/// by a stall of the machine: only the test moves its time.
+#[test]
+fn a_slow_table_does_not_keep_the_signals_from_what_the_close_holds() {
+    use crate::host::ending::{CLOSE_KILL, CLOSE_TERM, Ending};
+    let t = slow_table();
+    let (mut set, _child) = closing(&t);
+    let start = Instant::now() + Duration::from_secs(3600);
+    let mut end = Ending::new(start, CLOSE_TERM);
+    let (soon, term, kill) = (Duration::from_millis(1), libc::SIGTERM, libc::SIGKILL);
+    for (at, due, left) in [
+        (start, vec![], true),
+        (start + CLOSE_TERM - soon, vec![], true),
+        (start + CLOSE_TERM, vec![term], true),
+        (start + CLOSE_TERM + CLOSE_KILL - soon, vec![], true),
+        (start + CLOSE_TERM + CLOSE_KILL, vec![kill], false),
+    ] {
+        let sigs = end.moment(at);
+        assert_eq!(sigs, due, "{:?} after the close", at - start);
+        assert_eq!(end.act(&mut set, &t, &sigs), !left, "{:?} after the close: all gone", at - start);
+        if left {
+            assert_eq!(end.finish(at, false, true), None);
+        }
+    }
+    end.leader_exited("killed".into());
+    assert!(end.finish(start + CLOSE_TERM + CLOSE_KILL, true, true).is_some());
+
+    let trace = t.trace();
+    let lists: Vec<usize> = trace.iter().enumerate().filter(|(_, c)| *c == "list").map(|(i, _)| i).collect();
+    assert_eq!(lists.len(), 3, "the snapshot's listing, the TERM's and the KILL's: {trace:?}");
+    let sent = |pid: u32| -> Vec<usize> {
+        let name = if pid == HARNESS { format!("child {pid}") } else { format!("signal {pid}") };
+        trace.iter().enumerate().filter(|(_, c)| **c == name).map(|(i, _)| i).collect()
+    };
+    let out = set.outcome(&t);
+    for pid in [HARNESS, CHILD, GRANDCHILD, LATE] {
+        assert_eq!(t.sends_to(pid), [term, kill], "{pid}: {trace:?}");
+        assert!(pids(&out.ended).contains(&pid), "{pid}: {out:?}");
+        assert!(sent(pid)[1] < lists[2], "{pid}'s KILL after the KILL's listing: {trace:?}");
+        assert_eq!(sent(pid)[0] < lists[1], pid != LATE, "{pid}'s TERM and the TERM's listing: {trace:?}");
+    }
+    let unrelated = |c: &String| c.split_once(' ').and_then(|(_, p)| p.parse().ok()).is_some_and(|p: u32| UNRELATED.iter().any(|r| r.contains(&p)));
+    let first = lists[1] + trace[lists[1]..].iter().position(unrelated).expect("the TERM's scan reads what nothing ties");
+    assert!(sent(LATE)[0] < first, "the late one's TERM after a process nothing ties: {trace:?}");
+}
+
+/// The close's deadline passes while the late one's KILL is sent, before any is seen gone: the
+/// end finishes at its deadline and not before, and says of none that it is `ended`, the late
+/// one too, though all are: it was not read, so it is `unverifiable`, the time having run out.
+/// On a machine so slow that the deadline passed earlier, the same holds of what it had found,
+/// and `incomplete` says that it did not look at the rest.
+#[test]
+fn a_deadline_that_passes_at_the_last_kill_claims_no_end() {
+    use crate::host::ending::{CLOSE_ALL, CLOSE_KILL, CLOSE_TERM, Ending};
+    use crate::host::tied::{Moment, look_for, snapshot};
+    let t = slow_table();
+    let by = Instant::now() + FAR;
+    let held = Some((ChildHold::new(HARNESS), Some(20)));
+    let lk = Look { by: Some(by), ..look_for(ME, Daemon::fixed(Ok(daemon_id())), M, held, Moment::Close { leader_lives: true }) };
+    let mut set = snapshot(&t, lk, None);
+    let start = Instant::now() + Duration::from_secs(3600);
+    let mut end = Ending::new(start, CLOSE_TERM);
+    for at in [start + CLOSE_TERM, start + CLOSE_TERM + CLOSE_KILL] {
+        let sigs = end.moment(at);
+        assert_eq!(sigs.len(), 1);
+        if sigs == [libc::SIGKILL] {
+            t.at(&format!("signal {LATE}"), Box::new(move |_, _| std::thread::sleep(by.saturating_duration_since(Instant::now()))));
+        }
+        end.act(&mut set, &t, &sigs);
+    }
+    std::thread::sleep(by.saturating_duration_since(Instant::now()));
+    assert_eq!(end.finish(start + CLOSE_ALL - Duration::from_millis(1), false, true), None, "before its deadline");
+    assert!(end.finish(start + CLOSE_ALL, false, true).is_some(), "at its deadline");
+    let out = set.outcome(&t);
+    assert_eq!((pids(&out.ended), pids(&out.alive)), (vec![], vec![]), "{out:?}");
+    assert!(out.unverifiable.iter().all(|p| p.why.is_some()), "{out:?}");
+    if t.sends_to(LATE) == [libc::SIGTERM, libc::SIGKILL] {
+        assert!(!t.alive(LATE));
+        assert!(out.unverifiable.iter().any(|p| p.pid == LATE && p.why.as_deref().is_some_and(|w| w.contains("time ran out"))), "{out:?}");
+    } else {
+        assert!(pids(&out.unverifiable).contains(&LATE) || !out.incomplete.is_empty(), "{out:?}");
+    }
+}
+
 /// A failed start's end (TERM due at once) whose snapshot took until half a look before its
 /// deadline (re-check P1-1): its first look is at the time after the snapshot, TERM and KILL
 /// both due there, and the leader has the two, in turn. The snapshot's boot waits for that

@@ -1791,12 +1791,11 @@ fn main() {
         ("t6_a_close_while_the_leader_is_held_ties_by_the_session_not_the_parent", t6_a_close_while_the_leader_is_held_ties_by_the_session_not_the_parent),
         ("t9_the_daemon_is_never_taken_and_another_directorys_is", t9_the_daemon_is_never_taken_and_another_directorys_is),
     ];
-    // libtest's own flags are accepted and ignored; any other argument filters by name.
-    let filters: Vec<&String> = args[1..].iter().filter(|a| !a.starts_with('-')).collect();
+    let chosen = workriver_sidecar::testing::chosen(&args[1..]);
     let mut failed = Vec::new();
     let mut ran = 0;
     for (name, test) in tests {
-        if !filters.is_empty() && !filters.iter().any(|f| name.contains(f.as_str())) {
+        if !chosen(name) {
             continue;
         }
         ran += 1;

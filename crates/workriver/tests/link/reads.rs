@@ -5,7 +5,7 @@ use workriver_unit::new_id;
 use serde_json::Value;
 
 pub(super) fn machine(c: &Case, id: &str) -> (tempfile::TempDir, Service) {
-    let root = tempfile::tempdir().unwrap();
+    let root = workriver_sidecar::testing::output_dir();
     let dir = root.path().join("machine");
     node::configure(&dir, &json!({
         "machine_id":id, "machine_name":"test", "socket":c.data.join("api.sock"), "page_port":0,
