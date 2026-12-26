@@ -37,7 +37,7 @@ export function Right({ address, conversation }: { address: Address; conversatio
   const message = 'message' in address ? address.message : undefined
   const pick = (r: RightChoice) => {
     if (address.kind === 'unknown' || address.kind === 'sign-in') return
-    // The conversation it had before: a picked task's thread, or the channel beside it.
+    // The conversation is as it was: the address keeps it beside this choice.
     if (r !== right) go({ ...address, right: r === 'needs' ? 'needs' : undefined })
   }
   return (
@@ -167,9 +167,9 @@ function Shown({ address, conversation, intentNo, open, message }: { address: Ad
   const talk: Talk = { agents, outboxes, open }
   const task = address.kind === 'intent' ? address.task : undefined
   // Back from a thread the middle keeps its task: only the right column changes.
-  const channel: Address = { ...address, thread: undefined, message: undefined, ...(task !== undefined && { right: 'channel' }) }
+  const channel: Address = { ...address, thread: undefined, message: undefined, ...(task !== undefined && { talk: 'channel' }) }
   const back: Back = { intent: intentNo, go: () => go(channel) }
-  if (task !== undefined && address.right !== 'channel' && conversation.intent !== undefined) return <TaskThread key={task} of={{ ...conversation, intent: conversation.intent }} task={task} at={message} back={back} talk={talk} />
+  if (task !== undefined && address.kind === 'intent' && address.talk === undefined && conversation.intent !== undefined) return <TaskThread key={task} of={{ ...conversation, intent: conversation.intent }} task={task} at={message} back={back} talk={talk} />
   if (address.thread !== undefined) return <Thread of={conversation} root={address.thread} at={message} back={back} talk={talk} />
   return (
     <RowContext.Provider value={{ openThread: root => go({ ...address, thread: root, message: undefined }) }}>

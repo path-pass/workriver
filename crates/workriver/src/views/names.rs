@@ -21,13 +21,14 @@ use crate::work;
 
 type View<'v> = <Sqlite as Backend>::View<'v>;
 
-/// What an id names, as the page draws it.
+/// What an id names, as the page draws it; an intent and a task with their project, which may
+/// be another than the text's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Named {
     /// `i14` and its title; `earlier` when a later attempt supersedes it (decision 81).
-    Intent { name: String, title: String, earlier: bool },
+    Intent { name: String, title: String, project: ProjectId, earlier: bool },
     /// `i14#5` and its title; `earlier` when its intent is an earlier attempt.
-    Task { name: String, title: String, intent: IntentId, earlier: bool },
+    Task { name: String, title: String, project: ProjectId, intent: IntentId, earlier: bool },
     /// An agent by its name.
     Agent { name: String },
     /// Nothing recorded, or nothing the reader may read: "不在这里".
@@ -83,11 +84,11 @@ pub fn of_texts<'t>(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, texts: 
     // Each kind's ids are the same texts: what one kind does not hold, the next is asked for.
     let tasks: Vec<TaskId> = found.iter().filter_map(|s| TaskId::parse(s).ok()).collect();
     for (t, i, earlier) in work::named_tasks(b, view, c, &tasks)? {
-        names.insert(t.id.to_string(), Named::Task { name: task_name(i.no, t.no), title: t.title, intent: i.id, earlier });
+        names.insert(t.id.to_string(), Named::Task { name: task_name(i.no, t.no), title: t.title, project: i.project, intent: i.id, earlier });
     }
     let intents: Vec<IntentId> = names.iter().filter(|(_, n)| **n == Named::NotHere).filter_map(|(s, _)| IntentId::parse(s).ok()).collect();
     for (i, earlier) in work::named_intents(b, view, c, &intents)? {
-        names.insert(i.id.to_string(), Named::Intent { name: intent_name(i.no), title: i.title, earlier });
+        names.insert(i.id.to_string(), Named::Intent { name: intent_name(i.no), title: i.title, project: i.project, earlier });
     }
     let agents: Vec<AgentId> = names.iter().filter(|(_, n)| **n == Named::NotHere).filter_map(|(s, _)| AgentId::parse(s).ok()).collect();
     for a in agents::named_agents(b, view, c, &agents)? {

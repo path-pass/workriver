@@ -11,7 +11,7 @@ import { Middle, intentView } from './Middle'
 import { Right, type Conversation } from './Right'
 import { SharedAgents, useAgentsRead } from '../chat/agents'
 import { needsOverAll, SharedProjects, useProjectsRead } from '../projects/shared'
-import { ShowConversation } from './showConversation'
+import { ShowConversation, ShowWork } from './showConversation'
 import { SharedNeeds, useNeedsRead } from '../attention/shared'
 import { useNeedsNews } from '../attention/news'
 import { go, useAddress } from './route'
@@ -151,7 +151,9 @@ export function App() {
         <SharedNeeds.Provider value={needs}>
           <SharedAgents.Provider value={conversation && { ...conversation, agents }}>
             <ShowConversation.Provider value={() => setFolds({ ...folds, right: false, part: 'conversation' })}>
-              <Columns width={width} folds={folds} setFolds={setFolds} left={left} middle={<Middle address={address} />} right={<Right address={address} conversation={conversation} />} needs={needsOverAll(projects)} />
+              <ShowWork.Provider value={() => setFolds({ ...folds, part: 'work' })}>
+                <Columns width={width} folds={folds} setFolds={setFolds} left={left} middle={<Middle address={address} />} right={<Right address={address} conversation={conversation} />} needs={needsOverAll(projects)} />
+              </ShowWork.Provider>
             </ShowConversation.Provider>
           </SharedAgents.Provider>
         </SharedNeeds.Provider>

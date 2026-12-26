@@ -96,7 +96,7 @@ column.
   (`intentView`: `view ?? (task ? 'flow' : kept)`). Page.md 3.3 says so already; today the
   kept view wins, and the panel would not be seen. The remembered view does not change.
 - **Leaving the thread keeps the panel**: "← i14 channel" and the conversation / needs-you
-  tabs change the right column only. The address gains `right=channel` (the task stays
+  tabs change the right column only. The address gains `talk=channel` (the task stays
   picked, the channel is on the right). Closing the panel (✕) unpicks the task and brings the
   channel back.
 - **Esc does one thing a press**, outside a field and with no dialog open: the thread, then
@@ -933,7 +933,7 @@ column". Section 2 of this file becomes **5.1a**.
 |---|---|
 | 1, "A click on a task" and "Cards" | The panel and the thread; no gate, delivery or finding among the cards |
 | 2, row `work/` | "the task's facts head its thread" becomes "the task's panel is under the flow, as the present page has it" |
-| 3.3 | `?task=`: the flow, the node picked, its panel and its thread; `right=channel` added |
+| 3.3 | `?task=`: the flow, the node picked, its panel and its thread; `talk=channel` added |
 | 3.4, a task's row | "its thread open" becomes "its panel and its thread open" |
 | 7.1, "A task's thread" | Section 3.1 of this file; the whole note by default moves to 5.1a; the root is not drawn in its own thread |
 | 7.1, the switch; 8.1's first paragraph | 3.4: the author is anyone but the user, no longer workriver alone; the folded line; a root stays when a reply of it is shown. "The record kind has no part in this choice" stands |
@@ -1077,7 +1077,7 @@ How sure: "carried" is counted for the panel's components (5.1) and read off the
 **What carrying does to the order: little.** One component draws all three kinds, so a review's findings could arrive with step 1; step 2 is small now and
 may be joined to it. They stay apart, so that the user can look at the smallest thing first. The gate's form cannot come before the route takes a note and files (step 3).
 
-1. The split, the address (`right=channel`, a task means flow), Esc, narrow width; head with the waiting request, Input, Output;
+1. The split, the address (`talk=channel`, a task means flow), Esc, narrow width; head with the waiting request, Input, Output;
    **evidence and cause for every kind**; the API's `at` on notes, `cause_finding`, `names`. The thread's head
    becomes one line and the delivery one line, for these kinds. A review and a gate open the panel with head, Input
    (**a teamlead's addition to a gate is drawn nowhere today, so it does not wait**) and evidence, their thread as it is.

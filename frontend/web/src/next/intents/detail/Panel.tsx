@@ -44,9 +44,9 @@ export function TaskPanel({ address, task, intentNo, lines, rows, narrow }: { ad
     <RefsContext.Provider value={lookup}>
       <Detail
         key={t.id}
-        {...unitOf(t, { intentNo, rows, lines, agents, names })}
+        {...unitOf(t, { project: address.project, intentNo, rows, lines, agents, names })}
         idle={t.state === 'doing' && agent?.state === 'idle' ? when(agent.state_since_ms) : undefined}
-        waits={t.state === 'doing' && <Waits t={t} open={card => go({ ...address, thread: undefined, right: undefined, message: card })} />}
+        waits={t.state === 'doing' && <Waits t={t} open={card => go({ ...address, thread: undefined, talk: undefined, right: undefined, message: card })} />}
         link={new URL(format({ kind: 'intent', project: address.project, intent: address.intent, task }), window.location.href).href}
         onPick={review => go({ kind: 'intent', project: address.project, intent: address.intent, task: review })}
         onClose={close}

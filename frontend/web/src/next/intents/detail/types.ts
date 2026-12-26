@@ -43,6 +43,7 @@ export interface Evidence {
 /** The tasks of an intent; `read`: whether they were read, so that one not among them is not here. */
 export interface Unit {
   id: string;
+  project: string;
   tasks: Task[];
   read: boolean;
 }

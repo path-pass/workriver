@@ -21,8 +21,8 @@ function Layer({ of }: { of: 'thread' | 'panel' | 'line' }) {
   return null
 }
 const show = (...open: ('thread' | 'panel' | 'line')[]) => act(() => root.render(open.map(o => <Layer key={o} of={o} />)))
-const press = (at: Element = document.body) => {
-  const e = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+const press = (at: Element = document.body, repeat = false) => {
+  const e = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, repeat })
   act(() => void at.dispatchEvent(e))
 }
 
@@ -54,5 +54,19 @@ it('takes nothing from a field, under a dialog, or a press something else took',
   took.addEventListener('keydown', e => e.preventDefault())
   host.append(took)
   press(took)
+  expect(went).toEqual([])
+})
+
+it('held down it is one press: its repeats close nothing', () => {
+  show('panel', 'thread')
+  press()
+  show('panel')
+  press(document.body, true)
+  expect(went).toEqual(['thread'])
+})
+
+it.each(['input', 'textarea', 'select'])("in a focused %s it is the field's", tag => {
+  show('panel')
+  press(host.appendChild(document.createElement(tag)))
   expect(went).toEqual([])
 })

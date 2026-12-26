@@ -9,6 +9,7 @@ const STATE: Record<TaskDetail['state'], TaskState> = { todo: 'todo', doing: 'ru
 
 /** What the panel names things by. `rows`: undefined until the intent's tasks are read. */
 export interface Around {
+  project: string
   intentNo: number
   rows: TaskRow[] | undefined
   lines: Line[]
@@ -76,5 +77,5 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
     if (!review) others.push((review = { ...n, id: c.task, kind: 'review', title: '', input: { text: '', causes: [], notes: [] } }))
     review.output = { evidence: [], findings: [found] }
   }
-  return { unit: { id: t.intent, tasks: [n, ...others], read: a.rows !== undefined }, n }
+  return { unit: { id: t.intent, project: a.project, tasks: [n, ...others], read: a.rows !== undefined }, n }
 }

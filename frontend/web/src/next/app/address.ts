@@ -4,8 +4,7 @@
 
 export type IntentView = 'flow' | 'code' | 'agents'
 export type ProjectView = 'merges' | 'todos' | 'manager'
-/** `channel`: a task is picked, and the channel is on the right in place of its thread. */
-export type Right = 'conversation' | 'needs' | 'channel'
+export type Right = 'conversation' | 'needs'
 
 /** What an address names. */
 export type Address =
@@ -21,6 +20,8 @@ export type Address =
       agent?: string
       thread?: string
       message?: string
+      /** A task is picked, and the conversation is the channel (or a `thread` of it) in place of the task's thread. Kept beside `right`: "needs you" in front does not lose it. */
+      talk?: 'channel'
       right?: Right
     }
   | { kind: 'machines'; machine?: string; right?: Right }
@@ -61,7 +62,7 @@ export function parse(pathname: string, search = '', hash = ''): Address {
       const v = q.get('view')
       const view = v !== null && INTENT_VIEWS.includes(v) ? (v as IntentView) : undefined
       const task = part(q.get('task'))
-      return clean({ kind: 'intent', project, intent: seg[3], view, task, agent: part(q.get('agent')), thread, message, right: task !== undefined && q.get('right') === 'channel' ? 'channel' : right })
+      return clean({ kind: 'intent', project, intent: seg[3], view, task, agent: part(q.get('agent')), thread, message, talk: task !== undefined && q.get('talk') === 'channel' ? 'channel' : undefined, right })
     }
   }
   return { kind: 'unknown', path: pathname }
@@ -93,9 +94,10 @@ export function format(a: Address): string {
       if (a.task) q.set('task', a.task)
       if (a.agent) q.set('agent', a.agent)
       if (a.thread) q.set('thread', a.thread)
+      if (a.task && a.talk) q.set('talk', a.talk)
       break
   }
-  if (a.right === 'needs' || (a.right === 'channel' && a.kind === 'intent' && a.task)) q.set('right', a.right)
+  if (a.right === 'needs') q.set('right', a.right)
   const s = q.toString()
   const anchor = 'message' in a && a.message ? `#m-${a.message}` : ''
   return `${path}${s ? `?${s}` : ''}${anchor}`

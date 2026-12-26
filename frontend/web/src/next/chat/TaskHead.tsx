@@ -25,7 +25,7 @@ export function TaskHead({ intentNo, task, tasks }: { intentNo?: string; task: T
   if (task.kind === 'implement' || task.kind === 'research')
     return (
       <div className="flex-none border-b border-line px-4 py-2 text-sm" data-task-head={task.id}>
-        <Chip id={task.id} n={{ kind: 'task', name: `${intentNo}#${task.no}`, title: task.title, intent: task.intent, earlier: false }} />
+        <Chip id={task.id} n={{ kind: 'task', name: `${intentNo}#${task.no}`, title: task.title, project: lookup.project, intent: task.intent, earlier: false }} />
       </div>
     )
   return (
@@ -60,7 +60,7 @@ export function TaskHead({ intentNo, task, tasks }: { intentNo?: string; task: T
             <span className="flex flex-wrap gap-1">
               {task.after.map(id => {
                 const d = byId.get(id)
-                return <Chip key={id} id={id} n={d ? { kind: 'task', name: `${intentNo}#${d.no}`, title: d.title, intent: d.intent, earlier: false } : { kind: 'not_here' }} />
+                return <Chip key={id} id={id} n={d ? { kind: 'task', name: `${intentNo}#${d.no}`, title: d.title, project: lookup.project, intent: d.intent, earlier: false } : { kind: 'not_here' }} />
               })}
             </span>,
             'after',

@@ -10,6 +10,7 @@ import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Live } from '../../api/live'
 import { LiveContext } from '../../api/useLive'
 import type { Agent, Message, RecordKind } from '../../api/wire'
+import { ShowWork } from '../../app/showConversation'
 import { MessageRow, RowContext } from '../Message'
 import { Opened, OpenedContext } from '../opened'
 import { RefsContext } from '../refs'
@@ -20,7 +21,9 @@ import { CardPlace } from './Card'
 
 const moved: unknown[] = []
 const full = vi.fn()
-vi.mock('../../app/route', () => ({ go: (a: unknown) => void moved.push(a) }))
+/** One column at a time, the work comes into view (page.md 13). */
+const shown = vi.fn()
+vi.mock('../../app/route', () => ({ go: (a: unknown) => void moved.push(a), goToTask: (project: string, t: { id: string; intent: string; root?: string }) => void moved.push({ task: t, project }) }))
 // A file request's card reads its whole request (R11): the one the service answered for it.
 vi.mock('../../api/calls', async () => {
   const { asks } = (await import('./__fixtures__/cards.json')).default as unknown as { asks: Record<string, { card: Message; request: unknown }> }
@@ -84,7 +87,7 @@ async function draw(m: Message) {
             <RowContext.Provider value={{}}>
               <OpenedContext.Provider value={opened}>
               <CardPlace.Provider value={{ intentNo: 'i1' }}>
-                <MessageRow m={m} at={false} />
+                <ShowWork.Provider value={shown}><MessageRow m={m} at={false} /></ShowWork.Provider>
               </CardPlace.Provider>
               </OpenedContext.Provider>
             </RowContext.Provider>
@@ -133,7 +136,8 @@ describe("a task's events", () => {
     expect(text()).toContain('delivered by worker-3')
     expect(card().querySelector('[data-text]')).toBeNull()
     await click('see the result')
-    expect(moved.pop()).toEqual({ kind: 'intent', project: m.project, intent: m.place.channel.id, task: m.record!.id })
+    expect(moved.pop()).toEqual({ project: m.project, task: { id: m.record!.id, intent: m.place.channel.id, root: m.place.root } })
+    expect(shown).toHaveBeenCalledOnce()
     await draw(of(f.threads.review, 'delivered'))
     expect(text()).toContain('· a1b2c3d4· 1 finding')
     expect(text()).toContain('seen')
@@ -142,7 +146,7 @@ describe("a task's events", () => {
   it("opens a review's long delivery in its thread with the names from the whole message", async () => {
     const m = of(f.threads.review, 'delivered')
     const id = m.record!.id
-    full.mockResolvedValueOnce({ message: { ...m, text: `the end: ${id}` }, names: { [id]: { kind: 'task', name: 'i1#1', title: 'a task', intent: m.place.channel.id, earlier: false } } })
+    full.mockResolvedValueOnce({ message: { ...m, text: `the end: ${id}` }, names: { [id]: { kind: 'task', name: 'i1#1', title: 'a task', project: 'p', intent: m.place.channel.id, earlier: false } } })
     await draw({ ...m, long: true, text: 'the beginning' })
     expect(text()).toContain('the end: i1#1 a task')
     expect(card().querySelector('[data-show-all]')).toBeNull()

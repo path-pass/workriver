@@ -638,7 +638,7 @@ export type ModelIn = { harness: string, model?: string | null, };
  * What an id names (page.md 3.4): its kind, its page name, its title and whether it is an
  * earlier attempt; or that it is not here.
  */
-export type Name = { "kind": "intent", name: string, title: string, earlier: boolean, } | { "kind": "task", name: string, title: string, intent: string, earlier: boolean, } | { "kind": "agent", name: string, } | { "kind": "not_here" };
+export type Name = { "kind": "intent", name: string, title: string, project: string, earlier: boolean, } | { "kind": "task", name: string, title: string, project: string, intent: string, earlier: boolean, } | { "kind": "agent", name: string, } | { "kind": "not_here" };
 
 /**
  * The names map of a list of messages, by id; none for a reader who gets none (rule 1:

@@ -29,10 +29,10 @@ vi.mock('../../api/calls', () => ({
     return got.cards[id] ?? got.message
   },
 }))
-vi.mock('../../app/route', () => ({ go: (a: unknown) => got.went.push(a) }))
+vi.mock('../../app/route', () => ({ go: (a: unknown) => got.went.push(a), goToTask: (project: string, t: { id: string; intent: string }) => got.went.push({ kind: 'intent', project, intent: t.intent, task: t.id }) }))
 
 const ID = (n: number) => `0193a000-0000-7000-8000-00000000000${n}`
-const at: Extract<Address, { kind: 'intent' }> = { kind: 'intent', project: 'p', intent: 'i1', task: ID(1) }
+const at: Extract<Address, { kind: 'intent' }> = { kind: 'intent', project: 'p', intent: 'i1', task: ID(1), thread: 'm7', message: 'm8', talk: 'channel' }
 const row = (n: number, o: Partial<TaskRow> = {}): TaskRow => ({ id: ID(n), intent: 'i1', no: n, line: 'l1', kind: 'implement', title: `task ${n}`, state: 'doing', agent: 'w', blind: false, after: [], ...o })
 const rows = [row(1), row(2), row(3, { kind: 'review' })]
 const whole = (o: Partial<TaskDetail> = {}, names?: TaskOne['names']): TaskOne => ({
@@ -239,7 +239,7 @@ describe('its input', () => {
   })
 
   it.each(['implement', 'review', 'gate'] as const)('%s: names the finding that caused it, and opens its review', async kind => {
-    await draw(whole({ kind, cause: 'f1', cause_finding: { id: 'f1', task: ID(3), no: 2, level: 'p2', text: `Read twice, as in ${ID(2)} and ${ID(9)}`, state: 'accepted', decided_note: null, fix_task: null } }, { [ID(2)]: { kind: 'task', name: 'i14#2', title: 'task 2', intent: 'i1', earlier: false }, [ID(9)]: { kind: 'not_here' } }))
+    await draw(whole({ kind, cause: 'f1', cause_finding: { id: 'f1', task: ID(3), no: 2, level: 'p2', text: `Read twice, as in ${ID(2)} and ${ID(9)}`, state: 'accepted', decided_note: null, fix_task: null } }, { [ID(2)]: { kind: 'task', name: 'i14#2', title: 'task 2', project: 'p', intent: 'i1', earlier: false }, [ID(9)]: { kind: 'not_here' } }))
     const cause = input().querySelector('[data-cause]')!
     expect(cause.textContent).toBe('FindingsReviewP2finding 2Read twice, as in i14#2 task 2 and 0193a000 not here')
     expect(cause.querySelector('button button')).toBeNull()
@@ -278,7 +278,7 @@ describe('its input', () => {
 
   it('draws ids as chips by the names of the read; without names (a blind reader) as written', async () => {
     const text = `see ${ID(2)} and ${ID(9)}`
-    await draw(whole({ text }, { [ID(2)]: { kind: 'task', name: 'i14#2', title: 'task 2', intent: 'i1', earlier: false }, [ID(9)]: { kind: 'not_here' } }))
+    await draw(whole({ text }, { [ID(2)]: { kind: 'task', name: 'i14#2', title: 'task 2', project: 'p', intent: 'i1', earlier: false }, [ID(9)]: { kind: 'not_here' } }))
     expect(input().querySelector('[data-chip="task"]')!.textContent).toBe('i14#2 task 2')
     expect(input().querySelector('[data-chip="not_here"]')!.textContent).toBe('0193a000 not here')
     act(() => root.render(null))
@@ -311,7 +311,7 @@ describe('its output', () => {
   })
 
   it('reads a long note whole, with the names of its message', async () => {
-    got.message = { message: { text: `the end: ${ID(2)}` }, names: { [ID(2)]: { kind: 'task', name: 'i14#2', title: 'task 2', intent: 'i1', earlier: false } } }
+    got.message = { message: { text: `the end: ${ID(2)}` }, names: { [ID(2)]: { kind: 'task', name: 'i14#2', title: 'task 2', project: 'p', intent: 'i1', earlier: false } } }
     await draw(whole({ state: 'delivered', delivery: 'm5', delivery_note: 'the beginning', delivery_long: true }))
     await settle()
     expect(output().textContent).toContain('the end: i14#2 task 2')

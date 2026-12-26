@@ -1,7 +1,7 @@
 // Esc, one thing a press (page.md 13): what is open over the page's work, by what is on top of
 // what. One listener for all of them, so that one press never closes two.
 import { useEffect, useRef } from 'react'
-import { isField } from '@/lib/isField'
+import { plainKey } from './keys'
 
 const ORDER = ['thread', 'panel', 'line'] as const
 type Layer = (typeof ORDER)[number]
@@ -9,7 +9,8 @@ type Layer = (typeof ORDER)[number]
 const open = new Map<Layer, () => void>()
 
 function onKey(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || e.defaultPrevented || isField(e.target) || document.querySelector('[role="dialog"]')) return
+  // Held down, a key is one press.
+  if (e.key !== 'Escape' || e.repeat || e.defaultPrevented || !plainKey(e)) return
   const top = ORDER.find(l => open.has(l))
   if (top !== undefined) open.get(top)!()
 }

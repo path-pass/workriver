@@ -120,7 +120,7 @@ export function Detail({ unit, n, onPick, link = '', idle, waits, onClose, narro
   const byId = (id?: string) => unit.tasks.find(x => x.id === id)
   const chip = (id: string) => {
     const x = byId(id)
-    return x ? <Chip key={id} id={id} n={{ kind: 'task', name: x.name, title: x.title, intent: unit.id, earlier: false }} /> : unit.read && <NotHere key={id} id={id} />
+    return x ? <Chip key={id} id={id} n={{ kind: 'task', name: x.name, title: x.title, project: unit.project, intent: unit.id, earlier: false }} /> : unit.read && <NotHere key={id} id={id} />
   }
   const quiet = (text: string) => <div className="text-xs text-ink-2">{text}</div>
   const causes = n.input.causes.flatMap(c => {

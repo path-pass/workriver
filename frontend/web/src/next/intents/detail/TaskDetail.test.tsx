@@ -16,7 +16,7 @@ const gate: Task = {
   input: { text: 'Read the plan, then try it', causes: [], notes: [] },
   output: { evidence: [] },
 }
-const unit = (g: Task): Unit => ({ id: 'u1', tasks: [g], read: true })
+const unit = (g: Task): Unit => ({ id: 'u1', project: 'p', tasks: [g], read: true })
 
 let root: Root
 let host: HTMLDivElement

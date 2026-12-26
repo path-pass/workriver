@@ -3605,6 +3605,8 @@ struct Named {
     draft: IntentId,
     old: IntentId,
     new: IntentId,
+    /// An intent of another project, with that project.
+    elsewhere: (ProjectId, IntentId),
     missing: IntentId,
 }
 
@@ -3618,14 +3620,17 @@ fn with_names() -> (Fx, Named) {
         let draft = w.intent("a draft");
         let old = w.intent("first attempt");
         let new = w.work().supersede(&w.mc, &old, &new_intent("second attempt"), None).unwrap();
+        let other = projects::add_project(w.n.b, &w.here, &w.user, &workriver::agents::RoleRows(w.n.b), &NewProject { title: "other".into(), manager: model("claude", None), lead: model("codex", None) }).unwrap();
+        let there = w.work().add_intent(&w.user, &other, &new_intent("in the other")).unwrap();
         let missing = IntentId::new();
         let text = format!(
-            "see <#task:{}>, {} and `{}`; ask <@agent:{}>; the old {} and {}.",
+            "see <#task:{}>, {} and `{}`; ask <@agent:{}>; the old {}, {} and {}.",
             task.as_str(),
             team.intent.as_str(),
             draft.as_str(),
             w.manager.id.as_str(),
             old.as_str(),
+            there.as_str(),
             missing.as_str()
         );
         w.n.b
@@ -3637,7 +3642,7 @@ fn with_names() -> (Fx, Named) {
                 Ok(())
             })
             .unwrap();
-        *got.borrow_mut() = Some(Named { task, draft, old, new, missing });
+        *got.borrow_mut() = Some(Named { task, draft, old, new, elsewhere: (other, there), missing });
     });
     let named = got.into_inner().unwrap();
     (fx, named)
@@ -3668,18 +3673,19 @@ fn a_pages_ids_are_named_as_its_reader_may_read_them() {
     let not_here = json!({"kind": "not_here"});
 
     let mine = names_as(&s, &fx, &n, &user);
-    assert_eq!(mine[n.task.as_str()], json!({"kind": "task", "name": format!("i{first}#{task_no}"), "title": "a task", "intent": fx.team.intent.as_str(), "earlier": false}), "{mine}");
+    assert_eq!(mine[n.task.as_str()], json!({"kind": "task", "name": format!("i{first}#{task_no}"), "title": "a task", "project": fx.w.project.as_str(), "intent": fx.team.intent.as_str(), "earlier": false}), "{mine}");
     assert_eq!(mine[fx.team.intent.as_str()]["name"], json!(format!("i{first}")));
-    assert_eq!(mine[n.draft.as_str()], json!({"kind": "intent", "name": format!("i{draft_no}"), "title": "a draft", "earlier": false}));
-    assert_eq!(mine[n.old.as_str()], json!({"kind": "intent", "name": format!("i{old_no}"), "title": "first attempt", "earlier": true}), "a later attempt supersedes it");
+    assert_eq!(mine[n.draft.as_str()], json!({"kind": "intent", "name": format!("i{draft_no}"), "title": "a draft", "project": fx.w.project.as_str(), "earlier": false}));
+    assert_eq!(mine[n.old.as_str()], json!({"kind": "intent", "name": format!("i{old_no}"), "title": "first attempt", "project": fx.w.project.as_str(), "earlier": true}), "a later attempt supersedes it");
     assert_eq!(mine[fx.w.manager.id.as_str()], json!({"kind": "agent", "name": manager}));
+    assert_eq!(mine[n.elsewhere.1.as_str()]["project"], json!(n.elsewhere.0.as_str()), "its own project, not the page's");
     assert_eq!(mine[n.missing.as_str()], not_here);
 
     // A worker of the intent: its intent and task; the others' rows are not its own.
     let worker = names_as(&s, &fx, &n, &fx.worker);
     assert_eq!(worker[n.task.as_str()], mine[n.task.as_str()]);
     assert_eq!(worker[fx.team.intent.as_str()], mine[fx.team.intent.as_str()]);
-    for id in [n.draft.as_str(), n.old.as_str(), fx.w.manager.id.as_str(), n.missing.as_str()] {
+    for id in [n.draft.as_str(), n.old.as_str(), n.elsewhere.1.as_str(), fx.w.manager.id.as_str(), n.missing.as_str()] {
         assert_eq!(worker[id], not_here, "{id}: {worker}");
     }
     assert_eq!(keys(&worker), keys(&mine), "the same ids, whoever reads");

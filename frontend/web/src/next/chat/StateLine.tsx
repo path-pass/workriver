@@ -2,6 +2,7 @@
 // section 9's table, with what stands beside them. In full on the user's own message; quiet
 // (smaller, the second ink) on a message an agent or the system sent to an agent, and only
 // while it has not ended or when it ended in a failure (said.ts `form`).
+import { useContext } from 'react'
 import { visible } from '@/content/visible'
 import { cn } from '@/lib/utils'
 import type { Beside, Message, Said } from '../api/wire'
@@ -9,6 +10,7 @@ import * as calls from '../api/calls'
 import { useAct } from '../api/act'
 import { RefusalLine } from '../app/frames'
 import { go } from '../app/route'
+import { ShowWork } from '../app/showConversation'
 import { useMinute } from '../lib/clock'
 import { form, known, look, timed, type Look } from './said'
 import { useChatText } from './text'
@@ -38,6 +40,7 @@ export function StateLine({ m }: { m: Message }) {
 /** A delivery's words (section 9), of `m` or of something on it (an answer on its card). */
 export function SaidLine({ m, s, quiet }: { m: Message; s: Said; quiet: boolean }) {
   const { t, lang, waited, when } = useChatText()
+  const show = useContext(ShowWork)
   useMinute(timed(s))
   const appearance = look(s)
   const since = s.since === null ? undefined : Date.parse(s.since)
@@ -57,7 +60,10 @@ export function SaidLine({ m, s, quiet }: { m: Message; s: Said; quiet: boolean 
       <Dot look={appearance === 'unreachable' ? 'waiting' : appearance} />
       <span>{visible(parts.join(' · '))}</span>
       {s.word === 'cannot_be_confirmed' && (
-        <button type="button" className="underline underline-offset-2" onClick={() => go(outputOf(m, s.agent))}>
+        <button type="button" className="underline underline-offset-2" onClick={() => {
+          go(outputOf(m, s.agent))
+          show()
+        }}>
           {t('output')}
         </button>
       )}

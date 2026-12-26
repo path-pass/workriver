@@ -32,6 +32,20 @@ export function go(a: Address, replace = false) {
   window.dispatchEvent(new Event(MOVED))
 }
 
+/**
+ * The task's panel, with its thread on the right. The thread that is there already stays as it
+ * is, not read again: the task's own (`#m-` and all), or its `root` opened from the channel.
+ */
+export function goToTask(project: string, t: { id: string; intent: string; root?: string }) {
+  const a = here()
+  const shown = { view: undefined, agent: undefined, right: undefined }
+  if (a.kind === 'intent' && a.intent === t.intent) {
+    if (a.task === t.id && a.talk === undefined) return go({ ...a, ...shown })
+    if (a.thread !== undefined && a.thread === t.root) return go({ ...a, ...shown, task: t.id, talk: 'channel' })
+  }
+  go({ kind: 'intent', project, intent: t.intent, task: t.id })
+}
+
 /** The same place with no message named: its conversation opens at the newest (a new entry). */
 export function unnamed() {
   const a = here()

@@ -118,7 +118,7 @@ test('a click on a node opens the panel and the thread, with the node still in v
   await page.keyboard.press('Escape')
   await expect(page.locator('[data-task-head]')).toHaveCount(0)
   await expect(panel(page, last.id)).toBeVisible()
-  await expect(page).toHaveURL(new RegExp(`task=${last.id}.*right=channel`))
+  await expect(page).toHaveURL(new RegExp(`task=${last.id}.*talk=channel`))
   await page.keyboard.press('Escape')
   await expect(page.locator('[data-task-panel]')).toHaveCount(0)
   await expect(page.locator('.fnode[data-mark]').first()).toBeVisible()
@@ -160,6 +160,94 @@ test('one column at a time, the panel is in the place of the graph, and "flow" g
   await page.locator('[data-close]').click()
   await expect(page.locator('[data-graph]')).toBeVisible()
   await expect(page.locator('[data-task-panel]')).toHaveCount(0)
+})
+
+/** A delivered implement task of Harbor's busiest intent, with its thread's root. */
+async function delivered(d: Daemon) {
+  const i = await busiest(d)
+  const t = i.tasks.find(t => t.state === 'delivered' && (t as Task & { kind: string }).kind === 'implement')!
+  const { task } = await d.api.get<{ task: { thread_root: string } }>(`/api/tasks/${t.id}`)
+  return { ...i, task: t.id, root: task.thread_root }
+}
+const tab = (page: Page, n: number) => page.getByRole('tablist').filter({ hasText: 'Needs you' }).getByRole('tab').nth(n)
+
+test('one column at a time, "see the result" and a task\'s chip in the conversation show the work', async ({ page, d }) => {
+  const i = await delivered(d)
+  await page.setViewportSize({ width: 700, height: 900 })
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${i.id}?thread=${i.root}`)
+  await page.getByRole('button', { name: 'see the result' }).first().click()
+  await expect(panel(page, i.task)).toBeVisible()
+  await page.locator('[data-width="narrow"] > nav button').nth(2).click()
+  await expect(panel(page, i.task)).toHaveCount(0)
+  await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${i.id}?task=${i.task}`)
+  await page.locator(`[data-task-head="${i.task}"] [data-chip="task"]`).click()
+  await expect(panel(page, i.task)).toBeVisible()
+})
+
+test('"see the result" in the task\'s own thread opens the panel and leaves the thread and its box as they are', async ({ page, d }) => {
+  const i = await delivered(d)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${i.id}?thread=${i.root}`)
+  const link = page.getByRole('button', { name: 'see the result' }).first()
+  await expect(link).toBeVisible()
+  const box = page.locator('aside textarea').last()
+  await box.fill('half a sentence')
+  await settled(page)
+  await box.evaluate(e => ((e as HTMLElement).dataset.same = ''))
+  const chats: string[] = []
+  page.on('request', r => new URL(r.url()).pathname === '/api/chat' && chats.push(r.url()))
+  await link.click()
+  await expect(panel(page, i.task).locator('[data-io="output"]')).toBeVisible()
+  await settled(page)
+  await expect(page.locator('textarea[data-same]')).toHaveValue('half a sentence')
+  // once: what the page asked since the press.
+  expect(chats.filter(u => u.includes(i.root)), 'the thread is not read again').toEqual([])
+})
+
+test('"needs you" and back keep the thread that was there, by the tabs, by the keys and by the browser\'s back; closing the panel leaves the channel', async ({ page, d }) => {
+  const i = await delivered(d)
+  const other = (await d.api.get<{ items: { id: string }[] }>(`/api/intents/${i.id}/tasks`)).items.find(t => t.id !== i.task)!
+  const { task } = await d.api.get<{ task: { thread_root: string } }>(`/api/tasks/${other.id}`)
+  const R = task.thread_root
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFlow(page, d, i.project, i.id, `&task=${i.task}`)
+  await expect(page.locator(`[data-task-head="${i.task}"]`)).toBeVisible()
+  await page.locator('[data-back]').click()
+  await expect(page.locator('[data-back]')).toHaveCount(0)
+  const channel = page.url()
+  await page.goto(`${channel}&thread=${R}`)
+  const inR = async () => {
+    await expect(page.locator('[data-back]')).toBeVisible()
+    await expect(page.locator('[data-task-head]')).toHaveCount(0)
+    await expect(page).toHaveURL(new RegExp(`thread=${R}`))
+    await expect(panel(page, i.task)).toBeVisible()
+  }
+  const inNeeds = () => expect(tab(page, 1)).toHaveAttribute('aria-selected', 'true')
+  await inR()
+  await tab(page, 1).click()
+  await inNeeds()
+  await tab(page, 0).click()
+  await inR()
+  await page.goBack()
+  await inNeeds()
+  await page.goBack()
+  await inR()
+  await page.goForward()
+  await inNeeds()
+  await page.goForward()
+  await inR()
+  await page.locator('[data-panel-head]').click()
+  await page.keyboard.press('g')
+  await page.keyboard.press('n')
+  await inNeeds()
+  await page.keyboard.press('g')
+  await page.keyboard.press('c')
+  await inR()
+  await page.locator('[data-close]').click()
+  await expect(page).toHaveURL(new RegExp(`/i/${i.id}\\?view=flow$`))
+  await expect(page.locator('[data-back]')).toHaveCount(0)
 })
 
 test('at its least height a panel with a long title and many dependencies keeps its request and its texts in reach', async ({ page, d }) => {

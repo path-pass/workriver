@@ -141,7 +141,7 @@ id) and names exactly what was looked at. Display numbers are only shown.
 | `/p/<project id>/i/<intent id>` | An intent |
 | `…?view=flow\|code\|agents` | The middle's choice |
 | `…?task=<task id>` | The flow with that task's node picked, its panel under the graph and its thread open (where a task's chip leads), whatever view this browser kept; the kept view does not change |
-| `…?task=<task id>&right=channel` | The same, with the channel on the right in place of the thread; without a task `right=channel` is left out |
+| `…?task=<task id>&talk=channel` | The same, with the channel (or a `thread` of it) on the right in place of the task's thread; without a task it is left out. Beside `right=needs` it stays, so that "conversation" goes back to what was there |
 | `…?agent=<agent id>` | The middle's agents view with that agent's output |
 | `…?thread=<message id>` | The right column on that thread |
 | `…#m-<message id>` | The conversation at that message (needs the anchored read of section 14.1) |
@@ -1449,7 +1449,7 @@ through is read when it is seen, as any message to the user (7.1); "mark read" i
 | Record | The card |
 |---|---|
 | A task made (a thread's root) | "i14#12 implement: <title>" and "assigned to worker-3" or "not assigned"; the facts are in its panel (5.1a) |
-| A task's delivery | "i14#12 delivered by worker-3 · see the result", which opens its panel. A review's: the note (whole by default in the thread, 7.1), the commit and the findings' count |
+| A task's delivery | "i14#12 delivered by worker-3 · see the result", which opens its panel; the thread it is pressed in, when it is the task's, stays as it is. A review's: the note (whole by default in the thread, 7.1), the commit and the findings' count |
 | A finding | Its level, text, state, the teamlead's decision |
 | A line's handoff, the team's handoff | The handoff text, its beginning, "show all" |
 | A merge request, its result | One line with a link to the project's merges (section 6.1) |
@@ -1822,7 +1822,7 @@ on the page. The user asks the teamlead in its channel.
 | G then C / G then N | The right column: conversation / needs you (decision 128) |
 | Alt+↑ / Alt+↓ | On the left: the previous / next row; on a picked intent's row: move it |
 | Esc on the left column | Back to the projects (level one) |
-| Esc | Close a popover or a dialog; else, one thing a press: back from a thread, then the task's panel, then the picked line (5.1). Not in a text field |
+| Esc | Close a popover or a dialog; else, one thing a press: back from a thread, then the task's panel (the channel is back on the right, whatever was there), then the picked line (5.1). Held down it is one press. Not in a field |
 | Enter / Shift+Enter | Send / new line |
 | J / K in a list | Next / previous message or node; R opens its thread: **after the cutover** (the user, 2026-12-13, «a»: of six small page parts only a task's delivery note open by default comes before it). The next / previous file of the code shown alone (5.2) |
 
@@ -1836,7 +1836,7 @@ reached by Tab in the harness's order.
 |---|---|
 | ≥ 1280 px | Three columns |
 | 960 to 1280 px | The left column folds to a strip (it opens over the middle); middle and right side by side |
-| < 960 px | One column at a time, and a bar at the bottom with three places: "projects" (the left column with its two levels, machines included), "work" (the middle), "conversation" (the right column). The needs-you number is on "projects", over all projects (the user, 2026-12-02); "conversation" carries none, as the right column's label carries none. The conversation is shown first. A task's node opens its panel in "work", in place of the graph, and its thread in "conversation"; "open the card" in the panel goes there; a link in the conversation to an agent opens "work" |
+| < 960 px | One column at a time, and a bar at the bottom with three places: "projects" (the left column with its two levels, machines included), "work" (the middle), "conversation" (the right column). The needs-you number is on "projects", over all projects (the user, 2026-12-02); "conversation" carries none, as the right column's label carries none. The conversation is shown first. A task's node opens its panel in "work", in place of the graph, and its thread in "conversation"; "open the card" in the panel goes there; a link in the right column to a task, an intent, an agent, the merges or a machine opens "work" |
 
 ## 14. What the page asks of the page service's API
 
