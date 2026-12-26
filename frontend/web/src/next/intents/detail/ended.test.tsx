@@ -52,8 +52,8 @@ describe('what is still in its seconds', () => {
   const both = ['answer', 'drop'], answer = ['answer'], drop = ['drop']
   const GATE: Record<TaskState, string[]> = { todo: both, doing: both, waiting: both, delivered: both, answered: drop, dropped: drop }
   const TASK: Record<TaskState, string[]> = { todo: both, doing: both, waiting: both, delivered: answer, answered: answer, dropped: answer }
-  const INTENT: Record<IntentState, string[]> = { draft: both, delegated: both, done: answer, abandoned: [] }
-  const TEAM: Record<TeamState, string[]> = { starting: both, working: both, failed: both, finished: answer, stopped: answer }
+  const INTENT: Record<IntentState, string[]> = { draft: both, delegated: both, done: [], abandoned: [] }
+  const TEAM: Record<TeamState, string[]> = { starting: both, working: both, failed: both, finished: [], stopped: answer }
   const each = <K extends string>(of: Record<K, string[]>, name: string, read: (state: K) => Read) => (Object.keys(of) as K[]).map((k): [string, Read, string[]] => [`${name} ${k}`, read(k), of[k]])
   it.each<[string, Read, string[]]>([
     ['nothing read', ['i1', undefined], both],
@@ -92,6 +92,14 @@ describe('what is still in its seconds', () => {
     await act(async () => see(['i1', on, at('waiting', 'doing')]))
     await pass(HOLD_MS)
     expect(svc.sent.filter(s => s === 'answer')).toEqual(['answer'])
+  })
+
+  it('in the code view, no tasks read: the last gate dropped and the team finished, the answer is not sent', async () => {
+    await act(async () => see(['i1', on]))
+    await pass(HOLD_MS / 2)
+    await act(async () => see(['i1', { ...on, team: 'finished' }]))
+    await pass(HOLD_MS)
+    expect([svc.sent.includes('answer'), answers.sent.g, answers.drafts.get('g')?.note]).toEqual([false, undefined, 'Saw it'])
   })
 
   it('one on its way is left alone', async () => {

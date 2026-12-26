@@ -10,10 +10,11 @@ import { DecisionsContext } from './decisions'
 /**
  * The states nothing comes back from, by what an answer (W26) and a drop (W38) act on. No other
  * state takes one back: a list can still say `todo` of a gate its own read already has waiting, and
- * a team that starts or failed can still work. An older read never shows an end the newest has not.
+ * a team that starts or failed can still work. A team finishes (T1) only when no gate waits. An
+ * older read never shows an end the newest has not.
  */
 const ENDS: Record<'gate' | 'drop', { task: TaskState[]; intent: IntentState[]; team: TeamState[] }> = {
-  gate: { task: ['answered', 'dropped'], intent: ['abandoned'], team: [] },
+  gate: { task: ['answered', 'dropped'], intent: ['done', 'abandoned'], team: ['finished'] },
   drop: { task: ['delivered', 'answered', 'dropped'], intent: ['done', 'abandoned'], team: ['finished', 'stopped'] },
 }
 
