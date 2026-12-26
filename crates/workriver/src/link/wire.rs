@@ -97,6 +97,8 @@ impl Frame {
         Ok(Self(text.into()))
     }
 
+    pub fn len(&self) -> usize { self.0.len() }
+
     pub fn decode<T: DeserializeOwned>(&self) -> anyhow::Result<T> {
         serde_json::from_str(&self.0).map_err(|_| anyhow::anyhow!("invalid machine frame"))
     }

@@ -9,6 +9,11 @@ use std::time::{Duration, Instant};
 
 use super::*;
 
+/// A push with the time a first one has.
+fn push(own: &Path, place: &Path, mirror: &Path, line: &str, pair: &Pair, expected: Option<&str>) -> Pushed {
+    super::push(own, place, mirror, line, pair, expected, FIRST_PUSH_LIMIT)
+}
+
 const L1: &str = "0190a6f0-0000-7000-8000-000000000001";
 const L2: &str = "0190a6f0-0000-7000-8000-000000000002";
 const REPO: &str = "0190a6f0-0000-7000-8000-0000000000aa";
@@ -216,6 +221,7 @@ fn a_mirror_is_made_whole_with_its_settings() {
     let tmp = tempfile::tempdir().unwrap();
     // What a crash left, a file and a folder in it, is made over.
     write(&tmp.path().join(format!(".new-{REPO}/objects/half")), "x");
+    write(&tmp.path().join(format!(".new-{REPO}/{MIRROR_MARK}")), "");
     make(tmp.path(), REPO, Format::Sha1).unwrap();
     let mirror = tmp.path().join(format!("{REPO}.git"));
     assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1, "nothing else is left");
@@ -1240,7 +1246,7 @@ fn a_push_that_never_ends_is_ended_with_all_it_started() {
         let rig = Rig::new();
         let of = seen(&rig.place, &def("work", "main"));
         std::fs::write(dir.join("hold-receive"), "").unwrap();
-        let got = push_within(&rig.path("own"), &rig.place, &rig.mirror, L1, &of, None, Duration::from_millis(1500));
+        let got = super::push(&rig.path("own"), &rig.place, &rig.mirror, L1, &of, None, Duration::from_millis(1500));
         assert_eq!(got, Pushed::Unknown(Reason::TimedOut));
         assert!(dir.join("held").exists());
         let word = rig.tmp.path().file_name().unwrap().to_str().unwrap();
@@ -1314,4 +1320,77 @@ fn what_a_run_leaves_behind_has_its_time_to_end_and_no_more() {
     assert!(started.elapsed() < Duration::from_secs(10));
     assert_eq!(std::fs::read_to_string(&tidy).unwrap(), "done\n");
     assert!(running(&sleep).is_empty());
+}
+
+/// Every file and directory under `dir`, with what is in the files.
+fn contents(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut all = vec![];
+    let mut open = vec![dir.to_path_buf()];
+    while let Some(at) = open.pop() {
+        for f in std::fs::read_dir(&at).unwrap() {
+            let f = f.unwrap();
+            let dir = f.file_type().unwrap().is_dir();
+            all.push((f.path(), if dir { vec![] } else { std::fs::read(f.path()).unwrap_or_default() }));
+            if dir {
+                open.push(f.path());
+            }
+        }
+    }
+    all.sort();
+    all
+}
+
+/// A push makes its own directory again when it is not as it should be: whatever else stands
+/// there loses nothing.
+#[test]
+fn nothing_that_is_not_a_pushs_own_directory_is_taken_away() {
+    let rig = Rig::new();
+    let first = rig.sent(L1);
+    commit(&rig.place, "a.txt", "three");
+    let of = seen(&rig.place, &def("work", "main"));
+    let send = |own: &Path| push(own, &rig.place, &rig.mirror, L1, &of, Some(&first));
+    let other = Rig::new();
+    other.sent(L1);
+    let file = rig.path("a file");
+    write(&file, "kept");
+    let folder = rig.path("a folder");
+    write(&folder.join("kept"), "kept");
+    symlink(&other.mirror, rig.path("a link")).unwrap();
+    symlink(&rig.mirror, rig.path("a link to the mirror")).unwrap();
+    // One git would push from, and not one made here.
+    let bare = rig.path("bare");
+    init(&bare, Format::Sha1, OWN, MIRROR_MARK).unwrap();
+    for own in [&rig.mirror, &other.mirror, &rig.place, &rig.place.join(".git"), &file, &folder, &rig.path("a link"), &rig.path("a link to the mirror"), &bare] {
+        let before = (contents(rig.tmp.path()), contents(other.tmp.path()));
+        assert!(matches!(send(own), Pushed::Failed(Reason::Other { .. })), "{own:?}");
+        assert!((contents(rig.tmp.path()), contents(other.tmp.path())) == before, "{own:?}: something changed");
+    }
+    // Nor is the mirror pushed to itself.
+    let own = seen(&rig.place, &def("main", "main"));
+    assert!(matches!(push(&rig.path("own"), &rig.mirror, &rig.mirror, L2, &own, None), Pushed::Failed(Reason::Other { .. })));
+    done(send(&rig.path("own")));
+}
+
+/// Ended at any moment, the making and the taking away of a directory leave one that is known.
+#[test]
+fn a_directory_left_half_made_or_half_taken_away_is_made_again() {
+    let rig = Rig::new();
+    let of = seen(&rig.place, &def("work", "main"));
+    let own = rig.path("own");
+    std::fs::create_dir(&own).unwrap();
+    let one = done(rig.push(L1, &of, None));
+    for gone in ["config", "HEAD", "objects", "refs"] {
+        let _ = std::fs::remove_dir_all(own.join(gone)).or_else(|_| std::fs::remove_file(own.join(gone)));
+        commit(&rig.place, "a.txt", gone);
+        let now = seen(&rig.place, &def("work", "main"));
+        let expected = held(&rig.mirror, L1).id;
+        done(rig.push(L1, &now, Some(&expected)));
+    }
+    assert_ne!(held(&rig.mirror, L1).id, one);
+    // A mirror's: what stands in the way and was not begun here is left.
+    let root = rig.path("mirrors");
+    let aside = root.join(".new-x");
+    write(&aside.join("kept"), "kept");
+    assert_eq!(make(&root, "x", Format::Sha1), Err(Reason::NotOurs));
+    assert_eq!(std::fs::read_to_string(aside.join("kept")).unwrap(), "kept");
 }

@@ -4,7 +4,7 @@ use super::*;
 use node::world::Team;
 use std::path::PathBuf;
 use std::time::Instant;
-use workriver_scan::mirror::{self, Holds};
+use workriver_scan::mirror::{self, Definition, Holds, Pair, Pushed};
 use workriver_sidecar::protocol::{ToDaemon, TurnHow};
 use crate::agents::{Conn, Event};
 use crate::code::Disk;
@@ -25,6 +25,10 @@ impl Both {
         let r = Rig::unbound();
         let m = Machine::open_with(&r.data, 0, vec!["/bin/false".into()]).unwrap();
         let root = r.data.path().join("copies");
+        let file = r.data.path().join(crate::settings::FILE);
+        let mut settings: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        settings["mirrors"] = json!(root);
+        std::fs::write(&file, settings.to_string()).unwrap();
         if copies { std::fs::create_dir(&root).unwrap() }
         r.rt.spawn(r.server.clone().keep_lists(Arc::new(Disk::named(root.clone()))));
         let t = r.w.team("t");
@@ -52,6 +56,11 @@ impl Both {
             Ok(Holds::Pair(held)) => Some(held.pair.head),
             _ => None,
         }
+    }
+
+    /// The whole pair the mirror holds: both ends, and the branch and base they were found by.
+    fn pair(&self, line: &LineId) -> Option<Pair> {
+        match mirror::pair(&self.mirror(), line.as_str()) { Ok(Holds::Pair(held)) => Some(held.pair), _ => None }
     }
 
     /// What the machine told the data service of the line.
@@ -138,6 +147,70 @@ fn a_line_added_edited_and_closed_while_the_machine_was_away_is_copied_as_its_ro
     b.r.w.work().close_line(&b.t.tl, &line, "the handoff").unwrap();
     b.start();
     b.arrives(&line, &last);
+    let base = sh(&b.place(), &["rev-parse", "main"]);
+    assert_eq!(b.pair(&line), Some(Pair { head: last, base: Some(base), of: Definition { branch: "feat/y".into(), base: Some("main".into()) } }));
+}
+
+#[test]
+fn a_last_commit_whose_push_fails_arrives_after_the_close_and_a_cut() {
+    let b = Both::new(true);
+    let line = b.line();
+    let first = commit(&b.place(), "one");
+    b.start();
+    b.arrives(&line, &first);
+    b.until("it is told", || b.said(&line) == Some(Ok(())));
+    // Another git has the line's ref.
+    let lock = b.mirror().join(format!("refs/workriver/lines/{line}.lock"));
+    std::fs::write(&lock, "").unwrap();
+    let last = commit(&b.place(), "last");
+    b.r.w.work().close_line(&b.t.tl, &line, "the handoff").unwrap();
+    b.turn_ends();
+    b.until("the reason is told", || b.said(&line) == Some(Err(mirror::Reason::Locked)));
+    b.m.disconnected();
+    assert_eq!(b.holds(&line).as_ref(), Some(&first));
+    std::fs::remove_file(&lock).unwrap();
+    b.arrives(&line, &last);
+    // Its branch's name goes on to other work, and the line is over.
+    commit(&b.place(), "other work");
+    let other = b.line();
+    b.turn_ends();
+    b.until("the other line's code arrives", || b.holds(&other).is_some());
+    assert_eq!(b.holds(&line), Some(last));
+}
+
+#[test]
+fn a_push_whose_answer_is_lost_is_settled_by_the_list_the_data_service_gives() {
+    let mut b = Both::new(true);
+    let line = b.line();
+    commit(&b.place(), "one");
+    // Nobody says what became of it: once the mirror has it, once it has not.
+    let ends = Arc::new(Mutex::new(vec![false, true]));
+    let left = ends.clone();
+    Arc::get_mut(&mut Arc::get_mut(&mut b.m).unwrap().code).unwrap().pushes_by(move |own, place, mirror, line, pair, expected, limit| {
+        let end = left.lock().unwrap().pop();
+        if end == Some(false) { return Pushed::Unknown(mirror::Reason::TimedOut) }
+        let done = mirror::push(own, place, mirror, line, pair, expected, limit);
+        if end.is_some() { Pushed::Unknown(mirror::Reason::TimedOut) } else { done }
+    });
+    b.start();
+    b.until("it is told", || b.said(&line) == Some(Ok(())));
+    assert_eq!(ends.lock().unwrap().len(), 1, "the list says the mirror has it: no second push");
+    let second = commit(&b.place(), "two");
+    b.turn_ends();
+    b.arrives(&line, &second);
+    b.until("it is told", || b.said(&line) == Some(Ok(())));
+}
+
+#[test]
+fn a_machine_that_was_removed_begins_no_look() {
+    let b = Both::new(true);
+    let line = b.line();
+    let first = commit(&b.place(), "one");
+    b.start();
+    b.arrives(&line, &first);
+    assert!(b.m.code.listed());
+    b.m.was_removed();
+    assert!(!b.m.code.listed());
 }
 
 #[test]
