@@ -130,7 +130,7 @@ describe("a task's events", () => {
     expect(text()).toContain('assigned to worker-3')
   })
 
-  it("delivered: by whom, in one line with a link to the task's panel, where the note is; a review's with its note, commit and findings' count", async () => {
+  it("delivered: by whom, in one line with a link to the task's panel, where the note is; a review's with its commit and findings' count", async () => {
     const m = of(f.threads.done, 'delivered')
     await draw(m)
     expect(text()).toContain('delivered by worker-3')
@@ -138,19 +138,12 @@ describe("a task's events", () => {
     await click('see the result')
     expect(moved.pop()).toEqual({ project: m.project, task: { id: m.record!.id, intent: m.place.channel.id, root: m.place.root } })
     expect(shown).toHaveBeenCalledOnce()
-    await draw(of(f.threads.review, 'delivered'))
-    expect(text()).toContain('· a1b2c3d4· 1 finding')
-    expect(text()).toContain('seen')
-  })
-
-  it("opens a review's long delivery in its thread with the names from the whole message", async () => {
-    const m = of(f.threads.review, 'delivered')
-    const id = m.record!.id
-    full.mockResolvedValueOnce({ message: { ...m, text: `the end: ${id}` }, names: { [id]: { kind: 'task', name: 'i1#1', title: 'a task', project: 'p', intent: m.place.channel.id, earlier: false } } })
-    await draw({ ...m, long: true, text: 'the beginning' })
-    expect(text()).toContain('the end: i1#1 a task')
-    expect(card().querySelector('[data-show-all]')).toBeNull()
-    expect(full).toHaveBeenCalledWith(m.id)
+    const review = of(f.threads.review, 'delivered')
+    await draw(review)
+    expect(text()).toContain('· a1b2c3d4· 1 finding: P1 1')
+    expect(card().querySelector('[data-text]')).toBeNull()
+    await click('see the result')
+    expect(moved.pop()).toEqual({ project: review.project, task: { id: review.record!.id, intent: review.place.channel.id, root: review.place.root } })
   })
 
   it("a gate answered: the gate's name and the service's words", async () => {
@@ -161,10 +154,13 @@ describe("a task's events", () => {
   })
 })
 
-it('a finding: its level, number, state and text', async () => {
-  await draw(of(f.threads.review, 'finding'))
-  expect(text()).toContain('P1finding 1· open')
-  expect(text()).toContain('it breaks')
+it("a finding: its name and state in one line, with a link to it in its review's panel, where its text is", async () => {
+  const m = of(f.threads.review, 'finding')
+  await draw(m)
+  expect(text()).toContain('P1-1· open')
+  expect(text()).not.toContain('it breaks')
+  await click('see the finding')
+  expect(moved.pop()).toEqual({ project: m.project, task: { id: m.record!.finding!.task, intent: m.place.channel.id, root: m.place.root, finding: m.record!.id } })
 })
 
 it("a line's and a team's handoff: what it is, and its text", async () => {

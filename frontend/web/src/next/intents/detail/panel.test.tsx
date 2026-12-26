@@ -246,7 +246,7 @@ describe('its input', () => {
     expect(cause.textContent).toBe('FindingsReviewP2-1Read twice, as in i14#2 task 2 and 0193a000 not here')
     expect(cause.querySelector('button button')).toBeNull()
     await press(cause.querySelector('button'))
-    expect(got.went.pop()).toMatchObject({ task: ID(3) })
+    expect(got.went.pop()).toEqual({ kind: 'intent', project: 'p', intent: 'i1', task: ID(3), finding: 'f1' })
     await press(cause.querySelector('[data-chip="task"]'))
     expect(got.went.pop()).toMatchObject({ task: ID(2) })
   })
@@ -326,6 +326,13 @@ describe('its output', () => {
     const f = (o: object) => ({ id: 'f1', task: ID(1), no: 1, name: 'P1-1', level: 'p1', text: 'it breaks', state: 'accepted', decided_note: 'right', fix_task: ID(2), leads_to: [ID(2), ID(3)], ...o })
     await draw(whole({ kind: 'review', state: 'delivered', delivery_note: 'the note', findings: [f({}), f({ id: 'f2', no: 2, name: 'P3-1', level: 'p3', state: 'open', leads_to: [] })], evidence: [{ id: 'e1', command: 'npm test', result: '3 passed' }] } as unknown as Partial<TaskDetail>))
     expect(output().textContent).toMatch(/^OutputP11P1-1it breaksAccepted by the teamlead· Leads toi14#2 .*i14#3 .*P31P3-1it breaks.*The teamlead decidesthe notenpm test3 passed$/)
+  })
+
+  it('of a review: a finding picked is named in the address, its conversation left as it is', async () => {
+    const f = { id: 'f1', task: ID(1), no: 1, name: 'P1-1', level: 'p1', text: 'it breaks', state: 'open', decided_note: null, fix_task: null, leads_to: [] }
+    await draw(whole({ kind: 'review', state: 'delivered', findings: [f] } as unknown as Partial<TaskDetail>))
+    await press(output().querySelector('[data-problem]'))
+    expect(got.went.pop()).toEqual({ ...at, finding: 'f1' })
   })
 
   it.each(['implement', 'review'] as const)('of %s: reads a long note whole, with the names of its message', async kind => {

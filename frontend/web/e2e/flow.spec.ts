@@ -296,6 +296,88 @@ test(`at its least height and 440 px wide a panel with a long title, many depend
   expect(inside.facts, 'and can be scrolled to').toBeGreaterThan(15)
 })
 
+/** A delivered review of the busiest intent with a finding decided with a note, and that finding. */
+async function reviewed(d: Daemon) {
+  const i = await busiest(d)
+  for (const t of i.tasks.filter(t => (t as Task & { kind: string }).kind === 'review' && t.state === 'delivered')) {
+    const { task } = await d.api.get<{ task: { thread_root: string; findings: { id: string; name: string; text: string; decided_note: string | null }[] } }>(`/api/tasks/${t.id}`)
+    const f = task.findings.at(-1)
+    if (f?.decided_note) return { ...i, task: t.id, root: task.thread_root, f, count: task.findings.length }
+  }
+  throw new Error('the busiest intent has no review with a decided finding')
+}
+
+test("a review's node opens its findings in the middle; its thread's cards are one line each and lead to them", async ({ page, d }) => {
+  const i = await reviewed(d)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFlow(page, d, i.project, i.id)
+  await node(page, i.task).click()
+  const row = panel(page, i.task).locator(`[data-finding="${i.f.id}"]`)
+  await expect(panel(page, i.task).locator('[data-finding]')).toHaveCount(i.count)
+  await expect(row.getByText(i.f.decided_note!)).toHaveCount(0)
+  const thread = page.locator('aside').last()
+  const card = thread.locator('[data-card="finding"]', { hasText: i.f.name })
+  await expect(card).toHaveText(new RegExp(`^${i.f.name}· \\w+see the finding`))
+  await expect(thread.locator('[data-card="delivered"] [data-text]')).toHaveCount(0)
+  await expect(thread.locator(`[data-task-head="${i.task}"] [data-head]`)).toHaveCount(0)
+  await settled(page)
+  const chats: string[] = []
+  page.on('request', r => new URL(r.url()).pathname === '/api/chat' && chats.push(r.url()))
+  await card.getByRole('button', { name: 'see the finding' }).click()
+  await expect(row).toHaveAttribute('data-picked')
+  await expect(row.getByText(i.f.decided_note!)).toBeVisible()
+  await settled(page)
+  // once: what the page asked since the press.
+  expect(chats.filter(u => u.includes(i.root)), 'the thread is not read again').toEqual([])
+  // Pressed again it is folded and no longer named; the browser's back leaves the review.
+  await row.getByRole('button', { name: i.f.name, exact: true }).click()
+  await expect(row).not.toHaveAttribute('data-picked')
+  await expect(page).not.toHaveURL(/finding=/)
+})
+
+// The output wide (one row each), and narrow (what came of it under the text), beside its input and under it.
+for (const width of [1800, 1440, 1124])
+test(`at ${width} px a finding's text and what came of it are in the row, unfolded or not, and unfolding moves neither`, async ({ page, d }) => {
+  const i = await reviewed(d)
+  await page.addInitScript(() => localStorage.setItem('workriver.next.right', '640'))
+  await page.setViewportSize({ width, height: 900 })
+  await openFlow(page, d, i.project, i.id, `&task=${i.task}`)
+  const row = panel(page, i.task).locator(`[data-finding="${i.f.id}"]`)
+  await expect(row).toBeVisible()
+  await settled(page)
+  const places = () => row.evaluate(e => {
+    const f = e.getBoundingClientRect(), of = (s: string) => e.querySelector(s)!.getBoundingClientRect()
+    const text = of('[data-problem]'), became = of('[data-became]')
+    return { text: [Math.round(text.left - f.left), Math.round(text.top - f.top)], left: Math.round(became.left - f.left), inside: text.width > 40 && became.right <= f.right + 1 && became.width > 40 }
+  })
+  const folded = await places()
+  // once: one layout, already still.
+  expect(folded.inside).toBe(true)
+  await row.getByRole('button', { name: `Details of ${i.f.name}` }).click()
+  await expect(row.getByText(i.f.decided_note!)).toBeVisible()
+  // once: the same, unfolded.
+  expect(await places()).toEqual(folded)
+})
+
+test('the line of the finding that caused a task opens its review with that finding unfolded', async ({ page, d }) => {
+  const i = await reviewed(d)
+  const t = i.tasks.find(t => (t as Task & { kind: string }).kind === 'implement')!
+  // No seeded task has a cause.
+  const { task: review } = await d.api.get<{ task: { findings: { id: string }[] } }>(`/api/tasks/${i.task}`)
+  await page.route(`**/api/tasks/${t.id}`, r => rewrite(r, b => {
+    b.task.cause = i.f.id
+    b.task.cause_finding = review.findings.find(f => f.id === i.f.id)
+  }))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFlow(page, d, i.project, i.id, `&task=${t.id}`)
+  await panel(page, t.id).locator('[data-cause] button').first().click()
+  const row = panel(page, i.task).locator(`[data-finding="${i.f.id}"]`)
+  await expect(row).toHaveAttribute('data-picked')
+  await expect(row.getByText(i.f.decided_note!)).toBeVisible()
+  await expect(page).toHaveURL(new RegExp(`task=${i.task}&finding=${i.f.id}`))
+  await expect(page.locator(`[data-task-head="${i.task}"]`)).toBeVisible()
+})
+
 test('the_first_draw_draws_only_the_nodes_in_view', async ({ page, d }) => {
   const i = await busiest(d)
   // From the page's first moment: the most nodes the document ever held at once.

@@ -36,6 +36,9 @@
   font-weight: 650;
 }
 
+/* A picked finding: the same mark, on a quiet ground in place of the present page's violet. */
+.frow.picked { background: var(--sunken); }
+
 /* A switch's picked choice (the middle's views, the right column's two, the narrow bar's
    places): picked, so the ink mark, never violet; its line is drawn by each switch in
    var(--mark). */

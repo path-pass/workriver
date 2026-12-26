@@ -35,15 +35,16 @@ export function go(a: Address, replace = false) {
 /**
  * The task's panel, with its thread on the right. The thread that is there already stays as it
  * is, not read again: the task's own (`#m-` and all), or its `root` opened from the channel.
+ * `finding`: the one of the review's to unfold.
  */
-export function goToTask(project: string, t: { id: string; intent: string; root?: string }) {
+export function goToTask(project: string, t: { id: string; intent: string; root?: string; finding?: string }) {
   const a = here()
-  const shown = { view: undefined, agent: undefined, right: undefined }
+  const shown = { view: undefined, agent: undefined, right: undefined, finding: t.finding }
   if (a.kind === 'intent' && a.intent === t.intent) {
     if (a.task === t.id && a.talk === undefined) return go({ ...a, ...shown })
     if (a.thread !== undefined && a.thread === t.root) return go({ ...a, ...shown, task: t.id, talk: 'channel' })
   }
-  go({ kind: 'intent', project, intent: t.intent, task: t.id })
+  go({ kind: 'intent', project, intent: t.intent, task: t.id, finding: t.finding })
 }
 
 /** The same place with no message named: its conversation opens at the newest (a new entry). */

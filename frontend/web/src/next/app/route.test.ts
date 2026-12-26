@@ -21,3 +21,19 @@ it.each([
   goToTask('p1', T)
   expect(now()).toBe(to)
 })
+
+it.each([
+  ['from the channel', '/p/p1/i/i1', '/p/p1/i/i1?task=t1&finding=f1'],
+  ['its own thread stays, with the message it is at', '/p/p1/i/i1?task=t1&finding=f2#m-m2', '/p/p1/i/i1?task=t1&finding=f1#m-m2'],
+  ['its thread opened from the channel stays that thread', '/p/p1/i/i1?thread=m1#m-m2', '/p/p1/i/i1?task=t1&finding=f1&thread=m1&talk=channel#m-m2'],
+])('to a finding of it, %s', (_, from, to) => {
+  at(from)
+  goToTask('p1', { ...T, finding: 'f1' })
+  expect(now()).toBe(to)
+})
+
+it('to the task alone, no finding of it stays named', () => {
+  at('/p/p1/i/i1?task=t1&finding=f1#m-m2')
+  goToTask('p1', T)
+  expect(now()).toBe('/p/p1/i/i1?task=t1#m-m2')
+})

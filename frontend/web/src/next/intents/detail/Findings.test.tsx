@@ -96,6 +96,7 @@ describe('the one the address names', () => {
     show(n, { picked: 'f2' })
     expect(scrolled).toHaveBeenCalledOnce()
     expect(row('f2').hasAttribute('data-picked')).toBe(true)
+    expect(row('f2').classList.contains('picked'), 'the ink mark').toBe(true)
     expect(host.textContent).toContain('Note: no')
     expect(host.textContent).not.toContain('Note: yes')
   })

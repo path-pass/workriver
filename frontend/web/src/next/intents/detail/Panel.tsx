@@ -47,7 +47,9 @@ export function TaskPanel({ address, task, intentNo, lines, rows, narrow }: { ad
         {...unitOf(t, { project: address.project, intentNo, rows, lines, agents, names })}
         waits={t.state === 'doing' && <Waits t={t} idle={agent?.state === 'idle' ? when(agent.state_since_ms) : undefined} open={card => go({ ...address, thread: undefined, talk: undefined, right: undefined, message: card })} />}
         link={new URL(format({ kind: 'intent', project: address.project, intent: address.intent, task }), window.location.href).href}
-        onPick={review => go({ kind: 'intent', project: address.project, intent: address.intent, task: review })}
+        finding={address.finding}
+        // A finding of this review folded or unfolded is no new place, and its conversation stays.
+        onPick={(to, finding) => (to === t.id ? go({ ...address, finding }, true) : go({ kind: 'intent', project: address.project, intent: address.intent, task: to, finding }))}
         onClose={close}
         narrow={narrow}
       />

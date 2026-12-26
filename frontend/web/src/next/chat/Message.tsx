@@ -5,7 +5,7 @@
 // with the reply count. A long
 // message shows its beginning and "show all", which reads it whole. A system message with a
 // record is its card (section 8, cards/); one with none is one quiet line.
-import { Component, createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
+import { Component, createContext, useCallback, useContext, useState, type ReactNode } from 'react'
 import { visible } from '@/content/visible'
 import { Who } from '@/agents/Mark'
 import { cn } from '@/lib/utils'
@@ -193,10 +193,6 @@ export function MessageText({ m }: { m: Message }) {
       setAsking(false)
     }
   }, [m.id, setWhole])
-  const delivery = m.long && m.record?.kind === 'delivered' && m.place.root !== null
-  useEffect(() => {
-    if (delivery && whole === null) void read()
-  }, [delivery, whole, read])
   const shown = whole !== null && 'text' in whole ? whole : null
   const text = shown?.text ?? m.text
   const names = shown?.names === undefined ? lookup.names : { ...lookup.names, ...shown.names }
@@ -205,7 +201,7 @@ export function MessageText({ m }: { m: Message }) {
       <RefsContext.Provider value={names === lookup.names ? lookup : { ...lookup, names }}>
         <MarkdownView text={text} compact extend={CHAT_MARKDOWN} webLinks />
       </RefsContext.Provider>
-      {m.long && !delivery && shown === null && (
+      {m.long && shown === null && (
         <button type="button" className="text-xs text-you-ink underline underline-offset-2" disabled={asking} onClick={() => void read()} data-show-all="">
           {t('showAll')}
         </button>

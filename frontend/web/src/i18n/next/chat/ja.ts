@@ -18,11 +18,8 @@ const ja: OneForm<typeof en> = {
     line: 'ライン',
     agent: 'エージェント',
     after: '依存',
-    asked: '起動時の指定',
-    ran: '実行したもの',
     evidence: 'エビデンス',
     none: '—',
-    notReported: '報告なし',
     kinds: { implement: '実装', review: 'レビュー', gate: 'ゲート', research: '調査' },
     states: { todo: '未着手', doing: '作業中', delivered: '納品済み', dropped: '取りやめ', waiting: 'あなた待ち', answered: '回答済み' },
   },
@@ -167,9 +164,8 @@ const ja: OneForm<typeof en> = {
     findings_other: '指摘 {{count}} 件',
     result: '結果を見る',
     finding: {
-      head: '指摘 {{no}}',
       state: { open: '未決', accepted: '受け入れ', rejected: '却下', deferred: '保留' },
-      decided: '決定：{{note}}',
+      see: 'この指摘を見る',
     },
     gate: {
       pass: '合格',

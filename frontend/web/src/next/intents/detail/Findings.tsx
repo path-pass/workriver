@@ -10,6 +10,7 @@ import { Tip } from '@/ui/Tip'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/ui/primitives/collapsible'
 import { findingsOf, SEVERITIES } from './select'
 import { cn } from '@/lib/utils'
+import { PICKED } from '../../app/roles'
 import { Refs } from '../../chat/refs'
 import { useIntentText } from '../text'
 
@@ -36,7 +37,7 @@ function FindingRow({ unit, f, picked, lead, onSelect, onPick }: { unit: Unit; f
   useEffect(() => { if (picked) row.current?.scrollIntoView({ block: 'nearest' }) }, [picked])
   const quiet = f.state !== 'open' && f.state !== 'accepted'
   return (
-    <Collapsible ref={row} open={open} onOpenChange={setOpen} className="frow group" data-picked={picked || undefined} data-finding={f.id}>
+    <Collapsible ref={row} open={open} onOpenChange={setOpen} className={cn('frow group', picked && PICKED)} data-picked={picked || undefined} data-finding={f.id}>
       <div className="flex items-start gap-1 @max-[480px]/found:flex-wrap @max-[480px]/found:gap-y-0">
         <CollapsibleTrigger className="fchev" aria-label={t('finding.details', { id: visible(f.name) })}><Icon name="chev" /></CollapsibleTrigger>
         {/* Its text beside the button, not in it: the text has links of its own. A click on it is the button's. */}

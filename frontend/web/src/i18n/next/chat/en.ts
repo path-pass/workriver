@@ -16,11 +16,8 @@ const en = {
     line: 'line',
     agent: 'agent',
     after: 'after',
-    asked: 'started with',
-    ran: 'ran',
     evidence: 'evidence',
     none: '—',
-    notReported: 'not reported',
     kinds: { implement: 'implement', review: 'review', gate: 'gate', research: 'research' },
     states: { todo: 'to do', doing: 'doing', delivered: 'delivered', dropped: 'dropped', waiting: 'waiting for you', answered: 'answered' },
   },
@@ -174,9 +171,8 @@ const en = {
     findings_other: '{{count}} findings',
     result: 'see the result',
     finding: {
-      head: 'finding {{no}}',
       state: { open: 'open', accepted: 'accepted', rejected: 'rejected', deferred: 'deferred' },
-      decided: 'Decided: {{note}}',
+      see: 'see the finding',
     },
     gate: {
       pass: 'pass',
