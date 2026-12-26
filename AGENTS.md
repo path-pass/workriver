@@ -216,5 +216,9 @@ moves code keeps the guards of `docs/design/guards.md` green without editing the
 - Read `DESIGN.md`, and the file of `docs/design/ui/` for the part you change, before
   changing anything in `frontend/`.
 - Test data files live in a `__fixtures__/` folder beside the tests that read them.
+- The whole suite runs in CI, on Linux and macOS, on a pull request to `next`; never on this
+  machine. While working, run the tests of what you change. A red run is read from its `result`
+  job and its artifacts (`docs/design/next/code.md` section 6), not run again here or there; a
+  test it names flaky is reported to the manager, to be cured.
 - Runtimes come from mise (node, rust). Do not install tools globally; keep dependencies
   inside the project.

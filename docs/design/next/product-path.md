@@ -303,7 +303,7 @@ pnpm exec playwright test -c case/case.config.ts
 Playwright starts each browser with a new profile in a temporary folder, removed when it
 ends, so none of the user's browser data is in it; the browser's process keeps the
 environment the command is run in. The case is no part of `pnpm e2e`, whose tests
-need the development build. CI's e2e job runs it, in both browsers and in the page tests' image,
+need the development build. CI's `product` job runs it, in both browsers and in the page tests' image,
 on the file that `product.sh PATH` leaves once it has checked it (code.md section 6).
 
 The three-agent restart with the product binary is an internal control. It

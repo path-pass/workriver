@@ -91,7 +91,7 @@ fixedTest.describe('fixed agents', () => {
   })
 })
 
-test('a line shows its facts on hover and on focus, and its id is copied', async ({ page, d, context }) => {
+test('a line shows its facts on hover and on focus, and its id is copied', async ({ page, d, context, browserName }) => {
   const i = await intentOf(d, 13)
   await openAgents(page, d, i)
   const w = (await i.live()).find(a => a.name === 'worker-1')!
@@ -102,7 +102,7 @@ test('a line shows its facts on hover and on focus, and its id is copied', async
   await line(page, w.id).locator('[data-pick]').click()
   await expect(page).toHaveURL(new RegExp(`agent=${w.id}`))
   await expect(line(page, w.id)).toHaveClass(/picked/)
-  if (test.info().project.name === 'chromium') {
+  if (browserName === 'chromium') {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'])
     await line(page, w.id).hover()
     await line(page, w.id).getByRole('button', { name: 'copy id' }).click()

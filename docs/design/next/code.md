@@ -509,13 +509,34 @@ Every implementation task's review goes through this. It looks at ownership and 
 
 ## 6. Verification in CI
 
-An implementer runs the suite on its own machine as before. A push to `next` runs it again on
-GitHub Actions (`.github/workflows/suite.yml`, Linux only: GitHub's macOS runners allow 2048
-threads a process and run with SIP off, and the suite needs neither); that run replaces the
-manager's own rerun. Two jobs, two results: `suite` (`cargo check --workspace --all-targets
---features dev`, `cargo test --workspace --no-fail-fast`, the page's typecheck and vitest) and
-`e2e` (the isolated release, the product-path case on it, and the Playwright specs, on Chromium
-and WebKit). The perf suite (`perf/perf.config.ts`) is not in CI.
+The whole suite runs on GitHub Actions (`.github/workflows/suite.yml`), on Linux and macOS: on a
+pull request to `next`, before it is merged, and on `next` after. An implementer runs the tests
+of what it changes and never the whole suite; nobody runs the suite on a developer's machine.
+
+| Job | What it runs |
+|---|---|
+| `rust` | `cargo check --workspace --all-targets --features dev`, `cargo test --workspace --no-fail-fast`, the page's typecheck and vitest |
+| `product` | The isolated release, and the product-path case on it |
+| `pages` | The Playwright specs on Chromium and WebKit, in shards, each a share of the tests (`fullyParallel`) |
+| `rust-macos` | On macOS: `cargo test`, the isolated release and the product-path case |
+| `pages-macos` | On macOS: the Playwright specs on Chromium and WebKit |
+| `result` | One answer for the run; the page tests' reports of all shards and systems merged |
+
+The macOS half is there because the product is used on a Mac: a caller's process, the process
+tests and WebKit are the system's own. An account has 5 macOS jobs at once in all its
+repositories, so a run takes 2 and a draft pull request none: mark it ready when it is meant to
+be merged. A pull request from a fork runs nothing. The perf suite (`perf/perf.config.ts`) is
+not in CI.
+
+GitHub's macOS runs with SIP off, so a system program's environment is not withheld there. The
+seven tests about a withheld one are skipped on it, by name, in `rust-macos`'s step; on Linux
+they run. Who changes how the sidecar reads processes runs them on a Mac.
+
+**A test that fails now and then.** In CI, and only there, a failed page test is run once more
+(Playwright's `retries`). One that passes then is flaky: the run stays green, `result` names it
+in its summary and in a warning, and its trace is in the report. The manager records each as
+something to cure. What fails twice fails the run, and a run is not started again to turn it
+green. The Rust tests are not run again.
 
 After the page and development build, `bash crates/workriver/tests/product.sh`
 checks the development symbols as a control, checks the product's dependency tree
@@ -524,11 +545,11 @@ the unstripped file's symbols and strings and runs that file by absolute path.
 The internal restart case supplies a scripted Claude program and a worker
 claim through the owners' functions. It sets the password on a pseudo-terminal
 and uses the page API for sign-in, project creation, delegation and the agents'
-states. With a path as argument it leaves the checked file there: the e2e job then runs the
-product-path case on it, in the image below (product-path.md section 7).
+states. With a path as argument it leaves the checked file there: the `product` job then runs the
+product-path case on it, on Linux in the image below (product-path.md section 7).
 
-The Playwright specs and the product-path case run in one image, `.github/e2e/Dockerfile`, in
-CI and in a Linux run on a developer's machine: Playwright's own image, pinned by version and
+On Linux the Playwright specs and the product-path case run in one image,
+`.github/e2e/Dockerfile`: Playwright's own image, pinned by version and
 digest, with the fonts GitHub's runner has beside it. `.github/e2e/image.sh TAG` builds it. It
 refuses a base without a full digest and one whose Playwright, by its tag or by the image's own
 record, is not the lockfile's. A new Playwright is three changes together: `pnpm-lock.yaml`, the tag,
@@ -538,10 +559,14 @@ rule and not one font's widths: what fits by a pixel in one font is cut in anoth
 
 Reading a run with `gh`:
 
-- `gh run list --workflow suite.yml --branch next` gives the runs and their ids.
-- `gh run view <id>` gives each job's result and its summary as a notice: the totals (each
-  test's own line counted: passed, failed, ignored), each failed test and each target whose tests failed by
-  name (a target that did not build is not named there: read `--log-failed`), and Playwright's closing block. `gh run view <id> --log-failed` gives the failed steps'
-  output.
-- The whole output is an artifact: `gh run download <id> -n suite-output` (or `-n e2e-output`,
-  with the failed tests' traces).
+- `gh pr checks <number>` gives a pull request's jobs; `result` is the answer.
+  `gh run list --workflow suite.yml --branch <branch>` gives the runs and their ids.
+- `gh run view <id>` gives each job's result and its summary as a notice. For Rust: the totals
+  (each test's own line counted: passed, failed, ignored), each failed test and each target whose
+  tests failed by name (a target that did not build is not named there: read `--log-failed`).
+  For the page tests, in `result`: the totals, each failed and each flaky test, with its browser
+  and system. `gh run view <id> --log-failed` gives the failed steps' output.
+- The page tests' report, with the traces of what was run again and the failed tests'
+  attachments: `gh run download <id> -n pages-report -D <dir>`, then
+  `pnpm exec playwright show-report <dir>`. The other jobs' whole output:
+  `-n rust-output`, `rust-macos-output`, `product-output`.

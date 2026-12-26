@@ -6181,10 +6181,10 @@ fn output_notices() {
 }
 
 fn cases(args: &[String]) -> i32 {
-    let filters: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
+    let named = workriver_sidecar::testing::chosen(args);
     let ignored = args.iter().any(|a| a == "--ignored");
     let chosen: Vec<_> = CASES.iter().map(|&(name, _)| name).filter(|n| {
-        (!ignored || n.starts_with("hang_up_") || matches!(*n, "v5" | "v8" | "v10")) && (filters.is_empty() || filters.iter().any(|f| n.contains(f.as_str())))
+        (!ignored || n.starts_with("hang_up_") || matches!(*n, "v5" | "v8" | "v10")) && named(n)
     }).collect();
     println!("running {} cases", chosen.len());
     // Each case can change its own signal actions and descriptor limit.

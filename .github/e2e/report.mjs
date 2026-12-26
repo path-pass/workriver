@@ -8,7 +8,7 @@ const named = { unexpected: [], flaky: [] }
 const walk = (suite, above) => {
   for (const spec of suite.specs ?? [])
     for (const t of spec.tests)
-      named[t.status]?.push(`[${t.projectName}${spec.tags.map(tag => ` @${tag}`).join('')}] ${spec.file}:${spec.line} ${[...above, spec.title].join(' › ')}`)
+      named[t.status]?.push(`[${t.projectName}] ${spec.file}:${spec.line} ${[...above, spec.title].join(' › ')}`)
   for (const s of suite.suites ?? []) walk(s, [...above, s.title])
 }
 for (const file of suites) walk(file, [])

@@ -2,10 +2,12 @@
 # run here and not on a developer's machine. The perf suite is not here (an hour, a year of
 # seed data).
 #
-#   rust, rust-macos    cargo check and test, the page's typecheck and unit tests
-#   product             the release build, checked, and the product's whole path on it
-#   pages, pages-macos  the page in real browsers; on Linux in shards
-#   result              one answer for the whole run, with the page tests' reports merged
+#   rust         cargo check and test, the page's typecheck and unit tests
+#   product      the release build, checked, and the product's whole path on it
+#   pages        the page in real browsers, in shards
+#   rust-macos   on macOS: cargo test, and what `product` does
+#   pages-macos  on macOS: the page in real browsers
+#   result       one answer for the whole run, with the page tests' reports merged
 #
 # A failed page test is run once more, here only (Playwright's `retries`). One that passes then
 # is flaky: it does not fail the run, `result` names it, its trace is in the report, and it is
@@ -55,7 +57,7 @@ jobs:
     timeout-minutes: 60
     env:
       PROCESS_JOBS: 4
-    steps: &rust
+    steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -109,14 +111,16 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: frontend/web
         run: pnpm exec vitest run 2>&1 | tee ../../logs/vitest.log
-      # The summary goes three ways: the run's page, the log, and a notice that
-      # `gh run view <id>` prints.
-      - name: Summary
+      - &summary
+        name: Summary
         if: ${{ !cancelled() }}
+        env:
+          STEPS: ${{ toJSON(steps) }}
         run: |
           set +e # a report: a pattern that matches nothing is no failure
+          mkdir -p logs
           {
-            echo "cargo check: ${{ steps.check.outcome }}; cargo check --lib: ${{ steps.lib.outcome }}; cargo test: ${{ steps.test.outcome }}; typecheck: ${{ steps.typecheck.outcome }}; vitest: ${{ steps.vitest.outcome }}"
+            jq -r 'to_entries | map("\(.key): \(.value.outcome)") | join("; ")' <<<"$STEPS"
             if [ -f logs/cargo-test.log ]; then
               # Counted by each test's own line, not by the `test result` lines: the two
               # tests/process.rs harnesses print theirs in another form ("5 failed: [...]").
@@ -131,25 +135,94 @@ jobs:
               perl -pe 's/\e\[[0-9;]*m//g' logs/vitest.log | grep -E '^ +(Test Files|Tests) ' | sed -E 's/^ +/vitest: /'
               perl -pe 's/\e\[[0-9;]*m//g' logs/vitest.log | grep -E '^ +(FAIL|×) ' | sed -E 's/^ +/- /' | sort -u
             fi
+            if [ -f logs/product-path.log ]; then
+              # Playwright's closing block: the totals, each failed and flaky test by name.
+              echo "product path:"
+              perl -pe 's/\e\[[0-9;]*m//g' logs/product-path.log | awk '/^  [0-9]+ (failed|flaky|interrupted|skipped|did not run|passed)/ {f = 1} f'
+            fi
             .github/peak.sh report
           } > logs/summary.txt
           .github/say.sh "${{ github.job }}" logs/summary.txt
           exit 0
-      - name: Upload the output
+      - &output
+        name: Upload the output
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ github.job }}-output
-          path: logs/
+          path: |
+            logs/
+            .local/case-results/
           retention-days: 14
 
   rust-macos:
     if: &macos (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !github.event.pull_request.draft
-    runs-on: macos-26
+    runs-on: macos-26 # arm64, 3 CPUs, 7 GB
     timeout-minutes: 60
-    env:
-      PROCESS_JOBS: 3
-    steps: *rust
+    steps:
+      - *checkout
+      - *peak
+      - *mise
+      - *cache
+      # The runner's own is behind a link (/var is /private/var), and the tests compare paths.
+      - run: |
+          mkdir -p logs /private/tmp/suite
+          echo TMPDIR=/private/tmp/suite >> "$GITHUB_ENV"
+      - id: test
+        name: cargo test --workspace --no-fail-fast
+        timeout-minutes: 45
+        env:
+          PROCESS_JOBS: 3
+        run: |
+          ulimit -Sn 1024
+          # With SIP off, as GitHub has it, macOS shows any process the environment of a
+          # system program. These tests are about one that is withheld: they cannot hold here.
+          # Who changes what they test runs them on a Mac.
+          skip=()
+          if csrutil status | grep -q disabled; then
+            for name in process::tests::one_variable_has_four_answers \
+              t1_a_child_in_a_session_of_its_own_with_no_marker_is_ended_by_the_tree \
+              t4_a_close_after_the_harness_was_reaped_goes_by_the_markers_alone \
+              t6_a_close_while_the_leader_is_held_ties_by_the_session_not_the_parent \
+              v1 w2 w4; do skip+=(--skip "$name"); done
+          fi
+          cargo test --workspace --no-fail-fast -- --exact "${skip[@]}" 2>&1 | tee logs/cargo-test.log
+      - &page
+        id: page
+        name: Build the page
+        if: ${{ !cancelled() }}
+        working-directory: frontend/web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+      # The daemon embeds dist/ at compile time; cargo does not see dist/ change.
+      - &daemon
+        id: daemon
+        name: Build the development daemon
+        if: ${{ !cancelled() && steps.page.outcome == 'success' }}
+        run: |
+          touch crates/workriver/src/http/shell.rs
+          cargo build --locked -p workriver --features dev --bin workriver-next
+      - &release
+        id: product
+        name: Check the isolated release and restart its machine service
+        if: ${{ !cancelled() && steps.daemon.outcome == 'success' }}
+        run: bash crates/workriver/tests/product.sh .local/product/workriver
+      # The browsers, fonts and tools of the page's tests: one image, so that a text is as wide
+      # on any machine that runs it.
+      - &browsers
+        name: playwright install
+        if: ${{ !cancelled() && steps.page.outcome == 'success' }}
+        working-directory: frontend/web
+        run: pnpm exec playwright install chromium webkit
+      - id: product-path
+        name: playwright test, the product path on the release build (chromium, webkit)
+        if: ${{ !cancelled() && steps.product.outcome == 'success' }}
+        working-directory: frontend/web
+        timeout-minutes: 25
+        run: WORKRIVER_PRODUCT="$GITHUB_WORKSPACE/.local/product/workriver" pnpm exec playwright test -c case/case.config.ts 2>&1 | tee ../../logs/product-path.log
+      - *summary
+      - *output
 
   product:
     if: *here
@@ -166,29 +239,15 @@ jobs:
           shared-key: page # and for the shards of `pages`, which build the same
           cache-on-failure: true
           save-if: ${{ env.SAVE_CACHE }}
-      - &page
-        name: Build the page
-        working-directory: frontend/web
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm build
-      # The daemon embeds dist/ at compile time; cargo does not see dist/ change.
-      - &daemon
-        name: Build the development daemon
-        run: |
-          touch crates/workriver/src/http/shell.rs
-          cargo build --locked -p workriver --features dev --bin workriver-next
-      - &release
-        name: Check the isolated release and restart its machine service
-        run: bash crates/workriver/tests/product.sh .local/product/workriver
-      # The browsers, fonts and tools of the page's tests: one image, so that a text is as wide
-      # on any machine that runs it.
+      - *page
+      - *daemon
+      - *release
       - &image
         name: Build the tests' image
         run: .github/e2e/image.sh workriver-e2e
       # The whole path of the product, on the release build product.sh has just checked
       # (docs/design/next/product-path.md).
-      - id: case
+      - id: product-path
         name: playwright test, the product path on the release build (chromium, webkit)
         working-directory: frontend/web
         timeout-minutes: 25
@@ -198,31 +257,9 @@ jobs:
             --user "$(id -u)" -e HOME=/home/pwuser -e CI \
             -e WORKRIVER_PRODUCT="$GITHUB_WORKSPACE/.local/product/workriver" \
             -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$PWD" workriver-e2e \
-            node_modules/.bin/playwright test -c case/case.config.ts 2>&1 | tee ../../logs/case.log
-      - &case-summary
-        name: Summary
-        if: ${{ !cancelled() }}
-        run: |
-          set +e
-          mkdir -p logs
-          {
-            echo "product path: ${{ steps.case.outcome }}"
-            # Playwright's closing block: the totals, each failed and flaky test by name.
-            [ -f logs/case.log ] && perl -pe 's/\e\[[0-9;]*m//g' logs/case.log | awk '/^  [0-9]+ (failed|flaky|interrupted|skipped|did not run|passed)/ {f = 1} f'
-            .github/peak.sh report
-          } > logs/summary.txt
-          .github/say.sh "${{ github.job }}" logs/summary.txt
-          exit 0
-      - &case-output
-        name: Upload the output
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ github.job }}-output
-          path: |
-            logs/
-            .local/case-results/
-          retention-days: 14
+            node_modules/.bin/playwright test -c case/case.config.ts 2>&1 | tee ../../logs/product-path.log
+      - *summary
+      - *output
 
   pages:
     if: *here
@@ -269,10 +306,6 @@ jobs:
     if: *macos
     runs-on: macos-26
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        workers: [2, 3]
     steps:
       - *checkout
       - *peak
@@ -280,22 +313,21 @@ jobs:
       - *cache
       - *page
       - *daemon
-      - name: playwright install
-        working-directory: frontend/web
-        run: pnpm exec playwright install chromium webkit
+      - *browsers
+      # Two workers fill the three CPUs: three took as long (25 minutes each).
       - name: playwright test (chromium, webkit)
         working-directory: frontend/web
         timeout-minutes: 45
         env:
-          WORKRIVER_E2E_SYSTEM: macos-${{ matrix.workers }}
-          PLAYWRIGHT_BLOB_OUTPUT_NAME: macos-${{ matrix.workers }}.zip
-        run: pnpm exec playwright test --workers=${{ matrix.workers }}
+          WORKRIVER_E2E_SYSTEM: macos
+          PLAYWRIGHT_BLOB_OUTPUT_NAME: macos.zip
+        run: pnpm exec playwright test --workers=2
       - *peak-report
       - name: Upload the report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pages-report-macos-${{ matrix.workers }}
+          name: pages-report-macos
           path: frontend/web/blob-report/
           retention-days: 3
 
