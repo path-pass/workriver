@@ -99,7 +99,7 @@ impl Core {
         self.version = version.clone();
         // The first `state` completes the launch even when the model is still unknown (X11).
         self.state = Some(Live::Idle);
-        self.row("state", json!({"state": Live::Idle, "session": session, "runs_model": model, "runs_version": version}));
+        self.up_seq = Some(self.row("state", json!({"state": Live::Idle, "session": session, "runs_model": model, "runs_version": version})));
         self.commit();
     }
 

@@ -95,10 +95,13 @@ impl Whole {
         self.d.send(&FromDaemon::Events { after: 0 });
     }
 
-    /// The harness up: the first `state` with a session; its session.
+    /// The harness up: the first `state` with a session, answered `recorded`; its session.
     pub fn up(&mut self) -> String {
         match self.d.frame(STEP, |f| matches!(f, ToDaemon::State { session: Some(_), .. })) {
-            Some(ToDaemon::State { session: Some(s), .. }) => s,
+            Some(ToDaemon::State { seq, session: Some(s), .. }) => {
+                self.d.send(&FromDaemon::Recorded { seq });
+                s
+            }
             _ => broken(format!("the harness not up: {:?}", self.d.frames())),
         }
     }
@@ -400,7 +403,7 @@ pub fn x3_a_killed_sidecar_resumed(case: &Case) {
     let before = s.calls().len();
     let l2 = w.launch(case, &home, 2, Some(&session), Some(guide("B")));
     w.start(&l2, vec![workriver_sidecar::testing::prompt("prompt:x3b", 2, "next")]);
-    w.needs("start 2 up", STEP, |f| matches!(f, ToDaemon::State { session: Some(_), .. }) && true);
+    w.up();
     w.until(STEP, |f| result(f, "prompt:x3b").is_some() && f.iter().filter(|x| matches!(x, ToDaemon::TurnEnded { .. })).count() >= 1 && f.iter().rev().take(3).any(idle));
     let rows_b = w.rows();
     let calls_b = s.calls();

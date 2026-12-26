@@ -96,6 +96,25 @@ impl Frame {
     pub fn decode<T: DeserializeOwned>(&self) -> anyhow::Result<T> {
         serde_json::from_str(&self.0).map_err(|_| anyhow::anyhow!("invalid machine frame"))
     }
+
+    /// What a machine sends. A `hello` of another protocol is known by its number alone, the
+    /// rest of it may not decode here (sidecar.md 3.2); its connection and that number.
+    pub(super) fn up(&self) -> anyhow::Result<Result<Up, (u64, u32)>> {
+        use workriver_sidecar::protocol::{PROTOCOL, ToDaemon, hello_protocol};
+        #[derive(Deserialize)]
+        enum Other { Frame { conn: u64, frame: serde_json::Value } }
+        match self.decode() {
+            Ok(Up::Frame { conn, frame: ToDaemon::Hello(h) }) if h.protocol != PROTOCOL => Ok(Err((conn, h.protocol))),
+            Ok(up) => Ok(Ok(up)),
+            Err(e) => match serde_json::from_str(&self.0) {
+                Ok(Other::Frame { conn, frame }) => match hello_protocol(&frame.to_string()) {
+                    Some(p) if p != PROTOCOL => Ok(Err((conn, p))),
+                    _ => Err(e),
+                },
+                Err(_) => Err(e),
+            },
+        }
+    }
 }
 
 use std::pin::Pin;

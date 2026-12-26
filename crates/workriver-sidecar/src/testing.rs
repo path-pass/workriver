@@ -696,7 +696,8 @@ fn next_order(f: Option<&FromDaemon>) -> Option<FromDaemon> {
     Some(match f {
         None => FromDaemon::Give { deliveries: Vec::new() },
         Some(FromDaemon::Give { .. }) => FromDaemon::Events { after: 7 },
-        Some(FromDaemon::Events { .. }) => FromDaemon::Refused { reason: "protocol".into() },
+        Some(FromDaemon::Events { .. }) => FromDaemon::Recorded { seq: 8 },
+        Some(FromDaemon::Recorded { .. }) => FromDaemon::Refused { reason: "protocol".into() },
         Some(FromDaemon::Refused { .. }) => return None,
     })
 }
@@ -719,7 +720,7 @@ pub fn every_order() -> Vec<FromDaemon> {
                 let all: Vec<Given> = walk(next_kind).into_iter().map(one).collect();
                 out.push(FromDaemon::Give { deliveries: all.iter().map(|g| Given { void: true, begun: true, ..g.clone() }).chain(all.iter().cloned()).collect() });
             }
-            f @ (FromDaemon::Events { .. } | FromDaemon::Refused { .. }) => out.push(f),
+            f @ (FromDaemon::Events { .. } | FromDaemon::Recorded { .. } | FromDaemon::Refused { .. }) => out.push(f),
         }
     }
     out
@@ -743,6 +744,9 @@ pub struct Rig {
     /// The connection takes every frame at once: after each input the rig says
     /// [`Input::Drained`] while frames were sent. Off, the test says it.
     pub drains: bool,
+    /// It plays the data service that records a start: the first `state` is answered
+    /// `recorded` (3.4).
+    pub records: bool,
     /// Frames handed to the present connection (`hello` included): what [`Rig::drained`]
     /// acknowledges.
     pub handed: u64,
@@ -821,6 +825,7 @@ impl Rig {
             exited: None,
             generation,
             drains: true,
+            records: false,
             handed: 0,
             clock: 0,
             head: loaded_head,
@@ -828,6 +833,18 @@ impl Rig {
     }
 
     pub fn step(&mut self, input: Input) -> Vec<Effect> {
+        let mut effects = self.drained_step(input);
+        let up = effects.iter().find_map(|e| match e {
+            Effect::Send(ToDaemon::State { seq, session: Some(_), .. }) => Some(*seq),
+            _ => None,
+        });
+        if let Some(seq) = up.filter(|_| self.records && self.exited.is_none()) {
+            effects.extend(self.drained_step(Input::Frame(FromDaemon::Recorded { seq })));
+        }
+        effects
+    }
+
+    fn drained_step(&mut self, input: Input) -> Vec<Effect> {
         let mut effects = self.one(input);
         let mut n = 0;
         while self.drains && n < 1000 && effects.iter().any(|e| matches!(e, Effect::Send(_))) && self.exited.is_none() {
@@ -954,8 +971,9 @@ impl Rig {
     }
 
     /// Connected, `hello`, the first `give` (empty), `events {after: 0}`, the harness started
-    /// and up.
+    /// and up, and its start recorded.
     pub fn up(&mut self) {
+        self.records = true;
         self.step(Input::Connected);
         self.give(vec![]);
         self.frame(FromDaemon::Events { after: 0 });

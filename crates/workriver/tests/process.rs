@@ -6126,6 +6126,7 @@ const CASES: &[(&str, fn())] = &[
     ("link_replaced_during_check", link::replaced_during_check),
     ("link_first_opening", link::first_opening),
     ("link_two_links_one_cut", link::two_links_one_cut),
+    ("link_other_protocol", link::other_protocol),
     ("link_reports_belong_to_the_machine", link::reports_belong_to_the_machine),
     ("link_removed_machine", link::removed_machine),
     ("link_different_command_table", link::different_command_table),

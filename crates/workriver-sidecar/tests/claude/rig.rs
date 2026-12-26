@@ -112,7 +112,8 @@ impl Product {
     pub fn start(case: &Case, home: &Home, stream: &Stream, launch: Launch, file: &Path) -> Product {
         let env = environment(launch.generation);
         let made = env.clone();
-        let rig = Rig::hosted(file, launch, |l| workriver_sidecar::adapter::make("claude", l, &made).unwrap_or_else(|e| broken(e)));
+        let mut rig = Rig::hosted(file, launch, |l| workriver_sidecar::adapter::make("claude", l, &made).unwrap_or_else(|e| broken(e)));
+        rig.records = true;
         let mut p = Product {
             rig,
             got: Got::default(),

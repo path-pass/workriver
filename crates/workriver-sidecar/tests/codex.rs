@@ -64,6 +64,7 @@ fn rig(l: Launch) -> Lines {
 fn rig_on(path: &Path, l: Launch) -> Lines {
     let adapter = Box::new(Codex::new(&l, &environment()));
     let mut r = Rig::adapted(path, l, adapter);
+    r.records = true;
     r.step(Input::Connected);
     r.give(vec![]);
     r.frame(FromDaemon::Events { after: 0 });

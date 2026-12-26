@@ -346,8 +346,10 @@ fn bind(d: &mut Daemon, deliveries: Vec<Given>) {
     d.send(&FromDaemon::Events { after: 0 });
 }
 
+/// The harness up, and its start recorded.
 fn up(d: &mut Daemon) {
-    d.frame(WAIT, |f| matches!(f, ToDaemon::State { state: Live::Idle, session: Some(_), .. })).expect("the harness up");
+    let Some(ToDaemon::State { seq, .. }) = d.frame(WAIT, |f| matches!(f, ToDaemon::State { state: Live::Idle, session: Some(_), .. })) else { panic!("the harness up") };
+    d.send(&FromDaemon::Recorded { seq });
 }
 
 /// The first statement of entry `id` in a state `state` holds, as its word.
