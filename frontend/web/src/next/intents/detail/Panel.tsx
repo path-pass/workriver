@@ -45,8 +45,7 @@ export function TaskPanel({ address, task, intentNo, lines, rows, narrow }: { ad
       <Detail
         key={t.id}
         {...unitOf(t, { project: address.project, intentNo, rows, lines, agents, names })}
-        idle={t.state === 'doing' && agent?.state === 'idle' ? when(agent.state_since_ms) : undefined}
-        waits={t.state === 'doing' && <Waits t={t} open={card => go({ ...address, thread: undefined, talk: undefined, right: undefined, message: card })} />}
+        waits={t.state === 'doing' && <Waits t={t} idle={agent?.state === 'idle' ? when(agent.state_since_ms) : undefined} open={card => go({ ...address, thread: undefined, talk: undefined, right: undefined, message: card })} />}
         link={new URL(format({ kind: 'intent', project: address.project, intent: address.intent, task }), window.location.href).href}
         onPick={review => go({ kind: 'intent', project: address.project, intent: address.intent, task: review })}
         onClose={close}
@@ -59,9 +58,10 @@ export function TaskPanel({ address, task, intentNo, lines, rows, narrow }: { ad
 /**
  * The request its agent waits on, from "needs you"'s own read: one its agent asked in this task's
  * thread, by where its card is. Not by the task "needs you" names, which is what the agent does
- * now: a request asked for another task, or in a channel, is not this one's.
+ * now: a request asked for another task, or in a channel, is not this one's. Without one, since
+ * when its agent is `idle` on it.
  */
-function Waits({ t, open }: { t: TaskDetail; open: (card: string) => void }) {
+function Waits({ t, idle, open }: { t: TaskDetail; idle?: string; open: (card: string) => void }) {
   const { t: text } = useIntentText()
   const show = useContext(ShowConversation)
   const asked = (useContext(SharedNeeds)?.data?.approvals ?? []).filter(x => x.agent === t.agent)
@@ -69,7 +69,7 @@ function Waits({ t, open }: { t: TaskDetail; open: (card: string) => void }) {
   const read = useLive(cards.length > 0 ? `cards:${cards.join()}` : null, [], () => Promise.all(cards.map(c => calls.message(c))))
   const at = read.data?.findIndex(m => m.message.place.root === t.thread_root) ?? -1
   const a = asked[at]
-  if (!a) return null
+  if (!a) return idle === undefined ? null : <span className="min-w-0 truncate text-ink-2">{text('task.idle', { since: idle })}</span>
   return (
     <span className="flex min-w-0 items-center gap-1 text-you-ink">
       <span className="min-w-0 truncate"><b className="font-mono font-[600]">{visible(a.agent_name)}</b> <AskHead kind={a.approval.kind} /></span>

@@ -111,10 +111,12 @@ describe('its head', () => {
 
   it('says since when its agent is idle on it, only while it is under way', async () => {
     await draw(whole(), { agent: worker({ state: 'idle', state_since_ms: 1_000 }) })
-    expect(host.querySelector('[data-facts]')!.textContent).toContain('idle since')
+    // In the line that is kept for it: what wraps above does not change.
+    expect(host.querySelector('[data-waits]')!.textContent).toContain('idle since')
+    expect(host.querySelector('[data-facts]')!.textContent).not.toContain('idle since')
     act(() => root.render(null))
     await draw(whole({ state: 'delivered', delivery_note: 'done' }), { agent: worker({ state: 'idle' }) })
-    expect(host.querySelector('[data-facts]')!.textContent).not.toContain('idle since')
+    expect(host.textContent).not.toContain('idle since')
   })
 
   const trace = () => host.querySelector('[aria-label="Its agent: harness and model"]')?.textContent
@@ -269,9 +271,16 @@ describe('its input', () => {
     }
   })
 
-  it('a gate says that a task before it was dropped, while it can be answered', async () => {
+  it('a gate that never comes to wait, a task before it dropped, says why, and invites no answer', async () => {
+    await draw(whole({ kind: 'gate', state: 'todo', agent: null, predecessor_dropped: true }))
+    expect(input().textContent).toContain('The task before it was dropped.')
+    expect(host.textContent).not.toContain('can still be answered')
+    expect(output().textContent).toBe('OutputNot waiting for you yet.')
+  })
+
+  it('a gate that waits says that a task before it was dropped and that it can be answered; one that ended says neither', async () => {
     await draw(whole({ kind: 'gate', state: 'waiting', agent: null, predecessor_dropped: true }))
-    expect(input().textContent).toContain('The task before it was dropped')
+    expect(input().textContent).toContain('The task before it was dropped; the gate can still be answered.')
     await again(whole({ kind: 'gate', state: 'dropped', agent: null, predecessor_dropped: true }))
     expect(input().textContent).not.toContain('The task before it was dropped')
   })

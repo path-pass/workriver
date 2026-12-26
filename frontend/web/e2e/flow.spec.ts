@@ -95,6 +95,8 @@ test('a_node_sets_the_tasks_address_and_a_chip_picks_its_node', async ({ page, d
   await expect(node(page, last.id)).toBeInViewport()
 })
 
+/** An agent no list has: it is named by the task's own read. */
+const AGENT = 'aaaaaaaa-0000-7000-8000-0000000000aa'
 const panel = (page: Page, id: string) => page.locator(`[data-task-panel="${id}"]`)
 
 test('a click on a node opens the panel and the thread, with the node still in view; Esc closes the thread, then the panel, then the picked line', async ({ page, d }) => {
@@ -250,16 +252,23 @@ test('"needs you" and back keep the thread that was there, by the tabs, by the k
   await expect(page.locator('[data-back]')).toHaveCount(0)
 })
 
-test('at its least height a panel with a long title and many dependencies keeps its request and its texts in reach', async ({ page, d }) => {
+for (const [named, name] of [['one unbroken word', 'w'.repeat(48)], ['many words', 'worker '.repeat(40).trim()]] as const)
+test(`at its least height and 440 px wide a panel with a long title, many dependencies and a long agent's name (${named}) keeps its controls, its request and its texts in reach`, async ({ page, d }) => {
   const i = await busiest(d)
   const t = i.tasks.find(t => t.state === 'doing') ?? i.tasks[0]!
   await page.route(`**/api/tasks/${t.id}`, r => rewrite(r, b => {
     b.task.state = 'doing'
+    b.task.agent = AGENT
+    b.names = { ...b.names, [AGENT]: { kind: 'agent', name } }
     b.task.title = 'a very long title '.repeat(30)
     b.task.after = i.tasks.filter(x => x.id !== t.id).map(x => x.id)
   }))
-  await page.addInitScript(() => localStorage.setItem('workriver.next.task-panel', '200'))
-  await page.setViewportSize({ width: 1280, height: 640 })
+  await page.addInitScript(() => {
+    localStorage.setItem('workriver.next.task-panel', '200')
+    localStorage.setItem('workriver.next.right', '640')
+  })
+  // The left column a strip of 44 px, the right one 640 px.
+  await page.setViewportSize({ width: 1124, height: 640 })
   await openFlow(page, d, i.project, i.id, `&task=${t.id}`)
   const p = panel(page, t.id)
   await expect(p.locator('[data-io="input"]')).toBeVisible()
@@ -271,6 +280,16 @@ test('at its least height a panel with a long title and many dependencies keeps 
     const body = (e.querySelector('[role="group"]') as HTMLElement).getBoundingClientRect(), facts = e.querySelector('[data-facts]')!
     return { waits: of('[data-waits]').bottom <= f.bottom && of('[data-waits]').height > 0, body: Math.round(Math.min(body.bottom, f.bottom) - body.top), clipped: facts.scrollHeight > facts.clientHeight, facts: facts.clientHeight }
   })
+  const frame = (await p.boundingBox())!
+  for (const control of [p.locator('[data-close]'), p.getByRole('button', { name: 'Copy link' })]) {
+    const at = (await control.boundingBox())!
+    // once: the panel is drawn and nothing changes it.
+    expect(at.x + at.width, 'a control is in the frame').toBeLessThanOrEqual(frame.x + frame.width)
+    // once: the same.
+    expect(at.y + at.height, 'and in its first row').toBeLessThan(frame.y + 48)
+  }
+  await p.locator('[data-who-what]').focus()
+  await expect(page.getByRole('tooltip').first(), 'the whole name, by the keyboard too').toContainText(name)
   expect(inside.waits, 'the line of the request is in the panel').toBe(true)
   expect(inside.body, 'the texts keep their room').toBeGreaterThanOrEqual(90)
   expect(inside.clipped, 'the facts are cut').toBe(true)

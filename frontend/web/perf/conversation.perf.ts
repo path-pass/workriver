@@ -10,8 +10,8 @@
 // - Item 2: a click on an intent's row → its flow's nodes, the channel's newest at its bottom
 //   and the counts drawn; the long channel's intent and the large graph's.
 // - Item 4: the address of the longest thread → its newest reply drawn at the bottom.
-// - Item 5: the address of the task whose delivery note is the longest → its head drawn (the
-//   note's card is P6's: the head is what P2b draws of it).
+// - Item 5: the address of the task whose delivery note is the longest → its panel drawn, with
+//   the note's beginning (the rest is its message's own read, not in this time).
 // - Items 6, 7 and 9 run together in copy.perf.ts with the writer's commit marks.
 // - Item 13: a new context, signed in, the intent's address → the left column, the flow's nodes
 //   and the channel's newest drawn (from the navigation's start).

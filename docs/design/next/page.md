@@ -537,12 +537,13 @@ the present page's panel: the same order, words and marks, on what the new recor
 - **Its head** has lines whose places do not come and go with what they say: the agent's mark (or the kind's icon),
   kind, agent and state, "blind" with what it means, "copy link" and close; the harness and
   the model (while it is under way what its agent runs now, once delivered what was recorded),
-  what it was started with when that is another, and since when its agent is
-  idle on it; its name, title, branch, and what it comes after, as chips; and while it is under
-  way, **the request its agent waits on**: "worker-3 asks to run a command · open the card",
+  what it was started with when that is another; its name, title, branch, and what it comes
+  after, as chips; and while it is under way, **the request its agent waits on**: "worker-3 asks to run a command · open the card",
   read from "needs you"'s own read and only for a request **of this task**: its agent's, with
   its card in this task's thread (an agent is blocked as a whole, and may wait on another
-  task's). A task that was under way when it was opened keeps that line's place when it ends.
+  task's); without one, since when its agent is idle on it. A task that was under way when it
+  was opened keeps that line's place, and the height of its facts, when it ends. The first row
+  is one line: a long agent's name is cut, whole on hover and on focus, never the controls.
   Only a gate that waits for the user has the violet ground and frame. When the panel is low
   the facts scroll in what is left, never the request's line; the texts keep 96 px.
 - **Input**: the task's text, folded, with "show more"; for a review the task whose changes
@@ -1470,8 +1471,9 @@ decides the gate: "pass" when it is done, "fail" with what happened. The answer 
 text only (inputs.md 2.2); a file goes into the thread as a message. **Every answer written
 for the gate is listed, oldest first, each with its state line** (inputs.md section 4: a second
 answer is "answered by another answer"; a gate answer has a receipt, not a delivery,
-inputs.md 1.2). The buttons stay while the gate waits.  A gate whose predecessor was dropped says so and is
-still answerable.
+inputs.md 1.2). The buttons stay while the gate waits. A gate whose predecessor
+was dropped never comes to wait (permissions.md X17): it has no card, and its panel says why.
+One that waits already says so and is still answerable.
 
 ### 8.3 An approval (W27): command, file, permissions, a tool's use
 

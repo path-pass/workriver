@@ -44,6 +44,12 @@ describe('requirements added to a task', () => {
     expect(items[1]).toContain('And keep the old flag')
   })
 
+  it('an agent that goes by "user" is named as any other: it is not the user', () => {
+    const { items } = shown(task([{ id: 'n1', by: 'user', at: '2026-11-20T10:00:00Z', text: 'x' }]))
+    expect(items[0]).toContain('user added to what it asks')
+    expect(items[0]).not.toContain('You added')
+  })
+
   it('nothing for a task with none', () => {
     expect(shown(task()).items).toEqual([])
     expect(shown(task([])).label).toBeUndefined()
