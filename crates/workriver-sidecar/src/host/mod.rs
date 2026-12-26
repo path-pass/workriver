@@ -1113,8 +1113,11 @@ mod tests {
         ours: Option<u32>,
         /// Rows of this account that are no process, shown before the real ones.
         unrelated: Vec<Row>,
-        /// What each read of one process's row or environment takes.
+        /// What each read of one process's row or environment takes, over the reads made: a sleep
+        /// can last three times what it is asked (33 ms for 10 on GitHub's macOS).
         delay: Duration,
+        /// Of those reads' time, in seconds, what is not slept yet; under 0, slept ahead.
+        owed: f64,
         /// A KILL to the held child is refused, as the system refuses a signal.
         refuse_child_kill: bool,
         /// Every listing and every signal, in order.
@@ -1137,8 +1140,16 @@ mod tests {
         }
 
         fn delay(&self) {
-            let d = self.shown.lock().unwrap().delay;
-            std::thread::sleep(d);
+            let owed = {
+                let mut shown = self.shown.lock().unwrap();
+                shown.owed += shown.delay.as_secs_f64();
+                shown.owed
+            };
+            if owed > 0.0 {
+                let t = std::time::Instant::now();
+                std::thread::sleep(Duration::from_secs_f64(owed));
+                self.shown.lock().unwrap().owed -= t.elapsed().as_secs_f64();
+            }
         }
 
         fn unrelated(&self, pid: u32) -> Option<Row> {

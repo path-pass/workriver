@@ -36,6 +36,9 @@ LIMIT = 4
 # The broker's connection bound and read timeout, shortened here (module constants).
 TIMEOUT = 2
 ORG = "org-mark-6a7b"
+# HTTPServer asks the resolver for the name of its address as it binds, and uses it for nothing
+# here: 35 s on GitHub's macOS.
+socket.getfqdn = lambda name="": name
 
 
 def fail(why):
@@ -131,7 +134,8 @@ def free_port():
 # connections' slots are watched: how many are held is written to a file of the test's own
 # (SLOTS), so the test waits on what the broker holds, not on a fixed time.
 BROKER = """
-import os, ssl, sys, threading
+import os, socket, ssl, sys, threading
+socket.getfqdn = lambda name="": name  # as in broker_test.py
 sys.path.insert(0, sys.argv[1])
 import broker
 
