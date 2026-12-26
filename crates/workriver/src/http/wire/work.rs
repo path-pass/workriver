@@ -141,11 +141,17 @@ pub struct Finding {
     pub state: FindingState,
     pub decided_note: Option<String>,
     pub fix_task: Option<TaskId>,
+    /// Its level and its place within it, `P2-1`.
+    pub name: String,
+    /// Every task it caused: in its review's own read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub leads_to: Option<Vec<TaskId>>,
 }
 
 impl From<&work::Finding> for Finding {
     fn from(f: &work::Finding) -> Finding {
-        Finding { id: f.id.clone(), task: f.task.clone(), no: f.no, level: f.level, text: f.text.clone(), state: f.state, decided_note: f.decided_note.clone(), fix_task: f.fix_task.clone() }
+        Finding { id: f.id.clone(), task: f.task.clone(), no: f.no, level: f.level, text: f.text.clone(), state: f.state, decided_note: f.decided_note.clone(), fix_task: f.fix_task.clone(), name: f.name(), leads_to: None }
     }
 }
 
@@ -272,7 +278,13 @@ impl From<&work::TaskDetail> for TaskDetail {
 
 impl From<&TaskParts> for TaskDetail {
     fn from(t: &TaskParts) -> TaskDetail {
-        TaskDetail { answers: t.answers.as_ref().map(|a| a.iter().map(GateAnswer::from).collect()), cause_finding: t.cause.as_ref().map(Finding::from), ..TaskDetail::from(&t.detail) }
+        let led_to = |f: &work::Finding| t.led_to.as_ref().map(|l| l.get(&f.id).cloned().unwrap_or_default());
+        TaskDetail {
+            answers: t.answers.as_ref().map(|a| a.iter().map(GateAnswer::from).collect()),
+            cause_finding: t.cause.as_ref().map(Finding::from),
+            findings: t.detail.findings.iter().map(|f| Finding { leads_to: led_to(f), ..Finding::from(f) }).collect(),
+            ..TaskDetail::from(&t.detail)
+        }
     }
 }
 

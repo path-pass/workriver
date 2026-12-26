@@ -3698,6 +3698,7 @@ fn a_pages_ids_are_named_as_its_reader_may_read_them() {
 /// What [`with_a_fix`] wrote: a finding of the first team's review, the fix it caused, and
 /// the ids the fix's note names besides.
 struct Fix {
+    review: TaskId,
     finding: FindingId,
     fix: TaskId,
     /// A blind review the same finding caused, and its reviewer.
@@ -3717,7 +3718,9 @@ fn with_a_fix() -> (Fx, Fix) {
         let review = w.task(team, Kind::Review, None);
         let _ = w.work().assign(&team.tl, &review, &reviewer.id).unwrap();
         let _ = w.work().start_task(&rc, &review).unwrap();
-        let found = w.work().deliver(&rc, &review, &Delivery { findings: vec![NewFinding { level: Level::P1, text: "it breaks".into() }], reviewed_sha: Some(sha("abc123")), ..note("one problem") }).unwrap();
+        // Numbered 1 to 4 in the order given; each named by its place within its level.
+        let findings = [(Level::P1, "it breaks"), (Level::P2, "slow"), (Level::P1, "it breaks again"), (Level::P2, "unclear")].map(|(level, text)| NewFinding { level, text: text.into() });
+        let found = w.work().deliver(&rc, &review, &Delivery { findings: findings.into(), reviewed_sha: Some(sha("abc123")), ..note("four problems") }).unwrap();
         w.work().decide(&team.tl, &found[0], FindingState::Accepted, Some("right")).unwrap();
         let caused = |kind, blind| w.work().add_task(&team.tl, &team.intent, &NewTask { cause: Some(found[0].clone()), blind, ..new_task(kind, "after the finding") }).unwrap();
         let fix = caused(Kind::Implement, false);
@@ -3728,7 +3731,7 @@ fn with_a_fix() -> (Fx, Fix) {
         let missing = IntentId::new();
         w.work().add_note(&team.tl, &fix, &format!("as <#task:{}> and {} do, not {}", review.as_str(), elsewhere.as_str(), missing.as_str())).unwrap();
         w.work().add_evidence(&team.tl, &fix, "cargo test", "12 passed").unwrap();
-        *got.borrow_mut() = Some(Fix { finding: found[0].clone(), fix, blind, blind_caller, elsewhere, missing });
+        *got.borrow_mut() = Some(Fix { review, finding: found[0].clone(), fix, blind, blind_caller, elsewhere, missing });
     });
     let fix = got.into_inner().unwrap();
     (fx, fix)
@@ -3764,6 +3767,21 @@ fn a_tasks_own_read_names_its_ids_and_gives_its_cause_whole() {
     assert!(plain["task"].get("cause_finding").is_none(), "{plain}");
 }
 
+/// A review's own read names each finding by its place within its level, and says every task
+/// it led to, not the first alone; the finding that caused a task has the same name there.
+#[test]
+fn a_reviews_own_read_names_its_findings_and_says_what_each_led_to() {
+    let (fx, n) = with_a_fix();
+    let (_fx, s, user) = serve_fx(fx);
+    let review = ok(get(s.port, &format!("/api/tasks/{}", n.review.as_str()), &user));
+    let found = review["task"]["findings"].as_array().unwrap();
+    assert_eq!(found.iter().map(|f| f["name"].as_str().unwrap()).collect::<Vec<_>>(), ["P1-1", "P2-1", "P1-2", "P2-2"], "{found:?}");
+    assert_eq!(found[0]["leads_to"], json!([n.fix.as_str(), n.blind.as_str()]), "{found:?}");
+    assert!(found[1..].iter().all(|f| f["leads_to"] == json!([])), "{found:?}");
+    let fix = ok(get(s.port, &format!("/api/tasks/{}", n.fix.as_str()), &user));
+    assert_eq!(fix["task"]["cause_finding"]["name"], json!("P1-1"));
+}
+
 /// A blind reviewer's read of its own task names nothing and shows no other review's finding:
 /// the ids as written (R8).
 #[test]
@@ -3772,7 +3790,7 @@ fn a_blind_reviewers_task_carries_no_names_and_no_cause() {
     let b = fx.w.n.b;
     let (parts, names) = b.read(|v| views::task_alone(b, v, fx.w.n.others, &n.blind_caller, &n.blind)).unwrap();
     assert_eq!(parts.detail.task.cause, Some(n.finding.clone()));
-    assert!(parts.cause.is_none() && names.is_none(), "{names:?}");
+    assert!(parts.cause.is_none() && parts.led_to.is_none() && names.is_none(), "{names:?}");
 }
 
 /// A typed name resolves to what it names now in the project: an intent's number to its

@@ -18,6 +18,7 @@ import { useLive } from '../../api/useLive'
 import { FailedRead } from '../../app/frames'
 import { MarkdownView } from '../../app/MarkdownView'
 import { CHAT_MARKDOWN, Chip, NotHere, RefsContext } from '../../chat/refs'
+import { Findings } from './Findings'
 import { useKept } from '../../lib/kept'
 import { useIntentText } from '../text'
 
@@ -149,10 +150,10 @@ function Title({ kind, agent, state }: { kind: string; agent: string | null; sta
 }
 
 /**
- * `link`: its address. `waits`: what its agent waits on, or since when it is idle. `narrow`: it
+ * `finding`: the one of its findings the address names. `link`: its address. `waits`: what its agent waits on, or since when it is idle. `narrow`: it
  * is in the graph's place, and closing it goes back there.
  */
-export function Detail({ unit, n, onPick, link = '', waits, onClose, narrow = false }: { unit: Unit; n: Task; onPick: (task: string) => void; link?: string; waits?: ReactNode; onClose?: () => void; narrow?: boolean }) {
+export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, narrow = false }: { unit: Unit; n: Task; finding?: string; onPick: (task: string, finding?: string) => void; link?: string; waits?: ReactNode; onClose?: () => void; narrow?: boolean }) {
   const { t } = useIntentText()
   // Work not done when it was opened keeps the lines that may come and go, whatever becomes of it: nothing under them moves.
   const [open] = useState(n.kind !== 'gate' && (n.state === 'todo' || n.state === 'running'))
@@ -173,11 +174,10 @@ export function Detail({ unit, n, onPick, link = '', waits, onClose, narrow = fa
       {causes.map(({ by, f }) => (
         // The way to its review beside its text, not around it: the text has links of its own.
         <div key={by.id + f.id} className="cause">
-          <button type="button" className="flex flex-none items-baseline gap-1.5" onClick={() => onPick(by.id)}>
+          <button type="button" className="flex flex-none items-baseline gap-1.5" onClick={() => onPick(by.id, f.id)}>
             <Icon name={glyph(by)} />
             <span className="flex-none">{finderLabel(t, by)}</span>
-            <span className="flex-none font-mono text-xs font-semibold">{f.severity}</span>
-            <span className="flex-none text-xs text-ink-2">{t('finding.no', { no: f.no })}</span>
+            <span className="flex-none font-mono text-xs font-semibold">{visible(f.name)}</span>
           </button>
           <div className="min-w-0"><Prose text={f.problem} fold={false} /></div>
         </div>
@@ -189,7 +189,12 @@ export function Detail({ unit, n, onPick, link = '', waits, onClose, narrow = fa
     const of = n.input.of
     head = <><Icon name={glyph(n)} /><Title kind={finderLabel(t, n)} agent={n.agent} state={t(`state.${n.state}`)} /></>
     input = <>{of && <div className="mb-1"><Slot text={t('io.changesOf', { label: SLOT })}>{chip(of)}</Slot>{n.input.sha && <span className="font-mono text-xs text-ink-2"> · {visible(n.input.sha.slice(0, 8))}</span>}</div>}<Prose text={n.input.text || n.title} /><Added n={n} />{caused}</>
-    output = <>{n.state !== 'dropped' && quiet(t('io.inThread.review'))}<Checks n={n} /></>
+    output = <>
+      {findingsOf(n).length > 0 ? <Findings unit={unit} n={n} finding={finding} lead={unit.lead} onPick={onPick} />
+        : n.state !== 'dropped' && quiet(t(n.state === 'todo' ? 'io.notStarted' : n.state === 'running' ? 'io.noFindingsYet' : 'io.noFindings'))}
+      {n.output.note && <div className="mt-2"><Delivered note={n.output.note} whole={n.output.whole} /></div>}
+      <Checks n={n} />
+    </>
   } else if (n.kind === 'gate') {
     head = <><Icon name={glyph(n)} /><Title kind={finderLabel(t, n)} agent={null} state={t(`state.${n.state}`)} /></>
     input = <>

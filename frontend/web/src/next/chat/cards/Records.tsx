@@ -1,5 +1,5 @@
 // The cards that are only shown (page.md 8.1), each by its record's kind, with what the record
-// carries. Text another wrote (a title, a handoff, a note, a finding) goes through the one
+// carries. Text another wrote (a title, a handoff) goes through the one
 // Markdown renderer (MessageText) or `visible`. Where what happened is only in the service's
 // sentence (an intent ended, a merge, an agent's event, a to-do started) that sentence is the
 // line, its ids drawn as chips.
@@ -38,7 +38,7 @@ export function AgentName({ id }: { id: string }) {
 }
 
 function Head({ children }: { children: ReactNode }) {
-  return <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-xs text-ink-2">{children}</div>
+  return <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-xs text-ink-2" data-head-line="">{children}</div>
 }
 
 /** `to`: an address, or the act that goes there; `work`: it leads to the middle, not to a message. */
@@ -66,15 +66,11 @@ export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
       return r.task ? <TaskEvent m={m} kind={kind} task={r.task} /> : <Hidden m={m} />
     case 'finding':
       return r.finding ? (
-        <>
-          <Head>
-            <span className="font-mono">{r.finding.level.toUpperCase()}</span>
-            <span>{t('card.finding.head', { no: r.finding.no })}</span>
-            <span>· {t(`card.finding.state.${r.finding.state}`)}</span>
-          </Head>
-          <MessageText m={{ ...m, text: r.finding.text, long: false }} />
-          {r.finding.decided_note !== null && <p className="text-xs whitespace-pre-wrap text-ink-2">{t('card.finding.decided', { note: visible(r.finding.decided_note) })}</p>}
-        </>
+        <Head>
+          <span className="font-mono text-ink">{visible(r.finding.name)}</span>
+          <span>· {t(`card.finding.state.${r.finding.state}`)}</span>
+          <Link to={() => goToTask(m.project, { id: r.finding!.task, intent: m.place.channel.id, root: m.place.root ?? undefined, finding: r.finding!.id })}>{t('card.finding.see')}</Link>
+        </Head>
       ) : (
         <Hidden m={m} />
       )
@@ -164,19 +160,19 @@ function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | '
           {task.agent === null ? <span>{t('card.notAssigned')}</span> : <span>{t('card.assignedTo')} <AgentName id={task.agent} /></span>}
         </Head>
       )
-    case 'delivered':
+    case 'delivered': {
+      const byLevel = (['p1', 'p2', 'p3'] as const).map(l => [l.toUpperCase(), task.findings.filter(f => f.level === l).length] as const).filter(([, n]) => n > 0).map(([l, n]) => `${l} ${n}`).join(', ')
       return (
-        <>
-          <Head>
-            <span className="font-mono text-ink">{name}</span>
-            {task.agent !== null && <span>{t('card.deliveredBy')} <AgentName id={task.agent} /></span>}
-            {task.kind === 'review' && task.reviewed_sha !== null && <span className="font-mono">· {task.reviewed_sha.slice(0, 8)}</span>}
-            {task.kind === 'review' && <span>· {t('card.findings', { count: task.findings.length })}</span>}
-          </Head>
-          {/* The note of the others is in the task's panel (page.md 3.2). */}
-          {task.kind === 'review' ? <MessageText m={m} /> : <Link to={() => goToTask(m.project, { id: task.id, intent: task.intent, root: task.thread_root })}>{t('card.result')}</Link>}
-        </>
+        <Head>
+          <span className="font-mono text-ink">{name}</span>
+          {task.agent !== null && <span>{t('card.deliveredBy')} <AgentName id={task.agent} /></span>}
+          {task.kind === 'review' && task.reviewed_sha !== null && <span className="font-mono">· {task.reviewed_sha.slice(0, 8)}</span>}
+          {task.kind === 'review' && <span>· {t('card.findings', { count: task.findings.length })}{byLevel && `: ${byLevel}`}</span>}
+          {/* The note and the findings are in the task's panel (page.md 3.2). */}
+          <Link to={() => goToTask(m.project, { id: task.id, intent: task.intent, root: task.thread_root })}>{t('card.result')}</Link>
+        </Head>
       )
+    }
     case 'gate_answered':
       return (
         <>

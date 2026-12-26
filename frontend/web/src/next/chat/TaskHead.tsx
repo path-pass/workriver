@@ -1,9 +1,7 @@
 // A task's thread head (page.md 7.1, 3.2): its name in one line, a link to its panel, where its
-// facts are. A review's and a gate's thread still holds what they found and how they are
-// answered, and so their facts: its name `i14#5`, kind, title, state, its line (its
-// branch), its agent (a chip), its dependencies (chips), what it was started with and what the
-// harness reported it ran ("not reported"), its evidence. No commit is shown beside a piece of
-// evidence: no record holds one. A blind review's head names the worker made for it.
+// facts are. A gate's thread still holds how it is answered, and so its facts: its name `i14#5`,
+// kind, title, state, its line (its branch), its agent (a chip), its dependencies (chips), its
+// evidence. No commit is shown beside a piece of evidence: no record holds one.
 import { useContext, type ReactNode } from 'react'
 import { visible } from '@/content/visible'
 import { contentLang } from '@/i18n'
@@ -22,7 +20,7 @@ export function TaskHead({ intentNo, task, tasks }: { intentNo?: string; task: T
       <dd className="min-w-0">{value}</dd>
     </div>
   )
-  if (task.kind === 'implement' || task.kind === 'research')
+  if (task.kind !== 'gate')
     return (
       <div className="flex-none border-b border-line px-4 py-2 text-sm" data-task-head={task.id}>
         <Chip id={task.id} n={{ kind: 'task', name: `${intentNo}#${task.no}`, title: task.title, project: lookup.project, intent: task.intent, earlier: false }} />
@@ -47,10 +45,7 @@ export function TaskHead({ intentNo, task, tasks }: { intentNo?: string; task: T
           task.agent === null ? (
             t('head.none')
           ) : (
-            <>
-              <Chip id={task.agent} n={agent ? { kind: 'agent', name: agent.name } : { kind: 'not_here' }} />
-              {task.blind && <span className="text-ink-2"> {t('role.blind')}</span>}
-            </>
+            <Chip id={task.agent} n={agent ? { kind: 'agent', name: agent.name } : { kind: 'not_here' }} />
           ),
           'agent',
         )}
@@ -65,8 +60,6 @@ export function TaskHead({ intentNo, task, tasks }: { intentNo?: string; task: T
             </span>,
             'after',
           )}
-        {task.asked !== null && row(t('head.asked'), visible([task.asked.harness, task.asked.model].filter(Boolean).join(' · ')), 'asked')}
-        {task.asked !== null && row(t('head.ran'), (task.ran_model !== null ? visible(task.ran_model) : null) ?? <span className="text-ink-2">{t('head.notReported')}</span>, 'ran')}
         {task.evidence.length > 0 &&
           row(
             t('head.evidence'),

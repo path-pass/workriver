@@ -119,9 +119,10 @@ what waits for that agent**, and its rows show that order's facts (place, wait) 
 |---|---|---|
 | A project, an intent: name, number, state, machine, its actions | Its row on the left | The middle's and right's titles name it in one line; the middle's title also says the intent's machine and its state |
 | An intent's goal and delegation note | The top of its flow | — |
-| A task: its facts (name, kind, line, state, agent, dependencies, started with and ran), its text, what was added to it, the finding that caused it, its evidence | Its panel (middle, 5.1a) | Its node in the flow; its chip in a message; the head of its thread (its name; **a review's and a gate's still has their facts too**, until their panels hold all of theirs) |
-| The delivery note of an implement or a research task | Its panel's output | Its delivery card in the thread (one line, "see the result") |
-| A review's delivery note and findings, a gate's answer, approvals | Their cards in the task's thread (right) | A node's marks; a row of "needs you"; in the panel, one line that says where they are, and the request an agent waits on, which opens its card |
+| A task: its facts (name, kind, line, state, agent, dependencies, started with and ran), its text, what was added to it, the finding that caused it, its evidence | Its panel (middle, 5.1a) | Its node in the flow; its chip in a message; the head of its thread (its name; **a gate's still has its facts too**, until its panel holds all of them) |
+| The delivery note of an implement, a research or a review task | Its panel's output | Its delivery card in the thread (one line, "see the result") |
+| A finding: its name, text, state, the decision's note, the tasks it led to | Its row in its review's panel (5.1a) | Its card in the review's thread (one line, "see the finding"); in the input of each task it caused, its name and text, which open it |
+| A gate's answer, approvals | Their cards in the task's thread (right) | A node's marks; a row of "needs you"; in the panel, one line that says where they are, and the request an agent waits on, which opens its card |
 | A line: repository, branch, state, merge requests and their results | Its entry in the flow's line key (middle, section 5.1) | Its branch on each of its nodes; the code view's line picker names it |
 | A project's merge requests across its intents | The project's merges (middle) | A line's result in the line key; the request's notice in the channel (one line, a link) |
 | An agent: its line (state, actions), its processes, its output | The agents view of its intent, or the project's manager view (middle) | Its name as a chip wherever it appears; a manager's line on its project's row and level two's head (section 4) and a teamlead's on its intent's row, each with "start again" as its one action |
@@ -141,6 +142,7 @@ id) and names exactly what was looked at. Display numbers are only shown.
 | `/p/<project id>/i/<intent id>` | An intent |
 | `…?view=flow\|code\|agents` | The middle's choice |
 | `…?task=<task id>` | The flow with that task's node picked, its panel under the graph and its thread open (where a task's chip leads), whatever view this browser kept; the kept view does not change |
+| `…?task=<task id>&finding=<finding id>` | The same, with that finding of the review unfolded, marked and brought into view; without a task it is left out. Another finding of the same review, or none, is no new entry in the browser's history, wherever it is picked; nor is an address gone to again |
 | `…?task=<task id>&talk=channel` | The same, with the channel (or a `thread` of it) on the right in place of the task's thread; without a task it is left out. Beside `right=needs` it stays, so that "conversation" goes back to what was there |
 | `…?agent=<agent id>` | The middle's agents view with that agent's output |
 | `…?thread=<message id>` | The right column on that thread |
@@ -549,14 +551,29 @@ the present page's panel: the same order, words and marks, on what the new recor
 - **Input**: the task's text, folded, with "show more"; for a review the task whose changes
   it looks at and the commit; what was **added to what it asks**, oldest first, each with who
   and when, never merged into the text, a long one folded; the finding that caused it, whole,
-  beside the link to its review.
+  by its name; a press opens its review with that finding unfolded.
 - **Output**: the delivery note whole (a long one's message is read for the rest, its
   beginning shown until then and when that fails, with "try again"); each check run, its command and its
   result as they were given: the record does not say whether one passed, so neither does the page. A
-  delivered implement task with no check says "No tests run". A review's says that its findings and
-  note are in its thread, a gate's that it
+  delivered implement task with no check says "No tests run". A review's starts with **its
+  findings**, then the note, then the checks; before there are any it says "Not started yet.",
+  "Nothing yet." or "No problems found.". A gate's says that it
   is answered there while it waits, that its answer is there once it has one, and before its
   turn that it does not wait for the user yet.
+- **A finding** is a row, as on the present page: grouped by level with each level's count, in
+  the order they were numbered. Its chevron unfolds it (its whole text, the decision's note);
+  a press on its name or its text picks it (3.3), which unfolds it too. Its name is its level
+  and its place within it, `P2-1`, given by the service; it never changes, findings being only
+  added. Ids in its text and in the note are chips. What became of it: **open**, the
+  teamlead's mark and "The teamlead decides"; **accepted**, the agent icon, "Accepted by the
+  teamlead", and once it caused any, "Leads to" with **every** task it caused, each by its name
+  and state, a link; **rejected**, its text quiet and struck through; **deferred**, its text
+  quiet, a clock. That has half the row, or a line of its own where the list is narrower than
+  640 px, for every state, and scrolls sideways when long: a decision or a new task moves nothing.
+  A task the list does not hold keeps its place by the start of its id ("not here"); while the
+  intent's tasks are not read it is a link still, and when that read failed the panel says so,
+  with "try again". A picked one has the ink mark (section 4), never violet; led to again ("see
+  the finding"), it is unfolded and brought into view again.
 - **Input and output** stand side by side from 560 px of the panel's own width, a review's
   output twice as wide as its input, else one under the other. One under the other, an
   addition that comes while the panel is open waits behind "1 new addition", in a place that
@@ -1120,18 +1137,16 @@ conversation stays the one that was open.
   (chat.md section 2). The mock's screen 10 draws one.
 - **A task's thread** is the same mechanism: its root is the system message posted when
   the task was made (chat.md section 1), and only a task's thread has a head: the task's name
-  and title in one line, whose facts are in its panel (5.1a). The head of **a review's and a
-  gate's** thread still starts with the facts: its name `i14#5`, kind, title, state,
-  its line (its branch), its agent (a chip), its dependencies, what it was started with and what the harness
-  reported it ran ("not reported"), its evidence (no word says who reported it). A task the
+  and title in one line, whose facts are in its panel (5.1a). The head of **a gate's**
+  thread still starts with the facts: its name `i14#5`, kind, title, state,
+  its line (its branch), its agent (a chip), its dependencies, its evidence (no word says who
+  reported it). A task the
   caller cannot read, or one of another intent, has a head that says "not here" and nothing
   of it. Then the root (the task made), and the
-  replies: the worker's questions, the delivery card, the findings' cards, the gate's card,
+  replies: the worker's questions, the delivery card and the findings' cards (one line each), the gate's card,
   the approvals' cards. **The delivery note is whole by default** (the user, 2026-12-13,
-  «a», and perf.md 3.4): an implement or a research task's in its panel, a review's in the
-  thread. A long note reads its own message whole (R14) when drawn, with the same retry as
-  "show all". A blind review's
-  head names the worker made for it.
+  «a», and perf.md 3.4), in its task's panel. A long note reads its own message whole (R14)
+  when drawn, with the same retry as "show all".
 - **Messages from workriver to agents** are hidden by default (the user, 2026-12-24).
   The switch in the conversation title remembers one choice in this browser across
   project and intent channels and their threads. Only the author and recipient decide
@@ -1315,8 +1330,8 @@ conversation stays the one that was open.
   button: "#" opens the completion (the tasks of the open intent, then the project's
   intents; a bare Enter or Tab picks, Shift+Enter is a new line), or the user types `i14#9`; either is drawn as the task's chip and sent as its
   full id (section 3.4). A node and a thread's head have no "add to message" (5.1). A
-  finding gets no reference form either: it is a card in its task's thread, and to talk
-  about it the user replies in that thread, or names the task.
+  finding gets no reference form either: it is a row in its review's panel, and to talk
+  about it the user writes in that review's thread, or names the task.
 - **An intent channel before delegation** has no input box: "the channel opens when the
   intent is delegated". An ended intent's channel is read only.
 
@@ -1450,8 +1465,8 @@ through is read when it is seen, as any message to the user (7.1); "mark read" i
 | Record | The card |
 |---|---|
 | A task made (a thread's root) | "i14#12 implement: <title>" and "assigned to worker-3" or "not assigned"; the facts are in its panel (5.1a) |
-| A task's delivery | "i14#12 delivered by worker-3 · see the result", which opens its panel; the thread it is pressed in, when it is the task's, stays as it is. A review's: the note (whole by default in the thread, 7.1), the commit and the findings' count |
-| A finding | Its level, text, state, the teamlead's decision |
+| A task's delivery | "i14#12 delivered by worker-3 · see the result", which opens its panel; the thread it is pressed in, when it is the task's, stays as it is. A review's says the commit and its findings' count, by level, too |
+| A finding | "P2-1 · accepted · see the finding", which opens it in its review's panel; its text and the decision's note are there |
 | A line's handoff, the team's handoff | The handoff text, its beginning, "show all" |
 | A merge request, its result | One line with a link to the project's merges (section 6.1) |
 | An agent stopped, closed, restarted, waiting for quota | One line; a link to the agent |
@@ -1868,7 +1883,7 @@ not designs of this file.
 | `GET /api/intents/{id}` | R4, R5, R6 | The intent and team rows, the lines with their merge requests and results, the teamlead's line, earlier attempts, **the counts of its tasks by state** | Lines: all (120 at most in the year set) | **Requirement**: a count by state on the tasks' intent index (a named read of `work`) |
 | `GET /api/intents/{id}/tasks` | R7 | Tasks for the flow: id, name (`i14#5`), line, kind, state, agent, blind, dependencies, title | Whole | `work` |
 | `GET /api/names?project=&names=…` | R4, R7 | The intents and tasks the names typed in the box or in ⌘K (`i14`, `i14#5`, comma-separated, at most 100) name now in the project, with their ids, titles and kinds; the page sends ids (section 3.4) | All the names of one box, in one read | `intent` by (project, `no`) among intents with no successor; `task` by (intent, `no`): **requirement** if `work` has no such named read |
-| `GET /api/tasks/{id}` | R7, R8 | A task's panel and its thread's head: the task's facts and text, its evidence, its additions with who and when, the finding that caused it whole; **the names of the ids in its texts and of the agents who wrote them**, as `chat`'s; a gate's answers with their words (section 9, a receipt's). A blind worker's own task has no names and no cause | — | `work`; names: `views`; gate answers: **requirement**, `gate_answer` by task (a named read of `inputs`) |
+| `GET /api/tasks/{id}` | R7, R8 | A task's panel and its thread's head: the task's facts and text, its evidence, its additions with who and when, the finding that caused it whole; its findings, each with its name (`P2-1`) and **every task it led to** (`leads_to`, in this read only); **the names of the ids in its texts and of the agents who wrote them**, as `chat`'s; a gate's answers with their words (section 9, a receipt's). A blind worker's own task has no names, no cause and no `leads_to` | — | `work`; names: `views`; gate answers: **requirement**, `gate_answer` by task (a named read of `inputs`) |
 | `GET /api/chat?place=&before=&limit=` | R14 | A page back from the newest or from a `pos` (chat.md 4 `read`); each message with author, recipient, a long text's beginning, attachments' rows, its record's fields, **its delivery's state as section 9's words, the reason, the agent it is delivered to, its place in the line and the time it has waited (cannot be confirmed: since it was begun), the take-back request**, **the names of the ids in the page's texts, in the texts its cards draw from their records (a gate's text), of the agents who wrote its messages and of the intents whose conversations hold them** (a list over several places, "needs you", has no conversation to name them by): one map, for every reference and every bare full id found in them, every agent author and every intent place, to its kind, its page name (`i14`, `i14#5`, an agent's name), title and attempt, or "not here" (section 3.4), and **the reply count of each root** | 50, clamped 1..200 | `read` exists; reply counts: **requirement** (19, item 1); the ids' names: **requirement** (19, item 8) |
 | `GET /api/chat?place=&around=<message id>` | R14 | A page around a message, with the `pos` to go on older and newer; for the jump and `#m-…` | 50 | **Requirement** (19, item 1) |
 | `GET /api/chat?place=&after=<pos>` | R14 | A page forward after a `pos`: catching up after a hidden tab, scrolling down after a jump | 50 | **Requirement** (19, item 1) |

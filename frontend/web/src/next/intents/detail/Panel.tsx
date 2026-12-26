@@ -22,7 +22,7 @@ import { Detail } from './TaskDetail'
 
 type IntentAddress = Extract<Address, { kind: 'intent' }>
 
-export function TaskPanel({ address, task, intentNo, lines, rows, narrow }: { address: IntentAddress; task: string; intentNo: number; lines: Line[]; rows: TaskRow[] | undefined; narrow: boolean }) {
+export function TaskPanel({ address, task, intentNo, lines, rows, failed, narrow }: { address: IntentAddress; task: string; intentNo: number; lines: Line[]; rows: TaskRow[] | undefined; failed?: { error: unknown; retry: () => void }; narrow: boolean }) {
   const { t: text, when } = useIntentText()
   const read = useLive(`task-panel:${task}`, ['work', 'inputs'], () => calls.taskWhole(task))
   const agents = useAgents(address.project, address.intent).byId
@@ -42,12 +42,16 @@ export function TaskPanel({ address, task, intentNo, lines, rows, narrow }: { ad
   const agent = t.agent === null ? undefined : agents?.get(t.agent)
   return (
     <RefsContext.Provider value={lookup}>
+      {/* The intent's tasks could not be read: what names one here has its id alone. */}
+      {failed && <div className="flex-none border-b border-line bg-surface"><FailedRead {...failed} /></div>}
       <Detail
         key={t.id}
         {...unitOf(t, { project: address.project, intentNo, rows, lines, agents, names })}
         waits={t.state === 'doing' && <Waits t={t} idle={agent?.state === 'idle' ? when(agent.state_since_ms) : undefined} open={card => go({ ...address, thread: undefined, talk: undefined, right: undefined, message: card })} />}
         link={new URL(format({ kind: 'intent', project: address.project, intent: address.intent, task }), window.location.href).href}
-        onPick={review => go({ kind: 'intent', project: address.project, intent: address.intent, task: review })}
+        finding={address.finding}
+        // A finding of this review folded or unfolded is no new place, and its conversation stays.
+        onPick={(to, finding) => (to === t.id ? go({ ...address, finding }) : go({ kind: 'intent', project: address.project, intent: address.intent, task: to, finding }))}
         onClose={close}
         narrow={narrow}
       />

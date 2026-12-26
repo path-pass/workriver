@@ -17,6 +17,8 @@ export type Address =
       intent: string
       view?: IntentView
       task?: string
+      /** The finding of the picked review that is unfolded; with a task only. */
+      finding?: string
       agent?: string
       thread?: string
       message?: string
@@ -62,7 +64,7 @@ export function parse(pathname: string, search = '', hash = ''): Address {
       const v = q.get('view')
       const view = v !== null && INTENT_VIEWS.includes(v) ? (v as IntentView) : undefined
       const task = part(q.get('task'))
-      return clean({ kind: 'intent', project, intent: seg[3], view, task, agent: part(q.get('agent')), thread, message, talk: task !== undefined && q.get('talk') === 'channel' ? 'channel' : undefined, right })
+      return clean({ kind: 'intent', project, intent: seg[3], view, task, finding: task === undefined ? undefined : part(q.get('finding')), agent: part(q.get('agent')), thread, message, talk: task !== undefined && q.get('talk') === 'channel' ? 'channel' : undefined, right })
     }
   }
   return { kind: 'unknown', path: pathname }
@@ -92,6 +94,7 @@ export function format(a: Address): string {
       path = `/p/${a.project}/i/${a.intent}`
       if (a.view) q.set('view', a.view)
       if (a.task) q.set('task', a.task)
+      if (a.task && a.finding) q.set('finding', a.finding)
       if (a.agent) q.set('agent', a.agent)
       if (a.thread) q.set('thread', a.thread)
       if (a.task && a.talk) q.set('talk', a.talk)

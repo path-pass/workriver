@@ -18,11 +18,8 @@ const zhCN: OneForm<typeof en> = {
     line: '线',
     agent: 'agent',
     after: '依赖',
-    asked: '启动时用',
-    ran: '实际运行',
     evidence: '证据',
     none: '—',
-    notReported: '未报告',
     kinds: { implement: '实现', review: '评审', gate: '关卡', research: '调研' },
     states: { todo: '待做', doing: '进行中', delivered: '已交付', dropped: '已放弃', waiting: '在等你', answered: '已回答' },
   },
@@ -167,9 +164,8 @@ const zhCN: OneForm<typeof en> = {
     findings_other: '{{count}} 个发现',
     result: '看结果',
     finding: {
-      head: '发现 {{no}}',
       state: { open: '待定', accepted: '已接受', rejected: '已拒绝', deferred: '已推迟' },
-      decided: '决定：{{note}}',
+      see: '看这个发现',
     },
     gate: {
       pass: '通过',

@@ -210,25 +210,22 @@ describe('a thread', () => {
 })
 
 describe("a task's thread", () => {
-  it("has a head with the task's facts, then the list on the task's root", async () => {
-    got.task = detail()
+  it("a gate's has a head with its facts, then the list on the task's root", async () => {
+    got.task = detail({ kind: 'gate', agent: null, asked: null, blind: false })
     await show(<TaskThread of={{ project: 'p', intent: 'i1' }} task="t5" back={{ intent: 'i14', go: () => {} }} talk={talk()} />)
     await vi.waitFor(() => expect(host.querySelector('[data-task-head]')).not.toBeNull())
     await flush()
     const head = host.querySelector('[data-task-head]')!
     const field = (k: string) => head.querySelector(`[data-head="${k}"] dd`)!.textContent
     expect(head.firstElementChild!.textContent).toBe('i14#5 冲突提示')
-    expect([field('kind'), field('state'), field('line')]).toEqual(['review', 'doing', 'feat/offline'])
-    // A blind review's head names the worker made for it.
-    expect(field('agent')).toBe('W3worker-3 blind worker')
+    expect([field('kind'), field('state'), field('line')]).toEqual(['gate', 'doing', 'feat/offline'])
     expect(field('after')).toBe('i14#3 the schema')
-    expect([field('asked'), field('ran')]).toEqual(['codex · gpt-x', 'not reported'])
     expect(field('evidence')).toBe('pnpm test → 12 passed')
     expect(got.chat).toEqual([{ channel: 'intent', id: 'i1', root: 'root5' }])
     expect(host.querySelector('[data-failed]')).toBeNull()
   })
 
-  it.each(['implement', 'research'] as const)("%s: its head is the task's name in one line; its facts are in its panel", async kind => {
+  it.each(['implement', 'research', 'review'] as const)("%s: its head is the task's name in one line; its facts are in its panel", async kind => {
     got.task = detail({ kind, blind: false })
     await show(<TaskThread of={{ project: 'p', intent: 'i1' }} task="t5" back={{ intent: 'i14', go: () => {} }} talk={talk()} />)
     await vi.waitFor(() => expect(host.querySelector('[data-task-head]')).not.toBeNull())

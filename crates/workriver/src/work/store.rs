@@ -251,7 +251,7 @@ pub struct Task {
     pub card: Option<MessageId>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS, Hash)]
 #[serde(rename_all = "snake_case")]
 #[ts(rename = "FindingLevel", export_to = "wire.ts")]
 pub enum Level {
@@ -278,10 +278,20 @@ pub struct Finding {
     pub task: TaskId,
     pub no: i64,
     pub level: Level,
+    /// Its place within its level, in the order of `no`: counted in the read, no column.
+    pub place: i64,
     pub text: String,
     pub state: FindingState,
     pub decided_note: Option<String>,
     pub fix_task: Option<TaskId>,
+}
+
+impl Finding {
+    /// What people call it: its level and its place within it, `P2-1`. Findings are numbered as
+    /// they come, so it never changes.
+    pub fn name(&self) -> String {
+        format!("{:?}-{}", self.level, self.place)
+    }
 }
 
 /// A check run on a task's work: the command and its result.
@@ -432,6 +442,8 @@ pub trait Port: Backend {
     fn finding(&self, own: Own, view: &Self::View<'_>, id: &FindingId) -> Result<Option<Finding>, Fault>;
     /// The findings of `tasks`, each task's by number, then id.
     fn findings_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<Finding>, Fault>;
+    /// The tasks each of `findings` caused, each finding's by number: (finding, task).
+    fn caused_by(&self, own: Own, view: &Self::View<'_>, findings: &[FindingId]) -> Result<Vec<(FindingId, TaskId)>, Fault>;
     /// The findings of each of `lines`' reviews, counted by state and by whether a delivered
     /// task has the finding as its cause: (line, state, handled, how many).
     fn finding_counts(&self, own: Own, view: &Self::View<'_>, lines: &[LineId]) -> Result<Vec<(LineId, FindingState, bool, i64)>, Fault>;

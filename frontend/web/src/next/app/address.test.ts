@@ -35,6 +35,7 @@ describe('addresses (page.md 3.3)', () => {
       { kind: 'intent', project: P, intent: I, task: 't1', talk: 'channel' },
       { kind: 'intent', project: P, intent: I, task: 't1', thread: 'm1', talk: 'channel' },
       { kind: 'machines' },
+      { kind: 'intent', project: P, intent: I, task: 't1', finding: 'f1', talk: 'channel' },
       { kind: 'intent', project: P, intent: I, task: 't1', thread: 'm1', talk: 'channel', right: 'needs' },
       { kind: 'machines', machine: 'mc1', right: 'needs' },
     ]
@@ -45,6 +46,11 @@ describe('addresses (page.md 3.3)', () => {
     expect(parse(`/p/${P}/i/${I}`, '?talk=channel')).toEqual({ kind: 'intent', project: P, intent: I })
     expect(format({ kind: 'intent', project: P, intent: I, talk: 'channel' })).toBe(`/p/${P}/i/${I}`)
     expect(parse(`/p/${P}`, '?talk=channel')).toEqual({ kind: 'project', project: P })
+  })
+
+  it('a finding is named in its review only', () => {
+    expect(parse(`/p/${P}/i/${I}`, '?finding=f1')).toEqual({ kind: 'intent', project: P, intent: I })
+    expect(format({ kind: 'intent', project: P, intent: I, finding: 'f1' })).toBe(`/p/${P}/i/${I}`)
   })
 
   it('an address with a task shows the flow, whatever view this browser kept; the kept one is not changed', () => {

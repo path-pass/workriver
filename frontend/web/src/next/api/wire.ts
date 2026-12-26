@@ -303,7 +303,15 @@ export type FileRefusal = "older";
  */
 export type FileRow = { seq: number, generation: number, turn: number, at: string, body: unknown, };
 
-export type Finding = { id: FindingId, task: TaskId, no: number, level: FindingLevel, text: string, state: FindingState, decided_note: string | null, fix_task: TaskId | null, };
+export type Finding = { id: FindingId, task: TaskId, no: number, level: FindingLevel, text: string, state: FindingState, decided_note: string | null, fix_task: TaskId | null, 
+/**
+ * Its level and its place within it, `P2-1`.
+ */
+name: string, 
+/**
+ * Every task it caused: in its review's own read.
+ */
+leads_to?: Array<TaskId>, };
 
 /**
  * The findings of the line's reviews, by what was decided of them.
