@@ -133,7 +133,7 @@ fn say(peer: &mut Peer, list: u64, result: Value) {
     peer.send(Message::text(json!({"Code": {"list": list, "result": result}}).to_string())).unwrap();
 }
 
-fn arrived(line: &LineId) -> Value { json!({"arrived": {"line": line}}) }
+fn arrived(line: &LineId, ended: Option<&str>) -> Value { json!({"arrived": {"line": line, "ended": ended}}) }
 fn stale(line: &LineId) -> Value { json!({"stale": {"line": line}}) }
 fn failed(line: &LineId, reason: Reason) -> Value { json!({"failed": {"line": line, "reason": reason}}) }
 fn no_mirror(repository: &RepositoryId, format: Format) -> Value { json!({"no_mirror": {"repository": repository, "format": format}}) }
@@ -163,6 +163,13 @@ impl Rig {
         let mark = Reason::Other { detail: new_id() };
         say(peer, n, failed(line, mark.clone()));
         self.until("the machine's last word", || self.said(id, line) == Some(Err(mark.clone())));
+    }
+
+    /// What a machine says whose list has the line as it is recorded now.
+    fn arrived(&self, line: &LineId) -> Value { arrived(line, self.end(line).as_deref()) }
+
+    fn end(&self, line: &LineId) -> Option<String> {
+        self.w.n.raw().query_row("SELECT CASE state WHEN 'open' THEN NULL WHEN 'closed' THEN handoff_message_id ELSE state END FROM line WHERE id = ?1", [line.as_str()], |r| r.get(0)).unwrap()
     }
 
     // The limit only guards against a hang.
@@ -223,9 +230,9 @@ fn an_opening_gives_the_machine_its_lines_with_their_mirrors_and_what_those_hold
     got["repositories"].as_array_mut().unwrap().sort_by_key(|r| r["name"].as_str().unwrap().to_owned());
     assert_eq!(got, json!({"number": 1, "repositories": [
         {"id": w.remote, "project": w.project, "name": "app", "path": null, "mirror": format!("/copies/{}.git", w.remote), "format": "sha1",
-         "lines": [{"line": shared, "of": {"branch": "feat/x", "base": null}, "ended": false, "held": {"pair": pair('a')}}]},
+         "lines": [{"line": shared, "of": {"branch": "feat/x", "base": null}, "ended": null, "held": {"pair": pair('a')}}]},
         {"id": w.local_here, "project": w.project, "name": "tools", "path": "/srv/tools", "mirror": format!("/copies/{}.git", w.local_here), "format": null,
-         "lines": [{"line": local, "of": {"branch": "feat/y", "base": "main"}, "ended": false, "held": "nothing"}]},
+         "lines": [{"line": local, "of": {"branch": "feat/y", "base": "main"}, "ended": null, "held": "nothing"}]},
     ]}));
     assert!(mirrors.made().is_empty(), "a mirror is made on a machine's answer alone");
 }
@@ -299,14 +306,14 @@ fn only_the_bound_link_of_the_lines_own_machine_is_heard() {
     assert_eq!((lines(&list(&mut a)), lines(&list(&mut b))), (sorted(&[&mine]), sorted(&[&theirs])));
 
     // Another machine's line, and a repository that is in no list of its own.
-    say(&mut b, 1, arrived(&mine));
+    say(&mut b, 1, r.arrived(&mine));
     say(&mut b, 1, stale(&mine));
     say(&mut b, 1, no_mirror(&w.local_here, Format::Sha1));
     r.hears(&mut b, B, &theirs, 1);
     assert_eq!((r.said(A, &mine), r.said(B, &mine)), (None, None));
 
     // A link that was replaced: what it said goes with it, and it is not heard again.
-    say(&mut a, 1, arrived(&mine));
+    say(&mut a, 1, r.arrived(&mine));
     r.until("the first link is heard", || r.said(A, &mine) == Some(Ok(())));
     let mut again = r.opened(&opening);
     assert_eq!(r.said(A, &mine), None);
@@ -338,7 +345,7 @@ fn a_removed_machine_makes_nothing_before_its_link_is_ended() {
     r.hears(&mut b, B, &theirs, 1);
     let before = r.said(B, &theirs);
     crate::agents::remove_machine(r.w.n.b, &r.w.user, &mid(A), &mid(B)).unwrap();
-    say(&mut b, 1, arrived(&theirs));
+    say(&mut b, 1, r.arrived(&theirs));
     r.lists(&mirrors, later());
     assert!(mirrors.made().is_empty());
     // The answer after it is handled on the same link, in order.
@@ -404,17 +411,17 @@ fn an_ended_line_is_listed_until_a_look_after_its_end_succeeded_and_again_when_i
     r.close(&t, &line);
     r.lists(&mirrors, later());
     let ended = list(&mut peer);
-    assert!(ended.repositories[0].lines.iter().find(|l| l.line == line.as_str()).unwrap().ended);
+    assert!(ended.repositories[0].lines.iter().find(|l| l.line == line.as_str()).unwrap().ended.is_some());
 
     // A look that began before the end was listed says nothing of the last commit. A failed one neither.
-    say(&mut peer, 1, arrived(&line));
+    say(&mut peer, 1, r.arrived(&line));
     say(&mut peer, 2, failed(&line, Reason::TimedOut));
     r.hears(&mut peer, A, &other, 2);
     let third = w.line(&t, Some(&w.remote));
     r.lists(&mirrors, later());
     let still = list(&mut peer);
     assert_eq!((still.number, lines(&still)), (3, sorted(&[&line, &other, &third])));
-    say(&mut peer, 3, arrived(&line));
+    say(&mut peer, 3, r.arrived(&line));
     r.hears(&mut peer, A, &other, 3);
     r.lists(&mirrors, later());
     let done = list(&mut peer);
@@ -470,7 +477,7 @@ fn a_mirror_made_anew_brings_back_the_lines_ended_within_their_day() {
     let mut peer = r.takes(A);
     r.lists(&mirrors, later());
     list(&mut peer);
-    for l in [&hour, &day] { say(&mut peer, 1, arrived(l)) }
+    for l in [&hour, &day] { say(&mut peer, 1, r.arrived(l)) }
     r.hears(&mut peer, A, &open, 1);
     r.lists(&mirrors, later());
     assert_eq!(lines(&list(&mut peer)), sorted(&[&open]));
@@ -543,7 +550,7 @@ fn a_mirror_that_cannot_be_read_leaves_its_repository_out_until_it_is_tried_agai
     // Without the value to compare with, every push would be refused.
     assert_eq!(lines(&list(&mut peer)), sorted(&[&other]));
     assert_eq!(r.said(A, &line), Some(Err(Reason::TimedOut)));
-    say(&mut peer, 1, arrived(&line));
+    say(&mut peer, 1, r.arrived(&line));
     r.hears(&mut peer, A, &other, 1);
     assert_eq!(r.said(A, &line), Some(Err(Reason::TimedOut)), "it is not in the list it was given");
     mirrors.0.lock().unwrap().unreadable = None;
@@ -706,7 +713,7 @@ fn an_answer_to_another_list_than_the_present_one_changes_nothing() {
         r.lists(&mirrors, later());
         assert_eq!(list(&mut peer).number, n);
         for list in wrong {
-            for result in [arrived(&line), failed(&line, Reason::TimedOut), stale(&line), no_mirror(&w.remote, Format::Sha1)] {
+            for result in [arrived(&line, None), failed(&line, Reason::TimedOut), stale(&line), no_mirror(&w.remote, Format::Sha1)] {
                 if list == 1 && result == stale(&line) { continue }
                 say(&mut peer, list, result);
             }
@@ -784,7 +791,7 @@ fn a_request_for_a_line_that_was_done_meanwhile_makes_none() {
     r.lists(&mirrors, later());
     list(&mut peer);
     say(&mut peer, 1, no_mirror(&w.remote, Format::Sha1));
-    say(&mut peer, 1, arrived(&line));
+    say(&mut peer, 1, r.arrived(&line));
     r.hears(&mut peer, A, &other, 1);
     r.lists(&mirrors, later());
     assert!(mirrors.made().is_empty());
@@ -803,7 +810,7 @@ fn a_mirror_lost_right_after_the_last_look_has_the_list_sent_again() {
     let mut peer = r.takes(A);
     r.lists(&mirrors, later());
     list(&mut peer);
-    say(&mut peer, 1, arrived(&line));
+    say(&mut peer, 1, r.arrived(&line));
     r.hears(&mut peer, A, &other, 1);
     mirrors.0.lock().unwrap().mirrors.clear();
     r.lists(&mirrors, later());
@@ -825,9 +832,9 @@ fn a_lost_mirror_is_noticed_for_the_lines_that_ended_within_their_day_with_no_op
         let now = later();
         r.lists(&mirrors, now);
         list(&mut peer);
-        say(&mut peer, 1, arrived(&hour));
+        say(&mut peer, 1, r.arrived(&hour));
         r.until("the first is heard", || r.said(A, &hour) == Some(Ok(())));
-        say(&mut peer, 1, arrived(&day));
+        say(&mut peer, 1, r.arrived(&day));
         r.until("both are heard", || r.said(A, &day) == Some(Ok(())));
         // While the mirror is there, it is looked at now and then and nothing is sent.
         assert_eq!(r.lists(&mirrors, now + PACE), Some(AGAIN_AFTER));
@@ -945,7 +952,7 @@ fn answers_that_change_no_list_ask_for_no_pass_and_the_others_for_one_in_a_while
     r.lists(&mirrors, now);
     list(&mut peer);
     r.server.woken();
-    say(&mut peer, 1, arrived(&line));
+    say(&mut peer, 1, r.arrived(&line));
     r.hears(&mut peer, A, &line, 1);
     assert!(!r.server.woken());
     let reads = || mirrors.0.lock().unwrap().reads;
@@ -977,7 +984,7 @@ fn a_burst_on_one_link_leaves_another_its_orders() {
     let n = list(&mut a).number;
     list(&mut b);
     std::thread::scope(|s| {
-        s.spawn(|| for l in held.iter().cycle().take(2000) { say(&mut a, n, arrived(l)); });
+        s.spawn(|| for l in held.iter().cycle().take(2000) { say(&mut a, n, arrived(l, None)); });
         for _ in 0..20 {
             r.orders(B);
             order(&mut b);
@@ -1001,6 +1008,12 @@ impl Aba {
         r.lists(fake, later());
         assert_eq!(held(&list(&mut peer), &line), pair('a'));
         Aba { r, t, line, other, peer: Mutex::new(peer) }
+    }
+
+    /// The ended line is opened again and closed.
+    fn ends_again(&self) {
+        self.r.w.work().reopen_line(&self.t.tl, &self.line).unwrap();
+        self.r.close(&self.t, &self.line);
     }
 
     /// Something that has the next list made.
@@ -1032,12 +1045,12 @@ fn a_stale_answer_during_a_lists_making_is_kept_and_the_line_is_not_done_before_
     mirrors.fake.holds(&r.w.remote, &s.line, &pair('c'));
     let mut peer = s.peer.lock().unwrap();
     // The machine sees A in the list it has and A in the branch.
-    say(&mut peer, 1, arrived(&s.line));
+    say(&mut peer, 1, r.arrived(&s.line));
     r.hears(&mut peer, A, &s.other, 1);
     r.lists(&mirrors, later());
     let next = list(&mut peer);
     assert_eq!((next.number, held(&next, &s.line)), (2, pair('c')));
-    say(&mut peer, 2, arrived(&s.line));
+    say(&mut peer, 2, r.arrived(&s.line));
     r.hears(&mut peer, A, &s.other, 2);
     r.lists(&mirrors, later());
     assert_eq!(lines(&list(&mut peer)), sorted(&[&s.other]));
@@ -1055,7 +1068,7 @@ fn a_stale_answer_to_the_list_before_has_another_made_and_the_line_is_not_done_b
     let mut peer = s.peer.lock().unwrap();
     say(&mut peer, 1, stale(&s.line));
     assert_eq!(held(&list(&mut peer), &s.line), pair('a'));
-    say(&mut peer, 2, arrived(&s.line));
+    say(&mut peer, 2, r.arrived(&s.line));
     r.hears(&mut peer, A, &s.other, 2);
     r.lists(&mirrors, later());
     let next = list(&mut peer);
@@ -1067,7 +1080,7 @@ fn a_stale_answer_after_a_line_was_done_has_it_copied_again() {
     let mirrors = Fake::default();
     let s = Aba::new(&mirrors);
     let (r, mut peer) = (&s.r, s.peer.lock().unwrap());
-    say(&mut peer, 1, arrived(&s.line));
+    say(&mut peer, 1, r.arrived(&s.line));
     say(&mut peer, 1, stale(&s.line));
     r.hears(&mut peer, A, &s.other, 1);
     // What it said before is in doubt: it is not shown as copied until it is compared again.
@@ -1085,7 +1098,7 @@ fn a_stale_answer_after_the_done_lines_were_taken_out_makes_that_list_obsolete()
     let mut mirrors = Paused { fake, ..Paused::default() };
     {
         let mut peer = s.peer.lock().unwrap();
-        say(&mut peer, 1, arrived(&s.line));
+        say(&mut peer, 1, r.arrived(&s.line));
         // This one asks for the pass, so the next asks for none.
         say(&mut peer, 1, stale(&s.other));
         r.hears(&mut peer, A, &s.other, 1);
@@ -1114,7 +1127,7 @@ fn a_line_that_ends_again_at_the_same_time_is_another_end() {
     let mut peer = r.takes(A);
     r.lists(&mirrors, later());
     list(&mut peer);
-    say(&mut peer, 1, arrived(&line));
+    say(&mut peer, 1, r.arrived(&line));
     r.until("it is heard", || r.said(A, &line) == Some(Ok(())));
     r.lists(&mirrors, later());
     assert!(list(&mut peer).repositories.is_empty());
@@ -1128,6 +1141,72 @@ fn a_line_that_ends_again_at_the_same_time_is_another_end() {
     assert_eq!((lines(&again), again.repositories[0].path.as_deref()), (sorted(&[&line]), Some("/srv/other")));
 }
 
+/// The ends of the lines of `list`, by the line.
+fn ends(list: &List) -> HashMap<&str, Option<&str>> {
+    list.repositories.iter().flat_map(|r| &r.lines).map(|l| (l.line.as_str(), l.ended.as_deref())).collect()
+}
+
+#[test]
+fn a_list_names_each_end_and_the_same_one_alike() {
+    let mirrors = Fake::default();
+    let s = Aba::new(&mirrors);
+    let (r, mut peer) = (&s.r, s.peer.lock().unwrap());
+    let first = r.end(&s.line).unwrap();
+    s.changes();
+    r.lists(&mirrors, later());
+    assert_eq!(ends(&list(&mut peer)), HashMap::from([(s.line.as_str(), Some(first.as_str())), (s.other.as_str(), None)]));
+    s.ends_again();
+    let second = r.end(&s.line).unwrap();
+    assert_ne!(first, second);
+    r.w.work().drop_line(&s.t.tl, &s.other).unwrap();
+    r.lists(&mirrors, later());
+    assert_eq!(ends(&list(&mut peer)), HashMap::from([(s.line.as_str(), Some(second.as_str())), (s.other.as_str(), Some("dropped"))]));
+}
+
+/// The machine has the list with the first end, and none between it and the second.
+#[test]
+fn a_second_end_is_not_answered_by_what_arrived_of_the_first_also_on_another_link() {
+    for (relinked, late) in [(false, false), (false, true), (true, false)] {
+        let mirrors = Fake::default();
+        let s = Aba::new(&mirrors);
+        let (r, mut peer) = (&s.r, s.peer.lock().unwrap());
+        let first = r.end(&s.line);
+        let mut n = 1;
+        let was = arrived(&s.line, first.as_deref());
+        // `late`: the second end is recorded already, and the machine does not know.
+        if late { s.ends_again() }
+        say(&mut peer, 1, was.clone());
+        r.until("the first arrived", || r.said(A, &s.line) == Some(Ok(())));
+        if !late { s.ends_again() }
+        if relinked {
+            peer.close(None).unwrap();
+            r.until("the link ends", || r.server.bound(&mid(A)).is_none());
+            *peer = r.takes(A);
+            n = 0;
+        }
+        let mut next = |peer: &mut Peer| {
+            n += 1;
+            s.changes();
+            r.lists(&mirrors, later());
+            let list = list(peer);
+            assert_eq!(list.number, n);
+            lines(&list)
+        };
+        let both = sorted(&[&s.line, &s.other]);
+        assert_eq!(next(&mut peer), both);
+        assert_eq!(r.said(A, &s.line), None, "what is said of the first end is not shown of the second");
+        let now = if relinked { 1 } else { 2 };
+        for ended in [first.as_deref(), None] { say(&mut peer, now, arrived(&s.line, ended)) }
+        r.hears(&mut peer, A, &s.other, now);
+        assert_eq!(r.said(A, &s.line), None);
+        assert_eq!(next(&mut peer), both);
+        say(&mut peer, now + 1, r.arrived(&s.line));
+        r.hears(&mut peer, A, &s.other, now + 1);
+        assert_eq!(r.said(A, &s.line), Some(Ok(())));
+        assert_eq!(next(&mut peer), sorted(&[&s.other]));
+    }
+}
+
 #[test]
 fn a_stale_answer_to_an_earlier_list_has_the_list_made_again_and_undoes_nothing() {
     let mirrors = Fake::default();
@@ -1136,7 +1215,7 @@ fn a_stale_answer_to_an_earlier_list_has_the_list_made_again_and_undoes_nothing(
     s.changes();
     r.lists(&mirrors, later());
     assert_eq!(list(&mut peer).number, 2);
-    say(&mut peer, 2, arrived(&s.line));
+    say(&mut peer, 2, r.arrived(&s.line));
     say(&mut peer, 1, stale(&s.line));
     say(&mut peer, 1, stale(&s.other));
     r.hears(&mut peer, A, &s.other, 2);
@@ -1161,9 +1240,9 @@ fn a_list_that_could_not_be_queued_was_not_given() {
     let full = r.server.crowded(&mid(A));
     assert_eq!(r.lists(&mirrors, later()), Some(PACE));
     // The list it has is still the first, and nothing was said of the other.
-    say(&mut peer, 2, arrived(&second));
-    say(&mut peer, 1, arrived(&second));
-    say(&mut peer, 1, arrived(&first));
+    say(&mut peer, 2, r.arrived(&second));
+    say(&mut peer, 1, r.arrived(&second));
+    say(&mut peer, 1, r.arrived(&first));
     r.hears(&mut peer, A, &open, 1);
     assert_eq!(r.said(A, &second), None);
     assert_eq!(r.lists(&mirrors, later()), Some(PACE));
@@ -1188,7 +1267,7 @@ fn a_mirror_that_changes_while_another_repository_is_tried_again_changes_nothing
     mirrors.0.lock().unwrap().mirrors.clear();
     r.lists(&mirrors, now + AGAIN_AFTER);
     // It answers the list that said there is a mirror, so its loss is noticed.
-    say(&mut peer, 1, arrived(&line));
+    say(&mut peer, 1, r.arrived(&line));
     r.until("it is heard", || r.said(A, &line) == Some(Ok(())));
     r.lists(&mirrors, now + 2 * AGAIN_AFTER);
     let next = list(&mut peer);

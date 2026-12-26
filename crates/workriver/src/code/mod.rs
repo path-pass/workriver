@@ -11,7 +11,7 @@ use workriver_scan::mirror::{self, Definition, Format, Holds, Reason};
 use workriver_sidecar::dir::{Policy, private};
 use workriver_unit::Fault;
 
-use crate::ids::{LineId, MachineId, MessageId, ProjectId, RepositoryId};
+use crate::ids::{LineId, MachineId, ProjectId, RepositoryId};
 use crate::projects::{self, ProjectsStore, RepositoryState, Source};
 use crate::work::{self, LineState, WorkStore};
 
@@ -53,7 +53,8 @@ pub struct Listed {
 pub struct ListedLine {
     pub line: String,
     pub of: Definition,
-    pub ended: bool,
+    /// Which end it is, for a line that ended: compared for equality, never read.
+    pub ended: Option<String>,
     /// What the mirror holds for it: what the next push names as the state it replaces.
     pub held: Holds,
 }
@@ -69,8 +70,9 @@ pub struct Answer {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
-    /// A look at the line succeeded, and the mirror holds what it found.
-    Arrived { line: String },
+    /// A look at the line succeeded, and the mirror holds what it found. `ended` is the list's:
+    /// a line can have ended again since, on another commit.
+    Arrived { line: String, ended: Option<String> },
     /// There is no mirror to push to; this is the repository's format.
     NoMirror { repository: String, format: Format },
     /// The mirror does not hold what the list said, or that is not known: nothing more is
@@ -156,7 +158,11 @@ pub struct End {
     pub at: SystemTime,
     /// Which end it is: each close has its own handoff, and a dropped line is not opened again.
     /// The time does not say it, for a clock can be set back.
-    pub by: (LineState, Option<MessageId>),
+    pub id: String,
+}
+
+impl Row {
+    pub fn end(&self) -> Option<&str> { self.ended.as_ref().map(|end| end.id.as_str()) }
 }
 
 /// The lines of `machine` to copy at `now`, by repository. None of a machine that was removed,
@@ -175,7 +181,10 @@ pub fn rows<B: WorkStore + ProjectsStore>(b: &B, view: &<B as workriver_unit::Ba
             };
             all.push(Rows { repository: r.id, project: r.project, name: r.name, path, lines: Vec::new() });
         }
-        let ended = ended_at.map(|at| End { at, by: (line.state, line.handoff) });
+        let ended = ended_at.map(|at| End { at, id: match line.handoff {
+            Some(handoff) if line.state == LineState::Closed => handoff.to_string(),
+            _ => "dropped".into(),
+        } });
         let row = Row { line: line.id, of: Definition { branch, base: line.base }, ended };
         all.last_mut().expect("just pushed").lines.push(row);
     }
@@ -201,7 +210,7 @@ impl Rows {
             id: self.repository.to_string(), project: self.project.to_string(), name: self.name.clone(),
             path: self.path.clone(), mirror: mirrors.path(&self.repository), format,
             lines: self.lines.iter().map(|l| ListedLine {
-                line: l.line.to_string(), of: l.of.clone(), ended: l.ended.is_some(),
+                line: l.line.to_string(), of: l.of.clone(), ended: l.end().map(str::to_owned),
                 held: held.remove(l.line.as_str()).unwrap_or(Holds::Nothing),
             }).collect(),
         })

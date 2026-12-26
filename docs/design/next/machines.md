@@ -571,7 +571,9 @@ checkout (S2); what it pushes it reads from git and decides nothing about.
 a repository and a branch and are open, or ended less than 24 hours ago with no look that
 succeeded since. Each has its repository (project and name, or the local path), its branch and
 base, the mirror's path and format (none: there is no mirror yet, or its place is away), and what the mirror holds for
-it. The data service sends the list on the WebSocket (`Lines`) at every opening, after every
+it. **For a line that ended it says which end that is**, in a word that is only compared: a line can
+be opened again and end on another commit before the next list, and what arrived of the first end
+says nothing of the second. The data service sends the list on the WebSocket (`Lines`) at every opening, after every
 commit that changes it and when a mirror is made, **to a machine whose M1 says that it takes it
 (`lines`)**; another stays connected without one. It is read from the rows each time; the
 machine holds it in memory. A repository whose mirror is there and cannot be read is left out,
@@ -599,7 +601,8 @@ from the link that is bound, of a machine that is not removed and takes the list
 number of the list it has now**, for a line or a repository of it: an answer to an older list
 changes nothing, and the look by the new one answers again. A number is a list's only once the
 list is queued to the link. The answers are held in memory and dropped with the link. `arrived`:
-the look succeeded. `failed`: with a typed reason, git's own words in it cleaned again here to
+the look succeeded; it names the end the list gave the line, and one that names another changes
+nothing. A success is no longer shown once the line has another end. `failed`: with a typed reason, git's own words in it cleaned again here to
 one line of 200 characters with no path and no hidden or direction-changing character; a version
 is digits and dots, and the one required is the data service's own. `stale`: the mirror does not
 hold what the list said, and the list is sent again. **Of this one alone an earlier list's
