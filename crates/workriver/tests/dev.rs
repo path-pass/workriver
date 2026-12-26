@@ -876,6 +876,8 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     ("message", "pos"),
     // The page's draft id of the user's post (chat.md 2; page.md P5).
     ("message", "draft"),
+    // When a line was closed or dropped (data.md 6.1).
+    ("line", "ended_at"),
     // A waiting gate's card, kept on its task (data.md 6, `card_message_id`).
     ("task", "card_message_id"),
     // A merge request's project, its intent's, read without the intent (data.md 6).
@@ -1154,6 +1156,7 @@ fn a_kind_added_to_the_generator_moves_no_earlier_row() {
     assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM token WHERE kind NOT IN ('agent', 'sidecar')"), 0);
     assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM machine WHERE command_seq = 0 AND command_mark IS NULL AND command_outcome IS NULL"), 2);
     assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM machine WHERE julianday(heard_at) = julianday(created_at) AND version IS NULL"), 2);
+    assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM line WHERE (state = 'open') != (ended_at IS NULL)"), 0);
     // The next written number, left out of the pin, is one above the last written: no later
     // delivery can take a number one has.
     assert_eq!(one::<i64>(&c, "SELECT next FROM counter WHERE name = 'delivery'"), one::<i64>(&c, "SELECT MAX(no) + 1 FROM delivery"), "delivery's counter");

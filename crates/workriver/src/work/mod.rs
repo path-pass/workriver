@@ -32,9 +32,10 @@ mod posts;
 pub(crate) mod store;
 
 pub use posts::{ChatPosts, RecordKind};
-pub use store::{Evidence, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Phase, StartBy, Task, TaskState, Team, TeamState, Verdict, WaitingGate};
+pub use store::{Copied, Evidence, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Phase, StartBy, Task, TaskState, Team, TeamState, Verdict, WaitingGate};
 
 use std::collections::{BTreeSet, HashMap};
+use std::time::SystemTime;
 
 use store::{Own, Port};
 use workriver_unit::{Backend, Fault, FaultKind};
@@ -1886,6 +1887,12 @@ pub fn team_of<B: WorkStore>(b: &B, view: &B::View<'_>, intent: &IntentId) -> Re
 /// Whether a line in `repository` is open, for `projects`' W3.
 pub fn open_line_in<B: WorkStore>(b: &B, view: &B::View<'_>, repository: &RepositoryId) -> Result<bool, Fault> {
     b.open_line_in(O, view, repository)
+}
+
+/// The lines of `machine` whose code is copied to the data service, those that ended after
+/// `since` with the open ones, for the list it is given (`code`).
+pub fn copied_lines<B: WorkStore>(b: &B, view: &B::View<'_>, machine: &MachineId, since: SystemTime) -> Result<Vec<Copied>, Fault> {
+    b.copied_lines(O, view, machine, since)
 }
 
 /// The team `machine` wrote for `intent`, for a module that authorizes its own row

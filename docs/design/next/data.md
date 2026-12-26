@@ -302,7 +302,10 @@ has code is seen afterwards from its branch's commits, and a line with none has 
 merge and is closed. **Not built yet**: the schema still allows the three empty. **Not
 decided**: whether a project may have no repository at all, and what a line is there.
 Its other columns:
-`state`: `open` / `closed` / `dropped`, `handoff_message_id?` (set by `line close` only).
+`state`: `open` / `closed` / `dropped`, `handoff_message_id?` (set by `line close` only),
+`ended_at?` (when the data service recorded the close or the drop; emptied by a reopening. Not
+`updated_at`, which an edit after the close moves: a line is still copied for 24 hours after it
+ended, [machines.md](machines.md) 5.2).
 A `branch` is checked when it is written (README section 5.3): never its `base`, and
 `feat/`, `fix/`, `chore/` or `spike/` and a name. That prefix is the kind of the work; a
 line whose branch is `spike/…` is a spike. No column says either.

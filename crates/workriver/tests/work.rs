@@ -1499,3 +1499,73 @@ fn w12_tells_the_teamlead_once_that_the_intent_is_delegated_to_it() {
     w.pass();
     assert_eq!(w.n.posted("delegated").len(), 1, "X1 writes none");
 }
+
+// --- the lines whose code is copied (machines.md 5.2) ---
+
+/// The lines of this machine that are copied when what ended before `since` is not.
+fn copied(w: &World, machine: &workriver::ids::MachineId, since: std::time::SystemTime) -> Vec<Copied> {
+    w.n.b.read(|v| work::copied_lines(w.n.b, v, machine, since)).unwrap()
+}
+
+/// Sets when `line` ended to `ago` before now.
+fn ended(w: &World, line: &workriver::ids::LineId, ago: std::time::Duration) {
+    let at = humantime::format_rfc3339_millis(std::time::SystemTime::now() - ago).to_string();
+    w.n.b.write(|u| Ok::<_, workriver_unit::Fault>(assert_eq!(u.conn().execute("UPDATE line SET ended_at = ?2 WHERE id = ?1", [line.as_str(), &at]).unwrap(), 1))).unwrap();
+}
+
+const HOUR: std::time::Duration = std::time::Duration::from_secs(3600);
+
+#[test]
+fn a_machines_copied_lines_are_its_open_ones_and_those_ended_since_with_a_repository_and_a_branch() {
+    let w = World::new();
+    let (t, other) = (w.team("t"), w.team("other"));
+    let now = std::time::SystemTime::now();
+    let [open, recent, old, dropped] = [(); 4].map(|()| w.line(&t, Some(&w.remote)));
+    w.line(&t, None);
+    let unnamed = NewLine { title: "no branch yet".into(), repository: Some(w.remote.clone()), ..NewLine::default() };
+    w.work().add_line(&t.tl, &t.intent, &unnamed).unwrap();
+    let elsewhere = w.line(&other, Some(&w.remote));
+    w.n.b.write(|u| Ok::<_, workriver_unit::Fault>(u.conn().execute("UPDATE intent SET machine_id = ?2 WHERE id = ?1", [other.intent.as_str(), B]).unwrap())).unwrap();
+    for l in [&recent, &old] {
+        w.work().close_line(&t.tl, l, "the handoff").unwrap();
+    }
+    w.work().drop_line(&t.tl, &dropped).unwrap();
+    ended(&w, &recent, HOUR);
+    ended(&w, &old, 25 * HOUR);
+    ended(&w, &dropped, 23 * HOUR);
+    let ids = |machine, since| {
+        let mut ids: Vec<_> = copied(&w, machine, since).into_iter().map(|c| c.line.id).collect();
+        ids.sort();
+        ids
+    };
+    let mut expected = vec![open.clone(), recent.clone(), dropped.clone()];
+    expected.sort();
+    assert_eq!(ids(&w.n.me, now - 24 * HOUR), expected);
+    assert_eq!(ids(&w.n.me, now), [open], "by the caller's clock, not the store's");
+    assert_eq!(ids(&mid(B), now - 24 * HOUR), [elsewhere], "each machine its own");
+}
+
+#[test]
+fn a_lines_end_is_when_it_was_closed_or_dropped_until_it_is_reopened() {
+    let w = World::new();
+    let t = w.team("t");
+    let (closed, dropped) = (w.line(&t, Some(&w.remote)), w.line(&t, Some(&w.remote)));
+    let end = |id: &workriver::ids::LineId| copied(&w, &w.n.me, std::time::UNIX_EPOCH).into_iter().find(|c| c.line.id == *id).unwrap().ended_at;
+    assert_eq!((end(&closed), end(&dropped)), (None, None));
+    // The store writes milliseconds.
+    let before = std::time::SystemTime::now() - std::time::Duration::from_millis(1);
+    w.work().close_line(&t.tl, &closed, "the handoff").unwrap();
+    w.work().drop_line(&t.tl, &dropped).unwrap();
+    for id in [&closed, &dropped] {
+        assert!(end(id).is_some_and(|at| at >= before && at <= std::time::SystemTime::now()));
+    }
+    // An edit after the end moves `updated_at` and not this.
+    ended(&w, &closed, HOUR);
+    let at = end(&closed);
+    w.work().edit_line(&t.tl, &closed, &LineEdit { title: Some("a better title".into()), ..LineEdit::default() }).unwrap();
+    assert_eq!(end(&closed), at);
+    w.work().reopen_line(&t.tl, &closed).unwrap();
+    assert_eq!(end(&closed), None);
+    w.work().close_line(&t.tl, &closed, "again").unwrap();
+    assert!(end(&closed) > at, "a second end has its own time");
+}
