@@ -3,7 +3,8 @@
 //!
 //! The kinds built here: a gate waiting (`work`), an approval pending (`inputs`), an unread
 //! message to the user (chat, A3a), a sign-in expired (`agents`), a machine cut off for two
-//! minutes while work waits for it (`projects`, `agents`): never stored, worked out at each read.
+//! minutes while work waits for it (`projects`, `agents`), a task its agent stopped on and an
+//! intent whose teamlead does not run ([`halted`]): never stored, worked out at each read.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, SystemTime};
@@ -13,6 +14,7 @@ use crate::store::Sqlite;
 use workriver_unit::{Backend, Fault, FaultKind};
 
 use super::Messages;
+use super::halted::{self, Halted};
 use crate::access::{self, Action, Caller, Error, Target, authorize};
 use crate::agents::{self, Agent};
 use crate::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, TaskId};
@@ -76,6 +78,7 @@ pub struct Needs {
     pub project_titles: BTreeMap<String, String>,
     pub gates: Vec<Gate>,
     pub approvals: Vec<Pending>,
+    pub halted: Halted,
     pub messages: Messages,
     pub next: Option<UnreadAt>,
     pub sign_in: Vec<SignIn>,
@@ -164,10 +167,12 @@ fn cut_off(b: &Sqlite, view: &View<'_>, now: SystemTime) -> Result<Vec<CutOff>, 
 }
 
 /// When each machine cut off now has been so for [`CUT_OFF_FOR`]: the moments [`cut_off`]
-/// changes with no write, for the change stream. Work is not asked: a write that changes it is
-/// told of by its own notice.
-pub(crate) fn fall_due(b: &Sqlite, view: &View<'_>) -> Result<Vec<SystemTime>, Fault> {
-    Ok(projects::all_machines(b, view)?.iter().filter_map(projects::Machine::cut_off).map(|since| since + CUT_OFF_FOR).collect())
+/// changes with no write, and those of [`halted::fall_due`], for the change stream. Work is
+/// not asked: a write that changes it is told of by its own notice.
+pub fn fall_due(b: &Sqlite, view: &View<'_>) -> Result<Vec<SystemTime>, Fault> {
+    let mut due = halted::fall_due(b, view)?;
+    due.extend(projects::all_machines(b, view)?.iter().filter_map(projects::Machine::cut_off).map(|since| since + CUT_OFF_FOR));
+    Ok(due)
 }
 
 /// `needs` (page.md 7.2, 14.1): the user's.
@@ -192,10 +197,12 @@ pub fn needs(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, cha
         };
         gates.push(Gate { name: super::names::task_name(intent.no, g.task.no), project: intent.project.clone(), line, since: g.since, card: g.card, task: g.task });
     }
+    let now = crate::ids::machine_now();
     let approvals = approvals(b, view, &open)?;
+    let halted = halted::halted(b, view, &open, &approvals.iter().map(|a| a.request.agent.clone()).collect(), now)?;
     let unread = chat.unread_messages(view, &scope, Within::Projects(open), None, limit)?;
     let messages = super::messages(b, view, others, c, unread.messages)?;
-    Ok(Needs { project_titles, gates, approvals, messages, next: unread.next, sign_in: sign_ins(b, view)?, cut_off: cut_off(b, view, crate::ids::machine_now())? })
+    Ok(Needs { project_titles, gates, approvals, halted, messages, next: unread.next, sign_in: sign_ins(b, view)?, cut_off: cut_off(b, view, now)? })
 }
 
 /// The requests pending that wait for the user, oldest first, each with its agent: one of an
@@ -244,13 +251,16 @@ fn approvals(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>) -> Result<
 }
 
 /// How many things wait for the user in each scope (page.md 4, the needs-you number): gates
-/// waiting, approvals pending and unread messages to the user, by project (over its channel
+/// waiting, approvals pending, tasks and teams that stand still ([`halted`]) and unread
+/// messages to the user, by project (over its channel
 /// and all its intents) and by intent (its channel and threads). A manager's approval, which
 /// has no intent, counts for its project alone.
 #[derive(Default)]
 pub struct Counts {
     pub projects: BTreeMap<ProjectId, u32>,
     pub intents: BTreeMap<IntentId, u32>,
+    /// The intents whose number counts their teamlead that does not run.
+    pub leadless: BTreeSet<IntentId>,
 }
 
 impl Counts {
@@ -285,8 +295,17 @@ pub fn counts(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, S
     for g in &gates {
         counts.add(&intents[&g.task.intent].project, Some(&g.task.intent), 1);
     }
-    for (_, a) in waiting(b, view, open)? {
+    let asking = waiting(b, view, open)?;
+    for (_, a) in &asking {
         counts.add(&a.project, a.intent(), 1);
+    }
+    let halted = halted::halted(b, view, open, &asking.into_iter().map(|(_, a)| a.id).collect(), crate::ids::machine_now())?;
+    for s in &halted.stopped {
+        counts.add(&s.project, Some(&s.task.intent), 1);
+    }
+    for l in halted.leadless {
+        counts.add(&l.intent.project, Some(&l.intent.id), 1);
+        counts.leadless.insert(l.intent.id);
     }
     for u in &unread {
         match &u.place.channel {

@@ -6,6 +6,7 @@ const zh: OneForm<typeof en> = {
   note: '委派说明',
   more: '更多',
   less: '收起',
+  handoff: { line: '这条线关闭时的交接', team: '团队完成时的交接' },
   key: {
     label: '线',
     fold: '收起',

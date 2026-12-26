@@ -1,6 +1,6 @@
 // A request's card (page.md 8.3 to 8.5, W27): an approval (a command, a file, permissions, a
 // tool's use), a model's question, a denial by the automatic review. Open while its request is
-// pending, one line once it is settled (inputs.md 2.3: the card is open or closed by its
+// pending, two short lines once it is settled (inputs.md 2.3: the card is open or closed by its
 // request's own state). Every answer written is listed with its state line; while one of them
 // waits or is in progress the controls are hidden. The write names the request the card shows.
 // An option that accepts waits until the card shows what accepting does, whole (shownWhole);
@@ -57,7 +57,7 @@ function useGiven(a: Approval) {
   }
 }
 
-/** Settled: one line (8.3: answered; withdrawn by the harness; gone with its start; 8.5: a denial not approved in time). */
+/** Settled: who asked what, cut to one line, and one line of how it ended (8.3: answered; withdrawn by the harness; gone with its start; 8.5: a denial not approved in time). */
 function Settled({ a }: { a: Approval }) {
   const { t } = useChatText()
   const given = useGiven(a)
@@ -73,9 +73,16 @@ function Settled({ a }: { a: Approval }) {
           : t('ask.withdrawn')
         : t('ask.gone')
   return (
-    <p className="text-xs text-ink-2" data-settled={a.settled_how}>
-      {line}
-    </p>
+    <>
+      <div className="flex min-w-0 items-baseline gap-x-1.5 text-xs whitespace-nowrap text-ink-2" data-asked={a.kind}>
+        <AgentName id={a.agent} />
+        {approvalKind(a.kind) !== 'denied' && <AskHead kind={a.kind} />}
+        <span className="min-w-0 truncate font-mono" title={visibleStrict(a.summary)}>{visibleStrict(a.summary)}</span>
+      </div>
+      <p className="text-xs text-ink-2" data-settled={a.settled_how}>
+        {line}
+      </p>
+    </>
   )
 }
 
@@ -175,7 +182,8 @@ function Pending({ m, a, w }: { m: Carded; a: Approval; w: Written<Approval> }) 
         <AgentName id={a.agent} />
         {kind !== 'denied' && <AskHead kind={a.kind} />}
         <span>· {when(Date.parse(m.created_at))}</span>
-        <span className={TONE.you}>· {t('head.states.waiting')}</span>
+        {/* An answer on its way: nothing is left for the user to do. */}
+        {!answering && <span className={TONE.you}>· {t('head.states.waiting')}</span>}
       </div>
       <Body a={a} kind={kind} request={request} />
       <MarkNote texts={[a.cwd ?? '', summary ? a.summary : '', ...details.map(d => d.text)]} />

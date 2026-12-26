@@ -196,8 +196,8 @@ the design only in Chinese, or not at all, is marked [O8].
    W1 (the word from the service).
 10. **User** · `i1`'s "⋯" → "delegate to a machine", `case-host`, confirmed once
     (page.md 4, 10 W12; [O8]) · on delegation workriver writes to the teamlead in
-    `i1`'s channel: "This intent is delegated to you." (agents-cli.md 5.2), hidden by default:
-    the user turns on "Show workriver messages to agents", reads it and turns it off. The teamlead
+    `i1`'s channel: "This intent is delegated to you." (agents-cli.md 5.2), folded by default:
+    the user turns on "Messages between agents are shown", reads it and turns it off. The teamlead
     gets it at its first start. "Waiting to start", then "Under way", `case-host` at the
     line's right end (README 5.2; page.md 4) · 60 s · L1 (launch), RX (X1), R4 (notice), W1 (state).
     The consumer runs X1, X17 and X3.
@@ -289,7 +289,7 @@ watches the manager, and both checks of "idle" stay.
 
 **The case passes all 21 steps, as written, in Chromium and in WebKit**: 2026-12-24, on the
 release build of 191cb067 (the long-lived branch at ec2f3fcf merged in), five runs in a row in
-each; and once more in each on that day, after workriver's messages to agents became hidden by
+each; and once more in each on that day, after workriver's messages to agents became folded by
 default (steps 10 and 19 read theirs with the switch). The differences from the design listed here before (the size, the state words, the
 number at a waiting gate, the answer's words) are gone.
 

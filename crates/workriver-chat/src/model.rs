@@ -246,7 +246,22 @@ pub struct Message {
     pub draft: Option<String>,
     /// For a root in a page: how many replies its thread has (chat.md 4). None for a reply,
     /// and outside a page (`full`, `beginnings`).
-    pub replies: Option<u32>,
+    pub replies: Option<Replies>,
+}
+
+impl Message {
+    /// What the page folds (chat.md 3.4): a message to an agent or a role that the user did
+    /// not write. What the user wrote, what is to the user and what is to nobody never is.
+    pub fn between_agents(&self) -> bool {
+        self.author != Author::Human && !matches!(self.recipient, None | Some(Recipient::Human))
+    }
+}
+
+/// A root's thread: how many replies it has, and how many of them are not between agents.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Replies {
+    pub all: u32,
+    pub shown: u32,
 }
 
 /// Where a reading goes on from, back (`older`) or forward (`newer`, `upto`); opaque, from a

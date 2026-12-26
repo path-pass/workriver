@@ -2,6 +2,7 @@
 // place of a line's facts: its branch (a line with no repository, its title), its repository,
 // its state and its merge requests' results, each a link to the project's merges. A spike says
 // so in place of results, and once closed shows the start of its handoff. Lines have no colour.
+// A picked line that is closed has its handoff in a strip under the key.
 //
 // A click on an entry picks the line: its nodes are marked and the rest dimmed (Flow); a second
 // click, or Esc, shows all again. With more lines than fit in one row it shows what fits and
@@ -18,6 +19,7 @@ import type { Line, MergeRequest, Repository } from '../api/wire'
 import { useLive } from '../api/useLive'
 import { keptText } from '../app/kept'
 import { go } from '../app/route'
+import { Handoff } from './Handoff'
 import { useIntentText } from './text'
 
 const FOLDED = 'workriver.next.line-key-folded'
@@ -28,7 +30,20 @@ export const lineName = (l: Line) => l.branch ?? l.title
 /** A spike is a line whose branch is `spike/…` (decision 131): never merged. */
 export const isSpike = (l: Line) => l.branch?.startsWith('spike/') ?? false
 
-export function LineKey({ project, lines, requests, picked, pick }: { project: string; lines: Line[]; requests: MergeRequest[]; picked: string | null; pick: (line: string) => void }) {
+type KeyProps = { project: string; lines: Line[]; requests: MergeRequest[]; picked: string | null; pick: (line: string) => void }
+
+/** The key, and under it the strip of the picked line once it is closed: its handoff. */
+export function LineKey(props: KeyProps) {
+  const handoff = props.lines.find(l => l.id === props.picked)?.handoff
+  return (
+    <>
+      <Key {...props} />
+      {handoff && <Handoff key={handoff} project={props.project} message={handoff} of="line" />}
+    </>
+  )
+}
+
+function Key({ project, lines, requests, picked, pick }: KeyProps) {
   const { t } = useIntentText()
   const [folded, setFolded] = useState(() => keptText(FOLDED) === '1')
   const [whole, setWhole] = useState(false)

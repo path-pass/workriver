@@ -6,8 +6,9 @@ import { useState } from 'react'
 import { remember } from '@/lib/storage'
 import { Switch } from '@/ui/primitives/switch'
 import { keptText } from './kept'
-import { ShowAgentNotices } from '../chat/Channel'
+import { ShowBetweenAgents } from '../chat/Channel'
 import { visible } from '@/content/visible'
+import { Tip } from '@/ui/Tip'
 import { cn } from '@/lib/utils'
 import { contentLang } from '@/i18n'
 import * as calls from '../api/calls'
@@ -23,7 +24,8 @@ import { useOutboxes } from '../chat/outbox'
 import { Conversation as Talking, TaskThread, Thread, type Back, type Talk } from '../chat/Thread'
 import { Needs } from '../attention/Needs'
 
-const AGENT_NOTICES = 'workriver.next.agent-notices'
+// The name it was first kept under: the choice made then stands.
+const BETWEEN_AGENTS = 'workriver.next.agent-notices'
 
 /** The place whose conversation the right column shows: a project's channel, an intent's. */
 export interface Conversation {
@@ -76,7 +78,7 @@ export function Right({ address, conversation }: { address: Address; conversatio
  */
 function Picked({ address, conversation, message }: { address: Address; conversation: Conversation; message?: string }) {
   const { t } = useAppText()
-  const [notices, setNotices] = useState(() => keptText(AGENT_NOTICES) === 'show')
+  const [between, setBetween] = useState(() => keptText(BETWEEN_AGENTS) === 'show')
   const key = conversation.intent ? `intent:${conversation.intent}` : `project:${conversation.project}`
   const live = useLive(
     `title:${key}`,
@@ -114,25 +116,27 @@ function Picked({ address, conversation, message }: { address: Address; conversa
               </>
             )}
             {channel && (
+              <Tip text={t('betweenAgents.tip')}>
               <label className="mt-1 flex w-fit cursor-pointer items-center gap-2">
                 <Switch
                   size="sm"
-                  aria-label={t('showAgentNotices')}
-                  checked={notices}
+                  aria-label={t('betweenAgents.shown')}
+                  checked={between}
                   onCheckedChange={show => {
-                    setNotices(show)
-                    remember(AGENT_NOTICES, show ? 'show' : 'hide')
+                    setBetween(show)
+                    remember(BETWEEN_AGENTS, show ? 'show' : 'hide')
                   }}
                 />
-                {t(notices ? 'showAgentNotices' : 'agentNoticesHidden')}
+                {t(between ? 'betweenAgents.shown' : 'betweenAgents.folded')}
               </label>
+              </Tip>
             )}
           </>
         )}
       </div>
       {/* A jump (the address names a message) opens the list anew, around it. */}
       {channel ? (
-        <ShowAgentNotices value={notices}>
+        <ShowBetweenAgents value={between}>
           <Shown
             address={address}
             conversation={conversation}
@@ -140,7 +144,7 @@ function Picked({ address, conversation, message }: { address: Address; conversa
             open={d?.kind !== 'intent' || d.intent.state === 'delegated'}
             message={message}
           />
-        </ShowAgentNotices>
+        </ShowBetweenAgents>
       ) : d === undefined && live.error === undefined ? (
         // The list's placeholder (page.md 11) while the intent's read waits.
         <Placeholder />

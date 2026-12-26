@@ -410,6 +410,7 @@ function drawn(place: Place, text: string, to: To, draft: string): Message {
     created_at: new Date().toISOString(),
     pos: 0,
     replies: null,
+    replies_shown: null,
     draft,
     attachments: [],
     delivery: { kind: 'message', agent: '', word: 'not_delivered', reason: null, beside: null, since: null, take_back: null },

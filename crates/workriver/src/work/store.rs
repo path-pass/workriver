@@ -437,6 +437,11 @@ pub trait Port: Backend {
     fn doing_in(&self, own: Own, view: &Self::View<'_>, agents: &[AgentId]) -> Result<Vec<Task>, Fault>;
     /// The tasks `agent` holds that are `todo` or `doing`, by task number.
     fn held_by(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault>;
+    /// The tasks of these intents that an agent holds and that are `todo` or `doing`, by task
+    /// number then id.
+    fn held_in(&self, own: Own, view: &Self::View<'_>, intents: &[IntentId]) -> Result<Vec<Task>, Fault>;
+    /// The delegated intents of these projects, by number then id.
+    fn delegated_in(&self, own: Own, view: &Self::View<'_>, projects: &[ProjectId]) -> Result<Vec<Intent>, Fault>;
     /// Records that `task` comes after `after`.
     fn put_dep(&self, own: Own, unit: &mut Self::Unit<'_>, task: &TaskId, after: &TaskId) -> Result<(), Fault>;
     /// What each of `tasks` comes after, with that task's state when it is here: (task,

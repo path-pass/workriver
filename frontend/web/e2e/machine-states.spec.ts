@@ -231,7 +231,7 @@ test('machine_states: cut off with work waiting, told after two minutes, back, r
   for (const p of pages) await p.locator('[data-fresh]').click()
   await each(pages, row, { en: '2 agents, including pending starts', 'zh-CN': '2 个 agent，含等待启动的', ja: 'agent 2 件（起動待ちを含む）' })
   await each(pages, row, { en: new RegExp(`cut off since .*${time('en')}`), 'zh-CN': new RegExp(`从 .*${time('zh-CN')} 起断线`), ja: new RegExp(`${time('ja')} から切断中`) })
-  await each(pages, p => p.locator('[data-group="cutOff"] h3'), { en: '1 machine cut off', 'zh-CN': '机器断线 1 台', ja: '切断中のマシン 1 台' })
+  await each(pages, p => p.locator('[data-group="machines"] h3'), { en: 'Machines 1', 'zh-CN': '机器 1', ja: 'マシン 1' })
 
   // The minute comes: the card counts on.
   await clock.minute()

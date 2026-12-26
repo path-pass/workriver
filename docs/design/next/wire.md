@@ -252,7 +252,7 @@ alone: it reads the teamlead's row and its `Closes` and does **not** call
 | `machine_removed { started }` | the machine was removed: the team `failed` for it (`started` false), or `working` with its teamlead closed by it (`started` true) | `team.state`, `team.fail_reason`, `Agent::machine_removed()` | W7a |
 | `start_failed { reason }` | `team.failed` | `team.state`, `team.fail_reason` | the reactions unit |
 | `waiting_to_start` | delegated, no team row for the intent's machine, or `starting` | `work::team` | W12 |
-| `needs_you` | its needs-you number is above zero | `needs::counts` (read already) | an unread message to the user, a waiting gate or a pending approval |
+| `needs_you` | its needs-you number is above zero | `needs::counts` (read already) | an unread message to the user, a waiting gate, a pending approval or a task its agent stopped on; its teamlead that does not run is counted in the number and has its own word here |
 | `teamlead_closed { by }` | team `working`, teamlead `closed` | the row's state, `Closes::by()` | the reactions unit |
 | `stuck { lead, reason }` | team `working`, teamlead `stopped` or `lost` | the row's state; `team.fail_reason` | the reactions unit |
 | `waiting_for_quota { since_ms }` | teamlead's `unusable_reason` is `quota` | its row | the reactions unit |

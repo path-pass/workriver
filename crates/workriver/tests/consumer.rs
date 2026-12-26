@@ -1656,6 +1656,48 @@ fn an_idle_agent_whose_harness_cannot_be_used_is_reminded_of_nothing_until_it_ca
     assert_eq!(reminded(&t), vec![(x.to_string(), "free".into(), 1)]);
 }
 
+/// What "needs you" says of a task its agent stopped on, and the numbers beside it, which count
+/// the same: (task, gone) of each row, the project's and the intent's.
+fn stopped_rows(t: &T) -> (Vec<(String, bool)>, u32, u32) {
+    use workriver::views::needs;
+    let w = &t.k.w;
+    w.n.b
+        .read(|v| {
+            let open = needs::open(w.n.b, v, &w.user)?;
+            let counts = needs::counts(w.n.b, v, w.n.chat, &w.user, &open)?;
+            let list = needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)?;
+            Ok::<_, workriver::access::Error>((list.halted.stopped.iter().map(|s| (s.task.id.to_string(), s.gone)).collect(), counts.of_project(&w.project), counts.of_intent(&t.crew.team.intent)))
+        })
+        .unwrap()
+}
+
+/// page.md 7.2: a worker idle on a task it holds is told, then its teamlead; still idle after
+/// that, the user has a row. It goes when the agent works again, and one idle anew starts over.
+#[test]
+fn a_worker_idle_on_its_task_after_its_teamlead_was_told_needs_the_user() {
+    let t = up();
+    let x = t.x();
+    let w = &t.k.w;
+    let id = w.task(&t.crew.team, workriver::work::Kind::Implement, None);
+    w.work().assign(&t.crew.team.tl, &id, &x).unwrap();
+    let none = (vec![], 0, 0);
+    idle_for(&t, &x, agents::FIRST_REMINDER + PAST);
+    pass_reminding(&t);
+    assert_eq!(stopped_rows(&t), none, "its own reminder first");
+    idle_for(&t, &x, agents::SECOND_REMINDER + PAST);
+    assert_eq!(stopped_rows(&t), none, "its teamlead not told yet");
+    pass_reminding(&t);
+    assert_eq!(stopped_rows(&t), (vec![(id.to_string(), false)], 1, 1));
+    // What waits on the user is that thing's row, not this one's.
+    w.n.raw().execute("UPDATE agent SET unusable_reason = 'quota', unusable_since = state_since WHERE id = ?1", [x.as_str()]).unwrap();
+    assert_eq!(stopped_rows(&t), none);
+    w.n.raw().execute("UPDATE agent SET unusable_reason = NULL, unusable_since = NULL WHERE id = ?1", [x.as_str()]).unwrap();
+    assert_eq!(stopped_rows(&t).1, 1);
+    // Idle anew: the reminders of the time before say nothing of it.
+    idle_for(&t, &x, PAST);
+    assert_eq!(stopped_rows(&t), none);
+}
+
 /// runtime.md 6, the manager's reading: an agent whose task comes after a waiting gate waits
 /// on the user and is not reminded; once the user answers, its task is.
 #[test]

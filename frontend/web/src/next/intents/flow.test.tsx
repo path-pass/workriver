@@ -23,12 +23,16 @@ import { drawingOf, type EdgeCache, type FlowNode, type NodeCache } from './node
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 // The key's reads: the project's repositories (one, `r1`), and no message.
-const read = vi.hoisted(() => ({ beginnings: [] as string[][] }))
+const read = vi.hoisted(() => ({ beginnings: [] as string[][], messages: [] as string[] }))
 vi.mock('../api/calls', () => ({
   project: async () => ({ project: { id: 'p' }, repositories: [{ id: 'r1', project: 'p', name: 'app', source: { kind: 'remote', url: 'x' }, state: 'active' }] }),
   beginnings: async (ids: string[]) => {
     read.beginnings.push(ids)
     return ids.map(id => ({ id, text: `what ${id} taught\nmore` }))
+  },
+  message: async (id: string) => {
+    read.messages.push(id)
+    return { message: { id, text: `handed over in ${id}` } }
   },
 }))
 const live = new Live({ hidden: () => false }, () => 0)
@@ -396,6 +400,23 @@ describe('the line key (page.md 5.1)', () => {
     expect(host.querySelector('[data-line-key]')!.hasAttribute('data-folded')).toBe(true)
     expect(host.textContent).toContain('2 lines · only feat/pdf-fonts')
     expect(localStorage.getItem('workriver.next.line-key-folded')).toBe('1')
+  })
+
+  it('a picked line that is closed has its handoff under the key, folded or not; an open one has none', async () => {
+    localStorage.removeItem('workriver.next.line-key-folded')
+    read.messages = []
+    const closed = lines.map(l => (l.id === 'l1' ? { ...l, handoff: 'h1' } : l))
+    const draw = (picked: string | null) => act(async () => root.render(withLive(<LineKey project="p" lines={closed} requests={[]} picked={picked} pick={() => {}} />)))
+    await draw(null)
+    expect(host.querySelector('[data-handoff]')).toBeNull()
+    await draw('l2')
+    expect(host.querySelector('[data-handoff]')).toBeNull()
+    expect(read.messages, 'nothing read until its line is picked').toEqual([])
+    await draw('l1')
+    await vi.waitFor(() => expect(host.querySelector('[data-handoff="line"]')!.textContent).toBe('What the line was closed withhanded over in h1'))
+    act(() => host.querySelector<HTMLButtonElement>('[data-fold]')!.click())
+    expect(host.querySelector('[data-handoff="line"]')).not.toBeNull()
+    expect(read.messages).toEqual(['h1'])
   })
 
   it('one_read_for_the_handoffs_of_120_closed_spikes_and_none_on_unfolding', async () => {

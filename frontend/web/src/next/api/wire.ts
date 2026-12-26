@@ -464,6 +464,11 @@ export type LargeSizes = { body: number, raw: number, };
 
 export type LeadBrief = { agent: BriefAgent, state: AgentState, project: string, project_title: Short, intent: string, title: Short, goal: BriefBody, brief: BriefBody | null, model: BriefModel, source: BriefBody | null, supersedes: string | null, split_from: string | null, repositories: BriefList<BriefPaths>, local: Short, harnesses: BriefList<BriefHarness>, team: TeamState, lines: BriefList<BriefLine>, tasks: BriefList<BriefTask>, findings: BriefList<BriefFinding>, finding_tasks: BriefList<TaskId>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, merges: BriefList<BriefMerge>, agents: BriefList<BriefMember>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, notes: Array<BriefNote>, };
 
+/**
+ * An intent whose teamlead does not run, and the left column's word for why.
+ */
+export type LeadNeed = { intent: string, no: number, title: string, project: string, shown: Shown, since_ms: number, };
+
 export type Line = { id: LineId, intent: string, no: number, title: string, repository: string | null, branch: string | null, base: string | null, worktree: string | null, state: LineState, handoff: string | null, };
 
 /**
@@ -621,7 +626,11 @@ export type Message = { id: string, project: string, place: Place, author: Autho
 /**
  * `human`, `manager`, `teamlead` or `agent:<id>`.
  */
-recipient: string | null, created_at: string, pos: number, replies: number | null, draft: string | null, attachments: Array<Attachment>, delivery?: Said, head?: string, };
+recipient: string | null, created_at: string, pos: number, 
+/**
+ * A root's: its thread's replies, and those of them the page does not fold (chat.md 3.4).
+ */
+replies: number | null, replies_shown: number | null, draft: string | null, attachments: Array<Attachment>, delivery?: Said, head?: string, };
 
 /**
  * A list of messages with the names its texts use.
@@ -663,7 +672,7 @@ export type Names = { [key in string]: Name };
  * "Needs you" (R22): the gates, the requests, the unread messages a page at a time, the
  * expired sign-ins, the machines cut off with work waiting.
  */
-export type Needs = { project_titles: { [key in string]: string }, gates: Array<GateNeed>, approvals: Array<ApprovalNeed>, messages: MessagePage, sign_in: Array<MachineSignIn>, cut_off: Array<MachineCutOff>, };
+export type Needs = { project_titles: { [key in string]: string }, gates: Array<GateNeed>, approvals: Array<ApprovalNeed>, stopped: Array<StoppedNeed>, leads: Array<LeadNeed>, messages: MessagePage, sign_in: Array<MachineSignIn>, cut_off: Array<MachineCutOff>, };
 
 export type Note = { id: NoteId, intent: string, task: TaskId | null, by: string, text: string, 
 /**
@@ -979,6 +988,11 @@ export type Source = { "kind": "remote", url: string, } | { "kind": "local", pat
 export type SourceIn = { "kind": "remote", url: string, } | { "kind": "local", path: string, machine: string, };
 
 export type StopIn = { generation: number, turn: number, };
+
+/**
+ * A task its agent stopped on without delivering: idle and its teamlead told, or `gone`.
+ */
+export type StoppedNeed = { task: TaskId, name: string, title: string, intent: string, project: string, agent: string, agent_name: string, gone: boolean, since_ms: number, };
 
 /**
  * A stop ordered: the delivery it waits on.

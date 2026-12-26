@@ -87,7 +87,7 @@ test('from "needs you" to its panel: a note and a pasted picture, taken back, se
   const thread = page.locator('aside').last()
   await expect(thread.locator('[data-card="gate"] [data-head-line]')).toContainText('answered: problem')
   // The message that tells the teamlead is workriver's to an agent: hidden until asked for.
-  await thread.getByRole('switch', { name: 'Show workriver messages to agents' }).click()
+  await thread.getByRole('switch', { name: 'Messages between agents are shown' }).click()
   await expect(thread.locator('[data-card="gate_answered"] [data-head-line]')).toContainText('answered: problem')
   await expect(thread.locator('[data-files], [data-gate-form]')).toHaveCount(0)
 })

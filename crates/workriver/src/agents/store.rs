@@ -285,6 +285,11 @@ pub trait Port: Backend {
     /// Whether that reminder was sent.
     /// Needs: read in a unit, no other unit sends it before it commits.
     fn reminded(&self, own: Own, view: &Self::View<'_>, reminder: &Reminder) -> Result<bool, Fault>;
+    /// Of these tasks, each with when its agent became idle, those whose second reminder of
+    /// that idle period was sent.
+    fn escalated(&self, own: Own, view: &Self::View<'_>, tasks: &[(TaskId, SystemTime)]) -> Result<Vec<TaskId>, Fault>;
+    /// The agents of these machines in one of `states`, by when they were made.
+    fn on_machines(&self, own: Own, view: &Self::View<'_>, machines: &[MachineId], states: &[AgentState]) -> Result<Vec<Agent>, Fault>;
     fn put_reminder(&self, own: Own, unit: &mut Self::Unit<'_>, reminder: &Reminder) -> Result<(), Fault>;
 
     /// The event position of an agent's sidecar (sidecar.md 3.5): the generation, the file

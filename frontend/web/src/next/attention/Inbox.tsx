@@ -1,0 +1,232 @@
+// The rows of "needs you" in their groups: of the present page's attention/Inbox.tsx. Each is a
+// link to where its thing is dealt with, and holds no answer; a message has "mark read" beside it
+// (W24). Which rows stand in the list, and until when, is Needs.tsx's.
+import { useContext, useMemo, useState, type ReactNode } from 'react'
+import { Button } from '@/ui/primitives/button'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/ui/primitives/collapsible'
+import { contentLang } from '@/i18n'
+import { visible } from '@/content/visible'
+import { Icon } from '@/ui/Icon'
+import { Tip } from '@/ui/Tip'
+import * as calls from '../api/calls'
+import { useAct } from '../api/act'
+import { markRead } from '../api/conversation'
+import { useLive } from '../api/useLive'
+import type { Message } from '../api/wire'
+import { RefusalLine } from '../app/frames'
+import { TONE } from '../app/roles'
+import { ShowWork } from '../app/showConversation'
+import { AskHead } from '../chat/cards/Approval'
+import { useChatText } from '../chat/text'
+import { useMinute } from '../lib/clock'
+import { useProjectsText } from '../projects/text'
+import { words } from '../projects/words'
+import { useAttentionText } from './text'
+import { GROUPS, type Group, type InboxRow } from './select'
+import { goTo, goToNeed, openRequest, type AllNeeds } from './shared'
+
+/** A row as the list holds it. */
+export interface Listed {
+  row: InboxRow
+  /** It no longer waits: it keeps its place, and says so. */
+  settled: boolean
+  /** By the reader's act in this list. */
+  here: boolean
+}
+
+interface Naming {
+  titles: AllNeeds['project_titles']
+  names: AllNeeds['names']
+  /** The machines' names by id; none before they are read. */
+  machines: ReadonlyMap<string, string>
+}
+
+/** An id's page name, as the answer names it; the id itself when it is not here. */
+function nameOf(names: AllNeeds['names'], id: string): string {
+  const n = names[id]
+  return n !== undefined && n.kind !== 'not_here' ? visible(n.name) : id
+}
+
+/** What a row draws. `kind`: its look (index.css `.irow`). */
+interface Drawn {
+  kind: string
+  level?: string
+  icon: string
+  title: ReactNode
+  /** The title's language, where it is someone's text. */
+  lang?: string
+  meta?: ReactNode
+  /** A line under both. */
+  under?: string
+  open(): void
+}
+
+/** Where it is: the project quietly (a page name is one project's alone), then the thing. */
+function Place({ project, thing }: { project: string; thing?: string }) {
+  return <span className="unit"><span className="opacity-70"><span lang={contentLang(project)}>{visible(project)}</span>{thing && ' / '}</span>{thing && <span lang={contentLang(thing)}>{visible(thing)}</span>}</span>
+}
+
+function useDrawn(r: InboxRow, { titles, names, machines }: Naming, act: ReturnType<typeof useAct>): Drawn {
+  const { t, waited, lang } = useAttentionText()
+  const chat = useChatText()
+  const projects = useProjectsText()
+  const work = useContext(ShowWork)
+  const project = (id: string) => titles[id] ?? id
+  const middle = () => {
+    goToNeed(r, 'needs')
+    work()
+  }
+  switch (r.kind) {
+    case 'approval': {
+      const a = r.approval
+      return {
+        kind: 'agent', icon: 'terminal',
+        title: <><b className="font-mono font-[600]">{visible(a.agent_name)}</b> <AskHead kind={a.approval.kind} /></>,
+        meta: <>{a.task !== null && <span className="flex-none font-mono">{a.task.name}</span>}<Place project={project(a.project)} /></>,
+        // What a question asks is on its card, whole.
+        under: a.approval.kind === 'question' ? undefined : visible(a.approval.summary),
+        // Its card is where the request is shown whole and answered.
+        open: () => void act.run(() => openRequest(a)),
+      }
+    }
+    case 'stopped': {
+      const s = r.stopped
+      const agent = visible(s.agent_name)
+      return {
+        kind: 'stalled', icon: 'terminal',
+        title: s.gone ? t('stoppedGone', { task: s.name, agent }) : t('stopped', { task: s.name, agent, ago: waited(r.since) }),
+        meta: <Place project={project(s.project)} thing={s.title} />,
+        open: middle,
+      }
+    }
+    case 'gate': {
+      const g = r.gate
+      return {
+        kind: 'gate', icon: 'gate-test',
+        title: <><span className="font-mono">{g.name}</span> {visible(g.title)}</>, lang: contentLang(g.title),
+        meta: <Place project={project(g.project)} thing={g.line?.title} />,
+        open: middle,
+      }
+    }
+    case 'lead': {
+      const l = r.lead
+      const said = words(l.shown, lang)
+      const word = visible(projects.t(`intent.${said.key}`, said.values))
+      return {
+        kind: 'seat', icon: 'manager',
+        title: t('leadGone', { intent: `i${l.no}` }),
+        meta: <><span className={`truncate ${TONE[said.tone]}`} title={word}>{word}</span><Place project={project(l.project)} thing={l.title} /></>,
+        open: middle,
+      }
+    }
+    case 'cut_off': {
+      const c = r.machine
+      return { kind: 'machine', level: 'warn', icon: 'machine', title: t('cutOff', { machine: visible(c.name), when: chat.when(r.since) }), meta: t('waitingAgents', { count: c.agents }), open: middle }
+    }
+    case 'sign_in': {
+      const s = r.signIn
+      const machine = machines.get(s.machine) ?? s.machine
+      return {
+        kind: 'machine', level: 'warn', icon: 'machine',
+        title: t('signIn', { harness: visible(s.harness), machine: visible(machine) }),
+        meta: <><span>{t('agents', { count: s.agents })}</span><span className="truncate">{t('noControl')}</span></>,
+        open: middle,
+      }
+    }
+    case 'message': {
+      const m = r.message
+      const first = m.text.split('\n')[0]!
+      const c = m.place.channel
+      return {
+        kind: 'message', icon: 'talk',
+        title: visible(first), lang: contentLang(first),
+        meta: (
+          <>
+            <span className="truncate font-semibold">{m.author.kind === 'agent' ? nameOf(names, m.author.agent) : m.author.kind === 'user' ? chat.t('you') : chat.t('workriver')}</span>
+            <span className="unit">{c.kind === 'intent' ? nameOf(names, c.id) : t('projectChannel', { project: visible(project(c.id)) })}</span>
+          </>
+        ),
+        open: () => goTo(m),
+      }
+    }
+  }
+}
+
+function Row({ l, naming, read }: { l: Listed; naming: Naming; read: (r: InboxRow) => void }) {
+  const { t, waited, when } = useAttentionText()
+  const { row: r, settled } = l
+  const act = useAct()
+  const d = useDrawn(r, naming, act)
+  return (
+    <li data-row={r.kind} data-id={r.key.slice(r.key.indexOf(':') + 1)}>
+      <div className="irow-pair flex items-center gap-1">
+        {/* Settled, it has no ground of its own: nothing is left to do for it. */}
+        <button type="button" className="irow min-w-0" data-kind={settled ? undefined : d.kind} data-level={settled ? undefined : d.level} onClick={d.open}>
+          <Icon name={d.icon} />
+          <span className="title" lang={d.lang}>{d.title}</span>
+          <span className="meta">
+            {settled && <span className="flex-none font-semibold" data-done="">{t(l.here ? 'readHere' : 'settled')}</span>}
+            {d.meta}
+          </span>
+          <Tip text={when(r.since)}><span className="age">{waited(r.since)}</span></Tip>
+          {d.under && <span className="meta top" title={d.under}><span className="truncate font-mono">{d.under}</span></span>}
+        </button>
+        {r.kind === 'message' && !settled && <MarkRead m={r.message} act={act} done={() => read(r)} />}
+      </div>
+      {act.error !== null && <RefusalLine error={act.error} />}
+    </li>
+  )
+}
+
+function MarkRead({ m, act, done }: { m: Message; act: ReturnType<typeof useAct>; done: () => void }) {
+  const { t } = useAttentionText()
+  const c = m.place.channel
+  return (
+    <Tip text={t('markReadNote')}>
+      <Button
+        size="xs" variant="outline" className="mr-1 flex-none rounded-sm" disabled={act.busy}
+        onClick={() => void act.run(() => markRead({ channel: c.kind, id: c.id, root: m.place.root ?? undefined }, m.pos)).then(r => r !== null && done())}
+      >
+        {t('markRead')}
+      </Button>
+    </Tip>
+  )
+}
+
+// Which groups the user folded: the present page's own choice, of the same browser.
+const FOLDED = 'workriver.inbox.folded'
+type Folds = Partial<Record<Group, boolean>>
+const readFolds = (): Folds => { try { return JSON.parse(localStorage.getItem(FOLDED) ?? '{}') ?? {} } catch { return {} } }
+
+/** The rows in their groups, an empty group not drawn. Each group folds by its heading, which counts what waits. */
+export function InboxList({ rows, titles, names, read }: Omit<Naming, 'machines'> & { rows: Listed[]; read: (r: InboxRow) => void }) {
+  const { t, num } = useAttentionText()
+  useMinute(rows.length > 0)
+  // Read once for all the rows, and only for a sign-in's: it alone has the machine's id without its name.
+  const all = useLive(rows.some(l => l.row.kind === 'sign_in') ? 'needs:machines' : null, ['projects'], () => calls.machines())
+  const machines = useMemo(() => new Map(all.data?.items.map(m => [m.id, m.name])), [all.data])
+  const [folds, setFolds] = useState(readFolds)
+  const fold = (g: Group, folded: boolean) => {
+    const next = { ...folds, [g]: folded }
+    setFolds(next)
+    try { localStorage.setItem(FOLDED, JSON.stringify(next)) } catch { /* not remembered */ }
+  }
+  return GROUPS.map(g => {
+    const mine = rows.filter(l => l.row.group === g)
+    return mine.length > 0 && (
+      <Collapsible key={g} asChild open={!folds[g]} onOpenChange={open => fold(g, !open)}>
+        <section className="igroup" aria-labelledby={`inbox-${g}`} data-group={g}>
+          <h3 className="mb-1 px-2.5 text-xs font-semibold text-ink-2">
+            <CollapsibleTrigger id={`inbox-${g}`} className="group/ihead flex items-baseline gap-1.5 rounded-sm hover:text-ink">
+              <Icon name="chev" className="size-3.5 self-center transition-transform group-data-[state=open]/ihead:rotate-90" />
+              {t(`groups.${g}`)} <span className="font-normal">{num(mine.filter(l => !l.settled).length)}</span>
+            </CollapsibleTrigger>
+          </h3>
+          <CollapsibleContent asChild>
+            <ul className="flex flex-col gap-0.5">{mine.map(l => <Row key={l.row.key} l={l} naming={{ titles, names, machines }} read={read} />)}</ul>
+          </CollapsibleContent>
+        </section>
+      </Collapsible>
+    )
+  })
+}

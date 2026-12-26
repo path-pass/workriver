@@ -173,6 +173,17 @@ stored as empty text when absent). `upto` (a `pos`).
   `Within::Projects`): each project's places in the index's order, a seek to each
   project's first place, so a project not asked for is not visited.
 
+### 3.4 Messages between agents
+
+A message is **between agents** when its recipient is an agent or a role and its author is not
+the user, whatever record it carries and whether an agent or workriver wrote it
+(`Message::between_agents`). What the user wrote, what is to the user and what is to nobody is
+not. The page folds them (page.md 7.1; the user, 2026-12-26: «agent → agent：一样 默认收起来»);
+nothing else depends on it: not what is delivered, not who may read, not what is unread. A
+folded root stays in its channel only when its thread has a reply that is shown, so chat counts
+those beside all replies (section 4), on the partial index `message_shown`, whose words are the
+rule's.
+
 ## 4. The interface **[one-way]**
 
 Written as Rust to fix the boundary; it is not the implementation.
@@ -340,8 +351,9 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   of the last row given; `next` is there only when more remains. Each row as a
   page gives it (a long text as its beginning). Limit clamped to 1..=200.
 - **A root carries `replies` in every page** (`read`, `read_older_than`, `read_around`, `read_after`,
-  `unread_messages`) and in `beginnings`: the count of its thread's replies. A reply has
-  none, and `full` gives none.
+  `unread_messages`) and in `beginnings`: the count of its thread's replies, and beside it
+  (`shown`; `replies_shown` on the wire) the count of those that are not between agents
+  (section 3.4). A reply has none, and `full` gives none.
 - A long text (over 4096 bytes) comes in a page as its beginning, the first 1,200
   characters and at most 12 lines, marked long; `full` returns it whole.
 - **`beginnings`** returns the messages named, each as `read` gives it in a page (a long

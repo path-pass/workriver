@@ -84,7 +84,7 @@ fn around_a_message_and_on() {
     assert!(r.newer.is_none());
     let thread = n.page(&blind(&root), in_thread(&root));
     assert_eq!(ids(&thread), [root, reply]);
-    assert_eq!(thread.messages[0].replies, Some(1));
+    assert_eq!(thread.messages[0].replies.unwrap().all, 1);
 }
 
 /// What the reader holds: each message's `pos` as it was given, by its id; what its forward
