@@ -37,12 +37,12 @@ export const takes = (add: (a: Local[]) => void) => ({
 const filesOf = (files: FileList | null) => [...(files ?? [])].map(local)
 
 /** A small button that picks files with the system's file chooser. */
-export function AttachButton({ onAdd }: { onAdd: (a: Local[]) => void }) {
+export function AttachButton({ onAdd, disabled }: { onAdd: (a: Local[]) => void; disabled?: boolean }) {
   const { t } = useIntentText()
   const input = useRef<HTMLInputElement>(null)
   return (
     <>
-      <Button type="button" variant="ghost" size="xs" className="rounded-sm" onClick={() => input.current?.click()}>
+      <Button type="button" variant="ghost" size="xs" className="rounded-sm" disabled={disabled} onClick={() => input.current?.click()}>
         <Icon name="attach" className="size-3.5" />{t('attach.add')}
       </Button>
       <input ref={input} type="file" multiple hidden onChange={e => { onAdd(filesOf(e.target.files)); e.target.value = '' }} />
@@ -149,7 +149,7 @@ function Given({ unit, gate, a }: { unit: Unit; gate: Task; a: Answer }) {
  */
 export function GateOutput({ unit, gate }: { unit: Unit; gate: Task }) {
   const { t } = useIntentText()
-  const { sent, close } = useContext(AnswersContext)!
+  const { sent, close, drafts } = useContext(AnswersContext)!
   const mine = sent[gate.id]
   const step = mine?.delivery.step
   const list = gate.output.answers ?? []
@@ -164,7 +164,8 @@ export function GateOutput({ unit, gate }: { unit: Unit; gate: Task }) {
   return (
     <>
       {given.length > 0 && <ol className="mb-2 flex flex-col gap-3" data-answers="">{given.map(a => <Given key={a.id ?? 'here'} unit={unit} gate={gate} a={a} />)}</ol>}
-      {waits ? !held && !past && <GateForm gate={gate} answers={list} /> : gate.state === 'todo' && <div className="text-xs text-ink-2">{t('io.notWaiting')}</div>}
+      {/* No answer is accepted in an abandoned intent; what was being written for one stays. */}
+      {waits ? !held && !past && (unit.abandoned && !drafts.has(gate.id) ? <div className="text-xs text-ink-2">{t('task.late.intent')}</div> : <GateForm gate={gate} answers={list} />) : gate.state === 'todo' && <div className="text-xs text-ink-2">{t('io.notWaiting')}</div>}
     </>
   )
 }

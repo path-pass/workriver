@@ -645,7 +645,14 @@ the present page's panel: the same order, words and marks, on what the new recor
   at any width, and in an unfolded finding too, with a decision made meanwhile (task-panel.md 2.11). A delivery note that comes does move the checks under it.
 - **The user's acts on it** (W38, W39) are at its foot while it is not done: "Add to what it asks…" and "No longer needed…".
   A task dropped says who, when and why between the head and the input; one dropped while its panel is open says it in the
-  foot, which stays, in one line of text: nothing moves.
+  foot, which stays, in one line of text: nothing moves. Each is offered while its rule takes it, by the task's state, the
+  intent's and its team's (an addition to a finding always; in an abandoned intent no gate is answered). What the user
+  writes, its sending and what came of that are the page's, by task or finding: while it is sent nothing of it
+  changes, a panel closed and opened again shows it as it stands, and a success clears what it sent.
+  When the task or its intent ends elsewhere, what is being written stays in its place: the field with its focus and its files,
+  read-only, with why it cannot be sent, "Copy the text" and "Discard"; a drop not sent yet is taken back into it.
+- **In a low panel** what scrolls gives way: its facts, then a drop's words and the input and output, each to a least that
+  is still there, and last the foot, which scrolls. Lower than all of these together, the panel scrolls: no control is out of reach.
 - **What it reads**: `GET /api/tasks/{id}`, again on a `work` or an `inputs` notice. Ids in its
   texts are drawn by that read's names; a blind reviewer's read has none, and no cause, so
   they stay as written (3.4). A task the reader may not read, or of another intent, says "not

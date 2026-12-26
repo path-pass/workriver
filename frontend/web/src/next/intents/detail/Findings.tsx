@@ -110,7 +110,7 @@ export function FindingNotes({ f, came = [], always = false }: { f: Finding; cam
           {n.you ? <Icon name="you" className="mt-0.5 size-3.5" /> : <Who name={n.by} />}
           <div className="min-w-0">
             <span className="text-ink-2">{n.you ? t('finding.notedByYou') : t('finding.noted', { by: visible(n.by) })} · {when(Date.parse(n.at))}</span>
-            <span className="block whitespace-pre-line wrap-anywhere" lang={contentLang(n.text)}><Refs text={n.text} /></span>
+            {n.text && <span className="block whitespace-pre-line wrap-anywhere" lang={contentLang(n.text)}><Refs text={n.text} /></span>}
             <Files list={n.files ?? []} />
           </div>
         </li>

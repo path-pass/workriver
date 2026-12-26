@@ -100,7 +100,13 @@ export interface Unit {
   /** Why its open findings wait for the user, if they do: said so for the intent, or no teamlead runs. */
   yours?: 'said' | 'noLead';
   read: boolean;
+  /** Why the shown task takes no addition, or is not dropped, if so (W39, W38). */
+  late: { add?: Late; drop?: Late };
+  abandoned?: true;
 }
+
+/** Done or dropped, the intent over, or its team not at work. */
+export type Late = 'done' | 'dropped' | 'intent' | 'team';
 
 /** One piece of work handed to one agent (implement, review) or to the user (gate). */
 export interface Task {

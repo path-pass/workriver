@@ -28,7 +28,7 @@ const posts = () => svc.sent as Sent[]
 
 const gateOf = (o: Partial<Task> = {}, answers: Answer[] = []): Task => ({ id: 'g1', kind: 'gate', its: { kind: 'gate', subkind: 'test' }, state: 'waiting', name: 'i14#8', title: 'Try it', agent: null, after: [], input: { text: 'Open it', causes: [], notes: [] }, output: { evidence: [], answers }, ...o })
 const gate = gateOf()
-const unit: Unit = { id: 'i1', project: 'p', tasks: [gate], read: true }
+const unit: Unit = { id: 'i1', project: 'p', tasks: [gate], read: true, late: {} }
 const accepted = (id = 'a1') => ({ answer: { id, progress: 'confirmed' }, task: {} })
 /** The gate as the service reads it (`GET /api/tasks/{id}`), with these answers. */
 const whole = (...answers: unknown[]) => ({ task: { state: 'waiting', answers } })

@@ -340,6 +340,87 @@ test(`at its least height and 440 px wide a panel with a long title, many depend
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
+/** The buttons of the panel that a user cannot come to: scrolled to, one is whole in the panel and nothing lies over it. */
+const outOfReach = (p: Locator) => p.evaluate(async e => {
+  const out: string[] = []
+  for (const b of e.querySelectorAll<HTMLElement>('button')) {
+    if (b.closest('[data-io]')) continue
+    b.scrollIntoView({ block: 'nearest' })
+    await new Promise(r => requestAnimationFrame(r))
+    const f = e.getBoundingClientRect(), at = b.getBoundingClientRect()
+    const top = document.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2)
+    if (at.top < f.top - 0.5 || at.bottom > f.bottom + 0.5 || !(top && b.contains(top))) out.push(b.textContent || b.getAttribute('aria-label') || '?')
+  }
+  return out
+})
+
+for (const [what, height] of [['its least height', 640], ['a window lower than that', 420]] as const)
+test(`at ${what} every button of a panel is in reach and its facts are there: both forms open with files and a long refusal, and a long drop`, async ({ page, d }) => {
+  const i = await busiest(d)
+  const t = i.tasks.find(t => t.state === 'doing') ?? i.tasks[0]!
+  const long = 'why it is so, at length. '.repeat(120)
+  let dropped = false
+  await page.route(`**/api/tasks/${t.id}`, r => rewrite(r, b => {
+    b.task.state = dropped ? 'dropped' : 'doing'
+    b.task.title = 'a very long title '.repeat(30)
+    if (dropped) b.task.dropped = { by: 'user', at: '2026-11-20T12:00:00Z', why: long }
+  }))
+  await page.route(`**/api/tasks/${t.id}/notes`, r => r.fulfill({ status: 422, json: { refused: { code: 'work.odd', params: {}, message: long } } }))
+  await page.addInitScript(() => localStorage.setItem('workriver.next.task-panel', '236'))
+  await page.setViewportSize({ width: 1124, height })
+  await openFlow(page, d, i.project, i.id, `&task=${t.id}`)
+  const p = panel(page, t.id), foot = p.locator('[data-foot]')
+  const facts = () => p.locator('[data-facts]').evaluate(e => e.clientHeight)
+  await foot.getByRole('button', { name: 'Add to what it asks…' }).click()
+  await foot.getByRole('textbox').fill('As CSV')
+  await foot.locator('input[type="file"]').setInputFiles([1, 2, 3, 4, 5, 6].map(n => ({ name: `a-long-name-of-a-file-${n}.log`, mimeType: 'text/plain', buffer: Buffer.from('x') })))
+  await foot.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(foot.getByRole('alert')).toBeVisible()
+  await foot.getByRole('button', { name: 'No longer needed…' }).click()
+  await foot.getByRole('textbox', { name: 'Why it is no longer needed' }).fill(long)
+  await expect(foot.getByRole('button', { name: 'Mark no longer needed' })).toBeEnabled()
+  await expect.poll(() => outOfReach(p)).toEqual([])
+  await expect.poll(facts).toBeGreaterThan(15)
+  dropped = true
+  await page.reload()
+  await expect(p.locator('[data-dropped]')).toContainText('why it is so')
+  await expect.poll(() => outOfReach(p)).toEqual([])
+  await expect.poll(facts).toBeGreaterThan(15)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+for (const state of ['delivered', 'dropped'] as const)
+test(`a task ${state} elsewhere takes nothing from who is writing to it: the field with its focus, words and file, where it was`, async ({ page, d }) => {
+  const i = await busiest(d)
+  const t = i.tasks.find(t => t.state === 'doing') ?? i.tasks[0]!
+  let now = 'doing'
+  await page.route(`**/api/tasks/${t.id}`, r => rewrite(r, b => {
+    b.task.state = now
+    if (now === 'dropped') b.task.dropped = { by: 'user', at: '2026-11-20T12:00:00Z', why: 'superseded' }
+  }))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFlow(page, d, i.project, i.id, `&task=${t.id}`)
+  const foot = panel(page, t.id).locator('[data-foot]')
+  await foot.getByRole('button', { name: 'Add to what it asks…' }).click()
+  const field = foot.getByRole('textbox')
+  await field.fill('As CSV')
+  await foot.locator('input[type="file"]').setInputFiles({ name: 'run.log', mimeType: 'text/plain', buffer: Buffer.from('x') })
+  await expect(foot.locator('[data-file]')).toBeVisible()
+  await field.focus()
+  const at = await field.boundingBox()
+  now = state
+  expect((await d.api.post(`/api/intents/${i.id}/edit`, { goal: `A goal changed, ${Math.random()}.` })).status).toBe(200)
+  await expect(foot.locator('[data-late]')).toBeVisible()
+  await expect(field).toBeFocused()
+  await expect(field).toHaveValue('As CSV')
+  await expect(foot.locator('[data-file]')).toBeVisible()
+  await expect.poll(() => field.boundingBox()).toEqual(at)
+  await expect(foot.getByRole('button', { name: 'Add', exact: true })).toHaveCount(0)
+  await foot.getByRole('button', { name: 'Discard' }).click()
+  await expect(field).toHaveCount(0)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
 /** A delivered review of the busiest intent with a finding decided with a note, and that finding. */
 async function reviewed(d: Daemon) {
   const i = await busiest(d)

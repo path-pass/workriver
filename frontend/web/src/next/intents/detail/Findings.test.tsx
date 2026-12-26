@@ -15,8 +15,7 @@ import { DecisionsContext, useDecisions } from './decisions'
 import { Findings } from './Findings'
 
 const sent = vi.hoisted(() => ({ calls: [] as unknown[], fails: undefined as unknown, added: [] as unknown[] }))
-vi.mock('../../api/calls', () => ({ addToFinding: async (...a: unknown[]) => { sent.added.push(a); return { note_made: 'n9' } } }))
-vi.mock('../../api/conversation', () => ({ decideFinding: async (...a: unknown[]) => { sent.calls.push(a); if (sent.fails !== undefined) throw sent.fails } }))
+vi.mock('../../api/conversation', () => ({ addToFinding: async (...a: unknown[]) => { sent.added.push(a); return { note_made: 'n9' } }, decideFinding: async (...a: unknown[]) => { sent.calls.push(a); if (sent.fails !== undefined) throw sent.fails } }))
 
 declare global { var IS_REACT_ACT_ENVIRONMENT: boolean }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -42,7 +41,7 @@ afterEach(() => { act(() => root.unmount()); host.remove() })
 const show = (n: Task, { others = [] as Task[], lead = 'lead-14' as string | null, picked = undefined as string | undefined, names = undefined as Names | undefined, read = true, yours = undefined as Unit['yours'] } = {}) => act(() => root.render(
   <TooltipProvider>
     <RefsContext.Provider value={{ project: 'p', names, agents: undefined }}>
-      <Held><Findings unit={{ id: 'u1', project: 'p', tasks: [n, ...others], read, yours } satisfies Unit} n={n} finding={picked} lead={lead ?? undefined} onPick={onPick} /></Held>
+      <Held><Findings unit={{ id: 'u1', project: 'p', tasks: [n, ...others], read, yours, late: {} } satisfies Unit} n={n} finding={picked} lead={lead ?? undefined} onPick={onPick} /></Held>
     </RefsContext.Provider>
   </TooltipProvider>,
 ))

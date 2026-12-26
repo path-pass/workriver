@@ -10,7 +10,7 @@ import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Refused, Unreachable } from '../../api/client'
 import { Live } from '../../api/live'
 import { LiveContext } from '../../api/useLive'
-import type { Agent, Decider, Line, TaskDetail, TaskOne, TaskRow } from '../../api/wire'
+import type { Agent, Decider, IntentState, Line, TaskDetail, TaskOne, TaskRow, TeamState } from '../../api/wire'
 import type { Address } from '../../app/address'
 import { ShowConversation } from '../../app/showConversation'
 import { SharedNeeds, type AllNeeds } from '../../attention/shared'
@@ -23,7 +23,6 @@ import { TaskPanel } from './Panel'
 
 const got = vi.hoisted(() => ({ task: undefined as unknown, message: undefined as unknown, cards: {} as Record<string, unknown>, went: [] as unknown[], drop: vi.fn(), add: vi.fn() }))
 vi.mock('../../api/calls', () => ({
-  addToTask: got.add,
   taskWhole: async () => {
     if (got.task instanceof Error) throw got.task
     return got.task
@@ -33,7 +32,7 @@ vi.mock('../../api/calls', () => ({
     return got.cards[id] ?? got.message
   },
 }))
-vi.mock('../../api/conversation', () => ({ answerGate: () => Promise.reject(new Unreachable('lost')), dropTask: got.drop }))
+vi.mock('../../api/conversation', () => ({ answerGate: () => Promise.reject(new Unreachable('lost')), dropTask: got.drop, addToTask: got.add }))
 vi.mock('../../app/route', () => ({ useLedTo: () => {}, go: (a: unknown) => got.went.push(a), goToTask: (project: string, t: { id: string; intent: string }) => got.went.push({ kind: 'intent', project, intent: t.intent, task: t.id }) }))
 
 const ID = (n: number) => `0193a000-0000-7000-8000-00000000000${n}`
@@ -74,7 +73,7 @@ afterEach(() => {
   host.remove()
 })
 const settle = () => act(async () => await new Promise(r => setTimeout(r, 0)))
-async function draw(answer: unknown, { agent = worker(), lead: leads = lead as Agent | undefined, read = true, decider = 'teamlead' as Decider, approvals = [] as unknown[], node = undefined as ReactNode, list = rows as TaskRow[] | undefined, failed = undefined as { error: unknown; retry: () => void } | undefined } = {}) {
+async function draw(answer: unknown, { agent = worker(), lead: leads = lead as Agent | undefined, read = true, decider = 'teamlead' as Decider, approvals = [] as unknown[], node = undefined as ReactNode, list = rows as TaskRow[] | undefined, failed = undefined as { error: unknown; retry: () => void } | undefined, intent = 'delegated' as IntentState, team = 'working' as TeamState | null } = {}) {
   got.task = answer
   const agents = { byId: read ? new Map([agent, ...(leads ? [leads] : [])].map(a => [a.id, a])) : undefined, error: undefined, retry: () => {} }
   const needs = { data: { approvals } as unknown as AllNeeds, error: undefined, retry: () => {} }
@@ -84,7 +83,7 @@ async function draw(answer: unknown, { agent = worker(), lead: leads = lead as A
         <LiveContext.Provider value={live}>
           <SharedAgents.Provider value={{ project: 'p', intent: 'i1', agents }}>
             <SharedNeeds.Provider value={needs}>
-              <ShowConversation.Provider value={show}><Answered>{node ?? <TaskPanel key={live as never} address={at} task={ID(1)} intentNo={14} decider={decider} lines={[line]} rows={failed ? undefined : list} failed={failed} narrow={false} />}</Answered></ShowConversation.Provider>
+              <ShowConversation.Provider value={show}><Answered>{node ?? <TaskPanel key={live as never} address={at} task={ID(1)} intentNo={14} decider={decider} intent={intent} team={team ?? undefined} lines={[line]} rows={failed ? undefined : list} failed={failed} narrow={false} />}</Answered></ShowConversation.Provider>
             </SharedNeeds.Provider>
           </SharedAgents.Provider>
         </LiveContext.Provider>
@@ -650,15 +649,19 @@ describe('what the user does with it', () => {
     expect(foot()!.querySelector('[role="alert"]')!.textContent).toContain('it may be recorded')
   }, 15_000)
 
-  it.each(['todo', 'doing', 'waiting'] as const)('both are offered while it is %s', async state => {
-    await draw(whole({ state, ...(state === 'waiting' && { kind: 'gate' as const, subkind: 'test' }) }))
-    expect([...foot()!.querySelectorAll('button')].map(b => b.textContent)).toEqual(['Add to what it asks…', 'No longer needed…'])
-  })
-
-  it.each(['delivered', 'answered', 'dropped'] as const)('neither once it is %s', async state => {
-    await draw(whole({ state, dropped: state === 'dropped' ? dropped('lead') : undefined }, NAMES))
-    expect(foot()).toBeNull()
-  })
+  // W38 and W39, by every state of the task, the intent and its team: an act is offered where its rule takes it.
+  const INTENTS: IntentState[] = ['draft', 'delegated', 'done', 'abandoned'], TEAMS: (TeamState | null)[] = ['starting', 'working', 'finished', 'stopped', 'failed', null]
+  it.each(['todo', 'doing', 'waiting', 'delivered', 'answered', 'dropped'] as const)('what is offered of one that is %s, by how its intent and team stand', async state => {
+    const open = ['todo', 'doing', 'waiting'].includes(state)
+    for (const intent of INTENTS) for (const team of TEAMS) {
+      act(() => root.render(null))
+      await draw(whole({ state, dropped: state === 'dropped' ? dropped('lead') : undefined, ...(state === 'waiting' && { kind: 'gate' as const, subkind: 'test' }) }, NAMES), { intent, team })
+      const wanted = open && intent === 'delegated' ? ['Add to what it asks…', ...(team === 'working' ? ['No longer needed…'] : [])] : null
+      expect(foot() && [...foot()!.querySelectorAll('button')].map(b => b.textContent), `${intent} ${team}`).toEqual(wanted)
+      if (state === 'waiting') expect(host.querySelector('[data-gate-form]') !== null, `${intent}: an answer`).toBe(intent !== 'abandoned')
+      if (state === 'waiting' && intent === 'abandoned') expect(output().textContent).toContain('The intent has ended')
+    }
+  }, 15_000)
 
   it('dropped by the teamlead: who, when and why, between the head and the input', async () => {
     await draw(whole({ state: 'dropped', dropped: dropped('lead') }, NAMES))
@@ -703,6 +706,133 @@ describe('what the user does with it', () => {
     await press(button('Add')!)
     expect(foot()!.querySelector('[role="alert"]')!.textContent).toContain('it may be recorded')
   })
+
+  const file = (name: string) => new File(['x'], name, { type: 'image/png' })
+  const attach = (...names: string[]) => act(async () => {
+    const e = new Event('drop', { bubbles: true, cancelable: true })
+    Object.assign(e, { dataTransfer: { files: names.map(file) } })
+    foot()!.querySelector('[data-takes-files]')!.dispatchEvent(e)
+  })
+  const names = () => [...foot()!.querySelectorAll('[data-files] [data-file]')].length
+  const slow = () => {
+    let settle!: { ok: () => Promise<void>; no: (e: unknown) => Promise<void> }
+    got.add.mockImplementationOnce(() => new Promise((ok, no) => {
+      settle = { ok: () => act(async () => ok({ note_made: 'n9' })), no: e => act(async () => no(e)) }
+    }))
+    return () => settle
+  }
+  /** The panel closed and opened again, in the same page. */
+  const reopen = async () => {
+    await draw(whole(), { node: <span /> })
+    await draw(whole())
+  }
+
+  it('files alone are an addition; neither files nor words are none', async () => {
+    await draw(whole())
+    await press(button('Add to what it asks…')!)
+    await attach('shot.png')
+    expect(names()).toBe(1)
+    await press(button('Add')!)
+    expect(got.add.mock.calls.map(c => [c[0], c[1], c[2].map((f: File) => f.name)])).toEqual([[ID(1), '', ['shot.png']]])
+  })
+
+  it('on its way, nothing of it changes and it is not sent twice, also by a panel opened again; then it is gone', async () => {
+    await draw(whole())
+    await press(button('Add to what it asks…')!)
+    await write('Keep the old name')
+    await attach('a.png')
+    const answer = slow()
+    await press(button('Add')!)
+    for (const again of [false, true]) {
+      if (again) await reopen()
+      expect([field().value, field().readOnly, names()]).toEqual(['Keep the old name', true, 1])
+      await write('Another')
+      await attach('b.png')
+      expect([names(), foot()!.querySelector('[data-files] [aria-label^="Remove"]')]).toEqual([1, null])
+      for (const b of ['Add', 'Cancel', 'Add files']) expect(button(b), b).toHaveProperty('disabled', true)
+      await act(async () => foot()!.querySelector('form')!.requestSubmit())
+    }
+    expect(got.add).toHaveBeenCalledOnce()
+    await answer().ok()
+    expect(button('Add to what it asks…')).toBeDefined()
+    await reopen()
+    expect(foot()!.querySelector('textarea')).toBeNull()
+    // Its id reached the panel that was opened on the way: drawn at once when it is read.
+    await again(whole({ notes: [{ ...note(1, 'Keep the old name', 'user'), id: 'n9' }] }))
+    expect(input().querySelector('li')).not.toBeNull()
+  })
+
+  it('refused while its panel was closed, it says so when opened again, with the words and the files', async () => {
+    await draw(whole())
+    await press(button('Add to what it asks…')!)
+    await write('Keep the old name')
+    await attach('a.png')
+    const answer = slow()
+    await press(button('Add')!)
+    await draw(whole(), { node: <span /> })
+    await answer().no(new Refused(422, { code: 'work.task_over', error: 'over' } as never))
+    await draw(whole())
+    expect([field().value, field().readOnly, names()]).toEqual(['Keep the old name', false, 1])
+    expect(foot()!.querySelector('[role="alert"]')).not.toBeNull()
+    await press(button('Cancel')!)
+    await press(button('Add to what it asks…')!)
+    expect([field().value, names(), foot()!.querySelector('[role="alert"]')]).toEqual(['', 0, null])
+  })
+
+  // From elsewhere, while the user writes: every way the task takes no more.
+  it.each([
+    ['delivered', { state: 'delivered' as const }, {}, 'The task is done'],
+    ['dropped', { state: 'dropped' as const, dropped: dropped('lead') }, {}, 'The task is no longer needed'],
+    ['its intent abandoned', {}, { intent: 'abandoned' as const }, 'The intent has ended'],
+  ])('%s: what the user is writing stays, the same field with its focus, says why, and cannot be sent', async (_, task, around, why) => {
+    await draw(whole())
+    await press(button('Add to what it asks…')!)
+    await write('Keep the old name')
+    await attach('a.png')
+    const mine = field()
+    mine.focus()
+    await draw(whole(task, NAMES), around)
+    await again(whole(task, NAMES))
+    expect(field()).toBe(mine)
+    expect(document.activeElement).toBe(mine)
+    expect([mine.value, mine.readOnly, names()]).toEqual(['Keep the old name', true, 1])
+    expect(foot()!.querySelector('[data-late]')!.textContent).toBe(`${why}: this cannot be sent`)
+    expect([...foot()!.querySelectorAll('form button')].map(b => b.textContent).filter(t => t && t !== 'Add')).toEqual(['Copy the text', 'Discard'])
+    await act(async () => foot()!.querySelector('form')!.requestSubmit())
+    expect(got.add).not.toHaveBeenCalled()
+    // Opened again it is still there, until it is discarded.
+    await draw(whole(), { node: <span /> })
+    await draw(whole(task, NAMES), around)
+    expect(field().value).toBe('Keep the old name')
+    await press(button('Discard')!)
+    expect(foot()!.querySelector('textarea')).toBeNull()
+  })
+
+  it.each([
+    ['delivered', { state: 'delivered' as const }, {}],
+    ['its team stopped', {}, { team: 'stopped' as const }],
+    ['dropped by the teamlead', { state: 'dropped' as const, dropped: dropped('lead') }, {}],
+  ])('%s: the reason being written stays, and one not sent yet is taken back', async (_, task, around) => {
+    await draw(whole())
+    await press(button('No longer needed…')!)
+    await write('superseded')
+    const mine = field()
+    await draw(whole(task, NAMES), around)
+    await again(whole(task, NAMES))
+    expect(field()).toBe(mine)
+    expect([mine.value, mine.readOnly, button('Mark no longer needed'), button('Discard') !== undefined]).toEqual(['superseded', true, undefined, true])
+    expect(foot()!.textContent).toMatch(/this cannot be sent|lead-14 marked it no longer needed/)
+    act(() => root.render(null))
+    await draw(whole())
+    await press(button('No longer needed…')!)
+    await write('superseded')
+    await press(button('Mark no longer needed')!)
+    await draw(whole(task, NAMES), around)
+    await again(whole(task, NAMES))
+    await pass(HOLD_MS + 50)
+    expect(got.drop).not.toHaveBeenCalled()
+    expect([field().value, field().readOnly]).toEqual(['superseded', true])
+  }, 15_000)
 })
 
 describe('the read', () => {
