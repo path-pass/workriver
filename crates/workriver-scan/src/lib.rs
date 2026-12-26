@@ -1,6 +1,8 @@
 //! What the code view reads from git: what changed between two commits, git's own patch of
-//! it, and the commits of a range. Plain `git` processes on this machine.
+//! it, and the commits of a range; and the mirror it is read from when the work ran on another
+//! machine ([`mirror`]). Plain `git` processes on this machine.
 mod history;
+pub mod mirror;
 mod runner;
 
 pub use history::*;

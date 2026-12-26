@@ -2259,6 +2259,7 @@ dependencies = [
 name = "workriver-scan"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "serde",
  "tempfile",
  "thiserror",

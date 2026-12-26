@@ -137,7 +137,12 @@ workriver/
 │       └── src/
 │           ├── lib.rs                # Public exports, Error, Result.
 │           ├── runner.rs             # Every git bound to its place with the fixed words (no fsmonitor,
-│           │                         # no lazy fetch, no signature check, no prompt).
+│           │                         # no lazy fetch, no signature check, no prompt); a run with a
+│           │                         # limit, ended with all it started.
+│           ├── mirror.rs             # A repository's mirror: made, pushed to, read; one ref a line, at
+│           │                         # a commit that names both ends. Not used by the service yet.
+│           ├── mirror/tests.rs       # On the git that is first on PATH; that no program of the
+│           │                         # account's or the place's is started on either side.
 │           ├── history/
 │           │   ├── mod.rs            # A stored name resolved to a commit id; Named.
 │           │   ├── commits.rs        # Where a branch meets its base, what changed (Raw), a range's commits.

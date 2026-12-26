@@ -116,7 +116,7 @@ new structure; where it does not fit, it is rewritten.
 
 | Present path | For |
 |---|---|
-| `crates/workriver-scan/` (the whole crate) | As it is |
+| `crates/workriver-scan/` (the whole crate) | As it is, and the mirror's git operations beside it (`mirror.rs`, [machines.md](machines.md) 5) |
 | `crates/workriver/src/runtime/acp/host/{mod,close,instance}.rs`, `journal/reader.rs`'s paging | The sidecar: holding the process, the `WNOWAIT` close, the instance directory and lock, bounded paging |
 | `runtime/acp/codex/` | The sidecar's Codex adapter |
 | `server/hosted/leftovers.rs`, the marker scan and signals of `common/process.rs` | Leftover processes |
