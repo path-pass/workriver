@@ -421,6 +421,75 @@ test(`a task ${state} elsewhere takes nothing from who is writing to it: the fie
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
+// The row of the reason, wide and wrapping, alone and under an addition: every way the task ends or its team does.
+for (const width of [1440, 420]) for (const both of [false, true]) for (const end of ['delivered', 'dropped', 'team stopped'] as const)
+test(`${end} elsewhere at ${width} px${both ? ', an addition open too' : ''}: the reason being written stays where it is, with its focus`, async ({ page, d }) => {
+  const i = await busiest(d)
+  const t = i.tasks.find(t => t.state === 'doing') ?? i.tasks[0]!
+  let over = false
+  await page.route(`**/api/tasks/${t.id}`, r => rewrite(r, b => {
+    b.task.state = over && end !== 'team stopped' ? end : 'doing'
+    if (b.task.state === 'dropped') b.task.dropped = { by: 'user', at: '2026-11-20T12:00:00Z', why: 'superseded' }
+  }))
+  await page.route(`**/api/intents/${i.id}`, r => rewrite(r, b => { if (over && end === 'team stopped') b.team.state = 'stopped' }))
+  await page.setViewportSize({ width, height: 900 })
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${i.id}?view=flow&task=${t.id}`)
+  if (width < 960) await page.locator('[data-width="narrow"] > nav button').nth(1).click()
+  const foot = panel(page, t.id).locator('[data-foot]')
+  if (both) {
+    await foot.getByRole('button', { name: 'Add to what it asks…' }).click()
+    await foot.getByRole('textbox').fill('As CSV')
+    await foot.locator('input[type="file"]').setInputFiles({ name: 'run.log', mimeType: 'text/plain', buffer: Buffer.from('x') })
+    await expect(foot.locator('[data-file]')).toBeVisible()
+  }
+  await foot.getByRole('button', { name: 'No longer needed…' }).click()
+  const reason = foot.getByRole('textbox', { name: 'Why it is no longer needed' })
+  await reason.fill('nobody asks for it')
+  await expect(reason).toBeFocused()
+  const at = await reason.boundingBox()
+  over = true
+  expect((await d.api.post(`/api/intents/${i.id}/edit`, { goal: `A goal changed, ${Math.random()}.` })).status).toBe(200)
+  await expect(reason).toHaveAttribute('readonly', '')
+  await expect(reason).toBeFocused()
+  await expect(reason).toHaveValue('nobody asks for it')
+  await expect(foot.locator('[data-drop] [role="status"]').last()).toBeVisible()
+  await expect.poll(() => reason.boundingBox()).toEqual(at)
+  // What is over is gone at once, not faded under what comes in its room.
+  await expect(foot.locator('.invisible button').first()).toHaveCSS('transition-property', 'none')
+  await expect(foot.getByRole('button', { name: 'Mark no longer needed' })).toHaveCount(0)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+for (const [width, height] of [[420, 640], [1100, 480]] as const)
+test(`under a long goal at ${width} by ${height} px the column scrolls: the panel has its room, and its output, its foot and the way back are in reach`, async ({ page, d }) => {
+  const i = await busiest(d)
+  const t = i.tasks.find(t => t.state === 'doing') ?? i.tasks[0]!
+  await page.route(`**/api/tasks/${t.id}`, r => rewrite(r, b => { b.task.state = 'doing' }))
+  await page.route(`**/api/intents/${i.id}`, r => rewrite(r, b => { b.intent.goal = 'A goal said at length. '.repeat(200) }))
+  await page.setViewportSize({ width, height })
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${i.id}?view=flow&task=${t.id}`)
+  if (width < 960) await page.locator('[data-width="narrow"] > nav button').nth(1).click()
+  await page.locator('[data-goal] button').click()
+  await expect(page.locator('[data-goal] button')).toHaveAttribute('aria-expanded', 'true')
+  const p = panel(page, t.id)
+  await expect.poll(() => p.evaluate(e => e.clientHeight)).toBeGreaterThan(200)
+  await p.locator('[data-close]').scrollIntoViewIfNeeded()
+  // Seen by the user, not only laid out: within the window, with nothing over it.
+  const seen = (b: Locator) => b.evaluate(e => {
+    e.scrollIntoView({ block: 'nearest' })
+    const r = e.getBoundingClientRect(), top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+    return r.top >= 0 && r.bottom <= innerHeight && top !== null && e.contains(top)
+  })
+  for (const b of [p.locator('[data-close]'), p.locator('[data-io="input"] h3'), p.locator('[data-io="output"] h3'), p.getByRole('button', { name: 'Add to what it asks…' }), p.getByRole('button', { name: 'No longer needed…' })])
+    await expect.poll(() => seen(b)).toBe(true)
+  await p.locator('[data-close]').click()
+  await expect(p).toHaveCount(0)
+  await expect(page.locator('[data-graph]')).toBeVisible()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
 /** A delivered review of the busiest intent with a finding decided with a note, and that finding. */
 async function reviewed(d: Daemon) {
   const i = await busiest(d)

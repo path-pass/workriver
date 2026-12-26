@@ -310,7 +310,7 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
       </div>
       </div>
       {foot && (
-        <div className="flex max-h-1/2 min-h-9 shrink flex-wrap items-center gap-2 overflow-y-auto border-t border-line px-2 py-1" data-foot="">
+        <div className="group/foot flex max-h-1/2 min-h-9 shrink flex-wrap items-center gap-2 overflow-y-auto border-t border-line px-2 py-1" data-foot="">
           <Add on="task" id={n.id} late={late.add} onAdded={id => own(id, 'comes')} />
           <DropTask task={n.id} late={late.drop} said={n.dropped && had && <Dropped {...n.dropped} line />} />
         </div>

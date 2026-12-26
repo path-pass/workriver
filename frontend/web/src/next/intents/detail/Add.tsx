@@ -6,8 +6,8 @@
 // stays as it is, with why it cannot be sent, to be read, copied or discarded.
 import { useContext, useEffect, useState, type ReactNode } from 'react'
 import { DraftInput, DraftTextarea } from '@/ui/DraftField'
+import { cn } from '@/lib/utils'
 import { Button } from '@/ui/primitives/button'
-import { CopyButton } from '@/ui/CopyButton'
 import { Icon } from '@/ui/Icon'
 import { RefusalLine } from '../../app/frames'
 import type { Local } from '../../attachments/bytes'
@@ -18,25 +18,8 @@ import { useIntentText } from '../text'
 import { DecisionsContext, refused, written } from './decisions'
 import { DraftText } from './drafts'
 import { AttachButton, takes } from './GateForm'
+import { Left, Room, Why } from './late'
 import type { Late } from './types'
-
-/** Why it cannot be sent, in room that was there: cut where it is narrow, whole on hover. */
-function Why({ late }: { late: Late }) {
-  const { t } = useIntentText()
-  const why = t('task.cannotSend', { why: t(`task.late.${late}`) })
-  return <span className="min-w-0 flex-1 truncate text-xs text-ink-2" title={why} role="status" data-late={late}>{why}</span>
-}
-
-/** What is left to do with a text that cannot be sent. */
-function Left({ text, discard }: { text: string; discard: () => void }) {
-  const { t } = useIntentText()
-  return (
-    <span className="ml-auto flex flex-none items-center gap-2">
-      <CopyButton text={text} label={t('task.copyText')} />
-      <Button type="button" variant="ghost" size="xs" className="rounded-sm" onClick={discard}>{t('task.discard')}</Button>
-    </span>
-  )
-}
 
 /** Adds to what a task asks, or to a finding: text, files or both. `late`: why it takes no more. `onAdded`: the addition's id, when the answer has it. */
 export function Add({ on, id, late, onAdded }: { on: 'task' | 'finding'; id: string; late?: Late; onAdded: (note: string) => void }) {
@@ -59,7 +42,8 @@ export function Add({ on, id, late, onAdded }: { on: 'task' | 'finding'; id: str
   }, [sent, told, onAdded, adds, id])
   const { text, files } = now()
   const label = t(on === 'task' ? 'task.add' : 'finding.add')
-  if (!open) return late ? null : <Button type="button" variant="ghost" size="xs" className="rounded-sm" onClick={() => setOpen(true)} data-add={on}><Icon name="plus" className="size-3" />{label}</Button>
+  // Over, its room stays while the drop's reason is being written beside it.
+  if (!open) return <Button type="button" variant="ghost" size="xs" className={cn('rounded-sm', late && 'invisible hidden transition-none group-has-[form]/foot:inline-flex')} disabled={late !== undefined} onClick={() => setOpen(true)} data-add={on}><Icon name="plus" className="size-3" />{label}</Button>
   const setFiles = (files: Local[]) => { if (locked) return; adds.set(id, { ...now(), files }); setOver(null); refresh(n => n + 1) }
   const more = (a: Local[]) => { if (a.length) setFiles([...now().files, ...a]) }
   const { onPaste, onDrop } = takes(more)
@@ -76,17 +60,15 @@ export function Add({ on, id, late, onAdded }: { on: 'task' | 'finding'; id: str
       <DraftText read={() => now().text} save={next => { if (locked) return; adds.set(id, { ...now(), text: next }); if (!!written(next) !== !!written(text)) refresh(n => n + 1) }}>
         {(value, onText) => <DraftTextarea className="field" rows={2} autoFocus={!value} readOnly={locked} value={value} aria-label={label} onChange={e => onText(e.target.value)} onPaste={onPaste} />}
       </DraftText>
-      <Files list={files} onRemove={locked ? undefined : a => setFiles(now().files.filter(x => x.id !== a.id))} />
+      <Files list={files} onRemove={a => setFiles(now().files.filter(x => x.id !== a.id))} fixed={locked} />
       {over && <TooMuch over={over} />}
       {sent?.step === 'failed' && (refused(sent.error) ? <RefusalLine error={sent.error} /> : <p role="alert" className="text-xs">{t('task.addLost')}</p>)}
-      <div className="flex min-h-7 flex-wrap items-center gap-2">
-        {late && !busy ? <><Why late={late} /><Left text={text} discard={close} /></> : <>
-          <AttachButton onAdd={more} disabled={locked} />
-          <span className="text-xs text-ink-2">{t('attach.hint')}</span>
-          <Button type="submit" size="xs" className="ml-auto rounded-sm" disabled={locked || !some}>{t('task.addConfirm')}</Button>
-          <Button type="button" variant="ghost" size="xs" className="rounded-sm" disabled={locked} onClick={close}>{t('task.dropCancel')}</Button>
-        </>}
-      </div>
+      <Room className="min-h-7" instead={late && !busy && <><Why late={late} /><Left text={text} discard={close} /></>}>
+        <AttachButton onAdd={more} disabled={locked} />
+        <span className="text-xs text-ink-2">{t('attach.hint')}</span>
+        <Button type="submit" size="xs" className="ml-auto rounded-sm" disabled={locked || !some}>{t('task.addConfirm')}</Button>
+        <Button type="button" variant="ghost" size="xs" className="rounded-sm" disabled={locked} onClick={close}>{t('task.dropCancel')}</Button>
+      </Room>
     </form>
   )
 }
@@ -122,11 +104,12 @@ export function DropTask({ task, late, said }: { task: string; late?: Late; said
       <DraftText read={read} save={reason => { if (late) return; notes.set(task, reason); if (!!written(reason) !== hasReason) refresh(n => n + 1) }}>
         {(reason, onText) => <DraftInput autoFocus={!reason} readOnly={late !== undefined} aria-label={t('task.dropReason')} placeholder={t('task.dropReasonHint')} value={reason} onChange={e => onText(e.target.value)} className="h-7 min-w-48 flex-1 text-xs md:text-xs" />}
       </DraftText>
-      {late ? <>{status || <Why late={late} />}<Left text={read()} discard={close} /></> : <>
-        <Button type="submit" size="xs" className="rounded-sm" disabled={!hasReason}>{t('task.dropConfirm')}</Button>
-        <Button type="button" variant="ghost" size="xs" className="rounded-sm" onClick={close}>{t('task.dropCancel')}</Button>
-      </>}
-      {failed && <div className="w-full">{failed}</div>}
+      <Room className="flex-none" instead={late && <Left text={read()} discard={close} />}>
+        <Button type="submit" size="xs" className="rounded-sm" disabled={!hasReason || late !== undefined}>{t('task.dropConfirm')}</Button>
+        <Button type="button" variant="ghost" size="xs" className="rounded-sm" disabled={late !== undefined} onClick={close}>{t('task.dropCancel')}</Button>
+      </Room>
+      {/* Its line from the start: what comes to be said of it moves nothing. */}
+      <div className="flex min-h-6 w-full items-center">{late ? status || <Why late={late} /> : failed}</div>
     </form>
   )
 }

@@ -592,7 +592,9 @@ describe('its output', () => {
 
 describe('what the user does with it', () => {
   const foot = () => host.querySelector('[data-foot]')
-  const button = (name: string, all: ParentNode = foot()!) => [...all.querySelectorAll('button')].find(b => b.textContent === name)
+  // What only keeps its room is not there to a user.
+  const buttons = (all: ParentNode = foot()!) => [...all.querySelectorAll('button')].filter(b => !b.closest('.invisible'))
+  const button = (name: string, all?: ParentNode) => buttons(all).find(b => b.textContent === name)
   const field = () => foot()!.querySelector<HTMLInputElement | HTMLTextAreaElement>('input:not([type=file]), textarea')!
   const write = (text: string) => act(async () => {
     const e = field()
@@ -622,7 +624,7 @@ describe('what the user does with it', () => {
     expect(foot()!.textContent).toContain('Recorded')
     await again(whole({ state: 'dropped', dropped: dropped('user') }))
     expect(said()!.textContent).toMatch(/^You marked it no longer needed, /)
-    expect(foot()!.querySelector('button')).toBeNull()
+    expect(buttons()).toEqual([])
   }, 15_000)
 
   it('refused, it says why and keeps the reason; taken away, the form closes', async () => {
@@ -675,9 +677,9 @@ describe('what the user does with it', () => {
     await draw(whole(), { lead })
     await again(whole({ state: 'dropped', dropped: dropped('lead') }, NAMES))
     expect(foot()!.contains(said())).toBe(true)
-    expect(foot()!.textContent).toMatch(/^lead-14 marked it no longer needed, .*superseded by /)
+    expect(said()!.textContent).toMatch(/^lead-14 marked it no longer needed, .*superseded by /)
     expect(foot()!.textContent).not.toContain('\u202E')
-    expect(foot()!.querySelector('button, a, [tabindex]')).toBeNull()
+    expect([buttons(), foot()!.querySelector('a, [tabindex]')]).toEqual([[], null])
   })
 
   it('an addition: sent as written, drawn at once when it is read; what is empty is not sent', async () => {
@@ -748,7 +750,7 @@ describe('what the user does with it', () => {
       expect([field().value, field().readOnly, names()]).toEqual(['Keep the old name', true, 1])
       await write('Another')
       await attach('b.png')
-      expect([names(), foot()!.querySelector('[data-files] [aria-label^="Remove"]')]).toEqual([1, null])
+      expect([names(), foot()!.querySelector('[data-files] [aria-label^="Remove"]:not(:disabled)')]).toEqual([1, null])
       for (const b of ['Add', 'Cancel', 'Add files']) expect(button(b), b).toHaveProperty('disabled', true)
       await act(async () => foot()!.querySelector('form')!.requestSubmit())
     }
@@ -797,7 +799,7 @@ describe('what the user does with it', () => {
     expect(document.activeElement).toBe(mine)
     expect([mine.value, mine.readOnly, names()]).toEqual(['Keep the old name', true, 1])
     expect(foot()!.querySelector('[data-late]')!.textContent).toBe(`${why}: this cannot be sent`)
-    expect([...foot()!.querySelectorAll('form button')].map(b => b.textContent).filter(t => t && t !== 'Add')).toEqual(['Copy the text', 'Discard'])
+    expect(buttons(foot()!.querySelector('form')!).map(b => b.textContent).filter(t => t)).toEqual(['Copy the text', 'Discard'])
     await act(async () => foot()!.querySelector('form')!.requestSubmit())
     expect(got.add).not.toHaveBeenCalled()
     // Opened again it is still there, until it is discarded.

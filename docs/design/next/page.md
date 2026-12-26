@@ -651,8 +651,14 @@ the present page's panel: the same order, words and marks, on what the new recor
   changes, a panel closed and opened again shows it as it stands, and a success clears what it sent.
   When the task or its intent ends elsewhere, what is being written stays in its place: the field with its focus and its files,
   read-only, with why it cannot be sent, "Copy the text" and "Discard"; a drop not sent yet is taken back into it.
+  Nothing of its row changes its place: a control that is over leaves its room, also the closed "Add to what it asks…" beside
+  a reason being written, and a reason has a line under it from the start for what comes to be said of it. A gate's answer
+  is kept the same way when its intent is abandoned: its note read-only, no result, file or sending, and one not sent yet
+  is taken back.
 - **In a low panel** what scrolls gives way: its facts, then a drop's words and the input and output, each to a least that
   is still there, and last the foot, which scrolls. Lower than all of these together, the panel scrolls: no control is out of reach.
+  What stands over the graph (a goal unfolded, a team's end) can leave less than the panel's and the graph's least height, also in
+  one column: then the whole column scrolls.
 - **What it reads**: `GET /api/tasks/{id}`, again on a `work` or an `inputs` notice. Ids in its
   texts are drawn by that read's names; a blind reviewer's read has none, and no cause, so
   they stay as written (3.4). A task the reader may not read, or of another intent, says "not

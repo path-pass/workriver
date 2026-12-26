@@ -20,7 +20,8 @@ import { AnswersContext, gateMessage } from './answers'
 import { DeliveryLine } from './DeliveryLine'
 import { DraftText, useGateDraft, type GateDraft } from './drafts'
 import { Prose } from './Prose'
-import type { Answer, Task, Unit } from './types'
+import { Left, Room, Why } from './late'
+import type { Answer, Late, Task, Unit } from './types'
 
 /** A form's handlers that take pasted and dropped files. */
 export const takes = (add: (a: Local[]) => void) => ({
@@ -53,9 +54,9 @@ export function AttachButton({ onAdd, disabled }: { onAdd: (a: Local[]) => void;
 const BLANK: GateDraft = { result: 'done', files: [] }
 
 /** A waiting gate's output: what came of it and a note, which a problem needs; files welcome. */
-export function GateForm({ gate, answers }: { gate: Task; answers: Answer[] }) {
+export function GateForm({ gate, answers, late }: { gate: Task; answers: Answer[]; late?: Late }) {
   const { t } = useIntentText()
-  const { sent, submit: send } = useContext(AnswersContext)!
+  const { sent, submit: send, close } = useContext(AnswersContext)!
   const [draft, save, saved] = useGateDraft(gate.id)
   const current = () => saved() ?? BLANK
   const { result, files } = draft ?? BLANK
@@ -65,7 +66,7 @@ export function GateForm({ gate, answers }: { gate: Task; answers: Answer[] }) {
   const update = (change: Partial<GateDraft>, render = true) => save({ ...current(), ...change }, render)
   const failed = sent[gate.id]?.delivery
 
-  const setFiles = (next: Local[]) => { update({ files: next }); setOver(null) }
+  const setFiles = (next: Local[]) => { if (late) return; update({ files: next }); setOver(null) }
   const add = (a: Local[]) => { if (a.length) setFiles([...current().files, ...a]) }
   const { onPaste, onDrop } = takes(add)
   const submit = () => {
@@ -90,7 +91,7 @@ export function GateForm({ gate, answers }: { gate: Task; answers: Answer[] }) {
       {/* An answer sent from here that is not recorded: said, and the form is back. */}
       {failed?.step === 'failed' && <div><DeliveryLine id={gate.id} />{failed.error !== undefined && <RefusalLine error={failed.error} />}</div>}
       <ToggleGroup
-        type="single" variant="outline" size="sm" value={result} aria-label={t('gate.result')}
+        type="single" variant="outline" size="sm" value={result} disabled={late !== undefined} aria-label={t('gate.result')}
         onValueChange={v => {
           if (!v) return
           update({ result: v as GateResult })
@@ -101,22 +102,24 @@ export function GateForm({ gate, answers }: { gate: Task; answers: Answer[] }) {
         <ToggleGroupItem value="done" className="h-7 px-3 text-xs data-[state=on]:border-add data-[state=on]:bg-add-row data-[state=on]:font-semibold data-[state=on]:text-add">{t('gate.done')}</ToggleGroupItem>
         <ToggleGroupItem value="problem" className="h-7 px-3 text-xs data-[state=on]:border-del data-[state=on]:bg-del-row data-[state=on]:font-semibold data-[state=on]:text-del">{t('gate.problem')}</ToggleGroupItem>
       </ToggleGroup>
-      <DraftText read={readNote} save={note => { update({ note }, false); if (noteMissing) setNoteMissing(false) }}>
+      <DraftText read={readNote} save={note => { if (late) return; update({ note }, false); if (noteMissing) setNoteMissing(false) }}>
         {(text, onText) => <DraftTextarea
-          className="field" rows={2} value={text} placeholder={t('gate.note')} aria-label={t('gate.note')}
+          className="field" rows={2} readOnly={late !== undefined} value={text} placeholder={t('gate.note')} aria-label={t('gate.note')}
           aria-required={result === 'problem' || undefined} aria-invalid={noteMissing || undefined}
           onChange={e => onText(e.target.value)} onPaste={onPaste}
         />}
       </DraftText>
       {noteMissing && <p className="text-xs text-del" role="alert">{t('gate.needNote')}</p>}
       <div className="flex flex-wrap items-center gap-2">
-        <AttachButton onAdd={add} />
+        <AttachButton onAdd={add} disabled={late !== undefined} />
         <span className="text-xs text-ink-2">{t('attach.hint')}</span>
       </div>
-      <Files list={files} onRemove={a => setFiles(current().files.filter(x => x.id !== a.id))} />
+      <Files list={files} onRemove={a => setFiles(current().files.filter(x => x.id !== a.id))} fixed={late !== undefined} />
       {files.length > 0 && <p className="text-xs text-ink-2">{t('attach.unopened')}</p>}
       {over && <TooMuch over={over} />}
-      <div><Button type="submit" size="sm" className="rounded-sm">{t('gate.submit')}</Button></div>
+      <Room instead={late && <><Why late={late} /><Left text={readNote()} discard={() => close(gate.id)} /></>}>
+        <Button type="submit" size="sm" className="rounded-sm" disabled={late !== undefined}>{t('gate.submit')}</Button>
+      </Room>
     </form>
   )
 }
@@ -149,7 +152,7 @@ function Given({ unit, gate, a }: { unit: Unit; gate: Task; a: Answer }) {
  */
 export function GateOutput({ unit, gate }: { unit: Unit; gate: Task }) {
   const { t } = useIntentText()
-  const { sent, close, drafts } = useContext(AnswersContext)!
+  const { sent, close, undo, drafts } = useContext(AnswersContext)!
   const mine = sent[gate.id]
   const step = mine?.delivery.step
   const list = gate.output.answers ?? []
@@ -160,12 +163,15 @@ export function GateOutput({ unit, gate }: { unit: Unit; gate: Task }) {
   const held = mine !== undefined && step !== 'failed' && !past && !read && (waits || step === 'pending')
   const over = (gate.state === 'done' || gate.state === 'dropped') && step !== 'pending' && step !== 'sending' && !past
   useEffect(() => { if (over) close(gate.id) }, [over, close, gate.id])
+  // One not sent yet when the intent ended is not sent: it is there again as it was written.
+  const back = unit.abandoned === true && waits && step === 'pending'
+  useEffect(() => { if (back) undo(gate.id) }, [back, undo, gate.id])
   const given: Answer[] = held ? [...list, { result: mine.result, note: mine.note, files: mine.files, at: mine.at }] : list
   return (
     <>
       {given.length > 0 && <ol className="mb-2 flex flex-col gap-3" data-answers="">{given.map(a => <Given key={a.id ?? 'here'} unit={unit} gate={gate} a={a} />)}</ol>}
-      {/* No answer is accepted in an abandoned intent; what was being written for one stays. */}
-      {waits ? !held && !past && (unit.abandoned && !drafts.has(gate.id) ? <div className="text-xs text-ink-2">{t('task.late.intent')}</div> : <GateForm gate={gate} answers={list} />) : gate.state === 'todo' && <div className="text-xs text-ink-2">{t('io.notWaiting')}</div>}
+      {/* No answer is accepted in an abandoned intent; what was being written for one stays, to be read, copied or discarded. */}
+      {waits ? !held && !past && (unit.abandoned && !drafts.has(gate.id) ? <div className="text-xs text-ink-2">{t('task.late.intent')}</div> : <GateForm gate={gate} answers={list} late={unit.abandoned ? 'intent' : undefined} />) : gate.state === 'todo' && <div className="text-xs text-ink-2">{t('io.notWaiting')}</div>}
     </>
   )
 }

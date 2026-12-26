@@ -45,7 +45,8 @@ export function Flow({ address, parts }: { address: IntentAddress; parts: Intent
   useEscape('line', () => setPickedLine(null), pickedLine !== null)
   const lines = parts.lines ?? []
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-flow="">
+    // What stands over the graph can be long: the column scrolls then, and the graph and the panel keep their least.
+    <div className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto" data-flow="">
       <Goal goal={parts.intent.goal} note={parts.intent.brief} />
       {parts.team?.handoff && <Handoff key={parts.team.handoff} project={address.project} message={parts.team.handoff} of="team" />}
       <LineKey project={address.project} lines={lines} requests={parts.merge_requests ?? []} picked={pickedLine} pick={l => setPickedLine(p => (p === l ? null : l))} />
@@ -107,8 +108,9 @@ function Tasks({ address, intentNo, intent, team, lines, pickedLine }: { address
     tasks.data !== undefined ? <Graph address={address} intentNo={intentNo} lines={lines} tasks={tasks.data} agents={agents.data} pickedLine={pickedLine} />
     : tasks.error !== undefined ? <FailedRead error={tasks.error} retry={tasks.retry} />
     : <Placeholder rows={4} />
+  const least = narrow && address.task ? PANEL_MIN : GRAPH_MIN + (address.task ? PANEL_MIN : 0)
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex flex-1 flex-col" style={{ minHeight: least }}>
       {/* One column at a time: the panel takes the graph's place (page.md 13). */}
       {!(narrow && address.task) && <div className="flex min-h-0 flex-1 flex-col">{graph}</div>}
       {address.task && (
