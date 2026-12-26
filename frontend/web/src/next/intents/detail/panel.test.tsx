@@ -243,7 +243,7 @@ describe('its input', () => {
   it.each(['implement', 'review', 'gate'] as const)('%s: names the finding that caused it, and opens its review', async kind => {
     await draw(whole({ kind, cause: 'f1', cause_finding: { id: 'f1', task: ID(3), no: 2, name: 'P2-1', level: 'p2', text: `Read twice, as in ${ID(2)} and ${ID(9)}`, state: 'accepted', decided_note: null, fix_task: null } }, { [ID(2)]: { kind: 'task', name: 'i14#2', title: 'task 2', project: 'p', intent: 'i1', earlier: false }, [ID(9)]: { kind: 'not_here' } }))
     const cause = input().querySelector('[data-cause]')!
-    expect(cause.textContent).toBe('FindingsReviewP2finding 2Read twice, as in i14#2 task 2 and 0193a000 not here')
+    expect(cause.textContent).toBe('FindingsReviewP2-1Read twice, as in i14#2 task 2 and 0193a000 not here')
     expect(cause.querySelector('button button')).toBeNull()
     await press(cause.querySelector('button'))
     expect(got.went.pop()).toMatchObject({ task: ID(3) })
@@ -303,7 +303,10 @@ describe('its output', () => {
     [{ state: 'doing' }, 'Not delivered yet.'],
     [{ state: 'delivered', delivery_note: 'It refreshes now' }, 'It refreshes nowNo tests run'],
     [{ kind: 'research', state: 'delivered', delivery_note: 'It is so' }, 'It is so'],
-    [{ kind: 'review', state: 'delivered', delivery_note: 'x' }, 'Its findings and its note are in its thread.'],
+    [{ kind: 'review', state: 'todo' }, 'Not started yet.'],
+    [{ kind: 'review', state: 'doing' }, 'Nothing yet.'],
+    [{ kind: 'review', state: 'delivered', delivery_note: 'looked at all of it' }, 'No problems found.looked at all of it'],
+    [{ kind: 'review', state: 'dropped' }, ''],
     [{ kind: 'gate', state: 'todo', agent: null }, 'Not waiting for you yet.'],
     [{ kind: 'gate', state: 'waiting', agent: null }, 'Answer it in its thread.'],
     [{ kind: 'gate', state: 'answered', agent: null }, 'Its answer is in its thread.'],
@@ -319,9 +322,15 @@ describe('its output', () => {
     expect(output().querySelector('[data-result]')).toBeNull()
   })
 
-  it('reads a long note whole, with the names of its message', async () => {
+  it('of a review: its findings, then its note, then its checks; what each led to, by the read', async () => {
+    const f = (o: object) => ({ id: 'f1', task: ID(1), no: 1, name: 'P1-1', level: 'p1', text: 'it breaks', state: 'accepted', decided_note: 'right', fix_task: ID(2), leads_to: [ID(2), ID(3)], ...o })
+    await draw(whole({ kind: 'review', state: 'delivered', delivery_note: 'the note', findings: [f({}), f({ id: 'f2', no: 2, name: 'P3-1', level: 'p3', state: 'open', leads_to: [] })], evidence: [{ id: 'e1', command: 'npm test', result: '3 passed' }] } as unknown as Partial<TaskDetail>))
+    expect(output().textContent).toMatch(/^OutputP11P1-1it breaksAccepted by the teamlead· Leads toi14#2 .*i14#3 .*P31P3-1it breaks.*The teamlead decidesthe notenpm test3 passed$/)
+  })
+
+  it.each(['implement', 'review'] as const)('of %s: reads a long note whole, with the names of its message', async kind => {
     got.message = { message: { text: `the end: ${ID(2)}` }, names: { [ID(2)]: { kind: 'task', name: 'i14#2', title: 'task 2', project: 'p', intent: 'i1', earlier: false } } }
-    await draw(whole({ state: 'delivered', delivery: 'm5', delivery_note: 'the beginning', delivery_long: true }))
+    await draw(whole({ kind, state: 'delivered', delivery: 'm5', delivery_note: 'the beginning', delivery_long: true }))
     await settle()
     expect(output().textContent).toContain('the end: i14#2 task 2')
     expect(output().textContent).not.toContain('the beginning')

@@ -42,6 +42,13 @@ function useLookup(): Lookup {
 
 type MdNode = { type: string; value?: string; children?: MdNode[]; data?: { hName: string; hProperties: Record<string, string> } }
 
+/** The references and bare ids of a text, in order: what each names, its form, where it stands. */
+const found = (text: string) =>
+  [...text.matchAll(REFERENCE)].map(m => {
+    const [written, task, agent, bare] = m
+    return { id: task ?? agent ?? bare ?? '', form: task ? 'task' : agent ? 'agent' : bare ? 'bare' : 'human', written, at: m.index }
+  })
+
 /** A remark plugin: the references and bare ids in prose become `wr-ref` elements; links and code keep their text. */
 function references() {
   const walk = (node: MdNode) => {
@@ -54,13 +61,10 @@ function references() {
       const text = c.value ?? ''
       const out: MdNode[] = []
       let at = 0
-      for (const m of text.matchAll(REFERENCE)) {
-        if (m.index > at) out.push({ type: 'text', value: text.slice(at, m.index) })
-        const [written, task, agent, bare] = m
-        const id = task ?? agent ?? bare ?? ''
-        const form = task ? 'task' : agent ? 'agent' : bare ? 'bare' : 'human'
-        out.push({ type: 'wrRef', children: [], data: { hName: 'wr-ref', hProperties: { dataId: id, dataForm: form, dataWritten: written } } })
-        at = m.index + written.length
+      for (const r of found(text)) {
+        if (r.at > at) out.push({ type: 'text', value: text.slice(at, r.at) })
+        out.push({ type: 'wrRef', children: [], data: { hName: 'wr-ref', hProperties: { dataId: r.id, dataForm: r.form, dataWritten: r.written } } })
+        at = r.at + r.written.length
       }
       if (out.length === 0) return [c]
       if (at < text.length) out.push({ type: 'text', value: text.slice(at) })
@@ -151,12 +155,13 @@ export function Chip({ id, n }: { id: string; n: Name }) {
 
 /** A reference or a bare id in prose. */
 function Ref({ node }: ExtraProps) {
+  const p = node?.properties ?? {}
+  return <Referred id={String(p.dataId ?? '')} form={String(p.dataForm ?? '')} written={String(p.dataWritten ?? '')} />
+}
+
+function Referred({ id, form, written }: { id: string; form: string; written: string }) {
   const { t } = useChatText()
   const l = useLookup()
-  const p = node?.properties ?? {}
-  const id = String(p.dataId ?? '')
-  const form = String(p.dataForm ?? '')
-  const written = String(p.dataWritten ?? '')
   if (form === 'human')
     return (
       <span className="ref-chip rounded-sm px-1" data-chip="human">
@@ -167,6 +172,17 @@ function Ref({ node }: ExtraProps) {
   // No map (a blind worker), or an id the page found and the service did not: as written.
   if (n === undefined) return <>{written}</>
   return <Chip id={id} n={n} />
+}
+
+/** A text drawn as it is written, no Markdown, its references and bare ids as chips. */
+export function Refs({ text }: { text: string }) {
+  const out: ReactNode[] = []
+  let at = 0
+  for (const r of found(text)) {
+    out.push(visible(text.slice(at, r.at)), <Referred key={r.at} {...r} />)
+    at = r.at + r.written.length
+  }
+  return <>{out}{visible(text.slice(at))}</>
 }
 
 /** An id inside code: as written, with what it names as a hint on hover and on focus. */

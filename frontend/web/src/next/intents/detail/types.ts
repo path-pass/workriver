@@ -16,13 +16,26 @@ export type TaskKind = 'implement' | 'review' | 'gate';
  */
 export type TaskState = 'done' | 'running' | 'todo' | 'waiting' | 'dropped';
 
+/**
+ * open       reported, not decided
+ * accepted   to be fixed
+ * rejected   will not be fixed
+ * deferred   later
+ */
+export type FindingState = 'open' | 'accepted' | 'rejected' | 'deferred';
+
 /** One problem a review found. */
 export interface Finding {
   id: string;
+  /** Its level and its place within it, `P2-1`. */
+  name: string;
   severity: string;
-  /** Its number within its review. */
-  no: number;
   problem: string;
+  state: FindingState;
+  /** The decision's note. */
+  note?: string;
+  /** Tasks it caused. */
+  leadsTo: string[];
 }
 
 /** Something added later to what a task asks: by whom, when, what. */
@@ -40,11 +53,12 @@ export interface Evidence {
   summary: string;
 }
 
-/** The tasks of an intent; `read`: whether they were read, so that one not among them is not here. */
+/** The tasks of an intent; `lead`: its teamlead's name; `read`: whether they were read, so that one not among them is not here. */
 export interface Unit {
   id: string;
   project: string;
   tasks: Task[];
+  lead?: string;
   read: boolean;
 }
 

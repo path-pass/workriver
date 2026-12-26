@@ -1,103 +1,125 @@
-// A review's findings, mounted: the reason of a decision, and a decision's note kept while it is written.
-import { act, type ReactNode } from 'react'
+// A review's findings, mounted: the reason of a decision, what became of each, where it led.
+import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import '@/i18n'
-import type { Unit } from '@/planning/types'
-import type { Attachment } from '@/attachments/types'
-import { ActContext, type Act } from '@/work/actions'
-import type { Task } from '@/work/types'
-import { TaskDraftsContext, useTaskDrafts } from '@/work/drafts'
+import '@/i18n/next'
+import type { Names } from '../../api/wire'
+import { RefsContext } from '../../chat/refs'
+import type { Finding, Task, Unit } from './types'
 import { Findings } from './Findings'
 
 declare global { var IS_REACT_ACT_ENVIRONMENT: boolean }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-const plan: Attachment = { id: 'a1', name: 'plan-b.zh-CN.md', url: '/api/attachments/a1', type: 'text/markdown' }
-const shot: Attachment = { id: 'a2', name: 'before.png', url: '/api/attachments/a2', type: 'image/png' }
-const gate: Task = {
-  id: '2', kind: 'gate', gate: 'test', state: 'waiting', taskId: '2', title: 'Try it', agent: null, writing: false,
-  inputs: [{ from: '1', primary: true }], input: { text: 'Read the plan, then try it', causes: [], steps: [] },
-  output: { commits: [], attachments: [plan, shot] }, plans: [],
-}
-const unit = (g: Task): Unit => ({ id: 'u1', title: 'Unit', purpose: '', repo: '/r', branch: 'b', status: 'active', tasks: [g], commits: [] } as unknown as Unit)
-const acts: Act = { submitGate: () => {}, decide: () => {}, undo: () => {}, choreDone: () => {}, merge: async () => {}, delivery: {}, message: {}, retry: {} }
+const finding = (o: Partial<Finding> = {}): Finding => ({ id: 'f1', name: 'P2-1', severity: 'P2', problem: 'Expired tokens still work', state: 'open', leadsTo: [], ...o })
+const task = (id: string, o: Partial<Task> = {}): Task => ({
+  id, kind: 'implement', state: 'done', name: `i14#${id}`, title: `task ${id}`, agent: null, after: [],
+  input: { text: '', causes: [], notes: [] }, output: { evidence: [] }, ...o,
+})
+const review = (...findings: Finding[]) => task('2', { kind: 'review', title: 'Review tokens', output: { findings, evidence: [] } })
 
 let root: Root
 let host: HTMLDivElement
-beforeEach(() => { host = document.createElement('div'); document.body.append(host); root = createRoot(host) })
-afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+const onPick = vi.fn()
+const scrolled = vi.fn()
+beforeEach(() => {
+  host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+  Element.prototype.scrollIntoView = scrolled
+  onPick.mockClear(); scrolled.mockClear()
+})
+afterEach(() => { act(() => root.unmount()); host.remove() })
 
-function FormProviders({ children }: { children: ReactNode }) {
-  const drafts = useTaskDrafts()
-  return (
-    <TooltipProvider>
-      <ActContext.Provider value={acts}>
-        <TaskDraftsContext.Provider value={drafts}>{children}</TaskDraftsContext.Provider>
-      </ActContext.Provider>
-    </TooltipProvider>
-  )
-}
-
-// Of the present panel, the part that draws them.
-const show = (u: Unit) => act(() => root.render(
-  <FormProviders><Findings unit={u} n={u.tasks[0]} onPick={() => {}} /></FormProviders>,
+const show = (n: Task, { others = [] as Task[], lead = 'lead-14' as string | null, picked = undefined as string | undefined, names = undefined as Names | undefined } = {}) => act(() => root.render(
+  <TooltipProvider>
+    <RefsContext.Provider value={{ project: 'p', names, agents: undefined }}>
+      <Findings unit={{ id: 'u1', project: 'p', tasks: [n, ...others], read: true } satisfies Unit} n={n} finding={picked} lead={lead ?? undefined} onPick={onPick} />
+    </RefsContext.Provider>
+  </TooltipProvider>,
 ))
 const button = (name: string) => [...host.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') ?? b.textContent) === name)!
-const enter = (field: HTMLInputElement, text: string) => {
-  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
-  act(() => { set.call(field, text); field.dispatchEvent(new Event('input', { bubbles: true })) })
-}
+const click = (e: Element) => act(() => (e as HTMLElement).click())
+const row = (id = 'f1') => host.querySelector(`[data-finding="${id}"]`)!
+const became = (id = 'f1') => row(id).querySelector('[data-became]')!
 
-describe('a finding decided by the manager', () => {
+describe('a finding decided by the teamlead', () => {
   it('shows the reason in its details without a delivery record', () => {
-    const review: Task = {
-      id: '2', kind: 'review', state: 'done', taskId: '2', title: 'Review tokens', agent: null, writing: false,
-      inputs: [{ from: '1', primary: true }], input: { text: '', causes: [] }, plans: [],
-      output: { findings: [{
-        id: 'P2-1', severity: 'P2', problem: 'Expired tokens still work', impact: '', evidence: [],
-        state: 'accepted', decidedBy: 'agent', note: 'Expired tokens can be reused', leadsTo: [],
-      }] },
-    }
-    show(unit(review))
-    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Details of P2-1"]')!.click())
-    expect(host.textContent).toContain('Expired tokens can be reused')
+    show(review(finding({ state: 'accepted', note: 'Expired tokens can be reused' })))
+    expect(host.textContent).not.toContain('Expired tokens can be reused')
+    click(button('Details of P2-1'))
+    expect(host.textContent).toContain('Note: Expired tokens can be reused')
+    click(button('Details of P2-1'))
+    expect(host.textContent).not.toContain('Expired tokens can be reused')
   })
 })
 
-it('keeps the decision note with its finding through navigation and amendments', () => {
-  const review: Task = {
-    ...gate, kind: 'review', state: 'done', title: 'Review the change',
-    output: { findings: [{
-      id: 'P2-1', severity: 'P2', problem: 'Expired tokens still work', impact: '', evidence: [],
-      state: 'open', leadsTo: [],
-    }] },
-  }
-  const first = unit(review)
-  const second = { ...first, id: 'u2' }
-  const open = () => act(() => button('Details of P2-1').click())
-  const note = () => host.querySelector<HTMLInputElement>('input[aria-label="Note for the agent (optional)"]')
+it('groups them by level, each with its count, in the order they were numbered', () => {
+  show(review(finding({ id: 'a' }), finding({ id: 'b', name: 'P1-1', severity: 'P1' }), finding({ id: 'c', name: 'P2-2' })))
+  expect([...host.querySelectorAll('h4')].map(h => h.textContent)).toEqual(['P11', 'P22'])
+  expect([...host.querySelectorAll('[data-finding]')].map(r => r.getAttribute('data-finding'))).toEqual(['b', 'a', 'c'])
+})
 
-  show(first)
-  open()
-  enter(note()!, 'Check the token expiry too')
-  open()
-  expect(note()).toBeNull()
-  open()
-  expect(note()?.value).toBe('Check the token expiry too')
+describe('what became of it', () => {
+  it.each([
+    ['open', 'L14The teamlead decides', false, false],
+    ['accepted', 'Accepted by the teamlead', false, false],
+    ['rejected', 'Rejected by the teamlead', true, true],
+    ['deferred', 'Deferred by the teamlead', true, false],
+  ] as const)('%s', (state, said, quiet, struck) => {
+    show(review(finding({ state })))
+    expect(became().textContent).toBe(said)
+    const text = row().querySelector('[data-problem]')!
+    expect(text.classList.contains('text-ink-2')).toBe(quiet)
+    expect(text.classList.contains('line-through')).toBe(struck)
+  })
 
-  show(second)
-  expect(note()?.value).toBe('')
-  enter(note()!, 'Update the error message')
-  show(first)
-  expect(note()?.value).toBe('Check the token expiry too')
-  show(second)
-  expect(note()?.value).toBe('Update the error message')
-  act(() => button('Accept').click())
-  expect(note()?.value).toBe('')
+  it('open, with no teamlead there: the same words, an icon for the mark', () => {
+    show(review(finding()), { lead: null })
+    expect(became().textContent).toBe('The teamlead decides')
+    expect(became().querySelector('svg')).not.toBeNull()
+  })
 
-  const replacement = { ...review.output.findings![0], problem: 'Refresh fails after expiry' }
-  show(unit({ ...review, output: { findings: [replacement] } }))
-  expect(note()?.value).toBe('Check the token expiry too')
+  it('accepted, says every task it led to, each with its state, and goes there', () => {
+    show(review(finding({ state: 'accepted', leadsTo: ['3', '4'] })), { others: [task('3', { state: 'running' }), task('4', { state: 'dropped' })] })
+    expect(became().textContent).toBe('Accepted by the teamlead· Leads toi14#3 In progressi14#4 No longer needed')
+    click(button('i14#4 No longer needed'))
+    expect(onPick).toHaveBeenCalledWith('4')
+  })
+})
+
+describe('the one the address names', () => {
+  it('is unfolded and brought into view; another is not', () => {
+    const n = review(finding({ state: 'accepted', note: 'yes' }), finding({ id: 'f2', name: 'P2-2', state: 'rejected', note: 'no' }))
+    show(n)
+    expect(scrolled).not.toHaveBeenCalled()
+    show(n, { picked: 'f2' })
+    expect(scrolled).toHaveBeenCalledOnce()
+    expect(row('f2').hasAttribute('data-picked')).toBe(true)
+    expect(host.textContent).toContain('Note: no')
+    expect(host.textContent).not.toContain('Note: yes')
+  })
+
+  it('is set and unset by a click on its name or its text, and not by one on a chip in the text', () => {
+    const id = '0193a000-0000-7000-8000-000000000002'
+    const names: Names = { [id]: { kind: 'task', name: 'i14#2', title: 'task 2', project: 'p', intent: 'i1', earlier: false } }
+    const n = review(finding({ problem: `As in ${id}, twice` }))
+    show(n, { names })
+    expect(row().querySelector('[data-problem]')!.textContent).toBe('As in i14#2 task 2, twice')
+    click(button('P2-1'))
+    click(row().querySelector('[data-problem]')!)
+    expect(onPick.mock.calls).toEqual([['2', 'f1'], ['2', 'f1']])
+    click(row().querySelector('[data-chip="task"]')!)
+    expect(onPick).toHaveBeenCalledTimes(2)
+    show(n, { names, picked: 'f1' })
+    click(button('P2-1'))
+    expect(onPick).toHaveBeenLastCalledWith('2', undefined)
+  })
+})
+
+it('without names (a blind reader) an id is as it was written', () => {
+  const id = '0193a000-0000-7000-8000-000000000002'
+  show(review(finding({ problem: `As in ${id}` })))
+  expect(row().textContent).toContain(`As in ${id}`)
+  expect(row().querySelector('[data-chip]')).toBeNull()
 })

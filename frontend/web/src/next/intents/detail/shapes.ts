@@ -1,9 +1,9 @@
 // The panel's task from the task as the service answers it (`GET /api/tasks/{id}`) and from the
 // intent's rows: one place, pure.
-import type { Agent, Line, Names, TaskDetail, TaskRow } from '../../api/wire'
+import type { Agent, Finding as Found, Line, Names, TaskDetail, TaskRow } from '../../api/wire'
 import { taskName } from '../graph'
 import { lineName } from '../LineKey'
-import type { Task, TaskState, Trace, Unit } from './types'
+import type { Finding, Task, TaskState, Trace, Unit } from './types'
 
 const STATE: Record<TaskDetail['state'], TaskState> = { todo: 'todo', doing: 'running', waiting: 'waiting', delivered: 'done', answered: 'done', dropped: 'dropped' }
 
@@ -47,6 +47,8 @@ const ofRow = (t: TaskRow, a: Around): Task => ({
   output: { evidence: [] },
 })
 
+const findingOf = (f: Found): Finding => ({ id: f.id, name: f.name, severity: f.level.toUpperCase(), problem: f.text, state: f.state, note: f.decided_note ?? undefined, leadsTo: f.leads_to ?? [] })
+
 /** The task `t` among the tasks of its intent, the review that found its cause with that finding. */
 export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
   const c = t.cause_finding
@@ -64,6 +66,7 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
       predecessorDropped: t.predecessor_dropped || undefined,
     },
     output: {
+      findings: t.findings.map(findingOf),
       note: t.delivery_note ?? undefined,
       whole: t.delivery_long && t.delivery !== null ? t.delivery : undefined,
       evidence: t.evidence.map(e => ({ command: e.command, summary: e.result })),
@@ -71,11 +74,11 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
   }
   const others = (a.rows ?? []).filter(r => r.id !== t.id).map(r => ofRow(r, a))
   if (c) {
-    const found = { id: c.id, severity: c.level.toUpperCase(), no: c.no, problem: c.text }
     let review = others.find(x => x.id === c.task)
     // Before the intent's tasks are read, the review is known by its id alone.
     if (!review) others.push((review = { ...n, id: c.task, kind: 'review', title: '', input: { text: '', causes: [], notes: [] } }))
-    review.output = { evidence: [], findings: [found] }
+    review.output = { evidence: [], findings: [findingOf(c)] }
   }
-  return { unit: { id: t.intent, project: a.project, tasks: [n, ...others], read: a.rows !== undefined }, n }
+  const lead = [...(a.agents?.values() ?? [])].find(x => x.role === 'teamlead' && x.intent === t.intent && x.state !== 'closed')
+  return { unit: { id: t.intent, project: a.project, tasks: [n, ...others], lead: lead?.name, read: a.rows !== undefined }, n }
 }
