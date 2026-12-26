@@ -26,6 +26,8 @@ const ja: OneForm<typeof en> = {
   },
   kind: { implement: '実装', design: '設計', research: '調査', gate: '手動ステップ', review: 'レビュー' },
   reviewer: { 'security-review': 'セキュリティレビュー', 'code-review': 'コードレビュー', 'architecture-review': 'アーキテクチャレビュー', test: 'テスト' },
+  // On a node, beside the review's icon and what the narrow line also holds.
+  reviewerShort: { 'security-review': '安全', 'code-review': 'コード', 'architecture-review': '構造' },
   state: { todo: '次に実行', running: '進行中', done: '完了', waiting: 'あなた待ち', dropped: '不要' },
   evidence: { label: '実行したチェック', none: 'テスト未実行' },
   finding: {

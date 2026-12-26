@@ -486,7 +486,8 @@ everywhere (section 3.4).
   branch under the title, quiet, cut from the left when long (`…/offline-ui`). A task with
   no line says nothing there (as built; decided 2026-12-10: every task is on a line,
   [data.md](data.md) `task`; not built yet). The agent's mark on a node with an agent; a blind task says
-  "blind". Delivered implement work with no check run has the present small mark, "No tests run",
+  "blind", beside the branch. A review's node has its reviewer's short word ("Code", "Sec.", "Arch."), never cut; hover and
+  focus show the whole name. Delivered implement work with no check run has the present small mark, "No tests run",
   at its corner. Nothing else: the rest of a task is in its panel (5.1a).
 - **What a task is called** is one word everywhere (`intents/kinds.ts`): on its node, in its
   panel's head, on the card of a message about it, on a gate's row in "needs you"; the present

@@ -12,14 +12,16 @@
 
 .fnode { position: relative; display: flex; flex-direction: column; justify-content: center; gap: 1px; width: 168px; height: 64px; padding: 3px 8px 3px 10px; border: 1.5px solid var(--line-2); border-radius: 8px; background: var(--surface); color: var(--ink); text-align: left; font-size: 12px; line-height: 1.25; cursor: pointer; }
 .fnode:hover { box-shadow: var(--shadow); }
-.fnode .nt { display: flex; align-items: center; gap: 4px; min-height: 14px; }
+.fnode .nt { display: flex; align-items: center; gap: 3px; min-height: 14px; }
 .fnode .nm { font: 600 11px var(--font-mono); color: var(--ink-2); }
 .fnode .nt .who { margin-left: auto; min-width: 16px; height: 16px; font-size: 8px; }
 .fnode .ic { flex: none; color: var(--ink-2); }
 .fnode .kd { min-width: 0; overflow: hidden; color: var(--ink-2); font-size: 10px; white-space: nowrap; text-overflow: ellipsis; }
-.fnode .bl { flex: none; color: var(--ink-2); font-size: 10px; }
+.fnode .kd[data-short] { flex: none; }
+.fnode .foot { display: flex; align-items: center; gap: 4px; }
+.fnode .bl { flex: none; margin-left: auto; line-height: 12px; color: var(--ink-2); font-size: 10px; }
 .fnode .tt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; color: var(--ink); }
-.fnode .br { overflow: hidden; color: var(--ink-2); font: 10px var(--font-mono); white-space: nowrap; text-overflow: ellipsis; }
+.fnode .br { min-width: 0; overflow: hidden; color: var(--ink-2); font: 10px var(--font-mono); white-space: nowrap; text-overflow: ellipsis; }
 .fnode[data-look="done"] { border-color: var(--water); background: var(--water-bg); }
 .fnode[data-look="done"] .nm { color: var(--water-ink); }
 .fnode[data-look="doing"] { border-color: var(--amber); background: var(--amber-bg); }

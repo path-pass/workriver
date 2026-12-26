@@ -1042,6 +1042,10 @@ A merge request lists `implement` as its implementation, as today; `design` and 
 listed; `tests` stands beside the reviews, in a row of its own, and is none: a commit only tests ran on is
 "not reviewed".
 
+**A node** is 168 px wide. A review has its reviewer's short word there ("Code", "Sec.", "Arch."; 代码, 安全, 架构; コード,
+安全, 構造), never cut, and the whole name on hover and on focus and for a screen reader. "blind" is in the node's last
+line, beside the branch: measured with `i1234#567` and an agent's mark, the first line has room for one of the two words.
+
 **Where this differs from the present version, knowingly:**
 
 | Present | Here | Why |

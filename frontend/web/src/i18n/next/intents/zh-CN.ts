@@ -26,6 +26,8 @@ const zh: OneForm<typeof en> = {
   },
   kind: { implement: '实现', design: '设计', research: '调研', gate: '要你动手', review: '审查' },
   reviewer: { 'security-review': '安全审查', 'code-review': '代码 review', 'architecture-review': '架构审查', test: '测试' },
+  // On a node, beside the review's icon and what the narrow line also holds.
+  reviewerShort: { 'security-review': '安全', 'code-review': '代码', 'architecture-review': '架构' },
   state: { todo: '接下来', running: '正在做', done: '已完成', waiting: '等你', dropped: '不再需要' },
   evidence: { label: '跑过的检查', none: '没有跑过测试' },
   finding: {

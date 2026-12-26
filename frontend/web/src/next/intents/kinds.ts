@@ -22,6 +22,17 @@ export function kindName(t: T, n: Kinded): string {
   return n.kind === 'tests' ? t('reviewer.test') : t(`kind.${n.kind}`)
 }
 
+/** The same where a line is too narrow for a reviewer's whole name (a node): a word that tells the three apart. */
+export function kindShort(t: T, n: Kinded): string {
+  switch (n.subkind) {
+    case 'code-review':
+    case 'security-review':
+    case 'architecture-review':
+      return t(`reviewerShort.${n.subkind}`)
+  }
+  return kindName(t, n)
+}
+
 /** Its icon: a review's, a gate's; else what became of the work, but of a design or research at rest its own. */
 export function kindIcon(n: Kinded, look: Look): string {
   switch (n.kind) {
