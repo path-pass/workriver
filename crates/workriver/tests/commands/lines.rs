@@ -152,7 +152,11 @@ impl Rig {
         opening
     }
 
-    fn lists(&self, mirrors: &dyn Mirrors, now: SystemTime) -> Option<Duration> { self.server.lists(mirrors, now) }
+    /// One pass, once the lists before it are written: it is put off for one that is not.
+    fn lists(&self, mirrors: &dyn Mirrors, now: SystemTime) -> Option<Duration> {
+        self.until("the lists before are written", || !self.server.waits());
+        self.server.lists(mirrors, now)
+    }
 
     /// What the link of machine `id` last said of `line`.
     fn said(&self, id: &str, line: &LineId) -> Option<Result<(), Reason>> { self.server.copied(&mid(id), line) }
@@ -682,7 +686,7 @@ fn a_mirror_is_made_on_the_disk_once_its_place_is_there() {
     let root = dir.path().join("copies");
     let mirrors = crate::code::Disk::named(root.clone());
     let mut peer = r.takes(A);
-    let pass = || { r.server.lists(&mirrors, later()); };
+    let pass = || { r.lists(&mirrors, later()); };
     pass();
     assert_eq!(list(&mut peer).repositories[0].format, None);
     let ask = |peer: &mut Peer| {
@@ -894,13 +898,13 @@ fn one_list_at_most_waits_to_be_read_and_the_next_is_the_newest() {
     r.lists(&mirrors, later());
     for c in ["b", "c", "d"] {
         set(c);
-        assert_eq!(r.lists(&mirrors, later()), Some(PACE), "put off while one waits");
+        assert_eq!(r.server.lists(&mirrors, later()), Some(PACE), "put off while one waits");
     }
     r.orders(A);
     let got = |list: &List| (list.number, list.repositories[0].lines[0].of.base.clone().unwrap());
     assert_eq!(got(&list(&mut peer)), (1, base("a")));
     order(&mut peer);
-    r.until("the next is sent", || r.lists(&mirrors, later()).is_none());
+    r.lists(&mirrors, later());
     assert_eq!(got(&list(&mut peer)), (2, base("d")));
 }
 

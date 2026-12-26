@@ -107,6 +107,13 @@ impl Server {
         futures_util::FutureExt::now_or_never(self.lines.wake.notified()).is_some()
     }
 
+    /// Whether a list waits to be written to a link. It does for a moment after its machine has it:
+    /// the writer has still to say that it is written.
+    #[cfg(test)]
+    pub(crate) fn waits(&self) -> bool {
+        self.bound.lock().unwrap().values().any(|b| b.given.waiting.available_permits() == 0)
+    }
+
     /// The machine's queue with no room in it, for as long as this is held.
     #[cfg(test)]
     pub(crate) fn crowded(&self, machine: &MachineId) -> impl Sized + use<> {
