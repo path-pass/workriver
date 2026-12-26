@@ -502,6 +502,7 @@ pub trait Port: Backend {
     fn finding_counts(&self, own: Own, view: &Self::View<'_>, lines: &[LineId]) -> Result<Vec<(LineId, FindingState, bool, i64)>, Fault>;
 
     fn insert_evidence(&self, own: Own, unit: &mut Self::Unit<'_>, evidence: &Evidence) -> Result<(), Fault>;
+    fn evidence(&self, own: Own, view: &Self::View<'_>, id: &EvidenceId) -> Result<Option<Evidence>, Fault>;
     /// The evidence of `tasks` (added by `by` alone when it is set), each task's in the
     /// order added (by id: ids sort as they were made).
     fn evidence_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId], by: Option<&AgentId>) -> Result<Vec<Evidence>, Fault>;

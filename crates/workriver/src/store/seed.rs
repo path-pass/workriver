@@ -19,8 +19,9 @@ pub const NOT_A_RECEIPT: &str = "id NOT IN (SELECT thing_id FROM delivery WHERE 
 /// are [`NOT_A_RECEIPT`]'s.
 pub const NOT_AN_INPUT: &str = "record_kind IS NOT 'approval' AND coalesce(record_id, '') NOT IN (SELECT id FROM task WHERE kind = 'gate' AND state <> 'waiting')";
 
-/// The posts of the attachments' kind (`dev/seed/attachments.rs`) are beside the profile's messages.
-pub const NOT_WITH_FILES: &str = "id NOT IN (SELECT message_id FROM attachment)";
+/// The posts of the attachments' kind (`dev/seed/attachments.rs`) are beside the profile's
+/// messages; a delivery with files is one of them (a post shows no record).
+pub const NOT_WITH_FILES: &str = "(record_kind IS NOT NULL OR id NOT IN (SELECT owner_id FROM attachment))";
 
 /// How many messages the store holds.
 pub fn messages(b: &Sqlite) -> Result<i64, workriver_unit::Fault> {
@@ -54,7 +55,7 @@ pub fn met(b: &Sqlite, p: &Profile) -> anyhow::Result<()> {
         ("tasks", "SELECT COUNT(*) FROM task WHERE NOT (kind = 'gate' AND state <> 'waiting')".to_string(), p.tasks),
         ("findings", "SELECT COUNT(*) FROM finding".to_string(), p.findings),
         ("messages", format!("SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo' AND {NOT_A_RECEIPT} AND {NOT_AN_INPUT} AND {NOT_WITH_FILES}"), p.messages),
-        ("posts with files", "SELECT COUNT(DISTINCT message_id) FROM attachment".to_string(), p.file_posts),
+        ("posts with files", format!("SELECT COUNT(*) FROM message WHERE NOT {NOT_WITH_FILES}"), p.file_posts),
         // The agents ever started: a role's row never started (start 0) is not one.
         // The receipts' kind's workers, whose harness cannot be used, are beside the profile's.
         ("agents", "SELECT COUNT(*) FROM agent WHERE generation > 0 AND unusable_reason IS NULL".to_string(), p.agents),

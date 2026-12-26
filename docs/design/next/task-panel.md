@@ -305,6 +305,11 @@ these owners as well: `workriver file ID`, which has the machine fetch one file 
 read into the agent's own directory and prints the path. **PROPOSED for that step**; until then the
 words must say it, and the guides do ("an agent cannot open a file; say in words what it shows").
 
+**As built (step 7)**: the three owners `message`, `evidence` and `finding`; `note` comes with the
+additions (step 8), and so do `task note --attach` and `finding note`. Until a finding has an entry
+of its own (2.9) its file is given as `--finding-attach N=PATH`. Every file sent with evidence is
+the evidence's, so its JSON names none.
+
 ### 2.7 Where it differs from the present panel, and why
 
 | Present | Here | Why |
@@ -786,7 +791,7 @@ every value of the present enums has one.** Three states and no fourth:
 |---|---|---|
 | By the teamlead: the text, who | step 1 |  |
 | When | step 1 |  |
-| Pictures and files | step 7 |  |
+| Pictures and files | step 8 | with the additions; the storage and the read are step 7's |
 | By you ("You added to what it asks") | step 10 |  |
 | The agent at work on it is told | step 10 |  |
 | What was asked is never rewritten under an agent at work | step 10 |  |

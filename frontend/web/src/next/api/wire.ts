@@ -240,7 +240,12 @@ export type DecideIn = { decision: string, note?: string | null, };
 
 export type DelegateIn = { machine: string, lead?: ModelIn | null, brief?: string | null, };
 
-export type DeliverIn = { note: string, findings?: Array<FindingIn>, reviewed_sha?: string | null, };
+export type DeliverIn = { note: string, 
+/**
+ * The note's files, by their place among the files sent. Each file sent is named once,
+ * here or by a finding.
+ */
+files?: Array<number>, findings?: Array<FindingIn>, reviewed_sha?: string | null, };
 
 /**
  * A delivered input: its thing's id and its delivery's state.
@@ -293,7 +298,11 @@ under_review: boolean, revises: boolean, revised_in?: TaskId,
  */
 in_place_of?: TaskId, };
 
-export type Evidence = { id: EvidenceId, task: TaskId, by: string, command: string, result: string, outcome: Outcome | null, };
+export type Evidence = { id: EvidenceId, task: TaskId, by: string, command: string, result: string, outcome: Outcome | null, 
+/**
+ * Its files, in the task's own read; absent when it has none.
+ */
+files?: Array<Attachment>, };
 
 /**
  * On the wire, its text (wire.md 2 item 3).
@@ -336,7 +345,11 @@ name: string,
 /**
  * Every task it caused: in its review's own read.
  */
-leads_to?: Array<TaskId>, };
+leads_to?: Array<TaskId>, 
+/**
+ * Its files, in the task's own read; absent when it has none.
+ */
+files?: Array<Attachment>, };
 
 /**
  * The findings of the line's reviews and tests, by what was decided of them.
@@ -348,7 +361,11 @@ export type FindingCounts = { open: number, accepted: number, rejected: number, 
  */
 export type FindingId = string;
 
-export type FindingIn = { level: string, text: string, };
+export type FindingIn = { level: string, text: string, 
+/**
+ * Its files, by their place among the files sent.
+ */
+files?: Array<number>, };
 
 export type FindingLevel = "p1" | "p2" | "p3";
 
@@ -1083,7 +1100,11 @@ revises?: TaskId, cause: FindingId | null,
 /**
  * The finding that caused it, whole: in the task's own read, for a reader of its review.
  */
-cause_finding?: Finding, asked: Model | null, ran_model: string | null, delivery: string | null, result: GateResult | null, delivery_note: string | null, evidence: Array<Evidence>, findings: Array<Finding>, notes: Array<Note>, predecessor_dropped: boolean, 
+cause_finding?: Finding, asked: Model | null, ran_model: string | null, delivery: string | null, result: GateResult | null, delivery_note: string | null, 
+/**
+ * The files of its delivery, in the task's own read; absent when it has none.
+ */
+delivery_files?: Array<Attachment>, evidence: Array<Evidence>, findings: Array<Finding>, notes: Array<Note>, predecessor_dropped: boolean, 
 /**
  * A gate's answers, each with its receipt, when they are its part (R24).
  */

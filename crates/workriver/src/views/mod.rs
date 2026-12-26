@@ -20,14 +20,15 @@ use workriver_unit::{Backend, Fault, FaultKind};
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Instant, SystemTime};
 
-use workriver_chat::{Author, Channel, Message};
+use workriver_chat::{Author, Channel, Chat, Message};
 
+use crate::access::chat as access_chat;
 use crate::access::{Action, Caller, Error, Target, Who, Why, authorize};
 use crate::agents::looks::Looks;
 use crate::agents::{self, Agent, CloseOutcome, Harness};
 use crate::delivery::{self, Delivery};
-use crate::files::{self, Attachment};
-use crate::ids::{AgentId, ApprovalId, FindingId, IntentId, MachineId, MessageId, ProjectId, RepositoryId, TaskId, ThingId, TodoId};
+use crate::files::{self, Attachment, Owner};
+use crate::ids::{AgentId, ApprovalId, AttachmentId, FindingId, IntentId, MachineId, MessageId, ProjectId, RepositoryId, TaskId, ThingId, TodoId};
 use crate::inputs::{self, ApprovalView};
 use crate::merges::{self, MergeView};
 use crate::projects::{self, Machine, ProjectView, Repository, Todo};
@@ -436,6 +437,9 @@ pub struct TaskParts {
     /// Of each answer that was accepted, by the message that tells the teamlead: its files, and
     /// what became of it (section 9). In the task's own read.
     pub told: BTreeMap<MessageId, (Vec<Attachment>, Option<said::Said>)>,
+    /// The files of its delivery, its evidence, its findings and the finding that caused it, by
+    /// the record they belong to. In the task's own read: of the records given here alone.
+    pub files: BTreeMap<Owner, Vec<Attachment>>,
     /// What was designed and found before it, each with its delivery's files; none for a blind
     /// worker. In the task's own read.
     pub earlier: Vec<(work::Earlier, Vec<Attachment>)>,
@@ -446,7 +450,7 @@ pub struct TaskParts {
 pub fn task(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, id: &TaskId) -> Result<TaskParts, Error> {
     let detail = work::show_task(b, view, others, c, id)?;
     let answers = if detail.task.kind == work::Kind::Gate { part(inputs::gate_answers(b, view, c, id))? } else { None };
-    Ok(TaskParts { detail, answers, cause: None, led_to: None, told: BTreeMap::new(), earlier: Vec::new(), asks: None })
+    Ok(TaskParts { detail, answers, cause: None, led_to: None, told: BTreeMap::new(), files: BTreeMap::new(), earlier: Vec::new(), asks: None })
 }
 
 /// The task's own read (`tasks/{id}`): [`task`] with the finding that caused it, and the names
@@ -463,6 +467,12 @@ pub fn task_alone(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>
     let mut with = |all: Vec<work::Earlier>| all.into_iter().map(|e| { let of = e.delivery.as_ref().and_then(|m| files.remove(m)).unwrap_or_default(); (e, of) }).collect();
     parts.earlier = with(history.earlier);
     parts.asks = history.asks.map(with);
+    let d = &parts.detail;
+    let owners: Vec<Owner> = d.task.delivery.iter().cloned().map(Owner::Message)
+        .chain(d.evidence.iter().map(|e| Owner::Evidence(e.id.clone())))
+        .chain(d.findings.iter().chain(&parts.cause).map(|f| Owner::Finding(f.id.clone())))
+        .collect();
+    parts.files = files::of(b, view, &owners)?;
     let told: Vec<MessageId> = parts.answers.iter().flatten().filter_map(|a| a.receipt.as_ref().ok().cloned()).collect();
     if !told.is_empty() {
         let (mut files, mut said) = (files::of_messages(b, view, &told)?, deliveries(b, view, c, told.iter().map(|m| (m, false, false)))?);
@@ -478,6 +488,21 @@ pub fn task_alone(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>
         parts.led_to = Some(work::led_to(b, view, &parts.detail)?);
     }
     Ok((parts, names))
+}
+
+/// R16: the row of the file `id`, when the caller may read the record it belongs to, by that
+/// record's own read, which refuses as it does: a message through the caller's chat scope
+/// (R14), evidence and a finding as their task gives them (R7, R8).
+pub fn attachment(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite>, id: &AttachmentId) -> Result<Attachment, Error> {
+    let p = c.principal(view)?;
+    let a = files::row(b, view, id)?;
+    if let Owner::Message(m) = &a.owner {
+        let m = chat.full(view, &access_chat::scope(&p)?, m.clone())?;
+        authorize(&p, Action::ReadAttachment, &Target { message: Some(m.id.clone()), ..Target::place(&m.project, m.place.clone()) })?;
+    } else {
+        work::may_read_file_of(b, view, c, &a.owner)?;
+    }
+    Ok(a)
 }
 
 /// A list of messages with what is read for the list as a whole: the names of the ids in

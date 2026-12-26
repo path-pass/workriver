@@ -2,8 +2,14 @@
 use std::path::PathBuf;
 use serde::Deserialize;
 use serde_json::json;
-use super::{client, quoted};
+use super::{chat::{files, File}, client, quoted};
 use super::{client::Failure, records::*};
+
+const ATTACH_HELP: &str = "Attach a file: the user opens it on the page; an agent sees only its name, type and size, so say in words what it shows";
+
+fn numbered(s: &str) -> Result<(usize,PathBuf),&'static str> {
+    s.split_once('=').and_then(|(n,path)| Some((n.parse().ok()?,PathBuf::from(path)))).ok_or("write N=PATH")
+}
 
 #[derive(clap::Subcommand)]
 pub enum Command {
@@ -21,9 +27,13 @@ pub enum Command {
         #[arg(long)] reviewed: Option<String>,
         #[arg(long)] finding: Vec<String>,
         #[arg(long)] finding_file: Vec<PathBuf>,
+        #[arg(long,value_name="PATH",help=ATTACH_HELP)] attach: Vec<PathBuf>,
+        #[arg(long,value_name="N=PATH",value_parser=numbered,help="Attach a file to finding N: 1 is the first --finding, the --finding-file ones follow")]
+        finding_attach: Vec<(usize,PathBuf)>,
     },
     #[command(group(clap::ArgGroup::new("outcome").required(true).args(["passed","failed"])))]
-    Evidence { task: Id, #[arg(long)] command: String, #[arg(long)] result: String, #[arg(long)] passed: bool, #[arg(long)] failed: bool },
+    Evidence { task: Id, #[arg(long)] command: String, #[arg(long)] result: String, #[arg(long)] passed: bool, #[arg(long)] failed: bool,
+        #[arg(long,value_name="PATH",help=ATTACH_HELP)] attach: Vec<PathBuf> },
     #[command(group(clap::ArgGroup::new("body").required(true).args(["text","file"])))]
     Note { task: Id, #[command(flatten)] body: Text },
     #[command(group(clap::ArgGroup::new("body").required(true).args(["text","file"])))]
@@ -107,7 +117,7 @@ impl Command {
                 post(&format!("/api/tasks/{task}/start"),json!({}))?;
                 Ok(format!("task {task} doing"))
             }
-            Self::Deliver { task, body, reviewed, finding, finding_file } => {
+            Self::Deliver { task, body, reviewed, finding, finding_file, mut attach, finding_attach } => {
                 body.check_stdin(&finding_file)?;
                 let mut findings = Vec::new();
                 for raw in finding.into_iter().map(Ok).chain(finding_file.iter().map(|f| read(f))) {
@@ -118,15 +128,28 @@ impl Command {
                     }
                     findings.push(json!({"level":level.to_ascii_lowercase(),"text":text.trim_start()}));
                 }
-                let ids = post(&format!("/api/tasks/{task}/deliver"),
-                    json!({"note":body.read()?,"reviewed_sha":reviewed,"findings":findings}))?;
+                let mut request = json!({"note":body.read()?,"reviewed_sha":reviewed});
+                if !attach.is_empty() { request["files"] = json!((0..attach.len()).collect::<Vec<_>>()); }
+                // The files after the note's, each named by its finding.
+                for (n,path) in finding_attach {
+                    let count = findings.len();
+                    let finding = n.checked_sub(1).and_then(|n| findings.get_mut(n))
+                        .ok_or_else(|| (2,format!("--finding-attach {n}: this delivery has {count} findings, numbered from 1")))?;
+                    match finding["files"].as_array_mut() {
+                        Some(files) => files.push(json!(attach.len())),
+                        None => finding["files"] = json!([attach.len()]),
+                    }
+                    attach.push(path);
+                }
+                request["findings"] = json!(findings);
+                let ids = post_with(&format!("/api/tasks/{task}/deliver"),request,&attach)?;
                 let ids: Vec<_> = ids.as_array().ok_or_else(client::failed)?.iter().map(string).collect::<Result<_,_>>()?;
                 let mut line = format!("task {task} delivered");
                 if !ids.is_empty() { line += &format!("; findings {}",ids.join(" ")); }
                 Ok(line)
             }
-            Self::Evidence { task, command, result, passed, failed: _ } => {
-                let id = post(&format!("/api/tasks/{task}/evidence"),json!({"command":command,"result":result,"outcome":if passed {"passed"} else {"failed"}}))?;
+            Self::Evidence { task, command, result, passed, failed: _, attach } => {
+                let id = post_with(&format!("/api/tasks/{task}/evidence"),json!({"command":command,"result":result,"outcome":if passed {"passed"} else {"failed"}}),&attach)?;
                 Ok(format!("task {task} evidence {}",string(&id)?))
             }
             Self::Note { task, body } => {
@@ -151,18 +174,18 @@ struct Detail {
     text: String, thread_root: String, made_by: Option<String>, made_at: String,
     started_at: Option<String>, delivered_at: Option<String>, after: Vec<String>, predecessor_dropped: bool,
     cause: Option<String>, reviews: Option<String>, revises: Option<String>, reviewed_sha: Option<String>,
-    delivery: Option<String>, delivery_note: Option<String>, #[serde(default)] delivery_long: bool, result: Option<String>,
+    delivery: Option<String>, delivery_note: Option<String>, #[serde(default)] delivery_files: Vec<File>, #[serde(default)] delivery_long: bool, result: Option<String>,
     asked: Option<Model>, ran_model: Option<String>,
     evidence: Vec<Evidence>, findings: Vec<Finding>, notes: Vec<Note>, #[serde(default)] earlier: Vec<Earlier>, asks: Option<Vec<Earlier>>,
 }
 #[derive(Deserialize)]
 struct Model { harness: String, model: Option<String> }
 #[derive(Deserialize)]
-struct Evidence { id: String, by: String, command: String, result: String, outcome: Option<String> }
+struct Evidence { id: String, by: String, command: String, result: String, outcome: Option<String>, #[serde(default)] files: Vec<File> }
 #[derive(Deserialize)]
 struct Finding {
     id: String, level: String, state: String, text: String,
-    decided_note: Option<String>, fix_task: Option<String>,
+    decided_note: Option<String>, fix_task: Option<String>, #[serde(default)] files: Vec<File>,
 }
 #[derive(Deserialize)]
 struct Earlier {
@@ -224,12 +247,14 @@ impl Detail {
         if let Some(m) = self.delivery {
             out += &format!("\nDelivery: {m}");
             if let Some(note) = self.delivery_note { preview(&mut out,&note,self.delivery_long,Some(&format!("chat show {m}"))); }
+            files(&mut out,&self.delivery_files);
         }
         for e in self.evidence {
             out += &format!("\nEvidence: {} by {}",e.id,e.by);
             if let Some(o) = e.outcome { out += &format!(" {o}"); }
             budget.body(&mut out,&e.command);
             budget.body(&mut out,&e.result);
+            files(&mut out,&e.files);
         }
         for n in self.notes {
             out += &format!("\nNotes: {} by {}",n.id,n.by);
@@ -239,6 +264,7 @@ impl Detail {
             out += &format!("\nFindings: {} {} {}",f.id,f.level.to_uppercase(),f.state);
             if let Some(t) = f.fix_task { out += &format!(" fix task {t}"); }
             budget.body(&mut out,&f.text);
+            files(&mut out,&f.files);
             if let Some(note) = f.decided_note {
                 out += "\nDecision:";
                 budget.body(&mut out,&note);

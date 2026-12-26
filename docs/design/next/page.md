@@ -570,7 +570,9 @@ the present page's panel: the same order, words and marks, on what the new recor
   by its name; a press opens its review with that finding unfolded.
 - **Output**: the delivery note whole (a long one's message is read for the rest, its
   beginning shown until then and when that fails, with "try again"); each check run, ✓ or ✗ (with "Passed" or "Failed"
-  for a screen reader), its command and its result as they were given; one whose agent did not say has neither mark. A
+  for a screen reader), its command and its result as they were given; one whose agent did not say has neither mark; **their files** (pictures small,
+  others as chips) under the note, at the end of the check's line, in the unfolded finding and under a finding that caused the
+  task, and nowhere in the conversation. A
   delivered implement task with no check says "No tests run". A review's starts with **its
   findings**, then the note, then the checks; before there are any it says "Not started yet.",
   "Nothing yet." or "No problems found.". Tests' start with their note, then what they found. A gate's before its
@@ -1996,7 +1998,11 @@ until the user says the numbers): a message's files are read whole with it in ev
 so they are bounded where they come in (`http.too_many_files`, `http.name_too_long`). Each message
 in a page carries `attachments`, each `{id, name, mime, size}`, in the order posted.
 **A gate's answer with files** (`POST /api/tasks/{id}/answer`) is the same, its JSON in a part
-`answer`, with the post's budget and limits.
+`answer`, with the post's budget and limits. **So are a delivery and evidence with files**, in a
+part `deliver` or `evidence`: every file of evidence is its own; a delivery's JSON names each by
+its place from 0, in the note's `files` or in one finding's, exactly once
+(`http.files_named_once`); the limits are for the whole command. A task's own read gives them as
+`delivery_files` and as `files` on a check and a finding, absent when there are none.
 
 ### 14.3 Pushed and read
 

@@ -315,7 +315,7 @@ fn message_now(e: &Entry, called: &Called, m: &MessageId) -> Answer<Receipt<Mess
 /// A post's files as they came, each its name and its bytes, in the order sent.
 pub(super) type Sent = Vec<(String, Bytes)>;
 
-/// A body with files (page.md 14.2): a part `of` (`post`, or a gate's `answer`), the JSON it is
+/// A body with files (page.md 14.2): a part `of` (`answer::files_part`), the JSON it is
 /// without files, and a part `file` per file, named by its `filename`.
 async fn with_files<T: DeserializeOwned>(mut m: Multipart, of: &str) -> Result<(T, Sent), Refusal> {
     let bad = |e: MultipartError| Refusal::invalid("http.bad_body", format!("the post's parts cannot be read: {e}"));
@@ -344,10 +344,10 @@ fn multipart(headers: &axum::http::HeaderMap) -> bool {
         .is_some_and(|t| t.split(';').next().is_some_and(|m| m.trim().eq_ignore_ascii_case("multipart/form-data")))
 }
 
-pub(super) async fn filenames(request: Request) -> Result<Vec<String>, Refusal> {
+pub(super) async fn filenames(part: &str, request: Request) -> Result<Vec<String>, Refusal> {
     if !multipart(request.headers()) { return Ok(vec![]) }
     let m = Multipart::from_request(request, &()).await.map_err(|r| Refusal::invalid("http.bad_body", r.to_string()))?;
-    Ok(with_files::<PostIn>(m, "post").await?.1.into_iter().map(|(name,_)| name).collect())
+    Ok(with_files::<serde::de::IgnoredAny>(m, part).await?.1.into_iter().map(|(name,_)| name).collect())
 }
 
 /// A write that may carry files, as JSON or, with files, as [`with_files`] reads it.

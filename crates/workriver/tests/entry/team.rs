@@ -30,6 +30,41 @@ pub(super) fn made(line: &str, kind: &str) -> String {
     workriver::ids::canonical_id("record",id).unwrap().to_owned()
 }
 
+/// The files of a check, a delivery and a finding from the command line, through the machine:
+/// `task show` says each one's size, type and quoted name, and nothing of what is in it.
+#[test]
+fn task_files() {
+    let (fx,s,user) = served_up();
+    let port = machine_port(&fx,&s);
+    let lead = |args: &[&str], code| run(&mut agent(port,&fx.teamlead,args),code);
+    let i = fx.team.intent.as_str();
+    let t = made(&lead(&["task","add",i,"--kind","tests","--title","try it","--text","all of it"],0),"task ");
+    lead(&["task","start",&t],0);
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str| { let p = dir.path().join(name); std::fs::write(&p,format!("in {name}")).unwrap(); p.to_str().unwrap().to_owned() };
+    let (shot,log,odd) = (file("shot.png"),file("run.log"),file("it's odd.txt"));
+    lead(&["task","evidence",&t,"--command","npm test","--result","1 failed","--failed","--attach",&log],0);
+    let base = ["task","deliver",&t,"--text","tried","--finding","P1 it breaks","--finding","P2 it is slow"];
+    for bad in ["3=x","0=x","x","=x"] { assert!(!run(agent(port,&fx.teamlead,&base).args(["--finding-attach",bad]),2).is_empty(),"{bad}"); }
+    run(agent(port,&fx.teamlead,&base).args(["--attach",&shot,"--finding-attach",&format!("2={odd}"),"--finding-attach",&format!("2={log}")]),0);
+    let row = ok(get(s.port,&format!("/api/tasks/{t}"),&user))["task"].take();
+    let names = |v: &Value| v.as_array().map(|a| a.iter().map(|f| f["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>()).unwrap_or_default();
+    assert_eq!(names(&row["delivery_files"]),["shot.png"]);
+    assert_eq!([names(&row["findings"][0]["files"]),names(&row["findings"][1]["files"])],[vec![],vec!["it's odd.txt".to_owned(),"run.log".into()]]);
+    let show = lead(&["task","show",&t,"--full"],0);
+    for part in ["  | tried\nFiles:\n  11 bytes image/png \"shot.png\"\n","  | 1 failed\nFiles:\n  10 bytes text/plain \"run.log\"\n","  | it is slow\nFiles:\n  15 bytes text/plain \"it's odd.txt\"\n  10 bytes text/plain \"run.log\""] {
+        assert!(show.contains(part),"{part}\n--\n{show}");
+    }
+    assert!(!show.contains("in run.log"));
+    // Through the machine and its link too, a check's files have a post's budget, not 1 MiB.
+    let big = file("big.log");
+    std::fs::write(&big,vec![b'x';2 << 20]).unwrap();
+    let other = made(&lead(&["task","add",i,"--kind","tests","--title","again","--text","all of it"],0),"task ");
+    lead(&["task","start",&other],0);
+    lead(&["task","evidence",&other,"--command","npm test","--result","all","--passed","--attach",&big],0);
+    assert_eq!(ok(get(s.port,&format!("/api/tasks/{other}"),&user))["task"]["evidence"][0]["files"][0]["size"],2 << 20);
+}
+
 #[test]
 fn task_round_trip() {
     let (fx,s,user) = served_up();

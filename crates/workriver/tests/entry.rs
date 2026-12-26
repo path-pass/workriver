@@ -5249,6 +5249,100 @@ fn a_gates_answer_carries_a_note_and_files_the_teamlead_reads() {
     assert!(last.get("files").is_none() && last.get("said").is_none(), "{last}");
 }
 
+fn write_with_files(port: u16, token: &str, task: &TaskId, write: &str, json: &Value, files: &[(&str, &[u8])]) -> Answer {
+    send(port, &format!("/api/tasks/{task}/{write}"), token, &format!("multipart/form-data; boundary={BOUNDARY}"), &multipart_of(write, Some(json), files))
+}
+
+/// [`served_up`], with a task the worker has started.
+fn served_with_work() -> (Fx, Serve, String, TaskId) {
+    let mut task = None;
+    let fx = Fx::with(|w, team, (row, caller)| {
+        let t = w.task(team, Kind::Implement, None);
+        w.work().assign(&team.tl, &t, &row.id).unwrap();
+        w.work().start_task(caller, &t).unwrap();
+        task = Some(t);
+    });
+    let (fx, s, user) = serve_fx(fx);
+    (fx, s, user, task.unwrap())
+}
+
+/// T9 and T10 with files (T20): each file is of the record it was given with, in the order
+/// given, and R16 reads it by that record's own right: a worker of another intent has none by
+/// its id, a blind worker those of what it wrote itself. Who may not write leaves no byte.
+#[test]
+fn files_of_a_delivery_a_check_and_a_finding_are_read_by_whoever_reads_the_record() {
+    let (fx, s, user, task) = served_with_work();
+    let check = json!({"command": "npm test", "result": "1 failed", "outcome": "failed"});
+    let note = |files: &[usize]| json!({"note": "done", "files": files});
+    for (who, token) in [("another intent's worker", &fx.other_worker), ("another intent's teamlead", &fx.other_teamlead), ("a blind worker", &fx.blind), ("the user", &user)] {
+        assert_eq!(write_with_files(s.port, token, &task, "evidence", &check, &[("a.png", b"theirs")]).status, 403, "{who}");
+        assert_eq!(write_with_files(s.port, token, &task, "deliver", &note(&[0]), &[("a.png", b"theirs")]).status, 403, "{who}");
+    }
+    assert_eq!(files_on_disk(&fx), BTreeSet::new(), "no byte is stored of a caller who may not write");
+
+    let _ = ok(write_with_files(s.port, &fx.worker, &task, "evidence", &check, &[("shot.png", b"shot"), ("run.log", b"log")]));
+    let _ = ok(write_with_files(s.port, &fx.worker, &task, "deliver", &note(&[0]), &[("notes.md", b"# notes")]));
+    let _ = ok(write_with_files(s.port, &fx.teamlead, &fx.blind_task, "evidence", &check, &[("lead.log", b"the teamlead's")]));
+    let _ = ok(post(s.port, &format!("/api/tasks/{}/start", fx.blind_task), &fx.blind, &json!({})));
+    let _ = ok(write_with_files(s.port, &fx.blind, &fx.blind_task, "evidence", &check, &[("mine.log", b"the blind one's")]));
+    let found = json!({"note": "read", "reviewed_sha": sha("a1"), "findings": [{"level": "p1", "text": "it breaks", "files": [2, 0]}, {"level": "p2", "text": "it is slow"}, {"level": "p2", "text": "and odd", "files": [1]}]});
+    let _ = ok(write_with_files(s.port, &fx.blind, &fx.blind_task, "deliver", &found, &[("b.txt", b"bee"), ("c.txt", b"see"), ("a.png", b"ay")]));
+
+    let detail = |t: &TaskId, token: &str| ok(get(s.port, &format!("/api/tasks/{t}"), token))["task"].clone();
+    let files = |v: &Value| v.as_array().map(|a| a.iter().map(|f| (f["name"].as_str().unwrap().to_string(), f["id"].as_str().unwrap().to_string())).collect::<Vec<_>>()).unwrap_or_default();
+    let names = |v: &Value| files(v).into_iter().map(|f| f.0).collect::<Vec<_>>();
+    let (work, review) = (detail(&task, &user), detail(&fx.blind_task, &user));
+    assert_eq!((names(&work["evidence"][0]["files"]), names(&work["delivery_files"])), (vec!["shot.png".into(), "run.log".into()], vec!["notes.md".into()]));
+    assert_eq!(review["findings"].as_array().unwrap().iter().map(|f| names(&f["files"])).collect::<Vec<_>>(), [vec!["a.png", "b.txt"], vec![], vec!["c.txt"]]);
+    assert_eq!(names(&review["delivery_files"]), Vec::<String>::new());
+    let own = detail(&fx.blind_task, &fx.blind);
+    assert_eq!(own["evidence"].as_array().unwrap().iter().map(|e| names(&e["files"])).collect::<Vec<_>>(), [["mine.log"]], "R8: what it added itself");
+    assert_eq!(own["findings"], { let mut f = review["findings"].clone(); for x in f.as_array_mut().unwrap() { x["leads_to"].take(); x.as_object_mut().unwrap().remove("leads_to"); } f }, "its own findings, with their files");
+
+    let read = |v: &Value, token: &str| get(s.port, &format!("/api/attachments/{}", files(v)[0].1), token).status;
+    let (of_work, of_note, of_lead, of_blind, of_finding) = (&work["evidence"][0]["files"], &work["delivery_files"], &review["evidence"][0]["files"], &review["evidence"][1]["files"], &review["findings"][0]["files"]);
+    for (what, file, blind) in [("evidence", of_work, 403), ("a delivery", of_note, 403), ("evidence another added to its task", of_lead, 404), ("its own evidence", of_blind, 200), ("its own finding", of_finding, 200)] {
+        assert_eq!([&user, &fx.manager, &fx.teamlead, &fx.worker].map(|t| read(file, t)), [200; 4], "{what}");
+        assert_eq!([&fx.other_worker, &fx.other_teamlead].map(|t| read(file, t)), [403; 2], "{what}: another intent's");
+        assert_eq!(read(file, &fx.blind), blind, "{what}: the blind worker");
+    }
+    let shot = get(s.port, &format!("/api/attachments/{}", files(of_work)[0].1), &user);
+    assert_eq!((shot.body.as_str(), shot.header("content-type"), shot.header("content-security-policy")), ("shot", Some("image/png"), Some("sandbox")));
+}
+
+/// Each file sent is named once, by the note or by one finding; the limits are a post's, over
+/// the whole command; what is refused leaves no row.
+#[test]
+fn a_deliverys_files_are_each_named_once_and_have_a_posts_limits() {
+    use workriver::http::answer::{MOST_FILES, MOST_NAME};
+    let (fx, s, _, task) = served_with_work();
+    let two: &[(&str, &[u8])] = &[("a.txt", b"a"), ("b.txt", b"b")];
+    let deliver = |json: Value, files: &[(&str, &[u8])]| write_with_files(s.port, &fx.worker, &task, "deliver", &json, files);
+    for named in [json!([]), json!([0]), json!([0, 0]), json!([0, 1, 1]), json!([0, 2])] {
+        assert_eq!(deliver(json!({"note": "n", "files": named}), two).code(), "http.files_named_once", "{named}");
+    }
+    assert_eq!(deliver(json!({"note": "n", "files": [0, 1], "findings": [{"level": "p1", "text": "t", "files": [1]}]}), two).code(), "http.files_named_once");
+    let many: Vec<String> = (0..=MOST_FILES).map(|i| format!("f{i}.txt")).collect();
+    let many: Vec<(&str, &[u8])> = many.iter().map(|n| (n.as_str(), &b"x"[..])).collect();
+    let long = "n".repeat(MOST_NAME + 1);
+    for write in ["deliver", "evidence"] {
+        let json = if write == "deliver" { json!({"note": "n"}) } else { json!({"command": "c", "result": "r"}) };
+        assert_eq!(write_with_files(s.port, &fx.worker, &task, write, &json, &many).code(), "http.too_many_files", "{write}");
+        assert_eq!(write_with_files(s.port, &fx.worker, &task, write, &json, &[(&long, b"x")]).code(), "http.name_too_long", "{write}");
+    }
+    assert_eq!(files_on_disk(&fx), BTreeSet::new(), "nothing stored of a refused one");
+    // An implementation has no findings: refused in its unit, and no row is left.
+    assert_eq!(deliver(json!({"note": "n", "findings": [{"level": "p1", "text": "t", "files": [0]}]}), &[("a.txt", b"a")]).status, 422);
+    let rows = || store(&fx).query_row("SELECT count(*) FROM attachment", [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(rows(), 0);
+    // More than every other route's 1 MiB.
+    let big = vec![b'x'; 2 << 20];
+    let _ = ok(write_with_files(s.port, &fx.worker, &task, "evidence", &json!({"command": "c", "result": "r"}), &[("big.log", &big)]));
+    let _ = ok(deliver(json!({"note": "n", "files": [0]}), &[("big.log", &big)]));
+    // Beside the bytes of the refused one, which the next start removes (nothing names them).
+    assert_eq!((rows(), files_on_disk(&fx).len()), (2, 1 + 1), "two rows, one file");
+}
+
 /// A gate's answer has a post's budget and its limits on files, for a caller its token names.
 #[test]
 fn a_gates_answer_has_a_posts_budget_and_limits() {
@@ -5269,7 +5363,7 @@ fn a_gates_answer_has_a_posts_budget_and_limits() {
 /// The attachment rows of `message`, as the store holds them: id, name, mime, size, sha256.
 fn rows_of(fx: &Fx, message: &str) -> Vec<(String, String, String, i64, String)> {
     store(fx)
-        .prepare("SELECT id, name, mime, size, sha256 FROM attachment WHERE message_id = ?1 ORDER BY no")
+        .prepare("SELECT id, name, mime, size, sha256 FROM attachment WHERE owner_id = ?1 ORDER BY no")
         .unwrap()
         .query_map([message], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
         .unwrap()

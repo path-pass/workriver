@@ -1316,7 +1316,6 @@ fn has_shape(data: &Path, want: &Shape) {
     // And the attachments' posts (A5b), each with its files.
     let with_files = format!("SELECT COUNT(*) FROM message WHERE NOT ({})", workriver::store::seed::NOT_WITH_FILES);
     assert_eq!(n(&with_files), want.file_posts);
-    assert_eq!(n("SELECT COUNT(DISTINCT message_id) FROM attachment"), want.file_posts);
     assert_eq!(n("SELECT COUNT(*) FROM attachment WHERE size < 1024 OR size > 50 * 1024"), 0, "each file 1 to 50 KiB");
     assert_eq!(n("SELECT COUNT(*) FROM message"), want.messages + want.todos.2 + n(&receipts) + n(&inputs) + n(&with_files));
     assert_eq!(
@@ -1522,11 +1521,15 @@ fn the_demo_has_attachments_of_every_kind_the_page_shows() {
     let c = peek(&data);
     let rows = |sql: &str| -> Vec<String> { c.prepare(sql).unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect() };
     let n = |sql: &str| one::<i64>(&c, sql);
-    assert_eq!(n("SELECT COUNT(DISTINCT message_id) FROM attachment"), 24);
+    let posts = format!("SELECT id FROM message WHERE NOT {}", workriver::store::seed::NOT_WITH_FILES);
+    assert_eq!(rows(&posts).len(), 24);
+    // Beside the posts: a check's, a delivery's and a finding's, for the panel.
+    assert_eq!(rows("SELECT DISTINCT owner FROM attachment ORDER BY 1"), ["evidence", "finding", "message"]);
+    assert!(n("SELECT COUNT(*) FROM message WHERE record_kind = 'delivered' AND id IN (SELECT owner_id FROM attachment)") > 0);
     assert_eq!(rows("SELECT DISTINCT mime FROM attachment ORDER BY 1"), ["application/octet-stream", "image/svg+xml", "text/markdown", "text/plain"]);
-    assert!(n("SELECT COUNT(*) FROM (SELECT message_id FROM attachment GROUP BY message_id HAVING COUNT(*) = 2)") > 0, "a post with two files");
-    assert_eq!(rows("SELECT DISTINCT CASE WHEN intent_id IS NULL THEN 'project' ELSE 'intent' END FROM message WHERE id IN (SELECT message_id FROM attachment) ORDER BY 1"), ["intent", "project"]);
-    assert_eq!(n("SELECT COUNT(*) FROM delivery WHERE thing_id IN (SELECT message_id FROM attachment)"), 0);
+    assert!(n("SELECT COUNT(*) FROM (SELECT owner_id FROM attachment WHERE owner = 'message' GROUP BY owner_id HAVING COUNT(*) = 2)") > 0, "a post with two files");
+    assert_eq!(rows("SELECT DISTINCT CASE WHEN intent_id IS NULL THEN 'project' ELSE 'intent' END FROM message WHERE record_kind IS NULL AND id IN (SELECT owner_id FROM attachment) ORDER BY 1"), ["intent", "project"]);
+    assert_eq!(n(&format!("SELECT COUNT(*) FROM delivery WHERE thing_id IN ({posts})")), 0);
     assert_eq!(n("SELECT COUNT(*) FROM attachment WHERE size < 1024 OR size > 50 * 1024"), 0);
     let named: BTreeSet<String> = rows("SELECT DISTINCT sha256 FROM attachment").into_iter().collect();
     let dir = workriver::files::dir(&data);

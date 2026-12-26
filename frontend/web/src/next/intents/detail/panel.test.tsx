@@ -451,6 +451,24 @@ describe('its output', () => {
     expect(output().textContent).toMatch(/^OutputP11P1-1it breaksAccepted by the teamlead· Leads toi14#2 .*i14#3 .*P31P3-1it breaks.*The teamlead decidesthe notenpm test3 passed$/)
   })
 
+  const file = (name: string) => ({ id: name, name, mime: 'text/plain', size: 9 })
+  const found = { id: 'f1', task: ID(1), no: 1, name: 'P1-1', level: 'p1', text: 'it breaks', state: 'open', decided_note: null, fix_task: null, leads_to: [], files: [file('found.log')] }
+  const filesIn = (x: Element | null | undefined) => [...(x?.querySelectorAll('[data-file]') ?? [])].map(b => b.getAttribute('data-file'))
+  it("draws each record's files with it: under the note, on its check's row, in the unfolded finding", async () => {
+    const evidence = [{ id: 'e1', command: 'npm test', result: '3 passed', outcome: 'passed', files: [file('run.log')] }, { id: 'e2', command: 'npm run lint', result: 'clean', outcome: 'passed' }]
+    await draw(whole({ kind: 'review', state: 'delivered', delivery_note: 'the note', delivery_files: [file('notes.txt')], findings: [found], evidence } as unknown as Partial<TaskDetail>))
+    expect(filesIn(output())).toEqual(['notes.txt', 'run.log'])
+    expect([...output().querySelectorAll('.check')].map(filesIn)).toEqual([['run.log'], []])
+    await act(async () => output().querySelector<HTMLButtonElement>('.fchev')!.click())
+    expect(filesIn(output().querySelector('[data-finding]'))).toEqual(['found.log'])
+  })
+
+  it('draws the files of the finding that caused it, under that', async () => {
+    await draw(whole({ state: 'delivered', delivery_note: 'the note', delivery_files: [file('notes.txt')], cause: 'f1', cause_finding: { ...found, task: ID(3) } } as unknown as Partial<TaskDetail>))
+    expect(filesIn(output())).toEqual(['notes.txt'])
+    expect(filesIn(host.querySelector('[data-cause]'))).toEqual(['found.log'])
+  })
+
   it("of a review: with the intent's tasks not read, says so with a retry, and still names what a finding led to", async () => {
     const f = { id: 'f1', task: ID(1), no: 1, name: 'P1-1', level: 'p1', text: 'it breaks', state: 'accepted', decided_note: null, fix_task: ID(2), leads_to: [ID(2), ID(3)] }
     const answer = whole({ kind: 'review', state: 'delivered', findings: [f] } as unknown as Partial<TaskDetail>)

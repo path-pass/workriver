@@ -190,7 +190,7 @@ fn a_saved_post_uses_the_original_binary_at_the_post_limit() {
     let saved = log.recv().unwrap();
     assert_eq!(saved,"saved 1");
     let receipt = m.sidecars.record().unwrap().kept(&r.w.manager.id,1).unwrap().unwrap();
-    let (id,hash): (String,String) = r.w.n.raw().query_row("SELECT message_id,sha256 FROM attachment",[],
+    let (id,hash): (String,String) = r.w.n.raw().query_row("SELECT owner_id,sha256 FROM attachment",[],
         |row| Ok((row.get(0)?,row.get(1)?))).unwrap();
     assert_eq!(receipt["outcome"]["recorded"],id);
     assert!(std::fs::read(crate::files::dir(&r.w.n.data).join(hash)).unwrap()==bytes);
@@ -235,7 +235,7 @@ fn timeout_closes_the_socket_but_the_first_copy_commits_before_replay() {
     resume.send(()).unwrap();
     assert_eq!(rx.recv().unwrap(),"committed");
     assert_eq!(r.state(),(1,1,1));
-    let id: String = r.w.n.raw().query_row("SELECT message_id FROM attachment",[],|row| row.get(0)).unwrap();
+    let id: String = r.w.n.raw().query_row("SELECT owner_id FROM attachment",[],|row| row.get(0)).unwrap();
     again.reply(&r);
     assert_eq!(log.recv().unwrap(),"saved 1");
     let one = m.sidecars.record().unwrap().kept(&a.1.agent,1).unwrap().unwrap();

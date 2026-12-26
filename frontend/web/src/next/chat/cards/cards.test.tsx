@@ -155,6 +155,9 @@ describe("a task's events", () => {
     const evidence = [check('0', 'passed'), check('00', 'passed'), check('01', 'failed'), check('02', null), check('z', 'failed')]
     await draw({ ...m, record: { ...m.record!, task: { ...m.record!.task!, evidence } } })
     expect(text()).toContain('· 2 passed, 1 failedsee the result')
+    // Its files are its panel's.
+    await draw({ ...m, attachments: [{ id: 'f1', name: 'blank.png', mime: 'image/png', size: 1 }] })
+    expect(host.querySelector('[data-files]')).toBeNull()
     const review = of(f.threads.review, 'delivered')
     await draw(review)
     expect(text()).toContain('· a1b2c3d4· 1 finding: P1 1see the result')

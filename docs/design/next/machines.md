@@ -361,7 +361,7 @@ intent can be delegated to another machine.
 
 For M6 the connection has 30 seconds and sending the header has its
 own 10 seconds. The sender and receiver use the business path for the
-body budget. A post with its files has 32 MiB and 60 seconds, other
+body budget. A write that may carry files (a post, a delivery, evidence) has 32 MiB and 60 seconds, other
 writes 1 MiB and 10 seconds. Once the service has the complete request
 it finishes the work even if the socket closes. The sender waits up
 to 60 seconds without another byte, through the end of the stream.

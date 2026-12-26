@@ -57,10 +57,12 @@ pub(super) fn read(path: &Path) -> Result<String,Failure> {
     super::chat::read(path,BODY_MOST,too_large)
 }
 
-pub(super) fn post(path: &str, body: Value) -> Result<Value,Failure> {
+pub(super) fn post(path: &str, body: Value) -> Result<Value,Failure> { post_with(path,body,&[]) }
+
+pub(super) fn post_with(path: &str, body: Value, attach: &[PathBuf]) -> Result<Value,Failure> {
     let bytes = body.to_string();
     if bytes.len() > BODY_MOST { return Err(too_large()) }
-    Ok(request(path,Some(bytes.as_bytes()))?["recorded"].take())
+    Ok(super::chat::send(path,&bytes,attach)?["recorded"].take())
 }
 
 pub(super) fn string(value: &Value) -> Result<&str,Failure> {

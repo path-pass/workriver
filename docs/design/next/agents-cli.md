@@ -50,14 +50,18 @@ model and its text. This replaces `--note` and `--handoff-file` of
 | `task show TASK [--full]` | `GET /api/tasks/{id}` | R7; R8 |
 | `task list INTENT [--state todo\|doing\|waiting\|answered\|delivered\|dropped]` | `GET /api/intents/{id}/tasks` | R7; R8 |
 | `task start TASK` | `POST /api/tasks/{id}/start` | T8 |
-| `task deliver TASK TEXT [--finding 'P1 …']… [--finding-file PATH]… [--reviewed SHA]` | `POST /api/tasks/{id}/deliver` | T9 |
-| `task evidence TASK --command C --result R --passed\|--failed` | `POST /api/tasks/{id}/evidence` | T10 |
+| `task deliver TASK TEXT [--finding 'P1 …']… [--finding-file PATH]… [--reviewed SHA] [--attach PATH]… [--finding-attach N=PATH]…` | `POST /api/tasks/{id}/deliver` | T9; files T20 |
+| `task evidence TASK --command C --result R --passed\|--failed [--attach PATH]…` | `POST /api/tasks/{id}/evidence` | T10; files T20 |
 | `task note TASK TEXT` | `POST /api/tasks/{id}/notes` | T10 |
 
 - **`--to` is required**: `human`, `manager`, `teamlead`, `agent:ID`, or `nobody`. The
   argument parser refuses a post without it, so a post that prompts no one is never an
   accident (README 9.1 item 15 stays: `nobody` prompts no one).
 - `task evidence` needs one of `--passed` and `--failed`; the argument parser refuses it without.
+- `--finding-attach N=PATH` gives a file to finding N of the delivery: 1 is the first `--finding`,
+  the `--finding-file` ones follow. `task show` lists the files of the delivery, of each check and
+  of each finding by size, type and quoted name, as `chat show` a message's; an agent cannot open
+  one yet, and the options' help and the guide `task` say so.
 - A review requires `--reviewed` with the full commit id (40 or 64 lowercase hex
   digits). `tests` may name the commit they ran on with it; `task show` then says "Tests ran on
   commit", not "Reviewed commit". No other task takes it.
@@ -282,14 +286,14 @@ As built today (`workriver-sidecar/src/host/harness.rs`, `environment`), and L3 
   must be UTF-8, nonblank and at most 255 bytes, without a double quote,
   backslash, control character or Unicode line or paragraph separator.
   Spaces and repeated names are allowed.
-- With files the CLI sends one multipart body, a `post` part with the
-  usual JSON and up to 20 `file` parts with the original bytes.
+- With files the CLI sends one multipart body, a part with the usual JSON
+  (`post`, `deliver` or `evidence`) and up to 20 `file` parts with the original bytes.
   The boundary is 128 random bits; the content is not scanned for it.
   The 32 MiB limit includes the
   headers of the parts and the delimiters. A local error sends nothing.
   The machine keeps the names, media type and body together for replay.
   A decision releases the body. The data service stores bytes before
-  posting. A refusal gives no message or right to read the files.
+  the write (of a delivery and of evidence only once the caller may write them). A refusal gives no record or right to read the files.
 - For Codex the five values are set through the thread's shell environment policy
   ([sidecar.md](sidecar.md) 5.1). A shell start-up file that replaces `PATH` or one of
   the names wins over it, and that agent's first command fails: a stated limit until the

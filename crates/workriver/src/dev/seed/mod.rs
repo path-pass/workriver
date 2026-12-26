@@ -32,7 +32,8 @@
 //! harness installed (T6a): their own stream keeps that order from moving the run's rows.
 //! The receipts (`receipts` below) are the third, after the to-dos; the inputs (`inputs.rs`)
 //! the fourth, after the receipts; the attachments (`attachments.rs`) the fifth, after the
-//! inputs; the checks that failed (`failed_checks` in `inputs.rs`) the sixth, after those.
+//! inputs; the checks that failed (`failed_checks` in `inputs.rs`) the sixth, after those; the
+//! files of records (`record_files` in `attachments.rs`) the seventh.
 
 mod attachments;
 mod inputs;
@@ -370,6 +371,7 @@ fn generate(data: &Path, settings: crate::settings::Settings, p: Profile, seed: 
     g.inputs()?;
     g.attachments()?;
     g.failed_checks()?;
+    g.record_files()?;
     crate::store::seed::met(g.page().b, &g.p)?;
     let counted = crate::store::seed::count(g.page().b)?;
     Ok((g.p, g.launches, g.output_rows, counted, g.spent))

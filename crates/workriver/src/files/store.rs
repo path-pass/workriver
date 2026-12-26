@@ -5,19 +5,38 @@
 
 use workriver_unit::{Backend, Fault};
 
-use crate::ids::{AttachmentId, MessageId};
+use crate::ids::{AttachmentId, EvidenceId, FindingId, MessageId};
 
 /// The witness of a call from inside `files`.
 #[derive(Clone, Copy)]
 pub struct Own(pub(in crate::files) ());
 
-/// A file posted with a message (data.md 6.1): its row. Its bytes are the file named by its
+/// The record a file belongs to: whoever may read it may read the file (permissions.md R16).
+/// A delivery's files are its message's, as a gate's answer's are.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Owner {
+    Message(MessageId),
+    Evidence(EvidenceId),
+    Finding(FindingId),
+}
+
+impl Owner {
+    pub fn id(&self) -> &str {
+        match self {
+            Owner::Message(id) => id.as_str(),
+            Owner::Evidence(id) => id.as_str(),
+            Owner::Finding(id) => id.as_str(),
+        }
+    }
+}
+
+/// A file of a record (data.md 6.1): its row. Its bytes are the file named by its
 /// hash in the attachments' directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attachment {
     pub id: AttachmentId,
-    pub message: MessageId,
-    /// Its place among its message's files, from 0: the order they were posted in.
+    pub owner: Owner,
+    /// Its place among its owner's files, from 0: the order they were given in.
     pub no: u32,
     /// The SHA-256 of its bytes, as 64 lower-case hex digits.
     pub sha256: String,
@@ -32,8 +51,8 @@ pub trait Port: Backend {
     fn insert(&self, own: Own, unit: &mut Self::Unit<'_>, a: &Attachment) -> Result<(), Fault>;
     /// The row `id`.
     fn attachment(&self, own: Own, view: &Self::View<'_>, id: &AttachmentId) -> Result<Option<Attachment>, Fault>;
-    /// The rows of `messages`, in one read: by message, each message's in the order posted.
-    fn of_messages(&self, own: Own, view: &Self::View<'_>, messages: &[MessageId]) -> Result<Vec<Attachment>, Fault>;
+    /// The rows of `owners`, in one read: by owner, each owner's in the order given.
+    fn of(&self, own: Own, view: &Self::View<'_>, owners: &[Owner]) -> Result<Vec<Attachment>, Fault>;
     /// Whether a row names the bytes of hash `sha256`.
     fn named(&self, own: Own, view: &Self::View<'_>, sha256: &str) -> Result<bool, Fault>;
 }
