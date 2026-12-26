@@ -510,6 +510,8 @@ test('the_view_moves_only_by_the_reader_while_a_page_comes_above', async ({ page
     const frame = () => new Promise(ok => requestAnimationFrame(ok))
     const v = s.getBoundingClientRect()
     const kept = [...s.querySelectorAll<HTMLElement>('[data-message]')].find(x => x.getBoundingClientRect().bottom > v.top + v.height / 2)!.dataset.message!
+    const at = () => s.querySelector(`[data-message="${kept}"]`)?.getBoundingClientRect().top ?? null
+    const from = at()!
     let moved = 0
     for (let f = 0; f < 120; f++) {
       if (f < 60) {
@@ -519,7 +521,8 @@ test('the_view_moves_only_by_the_reader_while_a_page_comes_above', async ({ page
       }
       await frame()
     }
-    return { added: Number(list.dataset.count) - held, kept, moved }
+    const to = at()
+    return { added: Number(list.dataset.count) - held, off: to === null ? null : Math.abs(to - from - moved), half: v.height / 2 }
   })
   await page.waitForTimeout(200)
   release()
@@ -527,11 +530,12 @@ test('the_view_moves_only_by_the_reader_while_a_page_comes_above', async ({ page
   const r = await moving
   await page.mouse.up()
   expect(r.added, 'the older page came while the view moved').toBe(50)
-  // The reader's own move taken back: the row noted is in view again, so the page put above
-  // took it nowhere.
-  await scroller.evaluate((s, moved) => (s.scrollTop += moved), r.moved)
-  await settled(page)
-  await expect(page.locator(`[data-message="${r.kept}"]`)).toBeInViewport()
+  // The row noted went as far as the reader moved the view, so the page put above took it nowhere.
+  // This step used to take the reader's whole move back at once and look for the row in view. Such
+  // a move can also drop the page above, and the view then jumps in WebKit: a known fault of WebKit
+  // when a far page is dropped, left by the user's decision; the drop has its own test below.
+  expect(r.off, 'the row is still drawn').not.toBeNull()
+  expect(r.off!, 'how far the page put above moved the row').toBeLessThan(r.half)
 })
 
 /**

@@ -3,6 +3,9 @@ import type en from './en'
 
 const ja: OneForm<typeof en> = {
   add: 'マシン',
+  list: 'マシン',
+  state: '接続と拒否の全文',
+  more: '+{{count}}',
   addTitle: 'マシンを追加',
   addSubmit: '追加',
   name: '名前',
@@ -31,6 +34,7 @@ const ja: OneForm<typeof en> = {
   removeHarness: 'ハーネスを外す',
   removeHarnessTitle: '{{machine}} から {{harness}} を外しますか？',
   removeHarnessAsk: 'プログラムはアンインストールされず、使用中の agent は動作を続けます。次回の起動には再追加が必要です。',
+  harnessGone: 'このハーネスはすでに外されています。何も送信されません。',
   programTitle: '{{name}} にハーネスを追加',
   programHint: '選択したプログラムをこのマシンで --version を付けて実行します。信頼できるパスだけを入力してください。',
   claude: 'Claude Code',
@@ -73,6 +77,7 @@ const ja: OneForm<typeof en> = {
   processes: 'プロセス',
   pick: 'プロセス {{pid}} を選ぶ',
   pickAll: 'すべて選ぶ',
+  gone: 'なくなりました',
   endPicked_other: 'この {{count}} 件を終了',
   endTitle: 'このマシンのプロセスを終了',
   agentsProcesses: 'agent のプロセス',

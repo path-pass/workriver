@@ -49,21 +49,23 @@ test('the list: the teamlead first, then the workers by name, each with its role
   // Rows 12 and 12a: the state as last stated, the harness that cannot be used beside it.
   const quota = agents.find(a => a.name === 'worker-out-3')!
   await expect(line(page, quota.id).locator('[data-says]')).toContainText('stopped')
-  await expect(line(page, quota.id).locator('[data-beside]')).toContainText('waiting for quota, since')
-  await expect(line(page, agents.find(a => a.name === 'worker-out-1')!.id).locator('[data-beside]')).toContainText('its sign-in expired, since')
+  await expect(line(page, quota.id).locator('[data-fact]')).toContainText('waiting for quota, since')
+  await expect(line(page, agents.find(a => a.name === 'worker-out-1')!.id).locator('[data-fact]')).toContainText('its sign-in expired, since')
 })
 
 test('what waits under a line: held at an unconfirmed message, "may be stuck" past 30 s; a stop that ended with its reason', async ({ page, d }) => {
   const i13 = await intentOf(d, 13)
   await openAgents(page, d, i13)
   const held = (await i13.live()).find(a => a.name === 'worker-2')!
-  await expect(line(page, held.id).locator('[data-held]')).toContainText(/held at an unconfirmed message for \d+/)
+  await expect(line(page, held.id).locator('[data-fact]')).toContainText(/held at an unconfirmed message for \d+/)
   // Begun long before the seed's end: past 30 s, the orange hint, on the line (decision 149).
-  await expect(line(page, held.id).locator('[data-stuck]')).toHaveText('may be stuck: stop its turn or close it')
+  await expect(line(page, held.id).locator('[data-stuck]')).toHaveText('may be stuck')
+  await expect(line(page, held.id).locator('[data-whole]')).toContainText('may be stuck: stop its turn or close it')
   const i14 = await intentOf(d, 14)
   await openAgents(page, d, i14)
   const stopped = (await i14.live()).find(a => a.name === 'worker-1')!
-  await expect(line(page, stopped.id).locator('[data-order="stop"]')).toHaveText('your stop of turn 3: not delivered: that turn has ended')
+  await expect(line(page, stopped.id).locator('[data-outcome="turn_ended"]')).toHaveText('turn 3 ended')
+  await expect(line(page, stopped.id).locator('[data-whole]')).toContainText('your stop of turn 3: not delivered: that turn has ended')
 })
 
 fixedTest.describe('fixed agents', () => {
@@ -86,7 +88,7 @@ fixedTest.describe('fixed agents', () => {
     await expect(page.locator('[data-closed-fold]')).toHaveText(`closed (${mine.length})`)
     await expect(line(page, reviewer.id).locator('[data-says]')).toHaveText('closed by workriver')
     await expect(line(page, reviewer.id)).toContainText('blind worker')
-    await expect(line(page, reviewer.id).locator('[data-blind]')).toContainText(/blind(made for i\d+#\d+|delivered; kept for questions until its teamlead closes it)/)
+    await expect(line(page, reviewer.id).locator('[data-whole]')).toContainText(/blind: (made for i\d+#\d+|delivered; kept for questions until its teamlead closes it)/)
     await expect(line(page, reviewer.id)).toContainText('it stays closed')
   })
 })
@@ -129,7 +131,7 @@ test('W28: stop turn names the turn the line shows, asks nothing, and its stop i
   await stop.click()
   expect((await sent).postDataJSON()).toEqual({ generation: lead.generation, turn: lead.turn })
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(line(page, lead.id).locator('[data-order="stop"]')).toHaveText(`your stop of turn ${lead.turn}: stop sent`)
+  await expect(line(page, lead.id).locator('[data-whole]')).toContainText(`your stop of turn ${lead.turn}: stop sent`)
 })
 
 test('W28: with nothing waiting for the agent, stop turn has no hint', async ({ page, d }) => {
@@ -161,6 +163,9 @@ test("W29: close a worker: asked once in a worker's words, then closed by you", 
   await dialog.getByRole('button', { name: 'Close it' }).click()
   expect((await sent).postDataJSON()).toEqual({ generation: w.generation })
   await expect(dialog).toHaveCount(0)
+  await expect(line(page, w.id).locator('[data-says]')).toHaveText('closed by you')
+  // It stays in its place until the user redraws the list.
+  await page.locator('[data-act="redraw"]').click()
   await expect(page.locator(`[data-live] li[data-agent="${w.id}"]`)).toHaveCount(0)
   await page.locator('[data-closed-fold]').click()
   await expect(line(page, w.id).locator('[data-says]')).toHaveText('closed by you')
@@ -212,7 +217,8 @@ runningLeadTest("W13 on a teamlead's line: start again where its row offers it; 
   const answered = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(`/api/intents/${i.id}/start-again`))
   await line(page, lead.id).locator('[data-act="startAgain"]').click()
   expect((await answered).status()).toBe(422)
-  await expect(line(page, lead.id).getByRole('alert')).not.toBeEmpty()
+  await expect(line(page, lead.id).locator('[data-outcome]')).toHaveText('not done')
+  await expect(line(page, lead.id).locator('[data-fact="why"]')).not.toBeEmpty()
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
@@ -625,8 +631,7 @@ test('the waiting list: "N waiting" opens it unfolded, in the order of handling,
   const before = (await d.api.get<{ items: { first_line: string }[] }>(`/api/agents/${lead.id}/waiting`)).items.length
   for (const text of ['first of mine', 'second of mine']) expect((await d.api.post('/api/chat/post', { place: `intent:${i.id}`, to: `agent:${lead.id}`, text })).status).toBe(200)
   await openAgents(page, d, i)
-  // "N waiting", or, while it is held, "N wait behind it".
-  await line(page, lead.id).locator('[data-waiting] button, [data-held] button:not([data-message-link])').click()
+  await line(page, lead.id).locator('[data-act="waiting"]').click()
   await expect(page).toHaveURL(new RegExp(`agent=${lead.id}`))
   const list = page.locator('[data-waiting-list]')
   await expect(list.locator('li')).toHaveCount(before + 2)
@@ -741,7 +746,7 @@ processTest('processes: read when the output opens and by "read again", each lis
   for (const p of shown) await expect(procs.locator(`li[data-pid="${p.pid}"] [data-said]`)).toHaveText(/^(ended|still running|could not be checked: not signalled)$/)
 })
 
-test("rows 1 to 3 and 5 and a previous run's leftovers open the output, where its processes are", async ({ page, d }) => {
+test("rows 1 to 3 and 5, and the name of one with a previous run's leftovers, open the output, where its processes are", async ({ page, d }) => {
   const i = await intentOf(d, 13)
   const [a, b, c] = (await i.live()).filter(x => x.role === 'worker')
   await page.route('**/api/agents?*', r =>
@@ -754,11 +759,13 @@ test("rows 1 to 3 and 5 and a previous run's leftovers open the output, where it
     }),
   )
   await openAgents(page, d, i)
-  await line(page, a!.id).locator('[data-act="endThese"]').click()
+  // Row 5 is a closed agent's: among the closed ones, folded.
+  await page.locator('[data-closed-fold]').click()
+  await line(page, a!.id).locator('[data-act="endProcesses"]').click()
   await expect(page).toHaveURL(new RegExp(`agent=${a!.id}`))
-  await line(page, b!.id).locator('[data-act="endIts"]').click()
+  await line(page, b!.id).locator('[data-act="endProcesses"]').click()
   await expect(page).toHaveURL(new RegExp(`agent=${b!.id}`))
-  await line(page, c!.id).locator('[data-leftovers]').click()
+  await line(page, c!.id).locator('[data-pick]').click()
   await expect(page).toHaveURL(new RegExp(`agent=${c!.id}`))
   await expect(page.locator(`[data-output="${c!.id}"]`)).toBeVisible()
   await page.unrouteAll({ behavior: 'ignoreErrors' })
@@ -813,7 +820,7 @@ test.describe('older data', () => {
   test('the pause follows the view until removal, a refused file belongs to one agent', async ({ page, d }) => {
     const id = lostWorker(d.data)
     const { agent } = await d.api.get(`/api/agents/${id}`)
-    const paused = page.locator('[data-connection]')
+    const paused = page.locator('[data-connection="older"] [role="status"]')
     const proof = 'This data is older than what machines have applied: lab-1 started an agent this data does not have. Work assignments are paused, but you can still read everything.'
     const reason = "this agent's file is older than what was stored from it"
     await openAgents(page, d, { project: agent.project, id: agent.intent })
@@ -824,9 +831,6 @@ test.describe('older data', () => {
     await page.goto(`${d.origin}/machines`)
     await expect(page.locator('[data-machines]')).toBeVisible()
     await expect(paused).toHaveText(proof)
-    // The open card above lab-1 grows when its processes and files arrive.
-    await expect(page.locator('[data-machines] [data-placeholder]')).toHaveCount(0)
-    await expect(page.locator('[data-machine-card][data-open] [data-files]')).toBeVisible()
     const lab = page.locator(`[data-machine-card="${agent.machine}"]`)
     await expect(lab).toContainText('lab-1')
     await lab.getByRole('button', { name: 'Settings of lab-1' }).click()

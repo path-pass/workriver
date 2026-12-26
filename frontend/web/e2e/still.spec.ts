@@ -1,0 +1,615 @@
+// The rule (page.md 10): nothing the user can press changes its place unless the user acts, and
+// what is pressed is what is done. For every place that keeps it: the boxes of its controls
+// before and after a change of data, without any input; and a control pressed while the data
+// under it changes, each kind of outcome judged by its own sign, since a refusal by the page and
+// a click that was lost both send nothing. A new place is a new row of a table here.
+import type { Locator, Page } from '@playwright/test'
+import { enter, expect, fixedTest as test, rewrite, settled } from './fixtures'
+import { aim, moved, places } from './still'
+import { harness, machinesScene, process, refusal, type Card } from './still-machines'
+import { agentsScene, held, idle, order, waiting, working, type Row } from './still-agents'
+
+const LANGS = ['en', 'zh-CN', 'ja'] as const
+const speak = (page: Page, lang: string) => page.addInitScript(l => localStorage.setItem('workriver.lang', l), lang)
+/** The page's width, and how its work is brought up there: narrow, the conversation is shown first. */
+const WIDTHS = [[1440, async () => {}], [700, (page: Page) => page.locator('[data-width="narrow"] > nav button').nth(1).click()]] as const
+const long = 'the worktree /srv/code/harbor.worktrees/sync-offline could not be made: the branch is checked out in another worktree'
+
+/** One change of data that touches everything a line says, and which agents there are. */
+const BEFORE: Row[] = [
+  { name: 'a-lead', role: 'teamlead', ...idle, ...waiting(6) },
+  { name: 'b-works', ...working(7) },
+  { name: 'c-blocked', state: 'blocked', turn: 7, situation: { row: 'blocked' } },
+  { name: 'd-stopped', state: 'stopped', situation: { row: 'stopped' }, start_error: long, stopped_on: 'desk-mini' },
+  { name: 'e-closing', state: 'closed', situation: { row: 'close_harness_runs' } },
+  { name: 'f-idle', ...idle },
+  { name: 'g-again', role: 'teamlead', state: 'stopped', start_again: true, situation: { row: 'stopped' } },
+  { name: 'h-works', ...working(7) },
+].map(r => (r.name === 'e-closing' ? { ...r, state: 'lost' } : r) as Row)
+const AFTER: Row[] = [
+  { name: 'a-lead', role: 'teamlead', ...working(128), ...held('m1', 360_000, 12), orders: [order('stop', 'not_delivered_ended', { turn: 127, reason: 'turn_ended' })] },
+  { name: 'b-works', ...idle },
+  { name: 'bb-new', ...working(1) },
+  { name: 'c-blocked', state: 'blocked', turn: 7, situation: { row: 'blocked' }, ...waiting(1), orders: [order('stop', 'did_not_take_effect', { turn: 6, reason: 'refused' })] },
+  { name: 'd-stopped', state: 'stopped', situation: { row: 'stopped' }, start_error: long, stopped_on: 'desk-mini', cut_off_ms: Date.UTC(2026, 0, 1) },
+  { name: 'e-closing', state: 'lost', situation: { row: 'close_harness_runs' }, leftovers: 2 },
+  { name: 'f-idle', ...idle, unusable_reason: 'quota', unusable_since_ms: Date.UTC(2026, 0, 1), file_refusal: 'older' },
+  { name: 'g-again', role: 'teamlead', state: 'starting', generation: 2, situation: { row: 'starting' } },
+]
+
+for (const lang of LANGS)
+  for (const [width, toWork] of WIDTHS)
+    test(`the agents list keeps every control in its place, every line one height (${lang}, ${width} px)`, async ({ page, d }) => {
+      await speak(page, lang)
+      await page.setViewportSize({ width, height: 1000 })
+      const s = await agentsScene(page, d)
+      await s.open(BEFORE, toWork)
+      const before = await places(s.list)
+      const height = (l: Locator) => l.evaluateAll(ls => [...new Set(ls.map(e => e.getBoundingClientRect().height))])
+      await expect.poll(() => height(s.list.locator('li'))).toHaveLength(1)
+      await s.draw(AFTER)
+      await expect.poll(() => moved(s.list, before)).toEqual([])
+      await expect.poll(() => height(s.list.locator('li'))).toHaveLength(1)
+      // The short words of a line are whole, side by side with the count of what waits.
+      const cut = () => s.list.locator('[data-outcome], [data-stuck], [data-act="waiting"]').evaluateAll(es => es.filter(e => e.scrollWidth > e.clientWidth || e.parentElement!.scrollWidth > e.parentElement!.clientWidth + 1).map(e => e.textContent))
+      await expect(s.line('a-lead').locator('[data-outcome="turn_ended"]')).toBeVisible()
+      await expect(s.line('a-lead').locator('[data-stuck]')).toBeVisible()
+      await expect.poll(cut).toEqual([])
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+    })
+
+test('the test of the rule turns red on a control replaced in its box, and on a list the product scrolls by some pixels', async ({ page, d }) => {
+  const s = await agentsScene(page, d)
+  await page.setViewportSize({ width: 1440, height: 500 })
+  await s.open(BEFORE)
+  const before = await places(s.list)
+  await expect.poll(() => moved(s.list, before)).toEqual([])
+  await s.act('b-works', 'close').evaluate(e => e.replaceWith(e.cloneNode(true)))
+  await expect.poll(() => moved(s.list, before)).toEqual([expect.stringContaining('stands where')])
+  await s.open(BEFORE)
+  const again = await places(s.list)
+  await s.list.evaluate(e => { e.scrollTop = 7 })
+  await expect.poll(() => moved(s.list, again)).toContainEqual(expect.stringContaining('was scrolled from 0 to 7'))
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+// ---- A press while the data changes ------------------------------------------------------------
+
+type Scene = Awaited<ReturnType<typeof agentsScene>>
+interface Did { page: Page; s: Scene }
+/** A control of a line: the line as it offers it, another start or turn that offers it too, and one that does not. */
+interface Place {
+  control: (s: Scene) => Locator
+  offers: Partial<Row>
+  another: Partial<Row>
+  not: Partial<Row>
+  /** That the act was done once, on the line as `on` says it. */
+  did: (x: Did, on: 'offers' | 'another') => Promise<void>
+  /** When the line changed to `not` during the press: `did` on what was pressed, unless said here. */
+  stale?: (x: Did) => Promise<void>
+}
+const ME = 'b-me'
+const act = (name: string) => (s: Scene) => s.act(ME, name)
+const opened = async ({ page, s }: Did) => {
+  await expect(page).toHaveURL(new RegExp(`agent=${s.id(ME)}`))
+  await expect(page.locator(`[data-output="${s.id(ME)}"]`)).toBeVisible()
+  // once: opening an output writes nothing.
+  expect(s.posts).toEqual([])
+}
+const said = async ({ page, s }: Did, outcome: string) => {
+  await expect(s.line(ME).locator(`[data-outcome="${outcome}"]`)).toBeVisible()
+  await expect(page.locator('[data-announce]')).toContainText(ME)
+}
+const START = { offers: 1, another: 2 } as const
+
+const PLACES: Record<string, Place> = {
+  'stop turn': {
+    control: act('stop'), offers: { ...working(7) }, another: { ...working(8) }, not: { ...idle, turn: 8 },
+    did: async (x, on) => {
+      await expect.poll(() => x.s.posts).toEqual([{ url: `/api/agents/${x.s.id(ME)}/stop`, body: { generation: 1, turn: on === 'offers' ? 7 : 8 } }])
+      // The service does not know the made-up agent: its refusal is said on the line.
+      await said(x, 'not_done')
+    },
+  },
+  close: {
+    control: act('close'), offers: { ...idle }, another: { ...idle, generation: 2 }, not: { state: 'closed', generation: 2, situation: { row: 'closed', by: { kind: 'user' } } },
+    did: async ({ page, s }, on) => {
+      const dialog = page.getByRole('dialog', { name: `Close ${ME}` })
+      await expect(dialog).toBeVisible()
+      // once: nothing is sent before it is confirmed.
+      expect(s.posts).toEqual([])
+      // It names the start it was opened on, also when the line has another by now.
+      const start = dialog.locator('[data-start]')
+      await expect(start).toHaveText(`start ${START[on]}`)
+      await s.draw([quiet, { name: ME, role: 'teamlead', ...idle, generation: 9 }])
+      await expect(s.line(ME).locator('[data-start]').first()).toHaveText('start 9')
+      await expect(start).toHaveText(`start ${START[on]}`)
+      await dialog.getByRole('button', { name: 'Close it' }).click()
+      await expect.poll(() => s.posts).toEqual([{ url: `/api/agents/${s.id(ME)}/close`, body: { generation: START[on] } }])
+      await expect(dialog.getByRole('alert')).toBeVisible()
+    },
+  },
+  'start again': {
+    control: act('startAgain'), offers: { state: 'stopped', start_again: true, situation: { row: 'stopped' } }, another: { state: 'stopped', start_again: true, generation: 2, situation: { row: 'stopped' } }, not: { ...idle, generation: 2 },
+    did: async x => {
+      await expect.poll(() => x.s.posts.map(p => p.url)).toEqual([expect.stringMatching(/^\/api\/intents\/[^/]+\/start-again$/)])
+      await said(x, 'not_done')
+    },
+    // The page knows of the newer start: it sends nothing, and says why.
+    stale: async x => {
+      await said(x, 'not_done')
+      await expect(x.s.line(ME).locator('[data-fact]')).toHaveText(/^nothing was sent/)
+      // once: the line has said that nothing was sent.
+      expect(x.s.posts).toEqual([])
+    },
+  },
+  'end processes': {
+    control: act('endProcesses'), offers: { state: 'lost', situation: { row: 'close_harness_runs' } }, another: { state: 'lost', generation: 2, situation: { row: 'close_unanswered' } }, not: { state: 'closed', situation: { row: 'closed', by: { kind: 'user' } } },
+    did: opened,
+  },
+  'N waiting': {
+    control: act('waiting'), offers: { ...working(7), ...waiting(3) }, another: { ...working(7), ...waiting(12) }, not: { ...idle, ...waiting(0) },
+    did: async x => {
+      await opened(x)
+      await expect(x.page.locator('[data-waiting-list] [aria-expanded="true"]')).toBeVisible()
+    },
+  },
+}
+
+/** The line, under one that changes its height today with every state, over one more. */
+const lead = (more: Partial<Row>): Row => ({ name: 'a-lead', role: 'teamlead', ...more })
+const quiet = lead({ ...idle })
+const loud = lead({ ...working(9), ...held('m1', 360_000, 12), orders: [order('stop', 'did_not_take_effect', { turn: 8, reason: 'refused' })] })
+
+for (const [name, p] of Object.entries(PLACES))
+  test(`${name}, pressed while the data changes: done once, on what was pressed, or not at all`, async ({ page, d }) => {
+    test.slow()
+    const s = await agentsScene(page, d)
+    // What a start would do is the service's; here only what is asked.
+    await page.route('**/start-again', r => r.fulfill({ status: 422, json: { kind: 'refused', code: 'made.up', params: {}, message: 'made up' } }))
+    const me = (more: Partial<Row>): Row => ({ name: ME, role: 'teamlead', ...more })
+    const x = { page, s }
+    const control = p.control(s)
+    const fresh = async (first: Partial<Row> = p.offers) => {
+      s.posts.length = 0
+      await s.open([quiet, me(first)])
+      await expect(control).toBeVisible()
+    }
+    /** Nothing came of it: nor by the time the page has read and drawn another change. */
+    const nothing = async () => {
+      await s.draw([quiet, me(p.not)])
+      await expect(page.getByRole('dialog')).toHaveCount(0)
+      await expect(page).not.toHaveURL(/agent=/)
+      await expect(s.line(ME).locator('[data-outcome]')).toHaveCount(0)
+      // once: read after the page drew a later change.
+      expect(s.posts).toEqual([])
+    }
+
+    await test.step('after the aim: the press takes what the line shows by then', async () => {
+      await fresh()
+      await aim(page, control)
+      await s.draw([loud, me(p.another)])
+      await page.mouse.down()
+      await page.mouse.up()
+      await p.did(x, 'another')
+    })
+    await test.step('after the aim, no longer offered: its place is empty', async () => {
+      await fresh()
+      await aim(page, control)
+      await s.draw([loud, me(p.not)])
+      await expect(control).toHaveCount(0)
+      await page.mouse.down()
+      await page.mouse.up()
+      await nothing()
+    })
+    for (const by of ['mouse', 'Space'] as const)
+      await test.step(`during the press (${by}), no longer offered: the release does it on what was pressed`, async () => {
+        await fresh()
+        if (by === 'mouse') {
+          await aim(page, control)
+          await page.mouse.down()
+        } else {
+          await control.focus()
+          await page.keyboard.down('Space')
+        }
+        await s.draw([loud, me(p.not)])
+        await expect(control).toBeVisible()
+        await (by === 'mouse' ? page.mouse.up() : page.keyboard.up('Space'))
+        await (p.stale ?? (x => p.did(x, 'offers')))(x)
+      })
+    for (const where of ['on it', 'elsewhere'] as const)
+      await test.step(`a second pointer goes down ${where} after the line changed: the first still does what it pressed`, async () => {
+        await fresh()
+        await aim(page, control)
+        await page.mouse.down()
+        await s.draw([loud, me(p.another)])
+        await (where === 'on it' ? control : page.locator('[data-agents]')).dispatchEvent('pointerdown', { bubbles: true, button: 0, pointerId: 37 })
+        await page.mouse.up()
+        await (p.stale ?? (x => p.did(x, 'offers')))(x)
+      })
+    await test.step('Enter takes what the line shows', async () => {
+      await fresh()
+      await control.focus()
+      await s.draw([loud, me(p.another)])
+      await page.keyboard.press('Enter')
+      await p.did(x, 'another')
+    })
+    await test.step('an activation with no press before it takes what the line shows', async () => {
+      await fresh(p.another)
+      await control.evaluate((e: HTMLElement) => e.click())
+      await p.did(x, 'another')
+    })
+    for (const [how, end] of [
+      ['the pointer slid off', async () => { await page.mouse.move(5, 5); await page.mouse.up() }],
+      ['a cancel', async () => { await control.dispatchEvent('pointercancel', { bubbles: true, pointerId: 1 }); await page.mouse.up() }],
+      ['a context menu', async () => { await control.dispatchEvent('contextmenu', { bubbles: true, cancelable: true }); await page.mouse.up() }],
+      ['the window losing the focus', async () => { await page.evaluate(() => window.dispatchEvent(new Event('blur'))); await page.mouse.up() }],
+    ] as const)
+      await test.step(`${how} ends the press: nothing, and the next press has the right target`, async () => {
+        await fresh()
+        await aim(page, control)
+        await page.mouse.down()
+        await end()
+        await nothing()
+        await s.draw([loud, me(p.another)])
+        await control.click()
+        await p.did(x, 'another')
+      })
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  })
+
+test('a stop kept for its focus alone, or whose write is on its way: no key pressed then does anything', async ({ page, d }) => {
+  const s = await agentsScene(page, d)
+  const stop = s.act(ME, 'stop')
+  const me = (more: Partial<Row>): Row => ({ name: ME, ...more })
+  await s.open([me(working(7))])
+  await stop.focus()
+  await s.draw([me(idle)])
+  await expect(stop).toBeFocused()
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Space')
+  await s.draw([me(working(8))])
+  // once: read after the page drew a later change.
+  expect(s.posts).toEqual([])
+  let answer!: () => void
+  const gate = new Promise<void>(ok => (answer = ok))
+  await page.route('**/stop', async r => {
+    await gate
+    await r.fulfill({ status: 422, json: { kind: 'refused', code: 'made.up', params: {}, message: 'made up' } })
+  })
+  await page.keyboard.press('Enter')
+  await expect(stop).toHaveAttribute('aria-disabled', 'true')
+  await page.keyboard.down('Space')
+  answer()
+  await expect(s.line(ME).locator('[data-outcome="not_done"]')).toBeVisible()
+  await expect(stop).not.toHaveAttribute('aria-disabled', 'true')
+  await page.keyboard.up('Space')
+  await s.draw([me(working(9))])
+  // once: read after the page drew a later change.
+  expect(s.posts).toEqual([{ url: `/api/agents/${s.id(ME)}/stop`, body: { generation: 1, turn: 8 } }])
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+for (const [lang, why] of [['en', 'Not available now: what it acts on has changed.'], ['zh-CN', '现在不能用：它针对的内容已经变了。'], ['ja', '今は使えません：対象の状態が変わりました。']] as const)
+  test(`a stop kept for its focus alone looks unavailable and says why, on the same button in the same place; Tab and Shift+Tab leave it (${lang})`, async ({ page, d }) => {
+    await speak(page, lang)
+    const s = await agentsScene(page, d)
+    const me = (more: Partial<Row>): Row => ({ name: ME, ...waiting(2), ...more })
+    const stop = s.act(ME, 'stop')
+    const place = s.line(ME).locator('[data-place="stop"]')
+    const hint = page.getByRole('tooltip')
+    await s.open([me(working(7))])
+    for (const key of ['Tab', 'Shift+Tab']) {
+      await s.draw([me(working(7))])
+      await stop.focus()
+      await expect(hint).toBeVisible()
+      await expect(hint).not.toHaveText(why)
+      await expect(stop).not.toHaveAttribute('data-unavailable')
+      const before = await places(s.list)
+      const node = await stop.elementHandle()
+      await s.draw([me(idle)])
+      await expect(hint).toHaveText(why)
+      await expect(stop).toHaveAccessibleDescription(why)
+      await expect(stop).toBeFocused()
+      await expect(stop).toHaveAttribute('data-unavailable', '')
+      await expect(stop).toHaveCSS('text-decoration-line', 'line-through')
+      // Not as one whose write is on its way.
+      await expect(stop).toHaveCSS('opacity', '1')
+      await expect.poll(() => stop.evaluate((e, was) => e === was, node)).toBe(true)
+      await expect.poll(() => moved(s.list, before)).toEqual([])
+      await page.keyboard.press(key)
+      await expect(place).not.toBeFocused()
+      await expect(place).toBeHidden()
+      await expect(hint.filter({ hasText: why })).toHaveCount(0)
+    }
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  })
+
+test("the state block's link to the held message keeps its place and its message while the facts beside it change; the new message comes by redraw", async ({ page, d }) => {
+  test.slow()
+  const s = await agentsScene(page, d)
+  const me = (more: Partial<Row>): Row => ({ name: ME, id: s.real, ...more })
+  const A = me({ ...working(7), ...held('message-a', 360_000, 1) })
+  const B = me({ ...working(8), ...held('message-b', 60_000, 12), leftovers: 2, file_refusal: 'older', cut_off_ms: Date.UTC(2026, 0, 1), unusable_reason: long, unusable_since_ms: Date.UTC(2026, 0, 1), orders: [order('stop', 'did_not_take_effect', { turn: 7, reason: 'refused' })] })
+  const block = page.locator('[data-state-block]')
+  const link = block.locator('[data-act="heldLink"]')
+  const redraw = block.locator('[data-act="redrawLink"]')
+  const fresh = async () => {
+    await s.open([A], undefined, `&agent=${s.real}`)
+    await expect(link).toBeVisible()
+  }
+  for (const when of ['before the press', 'during it'])
+    await test.step(`another message holds it ${when}: the one shown opens`, async () => {
+      await fresh()
+      const before = await places(block)
+      await aim(page, link)
+      if (when === 'during it') await page.mouse.down()
+      await s.draw([B])
+      await expect(redraw).toBeVisible()
+      await expect.poll(() => moved(block, before)).toEqual([])
+      if (when === 'before the press') await page.mouse.down()
+      await page.mouse.up()
+      await expect(page).toHaveURL(/#m-message-a$/)
+    })
+  await redraw.click()
+  await expect(redraw).toHaveCount(0)
+  await link.click()
+  await expect(page).toHaveURL(/#m-message-b$/)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('a stop whose turn had ended by itself: named whole beside "may be stuck", said without an open output, and the turn that runs is not shown as stopped', async ({ page, d }) => {
+  const s = await agentsScene(page, d)
+  const runs = { name: ME, ...working(8), ...held('m1', 360_000, 12) }
+  await s.open([runs])
+  await s.draw([{ ...runs, orders: [order('stop', 'not_delivered_ended', { turn: 7, reason: 'turn_ended' })] }])
+  const l = s.line(ME)
+  await expect(l.locator('[data-outcome="turn_ended"]')).toHaveText('turn 7 ended')
+  await expect(l.locator('[data-stuck]')).toHaveText('may be stuck')
+  await expect(l.locator('[data-says]')).toHaveText('working, turn 8')
+  await expect(l.locator('[data-fact]')).toHaveText(/^held at an unconfirmed message/)
+  await expect(l.locator('[data-more]')).toHaveCount(0)
+  await expect(page.locator('[data-announce]')).toHaveText(`${ME}: your stop of turn 7: not delivered: that turn has ended`)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('an agent that starts, and one that closes, move nothing: "list changed" stands in its own place, and the user brings them in', async ({ page, d }) => {
+  const s = await agentsScene(page, d)
+  const rows = (...names: string[]): Row[] => names.map(name => ({ name, ...idle }))
+  const drawn = () => page.locator('[data-live] [data-pick]').allTextContents()
+  await s.open(rows('b', 'c'))
+  const before = await places(s.list)
+  await s.draw([...rows('a', 'b'), { name: 'c', state: 'closed', situation: { row: 'closed', by: { kind: 'user' } } }])
+  const redraw = page.locator('[data-act="redraw"]')
+  await expect(redraw).toHaveText('list changed (2): redraw')
+  await expect(s.line('c').locator('[data-says]')).toHaveText('closed by you')
+  await expect.poll(() => moved(s.list, before)).toEqual([])
+  await expect.poll(drawn).toEqual(['b', 'c', 'zz-witness'])
+  await redraw.click()
+  await expect.poll(drawn).toEqual(['a', 'b', 'zz-witness'])
+  await expect(redraw).toHaveCount(0)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+// ---- The machine cards ---------------------------------------------------------------------------
+
+const FAR: Card = { name: 'far' }
+const CARDS: Card[] = [FAR, { name: 'gone-soon' }, { name: 'never', connected: false, ever_connected: false, heard_at_ms: Date.UTC(2026, 0, 1) }]
+const CARDS_AFTER: Card[] = [
+  {
+    ...FAR, connection_refused: refusal(Date.UTC(2026, 0, 2), long), command_refused: refusal(Date.UTC(2026, 0, 3), long),
+    harnesses: [harness('claude', { check_result: 'failed', check_summary: long, quota_seen_at_ms: Date.UTC(2026, 0, 1) }), harness('codex')],
+    sign_in: [{ harness: 'claude', since_ms: Date.UTC(2026, 0, 1), agents: 2 }, { harness: 'other', since_ms: Date.UTC(2026, 0, 1), agents: 1 }],
+  },
+  { name: 'gone-soon', state: 'removed' },
+  { name: 'new-one' },
+  { name: 'never', connected: false, heard_at_ms: Date.UTC(2026, 0, 1), command_refused: refusal(Date.UTC(2026, 0, 3), long) },
+]
+for (const lang of LANGS)
+  for (const width of [1440, 1000])
+    test(`the machine cards keep every control in its place, every head one height (${lang}, ${width} px)`, async ({ page, d }) => {
+      await speak(page, lang)
+      await page.setViewportSize({ width, height: 1000 })
+      const s = await machinesScene(page, d)
+      s.answers([process(1), process(2)])
+      await s.open(CARDS)
+      await expect(s.far.locator('[data-pid="1"]')).toBeVisible()
+      await expect(s.far.locator('[data-load-now]')).toBeVisible()
+      const heads = () => s.all.locator('[data-machine-head]').evaluateAll(hs => [...new Set(hs.map(e => e.getBoundingClientRect().height))])
+      await expect.poll(heads).toHaveLength(1)
+      const before = await places(s.all)
+      // Its machine is cut and back: the answer that comes by itself is another.
+      s.answers('cut')
+      await s.draw(CARDS_AFTER.map(c => (c.name === 'far' ? { ...c, connected: false, heard_at_ms: Date.UTC(2026, 0, 1) } : c)))
+      await expect(s.far.locator('[data-machine-processes] [data-failed]')).not.toBeEmpty()
+      await expect.poll(() => moved(s.all, before)).toEqual([])
+      s.answers([process(2, { command: long }), process(3)], 9)
+      await s.draw(CARDS_AFTER)
+      await expect(s.far.locator('[data-pid="1"] [data-gone]')).toBeVisible()
+      await expect(s.far.locator('[data-disk]')).toHaveCount(9)
+      await expect.poll(() => moved(s.all, before)).toEqual([])
+      await expect.poll(heads).toHaveLength(1)
+      await expect(page.locator('[data-announce]')).toContainText('far')
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+    })
+
+test("a menu open on a card, and its Remove pressed while everything about the machines changes: that machine's", async ({ page, d }) => {
+  const s = await machinesScene(page, d)
+  s.answers([process(1)])
+  await s.open(CARDS)
+  await s.card('gone-soon').getByRole('button', { name: /^Settings of / }).click()
+  const remove = page.getByRole('button', { name: 'Remove', exact: true })
+  await aim(page, remove)
+  s.answers([process(1), process(2)], 9)
+  await page.mouse.down()
+  await s.draw(CARDS_AFTER)
+  await page.mouse.up()
+  await expect(page.getByRole('dialog', { name: 'Remove gone-soon' })).toBeVisible()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('the processes at a reconnection: found again, gone, a pid used again, new; a selection holds only for what is confirmed', async ({ page, d }) => {
+  const s = await machinesScene(page, d)
+  const list = s.far.locator('[data-machine-processes]')
+  const box = (pid: number) => list.getByLabel(`Pick process ${pid}`)
+  const end = list.locator('[data-act="sweep"]')
+  s.answers([process(1), process(2), process(3)])
+  await s.open(CARDS)
+  await list.locator('[data-act="pickAll"]').click()
+  await expect(end).toHaveText('End these 3')
+  s.answers('cut')
+  await s.draw([{ ...FAR, connected: false }, ...CARDS.slice(1)])
+  await expect(list.locator('[data-failed]')).not.toBeEmpty()
+  await expect(end).toHaveAttribute('aria-disabled', 'true')
+  await expect(box(1)).toBeChecked()
+  await expect(box(1)).toBeDisabled()
+  // Back: 1 is found again, 2 is gone, 3 is another process's now, 4 is new.
+  s.answers([process(1), process(3, { start: 1_700_000_000_000_001 }), process(4)])
+  const release = s.holds()
+  await s.draw(CARDS)
+  await expect(end).toHaveAttribute('aria-disabled', 'true')
+  release()
+  await expect(end).toHaveText('End this one')
+  await expect(end).not.toHaveAttribute('aria-disabled', 'true')
+  await expect(box(1)).toBeChecked()
+  for (const pid of [2, 3]) {
+    await expect(list.locator(`li[data-pid="${pid}"] [data-gone]`)).toBeVisible()
+    await expect(box(pid)).not.toBeChecked()
+    await expect(box(pid)).toBeDisabled()
+  }
+  await expect(list.locator('[data-pid="4"]')).toHaveCount(0)
+  // 2 and the old 3 would go, the new 3 and 4 come.
+  const redraw = list.locator('[data-act="redraw"]')
+  await expect(redraw).toHaveText('list changed (4): redraw')
+  await end.click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.locator('li')).toHaveCount(1)
+  await expect(dialog.locator('li')).toHaveAttribute('data-pid', '1')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await redraw.click()
+  await expect(list.locator('[data-pid="4"]')).toBeVisible()
+  await expect(list.locator('[data-gone]')).toHaveCount(0)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('an open "end" follows the latest reading: nothing is sent for a process it does not confirm', async ({ page, d }) => {
+  const s = await machinesScene(page, d)
+  const list = s.far.locator('[data-machine-processes]')
+  const dialog = page.getByRole('dialog')
+  const submit = dialog.locator('button[type="submit"]')
+  s.answers([process(1), process(2)])
+  await s.open(CARDS)
+  await list.locator('[data-act="pickAll"]').click()
+  await list.locator('[data-act="sweep"]').click()
+  await expect(submit).toBeEnabled()
+  s.answers('cut')
+  await s.draw([{ ...FAR, connected: false }, ...CARDS.slice(1)])
+  await expect(submit).toBeDisabled()
+  await expect(dialog.locator('[data-invalid]')).toBeVisible()
+  s.answers([process(1), process(2, { start: 1_700_000_000_000_001 })])
+  const release = s.holds()
+  await s.draw(CARDS)
+  await expect(submit).toBeDisabled()
+  release()
+  await expect(list.locator('li[data-pid="2"] [data-gone]')).toHaveCount(1)
+  await expect(submit).toBeDisabled()
+  await expect(dialog.locator('li')).toHaveCount(2)
+  // once: the button that sends is disabled.
+  expect(s.posts).toEqual([])
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('the open card of a machine removed elsewhere, its harnesses changed too: nothing in it moves', async ({ page, d }) => {
+  const s = await machinesScene(page, d)
+  s.answers([process(1)])
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await s.open(CARDS)
+  await expect(s.far.locator('[data-load-now]')).toBeVisible()
+  await expect(s.far.locator('[data-pid="1"]')).toBeVisible()
+  const before = await places(s.all)
+  await s.draw([{ ...FAR, state: 'removed', harnesses: [harness('codex')] }, ...CARDS.slice(1)])
+  await expect(s.far.locator('[data-act="redraw"]')).toHaveText('list changed (1): redraw')
+  await expect(s.far.locator('[data-harness]')).toHaveCount(2)
+  await expect.poll(() => moved(s.all, before)).toEqual([])
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('a process pressed at the foot of the scrolled card while a shorter answer comes: it stays under the pointer, and is the one picked', async ({ page, d }) => {
+  const s = await machinesScene(page, d)
+  const all = [1, 2, 3, 4, 5, 6].map(pid => process(pid))
+  const at = s.id('far')
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  s.answers(all, 1, {
+    sweeps: [{ id: 's1', machine: at, processes: [7, 8, 9].map(pid => ({ ...process(pid), machine: at })), progress: 'accepted', report: null, word: 'in_progress' }],
+    files: [{ agent: 'a1', size: 1 }, { agent: 'a2', size: 1 }],
+  })
+  await s.open(CARDS)
+  const card = page.locator(`[data-card="${at}"]`)
+  const box = card.getByLabel('Pick process 6')
+  await expect(card.locator('[data-sweep="s1"]')).toBeVisible()
+  await expect(card.locator('[data-load-now]')).toBeVisible()
+  await card.hover()
+  await page.mouse.wheel(0, 5000)
+  await expect.poll(() => card.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThan(1)
+  await expect.poll(() => card.evaluate(e => e.scrollTop)).toBeGreaterThan(50)
+  await aim(page, box)
+  const before = await places(s.all)
+  await page.mouse.down()
+  s.answers('cut')
+  await s.draw([{ ...FAR, connected: false }, ...CARDS.slice(1)])
+  await expect(box).toBeDisabled()
+  s.answers(all)
+  await s.draw(CARDS)
+  await expect(card.locator('[data-sweep]')).toHaveCount(0)
+  await expect(card.locator('[data-file]')).toHaveCount(0)
+  await expect(box).toBeEnabled()
+  await expect.poll(() => moved(s.all, before)).toEqual([])
+  await page.mouse.up()
+  await expect(box).toBeChecked()
+  await expect(card.locator('input:checked')).toHaveCount(1)
+  // The room is given back as the reader scrolls up.
+  await page.mouse.wheel(0, -5000)
+  await expect.poll(() => card.evaluate(e => (e.firstElementChild as HTMLElement).style.minHeight)).toBe('calc(100% + 0px)')
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('a machine added elsewhere waits behind "list changed" in the row of "+ machine"', async ({ page, d }) => {
+  const s = await machinesScene(page, d)
+  await s.open(CARDS)
+  await s.draw(CARDS_AFTER)
+  await expect(s.card('new-one')).toHaveCount(0)
+  await s.all.locator('[data-act="redraw"]').first().click()
+  await expect(s.card('new-one')).toBeVisible()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+// ---- The connection's strip ----------------------------------------------------------------------
+
+for (const [width, toWork] of WIDTHS)
+  test(`the strip at the foot moves nothing, whatever it says (${width} px)`, async ({ page, d, net }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    let older: object | null = null
+    await page.route('**/api/projects', r => (r.request().method() === 'GET' ? rewrite(r, body => void (body.older = older)) : r.fallback()))
+    await enter(page, d, 'harbor', net)
+    await page.keyboard.press('2')
+    await page.setViewportSize({ width, height: 900 })
+    await toWork(page)
+    const strip = page.locator('[data-connection]')
+    await expect(strip).toHaveAttribute('data-connection', 'connected')
+    await expect(page.locator('[data-todos]')).toBeVisible()
+    await settled(page)
+    const all = page.locator('.next-page')
+    await expect(strip).toHaveCSS('height', '32px')
+    const box = await strip.boundingBox()
+    const before = await places(all)
+    net.cut()
+    await expect(strip).toHaveAttribute('data-connection', 'lost')
+    await expect.poll(() => moved(all, before)).toEqual([])
+    older = { code: 'older.start', params: { machine: `desk-${'mini-'.repeat(40)}` } }
+    net.restore()
+    await expect(strip).toHaveAttribute('data-connection', 'older')
+    await expect.poll(() => moved(all, before)).toEqual([])
+    await expect.poll(() => strip.boundingBox()).toEqual(box)
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  })

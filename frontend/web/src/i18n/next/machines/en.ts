@@ -1,6 +1,9 @@
 // The machines (page.md 6.2).
 const en = {
   add: 'machine',
+  list: 'The machines',
+  state: 'Its connection and refusals, whole',
+  more: '+{{count}}',
   addTitle: 'Add a machine',
   addSubmit: 'Add',
   name: 'Name',
@@ -29,6 +32,7 @@ const en = {
   removeHarness: 'Remove harness',
   removeHarnessTitle: 'Remove {{harness}} from {{machine}}?',
   removeHarnessAsk: 'This won’t uninstall it or stop agents already using it. Future starts will need it added again.',
+  harnessGone: 'This harness has already been removed. Nothing is sent.',
   programTitle: 'Add a harness to {{name}}',
   programHint: 'Select programs to run them with --version on this machine. Only enter paths you trust.',
   claude: 'Claude Code',
@@ -72,6 +76,7 @@ const en = {
   processes: 'Processes',
   pick: 'Pick process {{pid}}',
   pickAll: 'pick all',
+  gone: 'gone',
   endPicked_one: 'End this one',
   endPicked_other: 'End these {{count}}',
   endTitle: 'End processes on this machine',
