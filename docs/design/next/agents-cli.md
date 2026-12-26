@@ -402,9 +402,10 @@ the head and the body.
   In `about merge_result ID`, the id is the merge request's.
 - **With a delivery the teamlead is told what came of it**: one line of workriver's own under the
   head, above the blank line, `[workriver] Evidence: 2 passed, 1 failed. Findings: P1 1, P3 2.` A
-  check whose outcome was not said is counted as `1 not said`; an implement task delivered with
-  no check is `No checks run.`; with nothing to say there is no line. It counts what was
-  recorded when the task was delivered, so a message given again says the same. A note that
+  check whose outcome was not said is counted as `1 not said`; an implementation, a
+  review or tests delivered with no check is `No checks run.`, with its findings after it; a design
+  and research hand in a note, not checks, and with nothing to say there is no line. The counts
+  are written with the delivery (`task.counted`), so a message given again says the same. A note that
   writes such a line is under the blank line, as all of an agent's text. Only the prompt has
   it: the head in a brief and in `chat read` does not.
 - After the text, slice L6 adds the paths of the message's files. Nothing else is added.

@@ -35,7 +35,7 @@ pub(crate) mod store;
 
 pub use designs::{Earlier, History};
 pub use posts::{ChatPosts, RecordKind};
-pub use store::{Copied, Evidence, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Phase, By, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};
+pub use store::{Copied, Counted, Evidence, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Phase, By, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::SystemTime;
@@ -946,6 +946,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 asked: None,
                 ran_model: None,
                 delivery: None,
+                counted: None,
                 result: None,
                 answer: None,
                 card: None,
@@ -1169,6 +1170,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             }
             task.state = TaskState::Delivered;
             task.delivery = Some(message);
+            task.counted = Some(counted(&self.b.evidence_of(O, B::view(unit), std::slice::from_ref(id), None)?, &d.findings));
             task.reviewed_sha = d.reviewed_sha.clone();
             task.asked = a.asked;
             task.ran_model = a.runs_model;
@@ -1709,30 +1711,40 @@ pub struct TaskRow {
     pub untested: bool,
 }
 
-/// What the teamlead is told with the delivery `message` of task `id`, before its note: the
-/// checks recorded by then, by what came of them, and the findings, by level. A check added
-/// later has a later id, so a message given again says the same.
-pub fn delivered_with<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId, message: &MessageId) -> Result<Option<String>, Fault> {
+/// What a delivery with these checks and findings counts.
+fn counted(checks: &[Evidence], findings: &[NewFinding]) -> Counted {
+    let mut n = Counted::default();
+    for e in checks {
+        *match e.outcome {
+            Some(Outcome::Passed) => &mut n.passed,
+            Some(Outcome::Failed) => &mut n.failed,
+            None => &mut n.not_said,
+        } += 1;
+    }
+    for f in findings {
+        *match f.level {
+            Level::P1 => &mut n.p1,
+            Level::P2 => &mut n.p2,
+            Level::P3 => &mut n.p3,
+        } += 1;
+    }
+    n
+}
+
+/// What the teamlead is told with the delivery of task `id`, before its note: what the
+/// delivery counted, so a message given again says the same.
+pub fn delivered_with<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId) -> Result<Option<String>, Fault> {
     let Some(task) = b.task(O, view, id)? else { return Ok(None) };
-    let ids = [id.clone()];
-    let mut checks = b.evidence_of(O, view, &ids, None)?;
-    checks.retain(|e| e.id.as_str() < message.as_str());
+    let Some(n) = task.counted else { return Ok(None) };
     let mut said = Vec::new();
-    let of = |o: Option<Outcome>| checks.iter().filter(|e| e.outcome == o).count();
-    if !checks.is_empty() {
-        let unsaid = of(None);
-        let more = if unsaid > 0 { format!(", {unsaid} not said") } else { String::new() };
-        said.push(format!("Evidence: {} passed, {} failed{more}.", of(Some(Outcome::Passed)), of(Some(Outcome::Failed))));
-    } else if task.kind == Kind::Implement {
+    if n.passed + n.failed + n.not_said > 0 {
+        let more = if n.not_said > 0 { format!(", {} not said", n.not_said) } else { String::new() };
+        said.push(format!("Evidence: {} passed, {} failed{more}.", n.passed, n.failed));
+    } else if !matches!(task.kind, Kind::Design | Kind::Research) {
+        // Those hand in a note, not checks.
         said.push("No checks run.".to_string());
     }
-    let findings = b.findings_of(O, view, &ids)?;
-    let per: Vec<String> = [(Level::P1, "P1"), (Level::P2, "P2"), (Level::P3, "P3")]
-        .into_iter()
-        .map(|(l, name)| (name, findings.iter().filter(|f| f.level == l).count()))
-        .filter(|(_, n)| *n > 0)
-        .map(|(name, n)| format!("{name} {n}"))
-        .collect();
+    let per: Vec<String> = [("P1", n.p1), ("P2", n.p2), ("P3", n.p3)].into_iter().filter(|(_, n)| *n > 0).map(|(name, n)| format!("{name} {n}")).collect();
     if !per.is_empty() {
         said.push(format!("Findings: {}.", per.join(", ")));
     }
@@ -1793,6 +1805,7 @@ fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn
             task.asked = None;
             task.ran_model = None;
             task.delivery = None;
+            task.counted = None;
             task.made_by = None;
         }
         out.push(TaskDetail { task, after, delivery_note, delivery_long, evidence, findings, notes, predecessor_dropped });
@@ -1824,6 +1837,7 @@ pub fn tasks<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller
                 task.asked = None;
                 task.ran_model = None;
                 task.delivery = None;
+                task.counted = None;
                 task.made_by = None;
             }
             let after = deps.remove(&task.id).unwrap_or_default().into_iter().map(|(_, id, _)| id).collect();

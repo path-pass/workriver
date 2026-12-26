@@ -886,7 +886,7 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     ("merge_request", "project_id"),
     // What a task's kind says more, who made it, when it was started and delivered (data.md, `task`).
     ("task", "subkind"), ("task", "made_by"), ("task", "started_at"), ("task", "delivered_at"),
-    ("task", "revises"), ("task", "asks"),
+    ("task", "revises"), ("task", "asks"), ("task", "counted"),
     // What came of a check (data.md, `evidence`).
     ("evidence", "outcome"),
 ];

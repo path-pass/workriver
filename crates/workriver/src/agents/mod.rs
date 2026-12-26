@@ -232,7 +232,7 @@ impl<B: AgentsStore + InputsStore + WorkStore> Things<B> for AgentThings<'_, B> 
             return Ok(None);
         }
         let task = TaskId::parse(&record.id).map_err(|_| Fault::new(FaultKind::Broken, format!("message {message} names no task")))?;
-        work::delivered_with(self.b, view, &task, message)
+        work::delivered_with(self.b, view, &task)
     }
 
     fn place_for(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Place, Fault> {

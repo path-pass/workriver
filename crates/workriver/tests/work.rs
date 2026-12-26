@@ -550,6 +550,10 @@ fn a_blind_task_of_each_kind_has_a_worker_of_its_own_that_reaches_nothing_else()
             let seen = w.n.b.read(|v| work::tasks(w.n.b, v, &c, &t.intent)).unwrap();
             assert_eq!(seen.iter().map(|d| d.task.id.clone()).collect::<Vec<_>>(), [blind.clone()], "{kind:?} {when}");
             assert_eq!(task_of(&w, &c, &blind).unwrap().task.made_by, None, "{kind:?} {when}: names nobody");
+            // Its evidence is its own alone, so it is not told how much there is in all.
+            assert_eq!(task_of(&w, &c, &blind).unwrap().task.counted, None, "{kind:?} {when}");
+            let listed = w.n.b.read(|v| workriver::work::tasks(w.n.b, v, &c, &t.intent)).unwrap();
+            assert_eq!(listed[0].task.counted, None, "{kind:?} {when}");
             not_allowed(w.work().start_task(&c, &other));
             not_allowed(w.work().add_task(&c, &t.intent, &new_task(Kind::Research, "x")));
         };
