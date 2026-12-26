@@ -1,6 +1,6 @@
 # next: the task panel in the middle, the right column for conversation only, and the task's record as the present version has it
 
-A design, third version, not yet approved by the user. When all of it is built its rules are in
+A design. The user has approved the panel and the right column as drawn («面板以及右侧边栏 现在这次画的版本做», 2026-12-26); the record is built by section 9. When all of it is built its rules are in
 [page.md](page.md), [chat.md](chat.md) and the files section 7 names, and this file is removed.
 To look at: [page-mock/task-panel.html](page-mock/task-panel.html) (twelve screens, light and dark).
 
@@ -14,7 +14,7 @@ question**. Section 6 has every fact and act, one row each.
 | (2) | The shortcuts into a conversation (ask the agent about a result, ask the manager, discuss with the agent, the terminal) are the new conversation: a channel, a task's thread, an @ |
 | (3) | A task belongs to an intent and is named `i14#5`. The unit is there, as the line |
 | (4) | No templates until after the cutover: no steps, no "done / left out / not done" |
-| (5) | Each kind of record has its own table, in place of one table of events for all. What happened is still recorded, in one table beside them (2.12) |
+| (5) | Each kind of record has its own table, in place of one table of events for all. Who, when and why are columns on those rows (2.12) |
 | (6) | Not wanted now: a gate's "problem" as itemised findings; "Run" beside a command; the mark that a task's work grew beyond what came before it («新版现在不要这个 任务扩大了的 计算了», 2026-12-26); the kinds in YAML (the sub-kinds may be defined from outside after the cutover: 8) |
 
 What is to be done, in three parts:
@@ -22,7 +22,7 @@ What is to be done, in three parts:
 1. **The page.** A task's detail goes to a panel in the middle; the right column keeps
    conversation.
 2. **The record gets back what the present version has**: sections 2.4 to 2.16 and 8.
-3. **What happened**: who did it, when and why, for a task, a finding and a line (2.12).
+3. **What happened**: who did it, when and why, for a task, a finding and a line (2.12), the last time each.
 
 Marks: **USER** the user's own words cover it; **PRESENT** it is as the present version has it, so
 it needs no question; **PROPOSED** this file's choice.
@@ -62,6 +62,9 @@ asked about the thread. The note stays whole and unfolded; its place becomes the
 13. Of the second and third version's picture of "needs you" with a gate's whole form in the list: «这个还和现行版一样 做成跳转到task节点的链接 会很复杂？». It is simpler: 3.3.
 
 14. Of what is not a task: «非task的 ，比如agent的操作许可呢», and of the answer in words: «html里面画出来». Drawn: screens 5, 11 and 12 of the mock.
+15. Of how who, when and why are kept, which settles 11: «按加列。 流水表最后决定做不做» (2.12 and section 11).
+16. Of the estimate: «几千行但是主要逻辑不都能直接从现行版拿过来？». Section 5 answers it, and corrects this file, which
+   said "written anew" of parts that can be carried.
 
 **The rule for the whole panel, from 1 and 6**: where the present panel shows a thing and the new
 model holds the fact, it is drawn as the present panel draws it: the same order, words and
@@ -154,7 +157,7 @@ the additions, each with who and when; "Note: " and the decision's note; **the b
 | `scheduled`, `done`, `dropped` | The clock and "Scheduled"; "Done"; "Dropped" and its reason (2.11) | Quiet |
 | `open`, the user to decide | In violet, "Waiting for you", or "No teamlead running: yours to decide" | |
 
-**Who**: the trail says it (2.12): "by the teamlead", or "by you". The words name the role, never an
+**Who**: the finding's `decided_by` says it (2.12): "by the teamlead", or "by you". The words name the role, never an
 agent: the seat may have changed hands since; the agent's name is on hover. The open row's mark is
 that of the teamlead now, from the intent's role row.
 **Leads to** is every task the finding is a cause of, not `fix_task` alone, which is only the first (README 5.6).
@@ -370,7 +373,7 @@ once the task is started, or once the gate waits, and names `task note`.
 ### 2.10 A dropped task: who, when, why
 
 **USER**: wanted, and a drop needs its reason. The state is the row's, as today; who, when and why are
-the trail's (2.12). `task drop TASK TEXT`: without a text, refused.
+its columns `dropped_by`, `dropped_at`, `dropped_why` (2.12). `task drop TASK TEXT`: without a text, refused.
 
 As the present panel: between the head and the Input, "lead-14 marked it no longer needed, time",
 then the reason. The user's own reads "You marked it no longer needed".
@@ -421,60 +424,31 @@ caused is delivered) or **drops** them with a reason. The teamlead may drop one 
 **A task answers several findings, of several reviews**, as now: `task_cause` (task, finding) takes the
 place of `task.cause`; `task add --cause FINDING…`. `finding.fix_task` goes: "leads to" is read from it.
 
-### 2.12 The trail: what happened, who, when, why
+### 2.12 Who, when, why: columns on the rows
 
-**USER**: «新增一个事件的流水表就可以了？». **How is PROPOSED.** One append-only table, `trail`, beside the others. The
-name is neither the old system's event store nor the machine's `action` and `command`.
+**USER**: «按加列。 流水表最后决定做不做». Each fact is the last time it happened, not a history. It is written by the
+same update that changes the state, so the two cannot differ, and read with the row, by the row's right.
+`by` is `user` or an agent's id; a time is a text as `created_at` is.
 
-| Column | |
-|---|---|
-| `id`, `created_at` | As every table's |
-| `pos` | An integer the data service gives in writing: the order (decision 7: never an id or a clock) |
-| `by_kind`, `by_agent?` | `user`, `agent`, `workriver`; the agent's id |
-| `intent_id` | For the scope, and an intent's reading |
-| `about`, `about_id` | The kind of record and its id: `task`, `finding`, `line`, `commit` |
-| `what` | A word of the list below |
-| `text?` | The words given with it: a reason, a note |
-| `more?` | At most three named fields, fixed by the word: JSON of ids, states, hashes, branch names |
+| Row | Columns | Written by | Step |
+|---|---|---|---|
+| `task` | `dropped_by?`, `dropped_at?`, `dropped_why?` | `task drop`, the user's drop | 10 |
+| `finding` | `decided_by?`, `decided_at?`, beside today's `decided_note`; `decided_before?`: the state it had, when a decision is changed | A decision; "Put off" dropped, whose reason is the note | 9 |
+| `line` | `ended_by?`, `ended_at?`, `ended_why?` | `line close`, `line drop`, the user's end; cleared by `line reopen` | 15 |
+| `task` | `amended_at?` | `task deliver --amend` | 12 |
+| `task` | `made_by`, `started_at?`, `delivered_at?` | `task add`, `task start`, the first `task deliver` | 5 |
 
-Indexes: (`about`, `about_id`, `pos`) and (`intent_id`, `pos`).
+The user's words settle that columns are used. The last row and `ended_at` are **PROPOSED**: section 6 has "who made it; when it
+was made, started, delivered" and "ended: by whom, when", and no row holds them today. When a task was made is its `created_at`.
 
-| `about` | `what`, with its fields |
-|---|---|
-| `task` | `made`; `edited`; `assigned` (agent); `started`; `delivered` (message); `corrected` (message); `findings_added` (how many); `waits`; `answered` (answer, result); `dropped`; `put_before` (the task it blocks) |
-| `finding` | `decided` (state, the state before); `scheduled`; `done`; `dropped` |
-| `line` | `made`; `moved` (branch, base and head before); `closed` (message); `reopened`; `dropped` |
-| `commit` | `linked`, `unlinked` (task) |
+**What needs no such column**, being a row of its own with its author and time: an addition, a check, a gate's answer, a
+commit linked by hand (2.14), a branch the line was on before (2.16).
 
-**Four rules.**
+**Messages.** The card with no recipient for each finding is not written any more: the finding's row has it. "A task was
+created" stays, being the root the task's thread hangs on. A delivery, a handoff, a gate's answer, a decision stay: they tell somebody.
 
-1. **The rows stay the truth.** Nothing replays the trail, and no rule reads it to decide anything: a
-   state, a permission, a reminder come from the tables. It is read to be shown.
-2. **Written in the same unit as the change it tells of**, by the one function of `work` that makes the change: `trail(unit, by, about, what,
-   text, more)`. A change that is not committed leaves no row. No row is updated or removed. A command run
-   again under its number records nothing twice.
-3. **It is read with its record and by that record's right.** `GET /api/tasks/{id}` gives the rows of the
-   task and its findings; `GET /api/intents/{id}/lines` those of its lines. A blind worker gets its own
-   task's (R8), without what tells of others; an agent of another intent none. `GET
-   /api/intents/{id}/trail`, in pages, and `workriver trail INTENT`: the user, its teamlead, its
-   project's manager. The page has no list of it (decision 40 dropped the history page).
-4. **A word goes where its fact is.** A drop's reason is in the trail alone. A decision's note stays on the
-   finding too: whoever does the work has to have it, and it is the present decision's.
-
-**What it does not replace.** What is part of a record stays a column or a row of its own: a finding's
-impact, places and suggestion, a gate's options and answers, files, a check's outcome, the notes.
-
-**Messages.** A message is what is said or sent to someone; the trail is what happened.
-
-| Today a message is the only trace | Then |
-|---|---|
-| A card with no recipient for each finding | Not written any more: the finding's row and the trail have it |
-| "A task was created", signed by workriver, so that who made it is stored nowhere | The trail has who. The message stays, being the root the task's thread hangs on |
-| A delivery, a handoff, a gate's answer, a gate waiting, a decision | Stays: it tells the teamlead, the manager or the user. The trail names it and does not copy its text |
-| An agent stopped or closed, an intent abandoned, a merge | Stays: it tells somebody, and the agent's, intent's and merge's own rows hold the state. **They are not in the trail's first list**, which is the task, the finding and the line; the table takes a new `about` without a change of shape |
-
-Turned down: columns for who and when on each table and a small table for each kind (many
-places for one thing); events in place of the tables (the user wants a table beside them).
+**What columns do not keep**, and the present version does: a decision before the one before, and the note
+of a decision that was changed; an earlier correction; an earlier end of a line that was reopened. Whether that is wanted is section 11.
 
 ### 2.13 A delivery corrected afterwards
 
@@ -488,7 +462,7 @@ teamlead: what is given replaces what was there, the rest stays.
 - **Findings**: `--findings` replaces them while none is decided (the old rows get the state `replaced`, shown
   nowhere); after that `--add-findings`, by the agent that found the first ones, numbered after them. The
   teamlead is told "added 2 findings to `i14#10`".
-- **Shown** as now: "corrected <time>" beside "Output", the newest time.
+- **Shown** as now: "corrected <time>" beside "Output", from `amended_at`, the newest time.
 - **A review that read the earlier text says so.** A review's row gets `read_delivery?`, the delivery message of the reviewed task
   when the review started. When it is no longer that task's, the panel and `task show` say "it read an earlier
   delivery", and so does the message to the teamlead, with what to do about a gate that waits.
@@ -499,14 +473,14 @@ teamlead: what is given replaces what was there, the rest stays.
 
 - **The trailer**: the reader is there (`Commit.task`), and no guide asks for it. `task.md` does from now on. It is
   matched within the line's intent only.
-- **By hand**: `commit link HASH TASK`, `commit unlink HASH`: table `commit_link` (hash, patch id, line, task), one
+- **By hand**: `commit link HASH TASK`, `commit unlink HASH`: table `commit_link` (hash, patch id, line, task, `by`, `created_at`), one
   for a commit, the later one standing. By the task's agent, the teamlead, or the user: a commit of the
   line that names no task has a node in the flow, "unregistered", as now, whose panel has the choice of a task; and a row in "needs you".
 - **In the panel**, at the head of Output: the subject, files, lines added and removed, "linked by hand", "rebased
   from <hash>". **Not** the mark "also reached <folders>, beyond `i14#6`", here or on the node: item (6). In a review's Input: the paths of the reviewed task's commits, merges aside, or
   "no changes yet".
-- **After a rebase**: a commit is found again by its patch id. One that is only on the branch the line has left (`moved` in the trail
-  names its last commit, which the mirror keeps readable, machines.md 5.5): "its commits are not on the
+- **After a rebase**: a commit is found again by its patch id. One that is only on a branch the line has left (`line_branch` names
+  its last commit, 2.16, which the mirror keeps readable, machines.md 5.5): "its commits are not on the
   current branch: <hashes>".
 - **Planned paths**: `task add --plan PATH…`; `task.plans?`. Before the first commit the panel says "will change: …".
 - **Read**: `GET /api/lines/{id}/diff` has the commits and their paths; the panel reads the page of it that names no
@@ -542,13 +516,13 @@ template or a unit:
 | `purpose?` | One or two sentences on what it is for. `line add --purpose`, `line edit` |
 | Where it stands | Worked out in the read by the present rule, for a line that is open: **in progress** (a task to do or under way, or none yet); **waiting** (a gate waits, a finding is open, or accepted with no task for it); **ready** (everything delivered and decided): "can be merged", a spike "can be ended". Then merged (its merge's result), closed, dropped |
 | Ready for long | Since the last change of its tasks and findings; after the present 24 hours the teamlead is told once, and with no teamlead running it is a row of "needs you" |
-| Who, when, why | The trail: made by; `line drop LINE TEXT` and `line close` with their words; the branches it was on before |
+| Who ended it, when, why | `ended_by`, `ended_at`, `ended_why` (2.12): `line drop LINE TEXT`; a closed line's words are its handoff |
+| The branches it was on before | A small table, `line_branch` (line, branch, base, last commit, `left_at`): `line edit` writes the branch it leaves. A list, so no column holds it; and 2.14 needs its last commit |
 | **The user ends a line** | **PRESENT**: the present page has "Close the unit…" with a reason. A row beside T3, `line.end` · user; the reason; the teamlead is told. It does not merge the branch, and the dialog says so |
 | Files that another open line changes too | Of the same repository in the project; "also changed by <branch>", here and on the file in the code view |
 
 **On the page**: the line's entry in the key says where it stands, in place of "open". With a line
-picked, a strip under the key has the title, the purpose, the branch and its base, "before on …", who made
-it, what it shares with others, a closed line's handoff (3.4), and "End this line…" (PROPOSED: where; screen 10).
+picked, a strip under the key has the title, the purpose, the branch and its base, "before on …", what it shares with others, a closed line's handoff (3.4), and "End this line…" (PROPOSED: where; screen 10).
 
 A line is not given what the user decided otherwise: a kind of its own (decision 131: «种类主要用于确认分支的前缀 应该是绑到unit上的», «行 spike也要，现在经常用»),
 a line with no branch (2026-12-10: «所有的都必须挂在线上 不行吗», «可以»), a count of review rounds (decision 75: «去掉，自己数一下就知道的东西»).
@@ -673,7 +647,7 @@ what is delivered to whom.
 | Folded | Also |
 |---|---|
 | What a task asks; its additions; who it is assigned to | The panel |
-| A delivery, findings, a gate's answer, a drop, the user's own decisions as told to the teamlead | The panel; the trail |
+| A delivery, findings, a gate's answer, a drop, the user's own decisions as told to the teamlead | The panel |
 | A merge request and its result | The project's merges; the line |
 | An agent stopped, closed, out of quota; reminders | The agent's page; the node; "needs you" when it is the user's to act on |
 | **A line's and a team's handoff** | **Nowhere**, but for a closed spike's in the line key. So the strip of a closed line (2.16) has its handoff, cut with "Show more", and a finished team's stands under the intent's goal the same way. Both read the message their row names |
@@ -688,32 +662,75 @@ route, no new right. `{at}` is the row's
 | Where | Field | Source |
 |---|---|---|
 | `Note` | `at` | `note.created_at` |
-| `Finding` | `leads_to`: the ids of the tasks it caused | One read for all of the review's findings by `task.cause` (`task_cause` after step 10); their numbers and states are in the intent's flow, which the page has |
+| `Finding` | `leads_to`: the ids of the tasks it caused | One read for all of the review's findings by `task.cause` (`task_cause` after step 9); their numbers and states are in the intent's flow, which the page has |
 | `GateAnswer` | `at` | `gate_answer.created_at` |
 | `GET /api/tasks/{id}` | `cause_finding`: the whole `Finding`, beside `cause` | `WorkStore::finding`, in the same view. Read by `show_finding` on its own review, so by that review's rights; left out where that answers "not here" (a blind reader). For every kind. Put in `views::TaskParts` as `answers` is, so that a conversation's cards do not each read one |
 | `GET /api/tasks/{id}` | `names`, beside `task`: the names of the ids in its text, notes, short delivery, findings and their decisions, the cause, and a gate's answers | `views::names::of_texts`, one batch in the same view, as a conversation's page has it. An id of something the reader may not read is "not here"; a blind reader gets no names, only the ids (R8) |
 | `GateAnswer`, `Evidence`, `Finding`, `Note`, the task | With the record's steps: `files`, `option`; `files`, `outcome`; `files`, `impact`, `places`, `suggestion`, `notes`; `files`; `delivery_files`, `options`, `subkind`, `plans`, `read_delivery` | One read of files for the task (2.6); one of additions to its findings; the rest its own rows |
-| `GET /api/tasks/{id}` | `trail`: the rows of the task and of its findings | One read by `about`, `about_id` (2.12) |
+| The task, `Finding`, the line | The columns of 2.12, each with its step | The rows themselves: no further read |
 | `Finding` | `name` (`P3-1`) | Counted in the read |
 | A channel's message | `replies_shown`: how many replies 3.4 does not fold | The count of `replies`, with 3.4's rule on author and recipient |
 | `needs` | A stopped worker's task and since when; an intent whose teamlead does not run | The reminders sent (`reminder`) and the agents' rows, in the same read. With step 4 |
 
 Added fields only: the CLI's structs pass over what they do not name.
 
-## 5. The present components
+## 5. What is carried from the present version
 
-| Present | In `next/` |
+The earlier text of this section said "written anew" of most parts, for a reason that no longer held once the present version became the
+specification: units, commits, drafts and drops come back. It was checked again, by doing it: in a scratch copy, not committed, the
+present panel was copied into `next/`, cut, and fed from `GET /api/tasks/{id}` through an adapter. It compiled; 18 of
+the present test cases, kept or trimmed, and 3 new ones through the adapter passed (unit tests only: it was not looked at in a browser).
+
+**Carried means copied and adapted, never imported**: what is kept may import nothing of the old page, and the old folders
+go at the cutover (page.md 21.4). What is kept already (`ui/`, `lib/`, `content/`, `attachments/`, `agents/Mark`) is used where it is.
+
+### 5.1 The page's components
+
+"Kept" is the lines of `main` that stand word for word in the scratch copy.
+
+| Present, lines | Verdict | Kept | What is cut or changed, and why |
+|---|---|---|---|
+| `work/TaskDetail.tsx` 340 | **Carried, parts cut** | 220 | One component draws all three kinds. Cut: the terminal (its answers, its button, "Waiting"), questions and discussion, "ask the manager" (item 2); the template's step (item 4); "Run", "also reached" (item 6); work not committed. New in it: the ✕, the line of a waiting request |
+| `work/Findings.tsx` 261 | **Carried, parts cut** | 195 | Cut: its own scroll area; the message's way to a terminal. Changed: who decided, and what it led to, in words (2.3) |
+| `work/GateForm.tsx` 210 | **Carried, parts cut** | 154 | Cut: the itemised findings (item 6). Changed: "Problem" needs the note. The undo lives in the present shell (`app/App.tsx`, `api/actions.ts`), about 65 lines more to carry |
+| `work/types.ts` 295 | **Carried, parts cut** | 203 | The shapes the components read; the adapter makes them |
+| `work/select.ts` 133, `drafts.ts` 58, `actions.ts` 26, `Nodes.tsx` 182 | **Carried, parts cut** | 131 | Of `Nodes.tsx` only the glyph and the name: the flow is built already |
+| `planning/Close.tsx` 75 | **Carried whole** | about 65 | One call and the words |
+| `attention/Backlog.tsx` 171 | **Carried, parts cut** | about 110 | Cut: findings with no task, the choice of an intent |
+| `content/choice/` | **Used where it is** | | A few lines make its shape from `task.options` |
+| `work/GateSteps.tsx`, `growth.ts`, `conversations/Discussion.tsx` | **Not carried** | | Items 4, 6, 2 |
+| `attention/Inbox.tsx` 244 | **Not carried** | | "Needs you" is built in `next/`, from other sources; its rows change (3.3) |
+
+**What the carrying needs.** One pure file, `intents/task/shapes.ts` (49 lines in the scratch copy for today's record, about 90 at the end): the task as
+the service answers it, made into the present `Task`. Then five things the scratch copy did not do: the text's ids as chips through
+`next/app/MarkdownView`; files through `next/attachments/Files`; the acts through `next/api/`; the long
+delivery note read whole; and the words, which go from the present dictionaries into `next`'s in the three languages, "manager"
+become "teamlead" (about 270 lines, copied, not in the numbers of section 9).
+
+**The other side of it**: carrying does not make the panel smaller. The components are longer than what this file had planned to write.
+What gets smaller is what has to be invented and judged.
+
+### 5.2 The rules
+
+`workriver-core/src/work/` and `planning/` are functions over one state built from events; the new store is rows changed in
+transactions. **The conditions, the words of a refusal and the order of the checks are taken one for one. The code's shape is not**, so these
+lines count as new in section 9, and as known.
+
+| | |
 |---|---|
-| `work/TaskDetail.tsx` | **Written anew** as `intents/TaskPanel.tsx`, with its layout classes copied: two thirds of it is units, commits, sessions, terminals, templates and drafts the new model has not |
-| `content/Prose.tsx` | **Carried**: its cut-and-measure part becomes an exported `Fold`, used by the old page with the old Markdown and by the panel with `next/app/MarkdownView` |
-| `Added` (in TaskDetail) | **Written anew**, about 20 lines, the same look: the author is an id, never the user; its pictures come with 2.6. A finding's additions use it too |
-| `Checks` (in TaskDetail) | **Written anew**, about 15 lines; `.check`'s CSS carried |
-| `work/Findings.tsx` | **Written anew** on `ui/primitives/collapsible`; `.fgroup`, `.frow`, `.fchev` carried; the row, its buttons (`Decide`) and its words as they are (2.3, 2.11). No scroll area of its own inside the panel's |
-| `work/GateForm.tsx`, `GateSteps.tsx` | Not carried. Its form is the model for 2.4's, written anew in `next/intents/GateForm.tsx` for the panel; `Answer` in `next/chat/cards/Gate.tsx` goes, there and in "needs you". The input box's file handling (`AttachedFiles`, paste, limits) is taken out of `Composer.tsx` for both |
-| `conversations/Discussion.tsx` | Not carried: the thread is that place (section 1, 3) |
-| `planning/Close.tsx`, `attention/Backlog.tsx` | The models for 2.16's dialog and 2.11's "Put off". `work/growth.ts` is not carried (item 6) |
-| The words | `finding.*`, `decide.*`, `closeWork.*`, `gate.done`, `gate.problem`, `gate.note`, `evidence.none`, `io.*` and the states go into the `next` dictionaries as they are in all three languages, "manager" become "teamlead". `task.states` takes the present words everywhere in `next/`, so that a state has one word on the page |
-| `ui/Icon`, `ui/CopyButton`, `ui/Tip`, `agents/Mark`, `lib/storage` | As they are. `lib/useResize` sets a width; the height bar needs it to take an axis |
+| Nearly as code | `graph.rs` (which design a gate asks about, what stands in its place): walks over a list of tasks, about 75 lines; `progress` and `ready_since` of a unit; the texts of the messages about a decision and a batch; git's patch ids (`workriver-scan`) |
+| **The present rule, written again** | The four decisions and who may make them; put off, together, dropped; a drop with its reason; additions; a corrected delivery; options and what may follow them; kinds and which may have findings; a gate put before a task |
+| **To be thought out for the new model** | Files on a record and who may read them; the user's rows of the permissions beside the teamlead's; a commit read through the mirror; the lines' shared files; what the right column folds |
+
+### 5.3 The tests
+
+| | |
+|---|---|
+| **As they are**, on the carried component | `Added.test`, `TaskDetail.test`, `GateForm.test`, `Close.test`: about 510 lines, trimmed by what is cut |
+| **As cases**: the same inputs and outcomes against the new store | `work/tests.rs` (a drop, additions, corrections, a review of an earlier delivery, put off, findings that grow, a choice gate, a gate put before a task, designs and their revisions), the service's tests of the same acts, a unit's progress |
+| **Not** | Replay of events, templates, workspaces and seats, terminals, a unit's machine |
+
+**A step is done when its carried cases pass**; a case left out is named with the item of the list that takes it out.
 
 Gone from `next/` at the end: `chat/TaskHead.tsx`, the gate's and the finding's card, the
 delivery card's note.
@@ -735,19 +752,19 @@ every value of the present enums has one.** Three states and no fourth:
 |---|---|---|
 | Number, title, text; its own address, a button that copies it | step 1 | held already; the panel draws them |
 | Kinds: implement, review, gate, research | same |  |
-| Kinds: tests, design | step 6 |  |
-| Reviewer: code, security, architecture | step 6 |  |
-| Gate: manual deploy, manual test, confirm design | step 6 |  |
+| Kinds: tests, design | step 5 |  |
+| Reviewer: code, security, architecture | step 5 |  |
+| Gate: manual deploy, manual test, confirm design | step 5 |  |
 | States: to do, under way, done, no longer needed; a gate: waiting | same |  |
 | Its agent; the harness and model it ran | same |  |
-| Who made it; when it was made, started, delivered | step 5 | the trail |
+| Who made it; when it was made, started, delivered | step 5 | `task.made_by`, `created_at`, `started_at`, `delivered_at` |
 | Blind: a review | same |  |
-| Blind: tests, design, research | step 6 |  |
+| Blind: tests, design, research | step 5 |  |
 | What it comes after | same |  |
-| The main one it comes after; the others dashed | step 14 |  |
+| The main one it comes after; the others dashed | step 13 |  |
 | The finding that caused it | step 1 |  |
-| Several findings, of several reviews | step 10 |  |
-| Paths it plans to change | step 15 |  |
+| Several findings, of several reviews | step 9 |  |
+| Paths it plans to change | step 14 |  |
 | Commands to run, with copy | same | in code blocks of the text (decision 150) |
 | The machine, repository, branch and base it is done on | same |  |
 | The template step it is | item (4) |  |
@@ -759,28 +776,28 @@ every value of the present enums has one.** Three states and no fourth:
 |---|---|---|
 | By the teamlead: the text, who | step 1 |  |
 | When | step 1 |  |
-| Pictures and files | step 8 |  |
-| By you ("You added to what it asks") | step 11 |  |
-| The agent at work on it is told | step 11 |  |
-| What was asked is never rewritten under an agent at work | step 11 |  |
+| Pictures and files | step 7 |  |
+| By you ("You added to what it asks") | step 10 |  |
+| The agent at work on it is told | step 10 |  |
+| What was asked is never rewritten under an agent at work | step 10 |  |
 
 **What came of it**
 
 | Present | New | |
 |---|---|---|
 | The delivery note | step 1 | held already; it moves to the panel |
-| Files with the delivery | step 8 |  |
+| Files with the delivery | step 7 |  |
 | Checks: the command and its result | same |  |
-| Checks: passed or failed | step 7 |  |
-| A file with a check | step 8 |  |
+| Checks: passed or failed | step 6 |  |
+| A file with a check | step 7 |  |
 | "No tests were run" | step 1 |  |
-| Its commits: subject, files, lines | step 15 |  |
-| A commit linked by hand, by you or an agent; one of no task | step 15 |  |
-| After a rebase: found again, or "not on the current branch" | step 15 |  |
+| Its commits: subject, files, lines | step 14 |  |
+| A commit linked by hand, by you or an agent; one of no task | step 14 |  |
+| After a rebase: found again, or "not on the current branch" | step 14 |  |
 | "Also reached …, beyond …", also on the node | item (6) | «新版现在不要这个 任务扩大了的 计算了» (2026-12-26) |
 | Work not committed yet | the user's word | 2026-12-12: committed code only until after the cutover (machines.md Q1) |
-| Corrected after delivery, and marked "corrected <time>" | step 13 |  |
-| A review that read the earlier text is marked | step 13 |  |
+| Corrected after delivery, and marked "corrected <time>" | step 12 | `task.amended_at` |
+| A review that read the earlier text is marked | step 12 |  |
 
 **A gate**
 
@@ -792,11 +809,11 @@ every value of the present enums has one.** Three states and no fourth:
 | Pictures and files in the answer | step 3 |  |
 | What was answered, when, and whether it reached the agent | step 3 |  |
 | Undo within three seconds; copy the message that is sent | step 3 |  |
-| Options to pick, "Other", some asking for a note | step 12 |  |
-| Nothing is put after a question until it is answered | step 12 |  |
-| Which design it asks about; "you confirmed the design …" to the teamlead, with what comes next | step 14 |  |
-| No options on a gate that confirms a design | step 14 |  |
-| Put before a task that is stuck; the answer goes to the agent that waits | step 14 |  |
+| Options to pick, "Other", some asking for a note | step 11 |  |
+| Nothing is put after a question until it is answered | step 11 |  |
+| Which design it asks about; "you confirmed the design …" to the teamlead, with what comes next | step 13 |  |
+| No options on a gate that confirms a design | step 13 |  |
+| Put before a task that is stuck; the answer goes to the agent that waits | step 13 |  |
 | A list of what the template did, left out, did not do | item (4) |  |
 | "Problem" as itemised findings | item (6) |  |
 | "Run" beside a command | item (6) |  |
@@ -806,38 +823,39 @@ every value of the present enums has one.** Three states and no fourth:
 | Present | New | |
 |---|---|---|
 | What it reviewed: the task | step 2 |  |
-| The paths of what it reviewed | step 15 |  |
+| The paths of what it reviewed | step 14 |  |
 | Findings by level, with counts, folded | step 2 |  |
 | Only a review reports findings | same |  |
-| Tests report findings too | step 6 |  |
+| Tests report findings too | step 5 |  |
 
 **A finding**
 
 | Present | New | |
 |---|---|---|
 | Its number, level P1 to P3, the problem | same |  |
-| If left; where; suggestion and why | step 9 |  |
-| Its number in Jira, Linear or GitHub | step 9 |  |
-| Pictures and files | step 8 |  |
-| Added to it later, by its reviewer, the teamlead or you; who and when | step 9 |  |
+| If left; where; suggestion and why | step 8 |  |
+| Its number in Jira, Linear or GitHub | step 8 |  |
+| Pictures and files | step 7 |  |
+| Added to it later, by its reviewer, the teamlead or you; who and when | step 8 |  |
 | Decision: accept, reject, defer | item (1) | the teamlead, in the manager's place (item 1) |
-| Decision: revise (fix it as the note says) | step 9 |  |
-| Who decided, when, with what note; earlier decisions | step 5 | the trail |
+| Decision: revise (fix it as the note says) | step 8 |  |
+| Who decided, when, with what note | step 9 | `finding.decided_by`, `decided_at`, `decided_note` |
+| Earlier decisions | step 9 | `finding.decided_before`: the one before, not all («按加列»; section 11) |
 | The tasks it led to, with their states | step 2 |  |
-| Later states: scheduled, done, dropped | step 10 |  |
+| Later states: scheduled, done, dropped | step 9 |  |
 
 **What you do**
 
 | Present | New | |
 |---|---|---|
 | Answer a gate | same |  |
-| Decide a finding; change the teamlead's decision | step 10 |  |
-| No teamlead running: findings fall to you | step 10 |  |
-| Say, per intent, that you decide its findings | step 10 |  |
-| Deferred findings: have several done together, or drop them with a reason | step 10 | in the project's to-dos: «合并成待办吧» (decision 129) |
-| Undo a decision within three seconds | step 10 |  |
-| Mark a task no longer needed, with a reason | step 11 |  |
-| End a unit, with a reason | step 16 |  |
+| Decide a finding; change the teamlead's decision | step 9 |  |
+| No teamlead running: findings fall to you | step 9 |  |
+| Say, per intent, that you decide its findings | step 9 |  |
+| Deferred findings: have several done together, or drop them with a reason | step 9 | in the project's to-dos: «合并成待办吧» (decision 129) |
+| Undo a decision within three seconds | step 9 |  |
+| Mark a task no longer needed, with a reason | step 10 | `task.dropped_by`, `dropped_at`, `dropped_why` |
+| End a unit, with a reason | step 15 |  |
 | Ask the agent about a result, discuss a design, "draft conclusion", ask the manager | item (2) | write in the task's thread, @ the agent or the teamlead |
 | See and answer an agent's terminal | item (2) | its request is a card in the conversation |
 | Do a chore an agent asked for | item (2) | the agent asks you in the conversation, or opens a gate |
@@ -849,11 +867,11 @@ every value of the present enums has one.** Three states and no fourth:
 |---|---|---|
 | Make, assign and order tasks | item (1) |  |
 | Start, deliver, add a check | same |  |
-| Drop a task, with a reason, which is kept | step 11 |  |
+| Drop a task, with a reason, which is kept | step 10 | the same columns |
 | Read its task: what is asked, additions, causes, checks, findings | same | what a step brings back is printed by that step |
-| See the designs and research before it | step 14 |  |
-| The agent of a design is kept until its gate is answered | step 14 |  |
-| The teamlead is told of a delivery: findings by level, checks passed and failed | step 7 |  |
+| See the designs and research before it | step 13 |  |
+| The agent of a design is kept until its gate is answered | step 13 |  |
+| The teamlead is told of a delivery: findings by level, checks passed and failed | step 6 |  |
 | Fill a template's steps | item (4) |  |
 
 **What "needs you" lists**
@@ -869,15 +887,15 @@ every value of the present enums has one.** Three states and no fourth:
 | Present | New | |
 |---|---|---|
 | Title, repository, branch, base | same |  |
-| What it is for | step 16 |  |
+| What it is for | step 15 |  |
 | Its kind: code, spike | same | the branch's prefix says it: «种类主要用于确认分支的前缀», «行 spike也要» |
 | Research with no branch | the user's word | 2026-12-10: «所有的都必须挂在线上 不行吗» |
-| In progress, waiting, can be merged, can be ended | step 16 |  |
+| In progress, waiting, can be merged, can be ended | step 15 |  |
 | Merged, by a squash too | same | the merge's result records how |
-| Ended: by whom, when, why | step 16 |  |
-| Ready for a day and not merged: said | step 16 |  |
-| The branches it was on before | step 16 |  |
-| Files another open unit changes too | step 16 |  |
+| Ended: by whom, when, why | step 15 | `line.ended_by`, `ended_at`, `ended_why` |
+| Ready for a day and not merged: said | step 15 |  |
+| The branches it was on before | step 15 | `line_branch` |
+| Files another open unit changes too | step 15 |  |
 | More work reopens an ended one | same |  |
 | A machine of its own | the user's word | «这个定过 1个intent都在1个机器上» (2026-12-26): a team as a whole is on one machine |
 | How many rounds of review | the user's word | decision 75: «去掉，自己数一下就知道的东西» |
@@ -935,8 +953,7 @@ column". Section 2 of this file becomes **5.1a**.
 ### 7.2 chat.md
 
 Section 6's table and section 7's rule, "every notice is a message with an @", **stand as they
-are** but for one row: a finding is no longer written as a message, since it is a notice to nobody and its row and
-the trail have it (2.12). New rows, each to the teamlead: the user decided a finding, dropped a task, ended a
+are** but for one row: a finding is no longer written as a message, since it is a notice to nobody and its row has it (2.12). New rows, each to the teamlead: the user decided a finding, dropped a task, ended a
 line, wants put-off findings done; a line is ready for long. Three sentences change about drawing: section 1's "A task's text, its worker's questions, its delivery, its findings
 are replies there" loses its text and findings as seen on the page ("the messages of its
 making and delivery are in its thread, its findings are not messages; the page draws them as one line or not at
@@ -948,13 +965,13 @@ page.md 8"; section 9's last paragraph names `assigned` with the folded ones. wi
 
 | File | What changes |
 |---|---|
-| data.md | `task`: `kind` of six, `subkind?` (a name, 8), `options?`, `plans?`, `read_delivery?`; `cause` goes; `result` `done` / `problem` / `answered`. New: `trail`, `task_cause`, `commit_link`. `task_dep.main`. `gate_answer`: `message_id?`, `option?`. `evidence`: `outcome?`, `replaced_by?`; "no column is kept for it now" goes. `finding`: `impact`, `places`, `external?`, `suggestion?`, `suggestion_why?`, the states `revised`, `scheduled`, `done`, `dropped`, `replaced`; `fix_task_id` goes. `note`: `finding_id?`, `by` (the user or an agent). `attachment`: `owner`, `owner_id`. `intent.findings`. `line.purpose?` |
+| data.md | `task`: `kind` of six, `subkind?` (a name, 8), `options?`, `plans?`, `read_delivery?`; `cause` goes; `result` `done` / `problem` / `answered`. New: the columns of 2.12; `task_cause`, `commit_link`, `line_branch`. `task_dep.main`. `gate_answer`: `message_id?`, `option?`. `evidence`: `outcome?`, `replaced_by?`; "no column is kept for it now" goes. `finding`: `impact`, `places`, `external?`, `suggestion?`, `suggestion_why?`, the states `revised`, `scheduled`, `done`, `dropped`, `replaced`; `fix_task_id` goes. `note`: `finding_id?`, `by` (the user or an agent). `attachment`: `owner`, `owner_id`. `intent.findings`. `line.purpose?` |
 | inputs.md 2.2 | The three results, the note, the option, the files |
-| permissions.md | T2, T3 (purpose; a reason), T5 (kinds, causes, `--blocks` by the agent that is stuck; edited only before the start; options only before the gate waits), T6 and T6a (blind kinds), T7 (a reason), T9 and T10 (files, `outcome`, `--amend`), T11 (a reason, `revise`), T20 (owners), a row for `finding note` and for `commit link`. **The user's rows**: decide a finding, drop a task, add to a task or a finding, end a line, link a commit, `intent.findings`, put-off findings together or dropped. W26 (option), R16 ("whoever may read the record it belongs to"), a row for the trail |
-| agents-cli.md 2.2, 2.4 | `task add`, `task edit`, `task drop`, `task deliver`, `task evidence`, `task note`, `finding decide`, `finding note`, `finding drop`, `commit link`, `commit unlink`, `line add`, `line drop`, `trail` |
+| permissions.md | T2, T3 (purpose; a reason), T5 (kinds, causes, `--blocks` by the agent that is stuck; edited only before the start; options only before the gate waits), T6 and T6a (blind kinds), T7 (a reason), T9 and T10 (files, `outcome`, `--amend`), T11 (a reason, `revise`), T20 (owners), a row for `finding note` and for `commit link`. **The user's rows**: decide a finding, drop a task, add to a task or a finding, end a line, link a commit, `intent.findings`, put-off findings together or dropped. W26 (option), R16 ("whoever may read the record it belongs to") |
+| agents-cli.md 2.2, 2.4 | `task add`, `task edit`, `task drop`, `task deliver`, `task evidence`, `task note`, `finding decide`, `finding note`, `finding drop`, `commit link`, `commit unlink`, `line add`, `line drop` |
 | runtime.md section 6 | The worker of a design whose gate is not answered; a line ready for long |
 | machines.md section 6 | The other owners' files |
-| README.md, code.md | The term "task"; the template library is "after the cutover", as the user put it, not "not in the new model". README 5.3 (the line is the unit), 5.5 (the user decides too), limit 15 ("There is no history of a row": of a task, a finding and a line there is the trail) |
+| README.md, code.md | The term "task"; the template library is "after the cutover", as the user put it, not "not in the new model". README 5.3 (the line is the unit), 5.5 (the user decides too), limit 15 ("There is no history of a row") stands: the rows say who, when and why the last time |
 | `guides/` | What changes a task is `task note`, what the user has to know is written to the user: the user does not see what agents write to each other (3.4). `plan.md`: the kinds and when to use each, options and that a pick is no go-ahead, a design's gate, `--blocks`, the four decisions and that the user may change one. `review.md`: the reviewers. `task.md`: `--passed` / `--failed`, `--attach`, the findings' JSON, `--amend`, the `Task:` trailer, "an agent cannot open a file". `merge.md`: "wait for the user to pass the gate" becomes "to answer the gate done" |
 
 ## 8. The kinds of task
@@ -1026,29 +1043,39 @@ findings would be about a text nobody can open again.
 ## 9. Steps
 
 Each can be merged and shown, and takes a thing out of the right column only when it is in the
-middle. Lines are estimates, product / tests.
+middle. Lines are estimates. **Carried**: copied from `main` and adapted. **New**: written; "known" is the part of the new that writes a present
+rule, or a present test's case, again (5.2, 5.3).
 
-| # | Step | Product | Tests |
-|---|---|---|---|
-| | **The panel, on today's record** | | |
-| 1 | Panel: implement and research | 780 | 540 |
-| 2 | Panel: review | 270 | 260 |
-| 3 | Panel: gate, with note, pictures and undo | 440 | 410 |
-| 4 | The right column: messages between agents folded, "needs you", what is left | 180 | 220 |
-| | **The record brought back**: each with its table, command, rule, guide and row of the panel | | |
-| 5 | The trail | 320 | 330 |
-| 6 | Kinds; blind for tests, design, research | 420 | 380 |
-| 7 | Checks passed or failed | 65 | 50 |
-| 8 | Files | 360 | 320 |
-| 9 | A finding's fields, additions, "revise" | 440 | 370 |
-| 10 | The user decides; several causes; "Put off" | 650 | 560 |
-| 11 | Drop with a reason; the user drops and adds | 380 | 310 |
-| 12 | Options | 290 | 230 |
-| 13 | A delivery corrected afterwards | 280 | 300 |
-| 14 | Designs and their gates | 440 | 440 |
-| 15 | Commits | 400 | 360 |
-| 16 | The line; handoffs in the middle | 510 | 450 |
-| | **All** | **about 6,200** | **about 5,500** |
+| # | Step | Product: carried | new | known of it | Tests: carried | new | cases of it |
+|---|---|---|---|---|---|---|---|
+| | **The panel, on today's record** | | | | | | |
+| 1 | Panel: implement and research | 500 | 560 | 0 | 140 | 430 | 0 |
+| 2 | Panel: review | 195 | 130 | 0 | 30 | 200 | 0 |
+| 3 | Panel: gate, with note, pictures and undo | 220 | 240 | 0 | 160 | 260 | 0 |
+| 4 | The right column: messages between agents folded, "needs you", what is left | 0 | 180 | 0 | 0 | 220 | 0 |
+| | **The record brought back**: each with its table, command, rule, guide and row of the panel | | | | | | |
+| 5 | Kinds; blind for tests, design, research; who made a task, when it started and was delivered | 20 | 380 | 260 | 0 | 370 | 120 |
+| 6 | Checks passed or failed | 0 | 50 | 30 | 0 | 45 | 10 |
+| 7 | Files | 0 | 330 | 130 | 0 | 310 | 30 |
+| 8 | A finding's fields, additions, "revise" | 20 | 330 | 290 | 0 | 330 | 150 |
+| 9 | The user decides; several causes; "Put off" | 170 | 430 | 330 | 0 | 520 | 200 |
+| 10 | Drop with a reason; the user drops and adds | 75 | 290 | 230 | 90 | 270 | 170 |
+| 11 | Options | 0 | 210 | 160 | 0 | 200 | 120 |
+| 12 | A delivery corrected afterwards | 0 | 260 | 210 | 0 | 290 | 170 |
+| 13 | Designs and their gates | 140 | 280 | 220 | 0 | 420 | 230 |
+| 14 | Commits | 90 | 280 | 130 | 0 | 330 | 120 |
+| 15 | The line; handoffs in the middle | 110 | 390 | 240 | 90 | 370 | 120 |
+| | **All** | **1,540** | **4,340** | **2,230** | **510** | **4,565** | **1,440** |
+
+**In a sentence: of about 5,900 lines, about 1,500 are moved, about 2,200 write a known rule again, and about 2,100 are
+new work**: the split and the addresses, the right column, the service's reads and tables, files on records and their rights, commits
+through the mirror. The tests are about 5,100, of which 500 are moved and 1,400 are known cases.
+
+How sure: "carried" is counted for the panel's components (5.1) and read off the sizes of the present functions for the rest;
+"known" is a judgment, step by step.
+
+**What carrying does to the order: little.** One component draws all three kinds, so a review's findings could arrive with step 1; step 2 is small now and
+may be joined to it. They stay apart, so that the user can look at the smallest thing first. The gate's form cannot come before the route takes a note and files (step 3).
 
 1. The split, the address (`right=channel`, a task means flow), Esc, narrow width; head with the waiting request, Input, Output;
    **evidence and cause for every kind**; the API's `at` on notes, `cause_finding`, `names`. The thread's head
@@ -1059,22 +1086,20 @@ middle. Lines are estimates, product / tests.
 3. 2.4: the form, what is written kept by task, undo; a gate's row in "needs you" a link; the results'
    words, the column, the route's body and budget, `at`; the gate card goes.
 4. 3.4: the rule, the folded line, `replies_shown`; "needs you": the stopped worker, the teamlead that does not run; the root not drawn in its thread; `TaskHead` and unused words deleted (about 250 lines).
-5. 2.12. 6. Section 8 and blind. 7. 2.8. 8. 2.6. 9. 2.9 and `revise`. 10. The rest of 2.11. 11. 2.10, and the user's
-   additions and no rewriting (2.9). 12. 2.5. 13. 2.13. 14. 2.15. 15. 2.14. 16. 2.16.
+5. Section 8, blind, and three columns of 2.12. 6. 2.8. 7. 2.6. 8. 2.9 and `revise`. 9. The rest of 2.11. 10. 2.10, and the user's
+   additions and no rewriting (2.9). 11. 2.5. 12. 2.13. 13. 2.15. 14. 2.14. 15. 2.16.
 
 **Order.** Steps 1 to 4 need nothing of the others and come first; the user can look after 1, and 3 brings the
-field the user missed. **5 comes next, since 9 to 11, 13, 15 and 16 write to the trail and what happens before it
-is there is never known.** 9 after 8 (its JSON names files), 10 after 9, 12 and 14 after 3 and 6, 16 after 15 (shared files).
-15 needs the mirror's reading of a line's commits. 5, 6, 11, 12 and 13 change the `task` table's writes and do not run
-side by side. Until its step a row is drawn without what is not there.
+field the user missed. 9 after 8, 8 after 7 (its JSON names files), 11 and 13 after 3 and 5, 15 after 14 (shared files).
+14 needs the mirror's reading of a line's commits. 5, 10, 11 and 12 change the `task` table's writes and do not run
+side by side. Each step writes its own columns of 2.12. Until its step a row is drawn without what is not there.
 
 **A store made before a step is not kept.** Until the first release a table's shape is changed in place and an
 earlier store is refused and made again (data.md section 5, the user's decision of 2026-12-09). So there is no
 migration and no case for old rows. The second version of this file said the opposite; that was wrong.
 
-The second version said 3,300 and 2,800. The rest is what it had left out as questions or "name only": the user's own
-acts, the trail, corrected deliveries, designs and their gates, commits, the line. Still estimates, counted from the
-parts each touches: a third more would not surprise. **Each step puts its part into the
+The third version said about 6,200 and 5,500, with the trail (320 and 330) and without saying what is carried.
+Still estimates: a third more would not surprise. **Each step puts its part into the
 spec; this file is removed by whichever lands last.**
 
 **Tests.**
@@ -1116,10 +1141,8 @@ spec; this file is removed by whichever lands last.**
   and nothing delivered; `P2-1`, `P3-1` counted by level; an addition by its reviewer, by the
   teamlead, refused to another worker; a drop without a reason refused; **the user's drop**: of a task
   to do, doing, a waiting gate; refused of a delivered one; its message to the teamlead once.
-- Rust, the trail: each word written once, in the unit of its change, and none when that is refused or rolled
-  back; a command run again under its number; the order after a clock step-back; no update and no delete in the
-  store's code (a source guard); **no caller of its read in `work`'s rules** (the same guard); a blind worker's
-  own rows only; an agent of another intent none.
+- Rust, the columns of 2.12: each written by its operation, for the user and for an agent, and left as it was when that is refused or
+  rolled back; a decision changed twice names the state before the last; a reopened line has none; a blind worker reads its own task's only.
 - Rust, decisions: for the teamlead and for the user, each of the four from each of the nine states, and what is
   refused; `revise` without a note; the user's change told once, with the tasks already made; no teamlead
   running; `intent.findings` set by the user alone; several causes; put off, together, done, dropped.
@@ -1162,3 +1185,14 @@ spec; this file is removed by whichever lands last.**
 - How often a task has notes, or a review text beyond its title, in real data: not read.
 - The rules of sections 2.11, 2.13 to 2.16 and 8.1 were read in the code, not tried. The table of section 6 was made by reading; a
   fact only a use of the present version shows could still be missing.
+
+## 11. Open, decided last: a table of what happened
+
+**USER**: «流水表最后决定做不做». It is in no step.
+
+- **What it would be**: one append-only table beside the others, a row for each thing that happened to a task, a finding or a line: when,
+  by whom, which record, what, with what words. Read to be shown; no rule would read it.
+- **What it would add over the columns**: the whole course of a record. Every decision on a finding with its note, not the last and the state
+  before; every correction, reassignment and reopening. Nothing in the panel as drawn needs it.
+- **What it would cost**: about 320 lines and 330 of tests, a write in each operation, and rows that are never removed.
+- **What waiting costs**: what happened before it exists cannot be recovered from the columns.
