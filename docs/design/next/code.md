@@ -520,7 +520,7 @@ of what it changes and never the whole suite; nobody runs the suite on a develop
 | `product` | The isolated release, and the product-path case on it |
 | `pages` | The Playwright specs on Chromium and WebKit, in shards, each a share of the tests (`fullyParallel`) |
 | `macos` | On macOS, on one machine: `cargo test`, the isolated release and the product-path case, then the Playwright specs on WebKit; on `next` on Chromium too. The specs run also when a Rust test failed |
-| `macos-again` | The steps of `macos`, on a machine asked for once more; only when GitHub gave `macos` none (below). `no-machine`, a short job on Linux, finds that out |
+| `macos-again` | The steps of `macos`, on a machine asked for once more; only when GitHub gave `macos` none (below). `no-machine`, a short job on Linux, finds that out, and `no-machine-again` the same of `macos-again` |
 | `result` | The page tests' reports of all shards and systems merged (it fails when one is missing), and one answer for the jobs that were to run: on a draft, those of Linux |
 | `whole-suite` | **The one check to read before a merge.** Green only when every job above ran and passed, on both systems; of `macos` and `macos-again`, the one that got a machine. It fails on a draft, a fork and a cancelled run, and when any other job was skipped |
 
@@ -543,7 +543,7 @@ output `began`. What follows is decided by it, not by the word GitHub has for th
 | `failure` | there or not | A step failed, or the machine was lost | Red; `macos-again` is skipped |
 | `skipped` | not there | A draft, a fork, an edit of the text | `macos-again` is skipped |
 | any other (`cancelled`, `abandoned`) | there | It began and was stopped, by its limit for one | Red; `macos-again` is skipped |
-| any other | not there | No machine, or a job that was killed before it handed `began` on | `no-machine` reads GitHub's record of the job. No runner and no step: `macos-again` runs. Else, or when the record cannot be read: red, and `macos-again` is skipped |
+| any other | not there | No machine, or a job that was killed before it handed `began` on | `no-machine` reads GitHub's record of the job. It proves that there was no machine: `macos-again` runs. Else: red, and `macos-again` is skipped |
 
 A job that got no machine has had the result `abandoned`, which GitHub does not document, and no
 outputs. The record is read because a missing `began` is no proof: a job's outputs are evaluated
@@ -552,9 +552,17 @@ outputs. The record is read because a missing `began` is no proof: a job's outpu
 and a job that is stopped and has not finished five minutes later is killed
 ([GitHub](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-cancellation)).
 
+The record proves it only when it is final and whole: the full list of this attempt's jobs, with one
+of that name, `status` `completed`, `conclusion` `cancelled`, `runner_id` the number 0 and `steps` an
+empty list. That is how GitHub recorded such jobs on 2026-12-26. A job still in the queue showed a
+`runner_id` of 0 as well, or null, so those two fields alone prove nothing. The record is read up to
+six times, 15 seconds apart. A field that is missing, a contradiction, two jobs of the name or a
+record that stays unfinished is no proof. Only `no-machine` and `no-machine-again` may read the runs
+(`actions: read`), and they check nothing out; `result` has their verdicts and asks GitHub nothing.
+
 When neither got a machine the run is red, and the first line of `result`'s summary, and an error on
 the run's page, say so: `no macOS machine was given, no test failed` (or, when a Linux job did not
-pass, that no macOS test ran). In the list of jobs `macos` stays cancelled also when `macos-again`
+pass, that no macOS test ran). When it is not proven, that line gives the reason. In the list of jobs `macos` stays cancelled also when `macos-again`
 passed: read `whole-suite`.
 
 **Merge only when green.** Nothing on GitHub enforces it yet: before a merge the manager reads
