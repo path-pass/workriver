@@ -157,11 +157,13 @@ pub struct Note {
     pub task: Option<TaskId>,
     pub by: String,
     pub text: String,
+    /// When it was added.
+    pub at: String,
 }
 
 impl From<&work::Note> for Note {
     fn from(n: &work::Note) -> Note {
-        Note { id: n.id.clone(), intent: n.intent.to_string(), task: n.task.clone(), by: n.by.to_string(), text: n.text.clone() }
+        Note { id: n.id.clone(), intent: n.intent.to_string(), task: n.task.clone(), by: n.by.to_string(), text: n.text.clone(), at: n.at.clone() }
     }
 }
 
@@ -219,6 +221,10 @@ pub struct TaskDetail {
     pub reviews: Option<TaskId>,
     pub reviewed_sha: Option<String>,
     pub cause: Option<FindingId>,
+    /// The finding that caused it, whole: in the task's own read, for a reader of its review.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cause_finding: Option<Finding>,
     pub asked: Option<Model>,
     pub ran_model: Option<String>,
     pub delivery: Option<String>,
@@ -248,6 +254,7 @@ impl From<&work::TaskDetail> for TaskDetail {
             reviews: t.reviews.clone(),
             reviewed_sha: t.reviewed_sha.clone(),
             cause: t.cause.clone(),
+            cause_finding: None,
             asked: t.asked.as_ref().map(Model::from),
             ran_model: t.ran_model.clone(),
             delivery: t.delivery.as_ref().map(ToString::to_string),
@@ -265,7 +272,7 @@ impl From<&work::TaskDetail> for TaskDetail {
 
 impl From<&TaskParts> for TaskDetail {
     fn from(t: &TaskParts) -> TaskDetail {
-        TaskDetail { answers: t.answers.as_ref().map(|a| a.iter().map(GateAnswer::from).collect()), ..TaskDetail::from(&t.detail) }
+        TaskDetail { answers: t.answers.as_ref().map(|a| a.iter().map(GateAnswer::from).collect()), cause_finding: t.cause.as_ref().map(Finding::from), ..TaskDetail::from(&t.detail) }
     }
 }
 

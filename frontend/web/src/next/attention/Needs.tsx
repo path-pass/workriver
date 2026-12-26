@@ -5,7 +5,7 @@
 // opens it where it is. A request has no action here: it is answered on its card, where it is
 // shown whole (page.md 17 P4). A plain list: bounded by what waits, it holds no place. While
 // open it changes only by the reader's act (lib/kept.ts): what arrives waits behind "N new".
-import { useState, type ReactNode } from 'react'
+import { useContext, useState, type ReactNode } from 'react'
 import { visible } from '@/content/visible'
 import * as calls from '../api/calls'
 import { markRead } from '../api/conversation'
@@ -16,6 +16,7 @@ import { useLive } from '../api/useLive'
 import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
 import { TONE } from '../app/roles'
 import { go } from '../app/route'
+import { ShowWork } from '../app/showConversation'
 import { useKept } from '../lib/kept'
 import { NO_VERDICT, Verdicts } from '../chat/cards/Gate'
 import { useWritten } from '../chat/cards/written'
@@ -249,12 +250,16 @@ function nameOf(names: AllNeeds['names'], id: string): string {
 /** A machine cut off with work waiting for it. No control: workriver cannot know why. */
 function CutOffRow({ c, settled }: { c: Answer['cut_off'][number]; settled: boolean }) {
   const { t } = useAttentionText()
+  const show = useContext(ShowWork)
   const { when } = useChatText()
   return (
     <Row
       kind="cut_off"
       id={c.machine}
-      to={() => go({ kind: 'machines', machine: c.machine })}
+      to={() => {
+        go({ kind: 'machines', machine: c.machine })
+        show()
+      }}
       head={
         <>
           <span className="font-mono text-ink">{visible(c.name)}</span>
@@ -271,6 +276,7 @@ function CutOffRow({ c, settled }: { c: Answer['cut_off'][number]; settled: bool
 /** The expired sign-ins, each by its machine's name (read only while there is one). */
 function SignIns({ rows }: { rows: { row: Answer['sign_in'][number]; settled: boolean }[] }) {
   const { t } = useAttentionText()
+  const show = useContext(ShowWork)
   const machines = useLive('needs:machines', ['projects'], () => calls.machines())
   const name = (id: string) => machines.data?.items.find(x => x.id === id)?.name ?? id
   return (
@@ -280,7 +286,10 @@ function SignIns({ rows }: { rows: { row: Answer['sign_in'][number]; settled: bo
           key={`${r.machine}:${r.harness}`}
           kind="sign_in"
       id={`${r.machine}:${r.harness}`}
-          to={() => go({ kind: 'machines', machine: r.machine })}
+          to={() => {
+            go({ kind: 'machines', machine: r.machine })
+            show()
+          }}
           head={
             <>
               <span className="text-ink">{t('signIn', { harness: visible(r.harness), machine: visible(name(r.machine)) })}</span>

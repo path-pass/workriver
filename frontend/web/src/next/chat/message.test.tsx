@@ -7,15 +7,17 @@ import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import type { Agent, Message, Names } from '../api/wire'
 import { Unreachable } from '../api/client'
+import { ShowWork } from '../app/showConversation'
 import { ListedRow, MessageRow, PendingContext, RowContext } from './Message'
 import { Opened, OpenedContext } from './opened'
 import { Outbox, pendingId } from './outbox'
 import { RefsContext, type Lookup } from './refs'
 
 const full = vi.fn()
+const shown = vi.fn()
 vi.mock('../api/calls', () => ({ message: (id: string) => full(id) }))
 const moved: unknown[] = []
-vi.mock('../app/route', () => ({ go: (a: unknown) => void moved.push(a) }))
+vi.mock('../app/route', () => ({ go: (a: unknown) => void moved.push(a), goToTask: (project: string, t: { id: string; intent: string }) => void moved.push({ kind: 'intent', project, intent: t.intent, task: t.id }) }))
 
 const T = 'aaaaaaaa-0000-7000-8000-000000000001'
 const I = 'bbbbbbbb-0000-7000-8000-000000000002'
@@ -24,11 +26,11 @@ const GONE = 'dddddddd-0000-7000-8000-000000000004'
 const OLD = 'eeeeeeee-0000-7000-8000-000000000005'
 
 const names: Names = {
-  [T]: { kind: 'task', name: 'i14#5', title: '冲突提示', intent: I, earlier: false },
-  [I]: { kind: 'intent', name: 'i14', title: 'offline', earlier: false },
+  [T]: { kind: 'task', name: 'i14#5', title: '冲突提示', project: 'p2', intent: I, earlier: false },
+  [I]: { kind: 'intent', name: 'i14', title: 'offline', project: 'p2', earlier: false },
   [A]: { kind: 'agent', name: 'worker-3' },
   [GONE]: { kind: 'not_here' },
-  [OLD]: { kind: 'task', name: 'i9#2', title: 'old', intent: I, earlier: true },
+  [OLD]: { kind: 'task', name: 'i9#2', title: 'old', project: 'p1', intent: I, earlier: true },
 }
 const agent = (id: string, name: string, role: Agent['role'], intent: string | null): Agent => ({
   id, machine: 'm', project: 'p1', intent, role, name, harness: 'codex', model: null, generation: 1, turn: 0, state: 'idle', state_since_ms: 0,
@@ -64,7 +66,7 @@ async function draw(m: Message, lookup: Partial<Lookup> = {}, openThread?: (r: s
           <RowContext.Provider value={{ openThread }}>
             <PendingContext.Provider value={pending}>
               <OpenedContext.Provider value={new Opened()}>
-                <MessageRow m={m} at={false} />
+                <ShowWork.Provider value={shown}><MessageRow m={m} at={false} /></ShowWork.Provider>
               </OpenedContext.Provider>
             </PendingContext.Provider>
           </RowContext.Provider>
@@ -83,11 +85,15 @@ describe("the page's drawing of an id (3.4)", () => {
     expect(chips).toEqual([['task', 'i14#5 冲突提示'], ['intent', 'i14 offline'], ['agent', 'W3worker-3'], ['human', 'You']])
     expect(host.querySelector('.md')!.textContent).not.toContain(T)
     ;(host.querySelector('[data-chip="task"]') as HTMLButtonElement).click()
+    ;(host.querySelector('[data-chip="intent"]') as HTMLButtonElement).click()
     ;(host.querySelector('[data-chip="agent"]') as HTMLButtonElement).click()
+    // The project each is of, not the one the text is in.
     expect(moved).toEqual([
-      { kind: 'intent', project: 'p1', intent: I, task: T },
+      { kind: 'intent', project: 'p2', intent: I, task: T },
+      { kind: 'intent', project: 'p2', intent: I },
       { kind: 'intent', project: 'p1', intent: I, view: 'agents', agent: A },
     ])
+    expect(shown, 'one column at a time, the work comes into view').toHaveBeenCalledTimes(3)
   })
 
   it('an earlier attempt keeps its name, marked; an id it may not read is "not here": 8 characters, no title, no link', async () => {

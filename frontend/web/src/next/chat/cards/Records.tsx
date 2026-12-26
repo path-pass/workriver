@@ -6,7 +6,8 @@
 import { useContext, type ReactNode } from 'react'
 import { visible } from '@/content/visible'
 import type { Address } from '../../app/address'
-import { go } from '../../app/route'
+import { go, goToTask } from '../../app/route'
+import { ShowWork } from '../../app/showConversation'
 import type { Message, RecordKind, Said, TaskDetail } from '../../api/wire'
 import { MessageText } from '../Message'
 import { NotHere, RefsContext } from '../refs'
@@ -40,9 +41,15 @@ function Head({ children }: { children: ReactNode }) {
   return <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-xs text-ink-2">{children}</div>
 }
 
-function Link({ to, children }: { to: Address; children: ReactNode }) {
+/** `to`: an address, or the act that goes there; `work`: it leads to the middle, not to a message. */
+function Link({ to, work = true, children }: { to: Address | (() => void); work?: boolean; children: ReactNode }) {
+  const show = useContext(ShowWork)
   return (
-    <button type="button" className="self-start text-xs text-you-ink underline underline-offset-2" onClick={() => go(to)}>
+    <button type="button" className="self-start text-xs text-you-ink underline underline-offset-2" onClick={() => {
+      if (typeof to === 'function') to()
+      else go(to)
+      if (work) show()
+    }}>
       {children}
     </button>
   )
@@ -166,7 +173,8 @@ function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | '
             {task.kind === 'review' && task.reviewed_sha !== null && <span className="font-mono">· {task.reviewed_sha.slice(0, 8)}</span>}
             {task.kind === 'review' && <span>· {t('card.findings', { count: task.findings.length })}</span>}
           </Head>
-          <MessageText m={m} />
+          {/* The note of the others is in the task's panel (page.md 3.2). */}
+          {task.kind === 'review' ? <MessageText m={m} /> : <Link to={() => goToTask(m.project, { id: task.id, intent: task.intent, root: task.thread_root })}>{t('card.result')}</Link>}
         </>
       )
     case 'gate_answered':
@@ -193,7 +201,7 @@ function Failed({ m, said, card }: { m: Carded; said: Said; card: string | null 
         </span>
       </Head>
       <SaidLine m={m} s={said} quiet={m.recipient !== 'human'} />
-      {at !== null && <Link to={placeOf(m, at)}>{t('card.goTo')}</Link>}
+      {at !== null && <Link to={placeOf(m, at)} work={false}>{t('card.goTo')}</Link>}
     </>
   )
 }

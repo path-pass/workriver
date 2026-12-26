@@ -12,7 +12,8 @@ import { notProse } from '@/content/inProse'
 import { cn } from '@/lib/utils'
 import { Tip } from '@/ui/Tip'
 import type { Address } from '../app/address'
-import { go } from '../app/route'
+import { go, goToTask } from '../app/route'
+import { ShowWork } from '../app/showConversation'
 import type { Agent, Name, Names } from '../api/wire'
 import { useChatText } from './text'
 
@@ -88,9 +89,9 @@ function label(n: Name, t: ReturnType<typeof useChatText>['t']): string {
 function target(n: Name, id: string, l: Lookup): Address | undefined {
   switch (n.kind) {
     case 'task':
-      return { kind: 'intent', project: l.project, intent: n.intent, task: id }
+      return { kind: 'intent', project: n.project, intent: n.intent, task: id }
     case 'intent':
-      return { kind: 'intent', project: l.project, intent: id }
+      return { kind: 'intent', project: n.project, intent: id }
     case 'agent': {
       const a = l.agents?.get(id)
       if (a?.intent) return { kind: 'intent', project: a.project, intent: a.intent, view: 'agents', agent: id }
@@ -117,6 +118,7 @@ export function NotHere({ id }: { id: string }) {
 export function Chip({ id, n }: { id: string; n: Name }) {
   const { t } = useChatText()
   const l = useLookup()
+  const show = useContext(ShowWork)
   if (n.kind === 'not_here') return <NotHere id={id} />
   const to = target(n, id, l)
   const body: ReactNode =
@@ -137,7 +139,11 @@ export function Chip({ id, n }: { id: string; n: Name }) {
       {body}
     </span>
   ) : (
-    <button type="button" className={cn(cls, 'hover:underline')} data-chip={n.kind} data-id={id} onClick={() => go(to)}>
+    <button type="button" className={cn(cls, 'hover:underline')} data-chip={n.kind} data-id={id} onClick={() => {
+      if (n.kind === 'task') goToTask(n.project, { id, intent: n.intent })
+      else go(to)
+      show()
+    }}>
       {body}
     </button>
   )

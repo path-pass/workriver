@@ -479,6 +479,8 @@ test('a_task_thread_has_its_head_and_a_name_typed_is_sent_as_its_id', async ({ p
   await expect(page.locator(`[data-task-head="${task.id}"]`)).toContainText(`${name} ${task.title}`)
   await page.keyboard.press('Escape')
   await expect(page.locator('[data-task-head]')).toHaveCount(0)
+  // The channel is back; the task's panel stays in the middle.
+  await expect(page.locator(`[data-task-panel="${task.id}"]`)).toBeVisible()
   // "#" offers the intent's tasks; the name picked is sent as the task's id and drawn as its chip.
   await box(page).fill('look at #')
   await page.locator('[data-completion] [role="option"]', { hasText: name }).first().click()

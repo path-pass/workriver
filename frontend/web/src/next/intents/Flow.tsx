@@ -2,21 +2,23 @@
 // to two lines; under them the line key; then one DAG of every task, top to bottom, laid out in
 // a worker with a quiet placeholder until it comes. A click on a node picks it and sets the
 // address's `task` (3.3); an address that names a task picks its node and scrolls it into view.
-// What the right column then shows of the task is P2b's.
+// The task's panel is under the graph (detail/, 5.1a), its thread in the right column.
 //
 // The page's marks (perf.md 5, `?perf=1`): `flow:data` when the tasks' read first answered,
 // `flow:drawn` when the graph is first drawn from it.
 import { memo, StrictMode, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, type AriaLabelConfig, type NodeProps } from '@xyflow/react'
+import { Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, type AriaLabelConfig, type NodeProps } from '@xyflow/react'
 import { visible } from '@/content/visible'
 import { Who } from '@/agents/Mark'
 import { contentLang } from '@/i18n'
+import { useResize } from '@/lib/useResize'
 import { cn } from '@/lib/utils'
 import * as calls from '../api/calls'
 import type { Agent, IntentOne, TaskRow } from '../api/wire'
 import { useLive } from '../api/useLive'
 import type { Address } from '../app/address'
+import { useWidth } from '../app/Columns'
 import { FailedRead, Placeholder } from '../app/frames'
 import { Button } from '@/ui/primitives/button'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
@@ -24,8 +26,10 @@ import { perfMark } from '../app/perf'
 import { go } from '../app/route'
 import { branchTail, H, shapeOf, taskName, W, type Positions } from './graph'
 import { LAYOUT_BOUND_MS, LayoutTimedOut, useLaidOut, type LayoutState } from './laid'
+import { useEscape } from '../lib/escape'
 import { LineKey } from './LineKey'
 import { drawingOf, type EdgeCache, type FlowNode, type NodeCache } from './nodes'
+import { TaskPanel } from './detail/Panel'
 import { useIntentText } from './text'
 import './flow.css'
 
@@ -34,14 +38,7 @@ type IntentAddress = Extract<Address, { kind: 'intent' }>
 export function Flow({ address, parts }: { address: IntentAddress; parts: IntentOne }) {
   const [pickedLine, setPickedLine] = useState<string | null>(null)
   // Esc shows every line again.
-  useEffect(() => {
-    if (pickedLine === null) return
-    const off = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) setPickedLine(null)
-    }
-    window.addEventListener('keydown', off)
-    return () => window.removeEventListener('keydown', off)
-  }, [pickedLine])
+  useEscape('line', () => setPickedLine(null), pickedLine !== null)
   const lines = parts.lines ?? []
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-flow="">
@@ -100,9 +97,44 @@ function Tasks({ address, intentNo, lines, pickedLine }: { address: IntentAddres
       perfMark('flow:data')
     }
   }, [tasks.data])
-  if (tasks.error !== undefined && tasks.data === undefined) return <FailedRead error={tasks.error} retry={tasks.retry} />
-  if (tasks.data === undefined) return <Placeholder rows={4} />
-  return <Graph address={address} intentNo={intentNo} lines={lines} tasks={tasks.data} agents={agents.data} pickedLine={pickedLine} />
+  const narrow = useWidth() === 'narrow'
+  const graph =
+    tasks.data !== undefined ? <Graph address={address} intentNo={intentNo} lines={lines} tasks={tasks.data} agents={agents.data} pickedLine={pickedLine} />
+    : tasks.error !== undefined ? <FailedRead error={tasks.error} retry={tasks.retry} />
+    : <Placeholder rows={4} />
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* One column at a time: the panel takes the graph's place (page.md 13). */}
+      {!(narrow && address.task) && <div className="flex min-h-0 flex-1 flex-col">{graph}</div>}
+      {address.task && (
+        <Under whole={narrow}>
+          <TaskPanel key={address.task} address={address} task={address.task} intentNo={intentNo} lines={lines} rows={tasks.data} narrow={narrow} />
+        </Under>
+      )}
+    </div>
+  )
+}
+
+/** The least height of the graph, and of the panel under it. */
+const GRAPH_MIN = 120, PANEL_MIN = 200
+
+/** The panel's place under the graph: 55 % of the height until its edge is moved, then what this browser remembers. */
+function Under({ whole, children }: { whole: boolean; children: ReactNode }) {
+  const { t } = useIntentText()
+  const box = useRef<HTMLDivElement>(null)
+  const most = () => Math.max(PANEL_MIN, (box.current?.parentElement?.clientHeight ?? window.innerHeight) - GRAPH_MIN)
+  const { handle } = useResize({ key: 'workriver.next.task-panel', variable: '--next-task-h', min: PANEL_MIN, max: most, edge: 'top' })
+  return (
+    <div
+      ref={box}
+      className={cn('relative flex flex-col', whole ? 'min-h-0 flex-1' : 'flex-none')}
+      style={whole ? undefined : { height: 'var(--next-task-h, 55%)', maxHeight: `calc(100% - ${GRAPH_MIN}px)`, minHeight: PANEL_MIN }}
+      data-task-place=""
+    >
+      {!whole && <div {...handle} aria-label={t('task.resize')} className="absolute inset-x-0 -top-1 z-10 h-2 cursor-row-resize" />}
+      {children}
+    </div>
+  )
 }
 
 const nodeTypes = { task: memo(TaskNode) }
@@ -145,7 +177,7 @@ function Graph({ address, intentNo, lines, tasks, agents, pickedLine }: { addres
             zoomOnScroll={false}
             zoomOnDoubleClick={false}
             ariaLabelConfig={aria}
-            onNodeClick={(_, n) => go({ ...address, task: n.id })}
+            onNodeClick={(_, n) => go({ kind: 'intent', project: address.project, intent: address.intent, view: 'flow', task: n.id })}
           >
             <MiniMap pannable nodeClassName={n => `mini-${(n.data as FlowNode['data']).look}`} />
             <Center id={picked} pos={picked ? picture.pos.get(picked) : undefined} />
@@ -227,9 +259,10 @@ export function LayoutLine({ state, retry }: { state: LayoutState; retry: () => 
   )
 }
 
-/** Scrolls the picked node into view when the address names one not fully in view. */
+/** Scrolls the picked node into view when the address names one not fully in view, and when the graph's height changes (the panel opens, its edge is moved). */
 function Center({ id, pos }: { id: string | null; pos: { x: number; y: number } | undefined }) {
   const flow = useReactFlow()
+  const height = useStore(s => s.height)
   useEffect(() => {
     const frame = requestAnimationFrame(() => perfMark('flow:drawn'))
     return () => cancelAnimationFrame(frame)
@@ -244,7 +277,7 @@ function Center({ id, pos }: { id: string | null; pos: { x: number; y: number } 
     const left = x * v.zoom + v.x, top = y * v.zoom + v.y
     const inView = left >= 0 && top >= 0 && left + W * v.zoom <= r.width && top + H * v.zoom <= r.height
     if (!inView) void flow.setCenter(x + W / 2, y + H / 2, { zoom: v.zoom })
-  }, [flow, id, x, y])
+  }, [flow, id, x, y, height])
   return null
 }
 

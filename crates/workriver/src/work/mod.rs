@@ -1132,9 +1132,9 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             annotatable(row, &task)?;
             nonempty("the note", text)?;
             let by = by.agent.ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
-            let note = Note { id: NoteId::new(), intent: task.intent.clone(), task: Some(id.clone()), by, text: text.to_string() };
-            self.b.insert_note(O, unit, &note)?;
-            Ok(note.id)
+            let note = NoteId::new();
+            self.b.insert_note(O, unit, &note, &task, &by, text)?;
+            Ok(note)
         })
     }
 

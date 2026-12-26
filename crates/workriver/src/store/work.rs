@@ -441,10 +441,14 @@ fn evidence(r: (String, String, String, String, String)) -> Result<Evidence, Fau
     Ok(Evidence { id: id(T, &id_, EvidenceId::parse)?, task: id(T, &task, TaskId::parse)?, by: id(T, &by, AgentId::parse)?, command, result })
 }
 
-fn note(r: (String, String, Option<String>, String, String)) -> Result<Note, Fault> {
+fn note(r: (String, String, Option<String>, String, String, String)) -> Result<Note, Fault> {
     const T: &str = "note";
-    let (id_, intent, task, by, text) = r;
-    Ok(Note { id: id(T, &id_, NoteId::parse)?, intent: id(T, &intent, IntentId::parse)?, task: opt(T, task, TaskId::parse)?, by: id(T, &by, AgentId::parse)?, text })
+    let (id_, intent, task, by, text, at) = r;
+    Ok(Note { id: id(T, &id_, NoteId::parse)?, intent: id(T, &intent, IntentId::parse)?, task: opt(T, task, TaskId::parse)?, by: id(T, &by, AgentId::parse)?, text, at })
+}
+
+fn note_row(r: &Row<'_>) -> SqlResult<(String, String, Option<String>, String, String, String)> {
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
 }
 
 fn five<A: rusqlite::types::FromSql, B: rusqlite::types::FromSql, C: rusqlite::types::FromSql, D: rusqlite::types::FromSql, E: rusqlite::types::FromSql>(
@@ -902,11 +906,11 @@ impl Port for Sqlite {
         Ok(())
     }
 
-    fn insert_note(&self, _: Own, unit: &mut Unit<'_>, n: &Note) -> Result<(), Fault> {
+    fn insert_note(&self, _: Own, unit: &mut Unit<'_>, id: &NoteId, task: &Task, by: &AgentId, text: &str) -> Result<(), Fault> {
         unit.conn()
             .execute(
                 &format!("INSERT INTO note(id, created_at, intent_id, task_id, agent_id, text) VALUES (?1, {NOW}, ?2, ?3, ?4, ?5)"),
-                params![n.id.as_str(), n.intent.as_str(), n.task.as_ref().map(|t| t.as_str()), n.by.as_str(), n.text],
+                params![id.as_str(), task.intent.as_str(), task.id.as_str(), by.as_str(), text],
             )
             .map_err(fault)?;
         Ok(())
@@ -959,12 +963,12 @@ impl Port for Sqlite {
     }
 
     fn latest_notes(&self, _: Own, view: &View<'_>, intent: &IntentId, by: &AgentId, limit: u32) -> Result<Vec<Note>, Fault> {
-        all(view, "SELECT id, intent_id, task_id, agent_id, text FROM note WHERE intent_id=?1 AND agent_id=?2 AND task_id IS NOT NULL
-            ORDER BY created_at DESC, id DESC LIMIT ?3", params![intent.as_str(),by.as_str(),limit], five, note)
+        all(view, "SELECT id, intent_id, task_id, agent_id, text, created_at FROM note WHERE intent_id=?1 AND agent_id=?2 AND task_id IS NOT NULL
+            ORDER BY created_at DESC, id DESC LIMIT ?3", params![intent.as_str(),by.as_str(),limit], note_row, note)
     }
 
     fn notes_of(&self, _: Own, view: &View<'_>, tasks: &[TaskId]) -> Result<Vec<Note>, Fault> {
-        all(view, "SELECT id, intent_id, task_id, agent_id, text FROM note WHERE task_id IN (SELECT value FROM json_each(?1)) ORDER BY task_id, id", [json(tasks)], five, note)
+        all(view, "SELECT id, intent_id, task_id, agent_id, text, created_at FROM note WHERE task_id IN (SELECT value FROM json_each(?1)) ORDER BY task_id, id", [json(tasks)], note_row, note)
     }
 
     fn intents(&self, _: Own, view: &View<'_>, project: &ProjectId, phase: Option<Phase>) -> Result<Vec<Intent>, Fault> {

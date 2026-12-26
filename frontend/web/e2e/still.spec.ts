@@ -4,7 +4,8 @@
 // under it changes, each kind of outcome judged by its own sign, since a refusal by the page and
 // a click that was lost both send nothing. A new place is a new row of a table here.
 import type { Locator, Page } from '@playwright/test'
-import { enter, expect, fixedTest as test, rewrite, settled } from './fixtures'
+import { signIn } from './daemon'
+import { enter, expect, fixedTest as test, idleTeamlead, rewrite, settled, test as live, workersStopped } from './fixtures'
 import { aim, moved, places } from './still'
 import { harness, machinesScene, process, refusal, type Card } from './still-machines'
 import { agentsScene, held, idle, order, waiting, working, type Row } from './still-agents'
@@ -613,3 +614,79 @@ for (const [width, toWork] of WIDTHS)
     await expect.poll(() => strip.boundingBox()).toEqual(box)
     await page.unrouteAll({ behavior: 'ignoreErrors' })
   })
+
+/** Where the panel's input and output stand: text moves with them, pressable or not. */
+const parts = (panel: Locator) => panel.locator('[data-io]').evaluateAll(es => es.map(e => Math.round(e.getBoundingClientRect().top)))
+
+// 970 px: the panel is narrower than the width at which input and output stand side by side.
+for (const [width, height] of [[1440, 900], [1440, 640], [970, 900]] as const)
+  live(`a note added to a gate is seen in its open panel, and moves nothing that can be pressed (${width} x ${height} px)`, async ({ page, d }) => {
+    const { project, intent } = await idleTeamlead(d)
+    await workersStopped(d, { project, id: intent })
+    const lead = async (path: string, body: object) => expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST ${path} ${JSON.stringify(body)}` })).status).toBe(200)
+    const made = async () => (await d.api.get<{ items: { id: string; title: string }[] }>(`/api/intents/${intent}/tasks`)).items.find(t => t.title === 'try it out')
+    await lead(`/api/intents/${intent}/tasks`, { kind: 'gate', title: 'try it out', text: 'Open the page and press save.' })
+    await expect.poll(async () => (await made()) !== undefined).toBe(true)
+    const gate = (await made())!.id
+    await page.setViewportSize({ width, height })
+    await signIn(page, d)
+    await page.goto(`${new URL(page.url()).origin}/p/${project}/i/${intent}?task=${gate}`)
+    const panel = page.locator(`[data-task-panel="${gate}"]`)
+    await expect(panel).toContainText('press save')
+    await settled(page)
+    const before = await places(panel)
+    const at = await parts(panel)
+    await lead(`/api/tasks/${gate}/notes`, { text: 'Try it in Safari too.' })
+    // The column is narrower than the width at which input and output stand side by side, or not:
+    // seen at once, or behind the line that says one came.
+    const came = panel.locator('[data-came]')
+    await expect(panel.getByText('Try it in Safari too.').or(came).filter({ visible: true }).first()).toBeVisible()
+    await expect.poll(() => moved(panel, before)).toEqual([])
+    // once: the places at one instant, against those before.
+    expect(await parts(panel)).toEqual(at)
+    if (width === 970) await expect(came).toBeVisible()
+    if (await came.isVisible()) await came.click()
+    await expect(panel.getByText('Try it in Safari too.')).toBeVisible()
+    await expect(panel.getByText(/added to what it asks/)).toBeVisible()
+  })
+
+const LONG = 'a-model-with-a-name-that-does-not-fit-beside-its-harness-on-a-line-of-a-narrow-panel'
+// 400 and 440 px of the middle, where the first row and the model's line would wrap; the model recorded at the end is longer, or shorter, than what ran.
+for (const [middle, ran, recorded] of [[772, 'm', 'm'], [440, 'm', 'm'], [400, 'm', 'm'], [400, 'm', LONG], [400, LONG, 'm']] as const)
+  for (const [how, body, ended] of [['deliver', { note: 'done' }, 'delivered'], ['drop', { reason: 'not needed' }, 'dropped']] as const)
+    live(`a task that ends (${how}) while its panel is open moves nothing in it (${middle} px, a model of ${ran.length} letters, then ${recorded.length})`, async ({ page, d }) => {
+      const { project, intent, lead: agent } = await idleTeamlead(d)
+      await workersStopped(d, { project, id: intent })
+      const lead = async (path: string, body: object) => expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST ${path} ${JSON.stringify(body)}` })).status).toBe(200)
+      const made = async () => (await d.api.get<{ items: { id: string; title: string; state: string }[] }>(`/api/intents/${intent}/tasks`)).items.find(t => t.title === 'its own')
+      await lead(`/api/intents/${intent}/tasks`, { kind: 'implement', title: 'its own', text: Array.from({ length: 30 }, (_, n) => `- line ${n}`).join('\n') })
+      await expect.poll(async () => (await made()) !== undefined).toBe(true)
+      const task = (await made())!.id
+      await lead(`/api/tasks/${task}/start`, {})
+      await expect.poll(async () => (await made())!.state).toBe('doing')
+      await page.route('**/api/agents?*', r => rewrite(r, b => {
+        for (const a of b.items) if (a.id === agent) Object.assign(a, { name: 'panel-review-worker', harness: 'codex', model: ran, runs_model: null })
+      }))
+      await page.route(`**/api/tasks/${task}`, r => rewrite(r, b => {
+        if (b.task.state === ended) Object.assign(b.task, { asked: { harness: 'codex', model: recorded }, ran_model: null })
+      }))
+      if (middle < 772) await page.addInitScript(() => localStorage.setItem('workriver.next.right', '640'))
+      await page.setViewportSize(middle < 772 ? { width: middle + 44 + 640, height: 900 } : { width: 1440, height: 900 })
+      await signIn(page, d)
+      await page.goto(`${new URL(page.url()).origin}/p/${project}/i/${intent}?task=${task}`)
+      const panel = page.locator(`[data-task-panel="${task}"]`)
+      await expect(panel).toContainText('Not delivered yet.')
+      await expect(panel).toContainText(`codex · ${ran}`)
+      // A control of the input that is there before and after.
+      await expect(panel.locator('[data-io="input"]').getByRole('button', { name: 'Show more' })).toBeVisible()
+      await settled(page)
+      const before = await places(panel)
+      const at = await parts(panel)
+      await lead(`/api/tasks/${task}/${how}`, body)
+      await expect(panel).not.toContainText('Not delivered yet.')
+      await expect(panel).toContainText(`codex · ${recorded}`)
+      await settled(page)
+      await expect.poll(() => moved(panel, before)).toEqual([])
+      // once: the places at one instant, against those before: the input's, and the output's under it.
+      expect(await parts(panel)).toEqual(at)
+    })

@@ -4,7 +4,7 @@
 import { watchDeliveredNode } from '../perf/flowChecks'
 import type { Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { expect, idleTeamlead, settled, test, workersStopped } from './fixtures'
+import { expect, idleTeamlead, rewrite, settled, test, workersStopped } from './fixtures'
 
 interface Task {
   id: string
@@ -93,6 +93,207 @@ test('a_node_sets_the_tasks_address_and_a_chip_picks_its_node', async ({ page, d
   await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${i.id}?view=flow&task=${last.id}`)
   await expect(node(page, last.id)).toHaveAttribute('aria-pressed', 'true')
   await expect(node(page, last.id)).toBeInViewport()
+})
+
+/** An agent no list has: it is named by the task's own read. */
+const AGENT = 'aaaaaaaa-0000-7000-8000-0000000000aa'
+const panel = (page: Page, id: string) => page.locator(`[data-task-panel="${id}"]`)
+
+test('a click on a node opens the panel and the thread, with the node still in view; Esc closes the thread, then the panel, then the picked line', async ({ page, d }) => {
+  const i = await busiest(d)
+  const work = i.tasks.filter(t => (t as Task & { kind: string }).kind === 'implement')
+  const last = work[work.length - 1]!
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFlow(page, d, i.project, i.id, `&task=${last.id}`)
+  await expect(panel(page, last.id)).toBeVisible()
+  await page.locator('[data-close]').click()
+  await expect(page.locator('[data-task-panel]')).toHaveCount(0)
+  await expect(page).not.toHaveURL(/task=/)
+  await page.locator('[data-line-key] [data-line] button').first().click()
+  await expect(page.locator('.fnode[data-mark]').first()).toBeVisible()
+  await node(page, last.id).click()
+  await expect(panel(page, last.id).locator('[data-io="input"]')).toBeVisible()
+  await expect(panel(page, last.id).locator('[data-io="output"]')).toBeVisible()
+  await expect(page.locator(`[data-task-head="${last.id}"]`)).toBeVisible()
+  await expect(node(page, last.id)).toBeInViewport({ ratio: 1 })
+  // One thing a press.
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-task-head]')).toHaveCount(0)
+  await expect(panel(page, last.id)).toBeVisible()
+  await expect(page).toHaveURL(new RegExp(`task=${last.id}.*talk=channel`))
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-task-panel]')).toHaveCount(0)
+  await expect(page.locator('.fnode[data-mark]').first()).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.fnode[data-mark]')).toHaveCount(0)
+})
+
+test("the panel's height is what the reader made it, on another task and after a reload; the graph under it is the same one", async ({ page, d }) => {
+  const i = await busiest(d)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFlow(page, d, i.project, i.id)
+  await page.locator('[data-graph]').evaluate(e => ((e as HTMLElement).dataset.same = ''))
+  await page.locator('.fnode').first().click()
+  const under = page.locator('[data-task-place]')
+  const bar = under.getByRole('separator')
+  const height = async () => Math.round((await under.boundingBox())!.height)
+  const first = await height()
+  const at = (await bar.boundingBox())!
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2 + 80, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(height).toBeLessThan(first - 60)
+  const made = await height()
+  await expect(page.locator('[data-graph][data-same]'), 'the graph is not made anew').toHaveCount(1)
+  await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${i.id}?task=${i.tasks[0]!.id}`)
+  await expect(panel(page, i.tasks[0]!.id)).toBeVisible()
+  await expect.poll(height).toBe(made)
+})
+
+test('one column at a time, the panel is in the place of the graph, and "flow" goes back to it', async ({ page, d }) => {
+  const i = await busiest(d)
+  await page.setViewportSize({ width: 700, height: 900 })
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${i.id}?task=${i.tasks[0]!.id}`)
+  await page.locator('[data-width="narrow"] > nav button').nth(1).click()
+  await expect(panel(page, i.tasks[0]!.id)).toBeVisible()
+  await expect(page.locator('[data-graph]')).toHaveCount(0)
+  await page.locator('[data-close]').click()
+  await expect(page.locator('[data-graph]')).toBeVisible()
+  await expect(page.locator('[data-task-panel]')).toHaveCount(0)
+})
+
+/** A delivered implement task of Harbor's busiest intent, with its thread's root. */
+async function delivered(d: Daemon) {
+  const i = await busiest(d)
+  const t = i.tasks.find(t => t.state === 'delivered' && (t as Task & { kind: string }).kind === 'implement')!
+  const { task } = await d.api.get<{ task: { thread_root: string } }>(`/api/tasks/${t.id}`)
+  return { ...i, task: t.id, root: task.thread_root }
+}
+const tab = (page: Page, n: number) => page.getByRole('tablist').filter({ hasText: 'Needs you' }).getByRole('tab').nth(n)
+
+test('one column at a time, "see the result" and a task\'s chip in the conversation show the work', async ({ page, d }) => {
+  const i = await delivered(d)
+  await page.setViewportSize({ width: 700, height: 900 })
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${i.id}?thread=${i.root}`)
+  await page.getByRole('button', { name: 'see the result' }).first().click()
+  await expect(panel(page, i.task)).toBeVisible()
+  await page.locator('[data-width="narrow"] > nav button').nth(2).click()
+  await expect(panel(page, i.task)).toHaveCount(0)
+  await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${i.id}?task=${i.task}`)
+  await page.locator(`[data-task-head="${i.task}"] [data-chip="task"]`).click()
+  await expect(panel(page, i.task)).toBeVisible()
+})
+
+test('"see the result" in the task\'s own thread opens the panel and leaves the thread and its box as they are', async ({ page, d }) => {
+  const i = await delivered(d)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${i.id}?thread=${i.root}`)
+  const link = page.getByRole('button', { name: 'see the result' }).first()
+  await expect(link).toBeVisible()
+  const box = page.locator('aside textarea').last()
+  await box.fill('half a sentence')
+  await settled(page)
+  await box.evaluate(e => ((e as HTMLElement).dataset.same = ''))
+  const chats: string[] = []
+  page.on('request', r => new URL(r.url()).pathname === '/api/chat' && chats.push(r.url()))
+  await link.click()
+  await expect(panel(page, i.task).locator('[data-io="output"]')).toBeVisible()
+  await settled(page)
+  await expect(page.locator('textarea[data-same]')).toHaveValue('half a sentence')
+  // once: what the page asked since the press.
+  expect(chats.filter(u => u.includes(i.root)), 'the thread is not read again').toEqual([])
+})
+
+test('"needs you" and back keep the thread that was there, by the tabs, by the keys and by the browser\'s back; closing the panel leaves the channel', async ({ page, d }) => {
+  const i = await delivered(d)
+  const other = (await d.api.get<{ items: { id: string }[] }>(`/api/intents/${i.id}/tasks`)).items.find(t => t.id !== i.task)!
+  const { task } = await d.api.get<{ task: { thread_root: string } }>(`/api/tasks/${other.id}`)
+  const R = task.thread_root
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFlow(page, d, i.project, i.id, `&task=${i.task}`)
+  await expect(page.locator(`[data-task-head="${i.task}"]`)).toBeVisible()
+  await page.locator('[data-back]').click()
+  await expect(page.locator('[data-back]')).toHaveCount(0)
+  const channel = page.url()
+  await page.goto(`${channel}&thread=${R}`)
+  const inR = async () => {
+    await expect(page.locator('[data-back]')).toBeVisible()
+    await expect(page.locator('[data-task-head]')).toHaveCount(0)
+    await expect(page).toHaveURL(new RegExp(`thread=${R}`))
+    await expect(panel(page, i.task)).toBeVisible()
+  }
+  const inNeeds = () => expect(tab(page, 1)).toHaveAttribute('aria-selected', 'true')
+  await inR()
+  await tab(page, 1).click()
+  await inNeeds()
+  await tab(page, 0).click()
+  await inR()
+  await page.goBack()
+  await inNeeds()
+  await page.goBack()
+  await inR()
+  await page.goForward()
+  await inNeeds()
+  await page.goForward()
+  await inR()
+  await page.locator('[data-panel-head]').click()
+  await page.keyboard.press('g')
+  await page.keyboard.press('n')
+  await inNeeds()
+  await page.keyboard.press('g')
+  await page.keyboard.press('c')
+  await inR()
+  await page.locator('[data-close]').click()
+  await expect(page).toHaveURL(new RegExp(`/i/${i.id}\\?view=flow$`))
+  await expect(page.locator('[data-back]')).toHaveCount(0)
+})
+
+for (const [named, name] of [['one unbroken word', 'w'.repeat(48)], ['many words', 'worker '.repeat(40).trim()]] as const)
+test(`at its least height and 440 px wide a panel with a long title, many dependencies and a long agent's name (${named}) keeps its controls, its request and its texts in reach`, async ({ page, d }) => {
+  const i = await busiest(d)
+  const t = i.tasks.find(t => t.state === 'doing') ?? i.tasks[0]!
+  await page.route(`**/api/tasks/${t.id}`, r => rewrite(r, b => {
+    b.task.state = 'doing'
+    b.task.agent = AGENT
+    b.names = { ...b.names, [AGENT]: { kind: 'agent', name } }
+    b.task.title = 'a very long title '.repeat(30)
+    b.task.after = i.tasks.filter(x => x.id !== t.id).map(x => x.id)
+  }))
+  await page.addInitScript(() => {
+    localStorage.setItem('workriver.next.task-panel', '200')
+    localStorage.setItem('workriver.next.right', '640')
+  })
+  // The left column a strip of 44 px, the right one 640 px.
+  await page.setViewportSize({ width: 1124, height: 640 })
+  await openFlow(page, d, i.project, i.id, `&task=${t.id}`)
+  const p = panel(page, t.id)
+  await expect(p.locator('[data-io="input"]')).toBeVisible()
+  await expect.poll(async () => Math.round((await page.locator('[data-task-place]').boundingBox())!.height)).toBe(200)
+  // once: one layout, already still.
+  const inside = await p.evaluate(e => {
+    const f = e.getBoundingClientRect()
+    const of = (s: string) => e.querySelector(s)!.getBoundingClientRect()
+    const body = (e.querySelector('[role="group"]') as HTMLElement).getBoundingClientRect(), facts = e.querySelector('[data-facts]')!
+    return { waits: of('[data-waits]').bottom <= f.bottom && of('[data-waits]').height > 0, body: Math.round(Math.min(body.bottom, f.bottom) - body.top), clipped: facts.scrollHeight > facts.clientHeight, facts: facts.clientHeight }
+  })
+  const frame = (await p.boundingBox())!
+  for (const control of [p.locator('[data-close]'), p.getByRole('button', { name: 'Copy link' })]) {
+    const at = (await control.boundingBox())!
+    // once: the panel is drawn and nothing changes it.
+    expect(at.x + at.width, 'a control is in the frame').toBeLessThanOrEqual(frame.x + frame.width)
+    // once: the same.
+    expect(at.y + at.height, 'and in its first row').toBeLessThan(frame.y + 48)
+  }
+  await p.locator('[data-who-what]').focus()
+  await expect(page.getByRole('tooltip').first(), 'the whole name, by the keyboard too').toContainText(name)
+  expect(inside.waits, 'the line of the request is in the panel').toBe(true)
+  expect(inside.body, 'the texts keep their room').toBeGreaterThanOrEqual(90)
+  expect(inside.clipped, 'the facts are cut').toBe(true)
+  expect(inside.facts, 'and can be scrolled to').toBeGreaterThan(15)
 })
 
 test('the_first_draw_draws_only_the_nodes_in_view', async ({ page, d }) => {

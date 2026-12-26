@@ -184,7 +184,8 @@ test('fix search, delegated from the page, is done in the second machine’s dir
   await expect(asked).toContainText('sh check.sh')
   expect(c.ran()).not.toContain('$ sh check.sh')
   await asked.getByRole('button', { name: 'accept', exact: true }).click()
-  await expect(message('delivered by')).toContainText('A word inside a line is found.')
+  await message('delivered by').getByRole('button', { name: 'see the result' }).click()
+  await expect(page.locator('[data-task-panel] [data-io="output"]')).toContainText('A word inside a line is found.')
   expect(c.ran()).toContain('$ sh check.sh\nfound: the river case')
   expect(check()).toEqual(before)
 

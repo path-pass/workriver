@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { format, parse, type Address } from './address'
+import { intentView } from './Middle'
 
 const P = '0193a000-0000-7000-8000-000000000001'
 const I = '0193a000-0000-7000-8000-000000000002'
@@ -31,10 +32,29 @@ describe('addresses (page.md 3.3)', () => {
       { kind: 'project', project: P, view: 'merges', thread: 'm1', message: 'm2' },
       { kind: 'intent', project: P, intent: I, view: 'agents', agent: 'a1' },
       { kind: 'intent', project: P, intent: I, thread: 'm1', message: 'm3' },
+      { kind: 'intent', project: P, intent: I, task: 't1', talk: 'channel' },
+      { kind: 'intent', project: P, intent: I, task: 't1', thread: 'm1', talk: 'channel' },
       { kind: 'machines' },
+      { kind: 'intent', project: P, intent: I, task: 't1', thread: 'm1', talk: 'channel', right: 'needs' },
       { kind: 'machines', machine: 'mc1', right: 'needs' },
     ]
     for (const a of all) expect(parse(...split(format(a)))).toEqual(a)
+  })
+
+  it('"channel" stands beside a picked task only: without one the channel is what is shown anyway', () => {
+    expect(parse(`/p/${P}/i/${I}`, '?talk=channel')).toEqual({ kind: 'intent', project: P, intent: I })
+    expect(format({ kind: 'intent', project: P, intent: I, talk: 'channel' })).toBe(`/p/${P}/i/${I}`)
+    expect(parse(`/p/${P}`, '?talk=channel')).toEqual({ kind: 'project', project: P })
+  })
+
+  it('an address with a task shows the flow, whatever view this browser kept; the kept one is not changed', () => {
+    localStorage.setItem('workriver.next.intent-view', 'code')
+    const at = { kind: 'intent', project: P, intent: I } as const
+    expect(intentView(at)).toBe('code')
+    expect(intentView({ ...at, task: 't1' })).toBe('flow')
+    expect(intentView({ ...at, task: 't1', view: 'agents' })).toBe('agents')
+    expect(intentView(at)).toBe('code')
+    localStorage.clear()
   })
 
   it('what is not an address of the page is unknown, and a bad value is left out', () => {

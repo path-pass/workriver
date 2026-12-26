@@ -303,7 +303,9 @@ test('the product path', async ({ page, beside, c }) => {
   await step(12, 'the worker delivers', TURN, async () => {
     await task('i1#1').click() // its thread holds the card
     await expect(message('delivered by')).toContainText(/i1#1\s*delivered by w-impl/)
-    await expect(message('delivered by')).toContainText('Added the line two to notes.txt.')
+    // What it delivered is in the task's panel; the card has the way to it.
+    await message('delivered by').getByRole('button', { name: 'see the result' }).click()
+    await expect(middle.locator('[data-task-panel] [data-io="output"]')).toContainText('Added the line two to notes.txt.')
     await expect.poll(() => drawn(task('i1#1'))).toEqual({ border: '--water', ground: '--water-bg', rings: [] })
   })
 

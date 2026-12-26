@@ -1,0 +1,255 @@
+// The picked task in full: what went in, what came out and its checks (page.md 5.1a). Copied
+// from the present page's work/TaskDetail.tsx and cut to what the new record holds.
+import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { visible } from '@/content/visible'
+import { Button } from '@/ui/primitives/button'
+import { untested, finderLabel, findingsOf } from './select'
+import type { Task, Trace, Unit } from './types'
+import { contentLang } from '@/i18n'
+import { cn } from '@/lib/utils'
+import { Who } from '@/agents/Mark'
+import { Folded } from '@/content/Prose'
+import { Slot, SLOT } from '@/content/Chips'
+import { CopyButton } from '@/ui/CopyButton'
+import { Icon } from '@/ui/Icon'
+import { Tip } from '@/ui/Tip'
+import * as calls from '../../api/calls'
+import { useLive } from '../../api/useLive'
+import { FailedRead } from '../../app/frames'
+import { MarkdownView } from '../../app/MarkdownView'
+import { CHAT_MARKDOWN, Chip, NotHere, RefsContext } from '../../chat/refs'
+import { useKept } from '../../lib/kept'
+import { useIntentText } from '../text'
+
+/** A text of the record, its ids as chips; a long one folded, with "show more". */
+function Prose({ text, fold = true }: { text: string; fold?: boolean }) {
+  const body = <MarkdownView text={text} compact extend={CHAT_MARKDOWN} webLinks />
+  return fold ? <Folded text={text}>{body}</Folded> : body
+}
+
+const glyph = (n: Task) =>
+  n.kind === 'review' ? 'code-review'
+  : n.kind === 'gate' ? 'gate-test'
+  : n.research && (n.state === 'done' || n.state === 'todo') ? 'research'
+  : ({ done: 'check', running: 'pen', todo: 'ring', waiting: 'ring', dropped: 'ring' })[n.state]
+
+/** The checks run on a piece of work, one line each; with none, done work says so quietly. */
+function Checks({ n }: { n: Task }) {
+  const { t } = useIntentText()
+  const list = n.output.evidence
+  if (!list.length) return untested(n) ? <div className="mt-2 flex items-center gap-1.5 text-xs text-ink-2"><Icon name="untested" className="size-3.5" />{t('evidence.none')}</div> : null
+  return (
+    <ul className="mt-2 flex flex-col gap-1" aria-label={t('evidence.label')}>
+      {list.map((e, k) => (
+        <li key={k} className="check">
+          <code className="min-w-0 truncate" title={visible(e.command)}>{visible(e.command)}</code>
+          <CopyButton text={e.command} />
+          <span className="flex-none text-ink-2" lang={contentLang(e.summary)}>{visible(e.summary)}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/**
+ * Who did the work: the harness and the model its agent said. The session and where the
+ * harness keeps it are recorded, not shown.
+ */
+export function Traced({ trace }: { trace: Trace }) {
+  const { t } = useIntentText()
+  return (
+    <div className="border-b border-line px-3 py-1.5 text-xs text-ink-2 wrap-anywhere" aria-label={t('task.trace')}>
+      {visible([trace.harness ?? t('task.noHarness'), trace.model ?? t('task.noModel'), trace.asked && t('task.asked', { model: trace.asked })].filter(Boolean).join(' · '))}
+    </div>
+  )
+}
+
+/**
+ * What was added to what a task asks after it was recorded: under what
+ * it asked first, never merged into it; each with its author's mark and time, oldest first.
+ * Where the output is under the input (a narrow panel), one that comes while it is open waits
+ * behind "1 new addition", in a place that was there: nothing under it moves.
+ */
+export function Added({ n }: { n: Task }) {
+  const { t, when } = useIntentText()
+  const list = n.input.notes
+  const { came, again } = useKept(list, x => x.id)
+  const held = (id: string) => came.includes(id) && 'hidden @min-[560px]/task:block'
+  return (
+    <>
+      {list.length > 0 && (
+        <ul className={cn('mt-2 flex flex-col gap-2 border-l-2 border-line pl-2.5', list.every(x => came.includes(x.id)) && 'hidden @min-[560px]/task:flex')} aria-label={t('task.addedList')}>
+          {list.map(x => (
+            <li key={x.id} className={cn(held(x.id))} data-held={came.includes(x.id) || undefined}>
+              <div className="flex items-center gap-1.5 text-xs text-ink-2">
+                <Who name={x.by} />
+                {t('task.added', { by: visible(x.by) })} · {when(Date.parse(x.at))}
+              </div>
+              <div className="mt-0.5"><Prose text={x.text} /></div>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="h-5 text-xs @min-[560px]/task:hidden" data-came-place="">
+        {came.length > 0 && <button type="button" className="underline underline-offset-2" onClick={again} data-came="">{t('task.came', { count: came.length })}</button>}
+      </div>
+    </>
+  )
+}
+
+/** The delivery note, whole: a long one's message is read (its beginning until then, and when that fails). */
+function Delivered({ note, whole }: { note: string; whole?: string }) {
+  const read = useLive(whole === undefined ? null : `delivery:${whole}`, [], () => calls.message(whole!))
+  const lookup = useContext(RefsContext)!
+  return (
+    <RefsContext.Provider value={read.data?.names ? { ...lookup, names: { ...lookup.names, ...read.data.names } } : lookup}>
+      <Prose text={read.data?.message.text ?? note} fold={false} />
+      {read.error !== undefined && <FailedRead error={read.error} retry={read.retry} />}
+    </RefsContext.Provider>
+  )
+}
+
+/**
+ * The height its facts had when the task was opened (`on`), as the basis of their box: the model
+ * recorded at the end may wrap otherwise than the one that ran, and what is under them stays
+ * where it is; a longer one is scrolled to. Measured anew for another width, and once `read`.
+ */
+function useKeptHeight(on: boolean, read: boolean) {
+  const facts = useRef<HTMLDivElement>(null)
+  const box = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const f = facts.current, b = box.current
+    if (!on || !f || !b) return
+    let width = -1
+    const measure = () => {
+      if (b.offsetWidth === width) return
+      width = b.offsetWidth
+      f.style.flexBasis = `${b.offsetHeight}px`
+    }
+    measure()
+    const watch = new ResizeObserver(measure)
+    watch.observe(b)
+    return () => watch.disconnect()
+  }, [on, read])
+  return { facts, box }
+}
+
+/** The head's words; a long agent's name gives way to the others, and is whole on hover and on focus. */
+function Title({ kind, agent, state }: { kind: string; agent: string | null; state: string }) {
+  if (agent === null) return <span className="min-w-0 flex-1 truncate">{kind} · {state}</span>
+  return (
+    <Tip text={agent}>
+      <span tabIndex={0} className="flex min-w-0 flex-1 overflow-hidden whitespace-pre" data-who-what="">
+        <span className="flex-none">{kind} · </span>
+        <span className="min-w-[1.5em] truncate">{visible(agent)}</span>
+        <span className="flex-none"> · {state}</span>
+      </span>
+    </Tip>
+  )
+}
+
+/**
+ * `link`: its address. `waits`: what its agent waits on, or since when it is idle. `narrow`: it
+ * is in the graph's place, and closing it goes back there.
+ */
+export function Detail({ unit, n, onPick, link = '', waits, onClose, narrow = false }: { unit: Unit; n: Task; onPick: (task: string) => void; link?: string; waits?: ReactNode; onClose?: () => void; narrow?: boolean }) {
+  const { t } = useIntentText()
+  // Work not done when it was opened keeps the lines that may come and go, whatever becomes of it: nothing under them moves.
+  const [open] = useState(n.kind !== 'gate' && (n.state === 'todo' || n.state === 'running'))
+  const { facts, box } = useKeptHeight(open, unit.read)
+  const byId = (id?: string) => unit.tasks.find(x => x.id === id)
+  const chip = (id: string) => {
+    const x = byId(id)
+    return x ? <Chip key={id} id={id} n={{ kind: 'task', name: x.name, title: x.title, project: unit.project, intent: unit.id, earlier: false }} /> : unit.read && <NotHere key={id} id={id} />
+  }
+  const quiet = (text: string) => <div className="text-xs text-ink-2">{text}</div>
+  const causes = n.input.causes.flatMap(c => {
+    const by = byId(c.review)
+    return by ? findingsOf(by).filter(f => c.findings.includes(f.id)).map(f => ({ by, f })) : []
+  })
+  const caused = causes.length > 0 && (
+    <div className="mt-2" data-cause="">
+      <h4 className="text-xs text-ink-2">{t('finding.causes')}</h4>
+      {causes.map(({ by, f }) => (
+        // The way to its review beside its text, not around it: the text has links of its own.
+        <div key={by.id + f.id} className="cause">
+          <button type="button" className="flex flex-none items-baseline gap-1.5" onClick={() => onPick(by.id)}>
+            <Icon name={glyph(by)} />
+            <span className="flex-none">{finderLabel(t, by)}</span>
+            <span className="flex-none font-mono text-xs font-semibold">{f.severity}</span>
+            <span className="flex-none text-xs text-ink-2">{t('finding.no', { no: f.no })}</span>
+          </button>
+          <div className="min-w-0"><Prose text={f.problem} fold={false} /></div>
+        </div>
+      ))}
+    </div>
+  )
+  let head: ReactNode, input: ReactNode, output: ReactNode
+  if (n.kind === 'review') {
+    const of = n.input.of
+    head = <><Icon name={glyph(n)} /><Title kind={finderLabel(t, n)} agent={n.agent} state={t(`state.${n.state}`)} /></>
+    input = <>{of && <div className="mb-1"><Slot text={t('io.changesOf', { label: SLOT })}>{chip(of)}</Slot>{n.input.sha && <span className="font-mono text-xs text-ink-2"> · {visible(n.input.sha.slice(0, 8))}</span>}</div>}<Prose text={n.input.text || n.title} /><Added n={n} />{caused}</>
+    output = <>{n.state !== 'dropped' && quiet(t('io.inThread.review'))}<Checks n={n} /></>
+  } else if (n.kind === 'gate') {
+    head = <><Icon name={glyph(n)} /><Title kind={finderLabel(t, n)} agent={null} state={t(`state.${n.state}`)} /></>
+    input = <>
+      {/* It never comes to wait then: this is why. One that waits already can still be answered. */}
+      {n.input.predecessorDropped && (n.state === 'todo' || n.state === 'waiting') && <p className="mb-1 text-xs text-hold-ink">{t(n.state === 'waiting' ? 'task.predecessorDroppedWaits' : 'task.predecessorDropped')}</p>}
+      <Prose text={n.input.text || n.title} />
+      <Added n={n} />
+      {caused}
+    </>
+    // Where it is answered, while it can be; what was answered is there too.
+    output = <>{n.state !== 'dropped' && quiet(t(n.state === 'waiting' ? 'io.inThread.gate' : n.state === 'done' ? 'io.inThread.answer' : 'io.notWaiting'))}<Checks n={n} /></>
+  } else {
+    head = <>{n.agent ? <Who name={n.agent} /> : <Icon name={glyph(n)} />}<Title kind={t(n.research ? 'kind.research' : 'kind.implement')} agent={n.agent} state={t(`state.${n.state}`)} /></>
+    input = <>
+      <Prose text={n.input.text || n.title} />
+      <Added n={n} />
+      {caused}
+    </>
+    output = <>
+      {n.state === 'todo' ? quiet(t('io.notStarted')) : n.state === 'running' && quiet(t('io.notDelivered'))}
+      {n.output.note && <div className="mt-1"><Delivered note={n.output.note} whole={n.output.whole} /></div>}
+      <Checks n={n} />
+    </>
+  }
+  // Violet marks where the user is to act (page.md 2).
+  const yours = (n.kind === 'gate' && n.state === 'waiting') || undefined
+  return (
+    <div className="@container/task mx-2 mt-1 mb-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-line bg-surface data-you:border-you" data-you={yours} data-task-panel={n.id} data-kind={n.kind}>
+      <div className="flex flex-none items-center gap-1.5 px-3 py-2 text-sm font-semibold [--who-ground:transparent] data-you:bg-you-bg data-you:text-you-ink" data-panel-head="" data-you={yours}>
+        {head}
+        {/* Blind: its findings were made without seeing other work; weigh agreement accordingly. */}
+        {n.blind && <Tip text={t('task.blindHint')}><span className="flex flex-none items-center gap-1 font-normal whitespace-nowrap"><Icon name="blind" className="size-3.5" />{t('task.blind')}</span></Tip>}
+        <span className="ml-auto flex flex-none items-center gap-1">
+          {/* Its own link: to send someone straight here. */}
+          <CopyButton text={link} aria={t('link.copy')} className="hover:bg-surface/60" />
+          {onClose && (narrow ? <Button variant="ghost" size="xs" onClick={onClose} data-close="">{t('task.back')}</Button> : <Button variant="ghost" size="icon-xs" aria-label={t('task.close')} onClick={onClose} data-close=""><Icon name="no" className="size-3.5" /></Button>)}
+        </span>
+      </div>
+      {/* Its facts give way to the texts under them when the panel is low; the texts never to them. */}
+      <div className={cn('min-h-0 shrink overflow-y-auto', !open && 'border-b border-line')} data-facts="" ref={facts}>
+        <div ref={box}>
+        {n.trace ? <Traced trace={n.trace} /> : open && <div className="border-b border-line px-3 py-1.5 text-xs text-ink-2">{t('task.notAssigned')}</div>}
+        <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1 px-3 py-1.5 text-xs text-ink-2">
+          <span className="font-mono text-ink">{visible(n.name)}</span>
+          <span className="text-ink" lang={contentLang(n.title)}>{visible(n.title)}</span>
+          {n.branch !== undefined && <span className="font-mono wrap-anywhere">· {visible(n.branch)}</span>}
+          {n.after.length > 0 && <span className="flex flex-wrap items-baseline gap-1">· {t('task.after')} {n.after.map(chip)}</span>}
+        </div>
+        </div>
+      </div>
+      {open && <div className="flex h-6 flex-none items-start border-b border-line px-3 text-xs whitespace-nowrap" data-waits="">{waits}</div>}
+      <div className="min-h-0 flex-[1_0_96px] overflow-y-auto" tabIndex={0} role="group" aria-label={visible(n.name)}>
+      <div className={cn('grid text-sm wrap-anywhere', n.kind === 'review' ? '@min-[560px]/task:grid-cols-[1fr_2fr]' : '@min-[560px]/task:grid-cols-2')}>
+        <div className="min-w-0 p-3" data-io="input"><h3 className="mb-1.5 text-xs font-semibold text-ink-2">{t('io.input')}</h3>{input}</div>
+        <div className="min-w-0 border-t border-line p-3 @min-[560px]/task:border-t-0 @min-[560px]/task:border-l" data-io="output">
+          <h3 className="mb-1.5 text-xs font-semibold text-ink-2">{t('io.output')}</h3>
+          {output}
+        </div>
+      </div>
+      </div>
+    </div>
+  )
+}

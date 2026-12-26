@@ -172,6 +172,7 @@ const en = {
     deliveredBy: 'delivered by',
     findings_one: '{{count}} finding',
     findings_other: '{{count}} findings',
+    result: 'see the result',
     finding: {
       head: 'finding {{no}}',
       state: { open: 'open', accepted: 'accepted', rejected: 'rejected', deferred: 'deferred' },

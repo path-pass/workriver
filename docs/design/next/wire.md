@@ -215,7 +215,7 @@ page has its own `Conversation`, a place), and `Names` is a transparent map.
 
 `GET /api/intents/{id}/tasks` answers `Items<TaskRow>`, the ten fields the page already
 types and its four readers use (the flow, `W/intents/nodes.ts:25`; the agents view; a
-thread's head; `@` completion): `id`, `intent`, `no`, `line`, `kind`, `title`, `state`,
+thread's head; a task's panel; `@` completion): `id`, `intent`, `no`, `line`, `kind`, `title`, `state`,
 `agent`, `blind`, `after`. Everything else is `GET /api/tasks/{id}`'s, whose `TaskDetail`
 is `TaskRow` flattened with the rest (text, thread root, delivery note, evidence,
 findings, notes, a gate's answers).

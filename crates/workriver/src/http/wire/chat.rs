@@ -235,8 +235,8 @@ impl From<&said::Said> for Said {
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[ts(export_to = "wire.ts")]
 pub enum Name {
-    Intent { name: String, title: String, earlier: bool },
-    Task { name: String, title: String, intent: String, earlier: bool },
+    Intent { name: String, title: String, project: String, earlier: bool },
+    Task { name: String, title: String, project: String, intent: String, earlier: bool },
     Agent { name: String },
     NotHere,
 }
@@ -244,8 +244,8 @@ pub enum Name {
 impl From<&Named> for Name {
     fn from(n: &Named) -> Name {
         match n {
-            Named::Intent { name, title, earlier } => Name::Intent { name: name.clone(), title: title.clone(), earlier: *earlier },
-            Named::Task { name, title, intent, earlier } => Name::Task { name: name.clone(), title: title.clone(), intent: intent.to_string(), earlier: *earlier },
+            Named::Intent { name, title, project, earlier } => Name::Intent { name: name.clone(), title: title.clone(), project: project.to_string(), earlier: *earlier },
+            Named::Task { name, title, project, intent, earlier } => Name::Task { name: name.clone(), title: title.clone(), project: project.to_string(), intent: intent.to_string(), earlier: *earlier },
             Named::Agent { name } => Name::Agent { name: name.clone() },
             Named::NotHere => Name::NotHere,
         }
@@ -260,7 +260,13 @@ impl From<&Named> for Name {
 pub struct Names(BTreeMap<String, Name>);
 
 pub fn names(m: &Messages) -> Option<Names> {
-    m.names.as_ref().map(|names| Names(names.iter().map(|(id, n)| (id.clone(), Name::from(n))).collect()))
+    m.names.as_ref().map(Names::from)
+}
+
+impl From<&BTreeMap<String, Named>> for Names {
+    fn from(names: &BTreeMap<String, Named>) -> Names {
+        Names(names.iter().map(|(id, n)| (id.clone(), Name::from(n))).collect())
+    }
 }
 
 /// A list of messages with the names its texts use.

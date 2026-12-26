@@ -49,8 +49,11 @@ export const liveAgents = (project: string, intent?: string) => http().get<Items
 /** A project's closed agents (or an intent's). */
 export const closedAgents = (project: string, intent?: string) => http().get<Items<Agent>>(withQuery('/api/agents', { project, intent, state: 'closed' })).then(r => r.items)
 
+/** A task whole, with the names of the ids in its texts (R7): its panel. */
+export const taskWhole = (id: string) => http().get<TaskOne>(`/api/tasks/${enc(id)}`)
+
 /** A thread's head: a task's facts (R7). */
-export const task = (id: string) => http().get<TaskOne>(`/api/tasks/${enc(id)}`).then(r => r.task)
+export const task = (id: string) => taskWhole(id).then(r => r.task)
 
 /** The names typed in the input box (`i14`, `i14#5`), each as it resolves now in the project. */
 export const names = (project: string, typed: string[]) =>

@@ -1,0 +1,99 @@
+// The work of an intent as a task's panel draws it, whatever the service's rows call things: shapes.ts makes it.
+
+/**
+ * implement  work an agent does
+ * review     a look at that work
+ * gate       work only the user can do, which an agent cannot continue without
+ */
+export type TaskKind = 'implement' | 'review' | 'gate';
+
+/**
+ * done         finished
+ * running      an agent is on it now
+ * todo         handed out, not started
+ * waiting      gates only: the user has not done it yet
+ * dropped      no longer needed (kept, never deleted); nothing waits on it
+ */
+export type TaskState = 'done' | 'running' | 'todo' | 'waiting' | 'dropped';
+
+/** One problem a review found. */
+export interface Finding {
+  id: string;
+  severity: string;
+  /** Its number within its review. */
+  no: number;
+  problem: string;
+}
+
+/** Something added later to what a task asks: by whom, when, what. */
+export interface Note {
+  id: string;
+  /** The name its author is shown by. */
+  by: string;
+  at: string;
+  text: string;
+}
+
+/** A check run on a piece of work: the command and its result, e.g. "12 passed". */
+export interface Evidence {
+  command: string;
+  summary: string;
+}
+
+/** The tasks of an intent; `read`: whether they were read, so that one not among them is not here. */
+export interface Unit {
+  id: string;
+  project: string;
+  tasks: Task[];
+  read: boolean;
+}
+
+/** One piece of work handed to one agent (implement, review) or to the user (gate). */
+export interface Task {
+  id: string;
+  kind: TaskKind;
+  state: TaskState;
+  /** The name the page draws for its id, `i14#5`. */
+  name: string;
+  title: string;
+  agent: string | null;
+  /** Its line's. */
+  branch?: string;
+  /** The tasks it comes after. */
+  after: string[];
+  /** A research task: implement work whose output is its note. */
+  research?: boolean;
+  /** Done without seeing other work (notes, evidence, other findings): an independent view. */
+  blind?: boolean;
+  /** Its agent: the harness and the model it said. */
+  trace?: Trace;
+  input: {
+    text: string;
+    /** Which findings of which reviews the work answers. */
+    causes: { review: string; findings: string[] }[];
+    /** Requirements added to what it asks since it was recorded, oldest first. */
+    notes: Note[];
+    /** A review: the task whose changes it looks at, and at which commit. */
+    of?: string;
+    sha?: string;
+    /** A gate: a task before it was dropped. */
+    predecessorDropped?: boolean;
+  };
+  output: {
+    /** Of a review: what was found. */
+    findings?: Finding[];
+    /** The delivery note, or its beginning with the message (`whole`) that has it all. */
+    note?: string;
+    whole?: string;
+    /** The commands run to check the work, and what came of them. */
+    evidence: Evidence[];
+  };
+}
+
+/** Which harness and model did a task (a part absent: not known, not given). */
+export interface Trace {
+  harness?: string;
+  model?: string;
+  /** What it was started with, when it runs another. */
+  asked?: string;
+}
