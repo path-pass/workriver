@@ -36,7 +36,7 @@ impl Rig {
     }
 
     fn unbound() -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = workriver_sidecar::testing::output_dir();
         let data = dir.path().join("d");
         node::here(&data, &data, 0);
         let real = daemon::data_dir(&data).unwrap();

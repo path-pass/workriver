@@ -15,7 +15,7 @@ struct Remote {
 
 impl Remote {
     fn new() -> (Self, Fx) {
-        let dir = TempDir::new().unwrap();
+        let dir = workriver_sidecar::testing::output_dir();
         let exe = dir.path().join("remote");
         fs::copy(EXE, &exe).unwrap();
         let fx = Fx::with(|w,_,worker| {
