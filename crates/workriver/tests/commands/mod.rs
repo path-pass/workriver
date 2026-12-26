@@ -519,7 +519,9 @@ fn unwritable_attachment_directory_leaves_no_decision() {
     assert_eq!(row, (1, id, "a.txt".into(), 3));
 }
 
+mod code;
 mod entries;
+mod lines;
 pub(crate) mod machine;
 
 mod registration;
