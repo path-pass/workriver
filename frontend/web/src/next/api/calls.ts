@@ -1,6 +1,6 @@
 // The calls of the page (page.md 14.1, 14.2; 21.2's A1 row), each one request (a list whole:
 // services.md 4.3). One POST per act of the user, naming the exact target.
-import { Broken, http, notRead, type Receipt } from './client'
+import { Broken, http, notRead, together, type Receipt } from './client'
 import { withQuery } from './pages'
 import type {
   Agent, AgentNow, HarnessAnswer, HarnessRequest, Machine, SignIn, AgentOne, AnswerIn, ApprovalAnswered, ChatPage, CloseIn, DelegateIn, GateAnswered, GateIn, InputOne, Intent, IntentLine, IntentEditIn, IntentIn, IntentNoteIn, IntentNow, IntentOne,
@@ -137,7 +137,7 @@ export const beginnings = async (ids: string[]): Promise<Message[]> => {
         .get<MessageItems>(withQuery('/api/messages', { ids: ids.slice(i, i + BEGINNINGS_AT_MOST).join(',') }))
         .then(r => r.items),
     )
-  return (await Promise.all(reads)).flat()
+  return (await together(reads)).flat()
 }
 
 // --- writes: W1 to W3, W5, W6 (a project), W8 to W17 (an intent) ---

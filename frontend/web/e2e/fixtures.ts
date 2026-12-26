@@ -213,6 +213,15 @@ export async function settled(page: Page) {
   page.off('request', on)
 }
 
+/** Shows or hides the tab, as the browser does when it goes to the background and back. */
+export async function visibility(page: Page, state: 'hidden' | 'visible') {
+  await page.evaluate(s => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => s })
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => s === 'hidden' })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }, state)
+}
+
 /**
  * Answers a GET with the service's own answer, changed by `change`. Playwright's fetch can
  * meet a keep-alive connection the service has just closed (ECONNRESET): tried again then.
