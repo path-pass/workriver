@@ -2,7 +2,7 @@
 
 A design, third version, not yet approved by the user. When all of it is built its rules are in
 [page.md](page.md), [chat.md](chat.md) and the files section 7 names, and this file is removed.
-To look at: [page-mock/task-panel.html](page-mock/task-panel.html) (ten screens, light and dark).
+To look at: [page-mock/task-panel.html](page-mock/task-panel.html) (twelve screens, light and dark).
 
 **The standard.** The present version's task, unit and finding are the specification. The new
 version differs from them only by this list; **whatever else differs is a defect to close, not a
@@ -15,7 +15,7 @@ question**. Section 6 has every fact and act, one row each.
 | (3) | A task belongs to an intent and is named `i14#5`. The unit is there, as the line |
 | (4) | No templates until after the cutover: no steps, no "done / left out / not done" |
 | (5) | Each kind of record has its own table, in place of one table of events for all. What happened is still recorded, in one table beside them (2.12) |
-| (6) | Not wanted now: a gate's "problem" as itemised findings; "Run" beside a command; the kinds in YAML (the sub-kinds may be defined from outside after the cutover: 8) |
+| (6) | Not wanted now: a gate's "problem" as itemised findings; "Run" beside a command; the mark that a task's work grew beyond what came before it («新版现在不要这个 任务扩大了的 计算了», 2026-12-26); the kinds in YAML (the sub-kinds may be defined from outside after the cutover: 8) |
 
 What is to be done, in three parts:
 
@@ -56,6 +56,12 @@ asked about the thread. The note stays whole and unfolded; its place becomes the
 10. Of the unit: «没有 unit -》 重申一下设计上内部应该还是有这个的 就是你说的线».
 11. Of tables and events: «另外我说改成单独的表，原意是改掉现行版所有的事件全部堆在同一张表里»; and of how who, when and
    why are to be kept: «新增一个事件的流水表就可以了？».
+
+12. Of messages between agents in the right column: «agent → agent：一样 默认收起来»; and why: «不然比如说你给worker的那些说明都很长 显示在对话里很奇怪».
+
+13. Of the second and third version's picture of "needs you" with a gate's whole form in the list: «这个还和现行版一样 做成跳转到task节点的链接 会很复杂？». It is simpler: 3.3.
+
+14. Of what is not a task: «非task的 ，比如agent的操作许可呢», and of the answer in words: «html里面画出来». Drawn: screens 5, 11 and 12 of the mock.
 
 **The rule for the whole panel, from 1 and 6**: where the present panel shows a thing and the new
 model holds the fact, it is drawn as the present panel draws it: the same order, words and
@@ -113,7 +119,7 @@ agent is idle on a task under way. After it, new: the
 task's number and title, the line's **branch** (from the intent read; today's thread head
 prints the line's id), the tasks it comes after, as chips.
 
-**A request that waits.** One line under them, "worker-b asks you something", which opens **that
+**A request that waits.** One line under them, "worker-b asks you: to run a command · open the card", which opens **that
 request's card**. It is drawn from the requests waiting in "needs you" (the read that number
 already uses), for a row whose `task` is this one: the task its agent is doing. It is never
 drawn from the agent's state: an agent is `blocked` as a whole, and its request may be of
@@ -183,19 +189,15 @@ addition" in a place kept for it.
 **On the page**, the present form, its words and order: "Done" (picked at first) and "Problem", the
 note ("Note (paste screenshots here)"), the button for pictures with its hint, the pictures each with
 ✕, "Submit". "Done" may have a note, "Problem" needs one; pictures alone do not say what failed. Files are
-pasted, dropped or picked, with the limits and rows of the conversation's input box. It is
-**the same form in the panel and on the gate's row in "needs you"**.
+pasted, dropped or picked, with the limits and rows of the conversation's input box. **It is in the gate's panel and nowhere else**; "needs you" links to it (3.3).
 
-**One answer in progress per task**, whichever place it is written in: the result, the note,
-the files, *and* "being sent", the refusal, and "sent, not read again yet" are kept by task id
-outside both components, with one runner per task (`api/act.ts`'s `OneAtATime`; today each
-place has its own). A press in one turns the form off in both; one answer is sent. It lasts
-until the page is closed or the gate is answered; a refused answer leaves it as written.
+**What is written is kept by task**, as now, while the page is open: closing the panel, or picking another task, loses neither the
+note nor the files; a refused answer leaves it as written. A press turns the form off until the answer is read again, so that one is sent.
 
 **Undo, for three seconds. PRESENT.** After "Submit" the form gives way to "Not sent yet → …" with "Undo" and "Copy message";
 the page holds the answer three seconds and then sends it. Undone, nothing was sent and nothing is
 recorded, and the form is there with all that was in it. The user's decision on a finding does the
-same. The one runner above holds it, so both places show it. A page closed within the three
+same. It is held by task, outside the panel, so closing the panel in those seconds does not stop it. A page closed within the three
 seconds has sent nothing, as now, and the gate still waits.
 
 **In the service**, the smallest way: a gate's answer already writes a message in the gate's
@@ -236,13 +238,12 @@ teamlead reads it and decides.
 | The answer | `Verdict::Answered { option, note? }`; result `answered`, the present word; `gate_answer` has a column `option?` |
 | `POST /api/tasks/{id}/answer` | `{"answered": {"option", "text?"}}`, with files as 2.4. Refused, with nothing written, as a failure without a text is: an option not offered; `other` or an option that asks for a note without one; `answered` at a gate with no options; `done` at a gate with options. `problem` is open to every gate |
 | What the teamlead is told | The same message: "The user answered the gate: option `shared`.", then the note, then the files. The id and not the label: a system message holds no text an agent wrote (permissions.md 1.1), and an id cannot say anything. `task show` prints the options with their labels, and marks the one picked |
-| Reading | `options` with the task (R7) and in `GateNeed`; `GateAnswer.option` |
+| Reading | `options` with the task (R7); `GateAnswer.option` |
 
 **On the page**, the present form: "Answer" and "Problem"; under "Answer" the options as radio
 buttons, none picked, with "say why" or "say what to do instead" beside those that need a note;
 the note; pictures; "Answer", off until one is picked. The head reads "Question" with the scales,
-as now. Answered: "Chose: LABEL", when, the note, the files. The same
-in "needs you"; the pick is part of the one answer in progress.
+as now. Answered: "Chose: LABEL", when, the note, the files.
 
 ### 2.6 Files on a delivery, on evidence, on a finding
 
@@ -310,9 +311,10 @@ words must say it, and the guides do ("an agent cannot open a file; say in words
 | `#9` | `i14#9` | Item (3) |
 | The template's step and its done / left out / not done | Not there | Item (4) |
 | "Problem" opens itemised findings; "Run" beside a command | The note; copy only | Item (6) |
+| "Also reached <folders>, beyond #6", in Output and on the node | Not there | Item (6) |
 | A delivery's long note is cut, with "Show more" | Whole | The user's answer of 2026-12-13 (section 1) |
 | "Accepted" is not shown beside the chip | "Accepted by the teamlead · Leads to", the task's state in words | The user, section 1 (6) |
-| A violet head on every panel | Only on a waiting gate | page.md section 2 |
+| A violet head on every panel | Only on a waiting gate | page.md section 2: violet marks where the user is to act («这两个颜色都不需要», 2026-12-02; «先按你推荐吧 反正ui好改», 2026-12-03). Asked again on 2026-12-26 («为什么特意用不一样的颜色»), violet always or only while it waits, with the rule recommended: «行», read as keeping the rule, and the user was told so |
 | The head has no title | Number, title, branch, predecessors on the second line; ✕ | Added: the graph above can be scrolled away |
 | The gate's commands after the additions | Before them | They are part of its text, not steps of their own (decision 150) |
 | An answered gate shows its note only | The result and the time first | Added: stored here |
@@ -501,8 +503,7 @@ teamlead: what is given replaces what was there, the rest stays.
   for a commit, the later one standing. By the task's agent, the teamlead, or the user: a commit of the
   line that names no task has a node in the flow, "unregistered", as now, whose panel has the choice of a task; and a row in "needs you".
 - **In the panel**, at the head of Output: the subject, files, lines added and removed, "linked by hand", "rebased
-  from <hash>"; under them "Also reached <folders>, beyond `i14#6`" when it left the folders of the work before it on its line, with the
-  same mark on the node. In a review's Input: the paths of the reviewed task's commits, merges aside, or
+  from <hash>". **Not** the mark "also reached <folders>, beyond `i14#6`", here or on the node: item (6). In a review's Input: the paths of the reviewed task's commits, merges aside, or
   "no changes yet".
 - **After a rebase**: a commit is found again by its patch id. One that is only on the branch the line has left (`moved` in the trail
   names its last commit, which the mirror keeps readable, machines.md 5.5): "its commits are not on the
@@ -547,7 +548,7 @@ template or a unit:
 
 **On the page**: the line's entry in the key says where it stands, in place of "open". With a line
 picked, a strip under the key has the title, the purpose, the branch and its base, "before on …", who made
-it, what it shares with others, and "End this line…" (PROPOSED: where; screen 10).
+it, what it shares with others, a closed line's handoff (3.4), and "End this line…" (PROPOSED: where; screen 10).
 
 A line is not given what the user decided otherwise: a kind of its own (decision 131: «种类主要用于确认分支的前缀 应该是绑到unit上的», «行 spike也要，现在经常用»),
 a line with no branch (2026-12-10: «所有的都必须挂在线上 不行吗», «可以»), a count of review rounds (decision 75: «去掉，自己数一下就知道的东西»).
@@ -566,45 +567,117 @@ the task's name, "see the result". The line says what happened then, not the sta
 ### 3.2 Every row
 
 The 13 the ground document calls a record or an action, then the 7 it calls both. **USER**: the
-detail is in the middle, and the right column is for conversation. **Every row below is
-PROPOSED**: which thing counts as conversation, and whether a line of it stays.
+detail is in the middle, and the right column is for conversation. Messages between agents are
+folded (3.4). **The rest of each row is PROPOSED**: which thing counts as conversation, and whether a line of it stays.
 
 | # | Thing | After this change | Mark |
 |---|---|---|---|
 | 1 | The thread's head: kind, state, line, agent, dependencies, models | The panel's head. The thread keeps the task's name in one line | PROPOSED |
 | 2 | The evidence in the head | The panel, Output | PROPOSED |
 | 3 | "A task was created" (the root) | In the channel: one line with a link (its replies hang under it). In the task's own thread: not drawn, since the head says it | PROPOSED |
-| 4 | "Assigned to you" | Hidden with workriver's messages to agents, shown by the same switch. It is workriver's fixed text, though the teamlead's command signs it, so the switch's rule gains this one kind | PROPOSED |
+| 4 | "Assigned to you" | Folded (3.4) | USER |
 | 5 | Each finding | The panel, Output. No line of its own: the review's delivery line has the counts. Its message is no longer written (2.12) | PROPOSED |
-| 6 | A gate answered (to the teamlead) | The panel, Output. The message stays under the switch, one line when shown | PROPOSED |
-| 7 | Merge request, merge result | As today: one line, a link to the merges | PROPOSED: no change |
-| 8 | An agent stopped, closed, restarted, out of quota | As today: one line, a link to the agent; to an agent, under the switch | PROPOSED: no change |
-| 9 | An idle reminder | As today: under the switch | PROPOSED: no change |
-| 10 | An intent abandoned or superseded | As today: one line | PROPOSED: no change |
+| 6 | A gate answered (to the teamlead) | The panel, Output. The message is folded, one line when shown | USER (folded) |
+| 7 | Merge request, merge result | Folded; one line and a link to the merges when shown. The project's merges have all of it | USER (folded) |
+| 8 | An agent stopped, closed, restarted, out of quota | To an agent: folded. To the user (a manager's): one line, a link to the agent | PROPOSED: no change |
+| 9 | An idle reminder | As today: folded | PROPOSED: no change |
+| 10 | An intent abandoned or superseded | As today: folded, since it goes to the teamlead; one line when shown | PROPOSED: no change |
 | 11 | A to-do started | As today: one line (decision 134) | PROPOSED: no change |
 | 12 | An approval settled or expired; a question that cannot be shown | As today: on its card | PROPOSED: no change |
-| 13 | "Needs you" | As today, the column's second choice (decision 128) | PROPOSED: no change |
+| 13 | "Needs you" | The column's second choice (decision 128); each row a link, no form in it (3.3) | USER |
 | 14 | An approval request | **Stays a card in the conversation**: the agent asks a person and waits for the answer. The panel has the line of 2.2 | PROPOSED |
 | 15 | A model's question | The same | PROPOSED |
 | 16 | A denial, "approve one retry" | The same | PROPOSED |
-| 17 | A gate | Text, additions, form, answers and evidence in the panel; the row in "needs you" has the same form (2.4). In the thread one line, "gate `i14#8` is waiting for you", with a link and no buttons | PROPOSED |
-| 18 | A delivery and its note | The note in the panel. In the thread one line: who delivered, for a review the counts by level, a link | PROPOSED. It moves the place of the 2026-12-13 answer (section 1) |
-| 19 | A line's and a team's handoff | As today, a card with its text: the teamlead tells the manager, it is of no one task, and its whole text has no other place | PROPOSED: no change |
+| 17 | A gate | Text, additions, form, answers and evidence in the panel; the row in "needs you" is a link to it. In the thread one line, "gate `i14#8` is waiting for you", with a link and no buttons | PROPOSED |
+| 18 | A delivery and its note | The note in the panel. The message goes to the teamlead: folded; when shown, one line: who delivered, for a review the counts by level, a link | USER (folded). It moves the place of the 2026-12-13 answer (section 1) |
+| 19 | A line's and a team's handoff | To the manager: folded; when shown, a card with its text. **Its text gets a place in the middle** (3.4) | USER (folded); PROPOSED (the place) |
 | 20 | "What you sent did not get through" | As today, beside where it was sent (decision 127) | PROPOSED: no change |
 
-An address or a link that names one of the messages no longer drawn (3, 4, 5) still draws it,
+An address or a link that names one of the messages no longer drawn (3) or folded still draws it,
 as one line, as the switch's rule does today. What counts as read is untouched: none of them
 is a message to the user.
 
 ### 3.3 "Needs you"
 
-- A gate's row opens the **panel** in the middle, and the right column **stays on "needs
-  you"**, so several can be gone through. Today it opens the thread at the gate's card.
-- Reviews with findings for the user to decide (2.11), a line ready for long with no teamlead running (2.16) and commits that name
-  no task (2.14) have a row, as now.
-- A gate's row says "2 additions" when it has any: it can be answered without opening the gate. PROPOSED; needs the count of section 4.
-- An approval's row opens its card in the thread, as today, and the panel with it (its address
-  names the task). A message's row is unchanged.
+**USER** (section 1, 13), and **PRESENT**: a list of links. A row opens the thing where it is dealt with; **no form, no answer's button and no
+draft is in the list.** Read in `main` (`attention/select.ts`, `Inbox.tsx`): no row there answers anything either but a
+chore's "done". What an agent asks in its terminal is a row that opens a dialog with the question and its options, where it
+is answered; so a request's card in the conversation is the same thing in the new place.
+
+| Row | Present: opens | Here: opens |
+|---|---|---|
+| A gate that waits | Its task, picked | **The flow, its node picked, its panel**, where it is answered |
+| Findings that wait for the user (2.11): the review, the counts by level, how many have a suggestion | Its task, at the highest open finding | The review's node and panel, that finding unfolded |
+| An agent's request (an approval, a model's question, a denial) | The dialog with its question; a button for its terminal | Its card in the conversation; with a task, that task's panel in the middle |
+| A worker that stopped without delivering, when the reminder did not help or it is gone | Its task | Its task's node and panel |
+| No manager runs and work is under way | The choice of a manager | By item (1), the intent's teamlead does not run: the intent's agents |
+| A message to the user; an answer in a task's discussion | The conversation; the task | The message in its place |
+| A commit of no task (2.14) | Its node | Its node and panel |
+| A line ready for long, or merged by a squash, with no manager running | The unit | The line, picked, with its strip (2.16) |
+| A chore | Unfolds, "done" | Item (2): a message to the user, or a gate |
+| A machine past a threshold | The machines | Not of a task; not looked at here. The new version's rows of a machine cut off and an expired sign-in open the machine, as today |
+
+- **The request's card** is the one built (page.md 8.3 to 8.5; mock, screens 11 and 12): in the thread of the task its agent is doing, in a
+  channel when it has none. Two changes, PROPOSED: a settled card's line also names the agent and the command (today it says only
+  "answered: accept"); and while an answer waits to be delivered the head no longer says "waiting" and the violet frame goes, for nothing is left for the user to do there.
+- The rows stand in the present list's groups and order: stuck (requests, gates, stopped workers), teamleads, machines, to decide, messages. PROPOSED.
+- The right column **stays on "needs you"** when a row opens something in the middle, so that several can be gone through. A request's
+  and a message's row go to the conversation, as today. PROPOSED.
+- "Pass" and "fail…" leave the gate's row, and with them "answered here": a gate's row that is settled says "no longer waits", as the
+  others do. "Mark read" on a message stays as it is. That the open list changes only by the reader's act stays too (page.md 7.2).
+- page.md 7.2 says "five kinds, and only these" (decision 125, U24, U26). The findings, the worker that stopped, the teamlead that does not
+  run, the commit and the line are the present version's rows and come back by the standard; each with its step.
+
+### 3.4 Messages between agents are folded
+
+**USER** (section 1, 12), for its reason: what a teamlead or a manager writes to a worker is long, and out of place in
+a conversation the user reads. **Where such a text is read is the panel's Input**: what the task asks and its
+additions, cut with "Show more".
+
+**The rule**: a message is folded when its recipient is an agent (`agent:<id>`, `manager`, `teamlead`) and its author is
+not the user. That is today's rule without "its author is workriver". So "assigned to you", a merge request and its
+result, which an agent signs, fall under it with no exception for a kind of record.
+
+**Always shown**: what the user wrote; what is to the user; what has no recipient: a request that waits, a gate that waits, a task
+made, a to-do started, and an agent's words to nobody.
+
+**One switch**, today's, in the same place, remembered as today for the whole browser, off at first. A second one beside it
+was turned down: nobody has a use for workriver's notices to agents without what the agents said. PROPOSED words:
+
+| | Off | On |
+|---|---|---|
+| en | Messages between agents are folded | Messages between agents are shown |
+| zh-CN | 已收起 agent 之间的消息 | 显示 agent 之间的消息 |
+| ja | エージェント間のメッセージは折りたたみ中 | エージェント間のメッセージを表示中 |
+
+Its tip: "Also workriver's messages to agents. What you write, and what is written to you, is always shown."
+
+**What shows that something is folded.** Today nothing in the list does: the switch says "hidden", without a count. With
+this rule a task's thread can be folded whole and would look empty. So, PROPOSED: **each run of folded messages is one
+quiet line, "2 folded"**, where they are. A press shows that run, here and now; the switch keeps its choice. The count is of
+the messages read; a run that reaches the end of what is read says "2+". The line has one height whatever its count,
+so nothing moves when a message joins it. It is no message: it is not unread, and has no address.
+
+**A thread's root.** The open thread's root is shown, as today. In a channel, a folded message with replies stays visible
+today, so that its thread can be reached. Between agents that would bring most of them back. So it stays only when a
+reply of its thread is itself shown (by the user, to the user, or to nobody): `replies_shown` beside `replies`, counted by the same
+rule in the same read. A task's root has no recipient and is always there.
+
+**A jump** to a folded message ("needs you", a link, an address) shows it, without changing the switch, as today.
+
+**What does not depend on the switch**: "needs you", the panel, what is unread (only messages to the user are), and
+what is delivered to whom.
+
+**Is anything the user must read only in a folded message?** Checked against section 6 and chat.md's table of notices:
+
+| Folded | Also |
+|---|---|
+| What a task asks; its additions; who it is assigned to | The panel |
+| A delivery, findings, a gate's answer, a drop, the user's own decisions as told to the teamlead | The panel; the trail |
+| A merge request and its result | The project's merges; the line |
+| An agent stopped, closed, out of quota; reminders | The agent's page; the node; "needs you" when it is the user's to act on |
+| **A line's and a team's handoff** | **Nowhere**, but for a closed spike's in the line key. So the strip of a closed line (2.16) has its handoff, cut with "Show more", and a finished team's stands under the intent's goal the same way. Both read the message their row names |
+| **A teamlead's words to a worker that are neither the task's text nor an addition; a worker's questions and reports; what the manager and a teamlead say to each other** | **Nowhere.** This is the conversation itself; the user opens it with one press. The guides say what may not be left there: what changes the task is `task note`, what the user has to know is written to the user |
 
 ## 4. What the API must add
 
@@ -622,7 +695,8 @@ route, no new right. `{at}` is the row's
 | `GateAnswer`, `Evidence`, `Finding`, `Note`, the task | With the record's steps: `files`, `option`; `files`, `outcome`; `files`, `impact`, `places`, `suggestion`, `notes`; `files`; `delivery_files`, `options`, `subkind`, `plans`, `read_delivery` | One read of files for the task (2.6); one of additions to its findings; the rest its own rows |
 | `GET /api/tasks/{id}` | `trail`: the rows of the task and of its findings | One read by `about`, `about_id` (2.12) |
 | `Finding` | `name` (`P3-1`) | Counted in the read |
-| `GateNeed` | `notes`: how many | One count over `note_task` for all the gates of the read |
+| A channel's message | `replies_shown`: how many replies 3.4 does not fold | The count of `replies`, with 3.4's rule on author and recipient |
+| `needs` | A stopped worker's task and since when; an intent whose teamlead does not run | The reminders sent (`reminder`) and the agents' rows, in the same read. With step 4 |
 
 Added fields only: the CLI's structs pass over what they do not name.
 
@@ -635,9 +709,9 @@ Added fields only: the CLI's structs pass over what they do not name.
 | `Added` (in TaskDetail) | **Written anew**, about 20 lines, the same look: the author is an id, never the user; its pictures come with 2.6. A finding's additions use it too |
 | `Checks` (in TaskDetail) | **Written anew**, about 15 lines; `.check`'s CSS carried |
 | `work/Findings.tsx` | **Written anew** on `ui/primitives/collapsible`; `.fgroup`, `.frow`, `.fchev` carried; the row, its buttons (`Decide`) and its words as they are (2.3, 2.11). No scroll area of its own inside the panel's |
-| `work/GateForm.tsx`, `GateSteps.tsx` | Not carried. Its form is the model for 2.4's, written anew in `next/intents/GateForm.tsx` for the panel and "needs you"; `Answer` moves there from `next/chat/cards/Gate.tsx`. The input box's file handling (`AttachedFiles`, paste, limits) is taken out of `Composer.tsx` for both |
+| `work/GateForm.tsx`, `GateSteps.tsx` | Not carried. Its form is the model for 2.4's, written anew in `next/intents/GateForm.tsx` for the panel; `Answer` in `next/chat/cards/Gate.tsx` goes, there and in "needs you". The input box's file handling (`AttachedFiles`, paste, limits) is taken out of `Composer.tsx` for both |
 | `conversations/Discussion.tsx` | Not carried: the thread is that place (section 1, 3) |
-| `planning/Close.tsx`, `work/growth.ts`, `attention/Backlog.tsx` | The models for 2.16's dialog, 2.14's "also reached" (its arithmetic carried) and 2.11's "Put off" |
+| `planning/Close.tsx`, `attention/Backlog.tsx` | The models for 2.16's dialog and 2.11's "Put off". `work/growth.ts` is not carried (item 6) |
 | The words | `finding.*`, `decide.*`, `closeWork.*`, `gate.done`, `gate.problem`, `gate.note`, `evidence.none`, `io.*` and the states go into the `next` dictionaries as they are in all three languages, "manager" become "teamlead". `task.states` takes the present words everywhere in `next/`, so that a state has one word on the page |
 | `ui/Icon`, `ui/CopyButton`, `ui/Tip`, `agents/Mark`, `lib/storage` | As they are. `lib/useResize` sets a width; the height bar needs it to take an axis |
 
@@ -703,7 +777,7 @@ every value of the present enums has one.** Three states and no fourth:
 | Its commits: subject, files, lines | step 15 |  |
 | A commit linked by hand, by you or an agent; one of no task | step 15 |  |
 | After a rebase: found again, or "not on the current branch" | step 15 |  |
-| "Also reached …, beyond …", also on the node | step 15 |  |
+| "Also reached …, beyond …", also on the node | item (6) | «新版现在不要这个 任务扩大了的 计算了» (2026-12-26) |
 | Work not committed yet | the user's word | 2026-12-12: committed code only until after the cutover (machines.md Q1) |
 | Corrected after delivery, and marked "corrected <time>" | step 13 |  |
 | A review that read the earlier text is marked | step 13 |  |
@@ -782,6 +856,14 @@ every value of the present enums has one.** Three states and no fourth:
 | The teamlead is told of a delivery: findings by level, checks passed and failed | step 7 |  |
 | Fill a template's steps | item (4) |  |
 
+**What "needs you" lists**
+
+| Present | New | |
+|---|---|---|
+| Every row a link to where the thing is dealt with; a gate's to its node | step 3 | «这个还和现行版一样 做成跳转到task节点的链接» |
+| A worker that stopped without delivering | step 4 |  |
+| No manager running while work is under way | step 4 | the intent's teamlead |
+
 **A unit, which is the line**
 
 | Present | New | |
@@ -797,7 +879,7 @@ every value of the present enums has one.** Three states and no fourth:
 | The branches it was on before | step 16 |  |
 | Files another open unit changes too | step 16 |  |
 | More work reopens an ended one | same |  |
-| A machine of its own | item (1) | a teamlead's team is on one machine, so its lines are |
+| A machine of its own | the user's word | «这个定过 1个intent都在1个机器上» (2026-12-26): a team as a whole is on one machine |
 | How many rounds of review | the user's word | decision 75: «去掉，自己数一下就知道的东西» |
 | The template it was made from | item (4) |  |
 | A conversation about the unit as a whole | item (2) | the intent's channel |
@@ -817,7 +899,7 @@ denial) is talk: its card is its one place." In the table:
 
 | Thing | Its one place | References elsewhere |
 |---|---|---|
-| A task: its facts, its text and the notes added to it, its delivery note, evidence and findings; a gate's text, additions and answers | Its panel, under the flow (middle, section 5.1a) | Its node; its chip; its thread's head (its name); one line in a conversation for its making, its delivery, a gate's waiting; a gate's row in "needs you", with the same form |
+| A task: its facts, its text and the notes added to it, its delivery note, evidence and findings; a gate's text, additions and answers | Its panel, under the flow (middle, section 5.1a) | Its node; its chip; its thread's head (its name); one line in a conversation for its making, its delivery, a gate's waiting; a gate's row in "needs you", a link |
 | An approval, a model's question, a denial | Its card, where it was posted: the thread of the task its agent was doing, else the channel (right) | A row of "needs you"; one line on the panel of the task its agent is doing |
 
 (The first replaces the row "A task: its facts" and, but for approvals, the row "A task's
@@ -836,15 +918,14 @@ column". Section 2 of this file becomes **5.1a**.
 | 3.3 | `?task=`: the flow, the node picked, its panel and its thread; `right=channel` added |
 | 3.4, a task's row | "its thread open" becomes "its panel and its thread open" |
 | 7.1, "A task's thread" | Section 3.1 of this file; the whole note by default moves to 5.1a; the root is not drawn in its own thread |
-| 7.1, the switch; 8.1's first paragraph | "The record kind has no part in this choice" gets its one exception: `assigned` |
-| 7.2, a gate's row | Opens the panel, the column stays; "N additions" |
-| 8, first paragraph; 8.1's rows of a task made, a delivery, a finding | A gate is answered in its panel or its row; one line each, a finding none |
+| 7.1, the switch; 8.1's first paragraph | 3.4: the author is anyone but the user, no longer workriver alone; the folded line; a root stays when a reply of it is shown. "The record kind has no part in this choice" stands |
+| 8, first paragraph; 8.1's rows of a task made, a delivery, a finding | A gate is answered in its panel; one line each, a finding none |
 | 8.2 | Moves to 5.1a as the gate's Input and Output, with 2.4; its rules (150, every answer listed, a dropped predecessor) unchanged |
-| 10, W26 | Where: "its panel; its row in needs you" |
+| 10, W26 | Where: "its panel" |
 | 13 | Esc's order; below 960 px a node opens its panel in "work" |
-| 5.1, a node | The kind's name after the number; "No tests were run"; "also reached"; a commit of no task has a node |
+| 5.1, a node | The kind's name after the number; "No tests were run"; a commit of no task has a node |
 | 5.1, the line key | Where a line stands; the strip of a picked line with "End this line…" (2.16) |
-| 7.2 | Rows for findings that wait for the user, a line ready for long, a commit of no task |
+| 7.2 | 3.3 of this file: each row a link; "pass" / "fail…" and "answered here" go; the present version's other rows |
 | 10 | The user's acts of 2.9 to 2.11, 2.14 and 2.16, with three seconds to undo an answer and a decision |
 | The to-dos' section | The group "Put off" (2.11) |
 | 14.2 | The answer to a gate takes files as a post does, within the same budget |
@@ -860,7 +941,7 @@ line, wants put-off findings done; a line is ready for long. Three sentences cha
 are replies there" loses its text and findings as seen on the page ("the messages of its
 making and delivery are in its thread, its findings are not messages; the page draws them as one line or not at
 all, page.md 8.1"); section 7's "The page draws it as a card" becomes "The page draws it by
-page.md 8"; section 9's last paragraph names `assigned` with the hidden ones. wire.md 4's
+page.md 8"; section 9's last paragraph names `assigned` with the folded ones. wire.md 4's
 "a thread's head" becomes "the panel's chips".
 
 ### 7.3 The other files
@@ -874,7 +955,7 @@ page.md 8"; section 9's last paragraph names `assigned` with the hidden ones. wi
 | runtime.md section 6 | The worker of a design whose gate is not answered; a line ready for long |
 | machines.md section 6 | The other owners' files |
 | README.md, code.md | The term "task"; the template library is "after the cutover", as the user put it, not "not in the new model". README 5.3 (the line is the unit), 5.5 (the user decides too), limit 15 ("There is no history of a row": of a task, a finding and a line there is the trail) |
-| `guides/` | `plan.md`: the kinds and when to use each, options and that a pick is no go-ahead, a design's gate, `--blocks`, the four decisions and that the user may change one. `review.md`: the reviewers. `task.md`: `--passed` / `--failed`, `--attach`, the findings' JSON, `--amend`, the `Task:` trailer, "an agent cannot open a file". `merge.md`: "wait for the user to pass the gate" becomes "to answer the gate done" |
+| `guides/` | What changes a task is `task note`, what the user has to know is written to the user: the user does not see what agents write to each other (3.4). `plan.md`: the kinds and when to use each, options and that a pick is no go-ahead, a design's gate, `--blocks`, the four decisions and that the user may change one. `review.md`: the reviewers. `task.md`: `--passed` / `--failed`, `--attach`, the findings' JSON, `--amend`, the `Task:` trailer, "an agent cannot open a file". `merge.md`: "wait for the user to pass the gate" becomes "to answer the gate done" |
 
 ## 8. The kinds of task
 
@@ -952,8 +1033,8 @@ middle. Lines are estimates, product / tests.
 | | **The panel, on today's record** | | |
 | 1 | Panel: implement and research | 780 | 540 |
 | 2 | Panel: review | 270 | 260 |
-| 3 | Panel: gate, with note, pictures and undo | 560 | 530 |
-| 4 | What is left on the right | 60 | 90 |
+| 3 | Panel: gate, with note, pictures and undo | 440 | 410 |
+| 4 | The right column: messages between agents folded, "needs you", what is left | 180 | 220 |
 | | **The record brought back**: each with its table, command, rule, guide and row of the panel | | |
 | 5 | The trail | 320 | 330 |
 | 6 | Kinds; blind for tests, design, research | 420 | 380 |
@@ -965,9 +1046,9 @@ middle. Lines are estimates, product / tests.
 | 12 | Options | 290 | 230 |
 | 13 | A delivery corrected afterwards | 280 | 300 |
 | 14 | Designs and their gates | 440 | 440 |
-| 15 | Commits | 500 | 430 |
-| 16 | The line | 470 | 420 |
-| | **All** | **about 6,300** | **about 5,600** |
+| 15 | Commits | 400 | 360 |
+| 16 | The line; handoffs in the middle | 510 | 450 |
+| | **All** | **about 6,200** | **about 5,500** |
 
 1. The split, the address (`right=channel`, a task means flow), Esc, narrow width; head with the waiting request, Input, Output;
    **evidence and cause for every kind**; the API's `at` on notes, `cause_finding`, `names`. The thread's head
@@ -975,9 +1056,9 @@ middle. Lines are estimates, product / tests.
    (**a teamlead's addition to a gate is drawn nowhere today, so it does not wait**) and evidence, their thread as it is.
 2. Findings as 2.3 draws them, with the fields there are; a cause's link landing on its finding, `leads_to`, `name`;
    the finding cards and the review's delivery card go.
-3. 2.4: the form, one answer in progress for the two places, undo, the row's click and "N additions"; the results'
+3. 2.4: the form, what is written kept by task, undo; a gate's row in "needs you" a link; the results'
    words, the column, the route's body and budget, `at`; the gate card goes.
-4. `assigned` under the switch, the root not drawn in its thread; `TaskHead` and unused words deleted (about 250 lines).
+4. 3.4: the rule, the folded line, `replies_shown`; "needs you": the stopped worker, the teamlead that does not run; the root not drawn in its thread; `TaskHead` and unused words deleted (about 250 lines).
 5. 2.12. 6. Section 8 and blind. 7. 2.8. 8. 2.6. 9. 2.9 and `revise`. 10. The rest of 2.11. 11. 2.10, and the user's
    additions and no rewriting (2.9). 12. 2.5. 13. 2.13. 14. 2.15. 15. 2.14. 16. 2.16.
 
@@ -1007,9 +1088,11 @@ spec; this file is removed by whichever lands last.**
   chevron's box and the text's left edge the same folded and unfolded (page test); a review whose
   teamlead has changed since says the role.
 - Unit, the gate's form: "Done" with and without a note, "Problem" without one refused, files
-  pasted, removed, too many; the draft seen in both places; **the first answer held back, a
-  press in the other place: one POST**; a refused answer keeps note and files.
-- Unit, the right column: the one-line records, the switch and `assigned`, the address's new
+  pasted, removed, too many; the panel closed and opened again keeps what was written; a double press: one POST;
+  a refused answer keeps note and files.
+- Unit, "needs you": what each row opens (3.3's table); no field and no answer's button in the list; a gate settled says "no longer waits".
+- Unit, the right column: the one-line records, the rule of 3.4 for each author and each recipient, a run's line and its count, one at the end of what is read, a run
+  opened, a root whose only shown reply is the user's; the address's new
   forms, both ways.
 - Rust: the new fields; `cause_finding` and `names` absent for a blind reader; **an id of another
   intent named, one the reader may not read "not here"**; `done` with a note; an answer's files
@@ -1047,7 +1130,7 @@ spec; this file is removed by whichever lands last.**
   stuck, refused to another.
 - Rust, commits: the trailer of another intent's task passed over; a link and its later one; a rebase with the same patch; one lost.
 - Rust, the line: the present cases of `progress`; `purpose`; the branch before; a file two open lines change; the user's end.
-- Unit: "Undo" in the form and in "needs you" within three seconds sends nothing; the buttons of a decision in
+- Unit: "Undo" within three seconds sends nothing, also with the panel closed meanwhile; the buttons of a decision in
   each state and for each who; an addition by the user reads "You added".
 - Unit: a dropped task's line for an agent and for the user.
 - Page tests (Chromium and WebKit): a click on a node opens the panel and the thread, the node in
@@ -1079,5 +1162,3 @@ spec; this file is removed by whichever lands last.**
 - How often a task has notes, or a review text beyond its title, in real data: not read.
 - The rules of sections 2.11, 2.13 to 2.16 and 8.1 were read in the code, not tried. The table of section 6 was made by reading; a
   fact only a use of the present version shows could still be missing.
-- An intent's units can be on several machines now. An intent's lines cannot: its team is on one (README
-  section 1). Section 6 counts it to item (1), the teamlead with its own team; no word of the user on it was found.
