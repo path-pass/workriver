@@ -4,7 +4,7 @@
 // under it changes, each kind of outcome judged by its own sign, since a refusal by the page and
 // a click that was lost both send nothing. A new place is a new row of a table here.
 import type { Locator, Page } from '@playwright/test'
-import { signIn } from './daemon'
+import { signIn, type Daemon, type Forward } from './daemon'
 import { enter, expect, fixedTest as test, idleTeamlead, rewrite, settled, test as live, workersStopped } from './fixtures'
 import { aim, moved, places } from './still'
 import { harness, machinesScene, process, refusal, type Card } from './still-machines'
@@ -587,31 +587,63 @@ test('a machine added elsewhere waits behind "list changed" in the row of "+ mac
 
 // ---- The connection's strip ----------------------------------------------------------------------
 
-for (const [width, toWork] of WIDTHS)
-  test(`the strip at the foot moves nothing, whatever it says (${width} px)`, async ({ page, d, net }) => {
-    await page.setViewportSize({ width: 1440, height: 900 })
-    let older: object | null = null
-    await page.route('**/api/projects', r => (r.request().method() === 'GET' ? rewrite(r, body => void (body.older = older)) : r.fallback()))
-    await enter(page, d, 'harbor', net)
-    await page.keyboard.press('2')
-    await page.setViewportSize({ width, height: 900 })
-    await toWork(page)
-    const strip = page.locator('[data-connection]')
-    await expect(strip).toHaveAttribute('data-connection', 'connected')
-    await expect(page.locator('[data-todos]')).toBeVisible()
-    await settled(page)
-    const all = page.locator('.next-page')
-    await expect(strip).toHaveCSS('height', '32px')
-    const box = await strip.boundingBox()
+/** The to-dos under a strip the test can cut off, at a size; `under` brings a box of the list to where the strip's words are, scrolled out of it. */
+async function overStrip(page: Page, d: Daemon, net: Forward, [width, toWork]: (typeof WIDTHS)[number], height: number) {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const older = { now: null as object | null }
+  await page.route('**/api/projects', r => (r.request().method() === 'GET' ? rewrite(r, body => void (body.older = older.now)) : r.fallback()))
+  await enter(page, d, 'harbor', net)
+  await page.keyboard.press('2')
+  await page.setViewportSize({ width, height })
+  await toWork(page)
+  const strip = page.locator('[data-connection]')
+  await expect(strip).toHaveAttribute('data-connection', 'connected')
+  await expect(page.locator('[data-put-off] input').first()).toBeAttached()
+  await settled(page)
+  const y = (await strip.boundingBox())!.y
+  const under = () => page.locator('[data-put-off]').evaluate((list, y) => {
+    const e = [...list.querySelectorAll('input')].find(e => e.getBoundingClientRect().y > y + 8)!
+    let s: Element = list
+    while (s.scrollHeight <= s.clientHeight || getComputedStyle(s).overflowY === 'visible') s = s.parentElement!
+    s.scrollTop += e.getBoundingClientRect().y - y - 8
+    return { box: Math.round(e.getBoundingClientRect().y - y), past: s.getBoundingClientRect().bottom > y + 0.5 }
+  }, y)
+  return { strip, y, older, under, all: page.locator('.next-page') }
+}
+
+for (const at of WIDTHS)
+  for (const height of [900, 500])
+    test(`the strip at the foot moves nothing, whatever it says (${at[0]} x ${height} px)`, async ({ page, d, net }) => {
+      const { strip, older, under, all } = await overStrip(page, d, net, at, height)
+      // It is not seen, and nothing stands on it.
+      // once: the page is still, and the list was scrolled by this test.
+      if (height === 500) expect(await under(), 'the list ends above the strip').toEqual({ box: 8, past: false })
+      await expect(strip).toHaveCSS('height', '32px')
+      const box = await strip.boundingBox()
+      const before = await places(all)
+      net.cut()
+      await expect(strip).toHaveAttribute('data-connection', 'lost')
+      await expect.poll(() => moved(all, before)).toEqual([])
+      older.now = { code: 'older.start', params: { machine: `desk-${'mini-'.repeat(40)}` } }
+      net.restore()
+      await expect(strip).toHaveAttribute('data-connection', 'older')
+      await expect.poll(() => moved(all, before)).toEqual([])
+      await expect.poll(() => strip.boundingBox()).toEqual(box)
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+    })
+
+for (const position of ['fixed', 'absolute'])
+  test(`the test of the rule turns red on the strip's words over a control seen there, whatever scroller it is in (${position})`, async ({ page, d, net }) => {
+    const { strip, y, all } = await overStrip(page, d, net, WIDTHS[1], 500)
+    await page.locator('[data-put-off]').evaluate((list, [position, y]) => {
+      const e = list.appendChild(document.createElement('button'))
+      e.textContent = 'over it'
+      Object.assign(e.style, { position, left: '20px', top: `${y + 8}px`, height: '16px' })
+    }, [position, y] as const)
     const before = await places(all)
     net.cut()
     await expect(strip).toHaveAttribute('data-connection', 'lost')
-    await expect.poll(() => moved(all, before)).toEqual([])
-    older = { code: 'older.start', params: { machine: `desk-${'mini-'.repeat(40)}` } }
-    net.restore()
-    await expect(strip).toHaveAttribute('data-connection', 'older')
-    await expect.poll(() => moved(all, before)).toEqual([])
-    await expect.poll(() => strip.boundingBox()).toEqual(box)
+    await expect.poll(() => moved(all, before)).toEqual([expect.stringMatching(/stands where "over it" stood/)])
     await page.unrouteAll({ behavior: 'ignoreErrors' })
   })
 
@@ -689,4 +721,5 @@ for (const [middle, ran, recorded] of [[772, 'm', 'm'], [440, 'm', 'm'], [400, '
       await expect.poll(() => moved(panel, before)).toEqual([])
       // once: the places at one instant, against those before: the input's, and the output's under it.
       expect(await parts(panel)).toEqual(at)
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
     })

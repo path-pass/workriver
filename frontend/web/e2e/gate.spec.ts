@@ -119,6 +119,7 @@ test('a reply lost after the answer was written: it is recorded once, and never 
   await expect(panel.locator('[data-gate-form]')).toHaveCount(0)
   // once: the gate is answered, and nothing on the page can send another.
   expect(posts).toBe(1)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 test('a file dropped beside the form is not opened in the page\'s place', async ({ page, d }) => {

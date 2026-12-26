@@ -327,12 +327,18 @@ pub enum FindingState {
     Deferred,
     /// To be fixed in the way its decision's note gives.
     Revised,
+    /// Put off, and picked by the user to be done now.
+    Scheduled,
+    /// Scheduled, and a task it caused was delivered.
+    Done,
+    /// Put off, and given up by the user: its note is why.
+    Dropped,
 }
 
 impl FindingState {
     /// Whether a task may be made for a finding of this state.
     pub fn leads_to_work(self) -> bool {
-        matches!(self, FindingState::Accepted | FindingState::Revised)
+        matches!(self, FindingState::Accepted | FindingState::Revised | FindingState::Scheduled)
     }
 }
 
@@ -552,6 +558,8 @@ pub trait Port: Backend {
     /// The tasks of these intents that an agent holds and that are `todo` or `doing`, by task
     /// number then id.
     fn held_in(&self, own: Own, view: &Self::View<'_>, intents: &[IntentId]) -> Result<Vec<Task>, Fault>;
+    /// Every intent of a project, in any state, also one another took the place of.
+    fn all_intents(&self, own: Own, view: &Self::View<'_>, project: &ProjectId) -> Result<Vec<Intent>, Fault>;
     /// The delegated intents of these projects, by number then id.
     fn delegated_in(&self, own: Own, view: &Self::View<'_>, projects: &[ProjectId]) -> Result<Vec<Intent>, Fault>;
     /// Records that `task` comes after `after`.
@@ -572,6 +580,10 @@ pub trait Port: Backend {
     /// Writes a decision: the state, whose, now, its note, and the state it changed, if one.
     #[allow(clippy::too_many_arguments)]
     fn decide_finding(&self, own: Own, unit: &mut Self::Unit<'_>, id: &FindingId, to: FindingState, by: &By, note: Option<&str>, before: Option<FindingState>) -> Result<(), Fault>;
+    /// These findings are `to` now; the decision on each stays as it is.
+    fn move_findings(&self, own: Own, unit: &mut Self::Unit<'_>, ids: &[FindingId], to: FindingState) -> Result<(), Fault>;
+    /// The findings in one of `states` of the tasks of `intents`, by task, then number.
+    fn findings_in(&self, own: Own, view: &Self::View<'_>, intents: &[IntentId], states: &[FindingState]) -> Result<Vec<Finding>, Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits.
     fn finding(&self, own: Own, view: &Self::View<'_>, id: &FindingId) -> Result<Option<Finding>, Fault>;
     /// The findings of `tasks`, each task's by number, then id.

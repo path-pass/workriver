@@ -21,6 +21,7 @@ mod intents;
 mod names;
 mod needs;
 mod projects;
+mod put_off;
 pub(crate) mod session;
 mod shell;
 pub(crate) mod sidecar;
@@ -242,6 +243,7 @@ fn routes(router: Router<Arc<Entry>>, entry: Arc<Entry>) -> Router {
         .merge(writes())
         .merge(names::routes())
         .merge(needs::routes())
+        .merge(put_off::routes())
         .merge(shell::routes());
     guarded(router, entry)
 }

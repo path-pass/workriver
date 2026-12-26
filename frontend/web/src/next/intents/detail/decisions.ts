@@ -8,8 +8,7 @@ import type { FindingState } from '../../api/wire'
 import { clean } from '../../chat/compose'
 import { HOLD_MS } from './answers'
 
-// No "defer" of the user's yet: a finding put off is listed nowhere until the to-dos hold it.
-export const DECISIONS = { accept: 'accepted', revise: 'revised', reject: 'rejected' } as const satisfies Record<string, FindingState>
+export const DECISIONS = { accept: 'accepted', revise: 'revised', reject: 'rejected', defer: 'deferred' } as const satisfies Record<string, FindingState>
 export type Decision = keyof typeof DECISIONS
 
 /** The note as it is sent: "Revise" needs one of this, not of what is only typed. */

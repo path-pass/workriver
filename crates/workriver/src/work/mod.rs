@@ -37,7 +37,7 @@ pub use designs::{Earlier, History};
 pub use posts::{ChatPosts, RecordKind};
 pub use store::{Copied, Counted, Decider, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::SystemTime;
 
 use store::{Own, Port};
@@ -210,6 +210,8 @@ pub trait Posts<B: Backend>: Send + Sync {
     /// "This intent is delegated to you.", in the intent's channel, to the teamlead (W12;
     /// agents-cli.md 5.2): a system message, which waits for the teamlead's first start.
     fn delegated(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, intent: &IntentId) -> Result<MessageId, Error>;
+    /// What the user set or picked for the whole of an intent, in its channel, to the teamlead.
+    fn lead_told(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, intent: &IntentId, text: &str) -> Result<MessageId, Error>;
     /// A delegated intent abandoned, or superseded by `superseded_by`, in its channel, to
     /// the teamlead (W14, W15).
     fn intent_ended(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, intent: &IntentId, superseded_by: Option<&IntentId>) -> Result<MessageId, Error>;
@@ -561,6 +563,13 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if let Some(findings) = edit.findings {
                 if by.agent.is_some() {
                     return Err(Error::Invalid(Why::new("work.decider_is_the_users", "only the user says who decides an intent's findings")));
+                }
+                if intent.findings != findings && intent.state == IntentState::Delegated {
+                    let text = match findings {
+                        Decider::User => "The user now decides the findings of this intent, on the page. You are told each decision.",
+                        Decider::Teamlead => "You decide the findings of this intent again, with `workriver finding decide`.",
+                    };
+                    self.posts.lead_told(unit, &system()?, &channel(&intent), id, text)?;
                 }
                 intent.findings = findings;
             }
@@ -1266,6 +1275,9 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             }
             task.state = TaskState::Delivered;
             task.delivery = Some(message);
+            // What the user picked to be done, and this work answers, is done.
+            let done: Vec<FindingId> = task.causes.iter().filter_map(|f| self.b.finding(O, B::view(unit), f).transpose()).collect::<Result<Vec<_>, _>>()?.into_iter().filter(|f| f.state == FindingState::Scheduled).map(|f| f.id).collect();
+            self.b.move_findings(O, unit, &done, FindingState::Done)?;
             task.counted = Some(counted(&self.b.evidence_of(O, B::view(unit), std::slice::from_ref(id), None)?, &d.findings));
             task.reviewed_sha = d.reviewed_sha.clone();
             task.asked = a.asked;
@@ -1379,7 +1391,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// teamlead's or their own; the teamlead is told while the intent is under way. A fix is a
     /// task added with the finding as its cause.
     pub fn decide(&self, c: &Caller<'_, B>, id: &FindingId, decision: FindingState, note: Option<&str>) -> Result<(), Error> {
-        use FindingState::{Accepted, Deferred, Open, Rejected, Revised};
+        use FindingState::{Accepted, Deferred, Done, Dropped, Open, Rejected, Revised, Scheduled};
         c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
@@ -1404,6 +1416,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let before = match finding.state {
                 Open => None,
                 was if !user => return Err(Error::Invalid(format!("{row}: finding {id} is {was:?}, not open; only the user changes a decision").into())),
+                was @ (Scheduled | Done | Dropped) => return Err(Error::Invalid(Why::new("work.finding_past_deciding", format!("finding {id} is {was:?}: that is no longer changed here")))),
                 was if was == decision && decision != Revised => return Err(Error::Invalid(Why::new("work.decided_so_already", format!("finding {id} is already {was:?}")))),
                 was => Some(was),
             };
@@ -1422,6 +1435,89 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 // It names other tasks and their states, and a blind review's thread is read by its reviewer.
                 let place = if task.blind { channel(&intent) } else { thread(&intent, &task) };
                 self.posts.finding_decided(unit, &system()?, &place, id, &text)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// The findings `ids`, once each in the order given, each with its intent, and those intents,
+    /// once each, for the user, who alone settles what was put off (W37). Of a review only whose
+    /// it is stays: many findings share one, and an intent.
+    fn put_off(&self, view: &B::View<'_>, c: &Caller<'_, B>, ids: &[FindingId]) -> Result<PickedUp, Error> {
+        let p = c.principal(view)?;
+        let (mut out, mut seen) = (PickedUp::default(), HashSet::new());
+        let mut reviews: HashMap<TaskId, IntentId> = HashMap::new();
+        for id in ids.iter().filter(|id| seen.insert(*id)) {
+            let finding = found("finding", id, self.b.finding(O, view, id)?)?;
+            let intent = match reviews.get(&finding.task) {
+                Some(i) => i.clone(),
+                None => found("task", &finding.task, self.b.task(O, view, &finding.task)?)?.intent,
+            };
+            if !out.intents.contains_key(&intent) {
+                out.intents.insert(intent.clone(), self.intent(view, &intent)?);
+            }
+            authorize(&p, Action::FindingPutOff, &Target::intent(&out.intents[&intent].project, &intent))?;
+            reviews.insert(finding.task.clone(), intent);
+            out.findings.push(finding);
+        }
+        if out.findings.is_empty() { Err(Error::Invalid("pick at least one finding".to_string().into())) } else { Ok(out) }
+    }
+
+    /// W37 findings put off are done together: `scheduled`, all of one intent that is under way,
+    /// whose teamlead is told once of them all. Whether it was told now: all of them scheduled
+    /// already, by this act sent before or by others, it is not told again.
+    pub fn together(&self, c: &Caller<'_, B>, ids: &[FindingId]) -> Result<bool, Error> {
+        c.write(self.b, |unit| {
+            let view = B::view(unit);
+            let PickedUp { findings: picked, intents } = self.put_off(view, c, ids)?;
+            let mut of = intents.into_values();
+            let (Some(intent), None) = (of.next(), of.next()) else {
+                return Err(Error::Invalid(Why::new("work.findings_of_one_intent", "findings done together are of one intent")));
+            };
+            if picked.iter().all(|f| f.state == FindingState::Scheduled) {
+                return Ok(false);
+            }
+            if !takes_work(&intent, self.b.teams_of(O, view, std::slice::from_ref(&intent.id))?.first()) {
+                return Err(Error::Invalid(Why::new("work.findings_nobody_there", format!("intent {} is not under way: it has no team to do them", intent.id))));
+            }
+            if let Some(f) = picked.iter().find(|f| f.state != FindingState::Deferred) {
+                return Err(Error::Invalid(Why::new("work.finding_not_deferred", format!("finding {} is {:?}, not deferred", f.id, f.state))));
+            }
+            let list: Vec<String> = picked.iter().map(|f| format!("- {} {} of task {}", f.name(), f.id, f.task)).collect();
+            let causes: Vec<String> = picked.iter().map(|f| format!("--cause {}", f.id)).collect();
+            let text = format!(
+                "The user picked {} of the findings put off, to do together:\n{}\nRead each in its task: `workriver task show T --full`.\nNext: one line for all of them (`workriver line add`, a branch `chore/<name>`), then one task on it with every finding as a cause: `workriver task add` with {}. Delivered, it closes them.",
+                picked.len(), list.join("\n"), causes.join(" ")
+            );
+            let ids: Vec<FindingId> = picked.into_iter().map(|f| f.id).collect();
+            self.b.move_findings(O, unit, &ids, FindingState::Scheduled)?;
+            self.posts.lead_told(unit, &system()?, &channel(&intent), &intent.id, &text)?;
+            Ok(true)
+        })
+    }
+
+    /// W37 findings put off are dropped, one or several, with the reason. All of them dropped so
+    /// already is the same act sent again.
+    pub fn drop_findings(&self, c: &Caller<'_, B>, ids: &[FindingId], reason: &str) -> Result<(), Error> {
+        c.write(self.b, |unit| {
+            let picked = self.put_off(B::view(unit), c, ids)?.findings;
+            let reason = clean(reason);
+            let reason = reason.trim();
+            if reason.is_empty() {
+                return Err(Error::Invalid(Why::new("work.drop_without_reason", "dropping a finding needs a reason")));
+            }
+            // Each keeps it: together they are what one write may add to a review's read.
+            if serde_json::json!(reason).to_string().len().saturating_mul(picked.len()) > TEXTS_MOST {
+                return Err(Error::Invalid(Why::new("work.reason_too_large", format!("a reason for {} findings is kept with each, and together they must fit in 1 MiB; say it shorter", picked.len()))));
+            }
+            if picked.iter().all(|f| f.state == FindingState::Dropped && f.decided_note.as_deref() == Some(reason)) {
+                return Ok(());
+            }
+            if let Some(f) = picked.iter().find(|f| !matches!(f.state, FindingState::Deferred | FindingState::Scheduled)) {
+                return Err(Error::Invalid(Why::new("work.finding_not_put_off", format!("finding {} is {:?}: only deferred or scheduled ones are dropped", f.id, f.state))));
+            }
+            for f in &picked {
+                self.b.decide_finding(O, unit, &f.id, FindingState::Dropped, &By::Human, Some(reason), Some(f.state))?;
             }
             Ok(())
         })
@@ -1723,7 +1819,30 @@ pub(crate) fn starts_due<B: WorkStore>(b: &B, view: &B::View<'_>, machine: &Mach
     Ok(due)
 }
 
+/// The most bytes the texts of one command add to a task, as JSON; a request's own bound is the
+/// same (`http::answer::BODY_MOST`).
+pub const TEXTS_MOST: usize = 1 << 20;
+
+/// Findings picked to be settled, and the intents they are of.
+#[derive(Default)]
+struct PickedUp {
+    findings: Vec<Finding>,
+    intents: BTreeMap<IntentId, Intent>,
+}
+
 /// The teams of the intents the sidebar has read.
+/// Whether work can be given to `intent`: it is under way, and its team, which may not have
+/// started yet, has not ended.
+pub(crate) fn takes_work(intent: &Intent, team: Option<&Team>) -> bool {
+    intent.state == IntentState::Delegated && team.is_none_or(|t| !matches!(t.state, TeamState::Finished | TeamState::Stopped))
+}
+
+/// The findings in one of `states` of the tasks of `intents`, for a module that authorizes its
+/// own row.
+pub(crate) fn findings_in<B: WorkStore>(b: &B, view: &B::View<'_>, intents: &[IntentId], states: &[FindingState]) -> Result<Vec<Finding>, Fault> {
+    b.findings_in(O, view, intents, states)
+}
+
 pub(crate) fn teams_of<B: WorkStore>(b: &B, view: &B::View<'_>, ids: &[IntentId]) -> Result<Vec<Team>, Fault> {
     b.teams_of(O, view, ids)
 }
@@ -2453,6 +2572,17 @@ pub(crate) fn not_on_a_gate<B: WorkStore>(b: &B, view: &B::View<'_>, held: Vec<T
     let gates: BTreeSet<TaskId> = b.tasks_in(O, view, &waiting)?.into_iter().filter(|t| t.kind == Kind::Gate).map(|t| t.id).collect();
     let on_gate: BTreeSet<&TaskId> = deps.iter().filter(|(_, after, _)| gates.contains(after)).map(|(t, _, _)| t).collect();
     Ok(held.into_iter().filter(|t| !on_gate.contains(&t.id)).collect())
+}
+
+/// Every intent of a project, also one another took the place of, for a module that authorizes
+/// its own row.
+pub(crate) fn all_intents<B: WorkStore>(b: &B, view: &B::View<'_>, project: &ProjectId) -> Result<Vec<Intent>, Fault> {
+    b.all_intents(O, view, project)
+}
+
+/// The tasks of these ids, those that are here, for a module that authorizes its own row.
+pub(crate) fn tasks_in<B: WorkStore>(b: &B, view: &B::View<'_>, ids: &[TaskId]) -> Result<Vec<Task>, Fault> {
+    b.tasks_in(O, view, ids)
 }
 
 /// The delegated intents of these projects, by number, without a caller: what `views` reads

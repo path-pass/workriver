@@ -25,7 +25,7 @@ export type TaskState = 'done' | 'running' | 'todo' | 'waiting' | 'dropped';
  * deferred   later
  * revised    to be fixed in the way the decision's note gives
  */
-export type FindingState = 'open' | 'accepted' | 'rejected' | 'deferred' | 'revised';
+export type FindingState = 'open' | 'accepted' | 'rejected' | 'deferred' | 'revised' | 'scheduled' | 'done' | 'dropped';
 
 /** One problem a review found. */
 export interface Finding {
@@ -49,7 +49,7 @@ export interface Finding {
   decidedBy?: 'user' | 'agent';
   decider?: string;
   decidedAt?: string;
-  decidedBefore?: FindingState;
+  decidedBefore?: Exclude<FindingState, 'done' | 'dropped'>;
   /** Tasks it caused. */
   leadsTo: string[];
   files?: Attachment[];

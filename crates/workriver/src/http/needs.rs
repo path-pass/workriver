@@ -23,7 +23,7 @@ use super::Entry;
 use super::answer::{Answer, Called, blocking};
 use super::projects::{Params, limit};
 use super::wire::{self, chat::MessagePage, inputs::Request, projects::{MachineCutOff, MachineSignIn}, work::Line};
-use crate::ids::TaskId;
+use crate::ids::{FindingId, TaskId};
 use crate::views;
 
 pub(super) fn routes() -> Router<Arc<Entry>> {
@@ -100,6 +100,25 @@ pub(super) struct LeadNeed {
     since_ms: u64,
 }
 
+/// A review whose open findings are the user's to decide.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct FindingsNeed {
+    task: TaskId,
+    name: String,
+    title: String,
+    blind: bool,
+    intent: String,
+    project: String,
+    /// How many are open of each level, P1 first.
+    open: [u32; 3],
+    /// How many of them come with a suggestion.
+    suggested: u32,
+    /// The first of the highest level.
+    finding: FindingId,
+    since: String,
+}
+
 /// "Needs you" (R22): the gates, the requests, the unread messages a page at a time, the
 /// expired sign-ins, the machines cut off with work waiting.
 #[derive(Serialize, TS)]
@@ -110,6 +129,7 @@ pub(super) struct Needs {
     approvals: Vec<ApprovalNeed>,
     stopped: Vec<StoppedNeed>,
     leads: Vec<LeadNeed>,
+    findings: Vec<FindingsNeed>,
     messages: MessagePage,
     sign_in: Vec<MachineSignIn>,
     cut_off: Vec<MachineCutOff>,
@@ -170,8 +190,13 @@ async fn needs(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) ->
             .iter()
             .map(|l| LeadNeed { intent: l.intent.id.to_string(), no: l.intent.no, title: l.intent.title.clone(), project: l.intent.project.to_string(), shown: l.shown.clone(), since_ms: wire::ms(&l.since) })
             .collect();
+        let findings = got
+            .findings
+            .iter()
+            .map(|r| FindingsNeed { task: r.task.id.clone(), name: r.name.clone(), title: r.task.title.clone(), blind: r.task.blind, intent: r.task.intent.to_string(), project: r.project.to_string(), open: r.open, suggested: r.suggested, finding: r.finding.clone(), since: r.since.clone() })
+            .collect();
         let next = got.next.map(|n| wire::position("unread", "all", json!(n.to_text())));
-        Ok(axum::Json(Needs { project_titles: got.project_titles, gates, approvals, stopped, leads, messages: MessagePage::of(&got.messages, next), sign_in: got.sign_in.iter().map(MachineSignIn::from).collect(), cut_off: got.cut_off.iter().map(MachineCutOff::from).collect() }))
+        Ok(axum::Json(Needs { project_titles: got.project_titles, gates, approvals, stopped, leads, findings, messages: MessagePage::of(&got.messages, next), sign_in: got.sign_in.iter().map(MachineSignIn::from).collect(), cut_off: got.cut_off.iter().map(MachineCutOff::from).collect() }))
     })
     .await
 }

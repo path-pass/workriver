@@ -62,6 +62,8 @@ pub enum Action {
     TaskDeliver,
     TaskAnnotate,
     FindingDecide,
+    /// Findings put off: done together, or dropped.
+    FindingPutOff,
     MergeRequest,
     MergeWithdraw,
     MergeResult,
@@ -152,6 +154,7 @@ impl Action {
             TaskDeliver => "task.deliver",
             TaskAnnotate => "task.annotate",
             FindingDecide => "finding.decide",
+            FindingPutOff => "finding.put_off",
             MergeRequest => "merge.request",
             MergeWithdraw => "merge.withdraw",
             MergeResult => "merge.result",
@@ -542,6 +545,7 @@ static INVENTORY: &[Row] = &[
     row("W33a", UserAndManagers, &[A::HarnessRemove], USER),
     row("W34", UserAndManagers, &[A::HarnessCheck], USER),
     row("W36", UserAndManagers, &[A::FindingDecide], USER),
+    row("W37", UserAndManagers, &[A::FindingPutOff], USER),
     // Section 5: writes on a team's machine (that machine's stream).
     row("T1", TeamMachine, &[A::TeamFinish], TEAMLEAD),
     pair("T2", TeamMachine, &[A::LineWrite], TEAMLEAD, S::OwnProject),

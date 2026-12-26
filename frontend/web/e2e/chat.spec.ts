@@ -400,6 +400,7 @@ test('a_jump_lands_on_its_message_when_a_page_comes_above_while_the_list_puts_it
   await expect(at).toHaveAttribute('data-at', '')
   await settled(page)
   await expect(at).toBeInViewport()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 fixedTest('a_tab_hidden_over_three_pages_catches_up_to_the_newest', async ({ page, d }) => {
@@ -853,6 +854,7 @@ test('the_first_page_replaces_the_placeholder_while_typing_and_messages_continue
   }
   // Catch-up can advance by several pages and drop the earliest new messages.
   await expect(list(page)).not.toHaveAttribute('data-last', last)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 test('an_intent_whose_read_waits_shows_the_list_placeholder', async ({ page, d }) => {
@@ -926,6 +928,7 @@ test('the_filtered_list_keeps_its_place_at_the_top_and_reads_through_empty_pages
   await expect(list(page).locator(`[data-message="${last}"]`)).toBeInViewport()
   expect(empty.before).toBeGreaterThan(0)
   expect(empty.after).toBeGreaterThan(0)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 test('a_long_read_holds_a_bounded_number_of_rows_and_reads_them_again_on_the_way_back', async ({ page, d }) => {

@@ -217,6 +217,6 @@ fn code(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, me: &MachineId, dat
     Ok(Code { repo: places.base, base: line.base.unwrap_or_else(|| "HEAD".into()), branch: branch.clone() })
 }
 
-fn not_found(what: &str, id: &impl std::fmt::Display) -> Error {
+pub(super) fn not_found(what: &str, id: &impl std::fmt::Display) -> Error {
     Error::Missing(Why::new("not_found", format!("{what} {id}")).with("what", &what).with("id", id))
 }

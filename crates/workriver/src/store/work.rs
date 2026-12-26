@@ -197,7 +197,7 @@ const RESULTS: &[(GateResult, &str)] = &[(GateResult::Done, "done"), (GateResult
 const OUTCOMES: &[(Outcome, &str)] = &[(Outcome::Passed, "passed"), (Outcome::Failed, "failed")];
 const LEVELS: &[(Level, &str)] = &[(Level::P1, "P1"), (Level::P2, "P2"), (Level::P3, "P3")];
 const DECIDERS: &[(Decider, &str)] = &[(Decider::Teamlead, "teamlead"), (Decider::User, "user")];
-const FINDING_STATES: &[(FindingState, &str)] = &[(FindingState::Open, "open"), (FindingState::Accepted, "accepted"), (FindingState::Rejected, "rejected"), (FindingState::Deferred, "deferred"), (FindingState::Revised, "revised")];
+const FINDING_STATES: &[(FindingState, &str)] = &[(FindingState::Open, "open"), (FindingState::Accepted, "accepted"), (FindingState::Rejected, "rejected"), (FindingState::Deferred, "deferred"), (FindingState::Revised, "revised"), (FindingState::Scheduled, "scheduled"), (FindingState::Done, "done"), (FindingState::Dropped, "dropped")];
 
 /// Reads the rows `sql` selects with `args`, each as `row` makes it, then converts them.
 fn all<R, T>(view: &View<'_>, sql: &str, args: impl rusqlite::Params, row: fn(&Row<'_>) -> SqlResult<R>, convert: fn(R) -> Result<T, Fault>) -> Result<Vec<T>, Fault> {
@@ -624,6 +624,13 @@ const IMPLEMENTATIONS_OF: &str = "SELECT t.id, t.intent_id, t.no, t.line_id, t.k
             t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.revises, t.asks, t.counted
      FROM json_each(?1) j JOIN task t ON t.line_id = j.value WHERE t.kind = 'implement' ORDER BY t.line_id, t.no, t.id";
 
+/// The findings in one of the states `?2` of the tasks of the intents `?1`.
+fn findings_in_sql() -> String {
+    // Its place is counted among all of its task's, whatever their states.
+    let of = FINDINGS_OF.replace("SELECT value FROM json_each(?1)", "SELECT t.id FROM json_each(?1) j JOIN task t ON t.intent_id = j.value WHERE t.kind IN ('review', 'tests')");
+    format!("SELECT * FROM ({of}) WHERE state IN (SELECT value FROM json_each(?2))")
+}
+
 /// Every gate waiting for the user, oldest first: those of intents under way in the projects
 /// of the list `?1`.
 const WAITING_GATES: &str = "SELECT t.id, t.intent_id, t.no, t.line_id, t.kind, t.title, t.text, t.state, t.agent_id, t.blind, t.thread_root, t.reviews,
@@ -653,6 +660,11 @@ fn intents_in_sql() -> String {
 /// The tasks of these intents to do that an agent holds.
 fn held_in_sql() -> String {
     format!("SELECT {TASK_COLUMNS} FROM task WHERE intent_id IN (SELECT value FROM json_each(?1)) AND agent_id IS NOT NULL AND state IN ('todo', 'doing') ORDER BY no, id")
+}
+
+/// Every intent of a project.
+fn all_intents_sql() -> String {
+    format!("SELECT {INTENT_COLUMNS} FROM intent WHERE project_id = ?1")
 }
 
 /// The delegated intents of these projects.
@@ -1017,6 +1029,10 @@ impl Port for Sqlite {
         all(view, &held_in_sql(), [json(intents)], task_row, task)
     }
 
+    fn all_intents(&self, _: Own, view: &View<'_>, project: &ProjectId) -> Result<Vec<Intent>, Fault> {
+        all(view, &all_intents_sql(), [project.as_str()], intent_row, intent)
+    }
+
     fn delegated_in(&self, _: Own, view: &View<'_>, projects: &[ProjectId]) -> Result<Vec<Intent>, Fault> {
         all(view, &delegated_in_sql(), [json(projects)], intent_row, intent)
     }
@@ -1062,6 +1078,19 @@ impl Port for Sqlite {
             )
             .map_err(fault)?;
         one(n, "finding")
+    }
+
+    fn move_findings(&self, _: Own, unit: &mut Unit<'_>, ids: &[FindingId], to: FindingState) -> Result<(), Fault> {
+        let n = unit
+            .conn()
+            .execute(&format!("UPDATE finding SET updated_at = {NOW}, state = ?2 WHERE id IN (SELECT value FROM json_each(?1))"), params![json(ids), text(FINDING_STATES, to)])
+            .map_err(fault)?;
+        if n == ids.len() { Ok(()) } else { Err(broken("finding", "a row that is not here")) }
+    }
+
+    fn findings_in(&self, _: Own, view: &View<'_>, intents: &[IntentId], states: &[FindingState]) -> Result<Vec<Finding>, Fault> {
+        let states: Vec<&str> = states.iter().map(|s| text(FINDING_STATES, *s)).collect();
+        all(view, &findings_in_sql(), [json(intents), json(&states)], finding_row, finding)
     }
 
     fn finding(&self, _: Own, view: &View<'_>, id: &FindingId) -> Result<Option<Finding>, Fault> {
@@ -1241,7 +1270,7 @@ mod tests {
     fn the_reads_of_a_list_seek_and_never_scan_a_table() {
         let one = json(&["a"]);
         let (intents_in, tasks_in, task_by_no) = (intents_in_sql(), tasks_in_sql(), task_by_no_sql());
-        let (held_in, delegated_in) = (held_in_sql(), delegated_in_sql());
+        let (held_in, delegated_in, findings_in, all_intents) = (held_in_sql(), delegated_in_sql(), findings_in_sql(), all_intents_sql());
         type Args<'a> = Vec<&'a dyn rusqlite::ToSql>;
         let cases: Vec<(&str, &str, Args<'_>, bool)> = vec![
             ("reviews_of", REVIEWS_OF, vec![&r#"[["a","b"]]"#], false),
@@ -1259,11 +1288,13 @@ mod tests {
             ("task_by_no", &task_by_no, vec![&"i", &1], false),
             ("held_in", &held_in, vec![&one], false),
             ("delegated_in", &delegated_in, vec![&one], false),
+            ("all_intents", &all_intents, vec![&"p"], false),
             ("task_counts", TASK_COUNTS, vec![&"i"], false),
             ("unchecked_in", UNCHECKED_IN, vec![&"i"], false),
             ("causes_in", CAUSES_IN, vec![&"i"], false),
             ("caused_by", CAUSED_BY, vec![&one], false),
             ("findings_of", FINDINGS_OF, vec![&one], false),
+            ("findings_in", &findings_in, vec![&one, &one], false),
         ];
         // A window function's rows, found by an index already, are gone over as "(subquery-N)": no table.
         for (name, sql, args, sorted) in cases {

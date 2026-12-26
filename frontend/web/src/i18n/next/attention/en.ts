@@ -9,11 +9,14 @@ const en = {
     blocking: 'Blocking',
     seats: 'Teamleads',
     machines: 'Machines',
+    decisions: 'Decisions',
     messages: 'Messages',
   },
   stopped: '{{task}}: {{agent}} stopped {{ago}} ago without delivering',
   stoppedGone: '{{task}}: {{agent}} is gone',
   leadGone: '{{intent}}: its teamlead is not running',
+  suggested_one: '{{count, number}} with an agent suggestion',
+  suggested_other: '{{count, number}} with an agent suggestion',
   // A message marked read here, kept in its place until the list is opened again.
   readHere: 'marked read here',
   // A row whose thing was settled elsewhere while the list is open.
@@ -34,6 +37,7 @@ const en = {
     approval: '{{agent}} asks you',
     stopped: '{{agent}} stopped without delivering',
     lead: 'A teamlead is not running',
+    findings: 'Findings wait for your decision',
     message: 'A message to you',
     cutOff: 'A machine is cut off',
     signIn: 'A sign-in expired',

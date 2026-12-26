@@ -52,6 +52,7 @@ const CASES: &[(&str, &[Action], &str)] = &[
     ("W33a", &[A::HarnessRemove], "user"),
     ("W34", &[A::HarnessCheck], "user"),
     ("W36", &[A::FindingDecide], "user"),
+    ("W37", &[A::FindingPutOff], "user"),
     ("T1", &[A::TeamFinish], "teamlead:intent"),
     ("T2", &[A::LineWrite], "teamlead:intent; second:project"),
     ("T3", &[A::LineEnd], "teamlead:intent"),

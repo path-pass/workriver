@@ -172,7 +172,7 @@ const en = {
     findings_other: '{{count}} findings',
     result: 'see the result',
     finding: {
-      state: { open: 'open', accepted: 'accepted', rejected: 'rejected', deferred: 'deferred', revised: 'revised' },
+      state: { open: 'open', accepted: 'accepted', rejected: 'rejected', deferred: 'deferred', revised: 'revised', scheduled: 'scheduled', done: 'done', dropped: 'dropped' },
       added: 'An addition to {{name}}',
       decided: 'You decided on {{name}}',
       see: 'see the finding',

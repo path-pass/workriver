@@ -11,15 +11,20 @@ const n = {
   approvals: [{ approval: { id: 'a2' }, since: at(8) }, { approval: { id: 'a1' }, since: at(7) }],
   stopped: [{ task: 's1', since_ms: 5 * 60_000 }],
   leads: [{ intent: 'i1', since_ms: 0 }],
+  findings: [
+    { task: 'r3', since: at(1), open: [0, 0, 3] },
+    { task: 'r2', since: at(6), open: [1, 0, 0] },
+    { task: 'r1', since: at(5), open: [2, 1, 0] },
+  ],
   sign_in: [{ machine: 'm', harness: 'claude', since_ms: 60_000 }],
   cut_off: [{ machine: 'far', since_ms: 2 * 60_000 }],
   messages: [{ id: 'm1', created_at: at(4) }, { id: 'm2', created_at: at(3) }],
 } as unknown as AllNeeds
 
 describe('what needs the user', () => {
-  it('stands in the present groups: who asks, who stopped, what only the user can do; teamleads; machines; messages', () => {
+  it('stands in the present groups: who asks, who stopped, what only the user can do; teamleads; machines; findings to decide, the highest level first; messages', () => {
     const rows = inbox(n)
-    expect(rows.map(r => r.key)).toEqual(['approval:a1', 'approval:a2', 'stopped:s1', 'gate:g1', 'gate:g2', 'lead:i1', 'sign_in:m:claude', 'cut_off:far@120000', 'message:m1', 'message:m2'])
+    expect(rows.map(r => r.key)).toEqual(['approval:a1', 'approval:a2', 'stopped:s1', 'gate:g1', 'gate:g2', 'lead:i1', 'sign_in:m:claude', 'cut_off:far@120000', 'findings:r1', 'findings:r2', 'findings:r3', 'message:m1', 'message:m2'])
     expect([...new Set(rows.map(r => r.group))]).toEqual([...GROUPS])
     expect(rows.find(r => r.key === 'gate:g1')!.since).toBe(60_000)
   })

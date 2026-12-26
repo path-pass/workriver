@@ -851,6 +851,179 @@ fn w36_the_user_decides_a_finding_and_changes_a_decision() {
     assert_eq!((g.decided_by, g.decided_before), (Some(By::Human), Some(FindingState::Revised)));
 }
 
+/// Findings put off, as the present version has them (its `deferred_batches`): several done
+/// together are told the teamlead once and `scheduled`, and are `done` when a task they caused
+/// is delivered; or one is dropped, with its reason. All the user's alone (W37).
+#[test]
+fn w37_findings_put_off_are_done_together_or_dropped_by_the_user() {
+    let w = World::new();
+    let t = w.team("one");
+    let (first, f, rc) = found(&w, &t, &[Level::P1, Level::P2, Level::P3]);
+    let (second, g, _) = found(&w, &t, &[Level::P2]);
+    let row = |id: &FindingId| w.n.b.read(|v| work::show_finding(w.n.b, v, &w.user, id)).unwrap();
+    let state = |id: &FindingId| row(id).state;
+    let off = |c: &Calling, id: &FindingId| w.work().decide(c, id, FindingState::Deferred, Some("later")).unwrap();
+    let together = |c: &Calling, of: &[&FindingId]| w.work().together(c, &of.iter().map(|f| (*f).clone()).collect::<Vec<_>>());
+    let refused = |of: &[&FindingId], why: &str| invalid(together(&w.user, of), why);
+    let drop = |c: &Calling, of: &[&FindingId], why: &str| w.work().drop_findings(c, &of.iter().map(|f| (*f).clone()).collect::<Vec<_>>(), why);
+    let told = || w.n.posted("intent_ended").into_iter().filter(|m| m.text.contains("put off")).collect::<Vec<_>>();
+    for (c, id) in [(&t.tl, &f[0]), (&w.user, &f[1]), (&t.tl, &g[0])] {
+        off(c, id);
+    }
+    // Nobody else: not the teamlead that put one off, its reviewer or the manager.
+    for c in [&t.tl, &rc, &w.mc] {
+        not_allowed(together(c, &[&f[0]]));
+        not_allowed(drop(c, &[&f[0]], "mine"));
+    }
+    invalid(together(&w.user, &[]), "at least one finding");
+    invalid(together(&w.user, &[&f[0], &f[2]]), "not deferred");
+    assert_eq!((state(&f[0]), told().len()), (FindingState::Deferred, 0), "none of a part of them");
+    let other = w.team("two");
+    let (_, foreign, _) = found(&w, &other, &[Level::P1, Level::P2]);
+    foreign.iter().for_each(|id| off(&other.tl, id));
+    invalid(together(&w.user, &[&f[0], &foreign[0]]), "of one intent");
+    // Picked together: whose decision it was stays; one message, in the intent's channel.
+    assert!(together(&w.user, &[&f[0], &g[0], &f[0]]).unwrap());
+    assert_eq!((state(&f[0]), state(&g[0]), state(&f[1])), (FindingState::Scheduled, FindingState::Scheduled, FindingState::Deferred));
+    assert_eq!((row(&f[0]).decided_by, row(&f[0]).decided_note.as_deref()), (Some(By::Agent(t.lead.id.clone())), Some("later")));
+    let m = told();
+    assert_eq!((m.len(), m[0].author.as_str(), m[0].recipient.as_deref(), m[0].root.clone()), (1, "system", Some("teamlead"), None));
+    for part in [format!("P1-1 {} of task {first}", f[0]), format!("P2-1 {} of task {second}", g[0]), format!("--cause {} --cause {}", f[0], g[0])] {
+        assert!(m[0].text.contains(&part), "{part}\n--\n{}", m[0].text);
+    }
+    // Sent again after a lost answer, it is no change; decided it is no longer.
+    assert!(!together(&w.user, &[&f[0], &g[0]]).unwrap());
+    assert_eq!(told().len(), 1);
+    // Each scheduled apart, they were never sent together: of two intents that is refused.
+    assert!(together(&w.user, &[&foreign[0]]).unwrap());
+    refused(&[&f[0], &foreign[0]], "of one intent");
+    for c in [&w.user, &t.tl] {
+        invalid(w.work().decide(c, &f[0], FindingState::Rejected, Some("no")), if std::ptr::eq(c, &w.user) { "no longer changed" } else { "not open" });
+    }
+    // One task for both; started it changes nothing, delivered they are done.
+    let (worker, wc) = w.worker(&t, &model("codex", None));
+    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone(), g[0].clone()], ..new_task(Kind::Design, "fix") }).unwrap();
+    let _ = w.work().assign(&t.tl, &fix, &worker.id).unwrap();
+    w.work().start_task(&wc, &fix).unwrap();
+    assert_eq!(state(&f[0]), FindingState::Scheduled);
+    w.work().deliver(&wc, &fix, &note("both")).unwrap();
+    assert_eq!((state(&f[0]), state(&g[0]), row(&f[0]).decided_note.as_deref()), (FindingState::Done, FindingState::Done, Some("later")));
+    invalid(drop(&w.user, &[&f[0]], "x"), "only deferred or scheduled");
+    // An accepted one a delivered task answers stays accepted.
+    w.work().decide(&w.user, &f[2], FindingState::Accepted, None).unwrap();
+    let again = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[2].clone()], ..new_task(Kind::Design, "again") }).unwrap();
+    let _ = w.work().assign(&t.tl, &again, &worker.id).unwrap();
+    w.work().start_task(&wc, &again).unwrap();
+    w.work().deliver(&wc, &again, &note("it")).unwrap();
+    assert_eq!(state(&f[2]), FindingState::Accepted);
+    // Dropped, deferred or scheduled: with its reason, which is its note, and what it was.
+    for why in ["", " \u{200b}"] {
+        invalid(drop(&w.user, &[&f[1]], why), "needs a reason");
+    }
+    together(&w.user, &[&f[1]]).unwrap();
+    let late = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[1].clone()], ..new_task(Kind::Implement, "late") }).unwrap();
+    w.work().drop_task(&t.tl, &late).unwrap();
+    assert_eq!(state(&f[1]), FindingState::Scheduled, "a dropped task leaves it to be done");
+    for _ in 0..2 {
+        drop(&w.user, &[&f[1]], "obsolete ").unwrap();
+    }
+    let d = row(&f[1]);
+    assert_eq!((d.state, d.decided_by, d.decided_note.as_deref(), d.decided_before), (FindingState::Dropped, Some(By::Human), Some("obsolete"), Some(FindingState::Scheduled)));
+    invalid(drop(&w.user, &[&f[1]], "another"), "only deferred or scheduled");
+    invalid(w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[1].clone()], ..new_task(Kind::Implement, "no") }), "not accepted");
+    // An intent that ended has nobody to do them; they may still be dropped.
+    w.work().abandon(&w.user, &other.intent, None).unwrap();
+    refused(&[&foreign[1]], "not under way");
+    drop(&w.user, &[&foreign[1]], "gone").unwrap();
+}
+
+/// A drop's reason is kept with each finding: refused, none of them dropped, when all of it
+/// together passes what one command may add; then the review could no longer be read.
+#[test]
+fn w37_a_reason_for_many_findings_must_fit_with_each() {
+    let w = World::new();
+    let t = w.team("one");
+    let (_, f, _) = found(&w, &t, &[Level::P3; 6]);
+    let state = || f.iter().map(|id| w.n.b.read(|v| work::show_finding(w.n.b, v, &w.user, id)).unwrap()).map(|f| (f.state, f.decided_note.map(|n| n.len()))).collect::<Vec<_>>();
+    for id in &f {
+        w.work().decide(&w.user, id, FindingState::Deferred, None).unwrap();
+    }
+    let before = state();
+    // Twice each, picked twice they are still six.
+    let twice: Vec<FindingId> = f.iter().chain(&f).cloned().collect();
+    let most = (work::TEXTS_MOST / 6) - 2;
+    for reason in ["x".repeat(900 * 1024), "x".repeat(most + 1), "\"".repeat(most / 2 + 1)] {
+        invalid(w.work().drop_findings(&w.user, &twice, &reason), "a reason for 6 findings");
+        assert_eq!(state(), before);
+    }
+    w.work().drop_findings(&w.user, &twice, &"x".repeat(most)).unwrap();
+    assert_eq!(state(), vec![(FindingState::Dropped, Some(most)); 6]);
+}
+
+/// Many findings put off of one review, of an intent with a long goal: neither the list nor an
+/// act on them holds the goal or the review's text once for each.
+#[test]
+fn w37_many_findings_of_one_review_hold_its_intent_once() {
+    const LONG: usize = 900 * 1024;
+    let w = World::new();
+    let t = w.team("one");
+    let (review, f, _) = found(&w, &t, &[Level::P3; 60]);
+    for id in &f {
+        w.work().decide(&w.user, id, FindingState::Deferred, None).unwrap();
+    }
+    for (sql, id) in [("UPDATE intent SET title = ?2 WHERE id = ?1", t.intent.as_str()), ("UPDATE intent SET goal = ?2 WHERE id = ?1", t.intent.as_str()), ("UPDATE task SET text = ?2 WHERE id = ?1", review.as_str())] {
+        assert_eq!(w.n.raw().execute(sql, [id, "x".repeat(LONG).as_str()]).unwrap(), 1);
+    }
+    let within = |what: &str, most: usize, f: &dyn Fn()| {
+        let held = held::most(f);
+        assert!(held < most * LONG, "{what}: {held} bytes at once");
+    };
+    // The measure sees what it is to see.
+    assert!(held::most(&|| drop(vec!["x".repeat(LONG); 8])) >= 8 * LONG);
+    within("the list", 8, &|| {
+        let (rows, of) = w.n.b.read(|v| workriver::views::put_off::put_off(w.n.b, v, &w.user, &w.project)).unwrap();
+        assert_eq!((rows.len(), of.len(), of[0].intent.no), (60, 1, 1));
+    });
+    within("done together", 8, &|| assert!(w.work().together(&w.user, &f).unwrap()));
+    within("dropped", 8, &|| w.work().drop_findings(&w.user, &f, "over").unwrap());
+}
+
+/// The most bytes the test's own thread holds at once while something runs.
+mod held {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    thread_local!(static HELD: Cell<(isize, isize)> = const { Cell::new((0, 0)) });
+
+    fn add(n: isize) {
+        let _ = HELD.try_with(|h| {
+            let now = h.get().0 + n;
+            h.set((now, h.get().1.max(now)));
+        });
+    }
+
+    struct Counted;
+    // SAFETY: every call is the system allocator's own; the count allocates nothing.
+    unsafe impl GlobalAlloc for Counted {
+        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+            add(l.size() as isize);
+            unsafe { System.alloc(l) }
+        }
+        unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+            add(-(l.size() as isize));
+            unsafe { System.dealloc(p, l) }
+        }
+    }
+    #[global_allocator]
+    static COUNTED: Counted = Counted;
+
+    pub fn most(f: &dyn Fn()) -> usize {
+        HELD.with(|h| h.set((0, 0)));
+        f();
+        HELD.with(|h| h.get().1) as usize
+    }
+}
+
 /// One task for several findings, of several reviews: kept in the order given, once each, and
 /// named by each of them; one that may not lead to work refuses them all.
 #[test]
@@ -888,7 +1061,14 @@ fn the_user_alone_says_who_decides_an_intents_findings() {
     let t = w.team("one");
     let (_, f, _) = found(&w, &t, &[Level::P1]);
     let set = |c, findings| w.work().edit_intent(c, &t.intent, &IntentEdit { findings: Some(findings), ..IntentEdit::default() });
-    set(&w.user, work::Decider::User).unwrap();
+    let told = || w.n.posted("intent_ended").into_iter().filter(|m| m.text.contains("findings of this intent")).map(|m| (m.author, m.recipient, m.text)).collect::<Vec<_>>();
+    // Told to the teamlead, once for each change.
+    for _ in 0..2 {
+        set(&w.user, work::Decider::User).unwrap();
+        let m = told();
+        assert_eq!((m.len(), m[0].0.as_str(), m[0].1.as_deref()), (1, "system", Some("teamlead")));
+        assert!(m[0].2.starts_with("The user now decides the findings of this intent"), "{}", m[0].2);
+    }
     invalid(set(&w.mc, work::Decider::Teamlead), "only the user says who decides");
     not_allowed(set(&t.tl, work::Decider::Teamlead));
     // The manager's other edits leave it as it is.
@@ -898,6 +1078,7 @@ fn the_user_alone_says_who_decides_an_intents_findings() {
     let (_, g, _) = found(&w, &t, &[Level::P1]);
     set(&w.user, work::Decider::Teamlead).unwrap();
     w.work().decide(&t.tl, &g[0], FindingState::Accepted, Some("real")).unwrap();
+    assert!(told()[1].2.starts_with("You decide the findings of this intent again"), "{}", told()[1].2);
 }
 
 #[test]

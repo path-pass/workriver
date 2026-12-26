@@ -161,6 +161,10 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Posts<B> for ChatPosts<'_, B> {
         self.post(unit, by, Recipient::Teamlead, Post { place: channel, agent: None, text: "This intent is delegated to you.", kind: RecordKind::Intent, id: intent.to_string() })
     }
 
+    fn lead_told(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, intent: &IntentId, text: &str) -> Result<MessageId, Error> {
+        self.post(unit, by, Recipient::Teamlead, Post { place: channel, agent: None, text, kind: RecordKind::Intent, id: intent.to_string() })
+    }
+
     fn intent_ended(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, intent: &IntentId, superseded_by: Option<&IntentId>) -> Result<MessageId, Error> {
         let text = match superseded_by {
             Some(n) => format!("The intent is superseded by intent {n}."),

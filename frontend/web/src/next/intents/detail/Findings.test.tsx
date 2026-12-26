@@ -108,12 +108,30 @@ describe('what became of it', () => {
     ['rejected', 'Rejected by the teamlead', true, true],
     ['deferred', 'Deferred by the teamlead', true, false],
     ['revised', 'Revise', false, false],
+    ['scheduled', 'Scheduled', true, false],
+    ['done', 'Done', true, false],
+    ['dropped', 'Dropped', true, false],
   ] as const)('%s', (state, said, quiet, struck) => {
     show(review(finding({ state })))
     expect(became().textContent).toBe(said)
     const text = row().querySelector('[data-problem]')!
     expect(text.classList.contains('text-ink-2')).toBe(quiet)
     expect(text.classList.contains('line-through')).toBe(struck)
+  })
+
+  it('put off and picked since: the clock and the word, with nobody\'s mark, and no form; its deferral stays in the details', () => {
+    show(review(finding({ state: 'scheduled', decidedBy: 'agent', decider: 'lead', decidedAt: '2026-12-26T10:00:00Z', note: 'later' })), { picked: 'f1' })
+    expect([became().querySelectorAll('svg').length, became().querySelector('.lucide-clock')]).toEqual([1, expect.anything()])
+    expect(row().textContent).toContain('Decided by lead')
+    expect(row().textContent).toContain('Note: later')
+    expect(row().querySelector('[data-decide]')).toBeNull()
+  })
+
+  it('dropped: by whom, and why, in the place of a note', () => {
+    show(review(finding({ state: 'dropped', decidedBy: 'user', decidedBefore: 'deferred', decidedAt: '2026-12-26T10:00:00Z', note: 'obsolete' })), { picked: 'f1' })
+    expect(row().textContent).toContain('Decided by you')
+    expect(row().textContent).toContain('Dropped: obsolete')
+    expect(row().textContent).not.toContain('Before you changed it')
   })
 
   it('open, with no teamlead there: the same words, an icon for the mark', () => {
@@ -205,16 +223,26 @@ describe('the user decides', () => {
   beforeEach(() => { vi.useFakeTimers(); sent.calls = []; sent.fails = undefined })
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
-  it('an open one: a button for each decision but to defer, the suggested one marked, revise off until there is a note', () => {
+  it('an open one: a button for each decision, the suggested one marked, revise off until there is a note', () => {
     show(review(finding({ recommendation: { decision: 'reject', reason: 'rare' } })))
     open()
     const group = host.querySelector('[role="group"][aria-label="Decide on P2-1"]')!
-    expect([...group.querySelectorAll('button')].map(b => b.textContent)).toEqual(['Accept', 'Revise', 'Reject(the agent suggests this)'])
+    expect([...group.querySelectorAll('button')].map(b => b.textContent)).toEqual(['Accept', 'Revise', 'Reject(the agent suggests this)', 'Defer'])
     expect(button('Revise').disabled).toBe(true)
     expect(document.getElementById(button('Revise').getAttribute('aria-describedby')!)!.textContent).toBe('Revise needs a note saying how it is to be fixed.')
     enter(note()!, 'Use a set')
     expect(button('Revise').disabled).toBe(false)
     expect(host.textContent).not.toContain('Revise needs a note')
+  })
+
+  it('can be put off, with no reason, and by the user it says so', async () => {
+    show(review(finding()))
+    open()
+    click(button('Defer'))
+    await later(HOLD_MS)
+    expect(sent.calls).toEqual([['f1', { decision: 'deferred', note: null }]])
+    show(review(finding({ state: 'deferred', decidedBy: 'user', decidedAt: 'x' })))
+    expect(became().textContent).toBe('Deferred by you')
   })
 
   it('is held three seconds and can be taken back, then sent once with its note', async () => {

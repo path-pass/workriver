@@ -581,6 +581,7 @@ test('a service of another build stops the page: what is on screen and the draft
   await Promise.all([page.waitForEvent('load'), line.getByRole('button').click()])
   await expect(page.locator('[data-conversation-list]')).toBeVisible()
   await expect(line).toHaveCount(0)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 test('sending clears the unknown id hint together with the box', async ({ page, d }) => {

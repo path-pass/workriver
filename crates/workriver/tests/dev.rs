@@ -924,6 +924,9 @@ const LATER_ROWS: &[(&str, &str)] = &[
     ("note", "finding_id IS NULL"),
     ("message", workriver::store::seed::NOT_AN_ADDITION),
     ("delivery", "thing_id NOT IN (SELECT id FROM message WHERE record_kind = 'finding_noted')"),
+    // The findings put off that the user picked, told their teamleads.
+    ("message", workriver::store::seed::NOT_PICKED),
+    ("delivery", "thing_id NOT IN (SELECT id FROM message WHERE record_kind = 'intent' AND text LIKE 'The user picked %')"),
     (
         "delivery",
         "kind <> 'answer' AND NOT (by = 'human' AND kind IN ('stop', 'close'))
@@ -957,14 +960,18 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
         let filter: Vec<&str> = LATER_ROWS.iter().filter(|(x, _)| *x == t).map(|(_, f)| *f).collect();
         let filter = if filter.is_empty() { String::new() } else { format!(" WHERE {}", filter.join(" AND ")) };
         // An odd task was research; since the kinds came it is a design or tests in turn.
-        // Some accepted findings are revised since that decision came.
+        // Some accepted findings are revised since that decision came, some deferred ones picked since.
         for (_, gone, after) in GONE_COLUMNS.iter().filter(|(x, ..)| *x == t) {
             let at = cols.iter().position(|n| n == after).unwrap();
             cols.insert(at + 1, gone.to_string());
         }
         let list = cols.iter().map(|n| match (t, n.as_str()) {
             ("task", "kind") => "CASE WHEN kind IN ('design','tests') THEN 'research' ELSE kind END".to_string(),
-            ("finding", "state") => "CASE state WHEN 'revised' THEN 'accepted' ELSE state END".to_string(),
+            ("finding", "state") => "CASE WHEN state = 'revised' THEN 'accepted' WHEN state IN ('scheduled', 'done') THEN 'deferred' ELSE state END".to_string(),
+            // One picked was last written when it was put off.
+            ("finding", "updated_at") => "CASE WHEN state IN ('scheduled', 'done') THEN decided_at ELSE updated_at END".to_string(),
+            // The pick is told among the kinds before it: each delivery after it is one further on.
+            ("delivery", "no") => "no - (SELECT COUNT(*) FROM delivery d JOIN message m ON m.id = d.thing_id WHERE d.no < delivery.no AND m.record_kind = 'intent' AND m.text LIKE 'The user picked %')".to_string(),
             (t, n) if GONE_COLUMNS.iter().any(|(x, gone, _)| (*x, *gone) == (t, n)) => "NULL".to_string(),
             _ => format!("\"{n}\""),
         }).collect::<Vec<_>>().join(", ");
@@ -1345,14 +1352,24 @@ fn has_shape(data: &Path, want: &Shape) {
     assert_eq!(n("SELECT COUNT(*) FROM note"), 2 * n(&additions));
     assert_eq!(n("SELECT COUNT(*) FROM attachment WHERE owner = 'note'"), n(&additions));
     assert!(n("SELECT COUNT(*) FROM finding WHERE state = 'revised'") > 0);
-    assert_eq!(n("SELECT COUNT(*) FROM message"), want.messages + want.todos.2 + n(&receipts) + n(&inputs) + n(&with_files) + n(&additions));
+    // Findings put off: some still are, some are picked, some of those done, each by a task delivered.
+    let picked = format!("SELECT COUNT(*) FROM message WHERE NOT ({})", workriver::store::seed::NOT_PICKED);
+    for state in ["deferred", "scheduled", "done"] {
+        assert!(n(&format!("SELECT COUNT(*) FROM finding WHERE state = '{state}'")) > 0, "{state}");
+    }
+    let by = "FROM finding f JOIN task_cause c ON c.finding_id = f.id JOIN task t ON t.id = c.task_id JOIN task r ON r.id = f.task_id JOIN message m ON m.record_kind = 'intent' AND m.text LIKE 'The user picked %' || f.id || '%'";
+    assert_eq!(n("SELECT COUNT(*) FROM finding WHERE state = 'done'"), n("SELECT COUNT(*) FROM task_cause"));
+    // Made after the review that found it and after the pick.
+    assert_eq!(n("SELECT COUNT(*) FROM task_cause"), n(&format!("SELECT COUNT(*) {by} WHERE t.state = 'delivered' AND r.delivered_at <= m.created_at AND m.created_at < t.created_at")));
+    assert_eq!(n("SELECT COUNT(*) FROM message"), n(&picked) + want.messages + want.todos.2 + n(&receipts) + n(&inputs) + n(&with_files) + n(&additions));
     assert_eq!(
         n(&format!(
-            "SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo' AND {} AND {} AND {} AND {}",
+            "SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo' AND {} AND {} AND {} AND {} AND {}",
             workriver::store::seed::NOT_A_RECEIPT,
             workriver::store::seed::NOT_AN_INPUT,
             workriver::store::seed::NOT_WITH_FILES,
-            workriver::store::seed::NOT_AN_ADDITION
+            workriver::store::seed::NOT_AN_ADDITION,
+            workriver::store::seed::NOT_PICKED
         )),
         want.messages
     );
