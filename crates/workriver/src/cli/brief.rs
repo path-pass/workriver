@@ -319,7 +319,7 @@ fn lead(b: Lead,text: &mut String) {
     section("Channel (last 10)",b.recent.into_iter().map(message).collect());
     section("Your notes (last 5)",b.notes.into_iter().map(|n| {
         let mut row = format!("task {}",n.task);
-        body(&mut row,&n.text);
+        if n.text.is_empty() { row += " (files alone)"; } else { body(&mut row,&n.text); }
         row
     }).collect());
 }

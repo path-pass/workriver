@@ -139,7 +139,7 @@ async fn needs(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) ->
     let limit = if q.contains_key("limit") { limit(&q, wc::MOST_PER_PAGE)? } else { 50 };
     blocking(move || {
         let b = e.parts.b;
-        let got = b.read(|v| views::needs::needs(b, v, e.parts.work.others, e.parts.chat, &called.caller, limit))?;
+        let got = b.read(|v| views::needs::needs(b, v, e.parts.chat, &called.caller, limit))?;
         let gates = got
             .gates
             .iter()

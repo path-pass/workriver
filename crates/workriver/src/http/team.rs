@@ -593,6 +593,8 @@ async fn add_evidence(State(e): State<Arc<Entry>>, called: Called, Path(id): Pat
 #[serde(deny_unknown_fields)]
 #[ts(export_to = "wire.ts", rename = "TextIn", optional_fields = nullable)]
 pub(super) struct NoteIn {
+    /// None when its files are all of it.
+    #[serde(default)]
     text: String,
 }
 

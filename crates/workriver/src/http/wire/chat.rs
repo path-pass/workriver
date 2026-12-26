@@ -8,16 +8,14 @@ use ts_rs::TS;
 use workriver_chat as wc;
 
 use super::inputs::Approval;
-use super::projects::Todo;
-use super::work::{Finding, TaskDetail};
 use super::ms;
 use crate::agents::AgentState;
 use crate::delivery::Kind as DeliveryKind;
-use crate::ids::AttachmentId;
+use crate::ids::{AttachmentId, FindingId, TaskId, TodoId};
 use crate::views::said::{self, TakeBack, Word};
 use crate::views::names::{Named, Resolved};
 use crate::views::{MessageParts, Messages};
-use crate::work::RecordKind;
+use crate::work::{Counted, FindingState, GateResult, Kind, RecordKind, TaskState};
 
 /// A channel: a project's or an intent's.
 #[derive(Serialize, TS)]
@@ -73,19 +71,86 @@ pub struct Record {
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub task: Option<TaskDetail>,
+    pub task: Option<TaskCard>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub finding: Option<Finding>,
+    pub finding: Option<FindingCard>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub todo: Option<Todo>,
+    pub todo: Option<TodoCard>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub failed: Option<Failed>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub approval: Option<Approval>,
+}
+
+/// What a card draws of its task: a page of a thread can hold many of one task, so none carries
+/// what the task asks, its notes or anything else of its own read (`tasks/{id}`).
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct TaskCard {
+    pub id: TaskId,
+    pub intent: String,
+    pub no: i64,
+    pub kind: Kind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub subkind: Option<String>,
+    pub title: String,
+    pub state: TaskState,
+    pub agent: Option<String>,
+    pub thread_root: String,
+    pub reviewed_sha: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub counted: Option<Counted>,
+    pub result: Option<GateResult>,
+}
+
+impl From<&crate::work::Task> for TaskCard {
+    fn from(t: &crate::work::Task) -> TaskCard {
+        TaskCard {
+            id: t.id.clone(),
+            intent: t.intent.to_string(),
+            no: t.no,
+            kind: t.kind,
+            subkind: t.subkind.clone(),
+            title: t.title.clone(),
+            state: t.state,
+            agent: t.agent.as_ref().map(ToString::to_string),
+            thread_root: t.thread_root.to_string(),
+            reviewed_sha: t.reviewed_sha.clone(),
+            counted: t.counted.clone(),
+            result: t.result,
+        }
+    }
+}
+
+/// What a card draws of its finding.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct FindingCard {
+    pub id: FindingId,
+    pub task: TaskId,
+    /// Its level and its place within it, `P2-1`.
+    pub name: String,
+    pub state: FindingState,
+}
+
+impl From<&crate::work::Finding> for FindingCard {
+    fn from(f: &crate::work::Finding) -> FindingCard {
+        FindingCard { id: f.id.clone(), task: f.task.clone(), name: f.name(), state: f.state }
+    }
+}
+
+/// What a card draws of its to-do: the intent it was started as.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct TodoCard {
+    pub id: TodoId,
+    pub intent: Option<String>,
 }
 
 /// What did not get through, on its `delivery_failed` card: its words, and the card of the
@@ -160,9 +225,9 @@ impl From<&MessageParts> for Message {
         let record = m.record.as_ref().zip(p.kind).map(|(r, kind)| Record {
             kind,
             id: r.id.clone(),
-            task: p.task.as_ref().map(TaskDetail::from),
-            finding: p.finding.as_ref().map(Finding::from),
-            todo: p.todo.as_ref().map(Todo::from),
+            task: p.task.as_ref().map(TaskCard::from),
+            finding: p.finding.as_ref().map(FindingCard::from),
+            todo: p.todo.as_ref().map(|t| TodoCard { id: t.id.clone(), intent: t.intent.as_ref().map(ToString::to_string) }),
             failed: p.failed.as_ref().map(|f| Failed { said: (&f.said).into(), card: f.card.as_ref().map(ToString::to_string) }),
             approval: p.approval.as_ref().map(Approval::from),
         });

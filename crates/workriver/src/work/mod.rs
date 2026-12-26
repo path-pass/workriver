@@ -296,6 +296,20 @@ struct Acting {
     poster: Result<Poster, Error>,
 }
 
+/// Who hears what became of a task: the agent on it, the teamlead, or the teamlead who is both.
+enum Hears {
+    Agent,
+    Lead(Its),
+    Both,
+}
+
+/// What the teamlead can be told of the task's agent.
+enum Its {
+    None,
+    Closed,
+    Told,
+}
+
 impl Acting {
     /// The author of a post, or why there is none (the caller has no chat scope).
     fn poster(&self) -> Result<&Poster, Error> {
@@ -1162,32 +1176,50 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 return Err(Error::Invalid(Why::new("work.task_over", format!("{row}: task {} is {:?}; only work not done yet is dropped", task.no, task.state))));
             }
             if why.is_empty() {
-                return Err(Error::Invalid(Why::new("work.drop_without_reason", "dropping a task needs a reason: `workriver task drop TASK --text WHY`")));
+                return Err(Error::Invalid(Why::new("work.drop_without_reason", "dropping a task needs a reason: `workriver task drop TASK --reason WHY`")));
             }
             self.b.drop_task(O, unit, id, &by.by(), why)?;
-            let said = if user { "The user dropped this task." } else { "The teamlead dropped this task." };
-            let to_agent = format!("{said} It is no longer needed: stop working on it and do not deliver it; keep what you committed.\n\n{why}");
-            let to_lead = format!("{said} It is no longer needed; its agent, if it has one, is told to stop. Plan again what comes after it, a gate above all: it does not come to wait after a dropped task.\n\n{why}");
-            self.tell_of_task(unit, &by, &intent, &task, RecordKind::TaskDropped, &to_lead, Some(&to_agent))
+            let at = self.b.task(O, B::view(unit), id)?.and_then(|t| t.dropped).ok_or_else(|| broken(format!("task {id} was dropped and does not say when")))?.at;
+            let said = format!("{} dropped this task at {at}. It is no longer needed", if user { "The user" } else { "The teamlead" });
+            let stop = "stop working on it and do not deliver it; keep what you committed.";
+            let plan = "Plan again what comes after it, a gate above all: it does not come to wait after a dropped task.";
+            self.tell_of_task(unit, &by, &intent, &task, RecordKind::TaskDropped, |to| match to {
+                Hears::Agent => Some(format!("{said}: {stop}\n\n{why}")),
+                Hears::Both => Some(format!("{said}: {stop} {plan}\n\n{why}")),
+                Hears::Lead(Its::Told) => Some(format!("{said}; its agent is told to stop. {plan}\n\n{why}")),
+                Hears::Lead(Its::Closed) => Some(format!("{said}; its agent is closed and is not told. {plan}\n\n{why}")),
+                Hears::Lead(Its::None) => Some(format!("{said}. {plan}\n\n{why}")),
+            })
         })
     }
 
-    /// Tells what became of a task's row in its thread: the teamlead when the user did it, its
-    /// agent when there is something `to_agent`; never the one who did it, never a closed one.
-    #[allow(clippy::too_many_arguments)]
-    fn tell_of_task(&self, unit: &mut B::Unit<'_>, by: &Acting, intent: &Intent, task: &Task, kind: RecordKind, to_lead: &str, to_agent: Option<&str>) -> Result<(), Error> {
+    /// Tells what became of a task's row in its thread, each who hears it once: the teamlead when
+    /// the user did it, and the agent on it; never the one who did it, never a closed one. `text`:
+    /// what each hears, if anything.
+    fn tell_of_task(&self, unit: &mut B::Unit<'_>, by: &Acting, intent: &Intent, task: &Task, kind: RecordKind, text: impl Fn(Hears) -> Option<String>) -> Result<(), Error> {
         let system = system()?;
         let user = by.by() == By::Human;
         let poster = if user { &system } else { by.poster()? };
         let place = thread(intent, task);
         let lead = self.others.teamlead(B::view(unit), &intent.project, &intent.id)?.agent.id;
+        let on_it = match task.agent.as_ref().filter(|a| **a != lead) {
+            Some(a) => Some(self.others.agent(B::view(unit), a)?.ok_or_else(|| broken(format!("the agent {a} of task {} is not here", task.id)))?),
+            None => None,
+        };
+        let to_agent = on_it.as_ref().filter(|a| !a.closed() && Some(&a.agent.id) != by.agent.as_ref()).zip(text(Hears::Agent));
         if user {
-            self.posts.task_told(unit, poster, &place, &task.id, kind, None, to_lead)?;
+            let hears = match &on_it {
+                _ if task.agent.as_ref() == Some(&lead) => Hears::Both,
+                Some(a) if a.closed() => Hears::Lead(Its::Closed),
+                Some(_) => Hears::Lead(Its::Told),
+                None => Hears::Lead(Its::None),
+            };
+            if let Some(text) = text(hears) {
+                self.posts.task_told(unit, poster, &place, &task.id, kind, None, &text)?;
+            }
         }
-        let Some((agent, text)) = task.agent.as_ref().filter(|a| **a != lead && Some(*a) != by.agent.as_ref()).zip(to_agent) else { return Ok(()) };
-        let a = self.others.agent(B::view(unit), agent)?.ok_or_else(|| broken(format!("the agent {agent} of task {} is not here", task.id)))?;
-        if !a.closed() {
-            self.posts.task_told(unit, poster, &place, &task.id, kind, Some(&a.agent), text)?;
+        if let Some((a, text)) = to_agent {
+            self.posts.task_told(unit, poster, &place, &task.id, kind, Some(&a.agent), &text)?;
         }
         Ok(())
     }
@@ -1275,7 +1307,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     pub fn may_add_note(&self, view: &B::View<'_>, c: &Caller<'_, B>, on: &NoteOn<'_>, text: &str) -> Result<(), Error> {
         let (id, _) = self.note_place(view, on)?;
         let (row, intent, task) = self.may_write_files(view, c, &id, Action::TaskNote)?;
-        notable(row, &intent, &task, matches!(on, NoteOn::Task(_)), &clean(text))
+        notable(row, &intent, &task, matches!(on, NoteOn::Task(_)), &clean(text), true)
     }
 
     fn may_write_files(&self, view: &B::View<'_>, c: &Caller<'_, B>, id: &TaskId, action: Action) -> Result<(&'static Row, Intent, Task), Error> {
@@ -1374,25 +1406,32 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         B: FilesStore,
     {
         let text = &clean(text);
+        let text = if text.trim().is_empty() { "" } else { text };
         let (id, finding) = self.b.read(|view| self.note_place(view, on))?;
         self.task_unit(c, &id, Action::TaskNote, Self::plain, |unit, by, row, intent, task| {
-            notable(row, &intent, &task, finding.is_none(), text)?;
+            notable(row, &intent, &task, finding.is_none(), text, !files.is_empty())?;
             if !files.is_empty() {
                 may_attach(&c.principal(B::view(unit))?, &intent, &task)?;
             }
             let note = NoteId::new();
             self.b.insert_note(O, unit, &note, &task, finding, &by.by(), text)?;
             files::attach(self.b, unit, &Owner::Note(note.clone()), files)?;
+            let told = if text.is_empty() { format!("(Files alone: `workriver task show {id} --full` names them.)") } else { text.to_string() };
             // An agent writes in a team at work; the user also in an intent that is over.
             match finding {
-                Some(f) if by.agent.is_some() || intent.state == IntentState::Delegated => self.tell_of_note(unit, &by, &intent, &task, f, text)?,
+                Some(f) if by.agent.is_some() || intent.state == IntentState::Delegated => self.tell_of_note(unit, &by, &intent, &task, f, &told)?,
                 Some(_) => {}
                 None => {
                     let said = if by.agent.is_none() { "The user" } else { "The teamlead" };
-                    let to_agent = format!("{said} added to what your task {id} asks: it is part of the task now. Read it: `workriver task show {id} --full`.\n\n{text}");
+                    let to_agent = format!("{said} added to what your task {id} asks: it is part of the task now. Read it: `workriver task show {id} --full`.\n\n{told}");
                     // One not started reads it there when it starts.
                     let at_work = task.state == TaskState::Doing;
-                    self.tell_of_task(unit, &by, &intent, &task, RecordKind::TaskNoted, &format!("The user added to what this task asks.\n\n{text}"), at_work.then_some(to_agent.as_str()))?;
+                    self.tell_of_task(unit, &by, &intent, &task, RecordKind::TaskNoted, |to| match to {
+                        Hears::Agent if !at_work => None,
+                        Hears::Agent => Some(to_agent.clone()),
+                        Hears::Both if at_work => Some(to_agent.clone()),
+                        Hears::Both | Hears::Lead(_) => Some(format!("The user added to what this task asks.\n\n{told}")),
+                    })?;
                 }
             }
             Ok(note)
@@ -1422,19 +1461,20 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     fn tell_of_note(&self, unit: &mut B::Unit<'_>, by: &Acting, intent: &Intent, review: &Task, finding: &FindingId, text: &str) -> Result<(), Error> {
         let lead = self.others.teamlead(B::view(unit), &intent.project, &intent.id)?.agent.id;
         let writer = by.agent.as_ref();
+        let caused: Vec<TaskId> = self.b.caused_by(O, B::view(unit), std::slice::from_ref(finding))?.into_iter().map(|(_, task)| task).collect();
+        let mut open = self.b.tasks_in(O, B::view(unit), &caused)?;
+        open.retain(|t| !t.blind && matches!(t.state, TaskState::Todo | TaskState::Doing));
         if writer.is_none() {
             // A blind review's thread is read by its reviewer.
             let place = if review.blind { channel(intent) } else { thread(intent, review) };
-            self.posts.finding_noted(unit, &system()?, &place, finding, &format!("The user added this.\n\n{text}"))?;
+            // The teamlead's own work on it hears it here, once.
+            let own: String = open.iter().filter(|t| t.agent.as_ref() == Some(&lead)).map(|t| format!(" Your task {} must meet it too.", t.id)).collect();
+            self.posts.finding_noted(unit, &system()?, &place, finding, &format!("The user added this.{own}\n\n{text}"))?;
         } else if writer != Some(&lead) {
             self.posts.finding_noted(unit, by.poster()?, &thread(intent, review), finding, text)?;
         }
-        let caused: Vec<TaskId> = self.b.caused_by(O, B::view(unit), std::slice::from_ref(finding))?.into_iter().map(|(_, task)| task).collect();
-        for task in self.b.tasks_in(O, B::view(unit), &caused)? {
+        for task in open {
             let Some(agent) = task.agent.as_ref().filter(|a| Some(*a) != writer && **a != lead) else { continue };
-            if task.blind || !matches!(task.state, TaskState::Todo | TaskState::Doing) {
-                continue;
-            }
             let a = self.others.agent(B::view(unit), agent)?.ok_or_else(|| broken(format!("the agent {agent} of task {} is not here", task.id)))?;
             if !a.closed() {
                 self.posts.cause_noted(unit, &system()?, &thread(intent, &task), finding, &task.id, &a.agent)?;
@@ -1970,8 +2010,8 @@ fn annotatable(row: &Row, task: &Task) -> Result<(), Error> {
 }
 
 /// What T10 and W39 ask of the task and the note itself; `asked`: added to what the task asks, by
-/// the user only while it is not done.
-fn notable(row: &Row, intent: &Intent, task: &Task, asked: bool, text: &str) -> Result<(), Error> {
+/// the user only while it is not done. `files`: it comes with some, which can be all of it.
+fn notable(row: &Row, intent: &Intent, task: &Task, asked: bool, text: &str, files: bool) -> Result<(), Error> {
     annotatable(row, task)?;
     if asked && row.id == "W39" {
         delegated(row, intent)?;
@@ -1979,7 +2019,7 @@ fn notable(row: &Row, intent: &Intent, task: &Task, asked: bool, text: &str) -> 
             return Err(Error::Invalid(Why::new("work.task_over", format!("{row}: task {} is {:?}; what it asked is not changed after that: ask the teamlead for more work", task.no, task.state))));
         }
     }
-    if text.trim().is_empty() { Err(Error::Invalid(Why::new("empty", "a note needs its text").with("what", &"the note"))) } else { Ok(()) }
+    if text.trim().is_empty() && !files { Err(Error::Invalid(Why::new("empty", "a note needs its text: --text \"...\" (or a file: --attach FILE)").with("what", &"the note"))) } else { Ok(()) }
 }
 
 /// What T10 asks of the task and the evidence itself.
@@ -2464,6 +2504,17 @@ pub fn waiting_gates<B: WorkStore>(b: &B, view: &B::View<'_>, projects: &BTreeSe
 /// the read as the user's).
 pub fn intents_in<B: WorkStore>(b: &B, view: &B::View<'_>, ids: &[IntentId]) -> Result<Vec<Intent>, Fault> {
     b.intents_in(O, view, ids)
+}
+
+/// What a card draws of a task, by R7 (R8): its row without the text, and none of its children.
+pub fn task_card<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &TaskId) -> Result<Task, Error> {
+    let p = c.principal(view)?;
+    let mut task = readable(b, view, &p, id)?;
+    task.text.clear();
+    if p.blind().is_some() {
+        task.counted = None;
+    }
+    Ok(task)
 }
 
 /// The task `id`, authorized for R7 or R8 in the caller's view.

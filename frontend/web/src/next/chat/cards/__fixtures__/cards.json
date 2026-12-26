@@ -26,15 +26,7 @@
      "id": "01a25fe1-7ba8-7473-a31f-ce76e8eeaaf0",
      "kind": "task",
      "task": {
-      "after": [],
       "agent": "01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
-      "asked": {
-       "harness": "codex",
-       "model": null
-      },
-      "blind": false,
-      "causes": [],
-      "delivery": "01a25fe1-7bae-71fb-a3e4-8e07e72cc9a8",
       "counted": {
        "passed": 0,
        "failed": 0,
@@ -43,22 +35,13 @@
        "p2": 0,
        "p3": 0
       },
-      "delivery_note": "done",
-      "evidence": [],
-      "findings": [],
       "id": "01a25fe1-7ba8-7473-a31f-ce76e8eeaaf0",
       "intent": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
       "kind": "implement",
-      "line": null,
       "no": 1,
-      "notes": [],
-      "predecessor_dropped": false,
-      "ran_model": null,
       "result": null,
       "reviewed_sha": null,
-      "reviews": null,
       "state": "delivered",
-      "text": "do a task",
       "thread_root": "01a25fe1-7ba9-7331-8dce-99abf0dff8d6",
       "title": "a task"
      }
@@ -103,15 +86,7 @@
      "id": "01a25fe1-7ba8-7473-a31f-ce76e8eeaaf0",
      "kind": "assigned",
      "task": {
-      "after": [],
       "agent": "01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
-      "asked": {
-       "harness": "codex",
-       "model": null
-      },
-      "blind": false,
-      "causes": [],
-      "delivery": "01a25fe1-7bae-71fb-a3e4-8e07e72cc9a8",
       "counted": {
        "passed": 0,
        "failed": 0,
@@ -120,22 +95,13 @@
        "p2": 0,
        "p3": 0
       },
-      "delivery_note": "done",
-      "evidence": [],
-      "findings": [],
       "id": "01a25fe1-7ba8-7473-a31f-ce76e8eeaaf0",
       "intent": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
       "kind": "implement",
-      "line": null,
       "no": 1,
-      "notes": [],
-      "predecessor_dropped": false,
-      "ran_model": null,
       "result": null,
       "reviewed_sha": null,
-      "reviews": null,
       "state": "delivered",
-      "text": "do a task",
       "thread_root": "01a25fe1-7ba9-7331-8dce-99abf0dff8d6",
       "title": "a task"
      }
@@ -180,15 +146,7 @@
      "id": "01a25fe1-7ba8-7473-a31f-ce76e8eeaaf0",
      "kind": "delivered",
      "task": {
-      "after": [],
       "agent": "01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
-      "asked": {
-       "harness": "codex",
-       "model": null
-      },
-      "blind": false,
-      "causes": [],
-      "delivery": "01a25fe1-7bae-71fb-a3e4-8e07e72cc9a8",
       "counted": {
        "passed": 0,
        "failed": 0,
@@ -197,22 +155,13 @@
        "p2": 0,
        "p3": 0
       },
-      "delivery_note": "done",
-      "evidence": [],
-      "findings": [],
       "id": "01a25fe1-7ba8-7473-a31f-ce76e8eeaaf0",
       "intent": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
       "kind": "implement",
-      "line": null,
       "no": 1,
-      "notes": [],
-      "predecessor_dropped": false,
-      "ran_model": null,
       "result": null,
       "reviewed_sha": null,
-      "reviews": null,
       "state": "delivered",
-      "text": "do a task",
       "thread_root": "01a25fe1-7ba9-7331-8dce-99abf0dff8d6",
       "title": "a task"
      }
@@ -256,15 +205,7 @@
      "id": "01a25fe1-7ba8-7473-a31f-ce76e8eeaaf0",
      "kind": "task_noted",
      "task": {
-      "after": [],
       "agent": "01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
-      "asked": {
-       "harness": "codex",
-       "model": null
-      },
-      "blind": false,
-      "causes": [],
-      "delivery": "01a25fe1-7bae-71fb-a3e4-8e07e72cc9a8",
       "counted": {
        "passed": 0,
        "failed": 0,
@@ -273,22 +214,13 @@
        "p2": 0,
        "p3": 0
       },
-      "delivery_note": "done",
-      "evidence": [],
-      "findings": [],
       "id": "01a25fe1-7ba8-7473-a31f-ce76e8eeaaf0",
       "intent": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
       "kind": "implement",
-      "line": null,
       "no": 1,
-      "notes": [],
-      "predecessor_dropped": false,
-      "ran_model": null,
       "result": null,
       "reviewed_sha": null,
-      "reviews": null,
       "state": "delivered",
-      "text": "do a task",
       "thread_root": "01a25fe1-7ba9-7331-8dce-99abf0dff8d6",
       "title": "a task"
      }
@@ -332,15 +264,7 @@
      "id": "01a25fe1-7ba8-7473-a31f-ce76e8eeaaf0",
      "kind": "task_dropped",
      "task": {
-      "after": [],
       "agent": "01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
-      "asked": {
-       "harness": "codex",
-       "model": null
-      },
-      "blind": false,
-      "causes": [],
-      "delivery": "01a25fe1-7bae-71fb-a3e4-8e07e72cc9a8",
       "counted": {
        "passed": 0,
        "failed": 0,
@@ -349,22 +273,13 @@
        "p2": 0,
        "p3": 0
       },
-      "delivery_note": "done",
-      "evidence": [],
-      "findings": [],
       "id": "01a25fe1-7ba8-7473-a31f-ce76e8eeaaf0",
       "intent": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
       "kind": "implement",
-      "line": null,
       "no": 1,
-      "notes": [],
-      "predecessor_dropped": false,
-      "ran_model": null,
       "result": null,
       "reviewed_sha": null,
-      "reviews": null,
       "state": "delivered",
-      "text": "do a task",
       "thread_root": "01a25fe1-7ba9-7331-8dce-99abf0dff8d6",
       "title": "a task"
      }
@@ -398,15 +313,7 @@
      "id": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
      "kind": "task",
      "task": {
-      "after": [],
       "agent": "01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
-      "asked": {
-       "harness": "codex",
-       "model": null
-      },
-      "blind": false,
-      "causes": [],
-      "delivery": "01a25fe1-7bb4-712b-9c54-c862e3aa3acf",
       "counted": {
        "passed": 0,
        "failed": 0,
@@ -415,37 +322,13 @@
        "p2": 0,
        "p3": 0
       },
-      "delivery_note": "seen",
-      "evidence": [],
-      "findings": [
-       {
-        "decided_note": null,
-        "id": "01a25fe1-7bb5-70a7-b913-ae685a2ba2a3",
-        "level": "p1",
-        "name": "P1-1",
-        "no": 1,
-        "state": "open",
-        "task": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
-        "text": "it breaks",
-        "impact": "nobody gets in",
-        "places": [
-         "src/a.rs:3"
-        ]
-       }
-      ],
       "id": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
       "intent": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
       "kind": "review",
-      "line": null,
       "no": 2,
-      "notes": [],
-      "predecessor_dropped": false,
-      "ran_model": null,
       "result": null,
       "reviewed_sha": "a1b2c3d4e5",
-      "reviews": null,
       "state": "delivered",
-      "text": "do a task",
       "thread_root": "01a25fe1-7bb0-7592-9fa7-45db5069c139",
       "title": "a task"
      }
@@ -490,15 +373,7 @@
      "id": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
      "kind": "assigned",
      "task": {
-      "after": [],
       "agent": "01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
-      "asked": {
-       "harness": "codex",
-       "model": null
-      },
-      "blind": false,
-      "causes": [],
-      "delivery": "01a25fe1-7bb4-712b-9c54-c862e3aa3acf",
       "counted": {
        "passed": 0,
        "failed": 0,
@@ -507,37 +382,13 @@
        "p2": 0,
        "p3": 0
       },
-      "delivery_note": "seen",
-      "evidence": [],
-      "findings": [
-       {
-        "decided_note": null,
-        "id": "01a25fe1-7bb5-70a7-b913-ae685a2ba2a3",
-        "level": "p1",
-        "name": "P1-1",
-        "no": 1,
-        "state": "open",
-        "task": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
-        "text": "it breaks",
-        "impact": "nobody gets in",
-        "places": [
-         "src/a.rs:3"
-        ]
-       }
-      ],
       "id": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
       "intent": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
       "kind": "review",
-      "line": null,
       "no": 2,
-      "notes": [],
-      "predecessor_dropped": false,
-      "ran_model": null,
       "result": null,
       "reviewed_sha": "a1b2c3d4e5",
-      "reviews": null,
       "state": "delivered",
-      "text": "do a task",
       "thread_root": "01a25fe1-7bb0-7592-9fa7-45db5069c139",
       "title": "a task"
      }
@@ -582,15 +433,7 @@
      "id": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
      "kind": "delivered",
      "task": {
-      "after": [],
       "agent": "01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
-      "asked": {
-       "harness": "codex",
-       "model": null
-      },
-      "blind": false,
-      "causes": [],
-      "delivery": "01a25fe1-7bb4-712b-9c54-c862e3aa3acf",
       "counted": {
        "passed": 0,
        "failed": 0,
@@ -599,37 +442,13 @@
        "p2": 0,
        "p3": 0
       },
-      "delivery_note": "seen",
-      "evidence": [],
-      "findings": [
-       {
-        "decided_note": null,
-        "id": "01a25fe1-7bb5-70a7-b913-ae685a2ba2a3",
-        "level": "p1",
-        "name": "P1-1",
-        "no": 1,
-        "state": "open",
-        "task": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
-        "text": "it breaks",
-        "impact": "nobody gets in",
-        "places": [
-         "src/a.rs:3"
-        ]
-       }
-      ],
       "id": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
       "intent": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
       "kind": "review",
-      "line": null,
       "no": 2,
-      "notes": [],
-      "predecessor_dropped": false,
-      "ran_model": null,
       "result": null,
       "reviewed_sha": "a1b2c3d4e5",
-      "reviews": null,
       "state": "delivered",
-      "text": "do a task",
       "thread_root": "01a25fe1-7bb0-7592-9fa7-45db5069c139",
       "title": "a task"
      }
@@ -660,18 +479,10 @@
     "recipient": null,
     "record": {
      "finding": {
-      "decided_note": null,
       "id": "01a25fe1-7bb5-70a7-b913-ae685a2ba2a3",
-      "level": "p1",
       "name": "P1-1",
-      "no": 1,
       "state": "open",
-      "task": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
-      "text": "it breaks",
-      "impact": "nobody gets in",
-      "places": [
-       "src/a.rs:3"
-      ]
+      "task": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b"
      },
      "id": "01a25fe1-7bb5-70a7-b913-ae685a2ba2a3",
      "kind": "finding"
@@ -714,18 +525,10 @@
     "recipient": "teamlead",
     "record": {
      "finding": {
-      "decided_note": null,
       "id": "01a25fe1-7bb5-70a7-b913-ae685a2ba2a3",
-      "level": "p1",
       "name": "P1-1",
-      "no": 1,
       "state": "open",
-      "task": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
-      "text": "it breaks",
-      "impact": "nobody gets in",
-      "places": [
-       "src/a.rs:3"
-      ]
+      "task": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b"
      },
      "id": "01a25fe1-7bb5-70a7-b913-ae685a2ba2a3",
      "kind": "finding_noted"
@@ -767,18 +570,10 @@
     "recipient": "teamlead",
     "record": {
      "finding": {
-      "decided_note": null,
       "id": "01a25fe1-7bb5-70a7-b913-ae685a2ba2a3",
-      "level": "p1",
       "name": "P1-1",
-      "no": 1,
       "state": "open",
-      "task": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
-      "text": "it breaks",
-      "impact": "nobody gets in",
-      "places": [
-       "src/a.rs:3"
-      ]
+      "task": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b"
      },
      "id": "01a25fe1-7bb5-70a7-b913-ae685a2ba2a3",
      "kind": "finding_decided"
@@ -812,50 +607,14 @@
      "id": "01a25ff7-ac13-74dd-b906-e803f8d09b51",
      "kind": "task",
      "task": {
-      "after": [],
       "agent": null,
-      "answers": [
-       {
-        "id": "01a25ff7-ac16-74de-a237-0704cf0c6c3e",
-        "progress": "confirmed",
-        "reason": null,
-        "result": "problem",
-        "task": "01a25ff7-ac13-74dd-b906-e803f8d09b51",
-        "text": "the page is blank",
-        "at": "2026-12-13T09:00:00.000Z",
-        "word": "took_effect"
-       },
-       {
-        "id": "01a25ff7-ac17-71e2-ba89-7f0242389686",
-        "progress": "not_accepted",
-        "reason": "already_answered",
-        "result": "done",
-        "task": "01a25ff7-ac13-74dd-b906-e803f8d09b51",
-        "text": null,
-        "at": "2026-12-13T09:00:00.000Z",
-        "word": "did_not_take_effect"
-       }
-      ],
-      "asked": null,
-      "blind": false,
-      "causes": [],
-      "delivery": null,
-      "delivery_note": null,
-      "evidence": [],
-      "findings": [],
       "id": "01a25ff7-ac13-74dd-b906-e803f8d09b51",
       "intent": "01a25ff7-ac06-75f7-88e8-3cd49b7c17c1",
       "kind": "gate",
-      "line": null,
       "no": 3,
-      "notes": [],
-      "predecessor_dropped": false,
-      "ran_model": null,
       "result": "problem",
       "reviewed_sha": null,
-      "reviews": null,
       "state": "answered",
-      "text": "do a task",
       "thread_root": "01a25ff7-ac13-74dd-b906-e804623057f1",
       "title": "a task"
      }
@@ -887,50 +646,14 @@
      "id": "01a25ff7-ac13-74dd-b906-e803f8d09b51",
      "kind": "gate",
      "task": {
-      "after": [],
       "agent": null,
-      "answers": [
-       {
-        "id": "01a25ff7-ac16-74de-a237-0704cf0c6c3e",
-        "progress": "confirmed",
-        "reason": null,
-        "result": "problem",
-        "task": "01a25ff7-ac13-74dd-b906-e803f8d09b51",
-        "text": "the page is blank",
-        "at": "2026-12-13T09:00:00.000Z",
-        "word": "took_effect"
-       },
-       {
-        "id": "01a25ff7-ac17-71e2-ba89-7f0242389686",
-        "progress": "not_accepted",
-        "reason": "already_answered",
-        "result": "done",
-        "task": "01a25ff7-ac13-74dd-b906-e803f8d09b51",
-        "text": null,
-        "at": "2026-12-13T09:00:00.000Z",
-        "word": "did_not_take_effect"
-       }
-      ],
-      "asked": null,
-      "blind": false,
-      "causes": [],
-      "delivery": null,
-      "delivery_note": null,
-      "evidence": [],
-      "findings": [],
       "id": "01a25ff7-ac13-74dd-b906-e803f8d09b51",
       "intent": "01a25ff7-ac06-75f7-88e8-3cd49b7c17c1",
       "kind": "gate",
-      "line": null,
       "no": 3,
-      "notes": [],
-      "predecessor_dropped": false,
-      "ran_model": null,
       "result": "problem",
       "reviewed_sha": null,
-      "reviews": null,
       "state": "answered",
-      "text": "do a task",
       "thread_root": "01a25ff7-ac13-74dd-b906-e804623057f1",
       "title": "a task"
      }
@@ -974,50 +697,14 @@
      "id": "01a25ff7-ac13-74dd-b906-e803f8d09b51",
      "kind": "gate_answered",
      "task": {
-      "after": [],
       "agent": null,
-      "answers": [
-       {
-        "id": "01a25ff7-ac16-74de-a237-0704cf0c6c3e",
-        "progress": "confirmed",
-        "reason": null,
-        "result": "problem",
-        "task": "01a25ff7-ac13-74dd-b906-e803f8d09b51",
-        "text": "the page is blank",
-        "at": "2026-12-13T09:00:00.000Z",
-        "word": "took_effect"
-       },
-       {
-        "id": "01a25ff7-ac17-71e2-ba89-7f0242389686",
-        "progress": "not_accepted",
-        "reason": "already_answered",
-        "result": "done",
-        "task": "01a25ff7-ac13-74dd-b906-e803f8d09b51",
-        "text": null,
-        "at": "2026-12-13T09:00:00.000Z",
-        "word": "did_not_take_effect"
-       }
-      ],
-      "asked": null,
-      "blind": false,
-      "causes": [],
-      "delivery": null,
-      "delivery_note": null,
-      "evidence": [],
-      "findings": [],
       "id": "01a25ff7-ac13-74dd-b906-e803f8d09b51",
       "intent": "01a25ff7-ac06-75f7-88e8-3cd49b7c17c1",
       "kind": "gate",
-      "line": null,
       "no": 3,
-      "notes": [],
-      "predecessor_dropped": false,
-      "ran_model": null,
       "result": "problem",
       "reviewed_sha": null,
-      "reviews": null,
       "state": "answered",
-      "text": "do a task",
       "thread_root": "01a25ff7-ac13-74dd-b906-e804623057f1",
       "title": "a task"
      }
@@ -1051,29 +738,14 @@
      "id": "01a25fe1-7bba-7142-b4aa-f770ae5a0f47",
      "kind": "task",
      "task": {
-      "after": [],
       "agent": null,
-      "answers": [],
-      "asked": null,
-      "blind": false,
-      "causes": [],
-      "delivery": null,
-      "delivery_note": null,
-      "evidence": [],
-      "findings": [],
       "id": "01a25fe1-7bba-7142-b4aa-f770ae5a0f47",
       "intent": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
       "kind": "gate",
-      "line": null,
       "no": 4,
-      "notes": [],
-      "predecessor_dropped": false,
-      "ran_model": null,
       "result": null,
       "reviewed_sha": null,
-      "reviews": null,
       "state": "waiting",
-      "text": "do a task",
       "thread_root": "01a25fe1-7bba-7142-b4aa-f77150e9a355",
       "title": "a task"
      }
@@ -1105,29 +777,14 @@
      "id": "01a25fe1-7bba-7142-b4aa-f770ae5a0f47",
      "kind": "gate",
      "task": {
-      "after": [],
       "agent": null,
-      "answers": [],
-      "asked": null,
-      "blind": false,
-      "causes": [],
-      "delivery": null,
-      "delivery_note": null,
-      "evidence": [],
-      "findings": [],
       "id": "01a25fe1-7bba-7142-b4aa-f770ae5a0f47",
       "intent": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
       "kind": "gate",
-      "line": null,
       "no": 4,
-      "notes": [],
-      "predecessor_dropped": false,
-      "ran_model": null,
       "result": null,
       "reviewed_sha": null,
-      "reviews": null,
       "state": "waiting",
-      "text": "do a task",
       "thread_root": "01a25fe1-7bba-7142-b4aa-f77150e9a355",
       "title": "a task"
      }
@@ -3701,29 +3358,14 @@
       "id": "01a26018-5536-70c8-99ab-e5576de7f2dd",
       "kind": "gate",
       "task": {
-       "after": [],
        "agent": null,
-       "answers": [],
-       "asked": null,
-       "blind": false,
-       "causes": [],
-       "delivery": null,
-       "delivery_note": null,
-       "evidence": [],
-       "findings": [],
        "id": "01a26018-5536-70c8-99ab-e5576de7f2dd",
        "intent": "01a26018-54e4-754c-b466-5bf63493ee7b",
        "kind": "gate",
-       "line": null,
        "no": 3,
-       "notes": [],
-       "predecessor_dropped": false,
-       "ran_model": null,
        "result": null,
        "reviewed_sha": null,
-       "reviews": null,
        "state": "waiting",
-       "text": "do a task",
        "thread_root": "01a26018-5536-70c8-99ab-e55890e44f77",
        "title": "a task"
       }
@@ -3765,19 +3407,8 @@
    "id": "01a25fe6-12f8-71d9-8a0d-4b9d5ebbac2f",
    "kind": "todo",
    "todo": {
-    "added_by": {
-     "kind": "user"
-    },
-    "created_at": "2026-12-10T12:20:43.384Z",
     "id": "01a25fe6-12f8-71d9-8a0d-4b9d5ebbac2f",
-    "intent": "01a25fe6-12fe-73f3-83f9-7c0a37b9f4ca",
-    "project": "01a25fe5-d992-7657-965d-e901172f01a6",
-    "rank": 1,
-    "size": "S",
-    "state": "started",
-    "text": "",
-    "title": "share notes",
-    "updated_at": "2026-12-10T12:20:43.390Z"
+    "intent": "01a25fe6-12fe-73f3-83f9-7c0a37b9f4ca"
    }
   },
   "replies": null,

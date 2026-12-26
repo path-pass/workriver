@@ -1665,7 +1665,7 @@ fn stopped_rows(t: &T) -> (Vec<(String, bool)>, u32, u32) {
         .read(|v| {
             let open = needs::open(w.n.b, v, &w.user)?;
             let counts = needs::counts(w.n.b, v, w.n.chat, &w.user, &open)?;
-            let list = needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)?;
+            let list = needs::needs(w.n.b, v, w.n.chat, &w.user, 50)?;
             Ok::<_, workriver::access::Error>((list.halted.stopped.iter().map(|s| (s.task.id.to_string(), s.gone)).collect(), counts.of_project(&w.project), counts.of_intent(&t.crew.team.intent)))
         })
         .unwrap()
@@ -3594,7 +3594,7 @@ fn two_doing_tasks_use_the_lower_number_for_messages_needs_and_restart() {
     let agent = t.agent(&x);
     let (place, _) = w.n.b.read(|v| agents::place_for(w.n.b, v, &agent)).unwrap();
     w.n.ask(&x, 1);
-    let needs = w.n.b.read(|v| workriver::views::needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)).unwrap();
+    let needs = w.n.b.read(|v| workriver::views::needs::needs(w.n.b, v, w.n.chat, &w.user, 50)).unwrap();
     let task = needs.approvals[0].task.as_ref().unwrap();
     t.kill(&x);
     t.ag().resume(&t.crew.team.tl, &x).unwrap();

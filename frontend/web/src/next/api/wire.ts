@@ -400,6 +400,15 @@ files?: Array<Attachment>,
 notes?: Array<Note>, };
 
 /**
+ * What a card draws of its finding.
+ */
+export type FindingCard = { id: FindingId, task: TaskId, 
+/**
+ * Its level and its place within it, `P2-1`.
+ */
+name: string, state: FindingState, };
+
+/**
  * The findings of the line's reviews and tests, by what was decided of them.
  */
 export type FindingCounts = { open: number, accepted: number, rejected: number, deferred: number, unhandled: number, };
@@ -992,7 +1001,7 @@ export type ReceiptCode = "no_target" | "intent_abandoned" | "already_answered" 
  * A message's record (a card): its kind and id, and the record itself by its own row, each
  * present only when that row allows the caller.
  */
-export type Record = { kind: RecordKind, id: string, task?: TaskDetail, finding?: Finding, todo?: Todo, failed?: Failed, approval?: Approval, };
+export type Record = { kind: RecordKind, id: string, task?: TaskCard, finding?: FindingCard, todo?: TodoCard, failed?: Failed, approval?: Approval, };
 
 /**
  * The kind of record a card shows (page.md 8), as the chat crate stores it and the wire
@@ -1200,6 +1209,12 @@ export type SweepProgress = "accepted" | "confirmed";
 export type TakeBack = "offered" | "asked" | "too_late";
 
 /**
+ * What a card draws of its task: a page of a thread can hold many of one task, so none carries
+ * what the task asks, its notes or anything else of its own read (`tasks/{id}`).
+ */
+export type TaskCard = { id: TaskId, intent: string, no: number, kind: TaskKind, subkind?: string, title: string, state: TaskState, agent: string | null, thread_root: string, reviewed_sha: string | null, counted?: Counted, result: GateResult | null, };
+
+/**
  * A task whole (R7; R8 for a blind worker: what `work` left of it is what is here): its row
  * and what it holds.
  */
@@ -1346,7 +1361,11 @@ export type TeamNow = { team: Team | null, handoff?: string, };
 
 export type TeamState = "starting" | "working" | "finished" | "stopped" | "failed";
 
-export type TextIn = { text: string, };
+export type TextIn = { 
+/**
+ * None when its files are all of it.
+ */
+text: string, };
 
 /**
  * This machine, by its id and name.
@@ -1360,6 +1379,11 @@ export type ThreadMessage = { task: TaskId, message: BriefMessage, };
  * one's `updated_at` is when it was archived).
  */
 export type Todo = { id: TodoId, project: string, title: string, text: string, size: Size | null, rank: number, added_by: AddedBy, state: TodoState, intent: string | null, created_at: string, updated_at: string, };
+
+/**
+ * What a card draws of its to-do: the intent it was started as.
+ */
+export type TodoCard = { id: TodoId, intent: string | null, };
 
 export type TodoEditIn = { title?: string | null, text?: string | null, size?: string | null, };
 

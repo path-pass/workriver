@@ -229,7 +229,7 @@ fn ask_finish(t: &T, req: u64) -> u64 {
 
 fn needs(t: &T) -> workriver::views::needs::Needs {
     let w = &t.k.w;
-    w.n.b.read(|v| workriver::views::needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)).unwrap()
+    w.n.b.read(|v| workriver::views::needs::needs(w.n.b, v, w.n.chat, &w.user, 50)).unwrap()
 }
 
 /// Read the project's and intent's numbers and the two lists without marking anything read.
@@ -242,7 +242,7 @@ fn counts_once(request: serde_json::Value) {
     let rows = || w.n.b.read(|v| {
         let open = needs::open(w.n.b, v, &w.user)?;
         let counts = needs::counts(w.n.b, v, w.n.chat, &w.user, &open)?;
-        let list = needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)?;
+        let list = needs::needs(w.n.b, v, w.n.chat, &w.user, 50)?;
         Ok::<_, workriver::access::Error>((counts.of_project(&w.project), counts.of_intent(&t.crew.team.intent), list.approvals.len(), list.messages.items.len()))
     }).unwrap();
     assert_eq!(rows(), (0, 0, 0, 0));

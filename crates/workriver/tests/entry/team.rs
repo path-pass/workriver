@@ -65,7 +65,12 @@ fn task_files() {
     let f = row["findings"][1]["id"].as_str().unwrap();
     let on_task = made(&lead(&["task","note",&t,"--text","see the shot","--attach",&shot],0),&format!("task {t} note "));
     let added = made(&lead(&["finding","note",f,"--text","slower yet","--attach",&log],0),&format!("finding {f} note "));
-    assert_eq!(lead(&["finding","note",f,"--text"," "],1),"refused: a note needs its text\n");
+    assert_eq!(lead(&["finding","note",f,"--text"," "],1),"refused: a note needs its text: --text \"...\" (or a file: --attach FILE)\n");
+    // A file alone says it, on either; neither a text nor a file is no note.
+    for (of,id) in [("task",t.as_str()),("finding",f)] {
+        made(&lead(&[of,"note",id,"--attach",&shot],0),&format!("{of} {id} note "));
+        lead(&[of,"note",id],2);
+    }
     let refused = lead(&["finding","decide",f,"revise"],1);
     assert!(refused.contains("revise needs a note saying how it is to be fixed"),"{refused}");
     assert_eq!(lead(&["finding","decide",f,"revise","--text","use a set"],0),format!("finding {f} revised\n"));
@@ -74,8 +79,10 @@ fn task_files() {
     let by = fx.team.lead.id.as_str();
     let row = ok(get(s.port,&format!("/api/tasks/{t}"),&user))["task"].take();
     let (at,at_task) = (row["findings"][1]["notes"][0]["at"].as_str().unwrap(),row["notes"][0]["at"].as_str().unwrap());
-    let part = format!("\nAdded: {added} by {by} at {at}\n  | slower yet\nFiles:\n  10 bytes text/plain \"run.log\"\nDecision:\n  | use a set");
+    let part = format!("\nAdded: {added} by {by} at {at}\n  | slower yet\nFiles:\n  10 bytes text/plain \"run.log\"\n");
     assert!(show.contains(&format!("\nNotes: {on_task} by {by} at {at_task}\n  | see the shot\nFiles:\n  11 bytes image/png \"shot.png\"\n")),"{show}");
+    let alone = format!("\nNotes: {} by {by} at {}\nFiles:\n  11 bytes image/png \"shot.png\"\n",row["notes"][1]["id"].as_str().unwrap(),row["notes"][1]["at"].as_str().unwrap());
+    assert!(show.contains(&alone),"{alone}\n--\n{show}");
     assert!(show.contains(&part),"{part}\n--\n{show}");
     let show = lead(&["task","show",&fix,"--full"],0);
     assert!(show.contains(&format!("\nA finding that caused it: {f} P2-1 revised\n  | it is slow\nIf left:\n  | a wait\n")) && show.contains(&part),"{show}");

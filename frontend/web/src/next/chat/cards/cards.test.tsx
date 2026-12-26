@@ -151,8 +151,7 @@ describe("a task's events", () => {
     expect(moved.pop()).toEqual({ project: m.project, task: { id: m.record!.id, intent: m.place.channel.id, root: m.place.root } })
     expect(shown).toHaveBeenCalledOnce()
     // What the delivery counted, whatever checks and findings there are now.
-    const later = { id: '0', task: m.record!.id, by: 'w', command: 'c', result: 'r', outcome: 'failed' as const, at: '' }
-    await draw({ ...m, record: { ...m.record!, task: { ...m.record!.task!, evidence: [later], counted: { passed: 2, failed: 1, not_said: 1, p1: 0, p2: 0, p3: 0 } } } })
+    await draw({ ...m, record: { ...m.record!, task: { ...m.record!.task!, counted: { passed: 2, failed: 1, not_said: 1, p1: 0, p2: 0, p3: 0 } } } })
     expect(text()).toContain('· 2 passed, 1 failedsee the result')
     // Its files are its panel's.
     await draw({ ...m, attachments: [{ id: 'f1', name: 'blank.png', mime: 'image/png', size: 1 }] })

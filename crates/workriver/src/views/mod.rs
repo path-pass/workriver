@@ -403,7 +403,8 @@ pub struct MessageParts {
     /// Its files' rows, in the order posted: R16 is the message's own right, so they are a
     /// part of what the message holds (rule 1's table, `chat`).
     pub attachments: Vec<Attachment>,
-    pub task: Option<TaskParts>,
+    /// A task's event: what its card draws of the task, each task read once for the list.
+    pub task: Option<work::Task>,
     /// A finding's card: the finding by R7 (its task's row).
     pub finding: Option<work::Finding>,
     pub todo: Option<Todo>,
@@ -544,7 +545,17 @@ impl Heads {
     }
 }
 
-pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, messages: Vec<Message>) -> Result<Messages, Error> {
+/// The record `id` as `read` gives it, read once however many messages of a list show it.
+fn once<T: Clone>(seen: &mut HashMap<String, Option<T>>, id: &str, read: impl FnOnce() -> Result<Option<T>, Error>) -> Result<Option<T>, Error> {
+    if let Some(got) = seen.get(id) {
+        return Ok(got.clone());
+    }
+    let got = read()?;
+    seen.insert(id.to_string(), got.clone());
+    Ok(got)
+}
+
+pub fn messages(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, messages: Vec<Message>) -> Result<Messages, Error> {
     // The ids in the texts, and each agent that wrote one and each intent whose conversation
     // holds one: a list over several places ("needs you") has no conversation to name them by.
     let also: Vec<String> = messages
@@ -566,6 +577,8 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
     let said = deliveries(b, view, c, messages.iter().map(|m| (&m.id, m.author == Author::Human, m.void_requested)))?;
     let failed = failures(b, view, c, &messages)?;
     let files = files::of_messages(b, view, &messages.iter().map(|m| m.id.clone()).collect::<Vec<_>>())?;
+    let mut tasks: HashMap<String, Option<work::Task>> = HashMap::new();
+    let mut findings: HashMap<String, Option<work::Finding>> = HashMap::new();
     let items = messages
         .into_iter()
         .map(|message| {
@@ -578,11 +591,11 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
             let of = |k: RecordKind| message.record.as_ref().filter(|_| kind == Some(k));
             let bad = |id: &str| Fault::new(FaultKind::Broken, format!("message {}: the record it shows is named {id:?}", message.id));
             let task = match message.record.as_ref().filter(|_| kind.is_some_and(RecordKind::is_task)) {
-                Some(r) => card(&message.id, task(b, view, others, c, &TaskId::parse(&r.id).map_err(|_| bad(&r.id))?))?,
+                Some(r) => once(&mut tasks, &r.id, || card(&message.id, work::task_card(b, view, c, &TaskId::parse(&r.id).map_err(|_| bad(&r.id))?)))?,
                 None => None,
             };
             let finding = match [RecordKind::Finding, RecordKind::FindingNoted, RecordKind::FindingDecided].into_iter().find_map(of) {
-                Some(r) => card(&message.id, work::show_finding(b, view, c, &FindingId::parse(&r.id).map_err(|_| bad(&r.id))?))?,
+                Some(r) => once(&mut findings, &r.id, || card(&message.id, work::show_finding(b, view, c, &FindingId::parse(&r.id).map_err(|_| bad(&r.id))?)))?,
                 None => None,
             };
             let todo = match of(RecordKind::Todo) {
@@ -605,11 +618,7 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
             Ok(MessageParts { message, head, kind, attachments, task, finding, todo, approval, delivery, failed })
         })
         .collect::<Result<Vec<_>, Error>>()?;
-    // And the texts a card draws from its record by the Markdown renderer: a gate's text (its
-    // message says only that it waits; a finding's message is the finding's text).
-    let gate = |p: &MessageParts| p.kind == Some(RecordKind::Gate);
-    let drawn = items.iter().filter(|p| gate(p)).filter_map(|p| p.task.as_ref().map(|t| t.detail.task.text.as_str()));
-    let names = names::of_texts(b, view, c, items.iter().map(|p| p.message.text.as_str()).chain(drawn).chain(also.iter().map(String::as_str)))?;
+    let names = names::of_texts(b, view, c, items.iter().map(|p| p.message.text.as_str()).chain(also.iter().map(String::as_str)))?;
     Ok(Messages { items, names })
 }
 

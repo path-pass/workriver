@@ -9,7 +9,7 @@ import type { Address } from '../../app/address'
 import { TONE } from '../../app/roles'
 import { go, goToTask } from '../../app/route'
 import { ShowWork } from '../../app/showConversation'
-import type { Message, RecordKind, Said, TaskDetail } from '../../api/wire'
+import type { Message, RecordKind, Said, TaskCard } from '../../api/wire'
 import { kindName } from '../../intents/kinds'
 import { useIntentText } from '../../intents/text'
 import { MessageText } from '../Message'
@@ -148,7 +148,7 @@ function agentAddress(m: Message, agent: string): Address {
 }
 
 /** A task's event: made (a thread's root), assigned, delivered, a gate waiting, a gate answered. */
-function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | 'delivered' | 'gate' | 'gate_answered' | 'task_noted' | 'task_dropped'; task: TaskDetail }) {
+function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | 'delivered' | 'gate' | 'gate_answered' | 'task_noted' | 'task_dropped'; task: TaskCard }) {
   const { t } = useChatText()
   const name = useTaskName(task)
   const intents = useIntentText()

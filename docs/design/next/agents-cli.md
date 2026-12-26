@@ -52,8 +52,8 @@ model and its text. This replaces `--note` and `--handoff-file` of
 | `task start TASK` | `POST /api/tasks/{id}/start` | T8 |
 | `task deliver TASK TEXT [--findings FILE] [--reviewed SHA] [--attach PATH]…` | `POST /api/tasks/{id}/deliver` | T9; files T20 |
 | `task evidence TASK --command C --result R --passed\|--failed [--attach PATH]…` | `POST /api/tasks/{id}/evidence` | T10; files T20 |
-| `task note TASK TEXT [--attach PATH]…` | `POST /api/tasks/{id}/notes` | T10; files T20 |
-| `finding note FINDING TEXT [--attach PATH]…` | `POST /api/findings/{id}/notes` | T10; files T20 |
+| `task note TASK [TEXT] [--attach PATH]…` (a text, files or both) | `POST /api/tasks/{id}/notes` | T10; files T20 |
+| `finding note FINDING [TEXT] [--attach PATH]…` (the same) | `POST /api/findings/{id}/notes` | T10; files T20 |
 
 - **`--to` is required**: `human`, `manager`, `teamlead`, `agent:ID`, or `nobody`. The
   argument parser refuses a post without it, so a post that prompts no one is never an
@@ -127,7 +127,7 @@ and delegated intents. This R4 read gives no counts from the user's sidebar.
 | `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide] --title T TEXT [--line L] [--after TASK]… [--reviews TASK] [--revises DESIGN] [--blind] [--cause FINDING]…`, `task edit TASK [--title T] [TEXT]` (while it is `todo`; after that, `task note`) | `POST /api/intents/{id}/tasks`, `/api/tasks/{id}/edit` | T5 |
 | `task assign TASK AGENT` | `POST /api/tasks/{id}/assign` | T6 |
 | `task assign TASK --new NAME --harness H [--model M] [--dir D]` | `POST /api/tasks/{id}/assign-new` | T6a |
-| `task drop TASK TEXT` (why; without it, refused) | `POST /api/tasks/{id}/drop` | T7 |
+| `task drop TASK --reason WHY`, or TEXT for it (without why, refused) | `POST /api/tasks/{id}/drop` | T7 |
 | `finding decide FINDING accept\|reject\|defer\|revise TEXT` (the reason), once, while the intent's findings are the teamlead's | `POST /api/findings/{id}/decide` | T11 |
 | `merge request LINE --branch B --sha S` | `POST /api/lines/{id}/merge-requests` | T12 |
 | `merge withdraw REQUEST` | `POST /api/merge-requests/{id}/withdraw` | T13 |

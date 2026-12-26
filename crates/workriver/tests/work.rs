@@ -772,7 +772,7 @@ fn a_dropped_task_says_who_when_and_why() {
     let root = task_of(&w, &w.user, &task).unwrap().task.thread_root;
     assert_eq!(told.iter().map(|m| (m.author.as_str(), m.recipient.clone().unwrap(), m.root.clone().unwrap())).collect::<Vec<_>>(),
         [("system", "teamlead".to_string(), root.clone()), ("system", worker.id.to_string(), root)]);
-    assert!(told.iter().all(|m| m.text.starts_with("The user dropped this task.") && m.text.ends_with("\n\nsuperseded by the other one") && m.record.as_deref() == Some(task.as_str())), "{told:?}");
+    assert!(told.iter().all(|m| m.text.starts_with(&format!("The user dropped this task at {}.", d.at)) && m.text.ends_with("\n\nsuperseded by the other one") && m.record.as_deref() == Some(task.as_str())), "{told:?}");
     assert!(told[1].text.contains("stop working on it and do not deliver it"), "{}", told[1].text);
     // Sent again after an answer that did not arrive: done already, told once. Another reason, or another's: refused.
     w.work().drop_task(&w.user, &task, " superseded by the other one\n").unwrap();
@@ -807,6 +807,70 @@ fn a_dropped_task_says_who_when_and_why() {
     let _ = w.work().abandon(&w.user, &t.intent, None).unwrap();
     invalid(w.work().drop_task(&w.user, &open, "over"), "not delegated");
     invalid(w.work().add_note(&w.user, &open, "over"), "not delegated");
+}
+
+/// Who hears of the user's drop, and what the teamlead is told of the agent, by whose the task is:
+/// nobody's, an agent's, a closed agent's, the teamlead's own. Each once, with when it was dropped as it is
+/// kept, and nothing said to have been sent that was not.
+#[test]
+fn a_drop_by_the_user_is_told_to_who_can_act_on_it() {
+    let stop = "stop working on it and do not deliver it";
+    let plan = "Plan again what comes after it";
+    for (whose, to, said, unsaid) in [
+        ("nobody's", vec!["teamlead"], vec![plan], vec!["agent", "stop"]),
+        ("an agent's", vec!["teamlead", "agent"], vec![plan, "its agent is told to stop"], vec![stop]),
+        ("a closed agent's", vec!["teamlead"], vec![plan, "its agent is closed and is not told"], vec!["told to stop"]),
+        ("the teamlead's", vec!["teamlead"], vec![plan, stop], vec!["its agent"]),
+    ] {
+        let w = World::new();
+        let t = w.team("one");
+        let (worker, wc) = w.worker(&t, &model("codex", None));
+        let task = w.task(&t, Kind::Implement, None);
+        match whose {
+            "nobody's" => {}
+            "the teamlead's" => w.work().start_task(&t.tl, &task).unwrap(),
+            _ => {
+                let _ = w.work().assign(&t.tl, &task, &worker.id).unwrap();
+                w.work().start_task(&wc, &task).unwrap();
+            }
+        }
+        if whose == "a closed agent's" {
+            w.n.raw().execute("UPDATE agent SET state = 'closed' WHERE id = ?1", [worker.id.as_str()]).unwrap();
+        }
+        w.work().drop_task(&w.user, &task, "superseded").unwrap();
+        let at = task_of(&w, &w.user, &task).unwrap().task.dropped.unwrap().at;
+        let told = w.n.posted("task_dropped");
+        let name = |r: &str| if r == worker.id.to_string() { "agent".to_string() } else { r.to_string() };
+        assert_eq!(told.iter().map(|m| name(m.recipient.as_ref().unwrap())).collect::<Vec<_>>(), to, "{whose}");
+        for m in &told {
+            assert!(m.text.starts_with(&format!("The user dropped this task at {at}.")) && m.text.ends_with("\n\nsuperseded"), "{whose}: {}", m.text);
+        }
+        let lead = &told[0].text;
+        assert!(said.iter().all(|s| lead.contains(s)) && !unsaid.iter().any(|s| lead.contains(s)), "{whose}: {lead}");
+        if let Some(agent) = told.get(1) {
+            assert!(agent.text.contains(stop) && !agent.text.contains(plan), "{}", agent.text);
+        }
+    }
+}
+
+/// What the user adds to a task the teamlead works on itself is told to it once, as who does it,
+/// and an addition to the finding that caused it names that task.
+#[test]
+fn a_teamlead_that_does_the_work_hears_of_an_addition_as_who_does_it() {
+    let w = World::new();
+    let t = w.team("one");
+    let (_, f, _) = found(&w, &t, &[Level::P1]);
+    w.work().decide(&t.tl, &f[0], FindingState::Accepted, Some("right")).unwrap();
+    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone()], ..new_task(Kind::Implement, "fix") }).unwrap();
+    w.work().start_task(&t.tl, &fix).unwrap();
+    w.work().add_note(&w.user, &fix, "in dark too").unwrap();
+    let told = w.n.posted("task_noted");
+    assert_eq!(told.iter().map(|m| m.recipient.as_deref().unwrap()).collect::<Vec<_>>(), ["teamlead"]);
+    assert!(told[0].text.contains("it is part of the task now") && told[0].text.contains(&format!("workriver task show {fix} --full")), "{}", told[0].text);
+    w.work().add_note_with(&w.user, &NoteOn::Finding(&f[0]), "on tablets", &[]).unwrap();
+    let told = w.n.posted("finding_noted");
+    assert_eq!(told.iter().map(|m| m.recipient.as_deref().unwrap()).collect::<Vec<_>>(), ["teamlead"]);
+    assert!(told[0].text.contains(&format!("Your task {fix} must meet it too.")) && told[0].text.ends_with("\n\non tablets"), "{}", told[0].text);
 }
 
 /// W39: the user adds to what a task asks while it is not done, and to a finding whatever became of

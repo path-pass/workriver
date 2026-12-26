@@ -56,7 +56,7 @@ pub enum Command {
     #[command(group(clap::ArgGroup::new("outcome").required(true).args(["passed","failed"])))]
     Evidence { task: Id, #[arg(long)] command: String, #[arg(long)] result: String, #[arg(long)] passed: bool, #[arg(long)] failed: bool,
         #[arg(long,value_name="PATH",help=ATTACH_HELP)] attach: Vec<PathBuf> },
-    #[command(group(clap::ArgGroup::new("body").required(true).args(["text","file"])))]
+    #[command(group(clap::ArgGroup::new("body").required(true).multiple(true).args(["text","file","attach"])))]
     Note { task: Id, #[command(flatten)] body: Text, #[arg(long,value_name="PATH",help=ATTACH_HELP)] attach: Vec<PathBuf> },
     #[command(group(clap::ArgGroup::new("body").required(true).args(["text","file"])))]
     Add {
@@ -82,9 +82,9 @@ pub enum Command {
         #[arg(long,requires="new")] model: Option<String>,
         #[arg(long,requires="new")] dir: Option<String>,
     },
-    #[command(group(clap::ArgGroup::new("why").required(true).args(["text","file"])))]
+    #[command(group(clap::ArgGroup::new("why").required(true).args(["reason","text","file"])))]
     /// It is no longer needed: say why. Whoever works on it is told.
-    Drop { task: Id, #[command(flatten)] body: Text },
+    Drop { task: Id, #[arg(long,allow_hyphen_values=true)] reason: Option<String>, #[command(flatten)] body: Text },
 }
 
 #[derive(Deserialize)]
@@ -128,9 +128,9 @@ impl Command {
                 };
                 Ok(format!("task {task} assigned to agent {id}"))
             }
-            Self::Drop { task, body } => {
+            Self::Drop { task, reason, body } => {
                 let route = format!("/api/tasks/{task}/drop");
-                post(&route,json!({"reason":body.read_to(&route)?}))?;
+                post(&route,json!({"reason":match reason { Some(why) => why, None => body.read_to(&route)? }}))?;
                 Ok(format!("task {task} dropped"))
             }
             Self::Show { task, full } => {
@@ -160,7 +160,7 @@ impl Command {
             }
             Self::Note { task, body, attach } => {
                 let route = format!("/api/tasks/{task}/notes");
-                let id = post_with(&route,json!({"text":body.read_to(&route)?}),&attach)?;
+                let id = post_with(&route,json!({"text":body.any_to(&route)?}),&attach)?;
                 Ok(format!("task {task} note {}",string(&id)?))
             }
             Self::Add { intent, kind, reviewer, gate, title, body, line, after, blind, reviews, revises, cause } => {

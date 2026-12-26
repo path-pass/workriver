@@ -1380,7 +1380,9 @@ fn each_part_by_its_row_for_four_callers() {
             let task = &got["message"]["record"]["task"];
             assert_eq!((task["id"].clone(), task["kind"].clone(), task["state"].clone()), (json!(fx.gate.as_str()), json!("gate"), json!("waiting")), "{who}");
             let alone = ok(get(s.port, &format!("/api/tasks/{}", fx.gate.as_str()), token));
-            assert_eq!(task, &alone["task"], "{who}: the same part as the task's own route");
+            for (k, v) in task.as_object().unwrap() {
+                assert_eq!(v, &alone["task"][k], "{who}: {k}, the same as the task's own route");
+            }
         } else {
             assert_eq!((a.status, a.json()["refused"]["params"]["row"].clone()), (403, json!("R14")), "{who}: {}", a.body);
         }
@@ -1835,21 +1837,20 @@ fn a3a_pages_are_read_part_by_part_by_each_principal() {
         }
     }
     // Only the worker gets the reply head. Only the user gets R24's delivery
-    // outcome and a gate card's answers (page.md 21.2 rule 1).
+    // outcome (page.md 21.2 rule 1); no card carries a gate's answers.
     let mut users = ok(get(s.port, &around, &user))["messages"].clone();
     let mut workers = ok(get(s.port, &around, &fx.worker))["messages"].clone();
     let delivered = users.as_array_mut().unwrap().iter_mut().filter_map(|m| m.as_object_mut().unwrap().remove("delivery")).count();
     assert!(delivered > 0, "the page holds a message sent to an agent");
     assert!(workers.as_array().unwrap().iter().all(|m| m.get("delivery").is_none()));
     let mut gates = 0;
-    for (u, w) in users.as_array_mut().unwrap().iter_mut().zip(workers.as_array_mut().unwrap()) {
+    for (u, w) in users.as_array().unwrap().iter().zip(workers.as_array_mut().unwrap()) {
         assert!(u.get("head").is_none());
         let head = w.as_object_mut().unwrap().remove("head").unwrap();
         assert!(head.as_str().unwrap().contains(&format!(" · message {} · ", w["id"].as_str().unwrap())));
         if u["record"]["task"]["kind"] == json!("gate") {
             gates += 1;
-            assert!(u["record"]["task"]["answers"].is_array() && w["record"]["task"].get("answers").is_none(), "{u} {w}");
-            u["record"]["task"].as_object_mut().unwrap().remove("answers");
+            assert!(u["record"]["task"].get("answers").is_none(), "{u}");
         }
     }
     assert_eq!(gates, 1, "the page holds the gate's card");
@@ -2009,8 +2010,7 @@ fn the_card_has_no_recipient_and_no_delivery() {
     assert_eq!((m["record"]["kind"].clone(), m["record"]["id"].clone()), (json!("todo"), json!(t)));
     let intent = started["intent"]["id"].as_str().unwrap();
     assert_eq!(m["text"], json!(format!("<@human> started the to-do as intent {intent}.")));
-    assert_eq!(m["record"]["todo"], ok(get(s.port, &format!("/api/todos/{t}"), &user))["todo"], "the same part as the to-do's own route");
-    assert_eq!(m["record"]["todo"]["intent"], started["intent"]["id"]);
+    assert_eq!(m["record"]["todo"], json!({"id": t, "intent": started["intent"]["id"]}), "what its card draws, not its text");
     let chat = ok(get(s.port, &format!("/api/chat?place=project:{p}&limit=200"), &user));
     assert!(ids(chat["messages"].as_array().unwrap()).contains(&card), "in the project channel");
     assert_eq!(chat["names"][intent]["name"], format!("i{no}"));
@@ -2863,7 +2863,7 @@ fn t2_to_t7_a_teamleads_lines_and_tasks_through_http() {
     refused_but(&fx, &s, &user, &path, &why, &["the teamlead", "the user", "the other intent's teamlead"], "W38,T7");
     assert_eq!(post(s.port, &path, &fx.other_teamlead, &why).status, 403);
     // A command line of an earlier build sends no reason.
-    refused_in_state(post(s.port, &path, tl, &json!({})), "dropping a task needs a reason");
+    refused_in_state(post(s.port, &path, tl, &json!({})), "dropping a task needs a reason: `workriver task drop TASK --reason WHY`");
     let a = ok(post(s.port, &path, tl, &why));
     assert_eq!((a["task"]["state"].clone(), a["task"]["dropped"]["by"].clone(), a["task"]["dropped"]["why"].clone()), (json!("dropped"), json!(fx.team.lead.id.as_str()), json!("superseded")), "{a}");
     refused_in_state(post(s.port, &path, tl, &why), "Dropped");
@@ -3555,8 +3555,8 @@ fn a_gate_is_answered_by_the_user_alone_with_its_receipt_and_its_answers_are_the
     assert_eq!((again["answer"]["progress"].clone(), again["answer"]["reason"].clone()), (json!("not_accepted"), json!("already_answered")), "{again}");
     let whole = ok(get(s.port, &task, &user));
     assert_eq!(whole["task"]["answers"].as_array().unwrap().len(), 2);
-    // R24 on each route that carries the part: the task, its card on one message, a batch and
-    // its thread's page.
+    // R24: the task's own read has them, for the user alone; its card on one message, a batch and
+    // its thread's page has them for nobody.
     let card: String = store(&fx).query_row("SELECT id FROM message WHERE record_kind = 'gate' AND record_id = ?1 AND text = 'A gate waits for you.'", [fx.gate.as_str()], |r| r.get(0)).unwrap();
     let (place, root): (String, String) = store(&fx).query_row("SELECT intent_id, thread_root FROM message WHERE id = ?1", [&card], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
     let shown = |token: &str| {
@@ -3567,13 +3567,10 @@ fn a_gate_is_answered_by_the_user_alone_with_its_receipt_and_its_answers_are_the
         let t = ok(get(s.port, &task, token))["task"].clone();
         [t, one, batch, on_page]
     };
-    // The files and what became of the message are in the task's own read.
-    let mut rows = whole["task"]["answers"].clone();
-    rows.as_array_mut().unwrap().iter_mut().for_each(|a| { a.as_object_mut().unwrap().retain(|k, _| k != "files" && k != "said"); });
     let [own, cards @ ..] = shown(&user);
     assert_eq!(own["answers"], whole["task"]["answers"]);
     for t in cards {
-        assert_eq!(t["answers"], rows);
+        assert_eq!((t["id"].clone(), t.get("answers")), (json!(fx.gate.as_str()), None));
     }
     for (who, token) in [("the manager", &fx.manager), ("the teamlead", &fx.teamlead), ("a worker", &fx.worker)] {
         for t in shown(token) {
@@ -4433,7 +4430,7 @@ fn a_task_s_card_names_its_event_and_a_finding_s_card_carries_the_finding() {
                 .read(|v| {
                     let scope = workriver::access::chat::scope(&w.user.principal(v)?)?;
                     let page = w.n.chat.read(v, &scope, place.clone(), None, 50).unwrap();
-                    views::messages(w.n.b, v, w.n.others, &w.user, page.messages)
+                    views::messages(w.n.b, v, &w.user, page.messages)
                 })
                 .unwrap()
                 .items
@@ -4444,7 +4441,7 @@ fn a_task_s_card_names_its_event_and_a_finding_s_card_carries_the_finding() {
                 let r = m.message.record.clone()?;
                 let carried = match r.kind.as_str() {
                     "finding" => m.finding.as_ref().map(|f| f.text.clone()),
-                    _ => m.task.as_ref().map(|t| t.detail.task.id.to_string()),
+                    _ => m.task.as_ref().map(|t| t.id.to_string()),
                 };
                 Some((r.kind, carried))
             })
@@ -4456,32 +4453,53 @@ fn a_task_s_card_names_its_event_and_a_finding_s_card_carries_the_finding() {
     assert_eq!(kinds(&gate), [("task".into(), id(&gate)), ("gate".into(), id(&gate)), ("gate_answered".into(), id(&gate))]);
 }
 
-/// The names of a page of messages cover the texts its cards draw from their records, besides
-/// the messages' own: a gate's text, which its card draws by the Markdown renderer (chips by
-/// these names), while its message says only "A gate waits for you.". (A finding's card's
-/// message is the finding's text, named with the messages'.)
+/// A card carries what it draws of its record and no more (R7, R8, R10): of a task, a finding or
+/// a to-do not one of its texts, however often a page shows it, and each record read once for the
+/// page. Twenty notices of one task whose text and notes are long make a page of their own size.
 #[test]
-fn the_names_of_a_page_cover_the_texts_its_cards_draw_from_their_records() {
+fn a_page_of_notices_of_one_record_carries_and_reads_it_once() {
+    const LONG: usize = 100 * 1024;
     let w = World::new();
     let team = w.team("first");
-    let other = w.team("second");
-    let gate = w.work().add_task(&team.tl, &team.intent, &NewTask { text: format!("try it after {} is merged", other.intent), ..new_task(Kind::Gate, "try it") }).unwrap();
-    w.pass();
-    let root = w.n.b.read(|v| views::task(w.n.b, v, w.n.others, &w.user, &gate)).unwrap().detail.task.thread_root;
+    let (worker, wc) = w.worker(&team, &model("codex", None));
+    let task = w.work().add_task(&team.tl, &team.intent, &NewTask { text: "asked ".repeat(LONG / 6), ..new_task(Kind::Review, "read it") }).unwrap();
+    let _ = w.work().assign(&team.tl, &task, &worker.id).unwrap();
+    let root = w.n.b.read(|v| views::task(w.n.b, v, w.n.others, &w.user, &task)).unwrap().detail.task.thread_root;
     let place = workriver_chat::Place::thread(workriver_chat::Channel::Intent(team.intent.clone()), root);
-    let page = w
-        .n
-        .b
-        .read(|v| {
-            let scope = workriver::access::chat::scope(&w.user.principal(v)?)?;
-            let page = w.n.chat.read(v, &scope, place.clone(), None, 50).unwrap();
-            views::messages(w.n.b, v, w.n.others, &w.user, page.messages)
-        })
-        .unwrap();
-    let id = other.intent.as_str();
-    assert!(page.items.iter().any(|m| m.task.as_ref().is_some_and(|t| t.detail.task.text.contains(id))), "the gate's card carries its text");
-    assert!(page.items.iter().all(|m| !m.message.text.contains(id)), "no message's own text holds it");
-    assert!(page.names.unwrap().contains_key(id), "the gate's text is named");
+    let page = |c: &Calling| {
+        w.n.b.read(|v| {
+            let scope = workriver::access::chat::scope(&c.principal(v)?)?;
+            let page = w.n.chat.read(v, &scope, place.clone(), None, 100).unwrap();
+            let mut got = None;
+            let reads = node::statements_holding(v, "FROM task WHERE id = ?1", || got = Some(views::messages(w.n.b, v, c, page.messages)));
+            let got = got.unwrap()?;
+            let kinds = got.items.iter().filter_map(|m| m.message.record.as_ref().map(|r| r.kind.clone())).collect::<Vec<_>>();
+            Ok::<_, workriver::access::Error>((kinds, serde_json::to_string(&got.items.iter().map(workriver::http::wire::chat::Message::from).collect::<Vec<_>>()).unwrap(), reads))
+        }).unwrap()
+    };
+    let more = |n: usize| (0..n).for_each(|k| { w.work().add_note(&w.user, &task, &format!("{k} {}", "note ".repeat(LONG / 5 / 20))).unwrap(); });
+    more(1);
+    let first = page(&w.user);
+    more(19);
+    let last = page(&w.user);
+    let noted = |p: &(Vec<String>, String, u64)| p.0.iter().filter(|k| *k == "task_noted").count();
+    assert_eq!((noted(&first), noted(&last)), (1, 20));
+    assert_eq!((first.2, last.2), (1, 1), "the task is read once, however many cards show it");
+    assert!(!last.1.contains("asked asked"), "what the task asks is not on a card");
+    let texts: usize = 20 * LONG / 20;
+    assert!(last.1.len() < texts + 20 * 1024 + 8 * 1024, "{} bytes for {texts} of the messages' own", last.1.len());
+
+    // A finding's, noted again and again: its own text is its first card's message, once.
+    w.work().start_task(&wc, &task).unwrap();
+    let long = workriver::work::NewFinding { text: "found ".repeat(100), ..finding(Level::P1, "x") };
+    let f = w.work().deliver(&wc, &task, &Delivery { note: "seen".into(), findings: vec![long], reviewed_sha: Some(sha("a1")) }).unwrap();
+    for k in 0..5 {
+        w.work().add_note_with(&w.user, &workriver::work::NoteOn::Finding(&f[0]), &format!("and {k}"), &[]).unwrap();
+    }
+    w.work().decide(&team.tl, &f[0], workriver::work::FindingState::Accepted, Some("right")).unwrap();
+    let all = page(&w.user);
+    assert!(all.0.iter().any(|k| k == "finding"), "{:?}", all.0);
+    assert_eq!(all.1.matches("found found").count(), 100 / 2, "a finding's words are its message's alone");
 }
 
 /// What became of a message the user sent to an agent (R24, page.md section 9) is part of the
@@ -4509,7 +4527,7 @@ fn the_user_reads_what_became_of_each_message_sent_to_an_agent() {
         let items = w.n.b.read(|v| {
             let scope = workriver::access::chat::scope(&caller.principal(v)?)?;
             let page = w.n.chat.read(v, &scope, place.clone(), None, 50).unwrap();
-            views::messages(w.n.b, v, w.n.others, caller, page.messages)
+            views::messages(w.n.b, v, caller, page.messages)
         });
         let items = items.unwrap().items;
         sent.iter().map(|id| items.iter().find(|m| &m.message.id == id).expect("in its channel").delivery.clone()).collect()
@@ -5478,7 +5496,8 @@ fn files_of_a_note_are_read_by_whoever_reads_the_note() {
     for token in [&fx.other_worker, &fx.other_teamlead, &fx.blind] {
         assert_eq!(send_to(on_task(&task), token, "n", one).status, 403);
     }
-    assert_eq!(send_to(on_task(&task), &fx.worker, " ", one).status, 422);
+    let nothing: &[(&str, &[u8])] = &[];
+    assert_eq!(send_to(on_task(&task), &fx.worker, " ", nothing).status, 422);
     let _ = ok(post(s.port, &format!("/api/tasks/{}/start", fx.blind_task), &fx.blind, &json!({})));
     let found = json!({"note": "read", "reviewed_sha": sha("a1"), "findings": [{"level": "p2", "text": "it breaks", "impact": "i", "places": ["a"]}]});
     let f = ok(post(s.port, &format!("/api/tasks/{}/deliver", fx.blind_task), &fx.blind, &found))["findings_made"][0].as_str().unwrap().to_string();
@@ -5487,13 +5506,16 @@ fn files_of_a_note_are_read_by_whoever_reads_the_note() {
         assert_eq!(send_to(on_finding(), token, "n", one).status, 403);
     }
     for text in [" ", "\u{200b}"] {
-        let empty = send_to(on_finding(), &fx.blind, text, one);
+        let empty = send_to(on_finding(), &fx.blind, text, nothing);
         assert!(empty.status == 422 && empty.body.contains("a note needs its text"), "{}", empty.body);
     }
     assert_eq!(send_to(format!("/api/findings/{}/notes", FindingId::new()), &fx.teamlead, "n", one).status, 404);
     assert_eq!(files_on_disk(&fx), BTreeSet::new(), "no byte of a refused note");
 
     let _ = ok(send_to(on_task(&task), &fx.worker, "of the task", &[("t.log", b"tee")]));
+    // A picture alone says it, on a task and on a finding of another review.
+    let alone = |v: Value, at: &str| { let n = &v["task"][at]; let n = n.as_array().unwrap().last().unwrap().clone(); (n["text"].clone(), n["by"].clone()) };
+    assert_eq!(alone(ok(send_to(on_task(&task), &user, "", one)), "notes"), (json!(""), json!("user")));
     let _ = ok(send_to(on_finding(), &fx.teamlead, "the lead\u{202e}'s", &[("l.log", b"ell")]));
     let made = ok(send_to(on_finding(), &fx.blind, "its own", &[("b.log", b"bee")]));
     assert_eq!((made["finding"]["id"].as_str(), made["note_made"].is_string()), (Some(f.as_str()), true));
@@ -5510,7 +5532,7 @@ fn files_of_a_note_are_read_by_whoever_reads_the_note() {
     assert_eq!((texts(&cause["notes"]), cause["state"].as_str(), cause["decided_note"].as_str()), (both.map(String::from).to_vec(), Some("revised"), Some("with a set")));
     assert_eq!(texts(&detail(fx.blind_task.as_str(), &fx.blind)["findings"][0]["notes"]), ["its own: b.log"]);
     let work = detail(task.as_str(), &user);
-    assert_eq!(texts(&work["notes"]), ["of the task: t.log"]);
+    assert_eq!(texts(&work["notes"]), ["of the task: t.log", ": a.png"]);
     let read = |n: &Value, token: &str| get(s.port, &format!("/api/attachments/{}", n["files"][0]["id"].as_str().unwrap()), token).status;
     for (n, blind) in [(&work["notes"][0], 403), (&review["findings"][0]["notes"][0], 404), (&review["findings"][0]["notes"][1], 200)] {
         assert_eq!([&user, &fx.manager, &fx.teamlead, &fx.worker].map(|t| read(n, t)), [200; 4], "{n}");
