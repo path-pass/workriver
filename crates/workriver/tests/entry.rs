@@ -1559,7 +1559,7 @@ fn an_intents_tasks_come_whole_with_every_nested_list() {
         let _ = w.work().assign(&team.tl, &t, &worker.id).unwrap();
         let _ = w.work().start_task(wc, &t).unwrap();
         for n in 0..51 {
-            w.work().add_evidence(wc, &t, &format!("check {n}"), "1 passed").unwrap();
+            w.work().add_evidence(wc, &t, &format!("check {n}"), "1 passed", None).unwrap();
             w.work().add_note(wc, &t, &format!("note {n}")).unwrap();
         }
         let r = w.work().add_task(&team.tl, &team.intent, &NewTask { reviews: Some(t.clone()), ..new_task(Kind::Review, "review") }).unwrap();
@@ -3745,7 +3745,7 @@ fn with_a_fix() -> (Fx, Fix) {
         let elsewhere = w.task(&other, Kind::Research, None);
         let missing = IntentId::new();
         w.work().add_note(&team.tl, &fix, &format!("as <#task:{}> and {} do, not {}", review.as_str(), elsewhere.as_str(), missing.as_str())).unwrap();
-        w.work().add_evidence(&team.tl, &fix, "cargo test", "12 passed").unwrap();
+        w.work().add_evidence(&team.tl, &fix, "cargo test", "12 passed", None).unwrap();
         *got.borrow_mut() = Some(Fix { review, finding: found[0].clone(), fix, blind, blind_caller, elsewhere, missing });
     });
     let fix = got.into_inner().unwrap();

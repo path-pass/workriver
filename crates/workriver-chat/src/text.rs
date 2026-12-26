@@ -44,9 +44,11 @@ impl Message {
     /// its role, the message's id, the record a notice is about, and the place and recipient
     /// to reply to as `chat post` takes them), a blank line, then the text as it is, line
     /// breaks kept. For an agent author, `role` comes from workriver's records, never from
-    /// what the author claims.
-    pub fn form(&self, role: Option<Role>, blind: bool) -> String {
-        format!("{}\n\n{}", self.head(role, blind), self.text)
+    /// what the author claims. `said`: a line of workriver's own under the head, above the
+    /// blank line, so that no text can pass for it.
+    pub fn form(&self, role: Option<Role>, blind: bool, said: Option<&str>) -> String {
+        let said = said.map(|s| format!("\n[workriver] {s}")).unwrap_or_default();
+        format!("{}{said}\n\n{}", self.head(role, blind), self.text)
     }
 
     /// The same reply line in a delivery and in the recipient's brief.

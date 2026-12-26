@@ -258,11 +258,10 @@ impl<B: ChatStore, P> Chat<B, P> {
         Ok(self.b.addressed_one(OWN, read, message)?)
     }
 
-    /// Workriver writes a head line (sender with `role` from the records, message id, the
-    /// record a notice is about, reply place and recipient), a blank line and the text as
-    /// it is (chat.md 3.2). None when the message is not here.
-    pub fn form(&self, read: &B::View<'_>, message: &MessageId, role: Option<Role>, blind: bool) -> Result<Option<String>> {
-        Ok(self.b.message(OWN, read, message)?.map(|m| m.form(role, blind)))
+    /// For `delivery`: the message an agent is given, whose `form` is what it reads
+    /// (chat.md 3.2). None when it is not here.
+    pub fn given(&self, read: &B::View<'_>, message: &MessageId) -> Result<Option<Message>> {
+        Ok(self.b.message(OWN, read, message)?)
     }
 
     /// A message's place, when `scope` may read the message: whether a recipient may see the

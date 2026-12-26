@@ -574,7 +574,7 @@ workriver intent add | edit | rank | delegate --machine M | start-again | abando
 workriver team finish INTENT TEXT                                       # the teamlead
 workriver line add INTENT --title T [--repository R] | edit | close LINE TEXT | reopen | drop   # the teamlead
 workriver task add | edit | assign TASK AGENT | start | deliver TASK TEXT | drop | show | list
-workriver task evidence TASK --command C --result R | note TASK TEXT
+workriver task evidence TASK --command C --result R (--passed | --failed) | note TASK TEXT
 workriver task assign TASK --new NAME --harness H [--model M] [--dir D]      # the teamlead, for a blind review: makes its worker
 workriver finding decide ID accept|reject|defer [TEXT]                     # the teamlead
 workriver merge request LINE --branch B --sha S | withdraw ID                # the teamlead

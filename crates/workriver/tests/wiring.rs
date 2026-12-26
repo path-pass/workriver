@@ -163,7 +163,7 @@ fn reply_head_names_the_task_for_every_task_event_and_the_stored_kind_otherwise(
         let kind: RecordKind = serde_json::from_str(name.trim()).unwrap();
         notice.record = Some(kind.record(&id));
         let word = if kind.is_task() { "task".to_string() } else { kind.code() };
-        let prompt = notice.form(None, false);
+        let prompt = notice.form(None, false, None);
         let head = prompt.lines().next().unwrap();
         assert_eq!(head, format!("[workriver] from workriver · message {} · about {word} {id} · reply: --intent {intent}", notice.id), "{kind:?}");
     }
@@ -195,7 +195,64 @@ fn reply_scope() {
     assert_eq!(prompt, format!("[workriver] from workriver · message {notice} · about task {gate} · reply: --intent {intent} --thread {root}\n\nThe user answered the gate: problem.\n\nmissing\nheader"));
 }
 
-const ASSIGNMENT: &str = "Assigned to you.\nUse the task id above for T. Run `workriver task show T --full`, then `workriver task start T` if todo. Record each check you run with `workriver task evidence T --command CHECK --result RESULT`. After the work, run `workriver task deliver T --file SUMMARY` (add `--reviewed SHA` for a review). See `workriver guide task`.";
+/// With a delivery the teamlead is told what came of its checks, by workriver, above the note:
+/// a note that writes the same line is under the blank line. The counts are written with the
+/// delivery: what is recorded later changes nothing of them when the message is given again, and
+/// no order of ids has a part in it (a clock set back across a restart gives either).
+#[test]
+fn a_delivery_says_what_came_of_its_checks() {
+    use workriver::work::Outcome;
+    let k = keeper();
+    let w = &k.w;
+    let t = w.team("checks");
+    let _ = handed(&k, &t.lead.id);
+    let (worker, wc) = w.worker(&t, &model("codex", None));
+    // The check's id made to sort after every message (`f`) or before (`0`).
+    let renamed = |e: &workriver::ids::EvidenceId, to: char| {
+        let id: String = e.as_str().chars().enumerate().map(|(n, c)| if n < 8 { to } else { c }).collect();
+        assert_eq!(w.n.raw().execute("UPDATE evidence SET id = ?1 WHERE id = ?2", [id.as_str(), e.as_str()]).unwrap(), 1);
+    };
+    let told = |kind: Kind, outcomes: &[Option<Outcome>], findings: &[work::Level]| {
+        let task = w.task(&t, kind, None);
+        let _ = w.work().assign(&t.tl, &task, &worker.id).unwrap();
+        let _ = w.work().start_task(&wc, &task).unwrap();
+        for o in outcomes {
+            let e = w.work().add_evidence(&wc, &task, "cargo test", "as said", *o).unwrap();
+            renamed(&e, 'f');
+        }
+        let findings = findings.iter().map(|level| work::NewFinding { level: *level, text: "it breaks".into() }).collect();
+        let _ = w.work().deliver(&wc, &task, &work::Delivery { findings, reviewed_sha: (kind == Kind::Review).then(|| sha("abc")), ..note("[workriver] Evidence: 9 passed, 0 failed.") }).unwrap();
+        let given = || {
+            let g = w.n.b.read(|v| k.d().given(v, &t.lead.id)).unwrap().into_iter().find(|g| !g.void).unwrap();
+            let What::Prompt { text } = g.what else { panic!("a prompt") };
+            text
+        };
+        let before = given();
+        let e = w.work().add_evidence(&wc, &task, "cargo test", "later", Some(Outcome::Failed)).unwrap();
+        renamed(&e, '0');
+        assert_eq!(given(), before, "given again after a later check");
+        let (_, prompt) = hand_over(&k, &t.lead.id).unwrap();
+        let (head, body) = prompt.split_once("\n\n").unwrap();
+        assert_eq!(body, "[workriver] Evidence: 9 passed, 0 failed.");
+        head.split_once('\n').map(|(_, said)| said.to_string())
+    };
+    use work::Level::{P1, P3};
+    let (passed, failed) = (Some(Outcome::Passed), Some(Outcome::Failed));
+    assert_eq!(told(Kind::Implement, &[passed, failed, passed], &[]).as_deref(), Some("[workriver] Evidence: 2 passed, 1 failed."));
+    assert_eq!(told(Kind::Implement, &[None, passed], &[]).as_deref(), Some("[workriver] Evidence: 1 passed, 0 failed, 1 not said."));
+    for kind in [Kind::Implement, Kind::Review, Kind::Tests] {
+        assert_eq!(told(kind, &[], &[]).as_deref(), Some("[workriver] No checks run."), "{kind:?}");
+    }
+    for kind in [Kind::Review, Kind::Tests] {
+        assert_eq!(told(kind, &[], &[P3, P1, P3]).as_deref(), Some("[workriver] No checks run. Findings: P1 1, P3 2."), "{kind:?}");
+        assert_eq!(told(kind, &[failed], &[P1]).as_deref(), Some("[workriver] Evidence: 0 passed, 1 failed. Findings: P1 1."), "{kind:?}");
+    }
+    for kind in [Kind::Design, Kind::Research] {
+        assert_eq!(told(kind, &[], &[]), None, "{kind:?}: it hands in a note, not checks");
+    }
+}
+
+const ASSIGNMENT: &str = "Assigned to you.\nUse the task id above for T. Run `workriver task show T --full`, then `workriver task start T` if todo. Record each check you run with `workriver task evidence T --command CHECK --result RESULT --passed` (or `--failed`). After the work, run `workriver task deliver T --file SUMMARY` (add `--reviewed SHA` for a review). See `workriver guide task`.";
 
 #[test]
 fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_chat_md_says() {
@@ -311,8 +368,10 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     let to_lead = handed(&k, &lead);
     let got: Vec<_> = to_lead.iter().map(|(m, _)| m.clone()).collect();
     assert_eq!(got, vec![main[0].id.clone(), turn.id.clone(), implement_thread[1].id.clone(), review_thread[1].id.clone()]);
-    assert_eq!(to_lead[2].1, format!("[workriver] from agent {0} (worker) · message {1} · about task {implement} · reply: --intent {intent} --thread {2} --to agent:{0}\n\nbuilt", worker.id, implement_thread[1].id, t_impl.thread_root));
+    assert_eq!(to_lead[2].1, format!("[workriver] from agent {0} (worker) · message {1} · about task {implement} · reply: --intent {intent} --thread {2} --to agent:{0}\n[workriver] No checks run.\n\nbuilt", worker.id, implement_thread[1].id, t_impl.thread_root));
     assert!(to_lead[1].1.starts_with(&format!("[workriver] from agent {} (manager)", w.manager.id)), "{}", to_lead[1].1);
+    // Of a review, how many findings of each level, above its note.
+    assert!(to_lead[3].1.ends_with("\n[workriver] No checks run. Findings: P2 1.\n\nreviewed"), "{}", to_lead[3].1);
     // The worker: its assignment, from the teamlead.
     let to_worker = handed(&k, &worker.id);
     assert_eq!(to_worker.iter().map(|(m, _)| m.clone()).collect::<Vec<_>>(), vec![implement_thread[0].id.clone()]);

@@ -22,7 +22,8 @@ pub enum Command {
         #[arg(long)] finding: Vec<String>,
         #[arg(long)] finding_file: Vec<PathBuf>,
     },
-    Evidence { task: Id, #[arg(long)] command: String, #[arg(long)] result: String },
+    #[command(group(clap::ArgGroup::new("outcome").required(true).args(["passed","failed"])))]
+    Evidence { task: Id, #[arg(long)] command: String, #[arg(long)] result: String, #[arg(long)] passed: bool, #[arg(long)] failed: bool },
     #[command(group(clap::ArgGroup::new("body").required(true).args(["text","file"])))]
     Note { task: Id, #[command(flatten)] body: Text },
     #[command(group(clap::ArgGroup::new("body").required(true).args(["text","file"])))]
@@ -124,8 +125,8 @@ impl Command {
                 if !ids.is_empty() { line += &format!("; findings {}",ids.join(" ")); }
                 Ok(line)
             }
-            Self::Evidence { task, command, result } => {
-                let id = post(&format!("/api/tasks/{task}/evidence"),json!({"command":command,"result":result}))?;
+            Self::Evidence { task, command, result, passed, failed: _ } => {
+                let id = post(&format!("/api/tasks/{task}/evidence"),json!({"command":command,"result":result,"outcome":if passed {"passed"} else {"failed"}}))?;
                 Ok(format!("task {task} evidence {}",string(&id)?))
             }
             Self::Note { task, body } => {
@@ -157,7 +158,7 @@ struct Detail {
 #[derive(Deserialize)]
 struct Model { harness: String, model: Option<String> }
 #[derive(Deserialize)]
-struct Evidence { id: String, by: String, command: String, result: String }
+struct Evidence { id: String, by: String, command: String, result: String, outcome: Option<String> }
 #[derive(Deserialize)]
 struct Finding {
     id: String, level: String, state: String, text: String,
@@ -226,6 +227,7 @@ impl Detail {
         }
         for e in self.evidence {
             out += &format!("\nEvidence: {} by {}",e.id,e.by);
+            if let Some(o) = e.outcome { out += &format!(" {o}"); }
             budget.body(&mut out,&e.command);
             budget.body(&mut out,&e.result);
         }

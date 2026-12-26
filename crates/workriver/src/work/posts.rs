@@ -111,7 +111,7 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Posts<B> for ChatPosts<'_, B> {
     fn assigned(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, agent: &AgentRef) -> Result<MessageId, Error> {
         let text = "Assigned to you.\nUse the task id above for T. Run `workriver task show T --full`, \
                     then `workriver task start T` if todo. Record each check you run with \
-                    `workriver task evidence T --command CHECK --result RESULT`. After the work, \
+                    `workriver task evidence T --command CHECK --result RESULT --passed` (or `--failed`). After the work, \
                     run `workriver task deliver T --file SUMMARY` (add `--reviewed SHA` for a review). See `workriver guide task`.";
         self.post(unit, by, Recipient::Agent(agent.id.clone()), Post { place: thread, agent: Some(agent), text, kind: RecordKind::Assigned, id: task.to_string() })
     }

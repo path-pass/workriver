@@ -117,7 +117,8 @@ said it, with the sender's role **taken from workriver's records, never from wha
 sender claims**. It gives the message's id and, for a notice, the record it is about.
 It gives the place (the channel and, if any, the thread's root) and the recipient a reply
 goes to ([agents-cli.md](agents-cli.md) 5.2). A blank line follows, then the text as it
-is, line breaks kept. Chat builds the form (section 4, `form`). The caller supplies
+is, line breaks kept. With a delivery, a line of workriver's own with its counts is under the
+head, above the blank line. Chat builds the form (`Message::form`, of the message section 4's `given` reads). The caller supplies
 the sender's role and the recipient's blind binding from the records. A blind reviewer
 gets only its task thread and its teamlead as a reply address. The manager chose this
 same head for the brief and an agent's message reads. A user gets no head field.
@@ -236,9 +237,10 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
     pub fn request_void(&self, tx: &mut B::Unit<'_>, scope: &Scope, message: MessageId) -> Result<()>;
     pub fn mark_read(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, upto: Pos) -> Result<()>;
 
-    /// For `delivery`, which acts as workriver: the one form a message is given in (3.2).
-    /// `role`: the sender's, from the records.
-    pub fn form(&self, read: &B::View<'_>, message: &MessageId, role: Option<Role>, blind: bool) -> Result<Option<String>>;
+    /// For `delivery`, which acts as workriver: the message, whose `form(role, blind, said)` is
+    /// the one it is given in (3.2). `role`: the sender's, from the records. `said`: a line of
+    /// workriver's own.
+    pub fn given(&self, read: &B::View<'_>, message: &MessageId) -> Result<Option<Message>>;
 
     // Reads. A long message comes with its beginning only; `full` fetches it.
     pub fn read(&self, read: &B::View<'_>, scope: &Scope, place: Place, before: Option<Cursor>,

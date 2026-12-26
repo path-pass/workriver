@@ -70,7 +70,7 @@ fn whole_path_dry() {
     lead(&["chat","post","--intent",&i,"--thread",root,"--to",&format!("agent:{a}"),"--text","Use CSV."]);
     assert!(worker(&thread).contains("Use CSV."));
     let first = commit(&tree,"report.csv","data\n","export");
-    worker(&["task","evidence",&task,"--command","git rev-parse HEAD","--result",&first]);
+    worker(&["task","evidence",&task,"--command","git rev-parse HEAD","--result",&first,"--passed"]);
     worker(&["task","deliver",&task,"--text","CSV exported"]);
     let delivered = task_row(&s,&user,&task);
     assert_eq!(delivered["state"],"delivered");

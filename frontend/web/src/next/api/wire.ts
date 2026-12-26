@@ -236,6 +236,12 @@ export type Commit = { hash: string, subject: string, author: string, date: stri
  */
 task: string | null, };
 
+/**
+ * The checks recorded when a task was delivered, by what came of them, and the delivery's
+ * findings, by level. What is recorded later changes none of it.
+ */
+export type Counted = { passed: number, failed: number, not_said: number, p1: number, p2: number, p3: number, };
+
 export type DecideIn = { decision: string, note?: string | null, };
 
 export type DelegateIn = { machine: string, lead?: ModelIn | null, brief?: string | null, };
@@ -293,14 +299,14 @@ under_review: boolean, revises: boolean, revised_in?: TaskId,
  */
 in_place_of?: TaskId, };
 
-export type Evidence = { id: EvidenceId, task: TaskId, by: string, command: string, result: string, };
+export type Evidence = { id: EvidenceId, task: TaskId, by: string, command: string, result: string, outcome: Outcome | null, };
 
 /**
  * On the wire, its text (wire.md 2 item 3).
  */
 export type EvidenceId = string;
 
-export type EvidenceIn = { command: string, result: string, };
+export type EvidenceIn = { command: string, result: string, outcome?: Outcome | null, };
 
 /**
  * What did not get through, on its `delivery_failed` card: its words, and the card of the
@@ -736,6 +742,11 @@ export type Opened = { stream: string, build: string, };
 export type Order = { id: string, kind: DeliveryKind, generation: number | null, turn: number | null, state: DeliveryState, reason: string | null, word: Word, };
 
 /**
+ * What came of a check, by the word of the agent that ran it.
+ */
+export type Outcome = "passed" | "failed";
+
+/**
  * What the output route answers: a page, or one row.
  */
 export type Output = OutputPage | OutputRow;
@@ -1078,7 +1089,11 @@ revises?: TaskId, cause: FindingId | null,
 /**
  * The finding that caused it, whole: in the task's own read, for a reader of its review.
  */
-cause_finding?: Finding, asked: Model | null, ran_model: string | null, delivery: string | null, result: GateResult | null, delivery_note: string | null, evidence: Array<Evidence>, findings: Array<Finding>, notes: Array<Note>, predecessor_dropped: boolean, 
+cause_finding?: Finding, asked: Model | null, ran_model: string | null, delivery: string | null, 
+/**
+ * What the delivery counted, as written with it; absent before it and for a blind worker.
+ */
+counted?: Counted, result: GateResult | null, delivery_note: string | null, evidence: Array<Evidence>, findings: Array<Finding>, notes: Array<Note>, predecessor_dropped: boolean, 
 /**
  * A gate's answers, each with its receipt, when they are its part (R24).
  */

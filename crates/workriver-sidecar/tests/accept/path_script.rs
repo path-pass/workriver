@@ -53,7 +53,7 @@ const TURNS: &[(&str, &[Step])] = &[
             (
                 "",
                 "",
-                "workriver task evidence {t} --command 'git rev-parse HEAD' --result {sha}",
+                "workriver task evidence {t} --command 'git rev-parse HEAD' --result {sha} --passed",
             ),
             ("", "", "workriver task deliver {t} --text 'Blue added'"),
         ],

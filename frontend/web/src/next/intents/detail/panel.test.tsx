@@ -385,7 +385,7 @@ describe('its output', () => {
 
   it('of a gate that waits: the form, and its checks under it; once answered, the answer with its files, and no form', async () => {
     const answers = [{ id: 'a1', task: ID(1), result: 'problem', text: `blank, see ${ID(2)}`, at: '2026-11-21T10:00:00Z', progress: 'confirmed', reason: null, word: 'took_effect', files: [{ id: 'f1', name: 'log.txt', mime: 'text/plain', size: 1024 }], said: null }] as unknown as TaskDetail['answers']
-    await draw(whole({ kind: 'gate', state: 'waiting', agent: null, evidence: [{ id: 'e1', task: ID(1), by: 'w', command: 'cargo test', result: '12 passed' }] }))
+    await draw(whole({ kind: 'gate', state: 'waiting', agent: null, evidence: [{ id: 'e1', task: ID(1), by: 'w', command: 'cargo test', result: '12 passed', outcome: 'passed' }] }))
     const form = output().querySelector('[data-gate-form]')!
     expect(form.compareDocumentPosition(output().querySelector('.check')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     await again(whole({ kind: 'gate', state: 'answered', agent: null, answers }, { [ID(2)]: { kind: 'task', name: 'i14#2', title: 'task 2', project: 'p', intent: 'i1', earlier: false } }))
@@ -437,10 +437,12 @@ describe('its output', () => {
     drawn()
   })
 
-  it.each(['implement', 'review', 'gate'] as const)('%s: has each check with its command and its result, saying neither passed nor failed', async kind => {
-    await draw(whole({ kind, evidence: [{ id: 'e1', task: ID(1), by: 'w', command: 'cargo test', result: '12 passed' }] }))
-    expect(output().querySelector('li')!.textContent).toBe('cargo test12 passed')
-    expect(output().querySelector('[data-result]')).toBeNull()
+  it.each(['implement', 'review', 'gate'] as const)('%s: has each check with its mark, its command and its result; no mark on one that was not said', async kind => {
+    const check = (id: string, outcome: 'passed' | 'failed' | null) => ({ id, task: ID(1), by: 'w', command: 'cargo test', result: 'as it said', outcome })
+    await draw(whole({ kind, evidence: [check('e1', 'passed'), check('e2', 'failed'), check('e3', null)] }))
+    const list = [...output().querySelectorAll('.check')]
+    expect(list.map(x => [x.getAttribute('data-result'), x.querySelector('.sr-only')?.textContent, x.querySelectorAll(':scope > .ic').length])).toEqual([['passed', 'Passed', 1], ['failed', 'Failed', 1], [null, undefined, 0]])
+    expect(list[2]!.textContent).toBe('cargo testas it said')
   })
 
   it('of a review: its findings, then its note, then its checks; what each led to, by the read', async () => {

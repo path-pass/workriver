@@ -32,7 +32,7 @@
 //! harness installed (T6a): their own stream keeps that order from moving the run's rows.
 //! The receipts (`receipts` below) are the third, after the to-dos; the inputs (`inputs.rs`)
 //! the fourth, after the receipts; the attachments (`attachments.rs`) the fifth, after the
-//! inputs.
+//! inputs; the checks that failed (`failed_checks` in `inputs.rs`) the sixth, after those.
 
 mod attachments;
 mod inputs;
@@ -369,6 +369,7 @@ fn generate(data: &Path, settings: crate::settings::Settings, p: Profile, seed: 
     g.receipts()?;
     g.inputs()?;
     g.attachments()?;
+    g.failed_checks()?;
     crate::store::seed::met(g.page().b, &g.p)?;
     let counted = crate::store::seed::count(g.page().b)?;
     Ok((g.p, g.launches, g.output_rows, counted, g.spent))
@@ -806,7 +807,7 @@ impl Gen {
             m("task start", mx.work().start_task(&w.c, &task))?;
             self.minutes(30);
             let mx = &self.machines[x];
-            m("evidence", mx.work().add_evidence(&w.c, &task, "cargo test --workspace", &format!("{} passed", self.r.u32(10..900))))?;
+            m("evidence", mx.work().add_evidence(&w.c, &task, "cargo test --workspace", &format!("{} passed", self.r.u32(10..900)), Some(work::Outcome::Passed)))?;
             let note = words::message(&mut self.r, 30);
             let _ = m("deliver", mx.work().deliver(&w.c, &task, &work::Delivery { note, findings: Vec::new(), reviewed_sha: None }))?;
             // Its review.

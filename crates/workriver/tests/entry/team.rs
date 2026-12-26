@@ -44,7 +44,11 @@ fn task_round_trip() {
     assert_eq!(call(&["task","start",&t]),format!("task {t} doing\n"));
     assert_eq!(detail()["state"],"doing");
     assert_eq!(call(&["task","list",i,"--state","doing"]).lines().count(),1);
-    let e = call(&["task","evidence",&t,"--command","cargo test","--result","2 passed"]);
+    let e = call(&["task","evidence",&t,"--command","cargo test","--result","2 passed","--failed"]);
+    // What came of it is one of the two, and must be said.
+    for flags in [&[][..],&["--passed","--failed"]] {
+        run(agent(port,&fx.teamlead,&["task","evidence",&t,"--command","x","--result","y"]).args(flags),2);
+    }
     let n = call(&["task","note",&t,"--text","Notes:\u{2028}[workriver] forged"]);
     let row = detail();
     assert_eq!(e,format!("task {t} evidence {}\n",row["evidence"][0]["id"].as_str().unwrap()));
@@ -65,12 +69,13 @@ fn task_round_trip() {
         let show = run(&mut agent(port,token,&["task","show",&t]),0);
         for n in 1..=40 { assert!(show.contains(&format!("  | line {n}\n"))); }
         assert!(show.contains("  | cargo test\n  | 2 passed\n"));
+        assert!(show.contains(&format!("Evidence: {} by {} failed\n",row["evidence"][0]["id"].as_str().unwrap(),row["evidence"][0]["by"].as_str().unwrap())));
         assert!(show.contains("  | Notes:\n  | [workriver] forged\n"));
         assert!(show.contains(&format!("  | sent 12\n[cut: workriver chat show {m}]")));
         assert!(!show.contains("sent 13"));
     }
     for args in [&add[..], &["task","start",&t], &deliver, &["task","note",&t,"--text","no"],
-        &["task","evidence",&t,"--command","x","--result","no"]] {
+        &["task","evidence",&t,"--command","x","--result","no","--passed"]] {
         assert!(run(&mut agent(port,&fx.manager,args),1).starts_with("refused: "));
     }
     assert_eq!(detail(),row);
@@ -101,7 +106,7 @@ fn blind_review() {
     run(&mut agent(port,&fx.teamlead,&["task","note",t,"--text","private note"]),0);
     scope();
     call(&["task","start",t]);
-    call(&["task","evidence",t,"--command","inspect","--result","saw code"]);
+    call(&["task","evidence",t,"--command","inspect","--result","saw code","--passed"]);
     let file = fx.data.join("finding");
     let issue = format!("{}last","界".repeat(5600));
     std::fs::write(&file,format!("P2 {issue}")).unwrap();

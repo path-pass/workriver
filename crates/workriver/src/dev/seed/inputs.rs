@@ -246,6 +246,24 @@ impl Gen {
         Ok(())
     }
 
+    /// The checks that failed, on their own stream, after the attachments: one on the first
+    /// implementation delivered in each live intent, run again by its teamlead. Every check the
+    /// kinds before made passed.
+    pub(super) fn failed_checks(&mut self) -> anyhow::Result<()> {
+        workriver_unit::seeded::kind("failed checks", || {
+            workriver_unit::seeded::set(UNIX_EPOCH + Duration::from_secs(BEGIN) + Duration::from_secs_f64(self.p.days as f64 * 86_400.0 * 0.995));
+            for l in self.live_intents()? {
+                let mx = &self.machines[l.x];
+                let tl = mx.caller(&agents::reference(&l.lead))?;
+                let tasks = mx.b.read(|v| m("tasks", crate::work::tasks(mx.b, v, &tl, &l.intent.id)))?;
+                if let Some(t) = tasks.iter().find(|t| t.task.kind == Kind::Implement && t.task.state == TaskState::Delivered) {
+                    m("a failed check", mx.work().add_evidence(&tl, &t.task.id, "cargo clippy --workspace", "1 warning, denied", Some(crate::work::Outcome::Failed)))?;
+                }
+            }
+            Ok(())
+        })
+    }
+
     /// A gate the teamlead of `l` adds after `after`, made to wait when nothing is before it.
     fn gate_waits(&self, l: &Live, after: Vec<TaskId>, tick: &mut impl FnMut() -> SystemTime) -> anyhow::Result<TaskId> {
         let mx = &self.machines[l.x];

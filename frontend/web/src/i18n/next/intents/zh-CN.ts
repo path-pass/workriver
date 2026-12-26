@@ -29,7 +29,7 @@ const zh: OneForm<typeof en> = {
   // On a node, beside the review's icon and what the narrow line also holds.
   reviewerShort: { 'security-review': '安全', 'code-review': '代码', 'architecture-review': '架构' },
   state: { todo: '接下来', running: '正在做', done: '已完成', waiting: '等你', dropped: '不再需要' },
-  evidence: { label: '跑过的检查', none: '没有跑过测试' },
+  evidence: { label: '跑过的检查', passed: '通过', failed: '失败', none: '没有跑过测试' },
   finding: {
     causes: '起因',
     details: '{{id}} 的详情',

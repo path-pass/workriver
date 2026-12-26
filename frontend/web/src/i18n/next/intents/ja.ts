@@ -29,7 +29,7 @@ const ja: OneForm<typeof en> = {
   // On a node, beside the review's icon and what the narrow line also holds.
   reviewerShort: { 'security-review': '安全', 'code-review': 'コード', 'architecture-review': '構造' },
   state: { todo: '次に実行', running: '進行中', done: '完了', waiting: 'あなた待ち', dropped: '不要' },
-  evidence: { label: '実行したチェック', none: 'テスト未実行' },
+  evidence: { label: '実行したチェック', passed: '成功', failed: '失敗', none: 'テスト未実行' },
   finding: {
     causes: '指摘',
     details: '{{id}} の詳細',

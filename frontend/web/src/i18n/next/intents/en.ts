@@ -30,7 +30,7 @@ const en = {
   // On a node, beside the review's icon and what the narrow line also holds.
   reviewerShort: { 'security-review': 'Sec.', 'code-review': 'Code', 'architecture-review': 'Arch.' },
   state: { todo: 'Up next', running: 'In progress', done: 'Done', waiting: 'Waiting for you', dropped: 'No longer needed' },
-  evidence: { label: 'Checks run', none: 'No tests run' },
+  evidence: { label: 'Checks run', passed: 'Passed', failed: 'Failed', none: 'No tests run' },
   finding: {
     causes: 'Findings',
     details: 'Details of {{id}}',

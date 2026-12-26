@@ -35,6 +35,14 @@
       "blind": false,
       "cause": null,
       "delivery": "01a25fe1-7bae-71fb-a3e4-8e07e72cc9a8",
+      "counted": {
+       "passed": 0,
+       "failed": 0,
+       "not_said": 0,
+       "p1": 0,
+       "p2": 0,
+       "p3": 0
+      },
       "delivery_note": "done",
       "evidence": [],
       "findings": [],
@@ -104,6 +112,14 @@
       "blind": false,
       "cause": null,
       "delivery": "01a25fe1-7bae-71fb-a3e4-8e07e72cc9a8",
+      "counted": {
+       "passed": 0,
+       "failed": 0,
+       "not_said": 0,
+       "p1": 0,
+       "p2": 0,
+       "p3": 0
+      },
       "delivery_note": "done",
       "evidence": [],
       "findings": [],
@@ -173,6 +189,14 @@
       "blind": false,
       "cause": null,
       "delivery": "01a25fe1-7bae-71fb-a3e4-8e07e72cc9a8",
+      "counted": {
+       "passed": 0,
+       "failed": 0,
+       "not_said": 0,
+       "p1": 0,
+       "p2": 0,
+       "p3": 0
+      },
       "delivery_note": "done",
       "evidence": [],
       "findings": [],
@@ -231,6 +255,14 @@
       "blind": false,
       "cause": null,
       "delivery": "01a25fe1-7bb4-712b-9c54-c862e3aa3acf",
+      "counted": {
+       "passed": 0,
+       "failed": 0,
+       "not_said": 0,
+       "p1": 1,
+       "p2": 0,
+       "p3": 0
+      },
       "delivery_note": "seen",
       "evidence": [],
       "findings": [
@@ -312,6 +344,14 @@
       "blind": false,
       "cause": null,
       "delivery": "01a25fe1-7bb4-712b-9c54-c862e3aa3acf",
+      "counted": {
+       "passed": 0,
+       "failed": 0,
+       "not_said": 0,
+       "p1": 1,
+       "p2": 0,
+       "p3": 0
+      },
       "delivery_note": "seen",
       "evidence": [],
       "findings": [
@@ -393,6 +433,14 @@
       "blind": false,
       "cause": null,
       "delivery": "01a25fe1-7bb4-712b-9c54-c862e3aa3acf",
+      "counted": {
+       "passed": 0,
+       "failed": 0,
+       "not_said": 0,
+       "p1": 1,
+       "p2": 0,
+       "p3": 0
+      },
       "delivery_note": "seen",
       "evidence": [],
       "findings": [

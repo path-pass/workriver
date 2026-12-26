@@ -332,6 +332,7 @@ line whose branch is `spike/…` is a spike. No column says either.
 | `cause?` | The finding that led to it |
 | `asked_harness?`, `asked_model?`, `ran_model?` | Copied from its agent at delivery: what it was started with, and what the harness reported it ran (empty when not reported) |
 | `delivery_message_id?` | Set by `task deliver` only |
+| `counted?` | What the delivery counted, written in its unit: the checks recorded by then (`passed`, `failed`, `not_said`) and its findings (`p1`, `p2`, `p3`), a JSON object. The teamlead's notice, given again or not, and the page's line of the delivery read it; what is recorded later changes none of it, and no id or clock says what came before. A task is delivered once |
 | `result?`, `answer_id?` | A gate: `done` / `problem`, and the answer that completed it |
 | `card_message_id?` | A gate: the message that shows it waiting to the user (its card, [page.md](page.md) 8.2), written in the unit that makes it wait. Chat's `message` is never read for it |
 
@@ -345,7 +346,8 @@ edited after (`task edit`); such an edit moves it, a limit accepted.
 **`task_dep`** — key: `task_id`, `after_id`.
 
 **`evidence`** — `task_id`, `agent_id` (who added it: a blind worker reads only its own),
-`command`, `result`, `commit?`. **`commit` is the head of the task's line when the task was
+`command`, `result`, `outcome?` (`passed` or `failed`, by the word of the agent that ran it; empty when
+its command line did not say: never made up, and nothing is concluded from it), `commit?`. **`commit` is the head of the task's line when the task was
 delivered** (the user's decision of 2026-12-06): written by `task deliver` on each piece
 of the task's evidence that has none; a piece added later gets the head as it is then;
 empty for a task with no line. It is recorded and shown, and nothing is concluded from it:

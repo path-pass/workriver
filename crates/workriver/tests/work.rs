@@ -550,6 +550,10 @@ fn a_blind_task_of_each_kind_has_a_worker_of_its_own_that_reaches_nothing_else()
             let seen = w.n.b.read(|v| work::tasks(w.n.b, v, &c, &t.intent)).unwrap();
             assert_eq!(seen.iter().map(|d| d.task.id.clone()).collect::<Vec<_>>(), [blind.clone()], "{kind:?} {when}");
             assert_eq!(task_of(&w, &c, &blind).unwrap().task.made_by, None, "{kind:?} {when}: names nobody");
+            // Its evidence is its own alone, so it is not told how much there is in all.
+            assert_eq!(task_of(&w, &c, &blind).unwrap().task.counted, None, "{kind:?} {when}");
+            let listed = w.n.b.read(|v| workriver::work::tasks(w.n.b, v, &c, &t.intent)).unwrap();
+            assert_eq!(listed[0].task.counted, None, "{kind:?} {when}");
             not_allowed(w.work().start_task(&c, &other));
             not_allowed(w.work().add_task(&c, &t.intent, &new_task(Kind::Research, "x")));
         };
@@ -672,13 +676,16 @@ fn t10_evidence_and_notes_on_a_task_not_dropped() {
     let (worker, wc) = w.worker(&t, &model("codex", None));
     let task = w.task(&t, Kind::Implement, None);
     // Before it is the worker's: not its task.
-    not_allowed(w.work().add_evidence(&wc, &task, "cargo test", "12 passed"));
+    not_allowed(w.work().add_evidence(&wc, &task, "cargo test", "12 passed", None));
     let _ = w.work().assign(&t.tl, &task, &worker.id).unwrap();
-    w.work().add_evidence(&wc, &task, "cargo test", "12 passed").unwrap();
-    w.work().add_evidence(&t.tl, &task, "cargo clippy", "clean").unwrap();
+    w.work().add_evidence(&wc, &task, "cargo test", "1 failed, 12 passed", Some(work::Outcome::Failed)).unwrap();
+    w.work().add_evidence(&t.tl, &task, "cargo clippy", "clean", Some(work::Outcome::Passed)).unwrap();
+    // A command line that does not say what came of it: nothing is made up.
+    w.work().add_evidence(&wc, &task, "cargo doc", "done", None).unwrap();
     w.work().add_note(&wc, &task, "the store needs a fix too").unwrap();
     let d = task_of(&w, &t.tl, &task).unwrap();
-    assert_eq!(d.evidence.iter().map(|e| (e.command.as_str(), &e.by)).collect::<Vec<_>>(), vec![("cargo test", &worker.id), ("cargo clippy", &t.lead.id)]);
+    assert_eq!(d.evidence.iter().map(|e| (e.command.as_str(), &e.by)).collect::<Vec<_>>(), vec![("cargo test", &worker.id), ("cargo clippy", &t.lead.id), ("cargo doc", &worker.id)]);
+    assert_eq!(d.evidence.iter().map(|e| e.outcome).collect::<Vec<_>>(), vec![Some(work::Outcome::Failed), Some(work::Outcome::Passed), None]);
     assert_eq!(d.notes.len(), 1);
     not_allowed(w.work().add_note(&w.user, &task, "x"));
     not_allowed(w.work().add_note(&w.mc, &task, "x"));
@@ -710,8 +717,8 @@ fn a_blind_review_reaches_its_own_task_and_thread_only() {
     not_allowed(task_of(&w, &rc, &implement));
     // What it wrote itself, whole; the teamlead's evidence on it, not.
     let _ = w.work().start_task(&rc, &blind).unwrap();
-    w.work().add_evidence(&rc, &blind, "read the diff", "two problems").unwrap();
-    w.work().add_evidence(&t.tl, &blind, "the teamlead's", "x").unwrap();
+    w.work().add_evidence(&rc, &blind, "read the diff", "two problems", None).unwrap();
+    w.work().add_evidence(&t.tl, &blind, "the teamlead's", "x", None).unwrap();
     let mine = task_of(&w, &rc, &blind).unwrap();
     assert_eq!(mine.evidence.iter().map(|e| e.command.as_str()).collect::<Vec<_>>(), vec!["read the diff"]);
     assert_eq!(mine.task.reviews.as_ref(), Some(&implement));
@@ -1327,9 +1334,9 @@ fn r7_an_intents_tasks_come_whole_with_all_their_children() {
     let t = w.team("one");
     let made: Vec<TaskId> = (0..5).map(|_| w.task(&t, Kind::Research, None)).collect();
     for n in 0..60 {
-        w.work().add_evidence(&t.tl, &made[0], &format!("check {n}"), "ok").unwrap();
+        w.work().add_evidence(&t.tl, &made[0], &format!("check {n}"), "ok", None).unwrap();
     }
-    w.work().add_evidence(&t.tl, &made[2], "another check", "ok").unwrap();
+    w.work().add_evidence(&t.tl, &made[2], "another check", "ok", None).unwrap();
     let listed = w.n.b.read(|v| work::tasks(w.n.b, v, &w.user, &t.intent)).unwrap();
     assert_eq!(listed.iter().map(|d| d.task.id.clone()).collect::<Vec<_>>(), made);
     let details: Vec<TaskDetail> = made.iter().map(|id| task_of(&w, &w.user, id).unwrap()).collect();
@@ -1382,9 +1389,9 @@ fn a_blind_reviewer_always_reaches_its_own_evidence() {
     let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "b") }).unwrap();
     let (_, rc) = w.blind_worker(&t, &blind, &model("codex", None));
     for n in 0..60 {
-        w.work().add_evidence(&t.tl, &blind, &format!("lead {n}"), "x").unwrap();
+        w.work().add_evidence(&t.tl, &blind, &format!("lead {n}"), "x", None).unwrap();
     }
-    w.work().add_evidence(&rc, &blind, "mine", "ok").unwrap();
+    w.work().add_evidence(&rc, &blind, "mine", "ok", None).unwrap();
     let d = task_of(&w, &rc, &blind).unwrap();
     assert_eq!(d.evidence.iter().map(|e| e.command.as_str()).collect::<Vec<_>>(), vec!["mine"]);
     // Notes are none for it.
@@ -2124,6 +2131,6 @@ fn the_list_says_which_delivered_work_has_no_check() {
     d.done(&design);
     let untested = || w.n.b.read(|v| work::tasks(w.n.b, v, &d.t.tl, &d.t.intent)).unwrap().into_iter().filter(|r| r.untested).map(|r| r.task.id).collect::<Vec<_>>();
     assert_eq!(untested(), [built.clone()], "not {design}, nor {open}");
-    w.work().add_evidence(&d.t.tl, &built, "cargo test", "12 passed").unwrap();
+    w.work().add_evidence(&d.t.tl, &built, "cargo test", "12 passed", None).unwrap();
     assert!(untested().is_empty());
 }

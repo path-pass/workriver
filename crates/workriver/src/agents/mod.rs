@@ -227,6 +227,14 @@ impl<B: AgentsStore + InputsStore + WorkStore> Things<B> for AgentThings<'_, B> 
         inputs::card_of(self.b, view, thing)
     }
 
+    fn said_with(&self, view: &B::View<'_>, message: &MessageId, record: &workriver_chat::RecordRef) -> Result<Option<String>, Fault> {
+        if work::RecordKind::of(&record.kind) != Some(work::RecordKind::Delivered) {
+            return Ok(None);
+        }
+        let task = TaskId::parse(&record.id).map_err(|_| Fault::new(FaultKind::Broken, format!("message {message} names no task")))?;
+        work::delivered_with(self.b, view, &task)
+    }
+
     fn place_for(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Place, Fault> {
         let a = self.b.agent(O, view, agent)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("agent {agent}, which a delivery names, is not there")))?;
         Ok(place_for(self.b, view, &a)?.0)

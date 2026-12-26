@@ -51,12 +51,13 @@ model and its text. This replaces `--note` and `--handoff-file` of
 | `task list INTENT [--state todo\|doing\|waiting\|answered\|delivered\|dropped]` | `GET /api/intents/{id}/tasks` | R7; R8 |
 | `task start TASK` | `POST /api/tasks/{id}/start` | T8 |
 | `task deliver TASK TEXT [--finding 'P1 …']… [--finding-file PATH]… [--reviewed SHA]` | `POST /api/tasks/{id}/deliver` | T9 |
-| `task evidence TASK --command C --result R` | `POST /api/tasks/{id}/evidence` | T10 |
+| `task evidence TASK --command C --result R --passed\|--failed` | `POST /api/tasks/{id}/evidence` | T10 |
 | `task note TASK TEXT` | `POST /api/tasks/{id}/notes` | T10 |
 
 - **`--to` is required**: `human`, `manager`, `teamlead`, `agent:ID`, or `nobody`. The
   argument parser refuses a post without it, so a post that prompts no one is never an
   accident (README 9.1 item 15 stays: `nobody` prompts no one).
+- `task evidence` needs one of `--passed` and `--failed`; the argument parser refuses it without.
 - A review requires `--reviewed` with the full commit id (40 or 64 lowercase hex
   digits). `tests` may name the commit they ran on with it; `task show` then says "Tests ran on
   commit", not "Reviewed commit". No other task takes it.
@@ -395,6 +396,14 @@ the head and the body.
   deliver it, including the commit for a review.
   The stored kind and the page's card stay as they were.
   In `about merge_result ID`, the id is the merge request's.
+- **With a delivery the teamlead is told what came of it**: one line of workriver's own under the
+  head, above the blank line, `[workriver] Evidence: 2 passed, 1 failed. Findings: P1 1, P3 2.` A
+  check whose outcome was not said is counted as `1 not said`; an implementation, a
+  review or tests delivered with no check is `No checks run.`, with its findings after it; a design
+  and research hand in a note, not checks, and with nothing to say there is no line. The counts
+  are written with the delivery (`task.counted`), so a message given again says the same. A note that
+  writes such a line is under the blank line, as all of an agent's text. Only the prompt has
+  it: the head in a brief and in `chat read` does not.
 - After the text, slice L6 adds the paths of the message's files. Nothing else is added.
 
 **Every system message is a fixed sentence with no text an agent wrote** (the user,

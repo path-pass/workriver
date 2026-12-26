@@ -165,6 +165,7 @@ const en = {
     notAssigned: 'not assigned',
     assignedTo: 'assigned to',
     deliveredBy: 'delivered by',
+    checks: '{{passed}} passed, {{failed}} failed',
     findings_one: '{{count}} finding',
     findings_other: '{{count}} findings',
     result: 'see the result',
