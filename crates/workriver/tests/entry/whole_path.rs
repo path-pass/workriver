@@ -111,7 +111,7 @@ fn whole_path_dry() {
     worker(&["task","start",&write]);
     let written = commit(&book,"manual","CSV starts with a heading.\n","manual");
     worker(&["task","deliver",&write,"--text","Documented CSV"]);
-    let gate = made(&lead(&["task","add",&i,"--kind","gate","--after",&write,
+    let gate = made(&lead(&["task","add",&i,"--kind","gate","--gate","test","--after",&write,
         "--title","Try it","--text","Check the report against the manual"]),"task ");
     task_until(&s,&user,&gate,"gate open",|t|t["state"]=="waiting");
     ok(post(s.port,&format!("/api/tasks/{gate}/answer"),&user,&json!({"result":"done"})));

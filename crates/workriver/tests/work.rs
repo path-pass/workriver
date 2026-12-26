@@ -235,7 +235,7 @@ fn x11_a_failed_launch_fails_the_team_and_w13_starts_it_again() {
     let worker = w.n.put_agent(Role::Worker, &w.project, Some(&id), &w.n.me, &model("codex", None));
     not_allowed(w.work().start_team_again(&w.n.caller_of(&worker), &id));
     assert_eq!(w.work().start_team_again(&w.mc, &id).unwrap(), 1);
-    assert_eq!(intent_of(&w, &id).start_by, Some(StartBy::Agent(w.manager.id.clone())));
+    assert_eq!(intent_of(&w, &id).start_by, Some(By::Agent(w.manager.id.clone())));
     // X1 acts on the raised try: the same teamlead, its next generation.
     w.pass();
     assert_eq!(w.n.teamleads(&id), vec![(lead, 2, Life::Starting)]);
@@ -415,8 +415,6 @@ fn t5_a_task_is_announced_and_its_thread_is_under_that_message() {
     assert_eq!(announced[1].text, "A task was created.");
     assert_eq!((&d.task.thread_root, announced[1].intent.as_ref(), announced[1].root.as_ref()), (&announced[1].id, Some(&t.intent), None));
     assert_eq!((d.task.no, d.task.state, d.after.clone()), (2, TaskState::Todo, vec![first.clone()]));
-    // Only a review is blind or reviews.
-    invalid(w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Implement, "x") }), "only a review");
     // A task of another intent cannot be named.
     let u = w.team("two");
     let theirs = w.task(&u, Kind::Implement, None);
@@ -428,6 +426,138 @@ fn t5_a_task_is_announced_and_its_thread_is_under_that_message() {
     }
     w.work().edit_task(&t.tl, &second, &TaskEdit { text: Some("look harder".into()), ..TaskEdit::default() }).unwrap();
     assert_eq!(task_of(&w, &w.user, &second).unwrap().task.text, "look harder");
+}
+
+/// The kinds of task and their sub-kinds, as the present version has them (its `prepare_task`
+/// and `shape`): a review with no reviewer is a code review, a gate says its kind, the others
+/// have none; what may be done blind; only a review reviews.
+#[test]
+fn t5_a_task_is_of_a_kind_and_a_review_and_a_gate_of_a_kind_of_their_own() {
+    let w = World::new();
+    let t = w.team("one");
+    let add = |kind, subkind: Option<&str>, blind| w.work().add_task(&t.tl, &t.intent, &NewTask { subkind: subkind.map(str::to_string), blind, ..new_task(kind, "x") });
+    let stored = |id: &TaskId| {
+        let d = task_of(&w, &w.user, id).unwrap().task;
+        (d.kind, d.subkind)
+    };
+    for (kind, given, kept) in [
+        (Kind::Implement, None, None),
+        (Kind::Design, None, None),
+        (Kind::Research, None, None),
+        (Kind::Tests, None, None),
+        (Kind::Review, None, Some("code-review")),
+        (Kind::Review, Some("code-review"), Some("code-review")),
+        (Kind::Review, Some("security-review"), Some("security-review")),
+        (Kind::Review, Some("architecture-review"), Some("architecture-review")),
+        (Kind::Gate, Some("deploy"), Some("deploy")),
+        (Kind::Gate, Some("test"), Some("test")),
+        (Kind::Gate, Some("decide"), Some("decide")),
+    ] {
+        assert_eq!(stored(&add(kind, given, false).unwrap()), (kind, kept.map(str::to_string)));
+    }
+    invalid(add(Kind::Gate, None, false), "a gate needs its kind: deploy, test or decide");
+    invalid(add(Kind::Gate, Some("code-review"), false), "a gate's kind is deploy, test or decide, not \"code-review\"");
+    invalid(add(Kind::Review, Some("decide"), false), "a review's kind is code-review, security-review or architecture-review, not \"decide\"");
+    for kind in [Kind::Implement, Kind::Design, Kind::Research, Kind::Tests] {
+        invalid(add(kind, Some("test"), false), "only a review or a gate has a kind of its own");
+    }
+    for kind in [Kind::Review, Kind::Tests, Kind::Research, Kind::Design] {
+        let id = add(kind, None, true).unwrap();
+        assert!(task_of(&w, &w.user, &id).unwrap().task.blind, "{kind:?}");
+    }
+    for (kind, subkind) in [(Kind::Implement, None), (Kind::Gate, Some("test"))] {
+        invalid(add(kind, subkind, true), "blind is for looking at work without being told about it: a review, tests, research or design task");
+    }
+    let of = w.task(&t, Kind::Implement, None);
+    invalid(w.work().add_task(&t.tl, &t.intent, &NewTask { reviews: Some(of), ..new_task(Kind::Tests, "x") }), "only a review reviews a task");
+}
+
+/// Who made a task, when it was made, started and delivered: written by those operations and
+/// by no later one.
+#[test]
+fn a_task_says_who_made_it_and_when_it_was_started_and_delivered() {
+    let w = World::new();
+    let t = w.team("one");
+    let task = w.task(&t, Kind::Implement, None);
+    let at = || {
+        let d = task_of(&w, &w.user, &task).unwrap().task;
+        (d.made_by, d.times.made, d.times.started, d.times.delivered)
+    };
+    let (by, made, started, delivered) = at();
+    assert_eq!((by, started, delivered), (Some(By::Agent(t.lead.id.clone())), None, None));
+    w.work().start_task(&t.tl, &task).unwrap();
+    let (_, _, started, delivered) = at();
+    assert!(started.as_ref() >= Some(&made) && delivered.is_none(), "{made} {started:?}");
+    w.work().deliver(&t.tl, &task, &note("done")).unwrap();
+    let after = at();
+    assert!(after.2 == started && after.3 >= started, "{after:?}");
+    // A later write of the row changes none of them.
+    w.work().edit_task(&t.tl, &task, &TaskEdit { title: Some("another".into()), ..TaskEdit::default() }).unwrap();
+    assert_eq!(at(), after);
+    // One dropped before it was started has neither.
+    let dropped = w.task(&t, Kind::Implement, None);
+    w.work().drop_task(&t.tl, &dropped).unwrap();
+    let d = task_of(&w, &w.user, &dropped).unwrap().task;
+    assert_eq!((d.times.started, d.times.delivered), (None, None));
+}
+
+/// Tests report what they found as a review does, and may name the commit they ran on; a
+/// design and research have neither.
+#[test]
+fn t9_tests_deliver_findings_and_need_no_commit_and_a_design_has_neither() {
+    let w = World::new();
+    let t = w.team("one");
+    let found = || Delivery { findings: vec![NewFinding { level: Level::P2, text: "it fails twice".into() }], ..note("ran them") };
+    let started = |kind| {
+        let id = w.task(&t, kind, None);
+        w.work().start_task(&t.tl, &id).unwrap();
+        id
+    };
+    let tests = started(Kind::Tests);
+    invalid(w.work().deliver(&t.tl, &tests, &Delivery { reviewed_sha: Some("HEAD".into()), ..found() }), "the commit the tests ran on must be a full id");
+    let ids = w.work().deliver(&t.tl, &tests, &found()).unwrap();
+    // Decided and followed by its fix, as a review's.
+    w.work().decide(&t.tl, &ids[0], FindingState::Accepted, None).unwrap();
+    w.work().add_task(&t.tl, &t.intent, &NewTask { cause: Some(ids[0].clone()), ..new_task(Kind::Implement, "fix") }).unwrap();
+    for kind in [Kind::Implement, Kind::Design, Kind::Research] {
+        let id = started(kind);
+        invalid(w.work().deliver(&t.tl, &id, &found()), "findings belong to a review or tests task; record a review task and deliver them there");
+        invalid(w.work().deliver(&t.tl, &id, &Delivery { reviewed_sha: Some(sha("a")), ..note("done") }), "only a review or tests task names a commit");
+        invalid(w.work().deliver(&t.tl, &id, &note(" ")), "delivery note is empty");
+        w.work().deliver(&t.tl, &id, &note("done")).unwrap();
+    }
+}
+
+/// A worker made for blind tests, design or research has a blind reviewer's bounds (R8), for
+/// its whole life.
+#[test]
+fn a_blind_task_of_each_kind_has_a_worker_of_its_own_that_reaches_nothing_else() {
+    for kind in [Kind::Review, Kind::Tests, Kind::Design, Kind::Research] {
+        let w = World::new();
+        let t = w.team("one");
+        w.installed(&["claude"]);
+        let other = w.task(&t, Kind::Implement, None);
+        let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, after: vec![other.clone()], ..new_task(kind, "blind") }).unwrap();
+        let (worker, _) = w.worker(&t, &model("codex", None));
+        invalid(w.work().assign(&t.tl, &blind, &worker.id), "only to a worker made for it");
+        invalid(w.work().start_task(&t.tl, &blind), "never takes a blind task");
+        let new = NewWorker { name: "alone".into(), harness: "claude".into(), model: None, dir: None };
+        let made = w.work().assign_new(&t.tl, &blind, &new).unwrap();
+        let c = w.n.caller_of(&w.n.stand_agent(&made));
+        let bounds = |when: &str| {
+            assert_eq!(w.n.bind(&c).unwrap(), workriver::access::Who::BlindWorker, "{kind:?} {when}");
+            not_allowed(task_of(&w, &c, &other));
+            let seen = w.n.b.read(|v| work::tasks(w.n.b, v, &c, &t.intent)).unwrap();
+            assert_eq!(seen.iter().map(|d| d.task.id.clone()).collect::<Vec<_>>(), [blind.clone()], "{kind:?} {when}");
+            assert_eq!(task_of(&w, &c, &blind).unwrap().task.made_by, None, "{kind:?} {when}: names nobody");
+            not_allowed(w.work().start_task(&c, &other));
+            not_allowed(w.work().add_task(&c, &t.intent, &new_task(Kind::Research, "x")));
+        };
+        bounds("before");
+        w.work().start_task(&c, &blind).unwrap();
+        w.work().deliver(&c, &blind, &Delivery { reviewed_sha: (kind == Kind::Review).then(|| sha("a")), ..note("done") }).unwrap();
+        bounds("after");
+    }
 }
 
 #[test]
@@ -444,7 +574,7 @@ fn t6_to_t9_a_task_is_assigned_started_and_delivered_with_a_note() {
     // No note: refused. Findings are a review's.
     invalid(w.work().deliver(&wc, &task, &note(" ")), "delivery note is empty");
     let with_findings = Delivery { findings: vec![NewFinding { level: Level::P2, text: "x".into() }], ..note("done") };
-    invalid(w.work().deliver(&wc, &task, &with_findings), "only a review");
+    invalid(w.work().deliver(&wc, &task, &with_findings), "findings belong to a review or tests task");
     w.n.set_runs_model(&worker.id, Some("gpt-5-2026"));
     let _ = w.work().deliver(&wc, &task, &note("done, 12 passed")).unwrap();
     let d = task_of(&w, &w.user, &task).unwrap();
@@ -637,8 +767,8 @@ fn t6a_makes_a_blind_reviews_worker_and_gives_it_the_review_in_one_unit() {
     }
     // Only a blind review, never another task: an ordinary review, an implement task.
     let open = w.work().add_task(&t.tl, &t.intent, &NewTask { reviews: Some(implement.clone()), ..new_task(Kind::Review, "open review") }).unwrap();
-    invalid(w.work().assign_new(&t.tl, &open, &new), "not a blind review waiting for its worker");
-    invalid(w.work().assign_new(&t.tl, &w.task(&t, Kind::Implement, None), &new), "not a blind review waiting for its worker");
+    invalid(w.work().assign_new(&t.tl, &open, &new), "not a blind task waiting for its worker");
+    invalid(w.work().assign_new(&t.tl, &w.task(&t, Kind::Implement, None), &new), "not a blind task waiting for its worker");
     // A harness not installed here: refused with the list of what is; no agent row, the
     // review unassigned (one unit).
     let before = w.n.b.read(|v| workriver::agents::facts_of(w.n.b, v, &t.intent)).unwrap().len();
@@ -666,7 +796,7 @@ fn t6a_makes_a_blind_reviews_worker_and_gives_it_the_review_in_one_unit() {
     assert_eq!(w.n.bind(&rc).unwrap(), workriver::access::Who::BlindWorker);
     // Once assigned the review keeps that worker, even closed.
     w.n.set_life(&made, "closed", false);
-    invalid(w.work().assign_new(&t.tl, &blind, &NewWorker { name: "again".into(), ..new.clone() }), "not a blind review waiting for its worker");
+    invalid(w.work().assign_new(&t.tl, &blind, &NewWorker { name: "again".into(), ..new.clone() }), "not a blind task waiting for its worker");
 }
 
 /// data.md 2 (services.md 11.3 step 1): the stand's claims of a teamlead (X1) and of a blind
@@ -925,7 +1055,7 @@ fn work_answers_the_facts_others_ask_of_it() {
             assert_eq!(work::team_of(w.n.b, v, &t.intent)?, Some((w.project.clone(), w.n.me.clone())));
             assert_eq!(work::team_of(w.n.b, v, &draft)?, None, "a draft has no team");
             assert_eq!(work::team_of(w.n.b, v, &IntentId::new())?, None, "an id that names no intent has no team");
-            let gone = work::blind_review(w.n.b, v, &workriver::ids::TaskId::new());
+            let gone = work::blind_task(w.n.b, v, &workriver::ids::TaskId::new());
             assert!(matches!(gone, Err(ref f) if f.kind == workriver_unit::FaultKind::Broken), "a blind review an agent's row names is there: {gone:?}");
             Ok::<_, workriver_unit::Fault>(())
         })
@@ -1101,7 +1231,7 @@ fn a_blind_review_is_never_the_teamleads() {
     let t = w.team("one");
     let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "b") }).unwrap();
     invalid(w.work().assign(&t.tl, &blind, &t.lead.id), "only to a worker made for it");
-    invalid(w.work().start_task(&t.tl, &blind), "never takes a blind review");
+    invalid(w.work().start_task(&t.tl, &blind), "never takes a blind task");
     let d = task_of(&w, &t.tl, &blind).unwrap();
     assert_eq!((d.task.state, d.task.agent), (TaskState::Todo, None));
     // The teamlead's next call still binds as the teamlead.

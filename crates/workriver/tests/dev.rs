@@ -884,6 +884,8 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     ("task", "card_message_id"),
     // A merge request's project, its intent's, read without the intent (data.md 6).
     ("merge_request", "project_id"),
+    // What a task's kind says more, who made it, when it was started and delivered (data.md, `task`).
+    ("task", "subkind"), ("task", "made_by"), ("task", "started_at"), ("task", "delivered_at"),
 ];
 const LATER_ROWS: &[(&str, &str)] = &[
     // A started to-do's draft, its record card and the card's place in the order.
@@ -938,7 +940,8 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
             .collect();
         let filter: Vec<&str> = LATER_ROWS.iter().filter(|(x, _)| *x == t).map(|(_, f)| *f).collect();
         let filter = if filter.is_empty() { String::new() } else { format!(" WHERE {}", filter.join(" AND ")) };
-        let list = cols.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ");
+        // An odd task was research; since the kinds came it is a design or tests in turn.
+        let list = cols.iter().map(|n| if t == "task" && n == "kind" { "CASE WHEN kind IN ('design','tests') THEN 'research' ELSE kind END".to_string() } else { format!("\"{n}\"") }).collect::<Vec<_>>().join(", ");
         let mut st = c.prepare(&format!("SELECT {list} FROM \"{t}\"{filter}")).unwrap();
         let mut rows: Vec<Vec<u8>> = st
             .query_map([], |r| {

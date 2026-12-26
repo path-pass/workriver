@@ -1596,12 +1596,15 @@ fn an_intents_task_list_carries_its_rows_and_none_of_the_details_keys() {
         let items = listed["items"].as_array().unwrap();
         assert!(!items.is_empty(), "{who}");
         for item in items {
-            assert_eq!(keys(item), row, "{who}");
+            // A review's or a gate's own kind is in its row; the others have no such key.
+            let mut here = row.clone();
+            if item["kind"] == "review" || item["kind"] == "gate" { here.insert("subkind".into()); }
+            assert_eq!(keys(item), here, "{who}");
             let detail = ok(get(s.port, &format!("/api/tasks/{}", item["id"].as_str().unwrap()), token));
-            let its_own: BTreeSet<String> = keys(&detail["task"]).difference(&row).cloned().collect();
+            let its_own: BTreeSet<String> = keys(&detail["task"]).difference(&here).cloned().collect();
             assert!(its_own.contains("text") && its_own.contains("findings") && its_own.contains("delivery_note"), "{who}: {its_own:?}");
             assert!(keys(item).is_disjoint(&its_own), "{who}");
-            for k in &row {
+            for k in &here {
                 assert_eq!(item[k], detail["task"][k], "{who}: {k}");
             }
         }
@@ -2845,8 +2848,8 @@ fn t2_to_t7_a_teamleads_lines_and_tasks_through_http() {
     assert_eq!(a["task"]["agent"], json!(made), "{a}");
     let row = agent_row(&s, &user, &made);
     assert_eq!((row["role"].clone(), row["blind"].clone(), row["name"].clone(), row["started_by"].clone()), (json!("worker"), json!(review), json!("reviewer-two"), json!({"kind": "agent", "agent": fx.team.lead.id.as_str()})));
-    refused_in_state(post(s.port, &path, tl, &json!({"name": "reviewer-three", "harness": "claude"})), "not a blind review waiting for its worker");
-    refused_in_state(post(s.port, &format!("/api/tasks/{t1}/assign-new"), tl, &json!({"name": "reviewer-four", "harness": "claude"})), "not a blind review waiting for its worker");
+    refused_in_state(post(s.port, &path, tl, &json!({"name": "reviewer-three", "harness": "claude"})), "not a blind task waiting for its worker");
+    refused_in_state(post(s.port, &format!("/api/tasks/{t1}/assign-new"), tl, &json!({"name": "reviewer-four", "harness": "claude"})), "not a blind task waiting for its worker");
     // T7 task drop.
     let path = format!("/api/tasks/{t1}/drop");
     refused_but(&fx, &s, &user, &path, &json!({}), &lead, "T7");

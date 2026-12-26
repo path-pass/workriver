@@ -30,7 +30,8 @@ pub fn new_intent(title: &str) -> NewIntent {
 }
 
 pub fn new_task(kind: Kind, title: &str) -> NewTask {
-    NewTask { kind, title: title.into(), text: format!("do {title}"), line: None, blind: false, after: Vec::new(), reviews: None, cause: None }
+    let subkind = (kind == Kind::Gate).then(|| "test".to_string());
+    NewTask { kind, subkind, title: title.into(), text: format!("do {title}"), line: None, blind: false, after: Vec::new(), reviews: None, cause: None }
 }
 
 pub fn note(text: &str) -> Delivery {

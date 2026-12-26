@@ -117,7 +117,7 @@ pub struct Agent {
     /// a failed launch waits for a newer `project start-again` (runtime.md 7). DEVIATION:
     /// data.md 6.2 has no column for "its row keeps the project's start try for that launch".
     pub launch_try: Option<i64>,
-    /// The blind review its row was made for (T6a): written when the row is made, never
+    /// The blind task its row was made for (T6a): written when the row is made, never
     /// changed.
     pub blind: Option<TaskId>,
     /// The latest turn of the present generation whose end the row recorded (S6, or S2's

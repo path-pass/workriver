@@ -160,7 +160,7 @@ fn x9_a_blind_reviewer_s_card_is_in_its_review_s_thread_before_its_task_starts()
     let id = w.n.ask_offer(&c.blind.id, c.blind.generation, 1, Offer::Options(vec![Choice { id: "accept".into(), label: None }]));
     let card = read(w, &w.user, &id).unwrap().approval.card;
     let review = w.n.b.read(|v| workriver::agents::agent(w.n.b, v, &c.blind.id)).unwrap().unwrap().blind.unwrap();
-    let task = w.n.b.read(|v| workriver::work::blind_review(w.n.b, v, &review)).unwrap();
+    let task = w.n.b.read(|v| workriver::work::blind_task(w.n.b, v, &review)).unwrap();
     let m = w
         .n
         .b

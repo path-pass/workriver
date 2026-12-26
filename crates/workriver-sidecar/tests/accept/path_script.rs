@@ -95,7 +95,7 @@ const TURNS: &[(&str, &[Step])] = &[
             (
                 "",
                 "",
-                "workriver task add {i} --kind gate --after {review} --title Verify --text Check-blue",
+                "workriver task add {i} --kind gate --gate test --after {review} --title Verify --text Check-blue",
             ),
         ],
     ),

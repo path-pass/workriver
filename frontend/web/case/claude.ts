@@ -114,7 +114,7 @@ const teamlead: Rules = ({ head, text, brief }) => {
     run(`${GIT} -C ${base} worktree add ${tree} -b ${branch} main`)
     const line = read(run(`workriver line add ${intent} --title '${story.title}' --repository ${repository} --branch ${branch} --base main --worktree ${tree}`), /^line (\S+) open/)
     const task = read(run(`workriver task add ${intent} --kind implement --title '${story.task}' --line ${line} --text '${story.text}'`), /^task (\S+)/)
-    run(`workriver task add ${intent} --kind gate --title '${story.gate}' --line ${line} --after ${task} --text '${story.look}'`)
+    run(`workriver task add ${intent} --kind gate --gate test --title '${story.gate}' --line ${line} --after ${task} --text '${story.look}'`)
     const worker = read(run(`workriver agent start ${intent} w-impl --harness claude --dir ${tree}`), /^agent (\S+)/)
     run(`workriver task assign ${task} ${worker}`)
     return 'L1'

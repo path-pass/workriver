@@ -15,7 +15,7 @@ interface Whole {
 async function waits(d: Daemon) {
   const { project, intent } = await idleTeamlead(d)
   await workersStopped(d, { project, id: intent })
-  const body = JSON.stringify({ kind: 'gate', title: 'try it out', text: 'Run this:\n\n```\nnpm start\n```' })
+  const body = JSON.stringify({ kind: 'gate', subkind: 'test', title: 'try it out', text: 'Run this:\n\n```\nnpm start\n```' })
   expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST /api/intents/${intent}/tasks ${body}` })).status).toBe(200)
   const made = async () => (await d.api.get<{ items: { id: string; title: string; state: string }[] }>(`/api/intents/${intent}/tasks`)).items.find(t => t.title === 'try it out')
   await expect.poll(async () => (await made())?.state).toBe('waiting')

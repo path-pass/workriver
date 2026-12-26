@@ -114,7 +114,7 @@ and delegated intents. This R4 read gives no counts from the user's sidebar.
 | `line add INTENT --title T [--repository R --branch B --base BASE] [--worktree W]`, `line edit LINE [--title T] [--branch B] [--base BASE] [--worktree W]` | `POST /api/intents/{id}/lines`, `/api/lines/{id}/edit` | T2 |
 | `line close LINE TEXT` (the handoff), `line drop LINE` | `POST /api/lines/{id}/close`, `/drop` | T3 |
 | `line reopen LINE` | `POST /api/lines/{id}/reopen` | T4 |
-| `task add INTENT --kind implement\|review\|research\|gate --title T TEXT [--line L] [--after TASK]… [--reviews TASK] [--blind] [--cause FINDING]`, `task edit TASK [--title T] [TEXT]` | `POST /api/intents/{id}/tasks`, `/api/tasks/{id}/edit` | T5 |
+| `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide] --title T TEXT [--line L] [--after TASK]… [--reviews TASK] [--blind] [--cause FINDING]`, `task edit TASK [--title T] [TEXT]` | `POST /api/intents/{id}/tasks`, `/api/tasks/{id}/edit` | T5 |
 | `task assign TASK AGENT` | `POST /api/tasks/{id}/assign` | T6 |
 | `task assign TASK --new NAME --harness H [--model M] [--dir D]` | `POST /api/tasks/{id}/assign-new` | T6a |
 | `task drop TASK` | `POST /api/tasks/{id}/drop` | T7 |
@@ -531,7 +531,7 @@ Your notes (last 5): task ID
 | Manager | Who, the project's model settings, its repositories (id, source, machine), each intent under way (id, state as the page shows it, machine, cut off or not), those intents' merge requests with results, open to-dos, waiting gates and pending approvals, machines with harnesses and quota, waiting for you, the project channel's last 10 |
 | Teamlead | The skeleton above |
 | Worker | Who; its tasks `todo` and `doing`, each with its text; the delivery notes of the tasks each comes after; the last 10 messages across their threads; waiting for you |
-| Blind worker | Who, with `You are a blind reviewer: you see this task and its thread only.`; its task's text; its thread; nothing else, before its delivery and after (R18) |
+| Blind worker | Who, with `You are a blind worker: you see this task and its thread only.`; its task's text; its thread; nothing else, before its delivery and after (R18) |
 
 ## 7. The guides in the binary
 

@@ -186,6 +186,10 @@ pub struct TaskRow {
     pub no: i64,
     pub line: Option<LineId>,
     pub kind: Kind,
+    /// A review's or a gate's own kind.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub subkind: Option<String>,
     pub title: String,
     pub state: TaskState,
     pub agent: Option<String>,
@@ -202,6 +206,7 @@ impl TaskRow {
             no: t.no,
             line: t.line.clone(),
             kind: t.kind,
+            subkind: t.subkind.clone(),
             title: t.title.clone(),
             state: t.state,
             agent: t.agent.as_ref().map(ToString::to_string),
@@ -226,6 +231,18 @@ pub struct TaskDetail {
     pub row: TaskRow,
     pub text: String,
     pub thread_root: String,
+    /// Who made it, `user` or an agent's id; absent for a blind worker.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub made_by: Option<String>,
+    pub made_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub started_at: Option<String>,
+    /// When it was first delivered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub delivered_at: Option<String>,
     pub reviews: Option<TaskId>,
     pub reviewed_sha: Option<String>,
     pub cause: Option<FindingId>,
@@ -259,6 +276,13 @@ impl From<&work::TaskDetail> for TaskDetail {
             row: TaskRow::of(t, &d.after),
             text: t.text.clone(),
             thread_root: t.thread_root.to_string(),
+            made_by: t.made_by.as_ref().map(|b| match b {
+                work::By::Human => "user".into(),
+                work::By::Agent(a) => a.to_string(),
+            }),
+            made_at: t.times.made.clone(),
+            started_at: t.times.started.clone(),
+            delivered_at: t.times.delivered.clone(),
             reviews: t.reviews.clone(),
             reviewed_sha: t.reviewed_sha.clone(),
             cause: t.cause.clone(),

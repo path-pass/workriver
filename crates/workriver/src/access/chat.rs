@@ -57,7 +57,7 @@ pub(super) fn places(p: &Principal<'_>) -> Result<(wc::Who, Places), Error> {
     }
 }
 
-/// The rule of an agent's row and the undelivered blind review it holds, if one.
+/// The rule of an agent's row and the undelivered blind task it holds, if one.
 fn rule(agent: &AgentRef, blind: Option<&BlindTask>) -> Result<(wc::Who, Places), Error> {
     consistent(agent, blind)?;
     let who = wc::Who::Agent { id: agent.id.clone(), role: agent.role };
@@ -84,7 +84,7 @@ pub fn scope(p: &Principal<'_>) -> Result<Scope, Error> {
 }
 
 /// The scope of an agent that is not the caller (chat.md 5): from its row and the
-/// undelivered blind review it holds, read by the caller from `agents` and `work` in the
+/// undelivered blind task it holds, read by the caller from `agents` and `work` in the
 /// same view or unit. No principal is made for it: a principal comes only from a
 /// credential.
 pub fn scope_of(agent: &AgentRef, blind: Option<&BlindTask>) -> Result<Scope, Error> {

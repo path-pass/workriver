@@ -370,7 +370,11 @@ export type GateIn = { "result": "done", text?: string | null, } | { "result": "
  * A gate that waits for the user: its task, the intent and project it is of, its line,
  * since when, and its card's message.
  */
-export type GateNeed = { task: TaskId, name: string, title: string, intent: string, project: string, line: Line | null, since: string, card: string, };
+export type GateNeed = { task: TaskId, name: string, 
+/**
+ * The gate's own kind.
+ */
+subkind?: string, title: string, intent: string, project: string, line: Line | null, since: string, card: string, };
 
 /**
  * Whether the service accepted an input it was given: `confirmed`, or `not_accepted` with why.
@@ -1029,7 +1033,15 @@ export type TakeBack = "offered" | "asked" | "too_late";
  * A task whole (R7; R8 for a blind worker: what `work` left of it is what is here): its row
  * and what it holds.
  */
-export type TaskDetail = { text: string, thread_root: string, reviews: TaskId | null, reviewed_sha: string | null, cause: FindingId | null, 
+export type TaskDetail = { text: string, thread_root: string, 
+/**
+ * Who made it, `user` or an agent's id; absent for a blind worker.
+ */
+made_by?: string, made_at: string, started_at?: string, 
+/**
+ * When it was first delivered.
+ */
+delivered_at?: string, reviews: TaskId | null, reviewed_sha: string | null, cause: FindingId | null, 
 /**
  * The finding that caused it, whole: in the task's own read, for a reader of its review.
  */
@@ -1037,7 +1049,11 @@ cause_finding?: Finding, asked: Model | null, ran_model: string | null, delivery
 /**
  * A gate's answers, each with its receipt, when they are its part (R24).
  */
-answers?: Array<GateAnswer>, delivery_long?: boolean, id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, title: string, state: TaskState, agent: string | null, blind: boolean, 
+answers?: Array<GateAnswer>, delivery_long?: boolean, id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, 
+/**
+ * A review's or a gate's own kind.
+ */
+subkind?: string, title: string, state: TaskState, agent: string | null, blind: boolean, 
 /**
  * The tasks it comes after.
  */
@@ -1050,9 +1066,13 @@ export type TaskEditIn = { title?: string | null, text?: string | null, };
  */
 export type TaskId = string;
 
-export type TaskIn = { kind: string, title: string, text: string, line?: string | null, blind?: boolean, after?: Array<string>, reviews?: string | null, cause?: string | null, };
+export type TaskIn = { kind: string, 
+/**
+ * A gate's or a review's own kind.
+ */
+subkind?: string | null, title: string, text: string, line?: string | null, blind?: boolean, after?: Array<string>, reviews?: string | null, cause?: string | null, };
 
-export type TaskKind = "implement" | "review" | "gate" | "research";
+export type TaskKind = "implement" | "review" | "tests" | "gate" | "design" | "research";
 
 /**
  * A task named by its id and its name.
@@ -1076,7 +1096,11 @@ export type TaskOne = { task: TaskDetail, names?: Names, };
  * flow, the agents view, a thread's head and `@` completion read of it. Everything else is
  * the detail's ([`TaskDetail`], `GET /api/tasks/{id}`).
  */
-export type TaskRow = { id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, title: string, state: TaskState, agent: string | null, blind: boolean, 
+export type TaskRow = { id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, 
+/**
+ * A review's or a gate's own kind.
+ */
+subkind?: string, title: string, state: TaskState, agent: string | null, blind: boolean, 
 /**
  * The tasks it comes after.
  */

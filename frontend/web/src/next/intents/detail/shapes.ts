@@ -35,7 +35,7 @@ function traceOf(t: TaskDetail, agents: Around['agents']): Trace | undefined {
 
 const ofRow = (t: TaskRow, a: Around): Task => ({
   id: t.id,
-  kind: t.kind === 'research' ? 'implement' : t.kind,
+  kind: t.kind === 'research' || t.kind === 'design' ? 'implement' : t.kind === 'tests' ? 'review' : t.kind,
   research: t.kind === 'research' || undefined,
   state: STATE[t.state],
   name: taskName(a.intentNo, t),

@@ -625,7 +625,7 @@ for (const [width, height] of [[1440, 900], [1440, 640], [970, 900]] as const)
     await workersStopped(d, { project, id: intent })
     const lead = async (path: string, body: object) => expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST ${path} ${JSON.stringify(body)}` })).status).toBe(200)
     const made = async () => (await d.api.get<{ items: { id: string; title: string }[] }>(`/api/intents/${intent}/tasks`)).items.find(t => t.title === 'try it out')
-    await lead(`/api/intents/${intent}/tasks`, { kind: 'gate', title: 'try it out', text: 'Open the page and press save.' })
+    await lead(`/api/intents/${intent}/tasks`, { kind: 'gate', subkind: 'test', title: 'try it out', text: 'Open the page and press save.' })
     await expect.poll(async () => (await made()) !== undefined).toBe(true)
     const gate = (await made())!.id
     await page.setViewportSize({ width, height })

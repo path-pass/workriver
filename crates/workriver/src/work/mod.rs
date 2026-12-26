@@ -28,11 +28,12 @@
 //! [`ChatPosts`] is `Posts` over the chat crate. OPEN: `agents`, `inputs` and `sync`
 //! implement `Others` where `node` puts the backend together; until then the tests stand in.
 
+mod kinds;
 mod posts;
 pub(crate) mod store;
 
 pub use posts::{ChatPosts, RecordKind};
-pub use store::{Copied, Evidence, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Phase, StartBy, Task, TaskState, Team, TeamState, Verdict, WaitingGate};
+pub use store::{Copied, Evidence, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Phase, By, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};
 
 use std::collections::{BTreeSet, HashMap};
 use std::time::SystemTime;
@@ -105,7 +106,7 @@ pub struct AgentFacts {
     pub asked: Option<Model>,
     /// What the harness reports it really runs; none when not reported.
     pub runs_model: Option<String>,
-    /// The blind review its row was made for (T6a): a blind worker for its whole life, before
+    /// The blind task its row was made for (T6a): a blind worker for its whole life, before
     /// that review is delivered and after. Written when the row is made; it never changes.
     pub blind: Option<TaskId>,
 }
@@ -154,7 +155,7 @@ pub trait Others<B: Backend>: Send + Sync {
     /// (data.md 6.1). Returns its id.
     fn make_teamlead(&self, unit: &mut B::Unit<'_>, project: &ProjectId, intent: &IntentId) -> Result<AgentId, Fault>;
     /// `agents`, T6a: claims a worker of `intent` in the caller's unit, the claim `agent start`
-    /// (T14) makes, made for the blind review `blind` (written with the row, never changed),
+    /// (T14) makes, made for the blind task `blind` (written with the row, never changed),
     /// started by `by`; `row` is the one that allowed the caller. Refused as T14 refuses: a
     /// harness not registered on this machine (with the list), a name taken in the intent.
     /// Spawns nothing (X25). Returns its id.
@@ -280,6 +281,11 @@ impl Acting {
     fn poster(&self) -> Result<&Poster, Error> {
         self.poster.as_ref().map_err(Clone::clone)
     }
+
+    /// Who did it, as a row keeps it.
+    fn by(&self) -> By {
+        self.agent.clone().map_or(By::Human, By::Agent)
+    }
 }
 
 fn acting(p: &Principal<'_>) -> Result<Acting, Error> {
@@ -367,10 +373,13 @@ pub struct LineEdit {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewTask {
     pub kind: Kind,
+    /// A gate's or a review's own kind ([`Kind::subkinds`]): a gate names it, a review with
+    /// none is a code review.
+    pub subkind: Option<String>,
     pub title: String,
     pub text: String,
     pub line: Option<LineId>,
-    /// A blind review: until delivered, its agent reaches its own task and thread only.
+    /// Done blind: its agent reaches its own task and thread only, for its whole life.
     /// Fixed when the task is made.
     pub blind: bool,
     /// The tasks it comes after.
@@ -395,8 +404,8 @@ pub struct NewFinding {
     pub text: String,
 }
 
-/// What `task deliver` carries: its note; a review's findings (possibly none) and the commit
-/// it reviewed.
+/// What `task deliver` carries: its note; the findings of a review or of tests (possibly
+/// none); the commit it looked at, which a review must name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Delivery {
     pub note: String,
@@ -577,10 +586,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                     format!("{name} was removed. Supersede this intent and delegate its successor. Work that hasn’t been pushed stays on {name}.")).with("machine", &name)));
             }
             intent.start_try = next(Some(intent.start_try), "the intent's start_try")?;
-            intent.start_by = Some(match by.agent {
-                Some(a) => StartBy::Agent(a),
-                None => StartBy::Human,
-            });
+            intent.start_by = Some(by.by());
             self.b.update_intent(O, unit, &intent)?;
             Ok(intent.start_try)
         })
@@ -849,8 +855,9 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
     /// T5 `task add`: the teamlead; the team working. Posts the record card that is the
     /// root of the task's thread. Its line, the tasks it comes after and the task it
-    /// reviews are of its intent; only a review is blind or reviews; a cause is an accepted
-    /// finding of its intent, which names this task as its fix when it names none yet.
+    /// reviews are of its intent; its kind says what else it may have (`kinds`); a cause is
+    /// an accepted finding of its intent, which names this task as its fix when it names none
+    /// yet.
     pub fn add_task(&self, c: &Caller<'_, B>, intent: &IntentId, new: &NewTask) -> Result<TaskId, Error> {
         c.write(self.b, |unit| {
             let view = B::view(unit);
@@ -866,8 +873,12 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if let Some(l) = &new.line {
                 of_intent("the line", &found("line", l, self.b.line(O, view, l)?)?.intent)?;
             }
-            if new.kind != Kind::Review && (new.blind || new.reviews.is_some()) {
-                return Err(Error::Invalid(format!("{row}: only a review is blind or reviews a task").into()));
+            let subkind = new.kind.subkind(new.subkind.as_deref()).map_err(|why| Error::Invalid(format!("{row}: {why}").into()))?;
+            if new.blind && !new.kind.may_be_blind() {
+                return Err(Error::Invalid(format!("{row}: blind is for looking at work without being told about it: a review, tests, research or design task").into()));
+            }
+            if new.reviews.is_some() && new.kind != Kind::Review {
+                return Err(Error::Invalid(format!("{row}: only a review reviews a task").into()));
             }
             if let Some(t) = &new.reviews {
                 of_intent("the reviewed task", &found("task", t, self.b.task(O, view, t)?)?.intent)?;
@@ -889,6 +900,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let id = TaskId::new();
             let no = next(self.b.last_task_no(O, view, intent)?, "the intent's task number")?;
             let sys = system()?;
+            let made_by = acting(&p)?.by();
             let thread_root = self.posts.task_made(unit, &sys, &channel(&i), &id)?;
             let task = Task {
                 id: id.clone(),
@@ -896,9 +908,12 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 no,
                 line: new.line.clone(),
                 kind: new.kind,
+                subkind,
                 title: new.title.clone(),
                 text: new.text.clone(),
                 state: TaskState::Todo,
+                made_by: Some(made_by),
+                times: Times::default(),
                 agent: None,
                 blind: new.blind,
                 thread_root,
@@ -971,7 +986,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
     /// T6 `task assign`: the teamlead; the task and the agent both of its intent; the team
     /// working; the agent not closed and on this machine; the task `todo` or `doing` and not
-    /// a gate; neither is blind (a blind review's worker is made for it by T6a, and a blind
+    /// a gate; neither is blind (a blind task's worker is made for it by T6a, and a blind
     /// worker has its one task). Posts "assigned to you" in the task's thread to the agent.
     pub fn assign(&self, c: &Caller<'_, B>, id: &TaskId, agent: &AgentId) -> Result<(), Error> {
         let target = |view: &B::View<'_>, intent: &Intent, task: &Task| -> Result<Target, Error> {
@@ -995,7 +1010,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 return Err(Error::Invalid(format!("{row}: agent {agent} is not on this machine").into()));
             }
             if task.blind {
-                return Err(Error::Invalid(format!("{row}: a blind review is given only to a worker made for it (T6a)").into()));
+                return Err(Error::Invalid(format!("{row}: a blind task is given only to a worker made for it (T6a)").into()));
             }
             if a.blind.is_some() {
                 return Err(Error::Invalid(format!("{row}: agent {agent} is a blind worker; it has its one task").into()));
@@ -1008,15 +1023,15 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     }
 
     /// T6a `task assign TASK --new NAME --harness H [--model M] [--dir D]`: the teamlead, in its
-    /// intent; the team working; the task a blind review, `todo` or `doing`, with no agent yet
+    /// intent; the team working; the task blind, `todo` or `doing`, with no agent yet
     /// (once assigned it keeps that worker, even closed). One unit: `agents`' claim of a worker
-    /// made for this review (its row `starting`, refused as T14 refuses), the task's agent, and
+    /// made for this task (its row `starting`, refused as T14 refuses), the task's agent, and
     /// "assigned to you" in its thread to it. Returns the new worker.
     pub fn assign_new(&self, c: &Caller<'_, B>, id: &TaskId, new: &NewWorker) -> Result<AgentId, Error> {
         self.task_unit(c, id, Action::TaskAssignNew, Self::plain, |unit, by, row, intent, mut task| {
             self.working(B::view(unit), row, &intent)?;
-            if task.kind != Kind::Review || !task.blind || !matches!(task.state, TaskState::Todo | TaskState::Doing) || task.agent.is_some() {
-                return Err(Error::Invalid(format!("{row}: task {} is not a blind review waiting for its worker", task.no).into()));
+            if !task.blind || !matches!(task.state, TaskState::Todo | TaskState::Doing) || task.agent.is_some() {
+                return Err(Error::Invalid(format!("{row}: task {} is not a blind task waiting for its worker", task.no).into()));
             }
             let lead = by.agent.clone().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
             let made = self.others.claim_worker(unit, row, &intent.project, &intent.id, new, &lead, &task.id)?;
@@ -1043,7 +1058,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     }
 
     /// T8 `task start`: its agent (a teamlead: also an unassigned task, which becomes its
-    /// own, with the "assigned to you" reply T6 posts, never a blind review); the team
+    /// own, with the "assigned to you" reply T6 posts, never a blind task); the team
     /// working; the task `todo` and not a gate.
     pub fn start_task(&self, c: &Caller<'_, B>, id: &TaskId) -> Result<(), Error> {
         self.task_unit(c, id, Action::TaskStart, Self::plain, |unit, by, row, intent, mut task| {
@@ -1053,7 +1068,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 return Err(Error::Invalid(format!("{row}: task {} is a {:?} that is {:?}, not a task to start", task.no, task.kind, task.state).into()));
             }
             if task.blind && by.who == Who::Teamlead {
-                return Err(Error::Invalid(format!("{row}: a teamlead never takes a blind review").into()));
+                return Err(Error::Invalid(format!("{row}: a teamlead never takes a blind task").into()));
             }
             let taken = task.agent.is_none();
             let agent = task.agent.clone().or(by.agent.clone()).ok_or_else(|| Error::Invalid(format!("{row}: the task has no agent").into()))?;
@@ -1069,9 +1084,9 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     }
 
     /// T9 `task deliver --note`: its agent; the team working; `doing`; a note, written in the
-    /// task's thread to the teamlead, and a record card per finding there. A review delivers
-    /// its findings (possibly none) and the commit it reviewed; another task delivers
-    /// neither. What the agent was started with and what its harness reported it ran are
+    /// task's thread to the teamlead, and a record card per finding there. A review and tests
+    /// deliver their findings (possibly none) and the commit they looked at, which a review
+    /// must name. What the agent was started with and what its harness reported it ran are
     /// copied to the task. Returns the findings.
     pub fn deliver(&self, c: &Caller<'_, B>, id: &TaskId, d: &Delivery) -> Result<Vec<FindingId>, Error> {
         self.task_unit(c, id, Action::TaskDeliver, Self::plain, |unit, by, row, intent, mut task| {
@@ -1081,12 +1096,16 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 return Err(Error::Invalid(format!("{row}: task {} is {:?}, not doing", task.no, task.state).into()));
             }
             nonempty("the delivery note", &d.note)?;
-            match task.kind {
-                Kind::Review => require_commit("the reviewed commit", d.reviewed_sha.as_deref().unwrap_or(""))?,
-                _ if !d.findings.is_empty() || d.reviewed_sha.is_some() => {
-                    return Err(Error::Invalid(format!("{row}: only a review delivers findings and a reviewed commit").into()));
+            if !d.findings.is_empty() && !task.kind.finds() {
+                return Err(Error::Invalid(format!("{row}: findings belong to a review or tests task; record a review task and deliver them there").into()));
+            }
+            if task.kind == Kind::Review {
+                require_commit("the reviewed commit", d.reviewed_sha.as_deref().unwrap_or(""))?;
+            } else if let Some(sha) = &d.reviewed_sha {
+                if task.kind != Kind::Tests {
+                    return Err(Error::Invalid(format!("{row}: only a review or tests task names a commit it looked at").into()));
                 }
-                _ => {}
+                require_commit("the commit the tests ran on", sha)?;
             }
             for f in &d.findings {
                 nonempty("a finding's text", &f.text)?;
@@ -1672,6 +1691,7 @@ fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn
             task.asked = None;
             task.ran_model = None;
             task.delivery = None;
+            task.made_by = None;
         }
         out.push(TaskDetail { task, after, delivery_note, delivery_long, evidence, findings, notes, predecessor_dropped });
     }
@@ -1701,6 +1721,7 @@ pub fn tasks<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller
                 task.asked = None;
                 task.ran_model = None;
                 task.delivery = None;
+                task.made_by = None;
             }
             let after = deps.remove(&task.id).unwrap_or_default().into_iter().map(|(_, id, _)| id).collect();
             TaskRow { task, after }
@@ -1877,14 +1898,13 @@ pub fn watch<B: WorkStore>(b: &B, f: Box<dyn Fn() + Send + Sync>) {
     b.watch(O, f)
 }
 
-/// The blind review an agent's row names (access's binding: permissions.md 2), as `work`
+/// The blind task an agent's row names (access's binding: permissions.md 2), as `work`
 /// holds it: its intent and its thread. The row names a task of ours: one that is not there,
-/// or is not a blind review, is a fault.
-pub fn blind_review<B: WorkStore>(b: &B, view: &B::View<'_>, task: &TaskId) -> Result<BlindTask, Fault> {
+/// is not blind, or is of a kind that is never done blind, is a fault.
+pub fn blind_task<B: WorkStore>(b: &B, view: &B::View<'_>, task: &TaskId) -> Result<BlindTask, Fault> {
     match b.task(O, view, task)? {
-        None => Err(Fault::new(FaultKind::Broken, format!("task {task}, which an agent's row names as its blind review, is not there"))),
-        // A blind review is a review that is blind: a row that is not both is wrong.
-        Some(t) if !t.blind || t.kind != Kind::Review => Err(Fault::new(FaultKind::Broken, format!("task {task}, which an agent's row names as its blind review, is not a blind review"))),
+        None => Err(Fault::new(FaultKind::Broken, format!("task {task}, which an agent's row names as its blind task, is not there"))),
+        Some(t) if !t.blind || !t.kind.may_be_blind() => Err(Fault::new(FaultKind::Broken, format!("task {task}, which an agent's row names as its blind task, is not one"))),
         Some(t) => Ok(BlindTask { task: t.id, intent: t.intent, thread_root: t.thread_root }),
     }
 }

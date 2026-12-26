@@ -345,6 +345,9 @@ async fn reopen_line(State(e): State<Arc<Entry>>, called: Called, Path(id): Path
 #[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct TaskIn {
     kind: String,
+    /// A gate's or a review's own kind.
+    #[serde(default)]
+    subkind: Option<String>,
     title: String,
     text: String,
     #[serde(default)]
@@ -366,7 +369,8 @@ async fn add_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<St
     let id = intent_id(&id)?;
     let x: TaskIn = body(&b)?;
     let new = NewTask {
-        kind: one_of(&x.kind, &[Kind::Implement, Kind::Review, Kind::Gate, Kind::Research], "task kind")?,
+        kind: one_of(&x.kind, &Kind::ALL, "task kind")?,
+        subkind: x.subkind,
         title: x.title,
         text: x.text,
         line: x.line.as_deref().map(line_id).transpose()?,
@@ -439,7 +443,7 @@ impl From<WorkerIn> for NewWorker {
     }
 }
 
-/// T6a `task assign --new`: the blind review's worker is made, and it is given the review.
+/// T6a `task assign --new`: the blind task's worker is made, and it is given the review.
 async fn assign_new(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<TaskNow>> {
     let id = task_id(&id)?;
     let new: NewWorker = body::<WorkerIn>(&b)?.into();

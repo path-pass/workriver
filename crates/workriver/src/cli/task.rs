@@ -28,7 +28,9 @@ pub enum Command {
     #[command(group(clap::ArgGroup::new("body").required(true).args(["text","file"])))]
     Add {
         intent: Id,
-        #[arg(long, value_parser=["implement","research","gate","review"])] kind: String,
+        #[arg(long, value_parser=["implement","design","research","tests","review","gate"])] kind: String,
+        #[arg(long,value_parser=["code-review","security-review","architecture-review"])] reviewer: Option<String>,
+        #[arg(long,value_parser=["deploy","test","decide"])] gate: Option<String>,
         #[arg(long)] title: String,
         #[command(flatten)] body: Text,
         #[arg(long)] line: Option<String>,
@@ -51,7 +53,7 @@ pub enum Command {
 
 #[derive(Deserialize)]
 struct Row {
-    id: String, state: String, kind: String, title: String,
+    id: String, state: String, kind: String, subkind: Option<String>, title: String,
     agent: Option<String>, line: Option<String>, blind: bool,
 }
 
@@ -59,6 +61,7 @@ impl Row {
     fn line(self, result: Option<String>, detail: bool) -> String {
         let result = result.map(|r| format!(" {r}")).unwrap_or_default();
         let mut row = format!("task {} {}{result} {}",self.id,self.state,self.kind);
+        if let Some(s) = self.subkind { row += &format!(" {s}"); }
         if self.blind { row += " blind"; }
         if let Some(l) = self.line { row += &format!(" line {l}"); }
         if let Some(a) = self.agent { row += &format!(" agent {a}"); }
@@ -128,8 +131,11 @@ impl Command {
                 let id = post(&format!("/api/tasks/{task}/notes"),json!({"text":body.read()?}))?;
                 Ok(format!("task {task} note {}",string(&id)?))
             }
-            Self::Add { intent, kind, title, body, line, after, blind, reviews, cause } => {
-                let id = post(&format!("/api/intents/{intent}/tasks"),json!({"kind":kind,"title":title,"text":body.read()?,
+            Self::Add { intent, kind, reviewer, gate, title, body, line, after, blind, reviews, cause } => {
+                for (name,given,of) in [("--reviewer",&reviewer,"review"),("--gate",&gate,"gate")] {
+                    if given.is_some() && kind != of { return Err((2,format!("{name} is for --kind {of}"))) }
+                }
+                let id = post(&format!("/api/intents/{intent}/tasks"),json!({"kind":kind,"subkind":reviewer.or(gate),"title":title,"text":body.read()?,
                     "line":line,"after":after,"blind":blind,"reviews":reviews,"cause":cause}))?;
                 Ok(format!("task {} todo",string(&id)?))
             }
@@ -140,7 +146,8 @@ impl Command {
 #[derive(Deserialize)]
 struct Detail {
     #[serde(flatten)] row: Row,
-    text: String, thread_root: String, after: Vec<String>, predecessor_dropped: bool,
+    text: String, thread_root: String, made_by: Option<String>, made_at: String,
+    started_at: Option<String>, delivered_at: Option<String>, after: Vec<String>, predecessor_dropped: bool,
     cause: Option<String>, reviews: Option<String>, reviewed_sha: Option<String>,
     delivery: Option<String>, delivery_note: Option<String>, #[serde(default)] delivery_long: bool, result: Option<String>,
     asked: Option<Model>, ran_model: Option<String>,
@@ -162,7 +169,10 @@ impl Detail {
     fn show(self, full: bool) -> String {
         let cmd = format!("task show {}",self.row.id);
         let mut out = self.row.line(self.result,true);
-        out += &format!("\nThread: {}",self.thread_root);
+        out += &format!("\nThread: {}\nMade: {}",self.thread_root,self.made_at);
+        if let Some(by) = self.made_by { out += &format!(" by {by}"); }
+        if let Some(at) = self.started_at { out += &format!("\nStarted: {at}"); }
+        if let Some(at) = self.delivered_at { out += &format!("\nDelivered: {at}"); }
         for t in self.after { out += &format!("\nAfter task {t}"); }
         if self.predecessor_dropped { out += "\nPredecessor dropped"; }
         if let Some(t) = self.reviews { out += &format!("\nReviews task {t}"); }

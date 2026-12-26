@@ -600,13 +600,13 @@ fn a_blind_task_an_agent_s_row_names_that_is_here_and_not_blind_is_a_fault() {
 }
 
 #[test]
-fn a_task_marked_blind_that_is_not_a_review_is_a_fault() {
+fn a_task_marked_blind_of_a_kind_never_done_blind_is_a_fault() {
     let k = Keeper::new();
     let c = k.crew();
     let (reviewer, review) = blind_reviewer(&k, &c);
     k.w.n.raw().execute("UPDATE task SET kind = 'implement' WHERE id = ?1", [review.as_str()]).unwrap();
     let r = blind_of(&k, &reviewer);
-    assert!(r.is_err(), "a blind task is a review that is blind: {r:?}");
+    assert!(r.is_err(), "an implement task is never blind: {r:?}");
 }
 
 /// The card of what the user sent and did not get through (page.md 8.1) is drawn by its

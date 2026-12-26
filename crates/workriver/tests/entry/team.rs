@@ -195,3 +195,34 @@ fn delivery_beginning() {
         assert_eq!(row.get("delivery_long"),(size>1200).then_some(&Value::Bool(true)));
     }
 }
+
+/// A gate and a review are made with a kind of their own, which the rows show; `task show`
+/// says who made a task and when it was started and delivered.
+#[test]
+fn a_task_of_each_kind_from_the_command_line() {
+    let (fx,s,_) = served_up();
+    let port = machine_port(&fx,&s);
+    let i = fx.team.intent.as_str();
+    let call = |args:&[&str],code| run(&mut agent(port,&fx.teamlead,args),code);
+    let add = |more:&[&str],code| call(&[&["task","add",i,"--title","one","--text","read"],more].concat(),code);
+    for (args,shown) in [
+        (&["--kind","design"][..]," todo design "), (&["--kind","tests"]," todo tests "),
+        (&["--kind","review"]," todo review code-review "),
+        (&["--kind","review","--reviewer","architecture-review"]," todo review architecture-review "),
+        (&["--kind","gate","--gate","decide"]," gate decide "),
+        (&["--kind","design","--blind"]," todo design blind "),
+    ] {
+        let t = made(&add(args,0),"task ");
+        let text = call(&["task","show",&t],0);
+        assert!(text.contains(shown),"{text}");
+        assert!(text.contains(&format!(" by {}",fx.team.lead.id)) && text.contains("\nMade: ") && !text.contains("\nStarted: "),"{text}");
+    }
+    assert!(add(&["--kind","gate"],1).contains("a gate needs its kind: deploy, test or decide"));
+    assert!(add(&["--kind","design","--reviewer","code-review"],2).contains("--reviewer is for --kind review"));
+    assert!(add(&["--kind","review","--gate","test"],2).contains("--gate is for --kind gate"));
+    let t = made(&add(&["--kind","tests"],0),"task ");
+    call(&["task","start",&t],0);
+    call(&["task","deliver",&t,"--text","ran them","--finding","P2 it fails twice"],0);
+    let text = call(&["task","show",&t],0);
+    assert!(text.contains("\nStarted: ") && text.contains("\nDelivered: ") && text.contains(" P2 open"),"{text}");
+}

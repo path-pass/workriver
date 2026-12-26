@@ -5,7 +5,7 @@ workriver line add "$I" --title "$TITLE" --repository "$R" --branch "$B" --base 
 workriver task add "$I" --line "$L" --kind implement --title "$TITLE" --file "$JOB"
 workriver agent start "$I" "$NAME" --harness "$HARNESS_NAME" --dir "$DIR"
 workriver task assign "$T" "$A"
-workriver task add "$I" --kind gate --title "$TITLE" --after "$REVIEW" --file "$CHECK"
+workriver task add "$I" --kind gate --gate test --title "$TITLE" --after "$REVIEW" --file "$CHECK"
 workriver agent show "$A"
 workriver agent stop "$A" --generation "$G" --turn "$N"
 workriver agent close "$A" --generation "$G"

@@ -62,7 +62,7 @@ impl Message {
                 (who, format!(" --to agent:{id}"))
             }
         };
-        // A blind reviewer can only reply in this thread to its teamlead.
+        // A blind worker can only reply in this thread to its teamlead.
         let to = if blind && role != Some(Role::Teamlead) { " --to teamlead".to_string() } else { to };
         let channel = match &self.place.channel {
             Channel::Project(p) => format!("--project {p}"),

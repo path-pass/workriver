@@ -460,7 +460,7 @@ pub fn task_alone(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>
     let d = &parts.detail;
     let found = d.findings.iter().chain(&parts.cause).flat_map(|f| [Some(f.text.as_str()), f.decided_note.as_deref()]).flatten();
     let answers = parts.answers.iter().flatten().filter_map(|a| a.verdict.note());
-    let writers = d.notes.iter().map(|n| n.by.as_str()).chain(d.evidence.iter().map(|e| e.by.as_str())).chain(d.task.agent.as_ref().map(AgentId::as_str));
+    let writers = d.notes.iter().map(|n| n.by.as_str()).chain(d.evidence.iter().map(|e| e.by.as_str())).chain(d.task.agent.as_ref().map(AgentId::as_str)).chain(match &d.task.made_by { Some(work::By::Agent(a)) => Some(a.as_str()), _ => None });
     let texts = std::iter::once(d.task.text.as_str()).chain(d.delivery_note.as_deref()).chain(d.notes.iter().map(|n| n.text.as_str())).chain(found).chain(answers).chain(writers);
     let names = names::of_texts(b, view, c, texts)?;
     if names.is_some() {
