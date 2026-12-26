@@ -27,6 +27,7 @@ import { made, namedAgents, problem, typedNames } from './compose'
 import { RowContext } from './Message'
 import { pendingId, type Outbox } from './outbox'
 import { useChatText } from './text'
+import { TooMuch } from './TooMuch'
 import { appended, OpenBoxContext } from './openBox'
 
 /** Where the box writes: its place, the name of its intent (`i14`), the task whose thread it is. */
@@ -388,11 +389,7 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
       {files.length > 0 && <AttachedFiles files={files} remove={k => setFiles(f => f.filter((_, j) => j !== k))} />}
       <Under who={who} mentioned={shown.mentioned.filter(m => `agent:${m.id}` !== to).map(m => m.name)} unresolved={unresolved} />
       {shown.error !== undefined && <RefusalLine error={shown.error} />}
-      {tried && stop !== null && (
-        <p role="alert" className="mt-1 text-xs text-del" data-problem={stop.kind}>
-          {stop.kind === 'noText' ? t('compose.noText') : stop.kind === 'tooMany' ? t('compose.tooMany', { most: stop.most }) : stop.kind === 'longName' ? t('compose.longName', { name: stop.name, most: stop.most }) : t('compose.tooLarge', { most: stop.most / 1024 / 1024 })}
-        </p>
-      )}
+      {tried && stop !== null && (stop.kind === 'noText' ? <p role="alert" className="mt-1 text-xs text-del" data-problem={stop.kind}>{t('compose.noText')}</p> : <TooMuch over={stop} />)}
       {failed !== undefined && <RefusalLine error={failed} />}
     </div>
   )

@@ -326,7 +326,7 @@ supplies records directly and does not count as step 8 or step 10.
 | 12 the worker delivers | C2 s4 | Passes |
 | 13 the gate waits | RX (X17), W1 | Passes |
 | 14 the worker closed | C2 s4 | Passes |
-| 15 the gate passed | page W26 | Passes |
+| 15 the gate answered, in its panel | page W26 | Passes |
 | 16 line closed, merge asked | C2 s4 | Passes |
 | 17 merge now | C2 s3, s5 | Passes |
 | 18 merged, team finished | C2 s4, W1 | Passes |

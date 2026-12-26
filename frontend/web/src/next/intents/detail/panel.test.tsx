@@ -15,6 +15,8 @@ import type { Address } from '../../app/address'
 import { ShowConversation } from '../../app/showConversation'
 import { SharedNeeds, type AllNeeds } from '../../attention/shared'
 import { SharedAgents } from '../../chat/agents'
+import { AnswersContext, useAnswers } from './answers'
+import { GateDraftsContext } from './drafts'
 import { TaskPanel } from './Panel'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -76,7 +78,7 @@ async function draw(answer: unknown, { agent = worker(), approvals = [] as unkno
         <LiveContext.Provider value={live}>
           <SharedAgents.Provider value={{ project: 'p', intent: 'i1', agents }}>
             <SharedNeeds.Provider value={needs}>
-              <ShowConversation.Provider value={show}>{node ?? <TaskPanel key={live as never} address={at} task={ID(1)} intentNo={14} lines={[line]} rows={list} failed={failed} narrow={false} />}</ShowConversation.Provider>
+              <ShowConversation.Provider value={show}><Answered>{node ?? <TaskPanel key={live as never} address={at} task={ID(1)} intentNo={14} lines={[line]} rows={list} failed={failed} narrow={false} />}</Answered></ShowConversation.Provider>
             </SharedNeeds.Provider>
           </SharedAgents.Provider>
         </LiveContext.Provider>
@@ -84,6 +86,11 @@ async function draw(answer: unknown, { agent = worker(), approvals = [] as unkno
     ),
   )
   await settle()
+}
+/** What the page holds for its gates. */
+function Answered({ children }: { children: ReactNode }) {
+  const answers = useAnswers()
+  return <AnswersContext.Provider value={answers}><GateDraftsContext.Provider value={answers.drafts}>{children}</GateDraftsContext.Provider></AnswersContext.Provider>
 }
 /** The task as it is read again on a notice. */
 async function again(answer: unknown) {
@@ -280,7 +287,7 @@ describe('its input', () => {
 
   it('a gate that waits says that a task before it was dropped and that it can be answered; one that ended says neither', async () => {
     await draw(whole({ kind: 'gate', state: 'waiting', agent: null, predecessor_dropped: true }))
-    expect(input().textContent).toContain('The task before it was dropped; the gate can still be answered.')
+    expect(input().textContent).toContain('The task before it was dropped; this step can still be answered.')
     await again(whole({ kind: 'gate', state: 'dropped', agent: null, predecessor_dropped: true }))
     expect(input().textContent).not.toContain('The task before it was dropped')
   })
@@ -308,12 +315,20 @@ describe('its output', () => {
     [{ kind: 'review', state: 'delivered', delivery_note: 'looked at all of it' }, 'No problems found.looked at all of it'],
     [{ kind: 'review', state: 'dropped' }, ''],
     [{ kind: 'gate', state: 'todo', agent: null }, 'Not waiting for you yet.'],
-    [{ kind: 'gate', state: 'waiting', agent: null }, 'Answer it in its thread.'],
-    [{ kind: 'gate', state: 'answered', agent: null }, 'Its answer is in its thread.'],
     [{ kind: 'gate', state: 'dropped', agent: null }, ''],
   ] as [Partial<TaskDetail>, string][])('%o', async (o, said) => {
     await draw(whole(o))
     expect(output().textContent).toBe(`Output${said}`)
+  })
+
+  it('of a gate that waits: the form, and its checks under it; once answered, the answer with its files, and no form', async () => {
+    const answers = [{ id: 'a1', task: ID(1), result: 'problem', text: `blank, see ${ID(2)}`, at: '2026-11-21T10:00:00Z', progress: 'confirmed', reason: null, word: 'took_effect', files: [{ id: 'f1', name: 'log.txt', mime: 'text/plain', size: 1024 }], said: null }] as unknown as TaskDetail['answers']
+    await draw(whole({ kind: 'gate', state: 'waiting', agent: null, evidence: [{ id: 'e1', task: ID(1), by: 'w', command: 'cargo test', result: '12 passed' }] }))
+    const form = output().querySelector('[data-gate-form]')!
+    expect(form.compareDocumentPosition(output().querySelector('.check')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await again(whole({ kind: 'gate', state: 'answered', agent: null, answers }, { [ID(2)]: { kind: 'task', name: 'i14#2', title: 'task 2', project: 'p', intent: 'i1', earlier: false } }))
+    expect(output().querySelector('[data-gate-form]')).toBeNull()
+    expect(output().querySelector('[data-answer="confirmed"]')!.textContent).toMatch(/^Problem · .*blank, see i14#2 task 2log\.txt1 kBCopy message/)
   })
 
   it.each(['implement', 'review', 'gate'] as const)('%s: has each check with its command and its result, saying neither passed nor failed', async kind => {

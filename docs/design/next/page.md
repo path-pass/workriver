@@ -119,10 +119,11 @@ what waits for that agent**, and its rows show that order's facts (place, wait) 
 |---|---|---|
 | A project, an intent: name, number, state, machine, its actions | Its row on the left | The middle's and right's titles name it in one line; the middle's title also says the intent's machine and its state |
 | An intent's goal and delegation note | The top of its flow | — |
-| A task: its facts (name, kind, line, state, agent, dependencies, started with and ran), its text, what was added to it, the finding that caused it, its evidence | Its panel (middle, 5.1a) | Its node in the flow; its chip in a message; the head of its thread (its name; **a gate's still has its facts too**, until its panel holds all of them) |
+| A task: its facts (name, kind, line, state, agent, dependencies, started with and ran), its text, what was added to it, the finding that caused it, its evidence | Its panel (middle, 5.1a) | Its node in the flow; its chip in a message; the head of its thread (its name) |
 | The delivery note of an implement, a research or a review task | Its panel's output | Its delivery card in the thread (one line, "see the result") |
 | A finding: its name, text, state, the decision's note, the tasks it led to | Its row in its review's panel (5.1a) | Its card in the review's thread (one line, "see the finding"); in the input of each task it caused, its name and text, which open it |
-| A gate's answer, approvals | Their cards in the task's thread (right) | A node's marks; a row of "needs you"; in the panel, one line that says where they are, and the request an agent waits on, which opens its card |
+| A gate's answers, and the form that answers it | Its panel's output (5.1a) | Its node's marks; a row of "needs you"; its card in its thread (one line, "answer it" or "see it") |
+| Approvals | Their cards in the task's thread (right) | A node's marks; a row of "needs you"; in the panel, the request an agent waits on, which opens its card |
 | A line: repository, branch, state, merge requests and their results | Its entry in the flow's line key (middle, section 5.1) | Its branch on each of its nodes; the code view's line picker names it |
 | A project's merge requests across its intents | The project's merges (middle) | A line's result in the line key; the request's notice in the channel (one line, a link) |
 | An agent: its line (state, actions), its processes, its output | The agents view of its intent, or the project's manager view (middle) | Its name as a chip wherever it appears; a manager's line on its project's row and level two's head (section 4) and a teamlead's on its intent's row, each with "start again" as its one action |
@@ -557,9 +558,26 @@ the present page's panel: the same order, words and marks, on what the new recor
   result as they were given: the record does not say whether one passed, so neither does the page. A
   delivered implement task with no check says "No tests run". A review's starts with **its
   findings**, then the note, then the checks; before there are any it says "Not started yet.",
-  "Nothing yet." or "No problems found.". A gate's says that it
-  is answered there while it waits, that its answer is there once it has one, and before its
-  turn that it does not wait for the user yet.
+  "Nothing yet." or "No problems found.". A gate's before its
+  turn says that it does not wait for the user yet; then it is as below.
+- **A gate is answered here and nowhere else** (W26; the user, 2026-12-26), in the present page's
+  form: "Done", picked at first, and "Problem"; a note, which "Problem" needs (files alone do not
+  say what failed); "Attach", and files pasted into the note or dropped on the form, of any kind,
+  each with a ✕, with the limits of a post (14.2); "Submit". With files there, a line says that the
+  teamlead sees a file's name, type and size and cannot open it yet.
+  - **What is written is kept by task** while the page is open: closing the panel or picking
+    another task loses neither the note nor the files, until the service has accepted the answer
+    or the gate no longer waits.
+  - **It can be undone for three seconds.** After "Submit" the answer stands in the form's place
+    under "Not sent yet → Recorded" with "Undo" and "Copy message", and the page sends it when they
+    are over; the panel may be closed. Undone, nothing was sent and the form is there with all that
+    was in it. A page closed in those seconds has sent nothing. **Once sent it is not taken back**:
+    "Undo" goes, the gate is answered and the teamlead told in one unit (inputs.md 2.2).
+  - One answer at a time: the form is away until the read has the answer. One the service did not
+    take gives the form back as it was sent, with why.
+  - **Every answer written is listed**, oldest first: its result, when, its note, its files (they
+    are the files of the message that tells the teamlead), what became of that message in section
+    9's words, "Copy message"; one not accepted with its receipt's words.
 - **A finding** is a row, as on the present page: grouped by level with each level's count, in
   the order they were numbered. Its chevron unfolds it (its whole text, the decision's note);
   a press on its name or its text picks it (3.3), which unfolds it too. Its name is its level
@@ -1137,13 +1155,10 @@ conversation stays the one that was open.
   (chat.md section 2). The mock's screen 10 draws one.
 - **A task's thread** is the same mechanism: its root is the system message posted when
   the task was made (chat.md section 1), and only a task's thread has a head: the task's name
-  and title in one line, whose facts are in its panel (5.1a). The head of **a gate's**
-  thread still starts with the facts: its name `i14#5`, kind, title, state,
-  its line (its branch), its agent (a chip), its dependencies, its evidence (no word says who
-  reported it). A task the
+  and title in one line, whose facts are in its panel (5.1a), a gate's too. A task the
   caller cannot read, or one of another intent, has a head that says "not here" and nothing
   of it. Then the root (the task made), and the
-  replies: the worker's questions, the delivery card and the findings' cards (one line each), the gate's card,
+  replies: the worker's questions, the delivery card, the findings' cards and the gate's (one line each),
   the approvals' cards. **The delivery note is whole by default** (the user, 2026-12-13,
   «a», and perf.md 3.4), in its task's panel. A long note reads its own message whole (R14)
   when drawn, with the same retry as "show all".
@@ -1198,8 +1213,7 @@ conversation stays the one that was open.
   a row's reader opened or began is kept by message id outside the rows (`chat/opened.ts`),
   for as long as the conversation is shown, a jump to another of its messages included, so a
   row read again is drawn as it was left:
-  "show all" and the text it read, a card's whole request shown, a question's answers given,
-  a gate's "fail" opened and its text. The same parts in "needs you" keep their own.
+  "show all" and the text it read, a card's whole request shown, a question's answers given. The same parts in "needs you" keep their own.
 - **A notice of chat, deliveries or agents** reads the list as its reader does (catching up,
   or kept as above), and then **the rows it draws again by id**, in batches of up to
   200 (`GET /api/messages?ids=`). The read includes hidden channel roots on the pages
@@ -1353,11 +1367,11 @@ U26, 6.3): a gate waiting, an approval pending, an unread message that @s the us
 machine cut off, a sign-in expired. "Needs you" says "do something"; a system
 message says "know it". **Its label carries no number** (the user, 2026-12-02): the
 numbers are on the left's rows (section 4). Each group's head counts its rows in words
-("关卡 1 条"), not in the needs-you style.
+("要你动手 1 条"), not in the needs-you style.
 
 | Kind | A row | Read from | A click |
 |---|---|---|---|
-| A gate | A gate `waiting`: its name and title, its line, since when; "pass" / "fail…" on the row | `task` (the waiting-gate index) | The task's thread at the gate's card |
+| A gate | A gate `waiting`: its name and title, its line, since when; no answer on it | `task` (the waiting-gate index) | The flow, its node picked, its panel, where it is answered (5.1a); the right column stays on "needs you" |
 | An approval | An approval `pending` of any kind (command, file, permissions, question, denied): the agent, the task's name, since when; a denied card leaves by itself when the sidecar settles it at its limit ("not approved in time") | `approval` (the pending index) | Its thread at the card |
 | A message to you | A message that @s the user, unread: first line, author, place; "mark read". **This includes the notice that something you sent did not get through** (7.1): it is a message to you like any other | Chat's unread list (section 14.1) | Its place at the message |
 | A machine cut off | A machine cut off for 2 minutes while work waits for it: its name, "cut off since 14:02" (the time it was last heard), "3 agents, including pending starts". The number is of agents: each not closed whose present start ran there, and each start still waiting for that machine (a team not yet formed, a start not yet taken); an agent whose own start waits is counted once. A manager that is closed, or that stopped on another machine and was moved (W2a), is counted on the machine it is on now, and only when a start of it waits there (X10, X12, `move_automatic`): one that merely may be moved, one closed by a removal and one whose request was taken up are not. Only the open projects and the intents under way are counted, as in the rows above. A machine with nothing waiting has no row, and one never connected has nothing. workriver cannot know why it is cut off and says nothing of it | The machines' connection and when each was last heard (section 14.1) | The machine's card (6.2) |
@@ -1405,9 +1419,10 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
 - **As built (P6).** One read for the page (`needs`, then the unread pages to the end, 21.2
   rule 4), shared by the view, the sound and the notification, of the kinds `work`,
   `inputs`, `deliveries`, `chat`, `agents` (14.3; its one exception for a hidden tab is
-  there). A row's head opens it where it is; under it, its action, the card's own: a gate's
-  "pass" / "fail…" (W26), a message's "mark read" (W24), which marks it and every earlier
-  message to the user in its conversation read (read positions, chat.md 3.3). **A request
+  there). A row's head opens it where it is; one kind has an act under it, a message's
+  "mark read" (W24), which marks it and every earlier
+  message to the user in its conversation read (read positions, chat.md 3.3). **A gate's row is a
+  link** (the user, 2026-12-26): it is answered in its panel only. **A request
   has no action on its row** (the user, 2026-12-13, «a», asked again because no answer of
   the user's was found for the manager's rule of 2026-12-10 from the review of P6): a row shows
   its summary on one line, without the folder it runs in, its reason, an amendment or a
@@ -1423,8 +1438,8 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
   plain list: bounded by what waits, it holds no place. **While open, the list changes only
   by the reader's act**, so no row's action comes under the pointer by itself: it holds the
   rows that were there when it was opened. A row that leaves stays in its place, settled, its
-  action gone, as one line: what was done when the reader did it here ("answered here" for a
-  gate's "pass" or "fail", "marked read here"; the manager, 2026-12-10, from the review of
+  action gone, as one line: what was done when the reader did it here ("marked read here";
+  the manager, 2026-12-10, from the review of
   P6), "no longer waits" when it was settled elsewhere (the manager, 2026-12-11); a row
   that arrives is not put in: one line at the top says "N new" (its place is there from the
   opening, at zero too, so its coming and going moves no row below it; the manager,
@@ -1439,7 +1454,7 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
 ## 8. Cards
 
 A card is a system message drawn by its record, in its place in the conversation (chat.md
-7). A gate is answered on its card or on its row in "needs you", the same input; a request
+7). A gate is answered in its panel only (5.1a), a request
 only on its card, where it is shown whole (7.2). Every conversation card already has "copy id" for its
 record. Machine cards and agent rows also have it. The remaining "copy id" buttons are
 due after the cutover (the user, 2026-12-13, «a»).
@@ -1478,15 +1493,17 @@ through is read when it is seen, as any message to the user (7.1); "mark read" i
 
 ### 8.2 A gate (W26)
 
-The gate's title and text; "pass" and "fail" (fail needs a reason). **A command only the
+One line in its thread: its name, what it is, its title, where it stands ("waiting for you",
+"answered: done"), and the way to its panel, where what it asks, its answers and its form are
+(5.1a). The message that tells the teamlead of an answer is one line too; its note and files are
+drawn with the answer. **What only the user can do has one word** on the whole page, the panel's:
+"manual step", 「要你动手」, 「手動ステップ」, in its panel, on its node, in its thread and in "needs you".
+
+**A command only the
 user can run comes as a gate** (decision 150), not as a kind of its own: the gate's text
 has the command in a code block, with full paths; the block has "copy", as every code
 block on the page has; the user runs it (in the client's terminal, or anywhere) and
-decides the gate: "pass" when it is done, "fail" with what happened. The answer carries
-text only (inputs.md 2.2); a file goes into the thread as a message. **Every answer written
-for the gate is listed, oldest first, each with its state line** (inputs.md section 4: a second
-answer is "answered by another answer"; a gate answer has a receipt, not a delivery,
-inputs.md 1.2). The buttons stay while the gate waits. A gate whose predecessor
+answers the gate: "Done", or "Problem" with what happened. A gate whose predecessor
 was dropped never comes to wait (permissions.md X17): it has no card, and its panel says why.
 One that waits already says so and is still answerable.
 
@@ -1560,8 +1577,7 @@ One that waits already says so and is still answerable.
   is in progress the buttons are hidden, so a second is not sent by a double click. The
   answer's own POST answers with the request as it is now: the card draws that, and its
   buttons stay off until the record it was drawn from changes at the next read (a read from
-  before the answer changes nothing); the same for a gate's "pass" and "fail" (8.2), on its
-  card and on its row in "needs you" (the manager, 2026-12-10, from the review of P6). One
+  before the answer changes nothing; the manager, 2026-12-10, from the review of P6). One
   sent anyway is "not delivered: the request has ended" when the request
   ended with the first (delivery.md section 8). At `effect`: "answered: <the option>", and
   the card folds to one line. **The card says what the user chose and that the harness
@@ -1644,7 +1660,7 @@ does not change this. The quiet form (7.1) stays in the second ink.
 | Approval answer | "answered: <option>"; a `question`: "answered" and its answers. Nothing of what came of it (sidecar.md 5.5) |
 | Stop (the user's) | "stop sent" |
 | Close (the user's) | "closed"; "closed; N processes are still running" when its outcome left some (5.3 row 5) |
-| Gate answer | "answered: pass" / "answered: fail" |
+| Gate answer | "answered: done" / "answered: problem" |
 | Sweep | Per process: "ended" / "still running" / "could not be checked: not signalled" |
 
 **The reasons**, in the dictionaries, by code. A delivery's ([delivery.md](delivery.md)
@@ -1661,7 +1677,7 @@ section 4):
 
 A receipt's (inputs.md 1.2): `no_target` "it is not there"; `intent_abandoned` "the
 intent is abandoned"; `already_answered` "answered by another
-answer"; `not_waiting` "the gate is not waiting".
+answer"; `not_waiting` "it no longer waits".
 
 - **A thing the user sent that did not get through** (an end "did not take effect",
   "cannot be confirmed", or "not delivered" with a reason) also brings one notice that @s
@@ -1754,7 +1770,7 @@ all the same and refused in place.
 | W22 | Post | The conversation's input box; never held by an earlier message (7.1) | — | **Section 9's words**, with its place while it waits |
 | W24 | Mark read | As the page reads (7.1), and "mark read" in needs you | — | — |
 | W25 | Take back | On the user's own message while it is `waiting` (decision 111); nothing else can be taken back | — | "take-back asked", then "taken back" or "came too late" |
-| W26 | Answer a gate | Its card; its row in needs you | fail: a reason | **Section 9's words** (a receipt) |
+| W26 | Answer a gate | Its panel | problem: a note; "Undo" for three seconds | **Section 9's words** (a receipt) |
 | W27 | Answer an approval, a question, a denied card | Its card (not its row in needs you, 7.2) | — | **Section 9's words** |
 | W28 | Stop a turn | The agent's line (middle, agents) | — | **Section 9's words** (a delivery) |
 | W29 | Close an agent | The agent's line, in rows 7 to 15 | once | **Section 9's words** (a delivery) |

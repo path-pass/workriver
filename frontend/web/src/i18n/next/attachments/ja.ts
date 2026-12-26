@@ -8,6 +8,7 @@ const ja: OneForm<typeof en> = {
   prev: '前のファイル（←）',
   next: '次のファイル（→）',
   counter: '{{n}} / {{count}}',
+  remove: '{{name}} を削除',
   close: '閉じる',
   loading: '読み込み中…',
   failed: '{{name}} を読めませんでした。もう一度試す',

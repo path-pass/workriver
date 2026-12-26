@@ -464,8 +464,8 @@ signs (`author = system`), while `kind = system` also marks cards an agent signs
 its own words (a delivery, handoff, finding or merge).
 
 **A system message is a fixed sentence and carries no text an agent wrote** (the user,
-2026-12-13, «a»). By the manager's decision of 2026-12-14, a failed gate's notice adds
-the user's own words after the verdict, but no message workriver signs carries an agent's
+2026-12-13, «a»). By the manager's decision of 2026-12-14, the notice of a gate's answer adds
+the user's own note after the result, but no message workriver signs carries an agent's
 words. Workriver chooses the fixed sentence by a code in the record (a delivery's reason
 code, a kind of failure). What a harness, a sidecar or a model wrote stays in the record's
 row, where the page reads it. **The message of an approval says only

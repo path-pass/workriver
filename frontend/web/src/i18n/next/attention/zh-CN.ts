@@ -5,7 +5,7 @@ const zhCN: OneForm<typeof en> = {
   nothing: '没有需要你处理的事。',
   fresh_other: '新到 {{count}} 条',
   groups: {
-    gates_other: '关卡 {{count}} 条',
+    gates_other: '要你动手 {{count}} 条',
     approvals_other: '请求 {{count}} 条',
     messages_other: '给你的消息 {{count}} 条',
     cutOff_other: '机器断线 {{count}} 台',
@@ -13,8 +13,7 @@ const zhCN: OneForm<typeof en> = {
   },
   since: '{{when}} 起',
   open: '在它所在的位置打开',
-  // A row answered here, kept in its place until the list is opened again.
-  answeredHere: '已在此回答',
+  // A message marked read here, kept in its place until the list is opened again.
   settled: '已不再等待',
   readHere: '已在此标为已读',
   markRead: '标为已读',
@@ -26,7 +25,7 @@ const zhCN: OneForm<typeof en> = {
   waitingAgents_other: '{{count}} 个 agent，含等待启动的',
   noControl: '请在那台机器上重新登录。',
   notify: {
-    gate: '有关卡在等你',
+    gate: '有事要你动手',
     approval: '{{agent}} 在问你',
     message: '有给你的消息',
     cutOff: '有机器断线了',

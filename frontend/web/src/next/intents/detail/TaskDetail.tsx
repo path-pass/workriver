@@ -8,7 +8,6 @@ import type { Task, Trace, Unit } from './types'
 import { contentLang } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { Who } from '@/agents/Mark'
-import { Folded } from '@/content/Prose'
 import { Slot, SLOT } from '@/content/Chips'
 import { CopyButton } from '@/ui/CopyButton'
 import { Icon } from '@/ui/Icon'
@@ -16,17 +15,12 @@ import { Tip } from '@/ui/Tip'
 import * as calls from '../../api/calls'
 import { useLive } from '../../api/useLive'
 import { FailedRead } from '../../app/frames'
-import { MarkdownView } from '../../app/MarkdownView'
-import { CHAT_MARKDOWN, Chip, NotHere, RefsContext } from '../../chat/refs'
+import { Chip, NotHere, RefsContext } from '../../chat/refs'
 import { Findings } from './Findings'
+import { GateOutput } from './GateForm'
+import { Prose } from './Prose'
 import { useKept } from '../../lib/kept'
 import { useIntentText } from '../text'
-
-/** A text of the record, its ids as chips; a long one folded, with "show more". */
-function Prose({ text, fold = true }: { text: string; fold?: boolean }) {
-  const body = <MarkdownView text={text} compact extend={CHAT_MARKDOWN} webLinks />
-  return fold ? <Folded text={text}>{body}</Folded> : body
-}
 
 const glyph = (n: Task) =>
   n.kind === 'review' ? 'code-review'
@@ -204,8 +198,7 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
       <Added n={n} />
       {caused}
     </>
-    // Where it is answered, while it can be; what was answered is there too.
-    output = <>{n.state !== 'dropped' && quiet(t(n.state === 'waiting' ? 'io.inThread.gate' : n.state === 'done' ? 'io.inThread.answer' : 'io.notWaiting'))}<Checks n={n} /></>
+    output = <><GateOutput unit={unit} gate={n} /><Checks n={n} /></>
   } else {
     head = <>{n.agent ? <Who name={n.agent} /> : <Icon name={glyph(n)} />}<Title kind={t(n.research ? 'kind.research' : 'kind.implement')} agent={n.agent} state={t(`state.${n.state}`)} /></>
     input = <>

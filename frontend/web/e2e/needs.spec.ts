@@ -114,19 +114,6 @@ test('"mark read" marks the message read; its row stays in its place, read, unti
   await expect(row).toHaveCount(0)
 })
 
-test("a gate's pass answers it; its row stays in its place, answered, until the list is opened again", async ({ page, d }) => {
-  const [g] = (await needs(d)).gates
-  await open(page, d)
-  const row = page.locator(`[data-row="gate"][data-id="${g!.task}"]`)
-  await row.getByRole('button', { name: 'done' }).click()
-  await expect.poll(async () => (await needs(d)).gates.map(x => x.task).includes(g!.task)).toBe(false)
-  await expect(row).toContainText('answered here')
-  await expect(row.getByRole('button')).toHaveCount(1)
-  await page.reload()
-  await expect(page.locator('[data-group]').first()).toBeVisible()
-  await expect(row).toHaveCount(0)
-})
-
 test("a message's head opens its conversation at it", async ({ page, d }) => {
   const [first] = await unread(d)
   await open(page, d)

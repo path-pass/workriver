@@ -6,6 +6,8 @@ import { TooltipProvider } from '@/ui/primitives/tooltip'
 import '@/i18n'
 import '@/i18n/next'
 import type { Task, Unit } from './types'
+import { AnswersContext, useAnswers } from './answers'
+import { GateDraftsContext } from './drafts'
 import { Detail } from './TaskDetail'
 
 declare global { var IS_REACT_ACT_ENVIRONMENT: boolean }
@@ -23,9 +25,11 @@ let host: HTMLDivElement
 beforeEach(() => { host = document.createElement('div'); document.body.append(host); root = createRoot(host) })
 afterEach(() => { act(() => root.unmount()); host.remove() })
 
-const show = (u: Unit) => act(() => root.render(
-  <TooltipProvider><Detail unit={u} n={u.tasks[0]} onPick={() => {}} /></TooltipProvider>,
-))
+function Page({ u }: { u: Unit }) {
+  const answers = useAnswers()
+  return <AnswersContext.Provider value={answers}><GateDraftsContext.Provider value={answers.drafts}><Detail unit={u} n={u.tasks[0]} onPick={() => {}} /></GateDraftsContext.Provider></AnswersContext.Provider>
+}
+const show = (u: Unit) => act(() => root.render(<TooltipProvider><Page u={u} /></TooltipProvider>))
 
 describe('a task’s trace', () => {
   const work: Task = {

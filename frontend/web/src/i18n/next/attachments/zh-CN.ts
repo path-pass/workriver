@@ -8,6 +8,7 @@ const zhCN: OneForm<typeof en> = {
   prev: '上一个文件（←）',
   next: '下一个文件（→）',
   counter: '{{n}} / {{count}}',
+  remove: '移除 {{name}}',
   close: '关闭',
   loading: '正在读取…',
   failed: '读不到 {{name}}，再试一次',

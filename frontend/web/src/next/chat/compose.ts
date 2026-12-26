@@ -86,10 +86,16 @@ export async function made(h: Handed): Promise<Post> {
 }
 
 /** Why a post cannot be sent as it is, or null (14.2; the service checks again). */
-export type Problem = { kind: 'noText' } | { kind: 'tooMany'; most: number } | { kind: 'longName'; name: string; most: number } | { kind: 'tooLarge'; most: number }
+export type Problem = { kind: 'noText' } | Over
+
+/** What of a post is over its limits; a gate's answer has the same. */
+export type Over = { kind: 'tooMany'; most: number } | { kind: 'longName'; name: string; most: number } | { kind: 'tooLarge'; most: number }
 
 export function problem(text: string, files: readonly File[]): Problem | null {
-  if (text.trim() === '') return { kind: 'noText' }
+  return text.trim() === '' ? { kind: 'noText' } : tooMuch(text, files)
+}
+
+export function tooMuch(text: string, files: readonly File[]): Over | null {
   if (files.length > MOST_FILES) return { kind: 'tooMany', most: MOST_FILES }
   const long = files.find(f => new TextEncoder().encode(f.name).length > MOST_NAME_BYTES)
   if (long) return { kind: 'longName', name: long.name, most: MOST_NAME_BYTES }
