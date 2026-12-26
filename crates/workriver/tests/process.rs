@@ -59,7 +59,10 @@ const LOOK: Duration = Duration::from_secs(1);
 // A guard can fail a hung case, never complete a step or release a hold.
 const BOUND: Duration = Duration::from_secs(10);
 const READ_BACK: Duration = Duration::from_secs(3);
-static CASE_END: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(|| Instant::now() + 4 * Bounds::default().launch);
+static CASE_END: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(|| {
+    let spent = std::env::var_os("CASE_SPENT").is_some();
+    Instant::now() + if spent { Duration::ZERO } else { 4 * Bounds::default().launch }
+});
 
 // A lost connection takes Retry::Soon, including at most a quarter of the pause in jitter.
 fn reconnect_deadline() -> Instant {
@@ -118,6 +121,8 @@ fn main() {
         return approval::run().unwrap();
     }
     std::sync::LazyLock::force(&CASE_END);
+    // SAFETY: one thread runs in this process yet. What it starts has a guard of its own.
+    unsafe { std::env::remove_var("CASE_SPENT") };
     // `RUST_LOG` shows what the daemon logs (its failures among it), on standard error; what
     // it logs of its sidecars' connections is kept too (`CONNECTION_LOG`).
     {
@@ -6077,6 +6082,7 @@ const CASES: &[(&str, fn())] = &[
     link_case!("link_sweep_confirmation_lost", "D-Sweep", "link_sweep_redispatched"),
     ("link_late_holder", link::late_holder),
     ("link_restart_rows", link::restart_rows),
+    ("link_joining_long", link::joining::long),
     ("link_restart_cut", link::restart_cut),
     ("link_post_files_reply", link::post_files_reply),
     ("link_older", link::older),
