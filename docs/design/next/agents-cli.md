@@ -563,7 +563,7 @@ machine to fetch it.
 | `chat` | All | Places and threads; `--to` and who each word reaches; a here-document; `--attach`; file names, types and sizes in `chat show` | 250 |
 | `task` | Worker, teamlead | Show, start, evidence, a note, deliver; a review's findings by `--finding-file` and the commit reviewed; a blind review | 300 |
 | `manager-work` | Manager | A to-do to an intent, and an intent added only for work on no to-do; the brief of an intent; delegate (the teamlead is prompted by the notice; a post `--to teamlead` adds what the brief does not say); answering a merge request (wait, or merge now); supersede and split; done, after the notice that the team is closed | 400 |
-| `plan` | Teamlead | Lines and the four branch prefixes; where the base and the worktrees are; tasks, `--after`, gates; starting, assigning, stopping, closing and resuming workers; an idle worker costs memory | 400 |
+| `plan` | Teamlead | Lines and the four branch prefixes; where the base and the worktrees are; tasks, their kinds and what each is for, `--after`, gates; starting, assigning, stopping, closing and resuming workers; an idle worker costs memory | 400 |
 | `review` | Teamlead | A review task; a blind review and its worker; deciding findings; a fix task with `--cause`; reading the delivered review with `task show --full` and making a gate for a user check | 300 |
 | `merge` | Teamlead | Close a line with its handoff; request; on "merge now": fetch, merge that commit, push, `merge done`; a failed push; `team finish`, its six conditions, the pending card | 350 |
 
