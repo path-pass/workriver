@@ -1367,7 +1367,7 @@ mod tests {
     /// (`a_slow_table_does_not_keep_the_signals_from_what_the_close_holds` and the test after it).
     /// Here KILL is due 3 s after the close and the end 5 s after it: a machine that stalls across
     /// either makes this red though the close is right, so it is run by its name, apart from the
-    /// suite (CI's `rust-macos` has a step for it).
+    /// suite (CI's `macos` has a step for it).
     ///
     /// A real harness on a table where reading every row takes longer than the close (each of
     /// 550 unrelated rows of this account takes 10 ms to read, shown before ours, as a machine

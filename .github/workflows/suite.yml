@@ -5,8 +5,8 @@
 #   rust         cargo check and test, the page's typecheck and unit tests
 #   product      the release build, checked, and the product's whole path on it
 #   pages        the page in real browsers, in shards
-#   rust-macos   on macOS: cargo test, and what `product` does
-#   pages-macos  on macOS: the page in WebKit, on `next` in Chromium too
+#   macos        on macOS, on one machine: cargo test, what `product` does, and then the page in
+#                WebKit, on `next` in Chromium too
 #   result       the page tests' reports merged, and one answer for the jobs that were to run: on
 #                a draft, those of Linux
 #   whole-suite  the one check to read before a merge: green when every job above ran and
@@ -18,8 +18,9 @@
 # run again to green. What fails twice fails the run, and a run is not started again to turn a
 # failure green. The Rust tests are not run again.
 #
-# macOS: an account has 5 macOS jobs at once in all its repositories, so a run takes 2 and a
-# draft pull request none: mark it ready to get them.
+# macOS: one job, since GitHub does not always have a machine to give: a job that gets none in 15
+# minutes is cancelled, and with two jobs a run needed two. An account has 5 macOS jobs at once in
+# all its repositories; a draft pull request takes none: mark it ready to get it.
 #
 # A pull request from a fork gets no run: every job is skipped, and `whole-suite` fails. Whoever
 # takes it reads it and pushes it to a branch here. No job needs a secret.
@@ -161,10 +162,13 @@ jobs:
             .local/case-results/
           retention-days: 14
 
-  rust-macos:
-    if: &macos (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event.action != 'edited' || github.event.changes.base) && !github.event.pull_request.draft
+  macos:
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event.action != 'edited' || github.event.changes.base) && !github.event.pull_request.draft
     runs-on: macos-26 # arm64, 3 CPUs, 7 GB
-    timeout-minutes: 60
+    # Measured in two jobs: about 45 to 55 minutes for a pull request, 60 on `next`. The limit
+    # leaves room for any two steps that hang to their own limits, or for the first run without a
+    # cache; all the steps' limits together are 140 minutes.
+    timeout-minutes: 120
     steps:
       - *checkout
       - *peak
@@ -219,10 +223,13 @@ jobs:
         id: product
         name: Check the isolated release and restart its machine service
         if: ${{ !cancelled() && steps.daemon.outcome == 'success' }}
+        # It takes 3 to 5 minutes. A service that hangs as it starts fails this step alone: a step
+        # that runs out of time has failed, and the page's tests still run.
+        timeout-minutes: 15
         run: bash crates/workriver/tests/product.sh .local/product/workriver
       # The browsers, fonts and tools of the page's tests: one image, so that a text is as wide
       # on any machine that runs it.
-      - &browsers
+      - id: browsers
         name: playwright install
         if: ${{ !cancelled() && steps.page.outcome == 'success' }}
         working-directory: frontend/web
@@ -233,6 +240,27 @@ jobs:
         working-directory: frontend/web
         timeout-minutes: 25
         run: WORKRIVER_PRODUCT="$GITHUB_WORKSPACE/.local/product/workriver" pnpm exec playwright test -c case/case.config.ts 2>&1 | tee ../../logs/product-path.log
+      # Run also when a Rust test failed: one red does not hide the other.
+      # Two workers fill the three CPUs: three took as long (25 minutes each). Both browsers take
+      # 35 minutes, half of it Chromium, the engine Linux runs: a pull request has WebKit alone
+      # here (and both on the product's path, above), `next` both.
+      - id: pages
+        name: playwright test (webkit; on next chromium too)
+        if: ${{ !cancelled() && steps.daemon.outcome == 'success' && steps.browsers.outcome == 'success' }}
+        working-directory: frontend/web
+        timeout-minutes: 45
+        env:
+          WORKRIVER_E2E_SYSTEM: macos
+          PLAYWRIGHT_BLOB_OUTPUT_NAME: macos.zip
+        run: pnpm exec playwright test --workers=2 ${{ github.event_name == 'pull_request' && '--project=webkit-macos' || '' }}
+      - name: Upload the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pages-report-macos
+          path: frontend/web/blob-report/
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
+          retention-days: 3
       - *summary
       - *output
 
@@ -302,8 +330,7 @@ jobs:
             -e WORKRIVER_E2E_SYSTEM=linux -e PLAYWRIGHT_BLOB_OUTPUT_NAME=linux-${{ matrix.shard }}.zip \
             -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$PWD" workriver-e2e \
             node_modules/.bin/playwright test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
-      - &peak-report
-        if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() }}
         run: .github/peak.sh report
       # What `result` merges, traces and failed tests' attachments in it.
       - name: Upload the report
@@ -315,41 +342,9 @@ jobs:
           if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
           retention-days: 3
 
-  pages-macos:
-    if: *macos
-    runs-on: macos-26
-    timeout-minutes: 60
-    steps:
-      - *checkout
-      - *peak
-      - *mise
-      - *cache
-      - *page
-      - *daemon
-      - *browsers
-      # Two workers fill the three CPUs: three took as long (25 minutes each). Both browsers take
-      # 35 minutes, the longest of the run, half of it Chromium, the engine Linux runs: a pull
-      # request has WebKit alone here (and both on the product's path, in `rust-macos`), `next` both.
-      - name: playwright test (webkit; on next chromium too)
-        working-directory: frontend/web
-        timeout-minutes: 45
-        env:
-          WORKRIVER_E2E_SYSTEM: macos
-          PLAYWRIGHT_BLOB_OUTPUT_NAME: macos.zip
-        run: pnpm exec playwright test --workers=2 ${{ github.event_name == 'pull_request' && '--project=webkit-macos' || '' }}
-      - *peak-report
-      - name: Upload the report
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pages-report-macos
-          path: frontend/web/blob-report/
-          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
-          retention-days: 3
-
   result:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event.action != 'edited' || github.event.changes.base) }}
-    needs: [rust, rust-macos, product, pages, pages-macos]
+    needs: [rust, macos, product, pages]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -402,7 +397,7 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           DRAFT: ${{ github.event.pull_request.draft || false }}
         run: |
-          jq -e --argjson draft "$DRAFT" 'to_entries | all(.value.result == "success" or ($draft and .value.result == "skipped" and (.key | endswith("-macos"))))' <<<"$NEEDS"
+          jq -e --argjson draft "$DRAFT" 'to_entries | all(.value.result == "success" or ($draft and .value.result == "skipped" and .key == "macos"))' <<<"$NEEDS"
 
   # Read this one before a merge, and require it by this name. GitHub takes a skipped check for a
   # passed one, so this job is never skipped. An edit of the title or the text would put a second
@@ -410,7 +405,7 @@ jobs:
   whole-suite:
     name: ${{ github.event.action == 'edited' && !github.event.changes.base && 'text-edited' || 'whole-suite' }}
     if: ${{ always() }}
-    needs: [rust, rust-macos, product, pages, pages-macos, result]
+    needs: [rust, macos, product, pages, result]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -421,4 +416,4 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
-          jq -e 'length == 6 and all(.result == "success")' <<<"$NEEDS"
+          jq -e 'length == 5 and all(.result == "success")' <<<"$NEEDS"
