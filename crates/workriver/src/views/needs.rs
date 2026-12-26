@@ -88,11 +88,11 @@ pub struct ToDecide {
 }
 
 /// The reviews to decide in the open projects (`open`), the highest finding first, then the
-/// oldest. `leadless`: the intents whose teamlead does not run.
-fn to_decide(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>, leadless: &[halted::Leadless]) -> Result<Vec<ToDecide>, Error> {
+/// oldest. `undecided`: the intents whose teamlead does not run ([`Halted::undecided`]).
+fn to_decide(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>, undecided: &BTreeSet<IntentId>) -> Result<Vec<ToDecide>, Error> {
     let intents: BTreeMap<IntentId, Intent> = work::delegated_in(b, view, open)?
         .into_iter()
-        .filter(|i| i.findings == Decider::User || leadless.iter().any(|l| l.intent.id == i.id))
+        .filter(|i| i.findings == Decider::User || undecided.contains(&i.id))
         .map(|i| (i.id.clone(), i))
         .collect();
     let mut by: BTreeMap<TaskId, Vec<work::Finding>> = BTreeMap::new();
@@ -243,7 +243,7 @@ pub fn needs(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, cha
     let now = crate::ids::machine_now();
     let approvals = approvals(b, view, &open)?;
     let halted = halted::halted(b, view, &open, &approvals.iter().map(|a| a.request.agent.clone()).collect(), now)?;
-    let findings = to_decide(b, view, &open, &halted.leadless)?;
+    let findings = to_decide(b, view, &open, &halted.undecided)?;
     let unread = chat.unread_messages(view, &scope, Within::Projects(open), None, limit)?;
     let messages = super::messages(b, view, others, c, unread.messages)?;
     Ok(Needs { project_titles, gates, approvals, halted, findings, messages, next: unread.next, sign_in: sign_ins(b, view)?, cut_off: cut_off(b, view, now)? })
@@ -348,7 +348,7 @@ pub fn counts(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, S
     for s in &halted.stopped {
         counts.add(&s.project, Some(&s.task.intent), 1);
     }
-    for r in to_decide(b, view, open, &halted.leadless)? {
+    for r in to_decide(b, view, open, &halted.undecided)? {
         counts.add(&r.project, Some(&r.task.intent), 1);
     }
     for l in halted.leadless {

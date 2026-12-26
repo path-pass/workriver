@@ -2958,7 +2958,8 @@ fn w37_findings_put_off_are_listed_done_together_or_dropped_by_the_user() {
         named["by"] = json!("user");
         assert_eq!(post(s.port, path, tl, &named).code(), "http.bad_body");
     }
-    assert_eq!(ok(post(s.port, "/api/findings/together", &user, &picked))["items"], json!([made[1]]));
+    assert_eq!(ok(post(s.port, "/api/findings/together", &user, &picked)), json!({"items": [made[1]], "sent": true}));
+    assert_eq!(ok(post(s.port, "/api/findings/together", &user, &picked)), json!({"items": [made[1]], "sent": false}));
     ok(post(s.port, "/api/findings/drop", &user, &dropped));
     assert_eq!(shown(&user), [row("P1-1", "scheduled")]);
     // The blind reviewer reads its thread still: the message names a task of its own, in the channel, not to it.

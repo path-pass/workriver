@@ -11,6 +11,7 @@ import { Tip } from '@/ui/Tip'
 import { Button } from '@/ui/primitives/button'
 import { useAct } from '../api/act'
 import * as calls from '../api/calls'
+import { notRead } from '../api/client'
 import { useLive } from '../api/useLive'
 import type { PutOff as Item } from '../api/wire'
 import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
@@ -38,7 +39,7 @@ export function PutOff({ project }: { project: string }) {
     : chosen.some(i => !i.takes) ? t('putOff.notUnderWay', { intent: `i${theirs[0]!.no}` }) : ''
   const done = (said: string) => { setPicked([]); setDropping(false); setReason(''); setSent(said) }
   const ids = chosen.map(id)
-  const together = () => void act.run(() => calls.doTogether(ids)).then(r => { if (r !== null) done(t('putOff.sent', { intent: `i${theirs[0]!.no}` })) })
+  const together = () => void act.run(() => calls.doTogether(ids)).then(r => { if (r !== null) done(t(notRead(r.value) || r.value.sent ? 'putOff.sent' : 'putOff.sentBefore', { intent: `i${theirs[0]!.no}` })) })
   const drop = () => void act.run(() => calls.dropFindings(ids, reason.trim())).then(r => {
     if (r === null) return
     ids.forEach(k => kept.own(k, 'goes'))

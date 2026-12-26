@@ -970,6 +970,8 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
             ("finding", "state") => "CASE WHEN state = 'revised' THEN 'accepted' WHEN state IN ('scheduled', 'done') THEN 'deferred' ELSE state END".to_string(),
             // One picked was last written when it was put off.
             ("finding", "updated_at") => "CASE WHEN state IN ('scheduled', 'done') THEN decided_at ELSE updated_at END".to_string(),
+            // The pick is told among the kinds before it: each delivery after it is one further on.
+            ("delivery", "no") => "no - (SELECT COUNT(*) FROM delivery d JOIN message m ON m.id = d.thing_id WHERE d.no < delivery.no AND m.record_kind = 'intent' AND m.text LIKE 'The user picked %')".to_string(),
             (t, n) if GONE_COLUMNS.iter().any(|(x, gone, _)| (*x, *gone) == (t, n)) => "NULL".to_string(),
             _ => format!("\"{n}\""),
         }).collect::<Vec<_>>().join(", ");
@@ -1355,7 +1357,10 @@ fn has_shape(data: &Path, want: &Shape) {
     for state in ["deferred", "scheduled", "done"] {
         assert!(n(&format!("SELECT COUNT(*) FROM finding WHERE state = '{state}'")) > 0, "{state}");
     }
-    assert_eq!(n("SELECT COUNT(*) FROM finding WHERE state = 'done'"), n("SELECT COUNT(*) FROM task_cause c JOIN task t ON t.id = c.task_id WHERE t.state = 'delivered'"));
+    let by = "FROM finding f JOIN task_cause c ON c.finding_id = f.id JOIN task t ON t.id = c.task_id JOIN task r ON r.id = f.task_id JOIN message m ON m.record_kind = 'intent' AND m.text LIKE 'The user picked %' || f.id || '%'";
+    assert_eq!(n("SELECT COUNT(*) FROM finding WHERE state = 'done'"), n("SELECT COUNT(*) FROM task_cause"));
+    // Made after the review that found it and after the pick.
+    assert_eq!(n("SELECT COUNT(*) FROM task_cause"), n(&format!("SELECT COUNT(*) {by} WHERE t.state = 'delivered' AND r.delivered_at <= m.created_at AND m.created_at < t.created_at")));
     assert_eq!(n("SELECT COUNT(*) FROM message"), n(&picked) + want.messages + want.todos.2 + n(&receipts) + n(&inputs) + n(&with_files) + n(&additions));
     assert_eq!(
         n(&format!(

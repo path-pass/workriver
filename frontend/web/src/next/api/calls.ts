@@ -5,7 +5,7 @@ import { withQuery } from './pages'
 import type {
   Agent, AgentNow, HarnessAnswer, HarnessRequest, Machine, SignIn, AgentOne, AnswerIn, ApprovalAnswered, ChatPage, CloseIn, DelegateIn, InputOne, Intent, IntentLine, IntentEditIn, IntentIn, IntentNoteIn, IntentNow, IntentOne,
   IntentRankIn, Items, LineDiff, Listed, Load, MachineIn, MachineNow, MachineProcesses, Machines, Message, MessageItems, MessageOne, MessagePage, ModelIn, Needs, OutputPage, OutputRow,
-  DropIn, PutOff, TogetherIn, Processes, ProjectEditIn, ProjectIn, ProjectList, ProjectMerge, ProjectNow, ProjectOne, RepositoryEditIn, RepositoryIn, RepositoryNow, RequestWhole, Resolution, Session, Sidebar, StopIn,
+  DropIn, PutOff, TogetherIn, TogetherOut, Processes, ProjectEditIn, ProjectIn, ProjectList, ProjectMerge, ProjectNow, ProjectOne, RepositoryEditIn, RepositoryIn, RepositoryNow, RequestWhole, Resolution, Session, Sidebar, StopIn,
   Sweep, SweepIn, SweepNow, TaskOne, TaskRow, TodoEditIn, TodoIn, TodoNow, TodoRankIn, Todos, WaitingItem, WholeFile,
 } from './wire'
 
@@ -186,7 +186,7 @@ export const addMachine = (m: MachineIn): Promise<MachineReceipt> => http().post
 export const removeMachine = (id: string): Promise<MachineReceipt> => http().post(`/api/machines/${enc(id)}/remove`)
 
 /** W37: findings put off, done together or dropped. */
-export const doTogether = (findings: string[]) => http().post<{ items: string[] }>('/api/findings/together', { findings } satisfies TogetherIn)
+export const doTogether = (findings: string[]) => http().post<TogetherOut>('/api/findings/together', { findings } satisfies TogetherIn)
 export const dropFindings = (findings: string[], reason: string) => http().post<{ items: string[] }>('/api/findings/drop', { findings, reason } satisfies DropIn)
 
 type TodoReceipt = Receipt<TodoNow>

@@ -115,6 +115,7 @@ fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
     todos::TodoIn::export_all(cfg)?;
     put_off::PutOff::export_all(cfg)?;
     put_off::TogetherIn::export_all(cfg)?;
+    put_off::TogetherOut::export_all(cfg)?;
     put_off::DropIn::export_all(cfg)?;
     todos::EditIn::export_all(cfg)?;
     todos::RankIn::export_all(cfg)?;

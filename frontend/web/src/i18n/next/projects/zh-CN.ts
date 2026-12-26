@@ -183,6 +183,7 @@ const zhCN: OneForm<typeof en> = {
     notUnderWay: '{{intent}} 没在进行：它的发现只能放弃。',
     together: '一起做',
     sent: '已作为一条消息发给 {{intent}} 的 teamlead。',
+    sentBefore: '{{intent}}：这些之前已经安排了，这次没有发送。',
     drop: '放弃',
     dropReason: '为什么放弃？',
     dropConfirm_other: '放弃 {{count, number}} 条',

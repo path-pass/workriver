@@ -45,7 +45,7 @@ async fn list(State(e): State<Arc<Entry>>, called: Called, Path(project): Path<S
     blocking(move || {
         let b = e.parts.b;
         let all = b.read(|v| views::put_off::put_off(b, v, &called.caller, &project))?;
-        let items = all.into_iter().map(|x| PutOff { finding: (&x.finding).into(), name: x.name, intent: x.intent.id.to_string(), no: x.intent.no, title: x.intent.title, takes: x.takes }).collect();
+        let items = all.into_iter().map(|x| PutOff { finding: (&x.finding).into(), name: x.name, intent: x.intent.to_string(), no: x.no, title: x.title, takes: x.takes }).collect();
         Ok(axum::Json(Items { items }))
     })
     .await
@@ -70,13 +70,23 @@ fn ids(all: &[String]) -> Result<Vec<FindingId>, Refusal> {
     all.iter().map(|f| id(f, FindingId::parse, "finding id")).collect()
 }
 
-/// W37 done together: the findings written.
-async fn together(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> Answer<Items<FindingId>> {
+/// The findings asked for, and whether their teamlead was told now: not when all of them were
+/// scheduled already.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct TogetherOut {
+    #[ts(as = "Vec<String>")]
+    items: Vec<FindingId>,
+    sent: bool,
+}
+
+/// W37 done together.
+async fn together(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> Answer<TogetherOut> {
     let x: TogetherIn = body(&b)?;
     let items = ids(&x.findings)?;
     blocking(move || {
-        e.parts.work.together(&called.caller, &items)?;
-        Ok(axum::Json(Items { items }))
+        let sent = e.parts.work.together(&called.caller, &items)?;
+        Ok(axum::Json(TogetherOut { items, sent }))
     })
     .await
 }

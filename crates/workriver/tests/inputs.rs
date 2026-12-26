@@ -471,9 +471,25 @@ fn a_review_whose_findings_are_the_users_to_decide_is_one_row_and_counted_once()
     assert_eq!(rows(), (0, vec![]), "it may come back");
     lead("stopped", 61);
     assert_eq!((rows().0, rows().1.len()), (2, 1));
-    set(Decider::User);
+    // Its team finished and it is closed or gone: no row of its own, nothing being left to
+    // start, and still nobody but the user decides them; whoever they are said to be.
+    lead("working", 0);
+    w.n.set_life(&x.id, "closed", false);
+    let _ = w.work().finish_team(&t.tl, &t.intent, "handed off").unwrap();
+    assert_eq!(rows(), (0, vec![]), "it still runs");
+    lead("stopped", 59);
+    assert_eq!(rows(), (0, vec![]), "it may come back");
+    for state in ["stopped", "closed"] {
+        lead(state, 61);
+        for whose in [Decider::User, Decider::Teamlead] {
+            set(whose);
+            assert_eq!((rows().0, rows().1.len()), (1, 1), "{state} {whose:?}");
+        }
+    }
+    let halted = w.n.b.read(|v| needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)).unwrap().halted;
+    assert_eq!(halted.leadless.len(), 0, "nothing to start again");
     // An intent that ended needs nobody, nor does an archived project.
-    w.work().abandon(&w.user, &t.intent, None).unwrap();
+    w.work().done(&w.user, &t.intent, None).unwrap();
     assert_eq!(rows(), (0, vec![]));
 }
 

@@ -183,6 +183,7 @@ const ja: OneForm<typeof en> = {
     notUnderWay: '{{intent}} は進行中ではありません。指摘は取り下げのみできます。',
     together: 'まとめて実施',
     sent: '1 通のメッセージとして {{intent}} の teamlead に送りました。',
+    sentBefore: '{{intent}}：すでに予定済みのため、今回は送信していません。',
     drop: '取り下げ',
     dropReason: '取り下げる理由は？',
     dropConfirm_other: '{{count, number}} 件を取り下げ',

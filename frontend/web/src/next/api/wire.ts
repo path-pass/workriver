@@ -1364,6 +1364,12 @@ export type Todos = { items: Array<Todo>, archived?: number, };
 export type TogetherIn = { findings: Array<string>, };
 
 /**
+ * The findings asked for, and whether their teamlead was told now: not when all of them were
+ * scheduled already.
+ */
+export type TogetherOut = { items: Array<string>, sent: boolean, };
+
+/**
  * A new session's token.
  */
 export type Token = { token: string, };

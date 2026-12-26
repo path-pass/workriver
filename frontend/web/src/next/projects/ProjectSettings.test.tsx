@@ -129,6 +129,24 @@ it("an intent's edit dialog asks who decides its findings, and sends it", async 
   expect(editIntent).toHaveBeenLastCalledWith('i', { title: 'Draft', goal: 'Goal', size: null, brief: '', findings: 'user' })
 })
 
+it("who decides an intent's findings, changed elsewhere while its edit dialog is open, is shown and not sent back", async () => {
+  const { IntentAct } = await import('./acts')
+  const intent = {
+    id: 'i', project: 'p', no: 1, title: 'Draft', goal: 'Goal', state: 'draft' as const, rank: 1, size: null,
+    machine: null, brief: null, lead: { harness: 'remote', model: null }, supersedes: null, split_from: null, close_note: null,
+  }
+  root = createRoot(document.createElement('div'))
+  const draw = (findings: 'teamlead' | 'user') => act(async () => root.render(<IntentAct act="edit" intent={{ ...intent, findings }} machines={[]} onClose={() => {}} />))
+  await draw('teamlead')
+  const dialog = document.querySelector('[role="dialog"]')!
+  const whose = () => [...dialog.querySelectorAll('[role="combobox"]')].map(c => c.textContent)
+  expect(whose()).toContain('The teamlead')
+  await draw('user')
+  expect(whose()).toContain('You')
+  await act(async () => [...dialog.querySelectorAll('button')].find(b => b.textContent === 'Save')!.click())
+  expect(editIntent).toHaveBeenLastCalledWith('i', { title: 'Draft', goal: 'Goal', size: null, brief: '' })
+})
+
 it('remove_one_harness keeps the saved value visible without offering it in the picker', async () => {
   const dialog = await settings({ harness: 'absent', model: 'saved' })
   const trigger = dialog.querySelector('[role="combobox"]')!

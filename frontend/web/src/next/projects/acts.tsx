@@ -104,7 +104,9 @@ export function IntentAct({ act, onClose, intent, machines }: { act: Act; onClos
   const [goal, setGoal] = useState(act === 'edit' ? intent.goal : '')
   const [size, setSize] = useState(intent.size)
   const [brief, setBrief] = useState(intent.brief ?? '')
-  const [findings, setFindings] = useState(intent.findings)
+  // Whose the findings are changes elsewhere too (another tab): until it is picked here it follows
+  // the intent and is not sent, or a save of the title alone would give it back.
+  const [findings, setFindings] = useState<Intent['findings'] | null>(null)
   const [lead, setLead] = useState<Model>(intent.lead)
   const [note, setNote] = useState('')
   const options = useMachineOptions(machines, intent.lead.harness)
@@ -115,12 +117,12 @@ export function IntentAct({ act, onClose, intent, machines }: { act: Act; onClos
   switch (act) {
     case 'edit':
       return (
-        <ActDialog {...common} title={t('w9.title', { name })} submit={t('form.save')} disabled={!title.trim() || !goal.trim()} onSubmit={() => calls.editIntent(intent.id, { title: title.trim(), goal: goal.trim(), size, brief, findings })}>
+        <ActDialog {...common} title={t('w9.title', { name })} submit={t('form.save')} disabled={!title.trim() || !goal.trim()} onSubmit={() => calls.editIntent(intent.id, { title: title.trim(), goal: goal.trim(), size, brief, ...(findings !== null && { findings }) })}>
           <Field label={t('form.title')} value={title} onChange={setTitle} required />
           <Field label={t('form.goal')} value={goal} onChange={setGoal} lines={4} required />
           <SizeField value={size} onChange={setSize} />
           <Field label={t('form.brief')} value={brief} onChange={setBrief} lines={4} />
-          <Choice label={t('form.decider')} value={findings} onChange={setFindings} options={(['teamlead', 'user'] as const).map(d => ({ value: d, label: t(`form.deciders.${d}`) }))} />
+          <Choice label={t('form.decider')} value={findings ?? intent.findings} onChange={setFindings} options={(['teamlead', 'user'] as const).map(d => ({ value: d, label: t(`form.deciders.${d}`) }))} />
         </ActDialog>
       )
     case 'lead':

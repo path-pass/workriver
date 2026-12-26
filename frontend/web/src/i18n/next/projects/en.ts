@@ -188,6 +188,7 @@ const en = {
     notUnderWay: '{{intent}} is not under way: its findings can only be dropped.',
     together: 'Do together',
     sent: "Sent to {{intent}}'s teamlead as one message.",
+    sentBefore: '{{intent}}: these were scheduled already; nothing was sent now.',
     drop: 'Drop',
     dropReason: 'Why drop them?',
     dropConfirm_one: 'Drop {{count, number}}',

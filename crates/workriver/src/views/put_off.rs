@@ -12,7 +12,10 @@ use crate::work::{self, Finding, FindingState, Intent, Task, Team};
 pub struct PutOff {
     pub finding: Finding,
     pub name: String,
-    pub intent: Intent,
+    /// Of its intent, which many share, what the row says.
+    pub intent: IntentId,
+    pub no: i64,
+    pub title: String,
     /// Whether the intent can be given work now.
     pub takes: bool,
 }
@@ -33,8 +36,8 @@ pub fn put_off(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, project: &Pr
         .into_iter()
         .map(|finding| {
             let task = &tasks[&finding.task];
-            let intent = intents[&task.intent].clone();
-            PutOff { name: super::names::task_name(intent.no, task.no), takes: work::takes_work(&intent, teams.get(&intent.id)), intent, finding }
+            let i = &intents[&task.intent];
+            PutOff { name: super::names::task_name(i.no, task.no), takes: work::takes_work(i, teams.get(&i.id)), intent: i.id.clone(), no: i.no, title: i.title.clone(), finding }
         })
         .collect())
 }

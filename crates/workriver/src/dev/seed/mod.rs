@@ -34,7 +34,9 @@
 //! the fourth, after the receipts; the attachments (`attachments.rs`) the fifth, after the
 //! inputs; the checks that failed (`failed_checks` in `inputs.rs`) the sixth, after those; the
 //! files of records (`record_files` in `attachments.rs`) the seventh; what is added to findings
-//! (`additions` there) the eighth.
+//! (`additions` there) the eighth. What the user picked of the findings put off (`pick` there)
+//! runs among the first kinds' tasks, on a stream of its own: a task that answers one must come
+//! after its review and the pick.
 
 mod attachments;
 mod inputs;
@@ -55,7 +57,7 @@ use crate::access::chat::Routed;
 use crate::access::{self, AgentRef, Bound, Caller, Connection};
 use crate::agents::{self, AccessFacts, Agent, AgentState, AgentThings, By, Detected, RoleScope, Start, WorkFacts};
 use crate::delivery::{self, ChatNotices, Deliveries, New, Order, Origin, Sender, State as DState, Statement};
-use crate::ids::{AgentId, IntentId, LineId, MachineId, MessageId, ProjectId, RepositoryId, TaskId, ThingId};
+use crate::ids::{AgentId, FindingId, IntentId, LineId, MachineId, MessageId, ProjectId, RepositoryId, TaskId, ThingId};
 use crate::merges::{self, Merges, Way};
 use crate::projects::{self, Here, Model, NewProject, NewTodo, Size, Source};
 use crate::work::{self, External, FindingState, Kind, Level, NewFinding, NewIntent, NewLine, NewTask, Suggested, Suggestion, Work};
@@ -384,7 +386,6 @@ fn generate(data: &Path, settings: crate::settings::Settings, p: Profile, seed: 
     g.failed_checks()?;
     g.record_files()?;
     g.additions()?;
-    g.put_off()?;
     crate::store::seed::met(g.page().b, &g.p)?;
     let counted = crate::store::seed::count(g.page().b)?;
     Ok((g.p, g.launches, g.output_rows, counted, g.spent))
@@ -801,13 +802,19 @@ impl Gen {
         let (pairs, open_from) = plan.pairs();
         let reviews = split(plan.findings, open_from.max(1));
         let project = self.machines[x].b.read(|v| work::intent_project(self.machines[x].b, v, intent))?.ok_or_else(|| anyhow!("no project"))?;
+        // The user has findings put off done together, once, in a live intent: one of them by the
+        // next implementation delivered.
+        let mut causes: Option<Vec<FindingId>> = None;
         for k in 0..pairs {
+            if causes.is_none() && plan.end == End::Live && k < open_from {
+                causes = self.pick(x, intent)?;
+            }
             self.minutes(20);
             let line = lines.get(k % lines.len().max(1)).map(|l| l.0.clone());
             let w = &workers[k % workers.len()];
             let reviewer = &workers[(k + 1) % workers.len()];
             let mx = &self.machines[x];
-            let new = NewTask { kind: Kind::Implement, subkind: None, title: words::title(&mut self.r), text: words::sentence(&mut self.r, 30), line: line.clone(), blind: false, after: Vec::new(), reviews: None, revises: None, causes: Vec::new() };
+            let new = NewTask { kind: Kind::Implement, subkind: None, title: words::title(&mut self.r), text: words::sentence(&mut self.r, 30), line: line.clone(), blind: false, after: Vec::new(), reviews: None, revises: None, causes: causes.as_mut().map(std::mem::take).unwrap_or_default() };
             let task = m("task add", mx.work().add_task(&tl.c, intent, &new))?;
             m("assign", mx.work().assign(&tl.c, &task, &w.a.id))?;
             if k >= open_from {

@@ -594,13 +594,23 @@ for (const [width, toWork] of WIDTHS)
     await page.route('**/api/projects', r => (r.request().method() === 'GET' ? rewrite(r, body => void (body.older = older)) : r.fallback()))
     await enter(page, d, 'harbor', net)
     await page.keyboard.press('2')
-    await page.setViewportSize({ width, height: 900 })
+    await page.setViewportSize({ width, height: 500 })
     await toWork(page)
     const strip = page.locator('[data-connection]')
     await expect(strip).toHaveAttribute('data-connection', 'connected')
     await expect(page.locator('[data-todos]')).toBeVisible()
     await settled(page)
     const all = page.locator('.next-page')
+    // A box of the list scrolled out of it, to where the strip's words are: it is not seen, and nothing stands on it.
+    const under = await page.locator('[data-put-off]').evaluate((list, y) => {
+      const e = [...list.querySelectorAll('input')].find(e => e.getBoundingClientRect().y > y + 8)!
+      let s: Element = list
+      while (s.scrollHeight <= s.clientHeight || getComputedStyle(s).overflowY === 'visible') s = s.parentElement!
+      s.scrollTop += e.getBoundingClientRect().y - y - 8
+      return { box: Math.round(e.getBoundingClientRect().y - y), past: s.getBoundingClientRect().bottom > y + 0.5 }
+    }, (await strip.boundingBox())!.y)
+    // once: the page is still, and the list was scrolled by this test.
+    expect(under, 'the list ends above the strip').toEqual({ box: 8, past: false })
     await expect(strip).toHaveCSS('height', '32px')
     const box = await strip.boundingBox()
     const before = await places(all)
@@ -689,4 +699,5 @@ for (const [middle, ran, recorded] of [[772, 'm', 'm'], [440, 'm', 'm'], [400, '
       await expect.poll(() => moved(panel, before)).toEqual([])
       // once: the places at one instant, against those before: the input's, and the output's under it.
       expect(await parts(panel)).toEqual(at)
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
     })

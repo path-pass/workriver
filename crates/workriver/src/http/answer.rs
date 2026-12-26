@@ -249,7 +249,7 @@ pub fn loopback(host: &str) -> bool {
 }
 
 /// The largest body a request carries: the API's are small JSON, but a post's ([`POST_BUDGET`]).
-pub const BODY_MOST: usize = 1 << 20;
+pub const BODY_MOST: usize = crate::work::TEXTS_MOST;
 /// How long a request's body may take to arrive, from its head.
 pub const BODY_WITHIN: Duration = Duration::from_secs(10);
 /// The route of a post, which carries its files (page.md 14.2).

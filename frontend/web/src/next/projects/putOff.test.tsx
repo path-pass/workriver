@@ -14,11 +14,11 @@ import { PutOff } from './PutOff'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const svc = vi.hoisted(() => ({ items: [] as unknown[], posts: [] as unknown[][], went: [] as unknown[], refuse: null as unknown }))
+const svc = vi.hoisted(() => ({ items: [] as unknown[], posts: [] as unknown[][], sent: true, went: [] as unknown[], refuse: null as unknown }))
 const post = vi.hoisted(() => (name: string) => async (...a: unknown[]) => {
   svc.posts.push([name, ...a])
   if (svc.refuse !== null) throw svc.refuse
-  return { items: a[0] }
+  return { items: a[0], sent: svc.sent }
 })
 vi.mock('../api/calls', () => ({ putOff: async () => ({ items: svc.items }), doTogether: post('together'), dropFindings: post('drop') }))
 vi.mock('../app/route', () => ({ go: (a: unknown) => svc.went.push(a) }))
@@ -30,7 +30,7 @@ const item = (id: string, no: number, over: object = {}, takes = true): Item => 
 
 let root: Root, host: HTMLDivElement, live: Live
 beforeEach(() => {
-  Object.assign(svc, { items: [], posts: [], went: [], refuse: null })
+  Object.assign(svc, { items: [], posts: [], sent: true, went: [], refuse: null })
   live = new Live({ hidden: () => false }, () => 0)
   host = document.createElement('div')
   document.body.append(host)
@@ -79,6 +79,14 @@ it('several of one intent are done together, and it says to whom they went', asy
   expect(svc.posts).toEqual([['together', ['a', 'b']]])
   expect(acts()).toBeNull()
   expect(host.querySelector('[role="status"]')!.textContent).toBe("Sent to i1's teamlead as one message.")
+})
+
+it('all scheduled since, apart: it does not say they were sent', async () => {
+  svc.sent = false
+  await draw(item('a', 1), item('b', 1))
+  await click(box('a')); await click(box('b'))
+  await click(button('Do together')!)
+  expect(host.querySelector('[role="status"]')!.textContent).toBe('i1: these were scheduled already; nothing was sent now.')
 })
 
 it.each([

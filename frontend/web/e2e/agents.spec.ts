@@ -464,6 +464,7 @@ test("a row's own frame, read when asked and shown as text; a row with none says
     await row.locator('[data-raw-ask]').click()
     await expect(row.locator('[data-raw]')).toHaveText(says)
   }
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 // A begun message is held separately from the waiting count and can still add output.

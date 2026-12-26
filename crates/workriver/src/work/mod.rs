@@ -37,7 +37,7 @@ pub use designs::{Earlier, History};
 pub use posts::{ChatPosts, RecordKind};
 pub use store::{Copied, Counted, Decider, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::SystemTime;
 
 use store::{Own, Port};
@@ -1440,54 +1440,59 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         })
     }
 
-    /// The findings `ids`, once each in the order given, with their reviews and intents, for the
-    /// user, who alone settles what was put off (W37).
-    fn put_off(&self, view: &B::View<'_>, c: &Caller<'_, B>, ids: &[FindingId]) -> Result<Vec<(Finding, Task, Intent)>, Error> {
+    /// The findings `ids`, once each in the order given, each with its intent, and those intents,
+    /// once each, for the user, who alone settles what was put off (W37). Of a review only whose
+    /// it is stays: many findings share one, and an intent.
+    fn put_off(&self, view: &B::View<'_>, c: &Caller<'_, B>, ids: &[FindingId]) -> Result<PickedUp, Error> {
         let p = c.principal(view)?;
-        let mut out: Vec<(Finding, Task, Intent)> = Vec::new();
-        for id in ids {
-            if out.iter().any(|(f, ..)| &f.id == id) {
-                continue;
-            }
+        let (mut out, mut seen) = (PickedUp::default(), HashSet::new());
+        let mut reviews: HashMap<TaskId, IntentId> = HashMap::new();
+        for id in ids.iter().filter(|id| seen.insert(*id)) {
             let finding = found("finding", id, self.b.finding(O, view, id)?)?;
-            let task = found("task", &finding.task, self.b.task(O, view, &finding.task)?)?;
-            let intent = self.intent(view, &task.intent)?;
-            authorize(&p, Action::FindingPutOff, &Target::intent(&intent.project, &intent.id))?;
-            out.push((finding, task, intent));
+            let intent = match reviews.get(&finding.task) {
+                Some(i) => i.clone(),
+                None => found("task", &finding.task, self.b.task(O, view, &finding.task)?)?.intent,
+            };
+            if !out.intents.contains_key(&intent) {
+                out.intents.insert(intent.clone(), self.intent(view, &intent)?);
+            }
+            authorize(&p, Action::FindingPutOff, &Target::intent(&out.intents[&intent].project, &intent))?;
+            reviews.insert(finding.task.clone(), intent);
+            out.findings.push(finding);
         }
-        if out.is_empty() { Err(Error::Invalid("pick at least one finding".to_string().into())) } else { Ok(out) }
+        if out.findings.is_empty() { Err(Error::Invalid("pick at least one finding".to_string().into())) } else { Ok(out) }
     }
 
     /// W37 findings put off are done together: `scheduled`, all of one intent that is under way,
-    /// whose teamlead is told once of them all. All of them scheduled already is the same act
-    /// sent again.
-    pub fn together(&self, c: &Caller<'_, B>, ids: &[FindingId]) -> Result<(), Error> {
+    /// whose teamlead is told once of them all. Whether it was told now: all of them scheduled
+    /// already, by this act sent before or by others, it is not told again.
+    pub fn together(&self, c: &Caller<'_, B>, ids: &[FindingId]) -> Result<bool, Error> {
         c.write(self.b, |unit| {
             let view = B::view(unit);
-            let picked = self.put_off(view, c, ids)?;
-            if picked.iter().all(|(f, ..)| f.state == FindingState::Scheduled) {
-                return Ok(());
-            }
-            let intent = picked[0].2.clone();
-            if picked.iter().any(|(.., i)| i.id != intent.id) {
+            let PickedUp { findings: picked, intents } = self.put_off(view, c, ids)?;
+            let mut of = intents.into_values();
+            let (Some(intent), None) = (of.next(), of.next()) else {
                 return Err(Error::Invalid(Why::new("work.findings_of_one_intent", "findings done together are of one intent")));
+            };
+            if picked.iter().all(|f| f.state == FindingState::Scheduled) {
+                return Ok(false);
             }
             if !takes_work(&intent, self.b.teams_of(O, view, std::slice::from_ref(&intent.id))?.first()) {
                 return Err(Error::Invalid(Why::new("work.findings_nobody_there", format!("intent {} is not under way: it has no team to do them", intent.id))));
             }
-            if let Some((f, ..)) = picked.iter().find(|(f, ..)| f.state != FindingState::Deferred) {
+            if let Some(f) = picked.iter().find(|f| f.state != FindingState::Deferred) {
                 return Err(Error::Invalid(Why::new("work.finding_not_deferred", format!("finding {} is {:?}, not deferred", f.id, f.state))));
             }
-            let list: Vec<String> = picked.iter().map(|(f, t, _)| format!("- {} {} of task {}", f.name(), f.id, t.id)).collect();
-            let causes: Vec<String> = picked.iter().map(|(f, ..)| format!("--cause {}", f.id)).collect();
+            let list: Vec<String> = picked.iter().map(|f| format!("- {} {} of task {}", f.name(), f.id, f.task)).collect();
+            let causes: Vec<String> = picked.iter().map(|f| format!("--cause {}", f.id)).collect();
             let text = format!(
                 "The user picked {} of the findings put off, to do together:\n{}\nRead each in its task: `workriver task show T --full`.\nNext: one line for all of them (`workriver line add`, a branch `chore/<name>`), then one task on it with every finding as a cause: `workriver task add` with {}. Delivered, it closes them.",
                 picked.len(), list.join("\n"), causes.join(" ")
             );
-            let ids: Vec<FindingId> = picked.into_iter().map(|(f, ..)| f.id).collect();
+            let ids: Vec<FindingId> = picked.into_iter().map(|f| f.id).collect();
             self.b.move_findings(O, unit, &ids, FindingState::Scheduled)?;
             self.posts.lead_told(unit, &system()?, &channel(&intent), &intent.id, &text)?;
-            Ok(())
+            Ok(true)
         })
     }
 
@@ -1495,19 +1500,23 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// already is the same act sent again.
     pub fn drop_findings(&self, c: &Caller<'_, B>, ids: &[FindingId], reason: &str) -> Result<(), Error> {
         c.write(self.b, |unit| {
-            let picked = self.put_off(B::view(unit), c, ids)?;
+            let picked = self.put_off(B::view(unit), c, ids)?.findings;
             let reason = clean(reason);
             let reason = reason.trim();
             if reason.is_empty() {
                 return Err(Error::Invalid(Why::new("work.drop_without_reason", "dropping a finding needs a reason")));
             }
-            if picked.iter().all(|(f, ..)| f.state == FindingState::Dropped && f.decided_note.as_deref() == Some(reason)) {
+            // Each keeps it: together they are what one write may add to a review's read.
+            if serde_json::json!(reason).to_string().len().saturating_mul(picked.len()) > TEXTS_MOST {
+                return Err(Error::Invalid(Why::new("work.reason_too_large", format!("a reason for {} findings is kept with each, and together they must fit in 1 MiB; say it shorter", picked.len()))));
+            }
+            if picked.iter().all(|f| f.state == FindingState::Dropped && f.decided_note.as_deref() == Some(reason)) {
                 return Ok(());
             }
-            if let Some((f, ..)) = picked.iter().find(|(f, ..)| !matches!(f.state, FindingState::Deferred | FindingState::Scheduled)) {
+            if let Some(f) = picked.iter().find(|f| !matches!(f.state, FindingState::Deferred | FindingState::Scheduled)) {
                 return Err(Error::Invalid(Why::new("work.finding_not_put_off", format!("finding {} is {:?}: only deferred or scheduled ones are dropped", f.id, f.state))));
             }
-            for (f, ..) in &picked {
+            for f in &picked {
                 self.b.decide_finding(O, unit, &f.id, FindingState::Dropped, &By::Human, Some(reason), Some(f.state))?;
             }
             Ok(())
@@ -1808,6 +1817,17 @@ pub(crate) fn starts_due<B: WorkStore>(b: &B, view: &B::View<'_>, machine: &Mach
         if start_due(b, view, machine, &id)? { due.push(id); }
     }
     Ok(due)
+}
+
+/// The most bytes the texts of one command add to a task, as JSON; a request's own bound is the
+/// same (`http::answer::BODY_MOST`).
+pub const TEXTS_MOST: usize = 1 << 20;
+
+/// Findings picked to be settled, and the intents they are of.
+#[derive(Default)]
+struct PickedUp {
+    findings: Vec<Finding>,
+    intents: BTreeMap<IntentId, Intent>,
 }
 
 /// The teams of the intents the sidebar has read.
