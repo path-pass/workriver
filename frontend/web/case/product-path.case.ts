@@ -313,8 +313,8 @@ test('the product path', async ({ page, beside, c }) => {
     await says('i1 Second line S 1', 'Needs you', 'case-host')
     await expect.poll(() => drawn(task('i1#2'))).toEqual(GATE.waiting)
     await openNeeds()
-    await expect(right.getByRole('heading', { name: '1 gate' })).toBeVisible()
-    await expect(right.getByRole('listitem')).toContainText(/i1#2\s*gate: Read notes\.txt/)
+    await expect(right.getByRole('heading', { name: '1 manual step' })).toBeVisible()
+    await expect(right.getByRole('listitem')).toContainText(/i1#2\s*manual step: Read notes\.txt/)
     await left.getByRole('button', { name: 'All projects' }).click()
     await expect(number(project)).toHaveText('1')
     await project.click()
@@ -329,10 +329,12 @@ test('the product path', async ({ page, beside, c }) => {
 
   await step(15, 'the user passes the gate', PAGE, async () => {
     await view('Flow')
-    await task('i1#2').click() // its thread holds the card
+    await task('i1#2').click() // its panel holds the form
+    const panel = middle.locator('[data-task-panel]')
+    await panel.getByRole('button', { name: 'Submit' }).click() // "Done" is picked at first
+    await expect(panel.locator('[data-answer="confirmed"]')).toContainText('Done')
     await right.getByRole('tab', { name: 'Conversation' }).click()
-    await right.getByRole('button', { name: 'pass', exact: true }).click()
-    await expect(right.locator('[data-card="gate"]')).toContainText('answered: pass')
+    await expect(right.locator('[data-card="gate"]')).toContainText('answered: done')
     await expect(number(i1)).toHaveCount(0)
     await left.getByRole('button', { name: 'All projects' }).click()
     await expect(project).toBeVisible()

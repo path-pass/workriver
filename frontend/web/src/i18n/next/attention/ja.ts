@@ -5,7 +5,7 @@ const ja: OneForm<typeof en> = {
   nothing: '対応が必要なものはありません。',
   fresh_other: '新着 {{count}} 件',
   groups: {
-    gates_other: 'ゲート {{count}} 件',
+    gates_other: '手動ステップ {{count}} 件',
     approvals_other: 'リクエスト {{count}} 件',
     messages_other: 'あなた宛てのメッセージ {{count}} 件',
     cutOff_other: '切断中のマシン {{count}} 台',
@@ -13,8 +13,7 @@ const ja: OneForm<typeof en> = {
   },
   since: '{{when}} から',
   open: 'その場所で開く',
-  // A row answered here, kept in its place until the list is opened again.
-  answeredHere: 'ここで回答済み',
+  // A message marked read here, kept in its place until the list is opened again.
   settled: 'もう待っていません',
   readHere: 'ここで既読にしました',
   markRead: '既読にする',
@@ -26,7 +25,7 @@ const ja: OneForm<typeof en> = {
   waitingAgents_other: 'agent {{count}} 件（起動待ちを含む）',
   noControl: 'そのマシンでサインインし直してください。',
   notify: {
-    gate: 'ゲートがあなたを待っています',
+    gate: '手動ステップがあなたを待っています',
     approval: '{{agent}} があなたに尋ねています',
     message: 'あなた宛てのメッセージ',
     cutOff: 'マシンが切断されています',

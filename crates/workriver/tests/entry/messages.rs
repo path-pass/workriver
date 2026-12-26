@@ -166,6 +166,6 @@ fn notice_once() {
     let gate = &fx.gate;
     let wait = thread(gate);
     assert!(wait.contains(&format!("about task {gate}")) && wait.contains("  | A gate waits for you."));
-    ok(post(s.port,&format!("/api/tasks/{gate}/answer"),&user,&json!({"result":"pass"})));
-    assert!(thread(gate).contains("  | The user answered the gate: pass."));
+    ok(post(s.port,&format!("/api/tasks/{gate}/answer"),&user,&json!({"result":"done"})));
+    assert!(thread(gate).contains("  | The user answered the gate: done."));
 }

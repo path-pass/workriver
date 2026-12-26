@@ -7,7 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import '@/i18n'
 import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
-import { Refused } from '../../api/client'
+import { Refused, Unreachable } from '../../api/client'
 import { Live } from '../../api/live'
 import { LiveContext } from '../../api/useLive'
 import type { Agent, Line, TaskDetail, TaskOne, TaskRow } from '../../api/wire'
@@ -15,6 +15,8 @@ import type { Address } from '../../app/address'
 import { ShowConversation } from '../../app/showConversation'
 import { SharedNeeds, type AllNeeds } from '../../attention/shared'
 import { SharedAgents } from '../../chat/agents'
+import { AnswersContext, HOLD_MS, useAnswers } from './answers'
+import { GateDraftsContext } from './drafts'
 import { TaskPanel } from './Panel'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -29,6 +31,7 @@ vi.mock('../../api/calls', () => ({
     return got.cards[id] ?? got.message
   },
 }))
+vi.mock('../../api/conversation', () => ({ answerGate: () => Promise.reject(new Unreachable('lost')) }))
 vi.mock('../../app/route', () => ({ useLedTo: () => {}, go: (a: unknown) => got.went.push(a), goToTask: (project: string, t: { id: string; intent: string }) => got.went.push({ kind: 'intent', project, intent: t.intent, task: t.id }) }))
 
 const ID = (n: number) => `0193a000-0000-7000-8000-00000000000${n}`
@@ -76,7 +79,7 @@ async function draw(answer: unknown, { agent = worker(), approvals = [] as unkno
         <LiveContext.Provider value={live}>
           <SharedAgents.Provider value={{ project: 'p', intent: 'i1', agents }}>
             <SharedNeeds.Provider value={needs}>
-              <ShowConversation.Provider value={show}>{node ?? <TaskPanel key={live as never} address={at} task={ID(1)} intentNo={14} lines={[line]} rows={list} failed={failed} narrow={false} />}</ShowConversation.Provider>
+              <ShowConversation.Provider value={show}><Answered>{node ?? <TaskPanel key={live as never} address={at} task={ID(1)} intentNo={14} lines={[line]} rows={failed ? undefined : list} failed={failed} narrow={false} />}</Answered></ShowConversation.Provider>
             </SharedNeeds.Provider>
           </SharedAgents.Provider>
         </LiveContext.Provider>
@@ -84,6 +87,11 @@ async function draw(answer: unknown, { agent = worker(), approvals = [] as unkno
     ),
   )
   await settle()
+}
+/** What the page holds for its gates. */
+function Answered({ children }: { children: ReactNode }) {
+  const answers = useAnswers()
+  return <AnswersContext.Provider value={answers}><GateDraftsContext.Provider value={answers.drafts}>{children}</GateDraftsContext.Provider></AnswersContext.Provider>
 }
 /** The task as it is read again on a notice. */
 async function again(answer: unknown) {
@@ -280,7 +288,7 @@ describe('its input', () => {
 
   it('a gate that waits says that a task before it was dropped and that it can be answered; one that ended says neither', async () => {
     await draw(whole({ kind: 'gate', state: 'waiting', agent: null, predecessor_dropped: true }))
-    expect(input().textContent).toContain('The task before it was dropped; the gate can still be answered.')
+    expect(input().textContent).toContain('The task before it was dropped; this step can still be answered.')
     await again(whole({ kind: 'gate', state: 'dropped', agent: null, predecessor_dropped: true }))
     expect(input().textContent).not.toContain('The task before it was dropped')
   })
@@ -308,12 +316,64 @@ describe('its output', () => {
     [{ kind: 'review', state: 'delivered', delivery_note: 'looked at all of it' }, 'No problems found.looked at all of it'],
     [{ kind: 'review', state: 'dropped' }, ''],
     [{ kind: 'gate', state: 'todo', agent: null }, 'Not waiting for you yet.'],
-    [{ kind: 'gate', state: 'waiting', agent: null }, 'Answer it in its thread.'],
-    [{ kind: 'gate', state: 'answered', agent: null }, 'Its answer is in its thread.'],
     [{ kind: 'gate', state: 'dropped', agent: null }, ''],
   ] as [Partial<TaskDetail>, string][])('%o', async (o, said) => {
     await draw(whole(o))
     expect(output().textContent).toBe(`Output${said}`)
+  })
+
+  it('of a gate that waits: the form, and its checks under it; once answered, the answer with its files, and no form', async () => {
+    const answers = [{ id: 'a1', task: ID(1), result: 'problem', text: `blank, see ${ID(2)}`, at: '2026-11-21T10:00:00Z', progress: 'confirmed', reason: null, word: 'took_effect', files: [{ id: 'f1', name: 'log.txt', mime: 'text/plain', size: 1024 }], said: null }] as unknown as TaskDetail['answers']
+    await draw(whole({ kind: 'gate', state: 'waiting', agent: null, evidence: [{ id: 'e1', task: ID(1), by: 'w', command: 'cargo test', result: '12 passed' }] }))
+    const form = output().querySelector('[data-gate-form]')!
+    expect(form.compareDocumentPosition(output().querySelector('.check')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await again(whole({ kind: 'gate', state: 'answered', agent: null, answers }, { [ID(2)]: { kind: 'task', name: 'i14#2', title: 'task 2', project: 'p', intent: 'i1', earlier: false } }))
+    expect(output().querySelector('[data-gate-form]')).toBeNull()
+    expect(output().querySelector('[data-answer="confirmed"]')!.textContent).toMatch(/^Problem · .*blank, see i14#2 task 2log\.txt1 kBCopy message/)
+  })
+
+  // What a gate says of its answer changes with each of these alone: the delivery, its agent, that agent's machine.
+  it.each([
+    ['the list read', rows.map(r => (r.id === ID(1) ? { ...r, kind: 'gate' as const } : r)), undefined],
+    ['the list not read', undefined, { error: new Error('no'), retry: () => {} }],
+  ])('a gate is read again on a notice of its delivery, its agent or its machine alone: %s', async (_, list, failed) => {
+    const answered = (word: string) => whole({ kind: 'gate', state: 'answered', answers: [{ id: 'a1', task: ID(1), result: 'done', text: null, at: '2026-11-20T10:00:00Z', progress: 'confirmed', reason: null, word: 'took_effect', files: [], said: { kind: 'message', agent: 'lead', word, reason: null, beside: null, since: null, take_back: null } }] } as never)
+    await draw(answered('not_delivered'), { list, failed })
+    for (const [kind, word] of [['deliveries', 'in_progress'], ['agents', 'not_delivered'], ['projects', 'took_effect']] as const) {
+      const before = host.textContent
+      got.task = answered(word)
+      await act(async () => { await new Promise(r => setTimeout(r, 210)); live.notice({ kinds: [kind] }); await new Promise(r => setTimeout(r, 0)) })
+      expect(host.textContent, kind).not.toBe(before)
+    }
+  })
+
+  const given = (o: object) => ({ id: 'a9', task: ID(1), result: 'problem', text: 'seen by another', at: '2026-11-20T10:00:00Z', progress: 'confirmed', reason: null, files: [{ id: 'f9', name: 'theirs.txt', mime: 'text/plain', size: 4 }], ...o })
+  it.each([
+    ['answered elsewhere', { state: 'answered', answers: [given({})] }, 'theirs.txt'],
+    ['answered with the same words and other files', { state: 'answered', answers: [given({ result: 'done', text: null })] }, 'theirs.txt'],
+    ['dropped', { state: 'dropped', answers: [] }, null],
+  ])('a gate found %s after an answer no reply came for is drawn as it is, before the panel reads it again and after', async (_, over, file) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const gate = (o: object) => whole({ kind: 'gate', agent: null, ...o } as never)
+    await draw(gate({ state: 'waiting', answers: [] }))
+    vi.useFakeTimers()
+    try {
+      got.task = gate(over)
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-gate-form] [type=submit]')!.click())
+      await act(async () => await vi.advanceTimersByTimeAsync(HOLD_MS))
+    } finally {
+      vi.useRealTimers()
+    }
+    const drawn = () => {
+      expect([host.querySelector('[data-gate-form]'), host.querySelector('[data-sent]'), head().hasAttribute('data-you')]).toEqual([null, null, false])
+      expect([...output().querySelectorAll('[data-answer]')].map(a => [a.getAttribute('data-answer'), a.textContent!.includes('theirs.txt')])).toEqual(file ? [['confirmed', true]] : [])
+    }
+    drawn()
+    // A read of the panel that was on its way since before still says waiting: it is the older one.
+    await again(gate({ state: 'waiting', answers: [] }))
+    drawn()
+    await again(gate(over))
+    drawn()
   })
 
   it.each(['implement', 'review', 'gate'] as const)('%s: has each check with its command and its result, saying neither passed nor failed', async kind => {

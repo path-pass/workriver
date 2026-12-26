@@ -3400,26 +3400,26 @@ fn a_gate_is_answered_by_the_user_alone_with_its_receipt_and_its_answers_are_the
     let (fx, s, user) = serve_fx(Fx::new());
     let answer = format!("/api/tasks/{}/answer", fx.gate.as_str());
     for (who, token) in [("the manager", &fx.manager), ("the teamlead", &fx.teamlead), ("a worker", &fx.worker)] {
-        let r = post(s.port, &answer, token, &json!({"result": "pass"}));
+        let r = post(s.port, &answer, token, &json!({"result": "done"}));
         assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!("W26")), "{who}: {}", r.body);
     }
-    for body in [json!({}), json!({"result": "fail"}), json!({"result": "maybe"}), json!({"result": "pass", "text": "why"}), json!({"result": "fail", "text": "why", "more": 1})] {
+    for body in [json!({}), json!({"result": "problem"}), json!({"result": "maybe"}), json!({"result": "pass"}), json!({"result": "problem", "text": "why", "more": 1})] {
         assert_eq!(post(s.port, &answer, &user, &body).code(), "http.bad_body", "{body}");
     }
-    let r = post(s.port, &answer, &user, &json!({"result": "fail", "text": "  "}));
-    assert_eq!((r.status, r.code().as_str()), (422, "inputs.fail_without_text"), "{}", r.body);
+    let r = post(s.port, &answer, &user, &json!({"result": "problem", "text": "  "}));
+    assert_eq!((r.status, r.code().as_str()), (422, "inputs.problem_without_text"), "{}", r.body);
     let task = format!("/api/tasks/{}", fx.gate.as_str());
     assert_eq!(ok(get(s.port, &task, &user))["task"]["answers"], json!([]), "nothing written by a refusal");
     let mut stream = Stream::open(s.port, &user).ok().unwrap();
     stream.next();
     drain(&mut stream, Duration::from_millis(1500));
-    let got = ok(post(s.port, &answer, &user, &json!({"result": "fail", "text": "the page is blank"})));
-    assert_eq!((got["answer"]["progress"].clone(), got["answer"]["reason"].clone(), got["answer"]["result"].clone()), (json!("confirmed"), Value::Null, json!("fail")), "{got}");
+    let got = ok(post(s.port, &answer, &user, &json!({"result": "problem", "text": "the page is blank"})));
+    assert_eq!((got["answer"]["progress"].clone(), got["answer"]["reason"].clone(), got["answer"]["result"].clone()), (json!("confirmed"), Value::Null, json!("problem")), "{got}");
     assert_eq!((got["task"]["state"].clone(), got["task"]["answers"][0]["id"].clone()), (json!("answered"), got["answer"]["id"].clone()), "{got}");
     let kinds: BTreeSet<String> = drain(&mut stream, Duration::from_millis(1500)).iter().flat_map(|n| n["kinds"].as_array().unwrap().iter().map(|k| k.as_str().unwrap().to_string()).collect::<Vec<_>>()).collect();
     assert!(kinds.contains("inputs"), "{kinds:?}");
     // A second answer is a receipt too: not accepted, the gate's answer the first.
-    let again = ok(post(s.port, &answer, &user, &json!({"result": "pass"})));
+    let again = ok(post(s.port, &answer, &user, &json!({"result": "done"})));
     assert_eq!((again["answer"]["progress"].clone(), again["answer"]["reason"].clone()), (json!("not_accepted"), json!("already_answered")), "{again}");
     let whole = ok(get(s.port, &task, &user));
     assert_eq!(whole["task"]["answers"].as_array().unwrap().len(), 2);
@@ -3435,8 +3435,13 @@ fn a_gate_is_answered_by_the_user_alone_with_its_receipt_and_its_answers_are_the
         let t = ok(get(s.port, &task, token))["task"].clone();
         [t, one, batch, on_page]
     };
-    for t in shown(&user) {
-        assert_eq!(t["answers"], whole["task"]["answers"]);
+    // The files and what became of the message are in the task's own read.
+    let mut rows = whole["task"]["answers"].clone();
+    rows.as_array_mut().unwrap().iter_mut().for_each(|a| { a.as_object_mut().unwrap().retain(|k, _| k != "files" && k != "said"); });
+    let [own, cards @ ..] = shown(&user);
+    assert_eq!(own["answers"], whole["task"]["answers"]);
+    for t in cards {
+        assert_eq!(t["answers"], rows);
     }
     for (who, token) in [("the manager", &fx.manager), ("the teamlead", &fx.teamlead), ("a worker", &fx.worker)] {
         for t in shown(token) {
@@ -3577,7 +3582,7 @@ fn a_sweep_is_the_user_s_alone_names_its_processes_whole_and_each_input_is_read_
     let sid = sweep["id"].as_str().unwrap();
     let input = ok(get(s.port, &format!("/api/inputs/{sid}"), &user));
     assert_eq!((input["input"]["kind"].clone(), input["input"]["sweep"]["id"].clone()), (json!("sweep"), json!(sid)), "{input}");
-    let gate = ok(post(s.port, &format!("/api/tasks/{}/answer", fx.gate.as_str()), &user, &json!({"result": "pass"})));
+    let gate = ok(post(s.port, &format!("/api/tasks/{}/answer", fx.gate.as_str()), &user, &json!({"result": "done"})));
     let gid = gate["answer"]["id"].as_str().unwrap();
     let input = ok(get(s.port, &format!("/api/inputs/{gid}"), &user));
     assert_eq!((input["input"]["kind"].clone(), input["input"]["gate_answer"]["progress"].clone()), (json!("gate_answer"), json!("confirmed")), "{input}");
@@ -4260,7 +4265,7 @@ fn a_task_s_card_names_its_event_and_a_finding_s_card_carries_the_finding() {
     let _ = w.work().deliver(&worker_caller, &review, &Delivery { note: "seen".into(), findings: vec![NewFinding { level: Level::P1, text: "it breaks".into() }], reviewed_sha: Some(sha("a1")) }).unwrap();
     let gate = w.task(&team, Kind::Gate, None);
     w.pass();
-    let _ = workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Pass).unwrap();
+    let _ = workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Done(None), &[]).unwrap();
     let kinds = |task: &TaskId| -> Vec<(String, Option<String>)> {
         let root = w.n.b.read(|v| views::task(w.n.b, v, w.n.others, &w.user, task)).unwrap().detail.task.thread_root;
         let channel = workriver_chat::Channel::Intent(team.intent.clone());
@@ -5175,9 +5180,14 @@ const BOUNDARY: &str = "wrPartBoundary7MA4YWxk";
 /// A post with files as the page sends it (page.md 14.2): the part `post`, then a part
 /// `file` per file.
 fn multipart(post: Option<&Value>, files: &[(&str, &[u8])]) -> Vec<u8> {
+    multipart_of("post", post, files)
+}
+
+/// The same with the JSON's part named `of`: a gate's is `answer`.
+fn multipart_of(of: &str, post: Option<&Value>, files: &[(&str, &[u8])]) -> Vec<u8> {
     let mut b = Vec::new();
     if let Some(p) = post {
-        write!(b, "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"post\"\r\nContent-Type: application/json\r\n\r\n{p}\r\n").unwrap();
+        write!(b, "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{of}\"\r\nContent-Type: application/json\r\n\r\n{p}\r\n").unwrap();
     }
     for (name, bytes) in files {
         write!(b, "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: application/x-claimed-by-the-browser\r\n\r\n").unwrap();
@@ -5190,6 +5200,60 @@ fn multipart(post: Option<&Value>, files: &[(&str, &[u8])]) -> Vec<u8> {
 
 fn post_files(port: u16, token: &str, post: &Value, files: &[(&str, &[u8])]) -> Answer {
     send(port, "/api/chat/post", token, &format!("multipart/form-data; boundary={BOUNDARY}"), &multipart(Some(post), files))
+}
+
+fn answer_with_files(port: u16, token: &str, gate: &str, answer: &Value, files: &[(&str, &[u8])]) -> Answer {
+    send(port, &format!("/api/tasks/{gate}/answer"), token, &format!("multipart/form-data; boundary={BOUNDARY}"), &multipart_of("answer", Some(answer), files))
+}
+
+/// W26 with files (W32): the note and the files are the message's that tells the teamlead, in
+/// one unit with the answer; R16 lets read them whoever reads that message; the task's own read
+/// gives them with the answer and with what became of the message.
+#[test]
+fn a_gates_answer_carries_a_note_and_files_the_teamlead_reads() {
+    let (fx, s, user) = served_up();
+    let gate = fx.gate.as_str();
+    let r = answer_with_files(s.port, &fx.teamlead, gate, &json!({"result": "done"}), &[("a.png", b"a teamlead's own bytes")]);
+    assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!("W26")), "{}", r.body);
+    assert_eq!(files_on_disk(&fx), BTreeSet::new(), "no byte is stored of a caller who may not answer");
+    let got = ok(answer_with_files(s.port, &user, gate, &json!({"result": "done", "text": "works in Safari"}), &[("shot.png", b"PNG-ish bytes"), ("run.log", b"log")]));
+    assert_eq!((got["answer"]["result"].clone(), got["answer"]["text"].clone(), got["answer"]["progress"].clone()), (json!("done"), json!("works in Safari"), json!("confirmed")), "{got}");
+    let whole = ok(get(s.port, &format!("/api/tasks/{gate}"), &user))["task"].clone();
+    let a = &whole["answers"][0];
+    assert_eq!(a["files"].as_array().unwrap().iter().map(|f| (f["name"].clone(), f["size"].clone())).collect::<Vec<_>>(), [(json!("shot.png"), json!(13)), (json!("run.log"), json!(3))], "{a}");
+    assert_eq!(a["files"][0]["mime"], json!("image/png"));
+    assert_eq!(a["said"]["kind"], json!("message"), "{a}");
+    assert!(a["at"].is_string(), "{a}");
+    let (text, message): (String, String) = store(&fx).query_row("SELECT m.text, m.id FROM message m JOIN gate_answer g ON g.message_id = m.id WHERE g.task_id = ?1", [gate], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!(text, "The user answered the gate: done.\n\nworks in Safari");
+    assert_eq!(rows_of(&fx, &message).len(), 2);
+    let shot = format!("/api/attachments/{}", a["files"][0]["id"].as_str().unwrap());
+    assert_eq!(get(s.port, &shot, &fx.teamlead).body, "PNG-ish bytes");
+    assert_ne!(get(s.port, &shot, &fx.other_worker).status, 200, "a worker of another intent");
+    // Refused: a receipt, with no message and so no file of it.
+    let again = ok(answer_with_files(s.port, &user, gate, &json!({"result": "problem", "text": "no"}), &[("late.png", b"late")]));
+    assert_eq!(again["answer"]["reason"], json!("already_answered"), "{again}");
+    let named: i64 = store(&fx).query_row("SELECT count(*) FROM attachment WHERE name = 'late.png'", [], |r| r.get(0)).unwrap();
+    assert_eq!(named, 0);
+    let last = ok(get(s.port, &format!("/api/tasks/{gate}"), &user))["task"]["answers"][1].clone();
+    assert!(last.get("files").is_none() && last.get("said").is_none(), "{last}");
+}
+
+/// A gate's answer has a post's budget and its limits on files, for a caller its token names.
+#[test]
+fn a_gates_answer_has_a_posts_budget_and_limits() {
+    use workriver::http::answer::{MOST_FILES, MOST_NAME};
+    let (fx, s, user) = served_up();
+    let gate = fx.gate.as_str();
+    let done = json!({"result": "done"});
+    let names: Vec<String> = (0..=MOST_FILES).map(|i| format!("f{i}.txt")).collect();
+    let many: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b"x"[..])).collect();
+    assert_eq!(answer_with_files(s.port, &user, gate, &done, &many).code(), "http.too_many_files");
+    let long = "n".repeat(MOST_NAME + 1);
+    assert_eq!(answer_with_files(s.port, &user, gate, &done, &[(&long, b"x")]).code(), "http.name_too_long");
+    assert_eq!(files_on_disk(&fx).len(), 0, "nothing stored of a refused one");
+    let big = vec![b'x'; 3 << 20];
+    assert_eq!(ok(answer_with_files(s.port, &user, gate, &done, &[("big.png", &big)]))["answer"]["progress"], json!("confirmed"));
 }
 
 /// The attachment rows of `message`, as the store holds them: id, name, mime, size, sha256.

@@ -101,9 +101,9 @@ fn gate_results() {
     let call = |args: &[&str]| run(&mut agent(port,&fx.teamlead,args),0);
     let gate = made(&call(&["task","add",i,"--kind","gate","--title","try","--text","check"]),"task ");
     task_until(&s,&user,&gate,"gate open",|t|t["state"]=="waiting");
-    for (t,body) in [(fx.gate.as_str(),json!({"result":"pass"})),(&gate,json!({"result":"fail","text":"no"}))] {
+    for (t,body) in [(fx.gate.as_str(),json!({"result":"done"})),(&gate,json!({"result":"problem","text":"no"}))] {
         let path = format!("/api/tasks/{t}/answer");
-        run(&mut agent(port,&fx.teamlead,&["task","answer",t,"pass"]),2);
+        run(&mut agent(port,&fx.teamlead,&["task","answer",t,"done"]),2);
         assert_eq!(post(s.port,&path,&fx.teamlead,&body).status,403);
         assert_eq!(task_row(&s,&user,t)["state"],"waiting");
         let answer = ok(post(s.port,&path,&user,&body));

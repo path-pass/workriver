@@ -3,7 +3,7 @@
 import { Broken, http, notRead, together, type Receipt } from './client'
 import { withQuery } from './pages'
 import type {
-  Agent, AgentNow, HarnessAnswer, HarnessRequest, Machine, SignIn, AgentOne, AnswerIn, ApprovalAnswered, ChatPage, CloseIn, DelegateIn, GateAnswered, GateIn, InputOne, Intent, IntentLine, IntentEditIn, IntentIn, IntentNoteIn, IntentNow, IntentOne,
+  Agent, AgentNow, HarnessAnswer, HarnessRequest, Machine, SignIn, AgentOne, AnswerIn, ApprovalAnswered, ChatPage, CloseIn, DelegateIn, InputOne, Intent, IntentLine, IntentEditIn, IntentIn, IntentNoteIn, IntentNow, IntentOne,
   IntentRankIn, Items, LineDiff, Listed, Load, MachineIn, MachineNow, MachineProcesses, Machines, Message, MessageItems, MessageOne, MessagePage, ModelIn, Needs, OutputPage, OutputRow,
   Processes, ProjectEditIn, ProjectIn, ProjectList, ProjectMerge, ProjectNow, ProjectOne, RepositoryEditIn, RepositoryIn, RepositoryNow, RequestWhole, Resolution, Session, Sidebar, StopIn,
   Sweep, SweepIn, SweepNow, TaskOne, TaskRow, TodoEditIn, TodoIn, TodoNow, TodoRankIn, Todos, WaitingItem, WholeFile,
@@ -217,12 +217,6 @@ export const takeBack = (message: string): Promise<Receipt<MessageOne>> => http(
 
 /** Ends this session at the daemon and in this browser, then goes to the sign-in path. */
 export const signOut = () => http().signOut()
-
-
-// --- writes: W26 (a gate) ---
-
-/** W26: the gate the card showed, answered: the answer with its receipt (not accepted is a receipt, not a refusal) and the gate as read now. */
-export const answerGate = (task: string, v: GateIn): Promise<Receipt<GateAnswered>> => http().post(`/api/tasks/${enc(task)}/answer`, v)
 
 // --- "needs you" and a request: R1's needs, R15's unread list, R11; W27 ---
 

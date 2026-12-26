@@ -1428,11 +1428,11 @@ fn the_demo_has_inputs_of_every_kind() {
     assert_eq!(n("SELECT COUNT(*) FROM message m JOIN delivery d ON d.thing_id = m.record_id WHERE m.record_kind = 'delivery_failed' AND d.kind IN ('answer', 'stop')"), 2);
     // Gates: both results, and the refusals.
     assert_eq!(rows("SELECT result || ' ' || progress || coalesce(' ' || reason, '') FROM gate_answer ORDER BY 1"), [
-        "fail confirmed",
-        "pass confirmed",
-        "pass not_accepted already_answered",
-        "pass not_accepted no_target",
-        "pass not_accepted not_waiting"
+        "done confirmed",
+        "done not_accepted already_answered",
+        "done not_accepted no_target",
+        "done not_accepted not_waiting",
+        "problem confirmed"
     ]);
     // The user's stops and closes: ended each way, and waiting.
     assert_eq!(rows("SELECT kind || ' ' || state || coalesce(' ' || reason, '') FROM delivery WHERE by = 'human' AND kind IN ('stop', 'close') ORDER BY 1"), [

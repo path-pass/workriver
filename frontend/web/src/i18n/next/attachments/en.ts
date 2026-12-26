@@ -6,6 +6,7 @@ const en = {
   prev: 'Previous file (←)',
   next: 'Next file (→)',
   counter: '{{n}} / {{count}}',
+  remove: 'Remove {{name}}',
   close: 'Close',
   loading: 'Reading…',
   failed: 'Could not read {{name}}. Try again',

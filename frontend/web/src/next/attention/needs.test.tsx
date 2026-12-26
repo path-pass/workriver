@@ -13,6 +13,7 @@ import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Live } from '../api/live'
 import type { Machine, Message, Needs as Answer, ProjectList } from '../api/wire'
 import { LiveContext, type LiveRead } from '../api/useLive'
+import { ShowWork } from '../app/showConversation'
 import { SharedProjects } from '../projects/shared'
 import cards from '../chat/cards/__fixtures__/cards.json'
 import fx from './__fixtures__/needs.json'
@@ -49,7 +50,6 @@ vi.mock('../api/calls', () => ({
     if (svc.messageFails) throw new Error('not read')
     return f.asks.card
   }),
-  answerGate: record('answerGate'),
   answerApproval: record('answerApproval'),
   approvalRequest: record('approvalRequest'),
 }))
@@ -83,7 +83,9 @@ beforeAll(async () => {
   await import('@/content/Markdown')
 })
 let host: HTMLDivElement, root: Root
+const shown = vi.fn()
 beforeEach(() => {
+  shown.mockClear()
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -117,7 +119,7 @@ function frame(children: ReactNode, projects = f.waits.projects) {
   return (
     <LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}>
       <TooltipProvider>
-        <SharedProjects.Provider value={{ data: projects, error: undefined, retry: () => {} }}>{children}</SharedProjects.Provider>
+        <SharedProjects.Provider value={{ data: projects, error: undefined, retry: () => {} }}><ShowWork.Provider value={shown}>{children}</ShowWork.Provider></SharedProjects.Provider>
       </TooltipProvider>
     </LiveContext.Provider>
   )
@@ -134,7 +136,7 @@ describe('the groups and their rows (7.2)', () => {
     const n = waits()
     await draw(n)
     expect([...host.querySelectorAll('[data-group]')].map(g => g.getAttribute('data-group'))).toEqual(['gates', 'messages', 'signIn'])
-    expect(group('gates')!.querySelector('h3')!.textContent).toBe('1 gate')
+    expect(group('gates')!.querySelector('h3')!.textContent).toBe('1 manual step')
     expect(group('messages')!.querySelector('h3')!.textContent).toBe(`${n.messages.length} messages to you`)
     expect(group('signIn')!.querySelector('h3')!.textContent).toBe('1 expired sign-in')
     expect(rows('message').map(r => r.querySelector('p')!.textContent)).toEqual(n.messages.map(m => m.text.split('\n')[0]))
@@ -149,28 +151,16 @@ describe('the groups and their rows (7.2)', () => {
     expect(host.textContent).toBe('Nothing needs you.')
   })
 
-  it('a gate: its name, title, since when; "pass" answers the gate shown; its head opens the thread at its card', async () => {
+  it('a gate: its name, title, since when; it leads to its panel, "needs you" staying beside it, and holds no answer', async () => {
     await draw(waits())
     const g = f.waits.first.gates[0]!
     const r = rows('gate')[0]!
-    expect(head(r).textContent).toContain(`${g.name}gate: ${g.title}`)
+    expect(head(r).textContent).toContain(`${g.name}manual step: ${g.title}`)
     expect(head(r).textContent).toContain('since')
-    await act(async () => button(r, 'pass').click())
-    expect(svc.calls).toContainEqual(['answerGate', g.task, { result: 'pass' }])
+    expect(r.querySelectorAll('button, textarea, input')).toHaveLength(1)
     await act(async () => head(r).click())
-    expect(moved).toEqual([{ kind: 'intent', project: g.project, intent: g.intent, task: g.task, message: g.card }])
-  })
-
-  it('a gate answered here: "pass" stays off until the row read changes (no second answer in between)', async () => {
-    const n = waits()
-    await draw(n)
-    const r = () => rows('gate')[0]!
-    await act(async () => button(r(), 'pass').click())
-    expect(svc.calls.filter(c => c[0] === 'answerGate')).toHaveLength(1)
-    expect(button(r(), 'pass').disabled).toBe(true)
-    // A read from before the answer: the same row, still off.
-    await draw({ ...n, gates: n.gates.map(g => ({ ...g })) })
-    expect(button(r(), 'pass').disabled).toBe(true)
+    expect(moved).toEqual([{ kind: 'intent', project: g.project, intent: g.intent, task: g.task, right: 'needs' }])
+    expect(shown).toHaveBeenCalledOnce()
   })
 
   it('a message to you: its author and place by name, its first line; "mark read" names its conversation and its position', async () => {
@@ -230,27 +220,7 @@ describe('the groups and their rows (7.2)', () => {
   })
 })
 
-describe('a row answered here stays in its place until the list is opened again (P2-1)', () => {
-  it("two gates: after the first's pass, the read drops it, and the second's pass is not where the first one was", async () => {
-    const n = waits()
-    const [g] = n.gates
-    const second = { ...g!, task: `${g!.task}-2`, name: `${g!.name}-2`, card: `${g!.card}-2` }
-    await draw({ ...n, gates: [g!, second] })
-    await act(async () => button(rows('gate')[0]!, 'pass').click())
-    expect(svc.calls).toContainEqual(['answerGate', g!.task, { result: 'pass' }])
-    // The next read: the first gate no longer waits.
-    await draw({ ...n, gates: [second] })
-    const [first, next] = rows('gate')
-    expect(first!.getAttribute('data-id')).toBe(g!.task)
-    expect(first!.querySelectorAll('button')).toHaveLength(1)
-    expect(first!.textContent).toContain('answered here')
-    expect(next!.getAttribute('data-id')).toBe(second.task)
-    // Opened again: only what waits.
-    await act(async () => root.render(<></>))
-    await draw({ ...n, gates: [second] })
-    expect(rows('gate').map(r => r.getAttribute('data-id'))).toEqual([second.task])
-  })
-
+describe('a row dealt with stays in its place until the list is opened again (P2-1)', () => {
   it('a message marked read stays in its place, read, until the list is opened again', async () => {
     const n = waits()
     const [m0, m1] = n.messages
@@ -264,7 +234,7 @@ describe('a row answered here stays in its place until the list is opened again 
     expect(next!.getAttribute('data-id')).toBe(m1!.id)
   })
 
-  it('a gate passed elsewhere while two messages are below: it stays, settled, with no action; the messages do not move (P2-3)', async () => {
+  it('a gate answered while two messages are below: it stays, settled, with no action; the messages do not move (P2-3)', async () => {
     const n = waits()
     const two = { ...n, sign_in: [], messages: n.messages.slice(0, 2) }
     await draw(two)
@@ -275,7 +245,7 @@ describe('a row answered here stays in its place until the list is opened again 
     const [gate] = rows('gate')
     expect(gate!.textContent).toContain('no longer waits')
     expect(gate!.querySelectorAll('button')).toHaveLength(1)
-    expect(group('gates')!.querySelector('h3')!.textContent).toBe('0 gates')
+    expect(group('gates')!.querySelector('h3')!.textContent).toBe('0 manual steps')
     // Opened again: only what waits.
     await act(async () => root.render(<></>))
     await draw({ ...two, gates: [] })

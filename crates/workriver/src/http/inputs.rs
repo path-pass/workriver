@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{DefaultBodyLimit, Path, Request, State};
 use axum::routing::{get, post};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -15,6 +15,7 @@ use workriver_unit::Backend;
 
 use super::Entry;
 use super::answer::{Answer, Called, Receipt, Refusal, Written, blocking, receipt};
+use super::chat::{sent, stored};
 use super::projects::body;
 use super::wire::id;
 use super::wire::inputs::{Approval, GateAnswer, Input, Sweep};
@@ -27,7 +28,8 @@ use crate::{inputs, views};
 
 pub(super) fn routes() -> Router<Arc<Entry>> {
     Router::new()
-        .route("/api/tasks/{id}/answer", post(answer_gate))
+        // The guard bounds its body, as a post's: it may carry files (`answer::carries_files`).
+        .route("/api/tasks/{id}/answer", post(answer_gate).layer(DefaultBodyLimit::disable()))
         .route("/api/approvals/{id}", get(approval))
         .route("/api/approvals/{id}/request", get(request))
         .route("/api/approvals/{id}/answer", post(answer))
@@ -86,14 +88,19 @@ async fn input(State(e): State<Arc<Entry>>, called: Called, Path(input): Path<St
     .await
 }
 
-/// W26's body: `pass`, or `fail` with why. `Pass` has braces so that a field beside it is
-/// refused too: serde passes over the fields beside a unit variant's tag.
+/// W26's body: `done`, with a note or none, or `problem` with what it is; with files, the part
+/// `answer` of a `multipart/form-data` (W32).
 #[derive(Deserialize, TS)]
 #[serde(tag = "result", rename_all = "snake_case", deny_unknown_fields)]
 #[ts(export_to = "wire.ts")]
 pub(super) enum GateIn {
-    Pass {},
-    Fail { text: String },
+    Done {
+        #[ts(optional = nullable)]
+        text: Option<String>,
+    },
+    Problem {
+        text: String,
+    },
 }
 
 /// `POST /api/tasks/{id}/answer` (W26): the answer with its receipt, accepted or not (a
@@ -106,15 +113,25 @@ pub(super) struct GateAnswered {
     task: TaskDetail,
 }
 
-async fn answer_gate(State(e): State<Arc<Entry>>, called: Called, Path(task): Path<String>, b: Bytes) -> Answer<Receipt<GateAnswered>> {
+async fn answer_gate(State(e): State<Arc<Entry>>, called: Called, Path(task): Path<String>, request: Request) -> Answer<Receipt<GateAnswered>> {
     let id = id(&task, TaskId::parse, "task id")?;
-    let verdict = match body::<GateIn>(&b)? {
-        GateIn::Pass {} => Verdict::Pass,
-        GateIn::Fail { text } => Verdict::Fail(text),
+    // First, whether the caller may: its files are stored before the write that asks it again.
+    let called = {
+        let (e, id) = (Arc::clone(&e), id.clone());
+        blocking(move || {
+            e.parts.b.read(|v| inputs::may_answer_gate(e.parts.b, v, &called.caller, &id))?;
+            Ok(called)
+        })
+        .await?
+    };
+    let (given, sent) = sent::<GateIn>(request, "answer").await?;
+    let verdict = match given {
+        GateIn::Done { text } => Verdict::Done(text),
+        GateIn::Problem { text } => Verdict::Problem(text),
     };
     blocking(move || {
         let b = e.parts.b;
-        let row = inputs::answer_gate(b, e.parts.work, &called.caller, &id, verdict)?;
+        let row = inputs::answer_gate(b, e.parts.work, &called.caller, &id, verdict, &stored(&e, &sent)?)?;
         let read = b.read(|v| views::task(b, v, e.parts.work.others, &called.caller, &id)).map_err(Refusal::from).map(|t| GateAnswered { answer: (&row).into(), task: (&t).into() });
         receipt(Written::of("answer", GateAnswer::from(&row)), read)
     })

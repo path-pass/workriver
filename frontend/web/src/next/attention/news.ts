@@ -32,7 +32,7 @@ export function newsOf(n: AllNeeds, t: T): News[] {
       once: `gate:${g.task}@${g.since}`,
       title: t('notify.gate'),
       body: `${g.name} ${visible(g.title)}`,
-      open: () => go({ kind: 'intent', project: g.project, intent: g.intent, task: g.task, message: g.card }),
+      open: () => go({ kind: 'intent', project: g.project, intent: g.intent, task: g.task }),
     })),
     ...n.approvals.map(a => ({
       key: `approval:${a.approval.id}`,

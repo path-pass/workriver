@@ -344,9 +344,14 @@ export type Found = { "marker": string } | "record";
  */
 export type GateAnswer = { id: InputId, task: TaskId, result: GateResult, 
 /**
- * A failed gate's text.
+ * What the user wrote with it: always with a problem.
  */
-text: string | null, progress: GateProgress, reason: ReceiptCode | null, word: Word, };
+text: string | null, at: string, progress: GateProgress, reason: ReceiptCode | null, word: Word, 
+/**
+ * The files given with it, and what became of the message that tells the teamlead: in the
+ * task's own read, of an answer that was accepted.
+ */
+files?: Array<Attachment>, said?: Said, };
 
 /**
  * `POST /api/tasks/{id}/answer` (W26): the answer with its receipt, accepted or not (a
@@ -356,10 +361,10 @@ text: string | null, progress: GateProgress, reason: ReceiptCode | null, word: W
 export type GateAnswered = { answer: GateAnswer, task: TaskDetail, };
 
 /**
- * W26's body: `pass`, or `fail` with why. `Pass` has braces so that a field beside it is
- * refused too: serde passes over the fields beside a unit variant's tag.
+ * W26's body: `done`, with a note or none, or `problem` with what it is; with files, the part
+ * `answer` of a `multipart/form-data` (W32).
  */
-export type GateIn = { "result": "pass", } | { "result": "fail", text: string, };
+export type GateIn = { "result": "done", text?: string | null, } | { "result": "problem", text: string, };
 
 /**
  * A gate that waits for the user: its task, the intent and project it is of, its line,
@@ -372,7 +377,7 @@ export type GateNeed = { task: TaskId, name: string, title: string, intent: stri
  */
 export type GateProgress = "confirmed" | "not_accepted";
 
-export type GateResult = "pass" | "fail";
+export type GateResult = "done" | "problem";
 
 export type HandoffIn = { handoff: string, };
 

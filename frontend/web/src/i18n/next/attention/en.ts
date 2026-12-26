@@ -6,8 +6,8 @@ const en = {
   fresh_other: '{{count}} new',
   // Each group's head counts its rows in words.
   groups: {
-    gates_one: '{{count}} gate',
-    gates_other: '{{count}} gates',
+    gates_one: '{{count}} manual step',
+    gates_other: '{{count}} manual steps',
     approvals_one: '{{count}} request',
     approvals_other: '{{count}} requests',
     messages_one: '{{count}} message to you',
@@ -19,8 +19,7 @@ const en = {
   },
   since: 'since {{when}}',
   open: 'Open it where it is',
-  // A row answered here, kept in its place until the list is opened again.
-  answeredHere: 'answered here',
+  // A message marked read here, kept in its place until the list is opened again.
   readHere: 'marked read here',
   // A row whose thing was settled elsewhere while the list is open.
   settled: 'no longer waits',
@@ -36,7 +35,7 @@ const en = {
   noControl: 'Sign in again on that machine.',
   // A desktop notification of a new row.
   notify: {
-    gate: 'A gate waits for you',
+    gate: 'A manual step waits for you',
     approval: '{{agent}} asks you',
     message: 'A message to you',
     cutOff: 'A machine is cut off',

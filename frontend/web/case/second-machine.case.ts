@@ -190,7 +190,7 @@ test('fix search, delegated from the page, is done in the second machine’s dir
   expect(check()).toEqual(before)
 
   await needs('gate')
-  await right.locator('[data-card="gate"]').getByRole('button', { name: 'pass', exact: true }).click()
+  await page.locator('[data-task-panel] [data-gate-form]').getByRole('button', { name: 'Submit' }).click()
   await left.getByRole('button', { name: /ended \(1\)/ }).click()
   await expect(left.locator('[data-intent="i1"]')).toContainText('Done')
 

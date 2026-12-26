@@ -168,8 +168,8 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
    The manager chose the same order and quoting for a row as in the brief. Each
    line fits in 2 KiB. A quoted value fits in 256 bytes including escapes, quotes and
    `[cut]` when shortened. A task reads `task ID STATE KIND [blind] [line L] [agent A] "TITLE"`.
-   Only `task show` lists the tasks it comes after. The gate result is `answered pass`
-   or `answered fail`, without the user's receipt.
+   Only `task show` lists the tasks it comes after. The gate result is `answered done`
+   or `answered problem`, without the user's receipt.
 4. **A paged read prints 20** (`chat read`, `agent read`; `--limit` up to 200), oldest
    first. When older ones remain, `chat read` ends with `older: workriver chat read PLACE
    --before ID` (the oldest id printed); no count, the route gives none. `agent read` has

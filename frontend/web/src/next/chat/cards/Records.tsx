@@ -6,6 +6,7 @@
 import { useContext, type ReactNode } from 'react'
 import { visible } from '@/content/visible'
 import type { Address } from '../../app/address'
+import { TONE } from '../../app/roles'
 import { go, goToTask } from '../../app/route'
 import { ShowWork } from '../../app/showConversation'
 import type { Message, RecordKind, Said, TaskDetail } from '../../api/wire'
@@ -15,7 +16,6 @@ import { SaidLine } from '../StateLine'
 import { useChatText } from '../text'
 import { CardPlace, type Carded } from './Card'
 import { ApprovalCard } from './Approval'
-import { Gate } from './Gate'
 
 /** The address of a message `id` in `m`'s place (its thread when it is in one). */
 export function placeOf(m: Message, id: string): Address {
@@ -62,6 +62,7 @@ export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
     case 'task':
     case 'assigned':
     case 'delivered':
+    case 'gate':
     case 'gate_answered':
       return r.task ? <TaskEvent m={m} kind={kind} task={r.task} /> : <Hidden m={m} />
     case 'finding':
@@ -110,8 +111,6 @@ export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
       )
     case 'delivery_failed':
       return r.failed ? <Failed m={m} said={r.failed.said} card={r.failed.card} /> : <Hidden m={m} />
-    case 'gate':
-      return r.task ? <Gate m={m} task={r.task} /> : <Hidden m={m} />
     case 'approval':
       return r.approval ? <ApprovalCard m={m} a={r.approval} /> : <Hidden m={m} />
     default:
@@ -137,11 +136,14 @@ function agentAddress(m: Message, agent: string): Address {
   return c.kind === 'intent' ? { kind: 'intent', project: m.project, intent: c.id, view: 'agents', agent } : { kind: 'project', project: m.project, view: 'manager' }
 }
 
-/** A task's event: made (a thread's root), assigned, delivered, a gate answered. */
-function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | 'delivered' | 'gate_answered'; task: TaskDetail }) {
+/** A task's event: made (a thread's root), assigned, delivered, a gate waiting, a gate answered. */
+function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | 'delivered' | 'gate' | 'gate_answered'; task: TaskDetail }) {
   const { t } = useChatText()
   const name = useTaskName(task)
   const title = visible(task.title)
+  const open = () => goToTask(m.project, { id: task.id, intent: task.intent, root: task.thread_root })
+  // Of a gate: where it stands, with what it was answered.
+  const outcome = task.result === null ? t(`head.states.${task.state}`) : t('ask.answered', { given: t(`card.gate.${task.result}`) })
   switch (kind) {
     case 'task':
       return (
@@ -169,18 +171,29 @@ function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | '
           {task.kind === 'review' && task.reviewed_sha !== null && <span className="font-mono">· {task.reviewed_sha.slice(0, 8)}</span>}
           {task.kind === 'review' && <span>· {t('card.findings', { count: task.findings.length })}{byLevel && `: ${byLevel}`}</span>}
           {/* The note and the findings are in the task's panel (page.md 3.2). */}
-          <Link to={() => goToTask(m.project, { id: task.id, intent: task.intent, root: task.thread_root })}>{t('card.result')}</Link>
+          <Link to={open}>{t('card.result')}</Link>
         </Head>
       )
     }
+    // What it asks, its answers and the form are in its panel (page.md 5.1a).
+    case 'gate':
+      return (
+        <Head>
+          <span className="font-mono text-ink">{name}</span>
+          <span>
+            {t('head.kinds.gate')}: <span className="text-ink">{title}</span>
+          </span>
+          <span className={task.state === 'waiting' ? TONE.you : undefined} data-gate-state={task.state}>· {outcome}</span>
+          <Link to={open}>{t(task.state === 'waiting' ? 'card.gate.answer' : 'card.gate.see')}</Link>
+        </Head>
+      )
     case 'gate_answered':
       return (
-        <>
-          <Head>
-            <span className="font-mono text-ink">{name}</span>
-          </Head>
-          <MessageText m={m} />
-        </>
+        <Head>
+          <span className="font-mono text-ink">{name}</span>
+          <span>· {outcome}</span>
+          <Link to={open}>{t('card.gate.see')}</Link>
+        </Head>
       )
   }
 }

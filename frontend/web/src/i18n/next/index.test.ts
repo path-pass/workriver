@@ -20,6 +20,13 @@ describe("the new page's dictionaries", () => {
   it('has the namespaces of src/next/', () => {
     expect(Object.keys(NAMESPACES).sort()).toEqual(['agents', 'api', 'app', 'attachments', 'attention', 'chat', 'code', 'intents', 'machines', 'projects'])
   })
+  it('call what only the user can do by one word, in its panel, its thread and "needs you"', () => {
+    for (const lang of ['en', 'zh-CN', 'ja'] as const) {
+      const word = leaves(NAMESPACES.intents[lang]).get('kind.gate')![0]!.toLowerCase()
+      expect(leaves(NAMESPACES.chat[lang]).get('head.kinds.gate')).toEqual([word])
+      for (const n of leaves(NAMESPACES.attention[lang]).get('groups.gates')!) expect(n).toContain(word)
+    }
+  })
   for (const [ns, langs] of Object.entries(NAMESPACES)) {
     it(`${ns}: en, zh-CN and ja are in step (keys, no empty text, the same placeholders)`, () => {
       expect(Object.keys(langs).sort()).toEqual(['en', 'ja', 'zh-CN'])

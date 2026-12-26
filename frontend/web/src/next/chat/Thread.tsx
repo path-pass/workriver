@@ -4,7 +4,6 @@
 // panel in the middle (intents/detail/); any other thread has none.
 import { useMemo, type ReactNode } from 'react'
 import * as calls from '../api/calls'
-import { together } from '../api/client'
 import { useLive } from '../api/useLive'
 import { useEscape } from '../lib/escape'
 import { FailedRead, isNotHere, NotHere, Placeholder } from '../app/frames'
@@ -58,12 +57,9 @@ export function Thread({ of, root, at, back, talk }: { of: ChannelOf; root: stri
 
 /** A task's thread: its head and its list, once the task is read; "not here" when it cannot be. */
 export function TaskThread({ of, task, at, back, talk }: { of: ChannelOf & { intent: string }; task: string; at?: string; back: Back; talk: Talk }) {
-  const read = useLive(`task:${task}`, ['work'], async () => {
-    const [t, tasks] = await together([calls.task(task), calls.tasks(of.intent)])
-    return { task: t, tasks }
-  })
+  const read = useLive(`task:${task}`, ['work'], () => calls.task(task))
   const d = read.data
-  const notHere = (read.error !== undefined && isNotHere(read.error)) || (d !== undefined && d.task.intent !== of.intent)
+  const notHere = (read.error !== undefined && isNotHere(read.error)) || (d !== undefined && d.intent !== of.intent)
   return (
     <>
       <BackLine back={back} />
@@ -74,7 +70,7 @@ export function TaskThread({ of, task, at, back, talk }: { of: ChannelOf & { int
       ) : d === undefined ? (
         <Placeholder />
       ) : (
-        <Conversation of={{ ...of, root: d.task.thread_root }} at={at} talk={talk} intentNo={back.intent} task={task} head={<TaskHead intentNo={back.intent} task={d.task} tasks={d.tasks} />} />
+        <Conversation of={{ ...of, root: d.thread_root }} at={at} talk={talk} intentNo={back.intent} task={task} head={<TaskHead intentNo={back.intent} task={d} />} />
       )}
     </>
   )

@@ -4,13 +4,13 @@
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::chat::Said;
+use super::chat::{Attachment, Said};
 use crate::agents::{CloseOutcome, Listed, ListedForm};
 use crate::delivery::{self, Kind as DeliveryKind, State as DeliveryState};
 use crate::ids::{ApprovalId, InputId, TaskId};
 use crate::inputs::{self, ApprovalState, Offer, Settled as SettledHow};
 use crate::views::{self, said};
-use crate::work::{GateRefusal, GateResult, Verdict};
+use crate::work::{GateRefusal, GateResult};
 
 /// Whether the service accepted an input it was given: `confirmed`, or `not_accepted` with why.
 #[derive(Serialize, TS)]
@@ -28,24 +28,40 @@ pub struct GateAnswer {
     pub id: InputId,
     pub task: TaskId,
     pub result: GateResult,
-    /// A failed gate's text.
+    /// What the user wrote with it: always with a problem.
     pub text: Option<String>,
+    pub at: String,
     pub progress: GateProgress,
     pub reason: Option<GateRefusal>,
     pub word: said::Word,
+    /// The files given with it, and what became of the message that tells the teamlead: in the
+    /// task's own read, of an answer that was accepted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub files: Option<Vec<Attachment>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub said: Option<Said>,
 }
 
 impl From<&inputs::GateAnswer> for GateAnswer {
     fn from(a: &inputs::GateAnswer) -> GateAnswer {
-        let (result, text) = match &a.verdict {
-            Verdict::Pass => (GateResult::Pass, None),
-            Verdict::Fail(t) => (GateResult::Fail, Some(t.clone())),
+        let (progress, reason) = match &a.receipt {
+            Ok(_) => (GateProgress::Confirmed, None),
+            Err(r) => (GateProgress::NotAccepted, Some(*r)),
         };
-        let (progress, reason) = match a.receipt {
-            Ok(()) => (GateProgress::Confirmed, None),
-            Err(r) => (GateProgress::NotAccepted, Some(r)),
-        };
-        GateAnswer { id: a.id.clone(), task: a.task.clone(), result, text, progress, reason, word: said::gate_answer(a) }
+        GateAnswer {
+            id: a.id.clone(),
+            task: a.task.clone(),
+            result: a.verdict.result(),
+            text: a.verdict.note().map(str::to_string),
+            at: a.at.clone(),
+            progress,
+            reason,
+            word: said::gate_answer(a),
+            files: None,
+            said: None,
+        }
     }
 }
 

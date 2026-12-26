@@ -14,7 +14,7 @@ pub(crate) const PREFIX_BYTES: usize = BEGINNING_CHARS * 4;
 
 /// Removes the characters that hide text or reverse its display order, so that the page and
 /// the agent see the same text. Nothing else changes: no quoting, no folding of lines.
-pub(crate) fn clean(text: &str) -> String {
+pub fn clean(text: &str) -> String {
     text.chars().filter(|c| !hides(*c)).collect()
 }
 

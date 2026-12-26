@@ -39,6 +39,7 @@ use workriver_unit::{Fault, FaultKind};
 
 pub use model::*;
 pub use store::ChatChanged;
+pub use text::clean;
 
 /// Calls `f` after every committed change to chat's records, outside the unit: `node`
 /// connects the other owners' reactions to it once, as to every owner's notice (code.md 4.5).

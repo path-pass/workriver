@@ -10,6 +10,8 @@ import { GoTo } from './GoTo'
 import { Middle, intentView } from './Middle'
 import { Right, type Conversation } from './Right'
 import { SharedAgents, useAgentsRead } from '../chat/agents'
+import { AnswersContext, useAnswers } from '../intents/detail/answers'
+import { GateDraftsContext } from '../intents/detail/drafts'
 import { needsOverAll, SharedProjects, useProjectsRead } from '../projects/shared'
 import { ShowConversation, ShowWork } from './showConversation'
 import { SharedNeeds, useNeedsRead } from '../attention/shared'
@@ -62,6 +64,8 @@ export function App() {
   // What waits for the user, read once for "needs you", its sound and its notification (attention/shared.ts).
   const needs = useNeedsRead()
   useNeedsNews(needs)
+  // What the user writes for a gate, and an answer in the seconds it can be taken back (intents/detail/answers.ts).
+  const answers = useAnswers()
   const [folds, setFoldsState] = useState<Folds>(readFolds)
   const setFolds = (f: Folds) => {
     setFoldsState(f)
@@ -86,6 +90,22 @@ export function App() {
     if (picked !== null && width === 'narrow' && folds.part === 'projects') setFolds({ ...folds, part: 'work' })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [picked])
+
+  // A file dragged over the page is never opened by the browser in the page's place, wherever
+  // it is let go; only what takes files (`data-takes-files`: a gate's form) offers to.
+  useEffect(() => {
+    const keep = (e: DragEvent) => {
+      if (!e.dataTransfer?.types.includes('Files')) return
+      e.preventDefault()
+      if (e.type === 'dragover' && !(e.target instanceof Element && e.target.closest('[data-takes-files]'))) e.dataTransfer.dropEffect = 'none'
+    }
+    window.addEventListener('dragover', keep)
+    window.addEventListener('drop', keep)
+    return () => {
+      window.removeEventListener('dragover', keep)
+      window.removeEventListener('drop', keep)
+    }
+  }, [])
 
   useEffect(() => {
     let pending: string | null = null
@@ -152,7 +172,7 @@ export function App() {
           <SharedAgents.Provider value={conversation && { ...conversation, agents }}>
             <ShowConversation.Provider value={() => setFolds({ ...folds, right: false, part: 'conversation' })}>
               <ShowWork.Provider value={() => setFolds({ ...folds, part: 'work' })}>
-                <Columns width={width} folds={folds} setFolds={setFolds} left={left} middle={<Middle address={address} />} right={<Right address={address} conversation={conversation} />} needs={needsOverAll(projects)} />
+                <Columns width={width} folds={folds} setFolds={setFolds} left={left} middle={<AnswersContext.Provider value={answers}><GateDraftsContext.Provider value={answers.drafts}><Middle address={address} /></GateDraftsContext.Provider></AnswersContext.Provider>} right={<Right address={address} conversation={conversation} />} needs={needsOverAll(projects)} />
               </ShowWork.Provider>
             </ShowConversation.Provider>
           </SharedAgents.Provider>

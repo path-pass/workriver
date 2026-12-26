@@ -3,9 +3,13 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
+import { Live } from '../../api/live'
+import { LiveContext } from '../../api/useLive'
 import '@/i18n'
 import '@/i18n/next'
 import type { Task, Unit } from './types'
+import { AnswersContext, useAnswers } from './answers'
+import { GateDraftsContext } from './drafts'
 import { Detail } from './TaskDetail'
 
 declare global { var IS_REACT_ACT_ENVIRONMENT: boolean }
@@ -18,14 +22,17 @@ const gate: Task = {
 }
 const unit = (g: Task): Unit => ({ id: 'u1', project: 'p', tasks: [g], read: true })
 
+const live = new Live({ hidden: () => false }, () => 0)
 let root: Root
 let host: HTMLDivElement
 beforeEach(() => { host = document.createElement('div'); document.body.append(host); root = createRoot(host) })
 afterEach(() => { act(() => root.unmount()); host.remove() })
 
-const show = (u: Unit) => act(() => root.render(
-  <TooltipProvider><Detail unit={u} n={u.tasks[0]} onPick={() => {}} /></TooltipProvider>,
-))
+function Page({ u }: { u: Unit }) {
+  const answers = useAnswers()
+  return <AnswersContext.Provider value={answers}><GateDraftsContext.Provider value={answers.drafts}><Detail unit={u} n={u.tasks[0]} onPick={() => {}} /></GateDraftsContext.Provider></AnswersContext.Provider>
+}
+const show = (u: Unit) => act(() => root.render(<LiveContext.Provider value={live}><TooltipProvider><Page u={u} /></TooltipProvider></LiveContext.Provider>))
 
 describe('a task’s trace', () => {
   const work: Task = {

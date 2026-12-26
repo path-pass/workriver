@@ -6,8 +6,10 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 use ts_rs::TS;
 
+use super::chat::{Attachment, Said};
 use super::inputs::GateAnswer;
 use super::projects::Model;
+use crate::inputs;
 use crate::ids::{EvidenceId, FindingId, LineId, NoteId, TaskId};
 use crate::projects::Size;
 use crate::views::TaskParts;
@@ -279,8 +281,12 @@ impl From<&work::TaskDetail> for TaskDetail {
 impl From<&TaskParts> for TaskDetail {
     fn from(t: &TaskParts) -> TaskDetail {
         let led_to = |f: &work::Finding| t.led_to.as_ref().map(|l| l.get(&f.id).cloned().unwrap_or_default());
+        let answer = |a: &inputs::GateAnswer| {
+            let told = a.receipt.as_ref().ok().and_then(|m| t.told.get(m));
+            GateAnswer { files: told.map(|(files, _)| files.iter().map(Attachment::from).collect()), said: told.and_then(|(_, said)| said.as_ref().map(Said::from)), ..GateAnswer::from(a) }
+        };
         TaskDetail {
-            answers: t.answers.as_ref().map(|a| a.iter().map(GateAnswer::from).collect()),
+            answers: t.answers.as_ref().map(|a| a.iter().map(answer).collect()),
             cause_finding: t.cause.as_ref().map(Finding::from),
             findings: t.detail.findings.iter().map(|f| Finding { leads_to: led_to(f), ..Finding::from(f) }).collect(),
             ..TaskDetail::from(&t.detail)

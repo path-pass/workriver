@@ -128,7 +128,7 @@ of the page is "Needs you", which only the user ends.
   close $W --generation $G`. `$G`: `workriver agent show $W`'s `generation G`
   (agents-cli.md 2.4).
 - **L3**, when the head is from workriver about the brief's gate task `$T2` and `workriver
-  task show $T2` says it was answered pass (O6): `$L` the brief's open line; `$S` =
+  task show $T2` says it was answered done (O6): `$L` the brief's open line; `$S` =
   `git -C $WT/second-line rev-parse HEAD`; `workriver line close $L --text 'notes.txt has
   its second line.'`; `workriver merge request $L --branch feat/second-line --sha $S`.
 - **L4**, when the head is from the manager and the text is `merge now`: `$Q` and `$S`,
@@ -326,7 +326,7 @@ supplies records directly and does not count as step 8 or step 10.
 | 12 the worker delivers | C2 s4 | Passes |
 | 13 the gate waits | RX (X17), W1 | Passes |
 | 14 the worker closed | C2 s4 | Passes |
-| 15 the gate passed | page W26 | Passes |
+| 15 the gate answered, in its panel | page W26 | Passes |
 | 16 line closed, merge asked | C2 s4 | Passes |
 | 17 merge now | C2 s3, s5 | Passes |
 | 18 merged, team finished | C2 s4, W1 | Passes |

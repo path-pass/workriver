@@ -1,7 +1,7 @@
-// The picked task's panel under the flow (page.md 5.1a): its own read, live on its record and its
-// gate's answers; its place is there at once, its text when read; "not here" for one the reader
+// The picked task's panel under the flow (page.md 5.1a): its own read, live on its record, its
+// gate's answers and what became of them; its place is there at once, its text when read; "not here" for one the reader
 // may not read or of another intent.
-import { useContext, useMemo } from 'react'
+import { useContext, useEffect, useMemo } from 'react'
 import { visible } from '@/content/visible'
 import { Button } from '@/ui/primitives/button'
 import * as calls from '../../api/calls'
@@ -17,21 +17,37 @@ import { AskHead } from '../../chat/cards/Approval'
 import { RefsContext, type Lookup } from '../../chat/refs'
 import { useEscape } from '../../lib/escape'
 import { useIntentText } from '../text'
+import { AnswersContext } from './answers'
 import { unitOf } from './shapes'
 import { Detail } from './TaskDetail'
+
+const KINDS = ['work', 'inputs'] as const
+// What became of a gate's answer is a delivery's, in words that also say how its agent and that
+// agent's machine are (page.md 14.3: a view names every kind of what it draws).
+const GATE_KINDS = [...KINDS, 'deliveries', 'agents', 'projects'] as const
 
 type IntentAddress = Extract<Address, { kind: 'intent' }>
 
 export function TaskPanel({ address, task, intentNo, lines, rows, failed, narrow }: { address: IntentAddress; task: string; intentNo: number; lines: Line[]; rows: TaskRow[] | undefined; failed?: { error: unknown; retry: () => void }; narrow: boolean }) {
   const { t: text, when } = useIntentText()
-  const read = useLive(`task-panel:${task}`, ['work', 'inputs'], () => calls.taskWhole(task))
+  // Not known while the intent's tasks are not read, or could not be: it may be a gate.
+  const kind = rows?.find(r => r.id === task)?.kind ?? 'gate'
+  const kinds = kind === 'gate' ? GATE_KINDS : KINDS
+  const read = useLive(`task-panel:${task}`, kinds, () => calls.taskWhole(task))
   const agents = useAgents(address.project, address.intent).byId
   // Unpicked, the channel is back on the right, whatever was there; the flow stays, whatever view is kept.
   const close = () => go({ kind: 'intent', project: address.project, intent: address.intent, view: 'flow' })
   useEscape('panel', close)
+  // A gate this page found over after an answer no reply came for: drawn so until this read is as new.
+  const { sent, close: forget } = useContext(AnswersContext)!
+  const found = sent[task]?.delivery
+  const own = read.data?.task
+  const stale = own?.state === 'waiting' && found?.step === 'over'
+  const caught = own !== undefined && !stale && found?.step === 'over'
+  useEffect(() => { if (caught) forget(task) }, [caught, forget, task])
   const names = read.data?.names
   const lookup = useMemo<Lookup>(() => ({ project: address.project, names, agents }), [address.project, names, agents])
-  const t = read.data?.task
+  const t = stale ? found.gate : own
   if (t === undefined || t.intent !== address.intent)
     return (
       <div className="flex min-h-0 flex-1 items-start overflow-y-auto bg-surface" data-task-panel="">

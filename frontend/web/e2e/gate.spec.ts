@@ -1,0 +1,136 @@
+// A gate answered in its panel (page.md 5.1a), in real browsers against the daemon of made-up
+// data: from its row in "needs you", with a note and a pasted picture, taken back once and sent
+// again; what the service holds then, and what is left of it on the right.
+import type { Page } from '@playwright/test'
+import { signIn, type Daemon } from './daemon'
+import { expect, idleTeamlead, test, workersStopped } from './fixtures'
+
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+
+interface Whole {
+  task: { state: string; result: string | null; thread_root: string; answers: { result: string; text: string | null; files?: { id: string; name: string; mime: string }[]; said?: { agent: string } }[] }
+}
+
+/** A gate that waits, in an intent whose teamlead does nothing by itself. */
+async function waits(d: Daemon) {
+  const { project, intent } = await idleTeamlead(d)
+  await workersStopped(d, { project, id: intent })
+  const body = JSON.stringify({ kind: 'gate', title: 'try it out', text: 'Run this:\n\n```\nnpm start\n```' })
+  expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST /api/intents/${intent}/tasks ${body}` })).status).toBe(200)
+  const made = async () => (await d.api.get<{ items: { id: string; title: string; state: string }[] }>(`/api/intents/${intent}/tasks`)).items.find(t => t.title === 'try it out')
+  await expect.poll(async () => (await made())?.state).toBe('waiting')
+  return { project, intent, gate: (await made())!.id }
+}
+
+/** A picture pasted into the note, as the browser hands one over. */
+const paste = (page: Page) =>
+  page.locator('[data-gate-form] textarea').evaluate((area, png) => {
+    const e = new Event('paste', { bubbles: true, cancelable: true })
+    const file = new File([Uint8Array.from(atob(png), c => c.charCodeAt(0))], 'blank.png', { type: 'image/png' })
+    Object.defineProperty(e, 'clipboardData', { value: { files: [file] } })
+    area.dispatchEvent(e)
+  }, PNG)
+
+test('from "needs you" to its panel: a note and a pasted picture, taken back, sent again, recorded once', async ({ page, d }) => {
+  const g = await waits(d)
+  const posts: string[] = []
+  page.on('request', r => r.method() === 'POST' && r.url().endsWith('/answer') && posts.push(r.url()))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/?right=needs`)
+  const row = page.locator(`[data-row="gate"][data-id="${g.gate}"]`)
+  await expect(row.getByRole('button')).toHaveCount(1)
+  await row.getByRole('button').click()
+  const panel = page.locator(`[data-task-panel="${g.gate}"]`)
+  await expect(panel.locator('[data-io="input"] pre')).toContainText('npm start')
+  await expect(page.locator(`.fnode[data-id="${g.gate}"], .react-flow__node[data-id="${g.gate}"]`).first()).toBeVisible()
+  await expect(row, 'the list stays beside it').toBeVisible()
+
+  const form = panel.locator('[data-gate-form]')
+  await form.getByRole('radio', { name: 'Problem' }).click()
+  await form.getByRole('button', { name: 'Submit' }).click()
+  await expect(form.getByRole('alert')).toBeVisible()
+  await form.locator('textarea').fill('the page is blank')
+  await paste(page)
+  const picture = form.getByRole('button', { name: 'Open blank.png' }).locator('img')
+  await expect(picture).toBeVisible()
+  await expect.poll(() => picture.evaluate(i => (i as HTMLImageElement).naturalWidth)).toBe(1)
+  await form.getByRole('button', { name: 'Submit' }).click()
+  await panel.getByRole('button', { name: 'Undo' }).click()
+  await expect(form.locator('textarea')).toHaveValue('the page is blank')
+  await expect(picture).toBeVisible()
+  // Another task's place in between: what was written is kept.
+  await panel.locator('[data-close]').click()
+  await expect(panel).toHaveCount(0)
+  await page.goBack()
+  await expect(form.locator('textarea')).toHaveValue('the page is blank')
+  // once: nothing was sent before the last press.
+  expect(posts).toEqual([])
+
+  await form.getByRole('button', { name: 'Submit' }).click()
+  await expect(form).toHaveCount(0)
+  const whole = async () => (await d.api.get<Whole>(`/api/tasks/${g.gate}`)).task
+  await expect.poll(async () => (await whole()).state, { timeout: 15_000 }).toBe('answered')
+  const t = await whole()
+  // once: an answer recorded does not change.
+  expect(t.answers.map(a => [a.result, a.text, a.files?.map(f => [f.name, f.mime])])).toEqual([['problem', 'the page is blank', [['blank.png', 'image/png']]]])
+  // once: the answer is recorded, and the form that sends one is gone.
+  expect(posts).toHaveLength(1)
+  const answer = panel.locator('[data-answer="confirmed"]')
+  await expect(answer).toContainText('the page is blank')
+  await expect(answer).toContainText('To the teamlead:')
+  await expect(answer.locator('[data-files] img')).toBeVisible()
+  await expect(row).toContainText('no longer waits')
+
+  // Its thread: one line each, no form and no picture there.
+  await page.goto(`${new URL(page.url()).origin}/p/${g.project}/i/${g.intent}?task=${g.gate}`)
+  const thread = page.locator('aside').last()
+  await expect(thread.locator('[data-card="gate"] [data-head-line]')).toContainText('answered: problem')
+  // The message that tells the teamlead is workriver's to an agent: hidden until asked for.
+  await thread.getByRole('switch', { name: 'Show workriver messages to agents' }).click()
+  await expect(thread.locator('[data-card="gate_answered"] [data-head-line]')).toContainText('answered: problem')
+  await expect(thread.locator('[data-files], [data-gate-form]')).toHaveCount(0)
+})
+
+test('a reply lost after the answer was written: it is recorded once, and never said not to be', async ({ page, d }) => {
+  const g = await waits(d)
+  let posts = 0
+  // The service has it; the page gets no reply.
+  await page.route('**/api/tasks/*/answer', async route => {
+    posts++
+    await route.fetch()
+    await route.abort()
+  })
+  // The gate's own read comes late, so what is said meanwhile is seen.
+  let read = true
+  await page.route(`**/api/tasks/${g.gate}`, route => (read ? route.continue() : route.abort()))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${g.project}/i/${g.intent}?task=${g.gate}`)
+  const panel = page.locator(`[data-task-panel="${g.gate}"]`)
+  await panel.locator('[data-gate-form] textarea').fill('works')
+  read = false
+  await panel.getByRole('button', { name: 'Submit' }).click()
+  await expect(panel.locator('[data-sent="unknown"]')).toContainText('No answer came back', { timeout: 15_000 })
+  await expect(panel.locator('[data-gate-form]')).toHaveCount(0)
+  read = true
+  await expect(panel.locator('[data-answer="confirmed"]')).toContainText('works', { timeout: 15_000 })
+  await expect(panel.locator('[data-answer]')).toHaveCount(1)
+  await expect(panel.locator('[data-gate-form]')).toHaveCount(0)
+  // once: the gate is answered, and nothing on the page can send another.
+  expect(posts).toBe(1)
+})
+
+test('a file dropped beside the form is not opened in the page\'s place', async ({ page, d }) => {
+  await signIn(page, d)
+  await expect(page.locator('.next-page')).toBeVisible()
+  const kept = await page.locator('.next-page').evaluate(el => {
+    const data = new DataTransfer()
+    data.items.add(new File(['x'], 'x.png', { type: 'image/png' }))
+    const e = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data })
+    el.dispatchEvent(e)
+    return e.defaultPrevented
+  })
+  // once: what the event was left as.
+  expect(kept).toBe(true)
+})

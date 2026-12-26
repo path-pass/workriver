@@ -25,8 +25,8 @@ function lastPlace(): URL | null {
 }
 
 const FINDING = 'workriver:finding'
-/** `a`, whichever finding of its task is named. */
-const anyFinding = (a: Address) => format(a.kind === 'intent' ? { ...a, finding: undefined } : a)
+/** `a`, whichever finding of its task is named; a task is in the flow, whether or not the address says so. */
+const anyFinding = (a: Address) => format(a.kind === 'intent' ? { ...a, finding: undefined, view: a.task !== undefined && a.view === 'flow' ? undefined : a.view } : a)
 
 /** Goes to `a`: a new entry in the history; none for where it is already, nor for another finding of the same task. */
 export function go(a: Address) {

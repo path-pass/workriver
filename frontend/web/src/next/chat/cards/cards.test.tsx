@@ -147,11 +147,28 @@ describe("a task's events", () => {
     expect(moved.pop()).toEqual({ project: review.project, task: { id: review.record!.id, intent: review.place.channel.id, root: review.place.root } })
   })
 
-  it("a gate answered: the gate's name and the service's words", async () => {
-    await draw(of(f.threads.gate, 'gate_answered'))
-    expect(text()).toContain('i1#3')
-    expect(text()).toContain('The user answered the gate: fail.')
-    expect(text()).toContain('the page is blank')
+  it("a gate waiting: one line with a link to its panel, where it is answered; no text of it, no button that answers", async () => {
+    const m = of(f.threads.waits, 'gate')
+    const task = m.record!.task!
+    await draw(m)
+    expect(card().querySelector('[data-head-line]')!.textContent).toBe(`i1#${task.no}manual step: ${task.title}· waiting for youanswer it`)
+    expect(card().querySelector('[data-gate-state="waiting"]')!.className).toContain('text-you-ink')
+    expect(card().querySelector('[data-text], textarea, form')).toBeNull()
+    await click('answer it')
+    expect(moved.pop()).toEqual({ project: m.project, task: { id: task.id, intent: m.place.channel.id, root: m.place.root } })
+    expect(shown).toHaveBeenCalledOnce()
+  })
+
+  it('a gate answered: its card and the notice are one line each, with the result and a link; its note and files are in its panel', async () => {
+    await draw(of(f.threads.gate, 'gate'))
+    expect(text()).toContain('· answered: problemsee it')
+    const m = of(f.threads.gate, 'gate_answered')
+    await draw({ ...m, attachments: [{ id: 'f1', name: 'blank.png', mime: 'image/png', size: 1 }] })
+    expect(card().querySelector('[data-head-line]')!.textContent).toBe('i1#3· answered: problemsee it')
+    expect(text()).not.toContain('the page is blank')
+    expect(host.querySelector('[data-files]')).toBeNull()
+    await click('see it')
+    expect(moved.pop()).toEqual({ project: m.project, task: { id: m.record!.id, intent: m.place.channel.id, root: m.place.root } })
   })
 })
 

@@ -500,18 +500,20 @@
         "id": "01a25ff7-ac16-74de-a237-0704cf0c6c3e",
         "progress": "confirmed",
         "reason": null,
-        "result": "fail",
+        "result": "problem",
         "task": "01a25ff7-ac13-74dd-b906-e803f8d09b51",
         "text": "the page is blank",
+        "at": "2026-12-13T09:00:00.000Z",
         "word": "took_effect"
        },
        {
         "id": "01a25ff7-ac17-71e2-ba89-7f0242389686",
         "progress": "not_accepted",
         "reason": "already_answered",
-        "result": "pass",
+        "result": "done",
         "task": "01a25ff7-ac13-74dd-b906-e803f8d09b51",
         "text": null,
+        "at": "2026-12-13T09:00:00.000Z",
         "word": "did_not_take_effect"
        }
       ],
@@ -530,7 +532,7 @@
       "notes": [],
       "predecessor_dropped": false,
       "ran_model": null,
-      "result": "fail",
+      "result": "problem",
       "reviewed_sha": null,
       "reviews": null,
       "state": "answered",
@@ -573,18 +575,20 @@
         "id": "01a25ff7-ac16-74de-a237-0704cf0c6c3e",
         "progress": "confirmed",
         "reason": null,
-        "result": "fail",
+        "result": "problem",
         "task": "01a25ff7-ac13-74dd-b906-e803f8d09b51",
         "text": "the page is blank",
+        "at": "2026-12-13T09:00:00.000Z",
         "word": "took_effect"
        },
        {
         "id": "01a25ff7-ac17-71e2-ba89-7f0242389686",
         "progress": "not_accepted",
         "reason": "already_answered",
-        "result": "pass",
+        "result": "done",
         "task": "01a25ff7-ac13-74dd-b906-e803f8d09b51",
         "text": null,
+        "at": "2026-12-13T09:00:00.000Z",
         "word": "did_not_take_effect"
        }
       ],
@@ -603,7 +607,7 @@
       "notes": [],
       "predecessor_dropped": false,
       "ran_model": null,
-      "result": "fail",
+      "result": "problem",
       "reviewed_sha": null,
       "reviews": null,
       "state": "answered",
@@ -658,18 +662,20 @@
         "id": "01a25ff7-ac16-74de-a237-0704cf0c6c3e",
         "progress": "confirmed",
         "reason": null,
-        "result": "fail",
+        "result": "problem",
         "task": "01a25ff7-ac13-74dd-b906-e803f8d09b51",
         "text": "the page is blank",
+        "at": "2026-12-13T09:00:00.000Z",
         "word": "took_effect"
        },
        {
         "id": "01a25ff7-ac17-71e2-ba89-7f0242389686",
         "progress": "not_accepted",
         "reason": "already_answered",
-        "result": "pass",
+        "result": "done",
         "task": "01a25ff7-ac13-74dd-b906-e803f8d09b51",
         "text": null,
+        "at": "2026-12-13T09:00:00.000Z",
         "word": "did_not_take_effect"
        }
       ],
@@ -688,7 +694,7 @@
       "notes": [],
       "predecessor_dropped": false,
       "ran_model": null,
-      "result": "fail",
+      "result": "problem",
       "reviewed_sha": null,
       "reviews": null,
       "state": "answered",
@@ -698,7 +704,7 @@
      }
     },
     "replies": null,
-    "text": "The user answered the gate: fail.\n\nthe page is blank"
+    "text": "The user answered the gate: problem.\n\nthe page is blank"
    }
   ],
   "waits": [

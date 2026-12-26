@@ -389,7 +389,7 @@ fn a_card_shows_its_request_to_whom_r10_allows_and_to_another_worker_its_kind_an
 // ---- W26: a gate's answer ----------------------------------------------------------------
 
 fn answer_gate(w: &World, c: &Calling, gate: &TaskId, v: Verdict) -> Result<inputs::GateAnswer, Error> {
-    inputs::answer_gate(w.n.b, &w.work(), c, gate, v)
+    inputs::answer_gate(w.n.b, &w.work(), c, gate, v, &[])
 }
 
 /// A gate of `t` made to wait by a pass (X17), with nothing before it.
@@ -414,7 +414,7 @@ fn a_waiting_gate_counts_once_and_its_answer_clears_both_numbers() {
         Ok::<_, Error>((counts.of_project(&w.project), counts.of_intent(&t.intent), gates, list.messages.items.len()))
     }).unwrap();
     let waiting = rows();
-    answer_gate(&w, &w.user, &gate, Verdict::Pass).unwrap();
+    answer_gate(&w, &w.user, &gate, Verdict::Done(None)).unwrap();
     assert_eq!((waiting, rows()), ((1, 1, vec![gate], 0), (0, 0, vec![], 0)));
 }
 
@@ -440,16 +440,16 @@ fn w26_only_the_user_answers_a_gate_and_its_answer_completes_it_with_its_message
     let w = &c.w;
     let gate = waiting_gate(w, &c.t);
     for (who, by) in [("the manager", &w.mc), ("the teamlead", &c.t.tl), ("a worker of the intent", &c.xc), ("a blind worker", &c.bc)] {
-        match answer_gate(w, by, &gate, Verdict::Pass) {
+        match answer_gate(w, by, &gate, Verdict::Done(None)) {
             Err(Error::NotAllowed(why)) => assert_eq!(why.params().iter().find(|(k, _)| *k == "row").map(|(_, v)| v.as_str()), Some("W26"), "{who}"),
             other => panic!("{who}: {other:?}"),
         }
     }
     assert_eq!(gate_written(w, &gate), (0, 0, 0), "a refusal writes nothing");
-    let row = answer_gate(w, &w.user, &gate, Verdict::Fail("the login page is blank".into())).unwrap();
-    assert_eq!((row.receipt, row.verdict.clone()), (Ok(()), Verdict::Fail("the login page is blank".into())));
+    let row = answer_gate(w, &w.user, &gate, Verdict::Problem("the login page is blank".into())).unwrap();
+    assert_eq!((row.receipt.as_ref().map(|_| ()), row.verdict.clone()), (Ok(()), Verdict::Problem("the login page is blank".into())));
     let t = task_now(w, &gate);
-    assert_eq!((t.state, t.result, t.answer), (TaskState::Answered, Some(workriver::work::GateResult::Fail), Some(row.id.clone())));
+    assert_eq!((t.state, t.result, t.answer), (TaskState::Answered, Some(workriver::work::GateResult::Problem), Some(row.id.clone())));
     assert_eq!(gate_written(w, &gate), (1, 1, 1), "the row, and one message in the gate's thread with its delivery");
     let (to, recipient, by, text): (String, String, String, String) = w
         .n
@@ -457,7 +457,7 @@ fn w26_only_the_user_answers_a_gate_and_its_answer_completes_it_with_its_message
         .query_row("SELECT d.agent_id, m.recipient, m.author, m.text FROM delivery d JOIN message m ON m.id = d.thing_id WHERE m.record_id = ?1 AND m.text LIKE 'The user answered%'", [gate.as_str()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .unwrap();
     assert_eq!((to.as_str(), recipient.as_str(), by.as_str()), (c.t.lead.id.as_str(), "teamlead", "system"), "to the teamlead, from workriver");
-    assert_eq!(text, "The user answered the gate: fail.\n\nthe login page is blank");
+    assert_eq!(text, "The user answered the gate: problem.\n\nthe login page is blank");
 }
 
 #[test]
@@ -465,11 +465,20 @@ fn w26_a_failure_says_why_or_nothing_is_written() {
     let c = cast();
     let w = &c.w;
     let gate = waiting_gate(w, &c.t);
-    for why in ["", "  \n"] {
-        invalid(answer_gate(w, &w.user, &gate, Verdict::Fail(why.into())), "inputs.fail_without_text");
+    // The last ones are nothing once chat has removed what hides text.
+    for why in ["", "  \n", "\u{2060}", " \u{2063}\u{200b}\n\u{202e}"] {
+        invalid(answer_gate(w, &w.user, &gate, Verdict::Problem(why.into())), "inputs.problem_without_text");
     }
     assert_eq!(gate_written(w, &gate), (0, 0, 0));
     assert_eq!(task_now(w, &gate).state, TaskState::Waiting);
+    // The record has the note as the teamlead's message has it.
+    let row = answer_gate(w, &w.user, &gate, Verdict::Problem("the \u{2060}login\u{2063} page is blank".into())).unwrap();
+    assert_eq!(row.verdict, Verdict::Problem("the login page is blank".into()));
+    let text: String = w.n.raw().query_row("SELECT text FROM message WHERE record_id = ?1 AND text LIKE 'The user answered%'", [gate.as_str()], |r| r.get(0)).unwrap();
+    assert_eq!(text, "The user answered the gate: problem.\n\nthe login page is blank");
+    // "Done" with a note of nothing is "done" without one.
+    let second = waiting_gate(w, &c.t);
+    assert_eq!(answer_gate(w, &w.user, &second, Verdict::Done(Some("\u{2060}".into()))).unwrap().verdict, Verdict::Done(None));
 }
 
 #[test]
@@ -478,7 +487,7 @@ fn w26_each_refusal_is_a_row_not_accepted_with_its_reason_and_nothing_else_chang
     let w = &c.w;
     let refused = |gate: &TaskId, why: GateRefusal| {
         let before = w.n.raw().query_row("SELECT count(*) FROM message", [], |r| r.get::<_, i64>(0)).unwrap();
-        let row = answer_gate(w, &w.user, gate, Verdict::Pass).unwrap();
+        let row = answer_gate(w, &w.user, gate, Verdict::Done(None)).unwrap();
         assert_eq!(row.receipt, Err(why), "{why:?}");
         assert_eq!(w.n.raw().query_row("SELECT count(*) FROM message", [], |r| r.get::<_, i64>(0)).unwrap(), before, "{why:?}: no message");
         let stored: (String, Option<String>) = w.n.raw().query_row("SELECT progress, reason FROM gate_answer WHERE id = ?1", [row.id.as_str()], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
@@ -498,7 +507,7 @@ fn w26_each_refusal_is_a_row_not_accepted_with_its_reason_and_nothing_else_chang
     refused(&dropped, GateRefusal::NotWaiting);
     // Answered: the second answer of two; the first stays the gate's.
     let gate = waiting_gate(w, &c.t);
-    let first = answer_gate(w, &w.user, &gate, Verdict::Pass).unwrap();
+    let first = answer_gate(w, &w.user, &gate, Verdict::Done(None)).unwrap();
     refused(&gate, GateRefusal::AlreadyAnswered);
     assert_eq!(task_now(w, &gate).answer, Some(first.id));
     assert_eq!(gate_written(w, &gate), (2, 1, 1), "two rows, one message");
@@ -512,12 +521,12 @@ fn w26_a_waiting_gate_of_an_abandoned_intent_is_intent_abandoned_before_and_afte
     let w = &c.w;
     let gate = waiting_gate(w, &c.t);
     w.work().abandon(&w.mc, &c.t.intent, None).unwrap();
-    let row = answer_gate(w, &w.user, &gate, Verdict::Pass).unwrap();
+    let row = answer_gate(w, &w.user, &gate, Verdict::Done(None)).unwrap();
     assert_eq!(row.receipt, Err(GateRefusal::IntentAbandoned), "the team still working");
     w.pass();
     let team: String = w.n.raw().query_row("SELECT state FROM team WHERE intent_id = ?1", [c.t.intent.as_str()], |r| r.get(0)).unwrap();
     assert_eq!(team, "stopped");
-    let row = answer_gate(w, &w.user, &gate, Verdict::Fail("too late".into())).unwrap();
+    let row = answer_gate(w, &w.user, &gate, Verdict::Problem("too late".into())).unwrap();
     assert_eq!(row.receipt, Err(GateRefusal::IntentAbandoned), "the team stopped");
     assert_eq!(task_now(w, &gate).state, TaskState::Waiting);
     assert_eq!(gate_written(w, &gate), (2, 0, 0), "two refusals; the teamlead is told nothing");
@@ -531,7 +540,7 @@ fn w26_a_gate_s_answer_is_written_whole_or_not_at_all() {
     let w = &c.w;
     let gate = waiting_gate(w, &c.t);
     w.n.raw().execute_batch("CREATE TRIGGER fail_message BEFORE INSERT ON delivery WHEN NEW.kind = 'message' BEGIN SELECT RAISE(ABORT, 'the test fails the delivery'); END;").unwrap();
-    assert!(matches!(answer_gate(w, &w.user, &gate, Verdict::Pass), Err(Error::Fault(_))));
+    assert!(matches!(answer_gate(w, &w.user, &gate, Verdict::Done(None)), Err(Error::Fault(_))));
     w.n.raw().execute_batch("DROP TRIGGER fail_message;").unwrap();
     assert_eq!(gate_written(w, &gate), (0, 0, 0));
     let t = task_now(w, &gate);
@@ -544,8 +553,8 @@ fn r24_a_gate_s_answers_are_shown_to_the_user_alone() {
     let c = cast();
     let w = &c.w;
     let gate = waiting_gate(w, &c.t);
-    let first = answer_gate(w, &w.user, &gate, Verdict::Pass).unwrap();
-    let second = answer_gate(w, &w.user, &gate, Verdict::Fail("again".into())).unwrap();
+    let first = answer_gate(w, &w.user, &gate, Verdict::Done(None)).unwrap();
+    let second = answer_gate(w, &w.user, &gate, Verdict::Problem("again".into())).unwrap();
     let parts = |by: &Calling| w.n.b.read(|v| Ok::<_, Error>(workriver::views::task(w.n.b, v, w.n.others, by, &gate))).unwrap().unwrap();
     assert_eq!(parts(&w.user).answers, Some(vec![first.clone(), second]), "in the order written");
     for (who, by) in [("the manager", &w.mc), ("the teamlead", &c.t.tl), ("a worker of the intent", &c.xc)] {

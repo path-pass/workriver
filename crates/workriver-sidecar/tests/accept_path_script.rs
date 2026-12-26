@@ -60,7 +60,7 @@ fn the_team_uses_receipts_and_the_original_thread() {
         assert!(turn("read", " · about task v", addr, "Assigned to you.").contains("--reviewed 1111111111"));
         let gate = turn("checked", " · about task v", addr, "Blue checked");
         assert!(gate.contains("agent close b") && gate.contains("--kind gate"), "{gate}");
-        assert!(turn("answer", " · about task g", addr, "The user answered the gate: pass.").contains("merge request l"));
+        assert!(turn("answer", " · about task g", addr, "The user answered the gate: done.").contains("merge request l"));
         assert!(
             turn(
                 "merge",

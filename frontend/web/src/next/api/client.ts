@@ -163,3 +163,11 @@ export function http(): Client {
 export function notRead<T>(r: Receipt<T>): r is { written: Record<string, unknown>; not_read: RefusalBody } {
   return typeof r === 'object' && r !== null && 'not_read' in r && 'written' in r
 }
+
+/** A write with its files (W32): its JSON in the part `part`, then one part per file. */
+export function withFiles(part: string, body: unknown, files: readonly File[]): FormData {
+  const form = new FormData()
+  form.append(part, JSON.stringify(body))
+  for (const f of files) form.append('file', f, f.name)
+  return form
+}

@@ -169,11 +169,11 @@ pub fn word(d: &Delivery) -> Word {
     }
 }
 
-/// A gate answer's words (section 9): `confirmed`, it took effect ("answered: pass"); else
+/// A gate answer's words (section 9): `confirmed`, it took effect ("answered: done"); else
 /// `not_accepted`, it did not, with its receipt's reason.
 pub fn gate_answer(a: &GateAnswer) -> Word {
     match a.receipt {
-        Ok(()) => Word::TookEffect,
+        Ok(_) => Word::TookEffect,
         Err(_) => Word::DidNotTakeEffect,
     }
 }
@@ -328,10 +328,10 @@ mod tests {
     #[test]
     fn a_receipt_has_the_words_of_its_progress() {
         use crate::agents::CloseOutcome;
-        use crate::ids::{InputId, MachineId, TaskId};
+        use crate::ids::{InputId, MachineId, MessageId, TaskId};
         use crate::work::{GateRefusal, Verdict};
-        let answer = |receipt| GateAnswer { id: InputId::new(), task: TaskId::new(), verdict: Verdict::Pass, receipt };
-        assert_eq!(gate_answer(&answer(Ok(()))), Word::TookEffect, "confirmed");
+        let answer = |receipt| GateAnswer { id: InputId::new(), task: TaskId::new(), verdict: Verdict::Done(None), receipt, at: String::new() };
+        assert_eq!(gate_answer(&answer(Ok(MessageId::parse("0193a000-0000-7000-8000-0000000000ab").unwrap()))), Word::TookEffect, "confirmed");
         for r in [GateRefusal::NoTarget, GateRefusal::IntentAbandoned, GateRefusal::AlreadyAnswered, GateRefusal::NotWaiting] {
             assert_eq!(gate_answer(&answer(Err(r))), Word::DidNotTakeEffect, "not_accepted: {r:?}");
         }

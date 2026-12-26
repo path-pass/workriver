@@ -49,6 +49,12 @@ it('makes a new entry for another task, none for another finding of the same one
   expect(did(to()), 'the task again').toEqual([0, 0])
   expect(did(to('f3', 't2')), 'of another task').toEqual([1, 0])
   expect(did(() => go({ kind: 'intent', project: 'p1', intent: 'i1', view: 'code' })), 'another view').toEqual([1, 0])
+  at('/p/p1/i/i1?view=flow&task=t1&finding=f1')
+  expect(did(to('f2')), 'another finding, from the flow named in the address').toEqual([0, 1])
+  at('/p/p1/i/i1?view=code&task=t1&finding=f1')
+  expect(did(to('f2')), 'from another view').toEqual([1, 0])
+  at('/p/p1/i/i1?view=flow&task=t1&talk=channel&finding=f1')
+  expect(did(to('f2')), 'from another conversation').toEqual([1, 0])
   vi.restoreAllMocks()
 })
 

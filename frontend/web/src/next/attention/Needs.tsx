@@ -1,9 +1,8 @@
 // "Needs you" (page.md 7.2): what waits for the user, in five groups in this order: gates,
 // requests, messages to you, machines cut off, expired sign-ins. Each group's head
 // counts its rows in words; the label carries no number. The rows are in the service's order.
-// A row's action is the card's own (one component, one write: W26, W24); a click on its head
-// opens it where it is. A request has no action here: it is answered on its card, where it is
-// shown whole (page.md 17 P4). A plain list: bounded by what waits, it holds no place. While
+// A row leads to where its thing is dealt with: a gate to its panel, a request to its card, where
+// it is shown whole (page.md 17 P4); only a message has an act here, "mark read" (W24). A plain list: bounded by what waits, it holds no place. While
 // open it changes only by the reader's act (lib/kept.ts): what arrives waits behind "N new".
 import { useContext, useState, type ReactNode } from 'react'
 import { visible } from '@/content/visible'
@@ -18,8 +17,6 @@ import { TONE } from '../app/roles'
 import { go } from '../app/route'
 import { ShowWork } from '../app/showConversation'
 import { useKept } from '../lib/kept'
-import { NO_VERDICT, Verdicts } from '../chat/cards/Gate'
-import { useWritten } from '../chat/cards/written'
 import { useChatText } from '../chat/text'
 import { Button } from '@/ui/primitives/button'
 import { goTo, useNeeds, type AllNeeds } from './shared'
@@ -60,8 +57,8 @@ function Opened({ n, again }: { n: AllNeeds; again: () => void }) {
       </div>
       {gates.shown.length > 0 && (
         <Group kind="gates" count={waiting(gates)}>
-          {gates.shown.map(({ row: g, settled, here }) => (
-            <GateRow key={g.task} g={g} settled={settled} here={here} answered={() => gates.settle(g)} />
+          {gates.shown.map(({ row: g, settled }) => (
+            <GateRow key={g.task} g={g} settled={settled} />
           ))}
         </Group>
       )}
@@ -118,7 +115,7 @@ function Row({ kind, id, to, head, children }: { kind: string; id: string; to: (
   )
 }
 
-/** A row answered here, kept in its place: what was done, and no action. */
+/** A row dealt with, kept in its place: what was done, and no action. */
 function Done({ text }: { text: string }) {
   return (
     <p className="text-xs text-ink-2" data-done="">
@@ -133,17 +130,19 @@ function Since({ at }: { at: number }) {
   return <span>· {t('since', { when: when(at) })}</span>
 }
 
-function GateRow({ g, settled, here: mine, answered }: { g: Answer['gates'][number]; settled: boolean; here: boolean; answered: () => void }) {
+/** A gate is answered in its panel only: the row leads there, and the list stays beside it. */
+function GateRow({ g, settled }: { g: Answer['gates'][number]; settled: boolean }) {
   const { t } = useChatText()
   const here = useAttentionText()
-  // Its answer came back: "pass" stays off until the row read changes (written.ts).
-  const w = useWritten(g)
-  const draft = useState(NO_VERDICT)
+  const show = useContext(ShowWork)
   return (
     <Row
       kind="gate"
       id={g.task}
-      to={() => go({ kind: 'intent', project: g.project, intent: g.intent, task: g.task, message: g.card })}
+      to={() => {
+        go({ kind: 'intent', project: g.project, intent: g.intent, task: g.task, right: 'needs' })
+        show()
+      }}
       head={
         <>
           <span className="font-mono text-ink">{g.name}</span>
@@ -155,19 +154,7 @@ function GateRow({ g, settled, here: mine, answered }: { g: Answer['gates'][numb
         </>
       }
     >
-      {settled ? (
-        <Done text={here.t(mine ? 'answeredHere' : 'settled')} />
-      ) : (
-        <Verdicts
-          task={g.task}
-          off={w.wrote}
-          draft={draft}
-          took={() => {
-            w.took(null)
-            answered()
-          }}
-        />
-      )}
+      {settled && <Done text={here.t('settled')} />}
     </Row>
   )
 }

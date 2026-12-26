@@ -95,7 +95,8 @@ export function MessageRow({ m, at }: { m: Message; at: boolean }) {
       <span className="absolute inset-x-0 top-0 h-0" data-top="" aria-hidden />
       <Head m={m} />
       {m.kind === 'system' && m.record !== null ? <Card m={m as Carded} /> : <MessageText m={m} />}
-      <Files list={m.attachments} />
+      {/* A gate's answer's files are drawn with it, in the gate's panel. */}
+      {m.record?.kind !== 'gate_answered' && <Files list={m.attachments} />}
       {pending && out && (pending.state === 'held' || pending.state === 'refused') ? <NotSent p={pending} outbox={out.outbox} /> : <StateLine m={m} />}
       {openThread && m.place.root === null && pending === undefined && <Reply m={m} open={openThread} />}
     </div>

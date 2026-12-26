@@ -1,9 +1,9 @@
 // The panel's task from the task as the service answers it (`GET /api/tasks/{id}`) and from the
 // intent's rows: one place, pure.
-import type { Agent, Finding as Found, Line, Names, TaskDetail, TaskRow } from '../../api/wire'
+import type { Agent, Finding as Found, GateAnswer, Line, Names, TaskDetail, TaskRow } from '../../api/wire'
 import { taskName } from '../graph'
 import { lineName } from '../LineKey'
-import type { Finding, Task, TaskState, Trace, Unit } from './types'
+import type { Answer, Finding, Task, TaskState, Trace, Unit } from './types'
 
 const STATE: Record<TaskDetail['state'], TaskState> = { todo: 'todo', doing: 'running', waiting: 'waiting', delivered: 'done', answered: 'done', dropped: 'dropped' }
 
@@ -49,6 +49,8 @@ const ofRow = (t: TaskRow, a: Around): Task => ({
 
 const findingOf = (f: Found): Finding => ({ id: f.id, name: f.name, severity: f.level.toUpperCase(), problem: f.text, state: f.state, note: f.decided_note ?? undefined, leadsTo: f.leads_to ?? [] })
 
+const answerOf = (a: GateAnswer): Answer => ({ id: a.id, result: a.result, note: a.text ?? undefined, at: a.at, files: a.files ?? [], refused: a.reason ?? undefined, said: a.said ?? undefined })
+
 /** The task `t` among the tasks of its intent, the review that found its cause with that finding. */
 export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
   const c = t.cause_finding
@@ -67,6 +69,7 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
     },
     output: {
       findings: t.findings.map(findingOf),
+      answers: t.answers?.map(answerOf),
       note: t.delivery_note ?? undefined,
       whole: t.delivery_long && t.delivery !== null ? t.delivery : undefined,
       evidence: t.evidence.map(e => ({ command: e.command, summary: e.result })),

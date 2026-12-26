@@ -189,10 +189,10 @@ fn reply_scope() {
     let gate = w.task(&t, Kind::Gate, None);
     w.pass();
     let root = task(w, &gate).thread_root;
-    let verdict = work::Verdict::Fail("missing\nheader".into());
-    workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, verdict).unwrap().receipt.unwrap();
+    let verdict = work::Verdict::Problem("missing\nheader".into());
+    workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, verdict, &[]).unwrap().receipt.unwrap();
     let (notice, prompt) = hand_over(&k, lead).unwrap();
-    assert_eq!(prompt, format!("[workriver] from workriver · message {notice} · about task {gate} · reply: --intent {intent} --thread {root}\n\nThe user answered the gate: fail.\n\nmissing\nheader"));
+    assert_eq!(prompt, format!("[workriver] from workriver · message {notice} · about task {gate} · reply: --intent {intent} --thread {root}\n\nThe user answered the gate: problem.\n\nmissing\nheader"));
 }
 
 const ASSIGNMENT: &str = "Assigned to you.\nUse the task id above for T. Run `workriver task show T --full`, then `workriver task start T` if todo. Record each check you run with `workriver task evidence T --command CHECK --result RESULT`. After the work, run `workriver task deliver T --file SUMMARY` (add `--reviewed SHA` for a review). See `workriver guide task`.";

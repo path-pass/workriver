@@ -1,0 +1,165 @@
+// What the user puts in at a waiting gate (its result, a note, files), and every answer given to
+// it. Of the present page's work/GateForm.tsx. Nothing is sent from here: it all goes through
+// answers.ts, which the page holds.
+import { useContext, useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from 'react'
+import { Button } from '@/ui/primitives/button'
+import { DraftTextarea } from '@/ui/DraftField'
+import { ToggleGroup, ToggleGroupItem } from '@/ui/primitives/toggle-group'
+import { showsNothing } from '@/content/choice/surface'
+import { CopyButton } from '@/ui/CopyButton'
+import { Icon } from '@/ui/Icon'
+import { RefusalLine } from '../../app/frames'
+import { local, type Local } from '../../attachments/bytes'
+import { Files } from '../../attachments/Files'
+import type { GateResult } from '../../api/wire'
+import { clean, tooMuch } from '../../chat/compose'
+import { SaidLine } from '../../chat/StateLine'
+import { TooMuch } from '../../chat/TooMuch'
+import { useIntentText } from '../text'
+import { AnswersContext, gateMessage } from './answers'
+import { DeliveryLine } from './DeliveryLine'
+import { DraftText, useGateDraft, type GateDraft } from './drafts'
+import { Prose } from './Prose'
+import type { Answer, Task, Unit } from './types'
+
+const filesOf = (files: FileList | null) => [...(files ?? [])].map(local)
+
+/** A small button that picks files with the system's file chooser. */
+function AttachButton({ onAdd }: { onAdd: (a: Local[]) => void }) {
+  const { t } = useIntentText()
+  const input = useRef<HTMLInputElement>(null)
+  return (
+    <>
+      <Button type="button" variant="ghost" size="xs" className="rounded-sm" onClick={() => input.current?.click()}>
+        <Icon name="attach" className="size-3.5" />{t('attach.add')}
+      </Button>
+      <input ref={input} type="file" multiple hidden onChange={e => { onAdd(filesOf(e.target.files)); e.target.value = '' }} />
+    </>
+  )
+}
+
+const BLANK: GateDraft = { result: 'done', files: [] }
+
+/** A waiting gate's output: what came of it and a note, which a problem needs; files welcome. */
+export function GateForm({ gate, answers }: { gate: Task; answers: Answer[] }) {
+  const { t } = useIntentText()
+  const { sent, submit: send } = useContext(AnswersContext)!
+  const [draft, save, saved] = useGateDraft(gate.id)
+  const current = () => saved() ?? BLANK
+  const { result, files } = draft ?? BLANK
+  const readNote = () => current().note ?? ''
+  const [noteMissing, setNoteMissing] = useState(false)
+  const [over, setOver] = useState<ReturnType<typeof tooMuch>>(null)
+  const update = (change: Partial<GateDraft>, render = true) => save({ ...current(), ...change }, render)
+  const failed = sent[gate.id]?.delivery
+
+  const setFiles = (next: Local[]) => { update({ files: next }); setOver(null) }
+  const add = (a: Local[]) => { if (a.length) setFiles([...current().files, ...a]) }
+  const pasted = (e: ClipboardEvent) => {
+    const got = filesOf(e.clipboardData.files)
+    if (got.length) { e.preventDefault(); add(got) }
+  }
+  const dropped = (e: DragEvent) => {
+    e.preventDefault(); e.stopPropagation()
+    add(filesOf(e.dataTransfer.files))
+  }
+  const submit = () => {
+    const now = current()
+    const note = readNote()
+    // Pictures alone do not say what failed.
+    if (now.result === 'problem' && showsNothing(clean(note))) return setNoteMissing(true)
+    const much = tooMuch(note, now.files.map(f => f.file))
+    if (much) return setOver(much)
+    send(gate.id, now, answers.flatMap(a => a.id ?? []))
+  }
+
+  return (
+    <form
+      className="flex flex-col gap-2"
+      onSubmit={e => { e.preventDefault(); submit() }}
+      data-gate-form=""
+      data-takes-files
+      onDragOver={e => e.preventDefault()}
+      onDrop={dropped}
+    >
+      {/* An answer sent from here that is not recorded: said, and the form is back. */}
+      {failed?.step === 'failed' && <div><DeliveryLine id={gate.id} />{failed.error !== undefined && <RefusalLine error={failed.error} />}</div>}
+      <ToggleGroup
+        type="single" variant="outline" size="sm" value={result} aria-label={t('gate.result')}
+        onValueChange={v => {
+          if (!v) return
+          update({ result: v as GateResult })
+          setNoteMissing(false)
+        }}
+      >
+        {/* The picked one must read as picked in both themes: its own colour, not a grey tint. */}
+        <ToggleGroupItem value="done" className="h-7 px-3 text-xs data-[state=on]:border-add data-[state=on]:bg-add-row data-[state=on]:font-semibold data-[state=on]:text-add">{t('gate.done')}</ToggleGroupItem>
+        <ToggleGroupItem value="problem" className="h-7 px-3 text-xs data-[state=on]:border-del data-[state=on]:bg-del-row data-[state=on]:font-semibold data-[state=on]:text-del">{t('gate.problem')}</ToggleGroupItem>
+      </ToggleGroup>
+      <DraftText read={readNote} save={note => { update({ note }, false); if (noteMissing) setNoteMissing(false) }}>
+        {(text, onText) => <DraftTextarea
+          className="field" rows={2} value={text} placeholder={t('gate.note')} aria-label={t('gate.note')}
+          aria-required={result === 'problem' || undefined} aria-invalid={noteMissing || undefined}
+          onChange={e => onText(e.target.value)} onPaste={pasted}
+        />}
+      </DraftText>
+      {noteMissing && <p className="text-xs text-del" role="alert">{t('gate.needNote')}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        <AttachButton onAdd={add} />
+        <span className="text-xs text-ink-2">{t('attach.hint')}</span>
+      </div>
+      <Files list={files} onRemove={a => setFiles(current().files.filter(x => x.id !== a.id))} />
+      {files.length > 0 && <p className="text-xs text-ink-2">{t('attach.unopened')}</p>}
+      {over && <TooMuch over={over} />}
+      <div><Button type="submit" size="sm" className="rounded-sm">{t('gate.submit')}</Button></div>
+    </form>
+  )
+}
+
+/** One answer: its result, when, its note, its files, and what became of it. */
+function Given({ unit, gate, a }: { unit: Unit; gate: Task; a: Answer }) {
+  const { t, when } = useIntentText()
+  return (
+    <li className="flex flex-col gap-1" data-answer={a.refused ? 'not_accepted' : a.id === undefined ? 'here' : 'confirmed'}>
+      <div className="text-xs text-ink-2">
+        <span className={a.refused ? 'text-ink' : a.result === 'done' ? 'font-semibold text-add' : 'font-semibold text-del'}>{t(`gate.${a.result}`)}</span> · {when(Date.parse(a.at))}
+        {a.refused && <> · {t(`gate.refused.${a.refused}`)}</>}
+      </div>
+      {a.note && <div><Prose text={a.note} /></div>}
+      <Files list={a.files} />
+      {a.id === undefined ? <DeliveryLine id={gate.id} message />
+        : !a.refused && (
+          <div className="flex flex-wrap items-center gap-x-2 text-xs text-ink-2">
+            {a.said && <><span>{t('gate.toLead')}</span><SaidLine m={{ id: a.id, project: unit.project, place: { channel: { kind: 'intent', id: unit.id }, root: null } }} s={a.said} quiet={false} /></>}
+            <CopyButton text={gateMessage(a)} label={t('deliver.copy')} />
+          </div>
+        )}
+    </li>
+  )
+}
+
+/**
+ * A gate's output: every answer written, oldest first, and the form while it waits. The answer
+ * given here stands in the form's place from the press until the read has it.
+ */
+export function GateOutput({ unit, gate }: { unit: Unit; gate: Task }) {
+  const { t } = useIntentText()
+  const { sent, close } = useContext(AnswersContext)!
+  const mine = sent[gate.id]
+  const step = mine?.delivery.step
+  const list = gate.output.answers ?? []
+  const read = mine?.delivery.step === 'recorded' && list.some(a => a.id !== undefined && a.id === (mine.delivery as { id: string }).id)
+  const waits = gate.state === 'waiting'
+  // Known to be over (answers.ts) before this read is: the panel draws it as it is known.
+  const past = step === 'over'
+  const held = mine !== undefined && step !== 'failed' && !past && !read && (waits || step === 'pending')
+  const over = (gate.state === 'done' || gate.state === 'dropped') && step !== 'pending' && step !== 'sending' && !past
+  useEffect(() => { if (over) close(gate.id) }, [over, close, gate.id])
+  const given: Answer[] = held ? [...list, { result: mine.result, note: mine.note, files: mine.files, at: mine.at }] : list
+  return (
+    <>
+      {given.length > 0 && <ol className="mb-2 flex flex-col gap-3" data-answers="">{given.map(a => <Given key={a.id ?? 'here'} unit={unit} gate={gate} a={a} />)}</ol>}
+      {waits ? !held && !past && <GateForm gate={gate} answers={list} /> : gate.state === 'todo' && <div className="text-xs text-ink-2">{t('io.notWaiting')}</div>}
+    </>
+  )
+}

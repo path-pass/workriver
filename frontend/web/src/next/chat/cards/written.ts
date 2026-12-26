@@ -1,5 +1,5 @@
-// What a card draws after its own write (page.md 8.2, 8.3; W26, W27). The POST answers with
-// the record as it is now (the gate's task, the request with its new answer): the card draws
+// What a card draws after its own write (page.md 8.3; W27). The POST answers with
+// the record as it is now (the request with its new answer): the card draws
 // that, and its controls stay off, until the record it was drawn from changes (the
 // conversation's next read). A read from before the write, the same record, changes nothing;
 // so the controls do not come back between the POST's answer and that read, where a second

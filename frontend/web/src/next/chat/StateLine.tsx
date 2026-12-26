@@ -37,8 +37,11 @@ export function StateLine({ m }: { m: Message }) {
   return <SaidLine m={m} s={m.delivery!} quiet={how === 'quiet'} />
 }
 
+/** What a delivery's line needs of the message it is on. */
+type About = Pick<Message, 'id' | 'project' | 'place'>
+
 /** A delivery's words (section 9), of `m` or of something on it (an answer on its card). */
-export function SaidLine({ m, s, quiet }: { m: Message; s: Said; quiet: boolean }) {
+export function SaidLine({ m, s, quiet }: { m: About; s: Said; quiet: boolean }) {
   const { t, lang, waited, when } = useChatText()
   const show = useContext(ShowWork)
   useMinute(timed(s))
@@ -96,7 +99,7 @@ export function SaidLine({ m, s, quiet }: { m: Message; s: Said; quiet: boolean 
 }
 
 /** W25 on the user's own waiting message: one at a time, its refusal shown in place. */
-function TakeBack({ m }: { m: Message }) {
+function TakeBack({ m }: { m: About }) {
   const { t } = useChatText()
   const w = useAct()
   return (
@@ -110,7 +113,7 @@ function TakeBack({ m }: { m: Message }) {
 }
 
 /** Where an agent's output is: its intent's agents view, or a manager's in its project. */
-function outputOf(m: Message, agent: string) {
+function outputOf(m: About, agent: string) {
   const c = m.place.channel
   return c.kind === 'intent' ? { kind: 'intent' as const, project: m.project, intent: c.id, view: 'agents' as const, agent } : { kind: 'project' as const, project: m.project, view: 'manager' as const }
 }

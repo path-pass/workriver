@@ -1671,7 +1671,7 @@ fn an_agent_whose_task_comes_after_a_waiting_gate_is_reminded_only_once_the_gate
     pass_reminding(&t);
     assert_eq!(gate_state(w, &gate), workriver::work::TaskState::Waiting, "X17 in the same pass");
     assert_eq!(reminded(&t).len(), 0, "waiting on the user");
-    workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Pass).unwrap();
+    workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Done(None), &[]).unwrap();
     pass_reminding(&t);
     assert_eq!(reminded(&t), vec![(after.to_string(), "task".into(), 1)]);
 }

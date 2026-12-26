@@ -180,7 +180,7 @@ const TASK_STATES: &[(TaskState, &str)] = &[
     (TaskState::Waiting, "waiting"),
     (TaskState::Answered, "answered"),
 ];
-const RESULTS: &[(GateResult, &str)] = &[(GateResult::Pass, "pass"), (GateResult::Fail, "fail")];
+const RESULTS: &[(GateResult, &str)] = &[(GateResult::Done, "done"), (GateResult::Problem, "problem")];
 const LEVELS: &[(Level, &str)] = &[(Level::P1, "P1"), (Level::P2, "P2"), (Level::P3, "P3")];
 const FINDING_STATES: &[(FindingState, &str)] = &[(FindingState::Open, "open"), (FindingState::Accepted, "accepted"), (FindingState::Rejected, "rejected"), (FindingState::Deferred, "deferred")];
 
