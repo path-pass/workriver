@@ -508,6 +508,9 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("GET", format!("/api/projects/{p}/todos")),
         ("GET", format!("/api/projects/{p}/todos?state=archived")),
         ("POST", format!("/api/projects/{p}/todos")),
+        ("GET", format!("/api/projects/{p}/put-off")),
+        ("POST", "/api/findings/together".into()),
+        ("POST", "/api/findings/drop".into()),
         ("GET", format!("/api/todos/{todo}")),
         ("POST", format!("/api/todos/{todo}/edit")),
         ("POST", format!("/api/todos/{todo}/rank")),
@@ -2924,6 +2927,49 @@ fn t8_to_t11_a_tasks_work_through_http() {
     let read = ok(get(s.port, &format!("/api/chat?place=intent:{}&root={root}", fx.team.intent.as_str()), &fx.blind)).to_string();
     assert!(read.contains("it breaks") && !read.contains(&fix) && !read.contains(&id), "{read}");
     assert_eq!((f["finding"]["state"].clone(), f["finding"]["decided_by"].clone(), f["finding"]["decided_before"].clone()), (json!("rejected"), json!("user"), json!("accepted")), "{f}");
+}
+
+/// W37 and its list, the to-dos' last group: the user's acts, by the session alone; the list is
+/// the user's and the project's manager's (R21).
+#[test]
+fn w37_findings_put_off_are_listed_done_together_or_dropped_by_the_user() {
+    let (fx, s, user) = served();
+    let (tl, b, i) = (&fx.teamlead, fx.blind_task.as_str(), fx.team.intent.as_str());
+    ok(post(s.port, &format!("/api/tasks/{b}/start"), &fx.blind, &json!({})));
+    let found = |level: &str| json!({"level": level, "text": format!("a {level}"), "impact": "still", "places": ["a.rs"]});
+    let a = ok(post(s.port, &format!("/api/tasks/{b}/deliver"), &fx.blind, &json!({"note": "seen", "findings": [found("p2"), found("p1"), found("p3")], "reviewed_sha": sha("a1")})));
+    let made: Vec<&str> = a["findings_made"].as_array().unwrap().iter().map(|f| f.as_str().unwrap()).collect();
+    for f in &made[..2] {
+        ok(post(s.port, &format!("/api/findings/{f}/decide"), tl, &json!({"decision": "deferred", "note": "later"})));
+    }
+    let list = format!("/api/projects/{}/put-off", fx.w.project.as_str());
+    let shown = |who: &str| ok(get(s.port, &list, who))["items"].as_array().unwrap().iter().map(|x| (x["finding"]["name"].as_str().unwrap().to_string(), x["finding"]["state"].as_str().unwrap().to_string(), x["takes"] == json!(true), x["intent"] == json!(i))).collect::<Vec<_>>();
+    let row = |name: &str, state: &str| (name.to_string(), state.to_string(), true, true);
+    assert_eq!(shown(&user), [row("P1-1", "deferred"), row("P2-1", "deferred")], "the highest first; an open one is not here");
+    assert_eq!(get(s.port, &format!("/api/projects/{}/put-off", workriver::ids::ProjectId::new()), &user).status, 404);
+    for who in [tl, &fx.blind] {
+        assert_eq!(get(s.port, &list, who).status, 403);
+    }
+    let (picked, dropped) = (json!({"findings": [made[1]]}), json!({"findings": [made[0]], "reason": "obsolete"}));
+    for (path, body) in [("/api/findings/together", &picked), ("/api/findings/drop", &dropped)] {
+        refused_but(&fx, &s, &user, path, body, &["the user"], "W37");
+        // Who acts is the session's: a request that names someone is no request.
+        let mut named = body.clone();
+        named["by"] = json!("user");
+        assert_eq!(post(s.port, path, tl, &named).code(), "http.bad_body");
+    }
+    assert_eq!(ok(post(s.port, "/api/findings/together", &user, &picked))["items"], json!([made[1]]));
+    ok(post(s.port, "/api/findings/drop", &user, &dropped));
+    assert_eq!(shown(&user), [row("P1-1", "scheduled")]);
+    // The blind reviewer reads its thread still: the message names a task of its own, in the channel, not to it.
+    let read = ok(get(s.port, &format!("/api/tasks/{b}"), &user))["task"]["findings"].clone();
+    assert_eq!((read[0]["state"].clone(), read[0]["decided_by"].clone(), read[0]["decided_note"].clone(), read[0]["decided_before"].clone()), (json!("dropped"), json!("user"), json!("obsolete"), json!("deferred")));
+    // Whose the open one is to decide calls the user, by one row and one number.
+    let needs = || ok(get(s.port, "/api/needs", &user))["findings"].clone();
+    assert_eq!(needs(), json!([]));
+    ok(post(s.port, &format!("/api/intents/{i}/edit"), &user, &json!({"findings": "user"})));
+    let row = &needs()[0];
+    assert_eq!((row["task"].clone(), row["open"].clone(), row["suggested"].clone(), row["finding"].clone(), row["blind"].clone()), (json!(b), json!([0, 0, 1]), json!(0), json!(made[2]), json!(true)));
 }
 
 #[test]

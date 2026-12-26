@@ -449,13 +449,17 @@ what the user put off would be listed nowhere. The teamlead defers as before, an
 - `POST /api/findings/{id}/decide`, the same route; `finding decide FINDING revise TEXT`.
 - **Whose they are to decide** is set per intent, by the user alone, as now: `intent.findings`, `teamlead`
   (when nothing is said) or `user`, in the intent's edit dialog. "Waiting for you": the
-  intent's are the user's, or its teamlead does not run. Such a review is a row of "needs you".
+  intent's are the user's, or its teamlead does not run. Such a review is a row of "needs you" (page.md 7.2). The
+  teamlead is told when the user changes whose they are.
 
 **A deferred finding has a place. PRESENT**, and where it is follows the user's «原来的backlog没啥用。 合并成待办吧»
 (decision 129): the project's to-dos get a last group, "Put off", with the deferred findings of its
 intents. As now, the user picks several and either **has them done together** (one message to the
 teamlead of the intent they are of, while it is under way; `scheduled`, and `done` once a task they
-caused is delivered) or **drops** them with a reason. The teamlead may drop one too.
+caused is delivered) or **drops** them with a reason. Both are the user's alone (W37), as in the present version,
+where they are of the kinds only the user records. A task dropped leaves its findings `scheduled`: another task may
+answer them, or the user drops them. In the counts of a merge request a scheduled one is still put off, a done one
+accepted, a dropped one rejected; none holds the merge.
 
 **A task answers several findings, of several reviews**, as now: `task_cause` (task, finding) takes the
 place of `task.cause`; `task add --cause FINDING…`. `finding.fix_task` goes: "leads to" is read from it.

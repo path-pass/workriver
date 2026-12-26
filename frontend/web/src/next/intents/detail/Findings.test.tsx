@@ -108,12 +108,30 @@ describe('what became of it', () => {
     ['rejected', 'Rejected by the teamlead', true, true],
     ['deferred', 'Deferred by the teamlead', true, false],
     ['revised', 'Revise', false, false],
+    ['scheduled', 'Scheduled', true, false],
+    ['done', 'Done', true, false],
+    ['dropped', 'Dropped', true, false],
   ] as const)('%s', (state, said, quiet, struck) => {
     show(review(finding({ state })))
     expect(became().textContent).toBe(said)
     const text = row().querySelector('[data-problem]')!
     expect(text.classList.contains('text-ink-2')).toBe(quiet)
     expect(text.classList.contains('line-through')).toBe(struck)
+  })
+
+  it('put off and picked since: the clock and the word, with nobody\'s mark, and no form; its deferral stays in the details', () => {
+    show(review(finding({ state: 'scheduled', decidedBy: 'agent', decider: 'lead', decidedAt: '2026-12-26T10:00:00Z', note: 'later' })), { picked: 'f1' })
+    expect([became().querySelectorAll('svg').length, became().querySelector('.lucide-clock')]).toEqual([1, expect.anything()])
+    expect(row().textContent).toContain('Decided by lead')
+    expect(row().textContent).toContain('Note: later')
+    expect(row().querySelector('[data-decide]')).toBeNull()
+  })
+
+  it('dropped: by whom, and why, in the place of a note', () => {
+    show(review(finding({ state: 'dropped', decidedBy: 'user', decidedBefore: 'deferred', decidedAt: '2026-12-26T10:00:00Z', note: 'obsolete' })), { picked: 'f1' })
+    expect(row().textContent).toContain('Decided by you')
+    expect(row().textContent).toContain('Dropped: obsolete')
+    expect(row().textContent).not.toContain('Before you changed it')
   })
 
   it('open, with no teamlead there: the same words, an icon for the mark', () => {

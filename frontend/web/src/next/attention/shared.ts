@@ -41,7 +41,7 @@ export function useNeedsRead(): LiveRead<AllNeeds> {
         Object.assign(names, page.names)
         after = page.next
       }
-      return { project_titles: first.project_titles, gates: first.gates, approvals: first.approvals, stopped: first.stopped, leads: first.leads, sign_in: first.sign_in, cut_off: first.cut_off, messages, names }
+      return { project_titles: first.project_titles, gates: first.gates, approvals: first.approvals, stopped: first.stopped, leads: first.leads, findings: first.findings, sign_in: first.sign_in, cut_off: first.cut_off, messages, names }
     },
     () => soundWanted() || notifyWanted(),
   )

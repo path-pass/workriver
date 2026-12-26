@@ -461,6 +461,7 @@ request). A review's delivery is one notice and as many cards as it has findings
 | A task's delivery | The task's thread | The teamlead |
 | An addition to a finding (`finding_noted`) | The review's thread; and the thread of each task the finding caused that is `todo` or `doing` and not blind | The teamlead, unless it wrote it; that task's agent, unless it wrote it or is the teamlead |
 | The user's decision on a finding (`finding_decided`), while the intent is under way: the decision, the one it changes with the tasks made for it and their states, what is next, the user's note | The review's thread; a blind review's: the intent's channel, for its reviewer reads the thread | The teamlead |
+| Findings put off that the user picked to do together: each by its name, id and review, what is next; and who decides the intent's findings, when the user changes it | The intent's channel | The teamlead |
 | A line's handoff | The intent channel | The manager |
 | **An intent's handoff** | **The intent channel** | The manager |
 | A merge request | The intent channel | The manager |

@@ -4,7 +4,8 @@
 //! The kinds built here: a gate waiting (`work`), an approval pending (`inputs`), an unread
 //! message to the user (chat, A3a), a sign-in expired (`agents`), a machine cut off for two
 //! minutes while work waits for it (`projects`, `agents`), a task its agent stopped on and an
-//! intent whose teamlead does not run ([`halted`]): never stored, worked out at each read.
+//! intent whose teamlead does not run ([`halted`]): never stored, worked out at each read; and a
+//! review whose findings are the user's to decide ([`ToDecide`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, SystemTime};
@@ -17,10 +18,10 @@ use super::Messages;
 use super::halted::{self, Halted};
 use crate::access::{self, Action, Caller, Error, Target, authorize};
 use crate::agents::{self, Agent};
-use crate::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, TaskId};
+use crate::ids::{AgentId, FindingId, IntentId, MachineId, MessageId, ProjectId, TaskId};
 use crate::inputs;
 use crate::projects;
-use crate::work::{self, Intent, Line, Phase, Task};
+use crate::work::{self, Decider, FindingState, Intent, Level, Line, Phase, Task};
 
 type View<'v> = <Sqlite as Backend>::View<'v>;
 
@@ -70,6 +71,47 @@ pub struct CutOff {
     pub agents: u32,
 }
 
+/// A review with open findings that are the user's to decide: the intent says so, or its
+/// teamlead does not run.
+pub struct ToDecide {
+    pub task: Task,
+    pub name: String,
+    pub project: ProjectId,
+    /// How many are open of each level, P1 first.
+    pub open: [u32; 3],
+    /// How many of them their reviewer suggests a decision for.
+    pub suggested: u32,
+    /// The first of the highest level: what the row opens.
+    pub finding: FindingId,
+    /// Since its delivery.
+    pub since: String,
+}
+
+/// The reviews to decide in the open projects (`open`), the highest finding first, then the
+/// oldest. `leadless`: the intents whose teamlead does not run.
+fn to_decide(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>, leadless: &[halted::Leadless]) -> Result<Vec<ToDecide>, Error> {
+    let intents: BTreeMap<IntentId, Intent> = work::delegated_in(b, view, open)?
+        .into_iter()
+        .filter(|i| i.findings == Decider::User || leadless.iter().any(|l| l.intent.id == i.id))
+        .map(|i| (i.id.clone(), i))
+        .collect();
+    let mut by: BTreeMap<TaskId, Vec<work::Finding>> = BTreeMap::new();
+    for f in work::findings_in(b, view, &intents.keys().cloned().collect::<Vec<_>>(), &[FindingState::Open])? {
+        by.entry(f.task.clone()).or_default().push(f);
+    }
+    let mut out = Vec::new();
+    for task in work::tasks_in(b, view, &by.keys().cloned().collect::<Vec<_>>())? {
+        let found = &by[&task.id];
+        let open = [Level::P1, Level::P2, Level::P3].map(|l| found.iter().filter(|f| f.level == l).count() as u32);
+        let Some(first) = found.iter().min_by_key(|f| (f.level as u8, f.no)) else { continue };
+        let since = task.times.delivered.clone().ok_or_else(|| Fault::new(FaultKind::Broken, format!("task {} has findings and was not delivered", task.id)))?;
+        let i = &intents[&task.intent];
+        out.push(ToDecide { name: super::names::task_name(i.no, task.no), project: i.project.clone(), open, suggested: found.iter().filter(|f| f.suggestion.is_some()).count() as u32, finding: first.id.clone(), since, task });
+    }
+    out.sort_by_key(|r| (r.open.iter().position(|n| *n > 0), r.since.clone(), r.task.id.clone()));
+    Ok(out)
+}
+
 /// "Needs you": gates, approvals and sign-ins whole, oldest first; the unread messages' first page and
 /// where the next starts, a position of the `unread` list over every place (page.md 21.2
 /// rule 4).
@@ -79,6 +121,7 @@ pub struct Needs {
     pub gates: Vec<Gate>,
     pub approvals: Vec<Pending>,
     pub halted: Halted,
+    pub findings: Vec<ToDecide>,
     pub messages: Messages,
     pub next: Option<UnreadAt>,
     pub sign_in: Vec<SignIn>,
@@ -200,9 +243,10 @@ pub fn needs(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, cha
     let now = crate::ids::machine_now();
     let approvals = approvals(b, view, &open)?;
     let halted = halted::halted(b, view, &open, &approvals.iter().map(|a| a.request.agent.clone()).collect(), now)?;
+    let findings = to_decide(b, view, &open, &halted.leadless)?;
     let unread = chat.unread_messages(view, &scope, Within::Projects(open), None, limit)?;
     let messages = super::messages(b, view, others, c, unread.messages)?;
-    Ok(Needs { project_titles, gates, approvals, halted, messages, next: unread.next, sign_in: sign_ins(b, view)?, cut_off: cut_off(b, view, now)? })
+    Ok(Needs { project_titles, gates, approvals, halted, findings, messages, next: unread.next, sign_in: sign_ins(b, view)?, cut_off: cut_off(b, view, now)? })
 }
 
 /// The requests pending that wait for the user, oldest first, each with its agent: one of an
@@ -251,7 +295,8 @@ fn approvals(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>) -> Result<
 }
 
 /// How many things wait for the user in each scope (page.md 4, the needs-you number): gates
-/// waiting, approvals pending, tasks and teams that stand still ([`halted`]) and unread
+/// waiting, approvals pending, tasks and teams that stand still ([`halted`]), reviews to decide
+/// ([`ToDecide`]) and unread
 /// messages to the user, by project (over its channel
 /// and all its intents) and by intent (its channel and threads). A manager's approval, which
 /// has no intent, counts for its project alone.
@@ -302,6 +347,9 @@ pub fn counts(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, S
     let halted = halted::halted(b, view, open, &asking.into_iter().map(|(_, a)| a.id).collect(), crate::ids::machine_now())?;
     for s in &halted.stopped {
         counts.add(&s.project, Some(&s.task.intent), 1);
+    }
+    for r in to_decide(b, view, open, &halted.leadless)? {
+        counts.add(&r.project, Some(&r.task.intent), 1);
     }
     for l in halted.leadless {
         counts.add(&l.intent.project, Some(&l.intent.id), 1);

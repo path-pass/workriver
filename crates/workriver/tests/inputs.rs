@@ -423,6 +423,60 @@ fn a_waiting_gate_counts_once_and_its_answer_clears_both_numbers() {
     assert_eq!((waiting, rows()), ((1, 1, vec![gate], 0), (0, 0, vec![], 0)));
 }
 
+/// page.md 7.2: a review with open findings needs the user when they are the user's to decide:
+/// said so for the intent, or its teamlead does not run. One row and one of each number however
+/// many findings, at the highest; it leaves with the last decision.
+#[test]
+fn a_review_whose_findings_are_the_users_to_decide_is_one_row_and_counted_once() {
+    use workriver::views::needs;
+    use workriver::work::{Decider, Delivery, FindingState, IntentEdit, Level, Suggested, Suggestion};
+    let w = World::new();
+    let t = w.team("first");
+    let (x, xc) = w.worker(&t, &model("codex", None));
+    let review = |levels: &[(Level, bool)]| {
+        let id = w.task(&t, Kind::Review, None);
+        w.work().assign(&t.tl, &id, &x.id).unwrap();
+        w.work().start_task(&xc, &id).unwrap();
+        let findings = levels.iter().map(|(l, s)| workriver::work::NewFinding { suggestion: s.then(|| Suggestion { decision: Suggested::Accept, reason: "real".into() }), ..node::world::finding(*l, "x") }).collect();
+        let ids = w.work().deliver(&xc, &id, &Delivery { note: "n".into(), findings, reviewed_sha: Some("a".repeat(40)) }).unwrap();
+        (id, ids)
+    };
+    let rows = || w.n.b.read(|v| {
+        let open = needs::open(w.n.b, v, &w.user)?;
+        let counts = needs::counts(w.n.b, v, w.n.chat, &w.user, &open)?;
+        let list = needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)?.findings;
+        assert_eq!(counts.of_project(&w.project), counts.of_intent(&t.intent));
+        Ok::<_, Error>((counts.of_intent(&t.intent), list.into_iter().map(|r| (r.task.id, r.open, r.suggested, r.finding)).collect::<Vec<_>>()))
+    }).unwrap();
+    let (r1, f) = review(&[(Level::P3, false), (Level::P1, true), (Level::P2, false), (Level::P1, false)]);
+    let (r2, g) = review(&[(Level::P2, true)]);
+    assert_eq!(rows(), (0, vec![]), "the teamlead's");
+    let set = |findings| w.work().edit_intent(&w.user, &t.intent, &IntentEdit { findings: Some(findings), ..IntentEdit::default() }).unwrap();
+    set(Decider::User);
+    assert_eq!(rows(), (2, vec![(r1.clone(), [2, 1, 1], 1, f[1].clone()), (r2.clone(), [0, 1, 0], 1, g[0].clone())]));
+    // One put off waits no longer: it is in the to-dos.
+    w.work().decide(&w.user, &f[1], FindingState::Deferred, None).unwrap();
+    assert_eq!(rows().1[0], (r1.clone(), [1, 1, 1], 0, f[3].clone()));
+    w.work().decide(&w.user, &g[0], FindingState::Rejected, None).unwrap();
+    assert_eq!((rows().0, rows().1.len()), (1, 1));
+    // The teamlead's again: only while none runs, beside the row that says so.
+    set(Decider::Teamlead);
+    let lead = |state: &str, ago: u64| {
+        let since = humantime::format_rfc3339_micros(std::time::SystemTime::now() - std::time::Duration::from_secs(ago)).to_string();
+        assert_eq!(w.n.raw().execute("UPDATE agent SET state = ?2, state_since = ?3 WHERE id = ?1", [t.lead.id.as_str(), state, since.as_str()]).unwrap(), 1);
+    };
+    lead("working", 0);
+    assert_eq!(rows(), (0, vec![]));
+    lead("stopped", 59);
+    assert_eq!(rows(), (0, vec![]), "it may come back");
+    lead("stopped", 61);
+    assert_eq!((rows().0, rows().1.len()), (2, 1));
+    set(Decider::User);
+    // An intent that ended needs nobody, nor does an archived project.
+    w.work().abandon(&w.user, &t.intent, None).unwrap();
+    assert_eq!(rows(), (0, vec![]));
+}
+
 /// page.md 7.2: a worker whose process ended while it holds a task, and an intent whose teamlead
 /// does not run, need the user once a minute has passed in which either may come back; the
 /// numbers count what the list has, and the intent keeps the word that says why.

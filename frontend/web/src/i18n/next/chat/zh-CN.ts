@@ -162,7 +162,7 @@ const zhCN: OneForm<typeof en> = {
     findings_other: '{{count}} 个发现',
     result: '看结果',
     finding: {
-      state: { open: '待定', accepted: '已接受', rejected: '已拒绝', deferred: '已推迟', revised: '按指定方式修改' },
+      state: { open: '待定', accepted: '已接受', rejected: '已拒绝', deferred: '已推迟', revised: '按指定方式修改', scheduled: '已排期', done: '已完成', dropped: '已放弃' },
       added: '对 {{name}} 的补充',
       decided: '你对 {{name}} 做了决定',
       see: '看这个发现',
