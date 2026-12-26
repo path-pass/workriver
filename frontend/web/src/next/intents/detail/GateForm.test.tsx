@@ -10,9 +10,11 @@ import '@/i18n'
 import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Refused, Unreachable } from '../../api/client'
+import { Live } from '../../api/live'
+import { LiveContext } from '../../api/useLive'
 import type { GateIn } from '../../api/wire'
 import { RefsContext } from '../../chat/refs'
-import { AnswersContext, CHECK_MS, HOLD_MS, useAnswers, type Answers } from './answers'
+import { AnswersContext, HOLD_MS, useAnswers, type Answers } from './answers'
 import { GateDraftsContext } from './drafts'
 import { GateOutput } from './GateForm'
 import type { Answer, Task, Unit } from './types'
@@ -29,11 +31,14 @@ const gate = gateOf()
 const unit: Unit = { id: 'i1', project: 'p', tasks: [gate], read: true }
 const accepted = (id = 'a1') => ({ answer: { id, progress: 'confirmed' }, task: {} })
 /** The gate as the service reads it (`GET /api/tasks/{id}`), with these answers. */
-const whole = (...answers: unknown[]) => ({ task: { answers } })
+const whole = (...answers: unknown[]) => ({ task: { state: 'waiting', answers } })
+const ended = (state: 'answered' | 'dropped', ...answers: unknown[]) => ({ task: { state, answers } })
 const W = intents
 
 let root: Root
 let el: HTMLDivElement
+let live: Live
+let hidden = false
 beforeAll(async () => void (await import('@/content/Markdown')))
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -43,6 +48,9 @@ beforeEach(() => {
   svc.answer = async () => accepted()
   svc.read = async () => whole()
   svc.reads = 0
+  hidden = false
+  live = new Live({ hidden: () => hidden }, () => 0)
+  live.first()
   el = document.createElement('div')
   document.body.append(el)
   root = createRoot(el)
@@ -55,7 +63,7 @@ function Page({ children }: { children: ReactNode }) {
   const answers = (held = useAnswers())
   return <AnswersContext.Provider value={answers}><GateDraftsContext.Provider value={answers.drafts}>{children}</GateDraftsContext.Provider></AnswersContext.Provider>
 }
-const page = (node: ReactNode) => <TooltipProvider><RefsContext.Provider value={{ project: 'p', names: {}, agents: new Map() }}><Page>{node}</Page></RefsContext.Provider></TooltipProvider>
+const page = (node: ReactNode) => <LiveContext.Provider value={live}><TooltipProvider><RefsContext.Provider value={{ project: 'p', names: {}, agents: new Map() }}><Page>{node}</Page></RefsContext.Provider></TooltipProvider></LiveContext.Provider>
 const show = (node: ReactNode) => act(async () => root.render(page(node)))
 const open = (g: Task = gate) => show(<GateOutput key={g.id} unit={unit} gate={g} />)
 const away = () => show(<span>Another task</span>)
@@ -293,16 +301,26 @@ describe('an answer no reply came back for', () => {
     expect(line()).not.toContain(W.deliver.pending)
   })
 
-  it('was recorded all the same: the gate read after it says so, no other is offered, and its draft goes', async () => {
-    svc.read = async () => whole({ id: 'a0', result: 'problem', text: 'other', progress: 'not_accepted' }, { id: 'a1', result: 'problem', text: 'It is blank', progress: 'confirmed' })
+  /** What the page knows of its own answer once the gate is read as over: nothing it says of it. */
+  const over = () => {
+    expect(held.sent.g1!.delivery.step).toBe('over')
+    expect([form(), el.querySelector('[data-sent]'), el.querySelector('[data-answer="here"]')]).toEqual([null, null, null])
+    expect([held.drafts.has('g1'), held.sent.g1!.files, posts().length]).toEqual([false, [], 1])
+  }
+
+  it.each([
+    ['answered with the same words, whosever they are', ended('answered', { id: 'a1', result: 'problem', text: 'It is blank', progress: 'confirmed' })],
+    ['answered otherwise in another tab', ended('answered', { id: 'a9', result: 'done', text: null, progress: 'confirmed' })],
+    ['dropped', ended('dropped')],
+  ])('the gate read after it is %s: no other is offered and nothing is claimed of this one, while the panel still reads it waiting', async (_, read) => {
+    svc.read = async () => read
     await lost()
-    expect(line()).toContain(W.deliver.recorded)
-    expect(el.textContent).not.toContain(W.deliver.failed)
-    expect(form()).toBeNull()
-    expect([held.drafts.has('g1'), posts().length]).toEqual([false, 1])
-    // The panel's read has it: its record alone.
-    await open(gateOf({ state: 'done' }, [{ id: 'a1', result: 'problem', note: 'It is blank', at: '2026-11-21T10:00:00Z', files: [] }]))
-    expect(el.querySelectorAll('[data-answer]')).toHaveLength(1)
+    over()
+    await away()
+    await open()
+    over()
+    await pass(60_000)
+    expect(svc.reads, 'nothing reads on').toBe(1)
   })
 
   it('while the gate cannot be read either, neither is claimed and no other is offered; then it is told', async () => {
@@ -311,14 +329,47 @@ describe('an answer no reply came back for', () => {
     expect(line()).toContain(W.deliver.unknown)
     expect(form()).toBeNull()
     expect(button(W.deliver.undo)).toBeUndefined()
-    await pass(CHECK_MS)
-    expect(svc.reads).toBe(2)
+    await pass(2000)
+    expect(svc.reads).toBeGreaterThan(1)
     expect(line()).toContain(W.deliver.unknown)
-    svc.read = async () => whole({ id: 'a1', result: 'problem', text: 'It is blank', progress: 'confirmed' })
-    await pass(CHECK_MS)
-    expect(line()).toContain(W.deliver.recorded)
-    await pass(CHECK_MS * 3)
-    expect([svc.reads, posts().length], 'no read runs on, and nothing was sent twice').toEqual([3, 1])
+    svc.read = async () => ended('answered', { id: 'a1', result: 'problem', text: 'It is blank', progress: 'confirmed' })
+    await pass(5000)
+    over()
+    const reads = svc.reads
+    await pass(60_000)
+    expect(svc.reads, 'no read runs on').toBe(reads)
+  })
+
+  it('a hidden tab reads nothing, its next read already due or not; shown, it reads once and tells', async () => {
+    svc.read = () => Promise.reject(new Unreachable('down'))
+    await lost()
+    const reads = svc.reads
+    hidden = true
+    await pass(60_000)
+    expect(svc.reads).toBe(reads)
+    expect(line()).toContain(W.deliver.unknown)
+    svc.read = async () => whole()
+    hidden = false
+    await act(async () => live.shown())
+    await pass(0)
+    expect(svc.reads).toBe(reads + 1)
+    expect(form()!.textContent).toContain(W.deliver.lost)
+    expect([note(), files()]).toEqual(['It is blank', ['blank.png']])
+  })
+
+  it.each([403, 404])('a refused read (%i) is shown and not made again by itself; the draft stays; "try again" reads', async status => {
+    svc.read = () => Promise.reject(new Refused(status, { kind: 'forbidden', code: 'x', params: {}, message: 'no' }))
+    await lost()
+    await pass(60_000)
+    expect(svc.reads).toBe(1)
+    expect(line()).toContain(W.deliver.unread)
+    expect(form(), 'it may be recorded').toBeNull()
+    expect(held.drafts.get('g1')).toMatchObject({ result: 'problem', note: 'It is blank' })
+    svc.read = async () => whole()
+    await click('Try again')
+    expect(svc.reads).toBe(2)
+    expect(form()!.textContent).toContain(W.deliver.lost)
+    expect([picked(), note(), files()]).toEqual([W.gate.problem, 'It is blank', ['blank.png']])
   })
 
   it('and none of it recorded: that is said, not that it was refused, and the form is back with all of it', async () => {
@@ -363,7 +414,7 @@ describe('an answer recorded and not accepted', () => {
 
   it('an answer written without its record is one not known, and the gate is read', async () => {
     svc.answer = async () => ({ written: {}, not_read: { refused: {} } })
-    svc.read = async () => whole({ id: 'a1', result: 'done', text: null, progress: 'confirmed' })
+    svc.read = async () => whole({ id: 'a1', result: 'done', text: null, progress: 'not_accepted' })
     await open()
     await click(W.gate.submit)
     await pass(HOLD_MS)

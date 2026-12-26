@@ -72,6 +72,7 @@ const en = {
     pending: 'Not sent yet',
     sending: 'Sending…',
     unknown: 'No answer came back: checking whether it was recorded',
+    unread: 'No answer came back, and the gate could not be read: it may be recorded',
     recorded: 'Recorded',
     failed: 'Not recorded: the service did not take it',
     lost: 'No answer came back, and the task has no record of it: you can submit it again',

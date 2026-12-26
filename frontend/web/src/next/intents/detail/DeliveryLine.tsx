@@ -3,17 +3,19 @@
 import { useContext } from 'react'
 import { Button } from '@/ui/primitives/button'
 import { CopyButton } from '@/ui/CopyButton'
+import { FailedRead } from '../../app/frames'
 import { useIntentText } from '../text'
 import { AnswersContext, gateMessage } from './answers'
 
 /** Where an answer is: not gone yet (and can be taken back), on its way, with the service, not known, or not recorded. */
 export function DeliveryLine({ id, message }: { id: string; message?: boolean }) {
   const { t } = useIntentText()
-  const { sent, undo } = useContext(AnswersContext)!
+  const { sent, undo, recheck } = useContext(AnswersContext)!
   const local = sent[id]
-  if (!local) return null
+  if (!local || local.delivery.step === 'over') return null
   const d = local.delivery
-  const first = d.step === 'sending' || d.step === 'unknown' ? d.step : 'pending'
+  const unread = d.step === 'unknown' && d.error !== undefined
+  const first = unread ? 'unread' : d.step === 'sending' || d.step === 'unknown' ? d.step : 'pending'
   const steps = [[first, t(`deliver.${first}`)], d.step === 'failed' ? ['failed', t(d.error === undefined ? 'deliver.lost' : 'deliver.failed')] : ['recorded', t('deliver.recorded')]] as const
   const at = d.step === 'recorded' || d.step === 'failed' ? 1 : 0
   return (
@@ -26,6 +28,7 @@ export function DeliveryLine({ id, message }: { id: string; message?: boolean })
       ))}
       {d.step === 'pending' && <Button variant="ghost" size="xs" className="rounded-sm" onClick={() => undo(id)}>{t('deliver.undo')}</Button>}
       {message && <CopyButton text={gateMessage(local)} label={t('deliver.copy')} />}
+      {unread && <div className="w-full"><FailedRead error={d.error} retry={() => recheck(id)} /></div>}
     </div>
   )
 }

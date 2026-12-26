@@ -71,6 +71,7 @@ const zh: OneForm<typeof en> = {
     pending: '还没送出',
     sending: '正在送出…',
     unknown: '没有收到回应，正在核对是否已记下',
+    unread: '没有收到回应，也没能读到这一步：它可能已经记下',
     recorded: '已记下',
     failed: '没记下：服务没有收下',
     lost: '没有收到回应，任务里也没有它的记录：可以再提交一次',

@@ -579,10 +579,14 @@ the present page's panel: the same order, words and marks, on what the new recor
     its way.
   - **What is said of an answer is what is known.** One the service refused gives the form back as
     it was sent, with why. When no reply came back, or a fault, it may be recorded: the page says
-    so and reads the gate, again every 5 s while that read gets no answer, and offers no other
-    meanwhile. An answer of this result and note that was not there before is this one; with none
-    there, the page says that no reply came and that the task has no record of it, and the form is
-    back.
+    so and reads the gate, as a view reads (14.3, section 11: not in a hidden tab, again after no
+    answer), and offers no other meanwhile. **A refused read** is shown with "try again", what was
+    written kept. A gate **so read as answered or dropped is drawn as it was read**, with its
+    answers and their files, whatever the panel's own read still has; nothing is said of the
+    answer sent here, for whose it has cannot be known from its text. Only one so read as waiting
+    takes another: a refused answer of this result and note that was not there before is this one;
+    with none there, the page says that no reply came and that the task has no record of it, and
+    the form is back.
   - Once an answer is recorded or refused the page holds no file for it but those in its form.
   - **Every answer written is listed**, oldest first: its result, when, its note, its files (they
     are the files of the message that tells the teamlead), what became of that message in section

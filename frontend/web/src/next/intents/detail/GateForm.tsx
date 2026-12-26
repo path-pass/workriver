@@ -150,14 +150,16 @@ export function GateOutput({ unit, gate }: { unit: Unit; gate: Task }) {
   const list = gate.output.answers ?? []
   const read = mine?.delivery.step === 'recorded' && list.some(a => a.id !== undefined && a.id === (mine.delivery as { id: string }).id)
   const waits = gate.state === 'waiting'
-  const held = mine !== undefined && step !== 'failed' && !read && (waits || step === 'pending')
-  const over = (gate.state === 'done' || gate.state === 'dropped') && step !== 'pending' && step !== 'sending'
+  // Known to be over (answers.ts) before this read is: the panel draws it as it is known.
+  const past = step === 'over'
+  const held = mine !== undefined && step !== 'failed' && !past && !read && (waits || step === 'pending')
+  const over = (gate.state === 'done' || gate.state === 'dropped') && step !== 'pending' && step !== 'sending' && !past
   useEffect(() => { if (over) close(gate.id) }, [over, close, gate.id])
   const given: Answer[] = held ? [...list, { result: mine.result, note: mine.note, files: mine.files, at: mine.at }] : list
   return (
     <>
       {given.length > 0 && <ol className="mb-2 flex flex-col gap-3" data-answers="">{given.map(a => <Given key={a.id ?? 'here'} unit={unit} gate={gate} a={a} />)}</ol>}
-      {waits ? !held && <GateForm gate={gate} answers={list} /> : gate.state === 'todo' && <div className="text-xs text-ink-2">{t('io.notWaiting')}</div>}
+      {waits ? !held && !past && <GateForm gate={gate} answers={list} /> : gate.state === 'todo' && <div className="text-xs text-ink-2">{t('io.notWaiting')}</div>}
     </>
   )
 }

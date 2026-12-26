@@ -7,7 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import '@/i18n'
 import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
-import { Refused } from '../../api/client'
+import { Refused, Unreachable } from '../../api/client'
 import { Live } from '../../api/live'
 import { LiveContext } from '../../api/useLive'
 import type { Agent, Line, TaskDetail, TaskOne, TaskRow } from '../../api/wire'
@@ -15,7 +15,7 @@ import type { Address } from '../../app/address'
 import { ShowConversation } from '../../app/showConversation'
 import { SharedNeeds, type AllNeeds } from '../../attention/shared'
 import { SharedAgents } from '../../chat/agents'
-import { AnswersContext, useAnswers } from './answers'
+import { AnswersContext, HOLD_MS, useAnswers } from './answers'
 import { GateDraftsContext } from './drafts'
 import { TaskPanel } from './Panel'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -31,6 +31,7 @@ vi.mock('../../api/calls', () => ({
     return got.cards[id] ?? got.message
   },
 }))
+vi.mock('../../api/conversation', () => ({ answerGate: () => Promise.reject(new Unreachable('lost')) }))
 vi.mock('../../app/route', () => ({ useLedTo: () => {}, go: (a: unknown) => got.went.push(a), goToTask: (project: string, t: { id: string; intent: string }) => got.went.push({ kind: 'intent', project, intent: t.intent, task: t.id }) }))
 
 const ID = (n: number) => `0193a000-0000-7000-8000-00000000000${n}`
@@ -344,6 +345,35 @@ describe('its output', () => {
       await act(async () => { await new Promise(r => setTimeout(r, 210)); live.notice({ kinds: [kind] }); await new Promise(r => setTimeout(r, 0)) })
       expect(host.textContent, kind).not.toBe(before)
     }
+  })
+
+  const given = (o: object) => ({ id: 'a9', task: ID(1), result: 'problem', text: 'seen by another', at: '2026-11-20T10:00:00Z', progress: 'confirmed', reason: null, files: [{ id: 'f9', name: 'theirs.txt', mime: 'text/plain', size: 4 }], ...o })
+  it.each([
+    ['answered elsewhere', { state: 'answered', answers: [given({})] }, 'theirs.txt'],
+    ['answered with the same words and other files', { state: 'answered', answers: [given({ result: 'done', text: null })] }, 'theirs.txt'],
+    ['dropped', { state: 'dropped', answers: [] }, null],
+  ])('a gate found %s after an answer no reply came for is drawn as it is, before the panel reads it again and after', async (_, over, file) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const gate = (o: object) => whole({ kind: 'gate', agent: null, ...o } as never)
+    await draw(gate({ state: 'waiting', answers: [] }))
+    vi.useFakeTimers()
+    try {
+      got.task = gate(over)
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-gate-form] [type=submit]')!.click())
+      await act(async () => await vi.advanceTimersByTimeAsync(HOLD_MS))
+    } finally {
+      vi.useRealTimers()
+    }
+    const drawn = () => {
+      expect([host.querySelector('[data-gate-form]'), host.querySelector('[data-sent]'), head().hasAttribute('data-you')]).toEqual([null, null, false])
+      expect([...output().querySelectorAll('[data-answer]')].map(a => [a.getAttribute('data-answer'), a.textContent!.includes('theirs.txt')])).toEqual(file ? [['confirmed', true]] : [])
+    }
+    drawn()
+    // A read of the panel that was on its way since before still says waiting: it is the older one.
+    await again(gate({ state: 'waiting', answers: [] }))
+    drawn()
+    await again(gate(over))
+    drawn()
   })
 
   it.each(['implement', 'review', 'gate'] as const)('%s: has each check with its command and its result, saying neither passed nor failed', async kind => {
