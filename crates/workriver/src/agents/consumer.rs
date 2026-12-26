@@ -584,7 +584,7 @@ impl Consumer {
             let after = first.then(|| at(ag, view, id, b.generation, &b.file)).transpose()?;
             let a = ag.row(view, id)?;
             let starting = lifting && a.state == AgentState::Starting;
-            Ok::<_, Error>(Some((given, after, starting, running(&a))))
+            Ok::<_, Error>(Some((given, after, starting, ag.start_recorded(view, &a)?)))
         })?;
         let Some((given, after, starting, recorded)) = batch else { return Ok(()) };
         if first || !given.is_empty() {
@@ -593,8 +593,8 @@ impl Consumer {
         if let Some(after) = after {
             self.entry(id).bound.as_mut().unwrap().waiting = false;
             ag.runtime.publish(b.conn, FromDaemon::Events { after });
-            // The one that followed the commit may be lost. The row says it, never the
-            // position: that passes a `state` whose start a close owed left as it was.
+            // The one that followed the commit may be lost. The row and its closes say it, never
+            // the position: that passes a `state` whose start a close owed left as it was.
             if recorded {
                 ag.runtime.publish(b.conn, FromDaemon::Recorded { seq: after });
             }
@@ -674,10 +674,9 @@ impl Consumer {
                 access::ahead(ag.b, unit, &m, "older.delivery", format!("an agent on {} holds a message this data does not have", m.name));
             }
             moved(unit)?;
-            // The first `state` is the one with the session; a start whose close is owed, or
-            // that had failed, does not run by it.
+            // The first `state` is the one with the session.
             Ok::<_, Error>(match frame {
-                ToDaemon::State { seq, session: Some(_), .. } if running(&ag.row(B::view(unit), id)?) => Some(*seq),
+                ToDaemon::State { seq, session: Some(_), .. } if ag.start_recorded(B::view(unit), &ag.row(B::view(unit), id)?)? => Some(*seq),
                 _ => None,
             })
         })
@@ -1309,6 +1308,12 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             ToDaemon::Hello(_) => unreachable!("a hello is made a Connected event where frames are read, never a Frame"),
         }
         Ok(())
+    }
+
+    /// What `recorded` says (sidecar.md 3.4): `a` runs by its present start and no close of it
+    /// is owed. A close can be owed that a `give` cannot bring yet, during a pause of work.
+    fn start_recorded(&self, view: &B::View<'_>, a: &Agent) -> Result<bool, Fault> {
+        Ok(running(a) && !closes(self.b, view, a)?.owed())
     }
 
     /// Agent `agent`'s row and whether a close of it is owed, when the row is of `generation`

@@ -897,9 +897,10 @@ When the pause ends the service handles that opening and looks again for work ow
 
 The manager clarified which sidecars can bind during the pause (2026-12-14).
 A `hello` with a state shows the harness is up. It binds with an empty `give` and
-`events {after}`, then `recorded` if the row runs by that start. A start whose close is owed is
-never said recorded, so it begins no message before the close comes at the lift (sidecar.md 3.4). Without a state the service cannot tell whether the harness has
-started. It keeps the connection and sends neither frame until the pause ends.
+`events {after}`, then `recorded` if the row runs by that start and no close is owed. With one
+owed it begins no first message before the close comes at the lift (sidecar.md 3.4). Without a
+state the service cannot tell whether the harness has started. It keeps the connection and
+sends neither frame until the pause ends.
 Then it sends the ordinary first batch, including a close if owed (sidecar.md 3.4).
 A binding that already has its cursor gets the deliveries still owed, with no second
 `events`. No launch deadline changes.

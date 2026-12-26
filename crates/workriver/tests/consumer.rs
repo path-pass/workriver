@@ -1744,9 +1744,9 @@ fn a_unit_that_fails_gives_nothing() {
 fn a_hello_is_answered_by_every_delivery_not_ended_and_by_an_empty_give_when_none() {
     let t = up();
     let x = t.x();
-    // What the runtime was asked to publish on `conn`: the gives' ids, and whether the cursor
-    // came after them, then that the start is recorded (the agent runs).
-    let on = |conn: agents::Conn| -> (Vec<Vec<String>>, bool) {
+    // What the runtime was asked to publish on `conn`: the gives' ids, whether the cursor came
+    // after them, and whether, last, that the start is recorded.
+    let on = |conn: agents::Conn| -> (Vec<Vec<String>>, bool, bool) {
         let out = t.m.out.lock().unwrap();
         let mine: Vec<&p::FromDaemon> = out.iter().filter_map(|o| match o {
             Out::Publish(c, f) if *c == conn => Some(f),
@@ -1756,17 +1756,21 @@ fn a_hello_is_answered_by_every_delivery_not_ended_and_by_an_empty_give_when_non
             p::FromDaemon::Give { deliveries } => Some(deliveries.iter().map(|g| g.id.clone()).collect()),
             _ => None,
         }).collect();
-        (gives, matches!(mine[..], [.., p::FromDaemon::Events { after }, p::FromDaemon::Recorded { seq }] if after == seq))
+        match mine[..] {
+            [.., p::FromDaemon::Events { after }, p::FromDaemon::Recorded { seq }] => (gives, after == seq, true),
+            [.., p::FromDaemon::Events { .. }] => (gives, true, false),
+            _ => (gives, false, false),
+        }
     };
     hello_again(&t, &x, agents::Conn(8700), 100, None);
-    assert_eq!(on(agents::Conn(8700)), (vec![Vec::<String>::new()], true), "an empty give, then the cursor");
+    assert_eq!(on(agents::Conn(8700)), (vec![Vec::<String>::new()], true, true), "an empty give, then the cursor");
     t.hold.set(true);
     let first = t.post(t.lead(), &x, "one");
     let second = t.post(Who::Human, &x, "two");
     let close = t.order(&x, 1, Order::Close);
     hello_again(&t, &x, agents::Conn(8701), 100, None);
     // The close first, then the user's message, then the teamlead's (the two numbers).
-    assert_eq!(on(agents::Conn(8701)), (vec![vec![t.row(&close).action(), t.row(&second).action(), t.row(&first).action()]], true));
+    assert_eq!(on(agents::Conn(8701)), (vec![vec![t.row(&close).action(), t.row(&second).action(), t.row(&first).action()]], true, false), "a close is owed");
 }
 
 #[test]
@@ -3818,6 +3822,34 @@ fn a_data_service_restarted_before_it_said_recorded_lets_the_message_go_once() {
     assert_eq!(recorded(&t, &x).len(), 1, "said at the binding");
     assert_eq!((prompts_of(&t, &x, &m), t.state(&m).0), (1, State::Begun));
     t.no_failures();
+}
+
+/// The same lost frame, and a close written after the record, before a pause: the first `give`
+/// of the pause cannot bring the close, so the record is not said again. It comes at the lift.
+/// Red: the row still ran, `recorded` was said, and the message went ahead of the close.
+#[test]
+fn a_lost_record_is_not_said_again_while_a_close_is_owed() {
+    let t = T::new();
+    manager_up(&t);
+    let x = t.x();
+    let m = claimed(&t, &x, false);
+    let e = first_state(&t, &x);
+    t.handle(e);
+    assert_eq!(t.agent(&x).state, AgentState::Idle, "recorded, and its frame is lost with the connection");
+    t.cut(&x);
+    t.order(&x, t.agent(&x).generation, Order::Close);
+    pause_on_b(&t);
+    for _ in 0..2 {
+        t.connect(&x);
+        t.run();
+        assert!(t.consumer.borrow().bound(&x).is_some());
+        assert_eq!((prompts_of(&t, &x, &m), recorded(&t, &x)), (0, vec![]));
+        t.cut(&x);
+    }
+    t.connect(&x);
+    lift(&t);
+    assert_eq!((prompts_of(&t, &x, &m), t.state(&m).0), (0, State::Waiting));
+    assert!(t.agent(&x).accounted(), "the close came at the lift");
 }
 
 /// The data service ends before the record: the `state` comes again and is recorded then.
