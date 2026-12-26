@@ -54,11 +54,12 @@ fn script(path: &Path, text: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// A new commit on the checked-out branch, `file` holding `text`; its id.
+/// A new commit on the checked-out branch, `file` holding `text`, whose first line is its message
+/// (Linux takes no argument over 128 KiB); its id.
 fn commit(repo: &Path, file: &str, text: &str) -> String {
     write(&repo.join(file), text);
     sh(repo, &["add", "-A"]);
-    sh(repo, &["commit", "-qm", text]);
+    sh(repo, &["commit", "-qm", text.lines().next().unwrap()]);
     sh(repo, &["rev-parse", "HEAD"])
 }
 
@@ -1089,7 +1090,8 @@ fn armed(dir: &Path) -> String {
          [uploadpack]\n\tpackObjectsHook = {d}/ran\n[remote \"origin\"]\n\turl = ext::{d}/ran origin\n\treceivepack = {d}/ran\n[receive]\n\tprocReceiveRefs = refs\n"
     );
     for hook in HOOKS {
-        text += &format!("[hook \"{hook}\"]\n\tevent = {hook}\n\tcommand = '{d}/ran' configured {hook}\n");
+        // Newer gits refuse one that is called as an event is.
+        text += &format!("[hook \"on-{hook}\"]\n\tevent = {hook}\n\tcommand = '{d}/ran' configured {hook}\n");
     }
     text
 }
