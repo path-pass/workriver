@@ -486,8 +486,19 @@ fn a_review_whose_findings_are_the_users_to_decide_is_one_row_and_counted_once()
             assert_eq!((rows().0, rows().1.len()), (1, 1), "{state} {whose:?}");
         }
     }
-    let halted = w.n.b.read(|v| needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)).unwrap().halted;
-    assert_eq!(halted.leadless.len(), 0, "nothing to start again");
+    let halted = || w.n.b.read(|v| needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)).unwrap().halted;
+    assert_eq!(halted().leadless.len(), 0, "nothing to start again");
+    // Its machine cut off, and back: a teamlead recorded as closed stays so, and they stay the
+    // user's; of one that only cannot be seen, the machine's own row speaks.
+    let machine = |bound: bool| assert_eq!(w.n.raw().execute("UPDATE machine SET command_table = iif(?1, NULL, 'x'), heard_at = '2026-12-10T12:00:00.000000Z' WHERE id = (SELECT machine_id FROM intent WHERE id = ?2)", (bound, t.intent.as_str())).unwrap(), 1);
+    machine(false);
+    assert_eq!((rows().0, rows().1.len(), halted().leadless.len()), (1, 1, 0), "cut off");
+    lead("lost", 61);
+    assert_eq!(rows(), (0, vec![]), "not known to be gone");
+    lead("closed", 61);
+    machine(true);
+    assert_eq!((rows().0, rows().1.len()), (1, 1), "back");
+    machine(false);
     // An intent that ended needs nobody, nor does an archived project.
     w.work().done(&w.user, &t.intent, None).unwrap();
     assert_eq!(rows(), (0, vec![]));

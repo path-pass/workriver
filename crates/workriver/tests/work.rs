@@ -971,7 +971,7 @@ fn w37_many_findings_of_one_review_hold_its_intent_once() {
     for id in &f {
         w.work().decide(&w.user, id, FindingState::Deferred, None).unwrap();
     }
-    for (sql, id) in [("UPDATE intent SET goal = ?2 WHERE id = ?1", t.intent.as_str()), ("UPDATE task SET text = ?2 WHERE id = ?1", review.as_str())] {
+    for (sql, id) in [("UPDATE intent SET title = ?2 WHERE id = ?1", t.intent.as_str()), ("UPDATE intent SET goal = ?2 WHERE id = ?1", t.intent.as_str()), ("UPDATE task SET text = ?2 WHERE id = ?1", review.as_str())] {
         assert_eq!(w.n.raw().execute(sql, [id, "x".repeat(LONG).as_str()]).unwrap(), 1);
     }
     let within = |what: &str, most: usize, f: &dyn Fn()| {
@@ -981,8 +981,8 @@ fn w37_many_findings_of_one_review_hold_its_intent_once() {
     // The measure sees what it is to see.
     assert!(held::most(&|| drop(vec!["x".repeat(LONG); 8])) >= 8 * LONG);
     within("the list", 8, &|| {
-        let rows = w.n.b.read(|v| workriver::views::put_off::put_off(w.n.b, v, &w.user, &w.project)).unwrap();
-        assert_eq!((rows.len(), rows[0].no), (60, 1));
+        let (rows, of) = w.n.b.read(|v| workriver::views::put_off::put_off(w.n.b, v, &w.user, &w.project)).unwrap();
+        assert_eq!((rows.len(), of.len(), of[0].intent.no), (60, 1, 1));
     });
     within("done together", 8, &|| assert!(w.work().together(&w.user, &f).unwrap()));
     within("dropped", 8, &|| w.work().drop_findings(&w.user, &f, "over").unwrap());

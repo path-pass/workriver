@@ -113,7 +113,7 @@ fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
     team::StopIn::export_all(cfg)?;
     team::CloseIn::export_all(cfg)?;
     todos::TodoIn::export_all(cfg)?;
-    put_off::PutOff::export_all(cfg)?;
+    put_off::PutOffs::export_all(cfg)?;
     put_off::TogetherIn::export_all(cfg)?;
     put_off::TogetherOut::export_all(cfg)?;
     put_off::DropIn::export_all(cfg)?;

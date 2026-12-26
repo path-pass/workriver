@@ -2943,9 +2943,20 @@ fn w37_findings_put_off_are_listed_done_together_or_dropped_by_the_user() {
         ok(post(s.port, &format!("/api/findings/{f}/decide"), tl, &json!({"decision": "deferred", "note": "later"})));
     }
     let list = format!("/api/projects/{}/put-off", fx.w.project.as_str());
-    let shown = |who: &str| ok(get(s.port, &list, who))["items"].as_array().unwrap().iter().map(|x| (x["finding"]["name"].as_str().unwrap().to_string(), x["finding"]["state"].as_str().unwrap().to_string(), x["takes"] == json!(true), x["intent"] == json!(i))).collect::<Vec<_>>();
+    let shown = |who: &str| {
+        let all = ok(get(s.port, &list, who));
+        let of = all["intents"].as_array().unwrap();
+        assert_eq!((of.len(), of[0]["id"].clone()), (1, json!(i)), "their intent, once");
+        all["items"].as_array().unwrap().iter().map(|x| (x["finding"]["name"].as_str().unwrap().to_string(), x["finding"]["state"].as_str().unwrap().to_string(), of[0]["takes"] == json!(true), x["intent"] == json!(i))).collect::<Vec<_>>()
+    };
     let row = |name: &str, state: &str| (name.to_string(), state.to_string(), true, true);
     assert_eq!(shown(&user), [row("P1-1", "deferred"), row("P2-1", "deferred")], "the highest first; an open one is not here");
+    // A long title is in the answer once.
+    let titled = |title: &str| ok(post(s.port, &format!("/api/intents/{i}/edit"), &user, &json!({"title": title})));
+    titled(&"t".repeat(900 * 1024));
+    let size = get(s.port, &list, &user).body.len();
+    assert!((900 * 1024..1000 * 1024).contains(&size), "{size}");
+    titled("short");
     assert_eq!(get(s.port, &format!("/api/projects/{}/put-off", workriver::ids::ProjectId::new()), &user).status, 404);
     for who in [tl, &fx.blind] {
         assert_eq!(get(s.port, &list, who).status, 403);

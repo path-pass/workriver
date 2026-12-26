@@ -944,17 +944,24 @@ export type ProjectOne = { project: Project, manager: Agent, repositories?: Arra
 export type ProjectState = "open" | "archived";
 
 /**
- * A finding put off, or picked since to be done, with the review it came from and its intent.
+ * A finding put off, or picked since to be done, with the review it came from.
  */
 export type PutOff = { finding: Finding, 
 /**
  * The review's page name.
  */
-name: string, intent: string, no: number, title: string, 
+name: string, intent: string, };
+
+export type PutOffOf = { id: string, no: number, title: string, 
 /**
- * Whether the intent has a team to do it.
+ * Whether it has a team to do them.
  */
 takes: boolean, };
+
+/**
+ * The findings put off, and each intent of theirs once: a title may be long.
+ */
+export type PutOffs = { items: Array<PutOff>, intents: Array<PutOffOf>, };
 
 /**
  * A task of the request's line: its number, what it was started with and what it ran.

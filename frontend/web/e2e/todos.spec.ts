@@ -129,7 +129,10 @@ test("W18a: the manager's start does not move the page", async ({ page, d }) => 
 })
 
 interface PutOff { intent: string; takes: boolean; finding: { id: string; task: string; state: string } }
-const putOff = async (d: Daemon, p: string) => (await d.api.get<{ items: PutOff[] }>(`/api/projects/${p}/put-off`)).items
+const putOff = async (d: Daemon, p: string): Promise<PutOff[]> => {
+  const { items, intents } = await d.api.get<{ items: Omit<PutOff, 'takes'>[]; intents: { id: string; takes: boolean }[] }>(`/api/projects/${p}/put-off`)
+  return items.map(i => ({ ...i, takes: intents.find(x => x.id === i.intent)!.takes }))
+}
 
 /** Two of the sample's findings put off in one intent under way, in the to-dos' last group. */
 async function twoPutOff(page: Page, d: Daemon) {

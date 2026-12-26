@@ -5,7 +5,7 @@ import { withQuery } from './pages'
 import type {
   Agent, AgentNow, HarnessAnswer, HarnessRequest, Machine, SignIn, AgentOne, AnswerIn, ApprovalAnswered, ChatPage, CloseIn, DelegateIn, InputOne, Intent, IntentLine, IntentEditIn, IntentIn, IntentNoteIn, IntentNow, IntentOne,
   IntentRankIn, Items, LineDiff, Listed, Load, MachineIn, MachineNow, MachineProcesses, Machines, Message, MessageItems, MessageOne, MessagePage, ModelIn, Needs, OutputPage, OutputRow,
-  DropIn, PutOff, TogetherIn, TogetherOut, Processes, ProjectEditIn, ProjectIn, ProjectList, ProjectMerge, ProjectNow, ProjectOne, RepositoryEditIn, RepositoryIn, RepositoryNow, RequestWhole, Resolution, Session, Sidebar, StopIn,
+  DropIn, PutOffs, TogetherIn, TogetherOut, Processes, ProjectEditIn, ProjectIn, ProjectList, ProjectMerge, ProjectNow, ProjectOne, RepositoryEditIn, RepositoryIn, RepositoryNow, RequestWhole, Resolution, Session, Sidebar, StopIn,
   Sweep, SweepIn, SweepNow, TaskOne, TaskRow, TodoEditIn, TodoIn, TodoNow, TodoRankIn, Todos, WaitingItem, WholeFile,
 } from './wire'
 
@@ -112,7 +112,13 @@ export const todos = (project: string): Promise<Omit<Todos, 'archived'> & { arch
     .then(r => ({ ...r, archived: sent(r.archived, 'archived') }))
 
 /** The findings put off in a project's intents (R21). */
-export const putOff = (project: string) => http().get<{ items: PutOff[] }>(`/api/projects/${enc(project)}/put-off`)
+/** Each finding put off with its intent, which the answer has once. */
+export type PutOff = PutOffs['items'][number] & { of: PutOffs['intents'][number] }
+export const putOff = async (project: string): Promise<{ items: PutOff[] }> => {
+  const { items, intents } = await http().get<PutOffs>(`/api/projects/${enc(project)}/put-off`)
+  const by = new Map(intents.map(i => [i.id, i]))
+  return { items: items.map(i => ({ ...i, of: by.get(i.intent)! })) }
+}
 
 /** A project's archived to-dos, newest first (R21). */
 export const archivedTodos = (project: string) => http().get<Todos>(`/api/projects/${enc(project)}/todos?state=archived`).then(r => r.items)

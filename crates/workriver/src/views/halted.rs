@@ -44,6 +44,7 @@ pub struct Halted {
     pub leadless: Vec<Leadless>,
     /// The intents under way whose open findings only the user is left to decide: those above, and
     /// those whose team finished and whose teamlead is gone, no row above: nothing is left to start.
+    /// One recorded as closed is gone whether its machine is here or not.
     pub undecided: BTreeSet<IntentId>,
 }
 
@@ -89,19 +90,20 @@ pub fn halted(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>, asking: &
         .collect();
     stopped.sort_by_key(|s| s.since);
 
-    let ids: Vec<IntentId> = intents.values().filter(|i| i.machine.as_ref().is_some_and(|m| machines.contains(m))).map(|i| i.id.clone()).collect();
+    let ids: Vec<IntentId> = intents.keys().cloned().collect();
     let teams: BTreeMap<IntentId, work::Team> = work::teams_of(b, view, &ids)?.into_iter().map(|t| (t.intent.clone(), t)).collect();
     let (mut leadless, mut undecided) = (Vec::new(), BTreeSet::new());
     for (a, closes) in agents::teamleads_of(b, view, &ids)? {
         let Some(intent) = a.intent().and_then(|i| intents.get(i)) else { continue };
+        let is_here = intent.machine.as_ref().is_some_and(|m| machines.contains(m));
         let word = shown(intent, teams.get(&intent.id), Some((&a, &closes)), 0, None)?;
         let gone = match a.state {
             AgentState::Closed => true,
-            AgentState::Stopped | AgentState::Lost => a.state_since + GONE_FOR <= now,
+            AgentState::Stopped | AgentState::Lost => is_here && a.state_since + GONE_FOR <= now,
             _ => false,
         };
         let finished = teams.get(&intent.id).is_some_and(|t| t.state == work::TeamState::Finished);
-        let due = match word {
+        let due = is_here && match word {
             Shown::TeamleadClosed { .. } | Shown::MachineRemoved { .. } | Shown::StartFailed { .. } => true,
             Shown::Stuck { .. } => a.state_since + GONE_FOR <= now,
             _ => false,

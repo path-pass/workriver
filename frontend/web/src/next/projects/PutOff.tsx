@@ -13,13 +13,13 @@ import { useAct } from '../api/act'
 import * as calls from '../api/calls'
 import { notRead } from '../api/client'
 import { useLive } from '../api/useLive'
-import type { PutOff as Item } from '../api/wire'
 import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
 import { go } from '../app/route'
 import { useMinute } from '../lib/clock'
 import { useKept } from '../lib/kept'
 import { useProjectsText } from './text'
 
+type Item = calls.PutOff
 const id = (i: Item) => i.finding.id
 
 export function PutOff({ project }: { project: string }) {
@@ -36,10 +36,10 @@ export function PutOff({ project }: { project: string }) {
   const theirs = [...new Map(chosen.map(i => [i.intent, i])).values()]
   const blocked = theirs.length > 1 ? t('putOff.oneIntent')
     : chosen.some(i => i.finding.state === 'scheduled') ? t('putOff.already')
-    : chosen.some(i => !i.takes) ? t('putOff.notUnderWay', { intent: `i${theirs[0]!.no}` }) : ''
+    : chosen.some(i => !i.of.takes) ? t('putOff.notUnderWay', { intent: `i${theirs[0]!.of.no}` }) : ''
   const done = (said: string) => { setPicked([]); setDropping(false); setReason(''); setSent(said) }
   const ids = chosen.map(id)
-  const together = () => void act.run(() => calls.doTogether(ids)).then(r => { if (r !== null) done(t(notRead(r.value) || r.value.sent ? 'putOff.sent' : 'putOff.sentBefore', { intent: `i${theirs[0]!.no}` })) })
+  const together = () => void act.run(() => calls.doTogether(ids)).then(r => { if (r !== null) done(t(notRead(r.value) || r.value.sent ? 'putOff.sent' : 'putOff.sentBefore', { intent: `i${theirs[0]!.of.no}` })) })
   const drop = () => void act.run(() => calls.dropFindings(ids, reason.trim())).then(r => {
     if (r === null) return
     ids.forEach(k => kept.own(k, 'goes'))
@@ -56,8 +56,8 @@ export function PutOff({ project }: { project: string }) {
       {live.data === undefined && (live.error !== undefined ? <FailedRead error={live.error} retry={live.retry} /> : <Placeholder rows={2} />)}
       {live.data !== undefined && !kept.shown.length && <p className="text-sm text-ink-2">{t('putOff.none')}</p>}
       {groups.map(g => (
-        <section key={g.intent} aria-label={`i${g.no} ${visible(g.title)}`}>
-          <h3 className="mb-1 px-2.5 text-xs font-semibold text-ink-2"><span className="font-mono">i{g.no}</span> <span lang={contentLang(g.title)}>{visible(g.title)}</span></h3>
+        <section key={g.intent} aria-label={`i${g.of.no} ${visible(g.of.title)}`}>
+          <h3 className="mb-1 px-2.5 text-xs font-semibold text-ink-2"><span className="font-mono">i{g.of.no}</span> <span lang={contentLang(g.of.title)}>{visible(g.of.title)}</span></h3>
           {kept.shown.filter(s => s.first.intent === g.intent).map(({ row: i, settled }) => {
             const f = i.finding
             return (

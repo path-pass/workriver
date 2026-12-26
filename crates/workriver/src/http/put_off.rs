@@ -25,7 +25,25 @@ pub(super) fn routes() -> Router<Arc<Entry>> {
         .route("/api/findings/drop", post(drop_them))
 }
 
-/// A finding put off, or picked since to be done, with the review it came from and its intent.
+/// The findings put off, and each intent of theirs once: a title may be long.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct PutOffs {
+    items: Vec<PutOff>,
+    intents: Vec<PutOffOf>,
+}
+
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct PutOffOf {
+    id: String,
+    no: i64,
+    title: String,
+    /// Whether it has a team to do them.
+    takes: bool,
+}
+
+/// A finding put off, or picked since to be done, with the review it came from.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub(super) struct PutOff {
@@ -33,20 +51,17 @@ pub(super) struct PutOff {
     /// The review's page name.
     name: String,
     intent: String,
-    no: i64,
-    title: String,
-    /// Whether the intent has a team to do it.
-    takes: bool,
 }
 
 /// `GET /api/projects/{id}/put-off` (R21): whole.
-async fn list(State(e): State<Arc<Entry>>, called: Called, Path(project): Path<String>) -> Answer<Items<PutOff>> {
+async fn list(State(e): State<Arc<Entry>>, called: Called, Path(project): Path<String>) -> Answer<PutOffs> {
     let project = id(&project, ProjectId::parse, "project id")?;
     blocking(move || {
         let b = e.parts.b;
-        let all = b.read(|v| views::put_off::put_off(b, v, &called.caller, &project))?;
-        let items = all.into_iter().map(|x| PutOff { finding: (&x.finding).into(), name: x.name, intent: x.intent.to_string(), no: x.no, title: x.title, takes: x.takes }).collect();
-        Ok(axum::Json(Items { items }))
+        let (rows, of) = b.read(|v| views::put_off::put_off(b, v, &called.caller, &project))?;
+        let items = rows.into_iter().map(|x| PutOff { finding: (&x.finding).into(), name: x.name, intent: x.intent.to_string() }).collect();
+        let intents = of.into_iter().map(|x| PutOffOf { id: x.intent.id.to_string(), no: x.intent.no, title: x.intent.title, takes: x.takes }).collect();
+        Ok(axum::Json(PutOffs { items, intents }))
     })
     .await
 }

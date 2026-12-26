@@ -100,12 +100,14 @@ export function IntentAct({ act, onClose, intent, machines }: { act: Act; onClos
   const onOpenChange = (o: boolean) => {
     if (!o) onClose()
   }
+  // What the edit was opened with: what differs from it is sent and nothing else, or a save of one
+  // field would give back what another tab or an agent wrote meanwhile in the others.
+  const [was] = useState(intent)
   const [title, setTitle] = useState(act === 'edit' ? intent.title : '')
   const [goal, setGoal] = useState(act === 'edit' ? intent.goal : '')
   const [size, setSize] = useState(intent.size)
   const [brief, setBrief] = useState(intent.brief ?? '')
-  // Whose the findings are changes elsewhere too (another tab): until it is picked here it follows
-  // the intent and is not sent, or a save of the title alone would give it back.
+  // Whose the findings are follows the intent until it is picked here.
   const [findings, setFindings] = useState<Intent['findings'] | null>(null)
   const [lead, setLead] = useState<Model>(intent.lead)
   const [note, setNote] = useState('')
@@ -117,7 +119,16 @@ export function IntentAct({ act, onClose, intent, machines }: { act: Act; onClos
   switch (act) {
     case 'edit':
       return (
-        <ActDialog {...common} title={t('w9.title', { name })} submit={t('form.save')} disabled={!title.trim() || !goal.trim()} onSubmit={() => calls.editIntent(intent.id, { title: title.trim(), goal: goal.trim(), size, brief, ...(findings !== null && { findings }) })}>
+        <ActDialog {...common} title={t('w9.title', { name })} submit={t('form.save')} disabled={!title.trim() || !goal.trim()} onSubmit={async () => {
+          const edit = {
+            ...(title !== was.title && { title: title.trim() }),
+            ...(goal !== was.goal && { goal: goal.trim() }),
+            ...(size !== was.size && { size }),
+            ...(brief !== (was.brief ?? '') && { brief }),
+            ...(findings !== null && { findings }),
+          }
+          if (Object.keys(edit).length > 0) await calls.editIntent(intent.id, edit)
+        }}>
           <Field label={t('form.title')} value={title} onChange={setTitle} required />
           <Field label={t('form.goal')} value={goal} onChange={setGoal} lines={4} required />
           <SizeField value={size} onChange={setSize} />

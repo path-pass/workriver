@@ -9,7 +9,7 @@ const CONTROLS = 'button, a[href], input, select, textarea, [role="button"], [ro
 
 interface Box { x: number; y: number; w: number; h: number }
 interface Seen {
-  /** Each by its box, and by what is `seen` of it: a part scrolled out of what holds it is drawn nowhere. */
+  /** Each by its box, and by what is `seen` of it, as the browser clips it: a part scrolled out of what holds it is drawn nowhere. */
   controls: (Box & { e: Element; name: string; seen: Box })[]
   scrolls: { e: Element; name: string; top: number; left: number }[]
 }
@@ -20,24 +20,20 @@ export async function places(region: Locator): Promise<JSHandle<Seen>> {
 }
 
 /** Runs in the page. */
-function look(region: Element, controls: string): Seen {
+async function look(region: Element, controls: string): Promise<Seen> {
   const name = (e: Element) => `${e.closest('[data-agent],[data-machine-card]')?.querySelector('[data-pick]')?.textContent ?? ''} ${e.getAttribute('data-act') ?? e.getAttribute('aria-label') ?? e.textContent ?? e.tagName}`.trim().slice(0, 80)
-  const seen = (e: Element) => {
-    const { left, top, right, bottom } = e.getBoundingClientRect()
-    let [l, t, r, b] = [left, top, right, bottom]
-    for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) {
-      if (getComputedStyle(p).overflowY === 'visible') continue
-      const c = p.getBoundingClientRect()
-      ;[l, t, r, b] = [Math.max(l, c.left), Math.max(t, c.top), Math.min(r, c.right), Math.min(b, c.bottom)]
-    }
-    return { x: l, y: t, w: Math.max(0, r - l), h: Math.max(0, b - t) }
-  }
+  const all = [...region.querySelectorAll(controls)].filter(e => e.checkVisibility({ visibilityProperty: true }))
+  // An observer's first report has every element, each clipped by what really holds it: not by a
+  // scroller that a fixed or an absolute one is outside of.
+  const seen = new Map(all.length === 0 ? [] : await new Promise<IntersectionObserverEntry[]>(ok => {
+    const watch = new IntersectionObserver(found => { watch.disconnect(); ok(found) })
+    all.forEach(e => watch.observe(e))
+  }).then(found => found.map(({ target, intersectionRect: r }) => [target, { x: r.x, y: r.y, w: r.width, h: r.height }] as const)))
   return {
-    controls: [...region.querySelectorAll(controls)]
-      .filter(e => e.checkVisibility({ visibilityProperty: true }))
+    controls: all
       .map(e => {
         const r = e.getBoundingClientRect()
-        return { e, name: name(e), x: r.x, y: r.y, w: r.width, h: r.height, seen: seen(e) }
+        return { e, name: name(e), x: r.x, y: r.y, w: r.width, h: r.height, seen: seen.get(e)! }
       })
       .filter(c => c.w > 0 && c.h > 0),
     scrolls: [document.scrollingElement!, ...document.querySelectorAll('*')].filter(e => (e.contains(region) || region.contains(e)) && ( e.scrollHeight > e.clientHeight || e.scrollWidth > e.clientWidth)).map(e => ({ e, name: e.getAttribute('aria-label') ?? e.tagName, top: e.scrollTop, left: e.scrollLeft })),

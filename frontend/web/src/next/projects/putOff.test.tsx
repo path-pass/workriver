@@ -9,7 +9,7 @@ import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Refused } from '../api/client'
 import { Live } from '../api/live'
 import { LiveContext } from '../api/useLive'
-import type { PutOff as Item } from '../api/wire'
+import type { PutOff as Item } from '../api/calls'
 import { PutOff } from './PutOff'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -25,7 +25,7 @@ vi.mock('../app/route', () => ({ go: (a: unknown) => svc.went.push(a) }))
 
 const item = (id: string, no: number, over: object = {}, takes = true): Item => ({
   finding: { id, task: `t${no}`, no: 1, name: 'P2-1', level: 'p2', text: `text ${id}`, impact: 'i', places: [], state: 'deferred', decided_note: null, decided_at: '2026-12-26T10:00:00Z', ...over },
-  name: `i${no}#9`, intent: `i-${no}`, no, title: `intent ${no}`, takes,
+  name: `i${no}#9`, intent: `i-${no}`, of: { id: `i-${no}`, no, title: `intent ${no}`, takes },
 }) as unknown as Item
 
 let root: Root, host: HTMLDivElement, live: Live
