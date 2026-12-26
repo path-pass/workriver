@@ -522,14 +522,17 @@ fn a_gate_with_options_from_the_command_line() {
     for (args,code,says) in [
         (&["--option","merge"][..],2,"--option takes ID=LABEL (e.g. --option 'review=Review again'): merge"),
         (&["--option","a=A","--option","b=B","--require-note","c"],2,"--require-note c names no option"),
-        (&["--require-note","a"],2,"--option"),
-        (&["--option","a=A"],1,"a choice has 2 to 8 options, not 1"),
+        (&["--require-note","a"],2,"--require-note goes with --option: it names an option whose answer needs a note"),
+        (&["--option","a=A"],2,"a decide gate that asks which takes at least 2 --option, not 1; to ask may I, give no --option"),
         (&["--option","a=A","--option","other=O"],1,"an option's ID may not be other"),
     ] {
         let said = gate(args,code);
         assert!(said.contains(says),"{args:?}: {said}");
     }
     assert!(add(&["--kind","implement","--option","a=A","--option","b=B"],1).contains("options are for a decide gate"));
+    let plain = made(&add(&["--kind","implement"],0),"task ");
+    assert!(call(&["task","edit",&plain,"--no-options","--title","another"],1).contains("options are for a decide gate"));
+    assert!(!call(&["task","show",&plain],0).contains("another"),"nothing of it is written");
     // Words an agent wrote are quoted, and one of them can hold a "=".
     let before = made(&add(&["--kind","implement"],0),"task ");
     let t = made(&gate(&["--after",&before,"--option","merge = Merge it, x=1","--option","hold=Not yet","--require-note","hold"],0),"task ");
@@ -562,5 +565,10 @@ fn a_gate_with_options_from_the_command_line() {
     let got = ok(answer(&user,json!({"result":"answered","option":"hold","text":"after lunch"})));
     assert_eq!((got["answer"]["result"].clone(),got["answer"]["option"].clone(),got["answer"]["text"].clone()),(json!("answered"),json!("hold"),json!("after lunch")));
     assert_eq!((whole()["result"].clone(),whole()["picked"].clone(),whole()["answers"][0]["option"].clone()),(json!("answered"),json!("hold"),json!("hold")));
+    // The page copies the message as it was recorded.
+    let message: String = store(&fx).query_row("SELECT text FROM message WHERE id = (SELECT message_id FROM gate_answer WHERE task_id = ?1)",[&t],|r| r.get(0)).unwrap();
+    assert!(message.contains(&t) && message.ends_with("\n\nafter lunch"),"{message}");
+    assert_eq!(whole()["answers"][0]["told"],json!(message));
+    assert!(ok(get(s.port,&path,&fx.manager))["task"].get("answers").is_none(),"the user's alone");
     assert!(shown(&t).contains("\nChose: hold \"Not yet\""),"{}",shown(&t));
 }

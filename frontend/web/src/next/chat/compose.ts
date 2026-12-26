@@ -4,6 +4,7 @@
 // `<@agent:ID>`, a reference only. A name that resolves to nothing stays text. Names are found
 // in prose only, where the renderer draws chips (content/inProse.ts): never in code or a link.
 // And the limits of a post (14.2).
+import { showsNothing } from '@/content/choice/surface'
 import * as calls from '../api/calls'
 import type { Post } from '../api/conversation'
 import { MOST_FILES, MOST_NAME_BYTES, MOST_POST_BYTES } from '../api/limits'
@@ -12,6 +13,12 @@ import { readAgents } from './agents'
 
 /** What the service removes from a text when it is posted (workriver-chat's `clean`): what hides text or turns its order. */
 export const clean = (text: string) => text.replace(/[\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/gu, '')
+
+/** What is sent of a text that has to say something: nothing when none of it is seen, as the service counts it (`shows_nothing`). */
+export const written = (text: string | undefined) => {
+  const said = clean(text ?? '').trim()
+  return showsNothing(said) ? '' : said
+}
 
 export interface Found {
   start: number

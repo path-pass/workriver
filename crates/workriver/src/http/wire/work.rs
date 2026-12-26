@@ -486,7 +486,7 @@ impl From<&TaskParts> for TaskDetail {
         let led_to = |f: &work::Finding| t.led_to.as_ref().map(|l| l.get(&f.id).cloned().unwrap_or_default());
         let answer = |a: &inputs::GateAnswer| {
             let told = a.receipt.as_ref().ok().and_then(|m| t.told.get(m));
-            GateAnswer { files: told.map(|(files, _)| files.iter().map(Attachment::from).collect()), said: told.and_then(|(_, said)| said.as_ref().map(Said::from)), ..GateAnswer::from(a) }
+            GateAnswer { files: told.map(|(files, ..)| files.iter().map(Attachment::from).collect()), said: told.and_then(|(_, said, _)| said.as_ref().map(Said::from)), told: told.and_then(|(.., text)| text.clone()), ..GateAnswer::from(a) }
         };
         let files = |of: Owner| t.files.get(&of).map(|f| f.iter().map(Attachment::from).collect()).unwrap_or_default();
         let note = |n: &work::Note| Note { files: files(Owner::Note(n.id.clone())), ..Note::from(n) };

@@ -202,7 +202,7 @@ fn said(task: &TaskId, verdict: Verdict) -> Result<Verdict, Error> {
         Verdict::Problem(note) => Verdict::Problem(workriver_chat::clean(&note)),
         Verdict::Answered { option, note } => Verdict::Answered { option, note: note.map(|n| workriver_chat::clean(&n)) },
     };
-    let blank = verdict.note().is_some_and(|note| note.trim().is_empty());
+    let blank = verdict.note().is_some_and(workriver_chat::shows_nothing);
     match verdict {
         Verdict::Problem(_) if blank => Err(Error::Invalid(Why::new("inputs.problem_without_text", format!("a problem at the gate {task} says what it is")).with("task", task))),
         Verdict::Done(_) if blank => Ok(Verdict::Done(None)),
@@ -251,7 +251,11 @@ pub fn answer_gate<B: InputsStore + WorkStore + ProjectsStore + MergesStore + Fi
                 }
                 receipt
             }
-            Err(found) => Err(found),
+            Err(found) => {
+                // Its list may have changed since.
+                let _ = work.takes(view, task, &verdict)?;
+                Err(found)
+            }
         };
         Ok(b.insert_gate_answer(O, unit, id.clone(), task.clone(), verdict.clone(), receipt)?)
     })

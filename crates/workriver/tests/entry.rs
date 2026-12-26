@@ -3990,7 +3990,7 @@ fn a_reviews_own_read_names_its_findings_and_says_what_each_led_to() {
 fn a_blind_reviewers_task_carries_no_names_and_no_cause() {
     let (fx, n) = with_a_fix();
     let b = fx.w.n.b;
-    let (parts, names) = b.read(|v| views::task_alone(b, v, fx.w.n.others, &n.blind_caller, &n.blind)).unwrap();
+    let (parts, names) = b.read(|v| views::task_alone(b, v, fx.w.n.others, fx.w.n.chat, &n.blind_caller, &n.blind)).unwrap();
     assert_eq!(parts.detail.task.causes, [n.finding.clone()]);
     assert!(parts.causes.is_empty() && parts.led_to.is_none() && names.is_none(), "{names:?}");
 }

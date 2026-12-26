@@ -162,10 +162,17 @@ impl Graph {
     pub(super) fn no_question(&self, gate: &TaskId) -> Option<String> {
         let g = self.at.get(gate).copied()?;
         if self.before(g, |k| k == Kind::Review).into_iter().any(|k| self.tasks[k].kind == Kind::Design) {
-            return Some("a design is confirmed with a decide gate without --option; put the choices in its text".into());
+            return Some("a design is confirmed with a decide gate without --option; put the choices in --text".into());
         }
         let next = (g + 1..self.tasks.len()).find(|t| self.tasks[*t].state != TaskState::Dropped && self.follows(*t).any(|b| b == g))?;
         Some(format!("task {} follows it already; what follows a question is added once it is answered", self.tasks[next].no))
+    }
+
+    /// The number of a question the task `task` follows, in the sense of [`Graph::no_question`], that
+    /// is not answered yet.
+    pub(super) fn open_question(&self, task: &TaskId) -> Option<i64> {
+        let open = |t: &Task| !t.options.is_empty() && matches!(t.state, TaskState::Todo | TaskState::Waiting);
+        self.follows(self.at.get(task).copied()?).map(|b| &self.tasks[b]).find(|t| open(t)).map(|t| t.no)
     }
 
     /// Each gate not dropped with each design and research it asks the user about, by number: as

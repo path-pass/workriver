@@ -2808,6 +2808,7 @@ fn a_gate_offers_only_a_good_list() {
         (list(&["a", "b", "a"]), "option a is given twice"),
         (label(" "), "option a's label is one line of 1 to 200 characters"),
         (label("\u{2060}"), "option a's label"),
+        (label("\u{200D}\u{200C} "), "option a's label"),
         (label("two\nlines"), "option a's label"),
         (label("two\u{2028}lines"), "option a's label"),
         (label(&"长".repeat(201)), "option a's label"),
@@ -2818,7 +2819,7 @@ fn a_gate_offers_only_a_good_list() {
     }
     let tasks = w.n.b.read(|v| work::tasks(w.n.b, v, &t.tl, &t.intent)).unwrap();
     assert_eq!((tasks.iter().filter(|r| r.task.kind == Kind::Gate).count(), offered(&made)), (1, two_options()), "a refusal writes nothing");
-    for good in [list(&nine[..8]), label(&"长".repeat(200)), list(&["a", &long[..32]])] {
+    for good in [list(&nine[..8]), label(&"长".repeat(200)), label("👩\u{200D}🚀"), list(&["a", &long[..32]])] {
         w.work().edit_task(&t.tl, &made, &TaskEdit { options: Some(good.clone()), ..TaskEdit::default() }).unwrap();
         assert_eq!(offered(&made), good, "the whole list anew");
     }
@@ -2843,7 +2844,9 @@ fn only_a_decide_gate_offers_options() {
         invalid(w.work().add_task(&t.tl, &t.intent, &NewTask { options: two_options(), ..new.clone() }), says);
         let made = w.work().add_task(&t.tl, &t.intent, &new).unwrap();
         invalid(w.work().edit_task(&t.tl, &made, &TaskEdit { options: Some(two_options()), ..TaskEdit::default() }), says);
-        w.work().edit_task(&t.tl, &made, &TaskEdit { options: Some(vec![]), ..TaskEdit::default() }).unwrap();
+        // Emptied, it is refused as well, and what came with it is not written.
+        invalid(w.work().edit_task(&t.tl, &made, &TaskEdit { options: Some(vec![]), title: Some("another".into()), ..TaskEdit::default() }), says);
+        assert_eq!(task_of(&w, &t.tl, &made).unwrap().task.title, "x");
     }
 }
 
@@ -2865,7 +2868,7 @@ fn a_design_is_confirmed_with_no_options() {
             _ => {}
         }
         for after in [&design, &review, &second] {
-            let says = "a design is confirmed with a decide gate without --option; put the choices in its text";
+            let says = "a design is confirmed with a decide gate without --option; put the choices in --text";
             invalid(ask(after, true), says);
             let gate = ask(after, false).unwrap();
             invalid(w.work().edit_task(&d.t.tl, &gate, &TaskEdit { options: Some(two_options()), ..TaskEdit::default() }), says);
@@ -2904,6 +2907,64 @@ fn nothing_follows_a_question_until_it_is_answered() {
     invalid(edit(), "follows it already; what follows a question is added once it is answered");
     w.work().drop_task(&d.t.tl, &next, "no").unwrap();
     edit().unwrap();
+}
+
+/// What follows a question is one thing, whichever of the two was there first: what is put after
+/// it, and a review of it.
+#[test]
+fn what_follows_a_question_is_the_same_in_both_orders() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let first = d.plain(Kind::Implement, &[]);
+    let other = d.plain(Kind::Implement, &[]);
+    let review = |of: &TaskId, after: &[&TaskId]| NewTask { reviews: Some(of.clone()), after: after.iter().map(|t| (*t).clone()).collect(), ..new_task(Kind::Review, "r") };
+    type Next<'a> = Box<dyn Fn(&TaskId) -> NewTask + 'a>;
+    let table: [(&str, Next<'_>); 3] = [
+        ("after", Box::new(|g| NewTask { after: vec![g.clone()], ..new_task(Kind::Implement, "n") })),
+        ("reviews", Box::new(|g| review(g, &[]))),
+        ("a review of another, after it", Box::new(|g| review(&other, &[g]))),
+    ];
+    for (name, next) in table {
+        let add = |g: &TaskId| w.work().add_task(&d.t.tl, &d.t.intent, &next(g));
+        let gate = |options| d.add(Kind::Gate, &[&first], NewTask { options, ..new_task(Kind::Gate, "?") });
+        let question = gate(two_options());
+        let got = add(&question);
+        assert!(matches!(&got, Err(Error::Invalid(why)) if why.to_string().contains("asks the user to choose; add what follows once it is answered")), "{name}: {got:?}");
+        let plain = gate(vec![]);
+        add(&plain).unwrap();
+        let got = w.work().edit_task(&d.t.tl, &plain, &TaskEdit { options: Some(two_options()), ..TaskEdit::default() });
+        assert!(matches!(&got, Err(Error::Invalid(why)) if why.to_string().contains("follows it already")), "{name}: {got:?}");
+    }
+}
+
+/// Every text that has to say something is refused when nothing of it is seen: spaces, control
+/// characters, marks that hide, and joiners alone. A joiner within a text stays.
+#[test]
+fn a_required_text_is_one_that_shows_something() {
+    for unseen in ["", " \n\t", "\u{200D}", "\u{200C}", "\u{200B}\u{2060}", "\u{FEFF} \u{200D}\u{202E}", "\u{0}\u{1b}"] {
+        assert!(workriver_chat::shows_nothing(unseen), "{unseen:?}");
+    }
+    for seen in ["x", "\u{200D}x", "👩\u{200D}🚀", "‹›"] {
+        assert!(!workriver_chat::shows_nothing(seen), "{seen:?}");
+    }
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let task = d.plain(Kind::Implement, &[]);
+    let no = "\u{200D}\u{1b}";
+    invalid(w.work().drop_task(&d.t.tl, &task, no), "needs a reason");
+    invalid(w.work().add_note(&d.t.tl, &task, no).map(|_| ()), "needs its text");
+    invalid(w.work().add_task(&d.t.tl, &d.t.intent, &new_task(Kind::Implement, no)), "the title is empty");
+    let review = d.review(&task);
+    let (x, xc) = w.worker(&d.t, &model("codex", None));
+    let _ = w.work().assign(&d.t.tl, &review, &x.id).unwrap();
+    w.work().start_task(&xc, &review).unwrap();
+    let deliver = |note: &str, f: NewFinding| w.work().deliver(&xc, &review, &Delivery { note: note.into(), findings: vec![f], reviewed_sha: Some(sha("a1")) });
+    invalid(deliver(no, finding(Level::P2, "a")).map(|_| ()), "the delivery note is empty");
+    invalid(deliver("seen", NewFinding { impact: no.into(), ..finding(Level::P2, "a") }).map(|_| ()), "impact");
+    let f = deliver("seen", finding(Level::P2, "a")).unwrap().remove(0);
+    invalid(w.work().decide(&w.user, &f, FindingState::Revised, Some(no)).map(|_| ()), "revise needs a note");
+    let _ = w.work().decide(&w.user, &f, FindingState::Deferred, Some(no)).unwrap();
+    invalid(w.work().drop_findings(&w.user, &[f], no), "needs a reason");
 }
 
 /// What the teamlead is told of a pick: the option by its id and never by the words it was given,

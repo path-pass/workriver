@@ -92,15 +92,21 @@ pub enum Command {
 #[derive(clap::Args)]
 pub struct Choice {
     #[arg(long,value_name="ID=LABEL",help="For --gate decide: an option the user picks from (ID: 1 to 32 of a-z, 0-9, -); 2 to 8, in the order shown. workriver adds Other. A pick is an answer, not a go")] option: Vec<String>,
-    #[arg(long,value_name="ID",requires="option",help="An option whose answer needs the user's note (why)")] require_note: Vec<String>,
+    #[arg(long,value_name="ID",help="An option whose answer needs the user's note (why)")] require_note: Vec<String>,
 }
 
 impl Choice {
     fn read(self) -> Result<Vec<GateOption>,Failure> {
+        if self.option.is_empty() && !self.require_note.is_empty() {
+            return Err((2,"--require-note goes with --option: it names an option whose answer needs a note".into()));
+        }
         let mut options = self.option.iter().map(|o| match o.split_once('=') {
             Some((id,label)) => Ok(GateOption { id:id.trim().into(),label:label.trim().into(),needs_note:false }),
             None => Err((2,format!("--option takes ID=LABEL (e.g. --option 'review=Review again'): {o}"))),
         }).collect::<Result<Vec<_>,_>>()?;
+        if options.len() == 1 {
+            return Err((2,"a decide gate that asks which takes at least 2 --option, not 1; to ask may I, give no --option".into()));
+        }
         for id in self.require_note {
             options.iter_mut().find(|o| o.id == id.trim()).ok_or_else(|| (2,format!("--require-note {id} names no option")))?.needs_note = true;
         }

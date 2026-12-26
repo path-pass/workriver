@@ -3,6 +3,7 @@
 //! workriver's, is not in the record, and needs a note.
 
 use crate::access::{Error, Why};
+use workriver_chat::shows_nothing;
 
 const COUNT: std::ops::RangeInclusive<usize> = 2..=8;
 const MAX_LABEL: usize = 200;
@@ -22,11 +23,6 @@ pub struct GateOption {
     pub needs_note: bool,
 }
 
-/// Whether nothing of `text` shows once chat has taken out what hides (chat.md 3.2).
-fn blank(text: &str) -> bool {
-    workriver_chat::clean(text).trim().is_empty()
-}
-
 /// What is wrong with a list to pick from, if anything.
 pub(super) fn wrong(options: &[GateOption]) -> Option<String> {
     if !COUNT.contains(&options.len()) {
@@ -44,14 +40,14 @@ pub(super) fn wrong(options: &[GateOption]) -> Option<String> {
             return Some(format!("option {id} is given twice"));
         }
         let lines = o.label.contains(|c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'));
-        (blank(&o.label) || lines || o.label.chars().count() > MAX_LABEL).then(|| format!("option {id}'s label is one line of 1 to {MAX_LABEL} characters"))
+        (shows_nothing(&o.label) || lines || o.label.chars().count() > MAX_LABEL).then(|| format!("option {id}'s label is one line of 1 to {MAX_LABEL} characters"))
     })
 }
 
 /// Whether `picked` with `note` answers the question `options` asks.
 pub(super) fn picked(options: &[GateOption], picked: &str, note: Option<&str>) -> Result<(), Error> {
     let refuse = |code, why: String| Err(Error::Invalid(Why::new(code, why).with("option", &picked)));
-    let silent = note.is_none_or(blank);
+    let silent = note.is_none_or(shows_nothing);
     match options.iter().find(|o| o.id == picked) {
         Some(o) if o.needs_note && silent => refuse("inputs.option_needs_note", format!("option {picked} needs a note saying why")),
         Some(_) => Ok(()),

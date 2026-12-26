@@ -92,6 +92,8 @@ export interface Answer {
   refused?: ReceiptCode;
   /** What became of the message that tells the teamlead. */
   said?: Said;
+  /** That message, whole. */
+  told?: string;
 }
 
 /** The tasks of an intent; `lead`: its teamlead's name; `read`: whether they were read, so that one not among them is not here. */

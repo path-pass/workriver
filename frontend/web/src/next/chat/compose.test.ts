@@ -6,7 +6,7 @@ import type { Post } from '../api/conversation'
 import type { Message } from '../api/messages'
 import type { Resolution } from '../api/wire'
 import { proseSpans } from '@/content/proseSpans'
-import { namedAgents, outgoing, problem, typedNames } from './compose'
+import { namedAgents, outgoing, problem, typedNames, written } from './compose'
 import { Outbox, Outboxes, pendingId, sentSince, type Pending } from './outbox'
 
 const T = 'aaaaaaaa-0000-7000-8000-000000000001'
@@ -320,4 +320,11 @@ describe('the outbox', () => {
     expect(localStorage.length).toBe(0)
     vi.restoreAllMocks()
   })
+})
+
+describe('a text that has to say something', () => {
+  it.each([
+    [undefined, ''], [' \n', ''], ['\u200d', ''], ['\u200c \u200b', ''], ['\u0000\u001b', ''],
+    [' x ', 'x'], ['a\u200b b', 'a b'], ['\u{1f469}\u200d\u{1f680}', '\u{1f469}\u200d\u{1f680}'],
+  ])('%j is sent as %j', (text, sent) => expect(written(text)).toBe(sent))
 })

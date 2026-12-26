@@ -475,7 +475,11 @@ text: string | null, at: string, progress: GateProgress, reason: ReceiptCode | n
  * The files given with it, and what became of the message that tells the teamlead: in the
  * task's own read, of an answer that was accepted.
  */
-files?: Array<Attachment>, said?: Said, };
+files?: Array<Attachment>, said?: Said, 
+/**
+ * That message's text, whole, in the same read.
+ */
+told?: string, };
 
 /**
  * `POST /api/tasks/{id}/answer` (W26): the answer with its receipt, accepted or not (a

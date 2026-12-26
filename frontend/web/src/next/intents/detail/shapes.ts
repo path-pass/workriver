@@ -75,7 +75,7 @@ const choiceOf = (options: GateOption[]): Choice => ({
   needs_note: options.filter(o => o.needs_note).map(o => o.id),
 })
 
-const answerOf = (a: GateAnswer): Answer => ({ id: a.id, result: a.result, picked: a.option, note: a.text ?? undefined, at: a.at, files: a.files ?? [], refused: a.reason ?? undefined, said: a.said ?? undefined })
+const answerOf = (a: GateAnswer): Answer => ({ id: a.id, result: a.result, picked: a.option, note: a.text ?? undefined, at: a.at, files: a.files ?? [], refused: a.reason ?? undefined, said: a.said ?? undefined, told: a.told })
 
 /** The task `t` among the tasks of its intent, the reviews that found its causes with those findings. */
 export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {

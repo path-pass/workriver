@@ -43,7 +43,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::SystemTime;
 
 use store::{Own, Port};
-use workriver_chat::clean;
+use workriver_chat::{clean, shows_nothing};
 use workriver_unit::{Backend, Fault, FaultKind};
 
 use crate::access::chat::{self, Channel, Place, Poster, Scope};
@@ -244,7 +244,7 @@ fn found<T>(what: &str, id: &impl std::fmt::Display, t: Option<T>) -> Result<T, 
 }
 
 fn nonempty(what: &str, s: &str) -> Result<(), Error> {
-    if s.trim().is_empty() { Err(Error::Invalid(Why::new("empty", format!("{what} is empty")).with("what", &what))) } else { Ok(()) }
+    if shows_nothing(s) { Err(Error::Invalid(Why::new("empty", format!("{what} is empty")).with("what", &what))) } else { Ok(()) }
 }
 
 /// Git's full id in lowercase. A review and a merge request match by exact text.
@@ -456,7 +456,7 @@ pub struct NewFinding {
 impl NewFinding {
     /// What it lacks, by the present version's rule.
     fn lacks(&self) -> Option<&'static str> {
-        let blank = |s: &String| s.trim().is_empty();
+        let blank = |s: &String| shows_nothing(s);
         [(blank(&self.text), "problem"), (blank(&self.impact), "impact"), (self.places.iter().all(blank), "where")].into_iter().find(|(lacks, _)| *lacks).map(|(_, what)| what)
     }
 }
@@ -987,9 +987,6 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             for t in &new.after {
                 let before = found("task", t, self.b.task(O, view, t)?)?;
                 of_intent("a task it comes after", &before.intent)?;
-                if !before.options.is_empty() && matches!(before.state, TaskState::Todo | TaskState::Waiting) {
-                    return Err(Error::Invalid(format!("{row}: task {} asks the user to choose; add what follows once it is answered", before.no).into()));
-                }
             }
             let mut causes: Vec<FindingId> = Vec::new();
             let mut designs: Vec<TaskId> = Vec::new();
@@ -1053,21 +1050,29 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             for a in &after {
                 self.b.put_dep(O, unit, &id, a)?;
             }
-            self.may_offer(B::view(unit), row, &task)?;
+            if !task.options.is_empty() {
+                self.may_offer(B::view(unit), row, &task)?;
+            }
+            if !after.is_empty() || task.reviews.is_some() {
+                if let Some(open) = designs::Graph::read(self.b, B::view(unit), &task.intent)?.open_question(&id) {
+                    return Err(Error::Invalid(format!("{row}: task {open} asks the user to choose; add what follows once it is answered").into()));
+                }
+            }
             Ok(id)
         })
     }
 
-    /// What T5 asks of a gate that offers options, once it is written: a good list, on a `decide`
-    /// gate that asks about no design (a pick is no go, so it confirms none) and that nothing
+    /// What T5 asks of a task whose options were given, once it is written: that it is a `decide`
+    /// gate, whose list may be emptied; else a good list, on a gate that asks about no design (a pick
+    /// is no go, so it confirms none) and that nothing
     /// follows yet (what does depends on the pick).
     fn may_offer(&self, view: &B::View<'_>, row: &Row, task: &Task) -> Result<(), Error> {
-        if task.options.is_empty() {
-            return Ok(());
-        }
         let refuse = |why: String| Err(Error::Invalid(format!("{row}: {why}").into()));
         if task.kind != Kind::Gate || task.subkind.as_deref() != Some(kinds::DECIDE) {
             return refuse("options are for a decide gate: --kind gate --gate decide --option ID=LABEL".into());
+        }
+        if task.options.is_empty() {
+            return Ok(());
         }
         if let Some(why) = options::wrong(&task.options).or(designs::Graph::read(self.b, view, &task.intent)?.no_question(&task.id)) {
             return refuse(why);
@@ -1211,7 +1216,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if matches!(task.state, TaskState::Delivered | TaskState::Answered | TaskState::Dropped) {
                 return Err(Error::Invalid(Why::new("work.task_over", format!("{row}: task {} is {:?}; only work not done yet is dropped", task.no, task.state))));
             }
-            if why.is_empty() {
+            if shows_nothing(why) {
                 return Err(Error::Invalid(Why::new("work.drop_without_reason", "dropping a task needs a reason: `workriver task drop TASK --reason WHY`")));
             }
             self.b.drop_task(O, unit, id, &by.by(), why)?;
@@ -1442,7 +1447,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         B: FilesStore,
     {
         let text = &clean(text);
-        let text = if text.trim().is_empty() { "" } else { text };
+        let text = if shows_nothing(text) { "" } else { text };
         let (id, finding) = self.b.read(|view| self.note_place(view, on))?;
         self.task_unit(c, &id, Action::TaskNote, Self::plain, |unit, by, row, intent, task| {
             notable(row, &intent, &task, finding.is_none(), text, !files.is_empty())?;
@@ -1544,7 +1549,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 return Err(Error::Invalid(format!("{row}: a decision accepts, rejects, defers or revises").into()));
             }
             let note = note.map(clean);
-            let note = note.as_deref().map(str::trim).filter(|n| !n.is_empty());
+            let note = note.as_deref().map(str::trim).filter(|n| !shows_nothing(n));
             // The same again, after an answer that did not arrive: decided so, and told, already.
             if user && finding.state == decision && finding.decided_by == Some(By::Human) && finding.decided_note.as_deref() == note {
                 return Ok(());
@@ -1639,7 +1644,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let picked = self.put_off(B::view(unit), c, ids)?.findings;
             let reason = clean(reason);
             let reason = reason.trim();
-            if reason.is_empty() {
+            if shows_nothing(reason) {
                 return Err(Error::Invalid(Why::new("work.drop_without_reason", "dropping a finding needs a reason")));
             }
             // Each keeps it: together they are what one write may add to a review's read.
@@ -1707,12 +1712,11 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         Ok(Ok((task, intent)))
     }
 
-    /// Whether the gate `id` takes `verdict`: [`Work::answerable`], then that it answers what the gate
-    /// asks. One that offers options is answered by a pick, any other by "done"; a problem is
-    /// open to both.
+    /// Whether the gate `id` takes `verdict`: that it answers what the gate asks, whatever state the
+    /// gate is in, so that no receipt holds an answer it never had; then [`Work::answerable`]. One that
+    /// offers options is answered by a pick, any other by "done"; a problem is open to both.
     pub fn takes(&self, view: &B::View<'_>, id: &TaskId, verdict: &Verdict) -> Result<Result<(Task, Intent), GateRefusal>, Error> {
-        let waits = self.answerable(view, id)?;
-        if let Ok((task, _)) = &waits {
+        if let Some(task) = self.b.task(O, view, id)?.filter(|t| t.kind == Kind::Gate) {
             let refuse = |code, why: String| Err(Error::Invalid(Why::new(code, why).with("task", id)));
             match (verdict, task.options.is_empty()) {
                 (Verdict::Done(_), false) => return refuse("inputs.asks_to_choose", format!("{id} asks the user to choose; answer it with an option")),
@@ -1721,7 +1725,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 (Verdict::Done(_), true) | (Verdict::Problem(_), _) => {}
             }
         }
-        Ok(waits)
+        self.answerable(view, id)
     }
 
     /// W26's part in `work`, in the unit `inputs` opened to write the answer `answer`: the
@@ -2076,7 +2080,7 @@ fn notable(row: &Row, intent: &Intent, task: &Task, asked: bool, text: &str, fil
             return Err(Error::Invalid(Why::new("work.task_over", format!("{row}: task {} is {:?}; what it asked is not changed after that: ask the teamlead for more work", task.no, task.state))));
         }
     }
-    if text.trim().is_empty() && !files {
+    if shows_nothing(text) && !files {
         let what = if asked { "a requirement" } else { "a note" };
         return Err(Error::Invalid(Why::new("empty", format!("{what} needs its text: --text \"...\" (or a file: --attach FILE)")).with("what", &"the note")));
     }

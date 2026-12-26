@@ -9,7 +9,7 @@ import type { Reader } from '../../api/live'
 import { useLiveContext } from '../../api/useLive'
 import type { GateAnswer, GateIn, GateResult, TaskDetail } from '../../api/wire'
 import type { Local } from '../../attachments/bytes'
-import { clean } from '../../chat/compose'
+import { written } from '../../chat/compose'
 import type { GateDraft, GateDrafts } from './drafts'
 
 /** How long an answer can be taken back, in ms. */
@@ -52,7 +52,7 @@ function recordedOf(a: unknown): Recorded {
 /** Whether a failure says that nothing was written: a refusal. A fault or no answer does not. */
 const refused = (e: unknown) => (e instanceof Refused && e.status < 500) || e instanceof SignedOut || e instanceof SessionMoved
 
-/** A gate's answer in short, to copy: what the service tells the teamlead (work/mod.rs `answer_gate`) also names the gate and what it asked about. */
+/** A gate's answer in short, to copy while it is on its way: once it is recorded, the message the teamlead got is copied. */
 export const gateMessage = (r: { result: GateResult; picked?: string; note?: string }): string => `The user answered the gate: ${r.picked === undefined ? r.result : `option \`${r.picked}\``}.${r.note ? `\n\n${r.note}` : ''}`
 
 export interface Answers {
@@ -91,7 +91,7 @@ export function useAnswers(): Answers {
         if (cancels.current.has(task)) return
         // What was written stays until the service has accepted it: taken back, not taken or
         // refused, the form is there again with all of it.
-        const r: Sent = { intent, result: draft.result, picked: draft.result === 'answered' ? draft.picked : undefined, note: clean(draft.note ?? '').trim(), files: draft.files, at: new Date().toISOString() }
+        const r: Sent = { intent, result: draft.result, picked: draft.result === 'answered' ? draft.picked : undefined, note: written(draft.note), files: draft.files, at: new Date().toISOString() }
         let on = true
         let timer: ReturnType<typeof setTimeout>
         const unread = () => {

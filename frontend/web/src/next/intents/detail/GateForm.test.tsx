@@ -534,14 +534,39 @@ describe('a gate with options', () => {
     const copied: string[] = []
     vi.stubGlobal('navigator', { clipboard: { writeText: async (x: string) => void copied.push(x) } })
     await open(question({ state: 'done' }, [
-      { id: 'a1', result: 'answered', picked: 'long', note: 'Because', at: '2026-11-21T10:00:00Z', files: [] },
+      { id: 'a1', result: 'answered', picked: 'long', note: 'Because', at: '2026-11-21T10:00:00Z', files: [], told: 'The user answered gate g1, which asked about r1, with option `long`.\n\nBecause' },
       { id: 'a2', result: 'answered', picked: 'other', note: 'Ask first', at: '2026-11-21T10:01:00Z', files: [] },
     ]))
     const [first, second] = [...el.querySelectorAll('[data-answer]')].map(a => a.textContent)
     expect(first).toContain('Long')
     expect(second).toContain(app.choice.other)
     await act(async () => el.querySelector<HTMLButtonElement>(`[data-answer] button[aria-label="${W.deliver.copy}"], [data-answer] button`)!.click())
-    expect(copied).toEqual(['The user answered the gate: option `long`.\n\nBecause'])
+    expect(copied, 'as it was recorded').toEqual(['The user answered gate g1, which asked about r1, with option `long`.\n\nBecause'])
+  })
+
+  // Its options could still change then: the words an id has now may not be those the user picked.
+  it.each([
+    ['its id has other words now', 'long', 'not_waiting', 'long', 'Long'],
+    ['its id is gone', 'gone', 'not_waiting', 'gone', undefined],
+    ['Other is the page’s own word', 'other', 'not_waiting', app.choice.other, undefined],
+    ['the options were frozen', 'long', 'already_answered', 'Long', undefined],
+  ] as const)('a pick not accepted: %s', async (_, picked, refused, says, never) => {
+    await open(question({}, [{ id: 'a1', result: 'answered', picked, at: '2026-11-21T10:00:00Z', files: [], refused }]))
+    const said = el.querySelector('[data-answer] p')!.textContent!
+    expect(said).toContain(says)
+    if (never) expect(said).not.toContain(never)
+  })
+
+  it('needs a note that shows something: a joiner alone does not, one within an emoji stays', async () => {
+    await open(question())
+    await pick('other')
+    typeText('\u200d')
+    await answer()
+    expect(alert()).toBeDefined()
+    typeText('\u{1f469}\u200d\u{1f680}')
+    await answer()
+    await pass(HOLD_MS)
+    expect(posts().map(p => p[1])).toEqual([{ result: 'answered', option: 'other', text: '\u{1f469}\u200d\u{1f680}' }])
   })
 })
 
@@ -576,6 +601,22 @@ describe('an answer recorded and not accepted', () => {
     await pass(HOLD_MS)
     expect(svc.reads).toBe(1)
     expect(el.querySelector('[data-sent="recorded"]')).not.toBeNull()
+  })
+
+  it('one that arrives stands under the form that is kept, which does not move and keeps its focus', async () => {
+    const late = (n: number): Answer => ({ id: `a${n}`, result: 'done', at: '2026-11-21T10:00:00Z', files: [], refused: 'intent_abandoned' })
+    const ended = (answers: Answer[]) => show(<GateOutput key="g1" unit={{ ...unit, abandoned: true }} gate={gateOf({}, answers)} />)
+    await open()
+    typeText('Mine')
+    await ended([])
+    const field = el.querySelector('textarea')!
+    field.focus()
+    for (const n of [1, 2]) {
+      await ended(Array.from({ length: n }, (_, k) => late(k + 1)))
+      expect(el.querySelectorAll('[data-answer]')).toHaveLength(n)
+      expect(form()!.compareDocumentPosition(el.querySelector('[data-answers]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect([el.querySelector('textarea') === field, document.activeElement === field, form()!.previousElementSibling]).toEqual([true, true, null])
+    }
   })
 
   it('is listed with its receipt; while the gate still waits, what was written is there again', async () => {

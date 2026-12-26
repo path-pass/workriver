@@ -46,6 +46,10 @@ pub struct GateAnswer {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub said: Option<Said>,
+    /// That message's text, whole, in the same read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub told: Option<String>,
 }
 
 impl From<&inputs::GateAnswer> for GateAnswer {
@@ -66,6 +70,7 @@ impl From<&inputs::GateAnswer> for GateAnswer {
             word: said::gate_answer(a),
             files: None,
             said: None,
+            told: None,
         }
     }
 }

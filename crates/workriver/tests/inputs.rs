@@ -872,7 +872,7 @@ fn w26_a_gate_takes_a_pick_when_it_offers_options_and_else_done() {
     };
     let pick = |option: &str, note: Option<&str>| Verdict::Answered { option: option.into(), note: note.map(Into::into) };
     let (plain, choice) = (ask(false), ask(true));
-    let hidden = Some(" \u{2060}\u{200b}");
+    let hidden = Some(" \u{2060}\u{200b}\u{200d}\u{200c}\u{1b}");
     let refused = [
         (&choice, Verdict::Done(None), "inputs.asks_to_choose"),
         (&choice, Verdict::Problem(" ".into()), "inputs.problem_without_text"),
@@ -898,6 +898,7 @@ fn w26_a_gate_takes_a_pick_when_it_offers_options_and_else_done() {
         (pick("merge", None), pick("merge", None)),
         (pick("merge", hidden), pick("merge", None)),
         (pick("merge", Some("go\u{2060} on")), pick("merge", Some("go on"))),
+        (pick("hold", Some("👩\u{200d}🚀")), pick("hold", Some("👩\u{200d}🚀"))),
         (pick("hold", Some("after the release")), pick("hold", Some("after the release"))),
         (pick("other", Some("ask first")), pick("other", Some("ask first"))),
         (Verdict::Problem("the question is wrong".into()), Verdict::Problem("the question is wrong".into())),
@@ -908,5 +909,47 @@ fn w26_a_gate_takes_a_pick_when_it_offers_options_and_else_done() {
         assert_eq!((&row.verdict, t.result, t.picked.as_deref()), (&kept, Some(kept.result()), kept.picked()));
         // A second answer is told that the gate has one, whatever it says.
         assert_eq!(answer_gate(w, &w.user, &gate, pick("merge", None)).unwrap().receipt.unwrap_err(), GateRefusal::AlreadyAnswered);
+    }
+    // Whatever state the gate is in, one that does not answer it writes nothing, asked before its
+    // files too; one that does gets its receipt.
+    let long = "x".repeat(100_000);
+    let state = |of: &str, offers: bool| {
+        let gate = ask(offers);
+        let right = if offers { pick("merge", None) } else { Verdict::Done(None) };
+        match of {
+            "answered" => _ = answer_gate(w, &w.user, &gate, right.clone()).unwrap(),
+            "dropped" => w.work().drop_task(&c.t.tl, &gate, "no").unwrap(),
+            // Not waiting yet.
+            _ => assert_eq!(w.n.raw().execute("UPDATE task SET state = 'todo' WHERE id = ?1", [gate.as_str()]).unwrap(), 1),
+        }
+        (gate, right)
+    };
+    let check = |gate: &TaskId, offers: bool, right: Verdict, says: GateRefusal| {
+        let wrong = if offers {
+            vec![Verdict::Done(None), pick("ghost", None), pick(&long, None), pick("other", None), pick("hold", hidden), Verdict::Problem(" ".into())]
+        } else {
+            vec![pick("merge", None), pick("other", Some("this")), Verdict::Problem("\u{200d}".into())]
+        };
+        let before = gate_written(w, gate);
+        for v in wrong {
+            assert!(matches!(w.n.b.read(|view| inputs::gate_takes(view, &w.work(), gate, &v)), Err(Error::Invalid(_))), "{says:?} {v:?}: before its files");
+            assert!(matches!(inputs::answer_gate(w.n.b, &w.work(), &w.user, gate, v.clone(), Err(says)), Err(Error::Invalid(_))), "{says:?} {v:?}: with its files refused");
+            assert!(matches!(answer_gate(w, &w.user, gate, v.clone()), Err(Error::Invalid(_))), "{says:?} {v:?}");
+            assert_eq!(gate_written(w, gate), before, "{says:?} {v:?}");
+        }
+        for v in [right, Verdict::Problem("it is wrong".into())] {
+            assert_eq!(answer_gate(w, &w.user, gate, v).unwrap().receipt.unwrap_err(), says);
+        }
+    };
+    for offers in [true, false] {
+        for (of, says) in [("answered", GateRefusal::AlreadyAnswered), ("dropped", GateRefusal::NotWaiting), ("todo", GateRefusal::NotWaiting)] {
+            let (gate, right) = state(of, offers);
+            check(&gate, offers, right, says);
+        }
+    }
+    let gates = [true, false].map(|offers| (ask(offers), offers));
+    w.work().abandon(&w.user, &c.t.intent, None).unwrap();
+    for (gate, offers) in gates {
+        check(&gate, offers, if offers { pick("merge", None) } else { Verdict::Done(None) }, GateRefusal::IntentAbandoned);
     }
 }

@@ -6,7 +6,7 @@ import { Button } from '@/ui/primitives/button'
 import { DraftTextarea } from '@/ui/DraftField'
 import { ToggleGroup, ToggleGroupItem } from '@/ui/primitives/toggle-group'
 import { Chose, ChoiceSurface } from '@/content/choice/Choice'
-import { needsNote, noteWords, showsNothing } from '@/content/choice/surface'
+import { needsNote, noteWords, OTHER, showsNothing } from '@/content/choice/surface'
 import { useT } from '@/i18n'
 import { CopyButton } from '@/ui/CopyButton'
 import { Icon } from '@/ui/Icon'
@@ -149,20 +149,22 @@ export function GateForm({ intent, gate, answers, late }: { intent: string; gate
 /** One answer: its result, when, its note, its files, and what became of it. */
 function Given({ unit, gate, a }: { unit: Unit; gate: Task; a: Answer }) {
   const { t, when } = useIntentText()
+  // Before a gate waits its options can still change: such a pick is said by its id, never by the words that id has now.
+  const mayChange = a.refused === 'not_waiting' && a.picked !== OTHER
   return (
     <li className="flex flex-col gap-1" data-answer={a.refused ? 'not_accepted' : a.id === undefined ? 'here' : 'confirmed'}>
       <div className="text-xs text-ink-2">
         <span className={a.refused ? 'text-ink' : a.result === 'problem' ? 'font-semibold text-del' : 'font-semibold text-add'}>{t(`gate.${a.result}`)}</span> · {when(Date.parse(a.at))}
         {a.refused && <> · {t(`gate.refused.${a.refused}`)}</>}
       </div>
-      {a.picked !== undefined && <Chose choice={gate.input.choice} value={a.picked} />}
+      {a.picked !== undefined && <Chose choice={mayChange ? undefined : gate.input.choice} value={a.picked} />}
       {a.note && <div><Prose text={a.note} /></div>}
       <Files list={a.files} />
       {a.id === undefined ? <DeliveryLine id={gate.id} message />
         : !a.refused && (
           <div className="flex flex-wrap items-center gap-x-2 text-xs text-ink-2">
             {a.said && <><span>{t('gate.toLead')}</span><SaidLine m={{ id: a.id, project: unit.project, place: { channel: { kind: 'intent', id: unit.id }, root: null } }} s={a.said} quiet={false} /></>}
-            <CopyButton text={gateMessage(a)} label={t('deliver.copy')} />
+            <CopyButton text={a.told ?? gateMessage(a)} label={t('deliver.copy')} />
           </div>
         )}
     </li>
@@ -186,12 +188,14 @@ export function GateOutput({ unit, gate }: { unit: Unit; gate: Task }) {
   const held = mine !== undefined && step !== 'failed' && !past && !read && (waits || step === 'pending')
   const over = (gate.state === 'done' || gate.state === 'dropped') && step !== 'pending' && step !== 'sending' && !past
   useEffect(() => { if (over) close(gate.id) }, [over, close, gate.id])
-  const given: Answer[] = held ? [...list, { result: mine.result, picked: mine.picked, note: mine.note, files: mine.files, at: mine.at }] : list
+  const given = (all: Answer[]) => all.length > 0 && <ol className="my-2 flex flex-col gap-3 first:mt-0" data-answers="">{all.map(a => <Given key={a.id ?? 'here'} unit={unit} gate={gate} a={a} />)}</ol>
   return (
     <>
-      {given.length > 0 && <ol className="mb-2 flex flex-col gap-3" data-answers="">{given.map(a => <Given key={a.id ?? 'here'} unit={unit} gate={gate} a={a} />)}</ol>}
+      {held && given([{ result: mine.result, picked: mine.picked, note: mine.note, files: mine.files, at: mine.at }])}
       {/* No answer is accepted in an abandoned intent; what was being written for one stays, to be read, copied or discarded. */}
       {waits ? !held && !past && (unit.abandoned && !drafts.has(gate.id) ? <div className="text-xs text-ink-2">{t('task.late.intent')}</div> : <GateForm intent={unit.id} gate={gate} answers={list} late={unit.abandoned ? 'intent' : undefined} />) : gate.state === 'todo' && <div className="text-xs text-ink-2">{t('io.notWaiting')}</div>}
+      {/* Under the form: one that arrives moves nothing the user is about to press. */}
+      {given(list)}
     </>
   )
 }

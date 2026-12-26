@@ -429,9 +429,9 @@ pub struct TaskParts {
     /// The tasks its findings led to, in the task's own read too; none for a blind worker, who
     /// reads no other task (R8).
     pub led_to: Option<HashMap<FindingId, Vec<TaskId>>>,
-    /// Of each answer that was accepted, by the message that tells the teamlead: its files, and
-    /// what became of it (section 9). In the task's own read.
-    pub told: BTreeMap<MessageId, (Vec<Attachment>, Option<said::Said>)>,
+    /// Of each answer that was accepted, by the message that tells the teamlead: its files, what
+    /// became of it (section 9) and its text, whole. In the task's own read.
+    pub told: BTreeMap<MessageId, (Vec<Attachment>, Option<said::Said>, Option<String>)>,
     /// The files of its delivery, its evidence, its findings, the finding that caused it and
     /// the notes of all of them, by the record they belong to. In the task's own read: of the records given here alone.
     pub files: BTreeMap<Owner, Vec<Attachment>>,
@@ -451,7 +451,7 @@ pub fn task(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &
 /// The task's own read (`tasks/{id}`): [`task`] with the finding that caused it, and the names
 /// (page.md 3.4) of the ids in its texts and of the agents that wrote them. A blind worker
 /// gets neither: each of the two reads refuses it (R8).
-pub fn task_alone(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, id: &TaskId) -> Result<(TaskParts, Option<BTreeMap<String, names::Named>>), Error> {
+pub fn task_alone(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite>, id: &TaskId) -> Result<(TaskParts, Option<BTreeMap<String, names::Named>>), Error> {
     let mut parts = task(b, view, others, c, id)?;
     for f in &parts.detail.task.causes {
         if let Some(f) = part(work::show_finding(b, view, c, f))? {
@@ -476,7 +476,8 @@ pub fn task_alone(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>
     let told: Vec<MessageId> = parts.answers.iter().flatten().filter_map(|a| a.receipt.as_ref().ok().cloned()).collect();
     if !told.is_empty() {
         let (mut files, mut said) = (files::of_messages(b, view, &told)?, deliveries(b, view, c, told.iter().map(|m| (m, false, false)))?);
-        parts.told = told.into_iter().map(|m| { let of = (files.remove(&m).unwrap_or_default(), said.remove(m.as_str())); (m, of) }).collect();
+        let mut texts: HashMap<_, _> = chat.whole(view, &access_chat::scope(&c.principal(view)?)?, &told)?.into_iter().map(|m| (m.id, m.text)).collect();
+        parts.told = told.into_iter().map(|m| { let of = (files.remove(&m).unwrap_or_default(), said.remove(m.as_str()), texts.remove(&m)); (m, of) }).collect();
     }
     let d = &parts.detail;
     let notes = || d.notes.iter().chain(&d.additions).chain(&parts.cause_notes);
