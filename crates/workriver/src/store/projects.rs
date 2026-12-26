@@ -32,7 +32,7 @@ const PROJECT: Table = Table {
 };
 const REPOSITORY: Table = Table {
     name: "repository",
-    columns: &["id", "created_at", "updated_at", "project_id", "name", "source_kind", "source", "source_machine", "state"],
+    columns: &["id", "created_at", "updated_at", "project_id", "name", "source_kind", "source", "source_machine", "state", "moved_at"],
     key: &["id"],
 };
 const TODO: Table = Table {
@@ -60,7 +60,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE TABLE repository(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             project_id TEXT NOT NULL, name TEXT NOT NULL,
-            source_kind TEXT NOT NULL, source TEXT NOT NULL, source_machine TEXT, state TEXT NOT NULL);
+            source_kind TEXT NOT NULL, source TEXT NOT NULL, source_machine TEXT, state TEXT NOT NULL, moved_at TEXT);
          CREATE UNIQUE INDEX repository_name ON repository(project_id, name);
          CREATE TABLE todo(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
@@ -113,16 +113,16 @@ fn project_state(s: ProjectState) -> &'static str {
 
 // --- repository ---
 
-const REPOSITORY_COLUMNS: &str = "id, project_id, name, source_kind, source, source_machine, state";
+const REPOSITORY_COLUMNS: &str = "id, project_id, name, source_kind, source, source_machine, state, moved_at";
 
-type RepositoryRow = (String, String, String, String, String, Option<String>, String);
+type RepositoryRow = (String, String, String, String, String, Option<String>, String, Option<String>);
 
 fn repository_row(r: &Row<'_>) -> SqlResult<RepositoryRow> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
 }
 
 fn repository(row: RepositoryRow) -> Result<Repository, Fault> {
-    let (id_, project, name, kind, source, source_machine, state) = row;
+    let (id_, project, name, kind, source, source_machine, state, moved_at) = row;
     let source = match (kind.as_str(), source_machine) {
         ("remote", None) => Source::Remote { url: source },
         ("local", Some(m)) => Source::Local { path: source, machine: machine_id("repository", m)? },
@@ -133,6 +133,7 @@ fn repository(row: RepositoryRow) -> Result<Repository, Fault> {
         "removed" => RepositoryState::Removed,
         _ => return Err(broken("repository", "a state")),
     };
+    let moved_at = moved_at.map(|t| humantime::parse_rfc3339(&t).map_err(|_| broken("repository", "a time"))).transpose()?;
     // A stored name or source that W3 would refuse is damage: it would become a path.
     if crate::projects::bad_name(&name).is_some() {
         return Err(broken("repository", "a name"));
@@ -140,7 +141,7 @@ fn repository(row: RepositoryRow) -> Result<Repository, Fault> {
     if crate::projects::bad_source(&source).is_some() {
         return Err(broken("repository", "a source"));
     }
-    Ok(Repository { id: id("repository", &id_, RepositoryId::parse)?, project: id("repository", &project, ProjectId::parse)?, name, source, state })
+    Ok(Repository { id: id("repository", &id_, RepositoryId::parse)?, project: id("repository", &project, ProjectId::parse)?, name, source, state, moved_at })
 }
 
 fn source(s: &Source) -> (&'static str, &str, Option<&str>) {
@@ -310,8 +311,8 @@ impl Port for Sqlite {
         let n = unit
             .conn()
             .execute(
-                &format!("UPDATE repository SET updated_at = {NOW}, source_kind = ?2, source = ?3, source_machine = ?4, state = ?5 WHERE id = ?1"),
-                params![r.id.as_str(), kind, source, source_machine, repository_state(r.state)],
+                &format!("UPDATE repository SET updated_at = {NOW}, source_kind = ?2, source = ?3, source_machine = ?4, state = ?5, moved_at = ?6 WHERE id = ?1"),
+                params![r.id.as_str(), kind, source, source_machine, repository_state(r.state), r.moved_at.map(|t| humantime::format_rfc3339_millis(t).to_string())],
             )
             .map_err(fault)?;
         one(n, "repository")

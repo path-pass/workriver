@@ -675,7 +675,8 @@ fn io(e: std::io::Error) -> Reason {
 /// not too long. **Where a path ends cannot be told** (a name has spaces and quotes of its own),
 /// so nothing after its start is kept; and where its start cannot be told either, nothing is.
 fn clean(said: &str) -> String {
-    let hidden = |c: &char| (c.is_control() && !c.is_whitespace()) || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
+    let hidden = |c: &char| (c.is_control() && !c.is_whitespace())
+        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}');
     let said: String = said.chars().filter(|c| !hidden(c)).collect();
     let words: Vec<&str> = said.split_whitespace().collect();
     let first = words.iter().position(|word| word.contains('/'));
@@ -685,6 +686,22 @@ fn clean(said: &str) -> String {
         Some(_) => vec!["…"],
     };
     words.join(" ").chars().take(DETAIL_MOST).collect()
+}
+
+impl Reason {
+    /// This reason as another machine said it: its text is cleaned again here, whatever that
+    /// machine did with it, and what this side knows itself is not taken from there.
+    pub fn received(self) -> Reason {
+        // Digits and dots, and few.
+        let version = |v: &str| v.len() <= 20 && v.split('.').all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        match self {
+            Reason::Refused { detail } => Reason::Refused { detail: clean(&detail) },
+            Reason::Other { detail } => other(&detail),
+            Reason::GitTooOld { found, .. } if version(&found) => Reason::GitTooOld { found, required: runner::REQUIRED.into() },
+            Reason::GitTooOld { .. } => other("its git is too old"),
+            reason => reason,
+        }
+    }
 }
 
 impl Pair {

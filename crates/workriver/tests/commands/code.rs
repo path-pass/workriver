@@ -26,7 +26,7 @@ impl Both {
         let m = Machine::open_with(&r.data, 0, vec!["/bin/false".into()]).unwrap();
         let root = r.data.path().join("copies");
         if copies { std::fs::create_dir(&root).unwrap() }
-        r.rt.spawn(r.server.clone().keep_lists(Arc::new(Disk { root: root.clone() })));
+        r.rt.spawn(r.server.clone().keep_lists(Arc::new(Disk::named(root.clone()))));
         let t = r.w.team("t");
         let both = Self { r, t, m, copies: root };
         repository(&both.place());

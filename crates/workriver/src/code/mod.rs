@@ -8,10 +8,11 @@ use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use workriver_scan::mirror::{self, Definition, Format, Holds, Reason};
+use workriver_sidecar::dir::{Policy, private};
 use workriver_unit::Fault;
 
 use crate::ids::{LineId, MachineId, ProjectId, RepositoryId};
-use crate::projects::{self, ProjectsStore, Source};
+use crate::projects::{self, ProjectsStore, RepositoryState, Source};
 use crate::work::{self, WorkStore};
 
 /// How long a line that ended is still listed when no look has succeeded since: its last
@@ -19,6 +20,11 @@ use crate::work::{self, WorkStore};
 pub const KEPT_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 /// When a mirror that could not be read is read again.
 pub const AGAIN_AFTER: Duration = Duration::from_secs(5 * 60);
+/// The least time between two passes over the machines' lists, whatever asks for them.
+pub const PACE: Duration = Duration::from_secs(1);
+/// The most a list may have, in bytes: some 20,000 lines. It shares the link with orders and
+/// messages, and a frame over the link's own bound would end it.
+pub const LIST_MOST: usize = 8 << 20;
 
 /// What a machine is to copy, whole each time.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,9 +89,28 @@ pub trait Mirrors: Send + Sync {
     fn pairs(&self, repository: &RepositoryId) -> Result<Vec<(String, Holds)>, Reason>;
 }
 
-/// The mirrors under `root`.
+/// The mirrors in one directory.
 pub struct Disk {
-    pub root: PathBuf,
+    root: PathBuf,
+    own: bool,
+}
+
+impl Disk {
+    /// The service's own place, in its data directory. It is made when it is first used, and used
+    /// only while it is a directory of this account that only it may enter, and no link.
+    pub fn own(root: PathBuf) -> Self { Self { root, own: true } }
+
+    /// One the user named: used as it is, also through a link, and never made.
+    pub fn named(root: PathBuf) -> Self { Self { root, own: false } }
+
+    /// Before each use: what is there can have changed since the last.
+    fn checked(&self) -> Result<(), Reason> {
+        if !self.own { return Ok(()) }
+        private(&self.root, Policy::Check { create: true }).map(|_| ()).map_err(|why| {
+            tracing::error!(%why, "the directory of the copies of the code cannot be used");
+            Reason::NotOurs
+        })
+    }
 }
 
 impl Mirrors for Disk {
@@ -94,14 +119,17 @@ impl Mirrors for Disk {
     }
 
     fn format(&self, repository: &RepositoryId) -> Result<Format, Reason> {
+        self.checked()?;
         mirror::format_of(&self.path(repository))
     }
 
     fn make(&self, repository: &RepositoryId, format: Format) -> Result<(), Reason> {
+        self.checked()?;
         mirror::make(&self.root, repository.as_str(), format)
     }
 
     fn pairs(&self, repository: &RepositoryId) -> Result<Vec<(String, Holds)>, Reason> {
+        self.checked()?;
         mirror::pairs(&self.path(repository))
     }
 }
@@ -124,14 +152,17 @@ pub struct Row {
 }
 
 /// The lines of `machine` to copy at `now`, by repository. None of a machine that was removed,
-/// nor of a repository that is on another machine only.
+/// nor of a repository that was removed or is on another machine only; nor one that ended before
+/// its repository's source was changed: its commits are not where the row now points.
 pub fn rows<B: WorkStore + ProjectsStore>(b: &B, view: &<B as workriver_unit::Backend>::View<'_>, machine: &MachineId, now: SystemTime) -> Result<Vec<Rows>, Fault> {
     let mut all: Vec<Rows> = Vec::new();
+    let mut moved = None;
     if !projects::active(b, view, machine)? { return Ok(all) }
     for work::Copied { line, ended_at } in work::copied_lines(b, view, machine, now - KEPT_FOR)? {
         let (Some(id), Some(branch)) = (line.repository, line.branch) else { continue };
         if all.last().is_none_or(|r| r.repository != id) {
-            let Some(r) = projects::repository(b, view, &id)? else { continue };
+            let Some(r) = projects::repository(b, view, &id)?.filter(|r| r.state == RepositoryState::Active) else { continue };
+            moved = r.moved_at;
             let path = match r.source {
                 Source::Remote { .. } => None,
                 Source::Local { path, machine: on } if on == *machine => Some(path),
@@ -139,9 +170,11 @@ pub fn rows<B: WorkStore + ProjectsStore>(b: &B, view: &<B as workriver_unit::Ba
             };
             all.push(Rows { repository: r.id, project: r.project, name: r.name, path, lines: Vec::new() });
         }
+        if ended_at.is_some_and(|at| moved.is_some_and(|moved| at <= moved)) { continue }
         let row = Row { line: line.id, of: Definition { branch, base: line.base }, ended_at };
         all.last_mut().expect("just pushed").lines.push(row);
     }
+    all.retain(|r| !r.lines.is_empty());
     Ok(all)
 }
 
@@ -168,17 +201,5 @@ impl Rows {
                 held: held.remove(l.line.as_str()).unwrap_or(Holds::Nothing),
             }).collect(),
         })
-    }
-}
-
-/// Another machine's reason: git's own words in it are cut again here, to one short line with
-/// no control character, whatever that machine did.
-pub fn bounded(reason: Reason) -> Reason {
-    let cut = |s: String| s.chars().filter(|c| !c.is_control() && !matches!(c, '\u{2028}' | '\u{2029}')).take(200).collect();
-    match reason {
-        Reason::Refused { detail } => Reason::Refused { detail: cut(detail) },
-        Reason::Other { detail } => Reason::Other { detail: cut(detail) },
-        Reason::GitTooOld { found, required } => Reason::GitTooOld { found: cut(found), required: cut(required) },
-        reason => reason,
     }
 }

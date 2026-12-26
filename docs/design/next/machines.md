@@ -575,20 +575,42 @@ it. The data service sends the list on the WebSocket (`Lines`) at every opening,
 commit that changes it and when a mirror is made, **to a machine whose M1 says that it takes it
 (`lines`)**; another stays connected without one. It is read from the rows each time; the
 machine holds it in memory. A repository whose mirror is there and cannot be read is left out,
-and tried again after five minutes.
+and tried again after five minutes. A repository that was removed is not in the list, nor a line
+that ended before its repository's source was changed (`moved_at`, data.md 6.1); what was copied
+of them stays readable.
+
+**A list is sent whole and has at most 8 MiB**, some 20,000 lines, far past a year's use: it
+shares the link with orders and messages. A repository whose lines do not fit is left out of it,
+never in silence: the reason is recorded for each of its lines, and the page shows it as any other
+that stops a copy, "newer code has not arrived: " and the reason (5.6), over the code that arrived
+before. It is tried again after five minutes. The other repositories are copied, and the link goes
+on.
+
+**The lists are made at most once a second**, whatever asks for them, and one list at most waits
+to be written to a link: the next is the newest. **The mirrors of the ended lines whose last look
+succeeded are looked for by the data service** at the first pass of a link and every five minutes
+after, within those lines' 24 hours: no machine has such a line in its list, so none would say
+that the mirror is gone. When one is gone (not when its place is away) a list is sent with those
+lines again. A line whose list had no mirror for it is not looked for: its branch was never made,
+and nothing was copied.
 
 **What the machine answers** (`Code`, with the number of the list it looked by) is taken only
-from the link that is bound, of a machine that is not removed, for a line or a repository of the
-list that link was given; it is held in memory and dropped with the link. `arrived`: the look
-succeeded. `failed`: with a typed reason, git's own words in it cut to one line of 200
-characters. `stale`: the mirror does not hold what the list said, and the list is sent again.
-`no_mirror`, with the repository's format: a mirror is made if the repository is still in the
-machine's list and has none, one at a time, and the list is sent again to each machine that has
-the repository in its list; one of another format is reported and never replaced. A mirror made
-anew forgets which ended lines were done. When it cannot be made (its place is away), the reason
-is recorded and no list is sent: the next look asks again. It differs from an order in one thing: what
-it asks can be done again without harm (pushing a commit the mirror has changes nothing),
-so it needs no row of the machine's record and no "once per id".
+from the link that is bound, of a machine that is not removed and takes the list, **with the
+number of the list it has now**, for a line or a repository of it: an answer to an older list
+changes nothing, and the look by the new one answers again. It is held in memory and dropped
+with the link. `arrived`: the look succeeded. `failed`: with a typed reason, git's own words in
+it cleaned again here to one line of 200 characters with no path and no hidden or
+direction-changing character; a version is digits and dots, and the one required is the data
+service's own. `stale`: the mirror does not hold what the list said, and the list is sent again.
+`no_mirror`, with the repository's format: a mirror is made if there is none, one at a time, and
+the list is sent again to each machine that has the repository in its list; one of another format
+is reported and never replaced. **Whether the machine may ask for it is decided after the mirror
+was looked for**: the same link is bound, the machine is not removed, and a line of that list is
+still to be copied. A mirror made anew forgets which ended lines were done. When it cannot be
+made (its place is away), the reason is recorded and no list is sent: the next look asks again.
+It differs from an order in one thing: what it asks can be done again without harm (pushing a
+commit the mirror has changes nothing), so it needs no row of the machine's record and no "once
+per id".
 
 **A look** is one `git for-each-ref` in a repository's place, which gives every listed
 branch's commit at once, and the resolving of each line's base (5.3). A line whose two
@@ -775,7 +797,7 @@ and for nothing else.**
 
 | | |
 |---|---|
-| Who reads the line | **The data service**, which owns the copies: at its start, with the rest of its configuration. No machine service has such a line: each learns a mirror's path from the list (5.2), as before, and a changed line reaches them with the list of the next start. It is `"mirrors"` in `workriver.json`, an absolute path. Without it the data service makes `mirror/` in its data directory, private to the account |
+| Who reads the line | **The data service**, which owns the copies: at its start, with the rest of its configuration. No machine service has such a line: each learns a mirror's path from the list (5.2), as before, and a changed line reaches them with the list of the next start. It is `"mirrors"` in `workriver.json`, an absolute path. Without it the place is `mirror/` in the data directory. The data service makes it when it is first used and checks it before each use: a link, another account's directory, or one that others may enter is not used, nothing in it is listed, read or made, and the service goes on. A place the line names is the user's own: it may be a link, and it is not checked |
 | What the data service makes | Only `<repository id>.git` inside the place, never the place or a directory above it. A disk that is not attached is then a directory that is not there, and nothing is written where the disk would be. **A stated limit**: a place that is a mount point itself still exists, empty, when its disk is away on Linux, and mirrors would be made on the disk under it. The line names a folder on the disk, not the disk; said where the line is documented |
 | The data service's start | **Does not look at the place.** A place that is not there stops nothing and is no error of the start |
 | A push to a place that is not there | Git's own failure, by the path or over ssh alike (the repository is not found): the line's `{line, why}` with git's last line (5.3). Nothing of workriver's answers in git's stead |

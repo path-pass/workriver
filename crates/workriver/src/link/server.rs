@@ -1092,7 +1092,8 @@ fn a_frame_or_a_hang_up_that_a_full_channel_does_not_take_ends_the_link() {
         // The sidecar's own share has room.
         let sidecar = Sidecar { conn: Conn(7), caller: super::tests::user(facts), room: Arc::new(Semaphore::new(8)), closing: false };
         server.bound.lock().unwrap().insert(id.clone(), Bound {
-            given: Default::default(), check: None, opening, sidecars: HashMap::from([(1, sidecar)]), selections: HashMap::new(), reads: HashMap::new(), down, end: Some(end),
+            given: Default::default(),
+            check: None, opening, sidecars: HashMap::from([(1, sidecar)]), selections: HashMap::new(), reads: HashMap::new(), down, end: Some(end),
         });
         assert!(server.publish(Conn(7), FromDaemon::Recorded { seq: 1 }));
         assert!(server.bound(&id).is_some() && ended.try_recv() == Err(oneshot::error::TryRecvError::Empty));

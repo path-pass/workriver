@@ -198,6 +198,7 @@ project with one repository is a list of one, with no special case. **[one-way]*
 | `project_id`, `name` | The name is unique within the project (the unique index is `project_id`, `name`) and is a plain directory name. **It is not `.local`, does not end in `.worktrees`, and is not changed after the repository is made**: the places follow from it |
 | `source_kind`, `source`, `source_machine?` | **Its own code source**: `remote` with a URL; or `local` with a path and the machine it is on |
 | `state` | `active` / `removed` |
+| `moved_at?` | When its source was last changed; empty while it is the one it was added with. A line that ended before it is no longer looked for: its commits are not where the row now points ([machines.md](machines.md) 5.2) |
 
 **Where the code is.** There is no site: no directory is registered and none is checked.
 **[one-way]** for the rule; the path is **[two-way]**.
