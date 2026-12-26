@@ -1,11 +1,12 @@
 // A thread in place of the channel (page.md 7.1, decision 128): "← i14 channel" at the top,
 // then the thread's list (the channel's list on its root, the root first). Esc, outside a field,
-// goes back. A task's thread has a head (TaskHead.tsx); any other thread has none.
-import { useEffect, useMemo, type ReactNode } from 'react'
-import { isField } from '@/lib/isField'
+// goes back. A task's thread has a head (TaskHead.tsx): the task's name, whose facts are in its
+// panel in the middle (intents/task/); any other thread has none.
+import { useMemo, type ReactNode } from 'react'
 import * as calls from '../api/calls'
 import { together } from '../api/client'
 import { useLive } from '../api/useLive'
+import { useEscape } from '../lib/escape'
 import { FailedRead, isNotHere, NotHere, Placeholder } from '../app/frames'
 import type { Agents } from './agents'
 import { CardPlace } from './cards/Card'
@@ -81,14 +82,7 @@ export function TaskThread({ of, task, at, back, talk }: { of: ChannelOf & { int
 
 function BackLine({ back }: { back: Back }) {
   const { t } = useChatText()
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || isField(e.target) || document.querySelector('[role="dialog"]')) return
-      back.go()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [back])
+  useEscape('thread', back.go)
   return (
     <div className="flex-none border-b border-line px-4 py-1.5">
       <button type="button" className="text-xs text-ink-2 hover:text-ink hover:underline" onClick={back.go} data-back="">

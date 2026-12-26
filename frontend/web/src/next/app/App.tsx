@@ -11,6 +11,7 @@ import { Middle, intentView } from './Middle'
 import { Right, type Conversation } from './Right'
 import { SharedAgents, useAgentsRead } from '../chat/agents'
 import { needsOverAll, SharedProjects, useProjectsRead } from '../projects/shared'
+import { ShowConversation } from './showConversation'
 import { SharedNeeds, useNeedsRead } from '../attention/shared'
 import { useNeedsNews } from '../attention/news'
 import { go, useAddress } from './route'
@@ -113,7 +114,8 @@ export function App() {
         pending = null
         const k = e.key.toLowerCase()
         if (k === 'm') go({ kind: 'machines' })
-        else if ((k === 'c' || k === 'n') && address.kind !== 'unknown' && address.kind !== 'sign-in') go({ ...address, right: k === 'n' ? 'needs' : undefined })
+        else if (k === 'n' && address.kind !== 'unknown' && address.kind !== 'sign-in') go({ ...address, right: 'needs' })
+        else if (k === 'c' && 'right' in address && address.right === 'needs') go({ ...address, right: undefined })
         return
       }
       if (e.key.toLowerCase() === 'g') {
@@ -148,7 +150,9 @@ export function App() {
       <SharedProjects.Provider value={projects}>
         <SharedNeeds.Provider value={needs}>
           <SharedAgents.Provider value={conversation && { ...conversation, agents }}>
-            <Columns width={width} folds={folds} setFolds={setFolds} left={left} middle={<Middle address={address} />} right={<Right address={address} conversation={conversation} />} needs={needsOverAll(projects)} />
+            <ShowConversation.Provider value={() => setFolds({ ...folds, right: false, part: 'conversation' })}>
+              <Columns width={width} folds={folds} setFolds={setFolds} left={left} middle={<Middle address={address} />} right={<Right address={address} conversation={conversation} />} needs={needsOverAll(projects)} />
+            </ShowConversation.Provider>
           </SharedAgents.Provider>
         </SharedNeeds.Provider>
       </SharedProjects.Provider>

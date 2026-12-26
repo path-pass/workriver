@@ -95,6 +95,73 @@ test('a_node_sets_the_tasks_address_and_a_chip_picks_its_node', async ({ page, d
   await expect(node(page, last.id)).toBeInViewport()
 })
 
+const panel = (page: Page, id: string) => page.locator(`[data-task-panel="${id}"]`)
+
+test('a click on a node opens the panel and the thread, with the node still in view; Esc closes the thread, then the panel, then the picked line', async ({ page, d }) => {
+  const i = await busiest(d)
+  const work = i.tasks.filter(t => (t as Task & { kind: string }).kind === 'implement')
+  const last = work[work.length - 1]!
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFlow(page, d, i.project, i.id, `&task=${last.id}`)
+  await expect(panel(page, last.id)).toBeVisible()
+  await page.locator('[data-close]').click()
+  await expect(page.locator('[data-task-panel]')).toHaveCount(0)
+  await expect(page).not.toHaveURL(/task=/)
+  await page.locator('[data-line-key] [data-line] button').first().click()
+  await expect(page.locator('.fnode[data-mark]').first()).toBeVisible()
+  await node(page, last.id).click()
+  await expect(panel(page, last.id).locator('[data-io="input"]')).toBeVisible()
+  await expect(panel(page, last.id).locator('[data-io="output"]')).toBeVisible()
+  await expect(page.locator(`[data-task-head="${last.id}"]`)).toBeVisible()
+  await expect(node(page, last.id)).toBeInViewport({ ratio: 1 })
+  // One thing a press.
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-task-head]')).toHaveCount(0)
+  await expect(panel(page, last.id)).toBeVisible()
+  await expect(page).toHaveURL(new RegExp(`task=${last.id}.*right=channel`))
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-task-panel]')).toHaveCount(0)
+  await expect(page.locator('.fnode[data-mark]').first()).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.fnode[data-mark]')).toHaveCount(0)
+})
+
+test("the panel's height is what the reader made it, on another task and after a reload; the graph under it is the same one", async ({ page, d }) => {
+  const i = await busiest(d)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFlow(page, d, i.project, i.id)
+  await page.locator('[data-graph]').evaluate(e => ((e as HTMLElement).dataset.same = ''))
+  await page.locator('.fnode').first().click()
+  const under = page.locator('[data-task-place]')
+  const bar = under.getByRole('separator')
+  const height = async () => Math.round((await under.boundingBox())!.height)
+  const first = await height()
+  const at = (await bar.boundingBox())!
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2 + 80, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(height).toBeLessThan(first - 60)
+  const made = await height()
+  await expect(page.locator('[data-graph][data-same]'), 'the graph is not made anew').toHaveCount(1)
+  await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${i.id}?task=${i.tasks[0]!.id}`)
+  await expect(panel(page, i.tasks[0]!.id)).toBeVisible()
+  await expect.poll(height).toBe(made)
+})
+
+test('one column at a time, the panel is in the place of the graph, and "flow" goes back to it', async ({ page, d }) => {
+  const i = await busiest(d)
+  await page.setViewportSize({ width: 700, height: 900 })
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${i.id}?task=${i.tasks[0]!.id}`)
+  await page.locator('[data-width="narrow"] > nav button').nth(1).click()
+  await expect(panel(page, i.tasks[0]!.id)).toBeVisible()
+  await expect(page.locator('[data-graph]')).toHaveCount(0)
+  await page.locator('[data-close]').click()
+  await expect(page.locator('[data-graph]')).toBeVisible()
+  await expect(page.locator('[data-task-panel]')).toHaveCount(0)
+})
+
 test('the_first_draw_draws_only_the_nodes_in_view', async ({ page, d }) => {
   const i = await busiest(d)
   // From the page's first moment: the most nodes the document ever held at once.

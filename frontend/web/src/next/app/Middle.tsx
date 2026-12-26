@@ -34,10 +34,10 @@ import { useAppText } from './text'
 
 const INTENT_VIEW = 'workriver.next.intent-view'
 
-/** The intent view last chosen in this browser. */
+/** The view of an intent: the address's; the flow for a task, which is shown there; else the one last chosen in this browser. */
 export function intentView(a: Extract<Address, { kind: 'intent' }>): IntentView {
   const kept = keptText(INTENT_VIEW)
-  return a.view ?? (kept === 'code' || kept === 'agents' ? kept : 'flow')
+  return a.view ?? (a.task === undefined && (kept === 'code' || kept === 'agents') ? kept : 'flow')
 }
 
 export function rememberIntentView(v: IntentView) {

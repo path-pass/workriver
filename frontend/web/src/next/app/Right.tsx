@@ -37,7 +37,8 @@ export function Right({ address, conversation }: { address: Address; conversatio
   const message = 'message' in address ? address.message : undefined
   const pick = (r: RightChoice) => {
     if (address.kind === 'unknown' || address.kind === 'sign-in') return
-    go({ ...address, right: r === 'needs' ? 'needs' : undefined })
+    // The conversation it had before: a picked task's thread, or the channel beside it.
+    if (r !== right) go({ ...address, right: r === 'needs' ? 'needs' : undefined })
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -165,9 +166,10 @@ function Shown({ address, conversation, intentNo, open, message }: { address: Ad
   if (address.kind !== 'project' && address.kind !== 'intent') return null
   const talk: Talk = { agents, outboxes, open }
   const task = address.kind === 'intent' ? address.task : undefined
-  const channel: Address = address.kind === 'intent' ? { ...address, thread: undefined, task: undefined, message: undefined } : { ...address, thread: undefined, message: undefined }
+  // Back from a thread the middle keeps its task: only the right column changes.
+  const channel: Address = { ...address, thread: undefined, message: undefined, ...(task !== undefined && { right: 'channel' }) }
   const back: Back = { intent: intentNo, go: () => go(channel) }
-  if (task !== undefined && conversation.intent !== undefined) return <TaskThread key={task} of={{ ...conversation, intent: conversation.intent }} task={task} at={message} back={back} talk={talk} />
+  if (task !== undefined && address.right !== 'channel' && conversation.intent !== undefined) return <TaskThread key={task} of={{ ...conversation, intent: conversation.intent }} task={task} at={message} back={back} talk={talk} />
   if (address.thread !== undefined) return <Thread of={conversation} root={address.thread} at={message} back={back} talk={talk} />
   return (
     <RowContext.Provider value={{ openThread: root => go({ ...address, thread: root, message: undefined }) }}>

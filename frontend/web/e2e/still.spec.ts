@@ -4,7 +4,8 @@
 // under it changes, each kind of outcome judged by its own sign, since a refusal by the page and
 // a click that was lost both send nothing. A new place is a new row of a table here.
 import type { Locator, Page } from '@playwright/test'
-import { enter, expect, fixedTest as test, rewrite, settled } from './fixtures'
+import { signIn } from './daemon'
+import { enter, expect, fixedTest as test, idleTeamlead, rewrite, settled, test as live, workersStopped } from './fixtures'
 import { aim, moved, places } from './still'
 import { harness, machinesScene, process, refusal, type Card } from './still-machines'
 import { agentsScene, held, idle, order, waiting, working, type Row } from './still-agents'
@@ -612,4 +613,31 @@ for (const [width, toWork] of WIDTHS)
     await expect.poll(() => moved(all, before)).toEqual([])
     await expect.poll(() => strip.boundingBox()).toEqual(box)
     await page.unrouteAll({ behavior: 'ignoreErrors' })
+  })
+
+for (const height of [900, 640])
+  live(`a note added to a gate is seen in its open panel, and moves nothing that can be pressed (${height} px high)`, async ({ page, d }) => {
+    const { project, intent } = await idleTeamlead(d)
+    await workersStopped(d, { project, id: intent })
+    const lead = async (path: string, body: object) => expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST ${path} ${JSON.stringify(body)}` })).status).toBe(200)
+    const made = async () => (await d.api.get<{ items: { id: string; title: string }[] }>(`/api/intents/${intent}/tasks`)).items.find(t => t.title === 'try it out')
+    await lead(`/api/intents/${intent}/tasks`, { kind: 'gate', title: 'try it out', text: 'Open the page and press save.' })
+    await expect.poll(async () => (await made()) !== undefined).toBe(true)
+    const gate = (await made())!.id
+    await page.setViewportSize({ width: 1440, height })
+    await signIn(page, d)
+    await page.goto(`${new URL(page.url()).origin}/p/${project}/i/${intent}?task=${gate}`)
+    const panel = page.locator(`[data-task-panel="${gate}"]`)
+    await expect(panel).toContainText('press save')
+    await settled(page)
+    const before = await places(panel)
+    await lead(`/api/tasks/${gate}/notes`, { text: 'Try it in Safari too.' })
+    // The column is narrower than the width at which input and output stand side by side, or not:
+    // seen at once, or behind the line that says one came.
+    const came = panel.locator('[data-came]')
+    await expect(panel.getByText('Try it in Safari too.').or(came).filter({ visible: true }).first()).toBeVisible()
+    await expect.poll(() => moved(panel, before)).toEqual([])
+    if (await came.isVisible()) await came.click()
+    await expect(panel.getByText('Try it in Safari too.')).toBeVisible()
+    await expect(panel.getByText(/added to what it asks/)).toBeVisible()
   })

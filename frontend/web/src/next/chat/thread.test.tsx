@@ -228,6 +228,16 @@ describe("a task's thread", () => {
     expect(host.querySelector('[data-failed]')).toBeNull()
   })
 
+  it.each(['implement', 'research'] as const)("%s: its head is the task's name in one line; its facts are in its panel", async kind => {
+    got.task = detail({ kind, blind: false })
+    await show(<TaskThread of={{ project: 'p', intent: 'i1' }} task="t5" back={{ intent: 'i14', go: () => {} }} talk={talk()} />)
+    await vi.waitFor(() => expect(host.querySelector('[data-task-head]')).not.toBeNull())
+    await flush()
+    const head = host.querySelector('[data-task-head="t5"]')!
+    expect(head.textContent).toBe('i14#5 冲突提示')
+    expect(head.querySelector('[data-head]')).toBeNull()
+  })
+
   it('says "not here" when the task cannot be read, or is of another intent, and reads no list', async () => {
     got.task = new Refused(404, { code: 'work.not_here', message: 'no such task' } as never)
     await show(<TaskThread of={{ project: 'p', intent: 'i1' }} task="t5" back={{ intent: 'i14', go: () => {} }} talk={talk()} />)

@@ -166,7 +166,8 @@ function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | '
             {task.kind === 'review' && task.reviewed_sha !== null && <span className="font-mono">· {task.reviewed_sha.slice(0, 8)}</span>}
             {task.kind === 'review' && <span>· {t('card.findings', { count: task.findings.length })}</span>}
           </Head>
-          <MessageText m={m} />
+          {/* The note of the others is in the task's panel (page.md 3.2). */}
+          {task.kind === 'review' ? <MessageText m={m} /> : <Link to={{ kind: 'intent', project: m.project, intent: task.intent, task: task.id }}>{t('card.result')}</Link>}
         </>
       )
     case 'gate_answered':

@@ -4,7 +4,8 @@
 
 export type IntentView = 'flow' | 'code' | 'agents'
 export type ProjectView = 'merges' | 'todos' | 'manager'
-export type Right = 'conversation' | 'needs'
+/** `channel`: a task is picked, and the channel is on the right in place of its thread. */
+export type Right = 'conversation' | 'needs' | 'channel'
 
 /** What an address names. */
 export type Address =
@@ -59,7 +60,8 @@ export function parse(pathname: string, search = '', hash = ''): Address {
     if (seg.length === 4 && seg[2] === 'i' && part(seg[3])) {
       const v = q.get('view')
       const view = v !== null && INTENT_VIEWS.includes(v) ? (v as IntentView) : undefined
-      return clean({ kind: 'intent', project, intent: seg[3], view, task: part(q.get('task')), agent: part(q.get('agent')), thread, message, right })
+      const task = part(q.get('task'))
+      return clean({ kind: 'intent', project, intent: seg[3], view, task, agent: part(q.get('agent')), thread, message, right: task !== undefined && q.get('right') === 'channel' ? 'channel' : right })
     }
   }
   return { kind: 'unknown', path: pathname }
@@ -93,7 +95,7 @@ export function format(a: Address): string {
       if (a.thread) q.set('thread', a.thread)
       break
   }
-  if (a.right === 'needs') q.set('right', 'needs')
+  if (a.right === 'needs' || (a.right === 'channel' && a.kind === 'intent' && a.task)) q.set('right', a.right)
   const s = q.toString()
   const anchor = 'message' in a && a.message ? `#m-${a.message}` : ''
   return `${path}${s ? `?${s}` : ''}${anchor}`

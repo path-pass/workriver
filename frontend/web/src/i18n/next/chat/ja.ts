@@ -165,6 +165,7 @@ const ja: OneForm<typeof en> = {
     assignedTo: '割り当て先',
     deliveredBy: '納品者',
     findings_other: '指摘 {{count}} 件',
+    result: '結果を見る',
     finding: {
       head: '指摘 {{no}}',
       state: { open: '未決', accepted: '受け入れ', rejected: '却下', deferred: '保留' },

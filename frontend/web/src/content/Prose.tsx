@@ -47,13 +47,8 @@ export function IntentNote({ text, tone }: { text: string; tone: 'rail' | 'page'
 
 const MarkdownView = lazy(() => import('./Markdown'))
 
-/**
- * Longer text an agent or the user wrote (a task's input, a delivery note, a gate's note, an
- * answer): short Markdown, rendered compact by the safe renderer, which loads the first time
- * one shows; until then the plain text with its line breaks. With `fold`, a long one shows its
- * first lines, with "show more".
- */
-export function Prose({ text, fold = true, onFile }: { text: string; fold?: boolean; onFile?: (path: string) => void }) {
+/** A long text's first lines, with "show more"; `text` is what `children` draw. */
+export function Folded({ text, children }: { text: string; children: ReactNode }) {
   const { t } = useT()
   const outer = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
@@ -70,12 +65,10 @@ export function Prose({ text, fold = true, onFile }: { text: string; fold?: bool
     watch.observe(i)
     watch.observe(o)
     return () => watch.disconnect()
-  }, [fold])
-  const body = <Suspense fallback={<div className="whitespace-pre-line" lang={contentLang(text)}>{text}</div>}><MarkdownView text={text} compact onFile={onFile} /></Suspense>
-  if (!fold) return body
+  }, [])
   return (
     <div>
-      <div ref={outer} className="prose-fold" data-cut={(!all && long) || undefined} data-all={all || undefined}><div ref={inner}>{body}</div></div>
+      <div ref={outer} className="prose-fold" data-cut={(!all && long) || undefined} data-all={all || undefined}><div ref={inner}>{children}</div></div>
       {(long || all) && (
         <button type="button" aria-expanded={all} className="mt-0.5 rounded-sm text-[11px] font-semibold text-ink-2 hover:text-ink" onClick={() => setOpened(all ? null : text)}>
           {t(all ? 'rail.noteLess' : 'rail.noteMore')}
@@ -83,6 +76,17 @@ export function Prose({ text, fold = true, onFile }: { text: string; fold?: bool
       )}
     </div>
   )
+}
+
+/**
+ * Longer text an agent or the user wrote (a task's input, a delivery note, a gate's note, an
+ * answer): short Markdown, rendered compact by the safe renderer, which loads the first time
+ * one shows; until then the plain text with its line breaks. With `fold`, a long one shows its
+ * first lines, with "show more".
+ */
+export function Prose({ text, fold = true, onFile }: { text: string; fold?: boolean; onFile?: (path: string) => void }) {
+  const body = <Suspense fallback={<div className="whitespace-pre-line" lang={contentLang(text)}>{text}</div>}><MarkdownView text={text} compact onFile={onFile} /></Suspense>
+  return fold ? <Folded text={text}>{body}</Folded> : body
 }
 
 /** A note behind a small disclosure, where rows must stay compact (the roadmap). */

@@ -127,18 +127,20 @@ describe("a task's events", () => {
     expect(text()).toContain('assigned to worker-3')
   })
 
-  it("delivered: by whom, the note; a review's commit and its findings' count", async () => {
-    await draw(of(f.threads.done, 'delivered'))
+  it("delivered: by whom, in one line with a link to the task's panel, where the note is; a review's with its note, commit and findings' count", async () => {
+    const m = of(f.threads.done, 'delivered')
+    await draw(m)
     expect(text()).toContain('delivered by worker-3')
-    expect(text()).toContain('done')
-    expect(text()).not.toContain('finding')
+    expect(card().querySelector('[data-text]')).toBeNull()
+    await click('see the result')
+    expect(moved.pop()).toEqual({ kind: 'intent', project: m.project, intent: m.place.channel.id, task: m.record!.id })
     await draw(of(f.threads.review, 'delivered'))
     expect(text()).toContain('· a1b2c3d4· 1 finding')
     expect(text()).toContain('seen')
   })
 
-  it('opens a long delivery in its thread with the names from the whole message', async () => {
-    const m = of(f.threads.done, 'delivered')
+  it("opens a review's long delivery in its thread with the names from the whole message", async () => {
+    const m = of(f.threads.review, 'delivered')
     const id = m.record!.id
     full.mockResolvedValueOnce({ message: { ...m, text: `the end: ${id}` }, names: { [id]: { kind: 'task', name: 'i1#1', title: 'a task', intent: m.place.channel.id, earlier: false } } })
     await draw({ ...m, long: true, text: 'the beginning' })

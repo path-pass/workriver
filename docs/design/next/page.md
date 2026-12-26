@@ -40,11 +40,12 @@ contract (section 17 collects them); **[two-way]** a name, a number, a placement
   opening on the to-dos; the right shows the project channel.
 - **"Machines"** picked on the left: the middle shows the machines (section 6.2); the right
   keeps the conversation that was open.
-- **A click on a task** in the flow opens the task's thread in the right column (decision
-  128); the thread's head holds the task's facts.
+- **A click on a task** in the flow opens its panel under the graph, in the middle (5.1a),
+  and its thread in the right column (decision 128): the panel is what the task is, the
+  thread what was said of it.
 - **Names**: the page draws a task's id as one name, `i14#5` (decision 128), on its node,
-  in its thread's head, and as a chip wherever a message holds its id; a chip jumps to the
-  node. Agents see and write the full ids (decision 133).
+  in its panel, in its thread's head, and as a chip wherever a message holds its id; a chip
+  jumps to the node. Agents see and write the full ids (decision 133).
 - **Everything the user says is a message**, to at most one recipient. Everything the user
   sends (a message, an approval's answer, a stop, a close) is a delivery and shows one of
   the page's words, always the same, beside the thing itself; a gate answer and a sweep show
@@ -76,7 +77,7 @@ The present page is `frontend/web` ([DESIGN.md](../../../DESIGN.md), `docs/desig
 | `code/` (CodeLayer: the file tree beside the diff, "only show changed", the filter; FileDiff with diff2html) | **Its parts kept as the middle's code view** (section 5.2), written anew in `src/next/code/` (the tree, the diff as text rows from git's patch read by the page's own reader, `lib/patch.ts`), fed by R17 per line; the whole repository's tree (the switch "only show changed" off) is not in N4 | The user asked for code in the middle; R17 gives a diff, not a tree |
 | `conversations/Turns.tsx` (bubbles, the status line under a message), the input box | **Replaced** by `chat/`, built new (the old page keeps its own until Z): the right column's conversation, a list of real rows scrolled by shadcn's message scroller (section 7.1), the @ picker in the existing `popover`; the status line draws a delivery's state (section 9) | One mechanism for all conversation |
 | `content/Chips` | **Kept and widened**: a task's chip (its name and title) and an agent's chip, drawn from a reference in a message | Section 3.4 |
-| `work/` (nodes, layout, findings, the gate's form, evidence) | **Changed** into `intents/`: one DAG drawn top to bottom, laid out by `@antv/layout`'s dagre as today; the line on the node; the task's facts head its thread | Decision 101; the user's input on the flow |
+| `work/` (nodes, layout, findings, the gate's form, evidence) | **Changed** into `intents/`: one DAG drawn top to bottom, laid out by `@antv/layout`'s dagre as today; the line on the node. **The present page's panel is carried** into `intents/task/` (its order, words and marks), behind one function that makes the panel's task from the service's answer | Decision 101; the user's input on the flow |
 | `planning/Rail.tsx` | **Changed** into `projects/` (the left column): two levels, the projects, then one project's intents with a way back; "machines" at the bottom; the intents' actions on their rows | No workspace, no unit; the user's input on the third draft |
 | `attention/` (Needs you, the sound) | **Changed** (section 7.2); the sound kept as today (section 18) | New sources |
 | `agents/Agents.tsx`, `agents/Mark.tsx` | **Changed**: the middle's agents view (section 5.3); the mark kept | New states |
@@ -118,8 +119,9 @@ what waits for that agent**, and its rows show that order's facts (place, wait) 
 |---|---|---|
 | A project, an intent: name, number, state, machine, its actions | Its row on the left | The middle's and right's titles name it in one line; the middle's title also says the intent's machine and its state |
 | An intent's goal and delegation note | The top of its flow | — |
-| A task: its facts (name, kind, line, state, agent, dependencies, started with and ran, evidence) | The head of its thread (right) | Its node in the flow; its chip in a message |
-| A task's delivery note, findings, gate, approvals | Their cards in the task's thread (right) | A node's marks; a row of "needs you" |
+| A task: its facts (name, kind, line, state, agent, dependencies, started with and ran), its text, what was added to it, the finding that caused it, its evidence | Its panel (middle, 5.1a) | Its node in the flow; its chip in a message; the head of its thread (its name; **a review's and a gate's still has their facts too**, until their panels hold all of theirs) |
+| The delivery note of an implement or a research task | Its panel's output | Its delivery card in the thread (one line, "see the result") |
+| A review's delivery note and findings, a gate's answer, approvals | Their cards in the task's thread (right) | A node's marks; a row of "needs you"; in the panel, one line that says where they are, and the request an agent waits on, which opens its card |
 | A line: repository, branch, state, merge requests and their results | Its entry in the flow's line key (middle, section 5.1) | Its branch on each of its nodes; the code view's line picker names it |
 | A project's merge requests across its intents | The project's merges (middle) | A line's result in the line key; the request's notice in the channel (one line, a link) |
 | An agent: its line (state, actions), its processes, its output | The agents view of its intent, or the project's manager view (middle) | Its name as a chip wherever it appears; a manager's line on its project's row and level two's head (section 4) and a teamlead's on its intent's row, each with "start again" as its one action |
@@ -138,7 +140,8 @@ id) and names exactly what was looked at. Display numbers are only shown.
 | `/p/<project id>` | A project: middle as last used, right its channel |
 | `/p/<project id>/i/<intent id>` | An intent |
 | `…?view=flow\|code\|agents` | The middle's choice |
-| `…?task=<task id>` | The flow with that task's node picked and its thread open (where a task's chip leads) |
+| `…?task=<task id>` | The flow with that task's node picked, its panel under the graph and its thread open (where a task's chip leads), whatever view this browser kept; the kept view does not change |
+| `…?task=<task id>&right=channel` | The same, with the channel on the right in place of the thread; without a task `right=channel` is left out |
 | `…?agent=<agent id>` | The middle's agents view with that agent's output |
 | `…?thread=<message id>` | The right column on that thread |
 | `…#m-<message id>` | The conversation at that message (needs the anchored read of section 14.1) |
@@ -163,7 +166,7 @@ way wherever it shows it.
 | Object | What agents see and write | What the page draws | A click goes to |
 |---|---|---|---|
 | An intent | Its id | `i14` (its display number, README 5.1) and its title, as a chip; its row on the left; the middle's and right's titles | The intent |
-| A task | Its id; in a message, `<#task:ID>` (chat.md section 2) or the bare id | **`i14#5`** (decision 128): the intent's display number, `#`, the task's number in that intent, counted from 1 (decision 81), and its title, as a chip `i14#5 冲突提示`; its node; its thread's head | The intent's flow, the node picked, its thread open (`?task=`) |
+| A task | Its id; in a message, `<#task:ID>` (chat.md section 2) or the bare id | **`i14#5`** (decision 128): the intent's display number, `#`, the task's number in that intent, counted from 1 (decision 81), and its title, as a chip `i14#5 冲突提示`; its node; its panel; its thread's head | The intent's flow, the node picked, its panel and its thread open (`?task=`) |
 | An agent | Its id; in a message, `<@agent:ID>` or the bare id | Its name, `worker-3`, with its mark, as a chip | The agent's line and output (decision 128) |
 | A line | Its branch | Its branch, `feat/offline-ui` (a line with no repository, its title: as built; decided 2026-12-10: every line names a repository and a branch ([data.md](data.md) `line`; not built yet)); never "line N" | The flow with that line's nodes marked |
 | A commit | Its hash | Its short hash, in mono | The code view at that commit |
@@ -474,14 +477,14 @@ everywhere (section 3.4).
   branch under the title, quiet, cut from the left when long (`…/offline-ui`). A task with
   no line says nothing there (as built; decided 2026-12-10: every task is on a line,
   [data.md](data.md) `task`; not built yet). The agent's mark on a node with an agent; a blind review says
-  "blind". Nothing else: the rest of a task is in its thread's head.
-- **A click on a node** picks it (a 2 px ink ring on its border, section 4) and opens its thread in the right
-  column (decision 128). **A node has no "add to message"**, and neither has a thread's
+  "blind". Nothing else: the rest of a task is in its panel (5.1a).
+- **A click on a node** picks it (a 2 px ink ring on its border, section 4) and opens its panel
+  under the graph (5.1a) and its thread in the right column (decision 128). **A node has no "add to message"**, and neither has a thread's
   head (the user, 2026-12-02: «按你的提议吧»): picking the node already opens its thread, so a
   button beside it would fight with the pick, and it would not say where it adds. To name a
   task in a message the user types "#" and picks it from the completion, or types `i14#9`,
-  which the page recognises (section 3.4, decision 133). The node and the thread stay in step: picking another node moves
-  the thread. A task's chip anywhere does the same, and scrolls the node into view.
+  which the page recognises (section 3.4, decision 133). The node, the panel and the thread stay in step: picking another node moves
+  both. A task's chip anywhere does the same, and scrolls the node into view.
 - The large intent (120 lines, 1,500 tasks): the title line, the line key and the counts
   are drawn first and take a click; the layout runs off the main thread, with a quiet
   placeholder where the graph will be, and React Flow draws only the nodes in view
@@ -518,6 +521,41 @@ everywhere (section 3.4).
   React Flow has its own React root so measuring its nodes cannot flush the channel's
   first display or register a sibling's size observers during the same resize delivery.
   React 19 commits every pending sync, continuous and default update of a root with a store's sync flush. React Flow 12 flushes its store in its node `ResizeObserver`.
+
+### 5.1a A task's panel, under the graph
+
+The picked task whole, in the middle column between the graph and the column's foot. It is
+the present page's panel: the same order, words and marks, on what the new record holds.
+
+- **Its place.** 55 % of the height under the line key until its upper edge is dragged (or
+  moved by the arrow keys), then the height this browser remembers, for every task and
+  intent; never under 200 px, and the graph keeps 120 px. The graph is not made anew when the
+  panel comes or goes, and scrolls so that the picked node is whole in view in what is left
+  of it. In one column (13) the panel is in the graph's place, with "← flow".
+- **Its head** has lines whose places do not come and go with what they say: the agent's mark (or the kind's icon),
+  kind, agent and state, "blind" with what it means, "copy link" and close; the harness and
+  the model it ran, what it was started with when that is another, and since when its agent is
+  idle on it; its name, title, branch, and what it comes after, as chips; and while it is under
+  way, **the request its agent waits on**: "worker-3 asks to run a command · open the card",
+  read from "needs you"'s own read and only for a request **of this task** (an agent is blocked
+  as a whole, and may wait on another task's). The card is in the thread, where it is answered.
+  Only a gate that waits for the user has the violet ground.
+- **Input**: the task's text, folded, with "show more"; for a review the task whose changes
+  it looks at and the commit; what was **added to what it asks**, oldest first, each with who
+  and when, never merged into the text; the finding that caused it, which opens its review.
+- **Output**: the delivery note whole (a long one's message is read for the rest, its
+  beginning shown until then and when that fails, with "try again"); each check run, its command and its
+  result as they were given: the record does not say whether one passed, so neither does the page. A
+  delivered implement task with no check says "No tests run". A review's says that its findings and
+  note are in its thread, a gate's that it is answered there.
+- **Input and output** stand side by side from 560 px of the panel's own width, a review's
+  output twice as wide as its input, else one under the other. One under the other, an
+  addition that comes while the panel is open waits behind "1 new addition", in a place that
+  was there: nothing below it moves (10). A delivery note that comes does move the checks under it.
+- **What it reads**: `GET /api/tasks/{id}`, again on a `work` or an `inputs` notice. Ids in its
+  texts are drawn by that read's names; a blind reviewer's read has none, and no cause, so
+  they stay as written (3.4). A task the reader may not read, or of another intent, says "not
+  here" and nothing of it.
 
 ### 5.2 Code (decision 128)
 
@@ -1064,22 +1102,26 @@ conversation stays the one that was open.
 
 - **A thread replaces the channel** in this column, with "← i14 channel" at the top
   (decision 128): one conversation is visible at a time. Opening: "reply in thread" on a message, a
-  task's node in the flow, a row of "needs you", an address.
+  task's node in the flow, a row of "needs you", an address. Going back from a picked task's
+  thread leaves the task picked and its panel open.
 - **Any message's thread is Slack's** (chat.md section 1), and most threads are not a
   task's: a teamlead @s the user in the intent channel, and the user replies under that
   message. Such a thread has no head: the root message, then the replies, each with its
   state line, then the input box, whose recipient is the channel's owner by default
   (chat.md section 2). The mock's screen 10 draws one.
 - **A task's thread** is the same mechanism: its root is the system message posted when
-  the task was made (chat.md section 1), and only a task's thread has a head. It starts with the task's facts: its name `i14#5`, kind, title, state,
+  the task was made (chat.md section 1), and only a task's thread has a head: the task's name
+  and title in one line, whose facts are in its panel (5.1a). The head of **a review's and a
+  gate's** thread still starts with the facts: its name `i14#5`, kind, title, state,
   its line (its branch), its agent (a chip), its dependencies, what it was started with and what the harness
   reported it ran ("not reported"), its evidence (no word says who reported it). A task the
   caller cannot read, or one of another intent, has a head that says "not here" and nothing
   of it. Then the root (the task made), and the
   replies: the worker's questions, the delivery card, the findings' cards, the gate's card,
-  the approvals' cards. The thread shows the **whole delivery note by default**
-  (the user, 2026-12-13, «a», and perf.md 3.4). A long note reads its own message
-  whole (R14) when drawn, with the same retry as "show all". A blind review's
+  the approvals' cards. **The delivery note is whole by default** (the user, 2026-12-13,
+  «a», and perf.md 3.4): an implement or a research task's in its panel, a review's in the
+  thread. A long note reads its own message whole (R14) when drawn, with the same retry as
+  "show all". A blind review's
   head names the worker made for it.
 - **Messages from workriver to agents** are hidden by default (the user, 2026-12-24).
   The switch in the conversation title remembers one choice in this browser across
@@ -1398,8 +1440,8 @@ through is read when it is seen, as any message to the user (7.1); "mark read" i
 
 | Record | The card |
 |---|---|
-| A task made (a thread's root) | "i14#12 implement: <title>" and "assigned to worker-3" or "not assigned"; the facts are in the thread's head |
-| A task's delivery | "i14#12 delivered by worker-3", the note (whole by default in the thread, 7.1) and, for a review, the commit and the findings' count. |
+| A task made (a thread's root) | "i14#12 implement: <title>" and "assigned to worker-3" or "not assigned"; the facts are in its panel (5.1a) |
+| A task's delivery | "i14#12 delivered by worker-3 · see the result", which opens its panel. A review's: the note (whole by default in the thread, 7.1), the commit and the findings' count |
 | A finding | Its level, text, state, the teamlead's decision |
 | A line's handoff, the team's handoff | The handoff text, its beginning, "show all" |
 | A merge request, its result | One line with a link to the project's merges (section 6.1) |
@@ -1772,7 +1814,7 @@ on the page. The user asks the teamlead in its channel.
 | G then C / G then N | The right column: conversation / needs you (decision 128) |
 | Alt+↑ / Alt+↓ | On the left: the previous / next row; on a picked intent's row: move it |
 | Esc on the left column | Back to the projects (level one) |
-| Esc | Back from a thread; close a popover or a dialog |
+| Esc | Close a popover or a dialog; else, one thing a press: back from a thread, then the task's panel, then the picked line (5.1). Not in a text field |
 | Enter / Shift+Enter | Send / new line |
 | J / K in a list | Next / previous message or node; R opens its thread: **after the cutover** (the user, 2026-12-13, «a»: of six small page parts only a task's delivery note open by default comes before it). The next / previous file of the code shown alone (5.2) |
 
@@ -1786,7 +1828,7 @@ reached by Tab in the harness's order.
 |---|---|
 | ≥ 1280 px | Three columns |
 | 960 to 1280 px | The left column folds to a strip (it opens over the middle); middle and right side by side |
-| < 960 px | One column at a time, and a bar at the bottom with three places: "projects" (the left column with its two levels, machines included), "work" (the middle), "conversation" (the right column). The needs-you number is on "projects", over all projects (the user, 2026-12-02); "conversation" carries none, as the right column's label carries none. The conversation is shown first. A task's node opens its thread in "conversation"; a link in the conversation to an agent opens "work" |
+| < 960 px | One column at a time, and a bar at the bottom with three places: "projects" (the left column with its two levels, machines included), "work" (the middle), "conversation" (the right column). The needs-you number is on "projects", over all projects (the user, 2026-12-02); "conversation" carries none, as the right column's label carries none. The conversation is shown first. A task's node opens its panel in "work", in place of the graph, and its thread in "conversation"; "open the card" in the panel goes there; a link in the conversation to an agent opens "work" |
 
 ## 14. What the page asks of the page service's API
 
@@ -1901,7 +1943,7 @@ in a page carries `attachments`, each `{id, name, mime, size}`, in the order pos
 | 2 Switch to an intent (also the large one) | 200 / 500 ms | Two reads at once: the intent (with its lines and the counts by state) and the last page of its channel. Item 2's "task list" is **the intent's nodes in view** (the manager's reading, section 19, item 3). **At 500 ms the title line, the line key, the counts by state and the nodes in view are drawn and take a click, and the channel's last screen is usable.** The large intent's first layout is item 16's, measured from the data's arrival, with a placeholder until then: the one case where the nodes come later than 500 ms; measure both |
 | 3 Open a channel (the long one) | 200 / 500 ms | The last 50 by the covering index, drawn as real rows. The spike met the blocking tier at 297 ms p95 and missed the aim: instrument the list's mount and bottom alignment first, as it recommends |
 | 4 Open a task thread (the long one) | 200 / 500 ms | As item 3, plus the thread head's one read |
-| 5 Open a task's detail | 200 / 500 ms | A task's detail is its thread's head: one read beside item 4's |
+| 5 Open a task's detail | 200 / 500 ms | A task's detail is its panel (5.1a): one read beside item 4's |
 | 6 Own message shown "not delivered" | 100 / 200 ms | Drawn from the draft at send, replaced by the written row by its draft id |
 | 7 "Not delivered" → "in progress" and on, one machine | 100 / 300 ms | The chat notice (deliveries); the newest page of the open place |
 | 9 Someone's message shown, one machine | 300 ms / 1 s | The same; the list appends without moving the reader |

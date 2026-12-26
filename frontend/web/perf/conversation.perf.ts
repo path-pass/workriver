@@ -245,7 +245,7 @@ test('item 5: a task\'s detail', async ({ page, browserName }) => {
         const t0 = performance.now()
         history.pushState(null, '', path)
         dispatchEvent(new PopStateEvent('popstate'))
-        return (await w.__until(() => !!document.querySelector(`[data-task-head="${id}"]`))) - t0
+        return (await w.__until(() => !!document.querySelector(`[data-task-panel="${id}"]`))) - t0
       },
       { path: `/p/${picked.project}/i/${picked.task.intent}?task=${picked.task.id}`, id: picked.task.id },
     )
@@ -253,7 +253,7 @@ test('item 5: a task\'s detail', async ({ page, browserName }) => {
     await settledPage(page)
     return ms
   })
-  judge(5, "the task's address → its head drawn (its delivery note's card is P6's)", browserName, xs, { note_chars: picked.task.note })
+  judge(5, "the task's address → its panel drawn, with its delivery note", browserName, xs, { note_chars: picked.task.note })
 })
 
 test('item 13: first open, cold and signed in', async ({ browser, browserName }) => {

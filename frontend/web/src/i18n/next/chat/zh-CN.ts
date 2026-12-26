@@ -165,6 +165,7 @@ const zhCN: OneForm<typeof en> = {
     assignedTo: '指派给',
     deliveredBy: '交付者',
     findings_other: '{{count}} 个发现',
+    result: '看结果',
     finding: {
       head: '发现 {{no}}',
       state: { open: '待定', accepted: '已接受', rejected: '已拒绝', deferred: '已推迟' },

@@ -1,4 +1,6 @@
-// A task's thread head (page.md 7.1, 3.2): its name `i14#5`, kind, title, state, its line (its
+// A task's thread head (page.md 7.1, 3.2): its name in one line, a link to its panel, where its
+// facts are. A review's and a gate's thread still holds what they found and how they are
+// answered, and so their facts: its name `i14#5`, kind, title, state, its line (its
 // branch), its agent (a chip), its dependencies (chips), what it was started with and what the
 // harness reported it ran ("not reported"), its evidence. No commit is shown beside a piece of
 // evidence: no record holds one. A blind review's head names the worker made for it.
@@ -20,6 +22,12 @@ export function TaskHead({ intentNo, task, tasks }: { intentNo?: string; task: T
       <dd className="min-w-0">{value}</dd>
     </div>
   )
+  if (task.kind === 'implement' || task.kind === 'research')
+    return (
+      <div className="flex-none border-b border-line px-4 py-2 text-sm" data-task-head={task.id}>
+        <Chip id={task.id} n={{ kind: 'task', name: `${intentNo}#${task.no}`, title: task.title, intent: task.intent, earlier: false }} />
+      </div>
+    )
   return (
     <div className="flex-none border-b border-line px-4 py-3 text-xs" data-task-head={task.id}>
       <div className="mb-2 text-sm">
