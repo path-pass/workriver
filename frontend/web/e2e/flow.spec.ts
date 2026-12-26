@@ -520,7 +520,7 @@ test("with the intent's tasks not read, a narrow page's review says so and reads
 test('the line of the finding that caused a task opens its review with that finding unfolded', async ({ page, d }) => {
   const i = await reviewed(d)
   const t = i.tasks.find(t => (t as Task & { kind: string }).kind === 'implement')!
-  // No seeded task has a cause.
+  // Its cause is this finding, whatever the sample has.
   const { task: review } = await d.api.get<{ task: { findings: { id: string }[] } }>(`/api/tasks/${i.task}`)
   await page.route(`**/api/tasks/${t.id}`, r => rewrite(r, b => {
     b.task.causes = [i.f.id]

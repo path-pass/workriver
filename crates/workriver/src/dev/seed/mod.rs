@@ -384,6 +384,7 @@ fn generate(data: &Path, settings: crate::settings::Settings, p: Profile, seed: 
     g.failed_checks()?;
     g.record_files()?;
     g.additions()?;
+    g.put_off()?;
     crate::store::seed::met(g.page().b, &g.p)?;
     let counted = crate::store::seed::count(g.page().b)?;
     Ok((g.p, g.launches, g.output_rows, counted, g.spent))

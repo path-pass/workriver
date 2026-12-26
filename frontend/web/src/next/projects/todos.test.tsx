@@ -38,6 +38,7 @@ vi.mock('../api/calls', () => ({
     svc.archivedReads++
     return svc.archived
   },
+  putOff: async () => ({ items: [] }),
   liveAgents: async () => [{ id: 'mgr-id', name: 'mgr' } as Agent, { id: 'odd-id', name: 'w \u202Eone' } as Agent],
   closedAgents: async () => [],
   addTodo: svc.post('addTodo'),

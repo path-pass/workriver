@@ -63,6 +63,7 @@ const zh: OneForm<typeof en> = {
     accept: '接受',
     revise: '修改',
     reject: '驳回',
+    defer: '延后',
     reviseNeedsNote: '选“修改”要在备注里写清怎么改。',
     suggested: '（agent 建议这样）',
     lost: '没有收到回应：你的决定可能已记录。如果这条发现没有显示出来，请再决定一次。',

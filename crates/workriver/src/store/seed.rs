@@ -26,6 +26,19 @@ pub const NOT_WITH_FILES: &str = "(record_kind IS NOT NULL OR id NOT IN (SELECT 
 /// What is added to findings (`additions` there) tells the teamlead, beside the messages too.
 pub const NOT_AN_ADDITION: &str = "record_kind IS NOT 'finding_noted'";
 
+/// The message of findings put off that the user picked (`put_off` there), beside the messages too.
+pub const NOT_PICKED: &str = "(record_kind IS NOT 'intent' OR text NOT LIKE 'The user picked %')";
+
+/// A finding picked was done by `task`, delivered already: written here, for a task made by its
+/// teamlead would be one more than the profile's.
+pub fn done_by(b: &Sqlite, finding: &crate::ids::FindingId, task: &crate::ids::TaskId) -> Result<(), workriver_unit::Fault> {
+    b.write(|u| {
+        u.conn().execute("INSERT INTO task_cause (task_id, no, finding_id) VALUES (?1, 1, ?2)", [task.as_str(), finding.as_str()]).map_err(crate::store::fault)?;
+        u.conn().execute("UPDATE finding SET state = 'done' WHERE id = ?1", [finding.as_str()]).map_err(crate::store::fault)?;
+        Ok(())
+    })
+}
+
 /// How many messages the store holds.
 pub fn messages(b: &Sqlite) -> Result<i64, workriver_unit::Fault> {
     b.read(|v| -> Result<i64, workriver_unit::Fault> { v.conn().query_row("SELECT COUNT(*) FROM message", [], |r| r.get(0)).map_err(crate::store::fault) })
@@ -57,7 +70,7 @@ pub fn met(b: &Sqlite, p: &Profile) -> anyhow::Result<()> {
         // profile's tasks.
         ("tasks", "SELECT COUNT(*) FROM task WHERE NOT (kind = 'gate' AND state <> 'waiting')".to_string(), p.tasks),
         ("findings", "SELECT COUNT(*) FROM finding".to_string(), p.findings),
-        ("messages", format!("SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo' AND {NOT_A_RECEIPT} AND {NOT_AN_INPUT} AND {NOT_WITH_FILES} AND {NOT_AN_ADDITION}"), p.messages),
+        ("messages", format!("SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo' AND {NOT_A_RECEIPT} AND {NOT_AN_INPUT} AND {NOT_WITH_FILES} AND {NOT_AN_ADDITION} AND {NOT_PICKED}"), p.messages),
         ("posts with files", format!("SELECT COUNT(*) FROM message WHERE NOT {NOT_WITH_FILES}"), p.file_posts),
         // The agents ever started: a role's row never started (start 0) is not one.
         // The receipts' kind's workers, whose harness cannot be used, are beside the profile's.

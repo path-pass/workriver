@@ -2,7 +2,7 @@
 // taken by the "needs you" view, its sound and its notification (lesson: a shared read is read
 // once). `GET /api/needs` gives everything but the messages whole and the unread
 // messages' first page; the read goes on through `GET /api/unread?after=` to the end (21.2
-// rule 4), one request at a time. It names every kind of what it draws (14.3): gates (`work`),
+// rule 4), one request at a time. It names every kind of what it draws (14.3): gates and findings to decide (`work`),
 // requests and their answers (`inputs`, `deliveries`), unread messages (`chat`), sign-ins
 // (`agents`), machines cut off (`projects`). It is the one view that reads in a hidden tab, and only while the sound or the
 // notification is on (14.3's exception): otherwise neither could tell of a row while the user
@@ -67,6 +67,8 @@ export function goToNeed(r: InboxRow, right?: 'needs') {
     }
     case 'lead':
       return go({ kind: 'intent', project: r.lead.project, intent: r.lead.intent, view: 'agents', right })
+    case 'findings':
+      return go({ kind: 'intent', project: r.findings.project, intent: r.findings.intent, task: r.findings.task, finding: r.findings.finding, right })
     case 'cut_off':
       return go({ kind: 'machines', machine: r.machine.machine, right })
     case 'sign_in':

@@ -110,24 +110,23 @@ it.each([
   else if (!installed) expect(options[0].textContent).toContain('Add remote on server')
 })
 
-// Until a finding that waits for the user is a row of "needs you", nothing would call them to it.
-it("an intent's edit dialog does not ask who decides its findings, whoever it is", async () => {
+it("an intent's edit dialog asks who decides its findings, and sends it", async () => {
   const { IntentAct } = await import('./acts')
-  for (const findings of ['teamlead', 'user'] as const) {
-    const intent = {
-      id: 'i', project: 'p', no: 1, title: 'Draft', goal: 'Goal', state: 'draft' as const, rank: 1, size: null,
-      machine: null, brief: null, lead: { harness: 'remote', model: null }, supersedes: null, split_from: null, close_note: null, findings,
-    }
-    root = createRoot(document.createElement('div'))
-    await act(async () => root.render(<IntentAct act="edit" intent={intent} machines={[]} onClose={() => {}} />))
-    const dialog = document.querySelector('[role="dialog"]')!
-    expect(dialog.querySelectorAll('input, textarea')).toHaveLength(3)
-    expect(dialog.textContent).toContain('Delegation note')
-    expect(dialog.textContent).not.toMatch(/finding|teamlead/i)
-    await act(async () => [...dialog.querySelectorAll('button')].find(b => b.textContent === 'Save')!.click())
-    expect(editIntent).toHaveBeenLastCalledWith('i', { title: 'Draft', goal: 'Goal', size: null, brief: '' })
-    act(() => root.unmount())
+  const intent = {
+    id: 'i', project: 'p', no: 1, title: 'Draft', goal: 'Goal', state: 'draft' as const, rank: 1, size: null,
+    machine: null, brief: null, lead: { harness: 'remote', model: null }, supersedes: null, split_from: null, close_note: null, findings: 'teamlead' as const,
   }
+  root = createRoot(document.createElement('div'))
+  await act(async () => root.render(<IntentAct act="edit" intent={intent} machines={[]} onClose={() => {}} />))
+  const dialog = document.querySelector('[role="dialog"]')!
+  expect(dialog.textContent).toContain('Who decides its findings')
+  const save = () => act(async () => [...dialog.querySelectorAll('button')].find(b => b.textContent === 'Save')!.click())
+  const trigger = [...dialog.querySelectorAll('[role="combobox"]')].find(c => c.textContent === 'The teamlead')!
+  act(() => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+  const you = [...document.querySelectorAll('[role="option"]')].find(o => o.textContent === 'You')!
+  act(() => { you.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  await save()
+  expect(editIntent).toHaveBeenLastCalledWith('i', { title: 'Draft', goal: 'Goal', size: null, brief: '', findings: 'user' })
 })
 
 it('remove_one_harness keeps the saved value visible without offering it in the picker', async () => {

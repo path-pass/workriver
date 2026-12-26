@@ -65,6 +65,7 @@ const en = {
     accept: 'Accept',
     revise: 'Revise',
     reject: 'Reject',
+    defer: 'Defer',
     reviseNeedsNote: 'Revise needs a note saying how it is to be fixed.',
     suggested: '(the agent suggests this)',
     lost: 'No answer came back: your decision may be recorded. If this finding does not show it, decide again.',

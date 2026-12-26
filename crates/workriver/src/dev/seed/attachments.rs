@@ -24,7 +24,7 @@ use super::{BEGIN, Calling, Gen, m, words};
 use crate::agents;
 use crate::files::{self, Owner, Posted};
 use crate::inputs::{self, Post};
-use crate::work;
+use crate::work::{self, FindingState, Kind, TaskState};
 
 /// The largest file, in bytes.
 const MOST: f64 = 50.0 * 1024.0;
@@ -111,6 +111,25 @@ impl Gen {
                 let (name, bytes) = file(&mut r, Shown::Picture, k);
                 let sent = [Posted { name, stored: files::store(&dir, &bytes).map_err(|e| anyhow!("a file into {}: {e}", dir.display()))? }];
                 m("an addition", mx.work().add_note_with(&tl, &on, &words::sentence(&mut r, 14), &sent))?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Findings put off that the user picked, after the additions: in each live intent with two or
+    /// more, the first two are to be done together, and one is, by a task delivered there.
+    pub(super) fn put_off(&mut self) -> anyhow::Result<()> {
+        seeded::kind("put off", || {
+            seeded::set(UNIX_EPOCH + Duration::from_secs(BEGIN) + Duration::from_secs_f64(self.p.days as f64 * 86_400.0 * 0.998));
+            for l in self.live_intents()? {
+                let mx = &self.machines[l.x];
+                let off = mx.b.read(|v| m("findings", work::findings_in(mx.b, v, std::slice::from_ref(&l.intent.id), &[FindingState::Deferred])))?;
+                let [one, two, ..] = &off[..] else { continue };
+                m("done together", mx.work().together(&self.user, &[one.id.clone(), two.id.clone()]))?;
+                let tasks = mx.b.read(|v| m("tasks", work::tasks(mx.b, v, &self.user, &l.intent.id)))?;
+                if let Some(t) = tasks.iter().find(|t| t.task.kind == Kind::Implement && t.task.state == TaskState::Delivered) {
+                    crate::store::seed::done_by(mx.b, &one.id, &t.task.id)?;
+                }
             }
             Ok(())
         })

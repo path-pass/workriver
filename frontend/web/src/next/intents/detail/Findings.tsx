@@ -35,7 +35,7 @@ function Decide({ f, at }: { f: Finding; at?: string }) {
         {(note, onText) => <DraftInput value={note} onChange={e => onText(e.target.value)} placeholder={t('decide.note')} aria-label={t('decide.note')} className="h-7 text-xs md:text-xs" />}
       </DraftText>
       <div role="group" aria-label={t('decide.label', { id: visible(f.name) })} className="flex flex-wrap gap-1.5">
-        {(['accept', 'revise', 'reject'] as const).map(d => {
+        {(['accept', 'revise', 'reject', 'defer'] as const).map(d => {
           const suggested = f.recommendation?.decision === d
           // Revise is fixing it the user's way: the note says how, so it needs one.
           const needsNote = d === 'revise' && !hasNote

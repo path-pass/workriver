@@ -1,7 +1,7 @@
 // A project's to-dos: its roadmap (page.md 6.1, decisions 129 to 135). The open ones in rank
 // order, whole (R21); add at the head, edit in place, order by drag or Alt+↑/↓, archive in the
 // row's "⋯" (it asks nothing: nothing is lost), start on every row (W18, W18a); under the list,
-// folded, the archived ones, newest first, each with "restore". Every write is one POST naming
+// folded, the archived ones, newest first, each with "restore"; last, the findings put off (PutOff.tsx). Every write is one POST naming
 // its to-do; its refusal shows in its row. The list is read again on a `projects` notice.
 import { visible } from '@/content/visible'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
@@ -19,6 +19,7 @@ import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
 import { go } from '../app/route'
 import { useAgents } from '../chat/agents'
 import { Field, SizeField } from './forms'
+import { PutOff } from './PutOff'
 import { useProjectsText } from './text'
 import { addedBy, moveTodo, stepTodo, type Move } from './roadmap'
 
@@ -135,6 +136,7 @@ export function Todos({ project }: { project: string }) {
           />
         )}
         <Archived project={project} count={live.data.archived} />
+        <PutOff project={project} />
       </div>
     </div>
   )

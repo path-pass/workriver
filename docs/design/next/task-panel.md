@@ -419,12 +419,6 @@ therefore needs; `reject`; `defer`. A revised finding leads to work as an accept
 the rules say "accepted" (T5's cause, a merge request's unhandled ones). A teamlead's decision needs
 its reason, as the manager's does now.
 
-**As built (step 9)**: the user decides and changes a decision; whose they are to decide; a task of several
-findings. **Not yet, a step of its own**: findings put off, with `scheduled`, `done` and `dropped`; the row in
-"needs you" for a review whose findings wait for the user; and, with that row, the control in the edit dialog that
-makes an intent's findings the user's: the service has the rule, but nothing would call the user to them. Until then **the page offers the user no "Defer"**:
-what the user put off would be listed nowhere. The teamlead defers as before, and the user may change that.
-
 **The user decides too. PRESENT.** T11 today has the teamlead alone; the user's row beside it:
 
 | | The teamlead (T11) | The user |
@@ -460,6 +454,10 @@ caused is delivered) or **drops** them with a reason. Both are the user's alone 
 where they are of the kinds only the user records. A task dropped leaves its findings `scheduled`: another task may
 answer them, or the user drops them. In the counts of a merge request a scheduled one is still put off, a done one
 accepted, a dropped one rejected; none holds the merge.
+
+Where the group differs from the present backlog: it has findings of reviews alone (the new model has no finding
+without a task), so nothing asks which intent they go to; one that is `scheduled` can be picked too, to be dropped
+(the present page only shows it, and the rule allows it: with no other way for the user it could not be dropped).
 
 **A task answers several findings, of several reviews**, as now: `task_cause` (task, finding) takes the
 place of `task.cause`; `task add --cause FINDING…`. `finding.fix_task` goes: "leads to" is read from it.
@@ -896,7 +894,7 @@ every value of the present enums has one.** Three states and no fourth:
 | Who decided, when, with what note | step 9 | `finding.decided_by`, `decided_at`, `decided_note` |
 | Earlier decisions | step 9 | `finding.decided_before`: the one before, not all («按加列»; section 11) |
 | The tasks it led to, with their states | step 2 |  |
-| Later states: scheduled, done, dropped | step 9's second part |  |
+| Later states: scheduled, done, dropped | step 9 |  |
 
 **What you do**
 
@@ -906,7 +904,7 @@ every value of the present enums has one.** Three states and no fourth:
 | Decide a finding; change the teamlead's decision | step 9 |  |
 | No teamlead running: findings fall to you | step 9 |  |
 | Say, per intent, that you decide its findings | step 9 |  |
-| Deferred findings: have several done together, or drop them with a reason | step 9's second part | in the project's to-dos: «合并成待办吧» (decision 129) |
+| Deferred findings: have several done together, or drop them with a reason | step 9 | in the project's to-dos: «合并成待办吧» (decision 129) |
 | Undo a decision within three seconds | step 9 |  |
 | Mark a task no longer needed, with a reason | step 10 | `task.dropped_by`, `dropped_at`, `dropped_why` |
 | End a unit, with a reason | step 15 |  |

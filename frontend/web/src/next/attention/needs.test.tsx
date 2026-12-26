@@ -255,6 +255,20 @@ describe('the groups and their rows (7.2)', () => {
     expect(shown).toHaveBeenCalledOnce()
   })
 
+  it('a review whose findings are the user’s to decide: how many of each level, how many suggested, and it leads to the first', async () => {
+    const x = { task: 't9', name: 'i14#9', title: 'Read \u202Eit', blind: true, intent: 'i1', project: 'p', open: [1, 0, 2] as [number, number, number], suggested: 2, finding: 'f1', since: '2026-12-26T10:00:00Z' }
+    await draw({ ...none(), findings: [x] })
+    const r = rows('findings')[0]!
+    expect(group('decisions')!.querySelector('h3')!.textContent).toBe('Decisions 1')
+    expect(head(r).textContent).toContain('i14#9 Read')
+    expect(head(r).textContent).not.toContain('\u202E')
+    expect(head(r).textContent).toContain('P1 1 · P3 2')
+    expect(head(r).textContent).toContain('2 with an agent suggestion')
+    expect(r.querySelectorAll('button')).toHaveLength(1)
+    await act(async () => head(r).click())
+    expect(moved).toEqual([{ kind: 'intent', project: 'p', intent: 'i1', task: 't9', finding: 'f1', right: 'needs' }])
+  })
+
   it('an intent whose teamlead does not run: the left column’s word for why, and it leads to its agents', async () => {
     const lead = { intent: 'i14', no: 14, title: 'Limits', project: 'p', shown: { word: 'teamlead_closed' as const, by: { kind: 'user' as const } }, since_ms: 1 }
     await draw({ ...none(), leads: [lead, { ...lead, intent: 'i15', no: 15, shown: { word: 'start_failed', reason: 'no worktree' }, since_ms: 2 }] })

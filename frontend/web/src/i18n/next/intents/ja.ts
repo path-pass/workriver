@@ -63,6 +63,7 @@ const ja: OneForm<typeof en> = {
     accept: '採用',
     revise: '修正',
     reject: '却下',
+    defer: '保留',
     reviseNeedsNote: '「修正」には、どう直すかを書いたメモが必要です。',
     suggested: '（エージェントの提案）',
     lost: '応答がありません：判断は記録された可能性があります。この指摘に反映されていなければ、もう一度判断してください。',

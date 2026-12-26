@@ -53,7 +53,7 @@ test('the groups count what the service holds, in their order', async ({ page, d
   }).toBe('same')
   await expect(async () => {
     const order = await page.locator('[data-group]').evaluateAll(gs => gs.map(g => g.getAttribute('data-group')))
-    expect(order).toEqual(['blocking', 'seats', 'machines', 'messages'].filter(k => order.includes(k)))
+    expect(order).toEqual(['blocking', 'seats', 'machines', 'decisions', 'messages'].filter(k => order.includes(k)))
     // The two that small has.
     expect(order).toEqual(expect.arrayContaining(['blocking', 'messages']))
   }).toPass()
@@ -167,6 +167,24 @@ for (const width of [1440, 900])
     await expect(page.locator('[data-load]').first()).toBeVisible()
     await page.unrouteAll({ behavior: 'ignoreErrors' })
   })
+
+test('a review with findings the user is to decide is one row, which opens it at the first of them', async ({ page, d }) => {
+  // The sample's findings are all decided: the row is as the service writes it, of a review there.
+  const p = await project(d, 'harbor')
+  const f = (await d.api.get<{ items: { intent: string; name: string; finding: { id: string; task: string } }[] }>(`/api/projects/${p.id}/put-off`)).items[0]!
+  await page.route('**/api/needs', r => rewrite(r, b => {
+    b.findings = [{ task: f.finding.task, name: f.name, title: 'Read the change', blind: true, intent: f.intent, project: p.id, open: [1, 0, 2], suggested: 1, finding: f.finding.id, since: '2026-12-01T00:00:00Z' }]
+  }))
+  await open(page, d)
+  const row = rows(page, 'findings')
+  await expect(row).toHaveCount(1)
+  await expect(row).toContainText('P1 1 · P3 2')
+  await expect(page.locator('[data-group="decisions"] h3')).toHaveText('Decisions 1')
+  await row.locator('.irow').click()
+  await expect(page.locator(`[data-task-panel="${f.finding.task}"] [data-finding="${f.finding.id}"]`).getByText('If left alone')).toBeVisible()
+  await expect(rows(page, 'findings')).toBeVisible()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
 
 test("a message's head opens its conversation at it", async ({ page, d }) => {
   const [first] = await unread(d)

@@ -223,16 +223,26 @@ describe('the user decides', () => {
   beforeEach(() => { vi.useFakeTimers(); sent.calls = []; sent.fails = undefined })
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
-  it('an open one: a button for each decision but to defer, the suggested one marked, revise off until there is a note', () => {
+  it('an open one: a button for each decision, the suggested one marked, revise off until there is a note', () => {
     show(review(finding({ recommendation: { decision: 'reject', reason: 'rare' } })))
     open()
     const group = host.querySelector('[role="group"][aria-label="Decide on P2-1"]')!
-    expect([...group.querySelectorAll('button')].map(b => b.textContent)).toEqual(['Accept', 'Revise', 'Reject(the agent suggests this)'])
+    expect([...group.querySelectorAll('button')].map(b => b.textContent)).toEqual(['Accept', 'Revise', 'Reject(the agent suggests this)', 'Defer'])
     expect(button('Revise').disabled).toBe(true)
     expect(document.getElementById(button('Revise').getAttribute('aria-describedby')!)!.textContent).toBe('Revise needs a note saying how it is to be fixed.')
     enter(note()!, 'Use a set')
     expect(button('Revise').disabled).toBe(false)
     expect(host.textContent).not.toContain('Revise needs a note')
+  })
+
+  it('can be put off, with no reason, and by the user it says so', async () => {
+    show(review(finding()))
+    open()
+    click(button('Defer'))
+    await later(HOLD_MS)
+    expect(sent.calls).toEqual([['f1', { decision: 'deferred', note: null }]])
+    show(review(finding({ state: 'deferred', decidedBy: 'user', decidedAt: 'x' })))
+    expect(became().textContent).toBe('Deferred by you')
   })
 
   it('is held three seconds and can be taken back, then sent once with its note', async () => {
