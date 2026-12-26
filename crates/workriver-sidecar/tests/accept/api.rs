@@ -98,6 +98,11 @@ impl Api {
     /// Every page is needed for a judgement. A partial read must never
     /// look like an empty conversation, or like a turn with no tool calls.
     pub fn pages(&self, path: &str, field: &str) -> Result<Vec<Value>, String> {
+        self.pages_by(path, |page| match page.get_mut(field).map(Value::take) { Some(Value::Array(rows)) => Some(rows), _ => None })
+    }
+
+    /// The same, `rows` taking each page's own: what a page carries beside its rows is that page's.
+    pub fn pages_by(&self, path: &str, rows: impl Fn(&mut Value) -> Option<Vec<Value>>) -> Result<Vec<Value>, String> {
         let mut next = path.to_owned();
         let mut pages = Vec::new();
         loop {
@@ -105,7 +110,7 @@ impl Api {
             if !page["stopped"].is_null() || page["file_changed"] == true {
                 return Err("INVALID incomplete output".into());
             }
-            let Some(Value::Array(records)) = page.get_mut(field).map(Value::take) else { return Err("INVALID missing page".into()) };
+            let Some(records) = rows(&mut page) else { return Err("INVALID missing page".into()) };
             pages.push(records);
             match &page["older"] {
                 Value::Null => break,

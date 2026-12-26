@@ -16,6 +16,7 @@ import { useLive } from '../api/useLive'
 import { AgentsView } from '../agents/View'
 import { CodeView } from '../code/View'
 import { Flow } from '../intents/Flow'
+import { useEnded } from '../intents/detail/ended'
 import { AddProject, IntentAct } from '../projects/acts'
 import { Machines } from '../machines/Machines'
 import { useCutOff } from '../machines/text'
@@ -151,6 +152,9 @@ function IntentMiddle({ address }: { address: Extract<Address, { kind: 'intent' 
     const present = parts.intent.state === 'abandoned' && parts.intent.project === address.project ? await presentAttempt(parts.intent, life) : undefined
     return { parts, machines: m.items, present }
   })
+  // In every view of it: the flow's own read knows its tasks too.
+  const of = live.data?.parts
+  useEnded(address.intent, of && { intent: of.intent.state, team: of.team?.state })
   const [delegating, setDelegating] = useState(false)
   const cutOff = useCutOff()
   const view = intentView(address)

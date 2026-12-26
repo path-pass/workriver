@@ -74,7 +74,7 @@ export function Add({ on, id, late, onAdded }: { on: 'task' | 'finding'; id: str
 }
 
 /** Marks a task no longer needed: the reason, which it needs, then the seconds to take it back. `late`: why it cannot be; `said`: what became of the task, in this place. */
-export function DropTask({ task, late, said }: { task: string; late?: Late; said?: ReactNode }) {
+export function DropTask({ task, intent, late, said }: { task: string; intent: string; late?: Late; said?: ReactNode }) {
   const { t } = useIntentText()
   const { notes, made, drop, undo } = useContext(DecisionsContext)!
   const read = () => notes.get(task) ?? ''
@@ -82,9 +82,6 @@ export function DropTask({ task, late, said }: { task: string; late?: Late; said
   const [open, setOpen] = useState(notes.has(task))
   const hasReason = !!written(read())
   const m = made[task]
-  // Not sent once it is too late: the reason is there again.
-  const back = late !== undefined && m?.step === 'pending'
-  useEffect(() => { if (back) { undo(task); setOpen(true) } }, [back, undo, task])
   const failed = m?.step === 'failed' && (refused(m.error) ? <RefusalLine error={m.error} /> : <p role="alert" className="text-xs">{t('task.dropLost')}</p>)
   // As high as the button it comes in place of: what is written over it stays where it is.
   const status = said && <div className="flex h-6 min-w-0 flex-1 items-center px-1" role="status">{said}</div>
@@ -93,14 +90,14 @@ export function DropTask({ task, late, said }: { task: string; late?: Late; said
       <div className="ml-auto flex flex-wrap items-center gap-x-1.5 text-xs" aria-live="polite" data-drop={m.step}>
         <span>{t('task.dropping')} ·</span>
         <span className="font-semibold">{t(`deliver.${m.step}`)}</span>
-        {m.step === 'pending' && <Button type="button" variant="ghost" size="xs" className="rounded-sm" onClick={() => { undo(task); setOpen(true) }}>{t('deliver.undo')}</Button>}
+        {m.step === 'pending' && <Button type="button" variant="ghost" size="xs" className="rounded-sm" onClick={() => undo(task)}>{t('deliver.undo')}</Button>}
       </div>
     )
   if (late && (m?.step === 'recorded' || (!open && !failed))) return status || <div className="h-6 flex-1" />
   if (!open && !failed) return <Button type="button" variant="ghost" size="xs" className="ml-auto rounded-sm" onClick={() => setOpen(true)} data-drop=""><Icon name="dropped" className="size-3" />{t('task.drop')}</Button>
   const close = () => { notes.delete(task); undo(task); setOpen(false) }
   return (
-    <form className="ml-auto flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2" onSubmit={e => { e.preventDefault(); if (!late && written(read())) drop(task) }} data-drop="">
+    <form className="ml-auto flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2" onSubmit={e => { e.preventDefault(); if (!late && written(read())) drop(task, intent) }} data-drop="">
       <DraftText read={read} save={reason => { if (late) return; notes.set(task, reason); if (!!written(reason) !== hasReason) refresh(n => n + 1) }}>
         {(reason, onText) => <DraftInput autoFocus={!reason} readOnly={late !== undefined} aria-label={t('task.dropReason')} placeholder={t('task.dropReasonHint')} value={reason} onChange={e => onText(e.target.value)} className="h-7 min-w-48 flex-1 text-xs md:text-xs" />}
       </DraftText>

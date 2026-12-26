@@ -33,6 +33,7 @@ import { Handoff } from './Handoff'
 import { kindIcon, kindName, kindShort } from './kinds'
 import { LineKey } from './LineKey'
 import { drawingOf, type EdgeCache, type FlowNode, type NodeCache } from './nodes'
+import { useEnded } from './detail/ended'
 import { TaskPanel } from './detail/Panel'
 import { useIntentText } from './text'
 import './flow.css'
@@ -96,6 +97,7 @@ function Goal({ goal, note }: { goal: string; note: string | null }) {
 function Tasks({ address, intentNo, intent, team, lines, pickedLine }: { address: IntentAddress; intentNo: number; intent: IntentOne['intent']; team: TeamState | undefined; lines: NonNullable<IntentOne['lines']>; pickedLine: string | null }) {
   const tasks = useLive(`flow:${address.intent}`, ['work'], () => calls.tasks(address.intent))
   const agents = useLive(`flow-agents:${address.intent}`, ['agents'], () => calls.liveAgents(address.project, address.intent))
+  useEnded(address.intent, { intent: intent.state, team }, tasks.data)
   const first = useRef(true)
   useEffect(() => {
     if (tasks.data && first.current) {

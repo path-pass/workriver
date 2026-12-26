@@ -3501,6 +3501,31 @@ fn an_approval_is_read_by_its_rows_answered_by_the_user_and_its_answer_reaches_t
     assert!(kinds.contains("inputs") && kinds.contains("deliveries"), "{kinds:?}");
 }
 
+/// What the acceptance rounds of the sidecar read an approval's end by, over a real answer: the
+/// page of a channel carries the approval beside its messages, and the reader finds it there.
+#[test]
+fn the_acceptance_reader_finds_an_approval_in_a_page_as_it_is_served() {
+    #[allow(dead_code)]
+    #[path = "../../workriver-sidecar/tests/accept/path_verdict.rs"]
+    mod reader;
+    let (fx, s, user) = serve_fx(Fx::with(|w, _, worker| w.n.ask(&worker.0.id, 1)));
+    let (id, card) = the_request(&fx);
+    let place: String = store(&fx).query_row("SELECT intent_id FROM message WHERE id = ?1", [&card], |r| r.get(0)).unwrap();
+    let got = ok(post(s.port, &format!("/api/approvals/{id}/answer"), &user, &json!({"option": "accept"})));
+    let answer = got["answer"].as_str().unwrap().to_string();
+    let read = |receipt: &str| {
+        let mut page = ok(get(s.port, &format!("/api/chat?place=intent:{place}&limit=200"), &user));
+        reader::approval_receipts(&reader::messages_of(&mut page).unwrap(), &[(id.clone(), receipt.to_string())].into())
+    };
+    assert_eq!(read(&answer).unwrap_err(), "INVALID approval answer or delivery", "not delivered yet");
+    // No sidecar runs here to say that it took effect: the rows say it.
+    let raw = store(&fx);
+    assert_eq!(raw.execute("UPDATE delivery SET state = 'effect' WHERE thing_id = ?1", [&answer]).unwrap(), 1);
+    assert_eq!(raw.execute("UPDATE approval SET state = 'settled', settled_how = 'answered' WHERE id = ?1", [&id]).unwrap(), 1);
+    assert_eq!(read(&answer), Ok(()));
+    assert!(read("another").is_err());
+}
+
 /// Each answer of a request says section 9's words (page.md 8.3: "every answer written is
 /// listed, oldest first, each with its state line"), by the one function a message's delivery
 /// has; it is R24's part, the user's alone: absent, not empty, for whoever else reads the
@@ -4538,6 +4563,30 @@ fn a_page_carries_reads_and_holds_each_record_once() {
     assert_eq!(got.reads, 1);
     assert_eq!(keys(&got.wire["records"]["findings"][f[0].as_str()]), set(&["id", "task", "name", "state"]));
     assert_eq!(keys(&got.wire["records"]["tasks"][task.as_str()]), set(&[&always[..], &["counted"]].concat()));
+
+    // Many findings of one review, each with a card of its own: the review is read once for them
+    // and for its own card, also where no card shows it, and then it is no part of the answer.
+    let (second, sc) = w.worker(&team, &model("codex", None));
+    let review = w.work().add_task(&team.tl, &team.intent, &NewTask { text: "asked ".repeat(LONG / 6), ..new_task(Kind::Review, "read it again") }).unwrap();
+    let _ = w.work().assign(&team.tl, &review, &second.id).unwrap();
+    w.work().start_task(&sc, &review).unwrap();
+    let found = (0..25).map(|k| finding(Level::P2, &format!("{k}"))).collect();
+    let made = w.work().deliver(&sc, &review, &Delivery { note: "seen".into(), findings: found, reviewed_sha: Some(sha("a1")) }).unwrap();
+    let root = w.n.b.read(|v| views::task(w.n.b, v, w.n.others, &w.user, &review)).unwrap().detail.task.thread_root;
+    let thread = workriver_chat::Place::thread(workriver_chat::Channel::Intent(team.intent.clone()), root);
+    let got = page(&thread, 1, "FROM task WHERE id = ?1");
+    assert_eq!((got.kinds.iter().filter(|k| *k == "finding").count(), got.wire["records"]["findings"].as_object().unwrap().len()), (25, 25), "{:?}", got.kinds);
+    assert_eq!((got.reads, got.wire["records"]["tasks"].as_object().unwrap().len()), (1, 1));
+    assert!(got.held < 25 * 1024, "{} bytes held", got.held);
+    let alone = |caller: &Calling| w.n.b.read(|v| {
+        let scope = workriver::access::chat::scope(&caller.principal(v)?)?;
+        let cards: Vec<_> = w.n.chat.read(v, &scope, thread.clone(), None, 100).unwrap().messages.into_iter().filter(|m| m.record.as_ref().is_some_and(|r| r.kind == "finding")).collect();
+        let mut got = None;
+        let reads = node::statements_holding(v, "FROM task WHERE id = ?1", || got = Some(views::messages(w.n.b, v, caller, cards)));
+        Ok::<_, workriver::access::Error>((reads, got.unwrap()?.records))
+    }).unwrap();
+    let (reads, records) = alone(&w.user);
+    assert_eq!((reads, records.tasks.len(), records.findings.values().flatten().count()), (1, 0, made.len()));
 
     // A to-do started, its message named over and over, as `messages?ids=` may.
     let todo = projects::add_todo(w.n.b, &w.user, &w.project, &projects::NewTodo { title: "later".into(), text: "later ".repeat(LONG / 6), ..Default::default() }).unwrap();

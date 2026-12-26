@@ -2663,8 +2663,22 @@ pub fn show_finding<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, 
     let p = c.principal(view)?;
     let f = found("finding", id, b.finding(O, view, id)?)?;
     let t = readable(b, view, &p, &f.task)?;
-    if p.blind().is_some() && !findings_seen(&p, &t) {
-        return found("finding", id, None);
+    seen_with(&p, f, &t)
+}
+
+/// [`show_finding`] of many findings: `task` gives the task each is of, as [`task_card`] gave it
+/// to this caller in this view, so that one is read once for all of its findings; none: refused,
+/// and so is the finding.
+pub fn finding_card<'t, B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &FindingId, task: impl FnOnce(&TaskId) -> Result<Option<&'t Task>, Error>) -> Result<Option<Finding>, Error> {
+    let f = found("finding", id, b.finding(O, view, id)?)?;
+    let Some(t) = task(&f.task)? else { return Ok(None) };
+    seen_with(&c.principal(view)?, f, t).map(Some)
+}
+
+/// `f`, for a reader of its task `t`: a blind one has only the findings it may see.
+fn seen_with(p: &Principal<'_>, f: Finding, t: &Task) -> Result<Finding, Error> {
+    if p.blind().is_some() && !findings_seen(p, t) {
+        return found("finding", &f.id, None);
     }
     Ok(f)
 }

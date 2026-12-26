@@ -461,6 +461,43 @@ test(`${end} elsewhere at ${width} px${both ? ', an addition open too' : ''}: th
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
+test('an answer and a drop in their seconds, their panels closed, are not sent once the intent is seen abandoned; the words are there', async ({ page, d }) => {
+  const i = await busiest(d)
+  const [t, g] = i.tasks.filter(t => (t as Task & { kind: string }).kind !== 'review') as [Task, Task]
+  let abandoned = false
+  await page.route(`**/api/tasks/${t.id}`, r => rewrite(r, b => { b.task.state = 'doing' }))
+  await page.route(`**/api/tasks/${g.id}`, r => rewrite(r, b => { Object.assign(b.task, { kind: 'gate', subkind: 'test', state: 'waiting', answers: [] }) }))
+  await page.route(`**/api/intents/${i.id}/tasks`, r => rewrite(r, b => { for (const x of b.items) if (x.id === t.id) x.state = 'doing'; else if (x.id === g.id) Object.assign(x, { kind: 'gate', subkind: 'test', state: 'waiting' }) }))
+  await page.route(`**/api/intents/${i.id}`, r => rewrite(r, b => { if (abandoned) b.intent.state = 'abandoned' }))
+  const posts: string[] = []
+  page.on('request', r => { if (r.method() === 'POST' && /\/(drop|answer)$/.test(r.url())) posts.push(r.url()) })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFlow(page, d, i.project, i.id, `&task=${g.id}`)
+  await page.clock.install()
+  await panel(page, g.id).getByRole('textbox').fill('Saw it')
+  await panel(page, g.id).getByRole('button', { name: 'Submit' }).click()
+  await node(page, t.id).click()
+  await panel(page, t.id).getByRole('button', { name: 'No longer needed…' }).click()
+  await panel(page, t.id).getByRole('textbox').fill('nobody asks for it')
+  await panel(page, t.id).getByRole('button', { name: 'Mark no longer needed' }).click()
+  await panel(page, t.id).locator('[data-close]').click()
+  await expect(page.locator('[data-task-panel]')).toHaveCount(0)
+  abandoned = true
+  const read = page.waitForResponse(r => r.url().endsWith(`/api/intents/${i.id}`))
+  expect((await d.api.post(`/api/intents/${i.id}/edit`, { goal: `A goal changed, ${Math.random()}.` })).status).toBe(200)
+  await read
+  await expect(page.locator('[data-goal]')).toContainText('A goal changed')
+  await page.clock.runFor(10_000)
+  await node(page, g.id).click()
+  await expect(panel(page, g.id).locator('[data-late="intent"]')).toBeVisible()
+  await expect(panel(page, g.id).getByRole('textbox')).toHaveValue('Saw it')
+  await node(page, t.id).click()
+  await expect(panel(page, t.id).getByRole('textbox')).toHaveValue('nobody asks for it')
+  // once: what the page sent, after its seconds were over.
+  expect(posts).toEqual([])
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
 for (const [width, height] of [[420, 640], [1100, 480]] as const)
 test(`under a long goal at ${width} by ${height} px the column scrolls: the panel has its room, and its output, its foot and the way back are in reach`, async ({ page, d }) => {
   const i = await busiest(d)

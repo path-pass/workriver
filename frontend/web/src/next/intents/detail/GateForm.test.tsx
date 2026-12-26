@@ -121,16 +121,6 @@ describe('an unsent gate draft', () => {
     expect([form(), el.textContent!.includes('The intent has ended')]).toEqual([null, true])
   })
 
-  it('one not sent yet when its intent is abandoned is not sent, and is there again', async () => {
-    await open()
-    typeText('Saw it')
-    await click(W.gate.submit)
-    await over()
-    await pass(HOLD_MS + 50)
-    expect(posts()).toEqual([])
-    expect([note(), el.querySelector('textarea')!.readOnly]).toEqual(['Saw it', true])
-  })
-
   it('starts at "Done", and keeps typing local and sends the latest text', async () => {
     const reads = vi.fn()
     const watched = { ...gate, get id() { reads(); return gate.id } }

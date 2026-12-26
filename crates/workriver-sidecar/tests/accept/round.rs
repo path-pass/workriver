@@ -167,8 +167,8 @@ impl Driver<'_> {
 
     fn messages(&self, place: &str) -> Result<Vec<Value>, String> {
         let path = format!("/api/chat?place={place}&limit=200");
-        crate::api::with_threads(self.api.pages(&path, "messages")?, |id| {
-            self.api.pages(&format!("{path}&root={id}"), "messages")
+        crate::api::with_threads(self.api.pages_by(&path, crate::path_verdict::messages_of)?, |id| {
+            self.api.pages_by(&format!("{path}&root={id}"), crate::path_verdict::messages_of)
         })
     }
 }
