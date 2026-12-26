@@ -520,19 +520,42 @@ of what it changes and never the whole suite; nobody runs the suite on a develop
 | `product` | The isolated release, and the product-path case on it |
 | `pages` | The Playwright specs on Chromium and WebKit, in shards, each a share of the tests (`fullyParallel`) |
 | `macos` | On macOS, on one machine: `cargo test`, the isolated release and the product-path case, then the Playwright specs on WebKit; on `next` on Chromium too. The specs run also when a Rust test failed |
+| `macos-again` | The steps of `macos`, on a machine asked for once more; only when GitHub gave `macos` none (below). `no-machine`, a short job on Linux, finds that out |
 | `result` | The page tests' reports of all shards and systems merged (it fails when one is missing), and one answer for the jobs that were to run: on a draft, those of Linux |
-| `whole-suite` | **The one check to read before a merge.** Green only when every job above ran and passed, on both systems. It fails on a draft, a fork and a cancelled run, and when any job was skipped |
+| `whole-suite` | **The one check to read before a merge.** Green only when every job above ran and passed, on both systems; of `macos` and `macos-again`, the one that got a machine. It fails on a draft, a fork and a cancelled run, and when any other job was skipped |
 
 The macOS half is there because the product is used on a Mac: a caller's process, the process
 tests and WebKit are the system's own. It is one job because GitHub does not always have a
-machine to give: a job that gets none in 15 minutes is cancelled, and `whole-suite` is then red
-with nothing wrong in the change. An account has 5 macOS jobs at once in all its repositories; a
-draft pull request takes none. **Open a pull request as a draft, and mark it ready when the work
-is done**: a push to a ready one takes a macOS job each time.
+machine to give: a job that gets none in 15 minutes is ended. An account has 5 macOS jobs at once
+in all its repositories; a draft pull request takes none. **Open a pull request as a draft, and
+mark it ready when the work is done**: a push to a ready one takes a macOS job each time.
 A pull request from a fork runs nothing: whoever takes it reads it first and pushes it to a branch
 here. A pull request whose base is changed to `next` gets a run; an edit of its title or text
 gets none (it leaves skipped jobs and a check `text-edited`, and `whole-suite` as it was). The
 perf suite (`perf/perf.config.ts`) is not in CI.
+
+**A machine is asked for once more; no test is run again.** The first step of `macos` writes the
+output `began`. What follows is decided by it, not by the word GitHub has for the result:
+
+| `needs.macos.result` | `began` | What it was | What follows |
+|---|---|---|---|
+| `success` | there | It passed | `macos-again` is skipped |
+| `failure` | there or not | A step failed, or the machine was lost | Red; `macos-again` is skipped |
+| `skipped` | not there | A draft, a fork, an edit of the text | `macos-again` is skipped |
+| any other (`cancelled`, `abandoned`) | there | It began and was stopped, by its limit for one | Red; `macos-again` is skipped |
+| any other | not there | No machine, or a job that was killed before it handed `began` on | `no-machine` reads GitHub's record of the job. No runner and no step: `macos-again` runs. Else, or when the record cannot be read: red, and `macos-again` is skipped |
+
+A job that got no machine has had the result `abandoned`, which GitHub does not document, and no
+outputs. The record is read because a missing `began` is no proof: a job's outputs are evaluated
+"on the runner at the end of each job"
+([GitHub](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idoutputs)),
+and a job that is stopped and has not finished five minutes later is killed
+([GitHub](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-cancellation)).
+
+When neither got a machine the run is red, and the first line of `result`'s summary, and an error on
+the run's page, say so: `no macOS machine was given, no test failed` (or, when a Linux job did not
+pass, that no macOS test ran). In the list of jobs `macos` stays cancelled also when `macos-again`
+passed: read `whole-suite`.
 
 **Merge only when green.** Nothing on GitHub enforces it yet: before a merge the manager reads
 `whole-suite` of the last run of the pull request's last commit. For GitHub to hold it, the
@@ -576,7 +599,7 @@ in its summary and in a warning, and its trace is in the report. The manager rec
 something to cure. What fails twice fails the run, and a run is not started again to turn it
 green. The Rust tests are not run again. The product path is run once more in the same way, but
 `result` does not have its report: **look for the word "flaky" in the summaries of `product` and
-`macos`**, on a green run too.
+`macos` (or `macos-again`)**, on a green run too.
 
 After the page and development build, `bash crates/workriver/tests/product.sh`
 checks the development symbols as a control, checks the product's dependency tree
@@ -612,4 +635,4 @@ Reading a run with `gh`:
 - The page tests' report, with the traces of what was run again and the failed tests'
   attachments: `gh run download <id> -n pages-report -D <dir>`, then
   `pnpm exec playwright show-report <dir>`. The other jobs' whole output:
-  `-n rust-output`, `macos-output`, `product-output`.
+  `-n rust-output`, `macos-output` (or `macos-again-output`), `product-output`.
