@@ -116,11 +116,14 @@ it('every card is the record, with "copy id" of its record', async () => {
 })
 
 describe("a task's events", () => {
-  it('made: its name, kind and title, and to whom it is assigned', async () => {
+  it('made: its name, kind and title, to whom it is assigned, and the way to its panel', async () => {
     await draw(of(f.threads.done, 'task'))
     expect(text()).toContain('i1#1')
     expect(text()).toContain('implement: a task')
     expect(text()).toContain('assigned to worker-3')
+    const m = of(f.threads.done, 'task')
+    await click('see it')
+    expect(moved.pop()).toMatchObject({ project: m.project, task: { id: m.record!.id, intent: m.place.channel.id } })
     await draw(of(f.threads.gate, 'task'))
     expect(text()).toContain('not assigned')
   })

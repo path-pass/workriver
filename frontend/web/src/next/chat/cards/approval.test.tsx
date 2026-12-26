@@ -620,6 +620,7 @@ describe('an approval (8.3)', () => {
   it('settled: one line, by how', async () => {
     await draw(f.asks.file.settled)
     expect(card().querySelector('[data-settled="answered"]')!.textContent).toBe('answered: decline')
+    expect(card().querySelector('[data-asked]')!.textContent, 'who asked what stays on it').toContain(`asks to change a file${approvalOf(f.asks.file.settled).summary}`)
     expect(card().querySelector('[data-options]')).toBeNull()
     const a = approvalOf(cardOf('tool'))
     await draw(withApproval(cardOf('tool'), { ...a, state: 'settled', settled_how: 'withdrawn' }))

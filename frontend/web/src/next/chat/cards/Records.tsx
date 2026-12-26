@@ -153,6 +153,7 @@ function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | '
             {t(`head.kinds.${task.kind}`)}: <span className="text-ink">{title}</span>
           </span>
           <span>· {task.agent === null ? t('card.notAssigned') : <>{t('card.assignedTo')} <AgentName id={task.agent} /></>}</span>
+          <Link to={open}>{t('card.gate.see')}</Link>
         </Head>
       )
     case 'assigned':

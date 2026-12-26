@@ -435,7 +435,8 @@ The user's input of 2026-12-02: lines may exist inside; on the page an intent's 
 everywhere (section 3.4).
 
 - **At the top**: the intent's goal and its delegation note, folded to two lines with
-  "more" (their one place).
+  "more" (their one place). Under them, once the team has finished, its handoff, cut, with "Show
+  more": its message is to the manager and so folded in the conversation (7.1).
 - **The line key**, under the goal (the user, 2026-12-02, after asking «unit过多颜色不够怎么办»:
   «行»). One entry per line, in the order the lines were made: its branch
   (`feat/offline-ui`; a line with no repository, its title: as built; decided 2026-12-10: every line names a repository and a branch ([data.md](data.md) `line`; not built yet)), its repository, its state
@@ -456,6 +457,8 @@ everywhere (section 3.4).
     across visits and for every intent) until the user opens it. A picked line stays
     picked while the key is folded, and the folded key says so: "▸ 8 条线 · 只看
     feat/pdf-fonts".
+  - **A picked line that is closed** has its handoff in a strip under the key, cut, with "Show
+    more"; it is read when the line is picked.
 - **A spike** (decision 131): a line whose branch is `spike/…`. Its entry says so in words,
   "实验 · 不合并", in place of merge results; it never has a merge request and never appears
   in the project's merges. When it is closed its entry shows the start of its handoff
@@ -1508,10 +1511,10 @@ through is read when it is seen, as any message to the user (7.1); "mark read" i
 
 | Record | The card |
 |---|---|
-| A task made (a thread's root) | "i14#12 implement: <title>" and "assigned to worker-3" or "not assigned"; the facts are in its panel (5.1a) |
+| A task made (a thread's root) | "i14#12 implement: <title>", "assigned to worker-3" or "not assigned", and "see it", which opens its panel, where the facts are (5.1a) |
 | A task's delivery | "i14#12 delivered by worker-3 · see the result", which opens its panel; the thread it is pressed in, when it is the task's, stays as it is. A review's says the commit and its findings' count, by level, too |
 | A finding | "P2-1 · accepted · see the finding", which opens it in its review's panel; its text and the decision's note are there |
-| A line's handoff, the team's handoff | The handoff text, its beginning, "show all" |
+| A line's handoff, the team's handoff | The handoff text, its beginning, "show all". It is to the manager, so folded; its text is in the flow too (5.1) |
 | A merge request, its result | One line with a link to the project's merges (section 6.1) |
 | An agent stopped, closed, restarted, waiting for quota | One line; a link to the agent |
 | A reminder | One line, to whom |
@@ -1609,14 +1612,16 @@ One that waits already says so and is still answerable.
   before the answer changes nothing; the manager, 2026-12-10, from the review of P6). One
   sent anyway is "not delivered: the request has ended" when the request
   ended with the first (delivery.md section 8). At `effect`: "answered: <the option>", and
-  the card folds to one line. **The card says what the user chose and that the harness
+  the card folds to two short lines: who asked what (the agent, the command cut to one line), and
+  that. While an answer waits or is in progress the head no longer says "waiting for you": nothing
+  is left for the user to do. **The card says what the user chose and that the harness
   then closed the request, and nothing of what came of it** (the user's decision of 2026-12-06 on answers;
   sidecar.md 5.5): what the harness did is in the agent's output, next to the card. An
   error reply to the answer: "did not take effect: the harness refused it", the general sentence of that
   reason (section 9). An answer that ended without
   effect while the request is still pending: the buttons come back.
 - **Settled without the user** ("the harness withdrew the request", "the agent restarted
-  and the request ended with it"): one line, folded. The card is open or closed by
+  and the request ended with it"): folded the same way. The card is open or closed by
   its request's own state, never by an answer's (inputs.md 2.3).
 
 ### 8.4 A model's question (W27, kind `question`)

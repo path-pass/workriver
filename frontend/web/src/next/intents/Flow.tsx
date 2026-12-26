@@ -1,5 +1,5 @@
 // An intent's flow (page.md 5.1, 21.4's P3): at the top its goal and delegation note, folded
-// to two lines; under them the line key; then one DAG of every task, top to bottom, laid out in
+// to two lines, and a finished team's handoff; under them the line key; then one DAG of every task, top to bottom, laid out in
 // a worker with a quiet placeholder until it comes. A click on a node picks it and sets the
 // address's `task` (3.3); an address that names a task picks its node and scrolls it into view.
 // The task's panel is under the graph (detail/, 5.1a), its thread in the right column.
@@ -27,6 +27,7 @@ import { go } from '../app/route'
 import { branchTail, H, shapeOf, taskName, W, type Positions } from './graph'
 import { LAYOUT_BOUND_MS, LayoutTimedOut, useLaidOut, type LayoutState } from './laid'
 import { useEscape } from '../lib/escape'
+import { Handoff } from './Handoff'
 import { LineKey } from './LineKey'
 import { drawingOf, type EdgeCache, type FlowNode, type NodeCache } from './nodes'
 import { TaskPanel } from './detail/Panel'
@@ -43,6 +44,7 @@ export function Flow({ address, parts }: { address: IntentAddress; parts: Intent
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-flow="">
       <Goal goal={parts.intent.goal} note={parts.intent.brief} />
+      {parts.team?.handoff && <Handoff key={parts.team.handoff} project={address.project} message={parts.team.handoff} of="team" />}
       <LineKey project={address.project} lines={lines} requests={parts.merge_requests ?? []} picked={pickedLine} pick={l => setPickedLine(p => (p === l ? null : l))} />
       <Tasks address={address} intentNo={parts.intent.no} lines={lines} pickedLine={pickedLine} />
     </div>
