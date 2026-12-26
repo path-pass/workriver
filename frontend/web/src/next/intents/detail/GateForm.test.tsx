@@ -26,7 +26,7 @@ vi.mock('../../api/calls', () => ({ taskWhole: () => { svc.reads++; return svc.r
 vi.mock('../../app/route', () => ({ go: () => {}, goToTask: () => {} }))
 const posts = () => svc.sent as Sent[]
 
-const gateOf = (o: Partial<Task> = {}, answers: Answer[] = []): Task => ({ id: 'g1', kind: 'gate', state: 'waiting', name: 'i14#8', title: 'Try it', agent: null, after: [], input: { text: 'Open it', causes: [], notes: [] }, output: { evidence: [], answers }, ...o })
+const gateOf = (o: Partial<Task> = {}, answers: Answer[] = []): Task => ({ id: 'g1', kind: 'gate', its: { kind: 'gate', subkind: 'test' }, state: 'waiting', name: 'i14#8', title: 'Try it', agent: null, after: [], input: { text: 'Open it', causes: [], notes: [] }, output: { evidence: [], answers }, ...o })
 const gate = gateOf()
 const unit: Unit = { id: 'i1', project: 'p', tasks: [gate], read: true }
 const accepted = (id = 'a1') => ({ answer: { id, progress: 'confirmed' }, task: {} })

@@ -77,6 +77,9 @@ export type NodeFacts = {
   name: string
   title: string
   kind: TaskRow['kind']
+  subkind?: string
+  /** Delivered work with no check run. */
+  untested: boolean
   look: Look
   branch: string | null
   agent: { name: string; working: boolean } | null

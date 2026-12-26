@@ -107,6 +107,19 @@ function draw(fake: Layouter, tasks: TaskRow[], pickedLine: string | null = null
 
 const three = () => [task(1), task(2, { after: ['t1'] }), task(3, { after: ['t1'], line: 'l2' })]
 
+describe('a node says its kind (page.md 5.1)', () => {
+  it('by the word of its own kind, and whether finished work has no check', async () => {
+    const fake = new Fake()
+    draw(fake, [task(1, { kind: 'review', subkind: 'security-review' }), task(2, { kind: 'design' }), task(3, { state: 'delivered', untested: true })])
+    await fake.answer()
+    expect(drawn.map(n => [n.data.kind, n.data.subkind, n.data.untested])).toEqual([['review', 'security-review', false], ['design', undefined, false], ['implement', undefined, true]])
+    const before = drawn
+    // A check run since: that node alone is drawn again.
+    draw(fake, [task(1, { kind: 'review', subkind: 'security-review' }), task(2, { kind: 'design' }), task(3, { state: 'delivered' })])
+    expect([drawn[1] === before[1], drawn[2] === before[2], drawn[2]!.data.untested]).toEqual([true, false, false])
+  })
+})
+
 describe("the flow's layout (page.md 5.1)", () => {
   it('a_state_change_lays_nothing_out_again', async () => {
     const fake = new Fake()

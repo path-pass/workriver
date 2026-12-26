@@ -478,14 +478,23 @@ everywhere (section 3.4).
   Lines play no part in the layout: a dependency across lines is an edge like any other.
   The graph is wider than the column when many tasks run side by side; it scrolls both
   ways, and the minimap of React Flow shows where one is.
-- **A node** keeps today's shapes and state colours: square corners for implementing, a
-  pill for a review, a double frame for a gate; water for done, amber for under way,
+- **A node** keeps today's shapes and state colours: square corners for implementing, a design
+  and research, a pill for a review and for tests, a double frame for a gate; water for done, amber for under way,
   violet for waiting for the user, neutral for not started, a dropped task as today.
-  On it: **its name `i14#5`** in mono, its title (two lines at most), and **its line**: the
+  On it: **its name `i14#5`** in mono, **its kind** (the icon and the word, below), its title
+  (two lines at most), and **its line**: the
   branch under the title, quiet, cut from the left when long (`…/offline-ui`). A task with
   no line says nothing there (as built; decided 2026-12-10: every task is on a line,
-  [data.md](data.md) `task`; not built yet). The agent's mark on a node with an agent; a blind review says
-  "blind". Nothing else: the rest of a task is in its panel (5.1a).
+  [data.md](data.md) `task`; not built yet). The agent's mark on a node with an agent; a blind task says
+  "blind", beside the branch. A review's node has its reviewer's short word ("Code", "Sec.", "Arch."), never cut; hover and
+  focus show the whole name. Delivered implement work with no check run has the present small mark, "No tests run",
+  at its corner. Nothing else: the rest of a task is in its panel (5.1a).
+- **What a task is called** is one word everywhere (`intents/kinds.ts`): on its node, in its
+  panel's head, on the card of a message about it, on a gate's row in "needs you"; the present
+  page's words and icons in three languages. A review is called by its reviewer ("Code review",
+  "Security review", "Architecture review"), a gate by its kind ("Manual deploy", "Manual test",
+  "Confirm design"), the others by their kind ("Implement", "Design", "Research", "Tests"). A
+  reviewer or a gate's kind the page does not know is called by the kind ("Review", "Manual step").
 - **A click on a node** picks it (a 2 px ink ring on its border, section 4) and opens its panel
   under the graph (5.1a) and its thread in the right column (decision 128). **A node has no "add to message"**, and neither has a thread's
   head (the user, 2026-12-02: «按你的提议吧»): picking the node already opens its thread, so a
@@ -546,7 +555,8 @@ the present page's panel: the same order, words and marks, on what the new recor
   kind, agent and state, "blind" with what it means, "copy link" and close; the harness and
   the model (while it is under way what its agent runs now, once delivered what was recorded),
   what it was started with when that is another; its name, title, branch, and what it comes
-  after, as chips; and while it is under way, **the request its agent waits on**: "worker-3 asks to run a command · open the card",
+  after, as chips; who made it ("you" or the agent) and when it was made, started and first
+  delivered; and while it is under way, **the request its agent waits on**: "worker-3 asks to run a command · open the card",
   read from "needs you"'s own read and only for a request **of this task**: its agent's, with
   its card in this task's thread (an agent is blocked as a whole, and may wait on another
   task's); without one, since when its agent is idle on it. A task that was under way when it
@@ -563,8 +573,11 @@ the present page's panel: the same order, words and marks, on what the new recor
   result as they were given: the record does not say whether one passed, so neither does the page. A
   delivered implement task with no check says "No tests run". A review's starts with **its
   findings**, then the note, then the checks; before there are any it says "Not started yet.",
-  "Nothing yet." or "No problems found.". A gate's before its
+  "Nothing yet." or "No problems found.". Tests' start with their note, then what they found. A gate's before its
   turn says that it does not wait for the user yet; then it is as below.
+- **A gate that confirms a design shows the design**: under its text, each design and research it asks about by
+  name, a link, with its delivery note, as written on the gate when it began to wait (`asks`; task-panel.md 2.15);
+  one delivered later is not drawn there. With none: "This asks about no delivered design."
 - **A gate is answered here and nowhere else** (W26; the user, 2026-12-26), in the present page's
   form: "Done", picked at first, and "Problem"; a note, which "Problem" needs (files alone do not
   say what failed, nor does a note with nothing left of it once chat has removed what hides text,
@@ -999,7 +1012,8 @@ and the switch keeps no other choice between visits. Nothing here lists the inte
   **grouped by intent in the intents' rank, and within an intent as its team made them**.
   Within a group, its open requests (no result, not withdrawn) come first. Each request: repository, its line's branch, the candidate
   commit, the line's review tasks whose `reviewed_sha` is that commit ("no review of this
-  commit" when none), the
+  commit" when none), apart from them the delivered `tests` that ran on it, when there are any (they
+  are no review: with them alone it still says "no review of this commit"), the
   line's findings by state, what the implementation and each review were started with and
   ran, and its result: "merged <commit> (fast-forward / merge commit / other)", "failed:
   <note>", "withdrawn". The user has no merge action. The implementation and each review
@@ -1529,8 +1543,8 @@ through is read when it is seen, as any message to the user (7.1); "mark read" i
 One line in its thread: its name, what it is, its title, where it stands ("waiting for you",
 "answered: done"), and the way to its panel, where what it asks, its answers and its form are
 (5.1a). The message that tells the teamlead of an answer is one line too; its note and files are
-drawn with the answer. **What only the user can do has one word** on the whole page, the panel's:
-"manual step", 「要你动手」, 「手動ステップ」, in its panel, on its node, in its thread and in "needs you".
+drawn with the answer. **What only the user can do** is called by the gate's kind (5.1); where no
+kind is said (a notification), "manual step", 「要你动手」, 「手動ステップ」.
 
 **A command only the
 user can run comes as a gate** (decision 150), not as a kind of its own: the gate's text

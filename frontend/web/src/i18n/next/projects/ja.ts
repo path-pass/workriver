@@ -181,6 +181,7 @@ const ja: OneForm<typeof en> = {
     noImplementation: 'なし',
     reviews: 'このコミットのレビュー',
     noReview: 'このコミットのレビューなし',
+    tests: 'このコミットで実行したテスト',
     notAsked: '未開始',
     ran: '実際のモデル {{model}}',
     notReported: '実際のモデルは報告なし',

@@ -496,13 +496,19 @@ teamlead: what is given replaces what was there, the rest stays.
 template or a unit:
 
 - **Which design a gate asks about**: the newest delivered designs and research a `decide` gate follows, directly or
-  through reviews. A design made because of a finding on another, or on its gate, stands in that one's place.
-- **The gate says so**: on the panel, under its text, the design's name and a link. The message to the teamlead:
+  through reviews, as they are when it begins to wait; one unfinished or dropped then is not asked about, and
+  gets no answer later. A design stands in another's place when it answers a finding of that one's review, or was
+  made with `--revises` it; never because of what it comes after.
+- **The gate says so**: on the panel, under its text, the design's name, a link and its note, as they were when it
+  began to wait, waiting and answered alike; "this asks about no delivered design" when there was none. Its own
+  `task show` has them apart ("What this gate asks the user about"), from the row and never from the graph of today;
+  what else came before it, a revision delivered later included, is under "not what this gate asks about". The message to the teamlead:
   "The user confirmed the design `i14#4` in gate `i14#6`", or "did not confirm", and what to do next, with the
   commands. The design's own panel: "confirmed in `i14#6`", "not confirmed yet", "being revised in `i14#7`".
 - **A later task sees them**: `task show` ends with "Designed and found before": each design and research before it, its
-  note, files, gate, and whether it was confirmed. Not to a blind worker.
-- **The agent is kept until the gate is answered**: while a design or research it delivered has an unanswered gate, no reminder
+  note, files, gate, and whether it was confirmed. Not to a blind worker. A revision is shown the design it was
+  said to revise, whatever other revision of that one is delivered.
+- **The agent is kept until the gate is answered**: while any gate not answered asks about a design or research it delivered, no reminder
   says to close it. The discussion itself is an @ in its thread (item 2).
 - A gate that asks about a design offers no options: refused, as now.
 - **The first task named in `--after` is the main one**, as now (`task_dep.main`): the flow draws the others dashed.
@@ -1037,7 +1043,24 @@ Read in `main` (`workriver-core/src/work/`, `conversations/questions.rs`,
 | A template step's kind cannot be changed; rounds and order of the steps | **Item (4)**: after the cutover |
 
 A merge request lists `implement` as its implementation, as today; `design` and `research` are not
-listed; `tests` stands with the reviews.
+listed; `tests` stands beside the reviews, in a row of its own, and is none: a commit only tests ran on is
+"not reviewed".
+
+**A node** is 168 px wide. A review has its reviewer's short word there ("Code", "Sec.", "Arch."; 代码, 安全, 架构; コード,
+安全, 構造), never cut, and the whole name on hover and on focus and for a screen reader. "blind" is in the node's last
+line, beside the branch: measured with `i1234#567` and an agent's mark, the first line has room for one of the two words.
+
+**Where this differs from the present version, knowingly:**
+
+| Present | Here | Why |
+|---|---|---|
+| A finding of the user's at a refused gate says which design is revised | `task add --kind design --revises DESIGN`, by the teamlead | A gate's answer has a note and no findings (the user, section 1, item (6)), and an edge does not say it: a gate can ask about two designs of which one changes. A finding of a design's review says it still, as there |
+| A finding of a review that is about several designs revises them all | The design the review names (`--reviews`) | The same: one revision, one design |
+| What a gate asks about is read again at each look | Written on the gate when it begins to wait | An answer is of what the user was shown; a design delivered later has no answer |
+| `task add` without a kind is `implement`, without a text its title is the text; `--after` is needed once a unit has a task, unless a cause names one | Kind, title and text are said; `--after` may be left out | Already so before the kinds. A kind left out would silently make work that changes code; a task that follows nothing is common in an intent with several lines |
+| Research may deliver a file and no note | Every delivery has a note | The next worker is shown the note; the new version's deliveries have no files yet, and an agent cannot open one |
+| T9 says a wrong finding first, and has words of its own for a design's and a research's empty note | The empty note first, in one sentence for all kinds | Only which of several errors is said first; everything is checked before anything is written |
+| A gate after an answered gate waits | **The same** (X17 took only delivered predecessors until this was compared) | A gate that never asks stops the work behind it and says nothing |
 
 **A review of a design** (`architecture-review`, as the present template has it) still has to name
 the commit it read (T9). A design that is only a delivery note has none, so the guide says to commit

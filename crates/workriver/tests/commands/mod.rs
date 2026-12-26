@@ -339,7 +339,7 @@ fn blind_refusal_stays_in_the_review_thread() {
     let first = r.w.task(&t, work::Kind::Implement, None);
     let review = r.w.work().add_task(&t.tl, &t.intent, &work::NewTask { blind: true, reviews: Some(first), ..new_task(work::Kind::Review,"review") }).unwrap();
     let (a, _) = r.w.blind_worker(&t, &review, &model("claude", None));
-    let root = r.w.n.b.read(|v| work::blind_review(r.w.n.b, v, &review)).unwrap().thread_root;
+    let root = r.w.n.b.read(|v| work::blind_task(r.w.n.b, v, &review)).unwrap().thread_root;
     let mut h = r.head(1);
     h["agent"] = json!(a.id);
     h["kept"] = json!(true);

@@ -10,6 +10,8 @@ import { TONE } from '../../app/roles'
 import { go, goToTask } from '../../app/route'
 import { ShowWork } from '../../app/showConversation'
 import type { Message, RecordKind, Said, TaskDetail } from '../../api/wire'
+import { kindName } from '../../intents/kinds'
+import { useIntentText } from '../../intents/text'
 import { MessageText } from '../Message'
 import { NotHere, RefsContext } from '../refs'
 import { SaidLine } from '../StateLine'
@@ -140,6 +142,7 @@ function agentAddress(m: Message, agent: string): Address {
 function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | 'delivered' | 'gate' | 'gate_answered'; task: TaskDetail }) {
   const { t } = useChatText()
   const name = useTaskName(task)
+  const intents = useIntentText()
   const title = visible(task.title)
   const open = () => goToTask(m.project, { id: task.id, intent: task.intent, root: task.thread_root })
   // Of a gate: where it stands, with what it was answered.
@@ -150,7 +153,7 @@ function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | '
         <Head>
           <span className="font-mono text-ink">{name}</span>
           <span>
-            {t(`head.kinds.${task.kind}`)}: <span className="text-ink">{title}</span>
+            {kindName(intents.t, task)}: <span className="text-ink">{title}</span>
           </span>
           <span>· {task.agent === null ? t('card.notAssigned') : <>{t('card.assignedTo')} <AgentName id={task.agent} /></>}</span>
           <Link to={open}>{t('card.gate.see')}</Link>
@@ -171,7 +174,7 @@ function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | '
           <span className="font-mono text-ink">{name}</span>
           {task.agent !== null && <span>{t('card.deliveredBy')} <AgentName id={task.agent} /></span>}
           {task.kind === 'review' && task.reviewed_sha !== null && <span className="font-mono">· {task.reviewed_sha.slice(0, 8)}</span>}
-          {task.kind === 'review' && <span>· {t('card.findings', { count: task.findings.length })}{byLevel && `: ${byLevel}`}</span>}
+          {(task.kind === 'review' || (task.kind === 'tests' && task.findings.length > 0)) && <span>· {t('card.findings', { count: task.findings.length })}{byLevel && `: ${byLevel}`}</span>}
           {/* The note and the findings are in the task's panel (page.md 3.2). */}
           <Link to={open}>{t('card.result')}</Link>
         </Head>
@@ -183,7 +186,7 @@ function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | '
         <Head>
           <span className="font-mono text-ink">{name}</span>
           <span>
-            {t('head.kinds.gate')}: <span className="text-ink">{title}</span>
+            {kindName(intents.t, task)}: <span className="text-ink">{title}</span>
           </span>
           <span className={task.state === 'waiting' ? TONE.you : undefined} data-gate-state={task.state}>· {outcome}</span>
           <Link to={open}>{t(task.state === 'waiting' ? 'card.gate.answer' : 'card.gate.see')}</Link>

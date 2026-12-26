@@ -28,6 +28,8 @@ export function factsOf(t: TaskRow, a: Around): NodeFacts {
     name: taskName(a.intentNo, t),
     title: t.title,
     kind: t.kind,
+    subkind: t.subkind,
+    untested: t.untested === true,
     look: look(t.state),
     branch: t.line ? a.branchOf(t.line) : null,
     agent: agent ? { name: agent.name, working: agent.state === 'working' } : null,

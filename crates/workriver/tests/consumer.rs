@@ -1735,6 +1735,28 @@ fn a_waiting_gate_after_a_task_the_agent_delivered_does_not_hold_its_reminder() 
     assert_eq!(reminded(&t), vec![(x.to_string(), "free".into(), 1)]);
 }
 
+/// The present version's `the_agent_of_a_result_is_kept...`: while the gate that asks about a
+/// design or research is not answered, its agent is not proposed for closing: the user may
+/// still discuss it with the agent. Once it is, it is.
+#[test]
+fn the_agent_of_a_design_is_not_free_until_its_gate_is_answered() {
+    let t = up();
+    let x = t.x();
+    let w = &t.k.w;
+    let team = &t.crew.team;
+    let xc = w.n.agent_caller(&t.crew.x, None);
+    let design = w.delivered(team, workriver::work::Kind::Design, None, &x, &xc, None);
+    let gate = w.work().add_task(&team.tl, &team.intent, &workriver::work::NewTask { after: vec![design], subkind: Some("decide".into()), ..node::world::new_task(workriver::work::Kind::Gate, "confirm") }).unwrap();
+    t.handle(Event::Changed);
+    idle_for(&t, &x, agents::FIRST_REMINDER + PAST);
+    pass_reminding(&t);
+    assert_eq!(reminded(&t), vec![], "the user is asked about its design");
+    workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Done(None), &[]).unwrap();
+    idle_for(&t, &x, agents::FIRST_REMINDER + PAST);
+    pass_reminding(&t);
+    assert_eq!(reminded(&t), vec![(x.to_string(), "free".into(), 1)]);
+}
+
 // ---- delivery.md R2, R6 and R8 through the consumer ------------------------------------------
 
 /// The ids of the `give`s published to `a`, each as one list, from the `from`th publish on.

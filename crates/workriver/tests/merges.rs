@@ -210,6 +210,35 @@ fn an_intents_requests_in_two_repositories_show_together() {
     ]);
 }
 
+/// Tests that named the commit they ran on stand with its reviews as tests, those that named
+/// none do not; what they found counts with the line's findings.
+#[test]
+fn tests_run_on_a_requests_commit_are_told_from_its_reviews() {
+    let w = World::new();
+    let t = w.team("one");
+    let line = w.line(&t, Some(&w.remote));
+    let (worker, wc) = w.worker(&t, &model("codex", None));
+    let (reviewer, rc) = w.worker(&t, &model("codex", None));
+    let _ = w.work().close_line(&t.tl, &line, "h").unwrap();
+    let id = w.merges().request(&t.tl, &line, "feat/x", &sha("c1")).unwrap();
+    w.work().reopen_line(&t.tl, &line).unwrap();
+    let mut listed = Vec::new();
+    for (kind, on, found, open) in [(Kind::Tests, None, 1, 1), (Kind::Tests, Some("c1"), 1, 2), (Kind::Review, Some("c1"), 1, 3), (Kind::Tests, Some("c1"), 0, 3)] {
+        let (agent, by) = if kind == Kind::Tests { (&worker, &wc) } else { (&reviewer, &rc) };
+        let task = w.task(&t, kind, Some(&line));
+        let _ = w.work().assign(&t.tl, &task, &agent.id).unwrap();
+        let _ = w.work().start_task(by, &task).unwrap();
+        let findings = (0..found).map(|_| workriver::work::NewFinding { level: workriver::work::Level::P2, text: "x".into() }).collect();
+        w.work().deliver(by, &task, &Delivery { note: "one".into(), findings, reviewed_sha: on.map(sha) }).unwrap();
+        if on.is_some() {
+            listed.push((task, kind));
+        }
+        let v = shows(shown(&w, &w.mc, &id));
+        assert_eq!(v.reviews.iter().map(|r| (r.task.clone(), r.kind)).collect::<Vec<_>>(), listed);
+        assert_eq!((v.findings.open, v.findings.unhandled), (open, open));
+    }
+}
+
 #[test]
 fn a_request_shows_its_reviews_findings_and_models_and_is_never_refused_for_them() {
     let w = World::new();

@@ -202,7 +202,7 @@ fn worker(b: Worker,text: &mut String) -> Result<(),client::Failure> {
         format!("in project {p}.")
     } else {
         let task = &b.tasks.items.first().ok_or_else(client::failed)?.id;
-        format!("on task {task}.\nYou are a blind reviewer: you see this task and its thread only.")
+        format!("on task {task}.\nYou are a blind worker: you see this task and its thread only.")
     };
     *text = format!("You are agent {} {}, a worker of intent {} {place}\ngeneration {} turn {}. Your start guide: workriver guide worker\n",
         a.id,short(a.name),b.intent,a.generation,a.turn);

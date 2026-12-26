@@ -25,7 +25,10 @@ const en = {
     learned: 'Learned: {{text}}',
   },
   // The task's panel: the present page's words, under the present page's keys.
-  kind: { implement: 'Implement', research: 'Research', gate: 'Manual step', review: 'Review' },
+  kind: { implement: 'Implement', design: 'Design', research: 'Research', gate: 'Manual step', review: 'Review' },
+  reviewer: { 'security-review': 'Security review', 'code-review': 'Code review', 'architecture-review': 'Architecture review', test: 'Tests' },
+  // On a node, beside the review's icon and what the narrow line also holds.
+  reviewerShort: { 'security-review': 'Sec.', 'code-review': 'Code', 'architecture-review': 'Arch.' },
   state: { todo: 'Up next', running: 'In progress', done: 'Done', waiting: 'Waiting for you', dropped: 'No longer needed' },
   evidence: { label: 'Checks run', none: 'No tests run' },
   finding: {
@@ -50,6 +53,11 @@ const en = {
     noFindings: 'No problems found.',
   },
   gate: {
+    asks: 'What this asks about',
+    asksNone: 'This asks about no delivered design.',
+    deploy: 'Manual deploy',
+    test: 'Manual test',
+    decide: 'Confirm design',
     result: 'Result',
     done: 'Done',
     problem: 'Problem',
@@ -90,6 +98,10 @@ const en = {
     asked: 'started with {{model}}',
     idle: 'idle since {{since}}',
     notAssigned: 'not assigned',
+    made: 'Made by {{by}} · {{when}}',
+    started: 'started {{when}}',
+    delivered: 'delivered {{when}}',
+    you: 'you',
     after: 'after',
     addedList: 'Added to what it asks',
     added: '{{by}} added to what it asks',

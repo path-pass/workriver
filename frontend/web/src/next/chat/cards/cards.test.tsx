@@ -119,7 +119,7 @@ describe("a task's events", () => {
   it('made: its name, kind and title, to whom it is assigned, and the way to its panel', async () => {
     await draw(of(f.threads.done, 'task'))
     expect(text()).toContain('i1#1')
-    expect(text()).toContain('implement: a task')
+    expect(text()).toContain('Implement: a task')
     expect(text()).toContain('assigned to worker-3')
     const m = of(f.threads.done, 'task')
     await click('see it')
@@ -163,7 +163,7 @@ describe("a task's events", () => {
     const m = of(f.threads.waits, 'gate')
     const task = m.record!.task!
     await draw(m)
-    expect(card().querySelector('[data-head-line]')!.textContent).toBe(`i1#${task.no}manual step: ${task.title}· waiting for youanswer it`)
+    expect(card().querySelector('[data-head-line]')!.textContent).toBe(`i1#${task.no}Manual step: ${task.title}· waiting for youanswer it`)
     expect(card().querySelector('[data-gate-state="waiting"]')!.className).toContain('text-you-ink')
     expect(card().querySelector('[data-text], textarea, form')).toBeNull()
     await click('answer it')

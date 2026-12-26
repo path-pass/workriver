@@ -186,12 +186,20 @@ pub struct TaskRow {
     pub no: i64,
     pub line: Option<LineId>,
     pub kind: Kind,
+    /// A review's or a gate's own kind.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub subkind: Option<String>,
     pub title: String,
     pub state: TaskState,
     pub agent: Option<String>,
     pub blind: bool,
     /// The tasks it comes after.
     pub after: Vec<TaskId>,
+    /// In an intent's list: an implement task delivered with no check run.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub untested: bool,
 }
 
 impl TaskRow {
@@ -202,18 +210,20 @@ impl TaskRow {
             no: t.no,
             line: t.line.clone(),
             kind: t.kind,
+            subkind: t.subkind.clone(),
             title: t.title.clone(),
             state: t.state,
             agent: t.agent.as_ref().map(ToString::to_string),
             blind: t.blind,
             after: after.to_vec(),
+            untested: false,
         }
     }
 }
 
 impl From<&work::TaskRow> for TaskRow {
     fn from(r: &work::TaskRow) -> TaskRow {
-        TaskRow::of(&r.task, &r.after)
+        TaskRow { untested: r.untested, ..TaskRow::of(&r.task, &r.after) }
     }
 }
 
@@ -226,8 +236,24 @@ pub struct TaskDetail {
     pub row: TaskRow,
     pub text: String,
     pub thread_root: String,
+    /// Who made it, `user` or an agent's id; absent for a blind worker.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub made_by: Option<String>,
+    pub made_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub started_at: Option<String>,
+    /// When it was first delivered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub delivered_at: Option<String>,
     pub reviews: Option<TaskId>,
     pub reviewed_sha: Option<String>,
+    /// The design it was said to revise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub revises: Option<TaskId>,
     pub cause: Option<FindingId>,
     /// The finding that caused it, whole: in the task's own read, for a reader of its review.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -246,10 +272,73 @@ pub struct TaskDetail {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub answers: Option<Vec<GateAnswer>>,
+    /// What was designed and found before it, in the task's own read; absent when there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<Earlier>>")]
+    pub earlier: Vec<Earlier>,
+    /// Of a `decide` gate that waits or is answered, in its own read: what it asks the user
+    /// about, as written when it began to wait; empty: no delivered design. `earlier` is then
+    /// what it does not ask about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub asks: Option<Vec<Earlier>>,
     // The delivery is longer than the beginning returned with the task.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub delivery_long: Option<bool>,
+}
+
+/// A design or research delivered before a task (task-panel.md 2.15).
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts", optional_fields)]
+pub struct Earlier {
+    pub task: TaskId,
+    pub kind: Kind,
+    pub title: String,
+    /// The agent that delivered it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// The note is longer than the beginning given.
+    pub note_long: bool,
+    pub files: Vec<Attachment>,
+    /// The gate that asks the user about a design, and whether the user confirmed it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gate: Option<TaskId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confirmed: Option<bool>,
+    /// The task that is read reviews it, or revises it.
+    pub under_review: bool,
+    pub revises: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revised_in: Option<TaskId>,
+    /// The design it revises itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub in_place_of: Option<TaskId>,
+}
+
+impl Earlier {
+    fn of(e: &work::Earlier, files: &[crate::files::Attachment]) -> Earlier {
+        Earlier {
+            task: e.task.clone(),
+            kind: e.kind,
+            title: e.title.clone(),
+            by: e.by.as_ref().map(ToString::to_string),
+            delivery: e.delivery.as_ref().map(ToString::to_string),
+            note: e.note.as_ref().map(|(text, _)| text.clone()),
+            note_long: e.note.as_ref().is_some_and(|(_, long)| *long),
+            files: files.iter().map(Attachment::from).collect(),
+            gate: e.gate.clone(),
+            confirmed: e.confirmed,
+            under_review: e.under_review,
+            revises: e.revises,
+            revised_in: e.revised_in.clone(),
+            in_place_of: e.in_place_of.clone(),
+        }
+    }
 }
 
 impl From<&work::TaskDetail> for TaskDetail {
@@ -259,8 +348,16 @@ impl From<&work::TaskDetail> for TaskDetail {
             row: TaskRow::of(t, &d.after),
             text: t.text.clone(),
             thread_root: t.thread_root.to_string(),
+            made_by: t.made_by.as_ref().map(|b| match b {
+                work::By::Human => "user".into(),
+                work::By::Agent(a) => a.to_string(),
+            }),
+            made_at: t.times.made.clone(),
+            started_at: t.times.started.clone(),
+            delivered_at: t.times.delivered.clone(),
             reviews: t.reviews.clone(),
             reviewed_sha: t.reviewed_sha.clone(),
+            revises: t.revises.clone(),
             cause: t.cause.clone(),
             cause_finding: None,
             asked: t.asked.as_ref().map(Model::from),
@@ -274,6 +371,8 @@ impl From<&work::TaskDetail> for TaskDetail {
             notes: d.notes.iter().map(Note::from).collect(),
             predecessor_dropped: d.predecessor_dropped,
             answers: None,
+            earlier: Vec::new(),
+            asks: None,
         }
     }
 }
@@ -288,6 +387,8 @@ impl From<&TaskParts> for TaskDetail {
         TaskDetail {
             answers: t.answers.as_ref().map(|a| a.iter().map(answer).collect()),
             cause_finding: t.cause.as_ref().map(Finding::from),
+            earlier: t.earlier.iter().map(|(e, files)| Earlier::of(e, files)).collect(),
+            asks: t.asks.as_ref().map(|a| a.iter().map(|(e, files)| Earlier::of(e, files)).collect()),
             findings: t.detail.findings.iter().map(|f| Finding { leads_to: led_to(f), ..Finding::from(f) }).collect(),
             ..TaskDetail::from(&t.detail)
         }

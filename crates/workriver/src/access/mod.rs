@@ -13,7 +13,7 @@
 //! A principal is bound inside the operation's own unit or view (permissions.md section 1
 //! rule 3): the entry hands an operation a [`Caller`], the credential and what it knows of
 //! the connection, and the operation calls [`Caller::principal`] with its view. The facts
-//! of records `access` does not own (an agent's row, the blind review it holds, whether a
+//! of records `access` does not own (an agent's row, the blind task it holds, whether a
 //! machine is registered) are read there through [`Facts`], which their owners implement.
 
 pub mod chat;
@@ -171,7 +171,7 @@ pub enum Who {
     Manager,
     Teamlead,
     Worker,
-    /// A worker that holds an undelivered blind review; replaces `Worker` for every row.
+    /// A worker that holds an undelivered blind task; replaces `Worker` for every row.
     BlindWorker,
     Sidecar,
     /// Reactions, on this machine.
@@ -252,11 +252,11 @@ impl Credential {
 pub struct AgentRow {
     pub agent: AgentRef,
     pub closed: bool,
-    /// The blind review the row was made for, for its whole life; none for an ordinary agent.
+    /// The blind task the row was made for, for its whole life; none for an ordinary agent.
     pub blind: Option<TaskId>,
 }
 
-/// The undelivered blind review a worker holds (at most one), read through `work`.
+/// The undelivered blind task a worker holds (at most one), read through `work`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlindTask {
     pub task: TaskId,
@@ -270,7 +270,7 @@ pub struct BlindTask {
 enum Binding<'a> {
     /// A user's credential needs nothing more.
     User,
-    /// An agent's: its row, if it is here, and the blind review it holds, if one.
+    /// An agent's: its row, if it is here, and the blind task it holds, if one.
     Agent { row: Option<&'a AgentRow>, blind: Option<BlindTask> },
     /// A sidecar's: its agent's row, and whether this is the connection that sent `hello`
     /// for that agent and generation.
@@ -362,7 +362,7 @@ impl<'v> Principal<'v> {
         self.agent().and_then(|a| a.intent.as_ref())
     }
 
-    /// The blind review a blind worker holds.
+    /// The blind task a blind worker holds.
     pub fn blind(&self) -> Option<&BlindTask> {
         match &self.0 {
             Inner::Agent { blind, .. } => blind.as_ref(),
@@ -414,8 +414,8 @@ pub(crate) fn consistent(a: &AgentRef, blind: Option<&BlindTask>) -> Result<(), 
         _ => {}
     }
     match blind {
-        Some(_) if a.role != Role::Worker => broken(format!("a blind review is a worker's, and agent {} is not a worker", a.id)),
-        Some(b) if a.intent.as_ref() != Some(&b.intent) => broken(format!("agent {}'s blind review is of another intent", a.id)),
+        Some(_) if a.role != Role::Worker => broken(format!("a blind task is a worker's, and agent {} is not a worker", a.id)),
+        Some(b) if a.intent.as_ref() != Some(&b.intent) => broken(format!("agent {}'s blind task is of another intent", a.id)),
         _ => Ok(()),
     }
 }
@@ -438,8 +438,8 @@ fn live<'a>(agent: &AgentId, generation: u32, row: Option<&'a AgentRow>) -> Resu
 pub trait Facts<B: Backend>: Send + Sync {
     /// The agent's row; none when the id names no agent.
     fn agent(&self, view: &B::View<'_>, id: &AgentId) -> Result<Option<AgentRow>, Fault>;
-    /// The blind review an agent's row names ([`AgentRow::blind`]); a task that is not there,
-    /// or is not a blind review, is a fault.
+    /// The blind task an agent's row names ([`AgentRow::blind`]); a task that is not there,
+    /// or is not a blind task, is a fault.
     fn blind(&self, view: &B::View<'_>, task: &TaskId) -> Result<BlindTask, Fault>;
     /// The session with this secret is live, read in the operation's own view.
     fn live_token(&self, view: &B::View<'_>, secret: &str) -> Result<bool, Fault>;

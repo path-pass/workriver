@@ -283,7 +283,7 @@ fn notice_place<B: WorkStore>(b: &B, view: &B::View<'_>, a: &Agent) -> Result<Pl
         // Its review's thread, from the task its row names, as access reads it: whatever the
         // task's state, it is the one place a blind worker's things live.
         Some(task) => {
-            let t = work::blind_review(b, view, task)?;
+            let t = work::blind_task(b, view, task)?;
             Place::thread(Channel::Intent(t.intent), t.thread_root)
         }
         None => place_for(b, view, a)?.0,
@@ -811,7 +811,7 @@ pub fn claim_teamlead<B: AgentsStore + InputsStore + AccessStore + DeliveryStore
 
 /// The claim of a worker in the caller's unit, opened for this machine `me`, after the caller
 /// authorized it and found the team working: `agent start` (T14), and `task assign --new`
-/// (T6a) through `work`, which names the blind review `blind` the worker is made for (written
+/// (T6a) through `work`, which names the blind task `blind` the worker is made for (written
 /// with the row, never changed after). The harness registered on this machine (else refused
 /// with the list of what is); the name free in the intent. Its row `starting`, started by
 /// `by`; X25 spawns it. The model is passed to the harness as it is.
@@ -872,7 +872,7 @@ pub fn close_outcome<B: AgentsStore>(b: &B, view: &B::View<'_>, agent: &AgentId,
     Ok(b.agent(O, view, agent)?.filter(|a| a.closed_generation == Some(generation)).and_then(|a| a.close_outcome))
 }
 
-/// `access`' facts of an agent's binding, from `agents`' rows (and `work`'s blind review and
+/// `access`' facts of an agent's binding, from `agents`' rows (and `work`'s blind task and
 /// `projects`' machines): `node` hands it to every caller. An agent is closed for its tokens
 /// once its close is accounted for (permissions.md 7.1): the sidecar of a generation whose
 /// close arrived may still bind and report the close.
@@ -885,10 +885,10 @@ impl<B: AgentsStore + WorkStore + ProjectsStore + AccessStore> access::Facts<B> 
         Ok(self.b.agent(O, view, id)?.map(|a| AgentRow { agent: reference(&a), closed: a.accounted(), blind: a.blind }))
     }
 
-    /// The blind review an agent's row names, as `work` holds it: a task that is not there is
+    /// The blind task an agent's row names, as `work` holds it: a task that is not there is
     /// a fault, never an ordinary agent's.
     fn blind(&self, view: &B::View<'_>, task: &TaskId) -> Result<BlindTask, Fault> {
-        work::blind_review(self.b, view, task)
+        work::blind_task(self.b, view, task)
     }
 
     fn live_token(&self, view: &B::View<'_>, secret: &str) -> Result<bool, Fault> {
@@ -1726,7 +1726,8 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// is stopped. A task that names it, `todo` (assigned, not started) or `doing`: one for
     /// each such task, to it in the task's thread, then to its teamlead there (the teamlead's
     /// own task: in the intent channel to the manager). A teamlead of a working team with
-    /// none: to it, then to the manager. A worker holding none: to its teamlead, to close it.
+    /// none: to it, then to the manager. A worker holding none: to its teamlead, to close it, but
+    /// not while a gate asks the user about a design or research it delivered.
     /// Read again in the unit that sends one, so all of it is checked there too.
     fn plan(&self, view: &B::View<'_>, a: &Agent) -> Result<Vec<Due>, Error> {
         if a.unusable_reason.is_some() || closes(self.b, view, a)?.closed() || waits_on_user(self.b, view, &a.id)? || self.team_stopped(view, a)? {
@@ -1753,6 +1754,8 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             }
             // A teamlead whose team is not working is reminded of nothing.
             RoleScope::Teamlead(_) => {}
+            // Kept while the user may still discuss what it designed or found.
+            RoleScope::Worker(_) if work::awaited(self.b, view, &a.id)? => {}
             RoleScope::Worker(_) => {
                 out.push(Due { subject: a.id.to_string(), kind: ReminderKind::Free, wait: FIRST_REMINDER, place: Place::main(channel), to: Recipient::Teamlead });
             }

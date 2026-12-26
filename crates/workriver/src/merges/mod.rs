@@ -205,11 +205,12 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
 pub struct Ran {
     pub task: TaskId,
     pub no: i64,
+    pub kind: work::Kind,
     pub asked: Option<Model>,
     pub ran_model: Option<String>,
 }
 
-/// The findings of the line's reviews, by state. Unhandled: open, and accepted with no
+/// The findings of the line's reviews and tests, by state. Unhandled: open, and accepted with no
 /// delivered task whose cause it is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FindingCounts {
@@ -226,8 +227,8 @@ pub struct FindingCounts {
 pub struct Shows {
     /// The line's implementation tasks, by number, then id.
     pub implementations: Vec<Ran>,
-    /// The delivered review tasks of this line whose reviewed commit is this request's;
-    /// empty: "no review of this commit".
+    /// The delivered reviews of this line whose reviewed commit is this request's, and the
+    /// tests run on it; none of them a review: "no review of this commit".
     pub reviews: Vec<Ran>,
     pub findings: FindingCounts,
 }
@@ -242,7 +243,7 @@ pub struct MergeView {
 }
 
 fn ran(t: &work::Task) -> Ran {
-    Ran { task: t.id.clone(), no: t.no, asked: t.asked.clone(), ran_model: t.ran_model.clone() }
+    Ran { task: t.id.clone(), no: t.no, kind: t.kind, asked: t.asked.clone(), ran_model: t.ran_model.clone() }
 }
 
 /// The views of a list of requests: every other record read once for the list.

@@ -150,7 +150,7 @@ fn blind_stays_blind() {
                 "findings":[{"level":"p1","text":"a finding"}]}));
         }
         let (b,text) = both(&fx,&s,&blind);
-        assert!(text.contains("You are a blind reviewer: you see this task and its thread only."));
+        assert!(text.contains("You are a blind worker: you see this task and its thread only."));
         assert_eq!(b["tasks"]["items"][0]["text"],exact);
         assert_eq!(b["tasks"]["items"][0]["cut"],true);
         assert!(text.contains(&format!("[cut: workriver task show {t} --full]")));

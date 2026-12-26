@@ -160,10 +160,12 @@ describe('the groups and their rows (7.2)', () => {
   })
 
   it('a gate: its name, title, how long; it leads to its panel, "needs you" staying beside it, and holds no answer', async () => {
-    await draw(waits())
+    const all = waits()
     const g = f.waits.first.gates[0]!
+    await draw({ ...all, gates: [{ ...g, subkind: 'deploy' }, ...all.gates.slice(1)] })
     const r = rows('gate')[0]!
-    expect(head(r).textContent).toContain(`${g.name} ${g.title}`)
+    expect(head(r).textContent).toContain(`${g.name} Manual deploy ${g.title}`)
+    expect(head(r).querySelector('.lucide-rocket')).not.toBeNull()
     expect(r.querySelector('.age')!.textContent).toMatch(/\d/)
     expect(r.querySelectorAll('button, textarea, input')).toHaveLength(1)
     await act(async () => head(r).click())

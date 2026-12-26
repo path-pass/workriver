@@ -989,7 +989,7 @@ fn merges_are_by_rank_then_request() {
     let first = &got[0]["shows"];
     let ran = first["implementations"].as_array().unwrap();
     assert_eq!(ran.iter().map(|r| r["task"].as_str().unwrap()).collect::<Vec<_>>(), vec![fx.implement.as_str()]);
-    assert_eq!(keys(&ran[0]), BTreeSet::from(["asked", "no", "ran_model", "task"].map(String::from)));
+    assert_eq!(keys(&ran[0]), BTreeSet::from(["asked", "kind", "no", "ran_model", "task"].map(String::from)));
     assert!(ran[0]["no"].is_i64());
     // Rule 1: the response is R9's base alone, read whole by whoever reads R9 (the user and the
     // project's manager alike); a worker of that intent, a worker of another and a blind
@@ -1215,7 +1215,10 @@ fn each_response_with_parts_is_read_whole_by_each_principal() {
     let mine = ok(get(s.port, &format!("/api/tasks/{t}"), &fx.blind));
     let expected = fx.w.n.b.read(|v| workriver::work::show_task(fx.w.n.b, v, fx.w.n.others, &fx.blind_caller, &fx.blind_task)).unwrap();
     assert_eq!(mine["task"]["after"].as_array().unwrap().len(), expected.after.len());
-    assert_eq!(keys(&mine["task"]), keys(&full["task"]));
+    // All of its parts but who made it, which a blind worker is not told.
+    let mut parts = keys(&full["task"]);
+    assert!(parts.remove("made_by"));
+    assert_eq!(keys(&mine["task"]), parts);
     assert_eq!(get(s.port, &format!("/api/tasks/{}", fx.implement.as_str()), &fx.blind).status, 403);
     assert_eq!(ok(get(s.port, &format!("/api/tasks/{}", fx.implement.as_str()), &fx.worker))["task"]["id"], json!(fx.implement.as_str()));
 }
@@ -1596,12 +1599,15 @@ fn an_intents_task_list_carries_its_rows_and_none_of_the_details_keys() {
         let items = listed["items"].as_array().unwrap();
         assert!(!items.is_empty(), "{who}");
         for item in items {
-            assert_eq!(keys(item), row, "{who}");
+            // A review's or a gate's own kind is in its row; the others have no such key.
+            let mut here = row.clone();
+            if item["kind"] == "review" || item["kind"] == "gate" { here.insert("subkind".into()); }
+            assert_eq!(keys(item), here, "{who}");
             let detail = ok(get(s.port, &format!("/api/tasks/{}", item["id"].as_str().unwrap()), token));
-            let its_own: BTreeSet<String> = keys(&detail["task"]).difference(&row).cloned().collect();
+            let its_own: BTreeSet<String> = keys(&detail["task"]).difference(&here).cloned().collect();
             assert!(its_own.contains("text") && its_own.contains("findings") && its_own.contains("delivery_note"), "{who}: {its_own:?}");
             assert!(keys(item).is_disjoint(&its_own), "{who}");
-            for k in &row {
+            for k in &here {
                 assert_eq!(item[k], detail["task"][k], "{who}: {k}");
             }
         }
@@ -2824,7 +2830,7 @@ fn t2_to_t7_a_teamleads_lines_and_tasks_through_http() {
     let t = ok(post(s.port, &path, tl, &new));
     let t1 = t["task"]["id"].as_str().unwrap().to_string();
     assert_eq!((t["task"]["kind"].clone(), t["task"]["state"].clone(), t["task"]["line"].clone(), t["task"]["agent"].clone()), (json!("implement"), json!("todo"), json!(l2), Value::Null));
-    refused_in_state(post(s.port, &path, tl, &json!({"kind": "implement", "title": "b", "text": "x", "blind": true})), "only a review is blind");
+    refused_in_state(post(s.port, &path, tl, &json!({"kind": "implement", "title": "b", "text": "x", "blind": true})), "a review, tests, research or design task");
     assert_eq!(post(s.port, &path, tl, &json!({"kind": "chore", "title": "b", "text": "x"})).code(), "http.bad_body");
     let path = format!("/api/tasks/{t1}/edit");
     refused_but(&fx, &s, &user, &path, &json!({"title": "t2"}), &lead, "T5");
@@ -2845,8 +2851,8 @@ fn t2_to_t7_a_teamleads_lines_and_tasks_through_http() {
     assert_eq!(a["task"]["agent"], json!(made), "{a}");
     let row = agent_row(&s, &user, &made);
     assert_eq!((row["role"].clone(), row["blind"].clone(), row["name"].clone(), row["started_by"].clone()), (json!("worker"), json!(review), json!("reviewer-two"), json!({"kind": "agent", "agent": fx.team.lead.id.as_str()})));
-    refused_in_state(post(s.port, &path, tl, &json!({"name": "reviewer-three", "harness": "claude"})), "not a blind review waiting for its worker");
-    refused_in_state(post(s.port, &format!("/api/tasks/{t1}/assign-new"), tl, &json!({"name": "reviewer-four", "harness": "claude"})), "not a blind review waiting for its worker");
+    refused_in_state(post(s.port, &path, tl, &json!({"name": "reviewer-three", "harness": "claude"})), "not a blind task waiting for its worker");
+    refused_in_state(post(s.port, &format!("/api/tasks/{t1}/assign-new"), tl, &json!({"name": "reviewer-four", "harness": "claude"})), "not a blind task waiting for its worker");
     // T7 task drop.
     let path = format!("/api/tasks/{t1}/drop");
     refused_but(&fx, &s, &user, &path, &json!({}), &lead, "T7");

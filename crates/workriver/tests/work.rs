@@ -8,7 +8,7 @@ mod node;
 use node::world::*;
 use node::*;
 use workriver::access::{Caller, Error, Role};
-use workriver::ids::{AgentId, Fresh, InputId, IntentId, TaskId};
+use workriver::ids::{AgentId, FindingId, Fresh, InputId, IntentId, TaskId};
 use workriver::projects::{self, Here, NewProject};
 use workriver::work::{self, *};
 use workriver_unit::Backend;
@@ -235,7 +235,7 @@ fn x11_a_failed_launch_fails_the_team_and_w13_starts_it_again() {
     let worker = w.n.put_agent(Role::Worker, &w.project, Some(&id), &w.n.me, &model("codex", None));
     not_allowed(w.work().start_team_again(&w.n.caller_of(&worker), &id));
     assert_eq!(w.work().start_team_again(&w.mc, &id).unwrap(), 1);
-    assert_eq!(intent_of(&w, &id).start_by, Some(StartBy::Agent(w.manager.id.clone())));
+    assert_eq!(intent_of(&w, &id).start_by, Some(By::Agent(w.manager.id.clone())));
     // X1 acts on the raised try: the same teamlead, its next generation.
     w.pass();
     assert_eq!(w.n.teamleads(&id), vec![(lead, 2, Life::Starting)]);
@@ -415,8 +415,6 @@ fn t5_a_task_is_announced_and_its_thread_is_under_that_message() {
     assert_eq!(announced[1].text, "A task was created.");
     assert_eq!((&d.task.thread_root, announced[1].intent.as_ref(), announced[1].root.as_ref()), (&announced[1].id, Some(&t.intent), None));
     assert_eq!((d.task.no, d.task.state, d.after.clone()), (2, TaskState::Todo, vec![first.clone()]));
-    // Only a review is blind or reviews.
-    invalid(w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Implement, "x") }), "only a review");
     // A task of another intent cannot be named.
     let u = w.team("two");
     let theirs = w.task(&u, Kind::Implement, None);
@@ -428,6 +426,138 @@ fn t5_a_task_is_announced_and_its_thread_is_under_that_message() {
     }
     w.work().edit_task(&t.tl, &second, &TaskEdit { text: Some("look harder".into()), ..TaskEdit::default() }).unwrap();
     assert_eq!(task_of(&w, &w.user, &second).unwrap().task.text, "look harder");
+}
+
+/// The kinds of task and their sub-kinds, as the present version has them (its `prepare_task`
+/// and `shape`): a review with no reviewer is a code review, a gate says its kind, the others
+/// have none; what may be done blind; only a review reviews.
+#[test]
+fn t5_a_task_is_of_a_kind_and_a_review_and_a_gate_of_a_kind_of_their_own() {
+    let w = World::new();
+    let t = w.team("one");
+    let add = |kind, subkind: Option<&str>, blind| w.work().add_task(&t.tl, &t.intent, &NewTask { subkind: subkind.map(str::to_string), blind, ..new_task(kind, "x") });
+    let stored = |id: &TaskId| {
+        let d = task_of(&w, &w.user, id).unwrap().task;
+        (d.kind, d.subkind)
+    };
+    for (kind, given, kept) in [
+        (Kind::Implement, None, None),
+        (Kind::Design, None, None),
+        (Kind::Research, None, None),
+        (Kind::Tests, None, None),
+        (Kind::Review, None, Some("code-review")),
+        (Kind::Review, Some("code-review"), Some("code-review")),
+        (Kind::Review, Some("security-review"), Some("security-review")),
+        (Kind::Review, Some("architecture-review"), Some("architecture-review")),
+        (Kind::Gate, Some("deploy"), Some("deploy")),
+        (Kind::Gate, Some("test"), Some("test")),
+        (Kind::Gate, Some("decide"), Some("decide")),
+    ] {
+        assert_eq!(stored(&add(kind, given, false).unwrap()), (kind, kept.map(str::to_string)));
+    }
+    invalid(add(Kind::Gate, None, false), "a gate needs its kind: deploy, test or decide");
+    invalid(add(Kind::Gate, Some("code-review"), false), "a gate's kind is deploy, test or decide, not \"code-review\"");
+    invalid(add(Kind::Review, Some("decide"), false), "a review's kind is code-review, security-review or architecture-review, not \"decide\"");
+    for kind in [Kind::Implement, Kind::Design, Kind::Research, Kind::Tests] {
+        invalid(add(kind, Some("test"), false), "only a review or a gate has a kind of its own");
+    }
+    for kind in [Kind::Review, Kind::Tests, Kind::Research, Kind::Design] {
+        let id = add(kind, None, true).unwrap();
+        assert!(task_of(&w, &w.user, &id).unwrap().task.blind, "{kind:?}");
+    }
+    for (kind, subkind) in [(Kind::Implement, None), (Kind::Gate, Some("test"))] {
+        invalid(add(kind, subkind, true), "blind is for looking at work without being told about it: a review, tests, research or design task");
+    }
+    let of = w.task(&t, Kind::Implement, None);
+    invalid(w.work().add_task(&t.tl, &t.intent, &NewTask { reviews: Some(of), ..new_task(Kind::Tests, "x") }), "only a review reviews a task");
+}
+
+/// Who made a task, when it was made, started and delivered: written by those operations and
+/// by no later one.
+#[test]
+fn a_task_says_who_made_it_and_when_it_was_started_and_delivered() {
+    let w = World::new();
+    let t = w.team("one");
+    let task = w.task(&t, Kind::Implement, None);
+    let at = || {
+        let d = task_of(&w, &w.user, &task).unwrap().task;
+        (d.made_by, d.times.made, d.times.started, d.times.delivered)
+    };
+    let (by, made, started, delivered) = at();
+    assert_eq!((by, started, delivered), (Some(By::Agent(t.lead.id.clone())), None, None));
+    w.work().start_task(&t.tl, &task).unwrap();
+    let (_, _, started, delivered) = at();
+    assert!(started.as_ref() >= Some(&made) && delivered.is_none(), "{made} {started:?}");
+    w.work().deliver(&t.tl, &task, &note("done")).unwrap();
+    let after = at();
+    assert!(after.2 == started && after.3 >= started, "{after:?}");
+    // A later write of the row changes none of them.
+    w.work().edit_task(&t.tl, &task, &TaskEdit { title: Some("another".into()), ..TaskEdit::default() }).unwrap();
+    assert_eq!(at(), after);
+    // One dropped before it was started has neither.
+    let dropped = w.task(&t, Kind::Implement, None);
+    w.work().drop_task(&t.tl, &dropped).unwrap();
+    let d = task_of(&w, &w.user, &dropped).unwrap().task;
+    assert_eq!((d.times.started, d.times.delivered), (None, None));
+}
+
+/// Tests report what they found as a review does, and may name the commit they ran on; a
+/// design and research have neither.
+#[test]
+fn t9_tests_deliver_findings_and_need_no_commit_and_a_design_has_neither() {
+    let w = World::new();
+    let t = w.team("one");
+    let found = || Delivery { findings: vec![NewFinding { level: Level::P2, text: "it fails twice".into() }], ..note("ran them") };
+    let started = |kind| {
+        let id = w.task(&t, kind, None);
+        w.work().start_task(&t.tl, &id).unwrap();
+        id
+    };
+    let tests = started(Kind::Tests);
+    invalid(w.work().deliver(&t.tl, &tests, &Delivery { reviewed_sha: Some("HEAD".into()), ..found() }), "the commit the tests ran on must be a full id");
+    let ids = w.work().deliver(&t.tl, &tests, &found()).unwrap();
+    // Decided and followed by its fix, as a review's.
+    w.work().decide(&t.tl, &ids[0], FindingState::Accepted, None).unwrap();
+    w.work().add_task(&t.tl, &t.intent, &NewTask { cause: Some(ids[0].clone()), ..new_task(Kind::Implement, "fix") }).unwrap();
+    for kind in [Kind::Implement, Kind::Design, Kind::Research] {
+        let id = started(kind);
+        invalid(w.work().deliver(&t.tl, &id, &found()), "findings belong to a review or tests task; record a review task and deliver them there");
+        invalid(w.work().deliver(&t.tl, &id, &Delivery { reviewed_sha: Some(sha("a")), ..note("done") }), "only a review or tests task names a commit");
+        invalid(w.work().deliver(&t.tl, &id, &note(" ")), "delivery note is empty");
+        w.work().deliver(&t.tl, &id, &note("done")).unwrap();
+    }
+}
+
+/// A worker made for blind tests, design or research has a blind reviewer's bounds (R8), for
+/// its whole life.
+#[test]
+fn a_blind_task_of_each_kind_has_a_worker_of_its_own_that_reaches_nothing_else() {
+    for kind in [Kind::Review, Kind::Tests, Kind::Design, Kind::Research] {
+        let w = World::new();
+        let t = w.team("one");
+        w.installed(&["claude"]);
+        let other = w.task(&t, Kind::Implement, None);
+        let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, after: vec![other.clone()], ..new_task(kind, "blind") }).unwrap();
+        let (worker, _) = w.worker(&t, &model("codex", None));
+        invalid(w.work().assign(&t.tl, &blind, &worker.id), "only to a worker made for it");
+        invalid(w.work().start_task(&t.tl, &blind), "never takes a blind task");
+        let new = NewWorker { name: "alone".into(), harness: "claude".into(), model: None, dir: None };
+        let made = w.work().assign_new(&t.tl, &blind, &new).unwrap();
+        let c = w.n.caller_of(&w.n.stand_agent(&made));
+        let bounds = |when: &str| {
+            assert_eq!(w.n.bind(&c).unwrap(), workriver::access::Who::BlindWorker, "{kind:?} {when}");
+            not_allowed(task_of(&w, &c, &other));
+            let seen = w.n.b.read(|v| work::tasks(w.n.b, v, &c, &t.intent)).unwrap();
+            assert_eq!(seen.iter().map(|d| d.task.id.clone()).collect::<Vec<_>>(), [blind.clone()], "{kind:?} {when}");
+            assert_eq!(task_of(&w, &c, &blind).unwrap().task.made_by, None, "{kind:?} {when}: names nobody");
+            not_allowed(w.work().start_task(&c, &other));
+            not_allowed(w.work().add_task(&c, &t.intent, &new_task(Kind::Research, "x")));
+        };
+        bounds("before");
+        w.work().start_task(&c, &blind).unwrap();
+        w.work().deliver(&c, &blind, &Delivery { reviewed_sha: (kind == Kind::Review).then(|| sha("a")), ..note("done") }).unwrap();
+        bounds("after");
+    }
 }
 
 #[test]
@@ -444,7 +574,7 @@ fn t6_to_t9_a_task_is_assigned_started_and_delivered_with_a_note() {
     // No note: refused. Findings are a review's.
     invalid(w.work().deliver(&wc, &task, &note(" ")), "delivery note is empty");
     let with_findings = Delivery { findings: vec![NewFinding { level: Level::P2, text: "x".into() }], ..note("done") };
-    invalid(w.work().deliver(&wc, &task, &with_findings), "only a review");
+    invalid(w.work().deliver(&wc, &task, &with_findings), "findings belong to a review or tests task");
     w.n.set_runs_model(&worker.id, Some("gpt-5-2026"));
     let _ = w.work().deliver(&wc, &task, &note("done, 12 passed")).unwrap();
     let d = task_of(&w, &w.user, &task).unwrap();
@@ -637,8 +767,8 @@ fn t6a_makes_a_blind_reviews_worker_and_gives_it_the_review_in_one_unit() {
     }
     // Only a blind review, never another task: an ordinary review, an implement task.
     let open = w.work().add_task(&t.tl, &t.intent, &NewTask { reviews: Some(implement.clone()), ..new_task(Kind::Review, "open review") }).unwrap();
-    invalid(w.work().assign_new(&t.tl, &open, &new), "not a blind review waiting for its worker");
-    invalid(w.work().assign_new(&t.tl, &w.task(&t, Kind::Implement, None), &new), "not a blind review waiting for its worker");
+    invalid(w.work().assign_new(&t.tl, &open, &new), "not a blind task waiting for its worker");
+    invalid(w.work().assign_new(&t.tl, &w.task(&t, Kind::Implement, None), &new), "not a blind task waiting for its worker");
     // A harness not installed here: refused with the list of what is; no agent row, the
     // review unassigned (one unit).
     let before = w.n.b.read(|v| workriver::agents::facts_of(w.n.b, v, &t.intent)).unwrap().len();
@@ -666,7 +796,7 @@ fn t6a_makes_a_blind_reviews_worker_and_gives_it_the_review_in_one_unit() {
     assert_eq!(w.n.bind(&rc).unwrap(), workriver::access::Who::BlindWorker);
     // Once assigned the review keeps that worker, even closed.
     w.n.set_life(&made, "closed", false);
-    invalid(w.work().assign_new(&t.tl, &blind, &NewWorker { name: "again".into(), ..new.clone() }), "not a blind review waiting for its worker");
+    invalid(w.work().assign_new(&t.tl, &blind, &NewWorker { name: "again".into(), ..new.clone() }), "not a blind task waiting for its worker");
 }
 
 /// data.md 2 (services.md 11.3 step 1): the stand's claims of a teamlead (X1) and of a blind
@@ -925,7 +1055,7 @@ fn work_answers_the_facts_others_ask_of_it() {
             assert_eq!(work::team_of(w.n.b, v, &t.intent)?, Some((w.project.clone(), w.n.me.clone())));
             assert_eq!(work::team_of(w.n.b, v, &draft)?, None, "a draft has no team");
             assert_eq!(work::team_of(w.n.b, v, &IntentId::new())?, None, "an id that names no intent has no team");
-            let gone = work::blind_review(w.n.b, v, &workriver::ids::TaskId::new());
+            let gone = work::blind_task(w.n.b, v, &workriver::ids::TaskId::new());
             assert!(matches!(gone, Err(ref f) if f.kind == workriver_unit::FaultKind::Broken), "a blind review an agent's row names is there: {gone:?}");
             Ok::<_, workriver_unit::Fault>(())
         })
@@ -1101,7 +1231,7 @@ fn a_blind_review_is_never_the_teamleads() {
     let t = w.team("one");
     let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "b") }).unwrap();
     invalid(w.work().assign(&t.tl, &blind, &t.lead.id), "only to a worker made for it");
-    invalid(w.work().start_task(&t.tl, &blind), "never takes a blind review");
+    invalid(w.work().start_task(&t.tl, &blind), "never takes a blind task");
     let d = task_of(&w, &t.tl, &blind).unwrap();
     assert_eq!((d.task.state, d.task.agent), (TaskState::Todo, None));
     // The teamlead's next call still binds as the teamlead.
@@ -1568,4 +1698,432 @@ fn a_lines_end_is_when_it_was_closed_or_dropped_until_it_is_reopened() {
     assert_eq!(end(&closed), None);
     w.work().close_line(&t.tl, &closed, "again").unwrap();
     assert!(end(&closed) > at, "a second end has its own time");
+}
+
+/// The tasks of one team by the numbers of the present version's tests, each made by its
+/// teamlead, who does them all.
+struct Designing<'a> {
+    w: &'a World,
+    t: node::world::Team,
+}
+
+impl Designing<'_> {
+    fn add(&self, kind: Kind, after: &[&TaskId], more: NewTask) -> TaskId {
+        let subkind = (kind == Kind::Gate).then(|| "decide".to_string());
+        self.w.work().add_task(&self.t.tl, &self.t.intent, &NewTask { kind, subkind, after: after.iter().map(|a| (*a).clone()).collect(), ..more }).unwrap()
+    }
+    fn plain(&self, kind: Kind, after: &[&TaskId]) -> TaskId {
+        self.add(kind, after, new_task(kind, &format!("{kind:?}")))
+    }
+    fn review(&self, of: &TaskId) -> TaskId {
+        self.add(Kind::Review, &[], NewTask { reviews: Some(of.clone()), ..new_task(Kind::Review, "review") })
+    }
+    fn answering(&self, kind: Kind, finding: &FindingId) -> TaskId {
+        self.w.work().decide(&self.t.tl, finding, FindingState::Accepted, None).unwrap();
+        self.add(kind, &[], NewTask { cause: Some(finding.clone()), ..new_task(kind, "answers a finding") })
+    }
+    fn revising(&self, of: &TaskId, after: &[&TaskId]) -> TaskId {
+        self.add(Kind::Design, after, NewTask { revises: Some(of.clone()), ..new_task(Kind::Design, "revises a design") })
+    }
+    fn done(&self, id: &TaskId) -> Vec<FindingId> {
+        let review = task_of(self.w, &self.t.tl, id).unwrap().task.kind == Kind::Review;
+        self.w.work().start_task(&self.t.tl, id).unwrap();
+        let findings = if review { vec![NewFinding { level: Level::P2, text: "x".into() }] } else { vec![] };
+        self.w.work().deliver(&self.t.tl, id, &Delivery { note: format!("note of {id}"), findings, reviewed_sha: review.then(|| sha("a")) }).unwrap()
+    }
+    /// The user's answer to a gate, and what the teamlead is told.
+    fn answer(&self, gate: &TaskId, v: Verdict) -> String {
+        self.w.pass();
+        self.w.n.b.write(|u| self.w.work().answer_gate(u, gate, &v, &InputId::new())).unwrap().unwrap();
+        self.w.n.posted("gate_answered").pop().unwrap().text
+    }
+    fn earlier(&self, c: &Calling, id: &TaskId) -> Vec<Earlier> {
+        self.history(c, id).earlier
+    }
+    fn history(&self, c: &Calling, id: &TaskId) -> work::History {
+        self.w.n.b.read(|v| {
+            let d = work::show_task(self.w.n.b, v, self.w.n.others, c, id)?;
+            work::earlier(self.w.n.b, v, self.w.n.others, c, &d)
+        }).unwrap()
+    }
+    fn before(&self, id: &TaskId) -> Vec<TaskId> {
+        self.earlier(&self.t.tl, id).into_iter().map(|e| e.task).collect()
+    }
+    fn only(&self, id: &TaskId) -> Earlier {
+        let mut all = self.earlier(&self.t.tl, id);
+        assert_eq!(all.len(), 1, "{all:?}");
+        all.remove(0)
+    }
+}
+
+/// The present version's `designs_their_gates_and_their_revisions`: which design a gate asks
+/// about, through reviews only; which design revises which; which stands in a design's place.
+#[test]
+fn designs_their_gates_and_their_revisions() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let older = d.plain(Kind::Design, &[]);
+    let design = d.plain(Kind::Design, &[&older]);
+    let review = d.review(&design);
+    let gate = d.plain(Kind::Gate, &[&review]);
+    let build = d.plain(Kind::Implement, &[&gate]);
+    let code = d.review(&build);
+    let merge = d.plain(Kind::Gate, &[&code]);
+    assert!(d.before(&build).is_empty(), "none delivered yet");
+    let of = |id: &TaskId, all: &[Earlier]| all.iter().find(|e| &e.task == id).cloned().unwrap();
+    d.done(&older);
+    d.done(&design);
+    let on_design = d.done(&review);
+    assert_eq!(d.before(&build), [older.clone(), design.clone()]);
+    assert!(d.before(&older).is_empty());
+    let all = d.earlier(&d.t.tl, &build);
+    // The older design was asked about by nobody; the other by the gate through its review.
+    assert_eq!((of(&older, &all).gate, of(&design, &all).gate, of(&design, &all).confirmed), (None, Some(gate.clone()), None));
+    assert!(of(&design, &d.earlier(&d.t.tl, &review)).under_review && !of(&older, &d.earlier(&d.t.tl, &review)).under_review);
+    // The gate says which design it asked about, and what to do next.
+    let told = d.answer(&gate, Verdict::Problem("tokens belong in the keychain".into()));
+    assert!(told.starts_with(&format!("The user did not confirm the design {design} in gate {gate}: revise the design.\nNext: a revised design task after this gate: `workriver task add {} --kind design --revises {design} --after {gate} ", d.t.intent)), "{told}");
+    assert!(told.ends_with("\n\ntokens belong in the keychain") && !told.contains(older.as_str()), "{told}");
+    assert_eq!(of(&design, &d.earlier(&d.t.tl, &build)).confirmed, Some(false));
+    // A question to merge, asked after the work, is about no design.
+    d.done(&build);
+    let on_code = d.done(&code);
+    assert_eq!(d.answer(&merge, Verdict::Done(None)), format!("The user confirmed gate {merge}.\nNext: do what it asked about, as the user decided."));
+    assert_eq!(of(&design, &d.earlier(&d.t.tl, &build)).gate, Some(gate.clone()));
+
+    // A design answering a finding about the code revises nothing.
+    let other = d.answering(Kind::Design, &on_code[0]);
+    assert_eq!(of(&design, &d.earlier(&d.t.tl, &build)).revised_in, None);
+    d.done(&other);
+    assert_eq!(d.before(&build), [older.clone(), design.clone()]);
+    // One answering its review does, until it is dropped; it is itself shown what it revises.
+    let dropped = d.answering(Kind::Design, &on_design[0]);
+    assert_eq!(of(&design, &d.earlier(&d.t.tl, &build)).revised_in, Some(dropped.clone()));
+    assert_eq!(of(&older, &d.earlier(&d.t.tl, &build)).revised_in, None);
+    w.work().drop_task(&d.t.tl, &dropped).unwrap();
+    assert_eq!(of(&design, &d.earlier(&d.t.tl, &build)).revised_in, None);
+    // One said to revise it does too.
+    let second = d.revising(&design, &[&gate]);
+    let seen = of(&design, &d.earlier(&d.t.tl, &second));
+    assert!(seen.revises && seen.revised_in.is_none() && seen.confirmed == Some(false), "{seen:?}");
+    // Delivered, it stands in the old one's place for every task after that, and for itself not.
+    d.done(&second);
+    assert_eq!((d.before(&build), d.before(&second)), (vec![older.clone(), second.clone()], vec![older.clone(), design.clone()]));
+    let stands = of(&second, &d.earlier(&d.t.tl, &build));
+    assert_eq!((stands.in_place_of, stands.gate, stands.note), (Some(design.clone()), None, Some((format!("note of {second}"), false))));
+    // Asked again: its gate is its own, and a third takes the place of both, once.
+    let again = d.plain(Kind::Gate, &[&second]);
+    d.answer(&again, Verdict::Problem("no".into()));
+    let third = d.revising(&second, &[&again]);
+    assert_eq!(d.before(&build), [older.clone(), second.clone()], "the third is not delivered yet");
+    // Before and after its delivery the third sees the one it revises, once, as that.
+    let history = || {
+        let all = d.earlier(&d.t.tl, &third);
+        assert_eq!(all.iter().map(|e| e.task.clone()).collect::<Vec<_>>(), [older.clone(), second.clone()]);
+        let seen = of(&second, &all);
+        assert_eq!((seen.revises, seen.in_place_of, seen.confirmed, seen.revised_in), (true, Some(design.clone()), Some(false), None));
+    };
+    history();
+    d.done(&third);
+    history();
+    let last = d.plain(Kind::Implement, &[&design, &third]);
+    assert_eq!((d.before(&build), d.before(&last)), (vec![older.clone(), third.clone()], vec![older, third]));
+}
+
+/// An edge says no revision: a design after the gate at which two were not confirmed takes the
+/// place of the one it was said to revise, and of neither when nothing was said. The message
+/// names both, and that each needs its own.
+#[test]
+fn a_revision_is_said_and_never_read_from_an_edge() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let (a, b) = (d.plain(Kind::Design, &[]), d.plain(Kind::Design, &[]));
+    d.done(&a);
+    d.done(&b);
+    let gate = d.plain(Kind::Gate, &[&a, &b]);
+    let told = d.answer(&gate, Verdict::Problem("a is wrong".into()));
+    assert!(told.starts_with(&format!("The user did not confirm the design {a}, {b} in gate {gate}")) && told.contains("--revises DESIGN --after") && told.contains("(one for each of them that changes)"), "{told}");
+    let apart = d.plain(Kind::Design, &[&gate]);
+    d.done(&apart);
+    assert_eq!(d.before(&d.plain(Kind::Implement, &[&apart])), [a.clone(), b.clone(), apart.clone()]);
+    let c = d.revising(&a, &[&gate]);
+    d.done(&c);
+    assert_eq!(d.before(&d.plain(Kind::Implement, &[&c])), [b.clone(), c.clone()]);
+    // A finding revises the design its review names, not one the review also comes after.
+    let review = d.add(Kind::Review, &[&b], NewTask { reviews: Some(c.clone()), ..new_task(Kind::Review, "review") });
+    let found = d.done(&review);
+    let e = d.answering(Kind::Design, &found[0]);
+    d.done(&e);
+    assert_eq!(d.before(&d.plain(Kind::Implement, &[&e])), [b.clone(), e]);
+
+    // Only a design revises, only a design, of the same intent.
+    let other = Designing { w: &w, t: w.team("two") };
+    let refused = |kind: Kind, of: &TaskId| w.work().add_task(&d.t.tl, &d.t.intent, &NewTask { revises: Some(of.clone()), ..new_task(kind, "no") }).unwrap_err().to_string();
+    assert!(refused(Kind::Implement, &a).contains("only a design revises"));
+    assert!(refused(Kind::Design, &review).contains("only a design revises"));
+    assert!(refused(Kind::Design, &other.plain(Kind::Design, &[])).contains("of another intent"));
+}
+
+/// A gate asks about what is delivered: a design its review names that is unfinished or dropped
+/// is not in the answer, and the answer is not that design's when it is delivered later.
+#[test]
+fn a_gate_binds_only_a_delivered_design() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    for dropped in [false, true] {
+        let design = d.plain(Kind::Design, &[]);
+        if dropped {
+            w.work().drop_task(&d.t.tl, &design).unwrap();
+        }
+        let review = d.review(&design);
+        d.done(&review);
+        let gate = d.plain(Kind::Gate, &[&review]);
+        assert_eq!(d.history(&d.t.tl, &gate).asks, None, "it does not ask yet");
+        assert_eq!(d.answer(&gate, Verdict::Done(None)), format!("The user confirmed gate {gate}.\nNext: do what it asked about, as the user decided."));
+        let build = d.plain(Kind::Implement, &[&gate]);
+        assert!(d.before(&build).is_empty());
+        if !dropped {
+            d.done(&design);
+            let seen = d.only(&build);
+            assert_eq!((seen.task, seen.gate, seen.confirmed), (design.clone(), None, None), "the answer was before its delivery");
+            let h = d.history(&d.t.tl, &gate);
+            assert_eq!((h.asks, h.earlier.len()), (Some(vec![]), 1), "it asked about none, and says so");
+        }
+    }
+}
+
+/// A gate put after the review of an older version asks about the newest delivered one: the
+/// worker that is kept, the answer and the next task all name it. One delivered while the gate
+/// waits is not what the user was shown.
+#[test]
+fn a_gate_and_all_that_follow_it_name_the_same_revision() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let kept = |x: &workriver::access::AgentRef| w.n.b.read(|v| work::awaited(w.n.b, v, &x.id)).unwrap();
+    let ((x1, c1), (x2, c2)) = (w.worker(&d.t, &model("codex", None)), w.worker(&d.t, &model("codex", None)));
+    let first = w.delivered(&d.t, Kind::Design, None, &x1.id, &c1, None);
+    let review = d.review(&first);
+    let found = d.done(&review);
+    let second = d.answering(Kind::Design, &found[0]);
+    w.work().assign(&d.t.tl, &second, &x2.id).unwrap();
+    w.work().start_task(&c2, &second).unwrap();
+    w.work().deliver(&c2, &second, &note("the second")).unwrap();
+    let gate = d.plain(Kind::Gate, &[&review]);
+    let build = d.plain(Kind::Implement, &[&gate]);
+    for waits in [false, true] {
+        if waits {
+            w.pass();
+        }
+        assert_eq!((kept(&x1), kept(&x2)), (false, true));
+        let seen = d.only(&build);
+        assert_eq!((seen.task, seen.gate, seen.confirmed), (second.clone(), Some(gate.clone()), None));
+    }
+    // The gate's own read names what it asks about, apart from the rest; what comes later is
+    // not that, before the answer and after it.
+    let own = |asked: Option<bool>, others: &[TaskId]| {
+        let h = d.history(&d.t.tl, &gate);
+        let asks = h.asks.expect("a gate that waits says what it asks about");
+        assert_eq!(asks.iter().map(|e| (e.task.clone(), e.gate.clone(), e.confirmed, e.note.clone().unwrap().0)).collect::<Vec<_>>(), [(second.clone(), Some(gate.clone()), asked, "the second".to_string())]);
+        assert_eq!(h.earlier.into_iter().map(|e| e.task).collect::<Vec<_>>(), others);
+    };
+    own(None, &[]);
+    let third = d.revising(&second, &[]);
+    d.done(&third);
+    own(None, std::slice::from_ref(&third));
+    assert!(kept(&x2), "the gate still asks about the second");
+    let told = d.answer(&gate, Verdict::Done(None));
+    assert!(told.starts_with(&format!("The user confirmed the design {second} in gate {gate}.")), "{told}");
+    assert!(!kept(&x2));
+    own(Some(true), std::slice::from_ref(&third));
+    let seen = d.only(&build);
+    assert_eq!((seen.task, seen.gate, seen.confirmed, seen.in_place_of), (third, None, None, Some(second)), "nobody was asked about the third");
+}
+
+/// Every gate that still asks about a result keeps its agent, whichever is answered first and
+/// whatever a later one says.
+#[test]
+fn any_open_gate_about_a_result_keeps_its_agent() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let kept = |x: &workriver::access::AgentRef| w.n.b.read(|v| work::awaited(w.n.b, v, &x.id)).unwrap();
+    for (kind, first) in [(Kind::Design, 0), (Kind::Research, 1)] {
+        let (x, c) = w.worker(&d.t, &model("codex", None));
+        let result = w.delivered(&d.t, kind, None, &x.id, &c, None);
+        let gates = [d.plain(Kind::Gate, &[&result]), d.plain(Kind::Gate, &[&result])];
+        w.pass();
+        d.answer(&gates[first], Verdict::Done(None));
+        assert!(kept(&x), "{kind:?}: the other gate still asks");
+        // Each says its own answer of the result, not the other's.
+        let said = |g: &TaskId| d.history(&d.t.tl, g).asks.unwrap()[0].confirmed;
+        assert_eq!((said(&gates[first]), said(&gates[1 - first])), (Some(true), None));
+        if first == 0 { d.answer(&gates[1], Verdict::Done(None)); } else { w.work().drop_task(&d.t.tl, &gates[0]).unwrap(); }
+        assert!(!kept(&x), "{kind:?}: none asks any more");
+    }
+}
+
+/// Two revisions of one design made side by side: each is shown the design it revises, not
+/// the other's, before and after its own delivery; and so for two findings of one review.
+#[test]
+fn each_of_two_revisions_sees_the_design_it_revises() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let oldest = d.plain(Kind::Design, &[]);
+    d.done(&oldest);
+    let first = d.revising(&oldest, &[]);
+    d.done(&first);
+    let review = d.review(&first);
+    w.work().start_task(&d.t.tl, &review).unwrap();
+    let two = ["x", "y"].map(|text| NewFinding { level: Level::P2, text: text.into() }).to_vec();
+    let found = w.work().deliver(&d.t.tl, &review, &Delivery { note: "two".into(), findings: two, reviewed_sha: Some(sha("a")) }).unwrap();
+    let pairs = [
+        [d.revising(&first, &[]), d.revising(&first, &[&oldest])],
+        [d.answering(Kind::Design, &found[0]), d.answering(Kind::Design, &found[1])],
+    ];
+    for [one, other] in pairs {
+        d.done(&one);
+        for delivered in [false, true] {
+            if delivered {
+                d.done(&other);
+            }
+            let seen = d.only(&other);
+            assert_eq!((seen.task, seen.revises, seen.note.unwrap().0), (first.clone(), true, format!("note of {first}")));
+        }
+    }
+}
+
+/// A gate after a gate asks once that one is answered, as in the present version, and is about
+/// no design the first one asked about.
+#[test]
+fn a_gate_after_an_answered_gate_waits() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let design = d.plain(Kind::Design, &[]);
+    d.done(&design);
+    let first = d.plain(Kind::Gate, &[&design]);
+    let second = d.plain(Kind::Gate, &[&first]);
+    let state = |t: &TaskId| task_of(&w, &d.t.tl, t).unwrap().task.state;
+    w.pass();
+    assert_eq!((state(&first), state(&second)), (TaskState::Waiting, TaskState::Todo));
+    d.answer(&first, Verdict::Done(None));
+    w.pass();
+    assert_eq!(state(&second), TaskState::Waiting);
+    assert!(d.answer(&second, Verdict::Done(None)).starts_with(&format!("The user confirmed gate {second}.")));
+}
+
+/// Reviews that follow each other by both links are walked once each: a walk of every path would
+/// take 2^40 steps.
+#[test]
+fn a_gate_after_many_linked_reviews_is_asked_at_once() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let design = d.plain(Kind::Design, &[]);
+    d.done(&design);
+    let mut last = design.clone();
+    for _ in 0..40 {
+        last = d.add(Kind::Review, &[&last, &design], NewTask { reviews: Some(last.clone()), ..new_task(Kind::Review, "review") });
+        d.done(&last);
+    }
+    let gate = d.plain(Kind::Gate, &[&last]);
+    assert!(d.answer(&gate, Verdict::Done(None)).starts_with(&format!("The user confirmed the design {design} in gate {gate}.")));
+}
+
+/// A design on one line, its gate and its revision on another, the work on both: the line does
+/// not matter to what a gate asks about nor to what stands in a design's place.
+#[test]
+fn a_design_its_gate_and_its_revision_across_two_lines() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let (one, two) = (w.line(&d.t, None), w.line(&d.t, None));
+    assert_ne!(one, two);
+    let on = |line: &workriver::ids::LineId, kind: Kind, after: &[&TaskId], revises: Option<&TaskId>| d.add(kind, after, NewTask { line: Some(line.clone()), revises: revises.cloned(), ..new_task(kind, "on a line") });
+    let design = on(&one, Kind::Design, &[], None);
+    d.done(&design);
+    let gate = on(&two, Kind::Gate, &[&design], None);
+    let (here, there) = (on(&one, Kind::Implement, &[&gate], None), on(&two, Kind::Implement, &[&gate], None));
+    assert!(d.answer(&gate, Verdict::Problem("no".into())).starts_with(&format!("The user did not confirm the design {design} in gate {gate}")));
+    let revised = on(&two, Kind::Design, &[&gate], Some(&design));
+    for build in [&here, &there] {
+        let seen = d.only(build);
+        assert_eq!((seen.task, seen.confirmed, seen.revised_in), (design.clone(), Some(false), Some(revised.clone())));
+    }
+    d.done(&revised);
+    let again = on(&one, Kind::Gate, &[&revised], None);
+    d.answer(&again, Verdict::Done(None));
+    for build in [&here, &there] {
+        let seen = d.only(build);
+        assert_eq!((seen.task, seen.confirmed, seen.in_place_of), (revised.clone(), Some(true), Some(design.clone())));
+    }
+}
+
+/// The present version's `design_tasks_decide_gates_and_revised_findings` for what is told: a
+/// confirmed design's gate names the design and the next step; a gate of another kind keeps
+/// its words, though it follows a design; one not confirmed and about no design says so.
+#[test]
+fn the_answer_of_a_decide_gate_says_what_was_decided() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let design = d.plain(Kind::Design, &[]);
+    d.done(&design);
+    let confirm = d.plain(Kind::Gate, &[&design]);
+    let told = d.answer(&confirm, Verdict::Done(Some("go".into())));
+    assert!(told.starts_with(&format!("The user confirmed the design {design} in gate {confirm}.\nNext: hand out the implementation accordingly, after this gate: `workriver task add {} --kind implement --after {confirm} ", d.t.intent)) && told.ends_with("\n\ngo"), "{told}");
+    let deploy = w.work().add_task(&d.t.tl, &d.t.intent, &NewTask { subkind: Some("deploy".into()), after: vec![design], ..new_task(Kind::Gate, "deploy") }).unwrap();
+    assert_eq!(d.answer(&deploy, Verdict::Done(None)), "The user answered the gate: done.");
+    let research = d.plain(Kind::Research, &[]);
+    d.done(&research);
+    let asks = d.plain(Kind::Gate, &[&research]);
+    assert_eq!(d.answer(&asks, Verdict::Problem("which one?".into())), format!("The user did not confirm gate {asks}.\nNext: the work behind it waits until what the user says is dealt with.\n\nwhich one?"));
+}
+
+/// The present version's `the_agent_of_a_result_is_kept...`: the agent of a delivered design or
+/// research is awaited while the latest gate that asks about it is not answered, found through
+/// its reviews; not once it is answered or dropped, nor with no gate.
+#[test]
+fn a_results_gate_is_found_through_its_reviews_and_keeps_its_agent() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let kept = |x: &workriver::access::AgentRef| w.n.b.read(|v| work::awaited(w.n.b, v, &x.id)).unwrap();
+    for kind in [Kind::Design, Kind::Research, Kind::Implement] {
+        let (x, xc) = w.worker(&d.t, &model("codex", None));
+        let result = w.delivered(&d.t, kind, None, &x.id, &xc, None);
+        assert!(!kept(&x), "nobody is asked");
+        let review = d.review(&result);
+        let gate = d.plain(Kind::Gate, &[&review]);
+        assert_eq!(kept(&x), kind != Kind::Implement, "{kind:?}");
+        w.work().drop_task(&d.t.tl, &gate).unwrap();
+        assert!(!kept(&x));
+        d.done(&review);
+        let again = d.plain(Kind::Gate, &[&review]);
+        assert_eq!(kept(&x), kind != Kind::Implement, "asked again");
+        d.answer(&again, Verdict::Done(None));
+        assert!(!kept(&x));
+    }
+}
+
+/// A blind worker is told of no other task: nothing of what was designed before its own.
+#[test]
+fn a_blind_worker_is_not_told_of_the_designs_before_its_task() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let design = d.plain(Kind::Design, &[]);
+    d.done(&design);
+    let blind = d.add(Kind::Tests, &[&design], NewTask { blind: true, ..new_task(Kind::Tests, "blind") });
+    let (_, c) = w.blind_worker(&d.t, &blind, &model("claude", None));
+    assert_eq!(d.only(&blind).task, design, "its teamlead is");
+    assert!(d.earlier(&c, &blind).is_empty());
+}
+
+/// An intent's list says which implement tasks were delivered with no check run; of no other
+/// kind, and no more once one is recorded.
+#[test]
+fn the_list_says_which_delivered_work_has_no_check() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let (built, design, open) = (d.plain(Kind::Implement, &[]), d.plain(Kind::Design, &[]), d.plain(Kind::Implement, &[]));
+    d.done(&built);
+    d.done(&design);
+    let untested = || w.n.b.read(|v| work::tasks(w.n.b, v, &d.t.tl, &d.t.intent)).unwrap().into_iter().filter(|r| r.untested).map(|r| r.task.id).collect::<Vec<_>>();
+    assert_eq!(untested(), [built.clone()], "not {design}, nor {open}");
+    w.work().add_evidence(&d.t.tl, &built, "cargo test", "12 passed").unwrap();
+    assert!(untested().is_empty());
 }

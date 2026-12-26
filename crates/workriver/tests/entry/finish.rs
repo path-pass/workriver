@@ -99,7 +99,7 @@ fn gate_results() {
     let port = machine_port(&fx,&s);
     let i = fx.team.intent.as_str();
     let call = |args: &[&str]| run(&mut agent(port,&fx.teamlead,args),0);
-    let gate = made(&call(&["task","add",i,"--kind","gate","--title","try","--text","check"]),"task ");
+    let gate = made(&call(&["task","add",i,"--kind","gate","--gate","test","--title","try","--text","check"]),"task ");
     task_until(&s,&user,&gate,"gate open",|t|t["state"]=="waiting");
     for (t,body) in [(fx.gate.as_str(),json!({"result":"done"})),(&gate,json!({"result":"problem","text":"no"}))] {
         let path = format!("/api/tasks/{t}/answer");

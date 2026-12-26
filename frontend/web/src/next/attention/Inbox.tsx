@@ -18,6 +18,8 @@ import { TONE } from '../app/roles'
 import { ShowWork } from '../app/showConversation'
 import { AskHead } from '../chat/cards/Approval'
 import { useChatText } from '../chat/text'
+import { kindIcon, kindName } from '../intents/kinds'
+import { useIntentText } from '../intents/text'
 import { useMinute } from '../lib/clock'
 import { useProjectsText } from '../projects/text'
 import { words } from '../projects/words'
@@ -69,6 +71,7 @@ function Place({ project, thing }: { project: string; thing?: string }) {
 function useDrawn(r: InboxRow, { titles, names, machines }: Naming, act: ReturnType<typeof useAct>): Drawn {
   const { t, waited, lang } = useAttentionText()
   const chat = useChatText()
+  const intents = useIntentText()
   const projects = useProjectsText()
   const work = useContext(ShowWork)
   const project = (id: string) => titles[id] ?? id
@@ -102,8 +105,8 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, act: ReturnT
     case 'gate': {
       const g = r.gate
       return {
-        kind: 'gate', icon: 'gate-test',
-        title: <><span className="font-mono">{g.name}</span> {visible(g.title)}</>, lang: contentLang(g.title),
+        kind: 'gate', icon: kindIcon({ kind: 'gate', subkind: g.subkind }, 'you'),
+        title: <><span className="font-mono">{g.name}</span> <span className="font-normal opacity-70">{kindName(intents.t, { kind: 'gate', subkind: g.subkind })}</span> {visible(g.title)}</>, lang: contentLang(g.title),
         meta: <Place project={project(g.project)} thing={g.line?.title} />,
         open: middle,
       }

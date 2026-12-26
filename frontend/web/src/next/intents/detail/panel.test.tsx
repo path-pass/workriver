@@ -163,6 +163,48 @@ describe('its head', () => {
   })
 })
 
+describe('the kinds of task, in the present words', () => {
+  it.each([
+    [{ kind: 'implement' }, 'Implement', 'lucide-check'],
+    [{ kind: 'design' }, 'Design', 'lucide-drafting-compass'],
+    [{ kind: 'research' }, 'Research', 'lucide-telescope'],
+    [{ kind: 'tests' }, 'Tests', 'lucide-flask-conical'],
+    [{ kind: 'review', subkind: 'code-review' }, 'Code review', 'lucide-eye'],
+    [{ kind: 'review', subkind: 'security-review' }, 'Security review', 'lucide-eye'],
+    [{ kind: 'review', subkind: 'architecture-review' }, 'Architecture review', 'lucide-eye'],
+    [{ kind: 'gate', subkind: 'deploy' }, 'Manual deploy', 'lucide-rocket'],
+    [{ kind: 'gate', subkind: 'test' }, 'Manual test', 'lucide-hand'],
+    [{ kind: 'gate', subkind: 'decide' }, 'Confirm design', 'lucide-scale'],
+    // A name this page does not know yet is drawn as its kind.
+    [{ kind: 'gate', subkind: 'later' }, 'Manual step', 'lucide-hand'],
+    [{ kind: 'review', subkind: 'later' }, 'Review', 'lucide-eye'],
+  ] as const)('%o', async (its, word, icon) => {
+    await draw(whole({ ...its, state: its.kind === 'gate' ? 'answered' : 'delivered', agent: null }))
+    expect(head().textContent).toBe(`${word} · Done`)
+    expect(head().querySelector('svg')!.classList).toContain(icon)
+    // Only work that changes code is said to have no check.
+    expect(host.textContent!.includes('No tests run')).toBe(its.kind === 'implement')
+  })
+
+  it('tests report first, then what they found, as findings', async () => {
+    await draw(whole({ kind: 'tests', state: 'delivered', delivery: 'm9', delivery_note: 'Ran them all', findings: [{ id: 'f1', task: ID(1), no: 1, name: 'P2-1', level: 'p2', text: 'It fails twice', state: 'open', decided_note: null }] as unknown as TaskDetail['findings'] }))
+    const out = host.querySelector('[data-io="output"]')!.textContent!
+    expect(out.indexOf('Ran them all')).toBeGreaterThan(-1)
+    expect(out.indexOf('It fails twice')).toBeGreaterThan(out.indexOf('Ran them all'))
+  })
+})
+
+describe('who made it, and its times', () => {
+  const times = () => host.querySelector('[data-times]')!.textContent!
+  it('names the agent or you, and says only what has come', async () => {
+    await draw(whole({ made_by: 'lead', made_at: '2026-11-20T10:00:00Z' }, NAMES))
+    expect(times()).toMatch(/^Made by lead-14 · [^·]*2026[^·]*$/)
+    act(() => root.render(null))
+    await draw(whole({ made_by: 'user', made_at: '2026-11-20T10:00:00Z', started_at: '2026-11-20T11:00:00Z', delivered_at: '2026-11-20T12:00:00Z' }))
+    expect(times()).toMatch(/^Made by you · .* · started .* · delivered /)
+  })
+})
+
 describe('a request its agent waits on', () => {
   // `task`, what its agent does now, is always this one: what decides is where the card is.
   const need = (card: string, agent = 'w') => ({ approval: { id: `a-${card}`, card, kind: 'command', summary: 'rm' }, agent, agent_name: 'worker-3', task: { id: ID(1), name: 'x' }, intent: 'i1', project: 'p', since: '' })
@@ -277,6 +319,25 @@ describe('its input', () => {
       expect(output().textContent).toContain('npm test')
       expect(output().textContent).toContain('3 passed')
     }
+  })
+
+  it('a gate shows the design it asks about, with its note and the way to it, waiting and once answered; about none, it says so', async () => {
+    const asks = [{ task: ID(2), kind: 'design', title: 'task 2', note: 'Tokens in the keychain', note_long: false, delivery: 'm2', files: [], under_review: false, revises: false }]
+    // One delivered since is in the read and is not drawn as what it asks about.
+    const earlier = [{ ...asks[0]!, task: ID(3), title: 'task 3', note: 'Tokens in a file', in_place_of: ID(2) }]
+    const gate = { kind: 'gate', agent: null, asks, earlier } as unknown as Partial<TaskDetail>
+    await draw(whole({ ...gate, state: 'waiting' }))
+    for (const state of ['waiting', 'answered'] as const) {
+      await again(whole({ ...gate, state }))
+      expect(input().querySelector('[data-asks]')!.textContent).toBe('What this asks abouti14#2 task 2Tokens in the keychain')
+      expect(host.textContent).not.toContain('Tokens in a file')
+    }
+    await press(input().querySelector('[data-asks] [data-chip="task"]')!)
+    expect(got.went.pop()).toMatchObject({ task: ID(2) })
+    await again(whole({ ...gate, state: 'waiting', asks: [] }))
+    expect(input().querySelector('[data-asks]')!.textContent).toBe('This asks about no delivered design.')
+    await again(whole({ ...gate, state: 'todo', asks: undefined }))
+    expect(input().querySelector('[data-asks]')).toBeNull()
   })
 
   it('a gate that never comes to wait, a task before it dropped, says why, and invites no answer', async () => {

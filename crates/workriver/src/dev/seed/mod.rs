@@ -258,6 +258,8 @@ struct Gen {
     spent: Spent,
     /// The workers made for a blind review whose review is delivered.
     blind_done: Vec<AgentId>,
+    /// The odd tasks made: which kind the next one is.
+    odd: usize,
     /// Seconds of the clock for one minute of [`Gen::minutes`]: what fits an intent's work
     /// into its share of the profile's days.
     pace: f64,
@@ -347,7 +349,7 @@ fn generate(data: &Path, settings: crate::settings::Settings, p: Profile, seed: 
     }
     let user = Caller::seed_user();
     let output = crate::store::output::Output::fixture(data)?;
-    let mut g = Gen { output, seed, r: Rng::with_seed(seed), machines, user, projects: Vec::new(), now: at, launches: Vec::new(), output_rows: 0, blind_done: Vec::new(), spent: Spent::default(), p, pace: 60.0, live_workers: 0, held: None };
+    let mut g = Gen { output, seed, r: Rng::with_seed(seed), machines, user, projects: Vec::new(), now: at, launches: Vec::new(), output_rows: 0, blind_done: Vec::new(), odd: 0, spent: Spent::default(), p, pace: 60.0, live_workers: 0, held: None };
     g.setup(local)?;
     if g.p.projects == 0 {
         let counted = crate::store::seed::count(g.page().b)?;
@@ -789,7 +791,7 @@ impl Gen {
             let w = &workers[k % workers.len()];
             let reviewer = &workers[(k + 1) % workers.len()];
             let mx = &self.machines[x];
-            let new = NewTask { kind: Kind::Implement, title: words::title(&mut self.r), text: words::sentence(&mut self.r, 30), line: line.clone(), blind: false, after: Vec::new(), reviews: None, cause: None };
+            let new = NewTask { kind: Kind::Implement, subkind: None, title: words::title(&mut self.r), text: words::sentence(&mut self.r, 30), line: line.clone(), blind: false, after: Vec::new(), reviews: None, revises: None, cause: None };
             let task = m("task add", mx.work().add_task(&tl.c, intent, &new))?;
             m("assign", mx.work().assign(&tl.c, &task, &w.a.id))?;
             if k >= open_from {
@@ -797,7 +799,7 @@ impl Gen {
                 if k < open_from + 2 {
                     m("task start", mx.work().start_task(&w.c, &task))?;
                 }
-                let next = NewTask { kind: Kind::Implement, title: words::title(&mut self.r), text: words::sentence(&mut self.r, 12), line, blind: false, after: vec![task], reviews: None, cause: None };
+                let next = NewTask { kind: Kind::Implement, subkind: None, title: words::title(&mut self.r), text: words::sentence(&mut self.r, 12), line, blind: false, after: vec![task], reviews: None, revises: None, cause: None };
                 m("follow-up add", self.machines[x].work().add_task(&tl.c, intent, &next))?;
                 continue;
             }
@@ -808,8 +810,9 @@ impl Gen {
             let note = words::message(&mut self.r, 30);
             let _ = m("deliver", mx.work().deliver(&w.c, &task, &work::Delivery { note, findings: Vec::new(), reviewed_sha: None }))?;
             // Its review.
+            let kinds = Kind::Review.subkinds();
             let blind = k % 10 == 0 && plan.end != End::Live;
-            let new = NewTask { kind: Kind::Review, title: format!("Review: {}", words::title(&mut self.r)), text: words::sentence(&mut self.r, 12), line, blind, after: vec![task.clone()], reviews: Some(task.clone()), cause: None };
+            let new = NewTask { kind: Kind::Review, subkind: Some(kinds[k % kinds.len()].into()), title: format!("Review: {}", words::title(&mut self.r)), text: words::sentence(&mut self.r, 12), line, blind, after: vec![task.clone()], reviews: Some(task.clone()), revises: None, cause: None };
             let review = m("review add", mx.work().add_task(&tl.c, intent, &new))?;
             let made_for;
             let reviewer = if blind {
@@ -839,9 +842,10 @@ impl Gen {
                 self.blind_done.push(reviewer.a.id.clone());
             }
         }
-        // An odd task: research.
+        // An odd task: a design, tests or research, in turn.
         if plan.tasks % 2 == 1 || plan.tasks == 1 {
-            let new = NewTask { kind: Kind::Research, title: words::title(&mut self.r), text: words::sentence(&mut self.r, 20), line: None, blind: false, after: Vec::new(), reviews: None, cause: None };
+            let new = NewTask { kind: [Kind::Design, Kind::Tests, Kind::Research][self.odd % 3], subkind: None, title: words::title(&mut self.r), text: words::sentence(&mut self.r, 20), line: None, blind: false, after: Vec::new(), reviews: None, revises: None, cause: None };
+            self.odd += 1;
             let mx = &self.machines[x];
             let research = m("research add", mx.work().add_task(&tl.c, intent, &new))?;
             if plan.end != End::Live {
@@ -853,7 +857,7 @@ impl Gen {
         }
         if plan.gate {
             let mx = &self.machines[x];
-            let new = NewTask { kind: Kind::Gate, title: "Try the build on a real device".into(), text: "Run `/usr/local/bin/app --check` and say what it prints.".into(), line: None, blind: false, after: Vec::new(), reviews: None, cause: None };
+            let new = NewTask { kind: Kind::Gate, subkind: Some("test".into()), title: "Try the build on a real device".into(), text: "Run `/usr/local/bin/app --check` and say what it prints.".into(), line: None, blind: false, after: Vec::new(), reviews: None, revises: None, cause: None };
             let gate = m("gate add", mx.work().add_task(&tl.c, intent, &new))?;
             ran("gate waits", mx.work().make_gates_wait(&mx.me))?;
             let _ = gate;

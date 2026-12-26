@@ -500,6 +500,55 @@ test('the line of the finding that caused a task opens its review with that find
   await expect(page.locator(`[data-task-head="${i.task}"]`)).toBeVisible()
 })
 
+const REVIEWERS = {
+  en: { 'code-review': ['Code', 'Code review'], 'security-review': ['Sec.', 'Security review'], 'architecture-review': ['Arch.', 'Architecture review'] },
+  'zh-CN': { 'code-review': ['代码', '代码 review'], 'security-review': ['安全', '安全审查'], 'architecture-review': ['架构', '架构审查'] },
+  ja: { 'code-review': ['コード', 'コードレビュー'], 'security-review': ['安全', 'セキュリティレビュー'], 'architecture-review': ['構造', 'アーキテクチャレビュー'] },
+} as const
+for (const [lang, words] of Object.entries(REVIEWERS)) {
+  test(`a blind review with an agent and a long number says whose it is, whole on hover and on focus (${lang})`, async ({ page, d }) => {
+    const i = await busiest(d)
+    const three = i.tasks.filter(t => t.agent).slice(0, 3)
+    expect(three).toHaveLength(3)
+    const of = Object.keys(words) as (keyof typeof words)[]
+    await page.route(`**/api/intents/${i.id}/tasks`, r => rewrite(r, b => {
+      for (const t of b.items) {
+        const k = three.findIndex(x => x.id === t.id)
+        if (k >= 0) Object.assign(t, { kind: 'review', subkind: of[k], blind: true, no: 567 + k })
+      }
+    }))
+    await page.route(`**/api/intents/${i.id}`, r => rewrite(r, b => { b.intent.no = 1234 }))
+    await signIn(page, d)
+    await page.evaluate(l => localStorage.setItem('workriver.lang', l), lang)
+    await openFlow(page, d, i.project, i.id)
+    for (const [k, t] of three.entries()) {
+      await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${i.id}?view=flow&task=${t.id}`)
+      const [short, full] = words[of[k]!]
+      const at = node(page, t.id)
+      await expect(at).toContainText(`i1234#${567 + k}`)
+      const word = at.locator('.kd [aria-hidden]')
+      await expect(word).toHaveText(short)
+      await expect(at.locator('.who')).toBeVisible()
+      // Nothing of the word is cut, nothing lies over it, and the line stays in the node.
+      await expect.poll(() => at.evaluate(el => {
+        const box = (q: string) => el.querySelector(q)!.getBoundingClientRect()
+        const [kd, bl, who, all] = [box('.kd'), box('.bl'), box('.who'), el.getBoundingClientRect()]
+        const text = (q: string) => { const r = document.createRange(); r.selectNodeContents(el.querySelector(q)!); return r.getBoundingClientRect().width }
+        const cut = text('.kd [aria-hidden]') > kd.width + 0.5 || text('.bl') > bl.width + 0.5
+        return { cut, over: kd.right > who.left + 0.5, out: Math.max(who.right, bl.right) > all.right || bl.bottom > all.bottom }
+      })).toEqual({ cut: false, over: false, out: false })
+      const tip = page.locator('[data-slot="tooltip-content"]', { hasText: full })
+      await at.hover()
+      await expect(tip).toBeVisible()
+      await page.mouse.move(2, 2, { steps: 5 })
+      await expect(tip).toHaveCount(0)
+      await page.keyboard.press('Tab')
+      await at.focus()
+      await expect(tip).toBeVisible()
+    }
+  })
+}
+
 test('the_first_draw_draws_only_the_nodes_in_view', async ({ page, d }) => {
   const i = await busiest(d)
   // From the page's first moment: the most nodes the document ever held at once.

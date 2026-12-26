@@ -2050,7 +2050,7 @@ fn x17_x3_gate_and_finish() {
     c.until("W12's notice was its first turn", End::Input, || c.given_delegated().then_some(()));
     let task_id = |v: serde_json::Value| v["task"]["id"].as_str().unwrap_or_else(|| panic!("{v}")).to_string();
     let work = task_id(c.ok("POST", &format!("/api/intents/{id}/tasks"), &tl, Some(json!({"kind": "implement", "title": "build it", "text": "build it"}))));
-    let gate = task_id(c.ok("POST", &format!("/api/intents/{id}/tasks"), &tl, Some(json!({"kind": "gate", "title": "try it", "text": "try it", "after": [work]}))));
+    let gate = task_id(c.ok("POST", &format!("/api/intents/{id}/tasks"), &tl, Some(json!({"kind": "gate", "subkind": "test", "title": "try it", "text": "try it", "after": [work]}))));
     c.settle();
     assert_eq!(c.task_state(&gate), workriver::work::TaskState::Todo, "its task is not delivered");
     c.ok("POST", &format!("/api/tasks/{work}/start"), &tl, None);

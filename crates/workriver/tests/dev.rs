@@ -884,6 +884,9 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     ("task", "card_message_id"),
     // A merge request's project, its intent's, read without the intent (data.md 6).
     ("merge_request", "project_id"),
+    // What a task's kind says more, who made it, when it was started and delivered (data.md, `task`).
+    ("task", "subkind"), ("task", "made_by"), ("task", "started_at"), ("task", "delivered_at"),
+    ("task", "revises"), ("task", "asks"),
 ];
 const LATER_ROWS: &[(&str, &str)] = &[
     // A started to-do's draft, its record card and the card's place in the order.
@@ -938,7 +941,8 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
             .collect();
         let filter: Vec<&str> = LATER_ROWS.iter().filter(|(x, _)| *x == t).map(|(_, f)| *f).collect();
         let filter = if filter.is_empty() { String::new() } else { format!(" WHERE {}", filter.join(" AND ")) };
-        let list = cols.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ");
+        // An odd task was research; since the kinds came it is a design or tests in turn.
+        let list = cols.iter().map(|n| if t == "task" && n == "kind" { "CASE WHEN kind IN ('design','tests') THEN 'research' ELSE kind END".to_string() } else { format!("\"{n}\"") }).collect::<Vec<_>>().join(", ");
         let mut st = c.prepare(&format!("SELECT {list} FROM \"{t}\"{filter}")).unwrap();
         let mut rows: Vec<Vec<u8>> = st
             .query_map([], |r| {
@@ -1162,6 +1166,26 @@ fn a_kind_added_to_the_generator_moves_no_earlier_row() {
     // The next written number, left out of the pin, is one above the last written: no later
     // delivery can take a number one has.
     assert_eq!(one::<i64>(&c, "SELECT next FROM counter WHERE name = 'delivery'"), one::<i64>(&c, "SELECT MAX(no) + 1 FROM delivery"), "delivery's counter");
+    // What the pinned comparison leaves out of `task`: the mix of kinds as it is now, a review's
+    // and a gate's own kind, who made each and when.
+    let mix: Vec<(String, Option<String>, i64)> = c
+        .prepare("SELECT kind, subkind, COUNT(*) FROM task GROUP BY 1, 2 ORDER BY 1, 2")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(mix.iter().map(|(k, s, n)| (k.as_str(), s.as_deref(), *n)).collect::<Vec<_>>(), [
+        ("design", None, 1),
+        ("gate", Some("test"), 5),
+        ("implement", None, 40),
+        ("review", Some("architecture-review"), 2),
+        ("review", Some("code-review"), 8),
+        ("review", Some("security-review"), 6),
+        ("tests", None, 1),
+    ]);
+    assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM task WHERE made_by = '' OR (state = 'delivered') != (delivered_at IS NOT NULL) OR (state IN ('doing', 'delivered') AND started_at IS NULL)"), 0);
+    assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM task WHERE revises IS NOT NULL OR asks IS NOT NULL"), 0, "the sample revises no design and decides none");
     // The to-dos are there beside them, with their drafts and cards.
     assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM todo"), 9);
     assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM message WHERE record_kind = 'todo'"), 2);
@@ -1273,6 +1297,9 @@ fn has_shape(data: &Path, want: &Shape) {
     // left waiting (A2).
     assert_eq!(n("SELECT COUNT(*) FROM task WHERE NOT (kind = 'gate' AND state <> 'waiting')"), want.tasks);
     assert_eq!(n("SELECT COUNT(*) FROM task WHERE kind = 'gate' AND state <> 'waiting'"), 3);
+    // Every kind is among them, and every reviewer.
+    assert_eq!(n("SELECT COUNT(DISTINCT kind) FROM task"), 6);
+    assert_eq!(n("SELECT COUNT(DISTINCT subkind) FROM task WHERE kind = 'review'"), 3);
     assert_eq!(n("SELECT COUNT(*) FROM finding"), want.findings);
     // The receipts' kind's messages and notices, and its workers, come beside them too; and
     // the inputs' posts (A2): the requests' cards, the posts of the gates made to answer.

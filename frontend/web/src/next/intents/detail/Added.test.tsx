@@ -17,7 +17,7 @@ beforeEach(() => { host = document.createElement('div'); document.body.append(ho
 afterEach(() => host.remove())
 
 const task = (notes: Task['input']['notes'] = []): Task => ({
-  id: '1', kind: 'implement', state: 'running', name: 'i14#1', title: 'Build the adapter', agent: 'impl', after: [],
+  id: '1', kind: 'implement', its: { kind: 'implement' }, state: 'running', name: 'i14#1', title: 'Build the adapter', agent: 'impl', after: [],
   input: { text: 'Build the adapter', causes: [], notes }, output: { evidence: [] },
 })
 

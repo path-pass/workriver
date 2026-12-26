@@ -45,9 +45,9 @@ pub enum Phase {
     Ended,
 }
 
-/// Who raised an intent's `start_try` last.
+/// Who did it: the user, or an agent.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum StartBy {
+pub enum By {
     Human,
     Agent(AgentId),
 }
@@ -76,7 +76,7 @@ pub struct Intent {
     pub split_from: Option<IntentId>,
     /// Raised to start the team again.
     pub start_try: i64,
-    pub start_by: Option<StartBy>,
+    pub start_by: Option<By>,
     pub close_note: Option<String>,
 }
 
@@ -150,7 +150,9 @@ pub struct Copied {
 pub enum Kind {
     Implement,
     Review,
+    Tests,
     Gate,
+    Design,
     Research,
 }
 
@@ -225,6 +227,15 @@ impl GateRefusal {
     }
 }
 
+/// When a task was made, started and first delivered: the store's own clock, written with the
+/// state and only read here.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Times {
+    pub made: String,
+    pub started: Option<String>,
+    pub delivered: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Task {
     pub id: TaskId,
@@ -232,9 +243,14 @@ pub struct Task {
     pub no: i64,
     pub line: Option<LineId>,
     pub kind: Kind,
+    /// A review's or a gate's own kind, by its name ([`Kind::subkinds`]).
+    pub subkind: Option<String>,
     pub title: String,
     pub text: String,
     pub state: TaskState,
+    /// Who made it; none when its reader is not told.
+    pub made_by: Option<By>,
+    pub times: Times,
     /// An agent of the same machine; none for a gate.
     pub agent: Option<AgentId>,
     pub blind: bool,
@@ -243,6 +259,11 @@ pub struct Task {
     /// A review: the task it reviews, and the commit it reviewed (given at delivery).
     pub reviews: Option<TaskId>,
     pub reviewed_sha: Option<String>,
+    /// A design: the design it was said to revise.
+    pub revises: Option<TaskId>,
+    /// A `decide` gate that waits or waited: the designs and research it asks the user about,
+    /// as they were when it began to.
+    pub asks: Vec<TaskId>,
     /// The finding that led to it.
     pub cause: Option<FindingId>,
     /// Copied from its agent at delivery: what it was started with.
@@ -448,6 +469,13 @@ pub trait Port: Backend {
     /// after, its state).
     /// Needs: read in a unit, none of them changes state before it commits (a gate waits).
     fn deps_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<(TaskId, TaskId, Option<TaskState>)>, Fault>;
+
+    /// The tasks of an intent that answer a finding, each with the task the finding is of.
+    fn causes_in(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<(TaskId, TaskId)>, Fault>;
+    /// The implement tasks of an intent delivered with no check run.
+    fn unchecked_in(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<TaskId>, Fault>;
+    /// The designs and research `agent` delivered, by number.
+    fn results_by(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault>;
 
     fn insert_finding(&self, own: Own, unit: &mut Self::Unit<'_>, finding: &Finding) -> Result<(), Fault>;
     /// Writes a finding's state, decided note and fix task.

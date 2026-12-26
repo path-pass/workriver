@@ -27,7 +27,7 @@ const request = (over: Partial<ProjectMerge>): ProjectMerge => ({
   id: 'r1', line: 'l1', intent: 'i1', repository: 'repo1', branch: `fix/${RLO}gnp.exe`, head_sha: 'abcdef0123456789', state: 'requested',
   result: { repository: 'repo1', request_sha: 'abcdef0123456789', outcome: { failed: { note: `conflict ${RLO}here` } } },
   shows: {
-    implementations: [{ task: 't1', no: 3, asked: { harness: 'codex', model: `gpt ${RLO}x` }, ran_model: `ran ${RLO}y` }],
+    implementations: [{ task: 't1', no: 3, kind: 'implement', asked: { harness: 'codex', model: `gpt ${RLO}x` }, ran_model: `ran ${RLO}y` }],
     reviews: [],
     findings: { open: 0, accepted: 0, rejected: 0, deferred: 0, unhandled: 0 },
   },
@@ -60,6 +60,21 @@ it('names each request by what it carries, in one read', async () => {
   expect(group.querySelector('h2')!.textContent).toContain('i7')
   expect(group.querySelector('[data-merge="r1"]')!.textContent).toContain('app')
   expect(group.querySelector('[data-ran="t1"]')!.textContent).toContain('i7#3')
+})
+
+it('says that nobody reviewed a commit only tests ran on, and lists the tests apart', async () => {
+  const ran = (task: string, no: number, kind: 'review' | 'tests') => ({ task, no, kind, asked: null, ran_model: null })
+  const rows = async (reviews: ReturnType<typeof ran>[]) => {
+    svc.items = [request({ shows: { ...request({}).shows, reviews } })]
+    act(() => root.unmount())
+    root = createRoot(host)
+    await show()
+    return [...host.querySelectorAll('[data-merge="r1"] > div')].slice(2).map(d => [d.firstElementChild?.textContent, [...d.querySelectorAll('[data-ran]')].map(x => x.getAttribute('data-ran')), d.textContent!.includes('no review of this commit')])
+  }
+  const findings = [undefined, [], false]
+  expect(await rows([ran('t4', 4, 'tests')])).toEqual([['review of this commit', [], true], ['tests run on this commit', ['t4'], false], findings])
+  expect(await rows([ran('t4', 4, 'tests'), ran('t5', 5, 'review')])).toEqual([['review of this commit', ['t5'], false], ['tests run on this commit', ['t4'], false], findings])
+  expect(await rows([ran('t5', 5, 'review')])).toEqual([['review of this commit', ['t5'], false], findings])
 })
 
 it('draws five requests of five intents from that one read', async () => {

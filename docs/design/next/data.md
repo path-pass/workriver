@@ -318,13 +318,17 @@ line whose branch is `spike/…` is a spike. No column says either.
 | Column | |
 |---|---|
 | `intent_id`, `no`, `line_id?` | Task numbers start at 1 in each intent, including one that supersedes another. **Every task is on a line** (the user, 2026-12-10, with the decision on `line` above): no task without a line, no rule by task kind. **Not built yet**: the column still allows empty |
-| `kind` | `implement` / `review` / `gate` / `research` |
+| `kind` | `implement` / `review` / `tests` / `gate` / `design` / `research` |
+| `subkind?` | A review's or a gate's own kind, as its name: `code-review` (when none is given), `security-review`, `architecture-review`; `deploy`, `test`, `decide`. A text that `work` checks against its list when the task is made (`work/kinds.rs`), with no closed column here, so that a longer list changes no data (the user, 2026-12-26: «种类在代码里，再分能用外部定义», after the cutover). Set at `task add` and not edited |
+| `made_by`, `started_at?`, `delivered_at?` | Who made it (`human` or an agent's id, as `start_by`), when it was started and when it was first delivered, each written by the update that changes the state. When it was made is `created_at` |
 | `title`, `text` | |
 | `state` | `todo` / `doing` / `delivered` / `dropped`; a gate: `todo` / `waiting` / `answered` / `dropped` |
-| `agent_id?` | An agent of the intent's team; empty for a gate. A blind review's: set once, to the worker made for it (`agent.blind_task_id` is this task), and kept after close or drop |
+| `agent_id?` | An agent of the intent's team; empty for a gate. A blind task's: set once, to the worker made for it (`agent.blind_task_id` is this task), and kept after close or drop |
 | `blind` INTEGER | Set when the task is made and fixed thereafter. It decides which form of `task assign` the task takes ([permissions.md](permissions.md) T6, T6a) |
 | `thread_root` | The system message posted when the task was made; its thread is the task's thread |
-| `reviews?`, `reviewed_sha?` | A review: which task and the full id of the reviewed commit (40 or 64 lowercase hex digits) |
+| `reviews?`, `reviewed_sha?` | A review: which task, and the full id of the reviewed commit (40 or 64 lowercase hex digits). `tests` may name the commit they ran on in the same column |
+| `revises?` | A design: the design it was said to be a new version of (`--revises`). One that answers a finding of a design's review revises that design with this empty. Nothing else says a revision: no edge does |
+| `asks?` | A `decide` gate: the designs and research it asks the user about, a JSON list of task ids, written once with `state = waiting` (X17): the newest delivered form of each. The answer stays with them, whatever is delivered later. Empty when it asks about none, and for any other task |
 | `cause?` | The finding that led to it |
 | `asked_harness?`, `asked_model?`, `ran_model?` | Copied from its agent at delivery: what it was started with, and what the harness reported it ran (empty when not reported) |
 | `delivery_message_id?` | Set by `task deliver` only |
@@ -418,7 +422,7 @@ it that is not ended ([runtime.md](runtime.md) section 12.4). A role's row is wr
 | `project_id`, `intent_id?` | A manager has no intent; a teamlead and a worker have one. The role and its intent are one fact, read together: a row that pairs them otherwise is broken |
 | `role` | `manager` / `teamlead` / `worker` |
 | `machine_id?` | The machine it runs on, and the one that claims its starts (X10, X12): no other machine starts it. A manager's is the one place that holds it: set by the user (W2a), the always-on machine by default (section 2). A teamlead's and a worker's is its intent's; a teamlead's is written by its first start |
-| `blind_task_id?` | **The blind review this worker was made for.** Written with the row by `task assign --new` ([permissions.md](permissions.md) T6a) and never changed or emptied, by a new start, a resume, the task's delivery or its drop. Empty for every other agent. It is what makes the agent a blind worker: the column identifies its principal and names the task whose thread it can read, and no other task can be assigned to it |
+| `blind_task_id?` | **The blind task this worker was made for.** Written with the row by `task assign --new` ([permissions.md](permissions.md) T6a) and never changed or emptied, by a new start, a resume, the task's delivery or its drop. Empty for every other agent. It is what makes the agent a blind worker: the column identifies its principal and names the task whose thread it can read, and no other task can be assigned to it |
 | `name`, `harness?`, `model?`, `dir?` | What its present start was claimed with (with `started_by`, the start: written whole by each claim). A role's row has its `name` from when it is made ("manager"; a teamlead's as the page names an intent's teamlead) and no `harness`, `model` or `dir` before its first start. A role's `dir` is derived by the machine that claims the start; a worker's is its teamlead's word or the project's place, written with its row |
 | `runs_model?`, `runs_version?` | What the harness of the present start reports it really runs; emptied when a new start is claimed |
 | `runs_mode?` | The session mode the harness of the present start reports, where it reports one (an ACP agent); shown on the agent's row, never set or checked by workriver ([sidecar.md](sidecar.md) 10.2); emptied with the two above |

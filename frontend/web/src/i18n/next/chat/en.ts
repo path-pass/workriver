@@ -17,7 +17,6 @@ const en = {
   back: '← {{name}} channel',
   backProject: '← project channel',
   head: {
-    kinds: { implement: 'implement', review: 'review', gate: 'manual step', research: 'research' },
     states: { todo: 'to do', doing: 'doing', delivered: 'delivered', dropped: 'dropped', waiting: 'waiting for you', answered: 'answered' },
   },
   unshown: 'this message cannot be shown ({{id}})',

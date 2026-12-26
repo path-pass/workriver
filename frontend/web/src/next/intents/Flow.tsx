@@ -20,14 +20,17 @@ import { useLive } from '../api/useLive'
 import type { Address } from '../app/address'
 import { useWidth } from '../app/Columns'
 import { FailedRead, Placeholder } from '../app/frames'
+import { Icon, Mark } from '@/ui/Icon'
 import { Button } from '@/ui/primitives/button'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
+import { Tip } from '@/ui/Tip'
 import { perfMark } from '../app/perf'
 import { go } from '../app/route'
 import { branchTail, H, shapeOf, taskName, W, type Positions } from './graph'
 import { LAYOUT_BOUND_MS, LayoutTimedOut, useLaidOut, type LayoutState } from './laid'
 import { useEscape } from '../lib/escape'
 import { Handoff } from './Handoff'
+import { kindIcon, kindName, kindShort } from './kinds'
 import { LineKey } from './LineKey'
 import { drawingOf, type EdgeCache, type FlowNode, type NodeCache } from './nodes'
 import { TaskPanel } from './detail/Panel'
@@ -284,14 +287,17 @@ function Center({ id, pos }: { id: string | null; pos: { x: number; y: number } 
 }
 
 /**
- * A task's node: its name in mono, its title (two lines at most), its line's branch, cut from
- * the left; the agent's mark, or "blind". Its shape says its kind, its colour its state.
+ * A task's node: its name in mono, its kind's icon and word (a reviewer's short one), its title (two lines at most), its line's branch, cut from
+ * the left, and "blind"; the agent's mark. Its shape says its kind, its colour its state.
  */
 function TaskNode({ data }: NodeProps<FlowNode>) {
   const { t } = useIntentText()
+  const [full, short] = [kindName(t, data), kindShort(t, data)]
   return (
     <>
       <Handle type="target" position={Position.Top} isConnectable={false} />
+      {/* A reviewer's whole name, where the node has its short one. */}
+      <Tip text={short === full ? null : full}>
       <button
         type="button"
         className="fnode"
@@ -305,14 +311,30 @@ function TaskNode({ data }: NodeProps<FlowNode>) {
       >
         <span className="nt">
           <span className="nm">{data.name}</span>
-          {data.blind && <span className="bl">{t('graph.blind')}</span>}
+          <Icon name={kindIcon(data, data.look)} className="size-3" />
+          {short === full ? (
+            <span className="kd">{full}</span>
+          ) : (
+            <span className="kd" data-short="">
+              <span aria-hidden="true">{short}</span>
+              <span className="sr-only">{full}</span>
+            </span>
+          )}
           {data.agent && <Who name={data.agent.name} live={data.agent.working} />}
         </span>
         <span className="tt" lang={contentLang(data.title)}>
           {visible(data.title)}
         </span>
-        {data.branch && <span className="br">{visible(branchTail(data.branch))}</span>}
+        {(data.branch || data.blind) && (
+          <span className="foot">
+            {data.branch && <span className="br">{visible(branchTail(data.branch))}</span>}
+            {data.blind && <span className="bl">{t('graph.blind')}</span>}
+          </span>
+        )}
+        {/* Work handed in with no check run: information, not a call to act. */}
+        {data.untested && <span className="untested"><Mark name="untested" label={t('evidence.none')} /></span>}
       </button>
+      </Tip>
       <Handle type="source" position={Position.Bottom} isConnectable={false} />
     </>
   )

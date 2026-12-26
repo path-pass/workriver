@@ -37,6 +37,10 @@ pub(super) fn routes() -> Router<Arc<Entry>> {
 pub(super) struct GateNeed {
     task: TaskId,
     name: String,
+    /// The gate's own kind.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    subkind: Option<String>,
     title: String,
     intent: String,
     project: String,
@@ -122,6 +126,7 @@ async fn needs(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) ->
             .map(|g| GateNeed {
                 task: g.task.id.clone(),
                 name: g.name.clone(),
+                subkind: g.task.subkind.clone(),
                 title: g.task.title.clone(),
                 intent: g.task.intent.to_string(),
                 project: g.project.to_string(),

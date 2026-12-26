@@ -10,7 +10,7 @@ use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
 use crate::store::{NOW, Sqlite, Table, Unit, View, broken, fault, id, json, one};
 use workriver_unit::{Fault, FaultKind};
 
-use crate::work::store::{Copied, Evidence, Finding, FindingState, GateResult, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Own, Port, StartBy, Task, TaskState, Team, TeamState, WaitingGate};
+use crate::work::store::{Copied, Evidence, Finding, FindingState, GateResult, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Own, Port, By, Task, TaskState, Team, TeamState, Times, WaitingGate};
 use crate::ids::{AgentId, EvidenceId, FindingId, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
 use crate::projects::{Model, Size};
 
@@ -75,6 +75,12 @@ const TASK: Table = Table {
         "result",
         "answer_id",
         "card_message_id",
+        "subkind",
+        "made_by",
+        "started_at",
+        "delivered_at",
+        "revises",
+        "asks",
     ],
     key: &["id"],
 };
@@ -122,7 +128,8 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             intent_id TEXT NOT NULL, no INTEGER NOT NULL, line_id TEXT, kind TEXT NOT NULL, title TEXT NOT NULL,
             text TEXT NOT NULL, state TEXT NOT NULL, agent_id TEXT, blind INTEGER NOT NULL, thread_root TEXT NOT NULL,
             reviews TEXT, reviewed_sha TEXT, cause TEXT, asked_harness TEXT, asked_model TEXT, ran_model TEXT,
-            delivery_message_id TEXT, result TEXT, answer_id TEXT, card_message_id TEXT);
+            delivery_message_id TEXT, result TEXT, answer_id TEXT, card_message_id TEXT,
+            subkind TEXT, made_by TEXT NOT NULL, started_at TEXT, delivered_at TEXT, revises TEXT, asks TEXT);
          CREATE INDEX task_intent ON task(intent_id, no, id);
          CREATE INDEX task_agent ON task(agent_id, blind, state);
          CREATE INDEX task_line ON task(line_id, kind, no, id);
@@ -171,7 +178,7 @@ const INTENT_STATES: &[(IntentState, &str)] = &[(IntentState::Draft, "draft"), (
 const TEAM_STATES: &[(TeamState, &str)] =
     &[(TeamState::Starting, "starting"), (TeamState::Working, "working"), (TeamState::Finished, "finished"), (TeamState::Stopped, "stopped"), (TeamState::Failed, "failed")];
 const LINE_STATES: &[(LineState, &str)] = &[(LineState::Open, "open"), (LineState::Closed, "closed"), (LineState::Dropped, "dropped")];
-const KINDS: &[(Kind, &str)] = &[(Kind::Implement, "implement"), (Kind::Review, "review"), (Kind::Gate, "gate"), (Kind::Research, "research")];
+const KINDS: &[(Kind, &str)] = &[(Kind::Implement, "implement"), (Kind::Review, "review"), (Kind::Tests, "tests"), (Kind::Gate, "gate"), (Kind::Design, "design"), (Kind::Research, "research")];
 const TASK_STATES: &[(TaskState, &str)] = &[
     (TaskState::Todo, "todo"),
     (TaskState::Doing, "doing"),
@@ -243,11 +250,7 @@ fn intent_row(r: &Row<'_>) -> SqlResult<IntentRow> {
 
 fn intent(r: IntentRow) -> Result<Intent, Fault> {
     const T: &str = "intent";
-    let start_by = match r.start_by.as_deref() {
-        None => None,
-        Some("human") => Some(StartBy::Human),
-        Some(a) => Some(StartBy::Agent(id(T, a, AgentId::parse)?)),
-    };
+    let start_by = r.start_by.as_deref().map(|s| by_of(T, s)).transpose()?;
     Ok(Intent {
         id: id(T, &r.id, IntentId::parse)?,
         project: id(T, &r.project, ProjectId::parse)?,
@@ -268,11 +271,15 @@ fn intent(r: IntentRow) -> Result<Intent, Fault> {
     })
 }
 
-fn start_by(s: &Option<StartBy>) -> Option<String> {
-    s.as_ref().map(|s| match s {
-        StartBy::Human => "human".to_string(),
-        StartBy::Agent(a) => a.to_string(),
-    })
+fn by_of(table: &str, s: &str) -> Result<By, Fault> {
+    if s == "human" { Ok(By::Human) } else { id(table, s, AgentId::parse).map(By::Agent) }
+}
+
+fn by_text(b: &By) -> String {
+    match b {
+        By::Human => "human".to_string(),
+        By::Agent(a) => a.to_string(),
+    }
 }
 
 // --- team ---
@@ -331,7 +338,8 @@ fn line(r: LineRow) -> Result<Line, Fault> {
 // --- task ---
 
 const TASK_COLUMNS: &str = "id, intent_id, no, line_id, kind, title, text, state, agent_id, blind, thread_root, reviews, reviewed_sha, cause, \
-                            asked_harness, asked_model, ran_model, delivery_message_id, result, answer_id, card_message_id";
+                            asked_harness, asked_model, ran_model, delivery_message_id, result, answer_id, card_message_id, \
+                            subkind, made_by, created_at, started_at, delivered_at, revises, asks";
 
 struct TaskRow {
     id: String,
@@ -355,6 +363,11 @@ struct TaskRow {
     result: Option<String>,
     answer: Option<String>,
     card: Option<String>,
+    subkind: Option<String>,
+    made_by: String,
+    times: Times,
+    revises: Option<String>,
+    asks: Option<String>,
 }
 
 fn task_row(r: &Row<'_>) -> SqlResult<TaskRow> {
@@ -380,6 +393,11 @@ fn task_row(r: &Row<'_>) -> SqlResult<TaskRow> {
         result: r.get(18)?,
         answer: r.get(19)?,
         card: r.get(20)?,
+        subkind: r.get(21)?,
+        made_by: r.get(22)?,
+        times: Times { made: r.get(23)?, started: r.get(24)?, delivered: r.get(25)? },
+        revises: r.get(26)?,
+        asks: r.get(27)?,
     })
 }
 
@@ -411,6 +429,14 @@ fn task(r: TaskRow) -> Result<Task, Fault> {
         result: r.result.map(|s| from_text(T, "a gate's result", RESULTS, &s)).transpose()?,
         answer: opt(T, r.answer, InputId::parse)?,
         card: opt(T, r.card, MessageId::parse)?,
+        subkind: r.subkind,
+        made_by: Some(by_of(T, &r.made_by)?),
+        times: r.times,
+        revises: opt(T, r.revises, TaskId::parse)?,
+        asks: match r.asks {
+            Some(list) => serde_json::from_str::<Vec<String>>(&list).map_err(|_| broken(T, "what a gate asks about"))?.iter().map(|t| id(T, t, TaskId::parse)).collect::<Result<_, _>>()?,
+            None => Vec::new(),
+        },
     })
 }
 
@@ -418,6 +444,8 @@ fn task(r: TaskRow) -> Result<Task, Fault> {
 
 const FINDING_BY_ID: &str = "SELECT id, task_id, no, level, text, state, decided_note, fix_task_id,
     (SELECT count(*) FROM finding f WHERE f.task_id = finding.task_id AND f.level = finding.level AND f.no <= finding.no) FROM finding WHERE id = ?1";
+const UNCHECKED_IN: &str = "SELECT id FROM task WHERE intent_id = ?1 AND kind = 'implement' AND state = 'delivered' AND NOT EXISTS (SELECT 1 FROM evidence e WHERE e.task_id = task.id)";
+const CAUSES_IN: &str = "SELECT t.id, f.task_id FROM task t JOIN finding f ON f.id = t.cause WHERE t.intent_id = ?1";
 const CAUSED_BY: &str = "SELECT cause, id FROM task WHERE cause IN (SELECT value FROM json_each(?1)) ORDER BY cause, no, id";
 
 type FindingRow = (String, String, i64, String, String, String, Option<String>, Option<String>, i64);
@@ -512,29 +540,33 @@ const COPIED_LINES: &str = "SELECT l.id, l.intent_id, l.no, l.title, l.repositor
 
 /// An intent's tasks.
 const TASKS: &str = "SELECT id, intent_id, no, line_id, kind, title, text, state, agent_id, blind, thread_root, reviews, reviewed_sha, cause,
-            asked_harness, asked_model, ran_model, delivery_message_id, result, answer_id, card_message_id
+            asked_harness, asked_model, ran_model, delivery_message_id, result, answer_id, card_message_id,
+            subkind, made_by, created_at, started_at, delivered_at, revises, asks
      FROM task WHERE intent_id = ?1 ORDER BY no, id";
 
-/// The delivered reviews of (line, commit) pairs.
+/// The delivered reviews of (line, commit) pairs, and the tests that named the commit they ran on.
 const REVIEWS_OF: &str = "SELECT t.id, t.intent_id, t.no, t.line_id, t.kind, t.title, t.text, t.state, t.agent_id, t.blind, t.thread_root, t.reviews,
-            t.reviewed_sha, t.cause, t.asked_harness, t.asked_model, t.ran_model, t.delivery_message_id, t.result, t.answer_id, t.card_message_id
+            t.reviewed_sha, t.cause, t.asked_harness, t.asked_model, t.ran_model, t.delivery_message_id, t.result, t.answer_id, t.card_message_id,
+            t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.revises, t.asks
      FROM json_each(?1) j JOIN task t ON t.line_id = json_extract(j.value, '$[0]') AND t.reviewed_sha = json_extract(j.value, '$[1]')
-     WHERE t.kind = 'review' AND t.state = 'delivered' ORDER BY t.no, t.id";
+     WHERE t.kind IN ('review', 'tests') AND t.state = 'delivered' ORDER BY t.no, t.id";
 
-/// The findings of lines' reviews, counted by state and by whether a delivered task fixes them.
+/// The findings of lines' reviews and tests, counted by state and by whether a delivered task fixes them.
 const FINDING_COUNTS: &str = "SELECT t.line_id, f.state, EXISTS (SELECT 1 FROM task x WHERE x.cause = f.id AND x.state = 'delivered') AS handled, count(*)
-     FROM json_each(?1) j JOIN task t ON t.line_id = j.value AND t.kind = 'review' JOIN finding f ON f.task_id = t.id
+     FROM json_each(?1) j JOIN task t ON t.line_id = j.value AND t.kind IN ('review', 'tests') JOIN finding f ON f.task_id = t.id
      GROUP BY t.line_id, f.state, handled ORDER BY t.line_id";
 
 /// The implementation tasks of the lines of the list `?1`.
 const IMPLEMENTATIONS_OF: &str = "SELECT t.id, t.intent_id, t.no, t.line_id, t.kind, t.title, t.text, t.state, t.agent_id, t.blind, t.thread_root, t.reviews,
-            t.reviewed_sha, t.cause, t.asked_harness, t.asked_model, t.ran_model, t.delivery_message_id, t.result, t.answer_id, t.card_message_id
+            t.reviewed_sha, t.cause, t.asked_harness, t.asked_model, t.ran_model, t.delivery_message_id, t.result, t.answer_id, t.card_message_id,
+            t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.revises, t.asks
      FROM json_each(?1) j JOIN task t ON t.line_id = j.value WHERE t.kind = 'implement' ORDER BY t.line_id, t.no, t.id";
 
 /// Every gate waiting for the user, oldest first: those of intents under way in the projects
 /// of the list `?1`.
 const WAITING_GATES: &str = "SELECT t.id, t.intent_id, t.no, t.line_id, t.kind, t.title, t.text, t.state, t.agent_id, t.blind, t.thread_root, t.reviews,
-            t.reviewed_sha, t.cause, t.asked_harness, t.asked_model, t.ran_model, t.delivery_message_id, t.result, t.answer_id, t.card_message_id, t.updated_at
+            t.reviewed_sha, t.cause, t.asked_harness, t.asked_model, t.ran_model, t.delivery_message_id, t.result, t.answer_id, t.card_message_id,
+            t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.revises, t.asks, t.updated_at
      FROM task t INDEXED BY task_gate_waiting JOIN intent i ON i.id = t.intent_id
      WHERE t.kind = 'gate' AND t.state = 'waiting' AND i.state IN ('draft', 'delegated')
        AND i.project_id IN (SELECT value FROM json_each(?1)) ORDER BY t.updated_at, t.id";
@@ -577,7 +609,7 @@ fn task_by_no_sql() -> String {
 }
 
 fn gate_row(r: &Row<'_>) -> SqlResult<(TaskRow, String)> {
-    Ok((task_row(r)?, r.get(21)?))
+    Ok((task_row(r)?, r.get(28)?))
 }
 
 /// A gate waiting and its card: the card is kept in the unit that makes it wait, so one
@@ -628,7 +660,7 @@ impl Port for Sqlite {
                     i.supersedes.as_ref().map(|x| x.as_str()),
                     i.split_from.as_ref().map(|x| x.as_str()),
                     i.start_try,
-                    start_by(&i.start_by),
+                    i.start_by.as_ref().map(by_text),
                     i.close_note,
                     i.size.map(Size::letter)
                 ],
@@ -660,7 +692,7 @@ impl Port for Sqlite {
                     i.supersedes.as_ref().map(|x| x.as_str()),
                     i.split_from.as_ref().map(|x| x.as_str()),
                     i.start_try,
-                    start_by(&i.start_by),
+                    i.start_by.as_ref().map(by_text),
                     i.close_note,
                     i.size.map(Size::letter)
                 ],
@@ -807,8 +839,8 @@ impl Port for Sqlite {
                 &format!(
                     "INSERT INTO task(id, created_at, updated_at, intent_id, no, line_id, kind, title, text, state, agent_id, blind,
                                       thread_root, reviews, reviewed_sha, cause, asked_harness, asked_model, ran_model,
-                                      delivery_message_id, result, answer_id, card_message_id)
-                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)"
+                                      delivery_message_id, result, answer_id, card_message_id, subkind, made_by, revises)
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)"
                 ),
                 params![
                     t.id.as_str(),
@@ -831,7 +863,10 @@ impl Port for Sqlite {
                     t.delivery.as_ref().map(|x| x.as_str()),
                     t.result.map(|r| text(RESULTS, r)),
                     t.answer.as_ref().map(|x| x.as_str()),
-                    t.card.as_ref().map(|x| x.as_str())
+                    t.card.as_ref().map(|x| x.as_str()),
+                    t.subkind,
+                    t.made_by.as_ref().map(by_text),
+                    t.revises.as_ref().map(|x| x.as_str())
                 ],
             )
             .map_err(fault)?;
@@ -845,7 +880,9 @@ impl Port for Sqlite {
                 &format!(
                     "UPDATE task SET updated_at = {NOW}, line_id = ?2, title = ?3, text = ?4, state = ?5, agent_id = ?6,
                             reviews = ?7, reviewed_sha = ?8, cause = ?9, asked_harness = ?10, asked_model = ?11, ran_model = ?12,
-                            delivery_message_id = ?13, result = ?14, answer_id = ?15, card_message_id = ?16
+                            delivery_message_id = ?13, result = ?14, answer_id = ?15, card_message_id = ?16, asks = ?17,
+                            started_at = CASE WHEN ?5 = 'doing' THEN coalesce(started_at, {NOW}) ELSE started_at END,
+                            delivered_at = CASE WHEN ?5 = 'delivered' THEN coalesce(delivered_at, {NOW}) ELSE delivered_at END
                      WHERE id = ?1"
                 ),
                 params![
@@ -864,7 +901,8 @@ impl Port for Sqlite {
                     t.delivery.as_ref().map(|x| x.as_str()),
                     t.result.map(|r| text(RESULTS, r)),
                     t.answer.as_ref().map(|x| x.as_str()),
-                    t.card.as_ref().map(|x| x.as_str())
+                    t.card.as_ref().map(|x| x.as_str()),
+                    (!t.asks.is_empty()).then(|| json(&t.asks))
                 ],
             )
             .map_err(fault)?;
@@ -895,6 +933,18 @@ impl Port for Sqlite {
 
     fn held_by(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault> {
         all(view, &format!("SELECT {TASK_COLUMNS} FROM task WHERE agent_id = ?1 AND blind IN (0, 1) AND state IN ('todo', 'doing') ORDER BY no, id"), [agent.as_str()], task_row, task)
+    }
+
+    fn results_by(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault> {
+        all(view, &format!("SELECT {TASK_COLUMNS} FROM task WHERE agent_id = ?1 AND blind IN (0, 1) AND state = 'delivered' AND kind IN ('design', 'research') ORDER BY no, id"), [agent.as_str()], task_row, task)
+    }
+
+    fn unchecked_in(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<TaskId>, Fault> {
+        all(view, UNCHECKED_IN, [intent.as_str()], |r| r.get::<_, String>(0), |t| id("task", &t, TaskId::parse))
+    }
+
+    fn causes_in(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<(TaskId, TaskId)>, Fault> {
+        all(view, CAUSES_IN, [intent.as_str()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)), |(t, f)| Ok((id("task", &t, TaskId::parse)?, id("finding", &f, TaskId::parse)?)))
     }
 
     fn held_in(&self, _: Own, view: &View<'_>, intents: &[IntentId]) -> Result<Vec<Task>, Fault> {
@@ -1133,6 +1183,8 @@ mod tests {
             ("held_in", &held_in, vec![&one], false),
             ("delegated_in", &delegated_in, vec![&one], false),
             ("task_counts", TASK_COUNTS, vec![&"i"], false),
+            ("unchecked_in", UNCHECKED_IN, vec![&"i"], false),
+            ("causes_in", CAUSES_IN, vec![&"i"], false),
             ("caused_by", CAUSED_BY, vec![&one], false),
             ("findings_of", FINDINGS_OF, vec![&one], false),
         ];

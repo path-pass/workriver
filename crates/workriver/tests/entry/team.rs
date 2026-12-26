@@ -195,3 +195,133 @@ fn delivery_beginning() {
         assert_eq!(row.get("delivery_long"),(size>1200).then_some(&Value::Bool(true)));
     }
 }
+
+/// A gate and a review are made with a kind of their own, which the rows show; `task show`
+/// says who made a task and when it was started and delivered.
+#[test]
+fn a_task_of_each_kind_from_the_command_line() {
+    let (fx,s,_) = served_up();
+    let port = machine_port(&fx,&s);
+    let i = fx.team.intent.as_str();
+    let call = |args:&[&str],code| run(&mut agent(port,&fx.teamlead,args),code);
+    let add = |more:&[&str],code| call(&[&["task","add",i,"--title","one","--text","read"],more].concat(),code);
+    for (args,shown) in [
+        (&["--kind","design"][..]," todo design "), (&["--kind","tests"]," todo tests "),
+        (&["--kind","review"]," todo review code-review "),
+        (&["--kind","review","--reviewer","architecture-review"]," todo review architecture-review "),
+        (&["--kind","gate","--gate","decide"]," gate decide "),
+        (&["--kind","design","--blind"]," todo design blind "),
+    ] {
+        let t = made(&add(args,0),"task ");
+        let text = call(&["task","show",&t],0);
+        assert!(text.contains(shown),"{text}");
+        assert!(text.contains(&format!(" by {}",fx.team.lead.id)) && text.contains("\nMade: ") && !text.contains("\nStarted: "),"{text}");
+    }
+    assert!(add(&["--kind","gate"],1).contains("a gate needs its kind: deploy, test or decide"));
+    assert!(add(&["--kind","design","--reviewer","code-review"],2).contains("--reviewer is for --kind review"));
+    assert!(add(&["--kind","review","--gate","test"],2).contains("--gate is for --kind gate"));
+    let t = made(&add(&["--kind","tests"],0),"task ");
+    call(&["task","start",&t],0);
+    let on = "a".repeat(40);
+    call(&["task","deliver",&t,"--text","ran them","--reviewed",&on,"--finding","P2 it fails twice"],0);
+    let text = call(&["task","show",&t],0);
+    assert!(text.contains(&format!("\nTests ran on commit: \"{on}\"")) && !text.contains("Reviewed commit"),"{text}");
+    assert!(text.contains("\nStarted: ") && text.contains("\nDelivered: ") && text.contains(" P2 open"),"{text}");
+}
+
+#[test]
+fn a_task_shows_what_was_designed_before_it_and_whether_the_user_confirmed_it() {
+    let (fx,s,user) = served_up();
+    let port = machine_port(&fx,&s);
+    let i = fx.team.intent.as_str();
+    let call = |args:&[&str]| run(&mut agent(port,&fx.teamlead,args),0);
+    let add = |title:&str,more:&[&str]| made(&call(&[&["task","add",i,"--title",title,"--text","read"],more].concat()),"task ");
+    let research = add("Compare stores",&["--kind","research"]);
+    let design = add("Where tokens live",&["--kind","design","--after",&research]);
+    for (t,note) in [(&research,"Three compared."),(&design,"In the store.\nThe page holds none.")] {
+        call(&["task","start",t]);
+        call(&["task","deliver",t,"--text",note]);
+    }
+    let gate = add("Confirm",&["--kind","gate","--gate","decide","--after",&design]);
+    let build = add("Build",&["--kind","implement","--after",&gate]);
+    let lead = &fx.team.lead.id;
+    let text = call(&["task","show",&build]);
+    assert!(text.contains(&format!("\nDesigned and found before this task (each design says whether the user confirmed it):\nresearch {research} \"Compare stores\", found by {lead}\n  | Three compared.\ndesign {design} \"Where tokens live\", designed by {lead}, not confirmed yet (gate {gate})\n  | In the store.\n  | The page holds none.")),"{text}");
+    let review = add("Read it",&["--kind","review","--reviewer","architecture-review","--reviews",&design]);
+    assert!(call(&["task","show",&review]).contains(&format!("design {design} \"Where tokens live\", the design under review, designed by")),"the design it reads");
+    assert!(!call(&["task","show",&research]).contains("before this task"));
+    let revised = add("Where they live now",&["--kind","design","--revises",&design,"--after",&gate]);
+    let text = call(&["task","show",&revised]);
+    assert!(text.contains(&format!("\nRevises task {design}")) && text.contains(&format!("design {design} \"Where tokens live\", the design you revise")),"{text}");
+    assert!(run(&mut agent(port,&fx.teamlead,&["task","add",i,"--title","x","--text","y","--kind","design","--revises",&research]),1).contains("only a design revises a task, and only a design"));
+
+    // The gate's own: what it asks about, apart from a design delivered since; nothing, said.
+    task_until(&s,&user,&gate,"the gate waits",|t| t["state"]=="waiting");
+    call(&["task","start",&revised]);
+    call(&["task","deliver",&revised,"--text","In the keychain."]);
+    let text = call(&["task","show",&gate]);
+    assert!(text.contains(&format!("\nWhat this gate asks the user about:\ndesign {design} \"Where tokens live\", designed by {lead}, not confirmed yet (gate {gate}), being revised in {revised}\n  | In the store.\n  | The page holds none.\nDesigned and found before this task, not what this gate asks about:\nresearch {research} ")),"{text}");
+    assert!(text.contains(&format!("\ndesign {revised} \"Where they live now\", revises {design}, designed by {lead}\n  | In the keychain.")),"{text}");
+    let none = add("Go",&["--kind","gate","--gate","decide"]);
+    task_until(&s,&user,&none,"the second gate waits",|t| t["state"]=="waiting");
+    assert!(call(&["task","show",&none]).contains("\nThis gate asks about no delivered design."));
+}
+
+/// What a command line of the build before the six kinds decodes, as it was then: every field it
+/// names has to be there, and a field it does not name is passed over.
+#[allow(dead_code)]
+mod earlier_reader {
+    use serde::Deserialize;
+    #[derive(Deserialize)]
+    pub struct Row {
+        pub id: String, pub state: String, pub kind: String, pub title: String,
+        pub agent: Option<String>, pub line: Option<String>, pub blind: bool,
+    }
+    #[derive(Deserialize)]
+    pub struct Items { pub items: Vec<Row> }
+    #[derive(Deserialize)]
+    pub struct Detail {
+        #[serde(flatten)] pub row: Row,
+        text: String, thread_root: String, after: Vec<String>, predecessor_dropped: bool,
+        cause: Option<String>, reviews: Option<String>, reviewed_sha: Option<String>,
+        delivery: Option<String>, delivery_note: Option<String>, #[serde(default)] delivery_long: bool, result: Option<String>,
+        asked: Option<Model>, ran_model: Option<String>,
+        evidence: Vec<Evidence>, findings: Vec<Finding>, notes: Vec<Note>,
+    }
+    #[derive(Deserialize)]
+    struct Model { harness: String, model: Option<String> }
+    #[derive(Deserialize)]
+    struct Evidence { id: String, by: String, command: String, result: String }
+    #[derive(Deserialize)]
+    struct Finding { id: String, level: String, state: String, text: String, decided_note: Option<String>, fix_task: Option<String> }
+    #[derive(Deserialize)]
+    struct Note { id: String, by: String, text: String }
+    #[derive(Deserialize)]
+    pub struct Brief { pub tasks: Items }
+}
+
+/// The list, one task and the teamlead's brief are read by a command line of an earlier build:
+/// each new kind is there as its name.
+#[test]
+fn an_earlier_command_line_reads_the_new_kinds() {
+    use earlier_reader::{Brief, Detail, Items, Row};
+    let (fx,s,_) = served_up();
+    let port = machine_port(&fx,&s);
+    let i = fx.team.intent.as_str();
+    let add = |more:&[&str]| made(&run(&mut agent(port,&fx.teamlead,&[&["task","add",i,"--title","one","--text","read"],more].concat()),0),"task ");
+    let design = add(&["--kind","design"]);
+    let made = [
+        (add(&["--kind","design","--revises",&design]),"design"), (add(&["--kind","tests","--blind"]),"tests"), (add(&["--kind","research"]),"research"),
+        (add(&["--kind","review","--reviewer","security-review"]),"review"), (add(&["--kind","gate","--gate","decide","--after",&design]),"gate"), (design,"design"),
+    ];
+    let read = |path:&str| ok(get(s.port,path,&fx.teamlead));
+    let list: Items = serde_json::from_value(read(&format!("/api/intents/{i}/tasks"))).unwrap();
+    let brief: Brief = serde_json::from_value(read("/api/brief")).unwrap();
+    let kind = |rows:&[Row],t:&str| rows.iter().find(|r| r.id==t).map(|r| r.kind.clone());
+    for (t,named) in &made {
+        assert_eq!(kind(&list.items,t).as_deref(),Some(*named));
+        assert_eq!(kind(&brief.tasks.items,t).as_deref(),Some(*named));
+        let one: Detail = serde_json::from_value(read(&format!("/api/tasks/{t}"))["task"].clone()).unwrap();
+        assert_eq!(one.row.kind,*named);
+    }
+}

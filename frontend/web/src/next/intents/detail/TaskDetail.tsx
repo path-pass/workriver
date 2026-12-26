@@ -20,13 +20,10 @@ import { Findings } from './Findings'
 import { GateOutput } from './GateForm'
 import { Prose } from './Prose'
 import { useKept } from '../../lib/kept'
+import { kindIcon } from '../kinds'
 import { useIntentText } from '../text'
 
-const glyph = (n: Task) =>
-  n.kind === 'review' ? 'code-review'
-  : n.kind === 'gate' ? 'gate-test'
-  : n.research && (n.state === 'done' || n.state === 'todo') ? 'research'
-  : ({ done: 'check', running: 'pen', todo: 'ring', waiting: 'ring', dropped: 'ring' })[n.state]
+const glyph = (n: Task) => kindIcon(n.its, n.state === 'running' ? 'doing' : n.state === 'waiting' ? 'you' : n.state)
 
 /** The checks run on a piece of work, one line each; with none, done work says so quietly. */
 function Checks({ n }: { n: Task }) {
@@ -129,6 +126,17 @@ function useKeptHeight(on: boolean, read: boolean) {
   return { facts, box }
 }
 
+/** Who made it, and when it was made, started and first delivered. */
+function Times({ by, you, made, started, delivered }: NonNullable<Task['times']>) {
+  const { t, when } = useIntentText()
+  const at = (s: string) => when(Date.parse(s))
+  return (
+    <div className="px-3 pb-1.5 text-xs wrap-anywhere text-ink-2" data-times="">
+      {[(you || by !== undefined) && t('task.made', { by: you ? t('task.you') : visible(by!), when: at(made) }), started && t('task.started', { when: at(started) }), delivered && t('task.delivered', { when: at(delivered) })].filter(Boolean).join(' · ')}
+    </div>
+  )
+}
+
 /** The head's words; a long agent's name gives way to the others, and is whole on hover and on focus. */
 function Title({ kind, agent, state }: { kind: string; agent: string | null; state: string }) {
   if (agent === null) return <span className="min-w-0 flex-1 truncate">{kind} · {state}</span>
@@ -183,10 +191,14 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
     const of = n.input.of
     head = <><Icon name={glyph(n)} /><Title kind={finderLabel(t, n)} agent={n.agent} state={t(`state.${n.state}`)} /></>
     input = <>{of && <div className="mb-1"><Slot text={t('io.changesOf', { label: SLOT })}>{chip(of)}</Slot>{n.input.sha && <span className="font-mono text-xs text-ink-2"> · {visible(n.input.sha.slice(0, 8))}</span>}</div>}<Prose text={n.input.text || n.title} /><Added n={n} />{caused}</>
+    const note = n.output.note && <div className="mt-2"><Delivered note={n.output.note} whole={n.output.whole} /></div>
+    // Tests report first; what they found is after it.
+    const tests = n.its.kind === 'tests'
     output = <>
+      {tests && note}
       {findingsOf(n).length > 0 ? <Findings unit={unit} n={n} finding={finding} lead={unit.lead} onPick={onPick} />
         : n.state !== 'dropped' && quiet(t(n.state === 'todo' ? 'io.notStarted' : n.state === 'running' ? 'io.noFindingsYet' : 'io.noFindings'))}
-      {n.output.note && <div className="mt-2"><Delivered note={n.output.note} whole={n.output.whole} /></div>}
+      {!tests && note}
       <Checks n={n} />
     </>
   } else if (n.kind === 'gate') {
@@ -196,11 +208,22 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
       {n.input.predecessorDropped && (n.state === 'todo' || n.state === 'waiting') && <p className="mb-1 text-xs text-hold-ink">{t(n.state === 'waiting' ? 'task.predecessorDroppedWaits' : 'task.predecessorDropped')}</p>}
       <Prose text={n.input.text || n.title} />
       <Added n={n} />
+      {n.input.asks && (
+        <div className="mt-2" data-asks="">
+          <h4 className="text-xs text-ink-2">{t(n.input.asks.length ? 'gate.asks' : 'gate.asksNone')}</h4>
+          {n.input.asks.map(e => (
+            <div key={e.task} className="mt-1 flex flex-col gap-1">
+              <div>{byId(e.task) ? chip(e.task) : visible(e.title)}</div>
+              {e.note && <Delivered note={e.note} whole={e.whole} />}
+            </div>
+          ))}
+        </div>
+      )}
       {caused}
     </>
     output = <><GateOutput unit={unit} gate={n} /><Checks n={n} /></>
   } else {
-    head = <>{n.agent ? <Who name={n.agent} /> : <Icon name={glyph(n)} />}<Title kind={t(n.research ? 'kind.research' : 'kind.implement')} agent={n.agent} state={t(`state.${n.state}`)} /></>
+    head = <>{n.agent ? <Who name={n.agent} /> : <Icon name={glyph(n)} />}<Title kind={finderLabel(t, n)} agent={n.agent} state={t(`state.${n.state}`)} /></>
     input = <>
       <Prose text={n.input.text || n.title} />
       <Added n={n} />
@@ -236,6 +259,7 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
           {n.branch !== undefined && <span className="font-mono wrap-anywhere">· {visible(n.branch)}</span>}
           {n.after.length > 0 && <span className="flex flex-wrap items-baseline gap-1">· {t('task.after')} {n.after.map(chip)}</span>}
         </div>
+        {n.times && <Times {...n.times} />}
         </div>
       </div>
       {open && <div className="flex h-6 flex-none items-start border-b border-line px-3 text-xs whitespace-nowrap" data-waits="">{waits}</div>}
