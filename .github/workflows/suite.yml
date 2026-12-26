@@ -7,6 +7,8 @@
 #   pages        the page in real browsers, in shards
 #   macos        on macOS, on one machine: cargo test, what `product` does, and then the page in
 #                WebKit, on `next` in Chromium too
+#   macos-again  the same once more, only when GitHub gave `macos` no machine: `no-machine` finds
+#                out, and `no-machine-again` the same of `macos-again`
 #   result       the page tests' reports merged, and one answer for the jobs that were to run: on
 #                a draft, those of Linux
 #   whole-suite  the one check to read before a merge: green when every job above ran and
@@ -19,8 +21,10 @@
 # failure green. The Rust tests are not run again.
 #
 # macOS: one job, since GitHub does not always have a machine to give: a job that gets none in 15
-# minutes is cancelled, and with two jobs a run needed two. An account has 5 macOS jobs at once in
-# all its repositories; a draft pull request takes none: mark it ready to get it.
+# minutes is ended, and with two jobs a run needed two. A machine is then asked for once more. That
+# runs no test again: a `macos` that began, whatever became of it, is not repeated. An account has
+# 5 macOS jobs at once in all its repositories; a draft pull request takes none: mark it ready to
+# get it.
 #
 # A pull request from a fork gets no run: every job is skipped, and `whole-suite` fails. Whoever
 # takes it reads it and pushes it to a branch here. No job needs a secret.
@@ -56,6 +60,12 @@ env:
   # A pull request reads the caches of `next` and writes none: one it wrote, no other could read,
   # and the repository's 10 GB would push out those of `next`.
   SAVE_CACHE: ${{ github.event_name != 'pull_request' }}
+  # For jq, on the `needs` of a job: the macOS half passed, in the one of its two jobs that ran.
+  MACOS_PASSED: >-
+    def macos_passed:
+    (.macos.result == "success" and .["macos-again"].result == "skipped")
+    or (.macos.outputs.began != "true" and .["macos-again"].result == "success"
+    and (.macos.result | IN("success", "failure", "skipped") | not));
 
 jobs:
   rust:
@@ -78,8 +88,7 @@ jobs:
           cache_save: ${{ env.SAVE_CACHE }}
       # Cargo's registry and target; the key holds Cargo.lock's hash and rustc's version. Saved
       # also when a test failed: the dependencies built are good either way.
-      - &cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-on-failure: true
           save-if: ${{ env.SAVE_CACHE }}
@@ -164,16 +173,25 @@ jobs:
 
   macos:
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event.action != 'edited' || github.event.changes.base) && !github.event.pull_request.draft
-    runs-on: macos-26 # arm64, 3 CPUs, 7 GB
+    runs-on: &macos-machine macos-26 # arm64, 3 CPUs, 7 GB
     # Measured in two jobs: about 45 to 55 minutes for a pull request, 60 on `next`. The limit
     # leaves room for any two steps that hang to their own limits, or for the first run without a
     # cache; all the steps' limits together are 140 minutes.
-    timeout-minutes: 120
-    steps:
+    timeout-minutes: &macos-limit 120
+    outputs: &macos-outputs
+      began: ${{ steps.began.outputs.began }}
+    steps: &macos-steps
+      # First: a machine was got. Absent from the outputs of a job that got none.
+      - id: began
+        run: echo began=true >> "$GITHUB_OUTPUT"
       - *checkout
       - *peak
       - *mise
-      - *cache
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: macos # and for `macos-again`
+          cache-on-failure: true
+          save-if: ${{ env.SAVE_CACHE }}
       - run: mkdir -p logs
       - id: test
         name: cargo test --workspace --no-fail-fast
@@ -264,6 +282,80 @@ jobs:
       - *summary
       - *output
 
+  # Whether `macos` ended without a machine. `began` alone does not prove it: a job hands its
+  # outputs on as it finishes, and one stopped at its limit that does not finish in five minutes is
+  # killed and hands on none. GitHub's own record does, once it is final and whole: this attempt's
+  # one job of that name, completed and cancelled, with the runner 0 and an empty list of steps. A
+  # job still in the queue can show the same runner and steps. Whatever else the record says, or
+  # when it cannot be read, nothing is asked for again, and `result` says why.
+  # These two jobs alone may read the runs, and they check nothing out.
+  no-machine:
+    needs: macos
+    if: ${{ !cancelled() && needs.macos.outputs.began != 'true' && !contains(fromJSON('["success", "failure", "skipped"]'), needs.macos.result) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: &read-runs
+      actions: read
+    env:
+      ASKED: macos
+    outputs: &record-outputs
+      none: ${{ steps.record.outputs.none }}
+      why: ${{ steps.record.outputs.why }}
+    steps: &record-steps
+      - id: record
+        name: Whether GitHub's record says that the job had no machine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100"
+          # The record may lag behind the job's end: it is read six times in a little over a minute.
+          for try in 1 2 3 4 5 6; do
+            [ "$try" = 1 ] || sleep 15
+            if ! gh api "$url" > record.json; then
+              why="GitHub's record of the job could not be read"
+              continue
+            fi
+            why=$(jq -r --arg job "$ASKED" --argjson attempt "$GITHUB_RUN_ATTEMPT" '
+              [.jobs[]? | select(.name == $job)] as $rows | $rows[0] as $row
+              | if (.jobs | type) != "array" or .total_count != (.jobs | length) then "the list of jobs is not whole"
+                elif ($rows | length) != 1 then "\($rows | length) records have the name of the job"
+                elif $row.run_attempt != $attempt then "the record is of another attempt"
+                elif $row.status != "completed" then "the record is not final: \($row.status)"
+                elif ($row.runner_id | type) != "number" or ($row.steps | type) != "array" then "the record does not say which runner or steps the job had"
+                elif $row.runner_id > 0 then "it had a machine, and was stopped"
+                elif $row.runner_id == 0 and $row.steps == [] and $row.conclusion == "cancelled" then "none"
+                else "the record contradicts itself: runner \($row.runner_id), \($row.steps | length) steps, \($row.conclusion)"
+                end' record.json) || why="GitHub's record of the job could not be understood"
+            case $why in none | "it had a machine"*) break ;; esac
+          done
+          if [ "$why" = none ]; then
+            echo "none=true" >> "$GITHUB_OUTPUT"
+            echo "$ASKED was given no machine"
+          else
+            echo "why=$why" >> "$GITHUB_OUTPUT"
+            echo "::error title=$ASKED::not known to have had no machine: $why"
+          fi
+
+  macos-again:
+    needs: no-machine
+    if: ${{ !cancelled() && needs.no-machine.outputs.none == 'true' }}
+    runs-on: *macos-machine
+    timeout-minutes: *macos-limit
+    outputs: *macos-outputs
+    steps: *macos-steps
+
+  # The same of `macos-again`, for what `result` says.
+  no-machine-again:
+    needs: macos-again
+    if: ${{ !cancelled() && needs.macos-again.outputs.began != 'true' && !contains(fromJSON('["success", "failure", "skipped"]'), needs.macos-again.result) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: *read-runs
+    env:
+      ASKED: macos-again
+    outputs: *record-outputs
+    steps: *record-steps
+
   product:
     if: *here
     # The release of the tests' image (.github/e2e/Dockerfile): the daemon built here runs in it.
@@ -344,7 +436,7 @@ jobs:
 
   result:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event.action != 'edited' || github.event.changes.base) }}
-    needs: [rust, macos, product, pages]
+    needs: [rust, macos, no-machine, macos-again, no-machine-again, product, pages]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -360,7 +452,10 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           MACOS: ${{ !github.event.pull_request.draft && 'macos' || '' }}
-        run: .github/e2e/reports.sh frontend/web/blobs linux-1 linux-2 linux-3 $MACOS
+          NO_MACHINE: ${{ needs.no-machine-again.outputs.none }}
+        run: |
+          if [ -n "$NO_MACHINE" ]; then MACOS=; fi # no macOS test ran: its report is not missing
+          .github/e2e/reports.sh frontend/web/blobs linux-1 linux-2 linux-3 $MACOS
       - name: Merge the page tests' reports
         if: ${{ !cancelled() }}
         working-directory: frontend/web
@@ -373,9 +468,30 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           NEEDS: ${{ toJSON(needs) }}
+          NO_MACHINE: ${{ needs.no-machine-again.outputs.none }}
+          WHY: ${{ needs.no-machine.outputs.why }}
+          WHY_AGAIN: ${{ needs.no-machine-again.outputs.why }}
         run: |
           mkdir -p logs
-          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS" > logs/summary.txt
+          : > logs/summary.txt
+          # Said first: that macOS gave no answer, and why.
+          said=
+          if [ -n "$NO_MACHINE" ]; then
+            if jq -e '[.rust, .product, .pages] | all(.result == "success")' <<<"$NEEDS" >/dev/null; then
+              said="no macOS machine was given, no test failed"
+            else
+              said="no macOS machine was given, so no macOS test ran; the Linux jobs did not all pass, see below"
+            fi
+          elif [ -n "$WHY" ]; then
+            said="macos ended without a result and was not asked for again: $WHY"
+          elif [ -n "$WHY_AGAIN" ]; then
+            said="macos-again ended without a result: $WHY_AGAIN"
+          fi
+          if [ -n "$said" ]; then
+            echo "$said" >> logs/summary.txt
+            echo "::error title=no answer from macOS::$said"
+          fi
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS" >> logs/summary.txt
           if [ -s frontend/web/report.json ]; then
             node .github/e2e/report.mjs frontend/web/report.json >> logs/summary.txt
           else
@@ -397,7 +513,9 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           DRAFT: ${{ github.event.pull_request.draft || false }}
         run: |
-          jq -e --argjson draft "$DRAFT" 'to_entries | all(.value.result == "success" or ($draft and .value.result == "skipped" and .key == "macos"))' <<<"$NEEDS"
+          jq -e --argjson draft "$DRAFT" "$MACOS_PASSED"'
+            (macos_passed or ($draft and .macos.result == "skipped" and .["macos-again"].result == "skipped"))
+            and ([.rust, .product, .pages] | all(.result == "success"))' <<<"$NEEDS"
 
   # Read this one before a merge, and require it by this name. GitHub takes a skipped check for a
   # passed one, so this job is never skipped. An edit of the title or the text would put a second
@@ -405,7 +523,7 @@ jobs:
   whole-suite:
     name: ${{ github.event.action == 'edited' && !github.event.changes.base && 'text-edited' || 'whole-suite' }}
     if: ${{ always() }}
-    needs: [rust, macos, product, pages, result]
+    needs: [rust, macos, macos-again, product, pages, result]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -416,4 +534,5 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
-          jq -e 'length == 5 and all(.result == "success")' <<<"$NEEDS"
+          jq -e "$MACOS_PASSED"'
+            macos_passed and ([.rust, .product, .pages, .result] | all(.result == "success"))' <<<"$NEEDS"
