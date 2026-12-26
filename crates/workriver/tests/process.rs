@@ -4935,7 +4935,8 @@ fn u1() {
 /// until the sweep sees it still running. Step 4 finds every entry gone.
 /// The `closed` row the dead sidecar wrote is not read (delivery.md row 17). **A process the
 /// harness starts after the list was read** (the `spawner`'s, at the sidecar's TERM) is ended
-/// by the sidecar and is not in the receipt.
+/// by the sidecar, or, when it came too late for the sidecar's last look, by the agent's close,
+/// which looks for the marker once it has the lock; it is not in this sweep's receipt.
 fn u2() {
     sweep_after_unlock(true);
 }
@@ -5020,7 +5021,11 @@ fn sweep_after_unlock(release_on_read: bool) {
         if !release_on_read {
             expected.push((sidecar.0, libc::SIGKILL));
         }
-        assert_eq!(*guard(&held.sends), expected, "receipt: {outcome}, sidecar still running: {running}");
+        // By the action that made it: the agent's own close, a sweep beside this one, may come first.
+        let sends: Vec<_> = guard(&held.sent_on).iter().map(|&(on, pid, sig)| (taps.thread(on).unwrap_or_default(), pid, sig)).collect();
+        let (this, others): (Vec<_>, Vec<_>) = sends.into_iter().partition(|s| s.0 == action.0);
+        assert_eq!(this.iter().map(|s| (s.1, s.2)).collect::<Vec<_>>(), expected, "receipt: {outcome}, sidecar still running: {running}");
+        assert!(others.iter().all(|s| s.0.starts_with("close:") && s.1 == late["late-marked"].0), "sent beside the sweep: {others:?}, {late:?}");
         assert!(!running, "receipt: {outcome}, sidecar still running: {running}");
         assert!(pids(&outcome, "unverifiable").is_empty() && pids(&outcome, "alive").is_empty(), "every entry gone: {outcome}");
         assert!(guard(&held.release_on_read).is_none());
@@ -5029,7 +5034,7 @@ fn sweep_after_unlock(release_on_read: bool) {
         assert!(!s.alive("far"));
         c.closed(&x, 1, End::By(by));
         let marked = late["late-marked"];
-        assert!(!alive(marked.0, marked.1), "ended by the sidecar");
+        assert!(!alive(marked.0, marked.1), "ended by the sidecar or the close");
         assert!(!outcome.to_string().contains(&format!("\"pid\":{}", marked.0)), "not in the receipt: {outcome}");
         drop(s);
     }
@@ -6182,10 +6187,10 @@ fn output_notices() {
 }
 
 fn cases(args: &[String]) -> i32 {
-    let filters: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
+    let named = workriver_sidecar::testing::chosen(args);
     let ignored = args.iter().any(|a| a == "--ignored");
     let chosen: Vec<_> = CASES.iter().map(|&(name, _)| name).filter(|n| {
-        (!ignored || n.starts_with("hang_up_") || matches!(*n, "v5" | "v8" | "v10")) && (filters.is_empty() || filters.iter().any(|f| n.contains(f.as_str())))
+        (!ignored || n.starts_with("hang_up_") || matches!(*n, "v5" | "v8" | "v10")) && named(n)
     }).collect();
     println!("running {} cases", chosen.len());
     // Each case can change its own signal actions and descriptor limit.

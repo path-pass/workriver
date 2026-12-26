@@ -1400,10 +1400,11 @@ fn bind(c: &Case, server: &workriver::link::server::Server, machine: &str, table
 
 fn post(c: &Case, method: &str, machine: &str, table: &str, value: serde_json::Value) -> String {
     let mut s = std::os::unix::net::UnixStream::connect(c.data.join("api.sock")).unwrap();
+    // Before the request: macOS refuses it (EINVAL) once the other end has answered and closed.
+    s.set_read_timeout(Some(BOUND)).unwrap();
     let body = value.to_string();
     write!(s, "POST /api/v1/{method} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\nx-workriver-machine: {machine}\r\nx-workriver-command-table: {table}\r\n\r\n{body}", body.len()).unwrap();
     let mut answer = String::new();
-    s.set_read_timeout(Some(BOUND)).unwrap();
     s.read_to_string(&mut answer).unwrap();
     answer
 }

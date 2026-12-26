@@ -3238,9 +3238,9 @@ fn main() {
         std::process::exit(witness_role(&args[2], &args[3]));
     }
     let ignored = args.iter().any(|a| a == "--ignored" || a == "--include-ignored");
-    let filters: Vec<&String> = args[1..].iter().filter(|a| !a.starts_with('-')).collect();
-    let chosen: Vec<(&str, Test)> = cases().into_iter().filter(|(n, _)| filters.is_empty() || filters.iter().any(|f| n.contains(f.as_str()))).collect();
-    let plain: Vec<_> = plain().into_iter().filter(|(n, _)| filters.is_empty() || filters.iter().any(|f| n.contains(f.as_str()))).collect();
+    let named = workriver_sidecar::testing::chosen(&args[1..]);
+    let chosen: Vec<(&str, Test)> = cases().into_iter().filter(|(n, _)| named(n)).collect();
+    let plain: Vec<_> = plain().into_iter().filter(|(n, _)| named(n)).collect();
     let run_plain = || -> Vec<&'static str> {
         let mut failed = Vec::new();
         for (n, t) in &plain {
@@ -3281,7 +3281,7 @@ fn main() {
         },
     };
     if chosen.is_empty() {
-        println!("no case selected by {filters:?}");
+        println!("no case selected by {:?}", &args[1..]);
         std::process::exit(101);
     }
     let selected = chosen.len();
