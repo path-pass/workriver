@@ -4275,7 +4275,7 @@ fn a_task_s_card_names_its_event_and_a_finding_s_card_carries_the_finding() {
     let _ = w.work().deliver(&worker_caller, &review, &Delivery { note: "seen".into(), findings: vec![NewFinding { level: Level::P1, text: "it breaks".into() }], reviewed_sha: Some(sha("a1")) }).unwrap();
     let gate = w.task(&team, Kind::Gate, None);
     w.pass();
-    let _ = workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Done(None), &[]).unwrap();
+    let _ = workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Done(None), Ok(&[])).unwrap();
     let kinds = |task: &TaskId| -> Vec<(String, Option<String>)> {
         let root = w.n.b.read(|v| views::task(w.n.b, v, w.n.others, &w.user, task)).unwrap().detail.task.thread_root;
         let channel = workriver_chat::Channel::Intent(team.intent.clone());
@@ -5243,8 +5243,7 @@ fn a_gates_answer_carries_a_note_and_files_the_teamlead_reads() {
     // Refused: a receipt, with no message and so no file of it.
     let again = ok(answer_with_files(s.port, &user, gate, &json!({"result": "problem", "text": "no"}), &[("late.png", b"late")]));
     assert_eq!(again["answer"]["reason"], json!("already_answered"), "{again}");
-    let named: i64 = store(&fx).query_row("SELECT count(*) FROM attachment WHERE name = 'late.png'", [], |r| r.get(0)).unwrap();
-    assert_eq!(named, 0);
+    assert_eq!(files_on_disk(&fx).len(), 2, "no byte is stored of an answer the gate no longer takes");
     let last = ok(get(s.port, &format!("/api/tasks/{gate}"), &user))["task"]["answers"][1].clone();
     assert!(last.get("files").is_none() && last.get("said").is_none(), "{last}");
 }
@@ -5412,6 +5411,7 @@ fn a_gates_answer_has_a_posts_budget_and_limits() {
     assert_eq!(answer_with_files(s.port, &user, gate, &done, &many).code(), "http.too_many_files");
     let long = "n".repeat(MOST_NAME + 1);
     assert_eq!(answer_with_files(s.port, &user, gate, &done, &[(&long, b"x")]).code(), "http.name_too_long");
+    assert_eq!(answer_with_files(s.port, &user, gate, &json!({"result": "problem", "text": " "}), &[("a.png", b"x")]).code(), "inputs.problem_without_text");
     assert_eq!(files_on_disk(&fx).len(), 0, "nothing stored of a refused one");
     let big = vec![b'x'; 3 << 20];
     assert_eq!(ok(answer_with_files(s.port, &user, gate, &done, &[("big.png", &big)]))["answer"]["progress"], json!("confirmed"));

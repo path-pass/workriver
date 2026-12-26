@@ -213,7 +213,7 @@ that message's files.**
 | `Verdict::Done` | Takes a note that may be absent; the store's check "pass has no text" goes. The message has the note under either |
 | `gate_answer` | One column, `message_id?`: the message of an accepted answer; none for a refused one |
 | `POST /api/tasks/{id}/answer` | `done` takes `text?`. JSON as now, or `multipart/form-data` with a part `answer` and the files, read by the post's own reader, with the post's limits (20 files, 32 MiB in 60 s). The files are pictures or any other |
-| Rules | W26 as it is, with `attachment.add` on the gate's thread as in W32. The files are stored before the unit; the answer, the message and the files' rows are one unit. A refused answer has no message, so no files: the page still has them, and the bytes go at the next start as a lost post's do |
+| Rules | W26 as it is, with `attachment.add` on the gate's thread as in W32. The files are stored before the unit; the answer, the message and the files' rows are one unit. Whether the gate takes the answer is asked before they are stored, by the function its write asks again: for one it does not take, no byte is stored and the receipt says why. A refused answer has no message, so no files: the page still has them, and the bytes go at the next start as a lost post's do |
 | Reading | `GateAnswer.files`, by `message_id`. The bytes by R16, unchanged: whoever may read the message, so the teamlead too |
 
 | Turned down | What it costs |

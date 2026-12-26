@@ -445,7 +445,7 @@ fn w26_the_message_of_a_gate_s_answer_is_written_to_the_teamlead_s_harness() {
     let gate = w.task(&t.crew.team, workriver::work::Kind::Gate, None);
     // X17, in the pass the gate's commit starts.
     t.run();
-    inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Problem("the button does nothing".into()), &[]).unwrap();
+    inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Problem("the button does nothing".into()), Ok(&[])).unwrap();
     t.tell(Event::Changed);
     t.run();
     let thing: String = t.k.w.n.raw().query_row("SELECT id FROM message WHERE record_id = ?1 AND text LIKE 'The user answered%'", [gate.as_str()], |r| r.get(0)).unwrap();
