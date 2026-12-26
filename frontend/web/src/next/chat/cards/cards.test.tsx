@@ -116,11 +116,14 @@ it('every card is the record, with "copy id" of its record', async () => {
 })
 
 describe("a task's events", () => {
-  it('made: its name, kind and title, and to whom it is assigned', async () => {
+  it('made: its name, kind and title, to whom it is assigned, and the way to its panel', async () => {
     await draw(of(f.threads.done, 'task'))
     expect(text()).toContain('i1#1')
     expect(text()).toContain('implement: a task')
     expect(text()).toContain('assigned to worker-3')
+    const m = of(f.threads.done, 'task')
+    await click('see it')
+    expect(moved.pop()).toMatchObject({ project: m.project, task: { id: m.record!.id, intent: m.place.channel.id } })
     await draw(of(f.threads.gate, 'task'))
     expect(text()).toContain('not assigned')
   })
@@ -128,6 +131,15 @@ describe("a task's events", () => {
   it('assigned: to whom', async () => {
     await draw(of(f.threads.done, 'assigned'))
     expect(text()).toContain('assigned to worker-3')
+  })
+
+  it('assigned again, to another: each line says whom it told, whoever has the task now', async () => {
+    const second = of(f.threads.done, 'assigned')
+    const first = { ...second, id: 'm-first', recipient: `agent:${failedTo}` }
+    for (const [m, who] of [[first, 'worker-9'], [second, 'worker-3']] as const) {
+      await draw(m)
+      expect(text()).toContain(`assigned to ${who}`)
+    }
   })
 
   it("delivered: by whom, in one line with a link to the task's panel, where the note is; a review's with its commit and findings' count", async () => {

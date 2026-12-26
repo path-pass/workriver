@@ -8,7 +8,7 @@
 
 use workriver_unit::{Backend, Fault};
 
-use crate::model::{Addressed, Author, IntentId, Kind, Message, MessageId, Pos, ProjectId, Recipient, RecordRef};
+use crate::model::{Addressed, Author, IntentId, Kind, Message, MessageId, Pos, ProjectId, Recipient, RecordRef, Replies};
 
 /// The witness of a call from inside chat.
 #[derive(Clone, Copy)]
@@ -99,9 +99,10 @@ pub trait Port: Backend {
     /// The latest messages across these threads, roots included, newest first.
     fn threads(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, roots: &[MessageId], n: u32, cut: Cut) -> Result<Vec<Message>, Fault>;
 
-    /// For each root of the channel among `roots`, how many replies its thread has; roots
-    /// with none are left out. One read for the batch.
-    fn replies(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, roots: &[MessageId]) -> Result<Vec<(MessageId, u32)>, Fault>;
+    /// For each root of the channel among `roots`, how many replies its thread has, and how
+    /// many of them are not between agents ([`Message::between_agents`]); roots with none are
+    /// left out. One read for the batch.
+    fn replies(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, roots: &[MessageId]) -> Result<Vec<(MessageId, Replies)>, Fault>;
 
     /// Up to `n` messages for the user in a place, after the user's read position there and
     /// after `after`, by `pos`.

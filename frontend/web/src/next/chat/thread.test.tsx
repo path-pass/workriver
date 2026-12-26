@@ -14,6 +14,7 @@ import { LiveContext } from '../api/useLive'
 import { Outboxes, pendingId } from './outbox'
 import { Seen } from './seen'
 import { Conversation, TaskThread, Thread, type Talk } from './Thread'
+import { ShowBetweenAgents } from './Channel'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const got = vi.hoisted(() => ({ task: undefined as unknown, chat: [] as unknown[], page: undefined as undefined | ((way: Way) => ChatPage), rows: [] as Message[] }))
@@ -78,14 +79,14 @@ const show = (n: React.ReactNode) =>
   )
 const flush = () => act(async () => await new Promise(r => setTimeout(r, 0)))
 
-describe('workriver messages to agents', () => {
+describe('messages between agents', () => {
   const of = { project: 'p', intent: 'i1' }
   const notice = (id: string, change: Partial<Message> = {}): Message => ({
     id, project: 'p', place: { channel: { kind: 'intent', id: 'i1' }, root: null }, author: { kind: 'system' },
     kind: 'system', text: id, long: false, record: null, recipient: 'agent:w', created_at: '2026-12-10T08:00:00Z',
-    pos: got.rows.length + 1, replies: 0, draft: null, attachments: [], ...change,
+    pos: got.rows.length + 1, replies: 0, replies_shown: 0, draft: null, attachments: [], ...change,
   })
-  const drawn = () => [...host.querySelectorAll<HTMLElement>('[data-row]')].map(e => e.dataset.row)
+  const drawn = () => [...host.querySelectorAll<HTMLElement>('[data-row]')].map(e => e.querySelector('[data-folded]')?.textContent ?? e.dataset.row)
 
   it('uses the author and recipient alone, keeping work cards and watching the same unread messages', async () => {
     const watch = vi.spyOn(Seen.prototype, 'watch')
@@ -96,26 +97,52 @@ describe('workriver messages to agents', () => {
       notice('handoff', { author: { kind: 'agent', agent: 'w' }, recipient: 'manager', record: { kind: 'line', id: 'l' } }),
     )
     await show(<Conversation of={of} talk={talk()} />)
-    expect(drawn()).toEqual(['user', 'record', 'mine', 'handoff'])
+    expect(drawn()).toEqual(['3 folded', 'user', 'record', 'mine', '1 folded'])
     expect(watch.mock.calls.map(c => c[2])).toEqual(['user'])
     expect(got.rows).toHaveLength(7)
   })
 
-  it('reveals only the link target and roots with replies in a channel', async () => {
-    got.rows.push(notice('other'), notice('target'), notice('root', { replies: 1 }))
+  it('a press on a run shows it where it is, that run alone, also after a jump; one that comes later is folded', async () => {
+    got.rows.push(notice('a'), notice('b'), notice('mine', { author: { kind: 'user' } }), notice('c'))
+    const channel = <Conversation of={of} talk={talk()} />
+    await show(channel)
+    expect(drawn()).toEqual(['2 folded', 'mine', '1 folded'])
+    const line = host.querySelector<HTMLButtonElement>('[data-folded]')!
+    line.focus()
+    await act(async () => line.click())
+    expect(drawn()).toEqual(['a', 'b', 'mine', '1 folded'])
+    expect(host.contains(document.activeElement), 'the keyboard is still in the list').toBe(true)
+    got.rows.push(notice('d'))
+    await act(async () => {
+      live.notice({ kinds: ['chat'] })
+      await new Promise(r => setTimeout(r, READ_EVERY_MS + 20))
+    })
+    expect(drawn()).toEqual(['a', 'b', 'mine', '2 folded'])
+    await show(<Conversation of={of} at="mine" talk={talk()} />)
+    expect(drawn()).toEqual(['a', 'b', 'mine', '2 folded'])
+  })
+
+  it('the switch on shows every message, with no line', async () => {
+    got.rows.push(notice('a'), notice('mine', { author: { kind: 'user' } }))
+    await show(<ShowBetweenAgents value><Conversation of={of} talk={talk()} /></ShowBetweenAgents>)
+    expect(drawn()).toEqual(['a', 'mine'])
+  })
+
+  it('shows the link target and a root with a reply that is shown in a channel, and folds the rest', async () => {
+    got.rows.push(notice('other'), notice('target'), notice('root', { replies: 1, replies_shown: 1 }), notice('talk', { replies: 2, replies_shown: 0 }))
     await show(<Conversation of={of} at="target" talk={talk()} />)
-    expect(drawn()).toEqual(['target', 'root'])
+    expect(drawn()).toEqual(['1 folded', 'target', 'root', '1 folded'])
     expect(host.querySelector('[data-at]')?.getAttribute('data-message')).toBe('target')
   })
 
-  it('keeps the open root and leaves out a notice among replies', async () => {
+  it('keeps the open root and folds a notice among replies', async () => {
     const place = { channel: { kind: 'intent' as const, id: 'i1' }, root: 'root' }
     got.rows.push(notice('root', { replies: null }), notice('reply', { place }), notice('human', { place, recipient: 'human' }))
     await show(<Thread of={of} root="root" back={{ go: () => {} }} talk={talk()} />)
-    expect(drawn()).toEqual(['root', 'human'])
+    expect(drawn()).toEqual(['root', '1 folded', 'human'])
   })
 
-  it.each([false, true])('shows a hidden root when its first reply comes (another row on its page: %s)', async mixed => {
+  it.each([false, true])('shows a folded root when its first reply that is shown comes (another row on its page: %s)', async mixed => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       // The newest page ends just below the view once the older one has arrived.
@@ -131,8 +158,8 @@ describe('workriver messages to agents', () => {
       ? { messages: [visible], upto: '1' }
       : way.after ? { messages: [], upto: '2' } : { messages: newest, older: 'older', upto: 'end' }
     await show(<Conversation of={of} talk={talk()} />)
-    expect(drawn()).toEqual(mixed ? ['shown', 'below'] : ['shown'])
-    got.rows[1] = { ...hidden, replies: 1 }
+    expect(drawn()).toEqual(mixed ? ['shown', '1 folded', 'below'] : ['shown', '1 folded'])
+    got.rows[1] = { ...hidden, replies: 1, replies_shown: 1 }
     await act(async () => {
       live.notice({ kinds: ['chat'] })
       await vi.advanceTimersByTimeAsync(READ_EVERY_MS)
@@ -140,7 +167,12 @@ describe('workriver messages to agents', () => {
     expect(drawn()).toEqual(mixed ? ['shown', 'root', 'below'] : ['shown', 'root'])
   })
 
-  it('reads beyond entirely hidden pages in both directions by the positions received', async () => {
+  it('reads beyond entirely folded pages in both directions by the positions received', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const k = [...host.querySelectorAll('[data-row]')].indexOf(this)
+      return k < 0 ? new DOMRect(0, 0, 320, 240) : new DOMRect(0, k * 28, 320, 28)
+    })
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(240)
     const asked: Way[] = []
     got.page = way => {
       asked.push(way)
@@ -149,7 +181,8 @@ describe('workriver messages to agents', () => {
       return { messages: [notice('hidden')], older: 'back', newer: 'next', upto: 'unused' }
     }
     await show(<Conversation of={of} talk={talk()} />)
-    expect(drawn()).toEqual(['older', 'later'])
+    await flush()
+    expect(drawn()).toEqual(['older', '1 folded', 'later'])
     expect(asked).toEqual([{}, { before: 'back' }, { after: 'next' }])
   })
 })
@@ -168,7 +201,7 @@ describe('a thread', () => {
     const first: Message = {
       id: 'root', project: 'p', place: { channel: { kind: 'intent', id: 'i1' }, root: null }, author: { kind: 'user' },
       kind: 'text', text: 'start', long: false, record: null, recipient: 'teamlead', created_at: '2026-12-10T08:00:00Z',
-      pos: 1, replies: null, draft: null, attachments: [],
+      pos: 1, replies: null, replies_shown: null, draft: null, attachments: [],
     }
     got.rows.push(first)
     const draft = 'd'

@@ -1012,9 +1012,37 @@ pub fn agents_in<B: AgentsStore>(b: &B, view: &B::View<'_>, ids: &[AgentId]) -> 
     b.agents_in(O, view, ids)
 }
 
+/// Of the agents of these ids, those that do nothing: idle, stopped or lost, and not being
+/// closed; for a caller `views` authorized.
+pub(crate) fn halted_of<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, ids: &[AgentId]) -> Result<Vec<Agent>, Fault> {
+    let still = b.agents_in(O, view, ids)?.into_iter().filter(|a| matches!(a.state, AgentState::Idle | AgentState::Stopped | AgentState::Lost)).collect();
+    not_closing(b, view, still)
+}
+
+/// The agents of these machines whose process ended or cannot be seen, and that are not being
+/// closed; for a caller `views` authorized.
+pub(crate) fn gone_on<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, machines: &[MachineId]) -> Result<Vec<Agent>, Fault> {
+    let gone = b.on_machines(O, view, machines, &[AgentState::Stopped, AgentState::Lost])?;
+    not_closing(b, view, gone)
+}
+
+fn not_closing<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, agents: Vec<Agent>) -> Result<Vec<Agent>, Fault> {
+    Ok(with_closes(b, view, agents)?.into_iter().filter(|(_, c)| !c.closed()).map(|(a, _)| a).collect())
+}
+
+/// Of these tasks, each with when its agent became idle, those X14 told the teamlead of.
+pub(crate) fn escalated<B: AgentsStore>(b: &B, view: &B::View<'_>, tasks: &[(TaskId, SystemTime)]) -> Result<Vec<TaskId>, Fault> {
+    b.escalated(O, view, tasks)
+}
+
 /// The current starts and closes of a sidebar's teamleads, read together.
 pub(crate) fn teamleads_of<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, ids: &[IntentId]) -> Result<Vec<(Agent, Closes)>, Fault> {
     let leads = b.teamleads_of(O, view, ids)?;
+    with_closes(b, view, leads)
+}
+
+/// These agents, each with what closes its present start, read together.
+fn with_closes<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, leads: Vec<Agent>) -> Result<Vec<(Agent, Closes)>, Fault> {
     let starts: Vec<_> = leads.iter().map(|a| (a.id.clone(), a.generation)).collect();
     let mut first = std::collections::HashMap::new();
     for d in delivery::closes_in(b, view, &starts)? {

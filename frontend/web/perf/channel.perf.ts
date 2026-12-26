@@ -6,8 +6,10 @@
 //   messages drawn, `chat:mount`) and its bottom alignment (`chat:bottom`) reported apart, with
 //   the request's own time; the end asserted on the DOM: the newest message drawn at the bottom.
 // - Item 11, paging up 50: the list scrolled to its top → the older page drawn by the virtual
-//   list (not only the list's counts) and the anchor at its place, both; the anchor (the message that was first, at the top of the view)
-//   is watched on every frame of the wait and ten frames after; the page raises no error.
+//   list (not only the list's counts) and the anchor at its place, both; the anchor (the first
+//   message drawn, where the top shows it: below the line of a folded run when one leads) is
+//   watched on every frame of the wait and ten frames after; the page raises no error. The tier
+//   is of every message shown, 50 drawn a page; a short control has those between agents folded.
 // - Item 12, 10 s of scrolling up the channel from its newest, older pages coming in on the
 //   way: every frame interval, the first included, and every 1 s window starting at a frame;
 //   3 warm-ups and 50 samples.
@@ -110,7 +112,8 @@ function opening(page: Page, intent: string, no: number) {
       const off = () => {
         const list = document.querySelector<HTMLElement>('[data-conversation-list]')
         const s = list?.querySelector<HTMLElement>('[data-scroller]')
-        const last = s?.querySelector<HTMLElement>(`[data-message="${list!.dataset.last}"]`)
+        // The last row drawn: the newest message, or the line of the run it is folded in.
+        const last = [...(s?.querySelectorAll<HTMLElement>('[data-rows] > [data-row]') ?? [])].at(-1)
         if (!list || list === was || !s || !last) return Infinity
         return Math.max(Math.abs(last.getBoundingClientRect().bottom - s.getBoundingClientRect().bottom), s.scrollHeight - s.clientHeight - s.scrollTop)
       }
@@ -179,35 +182,68 @@ test('item 3: open the long channel (a click on its intent → usable), mount an
   expect(p95(s.map(x => x.aligned))).toBeLessThanOrEqual(ITEM_3.blocking)
 })
 
-test('item 11: paging up 50 (the top reached → the older page drawn, the anchor holding)', async ({ page, browserName }) => {
+/** A message near the newest around which the list opens with a folded run at its head. */
+async function ledByFolded(): Promise<string> {
+  type Sent = { id: string; recipient: string | null; author: { kind: string }; replies_shown?: boolean }
+  const read = async (q: Record<string, string>): Promise<Sent[]> => (await t.d.api.get(`/api/chat?${new URLSearchParams({ place: `intent:${long.intent}`, ...q })}`)).messages
+  for (const m of (await read({ limit: '200' })).reverse().slice(50)) {
+    const head = (await read({ around: m.id }))[0]!
+    if (head.author.kind !== 'user' && head.recipient !== null && head.recipient !== 'human' && !head.replies_shown) return m.id
+  }
+  throw new Error('no list of this channel opens with a folded run')
+}
+
+for (const folded of [false, true])
+test(`item 11${folded ? ', the control with messages between agents folded' : ''}: paging up 50 (the top reached → the older page drawn, the anchor holding)`, async ({ page, browserName }) => {
   await open(page)
-  await channel(page)
+  if (folded) {
+    const at = await ledByFolded()
+    await page.goto(`${new URL(page.url()).origin}/p/${long.project}/i/${long.intent}?perf=1#m-${at}`)
+    await expect(page.locator(`${scroller} [data-message="${at}"]`)).toBeVisible({ timeout: 15_000 })
+    await settledPage(page)
+  } else {
+    await channel(page)
+    await page.getByRole('switch', { name: 'Messages between agents are shown' }).click()
+    await expect(page.locator(`${scroller} [data-folded]`)).toHaveCount(0)
+    await settledPage(page)
+  }
   // Errors the page raises while it pages up (a ResizeObserver loop among them): none.
   const errors: string[] = []
   page.on('pageerror', e => errors.push(String(e)))
   const off: number[] = []
+  // The messages of the run that leads each list, folded into one line.
+  const led: number[] = []
   // 50 samples and 3 warm-ups, as many as the channel has pages above its first (all on `year`).
-  const n = Math.min(50, Math.floor(long.messages / 50) - 4)
-  if (fullYear) expect(n, 'the blocking tier requires 50 paging samples').toBe(50)
+  const n = Math.min(folded ? 2 : 50, Math.floor(long.messages / 50) - 4)
+  if (fullYear && !folded) expect(n, 'the blocking tier requires 50 paging samples').toBe(50)
   test.skip(n < 1, 'Not measured: no pages left after warm-up')
   const xs = await samples(n, async () => {
     const r = await page.evaluate(async sel => {
       const s = document.querySelector<HTMLElement>(sel)!
-      const list = s.closest<HTMLElement>('[data-conversation-list]')!
-      const first = list.dataset.first!
-      // The anchor: the list's first message, which the top shows once scrolled there; with
-      // the older page above it, it stays at the top of the view.
-      const where = () => {
+      let first = ''
+      const top = () => {
         const a = s.querySelector<HTMLElement>(`[data-message="${first}"]`)
-        return a ? Math.abs(a.getBoundingClientRect().top - s.getBoundingClientRect().top) : Infinity
+        return a ? a.getBoundingClientRect().top - s.getBoundingClientRect().top : Infinity
       }
-      // The older page drawn: its rows in the list above the anchor's (how many: `added`).
-      const above = () => [...s.querySelectorAll<HTMLElement>('[data-message]')].findIndex(x => x.dataset.message === first)
+      // The messages above the anchor, drawn or in a folded run's line.
+      const above = () => {
+        let count = 0
+        for (const x of s.querySelectorAll<HTMLElement>('[data-message], [data-folded]')) {
+          if (x.dataset.message === first) return count
+          count += x.dataset.folded === undefined ? 1 : Number(x.dataset.folded)
+        }
+        return -1
+      }
       const frame = () => new Promise<number>(ok => requestAnimationFrame(ok))
       const t0 = performance.now()
       // The reader's turn of the wheel lets go of the bottom (a set scrollTop alone is not the reader's).
       s.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: true }))
       s.scrollTop = 0
+      // The anchor: the first message drawn, where the top shows it, with the run that leads it.
+      first = s.querySelector<HTMLElement>('[data-message]')!.dataset.message!
+      const place = top()
+      const before = above()
+      const where = () => Math.abs(top() - place)
       // Every frame from the trigger: how far the anchor is from its place. The end: the first
       // frame at which rows of the older page are drawn above the anchor and the anchor is at its
       // place; then ten frames more, the anchor still watched.
@@ -218,34 +254,38 @@ test('item 11: paging up 50 (the top reached → the older page drawn, the ancho
         const at = where()
         worst = Math.max(worst, at)
         if (after >= 0) after++
-        else if (above() > 0 && at <= 1) {
+        else if (above() > before && at <= 1) {
           drawn = now - t0
           after = 0
         }
         if (now - t0 > 10_000) throw new Error('no older page drawn with the anchor at its place within 10 s')
       }
-      return { drawn, added: above(), worst }
+      return { drawn, added: above() - before, led: before, worst }
     }, scroller)
     expect(r.added).toBe(50)
     off.push(r.worst)
+    led.push(r.led)
     // The page settles (the list measures what came) before the next.
     await page.waitForTimeout(300)
     return r.drawn
   })
   const ms = stats(xs)
   report({
-    item: '11 paging up 50 (trigger → the older page drawn above the anchor, the anchor at its place)',
+    item: `11${folded ? ' (control, folded)' : ''} paging up 50 (trigger → the older page drawn above the anchor, the anchor at its place)`,
     browser: browserName,
     data: t.data,
     ms,
     anchor_off_any_frame_px: stats(off.slice(3)),
+    most_led_by_folded: Math.max(...led),
     page_errors: errors,
     tiers_ms: ITEM_11,
-    met: fullYear ? met(p95(xs), ITEM_11) : 'not measured',
+    met: fullYear && !folded ? met(p95(xs), ITEM_11) : 'not measured',
   })
   // The anchor holds on every frame of every sample; the blocking tier fails the script.
   expect(Math.max(...off.slice(3))).toBeLessThanOrEqual(1)
   expect(errors).toEqual([])
+  if (folded) return void expect(led[0], 'the first list opens with a folded run').toBeGreaterThan(0)
+  expect(led.every(x => x === 0)).toBe(true)
   test.skip(!fullYear, yearRequired)
   expect(p95(xs)).toBeLessThanOrEqual(ITEM_11.blocking)
 })

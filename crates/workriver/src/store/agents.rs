@@ -104,6 +104,13 @@ fn state_of(t: &str) -> Option<AgentState> {
     })
 }
 
+const ESCALATED: &str = "SELECT r.subject_id FROM json_each(?1) j CROSS JOIN reminder r
+     WHERE r.subject_id = j.value ->> 0 AND r.kind = 'task' AND r.stage = 2 AND r.idle_since = j.value ->> 1";
+
+fn on_machines_sql() -> String {
+    format!("SELECT {AGENT_COLUMNS} FROM agent WHERE machine_id IN (SELECT value FROM json_each(?1)) AND state IN (SELECT value FROM json_each(?2)) ORDER BY created_at, id")
+}
+
 /// A reminder's `kind` column.
 fn kind_text(k: ReminderKind) -> &'static str {
     match k {
@@ -526,6 +533,17 @@ impl Port for Sqlite {
         Ok(found.is_some())
     }
 
+    fn escalated(&self, _: Own, view: &View<'_>, tasks: &[(TaskId, SystemTime)]) -> Result<Vec<TaskId>, Fault> {
+        let list = serde_json::Value::from(tasks.iter().map(|(t, since)| serde_json::json!([t.as_str(), time(*since)])).collect::<Vec<_>>()).to_string();
+        let mut st = view.conn().prepare_cached(ESCALATED).map_err(fault)?;
+        let ids = st.query_map([list], |r| r.get::<_, String>(0)).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
+        ids.iter().map(|t| id("reminder", t, TaskId::parse)).collect()
+    }
+
+    fn on_machines(&self, _: Own, view: &View<'_>, machines: &[MachineId], states: &[AgentState]) -> Result<Vec<Agent>, Fault> {
+        agents(view, &on_machines_sql(), [super::json(machines), super::json(&states.iter().map(|s| state_text(*s)).collect::<Vec<_>>())])
+    }
+
     fn put_reminder(&self, _: Own, unit: &mut Unit<'_>, r: &Reminder) -> Result<(), Fault> {
         unit.conn()
             .execute(
@@ -595,6 +613,8 @@ mod tests {
         v1(&conn).unwrap();
         for sql in [
             NAME_TAKEN.to_string(),
+            ESCALATED.to_string(),
+            on_machines_sql(),
             format!("SELECT {AGENT_COLUMNS} FROM agent WHERE intent_id = ?1 ORDER BY created_at, id"),
             format!("SELECT {AGENT_COLUMNS} FROM agent WHERE machine_id = ?1 AND state IN (?2, ?3) ORDER BY created_at, id"),
             "SELECT id FROM agent WHERE machine_id = ?1 AND closed_generation IS NOT generation ORDER BY created_at, id".to_string(),
@@ -603,7 +623,7 @@ mod tests {
             let mut st = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
             let unbound = std::iter::repeat_n(Value::Null, st.parameter_count());
             let plan: Vec<String> = st.query_map(params_from_iter(unbound), |r| r.get(3)).unwrap().collect::<SqlResult<_>>().unwrap();
-            assert!(!plan.iter().any(|p| p.starts_with("SCAN agent")), "{sql}: {plan:?}");
+            assert!(!plan.iter().any(|p| p.starts_with("SCAN agent") || p.starts_with("SCAN r")), "{sql}: {plan:?}");
         }
     }
 }

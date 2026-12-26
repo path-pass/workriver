@@ -1,7 +1,7 @@
 // The page put together (page.md 3): the address, the three columns, the keys, go to and the
 // connection's strip. Which project the left column shows follows the address, but going back to
 // the projects (level one) keeps the middle as it is.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Column } from '../projects/Column'
 import { projectOf, type Address } from './address'
 import { Columns, useWidth, type Folds } from './Columns'
@@ -107,8 +107,9 @@ export function App() {
     }
   }, [])
 
+  // Outside the effect, which is made again at every drawing: one between G and the next key loses nothing.
+  const pending = useRef<string | null>(null)
   useEffect(() => {
-    let pending: string | null = null
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey
       if (mod && e.key.toLowerCase() === 'k') {
@@ -130,8 +131,8 @@ export function App() {
       }
       if (!plainKey(e)) return
       // G then M / C / N: machines, conversation, needs you.
-      if (pending === 'g') {
-        pending = null
+      if (pending.current === 'g') {
+        pending.current = null
         const k = e.key.toLowerCase()
         if (k === 'm') go({ kind: 'machines' })
         else if (k === 'n' && address.kind !== 'unknown' && address.kind !== 'sign-in') go({ ...address, right: 'needs' })
@@ -139,7 +140,7 @@ export function App() {
         return
       }
       if (e.key.toLowerCase() === 'g') {
-        pending = 'g'
+        pending.current = 'g'
         return
       }
       // 1 / 2 / 3: the middle's choices.

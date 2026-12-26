@@ -11,6 +11,8 @@ interface Needs {
   approvals: { approval: { id: string; summary: string } }[]
   messages: { items: { id: string; text: string }[]; next?: string }
   sign_in: unknown[]
+  stopped: { task: string; intent: string; project: string; agent: string; gone: boolean }[]
+  leads: { intent: string; project: string }[]
 }
 const needs = (d: Daemon) => d.api.get<Needs>('/api/needs')
 /** Every unread message to the user, over every page. */
@@ -42,8 +44,8 @@ test('the groups count what the service holds, in their order', async ({ page, d
   // service made at the same moment agree.
   const counts = async () => {
     const [now, mine] = await Promise.all([needs(d), unread(d)])
-    const drawn = await Promise.all(['gate', 'approval', 'message', 'sign_in'].map(k => rows(page, k).count()))
-    return { service: [now.gates.length, now.approvals.length, mine.length, now.sign_in.length], drawn }
+    const drawn = await Promise.all(['gate', 'approval', 'stopped', 'lead', 'message', 'sign_in'].map(k => rows(page, k).count()))
+    return { service: [now.gates.length, now.approvals.length, now.stopped.length, now.leads.length, mine.length, now.sign_in.length], drawn }
   }
   await expect.poll(async () => {
     const c = await counts()
@@ -51,9 +53,9 @@ test('the groups count what the service holds, in their order', async ({ page, d
   }).toBe('same')
   await expect(async () => {
     const order = await page.locator('[data-group]').evaluateAll(gs => gs.map(g => g.getAttribute('data-group')))
-    expect(order).toEqual(['gates', 'approvals', 'messages', 'signIn'].filter(k => order.includes(k)))
+    expect(order).toEqual(['blocking', 'seats', 'machines', 'messages'].filter(k => order.includes(k)))
     // The two that small has.
-    expect(order).toEqual(expect.arrayContaining(['gates', 'messages']))
+    expect(order).toEqual(expect.arrayContaining(['blocking', 'messages']))
   }).toPass()
 })
 
@@ -113,6 +115,58 @@ test('"mark read" marks the message read; its row stays in its place, read, unti
   await expect(page.locator('[data-group]').first()).toBeVisible()
   await expect(row).toHaveCount(0)
 })
+
+for (const width of [1440, 900])
+  test(`each row leads to where its thing is dealt with, at ${width} px`, async ({ page, d }) => {
+    const n = await needs(d)
+    const gate = n.gates[0]!
+    const harbor = await project(d, 'harbor')
+    // What the seed does not have waiting, of its own task, intent and machine: the rows are the
+    // service's own shapes (tests/inputs.rs has what makes them), the places real.
+    const machine = (await d.api.get<{ this: string }>('/api/machines')).this
+    const since_ms = Date.now() - 3 * 3_600_000
+    await page.route(u => u.pathname === '/api/needs', r =>
+      rewrite(r, body => {
+        const at = body.gates.find((x: { task: string }) => x.task === gate.task)
+        if (at === undefined) return
+        body.stopped = [{ task: at.task, name: at.name, title: at.title, intent: at.intent, project: at.project, agent: 'w', agent_name: 'worker-2', gone: false, since_ms }]
+        body.leads = [{ intent: at.intent, no: 7, title: 'Rate limits', project: at.project, shown: { word: 'stuck', lead: 'stopped', reason: null }, since_ms }]
+        body.cut_off = [{ machine, name: 'studio', since_ms, agents: 2 }]
+      }),
+    )
+    await page.setViewportSize({ width, height: 900 })
+    await signIn(page, d)
+    const list = async () => {
+      await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}?right=needs`)
+      if (width < 960) await page.getByRole('navigation').last().getByRole('button', { name: /conversation/i }).click()
+      await expect(page.locator('[data-needs]')).toBeVisible()
+    }
+    const lead = async (kind: string, id?: string) => {
+      const row = page.locator(`[data-row="${kind}"]${id === undefined ? '' : `[data-id="${id}"]`}`).first()
+      // Nothing to fill in and nothing to answer: the row is one link.
+      await expect(row.locator('input, textarea, form')).toHaveCount(0)
+      await row.getByRole('button').first().click()
+      if (width >= 960) await expect(row, 'the list stays beside it').toBeVisible()
+    }
+    const panel = page.locator(`[data-task-panel="${gate.task}"]`)
+    await list()
+    if (width === 1440) await page.screenshot({ path: test.info().outputPath('needs.png') })
+    await lead('gate', gate.task)
+    await expect(panel).toBeVisible()
+    await expect(page).toHaveURL(new RegExp(`/i/${gate.intent}\\?task=${gate.task}&right=needs$`))
+    await list()
+    await lead('stopped')
+    await expect(panel).toBeVisible()
+    await list()
+    await lead('lead')
+    await expect(page).toHaveURL(new RegExp(`/i/${gate.intent}\\?view=agents&right=needs$`))
+    await expect(page.locator('li[data-agent]').first()).toBeVisible()
+    await list()
+    await lead('cut_off')
+    await expect(page).toHaveURL(new RegExp(`/machines/${machine}\\?right=needs$`))
+    await expect(page.locator('[data-load]').first()).toBeVisible()
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  })
 
 test("a message's head opens its conversation at it", async ({ page, d }) => {
   const [first] = await unread(d)

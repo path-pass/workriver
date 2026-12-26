@@ -376,9 +376,11 @@ it, none is an exception:
 看不懂数字的意思», «不需要明细，右边的需要你就不需要数字了；数字的样式不好看».
 
 - A number drawn in the needs-you style means only **how many things wait for the user in
-  this scope**: gates waiting, approvals pending, unread messages that @ the user (the
-  three of 7.2's five kinds that belong to a project; the two of a machine are said by the
-  footer's "机器"). It is on a project's row (the project and all its intents), an
+  this scope**: gates waiting, approvals pending, tasks their agent stopped on, intents whose
+  teamlead does not run, unread messages that @ the user (the
+  five of 7.2's seven kinds that belong to a project; the two of a machine are said by the
+  footer's "机器"). An intent whose only thing that waits is its teamlead keeps the word that
+  says why ("Stuck", "Teamlead closed by you") beside its number. It is on a project's row (the project and all its intents), an
   intent's row (the intent, its channel and its threads), beside "← 所有项目" ("其他项目",
   all other projects), and on the narrow bar's "projects" (all projects; the user, 2026-12-02).
   Nowhere else: not on the right column's "needs you" label, and no breakdown on hover.
@@ -387,7 +389,7 @@ it, none is an exception:
   so it adds no unread message. A gate leaves the count when answered. An approval
   leaves when settled, even if the user sent the answer earlier.
 - **Every other count is written with its word** and in the text's own style: "4 条回复",
-  "进行中的 intent 5", "已结束 (6)", "关卡 1 条" in "needs you"'s groups.
+  "进行中的 intent 5", "已结束 (6)", "卡住了 1" in "needs you"'s groups.
 - **Its look**: a solid pill in the violet of "needs you" (`--you`; on the dark left
   column `--rail-you` with the column's own colour as its text), 18 px high, at least
   18 px wide so one digit is a circle, 11 px semibold tabular figures, centred; at the
@@ -433,7 +435,8 @@ The user's input of 2026-12-02: lines may exist inside; on the page an intent's 
 everywhere (section 3.4).
 
 - **At the top**: the intent's goal and its delegation note, folded to two lines with
-  "more" (their one place).
+  "more" (their one place). Under them, once the team has finished, its handoff, cut, with "Show
+  more": its message is to the manager and so folded in the conversation (7.1).
 - **The line key**, under the goal (the user, 2026-12-02, after asking «unit过多颜色不够怎么办»:
   «行»). One entry per line, in the order the lines were made: its branch
   (`feat/offline-ui`; a line with no repository, its title: as built; decided 2026-12-10: every line names a repository and a branch ([data.md](data.md) `line`; not built yet)), its repository, its state
@@ -454,6 +457,8 @@ everywhere (section 3.4).
     across visits and for every intent) until the user opens it. A picked line stays
     picked while the key is folded, and the folded key says so: "▸ 8 条线 · 只看
     feat/pdf-fonts".
+  - **A picked line that is closed** has its handoff in a strip under the key, cut, with "Show
+    more"; it is read when the line is picked.
 - **A spike** (decision 131): a line whose branch is `spike/…`. Its entry says so in words,
   "实验 · 不合并", in place of merge results; it never has a merge request and never appears
   in the project's merges. When it is closed its entry shows the start of its handoff
@@ -1170,17 +1175,27 @@ conversation stays the one that was open.
   the task was made (chat.md section 1), and only a task's thread has a head: the task's name
   and title in one line, whose facts are in its panel (5.1a), a gate's too. A task the
   caller cannot read, or one of another intent, has a head that says "not here" and nothing
-  of it. Then the root (the task made), and the
+  of it. Then the
   replies: the worker's questions, the delivery card, the findings' cards and the gate's (one line each),
   the approvals' cards. **The delivery note is whole by default** (the user, 2026-12-13,
   «a», and perf.md 3.4), in its task's panel. A long note reads its own message whole (R14)
   when drawn, with the same retry as "show all".
-- **Messages from workriver to agents** are hidden by default (the user, 2026-12-24).
-  The switch in the conversation title remembers one choice in this browser across
-  project and intent channels and their threads. Only the author and recipient decide
-  (8.1). A link reveals the addressed message without changing that choice. The open
-  thread's root and a root with any replies stay visible. Replies follow the same filter.
-  This changes neither "needs you" nor what counts as read.
+- **Messages between agents are folded by default** (the user, 2026-12-26: «agent → agent：一样
+  默认收起来»; workriver's own to agents since 2026-12-24). Only the recipient and the author
+  decide: a message to `agent:<id>`, `manager` or `teamlead` that the user did not write, be
+  it an agent's, a card or workriver's. What the user writes, what is to the user and what has
+  no recipient is always shown. The switch in the conversation title remembers one choice in
+  this browser across project and intent channels and their threads.
+  **A run of folded messages is one quiet line in its place**, "3 folded" ("3+ folded" at an end
+  of what is read while more remains there); a press shows that run, there, and leaves the
+  switch as it is; one that comes later is folded again. It has one height whatever it
+  counts, it is not a message (it is not watched for reading and no address names it), and it
+  belongs to the page of its last message (`chat/fold.ts`).
+  A link shows the addressed message without changing the choice. The open thread's root
+  stays; in a channel a folded root stays only when its thread has a reply that is shown
+  (`replies_shown`, counted by the service by the same rule, chat.md 3.4). The root of a
+  task's own thread is not drawn in it, its head saying the same, unless an address names it.
+  This changes neither "needs you" nor what counts as read nor what is delivered.
 - **Messages** are real rows: each message shown is in the DOM at its real size, with
   no virtual list and no `content-visibility` (the scroller's wrapper sets it on its items;
   it is turned off: with it a jump to an old message ended out of view in Chromium). They are
@@ -1188,8 +1203,8 @@ conversation stays the one that was open.
   you", an address) needs a read anchored at a message (section 14.1). A page is read at an
   end when the zone (below) reaches past it. A page is named by `pos`:
   back before the first `pos` the list has, on after the last ([services.md](services.md)
-  4.3). Filtering changes only which rows are drawn. Pages keep their positions even
-  when entirely hidden. The list reads past such pages until it has rows to fill the
+  4.3). Folding changes only which rows are drawn. Pages keep their positions even
+  when entirely folded. The list reads past such pages until it has rows to fill the
   zone or reaches the end in that direction.
   **A read's answer is for the list shown when it was asked**: once that list is gone
   (read anew, ended by a failure, closed with its view) the answer changes nothing, a
@@ -1229,8 +1244,8 @@ conversation stays the one that was open.
   "show all" and the text it read, a card's whole request shown, a question's answers given. The same parts in "needs you" keep their own.
 - **A notice of chat, deliveries or agents** reads the list as its reader does (catching up,
   or kept as above), and then **the rows it draws again by id**, in batches of up to
-  200 (`GET /api/messages?ids=`). The read includes hidden channel roots on the pages
-  kept, since a first reply reveals its root. A delivery's word, a place in the line
+  200 (`GET /api/messages?ids=`). The read includes folded channel roots on the pages
+  kept, since a first reply that is shown brings its root back. A delivery's word, a place in the line
   and a root's count of replies can change without a new row in the list. A held message is replaced whole by a later reading
   of it, whichever read it came by. A notice that comes while a read is in flight makes that
   read stale: the view reads once more when it returns (the reader's rule, 14.3).
@@ -1375,15 +1390,21 @@ message to you in this place as read".
 
 ### 7.2 Needs you (where: decision 128)
 
-**Five kinds, and only these** (README 5.2; decision 125; [services.md](services.md) U24,
-U26, 6.3): a gate waiting, an approval pending, an unread message that @s the user, a
-machine cut off, a sign-in expired. "Needs you" says "do something"; a system
+**A list of links** (the user, 2026-12-26: «这个还和现行版一样 做成跳转到task节点的链接»), as the
+present version's: **seven kinds, and only these** (README 5.2; decision 125;
+[services.md](services.md) U24, U26, 6.3): an approval pending, a worker that stopped without
+delivering, a gate waiting, an intent whose teamlead is not running, a machine cut off, a
+sign-in expired, an unread message that @s the user. "Needs you" says "do something"; a system
 message says "know it". **Its label carries no number** (the user, 2026-12-02): the
-numbers are on the left's rows (section 4). Each group's head counts its rows in words
-("要你动手 1 条"), not in the needs-you style.
+numbers are on the left's rows (section 4). **Four groups, in this order**: blocking (approvals,
+stopped workers, gates), teamleads, machines (cut off, sign-in), messages. A group's head has its
+name and the number of what waits in it, and folds it; an empty group is not drawn. Every row
+says its project; what only blocks work is drawn as the present list draws it.
 
 | Kind | A row | Read from | A click |
 |---|---|---|---|
+| A worker that stopped | "i14#5: worker-2 stopped 3h ago without delivering", the task's title. A worker that holds a task and is idle, once its teamlead was told (the second reminder), or whose process has been gone for a minute. Not one that waits on a request or a gate, or whose harness cannot be used, nor one on a machine cut off: those are other rows | The agents and the reminders sent (`views/halted.rs`) | The flow, the task's node picked, its panel |
+| A teamlead not running | "i14: its teamlead is not running", why, the intent's title. An intent under way whose teamlead was closed, failed to start, lost its machine, or has been gone for a minute (until then it may be started again) | The same read | The intent's agents (5.3) |
 | A gate | A gate `waiting`: its name and title, its line, since when; no answer on it | `task` (the waiting-gate index) | The flow, its node picked, its panel, where it is answered (5.1a); the right column stays on "needs you" |
 | An approval | An approval `pending` of any kind (command, file, permissions, question, denied): the agent, the task's name, since when; a denied card leaves by itself when the sidecar settles it at its limit ("not approved in time") | `approval` (the pending index) | Its thread at the card |
 | A message to you | A message that @s the user, unread: first line, author, place; "mark read". **This includes the notice that something you sent did not get through** (7.1): it is a message to you like any other | Chat's unread list (section 14.1) | Its place at the message |
@@ -1398,7 +1419,7 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
   agent of such an intent, an unread message in an open project's places. What waits in an
   abandoned intent needs nobody. What
   waits in an archived project is in no row and no number; archiving is not refused for it.
-- Rows sort by kind, then oldest first; messages in one list over every place,
+- Rows sort by group, in a group by kind, then oldest first; messages in one list over every place,
   by conversation, oldest first inside one (21.2 rule 4; decided by the user 2026-12-09). A row leaves when its source settles: the gate
   answered, the approval settled, the message read, the machine back, no agent of that
   machine and harness, not closed, carrying that fact.
@@ -1413,7 +1434,7 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
   Both measured versions took a replacement login in place against a fixture
   ([sidecar.md](sidecar.md) 5B.4). Quota keeps the message of [chat.md](chat.md)
   section 7. A separate quota row awaits the user.
-- **Nothing else is a row.** What only the user can resolve and is none of the five is
+- **Nothing else is a row.** What only the user can resolve and is none of the seven is
   shown where its object is, by section 3.2: a manager stopped after a failed launch, on
   its project's line on the left and on its own line; an agent whose close cannot complete
   or that left processes, in orange on its line (5.3); leftover processes, on the
@@ -1432,7 +1453,7 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
 - **As built (P6).** One read for the page (`needs`, then the unread pages to the end, 21.2
   rule 4), shared by the view, the sound and the notification, of the kinds `work`,
   `inputs`, `deliveries`, `chat`, `agents` (14.3; its one exception for a hidden tab is
-  there). A row's head opens it where it is; one kind has an act under it, a message's
+  there). A row opens it where it is; one kind has an act beside it, a message's
   "mark read" (W24), which marks it and every earlier
   message to the user in its conversation read (read positions, chat.md 3.3). **A gate's row is a
   link** (the user, 2026-12-26): it is answered in its panel only. **A request
@@ -1474,10 +1495,8 @@ due after the cutover (the user, 2026-12-13, «a»).
 
 ### 8.1 Records that are only shown
 
-The switch in 7.1 applies to messages signed by workriver (`author = system`) to
-`agent:<id>`, `manager` or `teamlead` (the user, 2026-12-24). A record with no recipient,
-a message to the user and a card signed by an agent or the user are always shown.
-The record kind has no part in this choice.
+The fold of 7.1 applies to a card as to any message: by its recipient and its author. The
+record kind has no part in it.
 
 A card is drawn by its record's kind, which names the event the service posted (a task made,
 assigned, delivered, a gate waiting, a gate answered, a finding, a line closed, a team
@@ -1492,10 +1511,11 @@ through is read when it is seen, as any message to the user (7.1); "mark read" i
 
 | Record | The card |
 |---|---|
-| A task made (a thread's root) | "i14#12 implement: <title>" and "assigned to worker-3" or "not assigned"; the facts are in its panel (5.1a) |
+| A task assigned | "i14#12 assigned to worker-3": the one this notice told, whoever has the task now |
+| A task made (a thread's root) | "i14#12 implement: <title>", "assigned to worker-3" or "not assigned", and "see it", which opens its panel, where the facts are (5.1a) |
 | A task's delivery | "i14#12 delivered by worker-3 · see the result", which opens its panel; the thread it is pressed in, when it is the task's, stays as it is. A review's says the commit and its findings' count, by level, too |
 | A finding | "P2-1 · accepted · see the finding", which opens it in its review's panel; its text and the decision's note are there |
-| A line's handoff, the team's handoff | The handoff text, its beginning, "show all" |
+| A line's handoff, the team's handoff | The handoff text, its beginning, "show all". It is to the manager, so folded; its text is in the flow too (5.1) |
 | A merge request, its result | One line with a link to the project's merges (section 6.1) |
 | An agent stopped, closed, restarted, waiting for quota | One line; a link to the agent |
 | A reminder | One line, to whom |
@@ -1593,14 +1613,16 @@ One that waits already says so and is still answerable.
   before the answer changes nothing; the manager, 2026-12-10, from the review of P6). One
   sent anyway is "not delivered: the request has ended" when the request
   ended with the first (delivery.md section 8). At `effect`: "answered: <the option>", and
-  the card folds to one line. **The card says what the user chose and that the harness
+  the card folds to two short lines: who asked what (the agent, the command cut to one line), and
+  that. While an answer waits or is in progress the head no longer says "waiting for you": nothing
+  is left for the user to do. **The card says what the user chose and that the harness
   then closed the request, and nothing of what came of it** (the user's decision of 2026-12-06 on answers;
   sidecar.md 5.5): what the harness did is in the agent's output, next to the card. An
   error reply to the answer: "did not take effect: the harness refused it", the general sentence of that
   reason (section 9). An answer that ended without
   effect while the request is still pending: the buttons come back.
 - **Settled without the user** ("the harness withdrew the request", "the agent restarted
-  and the request ended with it"): one line, folded. The card is open or closed by
+  and the request ended with it"): folded the same way. The card is open or closed by
   its request's own state, never by an answer's (inputs.md 2.3).
 
 ### 8.4 A model's question (W27, kind `question`)
@@ -1875,6 +1897,8 @@ on the page. The user asks the teamlead in its channel.
 Focus is visible: an ink ring (section 4; on the dark left column, its own ink). Every action is a named button; a state line is text,
 not only colour; the moving dot is still under "reduce motion". A card's buttons are
 reached by Tab in the harness's order.
+A tooltip is only read: a press or the pointer over it goes to what lies under it, since one that
+the focus opened stays as long as the focus does, over the controls beside its own.
 
 **Narrow width** (the user, 2026-12-02)
 

@@ -1,6 +1,6 @@
 // What waits for the user (page.md 7.2), read once for the page (`SharedNeeds`, App.tsx) and
 // taken by the "needs you" view, its sound and its notification (lesson: a shared read is read
-// once). `GET /api/needs` gives the gates, the requests and the sign-ins whole and the unread
+// once). `GET /api/needs` gives everything but the messages whole and the unread
 // messages' first page; the read goes on through `GET /api/unread?after=` to the end (21.2
 // rule 4), one request at a time. It names every kind of what it draws (14.3): gates (`work`),
 // requests and their answers (`inputs`, `deliveries`), unread messages (`chat`), sign-ins
@@ -16,6 +16,7 @@ import type { Message, Needs } from '../api/wire'
 import { useLive, type LiveRead } from '../api/useLive'
 import type { Address } from '../app/address'
 import { go } from '../app/route'
+import type { InboxRow } from './select'
 
 export const NEEDS_KINDS = ['work', 'inputs', 'deliveries', 'chat', 'agents', 'projects'] as const
 
@@ -40,7 +41,7 @@ export function useNeedsRead(): LiveRead<AllNeeds> {
         Object.assign(names, page.names)
         after = page.next
       }
-      return { project_titles: first.project_titles, gates: first.gates, approvals: first.approvals, sign_in: first.sign_in, cut_off: first.cut_off, messages, names }
+      return { project_titles: first.project_titles, gates: first.gates, approvals: first.approvals, stopped: first.stopped, leads: first.leads, sign_in: first.sign_in, cut_off: first.cut_off, messages, names }
     },
     () => soundWanted() || notifyWanted(),
   )
@@ -51,6 +52,36 @@ export function useNeeds(): LiveRead<AllNeeds> {
   const shared = useContext(SharedNeeds)
   if (shared === null) throw new Error('no SharedNeeds: the page is put together in app/')
   return shared
+}
+
+/**
+ * A row whose thing is dealt with in the middle, opened there. `right`: from the list, which
+ * stays beside it, so that several can be gone through.
+ */
+export function goToNeed(r: InboxRow, right?: 'needs') {
+  switch (r.kind) {
+    case 'gate':
+    case 'stopped': {
+      const t = r.kind === 'gate' ? r.gate : r.stopped
+      return go({ kind: 'intent', project: t.project, intent: t.intent, task: t.task, right })
+    }
+    case 'lead':
+      return go({ kind: 'intent', project: r.lead.project, intent: r.lead.intent, view: 'agents', right })
+    case 'cut_off':
+      return go({ kind: 'machines', machine: r.machine.machine, right })
+    case 'sign_in':
+      return go({ kind: 'machines', machine: r.signIn.machine, right })
+  }
+}
+
+/** A request's card where it is, read once for its place: in its task's thread, that task's panel is beside it. */
+export async function openRequest(a: Needs['approvals'][number]) {
+  const { message: m } = await calls.message(a.approval.card)
+  const c = m.place.channel
+  // The task the row names is what its agent does now; the card may be of an earlier one.
+  if (a.task !== null && c.kind === 'intent' && m.place.root !== null && (await calls.task(a.task.id)).thread_root === m.place.root)
+    return go({ kind: 'intent', project: m.project, intent: c.id, task: a.task.id, message: m.id })
+  goTo(m)
 }
 
 /** A message where it is: its conversation, its thread, at it. */

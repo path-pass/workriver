@@ -293,7 +293,7 @@ impl<B: ChatStore, P> Chat<B, P> {
         if !roots.is_empty() {
             let counts = self.b.replies(OWN, read, key, &roots)?;
             for m in got.iter_mut().filter(|m| m.place.root.is_none()) {
-                m.replies = Some(counts.iter().find(|(r, _)| *r == m.id).map_or(0, |(_, n)| *n));
+                m.replies = Some(counts.iter().find(|(r, _)| *r == m.id).map_or_else(Replies::default, |(_, n)| *n));
             }
         }
         Ok(got)

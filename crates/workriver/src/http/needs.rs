@@ -1,7 +1,8 @@
 //! "Needs you" (page.md 7.2, 14.1): `GET /api/needs?limit=`, the user's alone (R1). Gates
 //! waiting, approvals pending (R10, without their answers: the row draws none) and sign-ins
 //! expired come whole,
-//! oldest first; the unread messages to the user come
+//! oldest first, as do the tasks an agent stopped on and the intents whose teamlead does not
+//! run; the unread messages to the user come
 //! as the first page of the `unread` list over every place, by conversation and then `pos`
 //! (21.2 rule 4), with `next` to go on by `GET /api/unread?after=`. The machines cut off with
 //! work waiting come whole, the longest first.
@@ -66,6 +67,35 @@ pub(super) struct ApprovalNeed {
     since: String,
 }
 
+/// A task its agent stopped on without delivering: idle and its teamlead told, or `gone`.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct StoppedNeed {
+    task: TaskId,
+    name: String,
+    title: String,
+    intent: String,
+    project: String,
+    agent: String,
+    agent_name: String,
+    gone: bool,
+    #[ts(type = "number")]
+    since_ms: u64,
+}
+
+/// An intent whose teamlead does not run, and the left column's word for why.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct LeadNeed {
+    intent: String,
+    no: i64,
+    title: String,
+    project: String,
+    shown: views::intent::Shown,
+    #[ts(type = "number")]
+    since_ms: u64,
+}
+
 /// "Needs you" (R22): the gates, the requests, the unread messages a page at a time, the
 /// expired sign-ins, the machines cut off with work waiting.
 #[derive(Serialize, TS)]
@@ -74,6 +104,8 @@ pub(super) struct Needs {
     project_titles: BTreeMap<String, String>,
     gates: Vec<GateNeed>,
     approvals: Vec<ApprovalNeed>,
+    stopped: Vec<StoppedNeed>,
+    leads: Vec<LeadNeed>,
     messages: MessagePage,
     sign_in: Vec<MachineSignIn>,
     cut_off: Vec<MachineCutOff>,
@@ -111,8 +143,30 @@ async fn needs(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) ->
                 since: a.since.clone(),
             })
             .collect();
+        let stopped = got
+            .halted
+            .stopped
+            .iter()
+            .map(|s| StoppedNeed {
+                task: s.task.id.clone(),
+                name: s.name.clone(),
+                title: s.task.title.clone(),
+                intent: s.task.intent.to_string(),
+                project: s.project.to_string(),
+                agent: s.agent.to_string(),
+                agent_name: s.agent_name.clone(),
+                gone: s.gone,
+                since_ms: wire::ms(&s.since),
+            })
+            .collect();
+        let leads = got
+            .halted
+            .leadless
+            .iter()
+            .map(|l| LeadNeed { intent: l.intent.id.to_string(), no: l.intent.no, title: l.intent.title.clone(), project: l.intent.project.to_string(), shown: l.shown.clone(), since_ms: wire::ms(&l.since) })
+            .collect();
         let next = got.next.map(|n| wire::position("unread", "all", json!(n.to_text())));
-        Ok(axum::Json(Needs { project_titles: got.project_titles, gates, approvals, messages: MessagePage::of(&got.messages, next), sign_in: got.sign_in.iter().map(MachineSignIn::from).collect(), cut_off: got.cut_off.iter().map(MachineCutOff::from).collect() }))
+        Ok(axum::Json(Needs { project_titles: got.project_titles, gates, approvals, stopped, leads, messages: MessagePage::of(&got.messages, next), sign_in: got.sign_in.iter().map(MachineSignIn::from).collect(), cut_off: got.cut_off.iter().map(MachineCutOff::from).collect() }))
     })
     .await
 }

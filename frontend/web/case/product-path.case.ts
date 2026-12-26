@@ -116,14 +116,14 @@ test('the product path', async ({ page, beside, c }) => {
   const agent = middle.locator('[data-agents] li[data-agent]')
   const message = (text: string) => right.locator('[data-message]').filter({ hasText: text })
   /**
-   * What workriver writes to an agent is in the channel, and hidden until the user asks for it.
-   * Read with the switch on, then hidden again: every other step sees the page as it is by default.
+   * What is written to an agent is in the channel, and folded until the user asks for it.
+   * Read with the switch on, then folded again: every other step sees the page as it is by default.
    */
-  const toAgent = async (text: string) => {
-    const shown = right.getByRole('switch', { name: 'Show workriver messages to agents' })
+  const toAgent = async (text: string, read = (m: Locator) => expect(m).toBeVisible()) => {
+    const shown = right.getByRole('switch', { name: 'Messages between agents are shown' })
     await expect(shown).not.toBeChecked()
     await shown.click()
-    await expect(message(text)).toBeVisible()
+    await read(message(text))
     await shown.click()
     await expect(message(text)).toHaveCount(0)
   }
@@ -302,9 +302,11 @@ test('the product path', async ({ page, beside, c }) => {
 
   await step(12, 'the worker delivers', TURN, async () => {
     await task('i1#1').click() // its thread holds the card
-    await expect(message('delivered by')).toContainText(/i1#1\s*delivered by w-impl/)
-    // What it delivered is in the task's panel; the card has the way to it.
-    await message('delivered by').getByRole('button', { name: 'see the result' }).click()
+    await toAgent('delivered by', async m => {
+      await expect(m).toContainText(/i1#1\s*delivered by w-impl/)
+      // What it delivered is in the task's panel; the card has the way to it.
+      await m.getByRole('button', { name: 'see the result' }).click()
+    })
     await expect(middle.locator('[data-task-panel] [data-io="output"]')).toContainText('Added the line two to notes.txt.')
     await expect.poll(() => drawn(task('i1#1'))).toEqual({ border: '--water', ground: '--water-bg', rings: [] })
   })
@@ -313,8 +315,8 @@ test('the product path', async ({ page, beside, c }) => {
     await says('i1 Second line S 1', 'Needs you', 'case-host')
     await expect.poll(() => drawn(task('i1#2'))).toEqual(GATE.waiting)
     await openNeeds()
-    await expect(right.getByRole('heading', { name: '1 manual step' })).toBeVisible()
-    await expect(right.getByRole('listitem')).toContainText(/i1#2\s*manual step: Read notes\.txt/)
+    await expect(right.locator('[data-group="blocking"]')).toContainText(/Blocking\s*1/)
+    await expect(right.getByRole('listitem')).toContainText(/i1#2\s*Read notes\.txt/)
     await left.getByRole('button', { name: 'All projects' }).click()
     await expect(number(project)).toHaveText('1')
     await project.click()
@@ -364,7 +366,7 @@ test('the product path', async ({ page, beside, c }) => {
 
   await step(17, 'the manager says to merge', TURN, async () => {
     c.release('M1')
-    await expect(message('merge now')).toContainText(/manager.*→ teamlead/)
+    await toAgent('merge now', m => expect(m).toContainText(/manager.*→ teamlead/))
   })
 
   await step(18, 'merged; the team is finished', TURN, async () => {
@@ -393,7 +395,7 @@ test('the product path', async ({ page, beside, c }) => {
     await expect(number(project)).toHaveText('1')
     // Not its channel yet, which reads it (step 21).
     await openNeeds()
-    await expect(right.getByRole('listitem')).toContainText(/manager.*Case notes, its channel.*i1 is done: notes\.txt has its second line\./s)
+    await expect(right.getByRole('listitem')).toContainText(/i1 is done: notes\.txt has its second line\..*manager.*Case notes, its channel/s)
   })
 
   await step(21, 'the user reads it; nothing is left running', PAGE, async () => {

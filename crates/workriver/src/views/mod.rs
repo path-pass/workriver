@@ -9,6 +9,7 @@ pub mod intent;
 pub mod brief;
 pub mod machine;
 pub mod diff;
+pub mod halted;
 pub mod names;
 pub mod needs;
 pub mod said;
@@ -149,9 +150,11 @@ pub fn sidebar(b: &Sqlite, view: &View<'_>, chat: &workriver_chat::Chat<Sqlite>,
     let leads: HashMap<_, _> = leads.iter().filter_map(|(a, c)| a.intent().map(|id| (id, (a, c)))).collect();
     let intents = rows.into_iter().map(|i| {
         let n = counts.of_intent(&i.id);
+        let but_lead = n - u32::from(counts.leadless.contains(&i.id));
         let team = teams.get(&i.id);
         let lead = leads.get(&i.id).copied();
-        intent::line(b, view, others, &p, i, team, lead, n)
+        // Its word says why the teamlead does not run; its number counts that row too.
+        Ok::<_, Error>(intent::Line { needs: n, ..intent::line(b, view, others, &p, i, team, lead, but_lead)? })
     }).collect::<Result<_, _>>()?;
     let ended = work::count_intents(b, view, c, project, work::Phase::Ended)?;
     let others = counts.projects.iter().filter(|(p, _)| *p != project).map(|(_, n)| n).sum();

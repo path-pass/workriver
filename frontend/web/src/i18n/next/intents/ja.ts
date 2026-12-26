@@ -6,6 +6,7 @@ const ja: OneForm<typeof en> = {
   note: '委任メモ',
   more: 'もっと見る',
   less: '閉じる',
+  handoff: { line: 'ライン終了時の引き継ぎ', team: 'チーム完了時の引き継ぎ' },
   key: {
     label: 'ライン',
     fold: '折りたたむ',

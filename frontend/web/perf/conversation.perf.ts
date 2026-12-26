@@ -106,7 +106,8 @@ const HELPERS = () => {
   w.__atBottom = () => {
     const list = document.querySelector<HTMLElement>('[data-conversation-list]')
     const s = list?.querySelector<HTMLElement>('[data-scroller]')
-    const last = s?.querySelector(`[data-message="${list!.dataset.last}"]`)
+    // The last row drawn: the newest message, or the line of the run it is folded in.
+    const last = [...(s?.querySelectorAll<HTMLElement>('[data-rows] > [data-row]') ?? [])].at(-1)
     return !!s && !!last && Math.abs(last.getBoundingClientRect().bottom - s.getBoundingClientRect().bottom) <= 2 && s.scrollHeight - s.clientHeight - s.scrollTop <= 2
   }
 }

@@ -4,6 +4,7 @@ const en = {
   note: 'Delegation note',
   more: 'more',
   less: 'less',
+  handoff: { line: 'What the line was closed with', team: 'What the team finished with' },
   key: {
     label: 'Lines',
     fold: 'fold',

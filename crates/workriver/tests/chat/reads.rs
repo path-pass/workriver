@@ -308,7 +308,7 @@ fn reply_counts_are_right_at_zero_and_at_800() {
     .unwrap();
     // The user's reply counts as well.
     input(&n, in_thread(&busy), "the user's reply");
-    let count = |p: &Page, id: &MessageId| p.messages.iter().find(|m| &m.id == id).map(|m| m.replies);
+    let count = |p: &Page, id: &MessageId| p.messages.iter().find(|m| &m.id == id).map(|m| m.replies.map(|r| r.all));
     let main = back(&n, intent_main(), None, 50);
     assert_eq!((count(&main, &lonely), count(&main, &busy)), (Some(Some(0)), Some(Some(801))));
     let main = around(&n, &user(), intent_main(), &busy, 50).unwrap();
@@ -319,9 +319,39 @@ fn reply_counts_are_right_at_zero_and_at_800() {
     let thread = back(&n, in_thread(&busy), None, 50);
     assert!(thread.messages.iter().all(|m| m.replies.is_none()), "the newest 50 are replies");
     let top = around(&n, &user(), in_thread(&busy), &busy, 5).unwrap();
-    assert_eq!(top.messages.iter().map(|m| m.replies).collect::<Vec<_>>(), [Some(801), None, None, None, None]);
+    assert_eq!(top.messages.iter().map(|m| m.replies.map(|r| r.all)).collect::<Vec<_>>(), [Some(801), None, None, None, None]);
     // By `beginnings` as by a page (the page reads the rows it shows again by id); not by `full`.
     assert_eq!(n.full(&busy).replies, None);
     let again = n.read(|v| n.chat.beginnings(v, &user(), &[lonely.clone(), busy.clone()])).unwrap();
-    assert_eq!(again.iter().map(|m| m.replies).collect::<Vec<_>>(), [Some(0), Some(801)]);
+    assert_eq!(again.iter().map(|m| m.replies.map(|r| r.all)).collect::<Vec<_>>(), [Some(0), Some(801)]);
+}
+
+/// A root says how many of its thread's replies are not between agents (chat.md 3.4), by a page
+/// and by `beginnings`, as the rule read of each message says it: whoever writes, to whomever.
+#[test]
+fn a_root_counts_apart_the_replies_that_are_not_between_agents() {
+    let n = node(X);
+    let folded = say(&n, intent_main(), "only agents wrote here");
+    let mixed = say(&n, intent_main(), "everybody wrote here");
+    let count = |id: &MessageId| {
+        let paged = back(&n, intent_main(), None, 50).messages.into_iter().find(|m| &m.id == id).unwrap().replies.unwrap();
+        assert_eq!(n.read(|v| n.chat.beginnings(v, &user(), std::slice::from_ref(id))).unwrap()[0].replies, Some(paged));
+        (paged.all, paged.shown)
+    };
+    for who in [&worker(), &lead(), &system()] {
+        for whom in [to(WORKER), to_lead(), to_manager()] {
+            n.post(who, in_thread(&folded), "between agents", whom.clone()).unwrap();
+            n.post(who, in_thread(&mixed), "between agents", whom).unwrap();
+        }
+    }
+    assert_eq!((count(&folded), count(&mixed)), ((9, 0), (9, 0)));
+    let mut shown = 0;
+    for (who, whom) in [(user(), to(WORKER)), (user(), to_lead()), (user(), to_manager()), (worker(), to_user()), (system(), to_user()), (worker(), Routing::default()), (system(), Routing::default())] {
+        n.post(&who, in_thread(&mixed), "shown", whom).unwrap();
+        shown += 1;
+        assert_eq!(count(&mixed), (9 + shown, shown));
+    }
+    let thread = back(&n, in_thread(&mixed), None, 50).messages;
+    assert_eq!(thread.iter().filter(|m| m.place.root.is_some() && !m.between_agents()).count() as u32, shown);
+    assert_eq!(count(&folded), (9, 0));
 }

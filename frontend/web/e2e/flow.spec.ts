@@ -173,11 +173,42 @@ async function delivered(d: Daemon) {
 }
 const tab = (page: Page, n: number) => page.getByRole('tablist').filter({ hasText: 'Needs you' }).getByRole('tab').nth(n)
 
+/** The delivery is told to the teamlead: folded until the switch shows what is between agents. */
+const between = (page: Page) => page.getByRole('switch', { name: 'Messages between agents are shown' })
+
+for (const width of [1440, 900])
+  test(`a task's thread folds what is between agents, a press shows a run where it is, the switch all of it, at ${width} px`, async ({ page, d }) => {
+    const i = await delivered(d)
+    await page.setViewportSize({ width, height: 900 })
+    await signIn(page, d)
+    await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${i.id}?task=${i.task}`)
+    if (width < 960) await page.locator('[data-width="narrow"] > nav button').nth(2).click()
+    const list = page.locator('[data-conversation-list]')
+    const card = list.locator('[data-card="delivered"]')
+    const runs = list.locator('[data-folded]')
+    await expect(runs.first()).toBeVisible()
+    await expect(card).toHaveCount(0)
+    // Its head says what its root says.
+    await expect(list.locator(`[data-message="${i.root}"]`)).toHaveCount(0)
+    await expect(async () => {
+      if ((await card.count()) === 0) await runs.last().click()
+      await expect(card.first()).toBeVisible({ timeout: 500 })
+    }).toPass()
+    await expect(between(page)).not.toBeChecked()
+    await between(page).click()
+    await expect(runs).toHaveCount(0)
+    await expect(card.first()).toBeVisible()
+    await between(page).click()
+    // What was opened by hand stays so.
+    await expect(card.first()).toBeVisible()
+  })
+
 test('one column at a time, "see the result" and a task\'s chip in the conversation show the work', async ({ page, d }) => {
   const i = await delivered(d)
   await page.setViewportSize({ width: 700, height: 900 })
   await signIn(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${i.id}?thread=${i.root}`)
+  await between(page).click()
   await page.getByRole('button', { name: 'see the result' }).first().click()
   await expect(panel(page, i.task)).toBeVisible()
   await page.locator('[data-width="narrow"] > nav button').nth(2).click()
@@ -192,6 +223,7 @@ test('"see the result" in the task\'s own thread opens the panel and leaves the 
   await page.setViewportSize({ width: 1440, height: 900 })
   await signIn(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${i.id}?thread=${i.root}`)
+  await between(page).click()
   const link = page.getByRole('button', { name: 'see the result' }).first()
   await expect(link).toBeVisible()
   const box = page.locator('aside textarea').last()
@@ -250,6 +282,17 @@ test('"needs you" and back keep the thread that was there, by the tabs, by the k
   await page.locator('[data-close]').click()
   await expect(page).toHaveURL(new RegExp(`/i/${i.id}\\?view=flow$`))
   await expect(page.locator('[data-back]')).toHaveCount(0)
+})
+
+test('"g" then "n" goes to "needs you" when the page is drawn again between the two keys', async ({ page, d }) => {
+  const i = await busiest(d)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFlow(page, d, i.project, i.id)
+  await page.keyboard.press('g')
+  await page.setViewportSize({ width: 1100, height: 900 })
+  await expect(page.locator('[data-width="medium"]')).toBeVisible()
+  await page.keyboard.press('n')
+  await expect(tab(page, 1)).toHaveAttribute('aria-selected', 'true')
 })
 
 for (const [named, name] of [['one unbroken word', 'w'.repeat(48)], ['many words', 'worker '.repeat(40).trim()]] as const)
@@ -411,6 +454,7 @@ test("a review's delivery card, wide, is one line: its link in the row of its co
   await page.setViewportSize({ width: 1800, height: 900 })
   await openFlow(page, d, i.project, i.id, `&task=${i.task}`)
   const card = page.locator('aside').last().locator('[data-card="delivered"]')
+  await between(page).click()
   await expect(card.getByRole('button', { name: 'see the result' })).toBeVisible()
   await settled(page)
   const box = async (l: Locator) => (await l.boundingBox())!

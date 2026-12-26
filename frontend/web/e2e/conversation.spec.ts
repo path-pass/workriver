@@ -96,7 +96,7 @@ test('a sidecar that does not answer turns the hollow dot and words orange, a pl
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
-test('a restart tells the user and keeps the instructions to the manager behind the conversation switch', async ({ page, d }) => {
+test('a restart tells the user and keeps the instructions to the manager folded in the conversation', async ({ page, d }) => {
   const { id } = await project(d, 'harbor')
   await managersRestarted(d, id)
   const messages = () => newest(d, `project:${id}`)
@@ -112,7 +112,7 @@ test('a restart tells the user and keeps the instructions to the manager behind 
   for (const m of toUser) await expect(message(m)).toBeVisible()
   // once: with the others drawn, it is not among them.
   expect(await message(instructions).count()).toBe(0)
-  const toggle = page.getByRole('switch', { name: 'Show workriver messages to agents' })
+  const toggle = page.getByRole('switch', { name: 'Messages between agents are shown' })
   await expect(toggle).not.toBeChecked()
   await toggle.click()
   await expect(message(instructions)).toBeVisible()
@@ -121,6 +121,15 @@ test('a restart tells the user and keeps the instructions to the manager behind 
   await expect(message(instructions)).toBeVisible()
   await toggle.click()
   await expect(message(instructions)).toHaveCount(0)
+  // Its run is one line in its place; a press shows that run there, and the switch stays.
+  const list = page.locator('[data-conversation-list]')
+  const lines = list.locator('[data-folded]')
+  await expect(lines.first()).toBeVisible()
+  const runs = await lines.count() // once: at rest, how many runs there are.
+  expect(runs).toBeGreaterThan(0)
+  await lines.last().click()
+  await expect(lines).toHaveCount(runs - 1)
+  await expect(toggle).not.toBeChecked()
   await page.goto(`${d.origin}${path}#m-${instructions.id}`)
   await expect(message(instructions)).toHaveAttribute('data-at', '')
   await expect(message(instructions)).toBeInViewport()
@@ -466,6 +475,27 @@ test('a reader who has left the box keeps the focus where it is when the thread 
   await expect(page.locator('[data-back]')).toBeVisible()
   await expect(box(page)).toBeVisible()
   await expect(box(page)).not.toBeFocused()
+})
+
+test('a tooltip kept open by the focus lies over the way back and lets a press through', async ({ page, d }) => {
+  const b = await idleTeamlead(d)
+  await open(page, d, `/p/${b.project}/i/${b.intent}`)
+  // Higher than the room above its control, as with another font: it opens below, over the thread's head.
+  await page.addStyleTag({ content: '[data-slot="tooltip-content"] { min-height: 90px }' })
+  await page.locator('[data-reply]').first().click()
+  const back = page.locator('[data-back]')
+  await expect(back).toBeVisible()
+  await page.locator('[data-conversation-title]').getByRole('switch').focus()
+  const tip = page.locator('[data-slot="tooltip-content"]')
+  await expect(tip).toHaveAttribute('data-side', 'bottom')
+  // It covers the button's middle, where the press lands.
+  await expect.poll(async () => {
+    const [t, k] = [(await tip.boundingBox())!, (await back.boundingBox())!]
+    const [x, y] = [k.x + k.width / 2, k.y + k.height / 2]
+    return t.x < x && x < t.x + t.width && t.y < y && y < t.y + t.height
+  }).toBe(true)
+  await back.click()
+  await expect(back).toHaveCount(0)
 })
 
 test('a_task_thread_has_its_head_and_a_name_typed_is_sent_as_its_id', async ({ page, d }) => {

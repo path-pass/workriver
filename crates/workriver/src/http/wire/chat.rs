@@ -132,7 +132,9 @@ pub struct Message {
     pub recipient: Option<String>,
     pub created_at: String,
     pub pos: i64,
+    /// A root's: its thread's replies, and those of them the page does not fold (chat.md 3.4).
     pub replies: Option<u32>,
+    pub replies_shown: Option<u32>,
     pub draft: Option<String>,
     pub attachments: Vec<Attachment>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -177,7 +179,8 @@ impl From<&MessageParts> for Message {
             recipient: m.recipient.as_ref().map(|r| r.code()),
             created_at: m.created_at.clone(),
             pos: m.pos,
-            replies: m.replies,
+            replies: m.replies.map(|r| r.all),
+            replies_shown: m.replies.map(|r| r.shown),
             draft: m.draft.clone(),
             attachments: p.attachments.iter().map(Attachment::from).collect(),
             delivery: p.delivery.as_ref().map(Said::from),

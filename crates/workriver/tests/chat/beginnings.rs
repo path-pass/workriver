@@ -37,9 +37,9 @@ fn each_message_is_given_as_a_page_gives_it_in_the_order_asked() {
     }
     assert!(got[2].long && got[2].text.lines().count() == 12);
     assert_eq!(got.iter().map(|m| m.pos).collect::<Vec<_>>(), [4, 5, 1, 2], "each with the pos it was written at");
-    assert_eq!(got.iter().map(|m| m.replies).collect::<Vec<_>>(), [None, Some(0), Some(0), Some(0)]);
+    assert_eq!(got.iter().map(|m| m.replies.map(|r| r.all)).collect::<Vec<_>>(), [None, Some(0), Some(0), Some(0)]);
     // The root of a thread with a reply, as a page gives it.
-    assert_eq!(beginnings(&x, &user(), std::slice::from_ref(&root)).unwrap()[0].replies, Some(1));
+    assert_eq!(beginnings(&x, &user(), std::slice::from_ref(&root)).unwrap()[0].replies.unwrap().all, 1);
     // Asked again, a message comes again.
     assert_eq!(beginnings(&x, &user(), &[b.clone(), b.clone()]).unwrap().len(), 2);
     assert!(beginnings(&x, &user(), &[]).unwrap().is_empty());
