@@ -5349,6 +5349,34 @@ fn a_deliverys_files_are_each_named_once_and_have_a_posts_limits() {
     assert_eq!(files_on_disk(&fx).len(), 1);
 }
 
+/// The texts of one command on a task fit in 1 MiB together, with files or without, whoever
+/// sends them: what is taken can be read back. Its files have the post's budget still.
+#[test]
+fn the_texts_of_a_command_on_a_task_have_their_own_limit() {
+    use workriver::http::answer::{BODY_MOST, TEXTS_TOO_LARGE};
+    let (fx, s, user, task) = served_with_work();
+    let big = vec![b'x'; 2 << 20];
+    let file: &[(&str, &[u8])] = &[("big.log", &big)];
+    let long = "t".repeat(BODY_MOST);
+    let each = [
+        ("deliver", fx.worker.as_str(), &task, json!({"note": long, "files": [0]})),
+        ("evidence", fx.worker.as_str(), &task, json!({"command": "c", "result": long})),
+        ("answer", user.as_str(), &fx.gate, json!({"result": "problem", "text": long})),
+    ];
+    for (write, by, id, json) in &each {
+        for r in [write_with_files(s.port, by, id, write, json, file), post(s.port, &format!("/api/tasks/{id}/{write}"), by, json)] {
+            assert_eq!((r.status, r.code().as_str()), (422, "http.texts_too_large"), "{write}: {}", r.body);
+            assert!(r.body.contains(TEXTS_TOO_LARGE), "{}", r.body);
+        }
+    }
+    assert_eq!(files_on_disk(&fx), BTreeSet::new());
+    // At the limit to the byte, files beside it.
+    let empty = json!({"note": "", "files": [0]}).to_string().len();
+    let note = "n".repeat(BODY_MOST - empty);
+    assert_eq!(write_with_files(s.port, &fx.worker, &task, "deliver", &json!({"note": format!("{note}n"), "files": [0]}), file).code(), "http.texts_too_large");
+    let _ = ok(write_with_files(s.port, &fx.worker, &task, "deliver", &json!({"note": note, "files": [0]}), file));
+}
+
 /// What is refused for the state its task or team is in already leaves no byte: a dropped task
 /// (its agent stays on it) and a team that works no more.
 #[test]

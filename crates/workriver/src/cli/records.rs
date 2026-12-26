@@ -3,7 +3,7 @@ use std::{fmt, io::Write, str::FromStr};
 use serde::de::DeserializeOwned;
 use std::path::{Path, PathBuf};
 use serde_json::Value;
-use crate::http::answer::{BODY_MOST, command_budget, files_part};
+use crate::http::answer::{BODY_MOST, TEXTS_TOO_LARGE, files_part};
 use super::{client::{self, Failure}, output_error, request};
 
 // Only full ids go into a request path or query.
@@ -49,10 +49,10 @@ pub(super) fn short(s: String) -> String {
     field + "\""
 }
 
-/// A request over its route's budget: a write that may carry files has a post's, with files or
-/// without.
+/// The JSON of a request to `route` over [`BODY_MOST`]: where files can be sent, a long text
+/// goes into one.
 fn over(route: &str) -> fn() -> Failure {
-    if files_part(route).is_some() { super::chat::too_large } else { too_large }
+    if files_part(route).is_some() { || (2,TEXTS_TOO_LARGE.into()) } else { too_large }
 }
 
 fn too_large() -> Failure {
@@ -65,14 +65,14 @@ pub(super) fn read(path: &Path) -> Result<String,Failure> {
 
 /// A text of a request to `route`.
 pub(super) fn read_for(route: &str, path: &Path) -> Result<String,Failure> {
-    super::chat::read(path,command_budget(route).0,over(route))
+    super::chat::read(path,BODY_MOST,over(route))
 }
 
 pub(super) fn post(path: &str, body: Value) -> Result<Value,Failure> { post_with(path,body,&[]) }
 
 pub(super) fn post_with(path: &str, body: Value, attach: &[PathBuf]) -> Result<Value,Failure> {
     let bytes = body.to_string();
-    if bytes.len() > command_budget(path).0 { return Err(over(path)()) }
+    if bytes.len() > BODY_MOST { return Err(over(path)()) }
     Ok(super::chat::send(path,&bytes,attach)?["recorded"].take())
 }
 

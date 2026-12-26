@@ -222,7 +222,8 @@ are exercised at the client until the first write command in slice 3.
 | An answer over the client's limit | `the answer is larger than 5 MiB: read it in parts` | 5 |
 | A text file the caller cannot read | `cannot read PATH: ERROR` | 2 |
 | A team command over its route’s body budget, measured as encoded | `a body holds at most 1048576 bytes` | 2 |
-| A post, a delivery or evidence, with files or without, over the request budget, its texts and files together, measured as encoded | `the whole post must fit in 32 MiB` | 2 |
+| A post, a delivery or evidence over the request budget, its texts and files together, measured as encoded | `the whole post must fit in 32 MiB` | 2 |
+| A delivery or evidence whose texts together, measured as encoded, pass 1 MiB, with files or without | `the texts of one command must fit in 1 MiB; put what is longer into a file with --attach` | 2; the service refuses the same |
 | A local error writing the answer, except a broken pipe | `cannot write to standard output: ERROR` with the operating system's reason | 5 |
 | A write whose exchange failed after connection, even if the machine may have saved it | `result unknown. Check workriver kept before sending another command.` | 5 |
 

@@ -258,6 +258,11 @@ pub const POST_ROUTE: &str = "/api/chat/post";
 /// 14.2). The user is asked; until answered, this one constant.
 pub const POST_BUDGET: (usize, Duration) = (32 << 20, Duration::from_secs(60));
 
+/// What a write that may carry files, a post aside, is refused with when its texts (its JSON,
+/// as sent) pass [`BODY_MOST`]: a read of the task gives them whole. The command line says the
+/// same before it sends.
+pub const TEXTS_TOO_LARGE: &str = "the texts of one command must fit in 1 MiB; put what is longer into a file with --attach";
+
 pub(crate) fn command_budget(path: &str) -> (usize, Duration) {
     if files_part(path).is_some() { POST_BUDGET } else { (BODY_MOST, BODY_WITHIN) }
 }

@@ -258,7 +258,7 @@ operation that adds work, agents or turns is fenced by it.**
 | T17 | `agent resume` | agent.resume · the agent | teamlead | a worker of its intent | **team working**; the agent `stopped` (known dead, never `lost`); no close written for it |
 | T18 | `chat post` | chat.post · the place; the one recipient | teamlead; worker | its intent's channel and its threads | the recipient is the user, the manager, the teamlead or an agent of that intent. The place is named, as W23 |
 | T19 | `chat post` | chat.post · the place; the one recipient | blind worker | **its thread only**, before its delivery and after | the recipient is the teamlead, or none |
-| T20 | `chat post --attach`, `task deliver --attach`, `task evidence --attach` | attachment.add · the message being posted; for a file of a delivery, a finding or evidence, the task's thread | teamlead; worker; blind worker | as T18, T19; with T9 or T10; all they ask, the state required too, is asked before any byte is stored and again in the write | in the transaction of the post, the delivery or the evidence |
+| T20 | `chat post --attach`, `task deliver --attach`, `task evidence --attach` | attachment.add · the message being posted; for a file of a delivery, a finding or evidence, the task's thread | teamlead; worker; blind worker | as T18, T19; with T9 or T10; all they ask, the state required too, is asked before any byte is stored and again in the write; the texts of a delivery or of evidence fit in 1 MiB together | in the transaction of the post, the delivery or the evidence |
 
 ## 6. Reads
 

@@ -282,7 +282,12 @@ other right is made, and no route: `GET /api/attachments/{id}` as it is.
   route, and the files, which the JSON names by their place (`"files": [0, 1]` on the note, on each
   finding). Each file is named exactly once, or the request is refused.
 - **Limits**: those of a post (20 files, 255 bytes a name, 32 MiB in 60 s), for the **whole
-  command**, its findings together. The budget is one path today (`POST_ROUTE`, asked in the
+  command**, its findings together. **Its texts have 1 MiB of that together**, its JSON as sent (the
+  note, the findings, a check's command and words, a gate's answer), with files or without; the
+  service refuses more (`http.texts_too_large`) and the command line says the same before it
+  sends: what is longer goes into a file. So what one command adds to a task's
+  read is at most that; `task show` reads up to 5 MiB, all the task's records together, and nothing
+  bounds how many there are. The budget is one path today (`POST_ROUTE`, asked in the
   guard, in the machine's local listener and on both ends of the link): it becomes "a route that
   carries files", one function over them. A command kept while the machine is cut off keeps
   its files, as a post does.

@@ -24,7 +24,7 @@ use workriver_chat::{self as wc, Channel, Cursor, Place};
 use workriver_unit::{Backend, Fault, FaultKind};
 
 use super::Entry;
-use super::answer::{Answer, Called, MOST_FILES, MOST_NAME, POST_ROUTE, Receipt, Refusal, Written, blocking};
+use super::answer::{Answer, BODY_MOST, Called, MOST_FILES, MOST_NAME, POST_ROUTE, Receipt, Refusal, TEXTS_TOO_LARGE, Written, blocking};
 use super::projects::{Params, body, limit};
 use super::wire::chat::{MessageItems, MessagePage, Names, names};
 use super::wire::{self, id};
@@ -322,7 +322,7 @@ async fn with_files<T: DeserializeOwned>(mut m: Multipart, of: &str) -> Result<(
     let (mut post, mut files) = (None, Vec::new());
     while let Some(f) = m.next_field().await.map_err(bad)? {
         match f.name() {
-            Some(n) if n == of && post.is_none() => post = Some(body::<T>(&f.bytes().await.map_err(bad)?)?),
+            Some(n) if n == of && post.is_none() => post = Some(texts::<T>(&f.bytes().await.map_err(bad)?, of)?),
             Some(n) if n == of => return Err(Refusal::invalid("http.two_posts", format!("a post has one part `{of}`"))),
             Some("file") if files.len() == MOST_FILES => return Err(Refusal::invalid("http.too_many_files", format!("a post has at most {MOST_FILES} files"))),
             Some("file") => {
@@ -357,7 +357,15 @@ pub(super) async fn sent<T: DeserializeOwned>(request: Request, of: &str) -> Res
         return with_files(m, of).await;
     }
     let b = Bytes::from_request(request, &()).await.map_err(|r| Refusal::invalid("http.bad_body", format!("the body could not be read: {r}")))?;
-    Ok((body::<T>(&b)?, Vec::new()))
+    Ok((texts::<T>(&b, of)?, Vec::new()))
+}
+
+/// The JSON of a write that may carry files, a post's aside within [`BODY_MOST`].
+fn texts<T: DeserializeOwned>(b: &Bytes, of: &str) -> Result<T, Refusal> {
+    if of != "post" && b.len() > BODY_MOST {
+        return Err(Refusal::invalid("http.texts_too_large", TEXTS_TOO_LARGE));
+    }
+    body(b)
 }
 
 /// The bytes of a write's files, stored before its unit.

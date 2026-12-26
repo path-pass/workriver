@@ -2001,7 +2001,8 @@ in a page carries `attachments`, each `{id, name, mime, size}`, in the order pos
 `answer`, with the post's budget and limits. **So are a delivery and evidence with files**, in a
 part `deliver` or `evidence`: every file of evidence is its own; a delivery's JSON names each by
 its place from 0, in the note's `files` or in one finding's, exactly once
-(`http.files_named_once`); the limits are for the whole command. A task's own read gives them as
+(`http.files_named_once`); the limits are for the whole command, and the JSON of each of the
+three, with files or without, is at most 1 MiB (`http.texts_too_large`). A task's own read gives them as
 `delivery_files` and as `files` on a check and a finding, absent when there are none.
 
 ### 14.3 Pushed and read
