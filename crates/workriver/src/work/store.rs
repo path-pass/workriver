@@ -236,6 +236,19 @@ pub struct Times {
     pub delivered: Option<String>,
 }
 
+/// The checks recorded when a task was delivered, by what came of them, and the delivery's
+/// findings, by level. What is recorded later changes none of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Counted {
+    pub passed: u32,
+    pub failed: u32,
+    pub not_said: u32,
+    pub p1: u32,
+    pub p2: u32,
+    pub p3: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Task {
     pub id: TaskId,
@@ -273,6 +286,8 @@ pub struct Task {
     pub ran_model: Option<String>,
     /// Set by `task deliver` only.
     pub delivery: Option<MessageId>,
+    /// What the delivery counted, written with it; none when its reader is not told.
+    pub counted: Option<Counted>,
     /// A gate: its result, and the answer that completed it.
     pub result: Option<GateResult>,
     pub answer: Option<InputId>,

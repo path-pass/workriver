@@ -81,6 +81,7 @@ const TASK: Table = Table {
         "delivered_at",
         "revises",
         "asks",
+        "counted",
     ],
     key: &["id"],
 };
@@ -129,7 +130,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             text TEXT NOT NULL, state TEXT NOT NULL, agent_id TEXT, blind INTEGER NOT NULL, thread_root TEXT NOT NULL,
             reviews TEXT, reviewed_sha TEXT, cause TEXT, asked_harness TEXT, asked_model TEXT, ran_model TEXT,
             delivery_message_id TEXT, result TEXT, answer_id TEXT, card_message_id TEXT,
-            subkind TEXT, made_by TEXT NOT NULL, started_at TEXT, delivered_at TEXT, revises TEXT, asks TEXT);
+            subkind TEXT, made_by TEXT NOT NULL, started_at TEXT, delivered_at TEXT, revises TEXT, asks TEXT, counted TEXT);
          CREATE INDEX task_intent ON task(intent_id, no, id);
          CREATE INDEX task_agent ON task(agent_id, blind, state);
          CREATE INDEX task_line ON task(line_id, kind, no, id);
@@ -340,7 +341,7 @@ fn line(r: LineRow) -> Result<Line, Fault> {
 
 const TASK_COLUMNS: &str = "id, intent_id, no, line_id, kind, title, text, state, agent_id, blind, thread_root, reviews, reviewed_sha, cause, \
                             asked_harness, asked_model, ran_model, delivery_message_id, result, answer_id, card_message_id, \
-                            subkind, made_by, created_at, started_at, delivered_at, revises, asks";
+                            subkind, made_by, created_at, started_at, delivered_at, revises, asks, counted";
 
 struct TaskRow {
     id: String,
@@ -369,6 +370,7 @@ struct TaskRow {
     times: Times,
     revises: Option<String>,
     asks: Option<String>,
+    counted: Option<String>,
 }
 
 fn task_row(r: &Row<'_>) -> SqlResult<TaskRow> {
@@ -399,6 +401,7 @@ fn task_row(r: &Row<'_>) -> SqlResult<TaskRow> {
         times: Times { made: r.get(23)?, started: r.get(24)?, delivered: r.get(25)? },
         revises: r.get(26)?,
         asks: r.get(27)?,
+        counted: r.get(28)?,
     })
 }
 
@@ -438,6 +441,7 @@ fn task(r: TaskRow) -> Result<Task, Fault> {
             Some(list) => serde_json::from_str::<Vec<String>>(&list).map_err(|_| broken(T, "what a gate asks about"))?.iter().map(|t| id(T, t, TaskId::parse)).collect::<Result<_, _>>()?,
             None => Vec::new(),
         },
+        counted: r.counted.map(|c| serde_json::from_str(&c).map_err(|_| broken(T, "what a delivery counted"))).transpose()?,
     })
 }
 
@@ -537,13 +541,13 @@ const COPIED_LINES: &str = "SELECT l.id, l.intent_id, l.no, l.title, l.repositor
 /// An intent's tasks.
 const TASKS: &str = "SELECT id, intent_id, no, line_id, kind, title, text, state, agent_id, blind, thread_root, reviews, reviewed_sha, cause,
             asked_harness, asked_model, ran_model, delivery_message_id, result, answer_id, card_message_id,
-            subkind, made_by, created_at, started_at, delivered_at, revises, asks
+            subkind, made_by, created_at, started_at, delivered_at, revises, asks, counted
      FROM task WHERE intent_id = ?1 ORDER BY no, id";
 
 /// The delivered reviews of (line, commit) pairs, and the tests that named the commit they ran on.
 const REVIEWS_OF: &str = "SELECT t.id, t.intent_id, t.no, t.line_id, t.kind, t.title, t.text, t.state, t.agent_id, t.blind, t.thread_root, t.reviews,
             t.reviewed_sha, t.cause, t.asked_harness, t.asked_model, t.ran_model, t.delivery_message_id, t.result, t.answer_id, t.card_message_id,
-            t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.revises, t.asks
+            t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.revises, t.asks, t.counted
      FROM json_each(?1) j JOIN task t ON t.line_id = json_extract(j.value, '$[0]') AND t.reviewed_sha = json_extract(j.value, '$[1]')
      WHERE t.kind IN ('review', 'tests') AND t.state = 'delivered' ORDER BY t.no, t.id";
 
@@ -555,14 +559,14 @@ const FINDING_COUNTS: &str = "SELECT t.line_id, f.state, EXISTS (SELECT 1 FROM t
 /// The implementation tasks of the lines of the list `?1`.
 const IMPLEMENTATIONS_OF: &str = "SELECT t.id, t.intent_id, t.no, t.line_id, t.kind, t.title, t.text, t.state, t.agent_id, t.blind, t.thread_root, t.reviews,
             t.reviewed_sha, t.cause, t.asked_harness, t.asked_model, t.ran_model, t.delivery_message_id, t.result, t.answer_id, t.card_message_id,
-            t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.revises, t.asks
+            t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.revises, t.asks, t.counted
      FROM json_each(?1) j JOIN task t ON t.line_id = j.value WHERE t.kind = 'implement' ORDER BY t.line_id, t.no, t.id";
 
 /// Every gate waiting for the user, oldest first: those of intents under way in the projects
 /// of the list `?1`.
 const WAITING_GATES: &str = "SELECT t.id, t.intent_id, t.no, t.line_id, t.kind, t.title, t.text, t.state, t.agent_id, t.blind, t.thread_root, t.reviews,
             t.reviewed_sha, t.cause, t.asked_harness, t.asked_model, t.ran_model, t.delivery_message_id, t.result, t.answer_id, t.card_message_id,
-            t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.revises, t.asks, t.updated_at
+            t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.revises, t.asks, t.counted, t.updated_at
      FROM task t INDEXED BY task_gate_waiting JOIN intent i ON i.id = t.intent_id
      WHERE t.kind = 'gate' AND t.state = 'waiting' AND i.state IN ('draft', 'delegated')
        AND i.project_id IN (SELECT value FROM json_each(?1)) ORDER BY t.updated_at, t.id";
@@ -605,7 +609,7 @@ fn task_by_no_sql() -> String {
 }
 
 fn gate_row(r: &Row<'_>) -> SqlResult<(TaskRow, String)> {
-    Ok((task_row(r)?, r.get(28)?))
+    Ok((task_row(r)?, r.get(29)?))
 }
 
 /// A gate waiting and its card: the card is kept in the unit that makes it wait, so one
@@ -876,7 +880,7 @@ impl Port for Sqlite {
                 &format!(
                     "UPDATE task SET updated_at = {NOW}, line_id = ?2, title = ?3, text = ?4, state = ?5, agent_id = ?6,
                             reviews = ?7, reviewed_sha = ?8, cause = ?9, asked_harness = ?10, asked_model = ?11, ran_model = ?12,
-                            delivery_message_id = ?13, result = ?14, answer_id = ?15, card_message_id = ?16, asks = ?17,
+                            delivery_message_id = ?13, result = ?14, answer_id = ?15, card_message_id = ?16, asks = ?17, counted = ?18,
                             started_at = CASE WHEN ?5 = 'doing' THEN coalesce(started_at, {NOW}) ELSE started_at END,
                             delivered_at = CASE WHEN ?5 = 'delivered' THEN coalesce(delivered_at, {NOW}) ELSE delivered_at END
                      WHERE id = ?1"
@@ -898,7 +902,8 @@ impl Port for Sqlite {
                     t.result.map(|r| text(RESULTS, r)),
                     t.answer.as_ref().map(|x| x.as_str()),
                     t.card.as_ref().map(|x| x.as_str()),
-                    (!t.asks.is_empty()).then(|| json(&t.asks))
+                    (!t.asks.is_empty()).then(|| json(&t.asks)),
+                    t.counted.as_ref().map(|c| serde_json::json!(c).to_string())
                 ],
             )
             .map_err(fault)?;

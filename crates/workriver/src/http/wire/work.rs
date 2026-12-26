@@ -263,6 +263,10 @@ pub struct TaskDetail {
     pub asked: Option<Model>,
     pub ran_model: Option<String>,
     pub delivery: Option<String>,
+    /// What the delivery counted, as written with it; absent before it and for a blind worker.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub counted: Option<work::Counted>,
     pub result: Option<GateResult>,
     pub delivery_note: Option<String>,
     pub evidence: Vec<Evidence>,
@@ -364,6 +368,7 @@ impl From<&work::TaskDetail> for TaskDetail {
             asked: t.asked.as_ref().map(Model::from),
             ran_model: t.ran_model.clone(),
             delivery: t.delivery.as_ref().map(ToString::to_string),
+            counted: t.counted.clone(),
             result: t.result,
             delivery_note: d.delivery_note.clone(),
             delivery_long: d.delivery_long.then_some(true),

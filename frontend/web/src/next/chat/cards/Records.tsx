@@ -168,16 +168,16 @@ function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | '
         </Head>
       )
     case 'delivered': {
-      const byLevel = (['p1', 'p2', 'p3'] as const).map(l => [l.toUpperCase(), task.findings.filter(f => f.level === l).length] as const).filter(([, n]) => n > 0).map(([l, n]) => `${l} ${n}`).join(', ')
-      // The checks recorded by then (ids sort as they were made), of those that say what came of them.
-      const came = (o: 'passed' | 'failed') => task.evidence.filter(e => e.id < m.id && e.outcome === o).length
-      const [passed, failed] = [came('passed'), came('failed')]
+      // What it counted, written with it: nothing recorded since changes the line.
+      const { passed, failed, p1, p2, p3 } = task.counted ?? { passed: 0, failed: 0, p1: 0, p2: 0, p3: 0 }
+      const found = p1 + p2 + p3
+      const byLevel = Object.entries({ P1: p1, P2: p2, P3: p3 }).filter(([, n]) => n > 0).map(([l, n]) => `${l} ${n}`).join(', ')
       return (
         <Head>
           <span className="font-mono text-ink">{name}</span>
           {task.agent !== null && <span>{t('card.deliveredBy')} <AgentName id={task.agent} /></span>}
           {task.kind === 'review' && task.reviewed_sha !== null && <span className="font-mono">· {task.reviewed_sha.slice(0, 8)}</span>}
-          {(task.kind === 'review' || (task.kind === 'tests' && task.findings.length > 0)) && <span>· {t('card.findings', { count: task.findings.length })}{byLevel && `: ${byLevel}`}</span>}
+          {(task.kind === 'review' || (task.kind === 'tests' && found > 0)) && <span>· {t('card.findings', { count: found })}{byLevel && `: ${byLevel}`}</span>}
           {passed + failed > 0 && <span>· {t('card.checks', { passed, failed })}</span>}
           {/* The note and the findings are in the task's panel (page.md 3.2). */}
           <Link to={open}>{t('card.result')}</Link>

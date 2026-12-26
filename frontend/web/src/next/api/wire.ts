@@ -236,6 +236,12 @@ export type Commit = { hash: string, subject: string, author: string, date: stri
  */
 task: string | null, };
 
+/**
+ * The checks recorded when a task was delivered, by what came of them, and the delivery's
+ * findings, by level. What is recorded later changes none of it.
+ */
+export type Counted = { passed: number, failed: number, not_said: number, p1: number, p2: number, p3: number, };
+
 export type DecideIn = { decision: string, note?: string | null, };
 
 export type DelegateIn = { machine: string, lead?: ModelIn | null, brief?: string | null, };
@@ -1083,7 +1089,11 @@ revises?: TaskId, cause: FindingId | null,
 /**
  * The finding that caused it, whole: in the task's own read, for a reader of its review.
  */
-cause_finding?: Finding, asked: Model | null, ran_model: string | null, delivery: string | null, result: GateResult | null, delivery_note: string | null, evidence: Array<Evidence>, findings: Array<Finding>, notes: Array<Note>, predecessor_dropped: boolean, 
+cause_finding?: Finding, asked: Model | null, ran_model: string | null, delivery: string | null, 
+/**
+ * What the delivery counted, as written with it; absent before it and for a blind worker.
+ */
+counted?: Counted, result: GateResult | null, delivery_note: string | null, evidence: Array<Evidence>, findings: Array<Finding>, notes: Array<Note>, predecessor_dropped: boolean, 
 /**
  * A gate's answers, each with its receipt, when they are its part (R24).
  */

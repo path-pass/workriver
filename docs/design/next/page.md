@@ -1527,7 +1527,7 @@ through is read when it is seen, as any message to the user (7.1); "mark read" i
 |---|---|
 | A task assigned | "i14#12 assigned to worker-3": the one this notice told, whoever has the task now |
 | A task made (a thread's root) | "i14#12 implement: <title>", "assigned to worker-3" or "not assigned", and "see it", which opens its panel, where the facts are (5.1a) |
-| A task's delivery | "i14#12 delivered by worker-3 · see the result", which opens its panel; the thread it is pressed in, when it is the task's, stays as it is. One with checks says how many of them passed and failed, of those recorded by then. A review's says the commit and its findings' count, by level, too |
+| A task's delivery | "i14#12 delivered by worker-3 · see the result", which opens its panel; the thread it is pressed in, when it is the task's, stays as it is. One with checks says how many of them passed and failed, as the delivery counted them (data.md, `task.counted`), and so are its findings. A review's says the commit and its findings' count, by level, too |
 | A finding | "P2-1 · accepted · see the finding", which opens it in its review's panel; its text and the decision's note are there |
 | A line's handoff, the team's handoff | The handoff text, its beginning, "show all". It is to the manager, so folded; its text is in the flow too (5.1) |
 | A merge request, its result | One line with a link to the project's merges (section 6.1) |
