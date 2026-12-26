@@ -52,7 +52,7 @@ const en = {
     storage: 'This browser could not save your session. Allow site storage and try again.',
   },
   lost: 'Not connected: what is shown may be old. Trying again…',
-  lostSince: 'Not connected since {{time}}: what is shown may be old. Trying again…',
+  lostUpdated: 'Not connected, retrying. Last update received {{time}}; may be old.',
   updated: 'workriver was updated: reload this page',
   reload: 'Reload',
   counts: { doing: '{{count}} doing', waiting: '{{count}} waiting for you', todo: '{{count}} to do', delivered: '{{count}} delivered', answered: '{{count}} answered', dropped: '{{count}} dropped' },
