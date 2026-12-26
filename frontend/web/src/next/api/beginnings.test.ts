@@ -8,7 +8,7 @@ vi.mock('./client', async importOriginal => ({
     get: async (url: string) => {
       const u = new URL(url, 'http://x')
       asked.push(url)
-      return { items: u.searchParams.get('ids')!.split(',').map(id => ({ id, text: id })) }
+      return { items: u.searchParams.get('ids')!.split(',').map(id => ({ id, text: id, record: null })), records: { tasks: {}, findings: {}, todos: {}, approvals: {} } }
     },
   }),
 }))

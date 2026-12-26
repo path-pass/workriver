@@ -56,7 +56,6 @@ pub enum Command {
     #[command(group(clap::ArgGroup::new("outcome").required(true).args(["passed","failed"])))]
     Evidence { task: Id, #[arg(long)] command: String, #[arg(long)] result: String, #[arg(long)] passed: bool, #[arg(long)] failed: bool,
         #[arg(long,value_name="PATH",help=ATTACH_HELP)] attach: Vec<PathBuf> },
-    #[command(group(clap::ArgGroup::new("body").required(true).args(["text","file"])))]
     Note { task: Id, #[command(flatten)] body: Text, #[arg(long,value_name="PATH",help=ATTACH_HELP)] attach: Vec<PathBuf> },
     #[command(group(clap::ArgGroup::new("body").required(true).args(["text","file"])))]
     Add {
@@ -82,7 +81,9 @@ pub enum Command {
         #[arg(long,requires="new")] model: Option<String>,
         #[arg(long,requires="new")] dir: Option<String>,
     },
-    Drop { task: Id },
+    #[command(group(clap::ArgGroup::new("why").required(true).args(["reason","text","file"])))]
+    /// It is no longer needed: say why. Whoever works on it is told.
+    Drop { task: Id, #[arg(long,allow_hyphen_values=true)] reason: Option<String>, #[command(flatten)] body: Text },
 }
 
 #[derive(Deserialize)]
@@ -126,8 +127,9 @@ impl Command {
                 };
                 Ok(format!("task {task} assigned to agent {id}"))
             }
-            Self::Drop { task } => {
-                post(&format!("/api/tasks/{task}/drop"),json!({}))?;
+            Self::Drop { task, reason, body } => {
+                let route = format!("/api/tasks/{task}/drop");
+                post(&route,json!({"reason":match reason { Some(why) => why, None => body.read_to(&route)? }}))?;
                 Ok(format!("task {task} dropped"))
             }
             Self::Show { task, full } => {
@@ -157,7 +159,7 @@ impl Command {
             }
             Self::Note { task, body, attach } => {
                 let route = format!("/api/tasks/{task}/notes");
-                let id = post_with(&route,json!({"text":body.read_to(&route)?}),&attach)?;
+                let id = post_with(&route,json!({"text":body.any_to(&route)?}),&attach)?;
                 Ok(format!("task {task} note {}",string(&id)?))
             }
             Self::Add { intent, kind, reviewer, gate, title, body, line, after, blind, reviews, revises, cause } => {
@@ -186,7 +188,7 @@ fn or_one<T>(all: Vec<T>, one: Option<T>) -> Vec<T> {
 
 #[derive(Deserialize)]
 struct Detail {
-    #[serde(flatten)] row: Row,
+    #[serde(flatten)] row: Row, dropped: Option<Dropped>,
     text: String, thread_root: String, made_by: Option<String>, made_at: String,
     started_at: Option<String>, delivered_at: Option<String>, after: Vec<String>, predecessor_dropped: bool,
     // `cause`, `cause_finding` and a finding's `fix_task`: what a service of an earlier build says instead.
@@ -195,6 +197,8 @@ struct Detail {
     asked: Option<Model>, ran_model: Option<String>,
     evidence: Vec<Evidence>, findings: Vec<Finding>, #[serde(default)] cause_findings: Vec<Finding>, notes: Vec<Note>, #[serde(default)] earlier: Vec<Earlier>, asks: Option<Vec<Earlier>>,
 }
+#[derive(Deserialize)]
+struct Dropped { by: String, at: String, why: String }
 #[derive(Deserialize)]
 struct Model { harness: String, model: Option<String> }
 #[derive(Deserialize)]
@@ -295,6 +299,10 @@ impl Detail {
         }
         if let Some(s) = self.ran_model { out += &format!("\nRan model: {}",quoted(s)); }
         let mut budget = Budget::new(full);
+        if let Some(d) = self.dropped {
+            out += &format!("\nNo longer needed: dropped by {} at {}",d.by,d.at);
+            budget.body(&mut out,&d.why);
+        }
         budget.body(&mut out,&self.text);
         for f in or_one(self.cause_findings,self.cause_finding) { f.show(&mut out,&mut budget,"A finding that caused it"); }
         if let Some(m) = self.delivery {

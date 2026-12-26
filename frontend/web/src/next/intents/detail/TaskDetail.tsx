@@ -16,10 +16,12 @@ import * as calls from '../../api/calls'
 import { useLive } from '../../api/useLive'
 import { FailedRead } from '../../app/frames'
 import { Files } from '../../attachments/Files'
-import { Chip, NotHere, RefsContext } from '../../chat/refs'
+import { Chip, NotHere, Refs, RefsContext } from '../../chat/refs'
 import { FindingNotes, Findings } from './Findings'
 import { GateOutput } from './GateForm'
 import { Prose } from './Prose'
+import { Add, DropTask } from './Add'
+import { DecisionsContext } from './decisions'
 import { useKept } from '../../lib/kept'
 import { kindIcon } from '../kinds'
 import { useIntentText } from '../text'
@@ -78,10 +80,10 @@ export function Added({ n, came, always = false, again }: { n: Task; came: strin
           {list.map(x => (
             <li key={x.id} className={cn(held(x.id))} data-held={came.includes(x.id) || undefined}>
               <div className="flex items-center gap-1.5 text-xs text-ink-2">
-                <Who name={x.by} />
-                {t('task.added', { by: visible(x.by) })} · {when(Date.parse(x.at))}
+                {x.you ? <Icon name="you" className="size-3.5" /> : <Who name={x.by} />}
+                {x.you ? t('task.addedByYou') : t('task.added', { by: visible(x.by) })} · {when(Date.parse(x.at))}
               </div>
-              <div className="mt-0.5"><Prose text={x.text} /></div>
+              {x.text && <div className="mt-0.5"><Prose text={x.text} /></div>}
               <Files list={x.files ?? []} />
             </li>
           ))}
@@ -142,6 +144,19 @@ function Times({ by, you, made, started, delivered }: NonNullable<Task['times']>
   )
 }
 
+/** Who said it is no longer needed, when, and why. `line`: in one line, cut, with nothing to press. */
+function Dropped({ by, you, at, why, line = false }: NonNullable<Task['dropped']> & { line?: boolean }) {
+  const { t, when } = useIntentText()
+  const who = t(you ? 'task.droppedByYou' : 'task.droppedBy', { by: visible(by), when: when(Date.parse(at)) })
+  if (line) return <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink-2" title={visible(why)} data-dropped=""><Icon name="dropped" className="size-3.5" /><span className="min-w-0 truncate">{who} · <span lang={contentLang(why)}>{visible(why)}</span></span></span>
+  return (
+    <div className="flex flex-col gap-1 text-sm" data-dropped="">
+      <span className="flex items-center gap-1.5 text-xs text-ink-2"><Icon name="dropped" className="size-3.5" />{who}</span>
+      <span className="whitespace-pre-line wrap-anywhere" lang={contentLang(why)}><Refs text={why} /></span>
+    </div>
+  )
+}
+
 /** The head's words; a long agent's name gives way to the others, and is whole on hover and on focus. */
 function Title({ kind, agent, state }: { kind: string; agent: string | null; state: string }) {
   if (agent === null) return <span className="min-w-0 flex-1 truncate">{kind} · {state}</span>
@@ -175,7 +190,14 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
     const by = byId(c.review)
     return by ? findingsOf(by).filter(f => c.findings.includes(f.id)).map(f => ({ by, f })) : []
   })
-  const { came, again } = useKept([...n.input.notes, ...causes.flatMap(c => c.f.notes ?? [])], x => x.id)
+  const over = n.state === 'done' || n.state === 'dropped'
+  // Its foot stays when the task ends while it is open: a drop made then is said there, in one line of text, and moves nothing.
+  // One opened late has it for what was written and not sent.
+  const { late } = unit
+  const drafts = useContext(DecisionsContext)
+  const [had] = useState(!over)
+  const [foot] = useState(!late.add || !late.drop || !!drafts?.adds.has(n.id) || !!drafts?.notes.has(n.id))
+  const { came, again, own } = useKept([...n.input.notes, ...causes.flatMap(c => c.f.notes ?? [])], x => x.id)
   const several = causes.length > 1
   const caused = causes.length > 0 && (
     <div className="mt-2" data-cause="">
@@ -251,7 +273,7 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
   // Violet marks where the user is to act (page.md 2).
   const yours = (n.kind === 'gate' && n.state === 'waiting') || undefined
   return (
-    <div className="@container/task mx-2 mt-1 mb-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-line bg-surface data-you:border-you" data-you={yours} data-task-panel={n.id} data-kind={n.kind}>
+    <div className="@container/task mx-2 mt-1 mb-2 flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto rounded-md border border-line bg-surface data-you:border-you" data-you={yours} data-task-panel={n.id} data-kind={n.kind}>
       <div className="flex flex-none items-center gap-1.5 px-3 py-2 text-sm font-semibold [--who-ground:transparent] data-you:bg-you-bg data-you:text-you-ink" data-panel-head="" data-you={yours}>
         {head}
         {/* Blind: its findings were made without seeing other work; weigh agreement accordingly. */}
@@ -262,8 +284,9 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
           {onClose && (narrow ? <Button variant="ghost" size="xs" onClick={onClose} data-close="">{t('task.back')}</Button> : <Button variant="ghost" size="icon-xs" aria-label={t('task.close')} onClick={onClose} data-close=""><Icon name="no" className="size-3.5" /></Button>)}
         </span>
       </div>
-      {/* Its facts give way to the texts under them when the panel is low; the texts never to them. */}
-      <div className={cn('min-h-0 shrink overflow-y-auto', !open && 'border-b border-line')} data-facts="" ref={facts}>
+      {/* When the panel is low what scrolls gives way: its facts first, then a drop's words and the texts, to
+          their least; the user's part last. Lower than all of those together, the panel itself scrolls. */}
+      <div className={cn('min-h-6 shrink-[1000000] overflow-y-auto', !open && 'border-b border-line')} data-facts="" ref={facts}>
         <div ref={box}>
         {n.trace ? <Traced trace={n.trace} /> : open && <div className="border-b border-line px-3 py-1.5 text-xs text-ink-2">{t('task.notAssigned')}</div>}
         <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1 px-3 py-1.5 text-xs text-ink-2">
@@ -276,7 +299,8 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
         </div>
       </div>
       {open && <div className="flex h-6 flex-none items-start border-b border-line px-3 text-xs whitespace-nowrap" data-waits="">{waits}</div>}
-      <div className="min-h-0 flex-[1_0_96px] overflow-y-auto" tabIndex={0} role="group" aria-label={visible(n.name)}>
+      {n.dropped && !(had && foot) && <div className="max-h-24 min-h-9 shrink-[1000] overflow-y-auto border-b border-line px-3 py-2" tabIndex={0} role="group" aria-label={t('task.dropping')}><Dropped {...n.dropped} /></div>}
+      <div className="min-h-8 flex-[1_1000_96px] overflow-y-auto" tabIndex={0} role="group" aria-label={visible(n.name)}>
       <div className={cn('grid text-sm wrap-anywhere', n.kind === 'review' ? '@min-[560px]/task:grid-cols-[1fr_2fr]' : '@min-[560px]/task:grid-cols-2')}>
         <div className="min-w-0 p-3" data-io="input"><h3 className="mb-1.5 text-xs font-semibold text-ink-2">{t('io.input')}</h3>{input}</div>
         <div className="min-w-0 border-t border-line p-3 @min-[560px]/task:border-t-0 @min-[560px]/task:border-l" data-io="output">
@@ -285,6 +309,12 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
         </div>
       </div>
       </div>
+      {foot && (
+        <div className="group/foot flex max-h-1/2 min-h-9 shrink flex-wrap items-center gap-2 overflow-y-auto border-t border-line px-2 py-1" data-foot="">
+          <Add on="task" id={n.id} late={late.add} onAdded={id => own(id, 'comes')} />
+          <DropTask task={n.id} intent={unit.id} late={late.drop} said={n.dropped && had && <Dropped {...n.dropped} line />} />
+        </div>
+      )}
     </div>
   )
 }

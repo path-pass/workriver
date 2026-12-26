@@ -122,6 +122,25 @@ test('a reply lost after the answer was written: it is recorded once, and never 
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
+test('an answer given while the list still says the gate does not wait is sent once, its panel closed', async ({ page, d }) => {
+  const g = await waits(d)
+  const posts: string[] = []
+  page.on('request', r => r.method() === 'POST' && r.url().endsWith('/answer') && posts.push(r.url()))
+  await page.route(`**/api/intents/${g.intent}/tasks`, r => rewrite(r, b => { for (const x of b.items) if (x.id === g.gate && x.state === 'waiting') x.state = 'todo' }))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${g.project}/i/${g.intent}?task=${g.gate}`)
+  const panel = page.locator(`[data-task-panel="${g.gate}"]`)
+  await expect(page.locator(`.react-flow__node[data-id="${g.gate}"]`)).toBeVisible()
+  await panel.locator('[data-gate-form] textarea').fill('works')
+  await panel.getByRole('button', { name: 'Submit' }).click()
+  await panel.locator('[data-close]').click()
+  await expect.poll(async () => (await d.api.get<Whole>(`/api/tasks/${g.gate}`)).task.answers.map(a => a.text), { timeout: 15_000 }).toEqual(['works'])
+  // once: the gate is answered, and nothing on the page can send another.
+  expect(posts).toHaveLength(1)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
 test('a file dropped beside the form is not opened in the page\'s place', async ({ page, d }) => {
   await signIn(page, d)
   await expect(page.locator('.next-page')).toBeVisible()

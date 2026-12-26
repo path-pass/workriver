@@ -1,9 +1,9 @@
 // The panel's task from the task as the service answers it (`GET /api/tasks/{id}`) and from the
 // intent's rows: one place, pure.
-import type { Agent, Decider, Finding as Found, GateAnswer, Line, Names, Note as Added, TaskDetail, TaskRow } from '../../api/wire'
+import type { Agent, Decider, Finding as Found, GateAnswer, IntentState, Line, Names, Note as Added, TaskDetail, TaskRow, TeamState } from '../../api/wire'
 import { taskName } from '../graph'
 import { lineName } from '../LineKey'
-import type { Answer, Finding, Note, Task, TaskState, Trace, Unit } from './types'
+import type { Answer, Finding, Late, Note, Task, TaskState, Trace, Unit } from './types'
 
 const STATE: Record<TaskDetail['state'], TaskState> = { todo: 'todo', doing: 'running', waiting: 'waiting', delivered: 'done', answered: 'done', dropped: 'dropped' }
 
@@ -17,6 +17,15 @@ export interface Around {
   names: Names | undefined
   /** Who decides the intent's findings. */
   decider: Decider
+  /** How the intent and its team stand. */
+  intent: IntentState
+  team: TeamState | undefined
+}
+
+/** Why the user can no longer add to what a task asks (W39), or drop it (W38): undefined while they can. */
+export function lateOf(state: TaskDetail['state'], { intent, team }: Pick<Around, 'intent' | 'team'>): { add?: Late; drop?: Late } {
+  const over = state === 'dropped' ? 'dropped' : STATE[state] === 'done' ? 'done' : intent !== 'delegated' ? 'intent' : undefined
+  return { add: over, drop: over ?? (team === 'working' ? undefined : 'team') }
 }
 
 /** An agent's name, also of one that is closed and in no list; else its id's first characters. */
@@ -49,7 +58,7 @@ const ofRow = (t: TaskRow, a: Around): Task => ({
   output: { evidence: [] },
 })
 
-const noteOf = (x: Added, a: Around): Note => ({ id: x.id, by: agentName(x.by, a), at: x.at, text: x.text, files: x.files })
+const noteOf = (x: Added, a: Around): Note => ({ id: x.id, by: agentName(x.by, a), you: x.by === 'user' || undefined, at: x.at, text: x.text, files: x.files })
 
 const findingOf = (f: Found, a: Around): Finding => ({
   id: f.id, name: f.name, severity: f.level.toUpperCase(), problem: f.text, impact: f.impact, evidence: f.places, recommendation: f.suggestion,
@@ -69,6 +78,7 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
     branch: line && lineName(line),
     trace: traceOf(t, a.agents),
     times: { you: t.made_by === 'user', by: t.made_by === undefined ? undefined : agentName(t.made_by, a), made: t.made_at, started: t.started_at, delivered: t.delivered_at },
+    dropped: t.dropped && { by: agentName(t.dropped.by, a), you: t.dropped.by === 'user', at: t.dropped.at, why: t.dropped.why },
     input: {
       text: t.text,
       causes: [...new Set(caused.map(c => c.task))].map(review => ({ review, findings: caused.filter(c => c.task === review).map(c => c.id) })),
@@ -97,5 +107,5 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
   const lead = [...(a.agents?.values() ?? [])].find(x => x.role === 'teamlead' && x.intent === t.intent && x.state !== 'closed')
   // Not read is not known: nothing is said of it then.
   const runs = a.agents === undefined || (lead !== undefined && lead.state !== 'lost' && lead.state !== 'stopped')
-  return { unit: { id: t.intent, project: a.project, tasks: [n, ...others], lead: lead?.name, yours: a.decider === 'user' ? 'said' : runs ? undefined : 'noLead', read: a.rows !== undefined }, n }
+  return { unit: { id: t.intent, project: a.project, tasks: [n, ...others], lead: lead?.name, yours: a.decider === 'user' ? 'said' : runs ? undefined : 'noLead', read: a.rows !== undefined, late: lateOf(t.state, a), abandoned: a.intent === 'abandoned' || undefined }, n }
 }

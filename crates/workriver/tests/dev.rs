@@ -894,6 +894,8 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     ("note", "finding_id"),
     // Whose an intent's findings are to decide; who decided one, when, and what it was before.
     ("intent", "findings"), ("finding", "decided_by"), ("finding", "decided_at"), ("finding", "decided_before"),
+    // Who dropped a task, when and why.
+    ("task", "dropped_by"), ("task", "dropped_at"), ("task", "dropped_why"),
 ];
 /// The columns gone since, empty in every row pinned: (table, column, the one it followed).
 const GONE_COLUMNS: &[(&str, &str, &str)] = &[("task", "cause", "reviewed_sha"), ("finding", "fix_task_id", "decided_note")];
@@ -920,10 +922,11 @@ const LATER_ROWS: &[(&str, &str)] = &[
     ("evidence", "outcome = 'passed'"),
     // The attachments (A5b): their posts, to nobody (no delivery).
     ("message", workriver::store::seed::NOT_WITH_FILES),
-    // What was added to findings, and the notices of it to the teamlead.
-    ("note", "finding_id IS NULL"),
+    // What was added to findings and to a task, the tasks dropped, and the notices of both.
+    ("note", "0"),
+    ("task", "state <> 'dropped'"),
     ("message", workriver::store::seed::NOT_AN_ADDITION),
-    ("delivery", "thing_id NOT IN (SELECT id FROM message WHERE record_kind = 'finding_noted')"),
+    ("delivery", "thing_id NOT IN (SELECT id FROM message WHERE record_kind IN ('finding_noted', 'task_noted', 'task_dropped'))"),
     // The findings put off that the user picked, told their teamleads.
     ("message", workriver::store::seed::NOT_PICKED),
     ("delivery", "thing_id NOT IN (SELECT id FROM message WHERE record_kind = 'intent' AND text LIKE 'The user picked %')"),
@@ -1203,7 +1206,7 @@ fn a_kind_added_to_the_generator_moves_no_earlier_row() {
     // What the pinned comparison leaves out of `task`: the mix of kinds as it is now, a review's
     // and a gate's own kind, who made each and when.
     let mix: Vec<(String, Option<String>, i64)> = c
-        .prepare("SELECT kind, subkind, COUNT(*) FROM task GROUP BY 1, 2 ORDER BY 1, 2")
+        .prepare("SELECT kind, subkind, COUNT(*) FROM task WHERE state <> 'dropped' GROUP BY 1, 2 ORDER BY 1, 2")
         .unwrap()
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .unwrap()
@@ -1330,7 +1333,11 @@ fn has_shape(data: &Path, want: &Shape) {
     assert_eq!(n("SELECT COUNT(*) FROM line"), want.lines);
     // The tasks perf.md counts; the gates the inputs made to answer come beside them, none
     // left waiting (A2).
-    assert_eq!(n("SELECT COUNT(*) FROM task WHERE NOT (kind = 'gate' AND state <> 'waiting')"), want.tasks);
+    // and so do the two dropped, one by the teamlead and one by the user, each with why.
+    assert_eq!(n("SELECT COUNT(*) FROM task WHERE NOT (kind = 'gate' AND state <> 'waiting') AND state <> 'dropped'"), want.tasks);
+    assert_eq!(n("SELECT COUNT(*) FROM task WHERE state = 'dropped'"), 2);
+    assert_eq!(n("SELECT COUNT(*) FROM task WHERE state = 'dropped' AND dropped_by = 'human' AND dropped_at > created_at AND dropped_why <> ''"), 1);
+    assert_eq!(n("SELECT COUNT(*) FROM task WHERE state = 'dropped' AND dropped_by <> 'human' AND dropped_at > created_at AND dropped_why <> ''"), 1);
     assert_eq!(n("SELECT COUNT(*) FROM task WHERE kind = 'gate' AND state <> 'waiting'"), 3);
     // Every kind is among them, and every reviewer.
     assert_eq!(n("SELECT COUNT(DISTINCT kind) FROM task"), 6);
@@ -1348,9 +1355,12 @@ fn has_shape(data: &Path, want: &Shape) {
     // Each finding added to has a line of its reviewer's, which the teamlead is told, and a picture
     // of the teamlead's.
     let additions = format!("SELECT COUNT(*) FROM message WHERE NOT ({})", workriver::store::seed::NOT_AN_ADDITION);
-    assert!(n(&additions) > 0);
-    assert_eq!(n("SELECT COUNT(*) FROM note"), 2 * n(&additions));
-    assert_eq!(n("SELECT COUNT(*) FROM attachment WHERE owner = 'note'"), n(&additions));
+    let pictures = n("SELECT COUNT(*) FROM attachment WHERE owner = 'note'");
+    assert!(pictures > 0);
+    assert_eq!(n("SELECT COUNT(*) FROM note WHERE agent_id IS NOT NULL"), 2 * pictures);
+    // The user's, one on a finding and one on a task at work.
+    assert_eq!(n("SELECT COUNT(*) FROM note WHERE agent_id IS NULL AND finding_id IS NOT NULL"), 1);
+    assert_eq!(n("SELECT COUNT(*) FROM note n JOIN task t ON t.id = n.task_id WHERE n.agent_id IS NULL AND n.finding_id IS NULL AND t.state = 'doing'"), 1);
     assert!(n("SELECT COUNT(*) FROM finding WHERE state = 'revised'") > 0);
     // Findings put off: some still are, some are picked, some of those done, each by a task delivered.
     let picked = format!("SELECT COUNT(*) FROM message WHERE NOT ({})", workriver::store::seed::NOT_PICKED);

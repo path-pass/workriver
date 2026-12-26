@@ -10,7 +10,6 @@ pub enum Finding {
         #[command(flatten)] body: Text,
     },
     /// Add to a finding, whatever was decided of it: its reviewer or the teamlead.
-    #[command(group(clap::ArgGroup::new("body").required(true).args(["text","file"])))]
     Note { finding: Id, #[command(flatten)] body: Text, #[arg(long,value_name="PATH",help=super::task::ATTACH_HELP)] attach: Vec<std::path::PathBuf> },
 }
 
@@ -20,7 +19,7 @@ impl Finding {
             Self::Decide { finding,decision,body } => (finding,decision,body),
             Self::Note { finding,body,attach } => {
                 let route = format!("/api/findings/{finding}/notes");
-                let id = post_with(&route,json!({"text":body.read_to(&route)?}),&attach)?;
+                let id = post_with(&route,json!({"text":body.any_to(&route)?}),&attach)?;
                 return Ok(format!("finding {finding} note {}",string(&id)?));
             }
         };

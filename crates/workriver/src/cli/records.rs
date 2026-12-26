@@ -117,6 +117,12 @@ impl Text {
         }
     }
 
+    /// [`Text::read_to`] of what can come without: empty when neither is given.
+    pub(super) fn any_to(self, route: &str) -> Result<String,Failure> {
+        if self.text.is_none() && self.file.is_none() { return Ok(String::new()) }
+        self.read_to(route)
+    }
+
     pub(super) fn check_stdin(&self, files: &[PathBuf]) -> Result<(),Failure> {
         if files.iter().chain(&self.file).filter(|f| f.as_path()==Path::new("-")).count() > 1 {
             return Err((2,"use standard input only once".into()))

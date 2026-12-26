@@ -307,7 +307,7 @@ test(`at its least height and 440 px wide a panel with a long title, many depend
     b.task.after = i.tasks.filter(x => x.id !== t.id).map(x => x.id)
   }))
   await page.addInitScript(() => {
-    localStorage.setItem('workriver.next.task-panel', '200')
+    localStorage.setItem('workriver.next.task-panel', '236')
     localStorage.setItem('workriver.next.right', '640')
   })
   // The left column a strip of 44 px, the right one 640 px.
@@ -315,7 +315,7 @@ test(`at its least height and 440 px wide a panel with a long title, many depend
   await openFlow(page, d, i.project, i.id, `&task=${t.id}`)
   const p = panel(page, t.id)
   await expect(p.locator('[data-io="input"]')).toBeVisible()
-  await expect.poll(async () => Math.round((await page.locator('[data-task-place]').boundingBox())!.height)).toBe(200)
+  await expect.poll(async () => Math.round((await page.locator('[data-task-place]').boundingBox())!.height)).toBe(236)
   // once: one layout, already still.
   const inside = await p.evaluate(e => {
     const f = e.getBoundingClientRect()
@@ -337,6 +337,193 @@ test(`at its least height and 440 px wide a panel with a long title, many depend
   expect(inside.body, 'the texts keep their room').toBeGreaterThanOrEqual(90)
   expect(inside.clipped, 'the facts are cut').toBe(true)
   expect(inside.facts, 'and can be scrolled to').toBeGreaterThan(15)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+/** The buttons of the panel that a user cannot come to: scrolled to, one is whole in the panel and nothing lies over it. */
+const outOfReach = (p: Locator) => p.evaluate(async e => {
+  const out: string[] = []
+  for (const b of e.querySelectorAll<HTMLElement>('button')) {
+    if (b.closest('[data-io]')) continue
+    b.scrollIntoView({ block: 'nearest' })
+    await new Promise(r => requestAnimationFrame(r))
+    const f = e.getBoundingClientRect(), at = b.getBoundingClientRect()
+    const top = document.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2)
+    if (at.top < f.top - 0.5 || at.bottom > f.bottom + 0.5 || !(top && b.contains(top))) out.push(b.textContent || b.getAttribute('aria-label') || '?')
+  }
+  return out
+})
+
+for (const [what, height] of [['its least height', 640], ['a window lower than that', 420]] as const)
+test(`at ${what} every button of a panel is in reach and its facts are there: both forms open with files and a long refusal, and a long drop`, async ({ page, d }) => {
+  const i = await busiest(d)
+  const t = i.tasks.find(t => t.state === 'doing') ?? i.tasks[0]!
+  const long = 'why it is so, at length. '.repeat(120)
+  let dropped = false
+  await page.route(`**/api/tasks/${t.id}`, r => rewrite(r, b => {
+    b.task.state = dropped ? 'dropped' : 'doing'
+    b.task.title = 'a very long title '.repeat(30)
+    if (dropped) b.task.dropped = { by: 'user', at: '2026-11-20T12:00:00Z', why: long }
+  }))
+  await page.route(`**/api/tasks/${t.id}/notes`, r => r.fulfill({ status: 422, json: { refused: { code: 'work.odd', params: {}, message: long } } }))
+  await page.addInitScript(() => localStorage.setItem('workriver.next.task-panel', '236'))
+  await page.setViewportSize({ width: 1124, height })
+  await openFlow(page, d, i.project, i.id, `&task=${t.id}`)
+  const p = panel(page, t.id), foot = p.locator('[data-foot]')
+  const facts = () => p.locator('[data-facts]').evaluate(e => e.clientHeight)
+  await foot.getByRole('button', { name: 'Add to what it asks…' }).click()
+  await foot.getByRole('textbox').fill('As CSV')
+  await foot.locator('input[type="file"]').setInputFiles([1, 2, 3, 4, 5, 6].map(n => ({ name: `a-long-name-of-a-file-${n}.log`, mimeType: 'text/plain', buffer: Buffer.from('x') })))
+  await foot.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(foot.getByRole('alert')).toBeVisible()
+  await foot.getByRole('button', { name: 'No longer needed…' }).click()
+  await foot.getByRole('textbox', { name: 'Why it is no longer needed' }).fill(long)
+  await expect(foot.getByRole('button', { name: 'Mark no longer needed' })).toBeEnabled()
+  await expect.poll(() => outOfReach(p)).toEqual([])
+  await expect.poll(facts).toBeGreaterThan(15)
+  dropped = true
+  await page.reload()
+  await expect(p.locator('[data-dropped]')).toContainText('why it is so')
+  await expect.poll(() => outOfReach(p)).toEqual([])
+  await expect.poll(facts).toBeGreaterThan(15)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+for (const state of ['delivered', 'dropped'] as const)
+test(`a task ${state} elsewhere takes nothing from who is writing to it: the field with its focus, words and file, where it was`, async ({ page, d }) => {
+  const i = await busiest(d)
+  const t = i.tasks.find(t => t.state === 'doing') ?? i.tasks[0]!
+  let now = 'doing'
+  await page.route(`**/api/tasks/${t.id}`, r => rewrite(r, b => {
+    b.task.state = now
+    if (now === 'dropped') b.task.dropped = { by: 'user', at: '2026-11-20T12:00:00Z', why: 'superseded' }
+  }))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFlow(page, d, i.project, i.id, `&task=${t.id}`)
+  const foot = panel(page, t.id).locator('[data-foot]')
+  await foot.getByRole('button', { name: 'Add to what it asks…' }).click()
+  const field = foot.getByRole('textbox')
+  await field.fill('As CSV')
+  await foot.locator('input[type="file"]').setInputFiles({ name: 'run.log', mimeType: 'text/plain', buffer: Buffer.from('x') })
+  await expect(foot.locator('[data-file]')).toBeVisible()
+  await field.focus()
+  const at = await field.boundingBox()
+  now = state
+  expect((await d.api.post(`/api/intents/${i.id}/edit`, { goal: `A goal changed, ${Math.random()}.` })).status).toBe(200)
+  await expect(foot.locator('[data-late]')).toBeVisible()
+  await expect(field).toBeFocused()
+  await expect(field).toHaveValue('As CSV')
+  await expect(foot.locator('[data-file]')).toBeVisible()
+  await expect.poll(() => field.boundingBox()).toEqual(at)
+  await expect(foot.getByRole('button', { name: 'Add', exact: true })).toHaveCount(0)
+  await foot.getByRole('button', { name: 'Discard' }).click()
+  await expect(field).toHaveCount(0)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+// The row of the reason, wide and wrapping, alone and under an addition: every way the task ends or its team does.
+for (const width of [1440, 420]) for (const both of [false, true]) for (const end of ['delivered', 'dropped', 'team stopped'] as const)
+test(`${end} elsewhere at ${width} px${both ? ', an addition open too' : ''}: the reason being written stays where it is, with its focus`, async ({ page, d }) => {
+  const i = await busiest(d)
+  const t = i.tasks.find(t => t.state === 'doing') ?? i.tasks[0]!
+  let over = false
+  await page.route(`**/api/tasks/${t.id}`, r => rewrite(r, b => {
+    b.task.state = over && end !== 'team stopped' ? end : 'doing'
+    if (b.task.state === 'dropped') b.task.dropped = { by: 'user', at: '2026-11-20T12:00:00Z', why: 'superseded' }
+  }))
+  await page.route(`**/api/intents/${i.id}`, r => rewrite(r, b => { if (over && end === 'team stopped') b.team.state = 'stopped' }))
+  await page.setViewportSize({ width, height: 900 })
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${i.id}?view=flow&task=${t.id}`)
+  if (width < 960) await page.locator('[data-width="narrow"] > nav button').nth(1).click()
+  const foot = panel(page, t.id).locator('[data-foot]')
+  if (both) {
+    await foot.getByRole('button', { name: 'Add to what it asks…' }).click()
+    await foot.getByRole('textbox').fill('As CSV')
+    await foot.locator('input[type="file"]').setInputFiles({ name: 'run.log', mimeType: 'text/plain', buffer: Buffer.from('x') })
+    await expect(foot.locator('[data-file]')).toBeVisible()
+  }
+  await foot.getByRole('button', { name: 'No longer needed…' }).click()
+  const reason = foot.getByRole('textbox', { name: 'Why it is no longer needed' })
+  await reason.fill('nobody asks for it')
+  await expect(reason).toBeFocused()
+  const at = await reason.boundingBox()
+  over = true
+  expect((await d.api.post(`/api/intents/${i.id}/edit`, { goal: `A goal changed, ${Math.random()}.` })).status).toBe(200)
+  await expect(reason).toHaveAttribute('readonly', '')
+  await expect(reason).toBeFocused()
+  await expect(reason).toHaveValue('nobody asks for it')
+  await expect(foot.locator('[data-drop] [role="status"]').last()).toBeVisible()
+  await expect.poll(() => reason.boundingBox()).toEqual(at)
+  // What is over is gone at once, not faded under what comes in its room.
+  await expect(foot.locator('.invisible button').first()).toHaveCSS('transition-property', 'none')
+  await expect(foot.getByRole('button', { name: 'Mark no longer needed' })).toHaveCount(0)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('an answer and a drop in their seconds, their panels closed, are not sent once the intent is seen abandoned; the words are there', async ({ page, d }) => {
+  const i = await busiest(d)
+  const [t, g] = i.tasks.filter(t => (t as Task & { kind: string }).kind !== 'review') as [Task, Task]
+  let abandoned = false
+  await page.route(`**/api/tasks/${t.id}`, r => rewrite(r, b => { b.task.state = 'doing' }))
+  await page.route(`**/api/tasks/${g.id}`, r => rewrite(r, b => { Object.assign(b.task, { kind: 'gate', subkind: 'test', state: 'waiting', answers: [] }) }))
+  await page.route(`**/api/intents/${i.id}/tasks`, r => rewrite(r, b => { for (const x of b.items) if (x.id === t.id) x.state = 'doing'; else if (x.id === g.id) Object.assign(x, { kind: 'gate', subkind: 'test', state: 'waiting' }) }))
+  await page.route(`**/api/intents/${i.id}`, r => rewrite(r, b => { if (abandoned) b.intent.state = 'abandoned' }))
+  const posts: string[] = []
+  page.on('request', r => { if (r.method() === 'POST' && /\/(drop|answer)$/.test(r.url())) posts.push(r.url()) })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFlow(page, d, i.project, i.id, `&task=${g.id}`)
+  await page.clock.install()
+  await panel(page, g.id).getByRole('textbox').fill('Saw it')
+  await panel(page, g.id).getByRole('button', { name: 'Submit' }).click()
+  await node(page, t.id).click()
+  await panel(page, t.id).getByRole('button', { name: 'No longer needed…' }).click()
+  await panel(page, t.id).getByRole('textbox').fill('nobody asks for it')
+  await panel(page, t.id).getByRole('button', { name: 'Mark no longer needed' }).click()
+  await panel(page, t.id).locator('[data-close]').click()
+  await expect(page.locator('[data-task-panel]')).toHaveCount(0)
+  abandoned = true
+  const read = page.waitForResponse(r => r.url().endsWith(`/api/intents/${i.id}`))
+  expect((await d.api.post(`/api/intents/${i.id}/edit`, { goal: `A goal changed, ${Math.random()}.` })).status).toBe(200)
+  await read
+  await expect(page.locator('[data-goal]')).toContainText('A goal changed')
+  await page.clock.runFor(10_000)
+  await node(page, g.id).click()
+  await expect(panel(page, g.id).locator('[data-late="intent"]')).toBeVisible()
+  await expect(panel(page, g.id).getByRole('textbox')).toHaveValue('Saw it')
+  await node(page, t.id).click()
+  await expect(panel(page, t.id).getByRole('textbox')).toHaveValue('nobody asks for it')
+  // once: what the page sent, after its seconds were over.
+  expect(posts).toEqual([])
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+for (const [width, height] of [[420, 640], [1100, 480]] as const)
+test(`under a long goal at ${width} by ${height} px the column scrolls: the panel has its room, and its output, its foot and the way back are in reach`, async ({ page, d }) => {
+  const i = await busiest(d)
+  const t = i.tasks.find(t => t.state === 'doing') ?? i.tasks[0]!
+  await page.route(`**/api/tasks/${t.id}`, r => rewrite(r, b => { b.task.state = 'doing' }))
+  await page.route(`**/api/intents/${i.id}`, r => rewrite(r, b => { b.intent.goal = 'A goal said at length. '.repeat(200) }))
+  await page.setViewportSize({ width, height })
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${i.id}?view=flow&task=${t.id}`)
+  if (width < 960) await page.locator('[data-width="narrow"] > nav button').nth(1).click()
+  await page.locator('[data-goal] button').click()
+  await expect(page.locator('[data-goal] button')).toHaveAttribute('aria-expanded', 'true')
+  const p = panel(page, t.id)
+  await expect.poll(() => p.evaluate(e => e.clientHeight)).toBeGreaterThan(200)
+  await p.locator('[data-close]').scrollIntoViewIfNeeded()
+  // Seen by the user, not only laid out: within the window, with nothing over it.
+  const seen = (b: Locator) => b.evaluate(e => {
+    e.scrollIntoView({ block: 'nearest' })
+    const r = e.getBoundingClientRect(), top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+    return r.top >= 0 && r.bottom <= innerHeight && top !== null && e.contains(top)
+  })
+  for (const b of [p.locator('[data-close]'), p.locator('[data-io="input"] h3'), p.locator('[data-io="output"] h3'), p.getByRole('button', { name: 'Add to what it asks…' }), p.getByRole('button', { name: 'No longer needed…' })])
+    await expect.poll(() => seen(b)).toBe(true)
+  await p.locator('[data-close]').click()
+  await expect(p).toHaveCount(0)
+  await expect(page.locator('[data-graph]')).toBeVisible()
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
@@ -663,6 +850,64 @@ test('the user decides an open finding with a note, puts one off, and changes a 
   await expect.poll(() => now(theirs), { timeout: 15_000 }).toEqual(['rejected', true, 'accepted', null])
   await expect(row(theirs).locator('[data-became]')).toContainText('Rejected by you')
   await expect(row(theirs)).toContainText('Before you changed it: accepted')
+})
+
+// The service's own record, from the page: a line and a picture added to a task and to a finding, then the task dropped.
+test('the user adds to a task and to a finding, and marks the task no longer needed', async ({ page, d }) => {
+  type Note = { by: string; text: string; files?: { name: string }[] }
+  type T = { state: string; dropped?: { by: string; why: string }; notes: Note[]; findings: { id: string; notes: Note[] }[] }
+  const { project, intent } = await idleTeamlead(d)
+  await workersStopped(d, { project, id: intent })
+  const lead = async (path: string, body: object) => expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST ${path} ${JSON.stringify(body)}` })).status).toBe(200)
+  const made = async (title: string) => (await d.api.get<{ items: { id: string; title: string; state: string }[] }>(`/api/intents/${intent}/tasks`)).items.find(t => t.title === title)
+  await lead(`/api/intents/${intent}/tasks`, { kind: 'tests', title: 'try all of it', text: 'all of it' })
+  await expect.poll(async () => (await made('try all of it'))?.state).toBe('todo')
+  const tests = (await made('try all of it'))!.id
+  await lead(`/api/tasks/${tests}/start`, {})
+  await expect.poll(async () => (await made('try all of it'))!.state).toBe('doing')
+  await lead(`/api/tasks/${tests}/deliver`, { note: 'tried', findings: [{ level: 'p2', text: 'it is slow', impact: 'a wait', places: ['a.rs'] }] })
+  await expect.poll(async () => (await made('try all of it'))!.state).toBe('delivered')
+  await lead(`/api/intents/${intent}/tasks`, { kind: 'implement', title: 'export it', text: 'A button that saves the list.' })
+  await expect.poll(async () => (await made('export it'))?.state).toBe('todo')
+  const task = (await made('export it'))!.id
+  const now = async (id: string) => (await d.api.get<{ task: T }>(`/api/tasks/${id}`)).task
+  const finding = (await now(tests)).findings[0]!.id
+  const brief = (notes: Note[]) => notes.map(n => [n.by, n.text, (n.files ?? []).map(f => f.name)])
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFlow(page, d, project, intent, `&task=${tests}&finding=${finding}`)
+  const row = panel(page, tests).locator(`[data-finding="${finding}"]`)
+  await row.getByRole('button', { name: 'Add to this finding…' }).click()
+  await row.getByRole('textbox', { name: 'Add to this finding…' }).fill('With an empty list too')
+  await row.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(row).toContainText('You added')
+  await expect.poll(async () => brief((await now(tests)).findings[0]!.notes)).toEqual([['user', 'With an empty list too', []]])
+
+  await openFlow(page, d, project, intent, `&task=${task}`)
+  const p = panel(page, task), foot = p.locator('[data-foot]')
+  await foot.getByRole('button', { name: 'Add to what it asks…' }).click()
+  await foot.getByRole('textbox').fill('As CSV')
+  await foot.locator('input[type="file"]').setInputFiles({ name: 'shot.png', mimeType: 'image/png', buffer: Buffer.from('a picture') })
+  await foot.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(p.locator('[data-io="input"]')).toContainText('You added to what it asks')
+  await expect(p.locator('[data-io="input"] li').filter({ hasText: 'As CSV' }).locator('img, a, button').first()).toBeVisible()
+  await expect.poll(async () => brief((await now(task)).notes)).toEqual([['user', 'As CSV', ['shot.png']]])
+
+  await foot.getByRole('button', { name: 'No longer needed…' }).click()
+  await foot.getByRole('textbox').fill('nobody asks for it')
+  await foot.getByRole('button', { name: 'Mark no longer needed' }).click()
+  await foot.getByRole('button', { name: 'Undo' }).click()
+  await expect(foot.getByRole('textbox')).toHaveValue('nobody asks for it')
+  // once: taken back, it was never sent.
+  expect((await now(task)).state).toBe('todo')
+  await foot.getByRole('button', { name: 'Mark no longer needed' }).click()
+  await expect.poll(async () => { const t = await now(task); return [t.state, t.dropped?.by, t.dropped?.why] }, { timeout: 15_000 }).toEqual(['dropped', 'user', 'nobody asks for it'])
+  await expect(foot).toContainText('You marked it no longer needed')
+  await expect(foot).toContainText('nobody asks for it')
+  // Opened anew, it is said over its input.
+  await page.reload()
+  await expect(p.locator('[data-dropped]')).toContainText('nobody asks for it')
+  await expect(foot).toHaveCount(0)
 })
 
 const REVIEWERS = {

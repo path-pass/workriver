@@ -2,7 +2,7 @@
 // Of the present page's attention/select.ts: its groups and their order. What it lists and the
 // new model does not have (chores, merges, a commit of no task, a task's discussion, a machine's
 // load) is not here.
-import type { Message, Needs } from '../api/wire'
+import type { Message, Needs } from '../api/messages'
 import type { AllNeeds } from './shared'
 
 export const GROUPS = ['blocking', 'seats', 'machines', 'decisions', 'messages'] as const

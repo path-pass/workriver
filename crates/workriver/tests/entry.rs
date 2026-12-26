@@ -1377,17 +1377,19 @@ fn each_part_by_its_row_for_four_callers() {
         if intent {
             let got = a.json();
             assert_eq!(got["message"]["record"]["kind"], json!("task"), "{who}");
-            let task = &got["message"]["record"]["task"];
+            let task = &got["records"]["tasks"][fx.gate.as_str()];
             assert_eq!((task["id"].clone(), task["kind"].clone(), task["state"].clone()), (json!(fx.gate.as_str()), json!("gate"), json!("waiting")), "{who}");
             let alone = ok(get(s.port, &format!("/api/tasks/{}", fx.gate.as_str()), token));
-            assert_eq!(task, &alone["task"], "{who}: the same part as the task's own route");
+            for (k, v) in task.as_object().unwrap() {
+                assert_eq!(v, &alone["task"][k], "{who}: {k}, the same as the task's own route");
+            }
         } else {
             assert_eq!((a.status, a.json()["refused"]["params"]["row"].clone()), (403, json!("R14")), "{who}: {}", a.body);
         }
     }
     // The blind reviewer's own card carries its own task (R8), and no other.
     let own = ok(get(s.port, &format!("/api/messages/{}", card_of(&fx, &fx.blind_task)), &fx.blind));
-    assert_eq!(own["message"]["record"]["task"]["id"], json!(fx.blind_task.as_str()));
+    assert_eq!(own["records"]["tasks"].as_object().unwrap().keys().collect::<Vec<_>>(), [fx.blind_task.as_str()]);
 }
 
 /// A card whose message names a task that is not there is a broken store: the read fails
@@ -1823,7 +1825,8 @@ fn a3a_pages_are_read_part_by_part_by_each_principal() {
     for token in [&user, &fx.worker] {
         let page = ok(get(s.port, &around, token));
         let messages = page["messages"].as_array().unwrap();
-        assert!(messages.iter().any(|m| m["id"] == json!(card) && m["record"]["task"]["id"] == json!(fx.implement.as_str())), "{page}");
+        assert!(messages.iter().any(|m| m["id"] == json!(card) && m["record"]["id"] == json!(fx.implement.as_str())), "{page}");
+        assert_eq!(page["records"]["tasks"][fx.implement.as_str()]["id"], json!(fx.implement.as_str()), "{page}");
         let after = ok(get(s.port, &format!("/api/chat?place=intent:{i}&after={}", page["newer"].as_str().unwrap()), token));
         for m in messages.iter().chain(after["messages"].as_array().unwrap()) {
             let mut alone = one(token, m["id"].as_str().unwrap());
@@ -1835,21 +1838,22 @@ fn a3a_pages_are_read_part_by_part_by_each_principal() {
         }
     }
     // Only the worker gets the reply head. Only the user gets R24's delivery
-    // outcome and a gate card's answers (page.md 21.2 rule 1).
-    let mut users = ok(get(s.port, &around, &user))["messages"].clone();
-    let mut workers = ok(get(s.port, &around, &fx.worker))["messages"].clone();
+    // outcome (page.md 21.2 rule 1); no card carries a gate's answers.
+    let (of_user, of_worker) = (ok(get(s.port, &around, &user)), ok(get(s.port, &around, &fx.worker)));
+    assert_eq!(of_user["records"], of_worker["records"]);
+    let (mut users, mut workers) = (of_user["messages"].clone(), of_worker["messages"].clone());
     let delivered = users.as_array_mut().unwrap().iter_mut().filter_map(|m| m.as_object_mut().unwrap().remove("delivery")).count();
     assert!(delivered > 0, "the page holds a message sent to an agent");
     assert!(workers.as_array().unwrap().iter().all(|m| m.get("delivery").is_none()));
     let mut gates = 0;
-    for (u, w) in users.as_array_mut().unwrap().iter_mut().zip(workers.as_array_mut().unwrap()) {
+    for (u, w) in users.as_array().unwrap().iter().zip(workers.as_array_mut().unwrap()) {
         assert!(u.get("head").is_none());
         let head = w.as_object_mut().unwrap().remove("head").unwrap();
         assert!(head.as_str().unwrap().contains(&format!(" · message {} · ", w["id"].as_str().unwrap())));
-        if u["record"]["task"]["kind"] == json!("gate") {
+        let task = &of_user["records"]["tasks"][u["record"]["id"].as_str().unwrap_or_default()];
+        if task["kind"] == json!("gate") {
             gates += 1;
-            assert!(u["record"]["task"]["answers"].is_array() && w["record"]["task"].get("answers").is_none(), "{u} {w}");
-            u["record"]["task"].as_object_mut().unwrap().remove("answers");
+            assert!(task.get("answers").is_none(), "{u}");
         }
     }
     assert_eq!(gates, 1, "the page holds the gate's card");
@@ -1891,7 +1895,8 @@ fn four_callers_read_around_a_task_card_and_hold_positions_of_their_own_list() {
             let body = ok(seen);
             let row = &body["messages"][0];
             assert_eq!(row["id"], own);
-            assert_eq!(row["record"]["task"]["id"], fx.blind_task.as_str());
+            assert_eq!(row["record"]["id"], fx.blind_task.as_str());
+            assert_eq!(body["records"]["tasks"].as_object().unwrap().keys().collect::<Vec<_>>(), [fx.blind_task.as_str()]);
             for id in [&elsewhere, missing] {
                 let no = get(s.port, &format!("{thread}&around={id}"), who);
                 assert_eq!(no.code(), "chat.no_such_message");
@@ -2004,30 +2009,31 @@ fn the_card_has_no_recipient_and_no_delivery() {
     let started = ok(post(s.port, &format!("/api/todos/{t}/start"), &user, &json!({})));
     let card = started["card"].as_str().unwrap().to_string();
     let no = started["intent"]["no"].clone();
-    let m = ok(get(s.port, &format!("/api/messages/{card}"), &user))["message"].clone();
+    let mine = ok(get(s.port, &format!("/api/messages/{card}"), &user));
+    let m = mine["message"].clone();
     assert_eq!((m["author"].clone(), m["kind"].clone(), m["recipient"].clone(), m["place"].clone()), (json!({"kind": "system"}), json!("system"), Value::Null, ok(get(s.port, &format!("/api/chat?place=project:{p}&limit=1"), &user))["messages"][0]["place"].clone()));
     assert_eq!((m["record"]["kind"].clone(), m["record"]["id"].clone()), (json!("todo"), json!(t)));
     let intent = started["intent"]["id"].as_str().unwrap();
     assert_eq!(m["text"], json!(format!("<@human> started the to-do as intent {intent}.")));
-    assert_eq!(m["record"]["todo"], ok(get(s.port, &format!("/api/todos/{t}"), &user))["todo"], "the same part as the to-do's own route");
-    assert_eq!(m["record"]["todo"]["intent"], started["intent"]["id"]);
+    assert_eq!(mine["records"]["todos"][&t], json!({"id": t, "intent": started["intent"]["id"]}), "what its card draws, not its text");
     let chat = ok(get(s.port, &format!("/api/chat?place=project:{p}&limit=200"), &user));
     assert!(ids(chat["messages"].as_array().unwrap()).contains(&card), "in the project channel");
     assert_eq!(chat["names"][intent]["name"], format!("i{no}"));
     assert_eq!(chat["names"][intent]["title"], "share notes");
     let deliveries: i64 = store(&fx).query_row("SELECT count(*) FROM delivery WHERE thing_id = ?1", [card.as_str()], |r| r.get(0)).unwrap();
     assert_eq!(deliveries, 0, "no delivery of the card");
-    let mut manager = ok(get(s.port, &format!("/api/messages/{card}"), &fx.manager))["message"].clone();
+    let theirs = ok(get(s.port, &format!("/api/messages/{card}"), &fx.manager));
+    let mut manager = theirs["message"].clone();
     let head = manager.as_object_mut().unwrap().remove("head").unwrap();
     assert_eq!(head, format!("[workriver] from workriver · message {card} · about todo {t} · reply: --project {p}"));
-    assert_eq!(manager, m, "the manager reads the same, its to-do part included");
+    assert_eq!((manager, &theirs["records"]), (m, &mine["records"]), "the manager reads the same, its to-do part included");
     for (who, token) in [("the teamlead", fx.teamlead.as_str()), ("a worker", fx.worker.as_str()), ("a blind reviewer", fx.blind.as_str()), ("a worker of another intent", fx.other_worker.as_str())] {
         let a = get(s.port, &format!("/api/messages/{card}"), token);
         match a.status {
             200 => {
-                let got = a.json()["message"].clone();
-                assert!(got["record"].get("todo").is_none(), "{who}: R21 refuses it the to-do");
-                assert_eq!(got["record"]["kind"], json!("todo"), "{who}");
+                let got = a.json();
+                assert_eq!(got["records"]["todos"], json!({}), "{who}: R21 refuses it the to-do");
+                assert_eq!(got["message"]["record"]["kind"], json!("todo"), "{who}");
             }
             403 => {}
             other => panic!("{who}: {other} {}", a.body),
@@ -2858,9 +2864,54 @@ fn t2_to_t7_a_teamleads_lines_and_tasks_through_http() {
     refused_in_state(post(s.port, &format!("/api/tasks/{t1}/assign-new"), tl, &json!({"name": "reviewer-four", "harness": "claude"})), "not a blind task waiting for its worker");
     // T7 task drop.
     let path = format!("/api/tasks/{t1}/drop");
-    refused_but(&fx, &s, &user, &path, &json!({}), &lead, "T7");
-    assert_eq!(ok(post(s.port, &path, tl, &json!({})))["task"]["state"], json!("dropped"));
-    refused_in_state(post(s.port, &path, tl, &json!({})), "Dropped");
+    let why = json!({"reason": "superseded"});
+    // The other intent's teamlead too: T7 is of its own intent's tasks.
+    refused_but(&fx, &s, &user, &path, &why, &["the teamlead", "the user", "the other intent's teamlead"], "W38,T7");
+    assert_eq!(post(s.port, &path, &fx.other_teamlead, &why).status, 403);
+    // A command line of an earlier build sends no reason.
+    refused_in_state(post(s.port, &path, tl, &json!({})), "dropping a task needs a reason: `workriver task drop TASK --reason WHY`");
+    let a = ok(post(s.port, &path, tl, &why));
+    assert_eq!((a["task"]["state"].clone(), a["task"]["dropped"]["by"].clone(), a["task"]["dropped"]["why"].clone()), (json!("dropped"), json!(fx.team.lead.id.as_str()), json!("superseded")), "{a}");
+    refused_in_state(post(s.port, &path, tl, &why), "Dropped");
+}
+
+/// W38, W39: the user drops a task and adds to one and to a finding, by the session alone; the
+/// reason, the files and whose they are come back with the task.
+#[test]
+fn the_user_drops_a_task_and_adds_to_what_is_asked() {
+    let (fx, s, user) = served();
+    let (tl, i) = (&fx.teamlead, fx.team.intent.as_str());
+    let t = ok(post(s.port, &format!("/api/intents/{i}/tasks"), tl, &json!({"kind": "implement", "title": "t", "text": "x"})))["task"]["id"].as_str().unwrap().to_string();
+    let t = TaskId::parse(&t).unwrap();
+    let (drop, notes) = (format!("/api/tasks/{t}/drop"), format!("/api/tasks/{t}/notes"));
+    // Who acts is the session's: a request that names someone is no request.
+    for (path, body) in [(&drop, json!({"reason": "x", "by": "user"})), (&notes, json!({"text": "x", "by": "user"}))] {
+        for who in [tl, &user] {
+            assert_eq!(post(s.port, path, who, &body).code(), "http.bad_body");
+        }
+    }
+    let sent = write_with_files(s.port, &user, &t, "notes", &json!({"text": "as in the picture"}), &[("a.png", b"png")]);
+    let note = &ok(sent)["task"]["notes"][0];
+    assert_eq!((note["by"].clone(), note["text"].clone()), (json!("user"), json!("as in the picture")), "{note}");
+    let read = ok(get(s.port, &format!("/api/tasks/{t}"), tl))["task"]["notes"][0].clone();
+    assert_eq!(read["files"][0]["name"], json!("a.png"), "the teamlead sees its file: {read}");
+    let a = ok(post(s.port, &drop, &user, &json!({"reason": "done elsewhere"})));
+    assert_eq!((a["task"]["dropped"]["by"].clone(), a["task"]["dropped"]["why"].clone(), a["task"]["dropped"]["at"].is_string()), (json!("user"), json!("done elsewhere"), true), "{a}");
+    // Refused, no file of it is stored.
+    let had = files_on_disk(&fx);
+    let late = write_with_files(s.port, &user, &t, "notes", &json!({"text": "late"}), &[("b.png", b"other")]);
+    assert_eq!((late.status, files_on_disk(&fx)), (422, had), "{}", late.body);
+    // On a finding, by the user as by its reviewer.
+    let b = fx.blind_task.as_str();
+    ok(post(s.port, &format!("/api/tasks/{b}/start"), &fx.blind, &json!({})));
+    let a = ok(post(s.port, &format!("/api/tasks/{b}/deliver"), &fx.blind, &json!({"note": "seen", "findings": [{"level": "p1", "text": "x", "impact": "y", "places": ["a.rs"]}], "reviewed_sha": sha("a1")})));
+    let path = format!("/api/findings/{}/notes", a["findings_made"][0].as_str().unwrap());
+    for who in [&fx.manager, &fx.worker, &fx.other_worker, &fx.other_teamlead] {
+        assert_eq!(post(s.port, &path, who, &json!({"text": "n"})).status, 403);
+    }
+    let _ = ok(post(s.port, &path, &user, &json!({"text": "on tablets too"})));
+    let shown = |who: &str| ok(get(s.port, &format!("/api/tasks/{b}"), who))["task"]["findings"][0]["notes"].clone();
+    assert_eq!((shown(&user)[0]["by"].clone(), shown(&fx.blind)), (json!("user"), Value::Null), "not to the blind reviewer");
 }
 
 #[test]
@@ -2886,11 +2937,14 @@ fn t8_to_t11_a_tasks_work_through_http() {
     let a = ok(post(s.port, &path, wk, &e));
     assert_eq!((a["task"]["evidence"][0]["result"].clone(), a["task"]["evidence"][0]["by"].clone(), a["evidence_made"].clone()), (json!("12 passed"), json!(fx.worker_id.as_str()), a["task"]["evidence"][0]["id"].clone()), "{a}");
     let path = format!("/api/tasks/{t}/notes");
-    refused_but(&fx, &s, &user, &path, &json!({"text": "n"}), &["the worker", "the teamlead"], "T10");
+    for (who, row) in [(&fx.manager, "W39,T10"), (&fx.blind, "T10"), (&fx.other_worker, "T10"), (&fx.other_teamlead, "T10")] {
+        let r = post(s.port, &path, who, &json!({"text": "n"}));
+        assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!(row)), "{}", r.body);
+    }
     let a = ok(post(s.port, &path, tl, &json!({"text": "from the lead"})));
     assert_eq!(a["task"]["notes"][0]["text"], json!("from the lead"), "{a}");
     let dropped = task("dropped");
-    ok(post(s.port, &format!("/api/tasks/{dropped}/drop"), tl, &json!({})));
+    ok(post(s.port, &format!("/api/tasks/{dropped}/drop"), tl, &json!({"reason": "x"})));
     refused_in_state(post(s.port, &format!("/api/tasks/{dropped}/notes"), tl, &json!({"text": "n"})), "is dropped");
     // T9 task deliver: the worker its task; the teamlead only one whose agent it is.
     let path = format!("/api/tasks/{t}/deliver");
@@ -3414,12 +3468,12 @@ fn an_approval_is_read_by_its_rows_answered_by_the_user_and_its_answer_reaches_t
     let place: String = store(&fx).query_row("SELECT intent_id FROM message WHERE id = ?1", [&card], |r| r.get(0)).unwrap();
     for (who, token) in [("the user", &user), ("the manager", &fx.manager), ("the teamlead", &fx.teamlead), ("the worker that raised it", &fx.worker)] {
         let one = ok(get(s.port, &format!("/api/messages/{card}"), token));
-        assert_eq!((one["message"]["record"]["kind"].clone(), one["message"]["record"]["approval"].clone()), (json!("approval"), whole["approval"].clone()), "{who}");
+        assert_eq!((one["message"]["record"]["kind"].clone(), one["records"]["approvals"][&id].clone()), (json!("approval"), whole["approval"].clone()), "{who}");
         let batch = ok(get(s.port, &format!("/api/messages?ids={card}"), token));
-        assert_eq!(batch["items"][0]["record"]["approval"], whole["approval"], "{who}: the batch");
+        assert_eq!(batch["records"]["approvals"][&id], whole["approval"], "{who}: the batch");
         let page = ok(get(s.port, &format!("/api/chat?place=intent:{place}"), token));
         let shown = page["messages"].as_array().unwrap().iter().find(|m| m["id"] == json!(card)).cloned().unwrap_or_else(|| panic!("{who}: the card is on the page"));
-        assert_eq!(shown["record"]["approval"], whole["approval"], "{who}: the page");
+        assert_eq!((&shown["record"]["id"], &page["records"]["approvals"][&id]), (&whole["approval"]["id"], &whole["approval"]), "{who}: the page");
     }
     for (who, token) in [("another intent's worker", &fx.other_worker), ("another intent's teamlead", &fx.other_teamlead)] {
         assert_eq!(get(s.port, &format!("/api/messages/{card}"), token).status, 403, "{who}: R14 refuses the base");
@@ -3447,6 +3501,31 @@ fn an_approval_is_read_by_its_rows_answered_by_the_user_and_its_answer_reaches_t
     assert!(kinds.contains("inputs") && kinds.contains("deliveries"), "{kinds:?}");
 }
 
+/// What the acceptance rounds of the sidecar read an approval's end by, over a real answer: the
+/// page of a channel carries the approval beside its messages, and the reader finds it there.
+#[test]
+fn the_acceptance_reader_finds_an_approval_in_a_page_as_it_is_served() {
+    #[allow(dead_code)]
+    #[path = "../../workriver-sidecar/tests/accept/path_verdict.rs"]
+    mod reader;
+    let (fx, s, user) = serve_fx(Fx::with(|w, _, worker| w.n.ask(&worker.0.id, 1)));
+    let (id, card) = the_request(&fx);
+    let place: String = store(&fx).query_row("SELECT intent_id FROM message WHERE id = ?1", [&card], |r| r.get(0)).unwrap();
+    let got = ok(post(s.port, &format!("/api/approvals/{id}/answer"), &user, &json!({"option": "accept"})));
+    let answer = got["answer"].as_str().unwrap().to_string();
+    let read = |receipt: &str| {
+        let mut page = ok(get(s.port, &format!("/api/chat?place=intent:{place}&limit=200"), &user));
+        reader::approval_receipts(&reader::messages_of(&mut page).unwrap(), &[(id.clone(), receipt.to_string())].into())
+    };
+    assert_eq!(read(&answer).unwrap_err(), "INVALID approval answer or delivery", "not delivered yet");
+    // No sidecar runs here to say that it took effect: the rows say it.
+    let raw = store(&fx);
+    assert_eq!(raw.execute("UPDATE delivery SET state = 'effect' WHERE thing_id = ?1", [&answer]).unwrap(), 1);
+    assert_eq!(raw.execute("UPDATE approval SET state = 'settled', settled_how = 'answered' WHERE id = ?1", [&id]).unwrap(), 1);
+    assert_eq!(read(&answer), Ok(()));
+    assert!(read("another").is_err());
+}
+
 /// Each answer of a request says section 9's words (page.md 8.3: "every answer written is
 /// listed, oldest first, each with its state line"), by the one function a message's delivery
 /// has; it is R24's part, the user's alone: absent, not empty, for whoever else reads the
@@ -3467,12 +3546,12 @@ fn an_approval_s_answers_say_their_words_to_the_user_alone() {
     let mut alone = mine.clone();
     alone.as_object_mut().unwrap().remove("answers");
     assert_eq!(needs["approvals"][0]["approval"], alone, "needs you: the same request, without its answers, which its row does not draw");
-    assert_eq!(ok(get(s.port, &format!("/api/messages/{card}"), &user))["message"]["record"]["approval"], mine, "the card");
+    assert_eq!(ok(get(s.port, &format!("/api/messages/{card}"), &user))["records"]["approvals"][&id], mine, "the card");
     for (who, token) in [("the manager", &fx.manager), ("the teamlead", &fx.teamlead), ("the worker that raised it", &fx.worker)] {
         let theirs = ok(get(s.port, &path, token))["approval"].clone();
         let answer = &theirs["answers"][0];
         assert!(answer.get("said").is_none() && answer["delivery"]["state"] == json!("waiting"), "{who}: {theirs}");
-        let on_card = ok(get(s.port, &format!("/api/messages/{card}"), token))["message"]["record"]["approval"].clone();
+        let on_card = ok(get(s.port, &format!("/api/messages/{card}"), token))["records"]["approvals"][&id].clone();
         assert_eq!(on_card, theirs, "{who}: the card");
     }
 }
@@ -3507,25 +3586,22 @@ fn a_gate_is_answered_by_the_user_alone_with_its_receipt_and_its_answers_are_the
     assert_eq!((again["answer"]["progress"].clone(), again["answer"]["reason"].clone()), (json!("not_accepted"), json!("already_answered")), "{again}");
     let whole = ok(get(s.port, &task, &user));
     assert_eq!(whole["task"]["answers"].as_array().unwrap().len(), 2);
-    // R24 on each route that carries the part: the task, its card on one message, a batch and
-    // its thread's page.
+    // R24: the task's own read has them, for the user alone; its card on one message, a batch and
+    // its thread's page has them for nobody.
     let card: String = store(&fx).query_row("SELECT id FROM message WHERE record_kind = 'gate' AND record_id = ?1 AND text = 'A gate waits for you.'", [fx.gate.as_str()], |r| r.get(0)).unwrap();
     let (place, root): (String, String) = store(&fx).query_row("SELECT intent_id, thread_root FROM message WHERE id = ?1", [&card], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
     let shown = |token: &str| {
-        let one = ok(get(s.port, &format!("/api/messages/{card}"), token))["message"]["record"]["task"].clone();
-        let batch = ok(get(s.port, &format!("/api/messages?ids={card}"), token))["items"][0]["record"]["task"].clone();
+        let one = ok(get(s.port, &format!("/api/messages/{card}"), token))["records"]["tasks"][fx.gate.as_str()].clone();
+        let batch = ok(get(s.port, &format!("/api/messages?ids={card}"), token))["records"]["tasks"][fx.gate.as_str()].clone();
         let page = ok(get(s.port, &format!("/api/chat?place=intent:{place}&root={root}"), token));
-        let on_page = page["messages"].as_array().unwrap().iter().find(|m| m["id"] == json!(card)).map(|m| m["record"]["task"].clone()).expect("the card on its thread's page");
+        let on_page = page["messages"].as_array().unwrap().iter().find(|m| m["id"] == json!(card)).map(|m| page["records"]["tasks"][m["record"]["id"].as_str().unwrap()].clone()).expect("the card on its thread's page");
         let t = ok(get(s.port, &task, token))["task"].clone();
         [t, one, batch, on_page]
     };
-    // The files and what became of the message are in the task's own read.
-    let mut rows = whole["task"]["answers"].clone();
-    rows.as_array_mut().unwrap().iter_mut().for_each(|a| { a.as_object_mut().unwrap().retain(|k, _| k != "files" && k != "said"); });
     let [own, cards @ ..] = shown(&user);
     assert_eq!(own["answers"], whole["task"]["answers"]);
     for t in cards {
-        assert_eq!(t["answers"], rows);
+        assert_eq!((t["id"].clone(), t.get("answers")), (json!(fx.gate.as_str()), None));
     }
     for (who, token) in [("the manager", &fx.manager), ("the teamlead", &fx.teamlead), ("a worker", &fx.worker)] {
         for t in shown(token) {
@@ -3608,9 +3684,11 @@ fn the_user_stops_and_closes_an_agent_on_the_teamlead_s_routes_and_reads_its_ord
     let orders = ok(get(s.port, &one, &user))["agent"]["orders"].clone();
     let kinds: Vec<&str> = orders.as_array().unwrap().iter().map(|o| o["kind"].as_str().unwrap()).collect();
     assert!(kinds.contains(&"close") && orders.as_array().unwrap().iter().all(|o| o["generation"] == json!(g)), "{orders}");
-    // Each with section 9's word, the service's: the close waits, so it is not delivered.
+    // Each with section 9's word, the service's, by how far it is: the service carries out the
+    // close by itself, so it may be over by now.
     let close = orders.as_array().unwrap().iter().find(|o| o["kind"] == json!("close")).unwrap();
-    assert_eq!((close["state"].clone(), close["word"].clone()), (json!("waiting"), json!("not_delivered")), "{orders}");
+    let word = match close["state"].as_str().unwrap() { "waiting" => "not_delivered", "begun" => "in_progress", "effect" => "took_effect", other => panic!("{other}: {orders}") };
+    assert_eq!(close["word"], json!(word), "{orders}");
     assert!(orders.as_array().unwrap().iter().all(|o| o["word"].is_string()), "{orders}");
     for (who, token) in [("the manager", &fx.manager), ("the teamlead", &fx.teamlead)] {
         let a = ok(get(s.port, &one, token));
@@ -3620,12 +3698,20 @@ fn the_user_stops_and_closes_an_agent_on_the_teamlead_s_routes_and_reads_its_ord
             assert!(list["items"].as_array().unwrap().iter().all(|a| a.get("orders").is_none()), "{who}");
         }
     }
-    let mine = ["live", "closed"]
+    let listed = || ["live", "closed"]
         .iter()
         .flat_map(|state| ok(get(s.port, &format!("/api/agents?project={}&intent={}&state={state}", fx.w.project.as_str(), fx.team.intent.as_str()), &user))["items"].as_array().unwrap().clone())
         .find(|a| a["id"] == json!(w))
-        .unwrap();
-    assert_eq!(mine["orders"], orders, "the list carries the same part");
+        .map(|a| a["orders"].clone());
+    // Compared where nothing changed around the list's read: the same alone before it and after.
+    let alone = || ok(get(s.port, &one, &user))["agent"]["orders"].clone();
+    let (mine, same) = (0..50)
+        .find_map(|_| {
+            let (before, mine) = (alone(), listed());
+            (before == alone()).then_some((mine, before))
+        })
+        .expect("the orders come to rest");
+    assert_eq!(mine, Some(same), "the list carries the same part");
 }
 
 // --- a sweep (W30) and one input with its state (R24) ---
@@ -4385,18 +4471,18 @@ fn a_task_s_card_names_its_event_and_a_finding_s_card_carries_the_finding() {
                 .read(|v| {
                     let scope = workriver::access::chat::scope(&w.user.principal(v)?)?;
                     let page = w.n.chat.read(v, &scope, place.clone(), None, 50).unwrap();
-                    views::messages(w.n.b, v, w.n.others, &w.user, page.messages)
+                    views::messages(w.n.b, v, &w.user, page.messages)
                 })
                 .unwrap()
-                .items
         };
-        read(workriver_chat::Place::thread(channel, root))
-            .into_iter()
+        let got = read(workriver_chat::Place::thread(channel, root));
+        got.items
+            .iter()
             .filter_map(|m| {
                 let r = m.message.record.clone()?;
                 let carried = match r.kind.as_str() {
-                    "finding" => m.finding.as_ref().map(|f| f.text.clone()),
-                    _ => m.task.as_ref().map(|t| t.detail.task.id.to_string()),
+                    "finding" => got.records.findings[&r.id].as_ref().map(|f| f.text.clone()),
+                    _ => got.records.tasks[&r.id].as_ref().map(|t| t.id.to_string()),
                 };
                 Some((r.kind, carried))
             })
@@ -4408,32 +4494,111 @@ fn a_task_s_card_names_its_event_and_a_finding_s_card_carries_the_finding() {
     assert_eq!(kinds(&gate), [("task".into(), id(&gate)), ("gate".into(), id(&gate)), ("gate_answered".into(), id(&gate))]);
 }
 
-/// The names of a page of messages cover the texts its cards draw from their records, besides
-/// the messages' own: a gate's text, which its card draws by the Markdown renderer (chips by
-/// these names), while its message says only "A gate waits for you.". (A finding's card's
-/// message is the finding's text, named with the messages'.)
+/// A page of messages carries each record its cards show once, by id, however many messages name
+/// it, and it is read and held once while the page is made (R7, R8, R10, R21); of a record, what a
+/// card draws and no more. Each record here has a text or a title of its own that is long.
 #[test]
-fn the_names_of_a_page_cover_the_texts_its_cards_draw_from_their_records() {
+fn a_page_carries_reads_and_holds_each_record_once() {
+    const LONG: usize = 200 * 1024;
     let w = World::new();
     let team = w.team("first");
-    let other = w.team("second");
-    let gate = w.work().add_task(&team.tl, &team.intent, &NewTask { text: format!("try it after {} is merged", other.intent), ..new_task(Kind::Gate, "try it") }).unwrap();
-    w.pass();
-    let root = w.n.b.read(|v| views::task(w.n.b, v, w.n.others, &w.user, &gate)).unwrap().detail.task.thread_root;
-    let place = workriver_chat::Place::thread(workriver_chat::Channel::Intent(team.intent.clone()), root);
-    let page = w
-        .n
-        .b
-        .read(|v| {
+    let (worker, wc) = w.worker(&team, &model("codex", None));
+    let title = format!("read it {}", "title ".repeat(LONG / 6));
+    let task = w.work().add_task(&team.tl, &team.intent, &NewTask { text: "asked ".repeat(LONG / 6), ..new_task(Kind::Review, &title) }).unwrap();
+    let _ = w.work().assign(&team.tl, &task, &worker.id).unwrap();
+    let root = w.n.b.read(|v| views::task(w.n.b, v, w.n.others, &w.user, &task)).unwrap().detail.task.thread_root;
+    let thread = workriver_chat::Place::thread(workriver_chat::Channel::Intent(team.intent.clone()), root);
+    // What a page of `place`, each message named `times` over, carries on the wire beside the
+    // messages' own texts, what it holds of records before that, and how often it reads `sql`.
+    struct Page { kinds: Vec<String>, wire: Value, beside: usize, held: usize, reads: u64 }
+    let page = |place: &workriver_chat::Place, times: usize, sql: &str| {
+        w.n.b.read(|v| {
             let scope = workriver::access::chat::scope(&w.user.principal(v)?)?;
-            let page = w.n.chat.read(v, &scope, place.clone(), None, 50).unwrap();
-            views::messages(w.n.b, v, w.n.others, &w.user, page.messages)
-        })
-        .unwrap();
-    let id = other.intent.as_str();
-    assert!(page.items.iter().any(|m| m.task.as_ref().is_some_and(|t| t.detail.task.text.contains(id))), "the gate's card carries its text");
-    assert!(page.items.iter().all(|m| !m.message.text.contains(id)), "no message's own text holds it");
-    assert!(page.names.unwrap().contains_key(id), "the gate's text is named");
+            let page = w.n.chat.read(v, &scope, place.clone(), None, 100).unwrap().messages;
+            let named: Vec<_> = page.iter().flat_map(|m| std::iter::repeat_n(m.clone(), times)).collect();
+            let texts: usize = named.iter().map(|m| m.text.len()).sum();
+            let mut got = None;
+            let reads = node::statements_holding(v, sql, || got = Some(views::messages(w.n.b, v, &w.user, named)));
+            let got = got.unwrap()?;
+            let r = &got.records;
+            assert!(r.approvals.is_empty());
+            let held = format!("{:?}{:?}{:?}", r.tasks, r.findings, r.todos).len();
+            let wire = serde_json::to_value(workriver::http::wire::chat::MessageItems::from(&got)).unwrap();
+            Ok::<_, workriver::access::Error>(Page { kinds: page.into_iter().filter_map(|m| m.record.map(|r| r.kind)).collect(), beside: wire.to_string().len() - texts, wire, held, reads })
+        }).unwrap()
+    };
+    let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<std::collections::BTreeSet<_>>();
+    let set = |k: &[&str]| k.iter().map(ToString::to_string).collect::<std::collections::BTreeSet<_>>();
+    // Beside its record's one copy, a message has room for its own fields and names.
+    const EACH: usize = 1500;
+
+    // A task: a long title, many short notices.
+    for k in 0..25 {
+        w.work().add_note(&w.user, &task, &format!("{k}")).unwrap();
+    }
+    let got = page(&thread, 1, "FROM task WHERE id = ?1");
+    let n = got.kinds.len();
+    assert_eq!(got.kinds.iter().filter(|k| *k == "task_noted").count(), 25);
+    assert!(got.beside < 2 * title.len() + n * EACH, "{} bytes, the title is in the names too", got.beside);
+    assert!(got.held < title.len() + 8 * 1024, "{} bytes held", got.held);
+    assert_eq!(got.reads, 1);
+    assert_eq!(keys(&got.wire["items"][0]["record"]), set(&["kind", "id"]));
+    assert_eq!(keys(&got.wire["records"]), set(&["tasks", "findings", "todos", "approvals"]));
+    let card = &got.wire["records"]["tasks"][task.as_str()];
+    let always = ["id", "intent", "no", "kind", "title", "state", "agent", "thread_root", "reviewed_sha", "result", "subkind"];
+    assert_eq!(keys(card), set(&always));
+
+    // A finding: long, noted many times.
+    w.work().start_task(&wc, &task).unwrap();
+    let long = workriver::work::NewFinding { text: "found ".repeat(LONG / 6), ..finding(Level::P1, "x") };
+    let f = w.work().deliver(&wc, &task, &Delivery { note: "seen".into(), findings: vec![long], reviewed_sha: Some(sha("a1")) }).unwrap();
+    for k in 0..25 {
+        w.work().add_note_with(&w.user, &workriver::work::NoteOn::Finding(&f[0]), &format!("and {k}"), &[]).unwrap();
+    }
+    w.work().decide(&team.tl, &f[0], workriver::work::FindingState::Accepted, Some("right")).unwrap();
+    let got = page(&thread, 1, "FROM finding WHERE id = ?1");
+    assert_eq!(got.kinds.iter().filter(|k| *k == "finding_noted").count(), 25);
+    assert!(got.beside < 2 * title.len() + got.kinds.len() * EACH, "{} bytes", got.beside);
+    assert!(got.held < title.len() + LONG + 8 * 1024, "{} bytes held", got.held);
+    assert_eq!(got.reads, 1);
+    assert_eq!(keys(&got.wire["records"]["findings"][f[0].as_str()]), set(&["id", "task", "name", "state"]));
+    assert_eq!(keys(&got.wire["records"]["tasks"][task.as_str()]), set(&[&always[..], &["counted"]].concat()));
+
+    // Many findings of one review, each with a card of its own: the review is read once for them
+    // and for its own card, also where no card shows it, and then it is no part of the answer.
+    let (second, sc) = w.worker(&team, &model("codex", None));
+    let review = w.work().add_task(&team.tl, &team.intent, &NewTask { text: "asked ".repeat(LONG / 6), ..new_task(Kind::Review, "read it again") }).unwrap();
+    let _ = w.work().assign(&team.tl, &review, &second.id).unwrap();
+    w.work().start_task(&sc, &review).unwrap();
+    let found = (0..25).map(|k| finding(Level::P2, &format!("{k}"))).collect();
+    let made = w.work().deliver(&sc, &review, &Delivery { note: "seen".into(), findings: found, reviewed_sha: Some(sha("a1")) }).unwrap();
+    let root = w.n.b.read(|v| views::task(w.n.b, v, w.n.others, &w.user, &review)).unwrap().detail.task.thread_root;
+    let thread = workriver_chat::Place::thread(workriver_chat::Channel::Intent(team.intent.clone()), root);
+    let got = page(&thread, 1, "FROM task WHERE id = ?1");
+    assert_eq!((got.kinds.iter().filter(|k| *k == "finding").count(), got.wire["records"]["findings"].as_object().unwrap().len()), (25, 25), "{:?}", got.kinds);
+    assert_eq!((got.reads, got.wire["records"]["tasks"].as_object().unwrap().len()), (1, 1));
+    assert!(got.held < 25 * 1024, "{} bytes held", got.held);
+    let alone = |caller: &Calling| w.n.b.read(|v| {
+        let scope = workriver::access::chat::scope(&caller.principal(v)?)?;
+        let cards: Vec<_> = w.n.chat.read(v, &scope, thread.clone(), None, 100).unwrap().messages.into_iter().filter(|m| m.record.as_ref().is_some_and(|r| r.kind == "finding")).collect();
+        let mut got = None;
+        let reads = node::statements_holding(v, "FROM task WHERE id = ?1", || got = Some(views::messages(w.n.b, v, caller, cards)));
+        Ok::<_, workriver::access::Error>((reads, got.unwrap()?.records))
+    }).unwrap();
+    let (reads, records) = alone(&w.user);
+    assert_eq!((reads, records.tasks.len(), records.findings.values().flatten().count()), (1, 0, made.len()));
+
+    // A to-do started, its message named over and over, as `messages?ids=` may.
+    let todo = projects::add_todo(w.n.b, &w.user, &w.project, &projects::NewTodo { title: "later".into(), text: "later ".repeat(LONG / 6), ..Default::default() }).unwrap();
+    projects::start_todo(w.n.b, &w.user, &todo, &w.n.work(&w.here)).unwrap();
+    let project = workriver_chat::Place::main(workriver_chat::Channel::Project(w.project.clone()));
+    let got = page(&project, 20, "FROM todo WHERE id = ?1");
+    assert!(got.kinds.iter().any(|k| k == "todo"), "{:?}", got.kinds);
+    assert_eq!(got.wire["items"].as_array().unwrap().len(), 20 * got.kinds.len());
+    assert!(got.held < LONG + 8 * 1024, "{} bytes held", got.held);
+    assert!(got.beside < 20 * got.kinds.len() * EACH, "{} bytes", got.beside);
+    assert_eq!(got.reads, 1);
+    assert_eq!(keys(&got.wire["records"]["todos"][todo.as_str()]), set(&["id", "intent"]));
 }
 
 /// What became of a message the user sent to an agent (R24, page.md section 9) is part of the
@@ -4461,7 +4626,7 @@ fn the_user_reads_what_became_of_each_message_sent_to_an_agent() {
         let items = w.n.b.read(|v| {
             let scope = workriver::access::chat::scope(&caller.principal(v)?)?;
             let page = w.n.chat.read(v, &scope, place.clone(), None, 50).unwrap();
-            views::messages(w.n.b, v, w.n.others, caller, page.messages)
+            views::messages(w.n.b, v, caller, page.messages)
         });
         let items = items.unwrap().items;
         sent.iter().map(|id| items.iter().find(|m| &m.message.id == id).expect("in its channel").delivery.clone()).collect()
@@ -5426,25 +5591,30 @@ fn files_of_a_note_are_read_by_whoever_reads_the_note() {
     let send_to = |path: String, token: &str, text: &str, files: &[(&str, &[u8])]| send(s.port, &path, token, &format!("multipart/form-data; boundary={BOUNDARY}"), &multipart_of("notes", Some(&json!({"text": text})), files));
     let on_task = |t: &TaskId| format!("/api/tasks/{t}/notes");
     let one: &[(&str, &[u8])] = &[("a.png", b"theirs")];
-    for token in [&fx.other_worker, &fx.other_teamlead, &fx.blind, &user] {
+    // The user may (W39).
+    for token in [&fx.other_worker, &fx.other_teamlead, &fx.blind] {
         assert_eq!(send_to(on_task(&task), token, "n", one).status, 403);
     }
-    assert_eq!(send_to(on_task(&task), &fx.worker, " ", one).status, 422);
+    let nothing: &[(&str, &[u8])] = &[];
+    assert_eq!(send_to(on_task(&task), &fx.worker, " ", nothing).status, 422);
     let _ = ok(post(s.port, &format!("/api/tasks/{}/start", fx.blind_task), &fx.blind, &json!({})));
     let found = json!({"note": "read", "reviewed_sha": sha("a1"), "findings": [{"level": "p2", "text": "it breaks", "impact": "i", "places": ["a"]}]});
     let f = ok(post(s.port, &format!("/api/tasks/{}/deliver", fx.blind_task), &fx.blind, &found))["findings_made"][0].as_str().unwrap().to_string();
     let on_finding = || format!("/api/findings/{f}/notes");
-    for token in [&fx.worker, &fx.other_worker, &fx.other_teamlead, &user] {
+    for token in [&fx.worker, &fx.other_worker, &fx.other_teamlead] {
         assert_eq!(send_to(on_finding(), token, "n", one).status, 403);
     }
     for text in [" ", "\u{200b}"] {
-        let empty = send_to(on_finding(), &fx.blind, text, one);
+        let empty = send_to(on_finding(), &fx.blind, text, nothing);
         assert!(empty.status == 422 && empty.body.contains("a note needs its text"), "{}", empty.body);
     }
     assert_eq!(send_to(format!("/api/findings/{}/notes", FindingId::new()), &fx.teamlead, "n", one).status, 404);
     assert_eq!(files_on_disk(&fx), BTreeSet::new(), "no byte of a refused note");
 
     let _ = ok(send_to(on_task(&task), &fx.worker, "of the task", &[("t.log", b"tee")]));
+    // A picture alone says it, on a task and on a finding of another review.
+    let alone = |v: Value, at: &str| { let n = &v["task"][at]; let n = n.as_array().unwrap().last().unwrap().clone(); (n["text"].clone(), n["by"].clone()) };
+    assert_eq!(alone(ok(send_to(on_task(&task), &user, "", one)), "notes"), (json!(""), json!("user")));
     let _ = ok(send_to(on_finding(), &fx.teamlead, "the lead\u{202e}'s", &[("l.log", b"ell")]));
     let made = ok(send_to(on_finding(), &fx.blind, "its own", &[("b.log", b"bee")]));
     assert_eq!((made["finding"]["id"].as_str(), made["note_made"].is_string()), (Some(f.as_str()), true));
@@ -5461,7 +5631,7 @@ fn files_of_a_note_are_read_by_whoever_reads_the_note() {
     assert_eq!((texts(&cause["notes"]), cause["state"].as_str(), cause["decided_note"].as_str()), (both.map(String::from).to_vec(), Some("revised"), Some("with a set")));
     assert_eq!(texts(&detail(fx.blind_task.as_str(), &fx.blind)["findings"][0]["notes"]), ["its own: b.log"]);
     let work = detail(task.as_str(), &user);
-    assert_eq!(texts(&work["notes"]), ["of the task: t.log"]);
+    assert_eq!(texts(&work["notes"]), ["of the task: t.log", ": a.png"]);
     let read = |n: &Value, token: &str| get(s.port, &format!("/api/attachments/{}", n["files"][0]["id"].as_str().unwrap()), token).status;
     for (n, blind) in [(&work["notes"][0], 403), (&review["findings"][0]["notes"][0], 404), (&review["findings"][0]["notes"][1], 200)] {
         assert_eq!([&user, &fx.manager, &fx.teamlead, &fx.worker].map(|t| read(n, t)), [200; 4], "{n}");
@@ -5492,7 +5662,7 @@ fn a_deliverys_files_are_each_named_once_and_have_a_posts_limits() {
     // Of what chat would leave nothing of, nothing is said.
     let unseen = " \u{200b}\u{2060}\n";
     assert_eq!(deliver(json!({"note": unseen, "files": [0]}), &[("a.txt", b"a")]).status, 422);
-    assert_eq!(write_with_files(s.port, &fx.worker, &task, "notes", &json!({"text": unseen}), &[("a.txt", b"a")]).status, 422);
+    assert_eq!(post(s.port, &format!("/api/tasks/{task}/notes"), &fx.worker, &json!({"text": unseen})).status, 422);
     let b = &fx.blind_task;
     let _ = ok(post(s.port, &format!("/api/tasks/{b}/start"), &fx.blind, &json!({})));
     let found = |field: &str, to: Value| { let mut f = json!({"level": "p1", "text": "t", "impact": "i", "places": ["a"], "files": [0]}); f[field] = to; json!({"note": "n", "reviewed_sha": sha("a1"), "findings": [f]}) };
@@ -5508,15 +5678,18 @@ fn a_deliverys_files_are_each_named_once_and_have_a_posts_limits() {
     assert_eq!(files_on_disk(&fx), BTreeSet::new(), "nothing stored of a refused one");
     let rows = || store(&fx).query_row("SELECT count(*) FROM attachment", [], |r| r.get::<_, i64>(0)).unwrap();
     assert_eq!(rows(), 0);
+    // An addition can be its files alone: words nobody sees are none.
+    let _ = ok(write_with_files(s.port, &fx.worker, &task, "notes", &json!({"text": unseen}), &[("a.txt", b"a")]));
+    assert_eq!(ok(get(s.port, &format!("/api/tasks/{task}"), &fx.worker))["task"]["notes"][0]["text"], json!(""));
     // More than every other route's 1 MiB.
     let big = vec![b'x'; 2 << 20];
     let _ = ok(write_with_files(s.port, &fx.worker, &task, "evidence", &json!({"command": "c", "result": "r"}), &[("big.log", &big)]));
     let _ = ok(deliver(json!({"note": "n", "files": [0]}), &[("big.log", &big)]));
-    assert_eq!((rows(), files_on_disk(&fx).len()), (2, 1), "two rows, one file");
+    assert_eq!((rows(), files_on_disk(&fx).len()), (3, 2), "one more file, in two rows");
     // Delivered: not again, and no byte of it; a check still may be added.
     let again = deliver(json!({"note": "n", "files": [0]}), &[("again.txt", b"again")]);
     assert!(again.status == 422 && again.body.contains("not doing"), "{}", again.body);
-    assert_eq!(files_on_disk(&fx).len(), 1);
+    assert_eq!(files_on_disk(&fx).len(), 2);
 }
 
 /// The texts of one command on a task fit in 1 MiB together, with files or without, whoever
@@ -5565,7 +5738,7 @@ fn files_for_a_dropped_task_or_a_stopped_team_are_not_stored() {
     state("UPDATE team SET state = 'stopped' WHERE intent_id = ?1", fx.team.intent.as_str());
     refused("deliver", &note, "not working");
     state("UPDATE team SET state = 'working' WHERE intent_id = ?1", fx.team.intent.as_str());
-    let _ = ok(post(s.port, &format!("/api/tasks/{task}/drop"), &fx.teamlead, &json!({})));
+    let _ = ok(post(s.port, &format!("/api/tasks/{task}/drop"), &fx.teamlead, &json!({"reason": "x"})));
     assert!(ok(get(s.port, &format!("/api/tasks/{task}"), &user))["task"]["agent"].is_string());
     refused("deliver", &note, "not doing");
     refused("evidence", &check, "is dropped");

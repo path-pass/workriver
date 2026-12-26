@@ -216,6 +216,7 @@ pub struct Note {
     pub id: NoteId,
     pub intent: String,
     pub task: Option<TaskId>,
+    /// `user` or an agent's id.
     pub by: String,
     pub text: String,
     /// When it was added.
@@ -228,7 +229,7 @@ pub struct Note {
 
 impl From<&work::Note> for Note {
     fn from(n: &work::Note) -> Note {
-        Note { id: n.id.clone(), intent: n.intent.to_string(), task: n.task.clone(), by: n.by.to_string(), text: n.text.clone(), at: n.at.clone(), files: Vec::new() }
+        Note { id: n.id.clone(), intent: n.intent.to_string(), task: n.task.clone(), by: by(&n.by), text: n.text.clone(), at: n.at.clone(), files: Vec::new() }
     }
 }
 
@@ -284,6 +285,15 @@ impl From<&work::TaskRow> for TaskRow {
     }
 }
 
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Dropped {
+    /// `user` or an agent's id.
+    pub by: String,
+    pub at: String,
+    pub why: String,
+}
+
 /// A task whole (R7; R8 for a blind worker: what `work` left of it is what is here): its row
 /// and what it holds.
 #[derive(Serialize, TS)]
@@ -298,6 +308,10 @@ pub struct TaskDetail {
     #[ts(optional)]
     pub made_by: Option<String>,
     pub made_at: String,
+    /// Who dropped it, when, and why.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub dropped: Option<Dropped>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub started_at: Option<String>,
@@ -424,6 +438,7 @@ impl From<&work::TaskDetail> for TaskDetail {
             thread_root: t.thread_root.to_string(),
             made_by: t.made_by.as_ref().map(by),
             made_at: t.times.made.clone(),
+            dropped: t.dropped.as_ref().map(|d| Dropped { by: by(&d.by), at: d.at.clone(), why: d.why.clone() }),
             started_at: t.times.started.clone(),
             delivered_at: t.times.delivered.clone(),
             reviews: t.reviews.clone(),

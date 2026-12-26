@@ -28,7 +28,7 @@ const posts = () => svc.sent as Sent[]
 
 const gateOf = (o: Partial<Task> = {}, answers: Answer[] = []): Task => ({ id: 'g1', kind: 'gate', its: { kind: 'gate', subkind: 'test' }, state: 'waiting', name: 'i14#8', title: 'Try it', agent: null, after: [], input: { text: 'Open it', causes: [], notes: [] }, output: { evidence: [], answers }, ...o })
 const gate = gateOf()
-const unit: Unit = { id: 'i1', project: 'p', tasks: [gate], read: true }
+const unit: Unit = { id: 'i1', project: 'p', tasks: [gate], read: true, late: {} }
 const accepted = (id = 'a1') => ({ answer: { id, progress: 'confirmed' }, task: {} })
 /** The gate as the service reads it (`GET /api/tasks/{id}`), with these answers. */
 const whole = (...answers: unknown[]) => ({ task: { state: 'waiting', answers } })
@@ -87,6 +87,39 @@ const form = () => el.querySelector('[data-gate-form]')
 const note = () => el.querySelector('textarea')?.value
 
 describe('an unsent gate draft', () => {
+  // Its intent ended elsewhere: an answer is always refused then, so none can be written or sent; what was written is there.
+  const over = (g: Task = gate) => show(<GateOutput key={g.id} unit={{ ...unit, abandoned: true }} gate={g} />)
+  const pasted = () => act(async () => {
+    const e = new Event('drop', { bubbles: true, cancelable: true })
+    Object.assign(e, { dataTransfer: { files: [file('late.png')] } })
+    form()!.dispatchEvent(e)
+  })
+  it.each([['open as it ended', false], ['opened after', true]])('in an abandoned intent, %s: to be read, copied or discarded, and no more', async (_, remount) => {
+    await open()
+    await click(W.gate.problem)
+    typeText('It is blank')
+    await choose(file('blank.png'))
+    const mine = el.querySelector('textarea')!
+    mine.focus()
+    if (remount) await away()
+    await over()
+    if (!remount) expect([el.querySelector('textarea') === mine, document.activeElement === mine]).toEqual([true, true])
+    expect(el.querySelector('[data-late="intent"]')!.textContent).toBe('The intent has ended: this cannot be sent')
+    expect([picked(), note(), files(), el.querySelector('textarea')!.readOnly]).toEqual([W.gate.problem, 'It is blank', ['blank.png'], true])
+    const left = [...form()!.querySelectorAll('button')].filter(b => !b.disabled && !b.closest('.invisible') && !b.dataset.file).map(b => b.textContent)
+    expect(left).toEqual(['Copy the text', 'Discard'])
+    typeText('More')
+    await pasted()
+    await act(async () => form()!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    await pass(HOLD_MS)
+    expect(posts()).toEqual([])
+    await away()
+    await over()
+    expect([note(), files()]).toEqual(['It is blank', ['blank.png']])
+    await click('Discard')
+    expect([form(), el.textContent!.includes('The intent has ended')]).toEqual([null, true])
+  })
+
   it('starts at "Done", and keeps typing local and sends the latest text', async () => {
     const reads = vi.fn()
     const watched = { ...gate, get id() { reads(); return gate.id } }

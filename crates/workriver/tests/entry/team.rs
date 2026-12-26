@@ -65,7 +65,14 @@ fn task_files() {
     let f = row["findings"][1]["id"].as_str().unwrap();
     let on_task = made(&lead(&["task","note",&t,"--text","see the shot","--attach",&shot],0),&format!("task {t} note "));
     let added = made(&lead(&["finding","note",f,"--text","slower yet","--attach",&log],0),&format!("finding {f} note "));
-    assert_eq!(lead(&["finding","note",f,"--text"," "],1),"refused: a note needs its text\n");
+    // A file alone says it, on either; neither a text nor a file is no note.
+    for (of,id,what) in [("task",t.as_str(),"a requirement"),("finding",f,"a note")] {
+        made(&lead(&[of,"note",id,"--attach",&shot],0),&format!("{of} {id} note "));
+        for none in [&[][..],&["--text",""],&["--text"," "],&["--text","\u{200b}"]] {
+            assert_eq!(lead(&[&[of,"note",id],none].concat(),1),format!("refused: {what} needs its text: --text \"...\" (or a file: --attach FILE)\n"),"{none:?}");
+        }
+        assert!(lead(&[of,"note",id,"--text","a","--file","b"],2).contains("cannot be used with"));
+    }
     let refused = lead(&["finding","decide",f,"revise"],1);
     assert!(refused.contains("revise needs a note saying how it is to be fixed"),"{refused}");
     assert_eq!(lead(&["finding","decide",f,"revise","--text","use a set"],0),format!("finding {f} revised\n"));
@@ -74,8 +81,10 @@ fn task_files() {
     let by = fx.team.lead.id.as_str();
     let row = ok(get(s.port,&format!("/api/tasks/{t}"),&user))["task"].take();
     let (at,at_task) = (row["findings"][1]["notes"][0]["at"].as_str().unwrap(),row["notes"][0]["at"].as_str().unwrap());
-    let part = format!("\nAdded: {added} by {by} at {at}\n  | slower yet\nFiles:\n  10 bytes text/plain \"run.log\"\nDecision:\n  | use a set");
+    let part = format!("\nAdded: {added} by {by} at {at}\n  | slower yet\nFiles:\n  10 bytes text/plain \"run.log\"\n");
     assert!(show.contains(&format!("\nNotes: {on_task} by {by} at {at_task}\n  | see the shot\nFiles:\n  11 bytes image/png \"shot.png\"\n")),"{show}");
+    let alone = format!("\nNotes: {} by {by} at {}\nFiles:\n  11 bytes image/png \"shot.png\"\n",row["notes"][1]["id"].as_str().unwrap(),row["notes"][1]["at"].as_str().unwrap());
+    assert!(show.contains(&alone),"{alone}\n--\n{show}");
     assert!(show.contains(&part),"{part}\n--\n{show}");
     let show = lead(&["task","show",&fix,"--full"],0);
     assert!(show.contains(&format!("\nA finding that caused it: {f} P2-1 revised\n  | it is slow\nIf left:\n  | a wait\n")) && show.contains(&part),"{show}");
@@ -189,7 +198,9 @@ fn blind_review() {
         assert!(!text.contains("private note"));
         text
     };
-    run(&mut agent(port,&fx.teamlead,&["task","note",t,"--text","private note"]),0);
+    run(&mut agent(port,&fx.teamlead,&["task","note",fx.implement.as_str(),"--text","private note"]),0);
+    run(&mut agent(port,&fx.teamlead,&["task","note",t,"--text","look at the empty case too"]),0);
+    assert!(call(&["task","show",t]).contains("look at the empty case too"));
     scope();
     call(&["task","start",t]);
     call(&["task","evidence",t,"--command","inspect","--result","saw code","--passed"]);
@@ -285,7 +296,7 @@ fn task_input() {
     // The findings' file is not what is sent: only what is read of it is measured.
     std::fs::write(&path,findings(&[("P1",&"\"".repeat(1 << 19))])).unwrap();
     too_large(&["task","deliver",t,"--text","n","--findings",path.to_str().unwrap()]);
-    for args in [&["task","note",t][..], &["task","note",t,"--file","-","--text","hi"],
+    for args in [&["task","note",t,"--file","-","--text","hi"][..],
         &["task","show","short"], &["task","list",t,"--state","other"]] {
         assert_ne!(run(&mut cli(args),2),MISSING);
     }

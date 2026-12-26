@@ -9,7 +9,8 @@ import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Live } from '../../api/live'
 import { LiveContext } from '../../api/useLive'
-import type { Agent, Message, RecordKind } from '../../api/wire'
+import type { Message } from '../../api/messages'
+import type { Agent, RecordKind } from '../../api/wire'
 import { ShowWork } from '../../app/showConversation'
 import { MessageRow, RowContext } from '../Message'
 import { Opened, OpenedContext } from '../opened'
@@ -39,7 +40,7 @@ const f = fx as unknown as {
 }
 
 const ALL: RecordKind[] = [
-  'task', 'assigned', 'delivered', 'gate', 'gate_answered', 'finding', 'finding_noted', 'finding_decided', 'line', 'team', 'intent', 'todo',
+  'task', 'assigned', 'delivered', 'gate', 'gate_answered', 'task_noted', 'task_dropped', 'finding', 'finding_noted', 'finding_decided', 'line', 'team', 'intent', 'todo',
   'merge_request', 'merge_result', 'agent', 'approval', 'delivery_failed',
 ]
 const every: Message[] = [...Object.values(f.threads).flat(), ...Object.values(f.asks).map(a => a.card), ...f.needs.messages.items, f.todo]
@@ -151,8 +152,7 @@ describe("a task's events", () => {
     expect(moved.pop()).toEqual({ project: m.project, task: { id: m.record!.id, intent: m.place.channel.id, root: m.place.root } })
     expect(shown).toHaveBeenCalledOnce()
     // What the delivery counted, whatever checks and findings there are now.
-    const later = { id: '0', task: m.record!.id, by: 'w', command: 'c', result: 'r', outcome: 'failed' as const, at: '' }
-    await draw({ ...m, record: { ...m.record!, task: { ...m.record!.task!, evidence: [later], counted: { passed: 2, failed: 1, not_said: 1, p1: 0, p2: 0, p3: 0 } } } })
+    await draw({ ...m, record: { ...m.record!, task: { ...m.record!.task!, counted: { passed: 2, failed: 1, not_said: 1, p1: 0, p2: 0, p3: 0 } } } })
     expect(text()).toContain('· 2 passed, 1 failedsee the result')
     // Its files are its panel's.
     await draw({ ...m, attachments: [{ id: 'f1', name: 'blank.png', mime: 'image/png', size: 1 }] })
@@ -214,6 +214,17 @@ it("the notice in a fix's thread that its cause was added to leads to the review
   await draw({ ...m, author: { kind: 'system' } })
   await click('see the finding')
   expect(moved.pop()).toEqual({ project: m.project, task: { id: m.record!.finding!.task, intent: m.place.channel.id, root: undefined, finding: m.record!.id } })
+})
+
+it('something added to a task, and one no longer needed: which, with the way to its panel', async () => {
+  for (const [kind, words] of [['task_noted', 'something was added to what it asks'], ['task_dropped', 'no longer needed']] as const) {
+    const m = of(f.threads.done, kind)
+    await draw(m)
+    expect(text()).toContain(`· ${words}`)
+    expect(text()).not.toContain('The user')
+    await click('see it')
+    expect(moved.pop()).toMatchObject({ project: m.project, task: { id: m.record!.task!.id } })
+  }
 })
 
 it("the user's decision on a finding: on which, with the same link", async () => {

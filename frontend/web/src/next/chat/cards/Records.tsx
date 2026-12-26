@@ -9,7 +9,8 @@ import type { Address } from '../../app/address'
 import { TONE } from '../../app/roles'
 import { go, goToTask } from '../../app/route'
 import { ShowWork } from '../../app/showConversation'
-import type { Message, RecordKind, Said, TaskDetail } from '../../api/wire'
+import type { Message } from '../../api/messages'
+import type { RecordKind, Said, TaskCard } from '../../api/wire'
 import { kindName } from '../../intents/kinds'
 import { useIntentText } from '../../intents/text'
 import { MessageText } from '../Message'
@@ -66,6 +67,8 @@ export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
     case 'delivered':
     case 'gate':
     case 'gate_answered':
+    case 'task_noted':
+    case 'task_dropped':
       return r.task ? <TaskEvent m={m} kind={kind} task={r.task} /> : <Hidden m={m} />
     case 'finding':
     case 'finding_noted':
@@ -146,7 +149,7 @@ function agentAddress(m: Message, agent: string): Address {
 }
 
 /** A task's event: made (a thread's root), assigned, delivered, a gate waiting, a gate answered. */
-function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | 'delivered' | 'gate' | 'gate_answered'; task: TaskDetail }) {
+function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | 'delivered' | 'gate' | 'gate_answered' | 'task_noted' | 'task_dropped'; task: TaskCard }) {
   const { t } = useChatText()
   const name = useTaskName(task)
   const intents = useIntentText()
@@ -208,6 +211,16 @@ function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | '
         <Head>
           <span className="font-mono text-ink">{name}</span>
           <span>· {outcome}</span>
+          <Link to={open}>{t('card.gate.see')}</Link>
+        </Head>
+      )
+    // What was added, and why it was dropped, are in its panel.
+    case 'task_noted':
+    case 'task_dropped':
+      return (
+        <Head>
+          <span className="font-mono text-ink">{name}</span>
+          <span>· {t(`card.${kind}`)}</span>
           <Link to={open}>{t('card.gate.see')}</Link>
         </Head>
       )

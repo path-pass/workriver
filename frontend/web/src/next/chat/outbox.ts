@@ -15,7 +15,7 @@
 import { createContext, useContext, useSyncExternalStore } from 'react'
 import { notRead, SignedOut, Unreachable } from '../api/client'
 import { post, type Post } from '../api/conversation'
-import type { Message } from '../api/wire'
+import type { Message } from '../api/messages'
 
 /** What its row shows: its draft id and the row drawn for it. */
 interface Shown {

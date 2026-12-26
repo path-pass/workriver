@@ -15,7 +15,7 @@ import { contentLang } from '@/i18n'
 import { useResize } from '@/lib/useResize'
 import { cn } from '@/lib/utils'
 import * as calls from '../api/calls'
-import type { Agent, IntentOne, TaskRow } from '../api/wire'
+import type { Agent, IntentOne, TaskRow, TeamState } from '../api/wire'
 import { useLive } from '../api/useLive'
 import type { Address } from '../app/address'
 import { useWidth } from '../app/Columns'
@@ -33,6 +33,7 @@ import { Handoff } from './Handoff'
 import { kindIcon, kindName, kindShort } from './kinds'
 import { LineKey } from './LineKey'
 import { drawingOf, type EdgeCache, type FlowNode, type NodeCache } from './nodes'
+import { useEnded } from './detail/ended'
 import { TaskPanel } from './detail/Panel'
 import { useIntentText } from './text'
 import './flow.css'
@@ -45,11 +46,12 @@ export function Flow({ address, parts }: { address: IntentAddress; parts: Intent
   useEscape('line', () => setPickedLine(null), pickedLine !== null)
   const lines = parts.lines ?? []
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-flow="">
+    // What stands over the graph can be long: the column scrolls then, and the graph and the panel keep their least.
+    <div className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto" data-flow="">
       <Goal goal={parts.intent.goal} note={parts.intent.brief} />
       {parts.team?.handoff && <Handoff key={parts.team.handoff} project={address.project} message={parts.team.handoff} of="team" />}
       <LineKey project={address.project} lines={lines} requests={parts.merge_requests ?? []} picked={pickedLine} pick={l => setPickedLine(p => (p === l ? null : l))} />
-      <Tasks address={address} intentNo={parts.intent.no} decider={parts.intent.findings} lines={lines} pickedLine={pickedLine} />
+      <Tasks address={address} intentNo={parts.intent.no} intent={parts.intent} team={parts.team?.state} lines={lines} pickedLine={pickedLine} />
     </div>
   )
 }
@@ -92,9 +94,10 @@ function Goal({ goal, note }: { goal: string; note: string | null }) {
 }
 
 /** The tasks' read and the agents' (their marks), then the graph. */
-function Tasks({ address, intentNo, decider, lines, pickedLine }: { address: IntentAddress; intentNo: number; decider: IntentOne['intent']['findings']; lines: NonNullable<IntentOne['lines']>; pickedLine: string | null }) {
+function Tasks({ address, intentNo, intent, team, lines, pickedLine }: { address: IntentAddress; intentNo: number; intent: IntentOne['intent']; team: TeamState | undefined; lines: NonNullable<IntentOne['lines']>; pickedLine: string | null }) {
   const tasks = useLive(`flow:${address.intent}`, ['work'], () => calls.tasks(address.intent))
   const agents = useLive(`flow-agents:${address.intent}`, ['agents'], () => calls.liveAgents(address.project, address.intent))
+  useEnded(address.intent, { intent: intent.state, team }, tasks.data)
   const first = useRef(true)
   useEffect(() => {
     if (tasks.data && first.current) {
@@ -107,13 +110,14 @@ function Tasks({ address, intentNo, decider, lines, pickedLine }: { address: Int
     tasks.data !== undefined ? <Graph address={address} intentNo={intentNo} lines={lines} tasks={tasks.data} agents={agents.data} pickedLine={pickedLine} />
     : tasks.error !== undefined ? <FailedRead error={tasks.error} retry={tasks.retry} />
     : <Placeholder rows={4} />
+  const least = narrow && address.task ? PANEL_MIN : GRAPH_MIN + (address.task ? PANEL_MIN : 0)
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex flex-1 flex-col" style={{ minHeight: least }}>
       {/* One column at a time: the panel takes the graph's place (page.md 13). */}
       {!(narrow && address.task) && <div className="flex min-h-0 flex-1 flex-col">{graph}</div>}
       {address.task && (
         <Under whole={narrow}>
-          <TaskPanel key={address.task} address={address} task={address.task} intentNo={intentNo} decider={decider} lines={lines} rows={tasks.data} failed={tasks.error === undefined ? undefined : { error: tasks.error, retry: tasks.retry }} narrow={narrow} />
+          <TaskPanel key={address.task} address={address} task={address.task} intentNo={intentNo} decider={intent.findings} intent={intent.state} team={team} lines={lines} rows={tasks.data} failed={tasks.error === undefined ? undefined : { error: tasks.error, retry: tasks.retry }} narrow={narrow} />
         </Under>
       )}
     </div>
@@ -121,7 +125,7 @@ function Tasks({ address, intentNo, decider, lines, pickedLine }: { address: Int
 }
 
 /** The least height of the graph, and of the panel under it. */
-const GRAPH_MIN = 120, PANEL_MIN = 200
+const GRAPH_MIN = 120, PANEL_MIN = 236
 
 /** The panel's place under the graph: 55 % of the height until its edge is moved, then what this browser remembers. */
 function Under({ whole, children }: { whole: boolean; children: ReactNode }) {

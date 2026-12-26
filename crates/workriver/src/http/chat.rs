@@ -26,7 +26,7 @@ use workriver_unit::{Backend, Fault, FaultKind};
 use super::Entry;
 use super::answer::{Answer, BODY_MOST, Called, MOST_FILES, MOST_NAME, POST_ROUTE, Receipt, Refusal, TEXTS_TOO_LARGE, Written, blocking};
 use super::projects::{Params, body, limit};
-use super::wire::chat::{MessageItems, MessagePage, Names, names};
+use super::wire::chat::{MessageItems, MessagePage, Names, Records, names};
 use super::wire::{self, id};
 use crate::access::chat;
 use crate::access::{self, Action, Target};
@@ -130,11 +130,12 @@ async fn read(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -> 
                 Way::Around(m) => c.read_around(v, &scope, place, m.clone(), limit)?,
                 Way::After(from) => c.read_after(v, &scope, place, from.clone(), limit)?,
             };
-            let parts = views::messages(b, v, e.parts.work.others, &called.caller, page.messages.clone())?;
+            let parts = views::messages(b, v, &called.caller, page.messages.clone())?;
             Ok::<_, Refusal>((page, parts))
         })?;
         Ok(axum::Json(ChatPage {
             messages: parts.items.iter().map(wire::chat::Message::from).collect(),
+            records: (&parts.records).into(),
             upto: wire::position(FORWARD, &of, json!(page.upto.to_text())),
             older: page.older.map(|older| wire::position(OLDER, &of, json!(older.to_text()))),
             newer: page.newer.map(|newer| wire::position(FORWARD, &of, json!(newer.to_text()))),
@@ -178,7 +179,7 @@ async fn unread(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -
                 None => wc::Within::Projects(views::needs::open(b, v, &called.caller)?),
             };
             let got = e.parts.chat.unread_messages(v, &scope, within, after.clone(), limit)?;
-            let parts = views::messages(b, v, e.parts.work.others, &called.caller, got.messages.clone())?;
+            let parts = views::messages(b, v, &called.caller, got.messages.clone())?;
             Ok::<_, Refusal>((got, parts))
         })?;
         Ok(axum::Json(MessagePage::of(&parts, got.next.map(|n| wire::position("unread", &of, json!(n.to_text()))))))
@@ -194,7 +195,7 @@ async fn full(State(e): State<Arc<Entry>>, called: Called, Path(m): Path<String>
         let got = b.read(|v| {
             let scope = scope(v, &called)?;
             let m = e.parts.chat.full(v, &scope, m.clone())?;
-            Ok::<_, Refusal>(views::messages(b, v, e.parts.work.others, &called.caller, vec![m])?)
+            Ok::<_, Refusal>(views::messages(b, v, &called.caller, vec![m])?)
         })?;
         Ok(axum::Json(MessageOne::of(&got)))
     })
@@ -210,7 +211,7 @@ async fn beginnings(State(e): State<Arc<Entry>>, called: Called, Query(q): Param
         let got = b.read(|v| {
             let scope = scope(v, &called)?;
             let got = e.parts.chat.beginnings(v, &scope, &ids)?;
-            Ok::<_, Refusal>(views::messages(b, v, e.parts.work.others, &called.caller, got)?)
+            Ok::<_, Refusal>(views::messages(b, v, &called.caller, got)?)
         })?;
         Ok(axum::Json(MessageItems::from(&got)))
     })
@@ -271,6 +272,7 @@ pub(super) struct PostIn {
 #[ts(export_to = "wire.ts")]
 pub(super) struct ChatPage {
     messages: Vec<wire::chat::Message>,
+    records: Records,
     upto: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -288,6 +290,7 @@ pub(super) struct ChatPage {
 #[ts(export_to = "wire.ts")]
 pub(super) struct MessageOne {
     message: wire::chat::Message,
+    records: Records,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     names: Option<Names>,
@@ -295,7 +298,7 @@ pub(super) struct MessageOne {
 
 impl MessageOne {
     fn of(got: &views::Messages) -> MessageOne {
-        MessageOne { message: (&got.items[0]).into(), names: names(got) }
+        MessageOne { message: (&got.items[0]).into(), records: (&got.records).into(), names: names(got) }
     }
 }
 
@@ -306,7 +309,7 @@ fn message_now(e: &Entry, called: &Called, m: &MessageId) -> Answer<Receipt<Mess
         .read(|v| {
             let scope = scope(v, called)?;
             let got = e.parts.chat.full(v, &scope, m.clone())?;
-            Ok::<_, Refusal>(views::messages(b, v, e.parts.work.others, &called.caller, vec![got])?)
+            Ok::<_, Refusal>(views::messages(b, v, &called.caller, vec![got])?)
         })
         .map(|got| MessageOne::of(&got));
     super::answer::receipt(Written::of("message", m.as_str()), read)

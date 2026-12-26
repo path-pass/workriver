@@ -3,6 +3,7 @@
 // text kind) opens the viewer over all of those; any other file downloads (bytes.ts).
 import { useEffect, useState, type ReactNode } from 'react'
 import { Download, FileText, X } from 'lucide-react'
+import { cn } from '@/lib/utils'
 import { visible } from '@/content/visible'
 import { ChipName } from '@/content/Chips'
 import { RefusalLine } from '../app/frames'
@@ -11,8 +12,8 @@ import { download, kindOf, picture } from './bytes'
 import { useFilesText } from './text'
 import { Viewer } from './Viewer'
 
-/** With `onRemove` (files still being put in a form), each has a ×. */
-export function Files({ list, onRemove }: { list: Attachment[]; onRemove?: (a: Attachment) => void }) {
+/** With `onRemove` (files still being put in a form), each has a ×; `fixed`: none can be taken out now, and each × leaves its room. */
+export function Files({ list, onRemove, fixed = false }: { list: Attachment[]; onRemove?: (a: Attachment) => void; fixed?: boolean }) {
   const [open, setOpen] = useState<number | null>(null)
   const [failed, setFailed] = useState<unknown>(undefined)
   if (list.length === 0) return null
@@ -29,14 +30,14 @@ export function Files({ list, onRemove }: { list: Attachment[]; onRemove?: (a: A
       {files.length > 0 && (
         <div className="mt-1 flex flex-wrap gap-1">
           {files.map(a => (
-            <FileChip key={a.id} a={a} onClick={() => (kindOf(a) === null ? save(a) : setOpen(shown.indexOf(a)))} onRemove={remove(a)} />
+            <FileChip key={a.id} a={a} onClick={() => (kindOf(a) === null ? save(a) : setOpen(shown.indexOf(a)))} onRemove={remove(a)} fixed={fixed} />
           ))}
         </div>
       )}
       {pictures.length > 0 && (
         <div className="thumbs">
           {pictures.map(a => (
-            <Thumb key={a.id} a={a} onClick={() => setOpen(shown.indexOf(a))} onRemove={remove(a)} />
+            <Thumb key={a.id} a={a} onClick={() => setOpen(shown.indexOf(a))} onRemove={remove(a)} fixed={fixed} />
           ))}
         </div>
       )}
@@ -46,7 +47,7 @@ export function Files({ list, onRemove }: { list: Attachment[]; onRemove?: (a: A
   )
 }
 
-function FileChip({ a, onClick, onRemove }: { a: Attachment; onClick: () => void; onRemove?: () => void }) {
+function FileChip({ a, onClick, onRemove, fixed }: { a: Attachment; onClick: () => void; onRemove?: () => void; fixed: boolean }) {
   const { t, lang } = useFilesText()
   const shows = kindOf(a) !== null
   const Mark = shows ? FileText : Download
@@ -57,16 +58,16 @@ function FileChip({ a, onClick, onRemove }: { a: Attachment; onClick: () => void
       <span className="text-ink-2">{size(a.size, lang)}</span>
     </button>
   )
-  return onRemove ? <span className="inline-flex items-center gap-0.5">{chip}<Remove a={a} onClick={onRemove} className="text-ink-2 hover:text-ink" /></span> : chip
+  return onRemove ? <span className="inline-flex items-center gap-0.5">{chip}<Remove a={a} onClick={onRemove} fixed={fixed} className="text-ink-2 hover:text-ink" /></span> : chip
 }
 
-function Remove({ a, onClick, className }: { a: Attachment; onClick: () => void; className: string }) {
+function Remove({ a, onClick, fixed, className }: { a: Attachment; onClick: () => void; fixed: boolean; className: string }) {
   const { t } = useFilesText()
-  return <button type="button" className={className} aria-label={t('remove', { name: visible(a.name) })} onClick={onClick}><X aria-hidden className="size-3" /></button>
+  return <button type="button" className={cn(className, fixed && 'invisible')} disabled={fixed} aria-label={t('remove', { name: visible(a.name) })} onClick={onClick}><X aria-hidden className="size-3" /></button>
 }
 
 /** A picture, small. */
-function Thumb({ a, onClick, onRemove }: { a: Attachment; onClick: () => void; onRemove?: () => void }) {
+function Thumb({ a, onClick, onRemove, fixed }: { a: Attachment; onClick: () => void; onRemove?: () => void; fixed: boolean }) {
   const { t } = useFilesText()
   return (
     <Picture
@@ -78,7 +79,7 @@ function Thumb({ a, onClick, onRemove }: { a: Attachment; onClick: () => void; o
           <button type="button" className="ctx text-del" onClick={retry} data-file={a.id} data-failed="">
             {t('failed', { name: visible(a.name) })}
           </button>
-          {onRemove && <Remove a={a} onClick={onRemove} className="text-ink-2 hover:text-ink" />}
+          {onRemove && <Remove a={a} onClick={onRemove} fixed={fixed} className="text-ink-2 hover:text-ink" />}
         </span>
       )}
     >
@@ -87,7 +88,7 @@ function Thumb({ a, onClick, onRemove }: { a: Attachment; onClick: () => void; o
           <button type="button" aria-label={t('open', { name: visible(a.name) })} onClick={onClick} data-file={a.id}>
             {img}
           </button>
-          {onRemove && <Remove a={a} onClick={onRemove} className="x" />}
+          {onRemove && <Remove a={a} onClick={onRemove} fixed={fixed} className="x" />}
         </span>
       )}
     </Picture>

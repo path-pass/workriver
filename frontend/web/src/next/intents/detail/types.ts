@@ -60,8 +60,9 @@ export interface Finding {
 /** Something added later to what a task asks, or to a finding: by whom, when, what. */
 export interface Note {
   id: string;
-  /** The name its author is shown by. */
+  /** The name its author is shown by, and whether that is the user. */
   by: string;
+  you?: boolean;
   at: string;
   text: string;
   files?: Attachment[];
@@ -99,7 +100,13 @@ export interface Unit {
   /** Why its open findings wait for the user, if they do: said so for the intent, or no teamlead runs. */
   yours?: 'said' | 'noLead';
   read: boolean;
+  /** Why the shown task takes no addition, or is not dropped, if so (W39, W38). */
+  late: { add?: Late; drop?: Late };
+  abandoned?: true;
 }
+
+/** Done or dropped, the intent over, or its team not at work. */
+export type Late = 'done' | 'dropped' | 'intent' | 'team';
 
 /** One piece of work handed to one agent (implement, review) or to the user (gate). */
 export interface Task {
@@ -118,6 +125,8 @@ export interface Task {
   after: string[];
   /** Who made it and when; when it was started and first delivered. */
   times?: { by?: string; you: boolean; made: string; started?: string; delivered?: string };
+  /** Who said it is no longer needed, when, and why. */
+  dropped?: { by: string; you: boolean; at: string; why: string };
   /** Done without seeing other work (notes, evidence, other findings): an independent view. */
   blind?: boolean;
   /** Its agent: the harness and the model it said. */

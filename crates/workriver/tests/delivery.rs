@@ -633,7 +633,7 @@ fn a_notice_of_what_did_not_get_through_says_what_it_was_and_how_it_ended_to_the
             .read(|v| {
                 let scope = workriver::access::chat::scope(&caller.principal(v)?)?;
                 let page = k.w.n.chat.read(v, &scope, place.clone(), None, 50).unwrap();
-                workriver::views::messages(k.w.n.b, v, k.w.n.others, caller, page.messages)
+                workriver::views::messages(k.w.n.b, v, caller, page.messages)
             })
             .unwrap()
             .items

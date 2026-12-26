@@ -48,9 +48,13 @@ fn team_plan() {
     assert_eq!(row["blind"],r);
     assert_eq!(row["model"],"chosen");
     assert_eq!(task_row(&s,&user,&r)["agent"],a);
-    let drop_task = ["task","drop",&t];
+    // As the present command says it; not twice.
+    run(&mut agent(s.port,&fx.teamlead,&["task","drop",&t,"--reason","a","--text","b"]),2);
+    let drop_task = ["task","drop",&t,"--reason","superseded by the other one"];
     assert_eq!(lead(&drop_task),format!("task {t} dropped\n"));
     assert_eq!(task_row(&s,&user,&t)["state"],"dropped");
+    let shown = lead(&["task","show",&t]);
+    assert!(shown.contains("\nNo longer needed: dropped by ") && shown.contains("superseded by the other one"),"{shown}");
     let close = ["line","close",&l,"--text","ready"];
     let handoff = made(&lead(&close),&format!("line {l} closed; handoff "));
     assert!(lead(&show).contains(&handoff));

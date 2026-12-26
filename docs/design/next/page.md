@@ -546,7 +546,7 @@ the present page's panel: the same order, words and marks, on what the new recor
 
 - **Its place.** 55 % of the height under the line key until its upper edge is dragged (or
   moved by the arrow keys), then the height this browser remembers, for every task and
-  intent; never under 200 px, and the graph keeps 120 px. The graph is not made anew when the
+  intent; never under 236 px, and the graph keeps 120 px. The graph is not made anew when the
   panel comes or goes, and scrolls so that the picked node is whole in view in what is left
   of it. In one column (13) the panel is in the graph's place, with "← flow".
 - **Its look** is the present panel's: a rounded frame in from the column's edges, the head,
@@ -643,6 +643,25 @@ the present page's panel: the same order, words and marks, on what the new recor
   addition that comes while the panel is open, to the task or to a finding that caused it, waits
   behind "1 new addition", in a place that was there: nothing below it moves (10). With several causes it waits so
   at any width, and in an unfolded finding too, with a decision made meanwhile (task-panel.md 2.11). A delivery note that comes does move the checks under it.
+- **The user's acts on it** (W38, W39) are at its foot while it is not done: "Add to what it asks…" and "No longer needed…".
+  A task dropped says who, when and why between the head and the input; one dropped while its panel is open says it in the
+  foot, which stays, in one line of text: nothing moves. Each is offered while its rule takes it, by the task's state, the
+  intent's and its team's (an addition to a finding always; in an abandoned intent no gate is answered). What the user
+  writes, its sending and what came of that are the page's, by task or finding: while it is sent nothing of it
+  changes, a panel closed and opened again shows it as it stands, and a success clears what it sent.
+  When the task or its intent ends elsewhere, what is being written stays in its place: the field with its focus and its files,
+  read-only, with why it cannot be sent, "Copy the text" and "Discard"; a drop not sent yet is taken back into it.
+  Nothing of its row changes its place: a control that is over leaves its room, also the closed "Add to what it asks…" beside
+  a reason being written, and a reason has a line under it from the start for what comes to be said of it. A gate's answer
+  is kept the same way when its intent is abandoned: its note read-only, no result, file or sending. What is
+  still in its three seconds is the page's, not its form's: once any read of the page shows that its task, the intent or
+  the team has ended, it is taken back, with its panel open or closed; one on its way is left alone. Only an
+  end does it (a gate answered or dropped; a task done or dropped; the intent done or abandoned; the team finished,
+  for a drop also stopped), never a state that can come before: the list may still say "todo" of a gate that already waits.
+- **In a low panel** what scrolls gives way: its facts, then a drop's words and the input and output, each to a least that
+  is still there, and last the foot, which scrolls. Lower than all of these together, the panel scrolls: no control is out of reach.
+  What stands over the graph (a goal unfolded, a team's end) can leave less than the panel's and the graph's least height, also in
+  one column: then the whole column scrolls.
 - **What it reads**: `GET /api/tasks/{id}`, again on a `work` or an `inputs` notice. Ids in its
   texts are drawn by that read's names; a blind reviewer's read has none, and no cause, so
   they stay as written (3.4). A task the reader may not read, or of another intent, says "not
@@ -1553,6 +1572,7 @@ through is read when it is seen, as any message to the user (7.1); "mark read" i
 | A task made (a thread's root) | "i14#12 implement: <title>", "assigned to worker-3" or "not assigned", and "see it", which opens its panel, where the facts are (5.1a) |
 | A task's delivery | "i14#12 delivered by worker-3 · see the result", which opens its panel; the thread it is pressed in, when it is the task's, stays as it is. One with checks says how many of them passed and failed, as the delivery counted them (data.md, `task.counted`), and so are its findings. A review's says the commit and its findings' count, by level, too |
 | A finding | "P2-1 · accepted · see the finding", which opens it in its review's panel; its text and the decision's note are there |
+| An addition to what a task asks; a task dropped | `i14#5 · something was added to what it asks`, `i14#5 · no longer needed`, each with "see it", which opens its panel, where the words are |
 | An addition to a finding | "An addition to P2-1 · see the finding", in the same way |
 | A line's handoff, the team's handoff | The handoff text, its beginning, "show all". It is to the manager, so folded; its text is in the flow too (5.1) |
 | A merge request, its result | One line with a link to the project's merges (section 6.1) |
@@ -1846,6 +1866,8 @@ all the same and refused in place.
 | W25 | Take back | On the user's own message while it is `waiting` (decision 111); nothing else can be taken back | — | "take-back asked", then "taken back" or "came too late" |
 | W26 | Answer a gate | Its panel | problem: a note; "Undo" for three seconds | **Section 9's words** (a receipt) |
 | W36 | Decide a finding, or change its decision | The review's panel, in the unfolded finding | to revise: a note; "Undo" for three seconds | In place: "Not sent yet", "Sending", "Recorded"; a refusal over the form, the note kept |
+| W38 | Drop a task: "No longer needed…" | Its panel's foot, while it is not done | why; "Undo" for three seconds | In place: "Not sent yet", "Sending", "Recorded"; a refusal over the reason kept |
+| W39 | Add to what a task asks, or to a finding, with files | The task's panel's foot, while it is not done; the unfolded finding, whatever was decided of it | — | In place: drawn with the others once read; a refusal, the text and files kept |
 | W37 | Have findings that were put off done together, or drop them | The project's to-dos, their last group (6.1) | to drop: a reason | In place: the rows; "Sent to …'s teamlead as one message", or that they were scheduled already and nothing was sent |
 | W27 | Answer an approval, a question, a denied card | Its card (not its row in needs you, 7.2) | — | **Section 9's words** |
 | W28 | Stop a turn | The agent's line (middle, agents) | — | **Section 9's words** (a delivery) |
@@ -2322,7 +2344,7 @@ the read's one view. The parts of every response that has an addition:
 | `projects/{id}/repositories` | R2a | — (a teamlead and a worker have R2a and not R2: with the project as the only base they could not read what is theirs) |
 | `intents/{id}` | R4 | The team: R5. The lines: R6. Their merge requests and results: R9. The counts of tasks by state: R7 |
 | `intents/{id}/tasks`, `tasks/{id}` | R7; **for a blind worker R8**: its one task, and every other object named there as its id only: no names, no cause | A gate's answers with their words (section 9): R24 (the user) |
-| `chat`, `messages/{id}`, `messages?ids=` | R14: the messages the scope reads, **what the message itself holds** (author, recipient, text, and for a card which kind of record it shows and that record's id), their attachments' rows (R16 is the message's own right), the reply counts | **The record a card shows is never the message's: it is a part by the record's own row, object by object.** An approval's row, options and answers: R10 (its whole request: R11, its own route). A gate's task: R7, and its answers: R24. A caller without the row gets the card's kind and id and no more: a worker reads its intent's threads (chat.md 5), and another worker's approval is posted there. Each message's delivery (the word, the reason, its place and wait, the time in progress, the agent's facts beside it, the take-back request): R24 (the user). The names map: each entry by the row of what it names (R4, R7, R12), and "not here" for what the caller may not read; a blind worker gets the ids as written and no entry (R8) |
+| `chat`, `messages/{id}`, `messages?ids=` | R14: the messages the scope reads, **what the message itself holds** (author, recipient, text, and for a card which kind of record it shows and that record's id), their attachments' rows (R16 is the message's own right), the reply counts | **The record a card shows is never the message's: it is a part by the record's own row, object by object.** It carries what the card draws and no more (`TaskCard`, `FindingCard`, `TodoCard`: none of its texts, notes or answers, which are its own read's). **A list carries each record once, in tables by id beside the messages (`records`: tasks, findings, to-dos, approvals), and a message's card names it by kind and id**: a long title is sent once, not with each of its notices, and while the answer is made a record is read once and held once, also a review that only its findings' cards need (it is then no part of the answer). The same in `needs`, `unread` and one message. The page gives each message its record as the answer comes in (`api/messages.ts`): nothing after that knows of the tables. An approval's row, options and answers: R10 (its whole request: R11, its own route). A gate's task: R7 (its answers, R24, are in the task's own read). A caller without the row gets the card's kind and id and no more: a worker reads its intent's threads (chat.md 5), and another worker's approval is posted there. Each message's delivery (the word, the reason, its place and wait, the time in progress, the agent's facts beside it, the take-back request): R24 (the user). The names map: each entry by the row of what it names (R4, R7, R12), and "not here" for what the caller may not read; a blind worker gets the ids as written and no entry (R8) |
 | `approvals/{id}` | R10 (the row and its answers' deliveries) | — (the whole request is its own route, R11) |
 | `agents`, `agents/{id}` | R12: the row, and section 5.3's situation as far as the row and its machine's observations give it; **never what its last close found** | The user's stops and closes, what waits, that it is held at an unconfirmed message and how many wait behind it: R24 as widened (the user). What its last close found (the processes it ended, left alive or could not tell) and the leftovers' count: R19 (the user; a teamlead for an agent of its intent) |
 | `agents/{id}/processes`, `machines/{id}/processes` | R19 | The sweeps that are not final, with their words (section 9): R24 (the user). Output files' sizes: R13, per agent. What the read could not read, line by line: the user; anyone else, only that the list is not complete |

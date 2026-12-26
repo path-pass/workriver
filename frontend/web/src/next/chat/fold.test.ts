@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Message } from '../api/wire'
+import type { Message } from '../api/messages'
 import { betweenAgents, fold, isFold, type Folding } from './fold'
 import type { Page } from './list'
 

@@ -273,7 +273,7 @@ other right is made, and no route: `GET /api/attachments/{id}` as it is.
 |---|---|
 | `task deliver TASK TEXT … [--attach PATH]…` | The delivery's. A finding's are named in its own entry (2.9) |
 | `task evidence TASK … [--attach PATH]…` | |
-| `task note TASK TEXT [--attach PATH]…`, `finding note` (2.9) | |
+| `task note TASK [TEXT] [--attach PATH]…`, `finding note` (2.9): a text, files or both, as the present command | |
 
 - **Writing.** T9 and T10, with `attachment.add` on the record written (T20 gains the owners);
   a blind reviewer too, on its own. The bytes first, then the record and its rows in one unit, as
@@ -370,7 +370,7 @@ out by mistake. An entry that lacks one is refused with its place in the list an
 nothing is delivered. A command line of an earlier build sends findings without the fields and is
 refused the same: a machine has to be updated with the service, said in the refusal.
 
-**Additions**: `note.finding_id?`; `finding note FINDING TEXT [--attach PATH]…`. As now, by the agent
+**Additions**: `note.finding_id?`; `finding note FINDING [TEXT] [--attach PATH]…`. As now, by the agent
 that reported it, the teamlead of its intent, or **the user** (from the page), at any time after the
 delivery, also when it is decided; a blind reviewer to its own. As now, whoever has open work for the
 finding is told, and the teamlead, never the one who wrote it.
@@ -396,7 +396,7 @@ once the task is started, or once the gate waits, and names `task note`.
 ### 2.10 A dropped task: who, when, why
 
 **USER**: wanted, and a drop needs its reason. The state is the row's, as today; who, when and why are
-its columns `dropped_by`, `dropped_at`, `dropped_why` (2.12). `task drop TASK TEXT`: without a text, refused.
+its columns `dropped_by`, `dropped_at`, `dropped_why` (2.12). `task drop TASK --reason WHY`, as the present command, or TEXT in its place: without why, refused.
 
 As the present panel: between the head and the Input, "lead-14 marked it no longer needed, time",
 then the reason. The user's own reads "You marked it no longer needed".
@@ -411,6 +411,13 @@ field for the reason and two buttons.
   then the reason, which is the user's text (as a gate's answer is). As now, the task's agent is told
   the same when it is at work on it; it is not stopped.
 - What waited on the task is as with the teamlead's drop: a gate waits and says so (X17).
+
+**As built (step 10)**: a panel that is open when its task is dropped says who, when and why in its foot, in one line of text, so
+that nothing in it moves; opened after that, between the head and the Input. A finding the task answers stays `scheduled`, as on `main`. The
+same drop of the user's again, after an answer that was lost, writes nothing more. The user's addition to a task (2.9) is told to the
+teamlead as well as to its agent at work. A blind worker reads the additions to its own task, which are part of what it
+asks. **The user adds no task from the page**: the present page has no such control (`main` has the command alone), so none was built. The panel's least height is 36 px more, the foot's. The commits of a
+task (2.14) and the line (2.16) are later steps'.
 
 ### 2.11 The decision on a finding
 

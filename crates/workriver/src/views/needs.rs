@@ -219,7 +219,7 @@ pub fn fall_due(b: &Sqlite, view: &View<'_>) -> Result<Vec<SystemTime>, Fault> {
 }
 
 /// `needs` (page.md 7.2, 14.1): the user's.
-pub fn needs(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite>, limit: u32) -> Result<Needs, Error> {
+pub fn needs(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite>, limit: u32) -> Result<Needs, Error> {
     let scope = the_user(view, c)?;
     let projects = projects::open_projects(b, view, c)?;
     let open = projects.iter().map(|p| p.id.clone()).collect();
@@ -245,7 +245,7 @@ pub fn needs(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, cha
     let halted = halted::halted(b, view, &open, &approvals.iter().map(|a| a.request.agent.clone()).collect(), now)?;
     let findings = to_decide(b, view, &open, &halted.undecided)?;
     let unread = chat.unread_messages(view, &scope, Within::Projects(open), None, limit)?;
-    let messages = super::messages(b, view, others, c, unread.messages)?;
+    let messages = super::messages(b, view, c, unread.messages)?;
     Ok(Needs { project_titles, gates, approvals, halted, findings, messages, next: unread.next, sign_in: sign_ins(b, view)?, cut_off: cut_off(b, view, now)? })
 }
 

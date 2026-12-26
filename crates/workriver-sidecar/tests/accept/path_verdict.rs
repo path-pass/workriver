@@ -485,6 +485,17 @@ pub fn check_request(card: &Value, request: &Value, expected: &str) -> Result<()
     )
 }
 
+/// The messages of one answer of the service, each approval's card with the approval itself, which
+/// the answer carries once beside them, by the id the card names.
+pub fn messages_of(page: &mut Value) -> Option<Vec<Value>> {
+    let Value::Array(mut messages) = page.get_mut("messages")?.take() else { return None };
+    for m in messages.iter_mut().filter(|m| m["record"]["kind"] == "approval") {
+        let approval = m["record"]["id"].as_str().map(|id| page["records"]["approvals"][id].clone());
+        m["record"]["approval"] = approval.unwrap_or_default();
+    }
+    Some(messages)
+}
+
 pub fn approval_receipts(messages: &[Value], receipts: &std::collections::HashMap<String, String>) -> Result<(), String> {
     let mut owed = receipts.clone();
     for m in messages.iter().filter(|m| m["record"]["kind"] == "approval") {

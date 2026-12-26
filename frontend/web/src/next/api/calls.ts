@@ -2,9 +2,11 @@
 // services.md 4.3). One POST per act of the user, naming the exact target.
 import { Broken, http, notRead, together, type Receipt } from './client'
 import { withQuery } from './pages'
+import { shown, shownOne, shownPage, type ChatPage, type Message, type Needs } from './messages'
+import type * as Sent from './wire'
 import type {
-  Agent, AgentNow, HarnessAnswer, HarnessRequest, Machine, SignIn, AgentOne, AnswerIn, ApprovalAnswered, ChatPage, CloseIn, DelegateIn, InputOne, Intent, IntentLine, IntentEditIn, IntentIn, IntentNoteIn, IntentNow, IntentOne,
-  IntentRankIn, Items, LineDiff, Listed, Load, MachineIn, MachineNow, MachineProcesses, Machines, Message, MessageItems, MessageOne, MessagePage, ModelIn, Needs, OutputPage, OutputRow,
+  Agent, AgentNow, HarnessAnswer, HarnessRequest, Machine, SignIn, AgentOne, AnswerIn, ApprovalAnswered, CloseIn, DelegateIn, InputOne, Intent, IntentLine, IntentEditIn, IntentIn, IntentNoteIn, IntentNow, IntentOne,
+  IntentRankIn, Items, LineDiff, Listed, Load, MachineIn, MachineNow, MachineProcesses, Machines, ModelIn, OutputPage, OutputRow,
   DropIn, PutOffs, TogetherIn, TogetherOut, Processes, ProjectEditIn, ProjectIn, ProjectList, ProjectMerge, ProjectNow, ProjectOne, RepositoryEditIn, RepositoryIn, RepositoryNow, RequestWhole, Resolution, Session, Sidebar, StopIn,
   Sweep, SweepIn, SweepNow, TaskOne, TaskRow, TodoEditIn, TodoIn, TodoNow, TodoRankIn, Todos, WaitingItem, WholeFile,
 } from './wire'
@@ -60,14 +62,14 @@ export const names = (project: string, typed: string[]) =>
   http().get<Items<Resolution>>(withQuery('/api/names', { project, names: typed.join(',') })).then(r => r.items)
 
 /** One message whole (R14): a long message's rest, read when asked. */
-export const message = (id: string) => http().get<MessageOne>(`/api/messages/${enc(id)}`)
+export const message = (id: string) => http().get<Sent.MessageOne>(`/api/messages/${enc(id)}`).then(shownOne)
 
 /** A file's bytes (R16), read with the session's header: never the route opened as a link. */
 export const attachment = (id: string) => http().bytes(`/api/attachments/${enc(id)}`)
 
 /** The user's unread messages of one conversation (R15 which, R14 each), a page from `after`. */
 export const unread = (c: Conversation, after?: string) =>
-  http().get<MessagePage>(withQuery('/api/unread', { place: `${c.channel}:${c.id}`, root: c.root, after }))
+  http().get<Sent.MessagePage>(withQuery('/api/unread', { place: `${c.channel}:${c.id}`, root: c.root, after })).then(shownPage)
 
 export const agent = (id: string) => http().get<AgentOne>(`/api/agents/${enc(id)}`).then(r => r.agent)
 
@@ -135,7 +137,9 @@ export type Way = { before?: string; around?: string; after?: string }
 
 /** One page of a conversation (R14), 50 messages unless `limit` says otherwise. */
 export const chat = (c: Conversation, way: Way = {}, limit?: number) =>
-  http().get<ChatPage>(withQuery('/api/chat', { place: `${c.channel}:${c.id}`, root: c.root, ...way, limit: limit?.toString() }))
+  http()
+    .get<Sent.ChatPage>(withQuery('/api/chat', { place: `${c.channel}:${c.id}`, root: c.root, ...way, limit: limit?.toString() }))
+    .then(({ messages, records, ...rest }): ChatPage => ({ ...rest, messages: shown(messages, records) }))
 
 /** The most messages one read of their beginnings names (R14: `GET /api/messages`). */
 export const BEGINNINGS_AT_MOST = 200
@@ -146,8 +150,8 @@ export const beginnings = async (ids: string[]): Promise<Message[]> => {
   for (let i = 0; i < ids.length; i += BEGINNINGS_AT_MOST)
     reads.push(
       http()
-        .get<MessageItems>(withQuery('/api/messages', { ids: ids.slice(i, i + BEGINNINGS_AT_MOST).join(',') }))
-        .then(r => r.items),
+        .get<Sent.MessageItems>(withQuery('/api/messages', { ids: ids.slice(i, i + BEGINNINGS_AT_MOST).join(',') }))
+        .then(r => shown(r.items, r.records)),
     )
   return (await together(reads)).flat()
 }
@@ -226,7 +230,7 @@ export const sweepState = (id: string): Promise<Sweep> =>
       return r.input.sweep
     })
 /** W25: the user's own waiting message taken back; the message as the user reads it now. */
-export const takeBack = (message: string): Promise<Receipt<MessageOne>> => http().post(`/api/messages/${enc(message)}/take-back`)
+export const takeBack = (message: string) => http().post<Receipt<Sent.MessageOne>>(`/api/messages/${enc(message)}/take-back`).then(r => shownOne(r))
 
 /** Ends this session at the daemon and in this browser, then goes to the sign-in path. */
 export const signOut = () => http().signOut()
@@ -234,10 +238,10 @@ export const signOut = () => http().signOut()
 // --- "needs you" and a request: R1's needs, R15's unread list, R11; W27 ---
 
 /** What waits for the user (page.md 7.2): gates, approvals and sign-ins whole, the unread messages' first page. */
-export const needs = () => http().get<Needs>('/api/needs')
+export const needs = () => http().get<Sent.Needs>('/api/needs').then(({ messages, ...rest }): Needs => ({ ...rest, messages: shownPage(messages) }))
 
 /** The user's unread messages over every open place (R15 which, R14 each), a page from `after`. */
-export const unreadAll = (after?: string) => http().get<MessagePage>(withQuery('/api/unread', { after }))
+export const unreadAll = (after?: string) => http().get<Sent.MessagePage>(withQuery('/api/unread', { after })).then(shownPage)
 
 /** A request whole, as its agent's file holds it; a file request's change (R11, R13). */
 export const approvalRequest = (id: string) => http().get<RequestWhole>(`/api/approvals/${enc(id)}/request`)

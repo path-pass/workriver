@@ -3,7 +3,7 @@
 // A message is between agents when its recipient is an agent and its author is not the user
 // (chat.md 3.4, `Message::between_agents`): what the user wrote, what is to the user and what is
 // to nobody is always drawn.
-import type { Message } from '../api/wire'
+import type { Message } from '../api/messages'
 import type { Page } from './list'
 
 export function betweenAgents(m: Message): boolean {

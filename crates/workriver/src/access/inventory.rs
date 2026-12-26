@@ -61,6 +61,7 @@ pub enum Action {
     TaskStart,
     TaskDeliver,
     TaskAnnotate,
+    TaskNote,
     FindingDecide,
     /// Findings put off: done together, or dropped.
     FindingPutOff,
@@ -153,6 +154,7 @@ impl Action {
             TaskStart => "task.start",
             TaskDeliver => "task.deliver",
             TaskAnnotate => "task.annotate",
+            TaskNote => "task.note",
             FindingDecide => "finding.decide",
             FindingPutOff => "finding.put_off",
             MergeRequest => "merge.request",
@@ -546,6 +548,8 @@ static INVENTORY: &[Row] = &[
     row("W34", UserAndManagers, &[A::HarnessCheck], USER),
     row("W36", UserAndManagers, &[A::FindingDecide], USER),
     row("W37", UserAndManagers, &[A::FindingPutOff], USER),
+    row("W38", UserAndManagers, &[A::TaskDrop], USER),
+    row("W39", UserAndManagers, &[A::TaskNote], USER),
     // Section 5: writes on a team's machine (that machine's stream).
     row("T1", TeamMachine, &[A::TeamFinish], TEAMLEAD),
     pair("T2", TeamMachine, &[A::LineWrite], TEAMLEAD, S::OwnProject),
@@ -557,7 +561,7 @@ static INVENTORY: &[Row] = &[
     row("T7", TeamMachine, &[A::TaskDrop], TEAMLEAD),
     row("T8", TeamMachine, &[A::TaskStart], &[(Worker, &[S::OwnTask]), (BlindWorker, &[S::BlindTask]), (Teamlead, &[S::OwnOrUnassignedTask])]),
     row("T9", TeamMachine, &[A::TaskDeliver], &[(Worker, &[S::OwnTask]), (BlindWorker, &[S::BlindTask]), (Teamlead, &[S::OwnTask])]),
-    row("T10", TeamMachine, &[A::TaskAnnotate], &[(Worker, &[S::OwnTask]), (BlindWorker, &[S::BlindTask]), (Teamlead, INTENT)]),
+    row("T10", TeamMachine, &[A::TaskAnnotate, A::TaskNote], &[(Worker, &[S::OwnTask]), (BlindWorker, &[S::BlindTask]), (Teamlead, INTENT)]),
     row("T11", TeamMachine, &[A::FindingDecide], TEAMLEAD),
     row("T12", TeamMachine, &[A::MergeRequest], TEAMLEAD),
     row("T13", TeamMachine, &[A::MergeWithdraw], TEAMLEAD),

@@ -194,7 +194,7 @@ export type Channel = { "kind": "project", id: string, } | { "kind": "intent", i
  * A conversation's page (R14): its messages, where it was read up to forward, the positions
  * of more each way while more remains, and the names its texts use.
  */
-export type ChatPage = { messages: Array<Message>, upto: string, older?: string, newer?: string, names?: Names, };
+export type ChatPage = { messages: Array<Message>, records: Records, upto: string, older?: string, newer?: string, names?: Names, };
 
 /**
  * An option a request offers.
@@ -285,6 +285,12 @@ export type DeliveryState = "waiting" | "begun" | "effect" | "not_done" | "unkno
 export type Disk = { path: string, free: number, total: number, };
 
 export type DropIn = { findings: Array<string>, reason: string, };
+
+export type Dropped = { 
+/**
+ * `user` or an agent's id.
+ */
+by: string, at: string, why: string, };
 
 /**
  * A design or research delivered before a task (task-panel.md 2.15).
@@ -392,6 +398,15 @@ files?: Array<Attachment>,
  * What was added to it, oldest first, in the task's own read; absent when nothing was.
  */
 notes?: Array<Note>, };
+
+/**
+ * What a card draws of its finding.
+ */
+export type FindingCard = { id: FindingId, task: TaskId, 
+/**
+ * Its level and its place within it, `P2-1`.
+ */
+name: string, state: FindingState, };
 
 /**
  * The findings of the line's reviews and tests, by what was decided of them.
@@ -740,7 +755,7 @@ export type MergedIn = { sha: string, how: string, };
 
 /**
  * A message as `chat`, `messages/{id}` and `messages?ids=` answer it (rule 1): what it holds
- * (R14), its files, the record it shows (`record`), and its delivery's words when the caller
+ * (R14), its files, which record it shows (`record`), and its delivery's words when the caller
  * may read them.
  */
 export type Message = { id: string, project: string, place: Place, author: Author, kind: MessageKind, text: string, long: boolean, record: Record | null, 
@@ -756,19 +771,19 @@ replies: number | null, replies_shown: number | null, draft: string | null, atta
 /**
  * A list of messages with the names its texts use.
  */
-export type MessageItems = { items: Array<Message>, names?: Names, };
+export type MessageItems = { items: Array<Message>, records: Records, names?: Names, };
 
 export type MessageKind = "text" | "system";
 
 /**
  * One message whole (R14), and the names its text uses.
  */
-export type MessageOne = { message: Message, names?: Names, };
+export type MessageOne = { message: Message, records: Records, names?: Names, };
 
 /**
  * A page of messages with the names its texts use; `next` absent at the end.
  */
-export type MessagePage = { items: Array<Message>, next?: string, names?: Names, };
+export type MessagePage = { items: Array<Message>, records: Records, next?: string, names?: Names, };
 
 /**
  * What an agent runs: its harness, and the model if one was named.
@@ -795,7 +810,11 @@ export type Names = { [key in string]: Name };
  */
 export type Needs = { project_titles: { [key in string]: string }, gates: Array<GateNeed>, approvals: Array<ApprovalNeed>, stopped: Array<StoppedNeed>, leads: Array<LeadNeed>, findings: Array<FindingsNeed>, messages: MessagePage, sign_in: Array<MachineSignIn>, cut_off: Array<MachineCutOff>, };
 
-export type Note = { id: NoteId, intent: string, task: TaskId | null, by: string, text: string, 
+export type Note = { id: NoteId, intent: string, task: TaskId | null, 
+/**
+ * `user` or an agent's id.
+ */
+by: string, text: string, 
 /**
  * When it was added.
  */
@@ -979,10 +998,10 @@ kind: TaskKind, asked: Model | null, ran_model: string | null, };
 export type ReceiptCode = "no_target" | "intent_abandoned" | "already_answered" | "not_waiting";
 
 /**
- * A message's record (a card): its kind and id, and the record itself by its own row, each
- * present only when that row allows the caller.
+ * A message's record (a card): its kind and id. What the card draws of it is in the list's
+ * `Records`, under that id, and absent there when the record's own row refuses the caller.
  */
-export type Record = { kind: RecordKind, id: string, task?: TaskDetail, finding?: Finding, todo?: Todo, failed?: Failed, approval?: Approval, };
+export type Record = { kind: RecordKind, id: string, failed?: Failed, };
 
 /**
  * The kind of record a card shows (page.md 8), as the chat crate stores it and the wire
@@ -990,7 +1009,12 @@ export type Record = { kind: RecordKind, id: string, task?: TaskDetail, finding?
  * task, so the page draws the card without reading who sent it to whom; each carries the
  * task (R7).
  */
-export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "finding_noted" | "finding_decided" | "line" | "team" | "intent" | "todo" | "merge_request" | "merge_result" | "agent" | "approval" | "delivery_failed";
+export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "task_noted" | "task_dropped" | "finding_noted" | "finding_decided" | "line" | "team" | "intent" | "todo" | "merge_request" | "merge_result" | "agent" | "approval" | "delivery_failed";
+
+/**
+ * The records that the cards of a list show, by id: each once, however many messages name it.
+ */
+export type Records = { tasks: { [key in string]: TaskCard }, findings: { [key in string]: FindingCard }, todos: { [key in string]: TodoCard }, approvals: { [key in string]: Approval }, };
 
 /**
  * Every refusal's body: `{ refused }`.
@@ -1190,6 +1214,12 @@ export type SweepProgress = "accepted" | "confirmed";
 export type TakeBack = "offered" | "asked" | "too_late";
 
 /**
+ * What a card draws of its task, not
+ * what the task asks, its notes or anything else of its own read (`tasks/{id}`).
+ */
+export type TaskCard = { id: TaskId, intent: string, no: number, kind: TaskKind, subkind?: string, title: string, state: TaskState, agent: string | null, thread_root: string, reviewed_sha: string | null, counted?: Counted, result: GateResult | null, };
+
+/**
  * A task whole (R7; R8 for a blind worker: what `work` left of it is what is here): its row
  * and what it holds.
  */
@@ -1197,7 +1227,11 @@ export type TaskDetail = { text: string, thread_root: string,
 /**
  * Who made it, `user` or an agent's id; absent for a blind worker.
  */
-made_by?: string, made_at: string, started_at?: string, 
+made_by?: string, made_at: string, 
+/**
+ * Who dropped it, when, and why.
+ */
+dropped?: Dropped, started_at?: string, 
 /**
  * When it was first delivered.
  */
@@ -1249,6 +1283,12 @@ after: Array<TaskId>,
  * In an intent's list: an implement task delivered with no check run.
  */
 untested?: boolean, };
+
+export type TaskDropIn = { 
+/**
+ * Needed; a command line of an earlier build sends none, and is told so.
+ */
+reason: string, };
 
 export type TaskEditIn = { title?: string | null, text?: string | null, };
 
@@ -1326,7 +1366,11 @@ export type TeamNow = { team: Team | null, handoff?: string, };
 
 export type TeamState = "starting" | "working" | "finished" | "stopped" | "failed";
 
-export type TextIn = { text: string, };
+export type TextIn = { 
+/**
+ * None when its files are all of it.
+ */
+text: string, };
 
 /**
  * This machine, by its id and name.
@@ -1340,6 +1384,11 @@ export type ThreadMessage = { task: TaskId, message: BriefMessage, };
  * one's `updated_at` is when it was archived).
  */
 export type Todo = { id: TodoId, project: string, title: string, text: string, size: Size | null, rank: number, added_by: AddedBy, state: TodoState, intent: string | null, created_at: string, updated_at: string, };
+
+/**
+ * What a card draws of its to-do: the intent it was started as.
+ */
+export type TodoCard = { id: TodoId, intent: string | null, };
 
 export type TodoEditIn = { title?: string | null, text?: string | null, size?: string | null, };
 

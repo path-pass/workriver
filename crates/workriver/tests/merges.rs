@@ -301,7 +301,7 @@ fn an_accepted_finding_is_handled_when_any_of_its_fixes_is_delivered() {
         .unwrap();
     w.work().decide(&t.tl, &f[0], workriver::work::FindingState::Accepted, Some("right")).unwrap();
     let first = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone()], line: Some(line.clone()), ..new_task(Kind::Implement, "fix") }).unwrap();
-    w.work().drop_task(&t.tl, &first).unwrap();
+    w.work().drop_task(&t.tl, &first, "not needed").unwrap();
     let second = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone()], line: Some(line.clone()), ..new_task(Kind::Implement, "fix again") }).unwrap();
     let _ = w.work().start_task(&t.tl, &second).unwrap();
     let _ = w.work().deliver(&t.tl, &second, &note("fixed")).unwrap();

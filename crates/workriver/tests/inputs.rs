@@ -206,7 +206,7 @@ fn the_requests_that_need_the_user_cost_the_same_whatever_the_agents_history() {
                 let open = workriver::views::needs::open(w.n.b, v, &w.user)?;
                 let mut counts = None;
                 let n = steps(v, || counts = Some(workriver::views::needs::counts(w.n.b, v, w.n.chat, &w.user, &open).map(|k| (k.of_project(&w.project), k.of_intent(&c.t.intent)))));
-                let needs = workriver::views::needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)?;
+                let needs = workriver::views::needs::needs(w.n.b, v, w.n.chat, &w.user, 50)?;
                 let listed: Vec<String> = needs.approvals.iter().map(|p| p.request.id.to_string()).collect();
                 assert!(needs.next.is_none(), "the fixture's unread list fits on one page");
                 let messages = &needs.messages.items;
@@ -260,7 +260,7 @@ fn needs_you_reads_its_rows_together_however_many() {
         w.n.raw().execute("UPDATE agent SET state = 'stopped', state_since = '2026-01-01T00:00:00.000000Z' WHERE id = ?1", [gone.id.as_str()]).unwrap();
         let id = w.n.ask_offer(&x.id, x.generation, 1, Offer::Options(vec![Choice { id: "accept".into(), label: None }]));
         answer(&w, &w.user, &id, Answer::Option("accept".into())).unwrap();
-        let unread = w.n.b.read(|v| workriver::views::needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)).unwrap().messages.items;
+        let unread = w.n.b.read(|v| workriver::views::needs::needs(w.n.b, v, w.n.chat, &w.user, 50)).unwrap().messages.items;
         for m in unread {
             w.n.b
                 .write(|u| {
@@ -274,7 +274,7 @@ fn needs_you_reads_its_rows_together_however_many() {
         w.n.b
             .read(|v| {
                 let mut got = None;
-                let all = statements(v, || got = Some(workriver::views::needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)));
+                let all = statements(v, || got = Some(workriver::views::needs::needs(w.n.b, v, w.n.chat, &w.user, 50)));
                 let needs = got.unwrap()?;
                 let scope = workriver::access::chat::scope(&w.user.principal(v)?)?;
                 let open = workriver::views::needs::open(w.n.b, v, &w.user)?;
@@ -376,19 +376,18 @@ fn a_card_shows_its_request_to_whom_r10_allows_and_to_another_worker_its_kind_an
                 let p = caller.principal(v)?;
                 let scope = workriver::access::chat::scope(&p)?;
                 let m = w.n.chat.full(v, &scope, card.clone()).map_err(|e| Error::Fault(workriver_unit::Fault::new(workriver_unit::FaultKind::Refused, e.to_string())))?;
-                workriver::views::messages(w.n.b, v, w.n.others, caller, vec![m])
+                workriver::views::messages(w.n.b, v, caller, vec![m])
             })
             .unwrap()
-            .items
-            .remove(0)
     };
     for (who, caller) in [("the user", &w.user), ("the worker that raised it", &c.xc), ("the teamlead", &c.t.tl)] {
-        let got = parts(caller);
-        assert_eq!(got.approval.map(|a| a.request.approval.id), Some(id.clone()), "{who}");
+        let mut got = parts(caller);
+        let got = got.records.approvals.remove(id.as_str()).flatten();
+        assert_eq!(got.map(|a| a.request.approval.id), Some(id.clone()), "{who}");
     }
     let other = parts(&c.yc);
-    assert_eq!(other.message.record.as_ref().map(|r| (r.kind.as_str(), r.id.as_str())), Some(("approval", id.as_str())), "the card's kind and id");
-    assert!(other.approval.is_none(), "another worker of the intent reads the card, not the request");
+    assert_eq!(other.items[0].message.record.as_ref().map(|r| (r.kind.as_str(), r.id.as_str())), Some(("approval", id.as_str())), "the card's kind and id");
+    assert!(matches!(other.records.approvals.get(id.as_str()), Some(None)), "another worker of the intent reads the card, not the request");
 }
 
 // ---- W26: a gate's answer ----------------------------------------------------------------
@@ -414,7 +413,7 @@ fn a_waiting_gate_counts_once_and_its_answer_clears_both_numbers() {
     let rows = || w.n.b.read(|v| {
         let open = needs::open(w.n.b, v, &w.user)?;
         let counts = needs::counts(w.n.b, v, w.n.chat, &w.user, &open)?;
-        let list = needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)?;
+        let list = needs::needs(w.n.b, v, w.n.chat, &w.user, 50)?;
         let gates = list.gates.into_iter().map(|g| g.task.id).collect::<Vec<_>>();
         Ok::<_, Error>((counts.of_project(&w.project), counts.of_intent(&t.intent), gates, list.messages.items.len()))
     }).unwrap();
@@ -444,7 +443,7 @@ fn a_review_whose_findings_are_the_users_to_decide_is_one_row_and_counted_once()
     let rows = || w.n.b.read(|v| {
         let open = needs::open(w.n.b, v, &w.user)?;
         let counts = needs::counts(w.n.b, v, w.n.chat, &w.user, &open)?;
-        let list = needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)?.findings;
+        let list = needs::needs(w.n.b, v, w.n.chat, &w.user, 50)?.findings;
         assert_eq!(counts.of_project(&w.project), counts.of_intent(&t.intent));
         Ok::<_, Error>((counts.of_intent(&t.intent), list.into_iter().map(|r| (r.task.id, r.open, r.suggested, r.finding)).collect::<Vec<_>>()))
     }).unwrap();
@@ -486,7 +485,7 @@ fn a_review_whose_findings_are_the_users_to_decide_is_one_row_and_counted_once()
             assert_eq!((rows().0, rows().1.len()), (1, 1), "{state} {whose:?}");
         }
     }
-    let halted = || w.n.b.read(|v| needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)).unwrap().halted;
+    let halted = || w.n.b.read(|v| needs::needs(w.n.b, v, w.n.chat, &w.user, 50)).unwrap().halted;
     assert_eq!(halted().leadless.len(), 0, "nothing to start again");
     // Its machine cut off, and back: a teamlead recorded as closed stays so, and they stay the
     // user's; of one that only cannot be seen, the machine's own row speaks.
@@ -539,7 +538,7 @@ fn a_teamlead_recorded_as_closed_leaves_its_findings_to_the_user_wherever_it_ran
                     let open = needs::open(w.n.b, v, &w.user)?;
                     let counts = needs::counts(w.n.b, v, w.n.chat, &w.user, &open)?;
                     assert_eq!(counts.of_project(&w.project), counts.of_intent(&t.intent));
-                    let list = needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)?;
+                    let list = needs::needs(w.n.b, v, w.n.chat, &w.user, 50)?;
                     Ok::<_, Error>((counts.of_intent(&t.intent), list.findings.len(), list.halted.leadless.len()))
                 }).unwrap();
                 let (asked, leadless) = (usize::from(asked[n]), usize::from(leadless[n]));
@@ -569,7 +568,7 @@ fn what_stands_still_with_nobody_at_it_needs_the_user() {
     let rows = || w.n.b.read(|v| {
         let open = needs::open(w.n.b, v, &w.user)?;
         let counts = needs::counts(w.n.b, v, w.n.chat, &w.user, &open)?;
-        let h = needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)?.halted;
+        let h = needs::needs(w.n.b, v, w.n.chat, &w.user, 50)?.halted;
         let line = sidebar(w.n.b, v, w.n.chat, w.n.others, &w.user, &w.project)?.intents.into_iter().find(|l| l.intent.id == t.intent).unwrap();
         assert_eq!(line.needs, counts.of_intent(&t.intent), "one number");
         Ok::<_, Error>((h.stopped.iter().map(|s| (s.task.id.clone(), s.gone)).collect::<Vec<_>>(), h.leadless.iter().map(|l| l.intent.id.clone()).collect::<Vec<_>>(), counts.of_project(&w.project), line.needs, line.shown))
@@ -593,7 +592,7 @@ fn what_stands_still_with_nobody_at_it_needs_the_user() {
     assert_eq!(rows(), (vec![(doing.clone(), true)], vec![t.intent.clone()], 2, 2, Shown::NeedsYou));
     // An intent that ended needs nobody.
     w.work().abandon(&w.user, &t.intent, None).unwrap();
-    let ended = w.n.b.read(|v| Ok::<_, Error>(needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)?.halted)).unwrap();
+    let ended = w.n.b.read(|v| Ok::<_, Error>(needs::needs(w.n.b, v, w.n.chat, &w.user, 50)?.halted)).unwrap();
     assert_eq!((ended.stopped.len(), ended.leadless.len()), (0, 0));
 }
 
@@ -621,7 +620,7 @@ fn a_lost_worker_that_waits_for_the_user_is_not_also_stopped() {
     w.n.raw().execute("UPDATE agent SET state = 'working' WHERE id = ?1", [t.lead.id.as_str()]).unwrap();
     let (list, counts) = w.n.b.read(|v| {
         let open = needs::open(w.n.b, v, &w.user)?;
-        Ok::<_, Error>((needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)?, needs::counts(w.n.b, v, w.n.chat, &w.user, &open)?))
+        Ok::<_, Error>((needs::needs(w.n.b, v, w.n.chat, &w.user, 50)?, needs::counts(w.n.b, v, w.n.chat, &w.user, &open)?))
     }).unwrap();
     assert_eq!(list.halted.stopped.iter().map(|s| (s.task.id.clone(), s.gone)).collect::<Vec<_>>(), [(its, true)]);
     assert_eq!(list.approvals.len(), 1);
@@ -713,7 +712,7 @@ fn w26_each_refusal_is_a_row_not_accepted_with_its_reason_and_nothing_else_chang
     assert_eq!(task_now(w, &todo).state, TaskState::Todo);
     refused(&todo, GateRefusal::NotWaiting);
     let dropped = waiting_gate(w, &c.t);
-    w.work().drop_task(&c.t.tl, &dropped).unwrap();
+    w.work().drop_task(&c.t.tl, &dropped, "not needed").unwrap();
     refused(&dropped, GateRefusal::NotWaiting);
     // Answered: the second answer of two; the first stays the gate's.
     let gate = waiting_gate(w, &c.t);
@@ -757,7 +756,7 @@ fn w26_a_gate_s_answer_is_written_whole_or_not_at_all() {
     assert_eq!((t.state, t.answer), (TaskState::Waiting, None));
 }
 
-/// R24: a gate's answers, on the task and on its card, are the user's alone.
+/// R24: a gate's answers, on the task, are the user's alone (its card carries them for nobody).
 #[test]
 fn r24_a_gate_s_answers_are_shown_to_the_user_alone() {
     let c = cast();
@@ -771,25 +770,6 @@ fn r24_a_gate_s_answers_are_shown_to_the_user_alone() {
         let p = parts(by);
         assert_eq!((p.detail.task.id.clone(), p.answers), (gate.clone(), None), "{who}: the task, without its answers");
     }
-    let card: String = w.n.raw().query_row("SELECT id FROM message WHERE record_kind = 'gate' AND record_id = ?1 AND text = 'A gate waits for you.'", [gate.as_str()], |r| r.get(0)).unwrap();
-    let card = workriver::ids::MessageId::parse(&card).unwrap();
-    let on_card = |by: &Calling| {
-        w.n.b
-            .read(|v| {
-                let p = by.principal(v)?;
-                let scope = workriver::access::chat::scope(&p)?;
-                let m = w.n.chat.full(v, &scope, card.clone()).map_err(|e| Error::Fault(workriver_unit::Fault::new(workriver_unit::FaultKind::Refused, e.to_string())))?;
-                workriver::views::messages(w.n.b, v, w.n.others, by, vec![m])
-            })
-            .unwrap()
-            .items
-            .remove(0)
-            .task
-            .expect("the card's task, by R7")
-            .answers
-    };
-    assert_eq!(on_card(&w.user).map(|a| a.len()), Some(2));
-    assert_eq!(on_card(&c.t.tl), None, "the teamlead reads the card and the task, not the answers");
 }
 
 // ---- the post (W22, W23, T18, T19) and the take-back (W25) --------------------------------
