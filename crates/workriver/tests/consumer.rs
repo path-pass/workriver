@@ -3413,21 +3413,21 @@ fn written(t: &T) -> Vec<String> {
 
 /// A launch can fail after its hello. Its notice stays and the next start gets its own (sidecar.md 9).
 #[test]
-fn restart_notice_begun_before_the_launch_fails() {
+fn restart_notice_waits_when_the_launch_fails_after_up() {
     let (t, x, g) = resuming();
     t.defer_up.set(true);
     t.run();
     let [notice]: [_; 1] = t.k.w.n.restarts(&x).try_into().expect("one restart notice");
     let id = prompt_id(&t, &thing(&notice.id));
-    // Let the sidecar begin the notice, but lose the connection before the daemon sees "up".
+    // The harness is up, but the sidecar ends before the daemon sees it: no message was begun.
     let child = {
         let mut cars = t.cars.borrow_mut();
         let car = cars.get_mut(&x).unwrap();
         car.r.harness(json!({"t":"up", "session":"s2"}));
         car.child.take().unwrap()
     };
-    assert_eq!(t.rig(&x, |r| r.kept(&id)), Some(("begun".into(), Some(g), Some(1))));
-    assert_eq!(written(&t), [id]);
+    assert_eq!(t.rig(&x, |r| r.kept(&id)), Some(("todo".into(), None, None)));
+    assert!(written(&t).is_empty());
     assert_eq!(t.agent(&x).state, AgentState::Starting);
     let why = "the sidecar exited before reporting up";
     t.tell(Event::ChildExited { agent: x.clone(), generation: g, child, error: Some(why.into()) });
@@ -3443,9 +3443,9 @@ fn restart_notice_begun_before_the_launch_fails() {
     let [old, new]: [_; 2] = t.k.w.n.restarts(&x).try_into().expect("two restart notices");
     assert_eq!(old, notice);
     let new = thing(&new.id);
-    assert_eq!(t.state(&thing(&old.id)).0, State::Unknown);
-    assert_eq!(t.state(&new).0, State::Begun);
-    assert_eq!(written(&t), [prompt_id(&t, &new)]);
+    assert_eq!(t.state(&thing(&old.id)).0, State::Begun);
+    assert_eq!(t.state(&new).0, State::Waiting);
+    assert_eq!(written(&t), [id]);
     t.no_failures();
 }
 
@@ -3588,6 +3588,7 @@ fn guide_after_upgrade() {
     launch.resume = Some("s1".into());
     launch.guide = Some(workriver_sidecar::launch::Guide { hash: "v2".into(), text: "new guide".into() });
     let mut r = Rig::launched(&path, launch, Default::default());
+    r.records = true;
     r.step(Input::Connected);
     r.frame(batch.clone());
     r.frame(p::FromDaemon::Events { after: 0 });
@@ -3733,7 +3734,15 @@ fn remove_one_harness_before_recovery_gives_no_path_to_the_next_start() {
     t.no_failures();
 }
 
-// ---- a hello of another protocol over the machine link (sidecar.md 3.2) ------------------
+// ---- a start recorded before its first message (sidecar.md 3.4, `recorded`) --------------
+
+/// The first `state` of `a`'s start, off the queue and not handled: its harness is up, and
+/// the row does not say so yet.
+fn first_state(t: &T, a: &AgentId) -> Event {
+    let e = t.run_to(|e| matches!(e, Event::Frame { conn, frame: ToDaemon::State { session: Some(_), .. } } if t.owners.borrow().get(conn) == Some(a)));
+    assert_eq!(t.agent(a).state, AgentState::Starting);
+    e
+}
 
 /// `a` claimed and not started yet, with a message that waits for it. `team`: its team too.
 fn claimed(t: &T, a: &AgentId, team: bool) -> ThingId {
@@ -3752,6 +3761,117 @@ fn claimed(t: &T, a: &AgentId, team: bool) -> ThingId {
     t.tell(Event::Changed);
     m
 }
+
+fn prompts_of(t: &T, a: &AgentId, m: &ThingId) -> usize {
+    t.rig(a, |r| r.prompt_writes(&delivery::prompt_id(m, &Recipient::Agent(a.clone()).code())))
+}
+
+/// Every message written to `a`'s harness: a role may have one that comes before ours.
+fn any_prompt(t: &T, a: &AgentId) -> usize {
+    t.rig(a, |r| r.written.iter().filter(|(v, _)| v["t"] == "prompt").count())
+}
+
+/// The `recorded` frames published to `a`.
+fn recorded(t: &T, a: &AgentId) -> Vec<u64> {
+    t.published.borrow().iter().filter_map(|(x, f)| match f { p::FromDaemon::Recorded { seq } if x == a => Some(*seq), _ => None }).collect()
+}
+
+/// One order for every kind of start: up, recorded, then the first message. A teamlead's
+/// team works by the time the message is written, so its first command is taken.
+#[test]
+fn every_kind_of_agent_gets_its_first_message_after_its_start_is_recorded() {
+    let t = T::new();
+    let lead = t.crew.team.lead.id.clone();
+    for (a, team) in [(lead, true), (t.k.w.manager.id.clone(), false), (t.x(), false)] {
+        let role = t.agent(&a).role();
+        claimed(&t, &a, team);
+        let e = first_state(&t, &a);
+        let Event::Frame { frame: ToDaemon::State { seq, .. }, .. } = &e else { unreachable!() };
+        let seq = *seq;
+        assert_eq!(any_prompt(&t, &a), 0, "{role:?}: written before the record");
+        assert!(recorded(&t, &a).is_empty());
+        t.handle(e);
+        assert_eq!(t.agent(&a).state, AgentState::Idle, "{role:?}: the record");
+        if team {
+            let state: String = t.k.w.n.raw().query_row("SELECT state FROM team WHERE intent_id=?1", [t.crew.team.intent.as_str()], |r| r.get(0)).unwrap();
+            assert_eq!(state, "working");
+        }
+        assert_eq!(any_prompt(&t, &a), 0, "{role:?}: the frame is still on its way");
+        t.run();
+        assert_eq!((recorded(&t, &a), any_prompt(&t, &a)), (vec![seq], 1), "{role:?}");
+    }
+    t.no_failures();
+}
+
+/// The data service ends between the record and its frame: the next binding's position says
+/// it, and the message goes once.
+#[test]
+fn a_data_service_restarted_before_it_said_recorded_lets_the_message_go_once() {
+    let t = T::new();
+    let x = t.x();
+    let m = claimed(&t, &x, false);
+    let e = first_state(&t, &x);
+    t.handle(e);
+    assert_eq!(t.agent(&x).state, AgentState::Idle);
+    t.restart();
+    assert!(recorded(&t, &x).is_empty(), "the frame went with the service");
+    assert_eq!((prompts_of(&t, &x, &m), t.state(&m).0), (1, State::Begun));
+    t.no_failures();
+}
+
+/// The data service ends before the record: the `state` comes again and is recorded then.
+#[test]
+fn a_data_service_restarted_before_the_record_records_the_start_and_then_says_so() {
+    let t = T::new();
+    let x = t.x();
+    let m = claimed(&t, &x, false);
+    first_state(&t, &x);
+    t.restart_quiet();
+    let e = first_state(&t, &x);
+    assert_eq!(prompts_of(&t, &x, &m), 0);
+    t.handle(e);
+    t.run();
+    assert_eq!((recorded(&t, &x).len(), prompts_of(&t, &x, &m), t.state(&m).0), (1, 1, State::Begun));
+    t.no_failures();
+}
+
+/// A start that ends after "up" and before its record: nothing says recorded, the message
+/// stays to do, and the next start begins it after its own record.
+#[test]
+fn a_start_that_failed_before_its_record_leaves_the_message_for_the_next() {
+    let t = T::new();
+    let x = t.x();
+    let m = claimed(&t, &x, false);
+    first_state(&t, &x);
+    t.kill(&x);
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    assert_eq!((recorded(&t, &x).len(), prompts_of(&t, &x, &m), t.state(&m).0), (0, 0, State::Waiting));
+    t.ag().resume(&t.crew.team.tl, &x).unwrap();
+    let e = first_state(&t, &x);
+    assert_eq!(prompts_of(&t, &x, &m), 0, "the next start is not recorded yet");
+    t.handle(e);
+    t.run();
+    assert_eq!((prompts_of(&t, &x, &m), t.state(&m).0), (1, State::Begun));
+}
+
+/// A start whose close is owed is never completed (X11), so nothing says it is recorded.
+#[test]
+fn a_start_with_its_close_owed_is_not_said_recorded() {
+    let t = T::new();
+    let x = t.x();
+    let m = claimed(&t, &x, false);
+    let e = first_state(&t, &x);
+    let g = t.agent(&x).generation;
+    let close = delivery::New { order: Order::Close, thing: ThingId::new(), origin: delivery::Origin::Row, by: delivery::Sender::User, agent: x.clone(), generation: g };
+    t.k.w.n.b.write(|u| t.d.write(u, &close)).unwrap();
+    t.handle(e);
+    assert!(!t.m.out.lock().unwrap().iter().any(|o| matches!(o, Out::Publish(_, p::FromDaemon::Recorded { .. }))));
+    t.run();
+    assert_eq!((prompts_of(&t, &x, &m), t.state(&m).0), (0, State::Waiting));
+    assert!(t.agent(&x).accounted());
+}
+
+// ---- a hello of another protocol over the machine link (sidecar.md 3.2) ------------------
 
 /// Refused, the connection ended, nothing of it acted on; the start fails with words that name
 /// the side to update.

@@ -17,8 +17,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-/// The protocol version this sidecar speaks, sent in `hello`.
-pub const PROTOCOL: u32 = 2;
+/// The protocol version this sidecar speaks, sent in `hello`. 3 has `recorded` (3.2).
+pub const PROTOCOL: u32 = 3;
 
 /// The protocol a connection's first frame names, read by itself before the frame is
 /// decoded as this build's (3.2): a `hello`'s method and its `params.protocol` are the same in
@@ -346,6 +346,9 @@ pub enum FromDaemon {
     Give { deliveries: Vec<Given> },
     /// Once per binding, after its first `give`: send what follows this position (3.5).
     Events { after: u64 },
+    /// After the commit that recorded this start up: the `seq` of its first `state` (3.4). No
+    /// message is begun before it.
+    Recorded { seq: u64 },
     /// Then the daemon closes the connection, and the sidecar closes too (3.2).
     Refused { reason: String },
 }

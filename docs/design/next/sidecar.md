@@ -300,6 +300,7 @@ sets it, and no read: after a restart the runtime keeps none, and the look reads
    `closed` reported.
 4. Otherwise starts the harness (2.4), and on the adapter's "up" reports the first `state`
    with the session and whatever model and version are known (X11 completes the launch on it).
+   No message is begun before the data service says that it recorded this (`recorded`, 3.4).
 
 The sidecar finds its machine service by `launch.json`'s `daemon`, at every connection.
 
@@ -596,9 +597,10 @@ every expiry above ends at most a binding; `dead` comes only from section 2.6.
 
 ### 3.2 The protocol's version
 
-`hello.protocol` is an integer, **2** since the delivery frames became `give` and `entry`
-(1 was the frames of `take` and `ask`, which a sidecar built before them cannot read: it is
-refused at `hello`). A sidecar is started by its machine service
+`hello.protocol` is an integer, **3** since a start's record is said to its sidecar
+(`recorded`, 3.4). 2 had no such frame: a sidecar of 3 under a data service of 2 would wait
+for it for ever, and a machine of 2 cannot decode it. 1 was the frames of `take` and `ask`,
+before `give` and `entry`. A sidecar is started by its machine service
 from that service's own executable and is never served by another start of it (2.1), so
 **between a sidecar and its machine service there is nothing between versions**
 ([services.md](services.md) section 2, U15): the two always speak one version, and a new
@@ -685,7 +687,23 @@ gets only the deliveries still owed. Its cursor stays where it is.
 | `give` (+) | `deliveries` | After each `hello`, first, once per binding: every delivery of the agent that is not ended, which may be none. After the commit that wrote or voided a delivery: that one ([delivery.md](delivery.md) R2). The sidecar orders them itself (R4) |
 | (all) | — | **A frame is acted on in one place: on a binding only.** A connection goes through the protocol's phases, and admission reads that one value: **connecting**; **`hello` sent**, its own first `give` not read: not bound; **bound**, from the moment its own first `give` is read (that `give` is the data service's word that the connection is a binding); **refused**, from a `refused` on it: it binds nothing more, a `give` on it included, and the sidecar closes (3.2). A connection that is not bound acts on nothing, however it came |
 | `events` (+) | `after` | Once per binding, right after its first `give`: "send me what follows this position" (3.5) |
+| `recorded` (+) | `seq` | After the commit that applied the first `state` of a start (the one with the session), if the row runs by it: that `state`'s `seq`. None when X11 did not complete the launch (it had failed, or its close is owed). Never sent again: when it is lost, the next binding's `events` names a position at or past that `seq`, which says the same |
 | `refused` (+) | `reason` | Then the machine service closes. 3.2 |
+
+**A start is recorded, then its first message is begun.** The sidecar keeps the `seq` of its
+start's first `state`; the start is recorded once a `recorded` or an `events {after}` names
+that `seq` or a later one, and stays so for that start whatever its connection does. It is a
+part of "free" ([delivery.md](delivery.md) section 5), so it holds for every role and every
+kind of start. Before it, an agent could run its first command while the data service still
+had its start as `starting`, and a teamlead's was refused (permissions.md T2: the team is not
+working). If either side ends between the two, the message is still to do in the file: it is
+neither lost nor done twice. **Turned down**: the data service holding messages back (a start
+that failed leaves its message to do in the file, and the next start needs no `give` to begin
+it; and only the sidecar decides when, R4); recording the start before the harness runs (the
+record would be untrue); **taking the commands of a team that is still `starting`** (who calls
+is proved, but "up" would have a second writer, without the session X11 records, and every
+rule that asks for a working team its exception); sending `events` a second time (it moves the
+cursor back).
 
 A delivery is `{id, kind, what, order_no, no, void, begun}`
 ([delivery.md](delivery.md) section 6) with `what` one of `prompt {text}`,

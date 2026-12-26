@@ -223,7 +223,8 @@ impl Core {
         }
     }
 
-    /// Free (delivery.md section 5, whole): the harness is up, no turn runs, no request it
+    /// Free (delivery.md section 5, whole): the harness is up and its start recorded by the
+    /// data service, no turn runs, no request it
     /// waits on is open, no message is begun, it is not known to be unusable now, and no
     /// close is begun.
     pub(super) fn free(&self) -> bool {
@@ -232,7 +233,7 @@ impl Core {
 
     /// Free but for the note "cannot be used now": what a try needs (8.2).
     fn free_but_note(&self) -> bool {
-        self.harness == Harness::Up && !self.closing && !self.under_way()
+        self.harness == Harness::Up && self.recorded && !self.closing && !self.under_way()
     }
 
     /// This start's harness process is gone, or a close is ending it.

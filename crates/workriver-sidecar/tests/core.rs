@@ -252,7 +252,10 @@ fn a_message_begins_only_when_the_agent_is_free() {
     assert_eq!(r.prompt_writes(M1), 0);
     assert_eq!(r.states(M1), vec!["todo"]);
     r.harness(json!({"t": "up", "session": "s1"}));
-    assert_eq!(r.prompt_writes(M1), 1, "up");
+    assert_eq!(r.prompt_writes(M1), 0, "up, not recorded");
+    let up = r.sent.iter().filter_map(ToDaemon::seq).next_back().unwrap();
+    r.frame(FromDaemon::Recorded { seq: up });
+    assert_eq!(r.prompt_writes(M1), 1, "up and recorded");
 
     // A turn runs.
     let mut r = Rig::new(1);
@@ -2239,6 +2242,7 @@ fn guided(path: &std::path::Path, generation: u32, hash: Option<&str>, resume: O
 /// Connected, the first `give`, `events`, the harness started and up on `session`, with the
 /// guide a new session was given, if any.
 fn up_on(r: &mut Rig, session: &str, guide: Option<&str>) {
+    r.records = true;
     r.step(Input::Connected);
     r.give(vec![]);
     r.frame(FromDaemon::Events { after: 0 });
@@ -2384,3 +2388,107 @@ fn g4_a_harness_the_table_does_not_have_makes_no_adapter() {
     assert!(err.contains("nosuch"), "{err}");
 }
 
+
+// ---- a start recorded before its first message (delivery.md section 5, "Free") ----------
+
+/// Bound with `m` to do, the harness up and its first `state` sent; the `seq` of that state.
+/// Nothing said that the data service recorded it.
+fn up_not_recorded(r: &mut Rig, m: Vec<Given>) -> u64 {
+    r.step(Input::Connected);
+    r.give(m);
+    r.frame(FromDaemon::Events { after: 0 });
+    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1, boot: Some("b".into()) });
+    r.harness(json!({"t": "up", "session": "s1", "model": "m", "version": "v"}));
+    r.sent.iter().rev().find_map(|f| match f { ToDaemon::State { seq, session: Some(_), .. } => Some(*seq), _ => None }).expect("the start's first state")
+}
+
+/// The order itself. Red: the prompt written in the step that read "up", before its `state`
+/// was even sent.
+#[test]
+fn the_first_message_is_not_begun_before_the_start_is_recorded() {
+    let mut r = Rig::new(1);
+    let up = up_not_recorded(&mut r, vec![prompt(M1, 1, "one")]);
+    assert_eq!((r.prompt_writes(M1), kept(&r, M1)), (0, "todo".to_owned()));
+    // Nor by anything else that happens: another delivery, a word of the harness, a position
+    // below the first `state`'s.
+    r.give(vec![prompt(M2, 2, "two")]);
+    r.harness(json!({"t": "say", "text": "a"}));
+    r.frame(FromDaemon::Recorded { seq: up - 1 });
+    assert!(prompts(&r).is_empty());
+    r.frame(FromDaemon::Recorded { seq: up });
+    assert_eq!(prompts(&r), vec![M1]);
+    // Said again, it begins nothing again.
+    r.frame(FromDaemon::Recorded { seq: up });
+    assert_eq!(prompts(&r), vec![M1]);
+}
+
+/// The note "cannot be used now" tries a message without being free: not before the record.
+#[test]
+fn a_try_waits_for_the_record_too() {
+    let mut r = Rig::new(1);
+    let up = up_not_recorded(&mut r, vec![]);
+    r.harness(json!({"t": "unusable", "reason": "quota", "turn": "h0"}));
+    r.give(vec![prompt(M1, 1, "one")]);
+    r.step(Input::Timer(Timer::Minute));
+    assert!(prompts(&r).is_empty());
+    r.frame(FromDaemon::Recorded { seq: up });
+    r.step(Input::Timer(Timer::Minute));
+    assert_eq!(prompts(&r), vec![M1]);
+}
+
+/// `recorded` lost with its connection: the next binding's position says it, once. A `state`
+/// that was lost is behind the position, and is sent again.
+#[test]
+fn a_lost_record_is_said_by_the_next_binding_s_position() {
+    let mut r = Rig::new(1);
+    let up = up_not_recorded(&mut r, vec![prompt(M1, 1, "one")]);
+    r.step(Input::Disconnected);
+    r.clear();
+    r.step(Input::Connected);
+    r.give(vec![prompt(M1, 1, "one")]);
+    r.frame(FromDaemon::Events { after: 0 });
+    assert!(r.sent.iter().any(|f| matches!(f, ToDaemon::State { seq, .. } if *seq == up)), "the state again");
+    assert!(prompts(&r).is_empty(), "the position is before the first state");
+    r.step(Input::Disconnected);
+    r.step(Input::Connected);
+    r.give(vec![prompt(M1, 1, "one")]);
+    assert!(prompts(&r).is_empty());
+    r.frame(FromDaemon::Events { after: up });
+    assert_eq!(prompts(&r), vec![M1]);
+    // Recorded once is recorded for the whole start, whatever its connection does.
+    runs(&mut r, "h1", M1);
+    r.give(vec![prompt(M2, 2, "two"), prompt("prompt:m3/human", 3, "three")]);
+    r.step(Input::Disconnected);
+    runs(&mut r, "h2", M2);
+    assert_eq!(prompts(&r), vec![M1, M2, "prompt:m3/human"]);
+}
+
+/// A start that ends before it was recorded leaves the message to do, and the record of one
+/// start is not another's.
+#[test]
+fn a_message_of_a_start_never_recorded_waits_for_the_next_start_s_record() {
+    let dir = workriver_sidecar::testing::output_dir();
+    let path = dir.path().join("output.sqlite");
+    let mut r = Rig::on(&path, 1);
+    let first = up_not_recorded(&mut r, vec![prompt(M1, 1, "one")]);
+    ended(&mut r);
+    assert_eq!((r.prompt_writes(M1), kept(&r, M1)), (0, "todo".to_owned()));
+    drop(r);
+    let mut r = Rig::on(&path, 2);
+    // The delivery is in the file: no `give` names it.
+    let second = up_not_recorded(&mut r, vec![]);
+    r.frame(FromDaemon::Recorded { seq: first });
+    assert!(prompts(&r).is_empty(), "the first start's record");
+    r.frame(FromDaemon::Recorded { seq: second });
+    assert_eq!(prompts(&r), vec![M1]);
+}
+
+/// N5: a close asks nothing of the record.
+#[test]
+fn a_close_does_not_wait_for_the_record() {
+    let mut r = Rig::new(1);
+    up_not_recorded(&mut r, vec![prompt(M1, 1, "one")]);
+    r.give(vec![close(1)]);
+    assert!(r.effects.iter().any(|e| matches!(e, Effect::EndHarness { .. })));
+    assert_eq!((r.prompt_writes(M1), kept(&r, M1)), (0, "todo".to_owned()));
+}

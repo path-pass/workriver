@@ -298,7 +298,12 @@ impl Consumer {
                     ag.runtime.hang_up(conn);
                     return out;
                 };
-                let r = self.apply(ag, &agent, b.generation, &b.file, &frame);
+                let r = self.apply(ag, &agent, b.generation, &b.file, &frame).map(|up| {
+                    // After the commit: the sidecar begins no message before it (3.4).
+                    if let Some(seq) = up {
+                        ag.runtime.publish(conn, FromDaemon::Recorded { seq });
+                    }
+                });
                 self.failed(ag, &agent, r, &mut out);
             }
             Event::LinkOpened { .. } | Event::Changed => self.pass(ag, now, &mut out),
@@ -607,7 +612,7 @@ impl Consumer {
     /// any other exit and in the unit that writes; one after the close is accounted for is
     /// evidence of nothing of the agent, and what it states of a delivery is taken as any
     /// other (R6).
-    fn apply<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, generation: u32, file: &str, frame: &ToDaemon) -> Result<(), Error>
+    fn apply<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, generation: u32, file: &str, frame: &ToDaemon) -> Result<Option<u64>, Error>
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
@@ -641,17 +646,17 @@ impl Consumer {
             return Err(left());
         }
         if ag.b.read(|view| Ok::<_, Error>(applied(view)?))? {
-            return Ok(());
+            return Ok(None);
         }
         let statement = seam::statement(frame);
         access::reaching(ag.b, |unit| {
             if applied(B::view(unit))? {
-                return Ok(());
+                return Ok(None);
             }
             present(B::view(unit))?;
             // Queued before its machine was removed: it writes nothing after.
             if !ag.served(B::view(unit), id)? {
-                return Ok(());
+                return Ok(None);
             }
             // What it says of the agent is evidence only before that generation's close is
             // accounted for (permissions.md 7.1: rule_in's arms ask `live`); an `entry` is
@@ -663,7 +668,12 @@ impl Consumer {
                 access::ahead(ag.b, unit, &m, "older.delivery", format!("an agent on {} holds a message this data does not have", m.name));
             }
             moved(unit)?;
-            Ok::<_, Error>(())
+            // The first `state` is the one with the session; a start whose close is owed, or
+            // that had failed, does not run by it.
+            Ok::<_, Error>(match frame {
+                ToDaemon::State { seq, session: Some(_), .. } if running(&ag.row(B::view(unit), id)?) => Some(*seq),
+                _ => None,
+            })
         })
     }
 
