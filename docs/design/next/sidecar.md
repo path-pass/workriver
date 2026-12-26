@@ -619,7 +619,9 @@ machine service, and the machine's link, where the machine service at the other 
 another build. Over the link the consumer is told the number alone. It refuses that connection
 (`refused`, `protocol`, then the close) and no other of the link, and leaves with the agent a
 reason which names the side to update: that machine when its number is the smaller, else where
-the data service runs. A start still `starting` fails with it.
+the data service runs. A start still `starting` fails with it. **Who updates does the data
+service first, then the machines** ([getting-started.md](../../getting-started.md)): a data
+service built before this check takes the `hello` of a newer sidecar and never says `recorded`.
 **A frame that does not decode is a program error**, met by the fault path of the
 side that reads it: the data service logs one line and closes the connection, nothing of
 the frame is applied and nothing after it on that connection is read; the sidecar writes one line on its standard error and
@@ -687,12 +689,20 @@ gets only the deliveries still owed. Its cursor stays where it is.
 | `give` (+) | `deliveries` | After each `hello`, first, once per binding: every delivery of the agent that is not ended, which may be none. After the commit that wrote or voided a delivery: that one ([delivery.md](delivery.md) R2). The sidecar orders them itself (R4) |
 | (all) | — | **A frame is acted on in one place: on a binding only.** A connection goes through the protocol's phases, and admission reads that one value: **connecting**; **`hello` sent**, its own first `give` not read: not bound; **bound**, from the moment its own first `give` is read (that `give` is the data service's word that the connection is a binding); **refused**, from a `refused` on it: it binds nothing more, a `give` on it included, and the sidecar closes (3.2). A connection that is not bound acts on nothing, however it came |
 | `events` (+) | `after` | Once per binding, right after its first `give`: "send me what follows this position" (3.5) |
-| `recorded` (+) | `seq` | After the commit that applied the first `state` of a start (the one with the session), if the row runs by it: that `state`'s `seq`. None when X11 did not complete the launch (it had failed, or its close is owed). Never sent again: when it is lost, the next binding's `events` names a position at or past that `seq`, which says the same |
+| `recorded` (+) | `seq` | After the commit that applied the first `state` of a start (the one with the session), if the row runs by it: that `state`'s `seq`. None when X11 did not complete the launch (it had failed, or its close is owed). Again at each binding, right after `events` and with its position, if the row runs: the one before may be lost. Said twice, it changes nothing |
 | `refused` (+) | `reason` | Then the machine service closes. 3.2 |
 
+**A frame is sent or its connection ends.** Over the machine's link all of its connections, the
+orders and the reads share one channel. A frame, a `hang_up` or an order that it does not take
+ends the link, and the next opening says everything again; a read or a check of programs that
+it does not take fails for the one who asked.
+
 **A start is recorded, then its first message is begun.** The sidecar keeps the `seq` of its
-start's first `state`; the start is recorded once a `recorded` or an `events {after}` names
-that `seq` or a later one, and stays so for that start whatever its connection does. It is a
+start's first `state`; the start is recorded once a `recorded`, read on a binding, names that
+`seq` or a later one, and stays so for that start whatever its connection does. **A position
+does not say it**: `events {after}` says what the data service read, and it reads past a first
+`state` that completes no launch because a close is owed; during a pause of work the first
+`give` cannot bring that close. It is a
 part of "free" ([delivery.md](delivery.md) section 5), so it holds for every role and every
 kind of start. Before it, an agent could run its first command while the data service still
 had its start as `starting`, and a teamlead's was refused (permissions.md T2: the team is not

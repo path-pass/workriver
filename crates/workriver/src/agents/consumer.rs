@@ -582,16 +582,22 @@ impl Consumer {
             let view = B::view(unit);
             let given = if paused { Vec::new() } else { ag.delivery.given(view, id)? };
             let after = first.then(|| at(ag, view, id, b.generation, &b.file)).transpose()?;
-            let starting = lifting && ag.row(view, id)?.state == AgentState::Starting;
-            Ok::<_, Error>(Some((given, after, starting)))
+            let a = ag.row(view, id)?;
+            let starting = lifting && a.state == AgentState::Starting;
+            Ok::<_, Error>(Some((given, after, starting, running(&a))))
         })?;
-        let Some((given, after, starting)) = batch else { return Ok(()) };
+        let Some((given, after, starting, recorded)) = batch else { return Ok(()) };
         if first || !given.is_empty() {
             ag.runtime.publish(b.conn, seam::give(&given));
         }
         if let Some(after) = after {
             self.entry(id).bound.as_mut().unwrap().waiting = false;
             ag.runtime.publish(b.conn, FromDaemon::Events { after });
+            // The one that followed the commit may be lost. The row says it, never the
+            // position: that passes a `state` whose start a close owed left as it was.
+            if recorded {
+                ag.runtime.publish(b.conn, FromDaemon::Recorded { seq: after });
+            }
         }
         if starting {
             // A timer or its answer can have arrived during the pause.
@@ -1369,45 +1375,48 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// X11's failure, in its own unit, while the row is still `starting` for that generation
     /// with no close owed. A failed start never changes a registration.
     fn fail_launch(&self, id: &AgentId, generation: u32, why: &Fail) -> Result<(), Error> {
-        self.b.write(|unit| {
-            let mut a = self.row(B::view(unit), id)?;
-            if a.state != AgentState::Starting || a.generation != generation || closes(self.b, B::view(unit), &a)?.closed() {
-                return Ok(());
+        self.b.write(|unit| self.fail_launch_in(unit, id, generation, why))
+    }
+
+    fn fail_launch_in(&self, unit: &mut B::Unit<'_>, id: &AgentId, generation: u32, why: &Fail) -> Result<(), Error> {
+        let mut a = self.row(B::view(unit), id)?;
+        if a.state != AgentState::Starting || a.generation != generation || closes(self.b, B::view(unit), &a)?.closed() {
+            return Ok(());
+        }
+        let reason = match why {
+            Fail::Failed(text) => text.clone(),
+            Fail::Harness(error) => {
+                a.harness_error = Some(*error);
+                let harness = &a.start.as_ref().expect("a starting row has its start").harness;
+                format!("Cannot start {} on {}. {harness} {why}.", a.name, a.on()?)
             }
-            let reason = match why {
-                Fail::Failed(text) => text.clone(),
-                Fail::Harness(error) => {
-                    a.harness_error = Some(*error);
-                    let harness = &a.start.as_ref().expect("a starting row has its start").harness;
-                    format!("Cannot start {} on {}. {harness} {why}.", a.name, a.on()?)
-                }
-            };
-            self.settle_launch(unit, a, Err(reason))
-        })
+        };
+        self.settle_launch(unit, a, Err(reason))
     }
 
     /// A `hello` of another protocol came from this start (sidecar.md 3.2). Its machine and the
     /// data service are of different builds: the agent keeps which one to update. A start still
-    /// `starting` fails with it; a running one shows it once its sidecar has ended.
+    /// `starting` fails with it; a running one shows it once its sidecar has ended. It is seen
+    /// of a sidecar as its reports are, so it is recorded through a pause as they are: at the
+    /// lift nothing would tell the number.
     fn other_protocol_said(&self, id: &AgentId, generation: u32, protocol: u32) -> Result<(), Error> {
-        let why = self.b.read(|view| {
-            let a = self.row(view, id)?;
+        access::reaching(self.b, |unit| {
+            let mut a = self.row(B::view(unit), id)?;
+            if a.generation != generation {
+                return Ok(());
+            }
             let on = a.on()?;
-            let name = projects::machine(self.b, view, on)?.ok_or_else(|| broken(format!("no machine {on}")))?.name;
-            Ok::<_, Error>(if protocol < PROTOCOL {
+            let name = projects::machine(self.b, B::view(unit), on)?.ok_or_else(|| broken(format!("no machine {on}")))?.name;
+            let why = if protocol < PROTOCOL {
                 format!("Update workriver on {name}: it is older than where the data service runs.")
             } else {
                 format!("Update workriver where the data service runs: {name} has a newer one.")
-            })
-        })?;
-        self.fail_launch(id, generation, &Fail::Failed(why.clone()))?;
-        self.b.write(|unit| {
-            let mut a = self.row(B::view(unit), id)?;
-            if a.generation == generation && running(&a) {
-                a.start_error = Some(why.clone());
-                self.b.update_agent(O, unit, &a)?;
+            };
+            if running(&a) {
+                a.start_error = Some(why);
+                return Ok(self.b.update_agent(O, unit, &a)?);
             }
-            Ok(())
+            self.fail_launch_in(unit, id, generation, &Fail::Failed(why))
         })
     }
 

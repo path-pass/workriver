@@ -2436,10 +2436,10 @@ fn a_try_waits_for_the_record_too() {
     assert_eq!(prompts(&r), vec![M1]);
 }
 
-/// `recorded` lost with its connection: the next binding's position says it, once. A `state`
-/// that was lost is behind the position, and is sent again.
+/// `recorded` lost with its connection: the next binding says it again, once. A position alone
+/// says nothing of the start: the data service moves it past a `state` it did not act on.
 #[test]
-fn a_lost_record_is_said_by_the_next_binding_s_position() {
+fn a_lost_record_is_said_again_and_a_position_does_not_say_it() {
     let mut r = Rig::new(1);
     let up = up_not_recorded(&mut r, vec![prompt(M1, 1, "one")]);
     r.step(Input::Disconnected);
@@ -2448,12 +2448,12 @@ fn a_lost_record_is_said_by_the_next_binding_s_position() {
     r.give(vec![prompt(M1, 1, "one")]);
     r.frame(FromDaemon::Events { after: 0 });
     assert!(r.sent.iter().any(|f| matches!(f, ToDaemon::State { seq, .. } if *seq == up)), "the state again");
-    assert!(prompts(&r).is_empty(), "the position is before the first state");
     r.step(Input::Disconnected);
     r.step(Input::Connected);
     r.give(vec![prompt(M1, 1, "one")]);
-    assert!(prompts(&r).is_empty());
     r.frame(FromDaemon::Events { after: up });
+    assert!(prompts(&r).is_empty(), "a position is not a record");
+    r.frame(FromDaemon::Recorded { seq: up });
     assert_eq!(prompts(&r), vec![M1]);
     // Recorded once is recorded for the whole start, whatever its connection does.
     runs(&mut r, "h1", M1);
@@ -2463,7 +2463,25 @@ fn a_lost_record_is_said_by_the_next_binding_s_position() {
     assert_eq!(prompts(&r), vec![M1, M2, "prompt:m3/human"]);
 }
 
-/// A start that ends before it was recorded leaves the message to do, and the record of one
+/// A frame is acted on only on a binding: `recorded` before the first `give` begins nothing,
+/// which may bring a close or take the message back.
+#[test]
+fn a_record_said_before_the_first_give_begins_nothing() {
+    let mut r = Rig::new(1);
+    let up = up_not_recorded(&mut r, vec![prompt(M1, 1, "one")]);
+    r.step(Input::Disconnected);
+    r.frame(FromDaemon::Recorded { seq: up });
+    r.step(Input::Connected);
+    r.frame(FromDaemon::Recorded { seq: up });
+    assert!(prompts(&r).is_empty(), "not bound");
+    r.give(vec![prompt(M1, 1, "one")]);
+    assert!(prompts(&r).is_empty(), "nor kept for the binding");
+    r.frame(FromDaemon::Events { after: up });
+    r.frame(FromDaemon::Recorded { seq: up });
+    assert_eq!(prompts(&r), vec![M1]);
+}
+
+/// A start that ends before it was recorded leaves/// A start that ends before it was recorded leaves the message to do, and the record of one
 /// start is not another's.
 #[test]
 fn a_message_of_a_start_never_recorded_waits_for_the_next_start_s_record() {

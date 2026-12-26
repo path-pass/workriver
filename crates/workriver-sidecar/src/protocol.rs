@@ -346,8 +346,9 @@ pub enum FromDaemon {
     Give { deliveries: Vec<Given> },
     /// Once per binding, after its first `give`: send what follows this position (3.5).
     Events { after: u64 },
-    /// After the commit that recorded this start up: the `seq` of its first `state` (3.4). No
-    /// message is begun before it.
+    /// This start is recorded, with its rows up to `seq` (3.4): after the commit of its first
+    /// `state`, and at each binding of a start that was recorded before. No message is begun
+    /// before it.
     Recorded { seq: u64 },
     /// Then the daemon closes the connection, and the sidecar closes too (3.2).
     Refused { reason: String },

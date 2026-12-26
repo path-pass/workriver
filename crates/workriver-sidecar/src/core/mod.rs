@@ -790,12 +790,14 @@ impl Core {
             return self.log("events on a connection not bound: nothing is sent".into());
         }
         self.link = Link::Bound { cursor: Some(cursor) };
-        // Its position is past the first `state`: a `recorded` that was lost says no more.
-        self.recorded_to(after);
     }
 
-    /// The data service holds this agent's rows up to `seq`.
+    /// This agent runs in the data service's record, which holds its rows up to `seq`. The one
+    /// word that says so: a position says what was read, not that a start was completed by it.
     fn recorded_to(&mut self, seq: u64) {
+        if !matches!(self.link, Link::Bound { .. }) {
+            return self.log("recorded on a connection not bound: nothing is begun by it".into());
+        }
         self.recorded |= self.up_seq.is_some_and(|up| seq >= up);
     }
 

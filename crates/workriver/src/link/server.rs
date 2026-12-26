@@ -592,12 +592,22 @@ impl Server {
         let mut all = self.bound.lock().unwrap();
         for b in all.values_mut() {
             let Some((&conn, sidecar)) = b.sidecars.iter_mut().find(|(_, s)| s.conn == to) else { continue };
-            if sidecar.closing { return false }
-            if let Some(frame) = frame && let Ok(place) = sidecar.room.clone().try_acquire_owned() {
-                return b.down.try_send((Down::Send { conn, frame }, Some(place))).is_ok();
+            if sidecar.closing || b.end.is_none() { return false }
+            let (down, place) = match frame.map(|f| (f, sidecar.room.clone().try_acquire_owned())) {
+                Some((frame, Ok(place))) => (Down::Send { conn, frame }, Some(place)),
+                // Asked for, or the sidecar's own share is full.
+                _ => {
+                    sidecar.closing = true;
+                    (Down::HangUp { conn }, None)
+                }
+            };
+            let sent = place.is_some();
+            if b.down.try_send((down, place)).is_ok() { return sent }
+            // Nothing is left out of the channel in silence: the link ends, as for an order.
+            if b.end.take().is_some() {
+                drop(all);
+                self.changed();
             }
-            sidecar.closing = true;
-            let _ = b.down.try_send((Down::HangUp { conn }, None));
             return false;
         }
         false
@@ -1056,5 +1066,33 @@ fn x13_rechecks_the_request_and_registration_even_after_m5() {
             let e = confirm.join().unwrap().err().expect("a stale result was written");
             assert_eq!(e.code(), if remove { "projects.machine_removed" } else { "projects.check_again" });
         });
+    }
+}
+
+/// The channel to a machine is one for all it is sent. What does not go into it is not left out
+/// in silence: the link ends, and its next opening says everything again. Red: a `recorded` was
+/// dropped, the link stayed, and the start waited for it for ever.
+#[test]
+fn a_frame_or_a_hang_up_that_a_full_channel_does_not_take_ends_the_link() {
+    use workriver_unit::new_id;
+    let root = tempfile::tempdir().unwrap();
+    let server = Server::new(Arc::new(Sqlite::open_main(root.path()).unwrap()));
+    let db: &'static Arc<Sqlite> = Box::leak(Box::new(server.db.clone()));
+    let facts: &'static _ = Box::leak(Box::new(crate::agents::AccessFacts { b: db.as_ref() }));
+    let id = MachineId::parse(&new_id()).unwrap();
+    for hang_up in [false, true] {
+        let opening = Arc::new(Opening { data: None, version: None, machine: id.to_string(), start: new_id(), command_table: new_id(), remaining: vec![], acted: vec![] });
+        let ((down, mut rx), (end, mut ended)) = (mpsc::channel(1), oneshot::channel());
+        // The sidecar's own share has room.
+        let sidecar = Sidecar { conn: Conn(7), caller: super::tests::user(facts), room: Arc::new(Semaphore::new(8)), closing: false };
+        server.bound.lock().unwrap().insert(id.clone(), Bound {
+            check: None, opening, sidecars: HashMap::from([(1, sidecar)]), selections: HashMap::new(), reads: HashMap::new(), down, end: Some(end),
+        });
+        assert!(server.publish(Conn(7), FromDaemon::Recorded { seq: 1 }));
+        assert!(server.bound(&id).is_some() && ended.try_recv() == Err(oneshot::error::TryRecvError::Empty));
+        if hang_up { server.hang_up(Conn(7)) } else { assert!(!server.publish(Conn(7), FromDaemon::Recorded { seq: 2 })) }
+        assert!(server.bound(&id).is_none(), "hang up: {hang_up}");
+        assert_eq!(ended.try_recv(), Err(oneshot::error::TryRecvError::Closed), "the connection is woken to end");
+        assert!(matches!(rx.try_recv(), Ok((Down::Send { conn: 1, frame: FromDaemon::Recorded { seq: 1 } }, _))));
     }
 }

@@ -408,10 +408,8 @@ impl History {
     /// Gives the core one input and performs what it returns, one effect after the other, as
     /// the loop does; between two of them the harness may read. Whether a frame was sent.
     fn one(&mut self, i: Input) -> bool {
-        // The core may know it by the position of `events` before this sees the `state` sent.
-        if let Input::Frame(FromDaemon::Events { after } | FromDaemon::Recorded { seq: after }) = &i {
-            let first = self.first_state.or_else(|| all_rows_raw(&self.r).iter().find(|r| r.generation == self.generation && r.kind == "state").map(|r| r.seq));
-            self.recorded |= first.is_some_and(|f| *after >= f);
+        if let Input::Frame(FromDaemon::Recorded { seq }) = &i {
+            self.recorded |= self.first_state.is_some_and(|f| *seq >= f);
         }
         self.close_begun |= matches!(i, Input::Signal | Input::Frame(FromDaemon::Refused { .. }));
         let flush = matches!(i, Input::Timer(Timer::Flush));
