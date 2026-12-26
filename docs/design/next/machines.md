@@ -636,6 +636,14 @@ Turned down:
   time in the page's words (5.6).
 - A cut-off machine looks at nothing (it could push nothing); the opening's list brings
   the look that catches up.
+- **A line whose push failed is not pushed again before a pause**: 5 seconds, doubled at each
+  failure in a row up to five minutes, whatever the line's commits are then; a success ends it, a
+  list or a new link does not. Without it a mirror that refuses at once would go round for ever:
+  `stale`, a list, a look, a push. The machine looks again by itself when a pause is over.
+- **What the machine compares with** is what the list said the mirror holds, then what each push
+  of its own put there. After `stale`, a push whose end git did not say, or a mirror that is gone,
+  it pushes nothing for the line until the next list. An answer names the list its look was made
+  by; a `stale` names the newest, for a push can outlast the list it began under.
 
 ### 5.3 The push
 
