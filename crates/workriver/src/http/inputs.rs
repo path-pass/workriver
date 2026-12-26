@@ -115,6 +115,15 @@ pub(super) struct GateAnswered {
 
 async fn answer_gate(State(e): State<Arc<Entry>>, called: Called, Path(task): Path<String>, request: Request) -> Answer<Receipt<GateAnswered>> {
     let id = id(&task, TaskId::parse, "task id")?;
+    // First, whether the caller may: its files are stored before the write that asks it again.
+    let called = {
+        let (e, id) = (Arc::clone(&e), id.clone());
+        blocking(move || {
+            e.parts.b.read(|v| inputs::may_answer_gate(e.parts.b, v, &called.caller, &id))?;
+            Ok(called)
+        })
+        .await?
+    };
     let (given, sent) = sent::<GateIn>(request, "answer").await?;
     let verdict = match given {
         GateIn::Done { text } => Verdict::Done(text),

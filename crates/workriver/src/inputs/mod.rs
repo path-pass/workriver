@@ -194,12 +194,24 @@ pub fn take_back<B: InputsStore + ChatStore>(b: &B, chat: &Chat<B>, c: &Caller<'
     })
 }
 
+/// W26's rule asked alone, before a route reads or stores anything of the answer's: whoever may
+/// not answer leaves no byte here. [`answer_gate`] asks it again in its unit.
+pub fn may_answer_gate<B: InputsStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, task: &TaskId) -> Result<(), Error> {
+    authorize(&c.principal(view)?, Action::GateAnswer, &work::gate_target(b, view, task)?)?;
+    Ok(())
+}
+
 /// W26: the user's answer to the gate `task`, with its receipt, in one unit (inputs.md 2.2):
 /// accepted, the gate answered and its message to the teamlead (`work`'s part) and the row
 /// `confirmed`, `files` the message's (W32); else the row `not_accepted` with the reason `work`
-/// found, and nothing else. A problem without its text is refused and nothing is written.
-/// Returns the row.
+/// found, and nothing else. The note is kept as its message has it, without what chat removes
+/// (chat.md 3.2); a problem with nothing left of it is refused and nothing is written. Returns
+/// the row.
 pub fn answer_gate<B: InputsStore + WorkStore + ProjectsStore + MergesStore + FilesStore>(b: &B, work: &Work<'_, B>, c: &Caller<'_, B>, task: &TaskId, verdict: Verdict, files: &[files::Posted]) -> Result<GateAnswer, Error> {
+    let verdict = match verdict {
+        Verdict::Done(note) => Verdict::Done(note.map(|n| workriver_chat::clean(&n))),
+        Verdict::Problem(note) => Verdict::Problem(workriver_chat::clean(&note)),
+    };
     let blank = verdict.note().is_some_and(|note| note.trim().is_empty());
     let verdict = match verdict {
         Verdict::Problem(_) if blank => return Err(Error::Invalid(Why::new("inputs.problem_without_text", format!("a problem at the gate {task} says what it is")).with("task", task))),

@@ -465,11 +465,20 @@ fn w26_a_failure_says_why_or_nothing_is_written() {
     let c = cast();
     let w = &c.w;
     let gate = waiting_gate(w, &c.t);
-    for why in ["", "  \n"] {
+    // The last ones are nothing once chat has removed what hides text.
+    for why in ["", "  \n", "\u{2060}", " \u{2063}\u{200b}\n\u{202e}"] {
         invalid(answer_gate(w, &w.user, &gate, Verdict::Problem(why.into())), "inputs.problem_without_text");
     }
     assert_eq!(gate_written(w, &gate), (0, 0, 0));
     assert_eq!(task_now(w, &gate).state, TaskState::Waiting);
+    // The record has the note as the teamlead's message has it.
+    let row = answer_gate(w, &w.user, &gate, Verdict::Problem("the \u{2060}login\u{2063} page is blank".into())).unwrap();
+    assert_eq!(row.verdict, Verdict::Problem("the login page is blank".into()));
+    let text: String = w.n.raw().query_row("SELECT text FROM message WHERE record_id = ?1 AND text LIKE 'The user answered%'", [gate.as_str()], |r| r.get(0)).unwrap();
+    assert_eq!(text, "The user answered the gate: problem.\n\nthe login page is blank");
+    // "Done" with a note of nothing is "done" without one.
+    let second = waiting_gate(w, &c.t);
+    assert_eq!(answer_gate(w, &w.user, &second, Verdict::Done(Some("\u{2060}".into()))).unwrap().verdict, Verdict::Done(None));
 }
 
 #[test]

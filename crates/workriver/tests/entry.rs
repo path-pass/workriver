@@ -5213,8 +5213,9 @@ fn answer_with_files(port: u16, token: &str, gate: &str, answer: &Value, files: 
 fn a_gates_answer_carries_a_note_and_files_the_teamlead_reads() {
     let (fx, s, user) = served_up();
     let gate = fx.gate.as_str();
-    let r = answer_with_files(s.port, &fx.teamlead, gate, &json!({"result": "done"}), &[("a.png", b"a")]);
+    let r = answer_with_files(s.port, &fx.teamlead, gate, &json!({"result": "done"}), &[("a.png", b"a teamlead's own bytes")]);
     assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!("W26")), "{}", r.body);
+    assert_eq!(files_on_disk(&fx), BTreeSet::new(), "no byte is stored of a caller who may not answer");
     let got = ok(answer_with_files(s.port, &user, gate, &json!({"result": "done", "text": "works in Safari"}), &[("shot.png", b"PNG-ish bytes"), ("run.log", b"log")]));
     assert_eq!((got["answer"]["result"].clone(), got["answer"]["text"].clone(), got["answer"]["progress"].clone()), (json!("done"), json!("works in Safari"), json!("confirmed")), "{got}");
     let whole = ok(get(s.port, &format!("/api/tasks/{gate}"), &user))["task"].clone();

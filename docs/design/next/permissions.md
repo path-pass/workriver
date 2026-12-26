@@ -212,7 +212,7 @@ Agents here are managers.
 | W23 | `chat post` (a manager) | chat.post · the place; the one recipient | manager | the project channel of its project, or an intent channel of its project | as W22. The place is named: a post with none is refused |
 | W24 | mark read | chat.mark_read · the place (channel and root) | user | — | — |
 | W25 | take back | input.void · the message | user | — | a message written by the user. The unit sets `void_at` and decides nothing: the message is given again, and its entry's statement says whether it was taken back or had begun ([delivery.md](delivery.md) section 7; decision 173). The page offers it for a waiting message only (the user's decision 111) |
-| W26 | answer a gate | gate.answer · the gate task | user | — | the gate is `waiting` |
+| W26 | answer a gate | gate.answer · the gate task | user | — | the gate is `waiting`. The route asks who may first, before it reads the body or stores a file's bytes; the write asks again |
 | W27 | answer an approval | approval.answer · the approval | user | — | — (the unit does not look at the request's state: [inputs.md](inputs.md) section 2.3) |
 | W28 | stop a turn | agent.order_stop · the agent, start, turn | user | — | — (what the writing unit does: [inputs.md](inputs.md) section 2.4) |
 | W29 | close an agent | agent.order_close · the agent, start | user | — | Also while the agent is `starting`: the close waits as a delivery, is given when the start binds, and the sidecar closes at once; if the launch fails the machine service carries it out ([delivery.md](delivery.md) R8; the user's decision 86; no refusal, and the page does not disable Close) |
