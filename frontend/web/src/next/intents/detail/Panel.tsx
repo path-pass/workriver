@@ -6,7 +6,7 @@ import { visible } from '@/content/visible'
 import { Button } from '@/ui/primitives/button'
 import * as calls from '../../api/calls'
 import { useLive } from '../../api/useLive'
-import type { Line, TaskRow } from '../../api/wire'
+import type { Line, TaskDetail, TaskRow } from '../../api/wire'
 import { format, type Address } from '../../app/address'
 import { FailedRead, isNotHere, NotHere, Placeholder } from '../../app/frames'
 import { go } from '../../app/route'
@@ -16,9 +16,8 @@ import { useAgents } from '../../chat/agents'
 import { AskHead } from '../../chat/cards/Approval'
 import { RefsContext, type Lookup } from '../../chat/refs'
 import { useEscape } from '../../lib/escape'
-import { lineName } from '../LineKey'
 import { useIntentText } from '../text'
-import { taskOf } from './shapes'
+import { unitOf } from './shapes'
 import { Detail } from './TaskDetail'
 
 type IntentAddress = Extract<Address, { kind: 'intent' }>
@@ -27,8 +26,8 @@ export function TaskPanel({ address, task, intentNo, lines, rows, narrow }: { ad
   const { t: text, when } = useIntentText()
   const read = useLive(`task-panel:${task}`, ['work', 'inputs'], () => calls.taskWhole(task))
   const agents = useAgents(address.project, address.intent).byId
-  // Unpicked, the channel is back on the right; the flow stays, whatever view is kept.
-  const close = () => go({ ...address, view: 'flow', task: undefined, message: undefined })
+  // Unpicked, the channel is back on the right, whatever was there; the flow stays, whatever view is kept.
+  const close = () => go({ kind: 'intent', project: address.project, intent: address.intent, view: 'flow' })
   useEscape('panel', close)
   const names = read.data?.names
   const lookup = useMemo<Lookup>(() => ({ project: address.project, names, agents }), [address.project, names, agents])
@@ -40,17 +39,14 @@ export function TaskPanel({ address, task, intentNo, lines, rows, narrow }: { ad
         <Button variant="ghost" size="xs" className="m-2 flex-none" onClick={close} data-close="">{text('task.close')}</Button>
       </div>
     )
-  const line = lines.find(l => l.id === t.line)
   const agent = t.agent === null ? undefined : agents?.get(t.agent)
   return (
     <RefsContext.Provider value={lookup}>
       <Detail
         key={t.id}
-        n={taskOf(t, intentNo, agents, names)}
-        rows={rows}
-        branch={line && lineName(line)}
+        {...unitOf(t, { intentNo, rows, lines, agents, names })}
         idle={t.state === 'doing' && agent?.state === 'idle' ? when(agent.state_since_ms) : undefined}
-        waits={<Waits task={t.id} open={card => go({ ...address, thread: undefined, right: undefined, message: card })} />}
+        waits={t.state === 'doing' && <Waits t={t} open={card => go({ ...address, thread: undefined, right: undefined, message: card })} />}
         link={new URL(format({ kind: 'intent', project: address.project, intent: address.intent, task }), window.location.href).href}
         onPick={review => go({ kind: 'intent', project: address.project, intent: address.intent, task: review })}
         onClose={close}
@@ -61,26 +57,32 @@ export function TaskPanel({ address, task, intentNo, lines, rows, narrow }: { ad
 }
 
 /**
- * The request its agent waits on, from "needs you"'s own read and only one of this task: an agent
- * is blocked as a whole, and its request may be of another task.
+ * The request its agent waits on, from "needs you"'s own read: one its agent asked in this task's
+ * thread, by where its card is. Not by the task "needs you" names, which is what the agent does
+ * now: a request asked for another task, or in a channel, is not this one's.
  */
-function Waits({ task, open }: { task: string; open: (card: string) => void }) {
-  const { t } = useIntentText()
+function Waits({ t, open }: { t: TaskDetail; open: (card: string) => void }) {
+  const { t: text } = useIntentText()
   const show = useContext(ShowConversation)
-  const a = useContext(SharedNeeds)?.data?.approvals.find(x => x.task?.id === task)
+  const asked = (useContext(SharedNeeds)?.data?.approvals ?? []).filter(x => x.agent === t.agent)
+  const cards = asked.map(x => x.approval.card)
+  const read = useLive(cards.length > 0 ? `cards:${cards.join()}` : null, [], () => Promise.all(cards.map(c => calls.message(c))))
+  const at = read.data?.findIndex(m => m.message.place.root === t.thread_root) ?? -1
+  const a = asked[at]
   if (!a) return null
   return (
-    <span className="text-you-ink">
-      <b className="font-mono font-[600]">{visible(a.agent_name)}</b> <AskHead kind={a.approval.kind} /> ·{' '}
+    <span className="flex min-w-0 items-center gap-1 text-you-ink">
+      <span className="min-w-0 truncate"><b className="font-mono font-[600]">{visible(a.agent_name)}</b> <AskHead kind={a.approval.kind} /></span>
+      <span>·</span>
       <button
         type="button"
-        className="underline underline-offset-2"
+        className="flex-none underline underline-offset-2"
         onClick={() => {
           open(a.approval.card)
           show()
         }}
       >
-        {t('task.openCard')}
+        {text('task.openCard')}
       </button>
     </span>
   )

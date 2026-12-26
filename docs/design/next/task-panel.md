@@ -701,7 +701,7 @@ go at the cutover (page.md 21.4). What is kept already (`ui/`, `lib/`, `content/
 | `work/GateSteps.tsx`, `growth.ts`, `conversations/Discussion.tsx` | **Not carried** | | Items 4, 6, 2 |
 | `attention/Inbox.tsx` 244 | **Not carried** | | "Needs you" is built in `next/`, from other sources; its rows change (3.3) |
 
-**What the carrying needs.** One pure file, `intents/task/shapes.ts` (49 lines in the scratch copy for today's record, about 90 at the end): the task as
+**What the carrying needs.** One pure file, `intents/detail/shapes.ts` (49 lines in the scratch copy for today's record, about 90 at the end): the task as
 the service answers it, made into the present `Task`. Then five things the scratch copy did not do: the text's ids as chips through
 `next/app/MarkdownView`; files through `next/attachments/Files`; the acts through `next/api/`; the long
 delivery note read whole; and the words, which go from the present dictionaries into `next`'s in the three languages, "manager"

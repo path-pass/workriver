@@ -77,7 +77,7 @@ The present page is `frontend/web` ([DESIGN.md](../../../DESIGN.md), `docs/desig
 | `code/` (CodeLayer: the file tree beside the diff, "only show changed", the filter; FileDiff with diff2html) | **Its parts kept as the middle's code view** (section 5.2), written anew in `src/next/code/` (the tree, the diff as text rows from git's patch read by the page's own reader, `lib/patch.ts`), fed by R17 per line; the whole repository's tree (the switch "only show changed" off) is not in N4 | The user asked for code in the middle; R17 gives a diff, not a tree |
 | `conversations/Turns.tsx` (bubbles, the status line under a message), the input box | **Replaced** by `chat/`, built new (the old page keeps its own until Z): the right column's conversation, a list of real rows scrolled by shadcn's message scroller (section 7.1), the @ picker in the existing `popover`; the status line draws a delivery's state (section 9) | One mechanism for all conversation |
 | `content/Chips` | **Kept and widened**: a task's chip (its name and title) and an agent's chip, drawn from a reference in a message | Section 3.4 |
-| `work/` (nodes, layout, findings, the gate's form, evidence) | **Changed** into `intents/`: one DAG drawn top to bottom, laid out by `@antv/layout`'s dagre as today; the line on the node. **The present page's panel is carried** into `intents/task/` (its order, words and marks), behind one function that makes the panel's task from the service's answer | Decision 101; the user's input on the flow |
+| `work/` (nodes, layout, findings, the gate's form, evidence) | **Changed** into `intents/`: one DAG drawn top to bottom, laid out by `@antv/layout`'s dagre as today; the line on the node. **The present page's panel is carried** into `intents/detail/` (its order, words and marks), behind one function that makes the panel's task from the service's answer | Decision 101; the user's input on the flow |
 | `planning/Rail.tsx` | **Changed** into `projects/` (the left column): two levels, the projects, then one project's intents with a way back; "machines" at the bottom; the intents' actions on their rows | No workspace, no unit; the user's input on the third draft |
 | `attention/` (Needs you, the sound) | **Changed** (section 7.2); the sound kept as today (section 18) | New sources |
 | `agents/Agents.tsx`, `agents/Mark.tsx` | **Changed**: the middle's agents view (section 5.3); the mark kept | New states |
@@ -532,22 +532,30 @@ the present page's panel: the same order, words and marks, on what the new recor
   intent; never under 200 px, and the graph keeps 120 px. The graph is not made anew when the
   panel comes or goes, and scrolls so that the picked node is whole in view in what is left
   of it. In one column (13) the panel is in the graph's place, with "← flow".
+- **Its look** is the present panel's: a rounded frame in from the column's edges, the head,
+  under it the harness and the model in a line that wraps.
 - **Its head** has lines whose places do not come and go with what they say: the agent's mark (or the kind's icon),
   kind, agent and state, "blind" with what it means, "copy link" and close; the harness and
-  the model it ran, what it was started with when that is another, and since when its agent is
+  the model (while it is under way what its agent runs now, once delivered what was recorded),
+  what it was started with when that is another, and since when its agent is
   idle on it; its name, title, branch, and what it comes after, as chips; and while it is under
   way, **the request its agent waits on**: "worker-3 asks to run a command · open the card",
-  read from "needs you"'s own read and only for a request **of this task** (an agent is blocked
-  as a whole, and may wait on another task's). The card is in the thread, where it is answered.
-  Only a gate that waits for the user has the violet ground.
+  read from "needs you"'s own read and only for a request **of this task**: its agent's, with
+  its card in this task's thread (an agent is blocked as a whole, and may wait on another
+  task's). A task that was under way when it was opened keeps that line's place when it ends.
+  Only a gate that waits for the user has the violet ground and frame. When the panel is low
+  the facts scroll in what is left, never the request's line; the texts keep 96 px.
 - **Input**: the task's text, folded, with "show more"; for a review the task whose changes
   it looks at and the commit; what was **added to what it asks**, oldest first, each with who
-  and when, never merged into the text; the finding that caused it, which opens its review.
+  and when, never merged into the text, a long one folded; the finding that caused it, whole,
+  beside the link to its review.
 - **Output**: the delivery note whole (a long one's message is read for the rest, its
   beginning shown until then and when that fails, with "try again"); each check run, its command and its
   result as they were given: the record does not say whether one passed, so neither does the page. A
   delivered implement task with no check says "No tests run". A review's says that its findings and
-  note are in its thread, a gate's that it is answered there.
+  note are in its thread, a gate's that it
+  is answered there while it waits, that its answer is there once it has one, and before its
+  turn that it does not wait for the user yet.
 - **Input and output** stand side by side from 560 px of the panel's own width, a review's
   output twice as wide as its input, else one under the other. One under the other, an
   addition that comes while the panel is open waits behind "1 new addition", in a place that

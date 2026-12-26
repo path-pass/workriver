@@ -2,7 +2,7 @@
 // to two lines; under them the line key; then one DAG of every task, top to bottom, laid out in
 // a worker with a quiet placeholder until it comes. A click on a node picks it and sets the
 // address's `task` (3.3); an address that names a task picks its node and scrolls it into view.
-// The task's panel is under the graph (task/, 5.1a), its thread in the right column.
+// The task's panel is under the graph (detail/, 5.1a), its thread in the right column.
 //
 // The page's marks (perf.md 5, `?perf=1`): `flow:data` when the tasks' read first answered,
 // `flow:drawn` when the graph is first drawn from it.
@@ -29,7 +29,7 @@ import { LAYOUT_BOUND_MS, LayoutTimedOut, useLaidOut, type LayoutState } from '.
 import { useEscape } from '../lib/escape'
 import { LineKey } from './LineKey'
 import { drawingOf, type EdgeCache, type FlowNode, type NodeCache } from './nodes'
-import { TaskPanel } from './task/Panel'
+import { TaskPanel } from './detail/Panel'
 import { useIntentText } from './text'
 import './flow.css'
 
@@ -127,7 +127,7 @@ function Under({ whole, children }: { whole: boolean; children: ReactNode }) {
   return (
     <div
       ref={box}
-      className={cn('relative flex flex-col', whole ? 'min-h-0 flex-1' : 'flex-none border-t border-line')}
+      className={cn('relative flex flex-col', whole ? 'min-h-0 flex-1' : 'flex-none')}
       style={whole ? undefined : { height: 'var(--next-task-h, 55%)', maxHeight: `calc(100% - ${GRAPH_MIN}px)`, minHeight: PANEL_MIN }}
       data-task-place=""
     >

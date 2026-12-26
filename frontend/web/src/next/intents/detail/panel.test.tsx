@@ -1,6 +1,6 @@
 // The picked task's panel (page.md 5.1a): what it draws of the service's answer for each kind and
-// state, what it reads, and what of it moves when more comes. The cases of additions and of the
-// trace are the present page's, carried.
+// state, what it reads, and what of it moves when more comes. The present page's cases are in
+// Added.test.tsx and TaskDetail.test.tsx.
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -18,15 +18,15 @@ import { SharedAgents } from '../../chat/agents'
 import { TaskPanel } from './Panel'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const got = vi.hoisted(() => ({ task: undefined as unknown, message: undefined as unknown, went: [] as unknown[] }))
+const got = vi.hoisted(() => ({ task: undefined as unknown, message: undefined as unknown, cards: {} as Record<string, unknown>, went: [] as unknown[] }))
 vi.mock('../../api/calls', () => ({
   taskWhole: async () => {
     if (got.task instanceof Error) throw got.task
     return got.task
   },
-  message: async () => {
+  message: async (id: string) => {
     if (got.message instanceof Error) throw got.message
-    return got.message
+    return got.cards[id] ?? got.message
   },
 }))
 vi.mock('../../app/route', () => ({ go: (a: unknown) => got.went.push(a) }))
@@ -37,13 +37,13 @@ const row = (n: number, o: Partial<TaskRow> = {}): TaskRow => ({ id: ID(n), inte
 const rows = [row(1), row(2), row(3, { kind: 'review' })]
 const whole = (o: Partial<TaskDetail> = {}, names?: TaskOne['names']): TaskOne => ({
   task: {
-    ...row(1), text: 'Build the adapter', thread_root: 'm1', reviews: null, reviewed_sha: null, cause: null, asked: { harness: 'claude', model: 'opus' }, ran_model: null, delivery: null, result: null,
+    ...row(1), text: 'Build the adapter', thread_root: 'm1', reviews: null, reviewed_sha: null, cause: null, asked: null, ran_model: null, delivery: null, result: null,
     delivery_note: null, evidence: [], findings: [], notes: [], predecessor_dropped: false, ...o,
   } as TaskDetail,
   names,
 })
 const worker = (o: Partial<Agent> = {}): Agent => ({
-  id: 'w', machine: 'm', project: 'p', intent: 'i1', role: 'worker', name: 'worker-3', harness: 'claude', model: null, generation: 1, turn: 0, state: 'working',
+  id: 'w', machine: 'm', project: 'p', intent: 'i1', role: 'worker', name: 'worker-3', harness: 'claude', model: 'opus', generation: 1, turn: 0, state: 'working',
   state_since_ms: 0, unusable_reason: null, unusable_since_ms: null, started_by: null, start_error: null, runs_model: null, runs_version: null, closed_generation: null, blind: null, start_again: false, situation: { row: 'idle' }, ...o,
 })
 const note = (n: number, text: string, by = 'lead') => ({ id: `n${n}`, intent: 'i1', task: ID(1), by, text, at: `2026-11-20T1${n}:00:00Z` })
@@ -102,33 +102,51 @@ describe('its head', () => {
   it('says the kind, the agent and the state, what it runs, its name, title, branch and what it comes after', async () => {
     await draw(whole({ after: [ID(2)] }))
     expect(head().textContent).toContain('Implement · worker-3 · In progress')
-    expect(head().textContent).toContain('claude · opus')
-    expect(head().textContent).toContain('i14#1task 1· feat/a')
-    await press(head().querySelector(`[data-chip="task"][data-id="${ID(2)}"]`))
+    const facts = host.querySelector('[data-facts]')!
+    expect(facts.textContent).toContain('claude · opus')
+    expect(facts.textContent).toContain('i14#1task 1· feat/a')
+    await press(facts.querySelector(`[data-chip="task"][data-id="${ID(2)}"]`))
     expect(got.went.pop()).toMatchObject({ kind: 'intent', intent: 'i1', task: ID(2) })
   })
 
   it('says since when its agent is idle on it, only while it is under way', async () => {
     await draw(whole(), { agent: worker({ state: 'idle', state_since_ms: 1_000 }) })
-    expect(head().textContent).toContain('idle since')
+    expect(host.querySelector('[data-facts]')!.textContent).toContain('idle since')
     act(() => root.render(null))
     await draw(whole({ state: 'delivered', delivery_note: 'done' }), { agent: worker({ state: 'idle' }) })
-    expect(head().textContent).not.toContain('idle since')
+    expect(host.querySelector('[data-facts]')!.textContent).not.toContain('idle since')
   })
 
+  const trace = () => host.querySelector('[aria-label="Its agent: harness and model"]')?.textContent
+  // The record is written at the delivery (`asked`, `ran_model`): until then what its agent runs says it.
   it.each([
-    [{ asked: { harness: 'codex', model: null } }, 'codex · model not given'],
-    [{ asked: null }, 'claude · model not given'],
-    [{ asked: null, agent: 'closed' }, 'harness not known · model not given'],
-    [{ ran_model: 'opus-5' }, 'claude · opus-5 · started with opus'],
-  ] as [Partial<TaskDetail>, string][])('says what was not known, not given, or another than it was started with', async (o, said) => {
-    await draw(whole(o))
-    expect(host.querySelector('[aria-label="Its agent: harness and model"]')!.textContent).toBe(said)
+    [{}, 'claude · opus'],
+    [{ runs_model: 'opus' }, 'claude · opus'],
+    [{ runs_model: 'opus-5' }, 'claude · opus-5 · started with opus'],
+    [{ model: null, runs_model: 'opus-5' }, 'claude · opus-5'],
+    [{ harness: null, model: null }, 'harness not known · model not given'],
+  ] as [Partial<Agent>, string][])('under way, says what its agent runs now: %o', async (o, said) => {
+    await draw(whole(), { agent: worker(o) })
+    expect(trace()).toBe(said)
   })
 
-  it('has the violet ground for a gate that waits, and for nothing else', async () => {
+  it('delivered, says what was recorded, whatever its agent runs since', async () => {
+    await draw(whole({ state: 'delivered', asked: { harness: 'codex', model: 'gpt' }, ran_model: 'gpt-2' }), { agent: worker({ runs_model: 'opus-5' }) })
+    expect(trace()).toBe('codex · gpt-2 · started with gpt')
+  })
+
+  it('given to another agent, says that one\'s; to none, says so in the same place and has no trace', async () => {
+    await draw(whole({ state: 'todo', agent: null }))
+    expect(trace()).toBeUndefined()
+    expect(host.querySelector('[data-facts]')!.textContent).toContain('not assigned')
+    await again(whole())
+    expect(trace()).toBe('claude · opus')
+  })
+
+  it('has the violet ground for a gate that waits, in the present words, and for nothing else', async () => {
     await draw(whole({ kind: 'gate', state: 'waiting', agent: null }))
     expect(head().hasAttribute('data-you')).toBe(true)
+    expect(head().textContent).toBe('Manual step · Waiting for you')
     act(() => root.render(null))
     await draw(whole({ kind: 'gate', state: 'answered', agent: null }))
     expect(head().hasAttribute('data-you')).toBe(false)
@@ -136,20 +154,45 @@ describe('its head', () => {
 })
 
 describe('a request its agent waits on', () => {
-  const need = (task: string | null) => ({ approval: { id: 'a1', card: 'm9', kind: 'command', summary: 'rm' }, agent: 'w', agent_name: 'worker-3', task: task && { id: task, name: 'x' }, intent: 'i1', project: 'p', since: '' })
+  // `task`, what its agent does now, is always this one: what decides is where the card is.
+  const need = (card: string, agent = 'w') => ({ approval: { id: `a-${card}`, card, kind: 'command', summary: 'rm' }, agent, agent_name: 'worker-3', task: { id: ID(1), name: 'x' }, intent: 'i1', project: 'p', since: '' })
+  const inThread = (root: string | null) => ({ message: { place: { channel: { kind: 'intent', id: 'i1' }, root } } })
+  beforeEach(() => (got.cards = { m9: inThread('m1'), m8: inThread('m7'), m6: inThread(null) }))
 
   it('is one line that opens its card in the task\'s thread, and shows the conversation', async () => {
-    await draw(whole(), { approvals: [need(ID(2)), need(ID(1))] })
-    const line = head().querySelector('[data-waits]')!
-    expect(line.textContent).toBe('worker-3 asks to run a command · open the card')
+    await draw(whole(), { approvals: [need('m8'), need('m9')] })
+    await settle()
+    const line = host.querySelector('[data-waits]')!
+    expect(line.textContent).toBe('worker-3 asks to run a command·open the card')
     await press(line.querySelector('button'))
     expect(got.went.pop()).toMatchObject({ task: ID(1), message: 'm9' })
     expect(show).toHaveBeenCalledOnce()
   })
 
-  it('of another task, or of none, says nothing here; its place is there all the same', async () => {
-    await draw(whole(), { agent: worker({ state: 'blocked' }), approvals: [need(ID(2)), need(null)] })
-    expect(head().querySelector('[data-waits]')!.textContent).toBe('')
+  it.each([
+    ['asked for a task it had before', [need('m8')]],
+    ['asked in a channel', [need('m6')]],
+    ['asked in this thread by the agent that had it before', [need('m9', 'other')]],
+    ['settled', []],
+  ])('%s: says nothing here; its place is there all the same', async (_, approvals) => {
+    await draw(whole(), { agent: worker({ state: 'blocked' }), approvals })
+    await settle()
+    expect(host.querySelector('[data-waits]')!.textContent).toBe('')
+  })
+
+  it("a blind review's is shown to the user too", async () => {
+    await draw(whole({ kind: 'review', blind: true }), { approvals: [need('m9')] })
+    await settle()
+    expect(host.querySelector('[data-waits]')!.textContent).toContain('asks to run a command')
+  })
+
+  it.each(['delivered', 'dropped'] as const)('its place stays when the open task is %s, and is not there for one opened so', async state => {
+    await draw(whole())
+    await again(whole({ state }))
+    expect(host.querySelector('[data-waits]')).not.toBeNull()
+    act(() => root.render(null))
+    await draw(whole({ state }))
+    expect(host.querySelector('[data-waits]')).toBeNull()
   })
 })
 
@@ -161,6 +204,12 @@ describe('its input', () => {
     expect(list).toHaveLength(2)
     expect(list[0]).toMatch(/lead-14 added to what it asks · .+Also cover the Codex adapter/)
     expect(list[1]).toMatch(/worker-3 added to what it asks · .+And keep the old flag/)
+  })
+
+  it('cuts a long addition like the text, each with its own "show more"; the delivery note is whole', async () => {
+    await draw(whole({ state: 'delivered', delivery_note: 'the note', notes: [note(0, 'long')] }, NAMES))
+    expect(input().querySelectorAll('.prose-fold')).toHaveLength(2)
+    expect(output().querySelector('.prose-fold')).toBeNull()
   })
 
   it('has no list for a task with none', async () => {
@@ -175,17 +224,29 @@ describe('its input', () => {
     expect(input().querySelectorAll('[data-held]')).toHaveLength(1)
     const came = input().querySelector('[data-came]')!
     expect(came.textContent).toBe('1 new addition')
+    expect(input().querySelector('ul')!.className).not.toMatch(/(^| )hidden/)
     await press(came)
     expect(input().querySelectorAll('[data-held], [data-came]')).toHaveLength(0)
     expect(input().textContent).toContain('second')
   })
 
+  it('the first addition, held, leaves no trace of its list on a narrow panel', async () => {
+    await draw(whole())
+    await again(whole({ notes: [note(0, 'first')] }, NAMES))
+    expect(input().querySelector('ul')!.className).toMatch(/(^| )hidden/)
+    await press(input().querySelector('[data-came]'))
+    expect(input().querySelector('ul')!.className).not.toMatch(/(^| )hidden/)
+  })
+
   it.each(['implement', 'review', 'gate'] as const)('%s: names the finding that caused it, and opens its review', async kind => {
-    await draw(whole({ kind, cause: 'f1', cause_finding: { id: 'f1', task: ID(3), no: 2, level: 'p2', text: 'The clock is read twice', state: 'accepted', decided_note: null, fix_task: null } }))
-    const cause = input().querySelector('[data-cause] button')!
-    expect(cause.textContent).toBe('ReviewP2finding 2The clock is read twice')
-    await press(cause)
+    await draw(whole({ kind, cause: 'f1', cause_finding: { id: 'f1', task: ID(3), no: 2, level: 'p2', text: `Read twice, as in ${ID(2)} and ${ID(9)}`, state: 'accepted', decided_note: null, fix_task: null } }, { [ID(2)]: { kind: 'task', name: 'i14#2', title: 'task 2', intent: 'i1', earlier: false }, [ID(9)]: { kind: 'not_here' } }))
+    const cause = input().querySelector('[data-cause]')!
+    expect(cause.textContent).toBe('FindingsReviewP2finding 2Read twice, as in i14#2 task 2 and 0193a000 not here')
+    expect(cause.querySelector('button button')).toBeNull()
+    await press(cause.querySelector('button'))
     expect(got.went.pop()).toMatchObject({ task: ID(3) })
+    await press(cause.querySelector('[data-chip="task"]'))
+    expect(got.went.pop()).toMatchObject({ task: ID(2) })
   })
 
   it("a review names the task it looks at and the commit; one of no task has no such line", async () => {
@@ -196,9 +257,23 @@ describe('its input', () => {
     expect(input().textContent).not.toContain('Changes from')
   })
 
-  it('a gate says that a task before it was dropped', async () => {
+  it('a gate with an addition, a check and a cause shows all three, waiting and once answered', async () => {
+    const all = { kind: 'gate', agent: null, notes: [note(0, 'try Safari')], evidence: [{ id: 'e1', command: 'npm test', result: '3 passed', at: '' }], cause: 'f1', cause_finding: { id: 'f1', task: ID(3), no: 2, level: 'p2', text: 'Read twice', state: 'accepted', decided_note: null, fix_task: null } } as unknown as Partial<TaskDetail>
+    await draw(whole({ ...all, state: 'waiting' }, NAMES))
+    for (const state of ['waiting', 'answered'] as const) {
+      await again(whole({ ...all, state }, NAMES))
+      expect(input().textContent).toContain('try Safari')
+      expect(input().textContent).toContain('Read twice')
+      expect(output().textContent).toContain('npm test')
+      expect(output().textContent).toContain('3 passed')
+    }
+  })
+
+  it('a gate says that a task before it was dropped, while it can be answered', async () => {
     await draw(whole({ kind: 'gate', state: 'waiting', agent: null, predecessor_dropped: true }))
     expect(input().textContent).toContain('The task before it was dropped')
+    await again(whole({ kind: 'gate', state: 'dropped', agent: null, predecessor_dropped: true }))
+    expect(input().textContent).not.toContain('The task before it was dropped')
   })
 
   it('draws ids as chips by the names of the read; without names (a blind reader) as written', async () => {
@@ -220,7 +295,10 @@ describe('its output', () => {
     [{ state: 'delivered', delivery_note: 'It refreshes now' }, 'It refreshes nowNo tests run'],
     [{ kind: 'research', state: 'delivered', delivery_note: 'It is so' }, 'It is so'],
     [{ kind: 'review', state: 'delivered', delivery_note: 'x' }, 'Its findings and its note are in its thread.'],
-    [{ kind: 'gate', state: 'waiting', agent: null }, 'It is answered in its thread.'],
+    [{ kind: 'gate', state: 'todo', agent: null }, 'Not waiting for you yet.'],
+    [{ kind: 'gate', state: 'waiting', agent: null }, 'Answer it in its thread.'],
+    [{ kind: 'gate', state: 'answered', agent: null }, 'Its answer is in its thread.'],
+    [{ kind: 'gate', state: 'dropped', agent: null }, ''],
   ] as [Partial<TaskDetail>, string][])('%o', async (o, said) => {
     await draw(whole(o))
     expect(output().textContent).toBe(`Output${said}`)
@@ -258,7 +336,7 @@ describe('the read', () => {
     expect(host.querySelector('[data-not-here]')).not.toBeNull()
     expect(host.textContent).not.toContain('task 1')
     await press(host.querySelector('[data-close]'))
-    expect(got.went.pop()).toMatchObject({ view: 'flow', task: undefined })
+    expect(got.went.pop()).toEqual({ kind: 'intent', project: 'p', intent: 'i1', view: 'flow' })
   })
 
   it('closed, by ✕ or Esc, it unpicks the task and stays on the flow', async () => {
@@ -266,6 +344,6 @@ describe('the read', () => {
     await press(host.querySelector('[data-close]'))
     act(() => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
     expect(got.went).toHaveLength(2)
-    for (const a of got.went) expect(a).toMatchObject({ kind: 'intent', intent: 'i1', view: 'flow', task: undefined })
+    for (const a of got.went) expect(a).toEqual({ kind: 'intent', project: 'p', intent: 'i1', view: 'flow' })
   })
 })

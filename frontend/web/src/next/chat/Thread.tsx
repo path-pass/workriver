@@ -1,7 +1,7 @@
 // A thread in place of the channel (page.md 7.1, decision 128): "← i14 channel" at the top,
 // then the thread's list (the channel's list on its root, the root first). Esc, outside a field,
 // goes back. A task's thread has a head (TaskHead.tsx): the task's name, whose facts are in its
-// panel in the middle (intents/task/); any other thread has none.
+// panel in the middle (intents/detail/); any other thread has none.
 import { useMemo, type ReactNode } from 'react'
 import * as calls from '../api/calls'
 import { together } from '../api/client'

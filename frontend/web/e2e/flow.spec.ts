@@ -4,7 +4,7 @@
 import { watchDeliveredNode } from '../perf/flowChecks'
 import type { Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { expect, idleTeamlead, settled, test, workersStopped } from './fixtures'
+import { expect, idleTeamlead, rewrite, settled, test, workersStopped } from './fixtures'
 
 interface Task {
   id: string
@@ -160,6 +160,33 @@ test('one column at a time, the panel is in the place of the graph, and "flow" g
   await page.locator('[data-close]').click()
   await expect(page.locator('[data-graph]')).toBeVisible()
   await expect(page.locator('[data-task-panel]')).toHaveCount(0)
+})
+
+test('at its least height a panel with a long title and many dependencies keeps its request and its texts in reach', async ({ page, d }) => {
+  const i = await busiest(d)
+  const t = i.tasks.find(t => t.state === 'doing') ?? i.tasks[0]!
+  await page.route(`**/api/tasks/${t.id}`, r => rewrite(r, b => {
+    b.task.state = 'doing'
+    b.task.title = 'a very long title '.repeat(30)
+    b.task.after = i.tasks.filter(x => x.id !== t.id).map(x => x.id)
+  }))
+  await page.addInitScript(() => localStorage.setItem('workriver.next.task-panel', '200'))
+  await page.setViewportSize({ width: 1280, height: 640 })
+  await openFlow(page, d, i.project, i.id, `&task=${t.id}`)
+  const p = panel(page, t.id)
+  await expect(p.locator('[data-io="input"]')).toBeVisible()
+  await expect.poll(async () => Math.round((await page.locator('[data-task-place]').boundingBox())!.height)).toBe(200)
+  // once: one layout, already still.
+  const inside = await p.evaluate(e => {
+    const f = e.getBoundingClientRect()
+    const of = (s: string) => e.querySelector(s)!.getBoundingClientRect()
+    const body = (e.querySelector('[role="group"]') as HTMLElement).getBoundingClientRect(), facts = e.querySelector('[data-facts]')!
+    return { waits: of('[data-waits]').bottom <= f.bottom && of('[data-waits]').height > 0, body: Math.round(Math.min(body.bottom, f.bottom) - body.top), clipped: facts.scrollHeight > facts.clientHeight, facts: facts.clientHeight }
+  })
+  expect(inside.waits, 'the line of the request is in the panel').toBe(true)
+  expect(inside.body, 'the texts keep their room').toBeGreaterThanOrEqual(90)
+  expect(inside.clipped, 'the facts are cut').toBe(true)
+  expect(inside.facts, 'and can be scrolled to').toBeGreaterThan(15)
 })
 
 test('the_first_draw_draws_only_the_nodes_in_view', async ({ page, d }) => {

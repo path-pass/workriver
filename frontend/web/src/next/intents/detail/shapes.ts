@@ -1,0 +1,80 @@
+// The panel's task from the task as the service answers it (`GET /api/tasks/{id}`) and from the
+// intent's rows: one place, pure.
+import type { Agent, Line, Names, TaskDetail, TaskRow } from '../../api/wire'
+import { taskName } from '../graph'
+import { lineName } from '../LineKey'
+import type { Task, TaskState, Trace, Unit } from './types'
+
+const STATE: Record<TaskDetail['state'], TaskState> = { todo: 'todo', doing: 'running', waiting: 'waiting', delivered: 'done', answered: 'done', dropped: 'dropped' }
+
+/** What the panel names things by. `rows`: undefined until the intent's tasks are read. */
+export interface Around {
+  intentNo: number
+  rows: TaskRow[] | undefined
+  lines: Line[]
+  agents: ReadonlyMap<string, Agent> | undefined
+  names: Names | undefined
+}
+
+/** An agent's name, also of one that is closed and in no list; else its id's first characters. */
+const agentName = (id: string, { agents, names }: Around): string => {
+  const n = names?.[id]
+  return agents?.get(id)?.name ?? (n?.kind === 'agent' ? n.name : id.slice(0, 8))
+}
+
+/** While it is not delivered, what its agent runs now: the task's own record is written at the delivery. */
+function traceOf(t: TaskDetail, agents: Around['agents']): Trace | undefined {
+  if (t.agent === null) return undefined
+  const now = t.state === 'todo' || t.state === 'doing' ? agents?.get(t.agent) : undefined
+  const harness = (now ? now.harness : t.asked?.harness) ?? undefined
+  const asked = (now ? now.model : t.asked?.model) ?? undefined
+  const model = (now ? now.runs_model : t.ran_model) ?? asked
+  return { harness, model, asked: asked === model ? undefined : asked }
+}
+
+const ofRow = (t: TaskRow, a: Around): Task => ({
+  id: t.id,
+  kind: t.kind === 'research' ? 'implement' : t.kind,
+  research: t.kind === 'research' || undefined,
+  state: STATE[t.state],
+  name: taskName(a.intentNo, t),
+  title: t.title,
+  agent: t.agent === null ? null : agentName(t.agent, a),
+  blind: t.blind || undefined,
+  after: t.after,
+  input: { text: '', causes: [], notes: [] },
+  output: { evidence: [] },
+})
+
+/** The task `t` among the tasks of its intent, the review that found its cause with that finding. */
+export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
+  const c = t.cause_finding
+  const line = a.lines.find(l => l.id === t.line)
+  const n: Task = {
+    ...ofRow(t, a),
+    branch: line && lineName(line),
+    trace: traceOf(t, a.agents),
+    input: {
+      text: t.text,
+      causes: c ? [{ review: c.task, findings: [c.id] }] : [],
+      notes: t.notes.map(x => ({ id: x.id, by: agentName(x.by, a), at: x.at, text: x.text })),
+      of: t.reviews ?? undefined,
+      sha: t.reviewed_sha ?? undefined,
+      predecessorDropped: t.predecessor_dropped || undefined,
+    },
+    output: {
+      note: t.delivery_note ?? undefined,
+      whole: t.delivery_long && t.delivery !== null ? t.delivery : undefined,
+      evidence: t.evidence.map(e => ({ command: e.command, summary: e.result })),
+    },
+  }
+  const others = (a.rows ?? []).filter(r => r.id !== t.id).map(r => ofRow(r, a))
+  if (c) {
+    const found = { id: c.id, severity: c.level.toUpperCase(), no: c.no, problem: c.text }
+    let review = others.find(x => x.id === c.task)
+    // Before the intent's tasks are read, the review is known by its id alone.
+    if (!review) others.push((review = { ...n, id: c.task, kind: 'review', title: '', input: { text: '', causes: [], notes: [] } }))
+    review.output = { evidence: [], findings: [found] }
+  }
+  return { unit: { id: t.intent, tasks: [n, ...others], read: a.rows !== undefined }, n }
+}
