@@ -142,7 +142,7 @@ id) and names exactly what was looked at. Display numbers are only shown.
 | `/p/<project id>/i/<intent id>` | An intent |
 | `…?view=flow\|code\|agents` | The middle's choice |
 | `…?task=<task id>` | The flow with that task's node picked, its panel under the graph and its thread open (where a task's chip leads), whatever view this browser kept; the kept view does not change |
-| `…?task=<task id>&finding=<finding id>` | The same, with that finding of the review unfolded, marked and brought into view; without a task it is left out. Picking another finding, or none, is no new entry in the browser's history |
+| `…?task=<task id>&finding=<finding id>` | The same, with that finding of the review unfolded, marked and brought into view; without a task it is left out. Another finding of the same review, or none, is no new entry in the browser's history, wherever it is picked; nor is an address gone to again |
 | `…?task=<task id>&talk=channel` | The same, with the channel (or a `thread` of it) on the right in place of the task's thread; without a task it is left out. Beside `right=needs` it stays, so that "conversation" goes back to what was there |
 | `…?agent=<agent id>` | The middle's agents view with that agent's output |
 | `…?thread=<message id>` | The right column on that thread |
@@ -568,9 +568,12 @@ the present page's panel: the same order, words and marks, on what the new recor
   teamlead's mark and "The teamlead decides"; **accepted**, the agent icon, "Accepted by the
   teamlead", and once it caused any, "Leads to" with **every** task it caused, each by its name
   and state, a link; **rejected**, its text quiet and struck through; **deferred**, its text
-  quiet, a clock. Where the list is narrower than 480 px that stands on a line of its own, for
-  every state, and scrolls sideways when long: a decision or a new task moves nothing. A picked
-  one has the ink mark (section 4), never violet.
+  quiet, a clock. That has half the row, or a line of its own where the list is narrower than
+  640 px, for every state, and scrolls sideways when long: a decision or a new task moves nothing.
+  A task the list does not hold keeps its place by the start of its id ("not here"); while the
+  intent's tasks are not read it is a link still, and when that read failed the panel says so,
+  with "try again". A picked one has the ink mark (section 4), never violet; led to again ("see
+  the finding"), it is unfolded and brought into view again.
 - **Input and output** stand side by side from 560 px of the panel's own width, a review's
   output twice as wide as its input, else one under the other. One under the other, an
   addition that comes while the panel is open waits behind "1 new addition", in a place that

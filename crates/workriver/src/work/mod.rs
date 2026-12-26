@@ -1095,10 +1095,12 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let place = thread(&intent, &task);
             let message = self.posts.delivered(unit, by.poster()?, &place, id, &d.note)?;
             let mut ids = Vec::new();
+            let mut places: HashMap<Level, i64> = HashMap::new();
             for (n, f) in d.findings.iter().enumerate() {
                 let no = i64::try_from(n).ok().and_then(|n| n.checked_add(1)).ok_or_else(|| broken("too many findings to number".into()))?;
-                let in_level = 1 + i64::try_from(d.findings[..n].iter().filter(|x| x.level == f.level).count()).unwrap_or(0);
-                let finding = Finding { id: FindingId::new(), task: id.clone(), no, level: f.level, place: in_level, text: f.text.clone(), state: FindingState::Open, decided_note: None, fix_task: None };
+                let place_in_level = places.entry(f.level).or_default();
+                *place_in_level += 1;
+                let finding = Finding { id: FindingId::new(), task: id.clone(), no, level: f.level, place: *place_in_level, text: f.text.clone(), state: FindingState::Open, decided_note: None, fix_task: None };
                 self.b.insert_finding(O, unit, &finding)?;
                 self.posts.finding(unit, by.poster()?, &place, id, &finding)?;
                 ids.push(finding.id);

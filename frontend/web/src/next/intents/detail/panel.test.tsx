@@ -29,7 +29,7 @@ vi.mock('../../api/calls', () => ({
     return got.cards[id] ?? got.message
   },
 }))
-vi.mock('../../app/route', () => ({ go: (a: unknown) => got.went.push(a), goToTask: (project: string, t: { id: string; intent: string }) => got.went.push({ kind: 'intent', project, intent: t.intent, task: t.id }) }))
+vi.mock('../../app/route', () => ({ useLedTo: () => {}, go: (a: unknown) => got.went.push(a), goToTask: (project: string, t: { id: string; intent: string }) => got.went.push({ kind: 'intent', project, intent: t.intent, task: t.id }) }))
 
 const ID = (n: number) => `0193a000-0000-7000-8000-00000000000${n}`
 const at: Extract<Address, { kind: 'intent' }> = { kind: 'intent', project: 'p', intent: 'i1', task: ID(1), thread: 'm7', message: 'm8', talk: 'channel' }
@@ -66,7 +66,7 @@ afterEach(() => {
   host.remove()
 })
 const settle = () => act(async () => await new Promise(r => setTimeout(r, 0)))
-async function draw(answer: unknown, { agent = worker(), approvals = [] as unknown[], node = undefined as ReactNode } = {}) {
+async function draw(answer: unknown, { agent = worker(), approvals = [] as unknown[], node = undefined as ReactNode, list = rows as TaskRow[] | undefined, failed = undefined as { error: unknown; retry: () => void } | undefined } = {}) {
   got.task = answer
   const agents = { byId: new Map([['w', agent]]), error: undefined, retry: () => {} }
   const needs = { data: { approvals } as unknown as AllNeeds, error: undefined, retry: () => {} }
@@ -76,7 +76,7 @@ async function draw(answer: unknown, { agent = worker(), approvals = [] as unkno
         <LiveContext.Provider value={live}>
           <SharedAgents.Provider value={{ project: 'p', intent: 'i1', agents }}>
             <SharedNeeds.Provider value={needs}>
-              <ShowConversation.Provider value={show}>{node ?? <TaskPanel key={live as never} address={at} task={ID(1)} intentNo={14} lines={[line]} rows={rows} narrow={false} />}</ShowConversation.Provider>
+              <ShowConversation.Provider value={show}>{node ?? <TaskPanel key={live as never} address={at} task={ID(1)} intentNo={14} lines={[line]} rows={list} failed={failed} narrow={false} />}</ShowConversation.Provider>
             </SharedNeeds.Provider>
           </SharedAgents.Provider>
         </LiveContext.Provider>
@@ -326,6 +326,19 @@ describe('its output', () => {
     const f = (o: object) => ({ id: 'f1', task: ID(1), no: 1, name: 'P1-1', level: 'p1', text: 'it breaks', state: 'accepted', decided_note: 'right', fix_task: ID(2), leads_to: [ID(2), ID(3)], ...o })
     await draw(whole({ kind: 'review', state: 'delivered', delivery_note: 'the note', findings: [f({}), f({ id: 'f2', no: 2, name: 'P3-1', level: 'p3', state: 'open', leads_to: [] })], evidence: [{ id: 'e1', command: 'npm test', result: '3 passed' }] } as unknown as Partial<TaskDetail>))
     expect(output().textContent).toMatch(/^OutputP11P1-1it breaksAccepted by the teamlead· Leads toi14#2 .*i14#3 .*P31P3-1it breaks.*The teamlead decidesthe notenpm test3 passed$/)
+  })
+
+  it("of a review: with the intent's tasks not read, says so with a retry, and still names what a finding led to", async () => {
+    const f = { id: 'f1', task: ID(1), no: 1, name: 'P1-1', level: 'p1', text: 'it breaks', state: 'accepted', decided_note: null, fix_task: ID(2), leads_to: [ID(2), ID(3)] }
+    const answer = whole({ kind: 'review', state: 'delivered', findings: [f] } as unknown as Partial<TaskDetail>)
+    const retry = vi.fn()
+    await draw(answer, { list: undefined, failed: { error: new Error('no'), retry } })
+    expect(output().querySelectorAll('[data-became] .chip')).toHaveLength(2)
+    await press(host.querySelector('[data-failed] button'))
+    expect(retry).toHaveBeenCalledOnce()
+    await draw(answer)
+    expect(host.querySelector('[data-failed]')).toBeNull()
+    expect(output().querySelector('[data-became]')!.textContent).toMatch(/Leads toi14#2 .*i14#3 /)
   })
 
   it('of a review: a finding picked is named in the address, its conversation left as it is', async () => {

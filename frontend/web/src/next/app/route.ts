@@ -24,20 +24,31 @@ function lastPlace(): URL | null {
   }
 }
 
-/** Goes to `a`: a new entry in the history, or the present one replaced. */
-export function go(a: Address, replace = false) {
+const FINDING = 'workriver:finding'
+/** `a`, whichever finding of its task is named. */
+const anyFinding = (a: Address) => format(a.kind === 'intent' ? { ...a, finding: undefined } : a)
+
+/** Goes to `a`: a new entry in the history; none for where it is already, nor for another finding of the same task. */
+export function go(a: Address) {
   const url = format(a)
-  if (replace) window.history.replaceState(null, '', url)
-  else window.history.pushState(null, '', url)
+  if (url !== window.location.pathname + window.location.search + window.location.hash) {
+    if (anyFinding(a) === anyFinding(here())) window.history.replaceState(null, '', url)
+    else window.history.pushState(null, '', url)
+  }
   window.dispatchEvent(new Event(MOVED))
 }
 
 /**
  * The task's panel, with its thread on the right. The thread that is there already stays as it
  * is, not read again: the task's own (`#m-` and all), or its `root` opened from the channel.
- * `finding`: the one of the review's to unfold.
+ * `finding`: the one of the review's to unfold, also when it is the one named already.
  */
 export function goToTask(project: string, t: { id: string; intent: string; root?: string; finding?: string }) {
+  toTask(project, t)
+  if (t.finding !== undefined) window.dispatchEvent(new CustomEvent(FINDING, { detail: t.finding }))
+}
+
+function toTask(project: string, t: { id: string; intent: string; root?: string; finding?: string }) {
   const a = here()
   const shown = { view: undefined, agent: undefined, right: undefined, finding: t.finding }
   if (a.kind === 'intent' && a.intent === t.intent) {
@@ -45,6 +56,15 @@ export function goToTask(project: string, t: { id: string; intent: string; root?
     if (a.thread !== undefined && a.thread === t.root) return go({ ...a, ...shown, task: t.id, talk: 'channel' })
   }
   go({ kind: 'intent', project, intent: t.intent, task: t.id, finding: t.finding })
+}
+
+/** `then`, each time something led to `finding`, whether or not the address changed by it. */
+export function useLedTo(finding: string, then: () => void) {
+  useEffect(() => {
+    const on = (e: Event) => (e as CustomEvent<string>).detail === finding && then()
+    window.addEventListener(FINDING, on)
+    return () => window.removeEventListener(FINDING, on)
+  })
 }
 
 /** The same place with no message named: its conversation opens at the newest (a new entry). */

@@ -412,15 +412,15 @@ fn task(r: TaskRow) -> Result<Task, Fault> {
 
 // --- finding, evidence, note ---
 
-const FINDING_COLUMNS: &str = "id, task_id, no, level, text, state, decided_note, fix_task_id,
-    (SELECT count(*) FROM finding f WHERE f.task_id = finding.task_id AND f.level = finding.level AND f.no <= finding.no)";
+const FINDING_BY_ID: &str = "SELECT id, task_id, no, level, text, state, decided_note, fix_task_id,
+    (SELECT count(*) FROM finding f WHERE f.task_id = finding.task_id AND f.level = finding.level AND f.no <= finding.no) FROM finding WHERE id = ?1";
 const CAUSED_BY: &str = "SELECT cause, id FROM task WHERE cause IN (SELECT value FROM json_each(?1)) ORDER BY cause, no, id";
 
 type FindingRow = (String, String, i64, String, String, String, Option<String>, Option<String>, i64);
 
-fn findings_of_sql() -> String {
-    format!("SELECT {FINDING_COLUMNS} FROM finding WHERE task_id IN (SELECT value FROM json_each(?1)) ORDER BY task_id, no, id")
-}
+/// Each with its place within its level, as `FINDING_BY_ID`'s, counted in one pass.
+const FINDINGS_OF: &str = "SELECT id, task_id, no, level, text, state, decided_note, fix_task_id,
+    row_number() OVER (PARTITION BY task_id, level ORDER BY no) FROM finding WHERE task_id IN (SELECT value FROM json_each(?1)) ORDER BY task_id, no, id";
 
 fn finding_row(r: &Row<'_>) -> SqlResult<FindingRow> {
     Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?))
@@ -900,7 +900,7 @@ impl Port for Sqlite {
     }
 
     fn finding(&self, _: Own, view: &View<'_>, id: &FindingId) -> Result<Option<Finding>, Fault> {
-        first(view, &format!("SELECT {FINDING_COLUMNS} FROM finding WHERE id = ?1"), [id.as_str()], finding_row, finding)
+        first(view, FINDING_BY_ID, [id.as_str()], finding_row, finding)
     }
 
     fn insert_evidence(&self, _: Own, unit: &mut Unit<'_>, e: &Evidence) -> Result<(), Fault> {
@@ -966,7 +966,7 @@ impl Port for Sqlite {
     }
 
     fn findings_of(&self, _: Own, view: &View<'_>, tasks: &[TaskId]) -> Result<Vec<Finding>, Fault> {
-        all(view, &findings_of_sql(), [json(tasks)], finding_row, finding)
+        all(view, FINDINGS_OF, [json(tasks)], finding_row, finding)
     }
 
     fn caused_by(&self, _: Own, view: &View<'_>, findings: &[FindingId]) -> Result<Vec<(FindingId, TaskId)>, Fault> {
@@ -1067,7 +1067,7 @@ mod tests {
     #[test]
     fn the_reads_of_a_list_seek_and_never_scan_a_table() {
         let one = json(&["a"]);
-        let (intents_in, tasks_in, task_by_no, findings_of) = (intents_in_sql(), tasks_in_sql(), task_by_no_sql(), findings_of_sql());
+        let (intents_in, tasks_in, task_by_no) = (intents_in_sql(), tasks_in_sql(), task_by_no_sql());
         type Args<'a> = Vec<&'a dyn rusqlite::ToSql>;
         let cases: Vec<(&str, &str, Args<'_>, bool)> = vec![
             ("reviews_of", REVIEWS_OF, vec![&r#"[["a","b"]]"#], false),
@@ -1084,13 +1084,17 @@ mod tests {
             ("task_by_no", &task_by_no, vec![&"i", &1], false),
             ("task_counts", TASK_COUNTS, vec![&"i"], false),
             ("caused_by", CAUSED_BY, vec![&one], false),
-            ("findings_of", &findings_of, vec![&one], false),
+            ("findings_of", FINDINGS_OF, vec![&one], false),
         ];
+        // A window function's rows, found by an index already, are gone over as "(subquery-N)": no table.
         for (name, sql, args, sorted) in cases {
             let plan = plan(sql, &args);
-            let bad: Vec<&String> = plan.iter().filter(|l| (l.starts_with("SCAN") && !l.contains("VIRTUAL TABLE") && !l.contains("CONSTANT")) || (sorted && l.contains("TEMP B-TREE"))).collect();
+            let bad: Vec<&String> = plan.iter().filter(|l| (l.starts_with("SCAN") && !l.contains("VIRTUAL TABLE") && !l.contains("CONSTANT") && !l.starts_with("SCAN (subquery-")) || (sorted && l.contains("TEMP B-TREE"))).collect();
             assert!(bad.is_empty(), "{name}: {plan:?}");
         }
+        // Each finding's place is counted in one pass over the rows, not by a query of its own.
+        let plan_of_findings = plan(FINDINGS_OF, &[&one]);
+        assert!(!plan_of_findings.iter().any(|l| l.contains("CORRELATED")), "{plan_of_findings:?}");
         // The gates waiting are read whole: the partial index holds them and nothing else,
         // in the order they are read; each one's intent by its key.
         let plan_of_gates = plan(WAITING_GATES, &[&one]);

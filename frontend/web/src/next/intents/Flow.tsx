@@ -108,7 +108,7 @@ function Tasks({ address, intentNo, lines, pickedLine }: { address: IntentAddres
       {!(narrow && address.task) && <div className="flex min-h-0 flex-1 flex-col">{graph}</div>}
       {address.task && (
         <Under whole={narrow}>
-          <TaskPanel key={address.task} address={address} task={address.task} intentNo={intentNo} lines={lines} rows={tasks.data} narrow={narrow} />
+          <TaskPanel key={address.task} address={address} task={address.task} intentNo={intentNo} lines={lines} rows={tasks.data} failed={tasks.error === undefined ? undefined : { error: tasks.error, retry: tasks.retry }} narrow={narrow} />
         </Under>
       )}
     </div>

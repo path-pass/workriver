@@ -38,7 +38,7 @@ export function AgentName({ id }: { id: string }) {
 }
 
 function Head({ children }: { children: ReactNode }) {
-  return <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-xs text-ink-2">{children}</div>
+  return <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-xs text-ink-2" data-head-line="">{children}</div>
 }
 
 /** `to`: an address, or the act that goes there; `work`: it leads to the middle, not to a message. */
@@ -163,16 +163,14 @@ function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | '
     case 'delivered': {
       const byLevel = (['p1', 'p2', 'p3'] as const).map(l => [l.toUpperCase(), task.findings.filter(f => f.level === l).length] as const).filter(([, n]) => n > 0).map(([l, n]) => `${l} ${n}`).join(', ')
       return (
-        <>
-          <Head>
-            <span className="font-mono text-ink">{name}</span>
-            {task.agent !== null && <span>{t('card.deliveredBy')} <AgentName id={task.agent} /></span>}
-            {task.kind === 'review' && task.reviewed_sha !== null && <span className="font-mono">· {task.reviewed_sha.slice(0, 8)}</span>}
-            {task.kind === 'review' && <span>· {t('card.findings', { count: task.findings.length })}{byLevel && `: ${byLevel}`}</span>}
-          </Head>
+        <Head>
+          <span className="font-mono text-ink">{name}</span>
+          {task.agent !== null && <span>{t('card.deliveredBy')} <AgentName id={task.agent} /></span>}
+          {task.kind === 'review' && task.reviewed_sha !== null && <span className="font-mono">· {task.reviewed_sha.slice(0, 8)}</span>}
+          {task.kind === 'review' && <span>· {t('card.findings', { count: task.findings.length })}{byLevel && `: ${byLevel}`}</span>}
           {/* The note and the findings are in the task's panel (page.md 3.2). */}
           <Link to={() => goToTask(m.project, { id: task.id, intent: task.intent, root: task.thread_root })}>{t('card.result')}</Link>
-        </>
+        </Head>
       )
     }
     case 'gate_answered':

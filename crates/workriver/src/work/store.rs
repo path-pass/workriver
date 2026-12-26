@@ -240,7 +240,7 @@ pub struct Task {
     pub card: Option<MessageId>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS, Hash)]
 #[serde(rename_all = "snake_case")]
 #[ts(rename = "FindingLevel", export_to = "wire.ts")]
 pub enum Level {

@@ -2,7 +2,7 @@
 // (a chip's) picks its node; a change redraws only what it changed; the line key folds and is
 // remembered.
 import { watchDeliveredNode } from '../perf/flowChecks'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
 import { expect, idleTeamlead, rewrite, settled, test, workersStopped } from './fixtures'
 
@@ -357,6 +357,83 @@ test(`at ${width} px a finding's text and what came of it are in the row, unfold
   await expect(row.getByText(i.f.decided_note!)).toBeVisible()
   // once: the same, unfolded.
   expect(await places()).toEqual(folded)
+})
+
+// The same widths: a decision that gets its first tasks, seen live, under an unfolded long finding.
+for (const width of [1800, 1440, 1124])
+test(`at ${width} px the tasks a finding leads to come without moving the next finding`, async ({ page, d }) => {
+  const i = await reviewed(d)
+  const caused = i.tasks.filter(t => t.id !== i.task).slice(0, 2)
+  let led = false
+  await page.route(`**/api/tasks/${i.task}`, r => rewrite(r, b => {
+    const f = b.task.findings.at(-1)
+    const long = { ...f, level: 'p2', text: 'the token is still taken after it has run out '.repeat(12), state: 'accepted', leads_to: led ? caused.map(t => t.id) : [] }
+    b.task.findings = [{ ...long, id: 'first', no: 1, name: 'P2-1' }, { ...long, id: 'next', no: 2, name: 'P2-2', leads_to: [] }]
+  }))
+  await page.addInitScript(() => localStorage.setItem('workriver.next.right', '640'))
+  await page.setViewportSize({ width, height: 900 })
+  await openFlow(page, d, i.project, i.id, `&task=${i.task}&finding=first`)
+  const first = panel(page, i.task).locator('[data-finding="first"]'), next = panel(page, i.task).locator('[data-finding="next"]')
+  await expect(first).toHaveAttribute('data-state', 'open')
+  await settled(page)
+  const y = async () => Math.round((await next.boundingBox())!.y - (await first.boundingBox())!.y)
+  const before = await y()
+  led = true
+  expect((await d.api.post(`/api/intents/${i.id}/edit`, { goal: `A goal changed at ${width}.` })).status).toBe(200)
+  await expect(first.locator('[data-became] .chip')).toHaveCount(2)
+  await settled(page)
+  // once: one layout, already still.
+  expect(await y()).toBe(before)
+})
+
+test('a finding named already is led to again: unfolded, in view, with no entry in the history', async ({ page, d }) => {
+  const i = await reviewed(d)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFlow(page, d, i.project, i.id, `&task=${i.task}`)
+  const row = panel(page, i.task).locator(`[data-finding="${i.f.id}"]`)
+  const see = page.locator('aside').last().locator('[data-card="finding"]', { hasText: i.f.name }).getByRole('button', { name: 'see the finding' })
+  await see.click()
+  await expect(row.getByText(i.f.decided_note!)).toBeVisible()
+  const entries = await page.evaluate(() => history.length)
+  await row.getByRole('button', { name: `Details of ${i.f.name}` }).click()
+  await expect(row.getByText(i.f.decided_note!)).toHaveCount(0)
+  await see.click()
+  await expect(row.getByText(i.f.decided_note!)).toBeVisible()
+  await expect(row).toBeInViewport()
+  // once: every press is over.
+  expect(await page.evaluate(() => history.length)).toBe(entries)
+})
+
+test("a review's delivery card, wide, is one line: its link in the row of its counts and its commit", async ({ page, d }) => {
+  const i = await reviewed(d)
+  await page.addInitScript(() => localStorage.setItem('workriver.next.right', '640'))
+  await page.setViewportSize({ width: 1800, height: 900 })
+  await openFlow(page, d, i.project, i.id, `&task=${i.task}`)
+  const card = page.locator('aside').last().locator('[data-card="delivered"]')
+  await expect(card.getByRole('button', { name: 'see the result' })).toBeVisible()
+  await settled(page)
+  const box = async (l: Locator) => (await l.boundingBox())!
+  const row = await box(card.locator('[data-head-line]')), link = await box(card.getByRole('button', { name: 'see the result' }))
+  // once: one layout, already still.
+  expect([row.height < 1.6 * link.height, link.y >= row.y - 1 && link.y + link.height <= row.y + row.height + 1], 'one line, the link in it').toEqual([true, true])
+})
+
+test("with the intent's tasks not read, a narrow page's review says so and reads them again", async ({ page, d }) => {
+  const i = await reviewed(d)
+  const caused = i.tasks.filter(t => t.id !== i.task).slice(0, 2)
+  let fail = true
+  await page.route(`**/api/intents/${i.id}/tasks`, r => (fail ? r.fulfill({ status: 500, json: {} }) : r.continue()))
+  await page.route(`**/api/tasks/${i.task}`, r => rewrite(r, b => { Object.assign(b.task.findings.at(-1), { state: 'accepted', leads_to: caused.map(t => t.id) }) }))
+  await signIn(page, d)
+  await page.setViewportSize({ width: 900, height: 900 })
+  await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${i.id}?view=flow&task=${i.task}`)
+  await page.getByRole('navigation', { name: 'Places' }).getByRole('button', { name: 'Work' }).click()
+  const p = panel(page, i.task), chips = p.locator(`[data-finding="${i.f.id}"] [data-became] .chip`)
+  await expect(chips).toHaveText(caused.map(t => t.id.slice(0, 8)))
+  fail = false
+  await page.locator('[data-task-place] [data-failed]').getByRole('button', { name: 'try again' }).click()
+  await expect(chips.first()).toContainText(`#${caused[0]!.no}`)
+  await expect(page.locator('[data-task-place] [data-failed]')).toHaveCount(0)
 })
 
 test('the line of the finding that caused a task opens its review with that finding unfolded', async ({ page, d }) => {

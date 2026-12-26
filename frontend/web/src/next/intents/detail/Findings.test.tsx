@@ -6,6 +6,7 @@ import { TooltipProvider } from '@/ui/primitives/tooltip'
 import '@/i18n'
 import '@/i18n/next'
 import type { Names } from '../../api/wire'
+import { goToTask } from '../../app/route'
 import { RefsContext } from '../../chat/refs'
 import type { Finding, Task, Unit } from './types'
 import { Findings } from './Findings'
@@ -31,10 +32,10 @@ beforeEach(() => {
 })
 afterEach(() => { act(() => root.unmount()); host.remove() })
 
-const show = (n: Task, { others = [] as Task[], lead = 'lead-14' as string | null, picked = undefined as string | undefined, names = undefined as Names | undefined } = {}) => act(() => root.render(
+const show = (n: Task, { others = [] as Task[], lead = 'lead-14' as string | null, picked = undefined as string | undefined, names = undefined as Names | undefined, read = true } = {}) => act(() => root.render(
   <TooltipProvider>
     <RefsContext.Provider value={{ project: 'p', names, agents: undefined }}>
-      <Findings unit={{ id: 'u1', project: 'p', tasks: [n, ...others], read: true } satisfies Unit} n={n} finding={picked} lead={lead ?? undefined} onPick={onPick} />
+      <Findings unit={{ id: 'u1', project: 'p', tasks: [n, ...others], read } satisfies Unit} n={n} finding={picked} lead={lead ?? undefined} onPick={onPick} />
     </RefsContext.Provider>
   </TooltipProvider>,
 ))
@@ -86,6 +87,17 @@ describe('what became of it', () => {
     click(button('i14#4 No longer needed'))
     expect(onPick).toHaveBeenCalledWith('4')
   })
+
+  it('accepted, keeps a task the list does not hold: its id, which leads there while the list is not read', () => {
+    const id = '0193a000-0000-7000-8000-000000000003'
+    const n = review(finding({ state: 'accepted', leadsTo: [id, '4'] }))
+    show(n, { read: false })
+    expect(became().textContent).toBe('Accepted by the teamlead· Leads to0193a0004')
+    click(button('0193a000'))
+    expect(onPick).toHaveBeenCalledWith(id)
+    show(n, { others: [task('4')] })
+    expect(became().textContent).toBe('Accepted by the teamlead· Leads to0193a000 not herei14#4 Done')
+  })
 })
 
 describe('the one the address names', () => {
@@ -99,6 +111,20 @@ describe('the one the address names', () => {
     expect(row('f2').classList.contains('picked'), 'the ink mark').toBe(true)
     expect(host.textContent).toContain('Note: no')
     expect(host.textContent).not.toContain('Note: yes')
+  })
+
+  it('gone to again, is unfolded again and brought into view; another is not', () => {
+    const n = review(finding({ note: 'yes' }), finding({ id: 'f2', name: 'P2-2', note: 'no' }))
+    show(n, { picked: 'f2' })
+    click(button('Details of P2-2'))
+    expect(host.textContent).not.toContain('Note: no')
+    scrolled.mockClear()
+    act(() => goToTask('p', { id: '2', intent: 'i1', finding: 'f2' }))
+    expect(host.textContent).toContain('Note: no')
+    expect(host.textContent).not.toContain('Note: yes')
+    expect(scrolled).toHaveBeenCalledOnce()
+    act(() => goToTask('p', { id: '2', intent: 'i1', finding: 'f2' }))
+    expect(scrolled, 'unfolded already, and scrolled away from').toHaveBeenCalledTimes(2)
   })
 
   it('is set and unset by a click on its name or its text, and not by one on a chip in the text', () => {
