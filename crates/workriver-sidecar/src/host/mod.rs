@@ -1362,21 +1362,25 @@ mod tests {
         }
     }
 
-    /// 6.1.1, the cause itself: a close on a table where reading every row takes longer than
-    /// the close (each of 550 unrelated rows of this account takes 10 ms to read, shown
-    /// before ours, as a machine under load reads them). The harness ignores TERM and outlives
-    /// its input; its child, in a session of its own, and that child's child ignore TERM too;
-    /// and the harness forks again once its input is closed. Each of the four is proved by
-    /// the tree and gets one TERM and one KILL, what is held at a moment before that moment's
-    /// listing, and all are seen gone before the close's deadline, `ended` in its outcome.
+    /// **A check of the deadlines, against the machine's clock.** What a close must do, in which
+    /// order and what it says when its time runs out, is held on any machine by `process/tests.rs`
+    /// (`a_slow_table_does_not_keep_the_signals_from_what_the_close_holds` and the test after it).
+    /// Here KILL is due 3 s after the close and the end 5 s after it: a machine that stalls across
+    /// either makes this red though the close is right, so it is run by its name, apart from the
+    /// suite (CI's `rust-macos` has a step for it).
     ///
-    /// Real time, on purpose: the order and the deadline are the product's, and the processes
-    /// and their signals are real. KILL is due at 3 s and the deadline is 5 s: what is gone
-    /// before the deadline has two seconds to go, on a fast machine and a slow one. macOS:
-    /// the listing read in one call is macOS's (Linux reads each pid's record).
+    /// A real harness on a table where reading every row takes longer than the close (each of
+    /// 550 unrelated rows of this account takes 10 ms to read, shown before ours, as a machine
+    /// under load reads them). The harness ignores TERM and outlives its input; its child, in a
+    /// session of its own, and that child's child ignore TERM too; and the harness forks again
+    /// once its input is closed. Each of the four gets one TERM and one KILL, and all are seen
+    /// gone before the close's deadline, `ended` in its outcome.
+    ///
+    /// macOS: the listing read in one call is macOS's (Linux reads each pid's record).
     #[cfg(target_os = "macos")]
     #[test]
-    fn a_slow_table_does_not_keep_the_signals_from_what_the_close_holds() {
+    #[ignore = "against the machine's clock: run by its name"]
+    fn in_real_time_a_close_on_a_slow_table_keeps_its_deadlines() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let shown = Arc::new(Mutex::new(Shown { unrelated: unrelated(550), delay: Duration::from_millis(10), ..Shown::default() }));

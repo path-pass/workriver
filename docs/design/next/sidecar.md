@@ -4457,7 +4457,11 @@ outcome's lists.
 > TERM and live past EOF.
 >
 > **Built, without the separate fast control.** The macOS whole listing is fast
-> and each separate read slowed, so reading every row would take over 5 s.
+> and each separate read slowed, so reading every row would take over 5 s. This one
+> run is against the machine's clock: it checks the deadlines and stands apart from the
+> suite, run by its name (code.md section 6). The order and the outcomes below are held
+> on the scripted table, each look's time given by the test, so no stall of the machine
+> decides them.
 >
 > **Built, but for the marker.** A child is in its own session and its child at
 > the tail, and the harness forks again after EOF while it still lives. **Not
@@ -4465,9 +4469,10 @@ outcome's lists.
 >
 > **Built.** One TERM and one KILL for each proved identity, the entries already
 > held signalled before that moment's listing, with the harness and its three
-> descendants gone before 5 s and listed as `ended`. The new tree member before
-> the rest of the session search is held by the order of the steps, not by its
-> own assertion.
+> descendants gone before 5 s and listed as `ended`. The new tree member is
+> signalled before any process that nothing ties is read. A deadline that passes
+> at the last KILL, before anything is seen gone, claims no end: each is
+> `unverifiable`, the time having run out.
 >
 > **Built, by the manager's decision of 2026-12-13 on the two reviews of the close fix (6.1.1).** Every test of a result waits for the fact itself or cuts at
 > a named call of the scripted table, never by the speed of the machine (the
