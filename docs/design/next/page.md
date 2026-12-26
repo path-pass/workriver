@@ -655,9 +655,9 @@ the present page's panel: the same order, words and marks, on what the new recor
   a reason being written, and a reason has a line under it from the start for what comes to be said of it. A gate's answer
   is kept the same way when its intent is abandoned: its note read-only, no result, file or sending. What is
   still in its three seconds is the page's, not its form's: once any read of the page shows that its task, the intent or
-  (for a drop) the team has ended, it is taken back, with its panel open or closed; one on its way is left alone. Only an
-  end does it (a gate answered or dropped; a task done or dropped; the intent abandoned, for a drop also done; the team
-  finished or stopped), never a state that can come before: the list may still say "todo" of a gate that already waits.
+  the team has ended, it is taken back, with its panel open or closed; one on its way is left alone. Only an
+  end does it (a gate answered or dropped; a task done or dropped; the intent done or abandoned; the team finished,
+  for a drop also stopped), never a state that can come before: the list may still say "todo" of a gate that already waits.
 - **In a low panel** what scrolls gives way: its facts, then a drop's words and the input and output, each to a least that
   is still there, and last the foot, which scrolls. Lower than all of these together, the panel scrolls: no control is out of reach.
   What stands over the graph (a goal unfolded, a team's end) can leave less than the panel's and the graph's least height, also in
