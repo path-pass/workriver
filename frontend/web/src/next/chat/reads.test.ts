@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { Refused, Unreachable } from '../api/client'
 import type { Way } from '../api/calls'
 import { ALWAYS, Stopped, type Life } from '../api/live'
-import type { ChatPage, Message } from '../api/wire'
+import type { ChatPage, Message } from '../api/messages'
 import { forward, type Held } from './list'
 import { Reads } from './reads'
 

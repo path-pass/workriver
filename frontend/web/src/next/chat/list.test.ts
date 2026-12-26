@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ChatPage, Message } from '../api/wire'
+import type { ChatPage, Message } from '../api/messages'
 import { after, before, forward, keep, older, reread, start } from './list'
 
 /** A message `id` at `pos`. */

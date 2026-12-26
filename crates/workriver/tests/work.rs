@@ -873,6 +873,47 @@ fn a_teamlead_that_does_the_work_hears_of_an_addition_as_who_does_it() {
     assert!(told[0].text.contains(&format!("Your task {fix} must meet it too.")) && told[0].text.ends_with("\n\non tablets"), "{}", told[0].text);
 }
 
+/// Whoever adds to a finding, a teamlead that itself does what it caused is told which of its tasks
+/// must meet it, once and in workriver's words, apart from the writer's; never where a blind
+/// reviewer reads. A blind task it caused, one done and another agent's are not named to it.
+#[test]
+fn a_reviewer_s_addition_names_the_teamlead_its_own_tasks_that_must_meet_it() {
+    for blind in [false, true] {
+        let w = World::new();
+        let t = w.team("one");
+        let review = w.work().add_task(&t.tl, &t.intent, &NewTask { blind, ..new_task(Kind::Review, "read it") }).unwrap();
+        let (reviewer, rc) = if blind { w.blind_worker(&t, &review, &model("codex", None)) } else { w.worker(&t, &model("codex", None)) };
+        if !blind {
+            let _ = w.work().assign(&t.tl, &review, &reviewer.id).unwrap();
+        }
+        w.work().start_task(&rc, &review).unwrap();
+        let f = w.work().deliver(&rc, &review, &Delivery { findings: vec![finding(Level::P1, "x")], reviewed_sha: Some(sha("c1")), ..note("n") }).unwrap();
+        w.work().decide(&t.tl, &f[0], FindingState::Accepted, Some("right")).unwrap();
+        let add = |text: &str| w.work().add_note_with(&rc, &NoteOn::Finding(&f[0]), text, &[]).unwrap();
+        let told = || w.n.posted("finding_noted").into_iter().map(|m| (m.author, m.recipient.unwrap(), m.root.is_some(), m.text)).collect::<Vec<_>>();
+        let caused = |k: Kind, blind: bool| w.work().add_task(&t.tl, &t.intent, &NewTask { blind, causes: vec![f[0].clone()], ..new_task(k, "fix") }).unwrap();
+        // Nothing of its own yet: the reviewer's words alone.
+        let _ = caused(Kind::Review, true);
+        add("one");
+        assert_eq!(told(), [(reviewer.id.to_string(), "teamlead".into(), true, "one".into())], "blind: {blind}");
+        let (done, one, two) = (caused(Kind::Implement, false), caused(Kind::Implement, false), caused(Kind::Implement, false));
+        for own in [&done, &one, &two] {
+            w.work().start_task(&t.tl, own).unwrap();
+        }
+        w.work().deliver(&t.tl, &done, &note("done")).unwrap();
+        add("two");
+        let now = told();
+        assert_eq!(now.len(), 3, "{now:?}");
+        assert_eq!(now[1], (reviewer.id.to_string(), "teamlead".into(), true, "two".into()), "blind: {blind}");
+        let (author, to, in_thread, text) = &now[2];
+        assert_eq!((author.as_str(), to.as_str(), *in_thread), ("system", "teamlead", !blind));
+        assert!(text.contains(one.as_str()) && text.contains(two.as_str()) && !text.contains(done.as_str()) && !text.contains("two."), "{text}");
+        // The teamlead's own words are not told to it.
+        w.work().add_note_with(&t.tl, &NoteOn::Finding(&f[0]), "three", &[]).unwrap();
+        assert_eq!(told().len(), 3, "blind: {blind}");
+    }
+}
+
 /// W39: the user adds to what a task asks while it is not done, and to a finding whatever became of
 /// it; who works on it and the teamlead are told, with files as any note's.
 #[test]

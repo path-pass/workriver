@@ -1464,14 +1464,17 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         let caused: Vec<TaskId> = self.b.caused_by(O, B::view(unit), std::slice::from_ref(finding))?.into_iter().map(|(_, task)| task).collect();
         let mut open = self.b.tasks_in(O, B::view(unit), &caused)?;
         open.retain(|t| !t.blind && matches!(t.state, TaskState::Todo | TaskState::Doing));
+        // A blind review's thread is read by its reviewer, who knows of no other task.
+        let place = if review.blind { channel(intent) } else { thread(intent, review) };
+        // What of it is the teamlead's own work: told once, by workriver, apart from the writer's words.
+        let own: String = open.iter().filter(|t| t.agent.as_ref() == Some(&lead)).map(|t| format!(" Your task {} must meet it too.", t.id)).collect();
         if writer.is_none() {
-            // A blind review's thread is read by its reviewer.
-            let place = if review.blind { channel(intent) } else { thread(intent, review) };
-            // The teamlead's own work on it hears it here, once.
-            let own: String = open.iter().filter(|t| t.agent.as_ref() == Some(&lead)).map(|t| format!(" Your task {} must meet it too.", t.id)).collect();
             self.posts.finding_noted(unit, &system()?, &place, finding, &format!("The user added this.{own}\n\n{text}"))?;
         } else if writer != Some(&lead) {
             self.posts.finding_noted(unit, by.poster()?, &thread(intent, review), finding, text)?;
+            if !own.is_empty() {
+                self.posts.finding_noted(unit, &system()?, &place, finding, &format!("Something was added to this finding.{own}"))?;
+            }
         }
         for task in open {
             let Some(agent) = task.agent.as_ref().filter(|a| Some(*a) != writer && **a != lead) else { continue };
@@ -2019,7 +2022,11 @@ fn notable(row: &Row, intent: &Intent, task: &Task, asked: bool, text: &str, fil
             return Err(Error::Invalid(Why::new("work.task_over", format!("{row}: task {} is {:?}; what it asked is not changed after that: ask the teamlead for more work", task.no, task.state))));
         }
     }
-    if text.trim().is_empty() && !files { Err(Error::Invalid(Why::new("empty", "a note needs its text: --text \"...\" (or a file: --attach FILE)").with("what", &"the note"))) } else { Ok(()) }
+    if text.trim().is_empty() && !files {
+        let what = if asked { "a requirement" } else { "a note" };
+        return Err(Error::Invalid(Why::new("empty", format!("{what} needs its text: --text \"...\" (or a file: --attach FILE)")).with("what", &"the note")));
+    }
+    Ok(())
 }
 
 /// What T10 asks of the task and the evidence itself.

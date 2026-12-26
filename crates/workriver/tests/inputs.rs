@@ -379,16 +379,15 @@ fn a_card_shows_its_request_to_whom_r10_allows_and_to_another_worker_its_kind_an
                 workriver::views::messages(w.n.b, v, caller, vec![m])
             })
             .unwrap()
-            .items
-            .remove(0)
     };
     for (who, caller) in [("the user", &w.user), ("the worker that raised it", &c.xc), ("the teamlead", &c.t.tl)] {
-        let got = parts(caller);
-        assert_eq!(got.approval.map(|a| a.request.approval.id), Some(id.clone()), "{who}");
+        let mut got = parts(caller);
+        let got = got.records.approvals.remove(id.as_str()).flatten();
+        assert_eq!(got.map(|a| a.request.approval.id), Some(id.clone()), "{who}");
     }
     let other = parts(&c.yc);
-    assert_eq!(other.message.record.as_ref().map(|r| (r.kind.as_str(), r.id.as_str())), Some(("approval", id.as_str())), "the card's kind and id");
-    assert!(other.approval.is_none(), "another worker of the intent reads the card, not the request");
+    assert_eq!(other.items[0].message.record.as_ref().map(|r| (r.kind.as_str(), r.id.as_str())), Some(("approval", id.as_str())), "the card's kind and id");
+    assert!(matches!(other.records.approvals.get(id.as_str()), Some(None)), "another worker of the intent reads the card, not the request");
 }
 
 // ---- W26: a gate's answer ----------------------------------------------------------------

@@ -65,11 +65,13 @@ fn task_files() {
     let f = row["findings"][1]["id"].as_str().unwrap();
     let on_task = made(&lead(&["task","note",&t,"--text","see the shot","--attach",&shot],0),&format!("task {t} note "));
     let added = made(&lead(&["finding","note",f,"--text","slower yet","--attach",&log],0),&format!("finding {f} note "));
-    assert_eq!(lead(&["finding","note",f,"--text"," "],1),"refused: a note needs its text: --text \"...\" (or a file: --attach FILE)\n");
     // A file alone says it, on either; neither a text nor a file is no note.
-    for (of,id) in [("task",t.as_str()),("finding",f)] {
+    for (of,id,what) in [("task",t.as_str(),"a requirement"),("finding",f,"a note")] {
         made(&lead(&[of,"note",id,"--attach",&shot],0),&format!("{of} {id} note "));
-        lead(&[of,"note",id],2);
+        for none in [&[][..],&["--text",""],&["--text"," "],&["--text","\u{200b}"]] {
+            assert_eq!(lead(&[&[of,"note",id],none].concat(),1),format!("refused: {what} needs its text: --text \"...\" (or a file: --attach FILE)\n"),"{none:?}");
+        }
+        assert!(lead(&[of,"note",id,"--text","a","--file","b"],2).contains("cannot be used with"));
     }
     let refused = lead(&["finding","decide",f,"revise"],1);
     assert!(refused.contains("revise needs a note saying how it is to be fixed"),"{refused}");
@@ -294,7 +296,7 @@ fn task_input() {
     // The findings' file is not what is sent: only what is read of it is measured.
     std::fs::write(&path,findings(&[("P1",&"\"".repeat(1 << 19))])).unwrap();
     too_large(&["task","deliver",t,"--text","n","--findings",path.to_str().unwrap()]);
-    for args in [&["task","note",t][..], &["task","note",t,"--file","-","--text","hi"],
+    for args in [&["task","note",t,"--file","-","--text","hi"][..],
         &["task","show","short"], &["task","list",t,"--state","other"]] {
         assert_ne!(run(&mut cli(args),2),MISSING);
     }

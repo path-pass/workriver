@@ -10,7 +10,6 @@ pub enum Finding {
         #[command(flatten)] body: Text,
     },
     /// Add to a finding, whatever was decided of it: its reviewer or the teamlead.
-    #[command(group(clap::ArgGroup::new("body").required(true).multiple(true).args(["text","file","attach"])))]
     Note { finding: Id, #[command(flatten)] body: Text, #[arg(long,value_name="PATH",help=super::task::ATTACH_HELP)] attach: Vec<std::path::PathBuf> },
 }
 

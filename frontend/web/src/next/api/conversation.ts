@@ -6,7 +6,8 @@
 // is `calls.ts`'s, each run one at a time (act.ts).
 import { http, withFiles, type Receipt } from './client'
 import type { Conversation } from './calls'
-import type { DecideIn, FindingNow, GateAnswered, GateIn, MarkIn, Marked, MessageOne, PostIn, TaskDropIn, TaskNow } from './wire'
+import { shownOne, type MessageOne } from './messages'
+import type { DecideIn, FindingNow, GateAnswered, GateIn, MarkIn, Marked, MessageOne as Sent, PostIn, TaskDropIn, TaskNow } from './wire'
 
 const enc = encodeURIComponent
 
@@ -22,8 +23,8 @@ export interface Post {
 /** W22, with its files (W32) as `multipart/form-data`; the message as the user reads it now. */
 export const post = (p: Post): Promise<Receipt<MessageOne>> => {
   const body: PostIn = { place: `${p.to.channel}:${p.to.id}`, root: p.to.root ?? null, to: p.recipient ?? null, text: p.text, draft: p.draft }
-  if (p.files.length === 0) return http().post('/api/chat/post', body)
-  return http().postForm('/api/chat/post', withFiles('post', body, p.files))
+  const sent: Promise<Receipt<Sent>> = p.files.length === 0 ? http().post('/api/chat/post', body) : http().postForm('/api/chat/post', withFiles('post', body, p.files))
+  return sent.then(r => shownOne(r))
 }
 
 /** W24: the conversation read up to `upto` (a `pos`); a position never moves back. */

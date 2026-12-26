@@ -14,7 +14,7 @@ use crate::delivery::Kind as DeliveryKind;
 use crate::ids::{AttachmentId, FindingId, TaskId, TodoId};
 use crate::views::said::{self, TakeBack, Word};
 use crate::views::names::{Named, Resolved};
-use crate::views::{MessageParts, Messages};
+use crate::views::{self, MessageParts, Messages, Read};
 use crate::work::{Counted, FindingState, GateResult, Kind, RecordKind, TaskState};
 
 /// A channel: a project's or an intent's.
@@ -62,8 +62,8 @@ pub enum MessageKind {
     System,
 }
 
-/// A message's record (a card): its kind and id, and the record itself by its own row, each
-/// present only when that row allows the caller.
+/// A message's record (a card): its kind and id. What the card draws of it is in the list's
+/// `Records`, under that id, and absent there when the record's own row refuses the caller.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub struct Record {
@@ -71,22 +71,29 @@ pub struct Record {
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub task: Option<TaskCard>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub finding: Option<FindingCard>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub todo: Option<TodoCard>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
     pub failed: Option<Failed>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub approval: Option<Approval>,
 }
 
-/// What a card draws of its task: a page of a thread can hold many of one task, so none carries
+/// The records that the cards of a list show, by id: each once, however many messages name it.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Records {
+    pub tasks: BTreeMap<String, TaskCard>,
+    pub findings: BTreeMap<String, FindingCard>,
+    pub todos: BTreeMap<String, TodoCard>,
+    pub approvals: BTreeMap<String, Approval>,
+}
+
+impl From<&views::Records> for Records {
+    fn from(r: &views::Records) -> Records {
+        fn cards<'t, T, C: From<&'t T>>(read: &'t Read<T>) -> BTreeMap<String, C> {
+            read.iter().filter_map(|(id, t)| Some((id.clone(), t.as_ref()?.into()))).collect()
+        }
+        Records { tasks: cards(&r.tasks), findings: cards(&r.findings), todos: cards(&r.todos), approvals: cards(&r.approvals) }
+    }
+}
+
+/// What a card draws of its task, not
 /// what the task asks, its notes or anything else of its own read (`tasks/{id}`).
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
@@ -153,6 +160,12 @@ pub struct TodoCard {
     pub intent: Option<String>,
 }
 
+impl From<&crate::projects::Todo> for TodoCard {
+    fn from(t: &crate::projects::Todo) -> TodoCard {
+        TodoCard { id: t.id.clone(), intent: t.intent.as_ref().map(ToString::to_string) }
+    }
+}
+
 /// What did not get through, on its `delivery_failed` card: its words, and the card of the
 /// thing that failed when it has one.
 #[derive(Serialize, TS)]
@@ -180,7 +193,7 @@ impl From<&crate::files::Attachment> for Attachment {
 }
 
 /// A message as `chat`, `messages/{id}` and `messages?ids=` answer it (rule 1): what it holds
-/// (R14), its files, the record it shows (`record`), and its delivery's words when the caller
+/// (R14), its files, which record it shows (`record`), and its delivery's words when the caller
 /// may read them.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
@@ -225,11 +238,7 @@ impl From<&MessageParts> for Message {
         let record = m.record.as_ref().zip(p.kind).map(|(r, kind)| Record {
             kind,
             id: r.id.clone(),
-            task: p.task.as_ref().map(TaskCard::from),
-            finding: p.finding.as_ref().map(FindingCard::from),
-            todo: p.todo.as_ref().map(|t| TodoCard { id: t.id.clone(), intent: t.intent.as_ref().map(ToString::to_string) }),
             failed: p.failed.as_ref().map(|f| Failed { said: (&f.said).into(), card: f.card.as_ref().map(ToString::to_string) }),
-            approval: p.approval.as_ref().map(Approval::from),
         });
         Message {
             id: m.id.to_string(),
@@ -342,6 +351,7 @@ impl From<&BTreeMap<String, Named>> for Names {
 #[ts(export_to = "wire.ts")]
 pub struct MessageItems {
     pub items: Vec<Message>,
+    pub records: Records,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub names: Option<Names>,
@@ -349,7 +359,7 @@ pub struct MessageItems {
 
 impl From<&Messages> for MessageItems {
     fn from(m: &Messages) -> MessageItems {
-        MessageItems { items: m.items.iter().map(Message::from).collect(), names: names(m) }
+        MessageItems { items: m.items.iter().map(Message::from).collect(), records: (&m.records).into(), names: names(m) }
     }
 }
 
@@ -358,6 +368,7 @@ impl From<&Messages> for MessageItems {
 #[ts(export_to = "wire.ts")]
 pub struct MessagePage {
     pub items: Vec<Message>,
+    pub records: Records,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub next: Option<String>,
@@ -368,7 +379,7 @@ pub struct MessagePage {
 
 impl MessagePage {
     pub fn of(m: &Messages, next: Option<String>) -> MessagePage {
-        MessagePage { items: m.items.iter().map(Message::from).collect(), next, names: names(m) }
+        MessagePage { items: m.items.iter().map(Message::from).collect(), records: (&m.records).into(), next, names: names(m) }
     }
 }
 

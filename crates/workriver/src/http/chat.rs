@@ -26,7 +26,7 @@ use workriver_unit::{Backend, Fault, FaultKind};
 use super::Entry;
 use super::answer::{Answer, BODY_MOST, Called, MOST_FILES, MOST_NAME, POST_ROUTE, Receipt, Refusal, TEXTS_TOO_LARGE, Written, blocking};
 use super::projects::{Params, body, limit};
-use super::wire::chat::{MessageItems, MessagePage, Names, names};
+use super::wire::chat::{MessageItems, MessagePage, Names, Records, names};
 use super::wire::{self, id};
 use crate::access::chat;
 use crate::access::{self, Action, Target};
@@ -135,6 +135,7 @@ async fn read(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -> 
         })?;
         Ok(axum::Json(ChatPage {
             messages: parts.items.iter().map(wire::chat::Message::from).collect(),
+            records: (&parts.records).into(),
             upto: wire::position(FORWARD, &of, json!(page.upto.to_text())),
             older: page.older.map(|older| wire::position(OLDER, &of, json!(older.to_text()))),
             newer: page.newer.map(|newer| wire::position(FORWARD, &of, json!(newer.to_text()))),
@@ -271,6 +272,7 @@ pub(super) struct PostIn {
 #[ts(export_to = "wire.ts")]
 pub(super) struct ChatPage {
     messages: Vec<wire::chat::Message>,
+    records: Records,
     upto: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -288,6 +290,7 @@ pub(super) struct ChatPage {
 #[ts(export_to = "wire.ts")]
 pub(super) struct MessageOne {
     message: wire::chat::Message,
+    records: Records,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     names: Option<Names>,
@@ -295,7 +298,7 @@ pub(super) struct MessageOne {
 
 impl MessageOne {
     fn of(got: &views::Messages) -> MessageOne {
-        MessageOne { message: (&got.items[0]).into(), names: names(got) }
+        MessageOne { message: (&got.items[0]).into(), records: (&got.records).into(), names: names(got) }
     }
 }
 

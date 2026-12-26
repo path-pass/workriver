@@ -52,8 +52,8 @@ model and its text. This replaces `--note` and `--handoff-file` of
 | `task start TASK` | `POST /api/tasks/{id}/start` | T8 |
 | `task deliver TASK TEXT [--findings FILE] [--reviewed SHA] [--attach PATH]…` | `POST /api/tasks/{id}/deliver` | T9; files T20 |
 | `task evidence TASK --command C --result R --passed\|--failed [--attach PATH]…` | `POST /api/tasks/{id}/evidence` | T10; files T20 |
-| `task note TASK [TEXT] [--attach PATH]…` (a text, files or both) | `POST /api/tasks/{id}/notes` | T10; files T20 |
-| `finding note FINDING [TEXT] [--attach PATH]…` (the same) | `POST /api/findings/{id}/notes` | T10; files T20 |
+| `task note TASK [TEXT] [--attach PATH]…` (a text, files or both; neither, or a blank text alone: "a requirement needs its text", naming --text and --attach) | `POST /api/tasks/{id}/notes` | T10; files T20 |
+| `finding note FINDING [TEXT] [--attach PATH]…` (the same; "a note needs its text") | `POST /api/findings/{id}/notes` | T10; files T20 |
 
 - **`--to` is required**: `human`, `manager`, `teamlead`, `agent:ID`, or `nobody`. The
   argument parser refuses a post without it, so a post that prompts no one is never an
@@ -124,7 +124,7 @@ and delegated intents. This R4 read gives no counts from the user's sidebar.
 | `line add INTENT --title T [--repository R --branch B --base BASE] [--worktree W]`, `line edit LINE [--title T] [--branch B] [--base BASE] [--worktree W]` | `POST /api/intents/{id}/lines`, `/api/lines/{id}/edit` | T2 |
 | `line close LINE TEXT` (the handoff), `line drop LINE` | `POST /api/lines/{id}/close`, `/drop` | T3 |
 | `line reopen LINE` | `POST /api/lines/{id}/reopen` | T4 |
-| `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide] --title T TEXT [--line L] [--after TASK]… [--reviews TASK] [--revises DESIGN] [--blind] [--cause FINDING]…`, `task edit TASK [--title T] [TEXT]` (while it is `todo`; after that, `task note`) | `POST /api/intents/{id}/tasks`, `/api/tasks/{id}/edit` | T5 |
+| `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide] --title T TEXT [--line L] [--after TASK]… [--reviews TASK] [--revises DESIGN] [--blind] [--cause FINDING]…`, `task edit TASK [--title T] [TEXT]` (while it is todo; after that, task note) | `POST /api/intents/{id}/tasks`, `/api/tasks/{id}/edit` | T5 |
 | `task assign TASK AGENT` | `POST /api/tasks/{id}/assign` | T6 |
 | `task assign TASK --new NAME --harness H [--model M] [--dir D]` | `POST /api/tasks/{id}/assign-new` | T6a |
 | `task drop TASK --reason WHY`, or TEXT for it (without why, refused) | `POST /api/tasks/{id}/drop` | T7 |

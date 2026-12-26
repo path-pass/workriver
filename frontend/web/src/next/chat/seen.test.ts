@@ -3,7 +3,7 @@
 // was visible. The browser's own observer is replaced by one the test drives; the real one is
 // the e2e test's (e2e/conversation.spec.ts).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Message } from '../api/wire'
+import type { Message } from '../api/messages'
 import { onScreen, readUpTo, Seen } from './seen'
 
 const m = (id: string, pos: number) => ({ id, pos }) as Message

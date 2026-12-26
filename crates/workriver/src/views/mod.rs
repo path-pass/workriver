@@ -388,11 +388,8 @@ pub fn machine(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &Machine
     Ok(MachineParts { harnesses: agents::harnesses(b, view, c, id)?, sign_in, unanswered: unanswered(b, view, c, &machine)?, machine })
 }
 
-/// `chat`, `messages/{id}`, `messages?ids=`: R14, what each message holds; for a card of a
-/// task, the task by its own row (R7; R8 for a blind worker's own); for a card of a started
-/// to-do, the to-do by its own row (R21), which names the intent it became; each absent when
-/// its row refuses the caller; for a card of a request, the request with its answers by its
-/// own row (R10). For the user, what became of a message sent to an agent (R24, page.md
+/// `chat`, `messages/{id}`, `messages?ids=`: R14, what each message holds; the record a card
+/// shows is the list's (`Records`). For the user, what became of a message sent to an agent (R24, page.md
 /// section 9): absent for anyone else and for a message with no delivery. A2 adds a gate's
 /// answers (R24).
 pub struct MessageParts {
@@ -403,12 +400,6 @@ pub struct MessageParts {
     /// Its files' rows, in the order posted: R16 is the message's own right, so they are a
     /// part of what the message holds (rule 1's table, `chat`).
     pub attachments: Vec<Attachment>,
-    /// A task's event: what its card draws of the task, each task read once for the list.
-    pub task: Option<work::Task>,
-    /// A finding's card: the finding by R7 (its task's row).
-    pub finding: Option<work::Finding>,
-    pub todo: Option<Todo>,
-    pub approval: Option<ApprovalParts>,
     pub delivery: Option<said::Said>,
     /// The notice of what the user sent and did not get through (`delivery_failed`), R24's
     /// part: how it ended, and what it was.
@@ -516,10 +507,11 @@ pub fn attachment(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'
     Ok(a)
 }
 
-/// A list of messages with what is read for the list as a whole: the names of the ids in
-/// their texts (page.md 3.4), absent for a blind worker (rule 1, R8).
+/// A list of messages with what is read for the list as a whole: the records their cards show,
+/// and the names of the ids in their texts (page.md 3.4), absent for a blind worker (rule 1, R8).
 pub struct Messages {
     pub items: Vec<MessageParts>,
+    pub records: Records,
     pub names: Option<BTreeMap<String, names::Named>>,
 }
 
@@ -545,14 +537,47 @@ impl Heads {
     }
 }
 
-/// The record `id` as `read` gives it, read once however many messages of a list show it.
-fn once<T: Clone>(seen: &mut HashMap<String, Option<T>>, id: &str, read: impl FnOnce() -> Result<Option<T>, Error>) -> Result<Option<T>, Error> {
-    if let Some(got) = seen.get(id) {
-        return Ok(got.clone());
+/// Records by id, each read once: none when the record's own row refuses the caller.
+pub type Read<T> = BTreeMap<String, Option<T>>;
+
+/// The records that the cards of a list show, beside its messages: each is held once however
+/// many messages name it, and a message holds no more of its record than the kind and the id.
+#[derive(Default)]
+pub struct Records {
+    /// By R7 (R8 for a blind worker's own).
+    pub tasks: Read<work::Task>,
+    /// By R7, its task's row.
+    pub findings: Read<work::Finding>,
+    /// By R21; it names the intent it became.
+    pub todos: Read<Todo>,
+    /// By R10, each with its answers.
+    pub approvals: Read<ApprovalParts>,
+}
+
+fn once<T>(seen: &mut Read<T>, id: &str, read: impl FnOnce() -> Result<Option<T>, Error>) -> Result<(), Error> {
+    if !seen.contains_key(id) {
+        seen.insert(id.to_string(), read()?);
     }
-    let got = read()?;
-    seen.insert(id.to_string(), got.clone());
-    Ok(got)
+    Ok(())
+}
+
+impl Records {
+    /// The record the card of `message` shows, read unless it was. An id that does not parse is
+    /// a broken store, as one that names no record is (`card`).
+    fn read(&mut self, b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, message: &MessageId, kind: RecordKind, id: &str) -> Result<(), Error> {
+        let bad = |_| Fault::new(FaultKind::Broken, format!("message {message}: the record it shows is named {id:?}"));
+        match kind {
+            k if k.is_task() => once(&mut self.tasks, id, || card(message, work::task_card(b, view, c, &TaskId::parse(id).map_err(bad)?))),
+            RecordKind::Finding | RecordKind::FindingNoted | RecordKind::FindingDecided => {
+                once(&mut self.findings, id, || card(message, work::show_finding(b, view, c, &FindingId::parse(id).map_err(bad)?)))
+            }
+            RecordKind::Todo => once(&mut self.todos, id, || card(message, projects::show_todo(b, view, c, &TodoId::parse(id).map_err(bad)?))),
+            RecordKind::Approval => once(&mut self.approvals, id, || {
+                card(message, inputs::show_approval(b, view, c, &ApprovalId::parse(id).map_err(bad)?))?.map(|request| approval_parts(b, view, c, request)).transpose()
+            }),
+            _ => Ok(()),
+        }
+    }
 }
 
 pub fn messages(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, messages: Vec<Message>) -> Result<Messages, Error> {
@@ -577,36 +602,17 @@ pub fn messages(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, messages: V
     let said = deliveries(b, view, c, messages.iter().map(|m| (&m.id, m.author == Author::Human, m.void_requested)))?;
     let failed = failures(b, view, c, &messages)?;
     let files = files::of_messages(b, view, &messages.iter().map(|m| m.id.clone()).collect::<Vec<_>>())?;
-    let mut tasks: HashMap<String, Option<work::Task>> = HashMap::new();
-    let mut findings: HashMap<String, Option<work::Finding>> = HashMap::new();
+    let mut records = Records::default();
     let items = messages
         .into_iter()
         .map(|message| {
-            // The record a card's message names, by kind: a kind that is none of ours, or an id
-            // that does not parse, is a broken store, as one that names no record is (`card`).
+            // A kind that is none of ours is a broken store.
             let kind = match &message.record {
-                Some(r) => Some(RecordKind::of(&r.kind).ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {}: the record it shows is of the kind {:?}", message.id, r.kind)))?),
-                None => None,
-            };
-            let of = |k: RecordKind| message.record.as_ref().filter(|_| kind == Some(k));
-            let bad = |id: &str| Fault::new(FaultKind::Broken, format!("message {}: the record it shows is named {id:?}", message.id));
-            let task = match message.record.as_ref().filter(|_| kind.is_some_and(RecordKind::is_task)) {
-                Some(r) => once(&mut tasks, &r.id, || card(&message.id, work::task_card(b, view, c, &TaskId::parse(&r.id).map_err(|_| bad(&r.id))?)))?,
-                None => None,
-            };
-            let finding = match [RecordKind::Finding, RecordKind::FindingNoted, RecordKind::FindingDecided].into_iter().find_map(of) {
-                Some(r) => once(&mut findings, &r.id, || card(&message.id, work::show_finding(b, view, c, &FindingId::parse(&r.id).map_err(|_| bad(&r.id))?)))?,
-                None => None,
-            };
-            let todo = match of(RecordKind::Todo) {
-                Some(r) => card(&message.id, projects::show_todo(b, view, c, &TodoId::parse(&r.id).map_err(|_| bad(&r.id))?))?,
-                None => None,
-            };
-            let approval = match of(RecordKind::Approval) {
-                Some(r) => match card(&message.id, inputs::show_approval(b, view, c, &ApprovalId::parse(&r.id).map_err(|_| bad(&r.id))?))? {
-                    Some(request) => Some(approval_parts(b, view, c, request)?),
-                    None => None,
-                },
+                Some(r) => {
+                    let kind = RecordKind::of(&r.kind).ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {}: the record it shows is of the kind {:?}", message.id, r.kind)))?;
+                    records.read(b, view, c, &message.id, kind, &r.id)?;
+                    Some(kind)
+                }
                 None => None,
             };
             // A message named twice is answered twice, each whole.
@@ -615,11 +621,11 @@ pub fn messages(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, messages: V
             // A message named twice is answered twice, each with its files.
             let attachments = files.get(&message.id).cloned().unwrap_or_default();
             let head = head.as_ref().map(|heads| heads.of(&message)).transpose()?;
-            Ok(MessageParts { message, head, kind, attachments, task, finding, todo, approval, delivery, failed })
+            Ok(MessageParts { message, head, kind, attachments, delivery, failed })
         })
         .collect::<Result<Vec<_>, Error>>()?;
     let names = names::of_texts(b, view, c, items.iter().map(|p| p.message.text.as_str()).chain(also.iter().map(String::as_str)))?;
-    Ok(Messages { items, names })
+    Ok(Messages { items, records, names })
 }
 
 /// R24, the user's alone: for each of these messages that is a notice of a delivery that did

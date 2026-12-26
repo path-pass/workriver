@@ -8,7 +8,7 @@
 // does (a ratio of a row more than four times the box's height crosses no threshold then).
 import { markRead } from '../api/conversation'
 import type { Conversation } from '../api/calls'
-import type { Message } from '../api/wire'
+import type { Message } from '../api/messages'
 
 /** The `pos` the place may be read up to: the last of the unread (by `pos`) before the first not seen; null: none. */
 export function readUpTo(unread: readonly Message[], seen: ReadonlySet<string>): number | null {

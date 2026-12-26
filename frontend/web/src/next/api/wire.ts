@@ -194,7 +194,7 @@ export type Channel = { "kind": "project", id: string, } | { "kind": "intent", i
  * A conversation's page (R14): its messages, where it was read up to forward, the positions
  * of more each way while more remains, and the names its texts use.
  */
-export type ChatPage = { messages: Array<Message>, upto: string, older?: string, newer?: string, names?: Names, };
+export type ChatPage = { messages: Array<Message>, records: Records, upto: string, older?: string, newer?: string, names?: Names, };
 
 /**
  * An option a request offers.
@@ -755,7 +755,7 @@ export type MergedIn = { sha: string, how: string, };
 
 /**
  * A message as `chat`, `messages/{id}` and `messages?ids=` answer it (rule 1): what it holds
- * (R14), its files, the record it shows (`record`), and its delivery's words when the caller
+ * (R14), its files, which record it shows (`record`), and its delivery's words when the caller
  * may read them.
  */
 export type Message = { id: string, project: string, place: Place, author: Author, kind: MessageKind, text: string, long: boolean, record: Record | null, 
@@ -771,19 +771,19 @@ replies: number | null, replies_shown: number | null, draft: string | null, atta
 /**
  * A list of messages with the names its texts use.
  */
-export type MessageItems = { items: Array<Message>, names?: Names, };
+export type MessageItems = { items: Array<Message>, records: Records, names?: Names, };
 
 export type MessageKind = "text" | "system";
 
 /**
  * One message whole (R14), and the names its text uses.
  */
-export type MessageOne = { message: Message, names?: Names, };
+export type MessageOne = { message: Message, records: Records, names?: Names, };
 
 /**
  * A page of messages with the names its texts use; `next` absent at the end.
  */
-export type MessagePage = { items: Array<Message>, next?: string, names?: Names, };
+export type MessagePage = { items: Array<Message>, records: Records, next?: string, names?: Names, };
 
 /**
  * What an agent runs: its harness, and the model if one was named.
@@ -998,10 +998,10 @@ kind: TaskKind, asked: Model | null, ran_model: string | null, };
 export type ReceiptCode = "no_target" | "intent_abandoned" | "already_answered" | "not_waiting";
 
 /**
- * A message's record (a card): its kind and id, and the record itself by its own row, each
- * present only when that row allows the caller.
+ * A message's record (a card): its kind and id. What the card draws of it is in the list's
+ * `Records`, under that id, and absent there when the record's own row refuses the caller.
  */
-export type Record = { kind: RecordKind, id: string, task?: TaskCard, finding?: FindingCard, todo?: TodoCard, failed?: Failed, approval?: Approval, };
+export type Record = { kind: RecordKind, id: string, failed?: Failed, };
 
 /**
  * The kind of record a card shows (page.md 8), as the chat crate stores it and the wire
@@ -1010,6 +1010,11 @@ export type Record = { kind: RecordKind, id: string, task?: TaskCard, finding?: 
  * task (R7).
  */
 export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "task_noted" | "task_dropped" | "finding_noted" | "finding_decided" | "line" | "team" | "intent" | "todo" | "merge_request" | "merge_result" | "agent" | "approval" | "delivery_failed";
+
+/**
+ * The records that the cards of a list show, by id: each once, however many messages name it.
+ */
+export type Records = { tasks: { [key in string]: TaskCard }, findings: { [key in string]: FindingCard }, todos: { [key in string]: TodoCard }, approvals: { [key in string]: Approval }, };
 
 /**
  * Every refusal's body: `{ refused }`.
@@ -1209,7 +1214,7 @@ export type SweepProgress = "accepted" | "confirmed";
 export type TakeBack = "offered" | "asked" | "too_late";
 
 /**
- * What a card draws of its task: a page of a thread can hold many of one task, so none carries
+ * What a card draws of its task, not
  * what the task asks, its notes or anything else of its own read (`tasks/{id}`).
  */
 export type TaskCard = { id: TaskId, intent: string, no: number, kind: TaskKind, subkind?: string, title: string, state: TaskState, agent: string | null, thread_root: string, reviewed_sha: string | null, counted?: Counted, result: GateResult | null, };
