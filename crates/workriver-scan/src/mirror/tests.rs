@@ -262,11 +262,81 @@ fn a_link_in_a_mirrors_place_is_refused() {
     std::fs::create_dir(&root).unwrap();
     let link = root.join(format!("{REPO}.git"));
     symlink(&rig.mirror, &link).unwrap();
-    assert!(matches!(make(&root, REPO, Format::Sha1), Err(Reason::Other { .. })));
-    assert_eq!(format_of(&link), Err(Reason::NoMirror));
+    assert_eq!(make(&root, REPO, Format::Sha1), Err(Reason::NotOurs));
+    assert_eq!(format_of(&link), Err(Reason::NotOurs));
+    assert_eq!(pair(&link, L1), Err(Reason::NotOurs));
     let to = push(&rig.path("own"), &rig.place, &link, L1, &seen(&rig.place, &def("work", "main")), None);
-    assert_eq!(to, Pushed::Failed(Reason::NoMirror));
+    assert_eq!(to, Pushed::Failed(Reason::NotOurs));
     assert_eq!(pair(&rig.mirror, L1), Ok(Holds::Nothing));
+}
+
+/// What a directory put in a mirror's place, or changed there, can have that sends git elsewhere
+/// or gives it other settings.
+#[test]
+fn a_directory_that_is_not_as_we_made_it_is_not_used() {
+    let rig = Rig::new();
+    let of = seen(&rig.place, &def("work", "main"));
+    let config = std::fs::read_to_string(rig.mirror.join("config")).unwrap();
+    let else_where = rig.path("elsewhere.git");
+    sh(rig.tmp.path(), &["init", "-q", "--bare", "elsewhere.git"]);
+    let at = |name: &str| rig.mirror.join(name);
+    let nested = |name: &str| {
+        sh(rig.tmp.path(), &["init", "-q", "--bare", at(name).to_str().unwrap()]);
+        sh(&at(name), &["config", "receive.denyDeletes", "true"]);
+    };
+    let set = |more: &str| write(&at("config"), &format!("{config}{more}"));
+    let point = else_where.display().to_string();
+    let changes: Vec<(&str, Box<dyn Fn()>)> = vec![
+        ("a repository inside", Box::new(|| nested(".git"))),
+        ("a file that names another", Box::new(|| write(&at(".git"), &format!("gitdir: {point}\n")))),
+        ("a link to another", Box::new(|| symlink(&else_where, at(".git")).unwrap())),
+        ("another's refs", Box::new(|| write(&at("commondir"), &format!("{point}\n")))),
+        ("another's objects", Box::new(|| write(&at("objects/info/alternates"), &format!("{point}/objects\n")))),
+        ("settings beside its own", Box::new(|| write(&at("config.worktree"), "[core]\n\thooksPath = hooks\n"))),
+        ("hooks of its own", Box::new(|| set("[core]\n\thooksPath = hooks\n"))),
+        ("a program", Box::new(|| set("[core]\n\talternateRefsCommand = true\n"))),
+        ("a hook by its name", Box::new(|| set("[hook \"x\"]\n\tevent = pre-receive\n\tcommand = true\n"))),
+        ("an include", Box::new(|| set("[include]\n\tpath = other\n"))),
+        ("pairs forgotten", Box::new(|| set("[gc]\n\treflogExpire = now\n"))),
+        ("not bare", Box::new(|| set("[core]\n\tbare = false\n"))),
+        ("a setting gone", Box::new(|| write(&at("config"), &config.replace("shallowUpdate = true", "")))),
+        ("its settings a link", Box::new(|| { std::fs::rename(at("config"), rig.path("cfg")).unwrap(); symlink(rig.path("cfg"), at("config")).unwrap() })),
+    ];
+    let files = || {
+        let out = Command::new("find").arg(&rig.mirror).args(["-exec", "ls", "-ld", "{}", "+"]).output().unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    for (what, change) in changes {
+        println!("{what}");
+        change();
+        let before = files();
+        assert_eq!(rig.push(L1, &of, None), Pushed::Failed(Reason::NotOurs), "{what}");
+        assert_eq!(format_of(&rig.mirror), Err(Reason::NotOurs), "{what}");
+        assert_eq!(make(rig.mirror.parent().unwrap(), REPO, Format::Sha1), Err(Reason::NotOurs), "{what}");
+        assert_eq!(files(), before, "{what}: nothing is written there");
+        for name in [".git", "commondir", "config.worktree", "objects/info/alternates"] {
+            let _ = std::fs::remove_dir_all(at(name)).or_else(|_| std::fs::remove_file(at(name)));
+        }
+        let _ = std::fs::remove_file(at("config"));
+        write(&at("config"), &config);
+    }
+    assert_eq!(sh(&else_where, &["for-each-ref"]), "");
+    done(rig.push(L1, &of, None));
+    assert_eq!(held(&rig.mirror, L1).pair, of);
+}
+
+#[test]
+fn a_sending_directory_that_is_not_as_we_made_it_is_made_anew() {
+    let rig = Rig::new();
+    rig.sent(L1);
+    let own = rig.path("own");
+    for (name, text) in [(".git", "gitdir: /nowhere\n"), ("config.worktree", "x"), ("config", "[core]\n\tbare = true\n\tsshCommand = true\n")] {
+        write(&own.join(name), text);
+        commit(&rig.place, "a.txt", name);
+        rig.sent(L1);
+        assert!(std::fs::read_to_string(own.join(name)).unwrap_or_default() != text, "{name}");
+        assert_eq!(held(&rig.mirror, L1).pair, seen(&rig.place, &def("work", "main")));
+    }
 }
 
 // ---- What a look sees
@@ -352,6 +422,42 @@ fn an_upstream_that_cannot_be_read_is_a_failure() {
     });
 }
 
+/// A ref that is there and cannot be read is said by git as one that is not: the same end, at
+/// most a warning. Taken so, the change would be another, or a line's work would be over.
+#[test]
+fn a_broken_ref_is_a_failure_and_never_an_absent_one() {
+    let rig = Rig::new();
+    let p = &rig.place;
+    let upstream = p.join(".git/refs/remotes/origin/main");
+    for (k, v) in [("remote.origin.url", "/nowhere"), ("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"), ("branch.main.remote", "origin"), ("branch.main.merge", "refs/heads/main")] {
+        sh(p, &["config", k, v]);
+    }
+    let tip = sh(p, &["rev-parse", "work"]);
+    let good = |base: &str| Seen::Pair(Pair { head: tip.clone(), base: Some(base.into()), of: def("work", "main") });
+    let main = sh(p, &["rev-parse", "main"]);
+    let lines = [def("work", "main"), def("absent", "main"), def("broken", "main"), Definition { branch: "work".into(), base: None }];
+    let look = || look(p, &lines).unwrap().lines;
+    // Named, and not there: a remote whose branch was deleted. Then as it should be.
+    assert_eq!(look()[..3], [good(&main), Seen::NoBranch, Seen::NoBranch]);
+    write(&upstream, &format!("{tip}\n"));
+    assert_eq!(look()[0], good(&tip));
+    let broken = Seen::Failed(Reason::BrokenRef);
+    for text in ["junk\n", "", "0000000000000000000000000000000000000000\n"] {
+        write(&upstream, text);
+        write(&p.join(".git/refs/heads/broken"), text);
+        assert_eq!(look()[..3], [broken.clone(), Seen::NoBranch, broken.clone()], "{text:?}");
+        std::fs::remove_file(&upstream).unwrap();
+        assert_eq!(look()[..3], [good(&main), Seen::NoBranch, broken.clone()], "{text:?}");
+    }
+    // Of these git says nothing at all.
+    write(&upstream, &format!("{tip}\n"));
+    std::fs::set_permissions(&upstream, std::fs::Permissions::from_mode(0)).unwrap();
+    assert_eq!(look()[0], broken);
+    // Without a base, that of the branch checked out.
+    sh(p, &["checkout", "-q", "main"]);
+    assert_eq!(look()[3], broken);
+}
+
 #[test]
 fn names_are_names_and_never_options() {
     let rig = Rig::new();
@@ -390,12 +496,31 @@ fn a_merged_line_keeps_the_last_change_that_was_seen() {
     assert!(work.replaces(None) && merged.replaces(None));
     assert!(!work.replaces(Some(&work)) && !merged.replaces(Some(&merged)));
     assert!(!merged.replaces(Some(&work)), "merged: the change of before stays");
-    assert!(!merged.replaces(Some(&pair("h", None, "work"))));
+    assert!(merged.replaces(Some(&pair("h", None, "work"))), "there was no change to keep");
     assert!(work.replaces(Some(&merged)));
     // More work, or another definition, is not that case.
     assert!(pair("h2", Some("h2"), "work").replaces(Some(&work)));
     assert!(pair("h", Some("h"), "other").replaces(Some(&work)));
     assert!(pair("h", Some("b2"), "work").replaces(Some(&work)));
+}
+
+#[test]
+fn histories_joined_later_are_shown_as_they_are_then() {
+    let rig = Rig::new();
+    let p = &rig.place;
+    sh(p, &["checkout", "-q", "--orphan", "alone"]);
+    commit(p, "z.txt", "no history shared");
+    let of = def("alone", "main");
+    let first = seen(p, &of);
+    assert_eq!(first.base, None);
+    let id = done(rig.push(L1, &first, None));
+    sh(p, &["checkout", "-qf", "main"]);
+    sh(p, &["merge", "-q", "--allow-unrelated-histories", "-m", "joined", "-X", "ours", "alone"]);
+    let now = seen(p, &of);
+    assert_eq!((&now.head, now.base.as_ref()), (&first.head, Some(&first.head)));
+    assert!(now.replaces(Some(&held(&rig.mirror, L1).pair)));
+    done(rig.push(L1, &now, Some(&id)));
+    assert_eq!(held(&rig.mirror, L1).pair, now);
 }
 
 // ---- The pair's own text
@@ -478,6 +603,18 @@ fn a_ref_that_is_not_a_pair_of_ours_is_unreadable() {
 }
 
 #[test]
+fn a_pairs_ids_are_whole() {
+    let (head, base) = ("a1".repeat(20), "b2".repeat(20));
+    let pair = Pair { head: head.clone(), base: Some(base.clone()), of: def("work", "main") };
+    let text = written(&pair, Format::Sha1);
+    assert_eq!(read(text.as_bytes(), Format::Sha1), Some(pair));
+    // Shortened alike in the header and below, it is what the writer would make of it.
+    for id in [&head, &base] {
+        assert_eq!(read(text.replace(id, &id[..12]).as_bytes(), Format::Sha1), None);
+    }
+}
+
+#[test]
 fn a_ref_too_large_or_of_another_kind_is_never_read() {
     const NAME: &str = "a_ref_too_large_or_of_another_kind_is_never_read";
     alone(NAME, &[], stoppable, |dir| {
@@ -531,21 +668,23 @@ fn a_read_during_pushes_is_always_a_pair_that_was_pushed() {
     let head = commit(&rig.place, "b.txt", "three");
     let second = Pair { head, base: Some(first.head.clone()), of: def("work", "other") };
     let start = done(rig.push(L1, &first, None));
-    let ended = std::sync::atomic::AtomicBool::new(false);
+    let there = done(push(&rig.path("another"), &rig.place, &rig.mirror, L2, &second, None));
+    let known = [Held { id: start.clone(), pair: first.clone() }, Held { id: there, pair: second.clone() }];
     std::thread::scope(|s| {
-        s.spawn(|| {
+        let writer = s.spawn(|| {
             let mut expected = start;
             for n in 0..pushes {
                 expected = done(rig.push(L1, if n % 2 == 0 { &second } else { &first }, Some(&expected)));
             }
-            ended.store(true, std::sync::atomic::Ordering::SeqCst);
         });
         let mut reads = [0, 0];
-        while !ended.load(std::sync::atomic::Ordering::SeqCst) {
-            let got = held(&rig.mirror, L1).pair;
-            assert!(got == first || got == second, "{got:?}");
-            reads[(got == second) as usize] += 1;
+        // Ended by the writer's end, whatever that is: its failure is this test's.
+        while !writer.is_finished() {
+            let got = held(&rig.mirror, L1);
+            let which = known.iter().position(|k| *k == got);
+            reads[which.unwrap_or_else(|| panic!("{got:?}"))] += 1;
         }
+        writer.join().unwrap();
         println!("{pushes} pushes, reads of each: {reads:?}");
         assert!(reads[0] > 0 && reads[1] > 0);
     });
@@ -717,6 +856,39 @@ fn a_clone_deepened_in_place_still_arrives() {
 }
 
 #[test]
+fn the_file_that_says_where_a_clone_is_cut_is_read_with_care() {
+    let rig = Rig::new();
+    let of = seen(&rig.place, &def("work", "main"));
+    let shallow = rig.place.join(".git/shallow");
+    let send = |own: &str| push(&rig.path(own), &rig.place, &rig.mirror, L1, &of, None);
+    let refused = |what: &str| {
+        let started = Instant::now();
+        for own in ["fresh", "own"] {
+            assert_eq!(send(own), Pushed::Failed(Reason::BadCut), "{what}");
+        }
+        assert!(started.elapsed() < Duration::from_secs(20), "{what}");
+        assert!(!rig.path("fresh/shallow").exists() && !rig.path("own/shallow").exists(), "{what}");
+        std::fs::remove_file(&shallow).unwrap();
+    };
+    // Each put there after the look.
+    assert!(Command::new("mkfifo").arg(&shallow).status().unwrap().success());
+    refused("a pipe nobody writes to");
+    write(&rig.path("cut"), &format!("{}\n", of.head));
+    symlink(rig.path("cut"), &shallow).unwrap();
+    refused("a link");
+    for text in ["junk\n".into(), of.head[..39].to_string(), "a".repeat(64), format!("{}\n\n", of.head), format!("{} x\n", of.head), format!("{}\r\n", of.head), format!("{}\n", of.head).repeat(110_000)] {
+        write(&shallow, &text);
+        refused(&text[..text.len().min(80)]);
+    }
+    std::fs::File::create(&shallow).unwrap().set_len(1 << 40).unwrap();
+    refused("a terabyte");
+    done(send("own"));
+    // The mirror's own.
+    write(&rig.mirror.join("shallow"), "junk\n");
+    assert_eq!(cuts(&rig.mirror), Err(Reason::BadCut));
+}
+
+#[test]
 fn a_partial_clone_that_lacks_files_says_so() {
     let rig = Rig::new();
     sh(&rig.place, &["config", "uploadpack.allowFilter", "true"]);
@@ -757,9 +929,6 @@ fn a_mirror_of_the_other_format_or_gone_is_told_apart() {
 fn a_push_git_refuses_says_why_without_a_path() {
     let rig = Rig::new();
     let p = seen(&rig.place, &def("work", "main"));
-    sh(&rig.mirror, &["config", "receive.hideRefs", "refs/workriver"]);
-    assert_eq!(rig.push(L1, &p, None), Pushed::Failed(Reason::Refused { detail: "deny updating a hidden ref".into() }));
-    sh(&rig.mirror, &["config", "--unset", "receive.hideRefs"]);
     // The ref cannot be written: git's words for it are those of a ref that moved, on 2.49.
     let lines = rig.mirror.join("refs/workriver/lines");
     std::fs::create_dir_all(&lines).unwrap();
@@ -767,8 +936,68 @@ fn a_push_git_refuses_says_why_without_a_path() {
     let got = rig.push(L1, &p, None);
     std::fs::set_permissions(&lines, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert!(matches!(&got, Pushed::Failed(Reason::Refused { detail }) if !detail.contains('/')), "{got:?}");
-    assert_eq!(clean("  fatal: '/home/me/p.git' \u{1b}[31mis\u{7} not\n\n a repository "), "fatal: … [31mis not a repository");
+    assert_eq!(clean("  error: \u{1b}[31mbad\u{7} thing\n\n here "), "error: [31mbad thing here");
     assert_eq!(clean(&"é".repeat(900)).chars().count(), 200);
+}
+
+/// A name's end cannot be told in git's words: it may have spaces and apostrophes, quoted or not.
+#[test]
+fn what_git_says_of_a_file_never_shows_its_name() {
+    for (said, shown) in [
+        ("fatal: bad config line 1 in file /me/it's a/sample private name", "fatal: bad config line 1 in file …"),
+        ("fatal: '/me/it's a/private name.git' does not appear to be a git repository", "fatal: …"),
+        ("fatal: cannot open '/me/private name': Permission denied", "fatal: cannot open …"),
+        ("fatal: bad object in it's a private/name here", "…"),
+        ("fatal: cannot use ~/private name", "…"),
+        ("cannot lock ref", "cannot lock ref"),
+    ] {
+        assert_eq!(clean(said), shown);
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let place = repository(&tmp.path().join("it's here/a private name"), "sha1");
+    let config = std::fs::read_to_string(place.join(".git/config")).unwrap();
+    let other = tmp.path().join("it's here/another private name");
+    let include = format!("{config}[include]\n\tpath = \"{}\"\n", other.display());
+    let mut said = vec![];
+    for (mine, included) in [("[core\n", ""), (include.as_str(), "[core\n"), (include.as_str(), "[core]\n\tbare = perhaps\n")] {
+        write(&place.join(".git/config"), mine);
+        write(&other, included);
+        assert_eq!(look(&place, &[]), Err(Reason::BadConfig), "{mine} {included}");
+    }
+    write(&place.join(".git/config"), &include);
+    std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0)).unwrap();
+    said.push(look(&place, &[]));
+    said.push(look(&tmp.path().join("it's here/no private name"), &[]));
+    said.push(look(&tmp.path().join("it's here"), &[]));
+    for got in said {
+        let Err(why) = got else { panic!("{got:?}") };
+        println!("{why:?}");
+        let text = format!("{why:?}");
+        assert!(!text.contains('/') && !text.contains("private") && !text.contains("name") && !text.contains("it's"), "{text}");
+    }
+}
+
+/// A receiver killed while it moved the ref leaves git's lock on it, and git never removes it.
+#[test]
+fn a_lock_that_is_held_or_was_left_is_said() {
+    let rig = Rig::new();
+    let of = seen(&rig.place, &def("work", "main"));
+    let lock = rig.mirror.join(format!("refs/workriver/lines/{L1}.lock"));
+    write(&lock, "");
+    for _ in 0..2 {
+        assert_eq!(rig.push(L1, &of, None), Pushed::Failed(Reason::Locked), "a new line");
+    }
+    assert!(lock.exists(), "nothing of ours removes it");
+    done(rig.push(L2, &of, None));
+    std::fs::remove_file(&lock).unwrap();
+    let id = done(rig.push(L1, &of, None));
+    commit(&rig.place, "b.txt", "three");
+    let next = seen(&rig.place, &def("work", "main"));
+    write(&lock, "");
+    assert_eq!(rig.push(L1, &next, Some(&id)), Pushed::Failed(Reason::Locked));
+    assert_eq!(held(&rig.mirror, L1).pair, of);
+    std::fs::remove_file(&lock).unwrap();
+    done(rig.push(L1, &next, Some(&id)));
 }
 
 // ---- What the account and the place could start
@@ -828,7 +1057,7 @@ fn nothing_the_account_or_the_place_names_is_started() {
         let id = rig.sent(L1);
         let text = std::fs::read_to_string(dir.join("place.cfg")).unwrap();
         let config = rig.place.join(".git/config");
-        write(&config, &format!("{}{text}[core]\n\thooksPath = {}\n[include]\n\tpath = {}\n", std::fs::read_to_string(&config).unwrap(), dir.join("hooks").display(), dir.join("place.cfg").display()));
+        write(&config, &format!("{}{text}[core]\n\thooksPath = {}\n[include]\n\tpath = {inc}\n[includeIf \"gitdir:**\"]\n\tpath = {inc}\n[includeIf \"onbranch:**\"]\n\tpath = {inc}\n", std::fs::read_to_string(&config).unwrap(), dir.join("hooks").display(), inc = dir.join("place.cfg").display()));
         write(&rig.place.join(".git/info/attributes"), "* filter=x diff=x\n");
         // A new directory of ours, a further push, reads, and another mirror: all of it again.
         let of = seen(&rig.place, &def("work", "main"));
@@ -944,12 +1173,68 @@ fn a_push_that_never_ends_is_ended_with_all_it_started() {
     });
 }
 
+/// A command of `sh`.
+fn shell(script: &str) -> Command {
+    let mut c = Command::new("sh");
+    c.args(["-c", script]);
+    c
+}
+
 #[test]
 fn an_answer_that_may_not_be_whole_is_no_answer() {
     // Its process ends at once and one it started keeps the pipe: more could still come.
-    let mut c = Command::new("sh");
     let sleep = format!("sleep 47.{}", std::process::id());
-    c.args(["-c", &format!("{sleep} & echo part")]);
-    assert!(runner::run_within(c, b"", Duration::from_millis(500)).unwrap().is_none());
+    assert!(runner::run_within(shell(&format!("{sleep} & echo part")), b"", Duration::from_millis(500)).unwrap().is_none());
     until("no process is left", || running(&sleep).is_empty());
+}
+
+#[test]
+fn an_answer_longer_than_is_held_is_a_failure() {
+    let long = Duration::from_secs(20);
+    // Both pipes busy, `n` bytes on each; the writer ends well, whatever was read of them.
+    let run = |out: u64, err: u64, most: u64| runner::run_capped(shell(&format!("head -c {out} /dev/zero & head -c {err} /dev/zero >&2; wait")), b"", long, most);
+    for most in [100, 70_000] {
+        for n in [most - 1, most] {
+            let got = run(n, n, most).unwrap().unwrap();
+            assert_eq!((got.stdout.len() as u64, got.stderr.len() as u64, got.status.success()), (n, n, true));
+        }
+        for (out, err) in [(most + 1, 1), (1, most + 1), (most + 1, most + 1), (most * 40, most * 40)] {
+            assert!(run(out, err, most).is_err(), "{out} {err} of {most}");
+        }
+    }
+    // One that would never end is ended, with what it started.
+    let sleep = format!("sleep 48.{}", std::process::id());
+    let started = Instant::now();
+    assert!(runner::run_capped(shell(&format!("{sleep} & yes")), b"", long, 1000).is_err());
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert!(running(&sleep).is_empty());
+}
+
+#[test]
+fn a_pipe_that_cannot_be_read_ends_the_run() {
+    struct Bad;
+    impl std::io::Read for Bad {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("no more"))
+        }
+    }
+    let sleep = format!("sleep 49.{}", std::process::id());
+    let got = runner::run_through(shell(&format!("{sleep} & {sleep}")), b"", Duration::from_secs(20), 1000, |_| Box::new(Bad));
+    assert_eq!(got.unwrap_err().to_string(), "no more");
+    assert!(running(&sleep).is_empty());
+    assert!(running("(sh)").iter().all(|l| !l.contains(&sleep)));
+}
+
+#[test]
+fn what_a_run_leaves_behind_has_its_time_to_end_and_no_more() {
+    let tmp = tempfile::tempdir().unwrap();
+    let tidy = tmp.path().join("tidy");
+    let sleep = format!("sleep 50.{}", std::process::id());
+    // The first ends at once. One it left takes a while to put its things away; one never ends.
+    let script = format!("(trap 'sleep 0.5; echo done > {}; exit' TERM; while :; do sleep 0.05; done) & (trap '' TERM; while :; do {sleep}; done) & exit 0", tidy.display());
+    let started = Instant::now();
+    assert!(runner::run_within(shell(&script), b"", Duration::from_millis(400)).unwrap().is_none());
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert_eq!(std::fs::read_to_string(&tidy).unwrap(), "done\n");
+    assert!(running(&sleep).is_empty());
 }

@@ -45,6 +45,19 @@ pub enum Reason {
     NoBase,
     /// The repository lacks objects its partial clone left at the remote.
     Partial,
+    /// A ref that is there and cannot be read: a branch, an upstream, or a line's in the mirror.
+    BrokenRef,
+    /// A configuration file git cannot read as one.
+    BadConfig,
+    /// The file that says where a clone's history is cut is not one.
+    BadCut,
+    /// What is in the mirror's place is not a mirror as [`make`] makes one: another repository
+    /// inside it, other settings, a link. It is not used, and never replaced.
+    NotOurs,
+    /// Another git holds the line's ref in the mirror, or one that was killed left its lock. If
+    /// it stays, a person removes `<ref>.lock` in the mirror once no git writes there: nothing of
+    /// workriver does, for its age says nothing.
+    Locked,
     TimedOut,
     NoGit,
     GitTooOld { found: String, required: String },
@@ -135,13 +148,22 @@ const MIRROR: &[(&str, &str, &str)] = &[
     ("gc", "reflogExpireUnreachable", "never"),
     ("receive", "shallowUpdate", "true"),
 ];
+/// The settings a repository of ours may have besides: those `git init` writes, on some system or
+/// in some version. **Anything else and it is not used**: a list of what could start a program or
+/// lead elsewhere would never be complete.
+const INIT: &[&str] = &["core.repositoryformatversion", "core.filemode", "core.bare", "core.ignorecase", "core.precomposeunicode", "core.symlinks", "extensions.objectformat", "extensions.refstorage"];
+/// What git takes in a directory to go on elsewhere, or to read more settings: never ours.
+const ELSEWHERE: &[&str] = &[".git", "commondir", "config.worktree", "objects/info/alternates"];
+/// The most a file that says where a history is cut may have: some 100,000 commits.
+const CUT_MOST: u64 = 4 << 20;
 /// The settings of the directory a machine pushes from.
 const OWN: &[(&str, &str, &str)] = &[("core", "hooksPath", "/dev/null")];
 
 /// Makes the mirror `<root>/<id>.git` of `format`, empty. `root` is an absolute path of a
 /// directory that is there; nothing above the mirror is ever made. It is made aside, its settings
 /// read back, and renamed into place, so a mirror found by its name is whole. One that is there
-/// already is left as it is: `OtherFormat` when it is not of `format`. **One call at a time per
+/// already is left as it is: `OtherFormat` when it is not of `format`, `NotOurs` when it is no
+/// mirror as this makes one. **One call at a time per
 /// `id`**: the caller sees to it.
 pub fn make(root: &Path, id: &str, format: Format) -> Result<(), Reason> {
     if !root.is_absolute() || !root.is_dir() {
@@ -149,22 +171,22 @@ pub fn make(root: &Path, id: &str, format: Format) -> Result<(), Reason> {
     }
     named(id)?;
     let mirror = root.join(format!("{id}.git"));
-    match std::fs::symlink_metadata(&mirror) {
-        Ok(there) if !there.is_dir() => return Err(other("something else is in the mirror's place")),
-        Ok(_) if format_of(&mirror)? == format => return Ok(()),
+    match format_of(&mirror) {
+        Ok(of) if of == format => return Ok(()),
         Ok(_) => return Err(Reason::OtherFormat),
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(e)),
-        Err(_) => {}
+        Err(Reason::NoMirror) => {}
+        Err(why) => return Err(why),
     }
     let aside = root.join(format!(".new-{id}"));
     init(&aside, format, MIRROR)?;
     std::fs::rename(&aside, &mirror).map_err(io)
 }
 
-/// The format of the mirror at `mirror`; `NoMirror` when none is there.
+/// The format of the mirror at `mirror`: `NoMirror` when none is there, `NotOurs` when what is
+/// there is not as [`make`] left it.
 pub fn format_of(mirror: &Path) -> Result<Format, Reason> {
     there(mirror)?;
-    read_format(mirror)
+    as_made(mirror, MIRROR)
 }
 
 /// Where each of `lines` is in the repository at `place`. An error is of the whole place.
@@ -177,17 +199,37 @@ fn look_within(place: &Path, lines: &[Definition], limit: Duration) -> Result<Lo
     let ask = |args: &[&str], ok: &[i32]| run(runner::command(place, args), b"", limit, ok);
     let format = format_named(&ask(&["rev-parse", "--show-object-format"], &[])?.stdout)?;
     // Every branch at once, and a line's looked up by its whole name: no name is a pattern.
-    let refs = ask(&["for-each-ref", "--format=%(objectname) %(refname)", "refs/heads"], &[])?.stdout;
-    let heads: HashMap<&str, &str> = refs.split(|b| *b == b'\n').filter_map(|l| std::str::from_utf8(l).ok()?.split_once(" refs/heads/")).map(|(id, name)| (name, id)).collect();
+    let refs = ask(&["for-each-ref", "--format=%(objectname) %(refname) %(upstream)", "refs/heads"], &[])?.stdout;
+    let refs: HashMap<&str, (&str, &str)> = refs
+        .split(|b| *b == b'\n')
+        .filter_map(|l| {
+            let (id, names) = std::str::from_utf8(l).ok()?.split_once(' ')?;
+            let (name, upstream) = names.split_once(' ')?;
+            Some((name, (id, upstream)))
+        })
+        .collect();
+    // Git leaves one that is broken out of its list, or says it is not there, with at most a
+    // warning. **So one that is not to be had is asked for by itself.**
+    let absent = |name: &str| match ask(&["show-ref", "--exists", "--", name], &[1, 2])?.status.code() {
+        Some(2) => Ok(()),
+        _ => Err(Reason::BrokenRef),
+    };
     let mut bases: HashMap<&str, Result<Vec<String>, Reason>> = HashMap::new();
     let mut seen = vec![];
     for of in lines {
-        let Some(head) = heads.get(of.branch.as_str()) else {
-            seen.push(Seen::NoBranch);
+        let name = format!("refs/heads/{}", of.branch);
+        let Some((head, _)) = refs.get(name.as_str()) else {
+            // What is no ref's name is no branch's either, and git would not look for it.
+            let whole = !name.contains(|c: char| c.is_control()) && !name.contains("..");
+            seen.push(match if whole { absent(&name) } else { Ok(()) } {
+                Ok(()) => Seen::NoBranch,
+                Err(Reason::TimedOut) => return Err(Reason::TimedOut),
+                Err(why) => Seen::Failed(why),
+            });
             continue;
         };
         let base = of.base.as_deref().unwrap_or("HEAD");
-        let found = bases.entry(base).or_insert_with(|| base_ids(&ask, base)).clone().and_then(|ids| {
+        let found = bases.entry(base).or_insert_with(|| base_ids(&ask, &absent, &refs, base)).clone().and_then(|ids| {
             // As `merge_base` in history: with the base and its upstream, of the two merged.
             let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
             let met = ask(&[&["merge-base", "--end-of-options", head][..], &ids].concat(), &[1])?;
@@ -205,10 +247,27 @@ fn look_within(place: &Path, lines: &[Definition], limit: Duration) -> Result<Lo
 
 /// The commit `base` names, and its upstream's when it has one. **An upstream that cannot be read
 /// is a failure**, never taken for a base without one: the change would be another.
-fn base_ids(ask: &dyn Fn(&[&str], &[i32]) -> Result<Output, Reason>, base: &str) -> Result<Vec<String>, Reason> {
-    let named = |rev: String| Ok(Some(text(&ask(&["rev-parse", "--verify", "--quiet", "--end-of-options", &rev], &[1])?.stdout)).filter(|id| !id.is_empty()));
-    let id = named(format!("{base}^{{commit}}"))?.ok_or(Reason::NoBase)?;
-    Ok([id].into_iter().chain(named(format!("{base}@{{upstream}}"))?).collect())
+fn base_ids(ask: &dyn Fn(&[&str], &[i32]) -> Result<Output, Reason>, absent: &dyn Fn(&str) -> Result<(), Reason>, refs: &HashMap<&str, (&str, &str)>, base: &str) -> Result<Vec<String>, Reason> {
+    let named = |args: &[&str], rev: &str| {
+        let out = ask(&[&["rev-parse", "--verify", "--quiet"], args, &["--end-of-options", rev]].concat(), &[1])?;
+        // An empty ref is given as a null id.
+        let name = Some(text(&out.stdout)).filter(|name| !name.bytes().all(|b| b == b'0'));
+        Ok((name, String::from_utf8_lossy(&out.stderr).contains("broken ref")))
+    };
+    let id = match named(&[], &format!("{base}^{{commit}}"))? {
+        (Some(id), _) => id,
+        (None, broken) => return Err(if broken { Reason::BrokenRef } else { Reason::NoBase }),
+    };
+    let (upstream, _) = named(&[], &format!("{base}@{{upstream}}"))?;
+    if upstream.is_none() {
+        // Named by the branch and not to be had: gone, or there and not readable. Git's warning
+        // does not say: it gives none for a file it may not open, and others for other things.
+        let (branch, _) = named(&["--symbolic-full-name"], base)?;
+        if let Some((_, name)) = refs.get(branch.unwrap_or_default().as_str()).filter(|(_, name)| !name.is_empty()) {
+            absent(name)?;
+        }
+    }
+    Ok([id].into_iter().chain(upstream).collect())
 }
 
 /// Pushes `pair` of the repository at `place` as line `line`'s into `mirror`, if the line's ref
@@ -233,7 +292,7 @@ fn push_within(own: &Path, place: &Path, mirror: &Path, line: &str, pair: &Pair,
         if commit.len() > PAIR_MOST {
             return Err(other("the line's names are too long"));
         }
-        keep_own(own, format, &cut)?;
+        keep_own(own, format, cut.as_deref())?;
         let id = run(git(own, &["hash-object", "-t", "commit", "-w", "--stdin"]), commit.as_bytes(), LOOK_LIMIT, &[])?;
         Ok((text(&id.stdout), objects))
     };
@@ -268,11 +327,12 @@ fn push_within(own: &Path, place: &Path, mirror: &Path, line: &str, pair: &Pair,
         Some(("!", summary)) if summary.starts_with("[remote rejected]") => match value(mirror, line) {
             Ok(now) if now.as_deref() == Some(id.as_str()) => Pushed::Done { id },
             Ok(now) if now.as_deref() != expected => Pushed::Stale,
+            _ if String::from_utf8_lossy(&out.stderr).contains(".lock': File exists") => Pushed::Failed(Reason::Locked),
             _ if is_partial(&objects) && summary.contains("unpacker error") => Pushed::Failed(Reason::Partial),
             _ => Pushed::Failed(Reason::Refused { detail: clean(summary.trim_start_matches("[remote rejected]").trim().trim_start_matches('(').trim_end_matches(')')) }),
         },
         _ => match format_of(mirror) {
-            Err(why @ (Reason::NoMirror | Reason::NoRoot)) => Pushed::Failed(why),
+            Err(why @ (Reason::NoMirror | Reason::NoRoot | Reason::NotOurs)) => Pushed::Failed(why),
             _ => Pushed::Unknown(other(&first_words(&out.stderr))),
         },
     }
@@ -293,8 +353,8 @@ pub fn pairs(mirror: &Path) -> Result<Vec<(String, Holds)>, Reason> {
 /// The commits at which the history in `mirror` was cut (a shallow clone's push). Git reads such
 /// a commit as one with no parent, so its own change cannot be told.
 pub fn cuts(mirror: &Path) -> Result<Vec<String>, Reason> {
-    there(mirror)?;
-    Ok(String::from_utf8_lossy(&read_or_empty(&mirror.join("shallow"))?).lines().map(str::to_string).collect())
+    let format = format_of(mirror)?;
+    Ok(cut_at(&mirror.join("shallow"), format)?.unwrap_or_default().lines().map(str::to_string).collect())
 }
 
 /// The value of `line`'s ref.
@@ -307,6 +367,10 @@ fn value(mirror: &Path, line: &str) -> Result<Option<String>, Reason> {
 fn refs(mirror: &Path, pattern: &str) -> Result<Vec<(String, String)>, Reason> {
     there(mirror)?;
     let out = run(git(mirror, &["for-each-ref", "--format=%(objectname) %(refname)", pattern]), b"", LOOK_LIMIT, &[])?;
+    // Git leaves out one it cannot read, with a warning: the line would seem to have none.
+    if !out.stderr.is_empty() {
+        return Err(Reason::BrokenRef);
+    }
     Ok(text(&out.stdout).lines().filter_map(|l| l.split_once(' ')).filter_map(|(id, name)| Some((name.strip_prefix(LINES)?.to_string(), id.to_string()))).collect())
 }
 
@@ -402,13 +466,41 @@ fn named(id: &str) -> Result<(), Reason> {
 
 // ---- The directories
 
-/// A mirror is a directory of its own: not a link to one.
-fn there(mirror: &Path) -> Result<(), Reason> {
-    match std::fs::symlink_metadata(mirror) {
-        Ok(there) if there.is_dir() => Ok(()),
-        _ if mirror.parent().is_some_and(Path::is_dir) => Err(Reason::NoMirror),
-        _ => Err(Reason::NoRoot),
+/// A repository of ours is a directory of its own, this account's, that git takes for itself and
+/// nothing else: given one with another inside, git's receiving side goes to that one.
+fn there(dir: &Path) -> Result<(), Reason> {
+    use std::os::unix::fs::MetadataExt;
+    let kind = |name: &str| std::fs::symlink_metadata(dir.join(name));
+    match std::fs::symlink_metadata(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(if dir.parent().is_some_and(Path::is_dir) { Reason::NoMirror } else { Reason::NoRoot }),
+        Err(e) => return Err(io(e)),
+        // SAFETY: geteuid takes nothing and always succeeds.
+        Ok(there) if !there.is_dir() || there.uid() != unsafe { libc::geteuid() } => return Err(Reason::NotOurs),
+        Ok(_) => {}
     }
+    let bare = ["objects", "refs"].iter().all(|name| kind(name).is_ok_and(|k| k.is_dir())) && ["HEAD", "config"].iter().all(|name| kind(name).is_ok_and(|k| k.is_file()));
+    let alone = ELSEWHERE.iter().all(|name| kind(name).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound));
+    (bare && alone).then_some(()).ok_or(Reason::NotOurs)
+}
+
+/// The format of a repository of ours whose settings are `settings` and what `git init` writes,
+/// each once and nothing else; `NotOurs` for any other.
+fn as_made(dir: &Path, settings: &[(&str, &str, &str)]) -> Result<Format, Reason> {
+    let out = match run(git(dir, &["config", "--local", "--list", "--null"]), b"", LOOK_LIMIT, &[]) {
+        Err(Reason::BadConfig) => return Err(Reason::NotOurs),
+        out => text(&out?.stdout),
+    };
+    // Each is `name LF value NUL`; one without a value has no line feed.
+    let have: Vec<(&str, &str)> = out.split_terminator('\0').map(|l| l.split_once('\n').unwrap_or((l, ""))).collect();
+    let of = |name: &str| have.iter().filter(|(n, _)| *n == name).map(|(_, v)| *v).collect::<Vec<_>>();
+    let mut must = vec![("core.bare".to_string(), "true")];
+    must.extend(settings.iter().map(|(section, name, value)| (format!("{section}.{}", name.to_lowercase()), *value)));
+    let kept = must.iter().all(|(name, value)| of(name) == [*value]);
+    let known = have.iter().all(|(n, _)| INIT.contains(n) || must.iter().any(|(name, _)| name == n));
+    if !kept || !known {
+        return Err(Reason::NotOurs);
+    }
+    of("extensions.objectformat").first().map_or(Ok(Format::Sha1), |name| format_named(name.as_bytes()))
 }
 
 /// A new bare repository at `dir`, private to the account, with `settings` and no template's
@@ -422,59 +514,63 @@ fn init(dir: &Path, format: Format, settings: &[(&str, &str, &str)]) -> Result<(
         Err(_) => {}
     }
     std::fs::DirBuilder::new().mode(0o700).create(dir).map_err(io)?;
-    let format = if format == Format::Sha1 { "--object-format=sha1" } else { "--object-format=sha256" };
-    run(git(dir, &["init", "--quiet", "--bare", "--template=", "--initial-branch=main", "--ref-format=files", format]), b"", LOOK_LIMIT, &[])?;
+    let of = if format == Format::Sha1 { "--object-format=sha1" } else { "--object-format=sha256" };
+    run(git(dir, &["init", "--quiet", "--bare", "--template=", "--initial-branch=main", "--ref-format=files", of]), b"", LOOK_LIMIT, &[])?;
     let lines: String = settings.iter().map(|(section, name, value)| format!("[{section}]\n\t{name} = {value}\n")).collect();
     let mut config = std::fs::OpenOptions::new().append(true).open(dir.join("config")).map_err(io)?;
     config.write_all(lines.as_bytes()).and_then(|()| config.sync_all()).map_err(io)?;
-    let have = text(&run(git(dir, &["config", "--local", "--list"]), b"", LOOK_LIMIT, &[])?.stdout);
-    let have: Vec<&str> = have.lines().collect();
-    let kept = settings.iter().all(|(section, name, value)| have.contains(&format!("{section}.{}={value}", name.to_lowercase()).as_str()));
-    kept.then_some(()).ok_or_else(|| other("the settings did not take"))
+    there(dir)?;
+    (as_made(dir, settings)? == format).then_some(()).ok_or(Reason::NotOurs)
 }
 
 /// What a push borrows of the repository at `place`: its format, the directory of its objects,
 /// and where its history is cut.
-fn borrowed(place: &Path) -> Result<(Format, PathBuf, Vec<u8>), Reason> {
-    let args = ["rev-parse", "--path-format=absolute", "--show-object-format", "--git-path", "objects", "--git-path", "shallow"];
+fn borrowed(place: &Path) -> Result<(Format, PathBuf, Option<String>), Reason> {
+    let args = ["rev-parse", "--path-format=absolute", "--show-object-format", "--git-path", "objects", "--git-common-dir"];
     let out = run(runner::command(place, &args), b"", LOOK_LIMIT, &[])?.stdout;
     let lines: Vec<&[u8]> = out.strip_suffix(b"\n").unwrap_or(&out).split(|b| *b == b'\n').collect();
-    let [format, objects, shallow] = lines[..] else { return Err(other("the repository's path cannot be used")) };
+    let [format, objects, common] = lines[..] else { return Err(other("the repository's path cannot be used")) };
     let path = |bytes: &[u8]| PathBuf::from(OsString::from_vec(bytes.to_vec()));
-    Ok((format_named(format)?, path(objects), read_or_empty(&path(shallow))?))
+    let format = format_named(format)?;
+    Ok((format, path(objects), cut_at(&path(common).join("shallow"), format)?))
 }
 
-/// The directory a machine pushes from, as a push needs it: of the place's format and cut where
-/// the place is. Anything else is made anew, and a push from a cut that moved fails without that.
-fn keep_own(own: &Path, format: Format, cut: &[u8]) -> Result<(), Reason> {
+/// The directory a machine pushes from, as a push needs it: as we make it, of the place's format
+/// and cut where the place is. Anything else is made anew: nothing is kept there but what git
+/// would send again, and a push from a cut that moved fails without that.
+fn keep_own(own: &Path, format: Format, cut: Option<&str>) -> Result<(), Reason> {
     let shallow = own.join("shallow");
-    if there(own).is_ok() {
-        match read_format(own) {
-            Ok(of) if of == format && read_or_empty(&shallow)? == cut => return Ok(()),
-            Err(why @ (Reason::NoGit | Reason::GitTooOld { .. })) => return Err(why),
-            _ => {}
-        }
+    match there(own).and_then(|()| as_made(own, OWN)) {
+        Ok(of) if of == format && cut_at(&shallow, format).is_ok_and(|have| have.as_deref() == cut) => return Ok(()),
+        Err(why @ (Reason::NoGit | Reason::GitTooOld { .. })) => return Err(why),
+        _ => {}
     }
     if let Some(above) = own.parent() {
         std::fs::create_dir_all(above).map_err(io)?;
     }
     init(own, format, OWN)?;
-    if !cut.is_empty() {
-        std::fs::write(&shallow, cut).map_err(io)?;
-    }
-    Ok(())
+    cut.map_or(Ok(()), |cut| std::fs::write(&shallow, cut).map_err(io))
+}
+
+/// The commits at which a history is cut, as the file `path` says them, one full id a line; None
+/// without that file. **The file may be anything an agent put there**: it is opened without
+/// following a link or waiting for a writer, looked at as what was opened, and read to a limit.
+fn cut_at(path: &Path, format: Format) -> Result<Option<String>, Reason> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        file => file.map_err(|_| Reason::BadCut)?,
+    };
+    let mut said = String::new();
+    let regular = file.metadata().is_ok_and(|m| m.is_file());
+    let whole = regular && file.take(CUT_MOST + 1).read_to_string(&mut said).is_ok_and(|n| n as u64 <= CUT_MOST);
+    (whole && said.split_terminator('\n').all(|id| is_id(id, format))).then_some(Some(said)).ok_or(Reason::BadCut)
 }
 
 /// Whether the repository of `objects` is a partial clone: git marks each pack it fetched so.
 fn is_partial(objects: &Path) -> bool {
     std::fs::read_dir(objects.join("pack")).is_ok_and(|mut files| files.any(|f| f.is_ok_and(|f| f.path().extension().is_some_and(|e| e == "promisor"))))
-}
-
-fn read_or_empty(path: &Path) -> Result<Vec<u8>, Reason> {
-    match std::fs::read(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
-        read => read.map_err(io),
-    }
 }
 
 /// A path as git's list of object directories takes it, whatever is in it.
@@ -503,15 +599,9 @@ fn git(dir: &Path, args: &[&str]) -> Command {
 }
 
 /// Runs git, for `limit` at most; exit codes in `ok` besides 0 count as success. **No setting but
-/// the repository's own is read, on either side of a push**: not the account's or the system's
-/// configuration, where a hook could be named, and nothing `GIT_…` of this process.
+/// the repository's own is read, on either side of a push** ([`runner::isolate`]).
 fn run(mut cmd: Command, input: &[u8], limit: Duration, ok: &[i32]) -> Result<Output, Reason> {
-    for (name, _) in std::env::vars_os().filter(|(name, _)| name.as_bytes().starts_with(b"GIT_")) {
-        if !cmd.get_envs().any(|(set, _)| set == name) {
-            cmd.env_remove(name);
-        }
-    }
-    cmd.envs([("LC_ALL", "C"), ("GIT_TERMINAL_PROMPT", "0"), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")]);
+    runner::isolate(&mut cmd);
     let out = match runner::run_within(cmd, input, limit) {
         Ok(Some(out)) => out,
         Ok(None) => return Err(Reason::TimedOut),
@@ -523,15 +613,16 @@ fn run(mut cmd: Command, input: &[u8], limit: Duration, ok: &[i32]) -> Result<Ou
         // The shell's word for a program that is not there.
         Some(127) => Err(Reason::NoGit),
         Some(code) if ok.contains(&code) => Ok(out),
-        _ => Err(match runner::too_old(&String::from_utf8_lossy(&out.stderr)) {
-            Some(found) => Reason::GitTooOld { found, required: runner::REQUIRED.into() },
-            None => other(&first_words(&out.stderr)),
-        }),
+        _ => {
+            let said = first_words(&out.stderr);
+            Err(match runner::too_old(&said) {
+                Some(found) => Reason::GitTooOld { found, required: runner::REQUIRED.into() },
+                // `bad config line 1 in file …`, `bad boolean config value …` and their like.
+                None if said.starts_with("fatal: bad ") && said.contains(" config ") => Reason::BadConfig,
+                None => other(&said),
+            })
+        }
     }
-}
-
-fn read_format(dir: &Path) -> Result<Format, Reason> {
-    format_named(&run(git(dir, &["rev-parse", "--show-object-format"]), b"", LOOK_LIMIT, &[])?.stdout)
 }
 
 fn format_named(name: &[u8]) -> Result<Format, Reason> {
@@ -561,23 +652,29 @@ fn io(e: std::io::Error) -> Reason {
 }
 
 /// Git's words as they may be shown: one line, no path, nothing that moves or turns the text,
-/// not too long.
+/// not too long. **Where a path ends cannot be told** (a name has spaces and quotes of its own),
+/// so nothing after its start is kept; and where its start cannot be told either, nothing is.
 fn clean(said: &str) -> String {
     let hidden = |c: &char| (c.is_control() && !c.is_whitespace()) || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
     let said: String = said.chars().filter(|c| !hidden(c)).collect();
-    // A quoted path goes whole: it may have spaces.
-    let said: Vec<&str> = said.split('\'').enumerate().map(|(k, part)| if k % 2 == 1 && part.contains('/') { "…" } else { part }).collect();
-    let said: Vec<&str> = said.iter().flat_map(|part| part.split_whitespace()).map(|word| if word.contains('/') { "…" } else { word }).collect();
-    said.join(" ").chars().take(DETAIL_MOST).collect()
+    let words: Vec<&str> = said.split_whitespace().collect();
+    let first = words.iter().position(|word| word.contains('/'));
+    let words = match first {
+        None => words,
+        Some(k) if words[k].trim_start_matches(['\'', '"']).starts_with('/') => [&words[..k], &["…"]].concat(),
+        Some(_) => vec!["…"],
+    };
+    words.join(" ").chars().take(DETAIL_MOST).collect()
 }
 
 impl Pair {
     /// Whether this pair, just seen, is to be pushed over `held`. Not when it is the same. Nor
     /// when the branch has met its base at its own head since (a merge) and `held` is the same
-    /// head under the same definition with a change to show: the last change seen stays.
+    /// head under the same definition with a change to show: the last change seen stays. Two
+    /// histories that never met had none to show.
     pub fn replaces(&self, held: Option<&Pair>) -> bool {
         let empty = |p: &Pair| p.base.as_ref() == Some(&p.head);
-        held.is_none_or(|h| h != self && !(empty(self) && !empty(h) && h.head == self.head && h.of == self.of))
+        held.is_none_or(|h| h != self && !(empty(self) && h.base.is_some() && !empty(h) && h.head == self.head && h.of == self.of))
     }
 }
 

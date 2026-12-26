@@ -1,6 +1,7 @@
 // The checked git calls every read goes through, each bound to its place.
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, ChildStdout, Command, Output, Stdio};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use crate::*;
@@ -43,15 +44,28 @@ pub(crate) const REQUIRED: &str = "2.45";
 /// first fixed option (in the C locale): this also lets a git with the option backported read
 /// without an extra call.
 pub(crate) fn too_old(err: &str) -> Option<String> {
-    if err.lines().next().is_some_and(|line| line.eq_ignore_ascii_case("unknown option: --no-lazy-fetch"))
-        && let Ok(out) = Command::new("git").env("LC_ALL", "C").arg("--version").output()
-        && out.status.success()
-        && let Ok(version) = std::str::from_utf8(&out.stdout)
-        && let Some(found) = version.strip_prefix("git version ").and_then(|s| s.split_whitespace().next())
-    {
-        return Some(found.into());
+    if !err.lines().next().is_some_and(|line| line.eq_ignore_ascii_case("unknown option: --no-lazy-fetch")) {
+        return None;
     }
-    None
+    let mut version = Command::new("git");
+    version.arg("--version");
+    isolate(&mut version);
+    let out = run_within(version, b"", Duration::from_secs(5)).ok()??;
+    let version = std::str::from_utf8(&out.stdout).ok().filter(|_| out.status.success())?;
+    Some(version.strip_prefix("git version ")?.split_whitespace().next()?.into())
+}
+
+/// Keeps `cmd`, a git, from every setting but its repository's own: the account's and the
+/// system's configuration, where a hook could be named, and what this process has as `GIT_…`,
+/// but for what `cmd` was given on purpose.
+pub(crate) fn isolate(cmd: &mut Command) {
+    use std::os::unix::ffi::OsStrExt;
+    for (name, _) in std::env::vars_os().filter(|(name, _)| name.as_bytes().starts_with(b"GIT_")) {
+        if !cmd.get_envs().any(|(set, _)| set == name) {
+            cmd.env_remove(name);
+        }
+    }
+    cmd.envs([("LC_ALL", "C"), ("GIT_TERMINAL_PROMPT", "0"), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")]);
 }
 
 fn failure(dir: &Path, args: &[&str], err: &str) -> Error {
@@ -121,64 +135,146 @@ pub(crate) fn run_until(dir: &Path, args: &[&str], mut hit: impl FnMut(&str) -> 
     Ok(false)
 }
 
-/// The most a bounded run holds of what git prints; past it git is cut off, and so fails.
+/// The most a bounded run holds of each of git's two outputs.
 const MOST: u64 = 64 << 20;
 /// How long a process told to end has for it: git takes its lock files away in that time.
 const GRACE: Duration = Duration::from_secs(2);
 
-/// Runs `cmd` with `input` on its stdin, for `limit` at most: then it is ended with every process
-/// it started, and the answer is None. It has a process group of its own for that.
-pub(crate) fn run_within(mut cmd: Command, input: &[u8], limit: Duration) -> std::io::Result<Option<Output>> {
-    use std::io::{Read, Write};
+/// Runs `cmd` with `input` on its stdin, for `limit` at most: past it the answer is None. An
+/// answer is whole: more than [`MOST`] of one, or a pipe that cannot be read, is an error. **On
+/// every way out but an answer, all it started is ended** (it has a process group of its own),
+/// what left the group by itself excepted.
+pub(crate) fn run_within(cmd: Command, input: &[u8], limit: Duration) -> std::io::Result<Option<Output>> {
+    run_capped(cmd, input, limit, MOST)
+}
+
+pub(crate) fn run_capped(cmd: Command, input: &[u8], limit: Duration, most: u64) -> std::io::Result<Option<Output>> {
+    run_through(cmd, input, limit, most, |out| Box::new(out))
+}
+
+type Pipe = Box<dyn std::io::Read + Send>;
+
+/// [`run_capped`], reading stdout through `pipe`: where a test makes it fail.
+pub(crate) fn run_through(mut cmd: Command, input: &[u8], limit: Duration, most: u64, pipe: fn(ChildStdout) -> Pipe) -> std::io::Result<Option<Output>> {
+    use std::io::{Error, Read, Write};
     use std::os::unix::process::CommandExt;
     let end = Instant::now() + limit;
-    let mut child = cmd.process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    let group = -(child.id() as i32);
-    let (mut stdin, stdout, stderr) = (child.stdin.take().expect("piped"), child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));
+    let child = cmd.process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let mut group = Group { child, held: true };
+    let mut stdin = group.child.stdin.take().expect("piped");
+    let pipes: [Pipe; 2] = [pipe(group.child.stdout.take().expect("piped")), Box::new(group.child.stderr.take().expect("piped"))];
     let input = input.to_vec();
     std::thread::spawn(move || stdin.write_all(&input));
     let (told, read) = std::sync::mpsc::channel();
-    let pipes: [Box<dyn Read + Send>; 2] = [Box::new(stdout), Box::new(stderr)];
     for (k, pipe) in pipes.into_iter().enumerate() {
         let told = told.clone();
         std::thread::spawn(move || {
             let mut bytes = vec![];
-            let got = pipe.take(MOST).read_to_end(&mut bytes);
-            let _ = told.send((k, got.map(|_| bytes)));
+            // One byte more than is held: only the end itself says that all of it was read.
+            let got = pipe.take(most + 1).read_to_end(&mut bytes).and_then(|n| match n as u64 > most {
+                true => Err(Error::other("it printed more than is read")),
+                false => Ok(bytes),
+            });
+            let _ = told.send((k, got));
         });
     }
     let mut said = [vec![], vec![]];
-    let mut whole = 0;
-    for _ in 0..2 {
+    let mut open = 2;
+    while open > 0 {
         match read.recv_timeout(end.saturating_duration_since(Instant::now())) {
-            Ok((k, bytes)) => {
-                said[k] = bytes?;
-                whole += 1;
+            Ok((k, Ok(bytes))) => said[k] = bytes,
+            Ok((_, Err(e))) => {
+                group.end(&read, usize::MAX);
+                return Err(e);
             }
-            Err(_) => break,
+            // Its time is over, or it has ended and what it left still holds a pipe.
+            Err(_) => {
+                group.end(&read, open);
+                return Ok(None);
+            }
+        }
+        open -= 1;
+    }
+    if !group.exits_by(end)? {
+        group.end(&read, 0);
+        return Ok(None);
+    }
+    let [stdout, stderr] = said;
+    Ok(Some(Output { status: group.reap()?, stdout, stderr }))
+}
+
+/// A child and the group it leads. **While it is not waited for, its id, the group's, is no
+/// other's**: so it is looked at without being reaped (`WNOWAIT`, as the sidecar holds its own:
+/// `workriver-sidecar`, `process::exited`), every signal comes before the one wait, and none
+/// after it.
+struct Group {
+    child: Child,
+    held: bool,
+}
+
+impl Group {
+    /// Whether the child has exited, looked at until `due`.
+    fn exits_by(&mut self, due: Instant) -> std::io::Result<bool> {
+        loop {
+            // SAFETY: waitid writes a siginfo_t to an initialized, valid pointer.
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            let got = unsafe { libc::waitid(libc::P_PID, self.child.id() as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT | libc::WNOHANG) };
+            if got == -1 {
+                let e = std::io::Error::last_os_error();
+                if e.kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                // Someone else waited for it: its id may be another's now.
+                self.held = false;
+                return Err(e);
+            }
+            // SAFETY: si_pid is valid for a child's report, and zero when there is none. macOS
+            // reports a stop to this wait too, which is no exit.
+            if unsafe { info.si_pid() } != 0 && matches!(info.si_code, libc::CLD_EXITED | libc::CLD_KILLED | libc::CLD_DUMPED) {
+                return Ok(true);
+            }
+            if Instant::now() >= due {
+                return Ok(false);
+            }
+            std::thread::sleep(Duration::from_millis(2));
         }
     }
-    // Both pipes close when git ends. One still open is held by a process it left behind.
-    let mut signal = libc::SIGTERM;
-    let mut until = end;
-    loop {
-        if let Some(status) = child.try_wait()? {
-            if whole == 2 && signal == libc::SIGTERM {
-                let [stdout, stderr] = said;
-                return Ok(Some(Output { status, stdout, stderr }));
+
+    fn signal(&self, signal: libc::c_int) {
+        if self.held {
+            // SAFETY: the child is not waited for, so the group's id is still its own.
+            unsafe { libc::kill(-(self.child.id() as libc::pid_t), signal) };
+        }
+    }
+
+    fn reap(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        self.held = false;
+        self.child.wait()
+    }
+
+    /// Asks the group to end, gives it [`GRACE`], and ends what is left. It is over sooner when
+    /// the child has exited and the `open` pipes were closed, which nothing of it then holds.
+    fn end(&mut self, read: &Receiver<(usize, std::io::Result<Vec<u8>>)>, open: usize) {
+        self.signal(libc::SIGTERM);
+        let due = Instant::now() + GRACE;
+        for _ in 0..open {
+            if read.recv_timeout(due.saturating_duration_since(Instant::now())).is_err() {
+                // No one is left to tell, or the time is over: a pipe not read to its end says
+                // nothing of who still has it.
+                std::thread::sleep(due.saturating_duration_since(Instant::now()));
+                break;
             }
-            // It is gone; what else is in its group goes with it.
-            // SAFETY: a signal to the group this call made. Its id is not given to another while
-            // a process of the group lives; with none left, there is no such group.
-            unsafe { libc::kill(group, libc::SIGKILL) };
-            return Ok(None);
         }
-        if Instant::now() >= until {
-            // SAFETY: the child is not waited for yet, so its id, the group's, is still its own.
-            unsafe { libc::kill(group, signal) };
-            signal = libc::SIGKILL;
-            until = Instant::now() + GRACE;
+        let _ = self.exits_by(due);
+        // What is left goes as the group is dropped.
+    }
+}
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        if self.held {
+            self.signal(libc::SIGKILL);
+            let _ = self.reap();
         }
-        std::thread::sleep(Duration::from_millis(2));
     }
 }
