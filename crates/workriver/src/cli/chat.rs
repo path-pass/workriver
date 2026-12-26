@@ -2,7 +2,7 @@
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-use crate::http::answer::{MOST_FILES, MOST_NAME, POST_BUDGET, POST_ROUTE};
+use crate::http::answer::{files_part, MOST_FILES, MOST_NAME, POST_BUDGET, POST_ROUTE};
 use super::{client, output_error, request};
 
 #[derive(clap::Subcommand)]
@@ -80,14 +80,15 @@ fn filename(path: &Path) -> Result<&str,client::Failure> {
     Ok(name)
 }
 
-fn multipart(post: &str, files: &[PathBuf]) -> Result<(String,Vec<u8>),client::Failure> {
+/// `json` as the part `of` (`answer::files_part`), then the files.
+fn multipart(of: &str, json: &str, files: &[PathBuf]) -> Result<(String,Vec<u8>),client::Failure> {
     if files.len() > MOST_FILES { return Err((2,format!("a post has at most {MOST_FILES} files"))) }
     let mut random = [0;16];
     crate::ids::random(&mut random);
     // 128 random bits: content is not scanned for them.
     let boundary = crate::ids::hex(&random);
     let mut body = Vec::new();
-    write!(body,"--{boundary}\r\nContent-Disposition: form-data; name=\"post\"\r\nContent-Type: application/json\r\n\r\n{post}\r\n").unwrap();
+    write!(body,"--{boundary}\r\nContent-Disposition: form-data; name=\"{of}\"\r\nContent-Type: application/json\r\n\r\n{json}\r\n").unwrap();
     for path in files {
         let name = filename(path)?;
         write!(body,"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n").unwrap();
@@ -104,6 +105,13 @@ fn multipart(post: &str, files: &[PathBuf]) -> Result<(String,Vec<u8>),client::F
     write!(body,"--{boundary}--\r\n").unwrap();
     if body.len() > POST_BUDGET.0 { return Err(too_large()) }
     Ok((format!("multipart/form-data; boundary={boundary}"),body))
+}
+
+/// A write that may carry files, with those of `attach`.
+pub(super) fn send(route: &str, json: &str, attach: &[PathBuf]) -> Result<serde_json::Value,client::Failure> {
+    if attach.is_empty() { return request(route,Some(json.as_bytes())) }
+    let (media,bytes) = multipart(files_part(route).expect("a route that carries files"),json,attach)?;
+    super::request_with_type(route,&media,Some(&bytes))
 }
 
 impl Command {
@@ -152,12 +160,7 @@ impl Command {
         body["text"] = serde_json::Value::String(text);
         let body = body.to_string();
         if body.len() > POST_BUDGET.0 { return Err(too_large()) }
-        let answer = if attach.is_empty() {
-            request(POST_ROUTE,Some(body.as_bytes()))?
-        } else {
-            let (media,bytes) = multipart(&body,&attach)?;
-            super::request_with_type(POST_ROUTE,&media,Some(&bytes))?
-        };
+        let answer = send(POST_ROUTE,&body,&attach)?;
         let id = answer["recorded"].as_str().ok_or_else(client::failed)?;
         let who = recipient.unwrap_or("nobody: nobody is prompted");
         writeln!(out,"message {id} to {who}").or_else(output_error)
@@ -177,7 +180,13 @@ struct Message {
     id: String, head: String, text: String, long: bool, created_at: String, attachments: Vec<File>,
 }
 #[derive(serde::Deserialize)]
-struct File { size: u64, mime: String, name: String }
+pub(super) struct File { size: u64, mime: String, name: String }
+
+/// A record's files, each by its size, its type and its quoted name; nothing when it has none.
+pub(super) fn files(text: &mut String, files: &[File]) {
+    if !files.is_empty() { *text += "\nFiles:"; }
+    for f in files { *text += &format!("\n  {} bytes {} {}", f.size, f.mime, super::quoted(f.name.clone())); }
+}
 
 impl Message {
     fn write(&self, text: &mut String, full: bool) -> Result<(),client::Failure> {
@@ -190,11 +199,8 @@ impl Message {
         if !full && (self.long || end.is_some()) {
             *text += &format!("\n[cut: workriver chat show {}]",self.id);
         }
-        if full && !self.attachments.is_empty() {
-            *text += "\nFiles:";
-            for f in &self.attachments {
-                *text += &format!("\n  {} bytes {} {}", f.size, f.mime, super::quoted(f.name.clone()));
-            }
+        if full {
+            files(text,&self.attachments);
         }
         text.push('\n');
         Ok(())

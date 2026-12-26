@@ -514,7 +514,7 @@ fn unwritable_attachment_directory_leaves_no_decision() {
         std::fs::set_permissions(&dir, was.clone()).unwrap()
     });
     let row: (i64, String, String, i64) = r.w.n.raw().query_row(
-        "SELECT count(*), message_id, name, size FROM attachment", [],
+        "SELECT count(*), owner_id, name, size FROM attachment", [],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
     assert_eq!(row, (1, id, "a.txt".into(), 3));
 }

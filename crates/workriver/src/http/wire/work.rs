@@ -10,6 +10,7 @@ use super::chat::{Attachment, Said};
 use super::inputs::GateAnswer;
 use super::projects::Model;
 use crate::inputs;
+use crate::files::Owner;
 use crate::ids::{EvidenceId, FindingId, LineId, NoteId, TaskId};
 use crate::projects::Size;
 use crate::views::TaskParts;
@@ -125,11 +126,15 @@ pub struct Evidence {
     pub command: String,
     pub result: String,
     pub outcome: Option<Outcome>,
+    /// Its files, in the task's own read; absent when it has none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<Attachment>>")]
+    pub files: Vec<Attachment>,
 }
 
 impl From<&work::Evidence> for Evidence {
     fn from(e: &work::Evidence) -> Evidence {
-        Evidence { id: e.id.clone(), task: e.task.clone(), by: e.by.to_string(), command: e.command.clone(), result: e.result.clone(), outcome: e.outcome }
+        Evidence { id: e.id.clone(), task: e.task.clone(), by: e.by.to_string(), command: e.command.clone(), result: e.result.clone(), outcome: e.outcome, files: Vec::new() }
     }
 }
 
@@ -150,11 +155,15 @@ pub struct Finding {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub leads_to: Option<Vec<TaskId>>,
+    /// Its files, in the task's own read; absent when it has none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<Attachment>>")]
+    pub files: Vec<Attachment>,
 }
 
 impl From<&work::Finding> for Finding {
     fn from(f: &work::Finding) -> Finding {
-        Finding { id: f.id.clone(), task: f.task.clone(), no: f.no, level: f.level, text: f.text.clone(), state: f.state, decided_note: f.decided_note.clone(), fix_task: f.fix_task.clone(), name: f.name(), leads_to: None }
+        Finding { id: f.id.clone(), task: f.task.clone(), no: f.no, level: f.level, text: f.text.clone(), state: f.state, decided_note: f.decided_note.clone(), fix_task: f.fix_task.clone(), name: f.name(), leads_to: None, files: Vec::new() }
     }
 }
 
@@ -269,6 +278,10 @@ pub struct TaskDetail {
     pub counted: Option<work::Counted>,
     pub result: Option<GateResult>,
     pub delivery_note: Option<String>,
+    /// The files of its delivery, in the task's own read; absent when it has none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<Attachment>>")]
+    pub delivery_files: Vec<Attachment>,
     pub evidence: Vec<Evidence>,
     pub findings: Vec<Finding>,
     pub notes: Vec<Note>,
@@ -372,6 +385,7 @@ impl From<&work::TaskDetail> for TaskDetail {
             result: t.result,
             delivery_note: d.delivery_note.clone(),
             delivery_long: d.delivery_long.then_some(true),
+            delivery_files: Vec::new(),
             evidence: d.evidence.iter().map(Evidence::from).collect(),
             findings: d.findings.iter().map(Finding::from).collect(),
             notes: d.notes.iter().map(Note::from).collect(),
@@ -390,12 +404,16 @@ impl From<&TaskParts> for TaskDetail {
             let told = a.receipt.as_ref().ok().and_then(|m| t.told.get(m));
             GateAnswer { files: told.map(|(files, _)| files.iter().map(Attachment::from).collect()), said: told.and_then(|(_, said)| said.as_ref().map(Said::from)), ..GateAnswer::from(a) }
         };
+        let files = |of: Owner| t.files.get(&of).map(|f| f.iter().map(Attachment::from).collect()).unwrap_or_default();
+        let finding = |f: &work::Finding| Finding { files: files(Owner::Finding(f.id.clone())), ..Finding::from(f) };
         TaskDetail {
+            delivery_files: t.detail.task.delivery.clone().map(|m| files(Owner::Message(m))).unwrap_or_default(),
+            evidence: t.detail.evidence.iter().map(|e| Evidence { files: files(Owner::Evidence(e.id.clone())), ..Evidence::from(e) }).collect(),
             answers: t.answers.as_ref().map(|a| a.iter().map(answer).collect()),
-            cause_finding: t.cause.as_ref().map(Finding::from),
+            cause_finding: t.cause.as_ref().map(finding),
             earlier: t.earlier.iter().map(|(e, files)| Earlier::of(e, files)).collect(),
             asks: t.asks.as_ref().map(|a| a.iter().map(|(e, files)| Earlier::of(e, files)).collect()),
-            findings: t.detail.findings.iter().map(|f| Finding { leads_to: led_to(f), ..Finding::from(f) }).collect(),
+            findings: t.detail.findings.iter().map(|f| Finding { leads_to: led_to(f), ..finding(f) }).collect(),
             ..TaskDetail::from(&t.detail)
         }
     }

@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{DefaultBodyLimit, Path, Request, State};
 use axum::routing::post;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -16,6 +16,7 @@ use workriver_unit::Backend;
 
 use super::Entry;
 use super::answer::{Answer, Called, Receipt, Refusal, Written, blocking, receipt};
+use super::chat::{sent, stored};
 use super::projects::body;
 use super::wire::agents::Agent;
 use super::wire::merges::MergeRequest;
@@ -26,7 +27,7 @@ use crate::agents::CloseAccepted;
 use crate::ids::{AgentId, EvidenceId, FindingId, IntentId, LineId, MergeRequestId, NoteId, RepositoryId, TaskId};
 use crate::merges::{self, Way};
 use crate::views;
-use crate::work::{self, Delivery, FindingState, Kind, Level, LineEdit, NewFinding, NewLine, NewTask, NewWorker, Outcome, TaskEdit};
+use crate::work::{self, Delivery, DeliveryFiles, FindingState, Kind, Level, LineEdit, NewFinding, NewLine, NewTask, NewWorker, Outcome, TaskEdit};
 
 type View<'v> = <Sqlite as Backend>::View<'v>;
 
@@ -44,8 +45,8 @@ pub(super) fn routes() -> super::Operations {
         ("/api/tasks/{id}/assign-new", post(assign_new)),
         ("/api/tasks/{id}/drop", post(drop_task)),
         ("/api/tasks/{id}/start", post(start_task)),
-        ("/api/tasks/{id}/deliver", post(deliver)),
-        ("/api/tasks/{id}/evidence", post(add_evidence)),
+        ("/api/tasks/{id}/deliver", post(deliver).layer(DefaultBodyLimit::disable())),
+        ("/api/tasks/{id}/evidence", post(add_evidence).layer(DefaultBodyLimit::disable())),
         ("/api/tasks/{id}/notes", post(add_note)),
         ("/api/findings/{id}/decide", post(decide)),
         ("/api/lines/{id}/merge-requests", post(request_merge)),
@@ -484,6 +485,10 @@ async fn start_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<
 pub(super) struct FindingIn {
     level: String,
     text: String,
+    /// Its files, by their place among the files sent.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    files: Vec<usize>,
 }
 
 #[derive(Deserialize, TS)]
@@ -491,6 +496,11 @@ pub(super) struct FindingIn {
 #[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct DeliverIn {
     note: String,
+    /// The note's files, by their place among the files sent. Each file sent is named once,
+    /// here or by a finding.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    files: Vec<usize>,
     #[serde(default)]
     #[ts(optional = nullable)]
     findings: Vec<FindingIn>,
@@ -498,14 +508,26 @@ pub(super) struct DeliverIn {
     reviewed_sha: Option<String>,
 }
 
-/// T9 `task deliver`.
-async fn deliver(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<TaskNow>> {
+/// T9 `task deliver`, as JSON or with files (`chat::sent`).
+async fn deliver(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, request: Request) -> Answer<Receipt<TaskNow>> {
     let id = task_id(&id)?;
-    let x: DeliverIn = body(&b)?;
+    let (x, sent) = sent::<DeliverIn>(request, "deliver").await?;
+    let of_findings: Vec<Vec<usize>> = x.findings.iter().map(|f| f.files.clone()).collect();
+    let mut named: Vec<usize> = x.files.iter().chain(of_findings.iter().flatten()).copied().collect();
+    named.sort_unstable();
+    if !named.into_iter().eq(0..sent.len()) {
+        return Err(Refusal::invalid("http.files_named_once", "each file sent is named once, by the note or by one finding, by its place from 0"));
+    }
     let findings = x.findings.into_iter().map(|f| Ok(NewFinding { level: one_of(&f.level, &[Level::P1, Level::P2, Level::P3], "finding level")?, text: f.text })).collect::<Result<_, Refusal>>()?;
     let d = Delivery { note: x.note, findings, reviewed_sha: x.reviewed_sha };
     blocking(move || {
-        let found = e.parts.work.deliver(&called.caller, &id, &d)?;
+        if !sent.is_empty() {
+            e.parts.b.read(|v| e.parts.work.may_deliver(v, &called.caller, &id, &d))?;
+        }
+        let all = stored(&e, &sent)?;
+        let of = |places: &[usize]| places.iter().map(|&n| all[n].clone()).collect();
+        let files = DeliveryFiles { note: of(&x.files), findings: of_findings.iter().map(|f| of(f)).collect() };
+        let found = e.parts.work.deliver_with(&called.caller, &id, &d, &files)?;
         task_now(&e, &called, &id, TaskMore { findings_made: Some(found), ..TaskMore::default() })
     })
     .await
@@ -520,12 +542,16 @@ pub(super) struct EvidenceIn {
     outcome: Option<Outcome>,
 }
 
-/// T10 `task evidence`.
-async fn add_evidence(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<TaskNow>> {
+/// T10 `task evidence`, as JSON or with files, all of them its own.
+async fn add_evidence(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, request: Request) -> Answer<Receipt<TaskNow>> {
     let id = task_id(&id)?;
-    let x: EvidenceIn = body(&b)?;
+    let (x, sent) = sent::<EvidenceIn>(request, "evidence").await?;
     blocking(move || {
-        let made = e.parts.work.add_evidence(&called.caller, &id, &x.command, &x.result, x.outcome)?;
+        if !sent.is_empty() {
+            e.parts.b.read(|v| e.parts.work.may_add_evidence(v, &called.caller, &id, &x.command, &x.result))?;
+        }
+        let files = stored(&e, &sent)?;
+        let made = e.parts.work.add_evidence_with(&called.caller, &id, &x.command, &x.result, x.outcome, &files)?;
         task_now(&e, &called, &id, TaskMore { evidence_made: Some(made), ..TaskMore::default() })
     })
     .await

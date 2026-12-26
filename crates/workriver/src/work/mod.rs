@@ -45,6 +45,7 @@ use workriver_unit::{Backend, Fault, FaultKind};
 
 use crate::access::chat::{self, Channel, Place, Poster, Scope};
 use crate::access::{Action, AgentRef, BlindTask, Caller, Each, Error, Principal, Role, Row, Sight, Target, TaskRef, Thing, Who, Why, authorize, sight};
+use crate::files::{self, FilesStore, Owner, Posted};
 use crate::ids::{AgentId, EvidenceId, FindingId, Fresh, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId, TodoId};
 use crate::merges::{self, MergesStore};
 use crate::projects::{self, Here, MachineState, Model, ProjectState, ProjectsStore, RepositoryState, Size, Source, TodoStarts};
@@ -416,6 +417,14 @@ pub struct Delivery {
     pub note: String,
     pub findings: Vec<NewFinding>,
     pub reviewed_sha: Option<String>,
+}
+
+/// The files given with a delivery, by the record each belongs to: the note's, and each
+/// finding's by its place in the delivery (none there: no files).
+#[derive(Clone, Debug, Default)]
+pub struct DeliveryFiles {
+    pub note: Vec<Posted>,
+    pub findings: Vec<Vec<Posted>>,
 }
 
 impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
@@ -970,13 +979,18 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
-            let task = found("task", id, self.b.task(O, view, id)?)?;
-            let intent = self.intent(view, &task.intent)?;
-            let row = authorize(&p, action, &target(view, &intent, &task)?)?;
-            require_on_machine(&p, intent.target_machine()?, row)?;
+            let (row, intent, task) = self.allowed(view, &p, id, action, &target)?;
             let by = acting(&p)?;
             f(unit, by, row, intent, task)
         })
+    }
+
+    fn allowed(&self, view: &B::View<'_>, p: &Principal<'_>, id: &TaskId, action: Action, target: impl Fn(&B::View<'_>, &Intent, &Task) -> Result<Target, Error>) -> Result<(&'static Row, Intent, Task), Error> {
+        let task = found("task", id, self.b.task(O, view, id)?)?;
+        let intent = self.intent(view, &task.intent)?;
+        let row = authorize(p, action, &target(view, &intent, &task)?)?;
+        require_on_machine(p, intent.target_machine()?, row)?;
+        Ok((row, intent, task))
     }
 
     fn plain(_: &B::View<'_>, intent: &Intent, task: &Task) -> Result<Target, Error> {
@@ -1103,32 +1117,74 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// deliver their findings (possibly none) and the commit they looked at, which a review
     /// must name. What the agent was started with and what its harness reported it ran are
     /// copied to the task. Returns the findings.
-    pub fn deliver(&self, c: &Caller<'_, B>, id: &TaskId, d: &Delivery) -> Result<Vec<FindingId>, Error> {
+    pub fn deliver(&self, c: &Caller<'_, B>, id: &TaskId, d: &Delivery) -> Result<Vec<FindingId>, Error>
+    where
+        B: FilesStore,
+    {
+        self.deliver_with(c, id, d, &DeliveryFiles::default())
+    }
+
+    /// What T9 asks of the team, the task and the delivery itself.
+    fn deliverable(&self, view: &B::View<'_>, row: &Row, intent: &Intent, task: &Task, d: &Delivery) -> Result<(), Error> {
+        self.working(view, row, intent)?;
+        if task.state != TaskState::Doing {
+            return Err(Error::Invalid(format!("{row}: task {} is {:?}, not doing", task.no, task.state).into()));
+        }
+        nonempty("the delivery note", &d.note)?;
+        if !d.findings.is_empty() && !task.kind.finds() {
+            return Err(Error::Invalid(format!("{row}: findings belong to a review or tests task; record a review task and deliver them there").into()));
+        }
+        if task.kind == Kind::Review {
+            require_commit("the reviewed commit", d.reviewed_sha.as_deref().unwrap_or(""))?;
+        } else if let Some(sha) = &d.reviewed_sha {
+            if task.kind != Kind::Tests {
+                return Err(Error::Invalid(format!("{row}: only a review or tests task names a commit it looked at").into()));
+            }
+            require_commit("the commit the tests ran on", sha)?;
+        }
+        for f in &d.findings {
+            nonempty("a finding's text", &f.text)?;
+        }
+        Ok(())
+    }
+
+    /// Whether `c` may make this delivery with files now, by everything its write asks again:
+    /// asked alone before a route stores any, so that a refusal known by then leaves no byte.
+    pub fn may_deliver(&self, view: &B::View<'_>, c: &Caller<'_, B>, id: &TaskId, d: &Delivery) -> Result<(), Error> {
+        let (row, intent, task) = self.may_write_files(view, c, id, Action::TaskDeliver)?;
+        self.deliverable(view, row, &intent, &task, d)
+    }
+
+    /// [`Work::may_deliver`] for evidence.
+    pub fn may_add_evidence(&self, view: &B::View<'_>, c: &Caller<'_, B>, id: &TaskId, command: &str, result: &str) -> Result<(), Error> {
+        let (row, _, task) = self.may_write_files(view, c, id, Action::TaskAnnotate)?;
+        provable(row, &task, command, result)
+    }
+
+    fn may_write_files(&self, view: &B::View<'_>, c: &Caller<'_, B>, id: &TaskId, action: Action) -> Result<(&'static Row, Intent, Task), Error> {
+        let p = c.principal(view)?;
+        let (row, intent, task) = self.allowed(view, &p, id, action, Self::plain)?;
+        may_attach(&p, &intent, &task)?;
+        Ok((row, intent, task))
+    }
+
+    /// [`Work::deliver`] with files (T20), each written with the record it belongs to: the
+    /// note's with its message, a finding's with the finding.
+    pub fn deliver_with(&self, c: &Caller<'_, B>, id: &TaskId, d: &Delivery, files: &DeliveryFiles) -> Result<Vec<FindingId>, Error>
+    where
+        B: FilesStore,
+    {
         self.task_unit(c, id, Action::TaskDeliver, Self::plain, |unit, by, row, intent, mut task| {
             let view = B::view(unit);
-            self.working(view, row, &intent)?;
-            if task.state != TaskState::Doing {
-                return Err(Error::Invalid(format!("{row}: task {} is {:?}, not doing", task.no, task.state).into()));
+            if !files.note.is_empty() || files.findings.iter().any(|f| !f.is_empty()) {
+                may_attach(&c.principal(view)?, &intent, &task)?;
             }
-            nonempty("the delivery note", &d.note)?;
-            if !d.findings.is_empty() && !task.kind.finds() {
-                return Err(Error::Invalid(format!("{row}: findings belong to a review or tests task; record a review task and deliver them there").into()));
-            }
-            if task.kind == Kind::Review {
-                require_commit("the reviewed commit", d.reviewed_sha.as_deref().unwrap_or(""))?;
-            } else if let Some(sha) = &d.reviewed_sha {
-                if task.kind != Kind::Tests {
-                    return Err(Error::Invalid(format!("{row}: only a review or tests task names a commit it looked at").into()));
-                }
-                require_commit("the commit the tests ran on", sha)?;
-            }
-            for f in &d.findings {
-                nonempty("a finding's text", &f.text)?;
-            }
+            self.deliverable(view, row, &intent, &task, d)?;
             let agent = task.agent.clone().ok_or_else(|| broken(format!("task {id} is doing with no agent")))?;
             let a = self.others.agent(view, &agent)?.ok_or_else(|| broken(format!("the agent {agent} of task {id} is not here")))?;
             let place = thread(&intent, &task);
             let message = self.posts.delivered(unit, by.poster()?, &place, id, &d.note)?;
+            files::attach(self.b, unit, &Owner::Message(message.clone()), &files.note)?;
             let mut ids = Vec::new();
             let mut places: HashMap<Level, i64> = HashMap::new();
             for (n, f) in d.findings.iter().enumerate() {
@@ -1137,6 +1193,9 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 *place_in_level += 1;
                 let finding = Finding { id: FindingId::new(), task: id.clone(), no, level: f.level, place: *place_in_level, text: f.text.clone(), state: FindingState::Open, decided_note: None, fix_task: None };
                 self.b.insert_finding(O, unit, &finding)?;
+                if let Some(its) = files.findings.get(n) {
+                    files::attach(self.b, unit, &Owner::Finding(finding.id.clone()), its)?;
+                }
                 self.posts.finding(unit, by.poster()?, &place, id, &finding)?;
                 ids.push(finding.id);
             }
@@ -1153,14 +1212,27 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
     /// T10 `evidence add`: its agent, or the teamlead for any task of its intent; the task
     /// not dropped.
-    pub fn add_evidence(&self, c: &Caller<'_, B>, id: &TaskId, command: &str, result: &str, outcome: Option<Outcome>) -> Result<EvidenceId, Error> {
-        self.task_unit(c, id, Action::TaskAnnotate, Self::plain, |unit, by, row, _, task| {
-            annotatable(row, &task)?;
-            nonempty("the command", command)?;
-            nonempty("the result", result)?;
+    pub fn add_evidence(&self, c: &Caller<'_, B>, id: &TaskId, command: &str, result: &str, outcome: Option<Outcome>) -> Result<EvidenceId, Error>
+    where
+        B: FilesStore,
+    {
+        self.add_evidence_with(c, id, command, result, outcome, &[])
+    }
+
+    /// [`Work::add_evidence`] with files (T20).
+    pub fn add_evidence_with(&self, c: &Caller<'_, B>, id: &TaskId, command: &str, result: &str, outcome: Option<Outcome>, files: &[Posted]) -> Result<EvidenceId, Error>
+    where
+        B: FilesStore,
+    {
+        self.task_unit(c, id, Action::TaskAnnotate, Self::plain, |unit, by, row, intent, task| {
+            provable(row, &task, command, result)?;
+            if !files.is_empty() {
+                may_attach(&c.principal(B::view(unit))?, &intent, &task)?;
+            }
             let by = by.agent.ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
             let evidence = Evidence { id: EvidenceId::new(), task: id.clone(), by, command: command.to_string(), result: result.to_string(), outcome };
             self.b.insert_evidence(O, unit, &evidence)?;
+            files::attach(self.b, unit, &Owner::Evidence(evidence.id.clone()), files)?;
             Ok(evidence.id)
         })
     }
@@ -1532,6 +1604,13 @@ fn annotatable(row: &Row, task: &Task) -> Result<(), Error> {
         return Err(Error::Invalid(format!("{row}: task {} is dropped", task.no).into()));
     }
     Ok(())
+}
+
+/// What T10 asks of the task and the evidence itself.
+fn provable(row: &Row, task: &Task, command: &str, result: &str) -> Result<(), Error> {
+    annotatable(row, task)?;
+    nonempty("the command", command)?;
+    nonempty("the result", result)
 }
 
 // --- reads (R4-R8) ---
@@ -2006,6 +2085,41 @@ fn readable<B: WorkStore>(b: &B, view: &B::View<'_>, p: &Principal<'_>, id: &Tas
     let intent = found("intent", &task.intent, b.intent(O, view, &task.intent)?)?;
     authorize(p, Action::ReadTasks, &task_target(&intent, &task))?;
     Ok(task)
+}
+
+/// T20 for a file of a delivery, of evidence or of a finding: asked in the task's thread, where
+/// a post of the same agent about it would be.
+fn may_attach(p: &Principal<'_>, intent: &Intent, task: &Task) -> Result<(), Error> {
+    authorize(p, Action::AttachmentAdd, &Target::place(&intent.project, thread(intent, task)))?;
+    Ok(())
+}
+
+/// R16 for a file of a record of `work`: its owner by the owner's own read (R7; R8 for a blind
+/// worker), which refuses as it does, then the file in the task's thread. A message's file is
+/// not asked here.
+pub fn may_read_file_of<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, owner: &Owner) -> Result<(), Error> {
+    let task = match owner {
+        Owner::Evidence(id) => show_evidence(b, view, c, id)?.task,
+        Owner::Finding(id) => show_finding(b, view, c, id)?.task,
+        Owner::Message(id) => return Err(broken(format!("message {id} is no record of work"))),
+    };
+    let p = c.principal(view)?;
+    let task = readable(b, view, &p, &task)?;
+    let intent = found("intent", &task.intent, b.intent(O, view, &task.intent)?)?;
+    authorize(&p, Action::ReadAttachment, &Target::place(&intent.project, thread(&intent, &task)))?;
+    Ok(())
+}
+
+/// R7 one piece of evidence, as its task gives it (a blind worker: one it added itself; else
+/// it is not here for it).
+fn show_evidence<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &EvidenceId) -> Result<Evidence, Error> {
+    let p = c.principal(view)?;
+    let e = found("evidence", id, b.evidence(O, view, id)?)?;
+    readable(b, view, &p, &e.task)?;
+    if only_by(&p).is_some_and(|me| me != e.by) {
+        return found("evidence", id, None);
+    }
+    Ok(e)
 }
 
 /// R7 one finding, as its task gives it (a blind worker: one of a task whose findings it may

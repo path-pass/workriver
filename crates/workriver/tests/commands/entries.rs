@@ -114,6 +114,37 @@ fn delivery_returns_one_set_of_findings() {
           &[result[0].as_str().unwrap(), t.lead.id.as_str()]);
 }
 
+/// Two copies of one delivery with a file: the one that comes to its checks after the other was
+/// written is refused there ("not doing"), and answers what was written all the same.
+#[test]
+fn a_late_copy_of_a_delivery_with_a_file_answers_the_first() {
+    let r = Rig::new();
+    let w = &r.w;
+    let t = w.team("copies");
+    let task = w.task(&t, work::Kind::Implement, None);
+    w.work().start_task(&t.tl, &task).unwrap();
+    let h = r.command(&t.lead.id, &format!("/api/tasks/{task}/deliver"));
+    let media = "multipart/form-data; boundary=B";
+    let body = "--B\r\nContent-Disposition: form-data; name=\"deliver\"\r\n\r\n{\"note\":\"made\",\"files\":[0]}\r\n--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\r\nabc\r\n--B--\r\n";
+    let (ready, reached) = mpsc::channel();
+    let (resume, wait) = mpsc::channel();
+    let wait = Mutex::new(wait);
+    let first = std::sync::atomic::AtomicBool::new(true);
+    r.server.gates.command_test.set(Box::new(move |_, stage, _| {
+        if stage == "ready" && first.swap(false, Relaxed) {
+            ready.send(()).unwrap();
+            wait.lock().unwrap().recv().unwrap();
+        }
+    })).ok().unwrap();
+    let held = r.begin_as(&h, media, body);
+    reached.recv().unwrap();
+    let second = Rig::answer(r.begin_as(&h, media, body), &h, 200);
+    assert_eq!(second["recorded"], json!([]));
+    resume.send(()).unwrap();
+    assert_eq!(Rig::answer(held, &h, 200), second);
+    r.one("SELECT count(*) FROM attachment", &[]);
+}
+
 #[test]
 fn close_answers_for_that_start_before_execution() {
     let r = Rig::new();
@@ -207,13 +238,17 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
     let mut paths = BTreeSet::new();
     let mut call = |rows: &'static str, by: &AgentId, route: &'static str, target: &str, body: Value| {
         let path = format!("/api/{}", route.replace("{}", target));
-        let (media, body) = if path == POST {
-            ("multipart/form-data; boundary=B", format!("--B\r\nContent-Disposition: form-data; name=\"post\"\r\n\r\n{body}\r\n--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\r\nabc\r\n--B--\r\n"))
+        let (media, body) = if let Some(part) = crate::http::answer::files_part(&path) {
+            let mut body = body;
+            if part == "deliver" { body["files"] = json!([0]); }
+            ("multipart/form-data; boundary=B", format!("--B\r\nContent-Disposition: form-data; name=\"{part}\"\r\n\r\n{body}\r\n--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\r\nabc\r\n--B--\r\n"))
         } else { ("application/json", body.to_string()) };
-        let send = |agent| r.twice(&r.command(agent, &path), &body, media, 1);
-        let denied = send(if by == m { &outside.id } else { &other.lead.id });
+        let send = |agent, writes| r.twice(&r.command(agent, &path), &body, media, writes);
+        // A delivery's or a check's files wait for the caller's right: refused before the write.
+        let asked_first = path != POST && media != "application/json";
+        let denied = send(if by == m { &outside.id } else { &other.lead.id }, usize::from(!asked_first));
         assert!(denied["refused"].as_str().is_some_and(|s| s.contains("outside")), "{rows} {route}: {denied}");
-        let a = send(by);
+        let a = send(by, 1);
         let result = a.get("recorded").unwrap_or_else(|| panic!("{rows} {route}: {a}"));
         seen.extend(rows.split_whitespace());
         paths.insert(route);
@@ -312,9 +347,11 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
     let root: String = w.n.raw().query_row("SELECT thread_root FROM task WHERE id=?1", [&rev], |r| r.get(0)).unwrap();
     for (by, rows, thread) in [(lead,"T18 T20",None), (&a,"T18 T20",None), (&blind,"T19 T20",Some(root))] {
         let msg = id(call(rows, by, "chat/post", "", json!({"place":format!("intent:{intent}"),"root":thread,"text":"attached"})));
-        r.one("SELECT count(*) FROM message m JOIN attachment f ON f.message_id=m.id WHERE m.id=?1 AND author=?2 AND f.size=3", &[&msg, by.as_str()]);
+        r.one("SELECT count(*) FROM message m JOIN attachment f ON f.owner_id=m.id WHERE m.id=?1 AND author=?2 AND f.size=3", &[&msg, by.as_str()]);
     }
-    r.one("SELECT count(*)=4 FROM attachment", &[]);
+    // With the check's and the two deliveries', each once though its command was sent twice.
+    r.one("SELECT count(*)=7 FROM attachment", &[]);
+    r.one("SELECT count(*) FROM attachment WHERE owner='evidence' AND owner_id=?1", &[&e]);
     let stop = id(call("T15", lead, "agents/{}/stop", &worker, json!({"generation":2,"turn":1})));
     r.one("SELECT count(*) FROM delivery WHERE 'order:'||thing_id=?1 AND by=?2 AND generation=2 AND turn=1", &[&stop, lead.as_str()]);
     assert_eq!(call("T16", lead, "agents/{}/close", &worker, json!({"generation":2})), "waits");

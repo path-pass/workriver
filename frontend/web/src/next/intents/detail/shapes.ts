@@ -47,7 +47,7 @@ const ofRow = (t: TaskRow, a: Around): Task => ({
   output: { evidence: [] },
 })
 
-const findingOf = (f: Found): Finding => ({ id: f.id, name: f.name, severity: f.level.toUpperCase(), problem: f.text, state: f.state, note: f.decided_note ?? undefined, leadsTo: f.leads_to ?? [] })
+const findingOf = (f: Found): Finding => ({ id: f.id, name: f.name, severity: f.level.toUpperCase(), problem: f.text, state: f.state, note: f.decided_note ?? undefined, leadsTo: f.leads_to ?? [], files: f.files })
 
 const answerOf = (a: GateAnswer): Answer => ({ id: a.id, result: a.result, note: a.text ?? undefined, at: a.at, files: a.files ?? [], refused: a.reason ?? undefined, said: a.said ?? undefined })
 
@@ -73,8 +73,9 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
       findings: t.findings.map(findingOf),
       answers: t.answers?.map(answerOf),
       note: t.delivery_note ?? undefined,
+      files: t.delivery_files,
       whole: t.delivery_long && t.delivery !== null ? t.delivery : undefined,
-      evidence: t.evidence.map(e => ({ command: e.command, result: e.outcome ?? undefined, summary: e.result })),
+      evidence: t.evidence.map(e => ({ command: e.command, result: e.outcome ?? undefined, summary: e.result, files: e.files })),
     },
   }
   const others = (a.rows ?? []).filter(r => r.id !== t.id).map(r => ofRow(r, a))

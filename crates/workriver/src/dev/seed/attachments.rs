@@ -18,12 +18,13 @@ use std::time::{Duration, UNIX_EPOCH};
 use anyhow::anyhow;
 use fastrand::Rng;
 use workriver_chat::{Channel, Place};
-use workriver_unit::seeded;
+use workriver_unit::{Backend, seeded};
 
 use super::{BEGIN, Calling, Gen, m, words};
 use crate::agents;
-use crate::files::{self, Posted};
+use crate::files::{self, Owner, Posted};
 use crate::inputs::{self, Post};
+use crate::work;
 
 /// The largest file, in bytes.
 const MOST: f64 = 50.0 * 1024.0;
@@ -45,6 +46,44 @@ impl Gen {
     pub(super) fn attachments(&mut self) -> anyhow::Result<()> {
         let seed = self.seed;
         seeded::kind("attachments", || self.attachments_on_their_stream(seed))
+    }
+
+    /// The files of records, on their own stream, after the failed checks: in each live intent,
+    /// a picture and a log on the check that failed, a text on the first delivery and a picture
+    /// on the first finding. Given with rows the kinds before wrote, so as to add none.
+    pub(super) fn record_files(&mut self) -> anyhow::Result<()> {
+        let mut r = Rng::with_seed(seeded::of(self.seed, "record files"));
+        let dir = files::dir(&self.machines[0].data);
+        seeded::kind("record files", || {
+            seeded::set(UNIX_EPOCH + Duration::from_secs(BEGIN) + Duration::from_secs_f64(self.p.days as f64 * 86_400.0 * 0.996));
+            let mut k = 0;
+            for l in self.live_intents()? {
+                let mx = &self.machines[l.x];
+                let tl = mx.caller(&agents::reference(&l.lead))?;
+                let tasks = mx.b.read(|v| m("tasks", work::tasks(mx.b, v, &tl, &l.intent.id)))?;
+                let mut given: Vec<(Owner, &[Shown])> = Vec::new();
+                for t in &tasks {
+                    let t = mx.b.read(|v| m("a task", work::show_task(mx.b, v, mx.others, &tl, &t.task.id)))?;
+                    if let Some(e) = t.evidence.iter().find(|e| e.outcome == Some(work::Outcome::Failed)) {
+                        given.push((Owner::Evidence(e.id.clone()), &[Shown::Picture, Shown::Text]));
+                        given.extend(t.task.delivery.clone().map(|d| (Owner::Message(d), &[Shown::Markdown][..])));
+                    }
+                    if let Some(f) = t.findings.first().filter(|_| !given.iter().any(|(o, _)| matches!(o, Owner::Finding(_)))) {
+                        given.push((Owner::Finding(f.id.clone()), &[Shown::Picture]));
+                    }
+                }
+                for (owner, shown) in given {
+                    let mut sent = Vec::new();
+                    for s in shown {
+                        let (name, bytes) = file(&mut r, *s, k);
+                        k += 1;
+                        sent.push(Posted { name, stored: files::store(&dir, &bytes).map_err(|e| anyhow!("a file into {}: {e}", dir.display()))? });
+                    }
+                    mx.b.write(|u| files::attach(mx.b, u, &owner, &sent)).map_err(|e| anyhow!("the files of a record: {e}"))?;
+                }
+            }
+            Ok(())
+        })
     }
 
     fn attachments_on_their_stream(&mut self, seed: u64) -> anyhow::Result<()> {

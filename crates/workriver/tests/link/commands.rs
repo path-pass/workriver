@@ -415,7 +415,7 @@ fn files_reply(run: &mut Run, root: &Path, x: Agent, gate: UnixListener) {
         assert!(cli.try_wait().unwrap().is_none(),"command ended before data commit");
         incoming(&gate)
     });
-    let attachment = || ro(x.data).query_row("SELECT count(*),message_id,sha256 FROM attachment
+    let attachment = || ro(x.data).query_row("SELECT count(*),owner_id,sha256 FROM attachment
         WHERE name='sample.txt'",[],|r| Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).unwrap();
     let before = attachment();
     assert_eq!(before.0,1);

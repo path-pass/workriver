@@ -79,8 +79,8 @@ async fn keep(State(m): State<Arc<Machine>>, route: MatchedPath, Extension(token
         .map_err(|_| S::PAYLOAD_TOO_LARGE)?;
     #[cfg(feature = "stand-in")]
     if let Some(at) = m.sidecars.gates().output { at("body-received"); }
-    let filenames = if path == super::answer::POST_ROUTE {
-        super::chat::filenames(Request::from_parts(head,Body::from(bytes.clone()))).await.map_err(|e| e.status())?
+    let filenames = if let Some(part) = super::answer::files_part(&path) {
+        super::chat::filenames(part, Request::from_parts(head,Body::from(bytes.clone()))).await.map_err(|e| e.status())?
     } else { vec![] };
     let receipt = tokio::task::spawn_blocking(move || {
         m.sidecars.sender(&token, |a,g| m.keep(&Command {

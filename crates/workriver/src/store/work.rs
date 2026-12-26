@@ -479,7 +479,13 @@ fn finding(r: FindingRow) -> Result<Finding, Fault> {
     })
 }
 
-fn evidence(r: (String, String, String, String, String, Option<String>)) -> Result<Evidence, Fault> {
+type EvidenceRow = (String, String, String, String, String, Option<String>);
+
+fn evidence_row(r: &Row<'_>) -> SqlResult<EvidenceRow> {
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+}
+
+fn evidence(r: EvidenceRow) -> Result<Evidence, Fault> {
     const T: &str = "evidence";
     let (id_, task, by, command, result, outcome) = r;
     let outcome = outcome.map(|o| from_text(T, "an outcome", OUTCOMES, &o)).transpose()?;
@@ -1127,12 +1133,16 @@ impl Port for Sqlite {
         )
     }
 
+    fn evidence(&self, _: Own, view: &View<'_>, id: &EvidenceId) -> Result<Option<Evidence>, Fault> {
+        first(view, "SELECT id, task_id, agent_id, command, result, outcome FROM evidence WHERE id = ?1", [id.as_str()], evidence_row, evidence)
+    }
+
     fn evidence_of(&self, _: Own, view: &View<'_>, tasks: &[TaskId], by: Option<&AgentId>) -> Result<Vec<Evidence>, Fault> {
         all(
             view,
             "SELECT id, task_id, agent_id, command, result, outcome FROM evidence WHERE task_id IN (SELECT value FROM json_each(?1)) AND (?2 IS NULL OR agent_id = ?2) ORDER BY task_id, id",
             params![json(tasks), by.map(|a| a.as_str())],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+            evidence_row,
             evidence,
         )
     }

@@ -38,6 +38,7 @@ export interface Finding {
   note?: string;
   /** Tasks it caused. */
   leadsTo: string[];
+  files?: Attachment[];
 }
 
 /** Something added later to what a task asks: by whom, when, what. */
@@ -55,6 +56,7 @@ export interface Evidence {
   /** Not there when the agent did not say it. */
   result?: 'passed' | 'failed';
   summary: string;
+  files?: Attachment[];
 }
 
 /** An answer the user gave to a gate. */
@@ -123,6 +125,8 @@ export interface Task {
     /** The delivery note, or its beginning with the message (`whole`) that has it all. */
     note?: string;
     whole?: string;
+    /** The delivery's. */
+    files?: Attachment[];
     /** The commands run to check the work, and what came of them. */
     evidence: Evidence[];
   };

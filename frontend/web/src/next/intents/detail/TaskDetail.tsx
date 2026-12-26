@@ -15,6 +15,7 @@ import { Tip } from '@/ui/Tip'
 import * as calls from '../../api/calls'
 import { useLive } from '../../api/useLive'
 import { FailedRead } from '../../app/frames'
+import { Files } from '../../attachments/Files'
 import { Chip, NotHere, RefsContext } from '../../chat/refs'
 import { Findings } from './Findings'
 import { GateOutput } from './GateForm'
@@ -38,6 +39,7 @@ function Checks({ n }: { n: Task }) {
           <code className="min-w-0 truncate" title={visible(e.command)}>{visible(e.command)}</code>
           <CopyButton text={e.command} />
           <span className="flex-none text-ink-2" lang={contentLang(e.summary)}>{visible(e.summary)}</span>
+          <Files list={e.files ?? []} />
         </li>
       ))}
     </ul>
@@ -185,14 +187,17 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
           <div className="min-w-0"><Prose text={f.problem} fold={false} /></div>
         </div>
       ))}
+      <Files list={causes.flatMap(c => c.f.files ?? [])} />
     </div>
   )
+  // The delivery's, under its note.
+  const files = <Files list={n.output.files ?? []} />
   let head: ReactNode, input: ReactNode, output: ReactNode
   if (n.kind === 'review') {
     const of = n.input.of
     head = <><Icon name={glyph(n)} /><Title kind={finderLabel(t, n)} agent={n.agent} state={t(`state.${n.state}`)} /></>
     input = <>{of && <div className="mb-1"><Slot text={t('io.changesOf', { label: SLOT })}>{chip(of)}</Slot>{n.input.sha && <span className="font-mono text-xs text-ink-2"> · {visible(n.input.sha.slice(0, 8))}</span>}</div>}<Prose text={n.input.text || n.title} /><Added n={n} />{caused}</>
-    const note = n.output.note && <div className="mt-2"><Delivered note={n.output.note} whole={n.output.whole} /></div>
+    const note = n.output.note && <div className="mt-2"><Delivered note={n.output.note} whole={n.output.whole} />{files}</div>
     // Tests report first; what they found is after it.
     const tests = n.its.kind === 'tests'
     output = <>
@@ -232,7 +237,7 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
     </>
     output = <>
       {n.state === 'todo' ? quiet(t('io.notStarted')) : n.state === 'running' && quiet(t('io.notDelivered'))}
-      {n.output.note && <div className="mt-1"><Delivered note={n.output.note} whole={n.output.whole} /></div>}
+      {n.output.note && <div className="mt-1"><Delivered note={n.output.note} whole={n.output.whole} />{files}</div>}
       <Checks n={n} />
     </>
   }

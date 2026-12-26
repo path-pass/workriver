@@ -282,7 +282,12 @@ other right is made, and no route: `GET /api/attachments/{id}` as it is.
   route, and the files, which the JSON names by their place (`"files": [0, 1]` on the note, on each
   finding). Each file is named exactly once, or the request is refused.
 - **Limits**: those of a post (20 files, 255 bytes a name, 32 MiB in 60 s), for the **whole
-  command**, its findings together. The budget is one path today (`POST_ROUTE`, asked in the
+  command**, its findings together. **Its texts have 1 MiB of that together**, its JSON as sent (the
+  note, the findings, a check's command and words, a gate's answer), with files or without; the
+  service refuses more (`http.texts_too_large`) and the command line says the same before it
+  sends: what is longer goes into a file. So what one command adds to a task's
+  read is at most that; `task show` reads up to 5 MiB, all the task's records together, and nothing
+  bounds how many there are. The budget is one path today (`POST_ROUTE`, asked in the
   guard, in the machine's local listener and on both ends of the link): it becomes "a route that
   carries files", one function over them. A command kept while the machine is cut off keeps
   its files, as a post does.
@@ -304,6 +309,13 @@ the machine's fetching (machines.md section 6) is for messages only. That step h
 these owners as well: `workriver file ID`, which has the machine fetch one file the agent may
 read into the agent's own directory and prints the path. **PROPOSED for that step**; until then the
 words must say it, and the guides do ("an agent cannot open a file; say in words what it shows").
+
+**As built (step 7)**: the three owners `message`, `evidence` and `finding`; `note` comes with the
+additions (step 8), and so do `task note --attach` and `finding note`. Until a finding has an entry
+of its own (2.9) its file is given as `--finding-attach N=PATH`. Every file sent with evidence is
+the evidence's, so its JSON names none. What the write asks (the right, the states, the texts) is
+one function, asked before the bytes are stored and again in the write. The budget is the route's,
+for its texts and files together, with files or without, in the command line as in the service.
 
 ### 2.7 Where it differs from the present panel, and why
 
@@ -786,7 +798,7 @@ every value of the present enums has one.** Three states and no fourth:
 |---|---|---|
 | By the teamlead: the text, who | step 1 |  |
 | When | step 1 |  |
-| Pictures and files | step 7 |  |
+| Pictures and files | step 8 | with the additions; the storage and the read are step 7's |
 | By you ("You added to what it asks") | step 10 |  |
 | The agent at work on it is told | step 10 |  |
 | What was asked is never rewritten under an agent at work | step 10 |  |

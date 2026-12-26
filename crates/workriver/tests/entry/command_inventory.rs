@@ -33,7 +33,7 @@ fn inventory_complete() {
         ("brief", "R18"), ("guide", ""), ("kept", "R25"),
         ("chat post", "W23 T18 T19 W32 T20"), ("chat read", "R14"), ("chat show", "R14"),
         ("task show", "R7 R8"), ("task list", "R7 R8"), ("task start", "T8"),
-        ("task deliver", "T9"), ("task evidence", "T10"), ("task note", "T10"),
+        ("task deliver", "T9 T20"), ("task evidence", "T10 T20"), ("task note", "T10"),
         ("intent show", "R4 R5 R6 R9"), ("agent show", "R12 R19"), ("agent list", "R12 R19"),
         ("intent list", "R4"), ("todo list", "R21"), ("todo show", "R21"),
         ("todo add", "W18"), ("todo edit", "W18"), ("todo rank", "W18"),

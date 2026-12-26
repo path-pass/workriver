@@ -3,7 +3,7 @@ use std::{fmt, io::Write, str::FromStr};
 use serde::de::DeserializeOwned;
 use std::path::{Path, PathBuf};
 use serde_json::Value;
-use crate::http::answer::BODY_MOST;
+use crate::http::answer::{BODY_MOST, TEXTS_TOO_LARGE, files_part};
 use super::{client::{self, Failure}, output_error, request};
 
 // Only full ids go into a request path or query.
@@ -49,6 +49,12 @@ pub(super) fn short(s: String) -> String {
     field + "\""
 }
 
+/// The JSON of a request to `route` over [`BODY_MOST`]: where files can be sent, a long text
+/// goes into one.
+fn over(route: &str) -> fn() -> Failure {
+    if files_part(route).is_some() { || (2,TEXTS_TOO_LARGE.into()) } else { too_large }
+}
+
 fn too_large() -> Failure {
     (2,format!("a body holds at most {BODY_MOST} bytes"))
 }
@@ -57,10 +63,17 @@ pub(super) fn read(path: &Path) -> Result<String,Failure> {
     super::chat::read(path,BODY_MOST,too_large)
 }
 
-pub(super) fn post(path: &str, body: Value) -> Result<Value,Failure> {
+/// A text of a request to `route`.
+pub(super) fn read_for(route: &str, path: &Path) -> Result<String,Failure> {
+    super::chat::read(path,BODY_MOST,over(route))
+}
+
+pub(super) fn post(path: &str, body: Value) -> Result<Value,Failure> { post_with(path,body,&[]) }
+
+pub(super) fn post_with(path: &str, body: Value, attach: &[PathBuf]) -> Result<Value,Failure> {
     let bytes = body.to_string();
-    if bytes.len() > BODY_MOST { return Err(too_large()) }
-    Ok(request(path,Some(bytes.as_bytes()))?["recorded"].take())
+    if bytes.len() > BODY_MOST { return Err(over(path)()) }
+    Ok(super::chat::send(path,&bytes,attach)?["recorded"].take())
 }
 
 pub(super) fn string(value: &Value) -> Result<&str,Failure> {
@@ -86,6 +99,14 @@ impl Text {
 
     pub(super) fn read(self) -> Result<String,Failure> {
         Ok(self.optional()?.expect("clap requires text or a file"))
+    }
+
+    /// [`Text::read`] for a request to `route`.
+    pub(super) fn read_to(self, route: &str) -> Result<String,Failure> {
+        match self.file {
+            Some(path) => read_for(route,&path),
+            None => Ok(self.text.expect("clap requires text or a file")),
+        }
     }
 
     pub(super) fn check_stdin(&self, files: &[PathBuf]) -> Result<(),Failure> {

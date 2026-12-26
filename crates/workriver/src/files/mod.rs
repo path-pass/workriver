@@ -9,7 +9,7 @@
 
 pub(crate) mod store;
 
-pub use store::Attachment;
+pub use store::{Attachment, Owner};
 
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Write};
@@ -17,11 +17,9 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 use store::{Own, Port};
-use workriver_chat::{Chat, ChatStore};
 use workriver_unit::{Fault, FaultKind};
 
-use crate::access::chat as access_chat;
-use crate::access::{Action, Caller, Error, Target, Why, authorize};
+use crate::access::{Error, Why};
 use crate::ids::{AttachmentId, MessageId};
 
 /// `files`' storage port, as a bound: every backend that implements the port, inside `files`,
@@ -101,17 +99,17 @@ pub fn mime(name: &str) -> String {
     mime_guess::from_path(name).first_or_octet_stream().essence_str().to_string()
 }
 
-/// The rows of `files`, posted with `message`, in the caller's unit: the post's (page.md
+/// The rows of `files`, given with the record `owner`, in the unit that writes it (page.md
 /// 21.2: "the rows and the message are one unit"). In the order given.
-pub fn attach<B: FilesStore>(b: &B, unit: &mut B::Unit<'_>, message: &MessageId, files: &[Posted]) -> Result<Vec<Attachment>, Fault> {
+pub fn attach<B: FilesStore>(b: &B, unit: &mut B::Unit<'_>, owner: &Owner, files: &[Posted]) -> Result<Vec<Attachment>, Fault> {
     files
         .iter()
         .enumerate()
         .map(|(no, f)| {
             let a = Attachment {
                 id: AttachmentId::new(),
-                message: message.clone(),
-                no: u32::try_from(no).map_err(|_| Fault::new(FaultKind::Broken, format!("message {message} has more files than a row counts")))?,
+                owner: owner.clone(),
+                no: u32::try_from(no).map_err(|_| Fault::new(FaultKind::Broken, format!("{owner:?} has more files than a row counts")))?,
                 sha256: f.stored.sha256.clone(),
                 name: f.name.clone(),
                 mime: mime(&f.name),
@@ -123,26 +121,28 @@ pub fn attach<B: FilesStore>(b: &B, unit: &mut B::Unit<'_>, message: &MessageId,
         .collect()
 }
 
-/// The rows of each of `messages`, without a caller: what `views` reads for messages the
-/// caller read (R16 is its message's own right). A message with none has no entry.
-pub fn of_messages<B: FilesStore>(b: &B, view: &B::View<'_>, messages: &[MessageId]) -> Result<BTreeMap<MessageId, Vec<Attachment>>, Fault> {
-    let mut out: BTreeMap<MessageId, Vec<Attachment>> = BTreeMap::new();
-    for a in b.of_messages(O, view, messages)? {
-        out.entry(a.message.clone()).or_default().push(a);
+/// The rows of each of `owners`, without a caller: what `views` reads for records the caller
+/// read (R16 is its record's own right). A record with none has no entry.
+pub fn of<B: FilesStore>(b: &B, view: &B::View<'_>, owners: &[Owner]) -> Result<BTreeMap<Owner, Vec<Attachment>>, Fault> {
+    let mut out: BTreeMap<Owner, Vec<Attachment>> = BTreeMap::new();
+    if !owners.is_empty() {
+        for a in b.of(O, view, owners)? {
+            out.entry(a.owner.clone()).or_default().push(a);
+        }
     }
     Ok(out)
 }
 
-/// R16: the row `id`, when the caller may read its message (R14): the message is read
-/// through the caller's chat scope first, and refuses as that read does. An id of no row is
-/// not here; the hash names nothing.
-pub fn read<B: FilesStore + ChatStore>(b: &B, view: &B::View<'_>, chat: &Chat<B>, c: &Caller<'_, B>, id: &AttachmentId) -> Result<Attachment, Error> {
-    let p = c.principal(view)?;
-    let a = b.attachment(O, view, id)?.ok_or_else(|| Error::Missing(Why::new("files.not_here", format!("attachment {id} is not here")).with("attachment", id)))?;
-    let scope = access_chat::scope(&p)?;
-    let m = chat.full(view, &scope, a.message.clone())?;
-    authorize(&p, Action::ReadAttachment, &Target { message: Some(m.id.clone()), ..Target::place(&m.project, m.place.clone()) })?;
-    Ok(a)
+/// [`of`] for messages.
+pub fn of_messages<B: FilesStore>(b: &B, view: &B::View<'_>, messages: &[MessageId]) -> Result<BTreeMap<MessageId, Vec<Attachment>>, Fault> {
+    let owners: Vec<Owner> = messages.iter().cloned().map(Owner::Message).collect();
+    Ok(of(b, view, &owners)?.into_iter().filter_map(|(o, files)| if let Owner::Message(m) = o { Some((m, files)) } else { None }).collect())
+}
+
+/// The row `id`, without a caller: whether one may have it is its owner's to say, which
+/// `views::attachment` asks (R16). An id of no row is not here; the hash names nothing.
+pub(crate) fn row<B: FilesStore>(b: &B, view: &B::View<'_>, id: &AttachmentId) -> Result<Attachment, Error> {
+    b.attachment(O, view, id)?.ok_or_else(|| Error::Missing(Why::new("files.not_here", format!("attachment {id} is not here")).with("attachment", id)))
 }
 
 /// The bytes of `a`, from `dir`. A row whose file is not there is a broken store: a file is
@@ -246,7 +246,7 @@ mod tests {
         let (m1, m2) = (message(), message());
         let files = |names: &[(&str, &Stored)]| names.iter().map(|(n, st)| Posted { name: n.to_string(), stored: (*st).clone() }).collect::<Vec<_>>();
         let (a, b) = s
-            .write(|u| Ok::<_, Fault>((attach(&s, u, &m1, &files(&[("b.txt", &two), ("a.png", &one)]))?, attach(&s, u, &m2, &files(&[("again.png", &one)]))?)))
+            .write(|u| Ok::<_, Fault>((attach(&s, u, &Owner::Message(m1.clone()), &files(&[("b.txt", &two), ("a.png", &one)]))?, attach(&s, u, &Owner::Message(m2.clone()), &files(&[("again.png", &one)]))?)))
             .unwrap();
         let got = s.read(|v| of_messages(&s, v, &[m1.clone(), m2.clone(), m1.clone()])).unwrap();
         assert_eq!(got.get(&m1).unwrap(), &a, "in the order posted");
@@ -267,7 +267,7 @@ mod tests {
         let lost = store(&bytes, b"lost").unwrap();
         std::fs::write(bytes.join(".tmpAbC123"), b"half").unwrap();
         let m = message();
-        s.write(|u| attach(&s, u, &m, &[Posted { name: "k.txt".into(), stored: kept.clone() }])).unwrap();
+        s.write(|u| attach(&s, u, &Owner::Message(m.clone()), &[Posted { name: "k.txt".into(), stored: kept.clone() }])).unwrap();
         assert_eq!(remove_unnamed(&s, &bytes).unwrap(), 2);
         let left: Vec<String> = std::fs::read_dir(&bytes).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         assert_eq!(left, vec![kept.sha256().to_string()]);
@@ -381,7 +381,7 @@ mod tests {
     #[test]
     fn a_row_whose_bytes_are_gone_is_a_broken_store() {
         let d = tempfile::tempdir().unwrap();
-        let a = Attachment { id: AttachmentId::new(), message: message(), no: 0, sha256: "00".repeat(32), name: "x".into(), mime: "text/plain".into(), size: 1 };
+        let a = Attachment { id: AttachmentId::new(), owner: Owner::Message(message()), no: 0, sha256: "00".repeat(32), name: "x".into(), mime: "text/plain".into(), size: 1 };
         assert_eq!(bytes(d.path(), &a).unwrap_err().kind, FaultKind::Broken);
     }
 }

@@ -258,8 +258,13 @@ pub const POST_ROUTE: &str = "/api/chat/post";
 /// 14.2). The user is asked; until answered, this one constant.
 pub const POST_BUDGET: (usize, Duration) = (32 << 20, Duration::from_secs(60));
 
+/// What a write that may carry files, a post aside, is refused with when its texts (its JSON,
+/// as sent) pass [`BODY_MOST`]: a read of the task gives them whole. The command line says the
+/// same before it sends.
+pub const TEXTS_TOO_LARGE: &str = "the texts of one command must fit in 1 MiB; put what is longer into a file with --attach";
+
 pub(crate) fn command_budget(path: &str) -> (usize, Duration) {
-    if path == POST_ROUTE { POST_BUDGET } else { (BODY_MOST, BODY_WITHIN) }
+    if files_part(path).is_some() { POST_BUDGET } else { (BODY_MOST, BODY_WITHIN) }
 }
 
 /// The most files a post has, and the most bytes of a file's name (page.md 14.2): a message's
@@ -267,18 +272,24 @@ pub(crate) fn command_budget(path: &str) -> (usize, Duration) {
 pub const MOST_FILES: usize = 20;
 pub const MOST_NAME: usize = 255;
 
-/// Whether a write of the page to `path` may carry files: a post, a gate's answer.
-fn carries_files(path: &str) -> bool {
-    path == POST_ROUTE || path.strip_prefix("/api/tasks/").and_then(|p| p.strip_suffix("/answer")).is_some_and(|id| !id.contains('/'))
+/// The one list of the writes that may carry files, a post's budget with them, here and on a
+/// machine: a post, a gate's answer, a delivery and evidence. Answers the name of the part that
+/// holds the write itself, beside its files.
+pub(crate) fn files_part(path: &str) -> Option<&'static str> {
+    if path == POST_ROUTE {
+        return Some("post");
+    }
+    let (_, write) = path.strip_prefix("/api/tasks/")?.split_once('/')?;
+    ["answer", "deliver", "evidence"].into_iter().find(|w| *w == write)
 }
 
-/// The budget of a request's body: a post's for a write with files ([`carries_files`]) whose bearer token names someone (the
+/// The budget of a request's body: a post's for a write with files ([`files_part`]) whose bearer token names someone (the
 /// check [`Called`] makes, made here before any of the body is read), every route's for any
 /// other request, one without a token included. A token that names nobody is refused as
 /// [`Called`] refuses it.
 async fn budget(e: &Arc<Entry>, path: &str, headers: &HeaderMap, kept: bool) -> Result<(usize, Duration), Refusal> {
-    if path == POST_ROUTE && kept { return Ok(POST_BUDGET) }
-    let Some(token) = bearer(headers).filter(|_| carries_files(path)).map(str::to_string) else {
+    if kept && files_part(path).is_some() { return Ok(POST_BUDGET) }
+    let Some(token) = bearer(headers).filter(|_| files_part(path).is_some()).map(str::to_string) else {
         return Ok((BODY_MOST, BODY_WITHIN));
     };
     let b = e.parts.b;

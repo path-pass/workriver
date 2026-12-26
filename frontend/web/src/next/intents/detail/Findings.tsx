@@ -6,6 +6,7 @@ import type { Finding, Task, Unit } from './types'
 import { contentLang, useT } from '@/i18n'
 import { Who } from '@/agents/Mark'
 import { Icon } from '@/ui/Icon'
+import { Files } from '../../attachments/Files'
 import { Tip } from '@/ui/Tip'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/ui/primitives/collapsible'
 import { findingsOf, SEVERITIES } from './select'
@@ -71,7 +72,7 @@ function FindingRow({ unit, f, picked, lead, onSelect, onPick }: { unit: Unit; f
           )}
         </div>
       </div>
-      <CollapsibleContent className="pb-1.5 pl-6 text-xs whitespace-pre-line"><Decided f={f} /></CollapsibleContent>
+      <CollapsibleContent className="pb-1.5 pl-6 text-xs whitespace-pre-line"><Files list={f.files ?? []} /><Decided f={f} /></CollapsibleContent>
     </Collapsible>
   )
 }

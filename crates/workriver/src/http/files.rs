@@ -1,5 +1,6 @@
-//! Files on messages (page.md 14.1, 21.2's A5b row): `attachments/{id}`, R16. A post's files
-//! come with the post (`chat.rs`), never by a request of their own.
+//! Files of records (page.md 14.1, 21.2's A5b row): `attachments/{id}`, R16. A record's files
+//! come with the write that makes it (`chat.rs`, `inputs.rs`, `team.rs`), never by a request of
+//! their own.
 
 use std::sync::Arc;
 
@@ -14,14 +15,15 @@ use super::Entry;
 use super::answer::{Called, Refusal, blocking};
 use super::wire::id;
 use crate::files;
+use crate::views;
 use crate::ids::AttachmentId;
 
 pub(super) fn routes() -> Router<Arc<Entry>> {
     Router::new().route("/api/attachments/{id}", get(attachment))
 }
 
-/// `GET /api/attachments/{id}` (R16): the bytes, when the caller may read the file's message
-/// (R14). The row's type, its size; nothing a browser would sniff or run (page.md 14.1): the
+/// `GET /api/attachments/{id}` (R16): the bytes, when the caller may read the record it
+/// belongs to. The row's type, its size; nothing a browser would sniff or run (page.md 14.1): the
 /// guard sets `nosniff`, and the sandbox gives a document opened from it no origin. The
 /// browser may keep the bytes, for itself alone (`private`), but never uses them without
 /// asking (`no-cache`): the page reads a picture again each time it is drawn, and a right that
@@ -31,7 +33,7 @@ async fn attachment(State(e): State<Arc<Entry>>, called: Called, Path(a): Path<S
     let a = id(&a, AttachmentId::parse, "attachment id")?;
     blocking(move || {
         let p = &e.parts;
-        let row = p.b.read(|v| Ok::<_, Refusal>(files::read(p.b, v, p.chat, &called.caller, &a)?))?;
+        let row = p.b.read(|v| Ok::<_, Refusal>(views::attachment(p.b, v, p.chat, &called.caller, &a)?))?;
         let tag = format!("\"{}\"", row.sha256);
         let kept = [(header::ETAG, HeaderValue::from_str(&tag).expect("a hash is a header")), (header::CACHE_CONTROL, HeaderValue::from_static("private, no-cache"))];
         if holds(&asked, &tag) {

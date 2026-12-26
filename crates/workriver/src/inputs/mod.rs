@@ -25,7 +25,7 @@ use crate::access::chat::{self as access_chat, Channel, Place, PlaceFacts, Recip
 use crate::access::{Action, Caller, Error, Target, Why, authorize};
 use crate::agents::{self, ActionId, AgentsStore, CloseOutcome, Entry, Listed};
 use crate::delivery::{self, Answer, Delivery, DeliveryStore, New, Order, Origin, Sender};
-use crate::files::{self, FilesStore};
+use crate::files::{self, FilesStore, Owner};
 use crate::ids::{AgentId, ApprovalId, DraftId, InputId, MachineId, MessageId, TaskId, ThingId};
 use crate::merges::MergesStore;
 use crate::projects::{self, ProjectsStore};
@@ -178,7 +178,7 @@ pub fn post<B: InputsStore + WorkStore + AgentsStore + ChatStore + FilesStore>(b
         };
         let routed = access_chat::routing(&scope, &p.place, p.to.as_ref(), &PlaceFacts { team }, named.as_ref())?;
         let m = routed.post(chat, unit, &scope, p.place.clone(), &p.text, None, p.draft.as_ref().map(DraftId::as_str))?;
-        files::attach(b, unit, &m, &p.files)?;
+        files::attach(b, unit, &Owner::Message(m.clone()), &p.files)?;
         Ok(m)
     })
 }
@@ -229,7 +229,7 @@ pub fn answer_gate<B: InputsStore + WorkStore + ProjectsStore + MergesStore + Fi
         }
         let receipt = work.answer_gate(unit, task, &verdict, &id)?;
         if let Ok(message) = &receipt {
-            files::attach(b, unit, message, files)?;
+            files::attach(b, unit, &Owner::Message(message.clone()), files)?;
         }
         Ok(b.insert_gate_answer(O, unit, id.clone(), task.clone(), verdict.clone(), receipt)?)
     })

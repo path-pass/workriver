@@ -350,6 +350,42 @@ async function reviewed(d: Daemon) {
   throw new Error('the busiest intent has no review with a decided finding')
 }
 
+interface Filed {
+  delivery_files?: { id: string }[]
+  evidence?: { files?: { id: string }[] }[]
+}
+
+/** A task of the made-up data whose delivery and one of whose checks have files. */
+async function filed(d: Daemon) {
+  const p = await project(d, 'harbor')
+  for (const i of p.intents.filter(i => i.state === 'delegated')) {
+    for (const t of (await d.api.get<{ items: Task[] }>(`/api/intents/${i.id}/tasks`)).items.filter(t => t.state === 'delivered')) {
+      const { task } = await d.api.get<{ task: Filed }>(`/api/tasks/${t.id}`)
+      const of = task.evidence?.find(e => e.files)?.files
+      if (task.delivery_files && of) return { project: p.id, id: i.id, task: t.id, note: task.delivery_files.map(f => f.id), check: of.map(f => f.id) }
+    }
+  }
+  throw new Error('no delivery with files in the made-up data')
+}
+
+test("a delivery's files are under its note and a check's on its row; none of them is in the conversation", async ({ page, d }) => {
+  const i = await filed(d)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFlow(page, d, i.project, i.id, `&task=${i.task}`)
+  const out = panel(page, i.task).locator('[data-io="output"]')
+  // Of one record the chips come before the pictures, as under a message.
+  const ids = async (l: Locator) => (await l.evaluateAll(all => all.map(x => x.getAttribute('data-file')))).sort()
+  await expect(out.locator('.check [data-file]')).toHaveCount(i.check.length)
+  await expect.poll(() => ids(out.locator('.check [data-file]'))).toEqual([...i.check].sort())
+  await expect.poll(() => ids(out.locator('[data-file]'))).toEqual([...i.note, ...i.check].sort())
+  const picture = out.locator('.check img')
+  await expect(picture).toHaveAttribute('src', /^blob:/)
+  await expect.poll(() => picture.evaluate((x: HTMLImageElement) => x.naturalWidth)).toBeGreaterThan(0)
+  for (const id of [...i.note, ...i.check]) await expect(page.locator(`[data-message] [data-file="${id}"]`)).toHaveCount(0)
+  await picture.scrollIntoViewIfNeeded()
+  await test.info().attach('files', { body: await page.screenshot(), contentType: 'image/png' })
+})
+
 test("a review's node opens its findings in the middle; its thread's cards are one line each and lead to them", async ({ page, d }) => {
   const i = await reviewed(d)
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -546,6 +582,7 @@ for (const [lang, words] of Object.entries(REVIEWERS)) {
       await at.focus()
       await expect(tip).toBeVisible()
     }
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
   })
 }
 
