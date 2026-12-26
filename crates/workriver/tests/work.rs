@@ -1738,6 +1738,9 @@ impl Designing<'_> {
         self.w.n.posted("gate_answered").pop().unwrap().text
     }
     fn earlier(&self, c: &Calling, id: &TaskId) -> Vec<Earlier> {
+        self.history(c, id).earlier
+    }
+    fn history(&self, c: &Calling, id: &TaskId) -> work::History {
         self.w.n.b.read(|v| {
             let d = work::show_task(self.w.n.b, v, self.w.n.others, c, id)?;
             work::earlier(self.w.n.b, v, self.w.n.others, c, &d)
@@ -1875,13 +1878,16 @@ fn a_gate_binds_only_a_delivered_design() {
         let review = d.review(&design);
         d.done(&review);
         let gate = d.plain(Kind::Gate, &[&review]);
+        assert_eq!(d.history(&d.t.tl, &gate).asks, None, "it does not ask yet");
         assert_eq!(d.answer(&gate, Verdict::Done(None)), format!("The user confirmed gate {gate}.\nNext: do what it asked about, as the user decided."));
         let build = d.plain(Kind::Implement, &[&gate]);
         assert!(d.before(&build).is_empty());
         if !dropped {
             d.done(&design);
             let seen = d.only(&build);
-            assert_eq!((seen.task, seen.gate, seen.confirmed), (design, None, None), "the answer was before its delivery");
+            assert_eq!((seen.task, seen.gate, seen.confirmed), (design.clone(), None, None), "the answer was before its delivery");
+            let h = d.history(&d.t.tl, &gate);
+            assert_eq!((h.asks, h.earlier.len()), (Some(vec![]), 1), "it asked about none, and says so");
         }
     }
 }
@@ -1912,14 +1918,77 @@ fn a_gate_and_all_that_follow_it_name_the_same_revision() {
         let seen = d.only(&build);
         assert_eq!((seen.task, seen.gate, seen.confirmed), (second.clone(), Some(gate.clone()), None));
     }
+    // The gate's own read names what it asks about, apart from the rest; what comes later is
+    // not that, before the answer and after it.
+    let own = |asked: Option<bool>, others: &[TaskId]| {
+        let h = d.history(&d.t.tl, &gate);
+        let asks = h.asks.expect("a gate that waits says what it asks about");
+        assert_eq!(asks.iter().map(|e| (e.task.clone(), e.gate.clone(), e.confirmed, e.note.clone().unwrap().0)).collect::<Vec<_>>(), [(second.clone(), Some(gate.clone()), asked, "the second".to_string())]);
+        assert_eq!(h.earlier.into_iter().map(|e| e.task).collect::<Vec<_>>(), others);
+    };
+    own(None, &[]);
     let third = d.revising(&second, &[]);
     d.done(&third);
+    own(None, std::slice::from_ref(&third));
     assert!(kept(&x2), "the gate still asks about the second");
     let told = d.answer(&gate, Verdict::Done(None));
     assert!(told.starts_with(&format!("The user confirmed the design {second} in gate {gate}.")), "{told}");
     assert!(!kept(&x2));
+    own(Some(true), std::slice::from_ref(&third));
     let seen = d.only(&build);
     assert_eq!((seen.task, seen.gate, seen.confirmed, seen.in_place_of), (third, None, None, Some(second)), "nobody was asked about the third");
+}
+
+/// Every gate that still asks about a result keeps its agent, whichever is answered first and
+/// whatever a later one says.
+#[test]
+fn any_open_gate_about_a_result_keeps_its_agent() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let kept = |x: &workriver::access::AgentRef| w.n.b.read(|v| work::awaited(w.n.b, v, &x.id)).unwrap();
+    for (kind, first) in [(Kind::Design, 0), (Kind::Research, 1)] {
+        let (x, c) = w.worker(&d.t, &model("codex", None));
+        let result = w.delivered(&d.t, kind, None, &x.id, &c, None);
+        let gates = [d.plain(Kind::Gate, &[&result]), d.plain(Kind::Gate, &[&result])];
+        w.pass();
+        d.answer(&gates[first], Verdict::Done(None));
+        assert!(kept(&x), "{kind:?}: the other gate still asks");
+        // Each says its own answer of the result, not the other's.
+        let said = |g: &TaskId| d.history(&d.t.tl, g).asks.unwrap()[0].confirmed;
+        assert_eq!((said(&gates[first]), said(&gates[1 - first])), (Some(true), None));
+        if first == 0 { d.answer(&gates[1], Verdict::Done(None)); } else { w.work().drop_task(&d.t.tl, &gates[0]).unwrap(); }
+        assert!(!kept(&x), "{kind:?}: none asks any more");
+    }
+}
+
+/// Two revisions of one design made side by side: each is shown the design it revises, not
+/// the other's, before and after its own delivery; and so for two findings of one review.
+#[test]
+fn each_of_two_revisions_sees_the_design_it_revises() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let oldest = d.plain(Kind::Design, &[]);
+    d.done(&oldest);
+    let first = d.revising(&oldest, &[]);
+    d.done(&first);
+    let review = d.review(&first);
+    w.work().start_task(&d.t.tl, &review).unwrap();
+    let two = ["x", "y"].map(|text| NewFinding { level: Level::P2, text: text.into() }).to_vec();
+    let found = w.work().deliver(&d.t.tl, &review, &Delivery { note: "two".into(), findings: two, reviewed_sha: Some(sha("a")) }).unwrap();
+    let pairs = [
+        [d.revising(&first, &[]), d.revising(&first, &[&oldest])],
+        [d.answering(Kind::Design, &found[0]), d.answering(Kind::Design, &found[1])],
+    ];
+    for [one, other] in pairs {
+        d.done(&one);
+        for delivered in [false, true] {
+            if delivered {
+                d.done(&other);
+            }
+            let seen = d.only(&other);
+            assert_eq!((seen.task, seen.revises, seen.note.unwrap().0), (first.clone(), true, format!("note of {first}")));
+        }
+    }
 }
 
 /// A gate after a gate asks once that one is answered, as in the present version, and is about

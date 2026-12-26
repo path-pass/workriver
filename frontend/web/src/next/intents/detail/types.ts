@@ -110,6 +110,8 @@ export interface Task {
     sha?: string;
     /** A gate: a task before it was dropped. */
     predecessorDropped?: boolean;
+    /** A gate that asks or has asked: the designs and research it asks about, as they were delivered when it began to wait. */
+    asks?: { task: string; title: string; note?: string; whole?: string }[];
   };
   output: {
     /** Of a review: what was found. */

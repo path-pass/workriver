@@ -208,6 +208,17 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
       {n.input.predecessorDropped && (n.state === 'todo' || n.state === 'waiting') && <p className="mb-1 text-xs text-hold-ink">{t(n.state === 'waiting' ? 'task.predecessorDroppedWaits' : 'task.predecessorDropped')}</p>}
       <Prose text={n.input.text || n.title} />
       <Added n={n} />
+      {n.input.asks && (
+        <div className="mt-2" data-asks="">
+          <h4 className="text-xs text-ink-2">{t(n.input.asks.length ? 'gate.asks' : 'gate.asksNone')}</h4>
+          {n.input.asks.map(e => (
+            <div key={e.task} className="mt-1 flex flex-col gap-1">
+              <div>{byId(e.task) ? chip(e.task) : visible(e.title)}</div>
+              {e.note && <Delivered note={e.note} whole={e.whole} />}
+            </div>
+          ))}
+        </div>
+      )}
       {caused}
     </>
     output = <><GateOutput unit={unit} gate={n} /><Checks n={n} /></>

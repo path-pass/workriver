@@ -52,6 +52,8 @@ const ja: OneForm<typeof en> = {
     noFindings: '問題は見つかりませんでした。',
   },
   gate: {
+    asks: '確認の対象',
+    asksNone: '提出済みの設計は対象になっていません。',
     deploy: '手動デプロイ',
     test: '手動テスト',
     decide: '設計の確認',

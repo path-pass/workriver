@@ -575,6 +575,9 @@ the present page's panel: the same order, words and marks, on what the new recor
   findings**, then the note, then the checks; before there are any it says "Not started yet.",
   "Nothing yet." or "No problems found.". Tests' start with their note, then what they found. A gate's before its
   turn says that it does not wait for the user yet; then it is as below.
+- **A gate that confirms a design shows the design**: under its text, each design and research it asks about by
+  name, a link, with its delivery note, as written on the gate when it began to wait (`asks`; task-panel.md 2.15);
+  one delivered later is not drawn there. With none: "This asks about no delivered design."
 - **A gate is answered here and nowhere else** (W26; the user, 2026-12-26), in the present page's
   form: "Done", picked at first, and "Problem"; a note, which "Problem" needs (files alone do not
   say what failed, nor does a note with nothing left of it once chat has removed what hides text,

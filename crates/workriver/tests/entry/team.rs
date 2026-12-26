@@ -231,7 +231,7 @@ fn a_task_of_each_kind_from_the_command_line() {
 
 #[test]
 fn a_task_shows_what_was_designed_before_it_and_whether_the_user_confirmed_it() {
-    let (fx,s,_) = served_up();
+    let (fx,s,user) = served_up();
     let port = machine_port(&fx,&s);
     let i = fx.team.intent.as_str();
     let call = |args:&[&str]| run(&mut agent(port,&fx.teamlead,args),0);
@@ -254,6 +254,17 @@ fn a_task_shows_what_was_designed_before_it_and_whether_the_user_confirmed_it() 
     let text = call(&["task","show",&revised]);
     assert!(text.contains(&format!("\nRevises task {design}")) && text.contains(&format!("design {design} \"Where tokens live\", the design you revise")),"{text}");
     assert!(run(&mut agent(port,&fx.teamlead,&["task","add",i,"--title","x","--text","y","--kind","design","--revises",&research]),1).contains("only a design revises a task, and only a design"));
+
+    // The gate's own: what it asks about, apart from a design delivered since; nothing, said.
+    task_until(&s,&user,&gate,"the gate waits",|t| t["state"]=="waiting");
+    call(&["task","start",&revised]);
+    call(&["task","deliver",&revised,"--text","In the keychain."]);
+    let text = call(&["task","show",&gate]);
+    assert!(text.contains(&format!("\nWhat this gate asks the user about:\ndesign {design} \"Where tokens live\", designed by {lead}, not confirmed yet (gate {gate}), being revised in {revised}\n  | In the store.\n  | The page holds none.\nDesigned and found before this task, not what this gate asks about:\nresearch {research} ")),"{text}");
+    assert!(text.contains(&format!("\ndesign {revised} \"Where they live now\", revises {design}, designed by {lead}\n  | In the keychain.")),"{text}");
+    let none = add("Go",&["--kind","gate","--gate","decide"]);
+    task_until(&s,&user,&none,"the second gate waits",|t| t["state"]=="waiting");
+    assert!(call(&["task","show",&none]).contains("\nThis gate asks about no delivered design."));
 }
 
 /// What a command line of the build before the six kinds decodes, as it was then: every field it

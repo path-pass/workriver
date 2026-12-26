@@ -276,6 +276,12 @@ pub struct TaskDetail {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<Earlier>>")]
     pub earlier: Vec<Earlier>,
+    /// Of a `decide` gate that waits or is answered, in its own read: what it asks the user
+    /// about, as written when it began to wait; empty: no delivered design. `earlier` is then
+    /// what it does not ask about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub asks: Option<Vec<Earlier>>,
     // The delivery is longer than the beginning returned with the task.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -366,6 +372,7 @@ impl From<&work::TaskDetail> for TaskDetail {
             predecessor_dropped: d.predecessor_dropped,
             answers: None,
             earlier: Vec::new(),
+            asks: None,
         }
     }
 }
@@ -381,6 +388,7 @@ impl From<&TaskParts> for TaskDetail {
             answers: t.answers.as_ref().map(|a| a.iter().map(answer).collect()),
             cause_finding: t.cause.as_ref().map(Finding::from),
             earlier: t.earlier.iter().map(|(e, files)| Earlier::of(e, files)).collect(),
+            asks: t.asks.as_ref().map(|a| a.iter().map(|(e, files)| Earlier::of(e, files)).collect()),
             findings: t.detail.findings.iter().map(|f| Finding { leads_to: led_to(f), ..Finding::from(f) }).collect(),
             ..TaskDetail::from(&t.detail)
         }

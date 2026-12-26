@@ -45,6 +45,16 @@ pub struct Earlier {
     pub in_place_of: Option<TaskId>,
 }
 
+/// The designs and research a task's own read tells of.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct History {
+    /// A `decide` gate that waits or is answered: what it asks the user about, as written on it
+    /// when it began to wait, each with this gate's answer. Empty: about no delivered design.
+    pub asks: Option<Vec<Earlier>>,
+    /// The others before the task; of such a gate, not what it asks about.
+    pub earlier: Vec<Earlier>,
+}
+
 impl Graph {
     pub(super) fn read<B: WorkStore>(b: &B, view: &B::View<'_>, intent: &IntentId) -> Result<Graph, Fault> {
         let tasks = b.tasks(O, view, intent)?;
@@ -108,11 +118,11 @@ impl Graph {
     }
 
     /// For each task the design that stands in its place: its newest delivered revision, and
-    /// that one's in turn; itself while it has none. `but`: a task taken as not delivered.
-    fn standing(&self, but: Option<usize>) -> Vec<usize> {
+    /// that one's in turn; itself while it has none. `kept`: a design nothing stands in place of.
+    fn standing(&self, kept: Option<usize>) -> Vec<usize> {
         let mut stands: Vec<usize> = (0..self.tasks.len()).collect();
-        for r in (0..self.tasks.len()).rev().filter(|r| Some(*r) != but && self.delivered(*r)) {
-            if let Some(d) = self.revises[r].filter(|d| stands[*d] == *d) {
+        for r in (0..self.tasks.len()).rev().filter(|r| self.delivered(*r)) {
+            if let Some(d) = self.revises[r].filter(|d| stands[*d] == *d && Some(*d) != kept) {
                 stands[d] = stands[r];
             }
         }
@@ -139,59 +149,59 @@ impl Graph {
         self.asked(g, &self.standing(None)).into_iter().map(|d| self.tasks[d].id.clone()).collect()
     }
 
-    /// The gate that asks the user about each design and research, the latest not dropped;
-    /// absent: nobody was asked.
-    fn gates(&self) -> HashMap<usize, usize> {
-        let stands = self.standing(None);
-        let mut gates = HashMap::new();
-        for g in (0..self.tasks.len()).filter(|g| self.decides(*g)) {
-            let about: Vec<usize> = match self.tasks[g].state {
-                TaskState::Dropped => continue,
-                TaskState::Todo => self.asked(g, &stands).into_iter().collect(),
-                _ => self.tasks[g].asks.iter().filter_map(|d| self.at.get(d)).copied().collect(),
-            };
-            gates.extend(about.into_iter().map(|d| (d, g)));
-        }
-        gates
+    /// What was written on the gate `g` when it began to wait; none of one that does not ask.
+    fn written(&self, g: usize) -> Option<BTreeSet<usize>> {
+        let asks = self.decides(g) && matches!(self.tasks[g].state, TaskState::Waiting | TaskState::Answered);
+        asks.then(|| self.tasks[g].asks.iter().filter_map(|d| self.at.get(d)).copied().collect())
     }
 
-    /// Whether the gate that asks about one of the delivered designs and research `results` is
-    /// not answered: the user may still discuss it with its agent.
+    /// Each gate not dropped with each design and research it asks the user about, by number: as
+    /// written on it, or, before it waits, what it would ask about now.
+    fn gates(&self) -> Vec<(usize, usize)> {
+        let stands = self.standing(None);
+        let open = (0..self.tasks.len()).filter(|g| self.decides(*g) && self.tasks[*g].state != TaskState::Dropped);
+        open.flat_map(|g| self.written(g).unwrap_or_else(|| self.asked(g, &stands)).into_iter().map(move |d| (d, g))).collect()
+    }
+
+    /// Whether any gate not answered asks about one of the delivered designs and research
+    /// `results`: the user may still discuss it with its agent.
     pub(super) fn awaited(&self, results: &[TaskId]) -> bool {
-        let gates = self.gates();
-        results.iter().filter_map(|t| self.at.get(t)).filter_map(|t| gates.get(t)).any(|g| self.tasks[*g].state != TaskState::Answered)
+        self.gates().into_iter().any(|(d, g)| self.tasks[g].state != TaskState::Answered && results.contains(&self.tasks[d].id))
     }
 
     /// What was designed and found before `task`, delivered, by number: each design in its
-    /// newest form, once. The task that revises a design sees that one, not itself.
-    pub(super) fn earlier(&self, task: &TaskId) -> Vec<Earlier> {
-        let Some(n) = self.at.get(task).copied() else { return Vec::new() };
-        let (stands, gates) = (self.standing(Some(n)), self.gates());
+    /// newest form, once. The task that revises a design sees that one, whatever stands in its
+    /// place by now. A gate that asks says apart what it asks about.
+    pub(super) fn history(&self, task: &TaskId) -> History {
+        let Some(n) = self.at.get(task).copied() else { return History::default() };
+        // Of several gates that ask about one, the latest.
+        let (stands, gates): (_, HashMap<usize, usize>) = (self.standing(self.revises[n]), self.gates().into_iter().collect());
         let found = self.before(n, |_| true).into_iter().filter(|k| matches!(self.tasks[*k].kind, Kind::Design | Kind::Research));
-        let shown: BTreeSet<usize> = found.map(|k| stands[k]).filter(|k| self.delivered(*k)).collect();
+        let asks = self.written(n);
+        let asked = |d: &usize| asks.as_ref().is_some_and(|a| a.contains(d));
+        let shown: BTreeSet<usize> = found.map(|k| stands[k]).filter(|k| self.delivered(*k) && !asked(k)).collect();
+        let earlier = shown.into_iter().map(|d| self.told(n, d, gates.get(&d).copied().filter(|_| self.tasks[d].kind == Kind::Design))).collect();
+        History { asks: asks.map(|a| a.into_iter().map(|d| self.told(n, d, Some(n))).collect()), earlier }
+    }
+
+    /// The design or research `d` as the task `n` is told of it, with the gate that asks about it.
+    fn told(&self, n: usize, d: usize, gate: Option<usize>) -> Earlier {
         let id = |t: usize| self.tasks[t].id.clone();
-        shown
-            .into_iter()
-            .map(|d| {
-                let t = &self.tasks[d];
-                let design = t.kind == Kind::Design;
-                let revises = self.revises[n] == Some(d);
-                let gate = gates.get(&d).copied().filter(|_| design);
-                Earlier {
-                    task: t.id.clone(),
-                    kind: t.kind,
-                    title: t.title.clone(),
-                    by: t.agent.clone(),
-                    delivery: t.delivery.clone(),
-                    note: None,
-                    gate: gate.map(id),
-                    confirmed: gate.and_then(|g| self.tasks[g].result).map(|r| r == GateResult::Done),
-                    under_review: design && self.tasks[n].kind == Kind::Review && self.follows(n).any(|b| b == d),
-                    revises,
-                    revised_in: (d + 1..self.tasks.len()).find(|r| !revises && *r != n && self.revises[*r] == Some(d) && self.tasks[*r].state != TaskState::Dropped).map(id),
-                    in_place_of: self.revises[d].map(id),
-                }
-            })
-            .collect()
+        let t = &self.tasks[d];
+        let revises = self.revises[n] == Some(d);
+        Earlier {
+            task: t.id.clone(),
+            kind: t.kind,
+            title: t.title.clone(),
+            by: t.agent.clone(),
+            delivery: t.delivery.clone(),
+            note: None,
+            gate: gate.map(id),
+            confirmed: gate.and_then(|g| self.tasks[g].result).map(|r| r == GateResult::Done),
+            under_review: t.kind == Kind::Design && self.tasks[n].kind == Kind::Review && self.follows(n).any(|b| b == d),
+            revises,
+            revised_in: (d + 1..self.tasks.len()).find(|r| !revises && *r != n && self.revises[*r] == Some(d) && self.tasks[*r].state != TaskState::Dropped).map(id),
+            in_place_of: self.revises[d].map(id),
+        }
     }
 }

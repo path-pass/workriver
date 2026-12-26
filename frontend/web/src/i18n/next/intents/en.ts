@@ -53,6 +53,8 @@ const en = {
     noFindings: 'No problems found.',
   },
   gate: {
+    asks: 'What this asks about',
+    asksNone: 'This asks about no delivered design.',
     deploy: 'Manual deploy',
     test: 'Manual test',
     decide: 'Confirm design',

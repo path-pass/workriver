@@ -439,12 +439,14 @@ pub struct TaskParts {
     /// What was designed and found before it, each with its delivery's files; none for a blind
     /// worker. In the task's own read.
     pub earlier: Vec<(work::Earlier, Vec<Attachment>)>,
+    /// What a gate that waits or is answered asks about, in the same way.
+    pub asks: Option<Vec<(work::Earlier, Vec<Attachment>)>>,
 }
 
 pub fn task(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, id: &TaskId) -> Result<TaskParts, Error> {
     let detail = work::show_task(b, view, others, c, id)?;
     let answers = if detail.task.kind == work::Kind::Gate { part(inputs::gate_answers(b, view, c, id))? } else { None };
-    Ok(TaskParts { detail, answers, cause: None, led_to: None, told: BTreeMap::new(), earlier: Vec::new() })
+    Ok(TaskParts { detail, answers, cause: None, led_to: None, told: BTreeMap::new(), earlier: Vec::new(), asks: None })
 }
 
 /// The task's own read (`tasks/{id}`): [`task`] with the finding that caused it, and the names
@@ -455,11 +457,12 @@ pub fn task_alone(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>
     if let Some(f) = &parts.detail.task.cause {
         parts.cause = part(work::show_finding(b, view, c, f))?;
     }
-    let earlier = work::earlier(b, view, others, c, &parts.detail)?;
-    if !earlier.is_empty() {
-        let mut files = files::of_messages(b, view, &earlier.iter().filter_map(|e| e.delivery.clone()).collect::<Vec<_>>())?;
-        parts.earlier = earlier.into_iter().map(|e| { let of = e.delivery.as_ref().and_then(|m| files.remove(m)).unwrap_or_default(); (e, of) }).collect();
-    }
+    let history = work::earlier(b, view, others, c, &parts.detail)?;
+    let delivered: Vec<_> = history.earlier.iter().chain(history.asks.iter().flatten()).filter_map(|e| e.delivery.clone()).collect();
+    let mut files = if delivered.is_empty() { Default::default() } else { files::of_messages(b, view, &delivered)? };
+    let mut with = |all: Vec<work::Earlier>| all.into_iter().map(|e| { let of = e.delivery.as_ref().and_then(|m| files.remove(m)).unwrap_or_default(); (e, of) }).collect();
+    parts.earlier = with(history.earlier);
+    parts.asks = history.asks.map(with);
     let told: Vec<MessageId> = parts.answers.iter().flatten().filter_map(|a| a.receipt.as_ref().ok().cloned()).collect();
     if !told.is_empty() {
         let (mut files, mut said) = (files::of_messages(b, view, &told)?, deliveries(b, view, c, told.iter().map(|m| (m, false, false)))?);
@@ -469,7 +472,7 @@ pub fn task_alone(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>
     let found = d.findings.iter().chain(&parts.cause).flat_map(|f| [Some(f.text.as_str()), f.decided_note.as_deref()]).flatten();
     let answers = parts.answers.iter().flatten().filter_map(|a| a.verdict.note());
     let writers = d.notes.iter().map(|n| n.by.as_str()).chain(d.evidence.iter().map(|e| e.by.as_str())).chain(d.task.agent.as_ref().map(AgentId::as_str)).chain(match &d.task.made_by { Some(work::By::Agent(a)) => Some(a.as_str()), _ => None });
-    let texts = std::iter::once(d.task.text.as_str()).chain(d.delivery_note.as_deref()).chain(d.notes.iter().map(|n| n.text.as_str())).chain(found).chain(answers).chain(writers);
+    let texts = std::iter::once(d.task.text.as_str()).chain(d.delivery_note.as_deref()).chain(d.notes.iter().map(|n| n.text.as_str())).chain(found).chain(answers).chain(writers).chain(parts.asks.iter().flatten().filter_map(|(e, _)| Some(e.note.as_ref()?.0.as_str())));
     let names = names::of_texts(b, view, c, texts)?;
     if names.is_some() {
         parts.led_to = Some(work::led_to(b, view, &parts.detail)?);

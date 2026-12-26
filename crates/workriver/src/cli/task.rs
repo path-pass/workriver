@@ -152,7 +152,7 @@ struct Detail {
     cause: Option<String>, reviews: Option<String>, revises: Option<String>, reviewed_sha: Option<String>,
     delivery: Option<String>, delivery_note: Option<String>, #[serde(default)] delivery_long: bool, result: Option<String>,
     asked: Option<Model>, ran_model: Option<String>,
-    evidence: Vec<Evidence>, findings: Vec<Finding>, notes: Vec<Note>, #[serde(default)] earlier: Vec<Earlier>,
+    evidence: Vec<Evidence>, findings: Vec<Finding>, notes: Vec<Note>, #[serde(default)] earlier: Vec<Earlier>, asks: Option<Vec<Earlier>>,
 }
 #[derive(Deserialize)]
 struct Model { harness: String, model: Option<String> }
@@ -242,8 +242,14 @@ impl Detail {
                 budget.body(&mut out,&note);
             }
         }
+        let gate = self.asks.is_some();
+        if let Some(asks) = self.asks {
+            out += if asks.is_empty() { "\nThis gate asks about no delivered design." } else { "\nWhat this gate asks the user about:" };
+            for e in asks { e.show(&mut out); }
+        }
         if !self.earlier.is_empty() {
-            out += "\nDesigned and found before this task (each design says whether the user confirmed it):";
+            out += if gate { "\nDesigned and found before this task, not what this gate asks about:" }
+                else { "\nDesigned and found before this task (each design says whether the user confirmed it):" };
             for e in self.earlier { e.show(&mut out); }
         }
         budget.finish(&mut out,&cmd);

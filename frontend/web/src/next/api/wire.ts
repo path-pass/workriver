@@ -1086,7 +1086,13 @@ answers?: Array<GateAnswer>,
 /**
  * What was designed and found before it, in the task's own read; absent when there is none.
  */
-earlier?: Array<Earlier>, delivery_long?: boolean, id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, 
+earlier?: Array<Earlier>, 
+/**
+ * Of a `decide` gate that waits or is answered, in its own read: what it asks the user
+ * about, as written when it began to wait; empty: no delivered design. `earlier` is then
+ * what it does not ask about.
+ */
+asks?: Array<Earlier>, delivery_long?: boolean, id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, 
 /**
  * A review's or a gate's own kind.
  */

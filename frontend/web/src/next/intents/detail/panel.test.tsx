@@ -321,6 +321,25 @@ describe('its input', () => {
     }
   })
 
+  it('a gate shows the design it asks about, with its note and the way to it, waiting and once answered; about none, it says so', async () => {
+    const asks = [{ task: ID(2), kind: 'design', title: 'task 2', note: 'Tokens in the keychain', note_long: false, delivery: 'm2', files: [], under_review: false, revises: false }]
+    // One delivered since is in the read and is not drawn as what it asks about.
+    const earlier = [{ ...asks[0]!, task: ID(3), title: 'task 3', note: 'Tokens in a file', in_place_of: ID(2) }]
+    const gate = { kind: 'gate', agent: null, asks, earlier } as unknown as Partial<TaskDetail>
+    await draw(whole({ ...gate, state: 'waiting' }))
+    for (const state of ['waiting', 'answered'] as const) {
+      await again(whole({ ...gate, state }))
+      expect(input().querySelector('[data-asks]')!.textContent).toBe('What this asks abouti14#2 task 2Tokens in the keychain')
+      expect(host.textContent).not.toContain('Tokens in a file')
+    }
+    await press(input().querySelector('[data-asks] [data-chip="task"]')!)
+    expect(got.went.pop()).toMatchObject({ task: ID(2) })
+    await again(whole({ ...gate, state: 'waiting', asks: [] }))
+    expect(input().querySelector('[data-asks]')!.textContent).toBe('This asks about no delivered design.')
+    await again(whole({ ...gate, state: 'todo', asks: undefined }))
+    expect(input().querySelector('[data-asks]')).toBeNull()
+  })
+
   it('a gate that never comes to wait, a task before it dropped, says why, and invites no answer', async () => {
     await draw(whole({ kind: 'gate', state: 'todo', agent: null, predecessor_dropped: true }))
     expect(input().textContent).toContain('The task before it was dropped.')

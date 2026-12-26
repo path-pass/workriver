@@ -173,6 +173,8 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
    each delivered design and research on the way to it, by whom, whether the user confirmed the
    design and in which gate, which design it revises or is revised in, its note and its files. A
    delivered revision stands in the place of what it revises. Never for a blind worker.
+   A `decide` gate that waits or is answered lists apart, first, what it asks the user about, as
+   it was delivered when the gate began to wait, or says that it is no delivered design.
    The gate result is `answered done`
    or `answered problem`, without the user's receipt.
 4. **A paged read prints 20** (`chat read`, `agent read`; `--limit` up to 200), oldest

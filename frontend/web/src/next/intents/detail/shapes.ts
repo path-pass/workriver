@@ -67,6 +67,7 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
       of: t.reviews ?? undefined,
       sha: t.reviewed_sha ?? undefined,
       predecessorDropped: t.predecessor_dropped || undefined,
+      asks: t.asks?.map(e => ({ task: e.task, title: e.title, note: e.note, whole: e.note_long ? e.delivery : undefined })),
     },
     output: {
       findings: t.findings.map(findingOf),

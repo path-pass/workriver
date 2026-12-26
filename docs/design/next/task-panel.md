@@ -499,12 +499,16 @@ template or a unit:
   through reviews, as they are when it begins to wait; one unfinished or dropped then is not asked about, and
   gets no answer later. A design stands in another's place when it answers a finding of that one's review, or was
   made with `--revises` it; never because of what it comes after.
-- **The gate says so**: on the panel, under its text, the design's name and a link. The message to the teamlead:
+- **The gate says so**: on the panel, under its text, the design's name, a link and its note, as they were when it
+  began to wait, waiting and answered alike; "this asks about no delivered design" when there was none. Its own
+  `task show` has them apart ("What this gate asks the user about"), from the row and never from the graph of today;
+  what else came before it, a revision delivered later included, is under "not what this gate asks about". The message to the teamlead:
   "The user confirmed the design `i14#4` in gate `i14#6`", or "did not confirm", and what to do next, with the
   commands. The design's own panel: "confirmed in `i14#6`", "not confirmed yet", "being revised in `i14#7`".
 - **A later task sees them**: `task show` ends with "Designed and found before": each design and research before it, its
-  note, files, gate, and whether it was confirmed. Not to a blind worker.
-- **The agent is kept until the gate is answered**: while a design or research it delivered has an unanswered gate, no reminder
+  note, files, gate, and whether it was confirmed. Not to a blind worker. A revision is shown the design it was
+  said to revise, whatever other revision of that one is delivered.
+- **The agent is kept until the gate is answered**: while any gate not answered asks about a design or research it delivered, no reminder
   says to close it. The discussion itself is an @ in its thread (item 2).
 - A gate that asks about a design offers no options: refused, as now.
 - **The first task named in `--after` is the main one**, as now (`task_dep.main`): the flow draws the others dashed.

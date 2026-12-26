@@ -33,7 +33,7 @@ mod kinds;
 mod posts;
 pub(crate) mod store;
 
-pub use designs::Earlier;
+pub use designs::{Earlier, History};
 pub use posts::{ChatPosts, RecordKind};
 pub use store::{Copied, Evidence, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Phase, By, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};
 
@@ -1800,17 +1800,17 @@ fn decided(gate: &Task, designs: &[TaskId], result: GateResult) -> String {
 
 /// What was designed and found before a task that [`show_task`] gave to `c`, each with its note.
 /// Nothing for a blind worker: it is told of no other task.
-pub fn earlier<B: WorkStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, c: &Caller<'_, B>, t: &TaskDetail) -> Result<Vec<Earlier>, Error> {
+pub fn earlier<B: WorkStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, c: &Caller<'_, B>, t: &TaskDetail) -> Result<History, Error> {
     let p = c.principal(view)?;
-    // One that follows nothing has nothing before it.
-    if p.blind().is_some() || (t.after.is_empty() && t.task.reviews.is_none() && t.task.revises.is_none() && t.task.cause.is_none()) {
-        return Ok(Vec::new());
+    // One that follows nothing has nothing before it; a gate says that it asks about nothing.
+    if p.blind().is_some() || (t.task.kind != Kind::Gate && t.after.is_empty() && t.task.reviews.is_none() && t.task.revises.is_none() && t.task.cause.is_none()) {
+        return Ok(History::default());
     }
-    let mut out = designs::Graph::read(b, view, &t.task.intent)?.earlier(&t.task.id);
-    let messages: Vec<MessageId> = out.iter().filter_map(|e| e.delivery.clone()).collect();
+    let mut out = designs::Graph::read(b, view, &t.task.intent)?.history(&t.task.id);
+    let messages: Vec<MessageId> = out.earlier.iter().chain(out.asks.iter().flatten()).filter_map(|e| e.delivery.clone()).collect();
     if !messages.is_empty() {
         let mut texts: HashMap<_, _> = others.texts(view, &chat::scope(&p)?, &messages)?.into_iter().collect();
-        for e in &mut out {
+        for e in out.earlier.iter_mut().chain(out.asks.iter_mut().flatten()) {
             e.note = e.delivery.as_ref().and_then(|m| texts.remove(m));
         }
     }

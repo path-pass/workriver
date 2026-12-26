@@ -134,3 +134,37 @@ test('a file dropped beside the form is not opened in the page\'s place', async 
   // once: what the event was left as.
   expect(kept).toBe(true)
 })
+
+test('a gate shows the design it asked about, not the one delivered while it waits, before and after the answer', async ({ page, d }) => {
+  const { project, intent } = await idleTeamlead(d)
+  await workersStopped(d, { project, id: intent })
+  interface Row { id: string; title: string; state: string }
+  const find = async (title: string) => (await d.api.get<{ items: Row[] }>(`/api/intents/${intent}/tasks`)).items.find(t => t.title === title)
+  const call = async (path: string, body: object) => expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST ${path} ${JSON.stringify(body)}` })).status).toBe(200)
+  const add = async (title: string, state: string, more: object) => {
+    await call(`/api/intents/${intent}/tasks`, { title, text: 'as said', ...more })
+    await expect.poll(async () => (await find(title))?.state).toBe(state)
+    return (await find(title))!.id
+  }
+  const design = async (title: string, note: string, more: object = {}) => {
+    const id = await add(title, 'todo', { kind: 'design', ...more })
+    await call(`/api/tasks/${id}/start`, {})
+    await call(`/api/tasks/${id}/deliver`, { note, findings: [] })
+    await expect.poll(async () => (await find(title))?.state).toBe('delivered')
+    return id
+  }
+  const first = await design('Where tokens live', 'Tokens go to the keychain.')
+  const gate = await add('Confirm it', 'waiting', { kind: 'gate', subkind: 'decide', after: [first] })
+  await design('Where they live now', 'Tokens go to a file.', { revises: first })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${project}/i/${intent}?task=${gate}`)
+  const panel = page.locator(`[data-task-panel="${gate}"]`)
+  const asks = panel.locator('[data-asks]')
+  await expect(asks).toContainText('Where tokens live')
+  await expect(asks).toContainText('Tokens go to the keychain.')
+  await panel.getByRole('button', { name: 'Submit' }).click()
+  await expect(panel.locator('[data-answer="confirmed"]')).toBeVisible({ timeout: 15_000 })
+  await expect(asks).toContainText('Tokens go to the keychain.')
+  await expect(panel).not.toContainText('Tokens go to a file.')
+})
