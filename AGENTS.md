@@ -217,8 +217,13 @@ moves code keeps the guards of `docs/design/guards.md` green without editing the
   changing anything in `frontend/`.
 - Test data files live in a `__fixtures__/` folder beside the tests that read them.
 - The whole suite runs in CI, on Linux and macOS, on a pull request to `next`; never on this
-  machine. While working, run the tests of what you change. A red run is read from its `result`
-  job and its artifacts (`docs/design/next/code.md` section 6), not run again here or there; a
-  test it names flaky is reported to the manager, to be cured.
+  machine. While working, run the tests of what you change. Open the pull request as a draft
+  and mark it ready when the work is done: only then does macOS run. Before a merge one check is
+  read, `whole-suite` of the last run: green only when every job ran on both systems. Look at a
+  run with one `gh run view <id>` at most every three minutes, never `gh run watch` and never a
+  loop: all agents share the account's API limit. A red run is read from its `result` job and its
+  artifacts (`docs/design/next/code.md` section 6), not run again here or there. A test that
+  passed only when run again is reported to the manager, to be cured: `result` names the page's;
+  the product path's stand in the summaries of `product` and `rust-macos`, on a green run too.
 - Runtimes come from mise (node, rust). Do not install tools globally; keep dependencies
   inside the project.

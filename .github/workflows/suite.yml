@@ -7,7 +7,10 @@
 #   pages        the page in real browsers, in shards
 #   rust-macos   on macOS: cargo test, and what `product` does
 #   pages-macos  on macOS: the page in WebKit, on `next` in Chromium too
-#   result       one answer for the whole run, with the page tests' reports merged
+#   result       the page tests' reports merged, and one answer for the jobs that were to run: on
+#                a draft, those of Linux
+#   whole-suite  the one check to read before a merge: green when every job above ran and
+#                passed, on both systems. It fails on a draft, on a fork and on a cancelled run
 #
 # A failed page test is run once more, here only (Playwright's `retries`). One that passes then
 # is flaky: it does not fail the run, `result` names it, its trace is in the report, and it is
@@ -18,8 +21,11 @@
 # macOS: an account has 5 macOS jobs at once in all its repositories, so a run takes 2 and a
 # draft pull request none: mark it ready to get them.
 #
-# A pull request from a fork gets no run: every job is skipped. Whoever takes it reads it and
-# pushes it to a branch here. No job needs a secret.
+# A pull request from a fork gets no run: every job is skipped, and `whole-suite` fails. Whoever
+# takes it reads it and pushes it to a branch here. No job needs a secret.
+#
+# A pull request whose base becomes `next` gets a run (`edited`). An edit of its title or text is
+# the same event: it runs nothing, ends no run, and leaves `whole-suite` as it was.
 #
 # Read a run: docs/design/next/code.md section 6.
 name: suite
@@ -29,12 +35,12 @@ on:
     branches: [next]
   pull_request:
     branches: [next]
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
   workflow_dispatch:
 
 # A new push to a pull request ends its older run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event.action == 'edited' && !github.event.changes.base && '-text' || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -52,7 +58,7 @@ env:
 
 jobs:
   rust:
-    if: &here github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: &here (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event.action != 'edited' || github.event.changes.base)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -156,7 +162,7 @@ jobs:
           retention-days: 14
 
   rust-macos:
-    if: &macos (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !github.event.pull_request.draft
+    if: &macos (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event.action != 'edited' || github.event.changes.base) && !github.event.pull_request.draft
     runs-on: macos-26 # arm64, 3 CPUs, 7 GB
     timeout-minutes: 60
     steps:
@@ -164,10 +170,7 @@ jobs:
       - *peak
       - *mise
       - *cache
-      # The runner's own is behind a link (/var is /private/var), and the tests compare paths.
-      - run: |
-          mkdir -p logs /private/tmp/suite
-          echo TMPDIR=/private/tmp/suite >> "$GITHUB_ENV"
+      - run: mkdir -p logs
       - id: test
         name: cargo test --workspace --no-fail-fast
         timeout-minutes: 45
@@ -187,6 +190,15 @@ jobs:
               v1 w2 w4; do skip+=(--skip "$name"); done
           fi
           cargo test --workspace --no-fail-fast -- --exact "${skip[@]}" 2>&1 | tee logs/cargo-test.log
+      # Apart from the suite: a red here says that a close missed its deadlines on this machine,
+      # not that it did a wrong thing.
+      - id: deadlines
+        name: The deadlines of a close, in real time
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: |
+          cargo test -p workriver-sidecar --lib -- --ignored --exact host::tests::in_real_time_a_close_on_a_slow_table_keeps_its_deadlines 2>&1 | tee logs/deadlines.log
+          grep -q '^test result: ok. 1 passed' logs/deadlines.log
       - &page
         id: page
         name: Build the page
@@ -300,6 +312,7 @@ jobs:
         with:
           name: pages-report-linux-${{ matrix.shard }}
           path: frontend/web/blob-report/
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
           retention-days: 3
 
   pages-macos:
@@ -331,10 +344,11 @@ jobs:
         with:
           name: pages-report-macos
           path: frontend/web/blob-report/
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
           retention-days: 3
 
   result:
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event.action != 'edited' || github.event.changes.base) }}
     needs: [rust, rust-macos, product, pages, pages-macos]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -346,12 +360,20 @@ jobs:
           pattern: pages-report-*
           path: frontend/web/blobs
           merge-multiple: true
+      # A report that is missing may be the one that names a flaky test. What there is, is merged.
+      - name: Every report is there
+        if: ${{ !cancelled() }}
+        env:
+          MACOS: ${{ !github.event.pull_request.draft && 'macos' || '' }}
+        run: .github/e2e/reports.sh frontend/web/blobs linux-1 linux-2 linux-3 $MACOS
       - name: Merge the page tests' reports
+        if: ${{ !cancelled() }}
         working-directory: frontend/web
         run: |
           pnpm install --frozen-lockfile
           PLAYWRIGHT_JSON_OUTPUT_NAME=report.json PLAYWRIGHT_HTML_OPEN=never \
             pnpm exec playwright merge-reports -c playwright.config.ts --reporter=html,json blobs
+          test -s report.json
       - name: Summary
         if: ${{ !cancelled() }}
         env:
@@ -359,7 +381,11 @@ jobs:
         run: |
           mkdir -p logs
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS" > logs/summary.txt
-          [ -f frontend/web/report.json ] && node .github/e2e/report.mjs frontend/web/report.json >> logs/summary.txt
+          if [ -s frontend/web/report.json ]; then
+            node .github/e2e/report.mjs frontend/web/report.json >> logs/summary.txt
+          else
+            echo "- page tests: no merged report, so no flaky test is named" >> logs/summary.txt
+          fi
           .github/say.sh result logs/summary.txt
           sed -nE 's/^- FLAKY, (.*)$/::warning title=flaky::\1/p' logs/summary.txt
       - name: Upload the report
@@ -369,11 +395,30 @@ jobs:
           name: pages-report
           path: frontend/web/playwright-report/
           retention-days: 14
-      # A draft has no macOS half; nothing else may be missing.
-      - name: Every job passed
+      # A draft has no macOS half; nothing else may be missing. `whole-suite` allows neither.
+      - name: Every job that was to run passed
         if: ${{ !cancelled() }}
         env:
           NEEDS: ${{ toJSON(needs) }}
           DRAFT: ${{ github.event.pull_request.draft || false }}
         run: |
           jq -e --argjson draft "$DRAFT" 'to_entries | all(.value.result == "success" or ($draft and .value.result == "skipped" and (.key | endswith("-macos"))))' <<<"$NEEDS"
+
+  # Read this one before a merge, and require it by this name. GitHub takes a skipped check for a
+  # passed one, so this job is never skipped. An edit of the title or the text would put a second
+  # answer on the same commit: there it has another name.
+  whole-suite:
+    name: ${{ github.event.action == 'edited' && !github.event.changes.base && 'text-edited' || 'whole-suite' }}
+    if: ${{ always() }}
+    needs: [rust, rust-macos, product, pages, pages-macos, result]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every job ran and passed, on Linux and macOS
+        if: ${{ always() && (github.event.action != 'edited' || github.event.changes.base) }}
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          jq -e 'length == 6 and all(.result == "success")' <<<"$NEEDS"
