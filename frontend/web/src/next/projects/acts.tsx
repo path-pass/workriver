@@ -100,15 +100,14 @@ export function IntentAct({ act, onClose, intent, machines }: { act: Act; onClos
   const onOpenChange = (o: boolean) => {
     if (!o) onClose()
   }
-  // What the edit was opened with: what differs from it is sent and nothing else, or a save of one
-  // field would give back what another tab or an agent wrote meanwhile in the others.
-  const [was] = useState(intent)
-  const [title, setTitle] = useState(act === 'edit' ? intent.title : '')
-  const [goal, setGoal] = useState(act === 'edit' ? intent.goal : '')
-  const [size, setSize] = useState(intent.size)
-  const [brief, setBrief] = useState(intent.brief ?? '')
-  // Whose the findings are follows the intent until it is picked here.
-  const [findings, setFindings] = useState<Intent['findings'] | null>(null)
+  // The edit's fields as the intent has them now, but for those changed here; one put back to what the
+  // intent has is not changed. What another tab or an agent writes meanwhile is shown, never sent back.
+  const now = { title: intent.title, goal: intent.goal, size: intent.size, brief: intent.brief ?? '', findings: intent.findings }
+  const [own, setOwn] = useState<Partial<typeof now>>({})
+  const form = { ...now, ...own }
+  const change = <K extends keyof typeof now>(k: K) => (v: (typeof now)[K]) => setOwn(({ [k]: _, ...rest }) => (v === now[k] ? rest : { ...rest, [k]: v }) as Partial<typeof now>)
+  const [title, setTitle] = useState('')
+  const [goal, setGoal] = useState('')
   const [lead, setLead] = useState<Model>(intent.lead)
   const [note, setNote] = useState('')
   const options = useMachineOptions(machines, intent.lead.harness)
@@ -119,21 +118,17 @@ export function IntentAct({ act, onClose, intent, machines }: { act: Act; onClos
   switch (act) {
     case 'edit':
       return (
-        <ActDialog {...common} title={t('w9.title', { name })} submit={t('form.save')} disabled={!title.trim() || !goal.trim()} onSubmit={async () => {
-          const edit = {
-            ...(title !== was.title && { title: title.trim() }),
-            ...(goal !== was.goal && { goal: goal.trim() }),
-            ...(size !== was.size && { size }),
-            ...(brief !== (was.brief ?? '') && { brief }),
-            ...(findings !== null && { findings }),
-          }
+        <ActDialog {...common} title={t('w9.title', { name })} submit={t('form.save')} disabled={!form.title.trim() || !form.goal.trim()} onSubmit={async () => {
+          // A field is sent only when what would be sent is not what the intent has now.
+          const sent = { ...form, title: form.title.trim(), goal: form.goal.trim() }
+          const edit = Object.fromEntries(Object.entries(sent).filter(([k, v]) => v !== now[k as keyof typeof now]))
           if (Object.keys(edit).length > 0) await calls.editIntent(intent.id, edit)
         }}>
-          <Field label={t('form.title')} value={title} onChange={setTitle} required />
-          <Field label={t('form.goal')} value={goal} onChange={setGoal} lines={4} required />
-          <SizeField value={size} onChange={setSize} />
-          <Field label={t('form.brief')} value={brief} onChange={setBrief} lines={4} />
-          <Choice label={t('form.decider')} value={findings ?? intent.findings} onChange={setFindings} options={(['teamlead', 'user'] as const).map(d => ({ value: d, label: t(`form.deciders.${d}`) }))} />
+          <Field label={t('form.title')} value={form.title} onChange={change('title')} required />
+          <Field label={t('form.goal')} value={form.goal} onChange={change('goal')} lines={4} required />
+          <SizeField value={form.size} onChange={change('size')} />
+          <Field label={t('form.brief')} value={form.brief} onChange={change('brief')} lines={4} />
+          <Choice label={t('form.decider')} value={form.findings} onChange={change('findings')} options={(['teamlead', 'user'] as const).map(d => ({ value: d, label: t(`form.deciders.${d}`) }))} />
         </ActDialog>
       )
     case 'lead':

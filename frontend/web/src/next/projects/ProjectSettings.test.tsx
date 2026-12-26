@@ -168,7 +168,7 @@ it("an intent's edit sends what was changed in it alone: not a goal changed else
   await pick('The teamlead', 'You')
   await save()
   expect(editIntent).toHaveBeenLastCalledWith('i', { findings: 'user' })
-  await pick('M', 'none')
+  await pick('S', 'none')
   await save()
   expect(editIntent).toHaveBeenLastCalledWith('i', { size: null, findings: 'user' })
 })
@@ -179,4 +179,51 @@ it('remove_one_harness keeps the saved value visible without offering it in the 
   expect(trigger.textContent).toBe('absent')
   act(() => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
   expect([...document.querySelectorAll('[role="option"]')].map(o => o.textContent)).toEqual(['alpha', 'codex', 'remote'])
+})
+
+// What was done in the form (`pick` a decider, `type` in a field), what another tab wrote before or after it, and what is sent.
+type Did = ['pick', 'You' | 'The teamlead'] | ['type', 'Title' | 'Goal' | 'Delegation note', string] | ['live', object]
+it.each<[string, Did[], object | null]>([
+  ['nothing', [], null],
+  ['nothing, and changed elsewhere', [['live', { title: 'Renamed', goal: 'Another goal', brief: 'Another', findings: 'user' }]], null],
+  ['a pick', [['pick', 'You']], { findings: 'user' }],
+  ['a pick taken back', [['pick', 'You'], ['pick', 'The teamlead']], null],
+  ['a pick taken back, then changed elsewhere', [['pick', 'You'], ['pick', 'The teamlead'], ['live', { findings: 'user' }]], null],
+  ['a pick that another tab made too', [['pick', 'You'], ['live', { findings: 'user' }]], null],
+  ['a pick after a change elsewhere', [['live', { findings: 'user' }], ['pick', 'The teamlead']], { findings: 'teamlead' }],
+  ['spaces at the ends', [['type', 'Title', 'Draft '], ['type', 'Goal', ' Goal\n']], null],
+  ['a title taken back, then changed elsewhere', [['type', 'Title', 'Draft 2'], ['type', 'Title', 'Draft'], ['live', { title: 'Renamed' }]], null],
+  ['a title', [['type', 'Title', ' Draft 2 '], ['live', { goal: 'Another goal' }]], { title: 'Draft 2' }],
+  ['a note emptied', [['type', 'Delegation note', '']], { brief: '' }],
+])("an intent's edit sends a field only when what it would send is not what the intent has now: %s", async (_, did, sent) => {
+  const { IntentAct } = await import('./acts')
+  let intent = {
+    id: 'i', project: 'p', no: 1, title: 'Draft', goal: 'Goal', state: 'draft' as const, rank: 1, size: 'M' as const,
+    machine: null, brief: 'Brief', lead: { harness: 'remote', model: null }, supersedes: null, split_from: null, close_note: null, findings: 'teamlead' as const,
+  }
+  root = createRoot(document.createElement('div'))
+  const draw = () => act(async () => root.render(<IntentAct act="edit" intent={intent} machines={[]} onClose={() => {}} />))
+  await draw()
+  const dialog = document.querySelector('[role="dialog"]')!
+  for (const d of did) {
+    if (d[0] === 'live') {
+      intent = { ...intent, ...d[1] }
+      await draw()
+    } else if (d[0] === 'pick') {
+      const trigger = [...dialog.querySelectorAll('[role="combobox"]')].find(c => ['You', 'The teamlead'].includes(c.textContent!))!
+      act(() => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+      const o = [...document.querySelectorAll('[role="option"]')].find(o => o.textContent === d[1])!
+      act(() => { o.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+    } else {
+      const box = [...dialog.querySelectorAll('label')].find(l => l.textContent!.startsWith(d[1]))!
+      const field = (box.querySelector('input, textarea') ?? document.getElementById(box.htmlFor)) as HTMLInputElement
+      act(() => {
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, d[2])
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    }
+  }
+  await act(async () => [...dialog.querySelectorAll('button')].find(b => b.textContent === 'Save')!.click())
+  if (sent) expect(editIntent).toHaveBeenCalledExactlyOnceWith('i', sent)
+  else expect(editIntent).not.toHaveBeenCalled()
 })

@@ -42,9 +42,9 @@ pub struct Leadless {
 pub struct Halted {
     pub stopped: Vec<Stopped>,
     pub leadless: Vec<Leadless>,
-    /// The intents under way whose open findings only the user is left to decide: those above, and
-    /// those whose team finished and whose teamlead is gone, no row above: nothing is left to start.
-    /// One recorded as closed is gone whether its machine is here or not.
+    /// The intents under way whose open findings only the user is left to decide: those above, those
+    /// whose teamlead is recorded as closed, whatever its team's state and wherever its machine is,
+    /// and those whose team finished and whose teamlead ended, no row above: nothing is left to start.
     pub undecided: BTreeSet<IntentId>,
 }
 
@@ -97,18 +97,22 @@ pub fn halted(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>, asking: &
         let Some(intent) = a.intent().and_then(|i| intents.get(i)) else { continue };
         let is_here = intent.machine.as_ref().is_some_and(|m| machines.contains(m));
         let word = shown(intent, teams.get(&intent.id), Some((&a, &closes)), 0, None)?;
+        // Recorded as closed it is gone, whatever its team's state and wherever its machine is; one
+        // stopped or lost is while its machine can say so.
         let gone = match a.state {
             AgentState::Closed => true,
-            AgentState::Stopped | AgentState::Lost => is_here && a.state_since + GONE_FOR <= now,
+            AgentState::Stopped | AgentState::Lost => {
+                let finished = teams.get(&intent.id).is_some_and(|t| t.state == work::TeamState::Finished);
+                finished && is_here && a.state_since + GONE_FOR <= now
+            }
             _ => false,
         };
-        let finished = teams.get(&intent.id).is_some_and(|t| t.state == work::TeamState::Finished);
         let due = is_here && match word {
             Shown::TeamleadClosed { .. } | Shown::MachineRemoved { .. } | Shown::StartFailed { .. } => true,
             Shown::Stuck { .. } => a.state_since + GONE_FOR <= now,
             _ => false,
         };
-        if due || (finished && gone) {
+        if due || gone {
             undecided.insert(intent.id.clone());
         }
         if due {

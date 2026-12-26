@@ -443,7 +443,7 @@ its reason, as the manager's does now.
 - `POST /api/findings/{id}/decide`, the same route; `finding decide FINDING revise TEXT`.
 - **Whose they are to decide** is set per intent, by the user alone, as now: `intent.findings`, `teamlead`
   (when nothing is said) or `user`, in the intent's edit dialog. "Waiting for you": the
-  intent's are the user's, or its teamlead does not run (a finished team's closed one too). Such a review is a row of "needs you" (page.md 7.2). The
+  intent's are the user's, or its teamlead does not run (one recorded as closed never does, whatever its team's state and wherever its machine is). Such a review is a row of "needs you" (page.md 7.2). The
   teamlead is told when the user changes whose they are.
 
 **A deferred finding has a place. PRESENT**, and where it is follows the user's «原来的backlog没啥用。 合并成待办吧»
