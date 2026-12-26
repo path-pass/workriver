@@ -1,5 +1,5 @@
 // The page kept live (page.md 21.2 items 2 and 4): one stream; on every (re)connection every
-// open view reads again; offline, what is shown stays and a bar says so.
+// open view reads again; offline, what is shown stays and the strip at the foot says so.
 import { project } from './daemon'
 import { enter, expect, fixedTest, row, settled, test } from './fixtures'
 

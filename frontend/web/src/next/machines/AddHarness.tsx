@@ -13,7 +13,8 @@ import { RefusalLine } from '../app/frames'
 import { useProjectsText } from '../projects/text'
 import { useMachinesText } from './text'
 
-export function AddHarness({ machine }: { machine: Machine }) {
+/** `onAdded`: the harnesses the user has just added. */
+export function AddHarness({ machine, onAdded }: { machine: Machine; onAdded: (harnesses: string[]) => void }) {
   const { t } = useMachinesText()
   const [open, setOpen] = useState(false)
   return (
@@ -22,12 +23,12 @@ export function AddHarness({ machine }: { machine: Machine }) {
         <Plus size={12} aria-hidden />
         {t('addHarness')}
       </Button>
-      {open && <Programs machine={machine} close={() => setOpen(false)} />}
+      {open && <Programs machine={machine} onAdded={onAdded} close={() => setOpen(false)} />}
     </>
   )
 }
 
-function Programs({ machine, close }: { machine: Machine; close: () => void }) {
+function Programs({ machine, onAdded, close }: { machine: Machine; onAdded: (harnesses: string[]) => void; close: () => void }) {
   const { t } = useMachinesText()
   const { t: form } = useProjectsText()
   const act = useAct()
@@ -46,7 +47,10 @@ function Programs({ machine, close }: { machine: Machine; close: () => void }) {
       return
     }
     const r = answer.value
-    if (r === 'added') return close()
+    if (r === 'added') {
+      onAdded(choices.map(c => c.harness))
+      return close()
+    }
     setFound(r)
     setChanged(!!confirm)
   }

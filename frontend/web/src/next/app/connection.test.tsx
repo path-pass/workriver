@@ -1,15 +1,16 @@
-// The page's stop on another build (wire.md 3): one fixed line with a reload control, drawn
-// once the page stops, in place of the connection bar; the page loads again only on the
-// user's click.
+// The strip at the page's foot (page.md 11): always there, one height; what it says and which
+// message goes first. The page's stop on another build (wire.md 3) brings a reload control; the
+// page loads again only on the user's click.
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it } from 'vitest'
 import '@/i18n'
 import '@/i18n/next'
+import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Stop } from '../api/build'
 import { Live } from '../api/live'
 import { LiveContext } from '../api/useLive'
-import { ConnectionBar } from './Connection'
+import { ConnectionStrip } from './Connection'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -22,16 +23,21 @@ it('says the service was updated once the page stops, and reloads only when the 
   act(() =>
     root.render(
       <LiveContext.Provider value={live}>
-        <ConnectionBar stop={stop} reload={() => void reloads.push(1)} />
+        <TooltipProvider><ConnectionStrip stop={stop} reload={() => void reloads.push(1)} /></TooltipProvider>
       </LiveContext.Provider>,
     ),
   )
-  expect(host.querySelector('[data-connection]')).toBeNull()
+  act(() => live.first())
+  const strip = host.querySelector('[data-connection]')!
+  const reload = () => strip.querySelector<HTMLButtonElement>('[data-act="reload"]')
+  expect([strip.getAttribute('data-connection'), strip.querySelector('[role="status"]')!.textContent, reload()]).toEqual(['connected', 'connected', null])
   act(() => stop.stop())
   const line = host.querySelector('[data-connection="updated"]')!
+  // The same strip, its words another's.
+  expect(line).toBe(strip)
   expect(line.textContent).toContain('workriver was updated: reload this page')
   expect(reloads).toEqual([])
-  act(() => line.querySelector<HTMLButtonElement>('[data-reload]')!.click())
+  act(() => reload()!.click())
   expect(reloads).toEqual([1])
   act(() => root.unmount())
 })
@@ -46,22 +52,21 @@ it.each([
   live.first()
   const draw = (paused: boolean) => act(() => root.render(
     <LiveContext.Provider value={live}>
-      <ConnectionBar older={paused ? { code, params: { machine: 'desk-mini' } } : null} />
+      <TooltipProvider><ConnectionStrip older={paused ? { code, params: { machine: 'desk-mini' } } : null} /></TooltipProvider>
     </LiveContext.Provider>,
   ))
   draw(true)
   const sentence = `This data is older than what machines have applied: ${proof}. Work assignments are paused, but you can still read everything.`
-  expect(host.textContent).toBe(sentence)
-  expect(host.querySelector('button')).toBeNull()
-  // A machine name may be one long word.
-  expect(host.querySelector('[role="status"]')!.classList.contains('wrap-anywhere')).toBe(true)
+  const says = () => host.querySelector('[role="status"]')!.textContent
+  expect(says()).toBe(sentence)
+  expect(host.querySelector('[data-act]')).toBeNull()
   act(() => live.lost())
   expect(host.querySelectorAll('[role="status"]')).toHaveLength(1)
   expect(host.querySelector('[data-connection="lost"]')).not.toBeNull()
-  expect(host.textContent).toContain('Not connected')
+  expect(says()).toContain('Not connected')
   act(() => live.first())
-  expect(host.textContent).toBe(sentence)
+  expect(says()).toBe(sentence)
   draw(false)
-  expect(host.querySelector('[role="status"]')).toBeNull()
+  expect(says()).toBe('connected')
   act(() => root.unmount())
 })

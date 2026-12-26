@@ -26,8 +26,8 @@ export function timed(values: Words['values'], lang: string): Words['values'] {
   return typeof values.since === 'number' ? { ...values, since: shortTime(values.since, lang) } : values
 }
 
-/** The user's actions on a line: stop the turn, close, start again, end its processes (rows 1 to 3), end these (row 5). */
-export type Act = 'stop' | 'close' | 'startAgain' | 'endIts' | 'endThese'
+/** The user's actions on a line: stop the turn, close, start again, end processes (rows 1 to 3 and 5). */
+export type Act = 'stop' | 'close' | 'startAgain' | 'endProcesses'
 
 export interface Line {
   /** The state in words; none for a role never started (start number 0: decision 186). */
@@ -56,11 +56,11 @@ function state(a: Agent, nameOf: NameOf, machines?: Machine[]): Line {
   const restart: Act[] = a.start_again ? ['startAgain'] : []
   switch (s.row) {
     case 'close_unanswered':
-      return { ...base, says: { key: 'row.closeUnanswered' }, tone: 'hold', acts: ['endIts'] }
+      return { ...base, says: { key: 'row.closeUnanswered' }, tone: 'hold', acts: ['endProcesses'] }
     case 'close_harness_runs':
-      return { ...base, says: { key: 'row.closeHarnessRuns' }, tone: 'hold', acts: ['endIts'] }
+      return { ...base, says: { key: 'row.closeHarnessRuns' }, tone: 'hold', acts: ['endProcesses'] }
     case 'close_not_up':
-      return { ...base, says: { key: 'row.closeNotUp' }, tone: 'hold', acts: ['endIts'] }
+      return { ...base, says: { key: 'row.closeNotUp' }, tone: 'hold', acts: ['endProcesses'] }
     case 'closing':
       return {
         ...base,
@@ -70,7 +70,7 @@ function state(a: Agent, nameOf: NameOf, machines?: Machine[]): Line {
         closing: a.orders?.find(o => o.kind === 'close') ?? null,
       }
     case 'closed_running':
-      return { ...base, says: { key: 'row.closedRunning', values: { count: s.running } }, tone: 'hold', acts: [...restart, 'endThese'] }
+      return { ...base, says: { key: 'row.closedRunning', values: { count: s.running } }, tone: 'hold', acts: [...restart, 'endProcesses'] }
     case 'closed': {
       const note = a.role === 'worker' ? { key: 'note.staysClosed' } : null
       const acts = restart
@@ -176,6 +176,25 @@ export function orderWords(o: Order): { reason: string | null; word: string } {
   const word = o.word === 'took_effect' ? `order.${o.kind === 'stop' ? 'stopped' : 'closed'}.took_effect` : `order.word.${o.word}`
   const ended = o.word === 'not_delivered_ended' || o.word === 'did_not_take_effect'
   return { reason: ended && o.reason ? `order.reason.${o.reason}` : null, word }
+}
+
+/**
+ * How the user's last stop or close ended, when it did not do what was asked: "not done", or
+ * the turn to stop had ended by itself, which is no failure. `past`: those that had ended before
+ * the user's last act on the line, whose outcome goes with it.
+ */
+export function outcome(a: Agent, past: ReadonlySet<string>): { kind: 'not_done' | 'turn_ended'; order: Order } | null {
+  // The service gives them by the number they were written with.
+  const order = a.orders?.at(-1)
+  if (!order || past.has(order.id)) return null
+  if (order.word === 'not_delivered_ended' && order.reason === 'turn_ended') return { kind: 'turn_ended', order }
+  return order.word === 'not_delivered_ended' || order.word === 'did_not_take_effect' ? { kind: 'not_done', order } : null
+}
+
+/** Whether a stop or a close waits because the agent cannot be reached now. */
+export function unreached(a: Agent, o: Order): boolean {
+  const silent: Agent['situation']['row'][] = ['close_unanswered', 'close_harness_runs', 'close_not_up', 'unanswered', 'harness_runs', 'lost']
+  return o.word === 'not_delivered' && (a.cut_off_ms !== undefined || silent.includes(a.situation.row))
 }
 
 /**

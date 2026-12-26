@@ -111,15 +111,17 @@ describe("an agent's processes", () => {
     expect(svc.swept).toEqual([['m', [left]]])
   })
 
-  it('ends the processes the dialog was opened with, though the list was read again under it', async () => {
+  it('a list read again under the open dialog that has not all of them: nothing is sent, and it says so', async () => {
     const first = [proc(1), proc(2)]
     svc.reads = [{ items: first, complete: true }, { items: [proc(3)], complete: true }]
     await show()
     await act(async () => host.querySelector<HTMLButtonElement>('[data-act="sweep"]')!.click())
     await act(async () => host.querySelector<HTMLButtonElement>('[data-read-again]')!.click())
     expect(host.querySelector('[data-pid="3"]')).not.toBeNull()
-    await act(async () => button('End them').click())
-    expect(svc.swept).toEqual([['m', first]])
+    expect(button('End them').disabled).toBe(true)
+    expect(document.querySelector('[role="dialog"] [data-invalid]')!.textContent).not.toBe('')
+    await act(async () => void document.querySelector('[role="dialog"] form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    expect(svc.swept).toEqual([])
   })
 
   it("says why the sweep's receipt could not be read, and reads it again when asked", async () => {

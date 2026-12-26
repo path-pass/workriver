@@ -59,6 +59,9 @@ export class SignedOut extends Error {}
 /** A write sent with a session that another sign-in replaced meanwhile: not sent again. */
 export class SessionMoved extends Error {}
 
+/** A press the page knows to be stale: what it was on has moved on, and nothing was sent. */
+export class Superseded extends Error {}
+
 /** What a write answers: the row read after the commit, or that it was written. */
 export type Receipt<T> = T | { written: Record<string, unknown>; not_read: RefusalBody }
 
