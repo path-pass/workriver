@@ -414,6 +414,60 @@ test('a new channel post opens its thread and Esc goes back', async ({ page, d }
   await expect(page).toHaveURL(new RegExp(`thread=${id}`))
 })
 
+/** A first message sent from the channel's box, its post held: `jump` lets it go and waits for its thread. */
+async function sentAndHeld(page: Page, d: Daemon) {
+  const b = await idleTeamlead(d)
+  await open(page, d, `/p/${b.project}/i/${b.intent}`)
+  let answer!: () => void
+  const held = new Promise<void>(ok => (answer = ok))
+  await page.route('**/api/chat/post', async r => {
+    await held
+    await r.continue()
+  })
+  await box(page).fill('sent first: reply')
+  await box(page).press('Enter')
+  await expect(box(page)).toHaveValue('')
+  await expect(page.locator('[data-back]')).toHaveCount(0)
+  const jump = async () => {
+    answer()
+    await expect(page.locator('[data-back]')).toBeVisible()
+  }
+  return { ...b, jump }
+}
+
+test('what is typed on after a channel post goes into the thread that opens, and is sent there', async ({ page, d }) => {
+  const b = await sentAndHeld(page, d)
+  await b.jump()
+  const at = new URL(page.url())
+  // Typed to the page, to no box: the digits are the page's own keys outside a box (page.md 13).
+  await page.keyboard.type('and 3 more, 1 2: reply')
+  await expect(box(page)).toHaveValue('and 3 more, 1 2: reply')
+  await expect(page).toHaveURL(at.href)
+  await page.keyboard.press('Enter')
+  await expect(row(page, 'and 3 more, 1 2: reply')).not.toHaveAttribute('data-message', /^draft:/)
+  const root = at.searchParams.get('thread')!
+  // once: the row above is written, so the service has it.
+  expect((await newest(d, `intent:${b.intent}`, root)).map(m => [m.text, m.place.root])).toEqual([
+    ['sent first: reply', null],
+    ['and 3 more, 1 2: reply', root],
+  ])
+})
+
+test('a reader who has left the box keeps the focus where it is when the thread opens', async ({ page, d }) => {
+  const b = await sentAndHeld(page, d)
+  const elsewhere = page.locator('[data-conversation-title]').getByRole('switch')
+  await elsewhere.focus()
+  await b.jump()
+  await expect(box(page)).toBeVisible()
+  await expect(elsewhere).toBeFocused()
+  // The reader's own way into a thread takes no focus into its box either.
+  await page.locator('[data-back]').click()
+  await row(page, 'sent first: reply').locator('[data-reply]').click()
+  await expect(page.locator('[data-back]')).toBeVisible()
+  await expect(box(page)).toBeVisible()
+  await expect(box(page)).not.toBeFocused()
+})
+
 test('a_task_thread_has_its_head_and_a_name_typed_is_sent_as_its_id', async ({ page, d }) => {
   const b = await idleTeamlead(d)
   const tasks = await d.api.get<{ items: { id: string; no: number; title: string }[] }>(`/api/intents/${b.intent}/tasks`)

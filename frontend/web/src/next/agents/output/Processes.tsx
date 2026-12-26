@@ -4,7 +4,7 @@
 // found by its maker's record as much as one by its marker); the button counts them, asks once
 // with the list it was opened on, and is a sweep of that list (W30), whose receipt then says of
 // each "ended", "still running" or "could not be checked: not signalled".
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/ui/primitives/button'
 import * as calls from '../../api/calls'
 import { Broken } from '../../api/client'
@@ -23,23 +23,36 @@ export function Processes({ agent }: { agent: Agent }) {
 // A start measured from boot can recur with the same pid after a restart.
 export const processKey = (p: Listed) => `${p.machine}:${p.boot}:${p.pid}:${p.start}`
 
+/** Whether every process of `taken` is, by its identity, among those the latest reading confirms. */
+export const isConfirmed = (taken: Listed[], confirmed: Listed[]) => {
+  const now = new Set(confirmed.map(processKey))
+  return taken.every(p => now.has(processKey(p)))
+}
+
 /** The machine card and the agent's output read once on open and on request only.
- * Never offer a sweep if the answer names a different machine. */
-export function useProcessList<T extends Read>(id: string, machine: string | null, request: (id: string) => Promise<T>) {
-  const [got, setGot] = useState<{ list?: T; error?: unknown }>({})
+ * Never offer a sweep if the answer names a different machine. Another `connected` reads again by
+ * itself. `list` is the answer to the latest reading, `last` the last one there was, and
+ * `opening` counts the readings the user asked for that were answered. */
+export function useProcessList<T extends Read>(id: string, machine: string | null, request: (id: string) => Promise<T>, connected?: boolean) {
+  const [got, setGot] = useState<{ list?: T; error?: unknown; last?: T; opening: number }>({ opening: 0 })
   const [attempt, setAttempt] = useState(0)
+  const started = useRef(0)
   useEffect(() => {
     let alive = true
+    const asked = started.current !== attempt
+    started.current = attempt
+    const failed = (error: unknown) => setGot(g => ({ error, last: g.last, opening: g.opening }))
+    setGot(g => ({ last: g.last, opening: g.opening }))
     const read = () => {
       if (document.visibilityState === 'hidden') return
       document.removeEventListener('visibilitychange', read)
       request(id).then(
         list => {
           if (!alive) return
-          if (list.items.some(p => p.machine !== machine)) setGot({ error: new Broken('items[].machine') })
-          else setGot({ list })
+          if (list.items.some(p => p.machine !== machine)) failed(new Broken('items[].machine'))
+          else setGot(g => ({ list, last: list, opening: asked ? g.opening + 1 : g.opening }))
         },
-        error => { if (alive) setGot({ error }) },
+        error => { if (alive) failed(error) },
       )
     }
     if (document.visibilityState === 'hidden') document.addEventListener('visibilitychange', read)
@@ -48,18 +61,15 @@ export function useProcessList<T extends Read>(id: string, machine: string | nul
       alive = false
       document.removeEventListener('visibilitychange', read)
     }
-  }, [id, machine, request, attempt])
-  const read = () => {
-    setGot({})
-    setAttempt(n => n + 1)
-  }
+  }, [id, machine, request, attempt, connected])
+  const read = () => setAttempt(n => n + 1)
   return { ...got, read }
 }
 
 function AgentProcesses({ agent }: { agent: Agent }) {
   const { t } = useAgentsText()
   const { list, error, read } = useProcessList(agent.id, agent.machine, calls.agentProcesses)
-  // The list and machine the dialog was opened on: what is ended, whatever is read meanwhile.
+  // The list and machine the dialog was opened on: what is ended, if the latest reading still has all of it.
   const [asking, setAsking] = useState<{ machine: string; items: Listed[] } | null>(null)
   const [sweep, setSweep] = useState<string | null>(null)
   const dialog = asking && (
@@ -70,6 +80,7 @@ function AgentProcesses({ agent }: { agent: Agent }) {
       ask={t('proc.endAsk', { count: asking.items.length })}
       submit={t('proc.endSubmit')}
       danger
+      invalid={list === undefined ? t('proc.notConfirmed') : isConfirmed(asking.items, list.items) ? null : t('proc.changed')}
       onSubmit={() => calls.sweep(asking.machine, asking.items).then(r => setSweep(r.sweep.id))}
     >
       <ul className="flex flex-col gap-0.5 text-xs">

@@ -1,4 +1,4 @@
-// An agent's output (page.md 5.3, R13), beside the list: at its top the agent's task or "no
+// An agent's output (page.md 5.3, R13), beside the list: at its top its state, whole, its task or "no
 // task", its processes, what waits for it; then its rows, windowed, opened at the end, older pages read as the list nears its
 // top, new rows read on the output notice (reads.ts); the list holds its bottom until the
 // reader moves it away. The rows are the harness's text, drawn as text (Rows.tsx).
@@ -7,33 +7,31 @@ import { Virtuoso } from 'react-virtuoso'
 import { visible } from '@/content/visible'
 import * as calls from '../../api/calls'
 import type { Reader } from '../../api/live'
-import type { Agent, TaskRow } from '../../api/wire'
 import { useLiveContext } from '../../api/useLive'
 import { FailedRead, isNotHere, NotHere, Placeholder } from '../../app/frames'
 import { Opened } from '../../chat/opened'
 import { usePlace, type Place } from '../../lib/place'
-import { itsTask, type NameOf } from '../line'
+import { itsTask } from '../line'
+import type { About } from '../said'
 import { useAgentsText } from '../text'
 import { blockId, blocks, type Block } from './blocks'
 import { rowKey, type Held } from './held'
 import { OutputReads } from './reads'
 import { Processes } from './Processes'
+import { StateBlock } from './StateBlock'
 import { BlockRow } from './Rows'
 import { Waiting } from './Waiting'
 
 /** How near the top of the list a drawn block reads the next older page. */
 const NEAR = 10
 
-export function Output({ agent, tasks, intentNo, nameOf, waiting, onWaiting, onMessage }: {
-  agent: Agent
-  tasks: TaskRow[]
-  intentNo: number
-  nameOf: NameOf
+export function Output({ waiting, onWaiting, onMessage, ...about }: About & {
   /** Whether its waiting list is open, as the view holds it ("3 waiting" on its line opens it). */
   waiting: boolean
   onWaiting: (open: boolean) => void
   onMessage: (message: string) => void
 }) {
+  const { agent, tasks, intentNo, nameOf } = about
   const { t } = useAgentsText()
   const live = useLiveContext()
   const [shown, setShown] = useState<{ held?: Held; error?: unknown }>({})
@@ -55,6 +53,7 @@ export function Output({ agent, tasks, intentNo, nameOf, waiting, onWaiting, onM
   const { held, error } = shown
   return (
     <div className="flex h-full min-h-0 flex-col" data-output={agent.id}>
+      <StateBlock {...about} onMessage={onMessage} />
       <p className="flex-none border-b border-line px-4 py-2 text-xs text-ink-2" data-its-task={task?.id ?? ''}>
         {task ? (
           <span className="inline-flex gap-1.5">
@@ -82,7 +81,7 @@ export function Output({ agent, tasks, intentNo, nameOf, waiting, onWaiting, onM
   )
 }
 
-function List({ held, agent, onMessage, older }: { held: Held; agent: Agent; onMessage: (m: string) => void; older: (first: string) => void }) {
+function List({ held, agent, onMessage, older }: { held: Held; agent: About['agent']; onMessage: (m: string) => void; older: (first: string) => void }) {
   const { t } = useAgentsText()
   const [opened] = useState(() => new Opened())
   const drawn = useMemo(() => blocks(held.items, held.newer === undefined), [held.items, held.newer])

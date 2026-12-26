@@ -32,6 +32,20 @@
    and Teamlead if you added Claude Code. You can leave the models blank. **Add** opens
    the project and starts its manager. You can add a repository later in project settings.
 
+### Updating
+
+If the data service (`workriver serve`) and a machine service (`workriver machine`) run from
+different copies, on one computer or several, update them in this order, before you start work:
+
+1. Replace `workriver` where the data service runs, then stop `workriver serve` and run it again.
+2. On each machine, replace `workriver`, then stop `workriver machine` and run it again. This
+   ends the agents that run on that machine.
+
+If a machine is newer than the data service, the page usually says so beside the agent. A data
+service from before this check says nothing: the agent starts, its machine shows as connected,
+and its first message never goes. Update the data service and run it again. The message then
+goes by itself.
+
 ## Earlier releases with Herdr
 
 The rest of this guide applies only to the older version.

@@ -1,36 +1,47 @@
-// The connection's bar (page.md 21.2 item 2): while the stream is lost, what is shown stays and
-// a thin bar says so, with the time of the last change seen. It goes when the stream is back,
-// whose first event makes every view read again. A pause (machines.md 7.3) takes the same line.
+// The strip at the page's foot (page.md 11, 21.2): one line, one height, always there, so that
+// nothing moves when it has something to say: "connected"; while the stream is lost, that what
+// is shown may be old, with the time the last update was received, not that of the loss (its
+// first event when it is back makes every view read again); a pause (machines.md 7.3). What is
+// cut is whole in its hint.
 //
-// The page's stop (build.ts): once the service is another build, one fixed line says so, with
-// the control that loads the page again. The page never does that on its own.
+// The page's stop (build.ts): once the service is another build, the strip says so, with the
+// control that loads the page again. The page never does that on its own.
 import { useSyncExternalStore } from 'react'
+import { cn } from '@/lib/utils'
 import { visible } from '@/content/visible'
-import { Button } from '@/ui/primitives/button'
+import { Tip } from '@/ui/Tip'
 import { STOP, type Stop } from '../api/build'
 import { reasonText } from '../api/text'
 import type { Older } from '../api/wire'
 import { useConnection } from '../api/useLive'
+import { Placed } from './Placed'
 import { useAppText } from './text'
 
-export function ConnectionBar({ older, stop = STOP, reload = () => window.location.reload() }: { older?: Older | null; stop?: Stop; reload?: () => void }) {
+export function ConnectionStrip({ older, stop = STOP, reload = () => window.location.reload() }: { older?: Older | null; stop?: Stop; reload?: () => void }) {
   const { t, when } = useAppText()
   const c = useConnection()
   const stopped = useSyncExternalStore(stop.subscribe, () => stop.stopped)
-  if (stopped)
-    return (
-      <div role="alert" className="flex flex-none items-center justify-center gap-3 bg-hold-bg px-4 py-1 text-xs text-hold-ink" data-connection="updated">
-        {t('updated')}
-        <Button size="xs" variant="outline" onClick={reload} data-reload="">
-          {t('reload')}
-        </Button>
-      </div>
-    )
-  const pause = c.connected === false ? null : older
-  if (!pause && c.connected !== false) return null
+  // Which goes first: another build, then a lost stream, then a pause.
+  const [state, text] = stopped
+    ? ['updated', t('updated')]
+    : c.connected === false
+      ? ['lost', c.lastChange !== null ? t('lostUpdated', { time: when(c.lastChange) }) : t('lost')]
+      : older
+        ? ['older', visible(reasonText(older))]
+        : c.connected
+          ? ['connected', t('connected')]
+          : ['connecting', '']
+  const quiet = state === 'connected' || state === 'connecting'
   return (
-    <div role="status" className="flex flex-none items-center justify-center gap-2 bg-hold-bg px-4 py-1 text-xs wrap-anywhere text-hold-ink" data-connection={pause ? 'older' : 'lost'}>
-      {pause ? visible(reasonText(pause)) : c.lastChange !== null ? t('lostSince', { time: when(c.lastChange) }) : t('lost')}
+    <div className={cn('flex h-8 flex-none items-center gap-3 border-t px-4 text-xs', quiet ? 'border-line text-ink-2' : 'border-transparent bg-hold-bg text-hold-ink')} data-connection={state}>
+      <p role="status" className="flex min-w-0 flex-1">
+        <Tip text={quiet ? null : text}>
+          <span tabIndex={quiet ? -1 : 0} className="min-w-0 truncate">{text}</span>
+        </Tip>
+      </p>
+      <Placed name="reload" offered={stopped} target={null} onAct={reload} className="flex-none">
+        {t('reload')}
+      </Placed>
     </div>
   )
 }

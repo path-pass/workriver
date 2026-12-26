@@ -417,6 +417,9 @@ pub enum Event {
     Connected { conn: Conn, agent: AgentId, generation: u32, hello: Box<Hello> },
     /// A frame that came on `conn` after its `hello`. Whose it is, is the binding's.
     Frame { conn: Conn, frame: ToDaemon },
+    /// The first frame on `conn` was a `hello` of another protocol (sidecar.md 3.2): its number
+    /// alone was read. Its agent and generation are its token's.
+    OtherProtocol { conn: Conn, agent: AgentId, generation: u32, protocol: u32 },
     Disconnected { conn: Conn },
     /// Only this link ended. No observation of a process was made.
     LinkLost { conn: Conn },

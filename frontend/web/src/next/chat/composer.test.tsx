@@ -1,6 +1,6 @@
 // The input box (page.md 7.1, 3.4 (b)): Enter sends and the box is free at once; the recipient
 // chip and its picker; the line under the box; names typed; "#"; the draft kept per place.
-import { act, Profiler } from 'react'
+import { act, Profiler, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '@/i18n'
@@ -156,6 +156,47 @@ describe('opening a new channel post', () => {
     expect(opened).toEqual(why === 'newer' ? ['next'] : [])
     if (why === 'typing') expect(box().value).toBe('second')
     if (why === 'failure') expect(outbox.snapshot()[0]!.state).toBe('refused')
+  })
+
+  /** The channel's box and, once it is opened, its new thread's box in its place, as the right column draws them. */
+  function Column() {
+    const [thread, setThread] = useState<string>()
+    return (
+      <LiveContext.Provider value={live}>
+        <button type="button" data-elsewhere="" />
+        <RowContext.Provider value={{ openThread: thread === undefined ? setThread : undefined }}>
+          <Composer key={thread ?? ''} place={{ ...place, root: thread }} agents={{ byId, error: undefined, retry: () => {} }} outbox={outbox} />
+        </RowContext.Provider>
+      </LiveContext.Provider>
+    )
+  }
+
+  it('takes the focus into the thread, its caret after a draft that is there', async () => {
+    const reply = pending()
+    localStorage.setItem(`wr.next.draft:intent:${place.intent}:written`, JSON.stringify({ text: 'kept', to: null }))
+    await act(async () => root.render(<Column />))
+    const channel = box()
+    channel.focus()
+    await type('first')
+    await key('Enter')
+    await act(async () => reply.resolve(receipt('written')))
+    expect(box()).not.toBe(channel)
+    expect(document.activeElement).toBe(box())
+    expect([box().value, box().selectionStart, box().selectionEnd]).toEqual(['kept', 4, 4])
+  })
+
+  it('leaves the focus where the reader has put it', async () => {
+    const reply = pending()
+    await act(async () => root.render(<Column />))
+    const channel = box()
+    channel.focus()
+    await type('first')
+    await key('Enter')
+    const elsewhere = host.querySelector<HTMLElement>('[data-elsewhere]')!
+    elsewhere.focus()
+    await act(async () => reply.resolve(receipt('written')))
+    expect(box()).not.toBe(channel)
+    expect(document.activeElement).toBe(elsewhere)
   })
 })
 

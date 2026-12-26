@@ -920,7 +920,7 @@ numbers that are there today, each compared in its place.
 | | |
 |---|---|
 | What stops | **The writes of work, as a list**: what a machine passes on (permissions.md M6, a command; M8, a report), an agent's command, and the user's acts of permissions.md sections 3 to 5 but W7a. Each is refused with the one reason. An agent's command is kept on its machine as when the data service cannot be reached (services.md 7). The background also stops claiming starts, recovering agents and closing them. No work is given, even a second time. A turn that runs goes on |
-| What stays | **Every read**, and the writes the service needs to be reached and read at all: sign-in and sign-out (a session is a row), `workriver account password` (A1), `heard_at`, the bindings of machines and sidecars, the records needed for an opening (M1) and the reports of a bound sidecar (permissions.md S2 to S8, including results and a close that happened). So a user whose session ran out can sign in and read the line, and the machine that gave the proof shows as connected |
+| What stays | **Every read**, and the writes the service needs to be reached and read at all: sign-in and sign-out (a session is a row), `workriver account password` (A1), `heard_at`, the bindings of machines and sidecars, the records needed for an opening (M1) and the reports of a bound sidecar (permissions.md S2 to S8, including results and a close that happened), and that a sidecar was refused for its protocol, with the side to update (sidecar.md 3.2). So a user whose session ran out can sign in and read the line, and the machine that gave the proof shows as connected |
 | What the page says | One line on every view while connected. A different build takes precedence, then a lost connection (page.md 11). On the first event after reconnection the page reads again and shows the pause if it still holds. **"This data is older than what machines have applied"**, and inside the same sentence which proof it was: "… : desk-mini started an agent this data does not have"; "… : an agent on desk-mini holds a message this data does not have". The same line ends (2026-12-14, user: «加»): "Work assignments are paused, but you can still read everything." The words are told to the user (section 14) |
 | How long | It is held in memory, per machine that gave a proof. A disconnect leaves it in place. After a restart the report has to come again. Removing a machine clears its proofs only. Writes are taken again when no proof stands |
 | Of the writes that stop, the one still taken | The user's removal of a machine that gave a proof (W7a): it is the way out (b). The writes of "What stays" above go on as they are; everything else in "What stops" is refused |
@@ -934,8 +934,10 @@ When the pause ends the service handles that opening and looks again for work ow
 
 The manager clarified which sidecars can bind during the pause (2026-12-14).
 A `hello` with a state shows the harness is up. It binds with an empty `give` and
-`events {after}`. Without a state the service cannot tell whether the harness has
-started. It keeps the connection and sends neither frame until the pause ends.
+`events {after}`, then `recorded` if the row runs by that start and no close is owed. With one
+owed it begins no first message before the close comes at the lift (sidecar.md 3.4). Without a
+state the service cannot tell whether the harness has started. It keeps the connection and
+sends neither frame until the pause ends.
 Then it sends the ordinary first batch, including a close if owed (sidecar.md 3.4).
 A binding that already has its cursor gets the deliveries still owed, with no second
 `events`. No launch deadline changes.
