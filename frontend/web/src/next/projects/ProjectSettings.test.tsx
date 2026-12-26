@@ -183,7 +183,9 @@ it('remove_one_harness keeps the saved value visible without offering it in the 
 
 // What was done in the form (`pick` a decider, `type` in a field), what another tab wrote before or after it, and what is sent.
 type Did = ['pick', 'You' | 'The teamlead'] | ['type', 'Title' | 'Goal' | 'Delegation note', string] | ['live', object]
-it.each<[string, Did[], object | null]>([
+// As `intent add` and `intent edit` keep them: word for word.
+const SPACED = { title: ' Draft', goal: '    first line\n    second line', brief: ' Brief\n' }
+it.each<[string, Did[], object | null, object?]>([
   ['nothing', [], null],
   ['nothing, and changed elsewhere', [['live', { title: 'Renamed', goal: 'Another goal', brief: 'Another', findings: 'user' }]], null],
   ['a pick', [['pick', 'You']], { findings: 'user' }],
@@ -195,11 +197,15 @@ it.each<[string, Did[], object | null]>([
   ['a title taken back, then changed elsewhere', [['type', 'Title', 'Draft 2'], ['type', 'Title', 'Draft'], ['live', { title: 'Renamed' }]], null],
   ['a title', [['type', 'Title', ' Draft 2 '], ['live', { goal: 'Another goal' }]], { title: 'Draft 2' }],
   ['a note emptied', [['type', 'Delegation note', '']], { brief: '' }],
-])("an intent's edit sends a field only when what it would send is not what the intent has now: %s", async (_, did, sent) => {
+  ['nothing, of texts with spaces at their ends', [], null, SPACED],
+  ['a pick, of texts with spaces at their ends', [['pick', 'You']], { findings: 'user' }, SPACED],
+  ['a title, of texts with spaces at their ends', [['type', 'Title', 'Draft 2']], { title: 'Draft 2' }, SPACED],
+])("an intent's edit sends a field only when it was changed here and what it would send is not what the intent has now: %s", async (_, did, sent, had = {}) => {
   const { IntentAct } = await import('./acts')
   let intent = {
     id: 'i', project: 'p', no: 1, title: 'Draft', goal: 'Goal', state: 'draft' as const, rank: 1, size: 'M' as const,
     machine: null, brief: 'Brief', lead: { harness: 'remote', model: null }, supersedes: null, split_from: null, close_note: null, findings: 'teamlead' as const,
+    ...had,
   }
   root = createRoot(document.createElement('div'))
   const draw = () => act(async () => root.render(<IntentAct act="edit" intent={intent} machines={[]} onClose={() => {}} />))

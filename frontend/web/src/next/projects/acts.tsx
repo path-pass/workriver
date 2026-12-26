@@ -119,9 +119,9 @@ export function IntentAct({ act, onClose, intent, machines }: { act: Act; onClos
     case 'edit':
       return (
         <ActDialog {...common} title={t('w9.title', { name })} submit={t('form.save')} disabled={!form.title.trim() || !form.goal.trim()} onSubmit={async () => {
-          // A field is sent only when what would be sent is not what the intent has now.
+          // A field is sent only when it was changed here and what would be sent is not what the intent has now.
           const sent = { ...form, title: form.title.trim(), goal: form.goal.trim() }
-          const edit = Object.fromEntries(Object.entries(sent).filter(([k, v]) => v !== now[k as keyof typeof now]))
+          const edit = Object.fromEntries(Object.entries(sent).filter(([k, v]) => k in own && v !== now[k as keyof typeof now]))
           if (Object.keys(edit).length > 0) await calls.editIntent(intent.id, edit)
         }}>
           <Field label={t('form.title')} value={form.title} onChange={change('title')} required />

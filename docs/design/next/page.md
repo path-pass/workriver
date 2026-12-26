@@ -1834,7 +1834,7 @@ all the same and refused in place.
 | W6 | Start the manager again | The manager's line (project middle, manager); its reference lines on the left, level one's project row and level two's head (3.2: the one action a reference may carry) | — | In place, then the line; refused for a removed machine (below) |
 | W7 | Register, remove a machine | Machines (middle) | remove: once | In place |
 | W8 | New intent: title, goal, size, the teamlead's harness and model | Left, level two, "＋" on the intent list's head | — | In place |
-| W9 | Edit title, goal, delegation note (`brief`), size, who decides its findings; a field is sent only when what would be sent is not what the intent has at that moment | The intent's row "⋯" | — | In place |
+| W9 | Edit title, goal, delegation note (`brief`), size, who decides its findings; a field is sent only when it was changed in the dialog and what would be sent is not what the intent has at that moment | The intent's row "⋯" | — | In place |
 | W10 | The teamlead's harness and model | The intent's row "⋯", draft only | — | In place |
 | W11 | Rank | Drag or Alt+↑/↓ on the left | — | In place |
 | W12 | Delegate | The intent's row "⋯", draft only | once | In place |
