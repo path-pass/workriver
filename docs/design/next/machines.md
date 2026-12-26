@@ -552,8 +552,8 @@ configuration file, and that is the join (permissions.md W7; services.md section
 | Where | On the always-on machine: `<the place of the copies>/<repository id>.git`. **The place is one line of the data service's configuration (decided 2026-12-12; 5.8)**; with no such line it is `mirror/` beside the two files, as the attachments are (data.md section 1) **[two-way]** | The id, not the name: nothing a person or an agent wrote is in the path |
 | Who makes it | The data service, whenever it finds it not there and its place is: when it sends a list that names it, when a push to it is reported as failed, **and when a read of the code finds it missing** (5.8); making what exists changes nothing, and after making one it sends the list again (5.2): `git init --bare --template=` (an empty template), and `core.hooksPath=/dev/null` in its configuration | The data service holds it and reads it (C1, S6). **No hook runs there**: without the two, `init` copies the account's template directory and a `core.hooksPath` of the account's own git configuration applies, and a hook of the user's would run at every push. The rest of that account's git configuration still applies: a `receive.denyNonFastForwards` of the user's refuses a rewritten branch, which arrives as the line's `why` |
 | Its other settings | **From the mirror's making, measured (section 11 item 8)**: `core.logAllRefUpdates=always`, `gc.reflogExpire=never`, `gc.reflogExpireUnreachable=never`. A commit that was once a line's `head` or `base` then stays reachable from the ref's log after the branch was rewritten (5.5), through git's own repack and `gc`, `gc --prune=now` and `gc --aggressive` too, and is packed like any other: 1,000 rewrites of one ref left one pack. **What still deletes it**: an explicit expiry of the ref's log (`git reflog expire --expire=now`, then a prune). Nothing of workriver runs one, and a push cannot: it runs `receive-pack` and nothing else. Who can: the account on the always-on machine by hand, and any joined machine through its ssh login (section 9, U9). **A copy of a mirror is a copy of its directory**: a clone or a fetch by refs does not carry the commits of before. Whether git's check of each object's form (`receive.fsckObjects`) is on is item 9; until measured it is off: the hash of every object and its connectivity are checked without it, and it refuses real repositories that hold old commits of a wrong form | |
-| Its refs | `refs/workriver/lines/<line id>/head`: the line's branch. `refs/workriver/lines/<line id>/base`: where the branch meets its base, as the machine resolved it (5.3) | A line's id is the data service's. **A branch's name is an agent's text and is never a ref's name here** |
-| Who reads it | The data service, for R17: `views/diff.rs`, with the mirror for the place and the two refs for the branch and the base. Its merge base of the two is then the `base` ref itself | "One reading is one snapshot" stays: the first page resolves the two refs |
+| Its refs | `refs/workriver/lines/<line id>`, one a line, at a commit that names both ends: the line's branch and where the branch meets its base, as the machine resolved it (5.3) | A line's id is the data service's. **A branch's name is an agent's text and is never a ref's name here** |
+| Who reads it | The data service, for R17: `views/diff.rs`, with the mirror for the place and the two commits of the line's ref for the branch and the base | "One reading is one snapshot" stays: the first page reads the one ref |
 | Who writes it | The machine services, by `git push`, each its own lines' refs. **Nothing holds "its own"**: a machine can move any ref of any mirror (section 9) | Git locks a ref while it moves |
 | On one computer | **The same (decided 2026-12-12, Q2: yes, always through the copy, on one computer too)**: the machine service pushes to the mirror by its path. "Nothing is special to local" (services.md section 3). Its costs: each repository's history a second time on that disk, and a commit made by hand there reaches the page within five minutes, not at once (5.2) | The other way is two code paths for the page's read, and the common one tested less |
 
@@ -567,25 +567,70 @@ project: that is the teamlead's (data.md 6.1).
 **The machine service, of the machine the line's intent is on.** It can touch the
 checkout (S2); what it pushes it reads from git and decides nothing about.
 
-**What to keep mirrored is given to it as a list** (S4): the open lines of its machine
-that have a repository, each `{line, project, repository name or local path, branch,
-base, the mirror's path}`. The data service sends the list on the WebSocket at every
-opening and after every commit that changes it. It is read from the rows each time, and
-kept nowhere; the machine holds it in memory. It differs from an order in one thing: what
-it asks can be done again without harm (pushing a commit the mirror has changes nothing),
-so it needs no row of the machine's record and no "once per id".
+**What to keep mirrored is given to it as a list** (S4): the lines of its machine that have
+a repository and a branch and are open, or ended less than 24 hours ago with no look that
+succeeded since. Each has its repository (project and name, or the local path), its branch and
+base, the mirror's path and format (none: there is no mirror yet, or its place is away), and what the mirror holds for
+it. **For a line that ended it says which end that is**, in a word that is only compared: a line can
+be opened again and end on another commit before the next list, and what arrived of the first end
+says nothing of the second. The data service sends the list on the WebSocket (`Lines`) at every opening, after every
+commit that changes it and when a mirror is made, **to a machine whose M1 says that it takes it
+(`lines`)**; another stays connected without one. It is read from the rows each time; the
+machine holds it in memory. A repository whose mirror is there and cannot be read is left out,
+and tried again after five minutes. A repository that was removed is not in the list, nor a line
+that ended before its repository's source was changed (`left_behind`, data.md 6.1); what was copied
+of them stays readable.
+
+**A list is sent whole and has at most 8 MiB**, its number and brackets counted, some 20,000 lines, far past a year's use: it
+shares the link with orders and messages. A repository whose lines do not fit is left out of it,
+never in silence: the reason is recorded for each of its lines, and the page shows it as any other
+that stops a copy, "newer code has not arrived: " and the reason (5.6), over the code that arrived
+before. It is tried again after five minutes. The other repositories are copied, and the link goes
+on.
+
+**The lists are made at most once a second**, whatever asks for them, and one list at most waits
+to be written to a link: the next is the newest. **The mirrors of the ended lines whose last look
+succeeded are looked for by the data service** at the first pass of a link and every five minutes
+after, within those lines' 24 hours: no machine has such a line in its list, so none would say
+that the mirror is gone. When one is gone (not when its place is away) a list is sent with those
+lines again. A line whose list had no mirror for it is not looked for: its branch was never made,
+and nothing was copied.
+
+**What the machine answers** (`Code`, with the number of the newest list its look is good for) is taken only
+from the link that is bound, of a machine that is not removed and takes the list, **with the
+number of the list it has now**, for a line or a repository of it: an answer to an older list
+changes nothing, and the look by the new one answers again. A number is a list's only once the
+list is queued to the link. The answers are held in memory and dropped with the link. `arrived`:
+the look succeeded; it names the end the list gave the line, and one that names another changes
+nothing. A success is no longer shown once the line has another end. `failed`: with a typed reason, git's own words in it cleaned again here to
+one line of 200 characters with no path and no hidden or direction-changing character; a version
+is digits and dots, and the one required is the data service's own. `stale`: the mirror does not
+hold what the list said, and the list is sent again. **Of this one alone an earlier list's
+number counts too**: the present list can have been read before the push landed. It has the list
+made again and writes nothing else. A list being made when a `stale` comes is thrown away, and
+until the next is queued no `arrived` is taken for that line: a branch that went back to the old
+commit would look copied. One with the present number also undoes the line's `arrived`.
+`no_mirror`, with the repository's format: a mirror is made if there is none, one at a time, and
+the list is sent again to each machine that has the repository in its list; one of another
+format is reported and never replaced. **Whether the machine may ask for it is decided after the
+mirror was looked for**: the same link is bound, the machine is not removed, and a line of that
+list is still to be copied. A mirror made anew forgets which ended lines were done. When it
+cannot be made (its place is away), the reason is recorded and no list is sent: the next look
+asks again. It differs from an order in one thing: what it asks can be done again without harm
+(pushing a commit the mirror has changes nothing), so it needs no row of the machine's record
+and no "once per id".
 
 **A look** is one `git for-each-ref` in a repository's place, which gives every listed
-branch's commit at once, and the resolving of each line's base (5.3). A line whose two
-commits are not what the machine last pushed **since the list last arrived** is pushed.
-The list's arrival forgets what was pushed, so every listed line is pushed once after
-it; a push of what the mirror has changes nothing. **The data service sends the list
-again after it makes a mirror** (5.1, 5.8), so a mirror made anew, or a place that came
-back as another disk, is filled for lines with no new commit too. With the link up and
-no new commit, nothing is pushed and so nothing fails: **what then finds a mirror that
-went away is the read of the code**, which makes it and has the list sent again; that
-read itself answers "no code has arrived yet", and the next one has the code. Nothing of it is
-stored, and the mirror is not asked what it has.
+branch's commit at once, and the resolving of each line's base (5.3). A line whose pair (its
+two commits, and the branch and base they were found by) is not what the mirror holds for it is
+pushed, and only such a line. What the mirror holds is what the newest list said, then what each
+push of the machine's own put there; nothing of it is stored. **The data service sends the list
+again after it makes a mirror** (5.1, 5.8), and that list says of every line that the mirror holds
+nothing: so a mirror made anew, or a place that came back as another disk, is filled for lines
+with no new commit too. With the link up and no new commit, nothing is pushed and so nothing
+fails: **what then finds a mirror that went away is the read of the code**, which makes it and has
+the list sent again; that read itself answers "no code has arrived yet", and the next one has the
+code.
 
 **When a look is made.** Decision 87: an event wherever one can come, and a deadline
 only where none ever can. Both hold here.
@@ -621,16 +666,75 @@ Turned down:
   time in the page's words (5.6).
 - A cut-off machine looks at nothing (it could push nothing); the opening's list brings
   the look that catches up.
+- **A line whose push failed is not pushed again before a pause**: 5 seconds, doubled at each
+  failure in a row up to five minutes, whatever the line's commits are then; a success ends it, a
+  list or a new link does not. Without it a mirror that refuses at once would go round for ever:
+  `stale`, a list, a look, a push. The machine looks again by itself when a pause is over.
+- **A failure that is not one line's own** (the mirror away or not answering, git ended by its
+  limit) pauses the repository in the same way: the look goes on to no other push, its slot is
+  free for another repository, and after the pause the line that has waited longest is tried first.
+  A failure only one line meets does not make the others' pause longer. The line's own are: its
+  ref locked or refused by git, a broken ref, objects a partial clone lacks.
+- **After `stale`, a push whose end git did not say, or a mirror that is gone**, nothing is pushed
+  for the line until the next list. So also when a list came while its push ran: what that list
+  says was read before the push or after it, and no one can tell. The line is `stale`, and the next
+  list says what is there. A push's end says nothing of another mirror than the one it went to.
+- **A look is good for as long as the newest list of its link says the same** of the repository
+  (its place, its mirror, the mirror's format) and of the line (its branch and base, which end it
+  has). An answer has the number of the list by which it was compared with what the mirror holds,
+  the newest at that moment. A list asks for a look of every repository all the
+  same, so that each line is answered for it; a repository that waits keeps its turn whatever
+  lists come.
+- **An ended line is over once a look after its end arrived**, in the machine too: its branch's
+  name may go on to other work, so it is looked at no more. A later list of the same link that
+  still has the line (after a `stale`, or with the mirror made anew) is answered by what that look
+  found, compared with what the list says is held and pushed if they differ. **That holds for one
+  end on one link**: when the list names another end, or over a new link, its branch is looked at
+  again.
+- **A link that was cut, or a machine that was removed, begins no push.** One that runs may end
+  (5.4). The pauses stay.
+- **What a list may name.** A list that is not as the data service writes one (its size, a number
+  that is not a later one of its link, an id that is not one or is there twice) changes nothing,
+  and the one before stays. The mirrors are pushed to only in the directory this machine's own
+  `workriver.json` gives, read again at every link: the list's path must be in it, and the path git
+  gets is made here of that directory and the repository's id. While the file cannot be read
+  nothing is copied on that link, and the reason is told for each line. A clone of workriver's own (`repos/`) is used
+  only while its directories and its `.git` are directories and no links. **That a local path is one
+  the user registered is checked by the data service alone**: the machine keeps no list of them.
 
 ### 5.3 The push
 
 ```text
 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
 GIT_ALTERNATE_OBJECT_DIRECTORIES=<the place's object directory> \
-git --git-dir=<a git directory of workriver's own> push --no-verify --force --atomic <mirror> \
-    <head commit>:refs/workriver/lines/<line id>/head \
-    <base commit>:refs/workriver/lines/<line id>/base
+git --git-dir=<data>/pushes/<repository id>.git push --porcelain --no-verify \
+    --force-with-lease=refs/workriver/lines/<line id>:<what the mirror holds, or nothing> \
+    --receive-pack=<git's, reading no account's configuration> -- <mirror> \
+    <pair commit>:refs/workriver/lines/<line id>
 ```
+
+- **One ref a line, at a commit that names both ends** (a pair): the head and where it meets its
+  base, as its parents and in its text with the branch and base. A reader gets the two from one
+  lookup. **The lease, and no `--force`**: a push made from an older state is refused and is
+  `stale`; it never undoes the newer.
+- **`<data>/pushes/` is this service's alone**: private to the account and no link. A directory in
+  it is kept between pushes. One that is not as a push needs it (its settings, its format, the cut
+  of a shallow clone that has moved) is left as it is, and the next name is used:
+  `<repository id>.git`, `.git.1`, `.git.2`.
+  The repository that is copied is never the one it is pushed from, whatever its name.
+- **workriver takes nothing away**, not here and not among the mirrors. A directory is made under a
+  name nothing has, `.unfinished-<its name>.<a number>`, and renamed when it is whole. **A crash, or
+  a making that fails, leaves it there**, beside where it was to be: in the mirrors' directory (one
+  at a time is made) or in `<data>/pushes/` (two at a time). **At most three of one name are left**:
+  one crash stops nothing, and with three there a try makes no fourth and fails, with a reason that
+  names them, the pauses of any failure, and their directory in the service's log (a reason never shows a
+  path). **What a person does then**: put right why they could not be finished (a full disk, a git
+  that is too old), and remove the `.unfinished-` directories there; the next try goes on by itself.
+  One can be only partly made; it has some kilobytes, or some megabytes for a shallow clone with very
+  many cuts. workriver itself removes none.
+- **Each git of a look has 30 s. A push has five minutes, and an hour while the mirror holds
+  nothing of the repository** **[two-way]**: a line's new commits took 0.1 to 0.3 s and a first copy
+  of 22 MB 2.4 s, so an hour is some 30 GB; a push that is ended begins again from nothing.
 
 - **The base rule: the place is never the git directory of a git that touches content or
   pushes.** A repository's config, attributes and hooks are written by agents, and git
@@ -660,22 +764,21 @@ git --git-dir=<a git directory of workriver's own> push --no-verify --force --at
   a line with no base. A bare mirror has no upstream and no `HEAD` to ask, so this step
   cannot be made there; pushing the line's local base as it stands would count the
   commits a stale local base lacks as the line's again, which A5a fixed.
-- **A branch that does not exist yet** (a line is recorded before its branch is made) is
-  not a failed push: nothing is pushed and nothing is reported, and the page says "no
-  code has arrived yet" (5.6).
+- **A branch that does not exist** (a line is recorded before its branch is made, or it is gone)
+  is not a failed push: nothing is pushed, the look succeeded and is answered `arrived`, which
+  also ends an ended line; the page says "no code has arrived yet" (5.6).
 - A branch or a base is an agent's text: it is never given to a shell, never placed where
   git reads an option, and never becomes a name over there.
-- `<mirror>` is the path the list gave; from another machine it is that path at the
-  always-on machine's ssh address (`ssh://…`), which the machine has from its own
-  configuration.
+- `<mirror>` is the path the list gave. **Only a path of this computer is built** (git's file
+  transport and no other); from another machine it will be that path at the always-on machine's
+  ssh address (`ssh://…`), which the machine has from its own configuration (5.4).
 - `--no-verify`, no remote, no upstream: as decided. The working repository gains nothing
   and loses nothing.
-- **What comes of it is an observation** (S3), sent up the WebSocket and written nowhere:
-  `{line, head, base}` when the mirror has both, or `{line, why}` with git's last line
-  when it could not be done. `why` is another machine's text: cut to a fixed length and
-  shown as text. **An observation of a line that is not in the list given to that machine
-  changes nothing.** Of `{line, head, base}` the two commits are never read: it says
-  only that the mirror moved (C1), and the read takes the refs. The data service keeps
+- **What comes of it is an observation** (S3), sent up the WebSocket and written nowhere: the
+  answers of 5.2. Git's own words in a reason are another machine's text: cut to a fixed length
+  and shown as text. **An observation of a line that is not in the list given to that machine
+  changes nothing.** `arrived` names no commit: it says only that the mirror moved (C1), and the
+  read takes the ref. The data service keeps
   the latest per line in memory, for the bound
   connection, and tells the page that code changed (a notice of the kind `code`). After a
   restart of either service the opening's look states it again.
@@ -752,7 +855,7 @@ and for nothing else.**
 
 | | |
 |---|---|
-| Who reads the line | **The data service**, which owns the copies: at its start, with the rest of its configuration. No machine service has such a line: each learns a mirror's path from the list (5.2), as before, and a changed line reaches them with the list of the next start |
+| Who reads the line | **The data service**, which owns the copies: at its start, with the rest of its configuration. No machine service has such a line: each learns a mirror's path from the list (5.2), as before, and a changed line reaches them with the list of the next start. It is `"mirrors"` in `workriver.json`, an absolute path. Without it the place is `mirror/` in the data directory. The data service makes it when it is first used and checks it before each use: a link, another account's directory, or one that others may enter is not used, nothing in it is listed, read or made, and the service goes on. A place the line names is the user's own: it may be a link, and it is not checked |
 | What the data service makes | Only `<repository id>.git` inside the place, never the place or a directory above it. A disk that is not attached is then a directory that is not there, and nothing is written where the disk would be. **A stated limit**: a place that is a mount point itself still exists, empty, when its disk is away on Linux, and mirrors would be made on the disk under it. The line names a folder on the disk, not the disk; said where the line is documented |
 | The data service's start | **Does not look at the place.** A place that is not there stops nothing and is no error of the start |
 | A push to a place that is not there | Git's own failure, by the path or over ssh alike (the repository is not found): the line's `{line, why}` with git's last line (5.3). Nothing of workriver's answers in git's stead |
@@ -1463,7 +1566,9 @@ and above; no line was counted, and L1's is the least sure.
 The plan the user accepted as a whole on 2026-12-16 («先这样») allowed
 only planning in parallel for L2 and L3. Implementation of L3 followed L2. L5 and L6 may be built together. L1 is the one
 that cannot be divided further than its plan finds: the trait and its callers change
-together. **From L1 to L5 the diff is read as built**, at the place on the data
+together. **Within L5 nothing switches the copies on**: they are made from the merge of the list, the
+look and the push, by every machine that says it takes the list, before the page reads any of them.
+**From L1 to L5 the diff is read as built**, at the place on the data
 service's own computer (section 10): a line of another machine has no code on the page
 until L5.
 

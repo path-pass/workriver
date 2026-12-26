@@ -55,6 +55,7 @@ impl Machine {
     pub(crate) fn was_removed(&self) {
         let mut q = self.commands.lock().unwrap();
         q.waiting = None;
+        self.code.cut();
         if !self.removed.send_replace(true) { tracing::warn!("this machine was removed: it takes no new work"); }
     }
 
@@ -71,6 +72,7 @@ impl Machine {
     pub(super) fn cut(&self) {
         let mut q = self.commands.lock().unwrap();
         self.link.send_replace(None);
+        self.code.cut();
         q.waiting = None;
     }
 

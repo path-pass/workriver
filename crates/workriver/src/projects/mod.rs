@@ -297,13 +297,15 @@ fn closable<B: ProjectsStore>(view: &B::View<'_>, r: &Repository, open_line: &im
 }
 
 /// W3 `project repo edit`: the user changes a repository's source (its name is not
-/// changed); no line in it is open.
+/// changed); no line in it is open. `leave`: `work`'s, for the lines in it, when the source is
+/// another one.
 pub fn edit_repository<B: ProjectsStore>(
     b: &B,
     caller: &Caller<'_, B>,
     id: &RepositoryId,
     source: &Source,
     open_line: impl Fn(&B::View<'_>, &RepositoryId) -> Result<bool, Fault>,
+    leave: impl Fn(&mut B::Unit<'_>, &RepositoryId) -> Result<(), Fault>,
 ) -> Result<(), Error> {
     b.write(|unit| {
         let p = &caller.principal(B::view(unit))?;
@@ -312,7 +314,10 @@ pub fn edit_repository<B: ProjectsStore>(
         authorize(p, Action::ProjectRepository, &Target::project(&r.project))?;
         closable::<B>(view, &r, &open_line)?;
         check_source(b, view, source)?;
-        r.source = source.clone();
+        if r.source != *source {
+            r.source = source.clone();
+            leave(unit, id)?;
+        }
         b.update_repository(O, unit, &r)?;
         Ok(())
     })

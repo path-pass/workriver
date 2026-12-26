@@ -1,5 +1,6 @@
 //! The data service's listener (machines.md 3.1).
 pub(crate) mod command;
+mod lines;
 use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File};
 use std::io::ErrorKind;
@@ -192,6 +193,7 @@ struct Bound {
     sidecars: HashMap<u64, Sidecar>,
     selections: HashMap<String,String>,
     reads: HashMap<String, std::sync::mpsc::Sender<Result<Answer, String>>>,
+    given: lines::Given,
     down: mpsc::Sender<(Down, Option<OwnedSemaphorePermit>)>,
     // Replacing the binding drops the sender and wakes the old connection.
     end: Option<oneshot::Sender<()>>,
@@ -229,6 +231,7 @@ pub struct Server {
     next: AtomicU64,
     #[cfg(feature = "stand-in")]
     pub gates: Gates,
+    lines: lines::Lines,
     bound: Mutex<HashMap<MachineId, Bound>>,
     refused: Mutex<HashMap<MachineId, Refusal>>,
     command_refused: Mutex<HashMap<MachineId, Refusal>>,
@@ -242,7 +245,7 @@ impl Server {
             next: AtomicU64::new(1),
             #[cfg(feature = "stand-in")]
             gates: Gates::default(),
-            bound: Mutex::default(), refused: Mutex::default(), command_refused: Mutex::default() }
+            lines: Default::default(), bound: Mutex::default(), refused: Mutex::default(), command_refused: Mutex::default() }
     }
 
     pub(crate) fn connect(&self, parts: Parts, handle: Handle) {
@@ -373,7 +376,7 @@ impl Server {
         // Each sidecar has its own buffer and room for an ordered end.
         let capacity = crate::agents::sidecars::Bounds::default().buffer + 1;
         let (down, frames) = mpsc::channel(crate::http::MOST_CONNECTIONS * capacity);
-        let new = Bound { check: None, opening: opening.clone(), sidecars: HashMap::new(), selections: HashMap::new(), reads: HashMap::new(), down, end: Some(end) };
+        let new = Bound { given: Default::default(), check: None, opening: opening.clone(), sidecars: HashMap::new(), selections: HashMap::new(), reads: HashMap::new(), down, end: Some(end) };
         {
             let mut bound = self.bound.lock().unwrap();
             if let Some(old) = bound.insert(id.clone(), new) { self.lost(old) }
@@ -381,6 +384,7 @@ impl Server {
         let mut guard = Binding { server: self, id, opening, armed: true };
         // The commit's notice can precede publication of the new binding.
         self.changed();
+        self.wake_lists();
         if let Some((_, queue)) = self.data.get() {
             queue.put(Event::LinkOpened { machine: guard.id.clone() });
             #[cfg(feature = "dev")]
@@ -753,6 +757,7 @@ impl Binding<'_> {
         let (parts, queue) = self.server.data.get().context("unexpected machine frame after opening")?;
         let parts = *parts;
         let event = match up {
+            Ok(Up::Code(answer)) => return self.said(answer).await,
             Err((conn, protocol)) => {
                 let Some(event) = self.judge(conn, move |c, conn| parts.agents.other_protocol(c, conn, protocol)).await? else { return Ok(()) };
                 event
@@ -1038,9 +1043,10 @@ fn x13_rechecks_the_request_and_registration_even_after_m5() {
     let who = super::tests::user(&facts);
     let id = MachineId::parse(&new_id()).unwrap();
     projects::add_machine(facts.b, &who, &id, "desk").unwrap();
-    let opening = Arc::new(Opening { data: None, version: None, machine: id.to_string(), start: new_id(), command_table: new_id(), remaining: vec![], acted: vec![] });
+    let opening = Arc::new(Opening { data: None, version: None, machine: id.to_string(), start: new_id(), command_table: new_id(), remaining: vec![], acted: vec![], lines: false });
     let (down, mut rx) = mpsc::channel(1);
     server.bound.lock().unwrap().insert(id.clone(), Bound {
+        given: Default::default(),
         check: None, opening, sidecars: HashMap::new(), selections: HashMap::new(), reads: HashMap::new(), down, end: Some(oneshot::channel().0),
     });
     for remove in [false, true] {
@@ -1081,11 +1087,12 @@ fn a_frame_or_a_hang_up_that_a_full_channel_does_not_take_ends_the_link() {
     let facts: &'static _ = Box::leak(Box::new(crate::agents::AccessFacts { b: db.as_ref() }));
     let id = MachineId::parse(&new_id()).unwrap();
     for hang_up in [false, true] {
-        let opening = Arc::new(Opening { data: None, version: None, machine: id.to_string(), start: new_id(), command_table: new_id(), remaining: vec![], acted: vec![] });
+        let opening = Arc::new(Opening { data: None, version: None, machine: id.to_string(), start: new_id(), command_table: new_id(), remaining: vec![], acted: vec![], lines: false });
         let ((down, mut rx), (end, mut ended)) = (mpsc::channel(1), oneshot::channel());
         // The sidecar's own share has room.
         let sidecar = Sidecar { conn: Conn(7), caller: super::tests::user(facts), room: Arc::new(Semaphore::new(8)), closing: false };
         server.bound.lock().unwrap().insert(id.clone(), Bound {
+            given: Default::default(),
             check: None, opening, sidecars: HashMap::from([(1, sidecar)]), selections: HashMap::new(), reads: HashMap::new(), down, end: Some(end),
         });
         assert!(server.publish(Conn(7), FromDaemon::Recorded { seq: 1 }));

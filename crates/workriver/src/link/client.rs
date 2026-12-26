@@ -73,6 +73,7 @@ impl Client {
             command_table,
             remaining: remaining.iter().map(|(agent, n)| (agent.to_string(), *n)).collect(),
             acted,
+            lines: true,
         };
         Ok(opening)
     }
@@ -97,6 +98,7 @@ impl Client {
         if let Some(at) = machine.sidecars.gates().connected { at(); }
         let reports = machine.connected();
         link.exchange(reports, Frame::encode, async |down| {
+            let size = down.len();
             match down.decode()? {
                 Down::Order(order) => machine.submit(order).await?,
                 Down::Selected { request, order } => machine.selected(request, order).await?,
@@ -162,6 +164,7 @@ impl Client {
                 }
                 Down::Send { conn, frame } => { machine.sidecars.publish(Conn(conn), frame); }
                 Down::HangUp { conn } => machine.sidecars.hang_up(Conn(conn)),
+                Down::Lines(list) => machine.code.list(list, size),
             }
             Ok(())
         }).await
