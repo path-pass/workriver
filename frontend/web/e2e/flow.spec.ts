@@ -473,7 +473,10 @@ test('an answer and a drop in their seconds, their panels closed, are not sent o
   page.on('request', r => { if (r.method() === 'POST' && /\/(drop|answer)$/.test(r.url())) posts.push(r.url()) })
   await page.setViewportSize({ width: 1440, height: 900 })
   await openFlow(page, d, i.project, i.id, `&task=${g.id}`)
+  // The page's time stands still but for what is run here: less than an answer's three seconds
+  // until the end is seen, however slow the machine is.
   await page.clock.install()
+  await page.clock.pauseAt(Date.now() + 60_000)
   await panel(page, g.id).getByRole('textbox').fill('Saw it')
   await panel(page, g.id).getByRole('button', { name: 'Submit' }).click()
   await node(page, t.id).click()
@@ -483,10 +486,14 @@ test('an answer and a drop in their seconds, their panels closed, are not sent o
   await panel(page, t.id).locator('[data-close]').click()
   await expect(page.locator('[data-task-panel]')).toHaveCount(0)
   abandoned = true
-  const read = page.waitForResponse(r => r.url().endsWith(`/api/intents/${i.id}`))
   expect((await d.api.post(`/api/intents/${i.id}/edit`, { goal: `A goal changed, ${Math.random()}.` })).status).toBe(200)
-  await read
-  await expect(page.locator('[data-goal]')).toContainText('A goal changed')
+  // A view reads at most every 200 ms of its time: one such step after the notice is enough.
+  let run = 0
+  await expect.poll(async () => {
+    if (run < 2500) await page.clock.runFor(250)
+    run += 250
+    return page.locator('[data-goal]').textContent()
+  }, { intervals: [250, 1000] }).toContain('A goal changed')
   await page.clock.runFor(10_000)
   await node(page, g.id).click()
   await expect(panel(page, g.id).locator('[data-late="intent"]')).toBeVisible()
