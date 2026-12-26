@@ -297,7 +297,7 @@ test('the product path', async ({ page, beside, c }) => {
     await expect(async () => expect([GATE.notStarted, GATE.waiting]).toContainEqual(await drawn(task('i1#2')))).toPass()
     await expect.poll(() => lineOf(middle.getByLabel('i1#2 comes after i1#1'))).toMatch(/^--(line-2|water)$/)
     await expect(middle.locator('[data-line]')).toContainText(/feat\/second-line\s*notes\s*open/)
-    await expect(message('implement: Add the second line')).toContainText(/i1#1.*assigned to w-impl/)
+    await expect(message('Implement: Add the second line')).toContainText(/i1#1.*assigned to w-impl/)
   })
 
   await step(12, 'the worker delivers', TURN, async () => {
@@ -316,7 +316,7 @@ test('the product path', async ({ page, beside, c }) => {
     await expect.poll(() => drawn(task('i1#2'))).toEqual(GATE.waiting)
     await openNeeds()
     await expect(right.locator('[data-group="blocking"]')).toContainText(/Blocking\s*1/)
-    await expect(right.getByRole('listitem')).toContainText(/i1#2\s*Read notes\.txt/)
+    await expect(right.getByRole('listitem')).toContainText(/i1#2\s*Manual test\s*Read notes\.txt/)
     await left.getByRole('button', { name: 'All projects' }).click()
     await expect(number(project)).toHaveText('1')
     await project.click()

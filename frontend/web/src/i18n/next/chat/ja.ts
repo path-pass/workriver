@@ -16,7 +16,6 @@ const ja: OneForm<typeof en> = {
   back: '← {{name}} チャンネル',
   backProject: '← プロジェクトのチャンネル',
   head: {
-    kinds: { implement: '実装', design: '設計', tests: 'テスト', review: 'レビュー', gate: '手動ステップ', research: '調査' },
     states: { todo: '未着手', doing: '作業中', delivered: '納品済み', dropped: '取りやめ', waiting: 'あなた待ち', answered: '回答済み' },
   },
   unshown: 'このメッセージは表示できません（{{id}}）',

@@ -36,7 +36,7 @@ function traceOf(t: TaskDetail, agents: Around['agents']): Trace | undefined {
 const ofRow = (t: TaskRow, a: Around): Task => ({
   id: t.id,
   kind: t.kind === 'research' || t.kind === 'design' ? 'implement' : t.kind === 'tests' ? 'review' : t.kind,
-  research: t.kind === 'research' || undefined,
+  its: { kind: t.kind, subkind: t.subkind },
   state: STATE[t.state],
   name: taskName(a.intentNo, t),
   title: t.title,
@@ -59,6 +59,7 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
     ...ofRow(t, a),
     branch: line && lineName(line),
     trace: traceOf(t, a.agents),
+    times: { you: t.made_by === 'user', by: t.made_by === undefined ? undefined : agentName(t.made_by, a), made: t.made_at, started: t.started_at, delivered: t.delivered_at },
     input: {
       text: t.text,
       causes: c ? [{ review: c.task, findings: [c.id] }] : [],
@@ -79,7 +80,7 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
   if (c) {
     let review = others.find(x => x.id === c.task)
     // Before the intent's tasks are read, the review is known by its id alone.
-    if (!review) others.push((review = { ...n, id: c.task, kind: 'review', title: '', input: { text: '', causes: [], notes: [] } }))
+    if (!review) others.push((review = { ...n, id: c.task, kind: 'review', its: { kind: 'review' }, title: '', input: { text: '', causes: [], notes: [] } }))
     review.output = { evidence: [], findings: [findingOf(c)] }
   }
   const lead = [...(a.agents?.values() ?? [])].find(x => x.role === 'teamlead' && x.intent === t.intent && x.state !== 'closed')

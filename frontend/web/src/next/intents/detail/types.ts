@@ -1,5 +1,6 @@
 // The work of an intent as a task's panel draws it, whatever the service's rows call things: shapes.ts makes it.
 import type { Attachment, GateResult, ReceiptCode, Said } from '../../api/wire'
+import type { Kinded } from '../kinds'
 
 /**
  * implement  work an agent does
@@ -81,6 +82,8 @@ export interface Unit {
 export interface Task {
   id: string;
   kind: TaskKind;
+  /** The record's own kind: its words and its icon (kinds.ts). */
+  its: Kinded;
   state: TaskState;
   /** The name the page draws for its id, `i14#5`. */
   name: string;
@@ -90,8 +93,8 @@ export interface Task {
   branch?: string;
   /** The tasks it comes after. */
   after: string[];
-  /** A research task: implement work whose output is its note. */
-  research?: boolean;
+  /** Who made it and when; when it was started and first delivered. */
+  times?: { by?: string; you: boolean; made: string; started?: string; delivered?: string };
   /** Done without seeing other work (notes, evidence, other findings): an independent view. */
   blind?: boolean;
   /** Its agent: the harness and the model it said. */

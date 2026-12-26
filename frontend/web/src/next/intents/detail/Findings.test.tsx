@@ -16,10 +16,10 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 const finding = (o: Partial<Finding> = {}): Finding => ({ id: 'f1', name: 'P2-1', severity: 'P2', problem: 'Expired tokens still work', state: 'open', leadsTo: [], ...o })
 const task = (id: string, o: Partial<Task> = {}): Task => ({
-  id, kind: 'implement', state: 'done', name: `i14#${id}`, title: `task ${id}`, agent: null, after: [],
+  id, kind: 'implement', its: { kind: 'implement' }, state: 'done', name: `i14#${id}`, title: `task ${id}`, agent: null, after: [],
   input: { text: '', causes: [], notes: [] }, output: { evidence: [] }, ...o,
 })
-const review = (...findings: Finding[]) => task('2', { kind: 'review', title: 'Review tokens', output: { findings, evidence: [] } })
+const review = (...findings: Finding[]) => task('2', { kind: 'review', its: { kind: 'review', subkind: 'code-review' }, title: 'Review tokens', output: { findings, evidence: [] } })
 
 let root: Root
 let host: HTMLDivElement

@@ -20,6 +20,7 @@ import { useLive } from '../api/useLive'
 import type { Address } from '../app/address'
 import { useWidth } from '../app/Columns'
 import { FailedRead, Placeholder } from '../app/frames'
+import { Icon, Mark } from '@/ui/Icon'
 import { Button } from '@/ui/primitives/button'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { perfMark } from '../app/perf'
@@ -28,6 +29,7 @@ import { branchTail, H, shapeOf, taskName, W, type Positions } from './graph'
 import { LAYOUT_BOUND_MS, LayoutTimedOut, useLaidOut, type LayoutState } from './laid'
 import { useEscape } from '../lib/escape'
 import { Handoff } from './Handoff'
+import { kindIcon, kindName } from './kinds'
 import { LineKey } from './LineKey'
 import { drawingOf, type EdgeCache, type FlowNode, type NodeCache } from './nodes'
 import { TaskPanel } from './detail/Panel'
@@ -284,7 +286,7 @@ function Center({ id, pos }: { id: string | null; pos: { x: number; y: number } 
 }
 
 /**
- * A task's node: its name in mono, its title (two lines at most), its line's branch, cut from
+ * A task's node: its name in mono, its kind's icon and word, its title (two lines at most), its line's branch, cut from
  * the left; the agent's mark, or "blind". Its shape says its kind, its colour its state.
  */
 function TaskNode({ data }: NodeProps<FlowNode>) {
@@ -305,6 +307,8 @@ function TaskNode({ data }: NodeProps<FlowNode>) {
       >
         <span className="nt">
           <span className="nm">{data.name}</span>
+          <Icon name={kindIcon(data, data.look)} className="size-3" />
+          <span className="kd">{kindName(t, data)}</span>
           {data.blind && <span className="bl">{t('graph.blind')}</span>}
           {data.agent && <Who name={data.agent.name} live={data.agent.working} />}
         </span>
@@ -312,6 +316,8 @@ function TaskNode({ data }: NodeProps<FlowNode>) {
           {visible(data.title)}
         </span>
         {data.branch && <span className="br">{visible(branchTail(data.branch))}</span>}
+        {/* Work handed in with no check run: information, not a call to act. */}
+        {data.untested && <span className="untested"><Mark name="untested" label={t('evidence.none')} /></span>}
       </button>
       <Handle type="source" position={Position.Bottom} isConnectable={false} />
     </>

@@ -16,7 +16,6 @@ const zhCN: OneForm<typeof en> = {
   back: '← {{name}} 频道',
   backProject: '← 项目频道',
   head: {
-    kinds: { implement: '实现', design: '设计', tests: '测试', review: '审查', gate: '要你动手', research: '调研' },
     states: { todo: '待做', doing: '进行中', delivered: '已交付', dropped: '已放弃', waiting: '在等你', answered: '已回答' },
   },
   unshown: '这条消息无法显示（{{id}}）',
