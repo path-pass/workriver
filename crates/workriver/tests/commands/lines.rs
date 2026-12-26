@@ -522,7 +522,8 @@ fn a_stale_answer_brings_the_list_again_with_what_the_mirror_holds_now() {
     // The reason of an end git did not report stays beside it.
     say(&mut peer, 1, failed(&line, Reason::TimedOut));
     say(&mut peer, 1, stale(&line));
-    let seen = || { r.lists(&mirrors, later()); mirrors.0.lock().unwrap().reads == 2 };
+    // A pass that the answer came into is thrown away, and says that it comes again.
+    let seen = || r.lists(&mirrors, later()).is_none() && mirrors.0.lock().unwrap().reads > 1;
     r.until("the mirror is read again", seen);
     let again = list(&mut peer);
     assert_eq!((again.number, &again.repositories[0].lines[0].held), (2, &Holds::Pair(pair('c'))));
@@ -1069,8 +1070,62 @@ fn a_stale_answer_after_a_line_was_done_has_it_copied_again() {
     say(&mut peer, 1, arrived(&s.line));
     say(&mut peer, 1, stale(&s.line));
     r.hears(&mut peer, A, &s.other, 1);
+    // What it said before is in doubt: it is not shown as copied until it is compared again.
+    assert_eq!(r.said(A, &s.line), None);
     r.lists(&mirrors, later());
     assert_eq!(lines(&list(&mut peer)), sorted(&[&s.line, &s.other]));
+    assert_eq!(r.said(A, &s.line), None);
+}
+
+#[test]
+fn a_stale_answer_after_the_done_lines_were_taken_out_makes_that_list_obsolete() {
+    let fake = Fake::default();
+    let s = Aba::new(&fake);
+    let r = &s.r;
+    let mut mirrors = Paused { fake, ..Paused::default() };
+    {
+        let mut peer = s.peer.lock().unwrap();
+        say(&mut peer, 1, arrived(&s.line));
+        // This one asks for the pass, so the next asks for none.
+        say(&mut peer, 1, stale(&s.other));
+        r.hears(&mut peer, A, &s.other, 1);
+    }
+    // The mirror of the line that is done is looked for: the line is out of the list by then.
+    mirrors.then = Mutex::new(Some(Box::new(|| {
+        let mut peer = s.peer.lock().unwrap();
+        say(&mut peer, 1, stale(&s.line));
+        r.hears(&mut peer, A, &s.other, 1);
+    })));
+    assert_eq!(r.lists(&mirrors, later()), Some(PACE));
+    r.lists(&mirrors, later());
+    let next = list(&mut s.peer.lock().unwrap());
+    assert_eq!((next.number, lines(&next)), (2, sorted(&[&s.line, &s.other])));
+}
+
+#[test]
+fn a_line_that_ends_again_at_the_same_time_is_another_end() {
+    let r = Rig::new();
+    let (t, w) = (r.w.team("t"), &r.w);
+    let line = w.line(&t, Some(&w.local_here));
+    let at = SystemTime::now() - HOUR;
+    r.close(&t, &line);
+    r.ends_at(&line, at);
+    let mirrors = Fake::with(&w.local_here);
+    let mut peer = r.takes(A);
+    r.lists(&mirrors, later());
+    list(&mut peer);
+    say(&mut peer, 1, arrived(&line));
+    r.until("it is heard", || r.said(A, &line) == Some(Ok(())));
+    r.lists(&mirrors, later());
+    assert!(list(&mut peer).repositories.is_empty());
+    r.moves_to(&w.local_here, "/srv/other");
+    w.work().reopen_line(&t.tl, &line).unwrap();
+    r.close(&t, &line);
+    // The clock was set back meanwhile.
+    r.ends_at(&line, at);
+    r.lists(&mirrors, later());
+    let again = list(&mut peer);
+    assert_eq!((lines(&again), again.repositories[0].path.as_deref()), (sorted(&[&line]), Some("/srv/other")));
 }
 
 #[test]

@@ -11,9 +11,9 @@ use workriver_scan::mirror::{self, Definition, Format, Holds, Reason};
 use workriver_sidecar::dir::{Policy, private};
 use workriver_unit::Fault;
 
-use crate::ids::{LineId, MachineId, ProjectId, RepositoryId};
+use crate::ids::{LineId, MachineId, MessageId, ProjectId, RepositoryId};
 use crate::projects::{self, ProjectsStore, RepositoryState, Source};
-use crate::work::{self, WorkStore};
+use crate::work::{self, LineState, WorkStore};
 
 /// How long a line that ended is still listed when no look has succeeded since: its last
 /// commits can be on a machine that was away (machines.md 5.2).
@@ -148,7 +148,15 @@ pub struct Rows {
 pub struct Row {
     pub line: LineId,
     pub of: Definition,
-    pub ended_at: Option<SystemTime>,
+    pub ended: Option<End>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct End {
+    pub at: SystemTime,
+    /// Which end it is: each close has its own handoff, and a dropped line is not opened again.
+    /// The time does not say it, for a clock can be set back.
+    pub by: (LineState, Option<MessageId>),
 }
 
 /// The lines of `machine` to copy at `now`, by repository. None of a machine that was removed,
@@ -167,7 +175,8 @@ pub fn rows<B: WorkStore + ProjectsStore>(b: &B, view: &<B as workriver_unit::Ba
             };
             all.push(Rows { repository: r.id, project: r.project, name: r.name, path, lines: Vec::new() });
         }
-        let row = Row { line: line.id, of: Definition { branch, base: line.base }, ended_at };
+        let ended = ended_at.map(|at| End { at, by: (line.state, line.handoff) });
+        let row = Row { line: line.id, of: Definition { branch, base: line.base }, ended };
         all.last_mut().expect("just pushed").lines.push(row);
     }
     Ok(all)
@@ -192,7 +201,7 @@ impl Rows {
             id: self.repository.to_string(), project: self.project.to_string(), name: self.name.clone(),
             path: self.path.clone(), mirror: mirrors.path(&self.repository), format,
             lines: self.lines.iter().map(|l| ListedLine {
-                line: l.line.to_string(), of: l.of.clone(), ended: l.ended_at.is_some(),
+                line: l.line.to_string(), of: l.of.clone(), ended: l.ended.is_some(),
                 held: held.remove(l.line.as_str()).unwrap_or(Holds::Nothing),
             }).collect(),
         })

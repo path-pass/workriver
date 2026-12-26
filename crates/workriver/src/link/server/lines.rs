@@ -8,7 +8,7 @@ use workriver_scan::mirror::{Format, Reason};
 use workriver_unit::Fault;
 
 use super::*;
-use crate::code::{self, AGAIN_AFTER, Answer as Told, KEPT_FOR, LIST_MOST, List, Mirrors, Outcome as Said, PACE, Row, Rows};
+use crate::code::{self, AGAIN_AFTER, Answer as Told, End, KEPT_FOR, LIST_MOST, List, Mirrors, Outcome as Said, PACE, Row, Rows};
 use crate::ids::{LineId, RepositoryId};
 use crate::work;
 
@@ -22,13 +22,13 @@ pub(super) struct Lines {
     /// When the last pass was.
     passed: Mutex<Option<SystemTime>>,
     /// The ended lines a look succeeded for after their end, each with that end: a line
-    /// reopened and closed again is not among them.
+    /// opened again and closed has another.
     done: Mutex<HashMap<LineId, Done>>,
 }
 
 struct Done {
     repository: RepositoryId,
-    ended_at: SystemTime,
+    end: End,
     /// Whether there was a mirror by the list it was looked for by: one that never was, for a
     /// line whose branch was never made, is not lost.
     copied: bool,
@@ -155,7 +155,7 @@ impl Server {
             if let Some(rest) = since.and_then(|since| PACE.checked_sub(since)).filter(|rest| !rest.is_zero()) { return Some(rest) }
             *passed = Some(now);
         }
-        self.lines.done.lock().unwrap().retain(|_, done| done.ended_at + KEPT_FOR > now);
+        self.lines.done.lock().unwrap().retain(|_, done| done.end.at + KEPT_FOR > now);
         let takers: Vec<_> = self.bound.lock().unwrap().iter()
             .filter(|(_, b)| b.end.is_some() && b.opening.lines).map(|(id, b)| (id.clone(), b.opening.clone())).collect();
         for (id, opening) in &takers { self.make_missing(id, opening, mirrors, now) }
@@ -176,7 +176,7 @@ impl Server {
         for r in rows.iter_mut() {
             let mut copied = false;
             r.lines.retain(|l| {
-                let Some(done) = done.get(&l.line).filter(|done| Some(done.ended_at) == l.ended_at) else { return true };
+                let Some(done) = done.get(&l.line).filter(|done| l.ended.as_ref().is_some_and(|end| end.by == done.end.by)) else { return true };
                 copied |= done.copied;
                 false
             });
@@ -192,9 +192,11 @@ impl Server {
     }
 
     fn list(&self, id: &MachineId, opening: &Arc<Opening>, mirrors: &dyn Mirrors, now: SystemTime) -> Result<Option<Duration>, Fault> {
-        let Some((waiting, looked, number, left_out_before)) = self.given(id, opening, |b| {
+        // Before anything is read, also which lines are done: a stale answer from here on makes
+        // what is read obsolete.
+        let Some((waiting, looked, refreshes, number, left_out_before)) = self.given(id, opening, |b| {
             let g = &b.given;
-            (g.waiting.clone(), g.looked, g.number + 1, g.left_out.clone())
+            (g.waiting.clone(), g.looked, g.refreshes, g.number + 1, g.left_out.clone())
         }) else { return Ok(None) };
         let Ok(place) = waiting.try_acquire_owned() else { return Ok(Some(PACE)) };
         let mut rows = self.rows(id, now)?;
@@ -215,14 +217,13 @@ impl Server {
             self.without_done(&mut rows);
         }
         let look_again = look.map(|at| left(at + AGAIN_AFTER));
-        let over = rows.iter().flat_map(|r| &r.lines).filter_map(|l| l.ended_at).map(|at| left(at + KEPT_FOR)).min();
-        // Just before the mirrors are read: what is said from here on makes that reading obsolete.
-        let Some((changed, retry, refreshes)) = self.given(id, opening, |b| {
+        let over = rows.iter().flat_map(|r| &r.lines).filter_map(|l| l.ended.as_ref()).map(|end| left(end.at + KEPT_FOR)).min();
+        let Some((changed, retry)) = self.given(id, opening, |b| {
             let g = &mut b.given;
             g.looked = look.or(g.looked);
             // Also when it still has the lines in its list: it is to push them again.
             g.again |= gone;
-            (g.again || g.rows.as_ref() != Some(&rows), g.retry, g.refreshes)
+            (g.again || g.rows.as_ref() != Some(&rows), g.retry)
         }) else { return Ok(None) };
         if !changed && retry.is_none_or(|at| at > now) {
             return Ok(over.into_iter().chain(look_again).chain(retry.map(left)).min());
@@ -265,7 +266,7 @@ impl Server {
         // `before`: the list it replaced, dropped after the lock.
         let (put_off, _before) = self.given(id, opening, |b| {
             let g = &mut b.given;
-            // What was read of the mirrors may be from before the push that answer is about.
+            // What was read may be from before the push that answer is about.
             if g.refreshes != refreshes { return (true, None) }
             if same {
                 g.retry = retry;
@@ -375,9 +376,10 @@ impl Binding<'_> {
                     if g.stale.contains(&row.line) { return }
                     g.said.insert(row.line.clone(), Ok(()));
                     // The list said that it ended, so the look has seen its last commits.
-                    row.ended_at.is_some_and(|ended_at| {
-                        let was = self.server.lines.done.lock().unwrap().insert(row.line, Done { repository, ended_at, copied });
-                        was.is_none_or(|was| was.ended_at != ended_at)
+                    row.ended.is_some_and(|end| {
+                        let by = end.by.clone();
+                        let was = self.server.lines.done.lock().unwrap().insert(row.line, Done { repository, end, copied });
+                        was.is_none_or(|was| was.end.by != by)
                     })
                 }
                 Said::Failed { line, reason } => {
@@ -389,7 +391,11 @@ impl Binding<'_> {
                     // Also one that the present list left out: the next may have it.
                     let Some(line) = g.index.get(&line).map(|sent| sent.row.line.clone()) else { return };
                     g.refreshes += 1;
-                    if list == g.number { self.server.lines.done.lock().unwrap().remove(&line); }
+                    if list == g.number {
+                        // What it said of the line before is in doubt.
+                        self.server.lines.done.lock().unwrap().remove(&line);
+                        if g.said.get(&line) == Some(&Ok(())) { g.said.remove(&line); }
+                    }
                     g.stale.insert(line);
                     !std::mem::replace(&mut g.again, true)
                 }
