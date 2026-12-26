@@ -4,6 +4,9 @@ import type en from './en'
 const ja: OneForm<typeof en> = {
   list: 'メッセージ',
   empty: 'まだメッセージはありません。',
+  folded_other: '{{count}} 件を折りたたみ中',
+  foldedMore_other: '{{count}}+ 件を折りたたみ中',
+  foldedTip: 'エージェント間のメッセージ：ここだけ表示',
   toNewest: '最新へ',
   toNewestHeard: '最新へ：新しいメッセージがあります',
   you: 'あなた',

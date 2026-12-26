@@ -2,6 +2,12 @@
 const en = {
   list: 'Messages',
   empty: 'No messages yet.',
+  // A run of messages between agents, folded; `foldedMore`: it reaches the end of what is read.
+  folded_one: '{{count}} folded',
+  folded_other: '{{count}} folded',
+  foldedMore_one: '{{count}}+ folded',
+  foldedMore_other: '{{count}}+ folded',
+  foldedTip: 'Messages between agents: show these',
   toNewest: 'To the newest',
   toNewestHeard: 'To the newest: new messages came',
   you: 'You',

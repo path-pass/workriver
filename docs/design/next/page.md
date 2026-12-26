@@ -1172,17 +1172,27 @@ conversation stays the one that was open.
   the task was made (chat.md section 1), and only a task's thread has a head: the task's name
   and title in one line, whose facts are in its panel (5.1a), a gate's too. A task the
   caller cannot read, or one of another intent, has a head that says "not here" and nothing
-  of it. Then the root (the task made), and the
+  of it. Then the
   replies: the worker's questions, the delivery card, the findings' cards and the gate's (one line each),
   the approvals' cards. **The delivery note is whole by default** (the user, 2026-12-13,
   «a», and perf.md 3.4), in its task's panel. A long note reads its own message whole (R14)
   when drawn, with the same retry as "show all".
-- **Messages from workriver to agents** are hidden by default (the user, 2026-12-24).
-  The switch in the conversation title remembers one choice in this browser across
-  project and intent channels and their threads. Only the author and recipient decide
-  (8.1). A link reveals the addressed message without changing that choice. The open
-  thread's root and a root with any replies stay visible. Replies follow the same filter.
-  This changes neither "needs you" nor what counts as read.
+- **Messages between agents are folded by default** (the user, 2026-12-26: «agent → agent：一样
+  默认收起来»; workriver's own to agents since 2026-12-24). Only the recipient and the author
+  decide: a message to `agent:<id>`, `manager` or `teamlead` that the user did not write, be
+  it an agent's, a card or workriver's. What the user writes, what is to the user and what has
+  no recipient is always shown. The switch in the conversation title remembers one choice in
+  this browser across project and intent channels and their threads.
+  **A run of folded messages is one quiet line in its place**, "3 folded" ("3+ folded" at an end
+  of what is read while more remains there); a press shows that run, there, and leaves the
+  switch as it is; one that comes later is folded again. It has one height whatever it
+  counts, it is not a message (it is not watched for reading and no address names it), and it
+  belongs to the page of its last message (`chat/fold.ts`).
+  A link shows the addressed message without changing the choice. The open thread's root
+  stays; in a channel a folded root stays only when its thread has a reply that is shown
+  (`replies_shown`, counted by the service by the same rule, chat.md 3.4). The root of a
+  task's own thread is not drawn in it, its head saying the same, unless an address names it.
+  This changes neither "needs you" nor what counts as read nor what is delivered.
 - **Messages** are real rows: each message shown is in the DOM at its real size, with
   no virtual list and no `content-visibility` (the scroller's wrapper sets it on its items;
   it is turned off: with it a jump to an old message ended out of view in Chromium). They are
@@ -1190,8 +1200,8 @@ conversation stays the one that was open.
   you", an address) needs a read anchored at a message (section 14.1). A page is read at an
   end when the zone (below) reaches past it. A page is named by `pos`:
   back before the first `pos` the list has, on after the last ([services.md](services.md)
-  4.3). Filtering changes only which rows are drawn. Pages keep their positions even
-  when entirely hidden. The list reads past such pages until it has rows to fill the
+  4.3). Folding changes only which rows are drawn. Pages keep their positions even
+  when entirely folded. The list reads past such pages until it has rows to fill the
   zone or reaches the end in that direction.
   **A read's answer is for the list shown when it was asked**: once that list is gone
   (read anew, ended by a failure, closed with its view) the answer changes nothing, a
@@ -1231,8 +1241,8 @@ conversation stays the one that was open.
   "show all" and the text it read, a card's whole request shown, a question's answers given. The same parts in "needs you" keep their own.
 - **A notice of chat, deliveries or agents** reads the list as its reader does (catching up,
   or kept as above), and then **the rows it draws again by id**, in batches of up to
-  200 (`GET /api/messages?ids=`). The read includes hidden channel roots on the pages
-  kept, since a first reply reveals its root. A delivery's word, a place in the line
+  200 (`GET /api/messages?ids=`). The read includes folded channel roots on the pages
+  kept, since a first reply that is shown brings its root back. A delivery's word, a place in the line
   and a root's count of replies can change without a new row in the list. A held message is replaced whole by a later reading
   of it, whichever read it came by. A notice that comes while a read is in flight makes that
   read stale: the view reads once more when it returns (the reader's rule, 14.3).
@@ -1482,10 +1492,8 @@ due after the cutover (the user, 2026-12-13, «a»).
 
 ### 8.1 Records that are only shown
 
-The switch in 7.1 applies to messages signed by workriver (`author = system`) to
-`agent:<id>`, `manager` or `teamlead` (the user, 2026-12-24). A record with no recipient,
-a message to the user and a card signed by an agent or the user are always shown.
-The record kind has no part in this choice.
+The fold of 7.1 applies to a card as to any message: by its recipient and its author. The
+record kind has no part in it.
 
 A card is drawn by its record's kind, which names the event the service posted (a task made,
 assigned, delivered, a gate waiting, a gate answered, a finding, a line closed, a team

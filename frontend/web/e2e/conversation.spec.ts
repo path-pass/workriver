@@ -96,7 +96,7 @@ test('a sidecar that does not answer turns the hollow dot and words orange, a pl
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
-test('a restart tells the user and keeps the instructions to the manager behind the conversation switch', async ({ page, d }) => {
+test('a restart tells the user and keeps the instructions to the manager folded in the conversation', async ({ page, d }) => {
   const { id } = await project(d, 'harbor')
   await managersRestarted(d, id)
   const messages = () => newest(d, `project:${id}`)
@@ -112,7 +112,7 @@ test('a restart tells the user and keeps the instructions to the manager behind 
   for (const m of toUser) await expect(message(m)).toBeVisible()
   // once: with the others drawn, it is not among them.
   expect(await message(instructions).count()).toBe(0)
-  const toggle = page.getByRole('switch', { name: 'Show workriver messages to agents' })
+  const toggle = page.getByRole('switch', { name: 'Messages between agents are shown' })
   await expect(toggle).not.toBeChecked()
   await toggle.click()
   await expect(message(instructions)).toBeVisible()
@@ -121,6 +121,15 @@ test('a restart tells the user and keeps the instructions to the manager behind 
   await expect(message(instructions)).toBeVisible()
   await toggle.click()
   await expect(message(instructions)).toHaveCount(0)
+  // Its run is one line in its place; a press shows that run there, and the switch stays.
+  const list = page.locator('[data-conversation-list]')
+  const lines = list.locator('[data-folded]')
+  await expect(lines.first()).toBeVisible()
+  const runs = await lines.count() // once: at rest, how many runs there are.
+  expect(runs).toBeGreaterThan(0)
+  await lines.last().click()
+  await expect(lines).toHaveCount(runs - 1)
+  await expect(toggle).not.toBeChecked()
   await page.goto(`${d.origin}${path}#m-${instructions.id}`)
   await expect(message(instructions)).toHaveAttribute('data-at', '')
   await expect(message(instructions)).toBeInViewport()

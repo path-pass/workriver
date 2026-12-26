@@ -110,7 +110,8 @@ function opening(page: Page, intent: string, no: number) {
       const off = () => {
         const list = document.querySelector<HTMLElement>('[data-conversation-list]')
         const s = list?.querySelector<HTMLElement>('[data-scroller]')
-        const last = s?.querySelector<HTMLElement>(`[data-message="${list!.dataset.last}"]`)
+        // The last row drawn: the newest message, or the line of the run it is folded in.
+        const last = [...(s?.querySelectorAll<HTMLElement>('[data-rows] > [data-row]') ?? [])].at(-1)
         if (!list || list === was || !s || !last) return Infinity
         return Math.max(Math.abs(last.getBoundingClientRect().bottom - s.getBoundingClientRect().bottom), s.scrollHeight - s.clientHeight - s.scrollTop)
       }

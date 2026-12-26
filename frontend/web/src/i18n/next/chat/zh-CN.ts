@@ -4,6 +4,9 @@ import type en from './en'
 const zhCN: OneForm<typeof en> = {
   list: '消息',
   empty: '还没有消息。',
+  folded_other: '已收起 {{count}} 条',
+  foldedMore_other: '已收起 {{count}}+ 条',
+  foldedTip: 'agent 之间的消息：显示这几条',
   toNewest: '回到最新',
   toNewestHeard: '回到最新：有新消息',
   you: '你',

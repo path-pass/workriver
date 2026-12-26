@@ -19,10 +19,10 @@ import { FailedRead, isNotHere, NotHere, Placeholder } from '../app/frames'
 import { perfMark } from '../app/perf'
 import { unnamed } from '../app/route'
 import type { Agents } from './agents'
-import type { Message } from '../api/wire'
+import { betweenAgents, fold, isFold, type Drawn, type Fold } from './fold'
 import type { Held } from './list'
 import { ListedRow, PendingContext, SeenContext } from './Message'
-import { OpenedContext, type Opened } from './opened'
+import { OpenedContext, useOpenedIn, type Opened } from './opened'
 import { Seen } from './seen'
 import { pendingId, sentSince, usePending, type Outbox } from './outbox'
 import { RefsContext, type Lookup } from './refs'
@@ -30,12 +30,12 @@ import { Reads } from './reads'
 import { pageOf, windowOf, type Zone } from './window'
 import { useChatText } from './text'
 
-/** One choice for channels and threads. A link reveals just its target, without changing this choice. */
-export const ShowAgentNotices = createContext(false)
-
-function toAgent(m: Message) {
-  return m.author.kind === 'system' && (m.recipient === 'manager' || m.recipient === 'teamlead' || m.recipient?.startsWith('agent:'))
-}
+/**
+ * Whether the messages between agents are shown: one choice for channels and threads. A link
+ * shows just its target, and a press on a run just that run, without changing this choice.
+ */
+export const ShowBetweenAgents = createContext(false)
+const NONE: ReadonlySet<string> = new Set()
 
 /** The conversation shown: a project's channel or an intent's, or a thread of it (`root`). */
 export interface ChannelOf {
@@ -111,18 +111,18 @@ export function Channel({ of, at, head, agents, outbox, opened }: { of: ChannelO
   // The rows drawn: the list read, and below it, once it reaches the newest, what the user sent
   // that it does not show written yet. Those are the drawing's alone: the pages, read on and
   // kept, are the list read.
-  const notices = useContext(ShowAgentNotices)
+  const all = useContext(ShowBetweenAgents)
+  const [unfolded, unfold] = useOpenedIn(opened, '', 'unfolded', NONE)
+  const headed = head !== undefined
   const drawn = useMemo(() => {
     if (!read) return
-    const visible = (m: Message) => !toAgent(m) || m.id === at || m.id === of.root || (m.replies ?? 0) > 0
-    const pages = read.pages.map(p => notices ? p.items : p.items.filter(visible))
-    const items = pages.flat()
+    const { rows, sizes } = fold(read.pages, read.end, { all, opened: unfolded, at, root: of.root, headed })
     if (read.end && pending.length > 0) {
       const drafts = new Set(read.items.map(m => m.draft))
-      for (const p of pending) if (!drafts.has(p.draft)) items.push(p.message)
+      for (const p of pending) if (!drafts.has(p.draft)) rows.push(p.message)
     }
-    return { items, sizes: pages.map(p => p.length) }
-  }, [read, pending, notices, at, of.root])
+    return { rows, sizes }
+  }, [read, pending, all, unfolded, at, of.root, headed])
   const byDraft = useMemo(() => ({ outbox, get: (draft: string) => pending.find(p => p.draft === draft) }), [outbox, pending])
   const lookup = useMemo<Lookup>(() => ({ project: of.project, names: read?.names, agents: agents.byId }), [of.project, read?.names, agents.byId])
   if (read === undefined || drawn === undefined) {
@@ -147,7 +147,7 @@ export function Channel({ of, at, head, agents, outbox, opened }: { of: ChannelO
           }}
         />
       )}
-      <List key={made} held={read} {...drawn} at={at} reads={() => reads.current} heard={heard === true} toNewest={newest} />
+      <List key={made} held={read} {...drawn} at={at} reads={() => reads.current} heard={heard === true} toNewest={newest} unfold={f => unfold(new Set([...unfolded, ...f.folded]))} />
       </OpenedContext.Provider>
       </SeenContext.Provider>
       </PendingContext.Provider>
@@ -194,12 +194,13 @@ function meetsOf(scroller: HTMLElement, box: HTMLElement): Meets {
 
 interface ListProps {
   held: Held
-  items: readonly Message[]
+  rows: readonly Drawn[]
   sizes: number[]
   at?: string
   reads: () => Reads | null
   heard: boolean
   toNewest: () => void
+  unfold: (f: Fold) => void
 }
 
 /**
@@ -211,15 +212,15 @@ function List(props: ListProps) {
   const { t } = useChatText()
   // With no drawn row the scroller cannot ask for either edge. Follow the service's
   // positions until a row can take over or both ends have been reached.
-  const { held, items, reads } = props
+  const { held, rows, reads } = props
   useEffect(() => {
-    if (items.length > 0) return
+    if (rows.length > 0) return
     const r = reads()
     r?.drawn(held.items.map(m => m.id))
     void r?.older(held)
     void r?.onward(held)
-  }, [held, items, reads])
-  if (items.length === 0) {
+  }, [held, rows, reads])
+  if (rows.length === 0) {
     if (held.pages[0]!.older !== undefined || !held.end) return <Placeholder />
     return (
       <p className="px-4 py-6 text-sm text-ink-2" data-conversation-list="" data-count={0}>
@@ -234,8 +235,9 @@ function List(props: ListProps) {
   )
 }
 
-function Rows({ held, items, sizes, at, reads, heard, toNewest }: ListProps) {
+function Rows({ held, rows: items, sizes, at, reads, heard, toNewest, unfold }: ListProps) {
   const { t } = useChatText()
+  const messages = items.filter(r => !isFold(r))
   const { scrollToMessage } = useMessageScroller()
   // The marks of the list's opening and of each older page drawn (perf.md 5).
   const marked = useRef({ mount: false, bottom: false, at: false })
@@ -248,13 +250,12 @@ function Rows({ held, items, sizes, at, reads, heard, toNewest }: ListProps) {
     const r = reads()
     if (r === null || m.first < 0) return
     const page = (row: number) => pageOf(sizes, row)
-    // A first reply can reveal a hidden root even on a page kept just outside the view.
+    // A first reply that is shown brings a folded root back, even on a page kept just outside the view.
     const first = page(m.first)
     const last = page(m.last)
     r.drawn(held.pages.flatMap((p, k) => {
       if (k >= first && k <= last) return p.items.map(x => x.id)
-      if (sizes[k] === p.items.length) return []
-      return p.items.filter(x => x.place.root === null && toAgent(x) && !x.replies).map(x => x.id)
+      return p.items.filter(x => x.place.root === null && betweenAgents(x) && !x.replies_shown).map(x => x.id)
     }))
     // The pages of the zone's rows are kept, the others dropped, and a page is read at an end the
     // zone reaches past (window.ts). The ends of a selection keep their pages too, and those
@@ -311,12 +312,26 @@ function Rows({ held, items, sizes, at, reads, heard, toNewest }: ListProps) {
     if (first !== undefined && items.findIndex(x => x.id === first.id) > 0) perfMark('chat:older')
   })
   return (
-    <MessageScroller className="flex-1" data-conversation-list="" data-count={items.length} data-first={items[0]!.id} data-last={items[items.length - 1]!.id} data-end={held.end ? '' : undefined}>
+    <MessageScroller className="flex-1" data-conversation-list="" data-count={messages.length} data-first={messages[0]?.id} data-last={messages.at(-1)?.id} data-end={held.end ? '' : undefined}>
       <MessageScrollerViewport ref={scroller} data-scroller="" aria-label={t('list')} onScroll={look}>
         <MessageScrollerContent ref={box} className="gap-0" data-rows="">
           {/* A message sent from here is one row from its draft on: the row drawn for it becomes
               the written one, so the reader's row is not lost with the change. */}
-          {items.map(m => (
+          {items.map(m => isFold(m) ? (
+            <MessageScrollerItem key={m.id} messageId={m.id} data-row={m.id} className="[content-visibility:visible]">
+              {/* One height whatever it counts: nothing moves when a message joins it. */}
+              <button
+                type="button" className="block h-7 w-full truncate px-4 text-left text-xs text-ink-2 hover:text-ink hover:underline" data-folded={m.folded.length} title={t('foldedTip')}
+                onClick={() => {
+                  // The line goes: the keyboard stays in the list.
+                  scroller.current?.focus({ preventScroll: true })
+                  unfold(m)
+                }}
+              >
+                {t(m.more ? 'foldedMore' : 'folded', { count: m.folded.length })}
+              </button>
+            </MessageScrollerItem>
+          ) : (
             <MessageScrollerItem key={m.draft !== null ? pendingId(m.draft) : m.id} messageId={m.id} data-row={m.id} className="[content-visibility:visible]">
               <Row m={m} at={m.id === at} />
             </MessageScrollerItem>

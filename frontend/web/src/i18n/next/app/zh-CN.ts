@@ -32,8 +32,11 @@ const zhCN: OneForm<typeof en> = {
   delegateToStart: '这个 intent 还是草稿：委派到一台机器上才会开始。',
   delegate: '委派…',
   machines: '机器',
-  showAgentNotices: '显示 workriver 发给 agent 的消息',
-  agentNoticesHidden: '已隐藏 workriver 发给 agent 的消息',
+  betweenAgents: {
+    shown: '显示 agent 之间的消息',
+    folded: '已收起 agent 之间的消息',
+    tip: '也包括 workriver 发给 agent 的消息。你写的和写给你的始终显示。',
+  },
   projectChannel: '项目频道',
   intentChannel: 'intent 频道',
   noChannel: '草稿还没有频道：委派之后才开始对话。',

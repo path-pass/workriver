@@ -129,7 +129,7 @@ async function signedIn(page: Page, d: Daemon) {
   await expect(page.locator('[data-level="one"]')).toBeVisible()
 }
 
-/** The exact first or last id on the wire can be a delegation or restart notice to an agent. */
+/** With what is between agents shown: a test of pages, of a count of rows, or of a row by its place on the wire. */
 async function signedInWithAllMessages(page: Page, d: Daemon) {
   await signedIn(page, d)
   await page.evaluate(() => localStorage.setItem('workriver.next.agent-notices', 'show'))
@@ -371,7 +371,7 @@ test('a_jump_lands_on_its_message_when_a_page_comes_above_while_the_list_puts_it
   const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
   const i1 = ended.items.find(i => i.no === 1)!
   const messages = await whole(d, `intent:${i1.id}`)
-  await signedIn(page, d)
+  await signedInWithAllMessages(page, d)
   // The jump's page is cut to a few messages, so the list draws rows near its top at once and
   // asks for the page above. The test reads that page before it gives the jump's page, and the
   // page's read of it is answered by that copy once the list has its first row: it comes above
@@ -468,7 +468,7 @@ test('the_view_moves_only_by_the_reader_while_a_page_comes_above', async ({ page
   const harbor = await project(d, 'harbor')
   const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
   const i1 = ended.items.find(i => i.no === 1)!
-  await signedIn(page, d)
+  await signedInWithAllMessages(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}`)
   await expect(list(page)).toHaveAttribute('data-count', '50')
   await settled(page)
@@ -599,7 +599,7 @@ test('a_page_put_above_is_drawn_once_where_it_stays_and_moves_nothing', async ({
   const harbor = await project(d, 'harbor')
   const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
   const i1 = ended.items.find(i => i.no === 1)!
-  await signedIn(page, d)
+  await signedInWithAllMessages(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}`)
   await expect(list(page)).toHaveAttribute('data-count', '50')
   await settled(page)
@@ -892,7 +892,7 @@ test('the_filtered_list_keeps_its_place_at_the_top_and_reads_through_empty_pages
     const rows: Message[] = body.messages ?? body.items
     for (const m of rows) {
       if (visible.has(m.id)) Object.assign(m, { recipient: null })
-      else Object.assign(m, { author: { kind: 'system' }, recipient: 'teamlead', replies: 0 })
+      else Object.assign(m, { author: { kind: 'system' }, recipient: 'teamlead', replies: 0, replies_shown: 0 })
     }
     if (body.messages && rows.length && rows.every(m => !visible.has(m.id))) {
       const q = new URL(route.request().url()).searchParams
@@ -1432,7 +1432,7 @@ test.describe('a long message', () => {
     const i1 = ended.items.find(i => i.no === 1)!
     const messages = await whole(d, `intent:${i1.id}`)
     const long = messages[messages.length - 4]!.id
-    await signedIn(page, d)
+    await signedInWithAllMessages(page, d)
     await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}`)
     await expect(list(page)).toHaveAttribute('data-end', '')
     await settled(page)
@@ -1467,7 +1467,7 @@ test.describe('a long message', () => {
     const messages = await whole(d, `intent:${i1.id}`)
     const long = messages[messages.length - 4]!.id
     const other = messages[messages.length - 12]!.id
-    await signedIn(page, d)
+    await signedInWithAllMessages(page, d)
     await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}`)
     await expect(list(page)).toHaveAttribute('data-end', '')
     await settled(page)
