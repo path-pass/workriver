@@ -459,8 +459,10 @@ fn removal_leaves_a_stale_pass_nothing_to_write() {
         let (status, side) = r.ask_page("GET", &format!("/api/projects/{}/sidebar", w.project));
         assert_eq!(status, 200, "{side}");
         let item = side["items"].as_array().unwrap().iter().find(|i| i["id"] == run.intent.as_str()).unwrap();
-        let (word, needs) = if removed { ("machine_removed", 0) } else { ("needs_you", 1) };
+        // The gate's row, or, on a removed machine, the intent's own: it is the user's to
+        // supersede (page.md 10).
+        let word = if removed { "machine_removed" } else { "needs_you" };
         assert_eq!(item["shown"]["word"], word);
-        assert_eq!(item["needs"], needs);
+        assert_eq!(item["needs"], 1);
     }
 }

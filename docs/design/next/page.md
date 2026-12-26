@@ -376,9 +376,11 @@ it, none is an exception:
 看不懂数字的意思», «不需要明细，右边的需要你就不需要数字了；数字的样式不好看».
 
 - A number drawn in the needs-you style means only **how many things wait for the user in
-  this scope**: gates waiting, approvals pending, unread messages that @ the user (the
-  three of 7.2's five kinds that belong to a project; the two of a machine are said by the
-  footer's "机器"). It is on a project's row (the project and all its intents), an
+  this scope**: gates waiting, approvals pending, tasks their agent stopped on, intents whose
+  teamlead does not run, unread messages that @ the user (the
+  five of 7.2's seven kinds that belong to a project; the two of a machine are said by the
+  footer's "机器"). An intent whose only thing that waits is its teamlead keeps the word that
+  says why ("Stuck", "Teamlead closed by you") beside its number. It is on a project's row (the project and all its intents), an
   intent's row (the intent, its channel and its threads), beside "← 所有项目" ("其他项目",
   all other projects), and on the narrow bar's "projects" (all projects; the user, 2026-12-02).
   Nowhere else: not on the right column's "needs you" label, and no breakdown on hover.
@@ -387,7 +389,7 @@ it, none is an exception:
   so it adds no unread message. A gate leaves the count when answered. An approval
   leaves when settled, even if the user sent the answer earlier.
 - **Every other count is written with its word** and in the text's own style: "4 条回复",
-  "进行中的 intent 5", "已结束 (6)", "关卡 1 条" in "needs you"'s groups.
+  "进行中的 intent 5", "已结束 (6)", "卡住了 1" in "needs you"'s groups.
 - **Its look**: a solid pill in the violet of "needs you" (`--you`; on the dark left
   column `--rail-you` with the column's own colour as its text), 18 px high, at least
   18 px wide so one digit is a circle, 11 px semibold tabular figures, centred; at the

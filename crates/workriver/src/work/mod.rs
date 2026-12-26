@@ -1949,6 +1949,28 @@ pub fn doing_in<B: WorkStore>(b: &B, view: &B::View<'_>, agents: &[AgentId]) -> 
     b.doing_in(O, view, agents)
 }
 
+/// The tasks of these intents that an agent holds and that are `todo` or `doing`, by number
+/// then id.
+pub(crate) fn held_in<B: WorkStore>(b: &B, view: &B::View<'_>, intents: &[IntentId]) -> Result<Vec<Task>, Fault> {
+    b.held_in(O, view, intents)
+}
+
+/// Of these tasks, those that do not come after a gate that waits: the agent of one that does
+/// waits on the user, and the gate says so.
+pub(crate) fn not_on_a_gate<B: WorkStore>(b: &B, view: &B::View<'_>, held: Vec<Task>) -> Result<Vec<Task>, Fault> {
+    let deps = b.deps_of(O, view, &held.iter().map(|t| t.id.clone()).collect::<Vec<_>>())?;
+    let waiting: Vec<TaskId> = deps.iter().filter(|(_, _, s)| *s == Some(TaskState::Waiting)).map(|(_, after, _)| after.clone()).collect();
+    let gates: BTreeSet<TaskId> = b.tasks_in(O, view, &waiting)?.into_iter().filter(|t| t.kind == Kind::Gate).map(|t| t.id).collect();
+    let on_gate: BTreeSet<&TaskId> = deps.iter().filter(|(_, after, _)| gates.contains(after)).map(|(t, _, _)| t).collect();
+    Ok(held.into_iter().filter(|t| !on_gate.contains(&t.id)).collect())
+}
+
+/// The delegated intents of these projects, by number, without a caller: what `views` reads
+/// for the user it authorized.
+pub(crate) fn delegated_in<B: WorkStore>(b: &B, view: &B::View<'_>, projects: &BTreeSet<ProjectId>) -> Result<Vec<Intent>, Fault> {
+    b.delegated_in(O, view, &projects.iter().cloned().collect::<Vec<_>>())
+}
+
 /// Whether a gate of `agent`'s task waits (runtime.md 6, the manager's reading): a task
 /// assigned to it, `todo` or `doing`, comes after a gate that is `waiting`. A gate after a
 /// task it delivered is not of its task.

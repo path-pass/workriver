@@ -556,6 +556,16 @@ fn intents_in_sql() -> String {
     format!("SELECT {INTENT_COLUMNS} FROM intent WHERE id IN (SELECT value FROM json_each(?1))")
 }
 
+/// The tasks of these intents to do that an agent holds.
+fn held_in_sql() -> String {
+    format!("SELECT {TASK_COLUMNS} FROM task WHERE intent_id IN (SELECT value FROM json_each(?1)) AND agent_id IS NOT NULL AND state IN ('todo', 'doing') ORDER BY no, id")
+}
+
+/// The delegated intents of these projects.
+fn delegated_in_sql() -> String {
+    format!("SELECT {INTENT_COLUMNS} FROM intent WHERE project_id IN (SELECT value FROM json_each(?1)) AND state = 'delegated' ORDER BY no, id")
+}
+
 /// The tasks of a list of ids.
 fn tasks_in_sql() -> String {
     format!("SELECT {TASK_COLUMNS} FROM task WHERE id IN (SELECT value FROM json_each(?1))")
@@ -887,6 +897,14 @@ impl Port for Sqlite {
         all(view, &format!("SELECT {TASK_COLUMNS} FROM task WHERE agent_id = ?1 AND blind IN (0, 1) AND state IN ('todo', 'doing') ORDER BY no, id"), [agent.as_str()], task_row, task)
     }
 
+    fn held_in(&self, _: Own, view: &View<'_>, intents: &[IntentId]) -> Result<Vec<Task>, Fault> {
+        all(view, &held_in_sql(), [json(intents)], task_row, task)
+    }
+
+    fn delegated_in(&self, _: Own, view: &View<'_>, projects: &[ProjectId]) -> Result<Vec<Intent>, Fault> {
+        all(view, &delegated_in_sql(), [json(projects)], intent_row, intent)
+    }
+
     fn put_dep(&self, _: Own, unit: &mut Unit<'_>, task: &TaskId, after: &TaskId) -> Result<(), Fault> {
         unit.conn()
             .execute(&format!("INSERT INTO task_dep(task_id, after_id, created_at) VALUES (?1, ?2, {NOW})"), params![task.as_str(), after.as_str()])
@@ -1096,6 +1114,7 @@ mod tests {
     fn the_reads_of_a_list_seek_and_never_scan_a_table() {
         let one = json(&["a"]);
         let (intents_in, tasks_in, task_by_no) = (intents_in_sql(), tasks_in_sql(), task_by_no_sql());
+        let (held_in, delegated_in) = (held_in_sql(), delegated_in_sql());
         type Args<'a> = Vec<&'a dyn rusqlite::ToSql>;
         let cases: Vec<(&str, &str, Args<'_>, bool)> = vec![
             ("reviews_of", REVIEWS_OF, vec![&r#"[["a","b"]]"#], false),
@@ -1111,6 +1130,8 @@ mod tests {
             ("intent_by_no", INTENT_BY_NO, vec![&"p", &1], false),
             ("tasks_in", &tasks_in, vec![&one], false),
             ("task_by_no", &task_by_no, vec![&"i", &1], false),
+            ("held_in", &held_in, vec![&one], false),
+            ("delegated_in", &delegated_in, vec![&one], false),
             ("task_counts", TASK_COUNTS, vec![&"i"], false),
             ("caused_by", CAUSED_BY, vec![&one], false),
             ("findings_of", FINDINGS_OF, vec![&one], false),

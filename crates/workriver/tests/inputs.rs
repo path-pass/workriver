@@ -253,6 +253,11 @@ fn needs_you_reads_its_rows_together_however_many() {
         let line = w.line(&t, None);
         let _gate = w.task(&t, Kind::Gate, Some(&line));
         w.pass();
+        // And one gone for long, holding a task.
+        let (gone, _) = w.worker(&t, &model("codex", None));
+        let held = w.task(&t, Kind::Implement, None);
+        w.work().assign(&t.tl, &held, &gone.id).unwrap();
+        w.n.raw().execute("UPDATE agent SET state = 'stopped', state_since = '2026-01-01T00:00:00.000000Z' WHERE id = ?1", [gone.id.as_str()]).unwrap();
         let id = w.n.ask_offer(&x.id, x.generation, 1, Offer::Options(vec![Choice { id: "accept".into(), label: None }]));
         answer(&w, &w.user, &id, Answer::Option("accept".into())).unwrap();
         let unread = w.n.b.read(|v| workriver::views::needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)).unwrap().messages.items;
@@ -278,18 +283,18 @@ fn needs_you_reads_its_rows_together_however_many() {
                 });
                 let n = all - walk;
                 assert!(needs.messages.items.is_empty(), "the messages are read");
-                let rows = (needs.gates.len(), needs.approvals.len(), needs.approvals.iter().filter(|a| a.task.is_some()).count(), needs.gates.iter().filter(|g| g.line.is_some()).count());
+                let rows = (needs.gates.len(), needs.approvals.len(), needs.approvals.iter().filter(|a| a.task.is_some()).count(), needs.gates.iter().filter(|g| g.line.is_some()).count(), needs.halted.stopped.len());
                 Ok::<_, Error>((n, rows))
             })
             .unwrap()
     };
     add();
     let one = measure();
-    assert_eq!(one.1, (1, 1, 1, 1), "one of each, the request with its agent's task, the gate with its line");
+    assert_eq!(one.1, (1, 1, 1, 1, 1), "one of each, the request with its agent's task, the gate with its line, the task its agent stopped on");
     add();
     add();
     let three = measure();
-    assert_eq!(three.1, (3, 3, 3, 3));
+    assert_eq!(three.1, (3, 3, 3, 3, 3));
     assert_eq!(three.0, one.0, "as many statements for three rows of each kind as for one");
 }
 
@@ -416,6 +421,54 @@ fn a_waiting_gate_counts_once_and_its_answer_clears_both_numbers() {
     let waiting = rows();
     answer_gate(&w, &w.user, &gate, Verdict::Done(None)).unwrap();
     assert_eq!((waiting, rows()), ((1, 1, vec![gate], 0), (0, 0, vec![], 0)));
+}
+
+/// page.md 7.2: a worker whose process ended while it holds a task, and an intent whose teamlead
+/// does not run, need the user once a minute has passed in which either may come back; the
+/// numbers count what the list has, and the intent keeps the word that says why.
+#[test]
+fn what_stands_still_with_nobody_at_it_needs_the_user() {
+    use workriver::views::{intent::Shown, needs, sidebar};
+    let w = World::new();
+    let t = w.team("first");
+    let (x, xc) = w.worker(&t, &model("codex", None));
+    let doing = w.task(&t, Kind::Implement, None);
+    w.work().assign(&t.tl, &doing, &x.id).unwrap();
+    w.work().start_task(&xc, &doing).unwrap();
+    let set = |a: &str, state: &str, ago: u64| {
+        let since = humantime::format_rfc3339_micros(std::time::SystemTime::now() - std::time::Duration::from_secs(ago)).to_string();
+        assert_eq!(w.n.raw().execute("UPDATE agent SET state = ?2, state_since = ?3 WHERE id = ?1", [a, state, since.as_str()]).unwrap(), 1);
+    };
+    // The stopped rows, the leaderless intents, the project's and the intent's number, its word.
+    let rows = || w.n.b.read(|v| {
+        let open = needs::open(w.n.b, v, &w.user)?;
+        let counts = needs::counts(w.n.b, v, w.n.chat, &w.user, &open)?;
+        let h = needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)?.halted;
+        let line = sidebar(w.n.b, v, w.n.chat, w.n.others, &w.user, &w.project)?.intents.into_iter().find(|l| l.intent.id == t.intent).unwrap();
+        assert_eq!(line.needs, counts.of_intent(&t.intent), "one number");
+        Ok::<_, Error>((h.stopped.iter().map(|s| (s.task.id.clone(), s.gone)).collect::<Vec<_>>(), h.leadless.iter().map(|l| l.intent.id.clone()).collect::<Vec<_>>(), counts.of_project(&w.project), line.needs, line.shown))
+    }).unwrap();
+    set(t.lead.id.as_str(), "working", 0);
+    set(x.id.as_str(), "stopped", 59);
+    assert_eq!(rows(), (vec![], vec![], 0, 0, Shown::UnderWay), "it may come back");
+    assert_eq!(w.n.b.read(|v| needs::fall_due(w.n.b, v)).unwrap().len(), 1, "the change stream has the moment it will not have");
+    for state in ["stopped", "lost"] {
+        set(x.id.as_str(), state, 61);
+        assert_eq!(rows(), (vec![(doing.clone(), true)], vec![], 1, 1, Shown::NeedsYou));
+    }
+    set(t.lead.id.as_str(), "stopped", 59);
+    assert_eq!(rows().1, vec![]);
+    set(t.lead.id.as_str(), "stopped", 61);
+    set(x.id.as_str(), "working", 0);
+    let stuck = Shown::Stuck { lead: workriver::agents::AgentState::Stopped, reason: None };
+    assert_eq!(rows(), (vec![], vec![t.intent.clone()], 1, 1, stuck));
+    // Both: two things to do, and the intent's word is the general one.
+    set(x.id.as_str(), "stopped", 61);
+    assert_eq!(rows(), (vec![(doing.clone(), true)], vec![t.intent.clone()], 2, 2, Shown::NeedsYou));
+    // An intent that ended needs nobody.
+    w.work().abandon(&w.user, &t.intent, None).unwrap();
+    let ended = w.n.b.read(|v| Ok::<_, Error>(needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)?.halted)).unwrap();
+    assert_eq!((ended.stopped.len(), ended.leadless.len()), (0, 0));
 }
 
 /// What the writes of gate answers left: the rows, and the messages about `gate` in its thread

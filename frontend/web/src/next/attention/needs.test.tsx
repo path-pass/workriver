@@ -107,6 +107,8 @@ const all = (first: Answer, pages: Page[]): AllNeeds => ({
   project_titles: first.project_titles,
   gates: first.gates,
   approvals: first.approvals,
+  stopped: first.stopped ?? [],
+  leads: first.leads ?? [],
   sign_in: first.sign_in,
   cut_off: first.cut_off ?? [],
   messages: [...first.messages.items, ...pages.flatMap(p => p.items)],
@@ -147,7 +149,7 @@ describe('the groups and their rows (7.2)', () => {
   })
 
   it('nothing waits: it says so', async () => {
-    await draw({ gates: [], approvals: [], messages: [], sign_in: [], cut_off: [], project_titles: {}, names: {} })
+    await draw({ gates: [], approvals: [], messages: [], stopped: [], leads: [], sign_in: [], cut_off: [], project_titles: {}, names: {} })
     expect(host.textContent).toBe('Nothing needs you.')
   })
 
@@ -263,7 +265,7 @@ describe('a row dealt with stays in its place until the list is opened again (P2
 
 describe('a machine cut off with work waiting for it', () => {
   const cut = { machine: 'far', name: 'desk\u202emini', since_ms: Date.parse('2026-12-10T13:58:00Z'), agents: 2 }
-  const none = { ...waits(), gates: [], approvals: [], messages: [], sign_in: [], cut_off: [cut] }
+  const none = { ...waits(), gates: [], approvals: [], messages: [], stopped: [], leads: [], sign_in: [], cut_off: [cut] }
 
   it('is one row: its name, since when, how many wait; no control; its head opens its card', async () => {
     await draw(none)
@@ -332,7 +334,7 @@ describe('while open, the list changes only by the reader\'s act: what arrives w
   })
 
   it('nothing waited when it was opened: the line alone, not "nothing needs you"', async () => {
-    const none = { gates: [], approvals: [], messages: [], sign_in: [], cut_off: [], project_titles: {}, names: {} }
+    const none = { gates: [], approvals: [], messages: [], stopped: [], leads: [], sign_in: [], cut_off: [], project_titles: {}, names: {} }
     await draw(none)
     await draw({ ...none, gates: waits().gates })
     expect(fresh()!.textContent).toBe('1 new')
@@ -342,7 +344,7 @@ describe('while open, the list changes only by the reader\'s act: what arrives w
 
 describe('the one read (21.2 rule 4)', () => {
   it('reads the needs and then every unread page to the end', async () => {
-    svc.needs = { ...f.waits.first, cut_off: [] }
+    svc.needs = { ...f.waits.first, cut_off: [], stopped: [], leads: [] }
     svc.pages = [...f.waits.pages]
     let got: LiveRead<AllNeeds> | undefined
     function Reader() {

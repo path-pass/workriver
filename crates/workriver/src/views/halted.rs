@@ -1,0 +1,110 @@
+//! Work that stands still with nobody at it, two rows of "needs you" (page.md 7.2): a task its
+//! agent stopped on without delivering, and an intent whose team works and whose teamlead does
+//! not run. Neither is stored: both are read from the agents' rows, the reminders X14 sent and
+//! the teams, at each read.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, SystemTime};
+
+use workriver_unit::Fault;
+
+use super::intent::{Shown, shown};
+use super::{Sqlite, View};
+use crate::access::{Error, Role};
+use crate::agents::{self, AgentState};
+use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId};
+use crate::projects;
+use crate::work::{self, Intent, Task};
+
+/// How long an agent whose process ended, or cannot be seen, is left to come back by itself: a
+/// teamlead is started again (X10), and a machine's service that starts finds its agents.
+const GONE_FOR: Duration = Duration::from_secs(60);
+
+/// A task held by an agent that does nothing for it: idle, reminded, and its teamlead told
+/// (X14's second reminder), or its process `gone` for [`GONE_FOR`]. Since when.
+pub struct Stopped {
+    pub task: Task,
+    pub name: String,
+    pub project: ProjectId,
+    pub agent: AgentId,
+    pub agent_name: String,
+    pub gone: bool,
+    pub since: SystemTime,
+}
+
+/// An intent under way whose teamlead does not run, in the left column's word for why.
+pub struct Leadless {
+    pub intent: Intent,
+    pub shown: Shown,
+    pub since: SystemTime,
+}
+
+pub struct Halted {
+    pub stopped: Vec<Stopped>,
+    pub leadless: Vec<Leadless>,
+}
+
+/// The machines that are here: what runs on one cut off is that machine's row.
+fn here(b: &Sqlite, view: &View<'_>) -> Result<Vec<MachineId>, Fault> {
+    Ok(projects::all_machines(b, view)?.into_iter().filter(|m| m.cut_off().is_none()).map(|m| m.id).collect())
+}
+
+/// Both rows of the open projects (`open`) at `now`, the oldest first. `asking`: the agents a
+/// request of which waits for the user, who are not stopped but wait.
+pub fn halted(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>, asking: &BTreeSet<AgentId>, now: SystemTime) -> Result<Halted, Error> {
+    let machines = here(b, view)?;
+    let intents: BTreeMap<IntentId, Intent> = work::delegated_in(b, view, open)?.into_iter().map(|i| (i.id.clone(), i)).collect();
+    // From the work not done, never from the agents: those at rest are as many as the history.
+    let held = work::held_in(b, view, &intents.keys().cloned().collect::<Vec<_>>())?;
+    let holders: BTreeSet<AgentId> = held.iter().filter_map(|t| t.agent.clone()).collect();
+    let agents: BTreeMap<AgentId, agents::Agent> = agents::halted_of(b, view, &holders.into_iter().collect::<Vec<_>>())?
+        .into_iter()
+        .filter(|a| a.machine.as_ref().is_some_and(|m| machines.contains(m)))
+        .filter(|a| match a.state {
+            AgentState::Idle => a.unusable_reason.is_none() && !asking.contains(&a.id),
+            // A teamlead that ended is its intent's row.
+            _ => a.role() == Role::Worker && a.state_since + GONE_FOR <= now,
+        })
+        .map(|a| (a.id.clone(), a))
+        .collect();
+    let halted = held.into_iter().filter(|t| t.agent.as_ref().is_some_and(|a| agents.contains_key(a))).collect();
+    let held: Vec<(Task, &agents::Agent)> = work::not_on_a_gate(b, view, halted)?
+        .into_iter()
+        .filter_map(|t| t.agent.as_ref().and_then(|a| agents.get(a)).map(|a| (t, a)))
+        .collect();
+    let idle: Vec<(TaskId, SystemTime)> = held.iter().filter(|(_, a)| a.state == AgentState::Idle).map(|(t, a)| (t.id.clone(), a.state_since)).collect();
+    let told: BTreeSet<TaskId> = agents::escalated(b, view, &idle)?.into_iter().collect();
+    let mut stopped: Vec<Stopped> = held
+        .into_iter()
+        .filter(|(t, a)| a.state != AgentState::Idle || told.contains(&t.id))
+        .map(|(task, a)| {
+            let i = &intents[&task.intent];
+            Stopped { name: super::names::task_name(i.no, task.no), project: i.project.clone(), agent: a.id.clone(), agent_name: a.name.clone(), gone: a.state != AgentState::Idle, since: a.state_since, task }
+        })
+        .collect();
+    stopped.sort_by_key(|s| s.since);
+
+    let ids: Vec<IntentId> = intents.values().filter(|i| i.machine.as_ref().is_some_and(|m| machines.contains(m))).map(|i| i.id.clone()).collect();
+    let teams: BTreeMap<IntentId, work::Team> = work::teams_of(b, view, &ids)?.into_iter().map(|t| (t.intent.clone(), t)).collect();
+    let mut leadless = Vec::new();
+    for (a, closes) in agents::teamleads_of(b, view, &ids)? {
+        let Some(intent) = a.intent().and_then(|i| intents.get(i)) else { continue };
+        let word = shown(intent, teams.get(&intent.id), Some((&a, &closes)), 0, None)?;
+        let due = match word {
+            Shown::TeamleadClosed { .. } | Shown::MachineRemoved { .. } | Shown::StartFailed { .. } => true,
+            Shown::Stuck { .. } => a.state_since + GONE_FOR <= now,
+            _ => false,
+        };
+        if due {
+            leadless.push(Leadless { intent: intent.clone(), shown: word, since: a.state_since });
+        }
+    }
+    leadless.sort_by_key(|l| l.since);
+    Ok(Halted { stopped, leadless })
+}
+
+/// When each agent gone now has been so for [`GONE_FOR`]: the moments [`halted`] changes with
+/// no write, for the change stream.
+pub(super) fn fall_due(b: &Sqlite, view: &View<'_>) -> Result<Vec<SystemTime>, Fault> {
+    Ok(agents::gone_on(b, view, &here(b, view)?)?.into_iter().map(|a| a.state_since + GONE_FOR).collect())
+}

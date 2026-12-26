@@ -63,7 +63,7 @@ pub struct Changes {
     pub output_notice: Arc<std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>>,
     subs: Mutex<HashMap<u64, Weak<Sub>>>,
     next: AtomicU64,
-    /// A machine's row changed: [`Changes::tell_falls_due`] looks at its next moment again.
+    /// A machine's or an agent's row changed: [`Changes::tell_falls_due`] looks at its next moment again.
     machines: Notify,
 }
 
@@ -158,7 +158,11 @@ impl Changes {
         work::watch(b, Box::new(to("work")));
         merges::watch(b, Box::new(to("merges")));
         inputs::watch(b, Box::new(to("inputs")));
-        agents::watch(b, Box::new(to("agents")));
+        let c = Arc::clone(self);
+        agents::watch(b, Box::new(move || {
+            c.publish("agents");
+            c.look_again();
+        }));
         let f = to("chat");
         workriver_chat::watch(b, Box::new(move |_| f()));
         parts.deliveries.watch(Box::new(to("deliveries")));
@@ -174,8 +178,8 @@ impl Changes {
         self.machines.notify_one();
     }
 
-    /// Tells the page the moment a machine has been cut off long enough to be a row of "needs
-    /// you" ([`views::needs`]): time alone brings it, so no write does. One timer, for the
+    /// Tells the page the moment a machine has been cut off, or an agent gone, long enough to be
+    /// a row of "needs you" ([`views::needs`]): time alone brings it, so no write does. One timer, for the
     /// nearest such moment. It is apart from the consumer, which does nothing while paused.
     pub(crate) async fn tell_falls_due(self: Arc<Changes>, b: &'static crate::store::Sqlite) {
         let mut told = ids::machine_now();
