@@ -5336,13 +5336,15 @@ fn files_of_a_note_are_read_by_whoever_reads_the_note() {
     for token in [&fx.worker, &fx.other_worker, &fx.other_teamlead, &user] {
         assert_eq!(send_to(on_finding(), token, "n", one).status, 403);
     }
-    let empty = send_to(on_finding(), &fx.blind, " ", one);
-    assert!(empty.status == 422 && empty.body.contains("a note needs its text"), "{}", empty.body);
+    for text in [" ", "\u{200b}"] {
+        let empty = send_to(on_finding(), &fx.blind, text, one);
+        assert!(empty.status == 422 && empty.body.contains("a note needs its text"), "{}", empty.body);
+    }
     assert_eq!(send_to(format!("/api/findings/{}/notes", FindingId::new()), &fx.teamlead, "n", one).status, 404);
     assert_eq!(files_on_disk(&fx), BTreeSet::new(), "no byte of a refused note");
 
     let _ = ok(send_to(on_task(&task), &fx.worker, "of the task", &[("t.log", b"tee")]));
-    let _ = ok(send_to(on_finding(), &fx.teamlead, "the lead's", &[("l.log", b"ell")]));
+    let _ = ok(send_to(on_finding(), &fx.teamlead, "the lead\u{202e}'s", &[("l.log", b"ell")]));
     let made = ok(send_to(on_finding(), &fx.blind, "its own", &[("b.log", b"bee")]));
     assert_eq!((made["finding"]["id"].as_str(), made["note_made"].is_string()), (Some(f.as_str()), true));
     let _ = ok(post(s.port, &format!("/api/findings/{f}/decide"), &fx.teamlead, &json!({"decision": "revised", "note": "with a set"})));
@@ -5385,6 +5387,17 @@ fn a_deliverys_files_are_each_named_once_and_have_a_posts_limits() {
     for (write, json) in [("deliver", json!({"note": "n"})), ("evidence", json!({"command": "c", "result": "r"})), ("notes", json!({"text": "n"}))] {
         assert_eq!(write_with_files(s.port, &fx.worker, &task, write, &json, &many).code(), "http.too_many_files", "{write}");
         assert_eq!(write_with_files(s.port, &fx.worker, &task, write, &json, &[(&long, b"x")]).code(), "http.name_too_long", "{write}");
+    }
+    // Of what chat would leave nothing of, nothing is said.
+    let unseen = " \u{200b}\u{2060}\n";
+    assert_eq!(deliver(json!({"note": unseen, "files": [0]}), &[("a.txt", b"a")]).status, 422);
+    assert_eq!(write_with_files(s.port, &fx.worker, &task, "notes", &json!({"text": unseen}), &[("a.txt", b"a")]).status, 422);
+    let b = &fx.blind_task;
+    let _ = ok(post(s.port, &format!("/api/tasks/{b}/start"), &fx.blind, &json!({})));
+    let found = |field: &str, to: Value| { let mut f = json!({"level": "p1", "text": "t", "impact": "i", "places": ["a"], "files": [0]}); f[field] = to; json!({"note": "n", "reviewed_sha": sha("a1"), "findings": [f]}) };
+    for (field, to) in [("text", json!(unseen)), ("impact", json!(unseen)), ("places", json!([unseen]))] {
+        let r = write_with_files(s.port, &fx.blind, b, "deliver", &found(field, to), &[("a.txt", b"a")]);
+        assert!(r.status == 422 && r.body.contains("a finding needs"), "{field}: {}", r.body);
     }
     // Known bad before any is stored: an implementation has no findings and names no commit.
     for json in [json!({"note": "n", "findings": [{"level": "p1", "text": "t", "impact": "i", "places": ["a"], "files": [0]}]}), json!({"note": " ", "files": [0]}), json!({"note": "n", "files": [0], "reviewed_sha": sha("a")})] {

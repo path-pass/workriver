@@ -282,6 +282,23 @@ describe('its input', () => {
     expect(input().textContent).toContain('second')
   })
 
+  it.each(['implement', 'review', 'gate'] as const)('%s: an addition to a finding that caused it is held behind the same line, with one of its own', async kind => {
+    const cause = (...notes: ReturnType<typeof note>[]) => ({ kind, cause: 'f1', cause_finding: { id: 'f1', task: ID(3), no: 1, name: 'P2-1', level: 'p2', text: 'Read twice', impact: 'i', places: ['a.rs'], state: 'accepted', decided_note: null, fix_task: null, notes } }) as Parameters<typeof whole>[0]
+    const shot = { ...note(1, 'slower yet'), files: [{ id: 'a1', name: 'shot.png', mime: 'image/png', size: 9 }] } as ReturnType<typeof note>
+    await draw(whole(cause(), NAMES))
+    await again(whole(cause(shot), NAMES))
+    const list = () => input().querySelector('[data-cause] ul[aria-label="1 addition"]')!
+    expect(list().className).toMatch(/(^| )hidden/)
+    expect(input().querySelector('[data-came]')!.textContent).toBe('1 new addition')
+    await again(whole({ ...cause(shot), notes: [note(0, 'first')] }, NAMES))
+    expect(input().querySelector('[data-came]')!.textContent).toBe('2 new additions')
+    expect(input().querySelectorAll('[data-held]')).toHaveLength(2)
+    await press(input().querySelector('[data-came]'))
+    expect(input().querySelectorAll('[data-held], [data-came]')).toHaveLength(0)
+    expect(list().className).not.toMatch(/(^| )hidden/)
+    expect(list().textContent).toContain('slower yet')
+  })
+
   it('the first addition, held, leaves no trace of its list on a narrow panel', async () => {
     await draw(whole())
     await again(whole({ notes: [note(0, 'first')] }, NAMES))

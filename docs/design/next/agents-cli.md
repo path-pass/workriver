@@ -63,8 +63,8 @@ model and its text. This replaces `--note` and `--handoff-file` of
   suggestion?, external?, attachments?}`: `where` a list of file paths, `suggestion` a `decision`
   (`accept`, `reject`, `defer`) with its `reason`, `external` a `system` with its `key` and `url?`,
   `attachments` paths. A list that cannot be read is not sent; an entry without a problem, an
-  impact or a place is refused by its number, and nothing is delivered. `task show` prints each
-  field, then the files, what was added and the decision; of a task a finding caused, that finding
+  impact or a place is refused by its number, and nothing is delivered. `task show` names each finding by its id
+  and its name (`P2-1`), prints each field, then the files, what was added, by whom and when, and the decision; of a task a finding caused, that finding
   whole. It lists the files of the delivery, of each check, note and finding by size, type and quoted name, as `chat show` a message's; an agent cannot open
   one yet, and the options' help and the guide `task` say so.
 - A review requires `--reviewed` with the full commit id (40 or 64 lowercase hex

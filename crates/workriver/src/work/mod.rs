@@ -41,6 +41,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::SystemTime;
 
 use store::{Own, Port};
+use workriver_chat::clean;
 use workriver_unit::{Backend, Fault, FaultKind};
 
 use crate::access::chat::{self, Channel, Place, Poster, Scope};
@@ -439,6 +440,21 @@ pub struct Delivery {
     pub note: String,
     pub findings: Vec<NewFinding>,
     pub reviewed_sha: Option<String>,
+}
+
+impl Delivery {
+    /// Its texts as chat keeps them, without what hides: what is asked of them, stored and posted
+    /// is one text.
+    fn cleaned(&self) -> Delivery {
+        let findings = self.findings.iter().map(|f| NewFinding {
+            text: clean(&f.text),
+            impact: clean(&f.impact),
+            places: f.places.iter().map(|p| clean(p)).collect(),
+            suggestion: f.suggestion.as_ref().map(|s| Suggestion { reason: clean(&s.reason), ..s.clone() }),
+            ..f.clone()
+        });
+        Delivery { note: clean(&self.note), findings: findings.collect(), reviewed_sha: self.reviewed_sha.clone() }
+    }
 }
 
 /// The files given with a delivery, by the record each belongs to: the note's, and each
@@ -1178,7 +1194,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// asked alone before a route stores any, so that a refusal known by then leaves no byte.
     pub fn may_deliver(&self, view: &B::View<'_>, c: &Caller<'_, B>, id: &TaskId, d: &Delivery) -> Result<(), Error> {
         let (row, intent, task) = self.may_write_files(view, c, id, Action::TaskDeliver)?;
-        self.deliverable(view, row, &intent, &task, d)
+        self.deliverable(view, row, &intent, &task, &d.cleaned())
     }
 
     /// [`Work::may_deliver`] for evidence.
@@ -1191,7 +1207,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     pub fn may_add_note(&self, view: &B::View<'_>, c: &Caller<'_, B>, on: &NoteOn<'_>, text: &str) -> Result<(), Error> {
         let (id, _) = self.note_place(view, on)?;
         let (row, _, task) = self.may_write_files(view, c, &id, Action::TaskAnnotate)?;
-        notable(row, &task, text)
+        notable(row, &task, &clean(text))
     }
 
     fn may_write_files(&self, view: &B::View<'_>, c: &Caller<'_, B>, id: &TaskId, action: Action) -> Result<(&'static Row, Intent, Task), Error> {
@@ -1207,6 +1223,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     where
         B: FilesStore,
     {
+        let d = &d.cleaned();
         self.task_unit(c, id, Action::TaskDeliver, Self::plain, |unit, by, row, intent, mut task| {
             let view = B::view(unit);
             if !files.note.is_empty() || files.findings.iter().any(|f| !f.is_empty()) {
@@ -1284,6 +1301,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     where
         B: FilesStore,
     {
+        let text = &clean(text);
         let (id, finding) = self.b.read(|view| self.note_place(view, on))?;
         self.task_unit(c, &id, Action::TaskAnnotate, Self::plain, |unit, by, row, intent, task| {
             notable(row, &task, text)?;

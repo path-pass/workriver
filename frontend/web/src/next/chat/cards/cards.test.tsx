@@ -206,7 +206,14 @@ it('an addition to a finding: to which, with the same link, and its words in the
   expect(text()).toContain('An addition to P1-1see the finding')
   expect(text()).not.toContain('and here')
   await click('see the finding')
-  expect(moved.pop()).toMatchObject({ task: { id: m.record!.finding!.task, finding: m.record!.id } })
+  expect(moved.pop()).toEqual({ project: m.project, task: { id: m.record!.finding!.task, intent: m.place.channel.id, root: m.place.root, finding: m.record!.id } })
+})
+
+it("the notice in a fix's thread that its cause was added to leads to the review with the review's own thread", async () => {
+  const m = of(f.threads.review, 'finding_noted')
+  await draw({ ...m, author: { kind: 'system' } })
+  await click('see the finding')
+  expect(moved.pop()).toEqual({ project: m.project, task: { id: m.record!.finding!.task, intent: m.place.channel.id, root: undefined, finding: m.record!.id } })
 })
 
 it("a line's and a team's handoff: what it is, and its text", async () => {

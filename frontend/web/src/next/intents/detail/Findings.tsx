@@ -23,14 +23,14 @@ function Decided({ f }: { f: Finding }) {
   return f.note ? <div className="whitespace-pre-line"><span className="text-ink-2">{t('io.field', { name: t('decide.noteShort') })}</span><span lang={contentLang(f.note)}><Refs text={f.note} /></span></div> : null
 }
 
-/** What was added to a finding after it was reported: who, when, what; oldest first. */
-export function FindingNotes({ f, id = false }: { f: Finding; id?: boolean }) {
+/** What was added to a finding after it was reported: who, when, what; oldest first. `came`: those held on a narrow panel (`Added`). */
+export function FindingNotes({ f, id = false, came = [] }: { f: Finding; id?: boolean; came?: string[] }) {
   const { t, when } = useIntentText()
   if (!f.notes?.length) return null
   return (
-    <ul className="mt-1.5 flex flex-col gap-1 text-xs" aria-label={t('finding.notes', { count: f.notes.length })}>
+    <ul className={cn('mt-1.5 flex flex-col gap-1 text-xs', f.notes.every(n => came.includes(n.id)) && 'hidden @min-[560px]/task:flex')} aria-label={t('finding.notes', { count: f.notes.length })}>
       {f.notes.map(n => (
-        <li key={n.id} className="flex items-start gap-1.5">
+        <li key={n.id} className={cn('flex items-start gap-1.5', came.includes(n.id) && 'hidden @min-[560px]/task:flex')} data-held={came.includes(n.id) || undefined}>
           <Who name={n.by} />
           <div className="min-w-0">
             <span className="text-ink-2">{id && <span className="font-mono font-semibold">{visible(f.name)} </span>}{t('finding.noted', { by: visible(n.by) })} · {when(Date.parse(n.at))}</span>
@@ -92,7 +92,7 @@ function FindingRow({ unit, f, picked, lead, onSelect, onPick }: { unit: Unit; f
           {f.state === 'open' ? (lead === undefined ? <Icon name="agent" className="size-3.5" /> : <Who name={lead} />) : <Icon name="agent" className="size-3.5" />}
           {f.state === 'deferred' && <Icon name="later" className="size-3.5" />}
           {/* Revised: the note specifies the fix, and the pencil marks the decision. */}
-          {f.state === 'revised' && <Mark name="pen" label={t('finding.revise')} />}
+          {f.state === 'revised' && <Mark name="pen" label={t('finding.revised')} />}
           <span>{t(`finding.${f.state}`)}</span>
           {(f.state === 'accepted' || f.state === 'revised') && f.leadsTo.length > 0 && (
             <span role="group" aria-label={t('finding.leadsTo')} className="flex flex-none items-center gap-1">

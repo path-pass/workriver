@@ -63,12 +63,12 @@ export function Traced({ trace }: { trace: Trace }) {
  * What was added to what a task asks after it was recorded: under what
  * it asked first, never merged into it; each with its author's mark and time, oldest first.
  * Where the output is under the input (a narrow panel), one that comes while it is open waits
- * behind "1 new addition", in a place that was there: nothing under it moves.
+ * behind "1 new addition", in a place that was there: nothing under it moves. `came`: those, and
+ * those of the findings that caused the task, whose list is under this one.
  */
-export function Added({ n }: { n: Task }) {
+export function Added({ n, came, again }: { n: Task; came: string[]; again: () => void }) {
   const { t, when } = useIntentText()
   const list = n.input.notes
-  const { came, again } = useKept(list, x => x.id)
   const held = (id: string) => came.includes(id) && 'hidden @min-[560px]/task:block'
   return (
     <>
@@ -174,6 +174,7 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
     const by = byId(c.review)
     return by ? findingsOf(by).filter(f => c.findings.includes(f.id)).map(f => ({ by, f })) : []
   })
+  const { came, again } = useKept([...n.input.notes, ...causes.flatMap(c => c.f.notes ?? [])], x => x.id)
   const caused = causes.length > 0 && (
     <div className="mt-2" data-cause="">
       <h4 className="text-xs text-ink-2">{t('finding.causes')}</h4>
@@ -189,7 +190,7 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
         </div>
       ))}
       <Files list={causes.flatMap(c => c.f.files ?? [])} />
-      {causes.map(({ f }) => <FindingNotes key={f.id} f={f} id />)}
+      {causes.map(({ f }) => <FindingNotes key={f.id} f={f} id came={came} />)}
     </div>
   )
   // The delivery's, under its note.
@@ -198,7 +199,7 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
   if (n.kind === 'review') {
     const of = n.input.of
     head = <><Icon name={glyph(n)} /><Title kind={finderLabel(t, n)} agent={n.agent} state={t(`state.${n.state}`)} /></>
-    input = <>{of && <div className="mb-1"><Slot text={t('io.changesOf', { label: SLOT })}>{chip(of)}</Slot>{n.input.sha && <span className="font-mono text-xs text-ink-2"> · {visible(n.input.sha.slice(0, 8))}</span>}</div>}<Prose text={n.input.text || n.title} /><Added n={n} />{caused}</>
+    input = <>{of && <div className="mb-1"><Slot text={t('io.changesOf', { label: SLOT })}>{chip(of)}</Slot>{n.input.sha && <span className="font-mono text-xs text-ink-2"> · {visible(n.input.sha.slice(0, 8))}</span>}</div>}<Prose text={n.input.text || n.title} /><Added n={n} came={came} again={again} />{caused}</>
     const note = n.output.note && <div className="mt-2"><Delivered note={n.output.note} whole={n.output.whole} />{files}</div>
     // Tests report first; what they found is after it.
     const tests = n.its.kind === 'tests'
@@ -215,7 +216,7 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
       {/* It never comes to wait then: this is why. One that waits already can still be answered. */}
       {n.input.predecessorDropped && (n.state === 'todo' || n.state === 'waiting') && <p className="mb-1 text-xs text-hold-ink">{t(n.state === 'waiting' ? 'task.predecessorDroppedWaits' : 'task.predecessorDropped')}</p>}
       <Prose text={n.input.text || n.title} />
-      <Added n={n} />
+      <Added n={n} came={came} again={again} />
       {n.input.asks && (
         <div className="mt-2" data-asks="">
           <h4 className="text-xs text-ink-2">{t(n.input.asks.length ? 'gate.asks' : 'gate.asksNone')}</h4>
@@ -234,7 +235,7 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
     head = <>{n.agent ? <Who name={n.agent} /> : <Icon name={glyph(n)} />}<Title kind={finderLabel(t, n)} agent={n.agent} state={t(`state.${n.state}`)} /></>
     input = <>
       <Prose text={n.input.text || n.title} />
-      <Added n={n} />
+      <Added n={n} came={came} again={again} />
       {caused}
     </>
     output = <>

@@ -151,7 +151,7 @@ the additions, each with who and when; "Note: " and the decision's note; **the b
 |---|---|---|
 | `open` | "+1", its additions; "Suggests accept ·"; the teamlead's mark, "The teamlead decides" | |
 | `accepted` | The agent icon, "Accepted by the teamlead"; with tasks it led to: "· Leads to" and each task's chip with its state ("To do", "Running", "Done", "No longer needed") | |
-| `revised` | As `accepted`, with the pencil and "To be fixed as said"; the note says how | |
+| `revised` | As `accepted`, with the pencil and "Revise", the present panel's own word; the note says how | |
 | `rejected` | The agent icon, "Rejected by the teamlead" | Quiet, struck through |
 | `deferred` | The agent icon, the clock, "Deferred by the teamlead" | Quiet |
 | `scheduled`, `done`, `dropped` | The clock and "Scheduled"; "Done"; "Dropped" and its reason (2.11) | Quiet |
@@ -285,7 +285,8 @@ other right is made, and no route: `GET /api/attachments/{id}` as it is.
   command**, its findings together. **Its texts have 1 MiB of that together**, its JSON as sent (the
   note, the findings, a check's command and words, a gate's answer), with files or without; the
   service refuses more (`http.texts_too_large`) and the command line says the same before it
-  sends: what is longer goes into a file. So what one command adds to a task's
+  sends: what is longer goes into a file. The file of `--findings` is not what is sent: it is read up to
+  16 MiB, refused apart. So what one command adds to a task's
   read is at most that; `task show` reads up to 5 MiB, all the task's records together, and nothing
   bounds how many there are. The budget is one path today (`POST_ROUTE`, asked in the
   guard, in the machine's local listener and on both ends of the link): it becomes "a route that
@@ -378,7 +379,9 @@ Shown in the unfolded finding, counted in its row, and under a task it caused.
 the finding is open; the user's own comes with the user's other acts (step 10). The teamlead is
 told in the review's thread, with the reviewer's words; the agent of each task the finding caused
 that is `todo` or `doing`, in that task's thread, by a fixed sentence that says to read the task
-again, whose `task show` has the finding whole. The agent of a blind task is not told: it reads of
+again, whose `task show` has the finding whole, by its name (`P2-1`), each addition with who and when. A
+delivery's note, its findings and an addition are cleaned as a message is (chat.md 3.2) before anything is
+asked of them: one with nothing left is refused, and no file of it stored. The agent of a blind task is not told: it reads of
 its cause the id alone.
 
 **The user adds to what a task or a gate asks. PRESENT**, by the same table: "Add to what it asks…" at the

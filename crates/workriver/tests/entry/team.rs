@@ -72,11 +72,13 @@ fn task_files() {
     let fix = made(&lead(&["task","add",i,"--kind","implement","--title","fix","--text","it","--cause",f],0),"task ");
     let show = lead(&["task","show",&t,"--full"],0);
     let by = fx.team.lead.id.as_str();
-    let part = format!("\nAdded: {added} by {by}\n  | slower yet\nFiles:\n  10 bytes text/plain \"run.log\"\nDecision:\n  | use a set");
-    assert!(show.contains(&format!("\nNotes: {on_task} by {by}\n  | see the shot\nFiles:\n  11 bytes image/png \"shot.png\"\n")),"{show}");
+    let row = ok(get(s.port,&format!("/api/tasks/{t}"),&user))["task"].take();
+    let (at,at_task) = (row["findings"][1]["notes"][0]["at"].as_str().unwrap(),row["notes"][0]["at"].as_str().unwrap());
+    let part = format!("\nAdded: {added} by {by} at {at}\n  | slower yet\nFiles:\n  10 bytes text/plain \"run.log\"\nDecision:\n  | use a set");
+    assert!(show.contains(&format!("\nNotes: {on_task} by {by} at {at_task}\n  | see the shot\nFiles:\n  11 bytes image/png \"shot.png\"\n")),"{show}");
     assert!(show.contains(&part),"{part}\n--\n{show}");
     let show = lead(&["task","show",&fix,"--full"],0);
-    assert!(show.contains(&format!("\nThe finding that caused it: {f} P2 revised fix task {fix}\n  | it is slow\nIf left:\n  | a wait\n")) && show.contains(&part),"{show}");
+    assert!(show.contains(&format!("\nThe finding that caused it: {f} P2-1 revised fix task {fix}\n  | it is slow\nIf left:\n  | a wait\n")) && show.contains(&part),"{show}");
     // Through the machine and its link too, a check's files have a post's budget, not 1 MiB.
     let big = file("big.log");
     std::fs::write(&big,vec![b'x';2 << 20]).unwrap();
@@ -95,10 +97,14 @@ fn task_files() {
     write(600 << 10);
     let deliver = ["task","deliver",&other,"--file",&note,"--findings",&list];
     assert_eq!(lead(&deliver,2),format!("{TEXTS_TOO_LARGE}\n"));
+    std::fs::write(&list," ".repeat((16 << 20) + 1)).unwrap();
+    assert_eq!(lead(&deliver,2),"the file of --findings holds at most 16 MiB\n");
     // What is taken at that limit is read back, by the command line, the brief and the page.
     // (The note is read by its beginning, a finding whole.)
     std::fs::write(&note,"n").unwrap();
     write((1 << 20) - 200);
+    // The limit is of what is sent: not of the file's white space, nor of paths that stay here.
+    std::fs::write(&list,format!("{}{}",std::fs::read_to_string(&list).unwrap()," ".repeat(2 << 20))).unwrap();
     lead(&deliver,0);
     let read = get(s.port,&format!("/api/tasks/{other}"),&user);
     assert!((1 << 20..(1 << 20) + (4 << 10)).contains(&read.body.len()),"{} bytes",read.body.len());

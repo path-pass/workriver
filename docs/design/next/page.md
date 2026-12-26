@@ -620,7 +620,7 @@ the present page's panel: the same order, words and marks, on what the new recor
   and in the note are chips. What became of it: **open**, the teamlead's mark and "The teamlead
   decides"; **accepted**, the agent icon, "Accepted by the teamlead", and once it caused any,
   "Leads to" with **every** task it caused, each by its name and state, a link; **revised**, the
-  same with a pencil and "To be fixed as said"; **rejected**, its text quiet and struck through;
+  same with a pencil and "Revise"; **rejected**, its text quiet and struck through;
   **deferred**, its text quiet, a clock. Before it stand its number in an outside tracker, a chip
   (a link only to an address of the web), and of an open one "Suggests accept". How many
   additions it has stands beside its text. Under a task it caused, what was added to it is
@@ -629,11 +629,13 @@ the present page's panel: the same order, words and marks, on what the new recor
   nothing. A task the list does not hold keeps its place by the start of its id ("not here");
   while the intent's tasks are not read it is a link still, and when that read failed the panel
   says so, with "try again". A picked one has the ink mark (section 4), never violet; led to
-  again ("see the finding"), it is unfolded and brought into view again.
+  again ("see the finding"), it is unfolded and brought into view again. The thread there stays
+  only when it is that review's: from workriver's notice in the thread of a task the finding
+  caused, the review's own thread comes with it.
 - **Input and output** stand side by side from 560 px of the panel's own width, a review's
   output twice as wide as its input, else one under the other. One under the other, an
-  addition that comes while the panel is open waits behind "1 new addition", in a place that
-  was there: nothing below it moves (10). A delivery note that comes does move the checks under it.
+  addition that comes while the panel is open, to the task or to a finding that caused it, waits
+  behind "1 new addition", in a place that was there: nothing below it moves (10). A delivery note that comes does move the checks under it.
 - **What it reads**: `GET /api/tasks/{id}`, again on a `work` or an `inputs` notice. Ids in its
   texts are drawn by that read's names; a blind reviewer's read has none, and no cause, so
   they stay as written (3.4). A task the reader may not read, or of another intent, says "not

@@ -100,7 +100,7 @@ describe('what became of it', () => {
     ['accepted', 'Accepted by the teamlead', false, false],
     ['rejected', 'Rejected by the teamlead', true, true],
     ['deferred', 'Deferred by the teamlead', true, false],
-    ['revised', 'To be fixed as said', false, false],
+    ['revised', 'Revise', false, false],
   ] as const)('%s', (state, said, quiet, struck) => {
     show(review(finding({ state })))
     expect(became().textContent).toBe(said)

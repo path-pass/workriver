@@ -63,6 +63,14 @@ pub(super) fn read(path: &Path) -> Result<String,Failure> {
     super::chat::read(path,BODY_MOST,too_large)
 }
 
+/// The file of `--findings` is read up to this, far over the [`BODY_MOST`] of what is sent of it:
+/// white space, escapes and the paths of its files stay here.
+const FINDINGS_FILE_MOST: usize = 16 << 20;
+
+pub(super) fn read_findings(path: &Path) -> Result<String,Failure> {
+    super::chat::read(path,FINDINGS_FILE_MOST,|| (2,format!("the file of --findings holds at most {} MiB",FINDINGS_FILE_MOST >> 20)))
+}
+
 /// A text of a request to `route`.
 pub(super) fn read_for(route: &str, path: &Path) -> Result<String,Failure> {
     super::chat::read(path,BODY_MOST,over(route))

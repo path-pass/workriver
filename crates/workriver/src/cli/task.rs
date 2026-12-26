@@ -144,7 +144,7 @@ impl Command {
                 let route = format!("/api/tasks/{task}/deliver");
                 let mut request = json!({"note":body.read_to(&route)?,"reviewed_sha":reviewed});
                 if !attach.is_empty() { request["files"] = json!((0..attach.len()).collect::<Vec<_>>()); }
-                if let Some(path) = findings { request["findings"] = json!(found(&read_for(&route,&path)?,&mut attach)?); }
+                if let Some(path) = findings { request["findings"] = json!(found(&read_findings(&path)?,&mut attach)?); }
                 let ids = post_with(&route,request,&attach)?;
                 let ids: Vec<_> = ids.as_array().ok_or_else(client::failed)?.iter().map(string).collect::<Result<_,_>>()?;
                 let mut line = format!("task {task} delivered");
@@ -188,7 +188,7 @@ struct Model { harness: String, model: Option<String> }
 struct Evidence { id: String, by: String, command: String, result: String, outcome: Option<String>, #[serde(default)] files: Vec<File> }
 #[derive(Deserialize)]
 struct Finding {
-    id: String, level: String, state: String, text: String,
+    id: String, name: Option<String>, level: String, state: String, text: String,
     #[serde(default)] impact: String, #[serde(default)] places: Vec<String>, suggestion: Option<Suggestion>, external: Option<External>,
     decided_note: Option<String>, fix_task: Option<String>, #[serde(default)] files: Vec<File>, #[serde(default)] notes: Vec<Note>,
 }
@@ -225,11 +225,18 @@ impl Earlier {
 }
 
 #[derive(Deserialize)]
-struct Note { id: String, by: String, text: String, #[serde(default)] files: Vec<File> }
+struct Note { id: String, by: String, #[serde(default)] at: Option<String>, text: String, #[serde(default)] files: Vec<File> }
+
+impl Note {
+    /// Whose it is, and when when the service says.
+    fn head(&self, what: &str) -> String {
+        format!("\n{what}: {} by {}{}",self.id,self.by,self.at.as_ref().map(|t| format!(" at {t}")).unwrap_or_default())
+    }
+}
 
 impl Finding {
     fn show(self, out: &mut String, budget: &mut Budget, head: &str) {
-        *out += &format!("\n{head}: {} {} {}",self.id,self.level.to_uppercase(),self.state);
+        *out += &format!("\n{head}: {} {} {}",self.id,self.name.unwrap_or_else(|| self.level.to_uppercase()),self.state);
         if let Some(t) = self.fix_task { *out += &format!(" fix task {t}"); }
         if let Some(e) = self.external { *out += &format!(" {}",quoted(format!("{}:{}",e.system,e.key))); }
         budget.body(out,&self.text);
@@ -243,7 +250,7 @@ impl Finding {
         }
         files(out,&self.files);
         for n in self.notes {
-            *out += &format!("\nAdded: {} by {}",n.id,n.by);
+            *out += &n.head("Added");
             budget.body(out,&n.text);
             files(out,&n.files);
         }
@@ -290,7 +297,7 @@ impl Detail {
             files(&mut out,&e.files);
         }
         for n in self.notes {
-            out += &format!("\nNotes: {} by {}",n.id,n.by);
+            out += &n.head("Notes");
             budget.body(&mut out,&n.text);
             files(&mut out,&n.files);
         }
