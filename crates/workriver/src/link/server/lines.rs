@@ -176,7 +176,7 @@ impl Server {
         for r in rows.iter_mut() {
             let mut copied = false;
             r.lines.retain(|l| {
-                let Some(done) = done.get(&l.line).filter(|done| l.ended.as_ref().is_some_and(|end| end.by == done.end.by)) else { return true };
+                let Some(done) = done.get(&l.line).filter(|done| l.end() == Some(&done.end.id)) else { return true };
                 copied |= done.copied;
                 false
             });
@@ -279,7 +279,10 @@ impl Server {
                 return (true, None);
             };
             for line in &recovered { g.said.remove(line); }
-            g.said.retain(|line, _| index.contains_key(line.as_str()));
+            // A success was said of the end it names, not of a later one.
+            g.said.retain(|line, said| index.get(line.as_str()).is_some_and(|now| {
+                said.is_err() || g.index.get(line.as_str()).is_some_and(|before| before.row.end() == now.row.end())
+            }));
             g.said.extend(failures);
             let before = (g.rows.replace(rows), std::mem::replace(&mut g.index, index), std::mem::replace(&mut g.repositories, repositories));
             (g.number, g.left_out, g.retry, g.again) = (number, left_out, retry, false);
@@ -370,16 +373,18 @@ impl Binding<'_> {
             if list == 0 || !counts { return }
             // A pass is asked for only by what can change a list, and once until it is made.
             let news = match result {
-                Said::Arrived { line } => {
+                Said::Arrived { line, ended } => {
                     let Some(Sent { repository, row, mirrored: copied, .. }) = g.of(&line).cloned() else { return };
+                    // A look for another end has not seen the last commits of this one.
+                    if ended.as_deref() != row.end() { return }
                     // It was compared with what the mirror no longer holds.
                     if g.stale.contains(&row.line) { return }
                     g.said.insert(row.line.clone(), Ok(()));
                     // The list said that it ended, so the look has seen its last commits.
                     row.ended.is_some_and(|end| {
-                        let by = end.by.clone();
+                        let id = end.id.clone();
                         let was = self.server.lines.done.lock().unwrap().insert(row.line, Done { repository, end, copied });
-                        was.is_none_or(|was| was.end.by != by)
+                        was.is_none_or(|was| was.end.id != id)
                     })
                 }
                 Said::Failed { line, reason } => {
