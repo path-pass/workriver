@@ -268,6 +268,31 @@ export type DeliveryState = "waiting" | "begun" | "effect" | "not_done" | "unkno
  */
 export type Disk = { path: string, free: number, total: number, };
 
+/**
+ * A design or research delivered before a task (task-panel.md 2.15).
+ */
+export type Earlier = { task: TaskId, kind: TaskKind, title: string, 
+/**
+ * The agent that delivered it.
+ */
+by?: string, delivery?: string, note?: string, 
+/**
+ * The note is longer than the beginning given.
+ */
+note_long: boolean, files: Array<Attachment>, 
+/**
+ * The gate that asks the user about a design, and whether the user confirmed it.
+ */
+gate?: TaskId, confirmed?: boolean, 
+/**
+ * The task that is read reviews it, or revises it.
+ */
+under_review: boolean, revises: boolean, revised_in?: TaskId, 
+/**
+ * The design whose place it took.
+ */
+in_place_of?: TaskId, };
+
 export type Evidence = { id: EvidenceId, task: TaskId, by: string, command: string, result: string, };
 
 /**
@@ -1049,7 +1074,11 @@ cause_finding?: Finding, asked: Model | null, ran_model: string | null, delivery
 /**
  * A gate's answers, each with its receipt, when they are its part (R24).
  */
-answers?: Array<GateAnswer>, delivery_long?: boolean, id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, 
+answers?: Array<GateAnswer>, 
+/**
+ * What was designed and found before it, in the task's own read; absent when there is none.
+ */
+earlier?: Array<Earlier>, delivery_long?: boolean, id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, 
 /**
  * A review's or a gate's own kind.
  */
@@ -1057,7 +1086,11 @@ subkind?: string, title: string, state: TaskState, agent: string | null, blind: 
 /**
  * The tasks it comes after.
  */
-after: Array<TaskId>, };
+after: Array<TaskId>, 
+/**
+ * In an intent's list: an implement task delivered with no check run.
+ */
+untested?: boolean, };
 
 export type TaskEditIn = { title?: string | null, text?: string | null, };
 
@@ -1104,7 +1137,11 @@ subkind?: string, title: string, state: TaskState, agent: string | null, blind: 
 /**
  * The tasks it comes after.
  */
-after: Array<TaskId>, };
+after: Array<TaskId>, 
+/**
+ * In an intent's list: an implement task delivered with no check run.
+ */
+untested?: boolean, };
 
 /**
  * A task's state; a gate's are `Todo`, `Waiting`, `Answered`, `Dropped`.

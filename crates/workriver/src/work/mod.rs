@@ -28,14 +28,16 @@
 //! [`ChatPosts`] is `Posts` over the chat crate. OPEN: `agents`, `inputs` and `sync`
 //! implement `Others` where `node` puts the backend together; until then the tests stand in.
 
+mod designs;
 mod kinds;
 mod posts;
 pub(crate) mod store;
 
+pub use designs::Earlier;
 pub use posts::{ChatPosts, RecordKind};
 pub use store::{Copied, Evidence, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Phase, By, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::SystemTime;
 
 use store::{Own, Port};
@@ -1217,11 +1219,16 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         task.result = Some(verdict.result());
         task.answer = Some(answer.clone());
         self.b.update_task(O, unit, &task)?;
-        let said = match verdict.result() {
-            GateResult::Done => "The user answered the gate: done.",
-            GateResult::Problem => "The user answered the gate: problem.",
+        let said = if task.subkind.as_deref() == Some(kinds::DECIDE) {
+            let designs = designs::Graph::read(self.b, B::view(unit), &task.intent)?.designs_asked(id);
+            decided(&task, &designs, verdict.result())
+        } else {
+            match verdict.result() {
+                GateResult::Done => "The user answered the gate: done.".into(),
+                GateResult::Problem => "The user answered the gate: problem.".into(),
+            }
         };
-        let text = verdict.note().map_or(said.to_string(), |note| format!("{said}\n\n{note}"));
+        let text = verdict.note().map_or(said.clone(), |note| format!("{said}\n\n{note}"));
         Ok(Ok(self.posts.gate_answered(unit, &system()?, &thread(&intent, &task), id, &text)?))
     }
 
@@ -1635,6 +1642,8 @@ pub struct TaskDetail {
 pub struct TaskRow {
     pub task: Task,
     pub after: Vec<TaskId>,
+    /// An implement task delivered with no check run; not said to a blind worker.
+    pub untested: bool,
 }
 
 /// The one writer whose evidence a reader is limited to, if any (R8: a blind worker reads
@@ -1711,6 +1720,7 @@ pub fn tasks<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller
         b.tasks(O, view, intent)?
     };
     let blind = p.blind().is_some();
+    let unchecked: HashSet<TaskId> = if blind { HashSet::new() } else { b.unchecked_in(O, view, intent)?.into_iter().collect() };
     let ids: Vec<TaskId> = rows.iter().map(|t| t.id.clone()).collect();
     let mut deps = by_task(b.deps_of(O, view, &ids)?, |(task, _, _)| Some(task));
     Ok(rows
@@ -1724,7 +1734,7 @@ pub fn tasks<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller
                 task.made_by = None;
             }
             let after = deps.remove(&task.id).unwrap_or_default().into_iter().map(|(_, id, _)| id).collect();
-            TaskRow { task, after }
+            TaskRow { untested: unchecked.contains(&task.id), task, after }
         })
         .collect())
 }
@@ -1744,6 +1754,58 @@ pub fn show_task<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others
     let p = c.principal(view)?;
     let task = readable(b, view, &p, id)?;
     Ok(details(b, view, others, &p, vec![task])?.remove(0))
+}
+
+/// What the message of a `decide` gate's answer says, and what to do next: of a design only when
+/// the gate asks about one; any other question (merge, deploy, the goal) is confirmed or not as
+/// what it is.
+fn decided(gate: &Task, designs: &[TaskId], result: GateResult) -> String {
+    let (id, intent) = (&gate.id, &gate.intent);
+    let which = designs.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
+    match (designs.is_empty(), result) {
+        (false, GateResult::Done) => format!(
+            "The user confirmed the design {which} in gate {id}.\nNext: hand out the implementation accordingly, after this gate: `workriver task add {intent} --kind implement --after {id} --title OUTCOME --file JOB`, citing the user's decision in the task's text."
+        ),
+        (false, GateResult::Problem) => format!(
+            "The user did not confirm the design {which} in gate {id}: revise the design.\nNext: a revised design task after this gate: `workriver task add {intent} --kind design --after {id} --title OUTCOME --file JOB`, its architecture review if the design sets the shape of the work, and a new decide gate after that; the implementation comes after the new gate, not after this one."
+        ),
+        (true, GateResult::Done) => format!("The user confirmed gate {id}.\nNext: do what it asked about, as the user decided."),
+        (true, GateResult::Problem) => format!("The user did not confirm gate {id}.\nNext: the work behind it waits until what the user says is dealt with."),
+    }
+}
+
+/// What was designed and found before a task that [`show_task`] gave to `c`, each with its note.
+/// Nothing for a blind worker: it is told of no other task.
+pub fn earlier<B: WorkStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, c: &Caller<'_, B>, t: &TaskDetail) -> Result<Vec<Earlier>, Error> {
+    let p = c.principal(view)?;
+    // One that follows nothing has nothing before it.
+    if p.blind().is_some() || (t.after.is_empty() && t.task.reviews.is_none() && t.task.cause.is_none()) {
+        return Ok(Vec::new());
+    }
+    let mut out = designs::Graph::read(b, view, &t.task.intent)?.earlier(&t.task.id);
+    let messages: Vec<MessageId> = out.iter().filter_map(|e| e.delivery.clone()).collect();
+    if !messages.is_empty() {
+        let mut texts: HashMap<_, _> = others.texts(view, &chat::scope(&p)?, &messages)?.into_iter().collect();
+        for e in &mut out {
+            e.note = e.delivery.as_ref().and_then(|m| texts.remove(m));
+        }
+    }
+    Ok(out)
+}
+
+/// Whether a design or research `agent` delivered waits for the gate that asks the user about
+/// it: until it is answered the user may discuss it with the agent.
+pub fn awaited<B: WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault> {
+    let mut read: HashMap<IntentId, designs::Graph> = HashMap::new();
+    for t in b.results_by(O, view, agent)? {
+        if !read.contains_key(&t.intent) {
+            read.insert(t.intent.clone(), designs::Graph::read(b, view, &t.intent)?);
+        }
+        if read[&t.intent].awaited(&t.id) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The tasks each finding of `t` led to, by number, for a reader [`show_task`] gave it to: they

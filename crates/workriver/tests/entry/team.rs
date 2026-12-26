@@ -226,3 +226,26 @@ fn a_task_of_each_kind_from_the_command_line() {
     let text = call(&["task","show",&t],0);
     assert!(text.contains("\nStarted: ") && text.contains("\nDelivered: ") && text.contains(" P2 open"),"{text}");
 }
+
+#[test]
+fn a_task_shows_what_was_designed_before_it_and_whether_the_user_confirmed_it() {
+    let (fx,s,_) = served_up();
+    let port = machine_port(&fx,&s);
+    let i = fx.team.intent.as_str();
+    let call = |args:&[&str]| run(&mut agent(port,&fx.teamlead,args),0);
+    let add = |title:&str,more:&[&str]| made(&call(&[&["task","add",i,"--title",title,"--text","read"],more].concat()),"task ");
+    let research = add("Compare stores",&["--kind","research"]);
+    let design = add("Where tokens live",&["--kind","design","--after",&research]);
+    for (t,note) in [(&research,"Three compared."),(&design,"In the store.\nThe page holds none.")] {
+        call(&["task","start",t]);
+        call(&["task","deliver",t,"--text",note]);
+    }
+    let gate = add("Confirm",&["--kind","gate","--gate","decide","--after",&design]);
+    let build = add("Build",&["--kind","implement","--after",&gate]);
+    let lead = &fx.team.lead.id;
+    let text = call(&["task","show",&build]);
+    assert!(text.contains(&format!("\nDesigned and found before this task (each design says whether the user confirmed it):\nresearch {research} \"Compare stores\", found by {lead}\n  | Three compared.\ndesign {design} \"Where tokens live\", designed by {lead}, not confirmed yet (gate {gate})\n  | In the store.\n  | The page holds none.")),"{text}");
+    let review = add("Read it",&["--kind","review","--reviewer","architecture-review","--reviews",&design]);
+    assert!(call(&["task","show",&review]).contains(&format!("design {design} \"Where tokens live\", the design under review, designed by")),"the design it reads");
+    assert!(!call(&["task","show",&research]).contains("before this task"));
+}

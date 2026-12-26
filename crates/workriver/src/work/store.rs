@@ -465,6 +465,13 @@ pub trait Port: Backend {
     /// Needs: read in a unit, none of them changes state before it commits (a gate waits).
     fn deps_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<(TaskId, TaskId, Option<TaskState>)>, Fault>;
 
+    /// The tasks of an intent that answer a finding, each with the task the finding is of.
+    fn causes_in(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<(TaskId, TaskId)>, Fault>;
+    /// The implement tasks of an intent delivered with no check run.
+    fn unchecked_in(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<TaskId>, Fault>;
+    /// The designs and research `agent` delivered, by number.
+    fn results_by(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault>;
+
     fn insert_finding(&self, own: Own, unit: &mut Self::Unit<'_>, finding: &Finding) -> Result<(), Fault>;
     /// Writes a finding's state, decided note and fix task.
     fn update_finding(&self, own: Own, unit: &mut Self::Unit<'_>, finding: &Finding) -> Result<(), Fault>;

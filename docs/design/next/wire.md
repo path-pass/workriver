@@ -216,11 +216,14 @@ page has its own `Conversation`, a place), and `Names` is a transparent map.
 `GET /api/intents/{id}/tasks` answers `Items<TaskRow>`, the fields the page already
 types and its four readers use (the flow, `W/intents/nodes.ts:25`; the agents view; a
 thread's head; a task's panel; `@` completion): `id`, `intent`, `no`, `line`, `kind`, `subkind?`, `title`, `state`,
-`agent`, `blind`, `after`. Everything else is `GET /api/tasks/{id}`'s, whose `TaskDetail`
+`agent`, `blind`, `after`, and `untested?`, there for an implement task delivered with no check
+run. Everything else is `GET /api/tasks/{id}`'s, whose `TaskDetail`
 is `TaskRow` flattened with the rest (text, thread root, delivery note, evidence,
-findings, notes, a gate's answers).
+findings, notes, a gate's answers, who made it and when, `earlier?`: what was designed and
+found before it, never for a blind worker).
 
-`work::tasks` reads the task rows and their `after` (`deps_of`) and nothing else: today's
+`work::tasks` reads the task rows, their `after` (`deps_of`) and which have no check
+(`unchecked_in`) and nothing else: today's
 `details` also reads findings, evidence, notes and every delivery note's text from chat
 (`B/work/mod.rs:1531-1563`). Blind workers keep R8: their one task, as a row.
 

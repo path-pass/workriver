@@ -433,6 +433,8 @@ fn task(r: TaskRow) -> Result<Task, Fault> {
 
 const FINDING_BY_ID: &str = "SELECT id, task_id, no, level, text, state, decided_note, fix_task_id,
     (SELECT count(*) FROM finding f WHERE f.task_id = finding.task_id AND f.level = finding.level AND f.no <= finding.no) FROM finding WHERE id = ?1";
+const UNCHECKED_IN: &str = "SELECT id FROM task WHERE intent_id = ?1 AND kind = 'implement' AND state = 'delivered' AND NOT EXISTS (SELECT 1 FROM evidence e WHERE e.task_id = task.id)";
+const CAUSES_IN: &str = "SELECT t.id, f.task_id FROM task t JOIN finding f ON f.id = t.cause WHERE t.intent_id = ?1";
 const CAUSED_BY: &str = "SELECT cause, id FROM task WHERE cause IN (SELECT value FROM json_each(?1)) ORDER BY cause, no, id";
 
 type FindingRow = (String, String, i64, String, String, String, Option<String>, Option<String>, i64);
@@ -920,6 +922,18 @@ impl Port for Sqlite {
         all(view, &format!("SELECT {TASK_COLUMNS} FROM task WHERE agent_id = ?1 AND blind IN (0, 1) AND state IN ('todo', 'doing') ORDER BY no, id"), [agent.as_str()], task_row, task)
     }
 
+    fn results_by(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault> {
+        all(view, &format!("SELECT {TASK_COLUMNS} FROM task WHERE agent_id = ?1 AND blind IN (0, 1) AND state = 'delivered' AND kind IN ('design', 'research') ORDER BY no, id"), [agent.as_str()], task_row, task)
+    }
+
+    fn unchecked_in(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<TaskId>, Fault> {
+        all(view, UNCHECKED_IN, [intent.as_str()], |r| r.get::<_, String>(0), |t| id("task", &t, TaskId::parse))
+    }
+
+    fn causes_in(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<(TaskId, TaskId)>, Fault> {
+        all(view, CAUSES_IN, [intent.as_str()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)), |(t, f)| Ok((id("task", &t, TaskId::parse)?, id("finding", &f, TaskId::parse)?)))
+    }
+
     fn held_in(&self, _: Own, view: &View<'_>, intents: &[IntentId]) -> Result<Vec<Task>, Fault> {
         all(view, &held_in_sql(), [json(intents)], task_row, task)
     }
@@ -1156,6 +1170,8 @@ mod tests {
             ("held_in", &held_in, vec![&one], false),
             ("delegated_in", &delegated_in, vec![&one], false),
             ("task_counts", TASK_COUNTS, vec![&"i"], false),
+            ("unchecked_in", UNCHECKED_IN, vec![&"i"], false),
+            ("causes_in", CAUSES_IN, vec![&"i"], false),
             ("caused_by", CAUSED_BY, vec![&one], false),
             ("findings_of", FINDINGS_OF, vec![&one], false),
         ];

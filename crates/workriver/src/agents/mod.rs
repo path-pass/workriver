@@ -1726,7 +1726,8 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// is stopped. A task that names it, `todo` (assigned, not started) or `doing`: one for
     /// each such task, to it in the task's thread, then to its teamlead there (the teamlead's
     /// own task: in the intent channel to the manager). A teamlead of a working team with
-    /// none: to it, then to the manager. A worker holding none: to its teamlead, to close it.
+    /// none: to it, then to the manager. A worker holding none: to its teamlead, to close it, but
+    /// not while a gate asks the user about a design or research it delivered.
     /// Read again in the unit that sends one, so all of it is checked there too.
     fn plan(&self, view: &B::View<'_>, a: &Agent) -> Result<Vec<Due>, Error> {
         if a.unusable_reason.is_some() || closes(self.b, view, a)?.closed() || waits_on_user(self.b, view, &a.id)? || self.team_stopped(view, a)? {
@@ -1753,6 +1754,8 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             }
             // A teamlead whose team is not working is reminded of nothing.
             RoleScope::Teamlead(_) => {}
+            // Kept while the user may still discuss what it designed or found.
+            RoleScope::Worker(_) if work::awaited(self.b, view, &a.id)? => {}
             RoleScope::Worker(_) => {
                 out.push(Due { subject: a.id.to_string(), kind: ReminderKind::Free, wait: FIRST_REMINDER, place: Place::main(channel), to: Recipient::Teamlead });
             }

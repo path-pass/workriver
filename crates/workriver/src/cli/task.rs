@@ -151,7 +151,7 @@ struct Detail {
     cause: Option<String>, reviews: Option<String>, reviewed_sha: Option<String>,
     delivery: Option<String>, delivery_note: Option<String>, #[serde(default)] delivery_long: bool, result: Option<String>,
     asked: Option<Model>, ran_model: Option<String>,
-    evidence: Vec<Evidence>, findings: Vec<Finding>, notes: Vec<Note>,
+    evidence: Vec<Evidence>, findings: Vec<Finding>, notes: Vec<Note>, #[serde(default)] earlier: Vec<Earlier>,
 }
 #[derive(Deserialize)]
 struct Model { harness: String, model: Option<String> }
@@ -162,6 +162,38 @@ struct Finding {
     id: String, level: String, state: String, text: String,
     decided_note: Option<String>, fix_task: Option<String>,
 }
+#[derive(Deserialize)]
+struct Earlier {
+    task: String, kind: String, title: String, by: Option<String>, delivery: Option<String>,
+    note: Option<String>, note_long: bool, files: Vec<EarlierFile>, gate: Option<String>, confirmed: Option<bool>,
+    under_review: bool, revises: bool, revised_in: Option<String>, in_place_of: Option<String>,
+}
+#[derive(Deserialize)]
+struct EarlierFile { id: String, name: String }
+
+impl Earlier {
+    /// One line of whose it is and where its gate stands, its note and its files.
+    fn show(self, out: &mut String) {
+        *out += &format!("\n{} {} {}",self.kind,self.task,quoted(self.title));
+        if self.under_review { *out += ", the design under review"; } else if self.revises { *out += ", the design you revise"; }
+        if let Some(t) = self.in_place_of { *out += &format!(", revises {t}"); }
+        if let Some(a) = self.by { *out += &format!(", {} by {a}",if self.kind == "research" { "found" } else { "designed" }); }
+        if let Some(g) = self.gate {
+            *out += &match self.confirmed {
+                Some(true) => format!(", confirmed by the user in {g}"),
+                Some(false) => format!(", not confirmed by the user in {g}"),
+                None => format!(", not confirmed yet (gate {g})"),
+            };
+        }
+        if let Some(t) = self.revised_in { *out += &format!(", being revised in {t}"); }
+        match self.note.filter(|n| !n.is_empty()) {
+            Some(n) => preview(out,&n,self.note_long,self.delivery.map(|m| format!("chat show {m}")).as_deref()),
+            None => *out += "\n(no note)",
+        }
+        for f in self.files { *out += &format!("\nFile: {} {}",f.id,quoted(f.name)); }
+    }
+}
+
 #[derive(Deserialize)]
 struct Note { id: String, by: String, text: String }
 
@@ -206,6 +238,10 @@ impl Detail {
                 out += "\nDecision:";
                 budget.body(&mut out,&note);
             }
+        }
+        if !self.earlier.is_empty() {
+            out += "\nDesigned and found before this task (each design says whether the user confirmed it):";
+            for e in self.earlier { e.show(&mut out); }
         }
         budget.finish(&mut out,&cmd);
         out

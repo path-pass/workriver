@@ -436,12 +436,15 @@ pub struct TaskParts {
     /// Of each answer that was accepted, by the message that tells the teamlead: its files, and
     /// what became of it (section 9). In the task's own read.
     pub told: BTreeMap<MessageId, (Vec<Attachment>, Option<said::Said>)>,
+    /// What was designed and found before it, each with its delivery's files; none for a blind
+    /// worker. In the task's own read.
+    pub earlier: Vec<(work::Earlier, Vec<Attachment>)>,
 }
 
 pub fn task(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, id: &TaskId) -> Result<TaskParts, Error> {
     let detail = work::show_task(b, view, others, c, id)?;
     let answers = if detail.task.kind == work::Kind::Gate { part(inputs::gate_answers(b, view, c, id))? } else { None };
-    Ok(TaskParts { detail, answers, cause: None, led_to: None, told: BTreeMap::new() })
+    Ok(TaskParts { detail, answers, cause: None, led_to: None, told: BTreeMap::new(), earlier: Vec::new() })
 }
 
 /// The task's own read (`tasks/{id}`): [`task`] with the finding that caused it, and the names
@@ -451,6 +454,11 @@ pub fn task_alone(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>
     let mut parts = task(b, view, others, c, id)?;
     if let Some(f) = &parts.detail.task.cause {
         parts.cause = part(work::show_finding(b, view, c, f))?;
+    }
+    let earlier = work::earlier(b, view, others, c, &parts.detail)?;
+    if !earlier.is_empty() {
+        let mut files = files::of_messages(b, view, &earlier.iter().filter_map(|e| e.delivery.clone()).collect::<Vec<_>>())?;
+        parts.earlier = earlier.into_iter().map(|e| { let of = e.delivery.as_ref().and_then(|m| files.remove(m)).unwrap_or_default(); (e, of) }).collect();
     }
     let told: Vec<MessageId> = parts.answers.iter().flatten().filter_map(|a| a.receipt.as_ref().ok().cloned()).collect();
     if !told.is_empty() {

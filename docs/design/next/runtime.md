@@ -252,7 +252,7 @@ on a running task is waiting for something. Thresholds: **10 minutes**, then **3
 |---|---|---|
 | An idle agent has a task: one that names it and is `todo` (assigned, not started) or `doing`. **Each such task**: an agent with two gets one for each | A message in the task's thread to that agent | The same thread, to the teamlead (the task is the teamlead's own: the intent channel, to the manager) |
 | A teamlead is idle and its team is `working` | A message in the intent channel to it | The same channel, to the manager |
-| A worker is idle with no task: none that is `todo` or `doing` names it | A message in the intent channel to the teamlead: close it, idle agents hold memory | — |
+| A worker is idle with no task: none that is `todo` or `doing` names it, and no `decide` gate that is not answered asks the user about a design or research it delivered (the user may still discuss it with that worker) | A message in the intent channel to the teamlead: close it, idle agents hold memory | — |
 
 - Every reminder is an ordinary message with its one recipient; there is no other route.
   It is a system message, so its order number is 1000
