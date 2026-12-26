@@ -202,6 +202,10 @@ struct History {
     after: Option<u64>,
     since: usize,
     /// The highest `seq` the present connection carried, from its `events` on.
+    /// The `seq` of this start's first `state` as it was sent, and whether the data service has
+    /// said a position that covers it (3.4).
+    first_state: Option<u64>,
+    recorded: bool,
     cursor: Option<u64>,
     next_id: u32,
     /// The data service's deliveries, each as it last gave it, in the order made.
@@ -346,6 +350,8 @@ impl History {
             after: None,
             since: 0,
             cursor: None,
+            first_state: None,
+            recorded: false,
             next_id: 0,
             given: Vec::new(),
             stated: HashMap::new(),
@@ -402,6 +408,9 @@ impl History {
     /// Gives the core one input and performs what it returns, one effect after the other, as
     /// the loop does; between two of them the harness may read. Whether a frame was sent.
     fn one(&mut self, i: Input) -> bool {
+        if let Input::Frame(FromDaemon::Recorded { seq }) = &i {
+            self.recorded |= self.first_state.is_some_and(|f| *seq >= f);
+        }
         self.close_begun |= matches!(i, Input::Signal | Input::Frame(FromDaemon::Refused { .. }));
         let flush = matches!(i, Input::Timer(Timer::Flush));
         self.word = match &i {
@@ -927,6 +936,10 @@ impl History {
             self.check();
             return;
         }
+        // The data service records the start and says so, soon but not at once.
+        if self.connected && !self.recorded && let Some(seq) = self.first_state && self.rng.u8(..3) > 0 {
+            self.input(Input::Frame(FromDaemon::Recorded { seq }));
+        }
         match self.rng.u8(..100) {
             0..=4 => {
                 if self.connected {
@@ -1223,6 +1236,9 @@ impl History {
                                     self.close_begun = true;
                                 }
                                 Some(EntryKind::Prompt) => {
+                                    if !self.recorded {
+                                        self.violate("recorded", &format!("{id} begun before this start is recorded"));
+                                    }
                                     // Free (delivery.md section 5): one message at a time.
                                     if let Some(m) = self.message.replace(id.clone())
                                         && m != *id
@@ -1304,6 +1320,9 @@ impl History {
     /// Every frame handed to the connection counts toward its window, whatever it is. What
     /// is stated of an entry ended never changes after (R6).
     fn on_sent(&mut self, f: &ToDaemon) {
+        if let ToDaemon::State { seq, session: Some(_), .. } = f {
+            self.first_state = Some(*seq);
+        }
         self.handed += 1;
         let unacked = self.handed - self.taken;
         if !self.r.drains && unacked > workriver_sidecar::core::WINDOW as u64 {

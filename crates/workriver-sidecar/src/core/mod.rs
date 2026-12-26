@@ -372,6 +372,11 @@ pub struct Core {
     /// Each harness turn seen, and the span it is in.
     harness_turns: HashMap<String, u32>,
     state: Option<Live>,
+    /// The `seq` of this start's first `state`, once its harness is up.
+    up_seq: Option<u64>,
+    /// The data service has recorded that `state` (3.4). It stays so for this start, whatever
+    /// its connection does.
+    recorded: bool,
     /// The note "the harness cannot be used now", with its reason (8.2).
     unusable: Option<String>,
 
@@ -437,6 +442,8 @@ impl Core {
             running: None,
             harness_turns: HashMap::new(),
             state: None,
+            up_seq: None,
+            recorded: false,
             unusable: None,
             link: Link::Down,
             refused: false,
@@ -759,6 +766,7 @@ impl Core {
         match f {
             FromDaemon::Give { deliveries } => self.give(deliveries),
             FromDaemon::Events { after } => self.events(after),
+            FromDaemon::Recorded { seq } => self.recorded_to(seq),
             FromDaemon::Refused { reason } => {
                 self.log(format!("refused by the daemon ({reason}): closing"));
                 self.refused = true;
@@ -782,6 +790,15 @@ impl Core {
             return self.log("events on a connection not bound: nothing is sent".into());
         }
         self.link = Link::Bound { cursor: Some(cursor) };
+    }
+
+    /// This agent runs in the data service's record, which holds its rows up to `seq`. The one
+    /// word that says so: a position says what was read, not that a start was completed by it.
+    fn recorded_to(&mut self, seq: u64) {
+        if !matches!(self.link, Link::Bound { .. }) {
+            return self.log("recorded on a connection not bound: nothing is begun by it".into());
+        }
+        self.recorded |= self.up_seq.is_some_and(|up| seq >= up);
     }
 
     // ---- spans and state ----------------------------------------------------------------

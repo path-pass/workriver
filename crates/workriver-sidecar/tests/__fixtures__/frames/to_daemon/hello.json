@@ -2,7 +2,7 @@
   "jsonrpc": "2.0",
   "method": "hello",
   "params": {
-    "protocol": 2,
+    "protocol": 3,
     "agent": "a7",
     "generation": 2,
     "harness": "codex",

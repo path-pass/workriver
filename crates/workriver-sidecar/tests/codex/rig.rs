@@ -111,7 +111,8 @@ impl Product {
     pub fn start_with(case: &Case, home: &Home, launch: Launch, file: &Path, rewrite: Rewrite) -> Product {
         let env = environment(launch.generation);
         let adapter = Box::new(Codex::new(&launch, &env));
-        let rig = Rig::adapted(file, launch, adapter);
+        let mut rig = Rig::adapted(file, launch, adapter);
+        rig.records = true;
         let mut p = Product {
             rig,
             env,

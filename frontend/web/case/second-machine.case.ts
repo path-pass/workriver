@@ -30,9 +30,7 @@ const SEARCH: Story = {
   asks: true,
   delivered: 'A word inside a line is found.',
   done: 'search finds a word inside a line.',
-  // A teamlead is given its first message as soon as its harness is up, and its commands are
-  // refused until the data service has recorded that. A model takes seconds; the script would not.
-  holds: ['L1'],
+  holds: [],
 }
 
 const test = base.extend<{ c: Case }>({
@@ -168,8 +166,9 @@ test('fix search, delegated from the page, is done in the second machine’s dir
   await choose(dialog('Delegate i1'), 'Machine', 'second')
   await dialog('Delegate i1').getByRole('button', { name: 'Delegate' }).click()
   await expect(left.locator('[data-intent="i1"] [data-machine]')).toHaveText('second')
-  await expect(left.locator('[data-intent="i1"]')).toContainText('Under way')
-  c.release('L1')
+  // Only the user ends this state. "Under way" is ended by the team's next command, and nothing
+  // holds the team here: the page may never draw it.
+  await expect(left.locator('[data-intent="i1"]')).toContainText('Needs you')
 
   // The worker asks; nothing is run until the user allows it here.
   const come = right.getByRole('button', { name: /^\d+ new$/ })

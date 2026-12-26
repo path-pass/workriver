@@ -1744,9 +1744,9 @@ fn a_unit_that_fails_gives_nothing() {
 fn a_hello_is_answered_by_every_delivery_not_ended_and_by_an_empty_give_when_none() {
     let t = up();
     let x = t.x();
-    // What the runtime was asked to publish on `conn`: the gives' ids, and whether the cursor
-    // came after them.
-    let on = |conn: agents::Conn| -> (Vec<Vec<String>>, bool) {
+    // What the runtime was asked to publish on `conn`: the gives' ids, whether the cursor came
+    // after them, and whether, last, that the start is recorded.
+    let on = |conn: agents::Conn| -> (Vec<Vec<String>>, bool, bool) {
         let out = t.m.out.lock().unwrap();
         let mine: Vec<&p::FromDaemon> = out.iter().filter_map(|o| match o {
             Out::Publish(c, f) if *c == conn => Some(f),
@@ -1756,17 +1756,21 @@ fn a_hello_is_answered_by_every_delivery_not_ended_and_by_an_empty_give_when_non
             p::FromDaemon::Give { deliveries } => Some(deliveries.iter().map(|g| g.id.clone()).collect()),
             _ => None,
         }).collect();
-        (gives, matches!(mine.last(), Some(p::FromDaemon::Events { .. })))
+        match mine[..] {
+            [.., p::FromDaemon::Events { after }, p::FromDaemon::Recorded { seq }] => (gives, after == seq, true),
+            [.., p::FromDaemon::Events { .. }] => (gives, true, false),
+            _ => (gives, false, false),
+        }
     };
     hello_again(&t, &x, agents::Conn(8700), 100, None);
-    assert_eq!(on(agents::Conn(8700)), (vec![Vec::<String>::new()], true), "an empty give, then the cursor");
+    assert_eq!(on(agents::Conn(8700)), (vec![Vec::<String>::new()], true, true), "an empty give, then the cursor");
     t.hold.set(true);
     let first = t.post(t.lead(), &x, "one");
     let second = t.post(Who::Human, &x, "two");
     let close = t.order(&x, 1, Order::Close);
     hello_again(&t, &x, agents::Conn(8701), 100, None);
     // The close first, then the user's message, then the teamlead's (the two numbers).
-    assert_eq!(on(agents::Conn(8701)), (vec![vec![t.row(&close).action(), t.row(&second).action(), t.row(&first).action()]], true));
+    assert_eq!(on(agents::Conn(8701)), (vec![vec![t.row(&close).action(), t.row(&second).action(), t.row(&first).action()]], true, false), "a close is owed");
 }
 
 #[test]
@@ -3153,7 +3157,7 @@ fn pause_binds_a_running_harness_and_gives_what_is_owed_only_at_the_lift() {
     t.run();
     let bound = t.consumer.borrow().bound(&x).unwrap();
     let frames = || t.published.borrow().iter().filter(|(id, _)| id == &x).map(|(_, f)| f.clone()).collect::<Vec<_>>();
-    assert!(matches!(&frames()[..], [p::FromDaemon::Give { deliveries }, p::FromDaemon::Events { .. }] if deliveries.is_empty()));
+    assert!(matches!(&frames()[..], [p::FromDaemon::Give { deliveries }, p::FromDaemon::Events { .. }, p::FromDaemon::Recorded { .. }] if deliveries.is_empty()));
     t.handle(Event::Give { thing: m.clone(), agent: x.clone() });
     t.run();
     assert_eq!(t.state(&m).0, State::Waiting);
@@ -3413,21 +3417,21 @@ fn written(t: &T) -> Vec<String> {
 
 /// A launch can fail after its hello. Its notice stays and the next start gets its own (sidecar.md 9).
 #[test]
-fn restart_notice_begun_before_the_launch_fails() {
+fn restart_notice_waits_when_the_launch_fails_after_up() {
     let (t, x, g) = resuming();
     t.defer_up.set(true);
     t.run();
     let [notice]: [_; 1] = t.k.w.n.restarts(&x).try_into().expect("one restart notice");
     let id = prompt_id(&t, &thing(&notice.id));
-    // Let the sidecar begin the notice, but lose the connection before the daemon sees "up".
+    // The harness is up, but the sidecar ends before the daemon sees it: no message was begun.
     let child = {
         let mut cars = t.cars.borrow_mut();
         let car = cars.get_mut(&x).unwrap();
         car.r.harness(json!({"t":"up", "session":"s2"}));
         car.child.take().unwrap()
     };
-    assert_eq!(t.rig(&x, |r| r.kept(&id)), Some(("begun".into(), Some(g), Some(1))));
-    assert_eq!(written(&t), [id]);
+    assert_eq!(t.rig(&x, |r| r.kept(&id)), Some(("todo".into(), None, None)));
+    assert!(written(&t).is_empty());
     assert_eq!(t.agent(&x).state, AgentState::Starting);
     let why = "the sidecar exited before reporting up";
     t.tell(Event::ChildExited { agent: x.clone(), generation: g, child, error: Some(why.into()) });
@@ -3443,9 +3447,9 @@ fn restart_notice_begun_before_the_launch_fails() {
     let [old, new]: [_; 2] = t.k.w.n.restarts(&x).try_into().expect("two restart notices");
     assert_eq!(old, notice);
     let new = thing(&new.id);
-    assert_eq!(t.state(&thing(&old.id)).0, State::Unknown);
-    assert_eq!(t.state(&new).0, State::Begun);
-    assert_eq!(written(&t), [prompt_id(&t, &new)]);
+    assert_eq!(t.state(&thing(&old.id)).0, State::Begun);
+    assert_eq!(t.state(&new).0, State::Waiting);
+    assert_eq!(written(&t), [id]);
     t.no_failures();
 }
 
@@ -3588,6 +3592,7 @@ fn guide_after_upgrade() {
     launch.resume = Some("s1".into());
     launch.guide = Some(workriver_sidecar::launch::Guide { hash: "v2".into(), text: "new guide".into() });
     let mut r = Rig::launched(&path, launch, Default::default());
+    r.records = true;
     r.step(Input::Connected);
     r.frame(batch.clone());
     r.frame(p::FromDaemon::Events { after: 0 });
@@ -3731,4 +3736,275 @@ fn remove_one_harness_before_recovery_gives_no_path_to_the_next_start() {
     assert_eq!((next.agent, next.generation, next.harness), (x, g, name));
     assert_eq!(next.harness_path, None);
     t.no_failures();
+}
+
+// ---- a start recorded before its first message (sidecar.md 3.4, `recorded`) --------------
+
+/// The first `state` of `a`'s start, off the queue and not handled: its harness is up, and
+/// the row does not say so yet.
+fn first_state(t: &T, a: &AgentId) -> Event {
+    let e = t.run_to(|e| matches!(e, Event::Frame { conn, frame: ToDaemon::State { session: Some(_), .. } } if t.owners.borrow().get(conn) == Some(a)));
+    assert_eq!(t.agent(a).state, AgentState::Starting);
+    e
+}
+
+/// `a` claimed and not started yet, with a message that waits for it. `team`: its team too.
+fn claimed(t: &T, a: &AgentId, team: bool) -> ThingId {
+    let raw = t.k.w.n.raw();
+    assert_eq!(raw.execute("UPDATE agent SET state='starting' WHERE id=?1", [a.as_str()]).unwrap(), 1);
+    if team {
+        assert_eq!(raw.execute("UPDATE team SET state='starting' WHERE intent_id=?1", [t.crew.team.intent.as_str()]).unwrap(), 1);
+    }
+    // The pair of tokens a claim issues with the row: without it nothing is launched.
+    raw.execute("DELETE FROM token WHERE agent_id=?1", [a.as_str()]).unwrap();
+    let generation = t.agent(a).generation;
+    for bound in [workriver::access::Bound::Agent { agent: a.clone(), generation }, workriver::access::Bound::Sidecar { agent: a.clone(), generation }] {
+        t.k.w.n.b.write(|u| workriver::access::issue(t.k.w.n.b, u, &bound)).unwrap();
+    }
+    let m = thing(&t.send(Who::Human, Recipient::Agent(a.clone()), "one"));
+    t.tell(Event::Changed);
+    m
+}
+
+fn prompts_of(t: &T, a: &AgentId, m: &ThingId) -> usize {
+    t.rig(a, |r| r.prompt_writes(&delivery::prompt_id(m, &Recipient::Agent(a.clone()).code())))
+}
+
+/// Every message written to `a`'s harness: a role may have one that comes before ours.
+fn any_prompt(t: &T, a: &AgentId) -> usize {
+    t.rig(a, |r| r.written.iter().filter(|(v, _)| v["t"] == "prompt").count())
+}
+
+/// The `recorded` frames published to `a`.
+fn recorded(t: &T, a: &AgentId) -> Vec<u64> {
+    t.published.borrow().iter().filter_map(|(x, f)| match f { p::FromDaemon::Recorded { seq } if x == a => Some(*seq), _ => None }).collect()
+}
+
+/// One order for every kind of start: up, recorded, then the first message. A teamlead's
+/// team works by the time the message is written, so its first command is taken.
+#[test]
+fn every_kind_of_agent_gets_its_first_message_after_its_start_is_recorded() {
+    let t = T::new();
+    let lead = t.crew.team.lead.id.clone();
+    for (a, team) in [(lead, true), (t.k.w.manager.id.clone(), false), (t.x(), false)] {
+        let role = t.agent(&a).role();
+        claimed(&t, &a, team);
+        let e = first_state(&t, &a);
+        let Event::Frame { frame: ToDaemon::State { seq, .. }, .. } = &e else { unreachable!() };
+        let seq = *seq;
+        assert_eq!(any_prompt(&t, &a), 0, "{role:?}: written before the record");
+        assert!(recorded(&t, &a).is_empty());
+        t.handle(e);
+        assert_eq!(t.agent(&a).state, AgentState::Idle, "{role:?}: the record");
+        if team {
+            let state: String = t.k.w.n.raw().query_row("SELECT state FROM team WHERE intent_id=?1", [t.crew.team.intent.as_str()], |r| r.get(0)).unwrap();
+            assert_eq!(state, "working");
+        }
+        assert_eq!(any_prompt(&t, &a), 0, "{role:?}: the frame is still on its way");
+        t.run();
+        assert_eq!((recorded(&t, &a), any_prompt(&t, &a)), (vec![seq], 1), "{role:?}");
+    }
+    t.no_failures();
+}
+
+/// The data service ends between the record and its frame: it is said again at the next
+/// binding, and the message goes once.
+#[test]
+fn a_data_service_restarted_before_it_said_recorded_lets_the_message_go_once() {
+    let t = T::new();
+    let x = t.x();
+    let m = claimed(&t, &x, false);
+    let e = first_state(&t, &x);
+    t.handle(e);
+    assert_eq!(t.agent(&x).state, AgentState::Idle);
+    assert_eq!((recorded(&t, &x), any_prompt(&t, &x)), (vec![], 0), "the frame goes with the service");
+    t.restart();
+    assert_eq!(recorded(&t, &x).len(), 1, "said at the binding");
+    assert_eq!((prompts_of(&t, &x, &m), t.state(&m).0), (1, State::Begun));
+    t.no_failures();
+}
+
+/// The same lost frame, and a close written after the record, before a pause: the first `give`
+/// of the pause cannot bring the close, so the record is not said again. It comes at the lift.
+/// Red: the row still ran, `recorded` was said, and the message went ahead of the close.
+#[test]
+fn a_lost_record_is_not_said_again_while_a_close_is_owed() {
+    let t = T::new();
+    manager_up(&t);
+    let x = t.x();
+    let m = claimed(&t, &x, false);
+    let e = first_state(&t, &x);
+    t.handle(e);
+    assert_eq!(t.agent(&x).state, AgentState::Idle, "recorded, and its frame is lost with the connection");
+    t.cut(&x);
+    t.order(&x, t.agent(&x).generation, Order::Close);
+    pause_on_b(&t);
+    for _ in 0..2 {
+        t.connect(&x);
+        t.run();
+        assert!(t.consumer.borrow().bound(&x).is_some());
+        assert_eq!((prompts_of(&t, &x, &m), recorded(&t, &x)), (0, vec![]));
+        t.cut(&x);
+    }
+    t.connect(&x);
+    lift(&t);
+    assert_eq!((prompts_of(&t, &x, &m), t.state(&m).0), (0, State::Waiting));
+    assert!(t.agent(&x).accounted(), "the close came at the lift");
+}
+
+/// The data service ends before the record: the `state` comes again and is recorded then.
+#[test]
+fn a_data_service_restarted_before_the_record_records_the_start_and_then_says_so() {
+    let t = T::new();
+    let x = t.x();
+    let m = claimed(&t, &x, false);
+    first_state(&t, &x);
+    t.restart_quiet();
+    let e = first_state(&t, &x);
+    assert_eq!(prompts_of(&t, &x, &m), 0);
+    t.handle(e);
+    t.run();
+    assert_eq!((recorded(&t, &x).len(), prompts_of(&t, &x, &m), t.state(&m).0), (1, 1, State::Begun));
+    t.no_failures();
+}
+
+/// A start that ends after "up" and before its record: nothing says recorded, the message
+/// stays to do, and the next start begins it after its own record.
+#[test]
+fn a_start_that_failed_before_its_record_leaves_the_message_for_the_next() {
+    let t = T::new();
+    let x = t.x();
+    let m = claimed(&t, &x, false);
+    first_state(&t, &x);
+    t.kill(&x);
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    assert_eq!((recorded(&t, &x).len(), prompts_of(&t, &x, &m), t.state(&m).0), (0, 0, State::Waiting));
+    t.ag().resume(&t.crew.team.tl, &x).unwrap();
+    let e = first_state(&t, &x);
+    assert_eq!(prompts_of(&t, &x, &m), 0, "the next start is not recorded yet");
+    t.handle(e);
+    t.run();
+    assert_eq!((prompts_of(&t, &x, &m), t.state(&m).0), (1, State::Begun));
+}
+
+/// A start whose close is owed is never completed (X11), so nothing says it is recorded.
+#[test]
+fn a_start_with_its_close_owed_is_not_said_recorded() {
+    let t = T::new();
+    let x = t.x();
+    let m = claimed(&t, &x, false);
+    let e = first_state(&t, &x);
+    let g = t.agent(&x).generation;
+    let close = delivery::New { order: Order::Close, thing: ThingId::new(), origin: delivery::Origin::Row, by: delivery::Sender::User, agent: x.clone(), generation: g };
+    t.k.w.n.b.write(|u| t.d.write(u, &close)).unwrap();
+    t.handle(e);
+    assert!(!t.m.out.lock().unwrap().iter().any(|o| matches!(o, Out::Publish(_, p::FromDaemon::Recorded { .. }))));
+    t.run();
+    assert_eq!((prompts_of(&t, &x, &m), t.state(&m).0), (0, State::Waiting));
+    assert!(t.agent(&x).accounted());
+}
+
+/// The same start, seen again while work is paused: the position is past its first `state`,
+/// which was read and not acted on, and the first `give` cannot bring the close before the
+/// lift. Nothing says the start is recorded, so nothing is written.
+#[test]
+fn a_position_past_a_start_not_recorded_begins_nothing_during_a_pause() {
+    for replayed in [false, true] {
+        let t = T::new();
+        manager_up(&t);
+        let x = t.x();
+        let m = claimed(&t, &x, false);
+        let e = first_state(&t, &x);
+        let g = t.agent(&x).generation;
+        // The close is written and has not reached the sidecar when its connection is cut.
+        let close = delivery::New { order: Order::Close, thing: ThingId::new(), origin: delivery::Origin::Row, by: delivery::Sender::User, agent: x.clone(), generation: g };
+        t.k.w.n.b.write(|u| t.d.write(u, &close)).unwrap();
+        if !replayed {
+            t.handle(e);
+            assert!(t.position(&x).is_some_and(|p| p.1 > 0), "read, not acted on");
+        }
+        t.cut(&x);
+        pause_on_b(&t);
+        t.connect(&x);
+        t.run();
+        if replayed {
+            assert!(t.position(&x).is_some_and(|p| p.1 > 0), "replayed during the pause");
+            t.cut(&x);
+            t.connect(&x);
+            t.run();
+        }
+        assert_eq!(t.agent(&x).state, AgentState::Starting);
+        assert_eq!((prompts_of(&t, &x, &m), recorded(&t, &x)), (0, vec![]), "replayed: {replayed}");
+        lift(&t);
+        assert_eq!((prompts_of(&t, &x, &m), t.state(&m).0), (0, State::Waiting));
+        assert!(t.agent(&x).accounted(), "the close came at the lift");
+    }
+}
+
+// ---- a hello of another protocol over the machine link (sidecar.md 3.2) ------------------
+
+/// Refused, the connection ended, nothing of it acted on; the start fails with words that name
+/// the side to update.
+#[test]
+fn a_hello_of_another_protocol_fails_the_start_and_says_what_to_update() {
+    for (protocol, update) in [(p::PROTOCOL - 1, "Update workriver on here"), (p::PROTOCOL + 1, "Update workriver where the data service runs")] {
+        let t = T::new();
+        let x = t.x();
+        let m = claimed(&t, &x, false);
+        let e = t.run_to(|e| matches!(e, Event::Connected { agent, .. } if agent == &x));
+        let Event::Connected { conn, generation, .. } = e else { unreachable!() };
+        let before = t.position(&x);
+        t.handle(Event::OtherProtocol { conn, agent: x.clone(), generation, protocol });
+        {
+            let out = t.m.out.lock().unwrap();
+            assert!(matches!(&out[..], [Out::Publish(c, p::FromDaemon::Refused { reason }), Out::HangUp(d)] if c == &conn && d == &conn && reason == "protocol"), "{out:?}");
+        }
+        let a = t.agent(&x);
+        assert_eq!(a.state, AgentState::Stopped);
+        assert!(a.start_error.as_deref().is_some_and(|w| w.contains(update)), "{:?}", a.start_error);
+        assert_eq!((t.position(&x), a.session), (before, None), "nothing of the hello is recorded");
+        assert_eq!(t.consumer.borrow().bound(&x), None);
+        assert_eq!(t.state(&m).0, State::Waiting);
+    }
+}
+
+/// An agent that ran when one side was updated: its sidecar ends itself on the refusal, and
+/// the reason stands beside the agent once it is stopped.
+#[test]
+fn a_running_agent_refused_for_its_protocol_keeps_the_reason() {
+    let t = up();
+    let x = t.x();
+    t.cut(&x);
+    t.handle(Event::OtherProtocol { conn: agents::Conn(9500), agent: x.clone(), generation: 1, protocol: p::PROTOCOL - 1 });
+    t.kill(&x);
+    let a = t.agent(&x);
+    assert_eq!(a.state, AgentState::Stopped);
+    assert!(a.start_error.as_deref().is_some_and(|w| w.contains("Update workriver on here")), "{:?}", a.start_error);
+}
+
+/// The same while another machine's word has paused work: what a sidecar's connection shows is
+/// recorded through the pause, in one unit, and the reason is among it.
+#[test]
+fn a_refusal_for_its_protocol_is_recorded_during_a_pause() {
+    for starting in [false, true] {
+        let t = if starting { T::new() } else { up() };
+        manager_up(&t);
+        let x = t.x();
+        if starting {
+            claimed(&t, &x, false);
+            t.run_to(|e| matches!(e, Event::Connected { agent, .. } if agent == &x));
+        } else {
+            t.cut(&x);
+        }
+        let g = t.agent(&x).generation;
+        pause_on_b(&t);
+        let other = |generation| t.handle(Event::OtherProtocol { conn: agents::Conn(9500), agent: x.clone(), generation, protocol: p::PROTOCOL - 1 });
+        other(g + 1);
+        assert_eq!(t.agent(&x).start_error, None, "of a start the row does not have");
+        other(g);
+        t.no_failures();
+        let a = t.agent(&x);
+        assert_eq!(a.state == AgentState::Stopped, starting);
+        assert!(a.start_error.as_deref().is_some_and(|w| w.contains("Update workriver on here")), "starting: {starting}: {:?}", a.start_error);
+    }
 }
