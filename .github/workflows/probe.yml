@@ -1,0 +1,44 @@
+# For one measurement; removed with it.
+name: probe
+on:
+  push:
+    branches: [chore/suite-on-pull-requests]
+    paths: [.github/workflows/probe.yml]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          for i in 1 2; do python3 -I -c 'import socket,time; t=time.time(); print("getfqdn", socket.getfqdn("127.0.0.1") != "", round(time.time()-t,2), "s")'; done
+          python3 -I - <<'P'
+          import time
+          for ms in (1, 10, 20):
+              d=[]
+              for _ in range(200):
+                  t=time.perf_counter(); time.sleep(ms/1000); d.append((time.perf_counter()-t)*1000)
+              d.sort(); print("sleep", ms, "ms: median", round(d[100],1), "p95", round(d[190],1), "max", round(d[-1],1))
+          P
+          python3 --version
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          cache_save: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - run: |
+          export TMPDIR=/private/tmp/suite; mkdir -p $TMPDIR
+          cargo test -p workriver-sidecar --lib --no-run
+          for i in 1 2 3; do cargo test -p workriver-sidecar --lib a_slow_table 2>&1 | grep -E '^test |ended in|assert' | cut -c1-1500 || true; done
+          cat > sw.rs <<'R'
+          use std::time::*; fn main(){ let mut d:Vec<_>=(0..200).map(|_|{let t=Instant::now(); std::thread::sleep(Duration::from_millis(10)); t.elapsed().as_micros()}).collect(); d.sort(); println!("rust sleep 10 ms: median {} p95 {} max {} us", d[100], d[190], d[199]); }
+          R
+          rustc -O sw.rs -o sw && ./sw && ./sw
