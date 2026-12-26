@@ -576,14 +576,6 @@ green. The Rust tests are not run again. The product path is run once more in th
 `result` does not have its report: **look for the word "flaky" in the summaries of `product` and
 `rust-macos`**, on a green run too.
 
-Seen once and not explained, for a second sighting to be compared with:
-
-- `sidecar_held_after_unlock` (`crates/workriver/tests/process.rs`), on macOS, run 51881056537: one
-  signal more than the case expects after the close, a TERM to a fifth process beside the TERM and
-  KILL to the held harness; the receipt listed four processes as `ended`, not that one, and none
-  as `alive` or `unverifiable`. It passed in the three runs after. At a second sighting record each
-  signal's sender, pid and return before the product is blamed.
-
 After the page and development build, `bash crates/workriver/tests/product.sh`
 checks the development symbols as a control, checks the product's dependency tree
 and builds `workriver` in its own empty target with no default features. It checks
