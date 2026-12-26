@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Live } from '../../api/live'
 import { LiveContext } from '../../api/useLive'
-import type { IntentState, TaskDetail, TeamState } from '../../api/wire'
+import type { IntentState, TaskDetail, TaskState, TeamState } from '../../api/wire'
 import { AnswersContext, HOLD_MS, useAnswers, type Answers } from './answers'
 import { DecisionsContext, useDecisions, type Decisions } from './decisions'
 import { useEnded } from './ended'
@@ -48,21 +48,23 @@ afterEach(() => { act(() => root.unmount()); vi.useRealTimers(); vi.unstubAllGlo
 describe('what is still in its seconds', () => {
   const on = { intent: 'delegated', team: 'working' } as const
   const at = (g: TaskDetail['state'], t: TaskDetail['state']): Tasks => [{ id: 'g', state: g }, { id: 't', state: t }]
+  // Every state of each target, and what is still sent when a read shows it.
+  const both = ['answer', 'drop'], answer = ['answer'], drop = ['drop']
+  const GATE: Record<TaskState, string[]> = { todo: both, doing: both, waiting: both, delivered: both, answered: drop, dropped: drop }
+  const TASK: Record<TaskState, string[]> = { todo: both, doing: both, waiting: both, delivered: answer, answered: answer, dropped: answer }
+  const INTENT: Record<IntentState, string[]> = { draft: both, delegated: both, done: answer, abandoned: [] }
+  const TEAM: Record<TeamState, string[]> = { starting: both, working: both, failed: both, finished: answer, stopped: answer }
+  const each = <K extends string>(of: Record<K, string[]>, name: string, read: (state: K) => Read) => (Object.keys(of) as K[]).map((k): [string, Read, string[]] => [`${name} ${k}`, read(k), of[k]])
   it.each<[string, Read, string[]]>([
-    ['nothing read', ['i1', undefined], ['answer', 'drop']],
-    ['all under way', ['i1', on, at('waiting', 'doing')], ['answer', 'drop']],
-    ['tasks not read', ['i1', on], ['answer', 'drop']],
-    ['the task not started', ['i1', on, at('waiting', 'todo')], ['answer', 'drop']],
-    ['the intent abandoned', ['i1', { ...on, intent: 'abandoned' }], []],
+    ['nothing read', ['i1', undefined], both],
+    ['tasks not read', ['i1', on], both],
+    ['no team', ['i1', { ...on, team: undefined }], both],
+    ['another intent abandoned', ['i2', { ...on, intent: 'abandoned' }], both],
     ['the intent abandoned, its tasks as they were', ['i1', { ...on, intent: 'abandoned' }, at('waiting', 'doing')], []],
-    ['another intent abandoned', ['i2', { ...on, intent: 'abandoned' }], ['answer', 'drop']],
-    ['the intent done', ['i1', { ...on, intent: 'done' }], ['answer']],
-    ['the team stopped', ['i1', { ...on, team: 'stopped' }], ['answer']],
-    ['no team', ['i1', { ...on, team: undefined }], ['answer']],
-    ['the gate answered elsewhere', ['i1', on, at('answered', 'doing')], ['drop']],
-    ['the gate dropped', ['i1', on, at('dropped', 'doing')], ['drop']],
-    ['the task delivered', ['i1', on, at('waiting', 'delivered')], ['answer']],
-    ['the task dropped', ['i1', on, at('waiting', 'dropped')], ['answer']],
+    ...each(GATE, 'the gate', g => ['i1', on, at(g, 'doing')]),
+    ...each(TASK, 'the task', t => ['i1', on, at('waiting', t)]),
+    ...each(INTENT, 'the intent', intent => ['i1', { ...on, intent }]),
+    ...each(TEAM, 'the team', team => ['i1', { ...on, team }]),
   ])('%s', async (_, read, sent) => {
     await act(async () => see(read))
     await pass(HOLD_MS + 50)
@@ -81,6 +83,15 @@ describe('what is still in its seconds', () => {
     await act(async () => see(['i1', { ...on, intent: 'abandoned' }]))
     await pass(HOLD_MS + 50)
     expect([svc.sent, answers.sent.q, answers.drafts.get('q')]).toEqual([[], undefined, { result: 'answered', picked: 'a', note: 'why', files: [] }])
+  })
+
+  it('the list still says todo of a gate its own read has waiting, then catches up: sent once', async () => {
+    await act(async () => see(['i1', on, at('todo', 'doing')]))
+    await pass(HOLD_MS / 2)
+    expect(answers.sent.g?.delivery.step).toBe('pending')
+    await act(async () => see(['i1', on, at('waiting', 'doing')]))
+    await pass(HOLD_MS)
+    expect(svc.sent.filter(s => s === 'answer')).toEqual(['answer'])
   })
 
   it('one on its way is left alone', async () => {
