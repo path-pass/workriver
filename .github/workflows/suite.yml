@@ -166,7 +166,8 @@ jobs:
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event.action != 'edited' || github.event.changes.base) && !github.event.pull_request.draft
     runs-on: macos-26 # arm64, 3 CPUs, 7 GB
     # Measured in two jobs: about 45 to 55 minutes for a pull request, 60 on `next`. The limit
-    # leaves room for one step that hangs to its own limit, and for the first run without a cache.
+    # leaves room for any two steps that hang to their own limits, or for the first run without a
+    # cache; all the steps' limits together are 140 minutes.
     timeout-minutes: 120
     steps:
       - *checkout
@@ -222,6 +223,9 @@ jobs:
         id: product
         name: Check the isolated release and restart its machine service
         if: ${{ !cancelled() && steps.daemon.outcome == 'success' }}
+        # It takes 3 to 5 minutes. A service that hangs as it starts fails this step alone: a step
+        # that runs out of time has failed, and the page's tests still run.
+        timeout-minutes: 15
         run: bash crates/workriver/tests/product.sh .local/product/workriver
       # The browsers, fonts and tools of the page's tests: one image, so that a text is as wide
       # on any machine that runs it.
