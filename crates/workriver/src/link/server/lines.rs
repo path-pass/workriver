@@ -34,12 +34,15 @@ struct Done {
     copied: bool,
 }
 
-/// A line as it was given.
+/// A line of a list that was given.
 #[derive(Clone)]
 struct Sent {
     repository: RepositoryId,
     row: Row,
+    /// Whether the list said that there is a mirror.
     mirrored: bool,
+    /// Its repository was left out of the list.
+    left_out: bool,
 }
 
 impl Lines {
@@ -49,21 +52,28 @@ impl Lines {
     }
 }
 
-/// One link's list and the answers to it.
+/// One link's list and the answers to it. **What was given is written only when a list is queued**:
+/// until then the one before is what the machine answers.
 pub(super) struct Given {
     number: u64,
-    /// As last given. None: nothing yet.
+    /// None: nothing yet.
     rows: Option<Vec<Rows>>,
     /// The lines of `rows`, by the id an answer names.
     index: HashMap<String, Sent>,
-    /// Those of `rows` left out, because their mirror could not be read or they did not fit,
-    /// until the time.
+    /// The repositories in the list, by the id an answer names.
+    repositories: HashMap<String, RepositoryId>,
+    /// Those of `rows` left out, because their mirror could not be read or they did not fit.
     left_out: BTreeSet<RepositoryId>,
+    /// When those are tried again.
     retry: Option<SystemTime>,
-    /// To be given again though no row changed.
+    /// To be given again though no row changed. It stays until a list is queued.
     again: bool,
+    /// Counts the stale answers: one that comes while a list is made makes that list obsolete.
+    refreshes: u64,
+    /// The lines of those answers. What the present list says of them is not so.
+    stale: HashSet<LineId>,
     /// The mirrors it found missing, each with the number of the list it answered.
-    missing: Vec<(u64, RepositoryId, Format)>,
+    missing: HashMap<RepositoryId, (u64, Format)>,
     /// When the mirrors of the lines that are done were last looked for.
     looked: Option<SystemTime>,
     said: HashMap<LineId, Result<(), Reason>>,
@@ -74,26 +84,17 @@ pub(super) struct Given {
 impl Default for Given {
     fn default() -> Self {
         Given {
-            number: 0, rows: None, index: HashMap::new(), left_out: BTreeSet::new(), retry: None, again: false,
-            missing: Vec::new(), looked: None, said: HashMap::new(), waiting: Arc::new(Semaphore::new(1)),
+            number: 0, rows: None, index: HashMap::new(), repositories: HashMap::new(), left_out: BTreeSet::new(), retry: None,
+            again: false, refreshes: 0, stale: HashSet::new(), missing: HashMap::new(), looked: None, said: HashMap::new(),
+            waiting: Arc::new(Semaphore::new(1)),
         }
     }
 }
 
 impl Given {
-    fn holds(&self, repository: &RepositoryId) -> bool {
-        self.rows.iter().flatten().any(|r| r.repository == *repository)
-    }
-
     /// A line of the list as it was sent.
     fn of(&self, line: &str) -> Option<&Sent> {
-        self.index.get(line).filter(|sent| !self.left_out.contains(&sent.repository))
-    }
-
-    fn failed(&mut self, repository: &RepositoryId, reason: &Reason) {
-        for line in self.rows.iter().flatten().filter(|r| r.repository == *repository).flat_map(|r| &r.lines) {
-            self.said.insert(line.line.clone(), Err(reason.clone()));
-        }
+        self.index.get(line).filter(|sent| !sent.left_out)
     }
 }
 
@@ -104,6 +105,13 @@ impl Server {
     #[cfg(test)]
     pub(crate) fn woken(&self) -> bool {
         futures_util::FutureExt::now_or_never(self.lines.wake.notified()).is_some()
+    }
+
+    /// The machine's queue with no room in it, for as long as this is held.
+    #[cfg(test)]
+    pub(crate) fn crowded(&self, machine: &MachineId) -> impl Sized + use<> {
+        let down = self.bound.lock().unwrap()[machine].down.clone();
+        std::iter::from_fn(|| down.clone().try_reserve_owned().ok()).collect::<Vec<_>>()
     }
 
     /// What the machine last said of `line` on the link it has now: copied, or why not.
@@ -184,7 +192,10 @@ impl Server {
     }
 
     fn list(&self, id: &MachineId, opening: &Arc<Opening>, mirrors: &dyn Mirrors, now: SystemTime) -> Result<Option<Duration>, Fault> {
-        let Some((waiting, looked)) = self.given(id, opening, |b| (b.given.waiting.clone(), b.given.looked)) else { return Ok(None) };
+        let Some((waiting, looked, number, left_out_before)) = self.given(id, opening, |b| {
+            let g = &b.given;
+            (g.waiting.clone(), g.looked, g.number + 1, g.left_out.clone())
+        }) else { return Ok(None) };
         let Ok(place) = waiting.try_acquire_owned() else { return Ok(Some(PACE)) };
         let mut rows = self.rows(id, now)?;
         let left = |at: SystemTime| at.duration_since(now).unwrap_or_default();
@@ -205,74 +216,95 @@ impl Server {
         }
         let look_again = look.map(|at| left(at + AGAIN_AFTER));
         let over = rows.iter().flat_map(|r| &r.lines).filter_map(|l| l.ended_at).map(|at| left(at + KEPT_FOR)).min();
-        // Taken before the mirrors are read: what a machine says meanwhile asks for another.
-        let Some((changed, retry)) = self.given(id, opening, |b| {
+        // Just before the mirrors are read: what is said from here on makes that reading obsolete.
+        let Some((changed, retry, refreshes)) = self.given(id, opening, |b| {
             let g = &mut b.given;
             g.looked = look.or(g.looked);
             // Also when it still has the lines in its list: it is to push them again.
-            (std::mem::take(&mut g.again) || gone || g.rows.as_ref() != Some(&rows), g.retry)
+            g.again |= gone;
+            (g.again || g.rows.as_ref() != Some(&rows), g.retry, g.refreshes)
         }) else { return Ok(None) };
         if !changed && retry.is_none_or(|at| at > now) {
             return Ok(over.into_iter().chain(look_again).chain(retry.map(left)).min());
         }
-        let (mut repositories, mut unread, mut room) = (Vec::new(), Vec::new(), LIST_MOST);
+        let encoded = |v: serde_json::Result<Vec<u8>>| v.map(|v| v.len()).map_err(|e| Reason::Other { detail: e.to_string() });
+        let mut list = List { number, repositories: Vec::new() };
+        // Its number and brackets; then each repository, with a comma from the second on.
+        let mut room = LIST_MOST - encoded(serde_json::to_vec(&list)).expect("a number is encoded");
+        let mut unread = HashMap::new();
         for r in &rows {
             let listed = r.listed(mirrors).and_then(|listed| {
-                let size = serde_json::to_vec(&listed).map_err(|e| Reason::Other { detail: e.to_string() })?.len();
+                let size = encoded(serde_json::to_vec(&listed))? + usize::from(!list.repositories.is_empty());
                 room = room.checked_sub(size).ok_or(Reason::Other { detail: "the list of the lines to copy is too long".into() })?;
                 Ok(listed)
             });
             match listed {
-                Ok(listed) => repositories.push(listed),
+                Ok(listed) => list.repositories.push(listed),
                 Err(reason) => {
                     tracing::warn!(repository = %r.repository, ?reason, "the lines of a repository cannot be listed");
-                    unread.push((r.repository.clone(), reason));
+                    unread.insert(r.repository.clone(), reason);
                 }
             }
         }
+        // All that takes a walk over the lines is made here, not under the lock all links share.
         let retry = (!unread.is_empty()).then(|| now + AGAIN_AFTER);
-        let mirrored: HashSet<_> = repositories.iter().filter(|r| r.format.is_some()).map(|r| r.id.as_str()).collect();
-        let index: HashMap<_, _> = rows.iter().flat_map(|r| {
-            let mirrored = mirrored.contains(r.repository.as_str());
-            r.lines.iter().map(move |l| (l.line.to_string(), Sent { repository: r.repository.clone(), row: l.clone(), mirrored }))
-        }).collect();
-        let full = self.given(id, opening, |b| {
-            let g = &mut b.given;
-            let left_out: BTreeSet<_> = unread.iter().map(|(id, _)| id.clone()).collect();
-            let same = !changed && left_out == g.left_out;
-            let read_again: Vec<_> = g.left_out.difference(&left_out).cloned().collect();
-            for line in rows.iter().filter(|r| read_again.contains(&r.repository)).flat_map(|r| &r.lines) {
-                g.said.remove(&line.line);
+        let left_out: BTreeSet<_> = unread.keys().cloned().collect();
+        let same = !changed && left_out == left_out_before;
+        let mirrored: HashSet<_> = list.repositories.iter().filter(|r| r.format.is_some()).map(|r| r.id.as_str()).collect();
+        let (mut index, mut repositories, mut failures, mut recovered) = (HashMap::new(), HashMap::new(), Vec::new(), Vec::new());
+        for r in &rows {
+            let (reason, mirrored) = (unread.get(&r.repository), mirrored.contains(r.repository.as_str()));
+            let back = reason.is_none() && left_out_before.contains(&r.repository);
+            if reason.is_none() { repositories.insert(r.repository.to_string(), r.repository.clone()); }
+            for l in &r.lines {
+                index.insert(l.line.to_string(), Sent { repository: r.repository.clone(), row: l.clone(), mirrored, left_out: reason.is_some() });
+                if let Some(reason) = reason { failures.push((l.line.clone(), Err(reason.clone()))) }
+                if back { recovered.push(l.line.clone()) }
             }
+        }
+        // `before`: the list it replaced, dropped after the lock.
+        let (put_off, _before) = self.given(id, opening, |b| {
+            let g = &mut b.given;
+            // What was read of the mirrors may be from before the push that answer is about.
+            if g.refreshes != refreshes { return (true, None) }
+            if same {
+                g.retry = retry;
+                g.said.extend(failures);
+                return (false, None);
+            }
+            // The link is not ended for a list, as it is for an order.
+            let Ok(place_in_queue) = b.down.try_reserve() else {
+                g.again = true;
+                return (true, None);
+            };
+            for line in &recovered { g.said.remove(line); }
             g.said.retain(|line, _| index.contains_key(line.as_str()));
-            (g.rows, g.index, g.left_out, g.retry) = (Some(rows), index, left_out, retry);
-            for (repository, reason) in &unread { g.failed(repository, reason) }
-            if same { return false }
-            g.number += 1;
-            let list = List { number: g.number, repositories };
-            // The link is not ended for it, as it is for an order.
-            g.again = b.down.try_send((Down::Lines(list), Some(place))).is_err();
-            g.again
-        });
-        let full = (full == Some(true)).then_some(PACE);
-        Ok(over.into_iter().chain(look_again).chain(retry.map(left)).chain(full).min())
+            g.said.extend(failures);
+            let before = (g.rows.replace(rows), std::mem::replace(&mut g.index, index), std::mem::replace(&mut g.repositories, repositories));
+            (g.number, g.left_out, g.retry, g.again) = (number, left_out, retry, false);
+            g.stale.clear();
+            place_in_queue.send((Down::Lines(list), Some(place)));
+            (false, Some(before))
+        }).unwrap_or((false, None));
+        let put_off = put_off.then_some(PACE);
+        Ok(over.into_iter().chain(look_again).chain(retry.map(left)).chain(put_off).min())
     }
 
     /// Makes the mirrors a machine asked for. One that is there is never replaced.
     fn make_missing(&self, id: &MachineId, opening: &Arc<Opening>, mirrors: &dyn Mirrors, now: SystemTime) {
-        for (number, repository, format) in self.given(id, opening, |b| std::mem::take(&mut b.given.missing)).unwrap_or_default() {
+        for (repository, (number, format)) in self.given(id, opening, |b| std::mem::take(&mut b.given.missing)).unwrap_or_default() {
             let there = mirrors.format(&repository);
             // That took a while: whether the machine may still ask for it is decided now.
-            match self.asks(id, opening, number, &repository, now) {
-                Ok(true) => {}
-                Ok(false) => continue,
+            let lines = match self.asks(id, opening, number, &repository, now) {
+                Ok(lines) if lines.is_empty() => continue,
+                Ok(lines) => lines,
                 Err(e) => {
                     tracing::warn!(error = %e, "cannot read the lines of a machine");
                     // Asked again by the look after the next list.
                     self.given(id, opening, |b| b.given.again = true);
                     continue;
                 }
-            }
+            };
             let (reason, again) = match there {
                 Ok(there) if there == format => (None, true),
                 Ok(_) => (Some(Reason::OtherFormat), true),
@@ -281,7 +313,7 @@ impl Server {
                         // It is empty: also the lines that ended, and every machine's.
                         self.lines.forget(&repository);
                         for b in self.bound.lock().unwrap().values_mut() {
-                            b.given.again |= b.given.holds(&repository);
+                            b.given.again |= b.given.repositories.contains_key(repository.as_str());
                         }
                         (None, true)
                     }
@@ -293,37 +325,54 @@ impl Server {
             };
             self.given(id, opening, |b| {
                 b.given.again |= again;
-                if let Some(reason) = reason { b.given.failed(&repository, &reason) }
+                if let Some(reason) = reason { b.given.said.extend(lines.into_iter().map(|line| (line, Err(reason.clone())))) }
             });
         }
     }
 
-    /// Whether `repository` still has a line to copy among those that list `number` gave the
-    /// machine on this link. **The rows are read first**: a link that is bound after the read was
-    /// bound at it, so all of this held at the read, and a removal is wholly before it or after.
-    fn asks(&self, id: &MachineId, opening: &Arc<Opening>, number: u64, repository: &RepositoryId, now: SystemTime) -> Result<bool, Fault> {
+    /// The lines of `repository` still to copy among those that list `number` gave the machine on
+    /// this link; with none, it may not ask for the mirror. **The rows are read first**: a link
+    /// that is bound after the read was bound at it, so all of this held at the read, and a
+    /// removal is wholly before it or after.
+    fn asks(&self, id: &MachineId, opening: &Arc<Opening>, number: u64, repository: &RepositoryId, now: SystemTime) -> Result<Vec<LineId>, Fault> {
         let mut rows = self.rows(id, now)?;
         self.without_done(&mut rows);
-        let mut lines = rows.iter().filter(|r| r.repository == *repository).flat_map(|r| &r.lines);
-        Ok(self.given(id, opening, |b| b.given.number == number && lines.any(|l| b.given.of(l.line.as_str()).is_some())).unwrap_or(false))
+        let mut lines: Vec<_> = rows.into_iter().filter(|r| r.repository == *repository).flat_map(|r| r.lines).map(|l| l.line).collect();
+        Ok(self.given(id, opening, |b| {
+            if b.given.number != number { return Vec::new() }
+            lines.retain(|line| b.given.of(line.as_str()).is_some());
+            lines
+        }).unwrap_or_default())
     }
 }
 
 impl Binding<'_> {
     /// A machine's answer decides nothing but this: which of the lines it was given are copied,
-    /// and whether it is to be given the list again. Only one to the list it has now does.
+    /// and whether it is to be given the list again. Only one to the list it has now does, but
+    /// for a stale one.
     pub(super) async fn said(&self, Told { list, result }: Told) -> anyhow::Result<()> {
         let (db, id) = (self.server.db.clone(), self.id.clone());
         // Its removal is recorded before its link is ended.
         if !tokio::task::spawn_blocking(move || db.read(|v| projects::active(db.as_ref(), v, &id))).await?? { return Ok(()) }
+        // Another machine's text can be long: it is cleaned before the lock.
+        let result = match result {
+            Said::Failed { line, reason } => Said::Failed { line, reason: reason.received() },
+            result => result,
+        };
         self.current(|b| {
-            // Number 0 is of no list: none was given yet.
-            if b.end.is_none() || !b.opening.lines || list == 0 || list != b.given.number { return }
+            if b.end.is_none() || !b.opening.lines { return }
             let g = &mut b.given;
+            // Number 0 is of no list. A stale answer to an earlier list counts too: the present
+            // one was on its way and can have been read before the push landed. It has the list
+            // made again, and nothing else.
+            let counts = list == g.number || matches!(result, Said::Stale { .. }) && list < g.number;
+            if list == 0 || !counts { return }
             // A pass is asked for only by what can change a list, and once until it is made.
             let news = match result {
                 Said::Arrived { line } => {
-                    let Some(Sent { repository, row, mirrored: copied }) = g.of(&line).cloned() else { return };
+                    let Some(Sent { repository, row, mirrored: copied, .. }) = g.of(&line).cloned() else { return };
+                    // It was compared with what the mirror no longer holds.
+                    if g.stale.contains(&row.line) { return }
                     g.said.insert(row.line.clone(), Ok(()));
                     // The list said that it ended, so the look has seen its last commits.
                     row.ended_at.is_some_and(|ended_at| {
@@ -333,15 +382,21 @@ impl Binding<'_> {
                 }
                 Said::Failed { line, reason } => {
                     let Some(line) = g.of(&line).map(|sent| sent.row.line.clone()) else { return };
-                    g.said.insert(line, Err(reason.received()));
+                    g.said.insert(line, Err(reason));
                     false
                 }
-                Said::Stale { line } => g.of(&line).is_some() && !std::mem::replace(&mut g.again, true),
+                Said::Stale { line } => {
+                    // Also one that the present list left out: the next may have it.
+                    let Some(line) = g.index.get(&line).map(|sent| sent.row.line.clone()) else { return };
+                    g.refreshes += 1;
+                    if list == g.number { self.server.lines.done.lock().unwrap().remove(&line); }
+                    g.stale.insert(line);
+                    !std::mem::replace(&mut g.again, true)
+                }
                 Said::NoMirror { repository, format } => {
-                    let Some(repository) = g.rows.iter().flatten().map(|r| &r.repository)
-                        .find(|r| r.as_str() == repository && !g.left_out.contains(r)).cloned() else { return };
-                    if g.missing.iter().any(|(_, r, _)| *r == repository) { return }
-                    g.missing.push((list, repository, format));
+                    let Some(repository) = g.repositories.get(&repository).cloned() else { return };
+                    if g.missing.get(&repository).is_some_and(|(number, _)| *number == list) { return }
+                    g.missing.insert(repository, (list, format));
                     true
                 }
             };

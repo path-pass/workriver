@@ -64,8 +64,6 @@ pub struct Repository {
     pub name: String,
     pub source: Source,
     pub state: RepositoryState,
-    /// When its source was last changed. None: it is the one it was added with.
-    pub moved_at: Option<std::time::SystemTime>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]

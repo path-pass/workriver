@@ -278,7 +278,7 @@ pub fn add_repository<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, project: 
             return Err(Error::Invalid(Why::new("projects.repository_name_taken", format!("project {project} already has a repository named {name:?}, in some case")).with("name", &name)));
         }
         check_source(b, view, source)?;
-        let repository = Repository { id: RepositoryId::new(), project: project.clone(), name: name.to_string(), source: source.clone(), state: RepositoryState::Active, moved_at: None };
+        let repository = Repository { id: RepositoryId::new(), project: project.clone(), name: name.to_string(), source: source.clone(), state: RepositoryState::Active };
         b.insert_repository(O, unit, &repository)?;
         Ok(repository.id)
     })
@@ -297,13 +297,15 @@ fn closable<B: ProjectsStore>(view: &B::View<'_>, r: &Repository, open_line: &im
 }
 
 /// W3 `project repo edit`: the user changes a repository's source (its name is not
-/// changed); no line in it is open.
+/// changed); no line in it is open. `leave`: `work`'s, for the lines in it, when the source is
+/// another one.
 pub fn edit_repository<B: ProjectsStore>(
     b: &B,
     caller: &Caller<'_, B>,
     id: &RepositoryId,
     source: &Source,
     open_line: impl Fn(&B::View<'_>, &RepositoryId) -> Result<bool, Fault>,
+    leave: impl Fn(&mut B::Unit<'_>, &RepositoryId) -> Result<(), Fault>,
 ) -> Result<(), Error> {
     b.write(|unit| {
         let p = &caller.principal(B::view(unit))?;
@@ -314,7 +316,7 @@ pub fn edit_repository<B: ProjectsStore>(
         check_source(b, view, source)?;
         if r.source != *source {
             r.source = source.clone();
-            r.moved_at = Some(crate::ids::now());
+            leave(unit, id)?;
         }
         b.update_repository(O, unit, &r)?;
         Ok(())

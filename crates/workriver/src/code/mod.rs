@@ -152,17 +152,14 @@ pub struct Row {
 }
 
 /// The lines of `machine` to copy at `now`, by repository. None of a machine that was removed,
-/// nor of a repository that was removed or is on another machine only; nor one that ended before
-/// its repository's source was changed: its commits are not where the row now points.
+/// nor of a repository that was removed or is on another machine only.
 pub fn rows<B: WorkStore + ProjectsStore>(b: &B, view: &<B as workriver_unit::Backend>::View<'_>, machine: &MachineId, now: SystemTime) -> Result<Vec<Rows>, Fault> {
     let mut all: Vec<Rows> = Vec::new();
-    let mut moved = None;
     if !projects::active(b, view, machine)? { return Ok(all) }
     for work::Copied { line, ended_at } in work::copied_lines(b, view, machine, now - KEPT_FOR)? {
         let (Some(id), Some(branch)) = (line.repository, line.branch) else { continue };
         if all.last().is_none_or(|r| r.repository != id) {
             let Some(r) = projects::repository(b, view, &id)?.filter(|r| r.state == RepositoryState::Active) else { continue };
-            moved = r.moved_at;
             let path = match r.source {
                 Source::Remote { .. } => None,
                 Source::Local { path, machine: on } if on == *machine => Some(path),
@@ -170,11 +167,9 @@ pub fn rows<B: WorkStore + ProjectsStore>(b: &B, view: &<B as workriver_unit::Ba
             };
             all.push(Rows { repository: r.id, project: r.project, name: r.name, path, lines: Vec::new() });
         }
-        if ended_at.is_some_and(|at| moved.is_some_and(|moved| at <= moved)) { continue }
         let row = Row { line: line.id, of: Definition { branch, base: line.base }, ended_at };
         all.last_mut().expect("just pushed").lines.push(row);
     }
-    all.retain(|r| !r.lines.is_empty());
     Ok(all)
 }
 

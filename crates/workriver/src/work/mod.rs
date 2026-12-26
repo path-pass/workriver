@@ -1889,6 +1889,13 @@ pub fn open_line_in<B: WorkStore>(b: &B, view: &B::View<'_>, repository: &Reposi
     b.open_line_in(O, view, repository)
 }
 
+/// The source of `repository` is changed in this unit, for `projects`' W3: the last commits of the
+/// lines that ended before are not where it now points, so they are copied no more. **The unit
+/// orders the two, not the clock.** No line in it is open.
+pub fn leave_lines<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, repository: &RepositoryId) -> Result<(), Fault> {
+    b.leave_lines(O, unit, repository)
+}
+
 /// The lines of `machine` whose code is copied to the data service, those that ended after
 /// `since` with the open ones, for the list it is given (`code`).
 pub fn copied_lines<B: WorkStore>(b: &B, view: &B::View<'_>, machine: &MachineId, since: SystemTime) -> Result<Vec<Copied>, Fault> {

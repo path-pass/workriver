@@ -576,10 +576,10 @@ commit that changes it and when a mirror is made, **to a machine whose M1 says t
 (`lines`)**; another stays connected without one. It is read from the rows each time; the
 machine holds it in memory. A repository whose mirror is there and cannot be read is left out,
 and tried again after five minutes. A repository that was removed is not in the list, nor a line
-that ended before its repository's source was changed (`moved_at`, data.md 6.1); what was copied
+that ended before its repository's source was changed (`left_behind`, data.md 6.1); what was copied
 of them stays readable.
 
-**A list is sent whole and has at most 8 MiB**, some 20,000 lines, far past a year's use: it
+**A list is sent whole and has at most 8 MiB**, its number and brackets counted, some 20,000 lines, far past a year's use: it
 shares the link with orders and messages. A repository whose lines do not fit is left out of it,
 never in silence: the reason is recorded for each of its lines, and the page shows it as any other
 that stops a copy, "newer code has not arrived: " and the reason (5.6), over the code that arrived
@@ -597,20 +597,25 @@ and nothing was copied.
 **What the machine answers** (`Code`, with the number of the list it looked by) is taken only
 from the link that is bound, of a machine that is not removed and takes the list, **with the
 number of the list it has now**, for a line or a repository of it: an answer to an older list
-changes nothing, and the look by the new one answers again. It is held in memory and dropped
-with the link. `arrived`: the look succeeded. `failed`: with a typed reason, git's own words in
-it cleaned again here to one line of 200 characters with no path and no hidden or
-direction-changing character; a version is digits and dots, and the one required is the data
-service's own. `stale`: the mirror does not hold what the list said, and the list is sent again.
+changes nothing, and the look by the new one answers again. A number is a list's only once the
+list is queued to the link. The answers are held in memory and dropped with the link. `arrived`:
+the look succeeded. `failed`: with a typed reason, git's own words in it cleaned again here to
+one line of 200 characters with no path and no hidden or direction-changing character; a version
+is digits and dots, and the one required is the data service's own. `stale`: the mirror does not
+hold what the list said, and the list is sent again. **Of this one alone an earlier list's
+number counts too**: the present list can have been read before the push landed. It has the list
+made again and writes nothing else. A list being made when a `stale` comes is thrown away, and
+until the next is queued no `arrived` is taken for that line: a branch that went back to the old
+commit would look copied. One with the present number also undoes the line's `arrived`.
 `no_mirror`, with the repository's format: a mirror is made if there is none, one at a time, and
-the list is sent again to each machine that has the repository in its list; one of another format
-is reported and never replaced. **Whether the machine may ask for it is decided after the mirror
-was looked for**: the same link is bound, the machine is not removed, and a line of that list is
-still to be copied. A mirror made anew forgets which ended lines were done. When it cannot be
-made (its place is away), the reason is recorded and no list is sent: the next look asks again.
-It differs from an order in one thing: what it asks can be done again without harm (pushing a
-commit the mirror has changes nothing), so it needs no row of the machine's record and no "once
-per id".
+the list is sent again to each machine that has the repository in its list; one of another
+format is reported and never replaced. **Whether the machine may ask for it is decided after the
+mirror was looked for**: the same link is bound, the machine is not removed, and a line of that
+list is still to be copied. A mirror made anew forgets which ended lines were done. When it
+cannot be made (its place is away), the reason is recorded and no list is sent: the next look
+asks again. It differs from an order in one thing: what it asks can be done again without harm
+(pushing a commit the mirror has changes nothing), so it needs no row of the machine's record
+and no "once per id".
 
 **A look** is one `git for-each-ref` in a repository's place, which gives every listed
 branch's commit at once, and the resolving of each line's base (5.3). A line whose two

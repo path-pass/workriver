@@ -530,7 +530,7 @@ async fn edit_repository(State(e): State<Arc<Entry>>, called: Called, Path(id): 
     let r: RepositoryEditIn = body(&b)?;
     let src = source(r.source)?;
     blocking(move || {
-        projects::edit_repository(e.parts.b, &called.caller, &id, &src, open_line(e.parts.b))?;
+        projects::edit_repository(e.parts.b, &called.caller, &id, &src, open_line(e.parts.b), |unit, id| crate::work::leave_lines(e.parts.b, unit, id))?;
         repository_now(&e, &called, &id)
     })
     .await

@@ -198,7 +198,6 @@ project with one repository is a list of one, with no special case. **[one-way]*
 | `project_id`, `name` | The name is unique within the project (the unique index is `project_id`, `name`) and is a plain directory name. **It is not `.local`, does not end in `.worktrees`, and is not changed after the repository is made**: the places follow from it |
 | `source_kind`, `source`, `source_machine?` | **Its own code source**: `remote` with a URL; or `local` with a path and the machine it is on |
 | `state` | `active` / `removed` |
-| `moved_at?` | When its source was last changed; empty while it is the one it was added with. A line that ended before it is no longer looked for: its commits are not where the row now points ([machines.md](machines.md) 5.2) |
 
 **Where the code is.** There is no site: no directory is registered and none is checked.
 **[one-way]** for the rule; the path is **[two-way]**.
@@ -306,7 +305,10 @@ Its other columns:
 `state`: `open` / `closed` / `dropped`, `handoff_message_id?` (set by `line close` only),
 `ended_at?` (when the data service recorded the close or the drop; emptied by a reopening. Not
 `updated_at`, which an edit after the close moves: a line is still copied for 24 hours after it
-ended, [machines.md](machines.md) 5.2).
+ended, [machines.md](machines.md) 5.2),
+`left_behind` (set on the ended lines of a repository by the unit that changes its source, and
+emptied by a reopening: their last commits are not where the row now points, so they are copied
+no more. **The unit orders the two, not a clock**).
 A `branch` is checked when it is written (README section 5.3): never its `base`, and
 `feat/`, `fix/`, `chore/` or `spike/` and a name. That prefix is the kind of the work; a
 line whose branch is `spike/…` is a spike. No column says either.
