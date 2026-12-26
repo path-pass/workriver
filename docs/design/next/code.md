@@ -519,7 +519,7 @@ of what it changes and never the whole suite; nobody runs the suite on a develop
 | `product` | The isolated release, and the product-path case on it |
 | `pages` | The Playwright specs on Chromium and WebKit, in shards, each a share of the tests (`fullyParallel`) |
 | `rust-macos` | On macOS: `cargo test`, the isolated release and the product-path case |
-| `pages-macos` | On macOS: the Playwright specs on Chromium and WebKit |
+| `pages-macos` | On macOS: the Playwright specs on WebKit; on `next` on Chromium too |
 | `result` | One answer for the run; the page tests' reports of all shards and systems merged |
 
 The macOS half is there because the product is used on a Mac: a caller's process, the process

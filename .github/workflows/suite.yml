@@ -6,7 +6,7 @@
 #   product      the release build, checked, and the product's whole path on it
 #   pages        the page in real browsers, in shards
 #   rust-macos   on macOS: cargo test, and what `product` does
-#   pages-macos  on macOS: the page in real browsers
+#   pages-macos  on macOS: the page in WebKit, on `next` in Chromium too
 #   result       one answer for the whole run, with the page tests' reports merged
 #
 # A failed page test is run once more, here only (Playwright's `retries`). One that passes then
@@ -314,14 +314,16 @@ jobs:
       - *page
       - *daemon
       - *browsers
-      # Two workers fill the three CPUs: three took as long (25 minutes each).
-      - name: playwright test (chromium, webkit)
+      # Two workers fill the three CPUs: three took as long (25 minutes each). Both browsers take
+      # 35 minutes, the longest of the run, half of it Chromium, the engine Linux runs: a pull
+      # request has WebKit alone here (and both on the product's path, in `rust-macos`), `next` both.
+      - name: playwright test (webkit; on next chromium too)
         working-directory: frontend/web
         timeout-minutes: 45
         env:
           WORKRIVER_E2E_SYSTEM: macos
           PLAYWRIGHT_BLOB_OUTPUT_NAME: macos.zip
-        run: pnpm exec playwright test --workers=2
+        run: pnpm exec playwright test --workers=2 ${{ github.event_name == 'pull_request' && '--project=webkit-macos' || '' }}
       - *peak-report
       - name: Upload the report
         if: ${{ !cancelled() }}
