@@ -157,7 +157,8 @@ const DRAWS_VISIBLE = new Set(['ActDialog'])
 /** Names that are not another's text, by file: each with why. */
 const NOT_ANOTHERS: Record<string, Record<string, string>> = {
   'next/app/GoTo.tsx': { 'i.name': 'an intent\'s page name, made of its number ("i14")' },
-  'next/attention/Inbox.tsx': { 'g.name': "a gate's page name", 'a.task.name': "a task's page name", 's.name': "a task's page name", 'd.title': 'drawn by its row, visible there' },
+  'next/attention/Inbox.tsx': { 'g.name': "a gate's page name", 'a.task.name': "a task's page name", 's.name': "a task's page name", 'f.name': "a review's page name", 'd.title': 'drawn by its row, visible there' },
+  'next/projects/PutOff.tsx': { 'i.name': "a review's page name", 'f.name': 'a finding\'s, made of its level and number ("P1-1")' },
   'next/chat/refs.tsx': { 'n.name': "a task's or an intent's page name (an agent's is drawn visible)" },
   'next/intents/Flow.tsx': { 'data.name': "a node's page name" },
   'next/chat/Composer.tsx': { 'o.name': 'a task\'s or an intent\'s page name in the "#" completion', 'stop.name': "the user's own file, too long a name to post", 'f.name': "the user's own file, not posted yet" },

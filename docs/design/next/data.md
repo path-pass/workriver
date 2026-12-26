@@ -333,6 +333,7 @@ line whose branch is `spike/…` is a spike. No column says either.
 | `asked_harness?`, `asked_model?`, `ran_model?` | Copied from its agent at delivery: what it was started with, and what the harness reported it ran (empty when not reported) |
 | `delivery_message_id?` | Set by `task deliver` only |
 | `counted?` | What the delivery counted, written in its unit: the checks recorded by then (`passed`, `failed`, `not_said`) and its findings (`p1`, `p2`, `p3`), a JSON object. The teamlead's notice, given again or not, and the page's line of the delivery read it; what is recorded later changes none of it, and no id or clock says what came before. A task is delivered once |
+| `dropped_by?`, `dropped_at?`, `dropped_why?` | Who said it is no longer needed (`human` or an agent), when, and why, written once with `state = dropped`. Empty in a row dropped before these were kept |
 | `result?`, `answer_id?` | A gate: `done` / `problem`, and the answer that completed it |
 | `card_message_id?` | A gate: the message that shows it waiting to the user (its card, [page.md](page.md) 8.2), written in the unit that makes it wait. Chat's `message` is never read for it |
 
@@ -341,7 +342,8 @@ Index (the SQLite backend's; **[two-way]**), beside those of the intent's tasks:
 projects, oldest first ("needs you", [page.md](page.md) 7.2), each joined to its intent by
 key: only the gates of intents under way (`draft`, `delegated`) wait for the user. "Since
 when" is the row's `updated_at`: its becoming `waiting`, unless its title or text were
-edited after (`task edit`); such an edit moves it, a limit accepted.
+edited after (`task edit`); such an edit moves it, a limit accepted, of a row written before an edit was refused from
+the moment it waits (T5).
 
 **`task_dep`** — key: `task_id`, `after_id`.
 
@@ -358,7 +360,7 @@ no rule calls evidence stale when the line moves on. A file attached to it comes
 attachments, not in N1; no column is kept for it now.
 
 **`note`** — `intent_id`, `task_id?`, `finding_id?` (what it was added to when that is a finding, whose
-review `task_id` then is), `agent_id`, `text`.
+review `task_id` then is), `agent_id?` (empty: the user), `text`.
 
 **`commit_link`** — not in N1.
 
@@ -367,7 +369,10 @@ review `task_id` then is), `agent_id`, `text`.
 opened by the service), `suggestion?` (JSON: its reviewer's `decision`, one of `accept`, `reject` and
 `defer`, and `reason`), `external?` (JSON: `system`, `key`, `url?` of an outside tracker, only kept
 and shown), `state`: `open` / `accepted` / `rejected` / `deferred` / `revised` (to be fixed in the way
-the note gives; it leads to work as an accepted one), `decided_note?` (never empty of a revised one),
+the note gives; it leads to work as an accepted one) / `scheduled` (a `deferred` one the user picked to be
+done; it leads to work) / `done` (a `scheduled` one, when a task it caused is delivered) / `dropped` (a
+`deferred` or `scheduled` one the user gave up; its note is why). A move to `scheduled` or `done` leaves
+the decision's columns as they are. `decided_note?` (never empty of a revised one),
 `decided_by?` (`user` or an agent's id), `decided_at?`, `decided_before?` (the state it had when the user
 changed a decision). What it led to, and whether it is handled, is read from `task_cause` (README section 5.6).
 

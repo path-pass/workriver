@@ -49,13 +49,13 @@ const ofRow = (t: TaskRow, a: Around): Task => ({
   output: { evidence: [] },
 })
 
-const noteOf = (x: Added, a: Around): Note => ({ id: x.id, by: agentName(x.by, a), at: x.at, text: x.text, files: x.files })
+const noteOf = (x: Added, a: Around): Note => ({ id: x.id, by: agentName(x.by, a), you: x.by === 'user' || undefined, at: x.at, text: x.text, files: x.files })
 
 const findingOf = (f: Found, a: Around): Finding => ({
   id: f.id, name: f.name, severity: f.level.toUpperCase(), problem: f.text, impact: f.impact, evidence: f.places, recommendation: f.suggestion,
   // An agent wrote the link: one of the web, or none.
   external: f.external && { ...f.external, url: /^https?:\/\//i.test(f.external.url ?? '') ? f.external.url : undefined },
-  state: f.state, note: f.decided_note ?? undefined, decidedBy: f.decided_by === null ? undefined : f.decided_by === 'user' ? 'user' : 'agent', decider: !f.decided_by || f.decided_by === 'user' ? undefined : agentName(f.decided_by, a), decidedAt: f.decided_at ?? undefined, decidedBefore: f.decided_before ?? undefined, leadsTo: f.leads_to ?? [], files: f.files, notes: f.notes?.map(x => noteOf(x, a)),
+  state: f.state, note: f.decided_note ?? undefined, decidedBy: f.decided_by === null ? undefined : f.decided_by === 'user' ? 'user' : 'agent', decider: !f.decided_by || f.decided_by === 'user' ? undefined : agentName(f.decided_by, a), decidedAt: f.decided_at ?? undefined, decidedBefore: (f.decided_before ?? undefined) as Finding['decidedBefore'], leadsTo: f.leads_to ?? [], files: f.files, notes: f.notes?.map(x => noteOf(x, a)),
 })
 
 const answerOf = (a: GateAnswer): Answer => ({ id: a.id, result: a.result, note: a.text ?? undefined, at: a.at, files: a.files ?? [], refused: a.reason ?? undefined, said: a.said ?? undefined })
@@ -69,6 +69,7 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
     branch: line && lineName(line),
     trace: traceOf(t, a.agents),
     times: { you: t.made_by === 'user', by: t.made_by === undefined ? undefined : agentName(t.made_by, a), made: t.made_at, started: t.started_at, delivered: t.delivered_at },
+    dropped: t.dropped && { by: agentName(t.dropped.by, a), you: t.dropped.by === 'user', at: t.dropped.at, why: t.dropped.why },
     input: {
       text: t.text,
       causes: [...new Set(caused.map(c => c.task))].map(review => ({ review, findings: caused.filter(c => c.task === review).map(c => c.id) })),

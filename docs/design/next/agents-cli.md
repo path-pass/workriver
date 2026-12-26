@@ -124,10 +124,10 @@ and delegated intents. This R4 read gives no counts from the user's sidebar.
 | `line add INTENT --title T [--repository R --branch B --base BASE] [--worktree W]`, `line edit LINE [--title T] [--branch B] [--base BASE] [--worktree W]` | `POST /api/intents/{id}/lines`, `/api/lines/{id}/edit` | T2 |
 | `line close LINE TEXT` (the handoff), `line drop LINE` | `POST /api/lines/{id}/close`, `/drop` | T3 |
 | `line reopen LINE` | `POST /api/lines/{id}/reopen` | T4 |
-| `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide] --title T TEXT [--line L] [--after TASK]… [--reviews TASK] [--revises DESIGN] [--blind] [--cause FINDING]…`, `task edit TASK [--title T] [TEXT]` | `POST /api/intents/{id}/tasks`, `/api/tasks/{id}/edit` | T5 |
+| `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide] --title T TEXT [--line L] [--after TASK]… [--reviews TASK] [--revises DESIGN] [--blind] [--cause FINDING]…`, `task edit TASK [--title T] [TEXT]` (while it is `todo`; after that, `task note`) | `POST /api/intents/{id}/tasks`, `/api/tasks/{id}/edit` | T5 |
 | `task assign TASK AGENT` | `POST /api/tasks/{id}/assign` | T6 |
 | `task assign TASK --new NAME --harness H [--model M] [--dir D]` | `POST /api/tasks/{id}/assign-new` | T6a |
-| `task drop TASK` | `POST /api/tasks/{id}/drop` | T7 |
+| `task drop TASK TEXT` (why; without it, refused) | `POST /api/tasks/{id}/drop` | T7 |
 | `finding decide FINDING accept\|reject\|defer\|revise TEXT` (the reason), once, while the intent's findings are the teamlead's | `POST /api/findings/{id}/decide` | T11 |
 | `merge request LINE --branch B --sha S` | `POST /api/lines/{id}/merge-requests` | T12 |
 | `merge withdraw REQUEST` | `POST /api/merge-requests/{id}/withdraw` | T13 |
@@ -403,7 +403,7 @@ the head and the body.
   task as `about task ID`. The assignment opens with `Assigned to you.` and gives
   the commands to read and start that task, record the evidence of each check and
   deliver it, including the commit for a review. `finding_noted` names its finding, as
-  `about finding ID`.
+  `about finding ID`; `task_noted` and `task_dropped` name their task.
   The stored kind and the page's card stay as they were.
   In `about merge_result ID`, the id is the merge request's.
 - **With a delivery the teamlead is told what came of it**: one line of workriver's own under the

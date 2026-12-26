@@ -109,7 +109,7 @@ One term per concept, used in every file.
 | spike | A line whose branch is `spike/…`: an experiment. It is never merged and is closed with what was learned | `line.branch` |
 | task | One thing for one agent (implement, review, research), or a gate | `task` |
 | gate | A task only the user can do | `task` |
-| finding | A problem a review found; the teamlead accepts, rejects, defers or revises it; the user decides it too, and changes the teamlead's decision | `finding` |
+| finding | A problem a review found; the teamlead accepts, rejects, defers or revises it; the user decides it too, and changes the teamlead's decision, and has those put off done together or drops them | `finding` |
 | merge request | A teamlead's request to merge one exact pushed commit of a line. The manager answers in the intent's channel; the team then merges and records the **result** | `merge_request`, `merge_result` |
 | delivery note | The sentence a task is delivered with; a message in its thread | `message` |
 | handoff | What a line's close and a team's finish must write; a message | `message` |

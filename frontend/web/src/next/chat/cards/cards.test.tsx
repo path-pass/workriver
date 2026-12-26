@@ -39,7 +39,7 @@ const f = fx as unknown as {
 }
 
 const ALL: RecordKind[] = [
-  'task', 'assigned', 'delivered', 'gate', 'gate_answered', 'finding', 'finding_noted', 'finding_decided', 'line', 'team', 'intent', 'todo',
+  'task', 'assigned', 'delivered', 'gate', 'gate_answered', 'task_noted', 'task_dropped', 'finding', 'finding_noted', 'finding_decided', 'line', 'team', 'intent', 'todo',
   'merge_request', 'merge_result', 'agent', 'approval', 'delivery_failed',
 ]
 const every: Message[] = [...Object.values(f.threads).flat(), ...Object.values(f.asks).map(a => a.card), ...f.needs.messages.items, f.todo]
@@ -214,6 +214,17 @@ it("the notice in a fix's thread that its cause was added to leads to the review
   await draw({ ...m, author: { kind: 'system' } })
   await click('see the finding')
   expect(moved.pop()).toEqual({ project: m.project, task: { id: m.record!.finding!.task, intent: m.place.channel.id, root: undefined, finding: m.record!.id } })
+})
+
+it('something added to a task, and one no longer needed: which, with the way to its panel', async () => {
+  for (const [kind, words] of [['task_noted', 'something was added to what it asks'], ['task_dropped', 'no longer needed']] as const) {
+    const m = of(f.threads.done, kind)
+    await draw(m)
+    expect(text()).toContain(`· ${words}`)
+    expect(text()).not.toContain('The user')
+    await click('see it')
+    expect(moved.pop()).toMatchObject({ project: m.project, task: { id: m.record!.task!.id } })
+  }
 })
 
 it("the user's decision on a finding: on which, with the same link", async () => {

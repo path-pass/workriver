@@ -22,10 +22,22 @@ import { DraftText, useGateDraft, type GateDraft } from './drafts'
 import { Prose } from './Prose'
 import type { Answer, Task, Unit } from './types'
 
+/** A form's handlers that take pasted and dropped files. */
+export const takes = (add: (a: Local[]) => void) => ({
+  onPaste(e: ClipboardEvent) {
+    const got = filesOf(e.clipboardData.files)
+    if (got.length) { e.preventDefault(); add(got) }
+  },
+  onDrop(e: DragEvent) {
+    e.preventDefault(); e.stopPropagation()
+    add(filesOf(e.dataTransfer.files))
+  },
+})
+
 const filesOf = (files: FileList | null) => [...(files ?? [])].map(local)
 
 /** A small button that picks files with the system's file chooser. */
-function AttachButton({ onAdd }: { onAdd: (a: Local[]) => void }) {
+export function AttachButton({ onAdd }: { onAdd: (a: Local[]) => void }) {
   const { t } = useIntentText()
   const input = useRef<HTMLInputElement>(null)
   return (
@@ -55,14 +67,7 @@ export function GateForm({ gate, answers }: { gate: Task; answers: Answer[] }) {
 
   const setFiles = (next: Local[]) => { update({ files: next }); setOver(null) }
   const add = (a: Local[]) => { if (a.length) setFiles([...current().files, ...a]) }
-  const pasted = (e: ClipboardEvent) => {
-    const got = filesOf(e.clipboardData.files)
-    if (got.length) { e.preventDefault(); add(got) }
-  }
-  const dropped = (e: DragEvent) => {
-    e.preventDefault(); e.stopPropagation()
-    add(filesOf(e.dataTransfer.files))
-  }
+  const { onPaste, onDrop } = takes(add)
   const submit = () => {
     const now = current()
     const note = readNote()
@@ -80,7 +85,7 @@ export function GateForm({ gate, answers }: { gate: Task; answers: Answer[] }) {
       data-gate-form=""
       data-takes-files
       onDragOver={e => e.preventDefault()}
-      onDrop={dropped}
+      onDrop={onDrop}
     >
       {/* An answer sent from here that is not recorded: said, and the form is back. */}
       {failed?.step === 'failed' && <div><DeliveryLine id={gate.id} />{failed.error !== undefined && <RefusalLine error={failed.error} />}</div>}
@@ -100,7 +105,7 @@ export function GateForm({ gate, answers }: { gate: Task; answers: Answer[] }) {
         {(text, onText) => <DraftTextarea
           className="field" rows={2} value={text} placeholder={t('gate.note')} aria-label={t('gate.note')}
           aria-required={result === 'problem' || undefined} aria-invalid={noteMissing || undefined}
-          onChange={e => onText(e.target.value)} onPaste={pasted}
+          onChange={e => onText(e.target.value)} onPaste={onPaste}
         />}
       </DraftText>
       {noteMissing && <p className="text-xs text-del" role="alert">{t('gate.needNote')}</p>}

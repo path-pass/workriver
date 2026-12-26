@@ -470,11 +470,21 @@ async fn assign_new(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<
     .await
 }
 
-/// T7 `task drop`.
-async fn drop_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<Receipt<TaskNow>> {
+#[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export_to = "wire.ts", rename = "TaskDropIn")]
+pub(super) struct DropIn {
+    /// Needed; a command line of an earlier build sends none, and is told so.
+    #[serde(default)]
+    reason: String,
+}
+
+/// T7 `task drop`, W38 the user's.
+async fn drop_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<TaskNow>> {
     let id = task_id(&id)?;
+    let x: DropIn = body(&b)?;
     blocking(move || {
-        e.parts.work.drop_task(&called.caller, &id)?;
+        e.parts.work.drop_task(&called.caller, &id, &x.reason)?;
         task_now(&e, &called, &id, TaskMore::default())
     })
     .await
@@ -586,7 +596,7 @@ pub(super) struct NoteIn {
     text: String,
 }
 
-/// The note of a request, with its files, written on `on` (T10).
+/// The note of a request, with its files, written on `on` (T10, W39).
 fn noted(e: &Entry, called: &Called, on: &NoteOn<'_>, x: &NoteIn, sent: &Sent) -> Result<NoteId, Refusal> {
     if !sent.is_empty() {
         e.parts.b.read(|v| e.parts.work.may_add_note(v, &called.caller, on, &x.text))?;

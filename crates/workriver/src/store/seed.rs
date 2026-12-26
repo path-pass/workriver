@@ -23,12 +23,16 @@ pub const NOT_AN_INPUT: &str = "record_kind IS NOT 'approval' AND coalesce(recor
 /// messages; a delivery with files is one of them (a post shows no record).
 pub const NOT_WITH_FILES: &str = "(record_kind IS NOT NULL OR id NOT IN (SELECT owner_id FROM attachment))";
 
-/// What is added to findings (`additions` there) tells the teamlead, beside the messages too.
-pub const NOT_AN_ADDITION: &str = "record_kind IS NOT 'finding_noted'";
+/// What is added to findings and tasks, and the tasks dropped (`additions` and `drops` there; no
+/// kind before drops one), beside the messages too.
+pub const NOT_AN_ADDITION: &str = "coalesce(record_kind, '') NOT IN ('finding_noted', 'task_noted') AND coalesce(record_id, '') NOT IN (SELECT id FROM task WHERE state = 'dropped')";
 
-/// How many messages the store holds.
+/// The message of findings put off that the user picked (`pick` there), beside the messages too.
+pub const NOT_PICKED: &str = "(record_kind IS NOT 'intent' OR text NOT LIKE 'The user picked %')";
+
+/// How many messages the store holds, but those of what the user picked.
 pub fn messages(b: &Sqlite) -> Result<i64, workriver_unit::Fault> {
-    b.read(|v| -> Result<i64, workriver_unit::Fault> { v.conn().query_row("SELECT COUNT(*) FROM message", [], |r| r.get(0)).map_err(crate::store::fault) })
+    b.read(|v| -> Result<i64, workriver_unit::Fault> { v.conn().query_row(&format!("SELECT COUNT(*) FROM message WHERE {NOT_PICKED}"), [], |r| r.get(0)).map_err(crate::store::fault) })
 }
 
 /// Rows per table of a store, by name.
@@ -54,10 +58,10 @@ pub fn met(b: &Sqlite, p: &Profile) -> anyhow::Result<()> {
         ("intents needing the user", "SELECT COUNT(DISTINCT intent_id) FROM task WHERE kind = 'gate' AND state = 'waiting'".to_string(), p.needing_you),
         ("lines", "SELECT COUNT(*) FROM line".to_string(), p.lines),
         // The gates the inputs make to answer (none of them left waiting) come beside the
-        // profile's tasks.
-        ("tasks", "SELECT COUNT(*) FROM task WHERE NOT (kind = 'gate' AND state <> 'waiting')".to_string(), p.tasks),
+        // profile's tasks, and so do those dropped.
+        ("tasks", "SELECT COUNT(*) FROM task WHERE NOT (kind = 'gate' AND state <> 'waiting') AND state <> 'dropped'".to_string(), p.tasks),
         ("findings", "SELECT COUNT(*) FROM finding".to_string(), p.findings),
-        ("messages", format!("SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo' AND {NOT_A_RECEIPT} AND {NOT_AN_INPUT} AND {NOT_WITH_FILES} AND {NOT_AN_ADDITION}"), p.messages),
+        ("messages", format!("SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo' AND {NOT_A_RECEIPT} AND {NOT_AN_INPUT} AND {NOT_WITH_FILES} AND {NOT_AN_ADDITION} AND {NOT_PICKED}"), p.messages),
         ("posts with files", format!("SELECT COUNT(*) FROM message WHERE NOT {NOT_WITH_FILES}"), p.file_posts),
         // The agents ever started: a role's row never started (start 0) is not one.
         // The receipts' kind's workers, whose harness cannot be used, are beside the profile's.

@@ -412,18 +412,19 @@ field for the reason and two buttons.
   the same when it is at work on it; it is not stopped.
 - What waited on the task is as with the teamlead's drop: a gate waits and says so (X17).
 
+**As built (step 10)**: a panel that is open when its task is dropped says who, when and why in its foot, in one line of text, so
+that nothing in it moves; opened after that, between the head and the Input. A finding the task answers stays `scheduled`, as on `main`. The
+same drop of the user's again, after an answer that was lost, writes nothing more. The user's addition to a task (2.9) is told to the
+teamlead as well as to its agent at work. A blind worker reads the additions to its own task, which are part of what it
+asks. **The user adds no task from the page**: the present page has no such control (`main` has the command alone), so none was built. The panel's least height is 36 px more, the foot's. The commits of a
+task (2.14) and the line (2.16) are later steps'.
+
 ### 2.11 The decision on a finding
 
 **Four decisions, as now**: `accept`; **`revise`**, to be fixed the way the note says, which it
 therefore needs; `reject`; `defer`. A revised finding leads to work as an accepted one does, wherever
 the rules say "accepted" (T5's cause, a merge request's unhandled ones). A teamlead's decision needs
 its reason, as the manager's does now.
-
-**As built (step 9)**: the user decides and changes a decision; whose they are to decide; a task of several
-findings. **Not yet, a step of its own**: findings put off, with `scheduled`, `done` and `dropped`; the row in
-"needs you" for a review whose findings wait for the user; and, with that row, the control in the edit dialog that
-makes an intent's findings the user's: the service has the rule, but nothing would call the user to them. Until then **the page offers the user no "Defer"**:
-what the user put off would be listed nowhere. The teamlead defers as before, and the user may change that.
 
 **The user decides too. PRESENT.** T11 today has the teamlead alone; the user's row beside it:
 
@@ -449,13 +450,21 @@ what the user put off would be listed nowhere. The teamlead defers as before, an
 - `POST /api/findings/{id}/decide`, the same route; `finding decide FINDING revise TEXT`.
 - **Whose they are to decide** is set per intent, by the user alone, as now: `intent.findings`, `teamlead`
   (when nothing is said) or `user`, in the intent's edit dialog. "Waiting for you": the
-  intent's are the user's, or its teamlead does not run. Such a review is a row of "needs you".
+  intent's are the user's, or its teamlead does not run (one recorded as closed never does, whatever its team's state and wherever its machine is). Such a review is a row of "needs you" (page.md 7.2). The
+  teamlead is told when the user changes whose they are.
 
 **A deferred finding has a place. PRESENT**, and where it is follows the user's «原来的backlog没啥用。 合并成待办吧»
 (decision 129): the project's to-dos get a last group, "Put off", with the deferred findings of its
 intents. As now, the user picks several and either **has them done together** (one message to the
 teamlead of the intent they are of, while it is under way; `scheduled`, and `done` once a task they
-caused is delivered) or **drops** them with a reason. The teamlead may drop one too.
+caused is delivered) or **drops** them with a reason, which is kept with each: all of them together at most 1 MiB. Both are the user's alone (W37), as in the present version,
+where they are of the kinds only the user records. A task dropped leaves its findings `scheduled`: another task may
+answer them, or the user drops them. In the counts of a merge request a scheduled one is still put off, a done one
+accepted, a dropped one rejected; none holds the merge.
+
+Where the group differs from the present backlog: it has findings of reviews alone (the new model has no finding
+without a task), so nothing asks which intent they go to; one that is `scheduled` can be picked too, to be dropped
+(the present page only shows it, and the rule allows it: with no other way for the user it could not be dropped).
 
 **A task answers several findings, of several reviews**, as now: `task_cause` (task, finding) takes the
 place of `task.cause`; `task add --cause FINDING…`. `finding.fix_task` goes: "leads to" is read from it.
@@ -892,7 +901,7 @@ every value of the present enums has one.** Three states and no fourth:
 | Who decided, when, with what note | step 9 | `finding.decided_by`, `decided_at`, `decided_note` |
 | Earlier decisions | step 9 | `finding.decided_before`: the one before, not all («按加列»; section 11) |
 | The tasks it led to, with their states | step 2 |  |
-| Later states: scheduled, done, dropped | step 9's second part |  |
+| Later states: scheduled, done, dropped | step 9 |  |
 
 **What you do**
 
@@ -902,7 +911,7 @@ every value of the present enums has one.** Three states and no fourth:
 | Decide a finding; change the teamlead's decision | step 9 |  |
 | No teamlead running: findings fall to you | step 9 |  |
 | Say, per intent, that you decide its findings | step 9 |  |
-| Deferred findings: have several done together, or drop them with a reason | step 9's second part | in the project's to-dos: «合并成待办吧» (decision 129) |
+| Deferred findings: have several done together, or drop them with a reason | step 9 | in the project's to-dos: «合并成待办吧» (decision 129) |
 | Undo a decision within three seconds | step 9 |  |
 | Mark a task no longer needed, with a reason | step 10 | `task.dropped_by`, `dropped_at`, `dropped_why` |
 | End a unit, with a reason | step 15 |  |

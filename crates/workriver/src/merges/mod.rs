@@ -276,8 +276,10 @@ fn views<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, list: Vec<MergeR
                     c.unhandled += n;
                 }
             }
-            FindingState::Rejected => c.rejected += n,
-            FindingState::Deferred => c.deferred += n,
+            // Put off, and what became of it since: it holds no merge.
+            FindingState::Done => c.accepted += n,
+            FindingState::Rejected | FindingState::Dropped => c.rejected += n,
+            FindingState::Deferred | FindingState::Scheduled => c.deferred += n,
         }
     }
     // Each line's implementations and each commit's reviews, indexed once, in their order.

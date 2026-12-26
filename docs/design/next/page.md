@@ -377,8 +377,8 @@ it, none is an exception:
 
 - A number drawn in the needs-you style means only **how many things wait for the user in
   this scope**: gates waiting, approvals pending, tasks their agent stopped on, intents whose
-  teamlead does not run, unread messages that @ the user (the
-  five of 7.2's seven kinds that belong to a project; the two of a machine are said by the
+  teamlead does not run, reviews with findings the user is to decide, unread messages that @ the user (the
+  six of 7.2's eight kinds that belong to a project; the two of a machine are said by the
   footer's "机器"). An intent whose only thing that waits is its teamlead keeps the word that
   says why ("Stuck", "Teamlead closed by you") beside its number. It is on a project's row (the project and all its intents), an
   intent's row (the intent, its channel and its threads), beside "← 所有项目" ("其他项目",
@@ -546,7 +546,7 @@ the present page's panel: the same order, words and marks, on what the new recor
 
 - **Its place.** 55 % of the height under the line key until its upper edge is dragged (or
   moved by the arrow keys), then the height this browser remembers, for every task and
-  intent; never under 200 px, and the graph keeps 120 px. The graph is not made anew when the
+  intent; never under 236 px, and the graph keeps 120 px. The graph is not made anew when the
   panel comes or goes, and scrolls so that the picked node is whole in view in what is left
   of it. In one column (13) the panel is in the graph's place, with "← flow".
 - **Its look** is the present panel's: a rounded frame in from the column's edges, the head,
@@ -622,7 +622,7 @@ the present page's panel: the same order, words and marks, on what the new recor
   one the teamlead decided has the same under "Decided by the teamlead. You can decide
   differently:", and one the user changed says what it was. What became of it: **open**, the
   teamlead's mark and "The teamlead decides", or in violet "Waiting for you" when the intent's
-  findings are the user's (no control sets that yet, task-panel.md 2.11) and "No teamlead running: yours to decide";
+  findings are the user's and "No teamlead running: yours to decide";
   **accepted**, the agent icon (the agent that decided, by name, on hover and focus), "Accepted by the teamlead" ("by you", with no icon, of the
   user's), and once it caused any,
   "Leads to" with **every** task it caused, each by its name and state, a link; **revised**, the
@@ -643,6 +643,9 @@ the present page's panel: the same order, words and marks, on what the new recor
   addition that comes while the panel is open, to the task or to a finding that caused it, waits
   behind "1 new addition", in a place that was there: nothing below it moves (10). With several causes it waits so
   at any width, and in an unfolded finding too, with a decision made meanwhile (task-panel.md 2.11). A delivery note that comes does move the checks under it.
+- **The user's acts on it** (W38, W39) are at its foot while it is not done: "Add to what it asks…" and "No longer needed…".
+  A task dropped says who, when and why between the head and the input; one dropped while its panel is open says it in the
+  foot, which stays, in one line of text: nothing moves.
 - **What it reads**: `GET /api/tasks/{id}`, again on a `work` or an `inputs` notice. Ids in its
   texts are drawn by that read's names; a blind reviewer's read has none, and no cause, so
   they stay as written (3.4). A task the reader may not read, or of another intent, says "not
@@ -1054,6 +1057,13 @@ and the switch keeps no other choice between visits. Nothing here lists the inte
     it. **Archive** (W18, `todo archive`, decision 132: «不要叫丢弃 叫 archive»): "归档" in
     the row's "⋯". It asks nothing, because nothing is lost: the row leaves the list and
     is kept as `archived`.
+  - **Put off** (decision 129; [task-panel.md](task-panel.md) 2.11), the last group, under the archived: the
+    findings put off in the project, as the present version's backlog draws them: by intent, each with its box,
+    level, text (a link to its review, unfolded there), its review's name and its own, "scheduled" when it was
+    picked, its number in an outside tracker, how long ago it was put off, and the note. With any picked, a bar
+    stays at the bottom: "Do together", off with the reason over it when they are of two intents, of one not under
+    way, or scheduled already; and "Drop", which asks for the reason. What comes or goes while it is open moves no
+    box: it waits behind "N new", or stays, can no longer be picked, and says so.
   - **Archived to-dos** (the user, 2026-12-02: «行», decision 135): under the list,
     folded, "已归档 (N)"; opened, the archived to-dos newest first, whole (title, size,
     text, who added it, when it was archived). Each has one action, **"恢复"** (W18,
@@ -1421,13 +1431,13 @@ message to you in this place as read".
 ### 7.2 Needs you (where: decision 128)
 
 **A list of links** (the user, 2026-12-26: «这个还和现行版一样 做成跳转到task节点的链接»), as the
-present version's: **seven kinds, and only these** (README 5.2; decision 125;
+present version's: **eight kinds, and only these** (README 5.2; decision 125;
 [services.md](services.md) U24, U26, 6.3): an approval pending, a worker that stopped without
 delivering, a gate waiting, an intent whose teamlead is not running, a machine cut off, a
-sign-in expired, an unread message that @s the user. "Needs you" says "do something"; a system
+sign-in expired, a review with findings the user is to decide, an unread message that @s the user. "Needs you" says "do something"; a system
 message says "know it". **Its label carries no number** (the user, 2026-12-02): the
-numbers are on the left's rows (section 4). **Four groups, in this order**: blocking (approvals,
-stopped workers, gates), teamleads, machines (cut off, sign-in), messages. A group's head has its
+numbers are on the left's rows (section 4). **Five groups, in this order**: blocking (approvals,
+stopped workers, gates), teamleads, machines (cut off, sign-in), decisions (reviews), messages. A group's head has its
 name and the number of what waits in it, and folds it; an empty group is not drawn. Every row
 says its project; what only blocks work is drawn as the present list draws it.
 
@@ -1437,6 +1447,7 @@ says its project; what only blocks work is drawn as the present list draws it.
 | A teamlead not running | "i14: its teamlead is not running", why, the intent's title. An intent under way whose teamlead was closed, failed to start, lost its machine, or has been gone for a minute (until then it may be started again) | The same read | The intent's agents (5.3) |
 | A gate | A gate `waiting`: its name and title, its line, since when; no answer on it | `task` (the waiting-gate index) | The flow, its node picked, its panel, where it is answered (5.1a); the right column stays on "needs you" |
 | An approval | An approval `pending` of any kind (command, file, permissions, question, denied): the agent, the task's name, since when; a denied card leaves by itself when the sidecar settles it at its limit ("not approved in time") | `approval` (the pending index) | Its thread at the card |
+| Findings to decide | A review of an intent under way with `open` findings that are the user's to decide: the user said so for the intent, or its teamlead does not run (as the row above has it, after its minute; also when the team finished and its teamlead is gone, which is no row above: nothing is left to start; **one recorded as closed is gone, whatever its team's state and wherever its machine is**). Its name and title, whether it was blind, how many are open of each level, how many come with a suggestion, since when; one row a review, however many findings | `finding` by the intents under way | The review's panel, the first of the highest level unfolded, where it is decided; the right column stays on "needs you" |
 | A message to you | A message that @s the user, unread: first line, author, place; "mark read". **This includes the notice that something you sent did not get through** (7.1): it is a message to you like any other | Chat's unread list (section 14.1) | Its place at the message |
 | A machine cut off | A machine cut off for 2 minutes while work waits for it: its name, "cut off since 14:02" (the time it was last heard), "3 agents, including pending starts". The number is of agents: each not closed whose present start ran there, and each start still waiting for that machine (a team not yet formed, a start not yet taken); an agent whose own start waits is counted once. A manager that is closed, or that stopped on another machine and was moved (W2a), is counted on the machine it is on now, and only when a start of it waits there (X10, X12, `move_automatic`): one that merely may be moved, one closed by a removal and one whose request was taken up are not. Only the open projects and the intents under way are counted, as in the rows above. A machine with nothing waiting has no row, and one never connected has nothing. workriver cannot know why it is cut off and says nothing of it | The machines' connection and when each was last heard (section 14.1) | The machine's card (6.2) |
 | A sign-in expired | One row per machine and harness while some agent there, not closed, carries `unusable_reason` `sign_in` (for Claude this includes a missing login before model output): the machine, the harness, since when (the earliest), how many agents carry it. **No control**: the user authenticates on that machine. The row leaves when no agent there carries the fact; each agent's is ended by its own sidecar ([runtime.md](runtime.md) section 6) | Agents not closed with `unusable_reason` `sign_in`, by machine and harness (section 14.1) | The machine's card (6.2) |
@@ -1449,7 +1460,7 @@ says its project; what only blocks work is drawn as the present list draws it.
   agent of such an intent, an unread message in an open project's places. What waits in an
   abandoned intent needs nobody. What
   waits in an archived project is in no row and no number; archiving is not refused for it.
-- Rows sort by group, in a group by kind, then oldest first; messages in one list over every place,
+- Rows sort by group, in a group by kind, then oldest first; reviews by their highest open level first; messages in one list over every place,
   by conversation, oldest first inside one (21.2 rule 4; decided by the user 2026-12-09). A row leaves when its source settles: the gate
   answered, the approval settled, the message read, the machine back, no agent of that
   machine and harness, not closed, carrying that fact.
@@ -1464,7 +1475,7 @@ says its project; what only blocks work is drawn as the present list draws it.
   Both measured versions took a replacement login in place against a fixture
   ([sidecar.md](sidecar.md) 5B.4). Quota keeps the message of [chat.md](chat.md)
   section 7. A separate quota row awaits the user.
-- **Nothing else is a row.** What only the user can resolve and is none of the seven is
+- **Nothing else is a row.** What only the user can resolve and is none of the eight is
   shown where its object is, by section 3.2: a manager stopped after a failed launch, on
   its project's line on the left and on its own line; an agent whose close cannot complete
   or that left processes, in orange on its line (5.3); leftover processes, on the
@@ -1545,6 +1556,7 @@ through is read when it is seen, as any message to the user (7.1); "mark read" i
 | A task made (a thread's root) | "i14#12 implement: <title>", "assigned to worker-3" or "not assigned", and "see it", which opens its panel, where the facts are (5.1a) |
 | A task's delivery | "i14#12 delivered by worker-3 · see the result", which opens its panel; the thread it is pressed in, when it is the task's, stays as it is. One with checks says how many of them passed and failed, as the delivery counted them (data.md, `task.counted`), and so are its findings. A review's says the commit and its findings' count, by level, too |
 | A finding | "P2-1 · accepted · see the finding", which opens it in its review's panel; its text and the decision's note are there |
+| An addition to what a task asks; a task dropped | `i14#5 · something was added to what it asks`, `i14#5 · no longer needed`, each with "see it", which opens its panel, where the words are |
 | An addition to a finding | "An addition to P2-1 · see the finding", in the same way |
 | A line's handoff, the team's handoff | The handoff text, its beginning, "show all". It is to the manager, so folded; its text is in the flow too (5.1) |
 | A merge request, its result | One line with a link to the project's merges (section 6.1) |
@@ -1822,7 +1834,7 @@ all the same and refused in place.
 | W6 | Start the manager again | The manager's line (project middle, manager); its reference lines on the left, level one's project row and level two's head (3.2: the one action a reference may carry) | — | In place, then the line; refused for a removed machine (below) |
 | W7 | Register, remove a machine | Machines (middle) | remove: once | In place |
 | W8 | New intent: title, goal, size, the teamlead's harness and model | Left, level two, "＋" on the intent list's head | — | In place |
-| W9 | Edit title, goal, delegation note (`brief`), size | The intent's row "⋯" | — | In place |
+| W9 | Edit title, goal, delegation note (`brief`), size, who decides its findings; a field is sent only when it was changed in the dialog and what would be sent is not what the intent has at that moment | The intent's row "⋯" | — | In place |
 | W10 | The teamlead's harness and model | The intent's row "⋯", draft only | — | In place |
 | W11 | Rank | Drag or Alt+↑/↓ on the left | — | In place |
 | W12 | Delegate | The intent's row "⋯", draft only | once | In place |
@@ -1838,6 +1850,9 @@ all the same and refused in place.
 | W25 | Take back | On the user's own message while it is `waiting` (decision 111); nothing else can be taken back | — | "take-back asked", then "taken back" or "came too late" |
 | W26 | Answer a gate | Its panel | problem: a note; "Undo" for three seconds | **Section 9's words** (a receipt) |
 | W36 | Decide a finding, or change its decision | The review's panel, in the unfolded finding | to revise: a note; "Undo" for three seconds | In place: "Not sent yet", "Sending", "Recorded"; a refusal over the form, the note kept |
+| W38 | Drop a task: "No longer needed…" | Its panel's foot, while it is not done | why; "Undo" for three seconds | In place: "Not sent yet", "Sending", "Recorded"; a refusal over the reason kept |
+| W39 | Add to what a task asks, or to a finding, with files | The task's panel's foot, while it is not done; the unfolded finding, whatever was decided of it | — | In place: drawn with the others once read; a refusal, the text and files kept |
+| W37 | Have findings that were put off done together, or drop them | The project's to-dos, their last group (6.1) | to drop: a reason | In place: the rows; "Sent to …'s teamlead as one message", or that they were scheduled already and nothing was sent |
 | W27 | Answer an approval, a question, a denied card | Its card (not its row in needs you, 7.2) | — | **Section 9's words** |
 | W28 | Stop a turn | The agent's line (middle, agents) | — | **Section 9's words** (a delivery) |
 | W29 | Close an agent | The agent's line, in rows 7 to 15 | once | **Section 9's words** (a delivery) |
@@ -1964,6 +1979,7 @@ not designs of this file.
 | `GET /api/projects/{id}` | R2, R2a | The project, its repositories. **As built (P7)**: and `manager`, its manager's line (R12: an R2 reader reads its project's agents) | — | `projects`, `agents` |
 | `GET /api/projects/{id}/todos` | R21 | The `open` to-dos in rank order: title, text, size, `added_by`, when; the count of `archived` ones | Whole | `todo(project_id, rank)` where `open` |
 | `GET /api/projects/{id}/todos?state=archived` | R21 (decision 135) | The `archived` to-dos, newest first, each with when it was archived | Whole | `todo(project_id, state, updated_at)` (data.md 6.1) |
+| `GET /api/projects/{id}/put-off` | R21 | The findings put off in every intent of the project, `deferred` or `scheduled`: the findings (`items`), each with its review's name and its intent's id, by level, then the longest put off; each of those intents once (`intents`): number, title, whether it can be given work (`takes`) | Whole | `intent(project_id)`, `task(intent_id)`, `finding(task_id)` |
 | `GET /api/projects/{id}/merges` | R9 | Section 6.1's merges, by intent rank then request id. **As built (P7)**: each with `intent_no`, `intent_title` (R4) and `repository_name` (R2a), each kind read once for the list | Whole | **Requirement**: a named read of `merges` in that one order (21.2) |
 | `GET /api/intents/{id}` | R4, R5, R6 | The intent and team rows, the lines with their merge requests and results, the teamlead's line, earlier attempts, **the counts of its tasks by state** | Lines: all (120 at most in the year set) | **Requirement**: a count by state on the tasks' intent index (a named read of `work`) |
 | `GET /api/intents/{id}/tasks` | R7 | Tasks for the flow: id, name (`i14#5`), line, kind, state, agent, blind, dependencies, title | Whole | `work` |
@@ -1975,7 +1991,7 @@ not designs of this file.
 | `GET /api/messages/{id}` | R14 | One message whole (`full`) | — | Exists |
 | `GET /api/messages?ids=` | R14 | Beginnings (`beginnings`) | 200 ids | Exists |
 | `GET /api/unread?place=&after=` | R15 (which), R14 (each row) | The user's unread messages in a place, a project, or with neither every place of the open projects (decided by the user 2026-12-09: an archived project's are not listed) (rows, not counts), for "needs you" and for 7.1's read rule, in 21.2 rule 4's order | 50 | **Requirement** (19, item 1); chat has `unread` as counts only |
-| `GET /api/needs` | R1, R3, R10, R12, R15 | Section 7.2's five kinds, and the open projects' titles (`project_titles`, by project id: what `GET /api/projects` gives the same reader) | Gates, approvals and the two of a machine whole; messages as the line above | Gates, approvals: their indexes (a gate's card is its task's own column, kept when it waits: each gate row names its card's message, `card`, which the row opens where it is); messages: the line above; a machine cut off (`cut_off`: `machine`, `name`, `since_ms`, `agents`, the longest cut first): computed at each read from when it was last heard, its agents not closed and the starts that wait for it, never stored; the page reads again when the 2 minutes' timer says so ([machines.md](machines.md) 7.1); approvals: the requests `pending` of the open projects' agents, a manager's or of an intent under way, each without its answers (its row draws none; its card reads them, R10), its agent and the task its agent is doing; every row's parts read together by their distinct ids (the gates' lines, the agents' tasks doing), never one read per row (the manager, 2026-12-11, from the code review of P6); a sign-in expired: agents not closed with `unusable_reason` `sign_in`, grouped by machine and harness (`agents`) |
+| `GET /api/needs` | R1, R3, R10, R12, R15 | Section 7.2's kinds, and the open projects' titles (`project_titles`, by project id: what `GET /api/projects` gives the same reader) | Gates, approvals and the two of a machine whole; messages as the line above | Gates, approvals: their indexes (a gate's card is its task's own column, kept when it waits: each gate row names its card's message, `card`, which the row opens where it is); messages: the line above; a machine cut off (`cut_off`: `machine`, `name`, `since_ms`, `agents`, the longest cut first): computed at each read from when it was last heard, its agents not closed and the starts that wait for it, never stored; the page reads again when the 2 minutes' timer says so ([machines.md](machines.md) 7.1); approvals: the requests `pending` of the open projects' agents, a manager's or of an intent under way, each without its answers (its row draws none; its card reads them, R10), its agent and the task its agent is doing; every row's parts read together by their distinct ids (the gates' lines, the agents' tasks doing), never one read per row (the manager, 2026-12-11, from the code review of P6); a sign-in expired: agents not closed with `unusable_reason` `sign_in`, grouped by machine and harness (`agents`) |
 | `GET /api/inputs/{id}` | R24 | One input with its state: its delivery's, or its receipt's | — | `inputs`, `delivery` |
 | `GET /api/approvals/{id}` | R10 | The approval (its `cwd` with it: where it runs, as the harness said it, null when it did not), its answers with their deliveries' states, options or form. **Not `expires`** (the user, 2026-12-09): the card does not show when a request expires, and the protocol is not changed for it; the sidecar's `pending_added` frame does not carry it (sidecar.md 3.3; only the output file's `request` row has it), so `inputs` has no column for it | — | `inputs`, `delivery` |
 | `GET /api/approvals/{id}/request` | R11 | The whole request as text, or "not arrived yet" while the output row that holds it has not reached the data service ([services.md](services.md) 8.1). **As built (A4)**: the complete `request` row in the data service's copy for this agent, start and seq; none there is `inputs.request_not_here` (404). **A file request (P6)**: also `item`, the latest `tool` row of the item it names in that file and start, whole, by R13 (absent for a caller R13 refuses), null while the file holds none (8.3) | One | The data service's output file ([services.md](services.md) 6.4) |

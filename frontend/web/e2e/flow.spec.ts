@@ -307,7 +307,7 @@ test(`at its least height and 440 px wide a panel with a long title, many depend
     b.task.after = i.tasks.filter(x => x.id !== t.id).map(x => x.id)
   }))
   await page.addInitScript(() => {
-    localStorage.setItem('workriver.next.task-panel', '200')
+    localStorage.setItem('workriver.next.task-panel', '236')
     localStorage.setItem('workriver.next.right', '640')
   })
   // The left column a strip of 44 px, the right one 640 px.
@@ -315,7 +315,7 @@ test(`at its least height and 440 px wide a panel with a long title, many depend
   await openFlow(page, d, i.project, i.id, `&task=${t.id}`)
   const p = panel(page, t.id)
   await expect(p.locator('[data-io="input"]')).toBeVisible()
-  await expect.poll(async () => Math.round((await page.locator('[data-task-place]').boundingBox())!.height)).toBe(200)
+  await expect.poll(async () => Math.round((await page.locator('[data-task-place]').boundingBox())!.height)).toBe(236)
   // once: one layout, already still.
   const inside = await p.evaluate(e => {
     const f = e.getBoundingClientRect()
@@ -337,6 +337,7 @@ test(`at its least height and 440 px wide a panel with a long title, many depend
   expect(inside.body, 'the texts keep their room').toBeGreaterThanOrEqual(90)
   expect(inside.clipped, 'the facts are cut').toBe(true)
   expect(inside.facts, 'and can be scrolled to').toBeGreaterThan(15)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 /** A delivered review of the busiest intent with a finding decided with a note, and that finding. */
@@ -463,6 +464,7 @@ test(`at ${width} px the tasks a finding leads to come without moving the next f
   await settled(page)
   // once: one layout, already still.
   expect(await y()).toBe(before)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 test('a finding named already is led to again: unfolded, in view, with no entry in the history', async ({ page, d }) => {
@@ -515,12 +517,13 @@ test("with the intent's tasks not read, a narrow page's review says so and reads
   await page.locator('[data-task-place] [data-failed]').getByRole('button', { name: 'try again' }).click()
   await expect(chips.first()).toContainText(`#${caused[0]!.no}`)
   await expect(page.locator('[data-task-place] [data-failed]')).toHaveCount(0)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 test('the line of the finding that caused a task opens its review with that finding unfolded', async ({ page, d }) => {
   const i = await reviewed(d)
   const t = i.tasks.find(t => (t as Task & { kind: string }).kind === 'implement')!
-  // No seeded task has a cause.
+  // Its cause is this finding, whatever the sample has.
   const { task: review } = await d.api.get<{ task: { findings: { id: string }[] } }>(`/api/tasks/${i.task}`)
   await page.route(`**/api/tasks/${t.id}`, r => rewrite(r, b => {
     b.task.causes = [i.f.id]
@@ -534,6 +537,7 @@ test('the line of the finding that caused a task opens its review with that find
   await expect(row.getByText(i.f.decided_note!)).toBeVisible()
   await expect(page).toHaveURL(new RegExp(`task=${i.task}&finding=${i.f.id}`))
   await expect(page.locator(`[data-task-head="${i.task}"]`)).toBeVisible()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 /** A finding of the made-up data that was added to, with its review. */
@@ -615,7 +619,7 @@ test('what comes to an unfolded finding moves neither its buttons nor its Undo',
 })
 
 // The service's own record, from the page: held, taken back, sent; then over the teamlead's.
-test('the user decides an open finding with a note, and changes a decision of the teamlead', async ({ page, d }) => {
+test('the user decides an open finding with a note, puts one off, and changes a decision of the teamlead', async ({ page, d }) => {
   type F = { id: string; name: string; state: string; decided_by: string | null; decided_before: string | null; decided_note: string | null }
   const { project, intent } = await idleTeamlead(d)
   await workersStopped(d, { project, id: intent })
@@ -626,10 +630,10 @@ test('the user decides an open finding with a note, and changes a decision of th
   const task = (await made())!.id
   await lead(`/api/tasks/${task}/start`, {})
   await expect.poll(async () => (await made())!.state).toBe('doing')
-  await lead(`/api/tasks/${task}/deliver`, { note: 'tried', findings: ['it is slow', 'it breaks'].map(text => ({ level: 'p2', text, impact: 'a wait', places: ['a.rs'] })) })
+  await lead(`/api/tasks/${task}/deliver`, { note: 'tried', findings: ['it is slow', 'it breaks', 'it flickers'].map(text => ({ level: 'p2', text, impact: 'a wait', places: ['a.rs'] })) })
   await expect.poll(async () => (await made())!.state).toBe('delivered')
   const read = async () => (await d.api.get<{ task: { findings: F[] } }>(`/api/tasks/${task}`)).task.findings
-  const [mine, theirs] = (await read()).map(f => f.id) as [string, string]
+  const [mine, theirs, later] = (await read()).map(f => f.id) as [string, string, string]
   await lead(`/api/findings/${theirs}/decide`, { decision: 'accepted', note: 'real' })
   const now = async (id: string) => { const f = (await read()).find(f => f.id === id)!; return [f.state, f.decided_by === 'user', f.decided_before, f.decided_note] }
   await expect.poll(() => now(theirs)).toEqual(['accepted', false, null, 'real'])
@@ -638,7 +642,7 @@ test('the user decides an open finding with a note, and changes a decision of th
   await openFlow(page, d, project, intent, `&task=${task}&finding=${mine}`)
   const row = (id: string) => panel(page, task).locator(`[data-finding="${id}"]`)
   await expect(row(mine).getByRole('button', { name: 'Revise' })).toBeDisabled()
-  await expect(row(mine).locator('[data-decide]').getByRole('button')).toHaveText(['Accept', 'Revise', 'Reject'])
+  await expect(row(mine).locator('[data-decide]').getByRole('button')).toHaveText(['Accept', 'Revise', 'Reject', 'Defer'])
   await row(mine).getByRole('textbox').fill('use a set')
   await row(mine).getByRole('button', { name: 'Revise' }).click()
   await row(mine).getByRole('button', { name: 'Undo' }).click()
@@ -648,12 +652,75 @@ test('the user decides an open finding with a note, and changes a decision of th
   await expect(row(mine).locator('[data-became]')).toContainText('Revise')
   await expect(row(mine).locator('[data-decide], [data-decision]')).toHaveCount(0)
 
+  await row(later).locator('.fchev').click()
+  await row(later).getByRole('button', { name: 'Defer' }).click()
+  await expect.poll(() => now(later), { timeout: 15_000 }).toEqual(['deferred', true, null, null])
+  await expect(row(later).locator('[data-became]')).toContainText('Deferred by you')
+
   await row(theirs).locator('.fchev').click()
   await expect(row(theirs)).toContainText('You can decide differently')
   await row(theirs).getByRole('button', { name: 'Reject' }).click()
   await expect.poll(() => now(theirs), { timeout: 15_000 }).toEqual(['rejected', true, 'accepted', null])
   await expect(row(theirs).locator('[data-became]')).toContainText('Rejected by you')
   await expect(row(theirs)).toContainText('Before you changed it: accepted')
+})
+
+// The service's own record, from the page: a line and a picture added to a task and to a finding, then the task dropped.
+test('the user adds to a task and to a finding, and marks the task no longer needed', async ({ page, d }) => {
+  type Note = { by: string; text: string; files?: { name: string }[] }
+  type T = { state: string; dropped?: { by: string; why: string }; notes: Note[]; findings: { id: string; notes: Note[] }[] }
+  const { project, intent } = await idleTeamlead(d)
+  await workersStopped(d, { project, id: intent })
+  const lead = async (path: string, body: object) => expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST ${path} ${JSON.stringify(body)}` })).status).toBe(200)
+  const made = async (title: string) => (await d.api.get<{ items: { id: string; title: string; state: string }[] }>(`/api/intents/${intent}/tasks`)).items.find(t => t.title === title)
+  await lead(`/api/intents/${intent}/tasks`, { kind: 'tests', title: 'try all of it', text: 'all of it' })
+  await expect.poll(async () => (await made('try all of it'))?.state).toBe('todo')
+  const tests = (await made('try all of it'))!.id
+  await lead(`/api/tasks/${tests}/start`, {})
+  await expect.poll(async () => (await made('try all of it'))!.state).toBe('doing')
+  await lead(`/api/tasks/${tests}/deliver`, { note: 'tried', findings: [{ level: 'p2', text: 'it is slow', impact: 'a wait', places: ['a.rs'] }] })
+  await expect.poll(async () => (await made('try all of it'))!.state).toBe('delivered')
+  await lead(`/api/intents/${intent}/tasks`, { kind: 'implement', title: 'export it', text: 'A button that saves the list.' })
+  await expect.poll(async () => (await made('export it'))?.state).toBe('todo')
+  const task = (await made('export it'))!.id
+  const now = async (id: string) => (await d.api.get<{ task: T }>(`/api/tasks/${id}`)).task
+  const finding = (await now(tests)).findings[0]!.id
+  const brief = (notes: Note[]) => notes.map(n => [n.by, n.text, (n.files ?? []).map(f => f.name)])
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFlow(page, d, project, intent, `&task=${tests}&finding=${finding}`)
+  const row = panel(page, tests).locator(`[data-finding="${finding}"]`)
+  await row.getByRole('button', { name: 'Add to this finding…' }).click()
+  await row.getByRole('textbox', { name: 'Add to this finding…' }).fill('With an empty list too')
+  await row.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(row).toContainText('You added')
+  await expect.poll(async () => brief((await now(tests)).findings[0]!.notes)).toEqual([['user', 'With an empty list too', []]])
+
+  await openFlow(page, d, project, intent, `&task=${task}`)
+  const p = panel(page, task), foot = p.locator('[data-foot]')
+  await foot.getByRole('button', { name: 'Add to what it asks…' }).click()
+  await foot.getByRole('textbox').fill('As CSV')
+  await foot.locator('input[type="file"]').setInputFiles({ name: 'shot.png', mimeType: 'image/png', buffer: Buffer.from('a picture') })
+  await foot.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(p.locator('[data-io="input"]')).toContainText('You added to what it asks')
+  await expect(p.locator('[data-io="input"] li').filter({ hasText: 'As CSV' }).locator('img, a, button').first()).toBeVisible()
+  await expect.poll(async () => brief((await now(task)).notes)).toEqual([['user', 'As CSV', ['shot.png']]])
+
+  await foot.getByRole('button', { name: 'No longer needed…' }).click()
+  await foot.getByRole('textbox').fill('nobody asks for it')
+  await foot.getByRole('button', { name: 'Mark no longer needed' }).click()
+  await foot.getByRole('button', { name: 'Undo' }).click()
+  await expect(foot.getByRole('textbox')).toHaveValue('nobody asks for it')
+  // once: taken back, it was never sent.
+  expect((await now(task)).state).toBe('todo')
+  await foot.getByRole('button', { name: 'Mark no longer needed' }).click()
+  await expect.poll(async () => { const t = await now(task); return [t.state, t.dropped?.by, t.dropped?.why] }, { timeout: 15_000 }).toEqual(['dropped', 'user', 'nobody asks for it'])
+  await expect(foot).toContainText('You marked it no longer needed')
+  await expect(foot).toContainText('nobody asks for it')
+  // Opened anew, it is said over its input.
+  await page.reload()
+  await expect(p.locator('[data-dropped]')).toContainText('nobody asks for it')
+  await expect(foot).toHaveCount(0)
 })
 
 const REVIEWERS = {

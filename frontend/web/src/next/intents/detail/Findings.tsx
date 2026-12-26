@@ -20,6 +20,7 @@ import { useLedTo } from '../../app/route'
 import { NotHere, Refs } from '../../chat/refs'
 import { useIntentText } from '../text'
 import { DECISIONS, DecisionsContext, refused, written, type Decision, type Made } from './decisions'
+import { Add } from './Add'
 import { DraftText } from './drafts'
 
 /** The user's decision on a finding: a note, and the buttons, the suggested one marked. */
@@ -35,7 +36,7 @@ function Decide({ f, at }: { f: Finding; at?: string }) {
         {(note, onText) => <DraftInput value={note} onChange={e => onText(e.target.value)} placeholder={t('decide.note')} aria-label={t('decide.note')} className="h-7 text-xs md:text-xs" />}
       </DraftText>
       <div role="group" aria-label={t('decide.label', { id: visible(f.name) })} className="flex flex-wrap gap-1.5">
-        {(['accept', 'revise', 'reject'] as const).map(d => {
+        {(['accept', 'revise', 'reject', 'defer'] as const).map(d => {
           const suggested = f.recommendation?.decision === d
           // Revise is fixing it the user's way: the note says how, so it needs one.
           const needsNote = d === 'revise' && !hasNote
@@ -57,7 +58,7 @@ function Decide({ f, at }: { f: Finding; at?: string }) {
  * Whether the read `f` has the user's decision `m`, which was made when it stood as `m.at`. One sent
  * again after a lost answer may stand there already: recorded once, its time is the first's.
  */
-const shows = (f: Finding, m: Made) => f.decidedBy === 'user' && (f.decidedAt !== m.at || (f.state === DECISIONS[m.decision] && written(f.note) === m.note))
+const shows = (f: Finding, m: Made) => m.decision !== 'drop' && f.decidedBy === 'user' && (f.decidedAt !== m.at || (f.state === DECISIONS[m.decision] && written(f.note) === m.note))
 
 /** The user's part of a finding's details: the form, or the decision on its way in its place. `now`: as it is read now, `f` as it is drawn. */
 function Yours({ f, now }: { f: Finding; now: Finding }) {
@@ -84,10 +85,17 @@ function Yours({ f, now }: { f: Finding; now: Finding }) {
   )
 }
 
+/** What became of a finding that is not open: of the user's own decision, said so. */
+const BY_YOU = ['accepted', 'rejected', 'deferred'] as const
+const became = (f: Finding) => {
+  const mine = f.decidedBy === 'user' ? BY_YOU.find(s => s === f.state) : undefined
+  return mine ? (`finding.byYou.${mine}` as const) : (`finding.${f.state as Exclude<Finding['state'], 'open'>}` as const)
+}
+
 /** Who decided and when, what was decided before the user changed it, and the decision's note. */
 function Decided({ f }: { f: Finding }) {
   const { t, when } = useIntentText()
-  return <>{f.decidedAt && <div className="text-ink-2" data-decided="">{f.decidedBy === 'user' ? t('finding.decidedByYou') : t('finding.decidedBy', { by: visible(f.decider ?? '') })} · {when(Date.parse(f.decidedAt))}</div>}{f.decidedBefore && f.decidedBefore !== 'open' && <div className="text-ink-2">{t('finding.before', { decision: t(`finding.was.${f.decidedBefore}`) })}</div>}{f.note ? <div className="whitespace-pre-line"><span className="text-ink-2">{t('io.field', { name: t('decide.noteShort') })}</span><span lang={contentLang(f.note)}><Refs text={f.note} /></span></div> : null}</>
+  return <>{f.decidedAt && <div className="text-ink-2" data-decided="">{f.decidedBy === 'user' ? t('finding.decidedByYou') : t('finding.decidedBy', { by: visible(f.decider ?? '') })} · {when(Date.parse(f.decidedAt))}</div>}{f.state !== 'dropped' && f.decidedBefore && f.decidedBefore !== 'open' && <div className="text-ink-2">{t('finding.before', { decision: t(`finding.was.${f.decidedBefore}`) })}</div>}{f.note ? <div className="whitespace-pre-line"><span className="text-ink-2">{t('io.field', { name: t(f.state === 'dropped' ? 'finding.dropped' : 'decide.noteShort') })}</span><span lang={contentLang(f.note)}><Refs text={f.note} /></span></div> : null}</>
 }
 
 /** What was added to a finding after it was reported: who, when, what; oldest first. `came`: those held (`Added`): on a narrow panel, or `always`. */
@@ -99,9 +107,9 @@ export function FindingNotes({ f, came = [], always = false }: { f: Finding; cam
     <ul className={cn('mt-1.5 flex flex-col gap-1 text-xs', f.notes.every(n => came.includes(n.id)) && held)} aria-label={t('finding.notes', { count: f.notes.length })}>
       {f.notes.map(n => (
         <li key={n.id} className={cn('flex items-start gap-1.5', came.includes(n.id) && held)} data-held={came.includes(n.id) || undefined}>
-          <Who name={n.by} />
+          {n.you ? <Icon name="you" className="mt-0.5 size-3.5" /> : <Who name={n.by} />}
           <div className="min-w-0">
-            <span className="text-ink-2">{t('finding.noted', { by: visible(n.by) })} · {when(Date.parse(n.at))}</span>
+            <span className="text-ink-2">{n.you ? t('finding.notedByYou') : t('finding.noted', { by: visible(n.by) })} · {when(Date.parse(n.at))}</span>
             <span className="block whitespace-pre-line wrap-anywhere" lang={contentLang(n.text)}><Refs text={n.text} /></span>
             <Files list={n.files ?? []} />
           </div>
@@ -136,9 +144,15 @@ function FindingRow({ unit, f, picked, lead, onSelect, onPick }: { unit: Unit; f
     setOpen(to)
   }
   if (mine?.step === 'recorded' && mine !== seen.mine && shows(f, mine)) setSeen({ f, mine })
+  // So is an addition they made here, once it is read.
+  const [own, setOwn] = useState<string>()
+  if (own !== undefined && f.notes?.some(n => n.id === own)) {
+    setOwn(undefined)
+    setSeen(s => ({ ...s, f: { ...s.f, notes: f.notes } }))
+  }
   const had = seen.f
   const came = (f.notes ?? []).filter(n => !had.notes?.some(x => x.id === n.id)).map(n => n.id)
-  const changed = f.decidedAt !== had.decidedAt
+  const changed = f.decidedAt !== had.decidedAt || f.state !== had.state
   const drawn: Finding = { ...f, notes: f.notes?.filter(n => !came.includes(n.id)), state: had.state, note: had.note, decidedBy: had.decidedBy, decider: had.decider, decidedAt: had.decidedAt, decidedBefore: had.decidedBefore }
   if (picked !== was) {
     setWas(picked)
@@ -173,13 +187,13 @@ function FindingRow({ unit, f, picked, lead, onSelect, onPick }: { unit: Unit; f
         <div className="flex h-7 w-1/2 flex-none items-center gap-1 overflow-x-auto text-xs whitespace-nowrap text-ink-2 [scrollbar-width:none] @max-[640px]/found:w-full @max-[640px]/found:pl-5" data-became="">
           <ExternalChip ext={f.external} />
           {suggests && <span className="max-[700px]:hidden">{suggests} ·</span>}
-          {f.state === 'open' ? !unit.yours && (lead === undefined ? <Icon name="agent" className="size-3.5" /> : <Who name={lead} />) : f.decidedBy !== 'user' && (f.decider === undefined ? <Icon name="agent" className="size-3.5" /> : <Tip text={f.decider}><span role="img" tabIndex={0} aria-label={visible(f.decider)} className="inline-flex flex-none rounded-sm" data-decider=""><Icon name="agent" className="size-3.5" /></span></Tip>)}
-          {f.state === 'deferred' && <Icon name="later" className="size-3.5" />}
+          {f.state === 'open' ? !unit.yours && (lead === undefined ? <Icon name="agent" className="size-3.5" /> : <Who name={lead} />) : f.decidedBy !== 'user' && f.state !== 'scheduled' && f.state !== 'done' && (f.decider === undefined ? <Icon name="agent" className="size-3.5" /> : <Tip text={f.decider}><span role="img" tabIndex={0} aria-label={visible(f.decider)} className="inline-flex flex-none rounded-sm" data-decider=""><Icon name="agent" className="size-3.5" /></span></Tip>)}
+          {(f.state === 'deferred' || f.state === 'scheduled') && <Icon name="later" className="size-3.5" />}
           {/* Revised: the note specifies the fix, and the pencil marks the decision. */}
           {f.state === 'revised' && <Mark name="pen" label={t('finding.revised')} />}
           {f.state === 'open'
             ? <span className={cn(unit.yours && 'text-you-ink')}>{t(unit.yours === 'said' ? 'finding.open' : unit.yours ? 'finding.noLead' : 'finding.leadDecides')}</span>
-            : <span>{t(f.decidedBy === 'user' && f.state !== 'revised' ? `finding.byYou.${f.state}` : `finding.${f.state}`)}</span>}
+            : <span>{t(became(f))}</span>}
           {(f.state === 'accepted' || f.state === 'revised') && f.leadsTo.length > 0 && (
             <span role="group" aria-label={t('finding.leadsTo')} className="flex flex-none items-center gap-1">
               <span>· {t('finding.leadsTo')}</span>
@@ -208,6 +222,7 @@ function FindingRow({ unit, f, picked, lead, onSelect, onPick }: { unit: Unit; f
         </div>
         <Decided f={drawn} />
         <Yours f={drawn} now={f} />
+        <div className="mt-2"><Add on="finding" id={f.id} onAdded={setOwn} /></div>
       </CollapsibleContent>
     </Collapsible>
   )

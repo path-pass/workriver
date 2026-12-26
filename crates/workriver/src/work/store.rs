@@ -261,6 +261,14 @@ pub struct Counted {
     pub p3: u32,
 }
 
+/// A task that is no longer needed: who said so, when, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dropped {
+    pub by: By,
+    pub at: String,
+    pub why: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Task {
     pub id: TaskId,
@@ -275,6 +283,7 @@ pub struct Task {
     pub state: TaskState,
     /// Who made it; none when its reader is not told.
     pub made_by: Option<By>,
+    pub dropped: Option<Dropped>,
     pub times: Times,
     /// An agent of the same machine; none for a gate.
     pub agent: Option<AgentId>,
@@ -327,12 +336,18 @@ pub enum FindingState {
     Deferred,
     /// To be fixed in the way its decision's note gives.
     Revised,
+    /// Put off, and picked by the user to be done now.
+    Scheduled,
+    /// Scheduled, and a task it caused was delivered.
+    Done,
+    /// Put off, and given up by the user: its note is why.
+    Dropped,
 }
 
 impl FindingState {
     /// Whether a task may be made for a finding of this state.
     pub fn leads_to_work(self) -> bool {
-        matches!(self, FindingState::Accepted | FindingState::Revised)
+        matches!(self, FindingState::Accepted | FindingState::Revised | FindingState::Scheduled)
     }
 }
 
@@ -432,7 +447,7 @@ pub struct Note {
     pub task: Option<TaskId>,
     /// The finding of that task it was added to; none when it is the task's.
     pub finding: Option<FindingId>,
-    pub by: AgentId,
+    pub by: By,
     pub text: String,
     /// When it was added.
     pub at: String,
@@ -517,6 +532,8 @@ pub trait Port: Backend {
     /// Writes every field of a task that is here but its intent, number, kind, blindness and
     /// thread.
     fn update_task(&self, own: Own, unit: &mut Self::Unit<'_>, task: &Task) -> Result<(), Fault>;
+    /// `dropped`, by whom and why, now.
+    fn drop_task(&self, own: Own, unit: &mut Self::Unit<'_>, id: &TaskId, by: &By, why: &str) -> Result<(), Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits.
     fn task(&self, own: Own, view: &Self::View<'_>, id: &TaskId) -> Result<Option<Task>, Fault>;
     /// An intent's tasks by number, then id.
@@ -552,6 +569,8 @@ pub trait Port: Backend {
     /// The tasks of these intents that an agent holds and that are `todo` or `doing`, by task
     /// number then id.
     fn held_in(&self, own: Own, view: &Self::View<'_>, intents: &[IntentId]) -> Result<Vec<Task>, Fault>;
+    /// Every intent of a project, in any state, also one another took the place of.
+    fn all_intents(&self, own: Own, view: &Self::View<'_>, project: &ProjectId) -> Result<Vec<Intent>, Fault>;
     /// The delegated intents of these projects, by number then id.
     fn delegated_in(&self, own: Own, view: &Self::View<'_>, projects: &[ProjectId]) -> Result<Vec<Intent>, Fault>;
     /// Records that `task` comes after `after`.
@@ -572,6 +591,10 @@ pub trait Port: Backend {
     /// Writes a decision: the state, whose, now, its note, and the state it changed, if one.
     #[allow(clippy::too_many_arguments)]
     fn decide_finding(&self, own: Own, unit: &mut Self::Unit<'_>, id: &FindingId, to: FindingState, by: &By, note: Option<&str>, before: Option<FindingState>) -> Result<(), Fault>;
+    /// These findings are `to` now; the decision on each stays as it is.
+    fn move_findings(&self, own: Own, unit: &mut Self::Unit<'_>, ids: &[FindingId], to: FindingState) -> Result<(), Fault>;
+    /// The findings in one of `states` of the tasks of `intents`, by task, then number.
+    fn findings_in(&self, own: Own, view: &Self::View<'_>, intents: &[IntentId], states: &[FindingState]) -> Result<Vec<Finding>, Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits.
     fn finding(&self, own: Own, view: &Self::View<'_>, id: &FindingId) -> Result<Option<Finding>, Fault>;
     /// The findings of `tasks`, each task's by number, then id.
@@ -588,7 +611,7 @@ pub trait Port: Backend {
     /// order added (by id: ids sort as they were made).
     fn evidence_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId], by: Option<&AgentId>) -> Result<Vec<Evidence>, Fault>;
 
-    fn insert_note(&self, own: Own, unit: &mut Self::Unit<'_>, id: &NoteId, task: &Task, finding: Option<&FindingId>, by: &AgentId, text: &str) -> Result<(), Fault>;
+    fn insert_note(&self, own: Own, unit: &mut Self::Unit<'_>, id: &NoteId, task: &Task, finding: Option<&FindingId>, by: &By, text: &str) -> Result<(), Fault>;
     fn note(&self, own: Own, view: &Self::View<'_>, id: &NoteId) -> Result<Option<Note>, Fault>;
     /// The notes of `tasks` and of their findings, each task's in the order added (by id).
     fn notes_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<Note>, Fault>;

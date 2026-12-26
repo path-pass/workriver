@@ -121,7 +121,7 @@ function Tasks({ address, intentNo, decider, lines, pickedLine }: { address: Int
 }
 
 /** The least height of the graph, and of the panel under it. */
-const GRAPH_MIN = 120, PANEL_MIN = 200
+const GRAPH_MIN = 120, PANEL_MIN = 236
 
 /** The panel's place under the graph: 55 % of the height until its edge is moved, then what this browser remembers. */
 function Under({ whole, children }: { whole: boolean; children: ReactNode }) {

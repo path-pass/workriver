@@ -1,5 +1,5 @@
 {
- "_": "Captured from the service's own tests (wire form, http::wire::message and the routes): the cards of a task's events, of a line, a merge, a team, an intent, a to-do, an agent, a notice, and a gate answered twice (the second not accepted), and the seven requests the fake harness raises as the Codex and Claude adapters write them (testing::asks).",
+ "_": "Captured from the service's own tests (wire form, http::wire::message and the routes): the cards of a task's events, of a line, a merge, a team, an intent, a to-do, an agent, a notice, and a gate answered twice (the second not accepted), and the seven requests the fake harness raises as the Codex and Claude adapters write them (testing::asks). `task_noted` and `task_dropped` are the assigned one with their kind, author and text, written by hand.",
  "threads": {
   "done": [
    {
@@ -219,6 +219,158 @@
     },
     "replies": null,
     "text": "done"
+   },
+   {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T12:15:42.507Z",
+    "delivery": {
+     "agent": "01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
+     "beside": {
+      "kind": "place",
+      "place": 1
+     },
+     "kind": "message",
+     "reason": null,
+     "since": "2026-12-10T12:15:42.508Z",
+     "take_back": null,
+     "word": "not_delivered"
+    },
+    "draft": null,
+    "id": "01a25fe1-7bab-747f-bca4-20e34e91c398",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "intent"
+     },
+     "root": "01a25fe1-7ba9-7331-8dce-99abf0dff8d6"
+    },
+    "pos": 90,
+    "project": "01a25fe1-7b74-73f6-991f-1cf761a95b7b",
+    "recipient": "agent:01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
+    "record": {
+     "id": "01a25fe1-7ba8-7473-a31f-ce76e8eeaaf0",
+     "kind": "task_noted",
+     "task": {
+      "after": [],
+      "agent": "01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
+      "asked": {
+       "harness": "codex",
+       "model": null
+      },
+      "blind": false,
+      "causes": [],
+      "delivery": "01a25fe1-7bae-71fb-a3e4-8e07e72cc9a8",
+      "counted": {
+       "passed": 0,
+       "failed": 0,
+       "not_said": 0,
+       "p1": 0,
+       "p2": 0,
+       "p3": 0
+      },
+      "delivery_note": "done",
+      "evidence": [],
+      "findings": [],
+      "id": "01a25fe1-7ba8-7473-a31f-ce76e8eeaaf0",
+      "intent": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "implement",
+      "line": null,
+      "no": 1,
+      "notes": [],
+      "predecessor_dropped": false,
+      "ran_model": null,
+      "result": null,
+      "reviewed_sha": null,
+      "reviews": null,
+      "state": "delivered",
+      "text": "do a task",
+      "thread_root": "01a25fe1-7ba9-7331-8dce-99abf0dff8d6",
+      "title": "a task"
+     }
+    },
+    "replies": null,
+    "text": "The user added to what this task asks.\n\nKeep the old name working."
+   },
+   {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T12:15:42.507Z",
+    "delivery": {
+     "agent": "01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
+     "beside": {
+      "kind": "place",
+      "place": 1
+     },
+     "kind": "message",
+     "reason": null,
+     "since": "2026-12-10T12:15:42.508Z",
+     "take_back": null,
+     "word": "not_delivered"
+    },
+    "draft": null,
+    "id": "01a25fe1-7bab-747f-bca4-20e34e91c399",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "intent"
+     },
+     "root": "01a25fe1-7ba9-7331-8dce-99abf0dff8d6"
+    },
+    "pos": 91,
+    "project": "01a25fe1-7b74-73f6-991f-1cf761a95b7b",
+    "recipient": "agent:01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
+    "record": {
+     "id": "01a25fe1-7ba8-7473-a31f-ce76e8eeaaf0",
+     "kind": "task_dropped",
+     "task": {
+      "after": [],
+      "agent": "01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
+      "asked": {
+       "harness": "codex",
+       "model": null
+      },
+      "blind": false,
+      "causes": [],
+      "delivery": "01a25fe1-7bae-71fb-a3e4-8e07e72cc9a8",
+      "counted": {
+       "passed": 0,
+       "failed": 0,
+       "not_said": 0,
+       "p1": 0,
+       "p2": 0,
+       "p3": 0
+      },
+      "delivery_note": "done",
+      "evidence": [],
+      "findings": [],
+      "id": "01a25fe1-7ba8-7473-a31f-ce76e8eeaaf0",
+      "intent": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "implement",
+      "line": null,
+      "no": 1,
+      "notes": [],
+      "predecessor_dropped": false,
+      "ran_model": null,
+      "result": null,
+      "reviewed_sha": null,
+      "reviews": null,
+      "state": "delivered",
+      "text": "do a task",
+      "thread_root": "01a25fe1-7ba9-7331-8dce-99abf0dff8d6",
+      "title": "a task"
+     }
+    },
+    "replies": null,
+    "text": "The user dropped this task.\n\nNobody asks for it any more."
    }
   ],
   "review": [

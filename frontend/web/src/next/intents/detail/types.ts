@@ -25,7 +25,7 @@ export type TaskState = 'done' | 'running' | 'todo' | 'waiting' | 'dropped';
  * deferred   later
  * revised    to be fixed in the way the decision's note gives
  */
-export type FindingState = 'open' | 'accepted' | 'rejected' | 'deferred' | 'revised';
+export type FindingState = 'open' | 'accepted' | 'rejected' | 'deferred' | 'revised' | 'scheduled' | 'done' | 'dropped';
 
 /** One problem a review found. */
 export interface Finding {
@@ -49,7 +49,7 @@ export interface Finding {
   decidedBy?: 'user' | 'agent';
   decider?: string;
   decidedAt?: string;
-  decidedBefore?: FindingState;
+  decidedBefore?: Exclude<FindingState, 'done' | 'dropped'>;
   /** Tasks it caused. */
   leadsTo: string[];
   files?: Attachment[];
@@ -60,8 +60,9 @@ export interface Finding {
 /** Something added later to what a task asks, or to a finding: by whom, when, what. */
 export interface Note {
   id: string;
-  /** The name its author is shown by. */
+  /** The name its author is shown by, and whether that is the user. */
   by: string;
+  you?: boolean;
   at: string;
   text: string;
   files?: Attachment[];
@@ -118,6 +119,8 @@ export interface Task {
   after: string[];
   /** Who made it and when; when it was started and first delivered. */
   times?: { by?: string; you: boolean; made: string; started?: string; delivered?: string };
+  /** Who said it is no longer needed, when, and why. */
+  dropped?: { by: string; you: boolean; at: string; why: string };
   /** Done without seeing other work (notes, evidence, other findings): an independent view. */
   blind?: boolean;
   /** Its agent: the harness and the model it said. */

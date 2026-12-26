@@ -325,8 +325,8 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
     r.one("SELECT count(*) FROM evidence WHERE id=?1 AND agent_id=?2 AND task_id=?3", &[&e, &worker, &task]);
     assert_eq!(call("T9", &a, "tasks/{}/deliver", &task, json!({"note":"made"})), json!([]));
     let drop = w.task(&t, work::Kind::Implement, None);
-    call("T7", lead, "tasks/{}/drop", drop.as_str(), json!({}));
-    r.one("SELECT count(*) FROM task WHERE id=?1 AND state='dropped'", &[drop.as_str()]);
+    call("T7", lead, "tasks/{}/drop", drop.as_str(), json!({"reason":"over"}));
+    r.one("SELECT count(*) FROM task WHERE id=?1 AND state='dropped' AND dropped_by=?2 AND dropped_why='over'", &[drop.as_str(), lead.as_str()]);
     let rev = id(call("T5", lead, "intents/{}/tasks", intent, json!({"kind":"review","title":"r","text":"review","reviews":task,"blind":true})));
     let reviewer = id(call("T6a", lead, "tasks/{}/assign-new", &rev, json!({"name":"reviewer","harness":"claude"})));
     let blind = AgentId::parse(&reviewer).unwrap();

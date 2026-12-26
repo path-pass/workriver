@@ -21,8 +21,9 @@ import { GateDraftsContext } from './drafts'
 import { TaskPanel } from './Panel'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const got = vi.hoisted(() => ({ task: undefined as unknown, message: undefined as unknown, cards: {} as Record<string, unknown>, went: [] as unknown[] }))
+const got = vi.hoisted(() => ({ task: undefined as unknown, message: undefined as unknown, cards: {} as Record<string, unknown>, went: [] as unknown[], drop: vi.fn(), add: vi.fn() }))
 vi.mock('../../api/calls', () => ({
+  addToTask: got.add,
   taskWhole: async () => {
     if (got.task instanceof Error) throw got.task
     return got.task
@@ -32,7 +33,7 @@ vi.mock('../../api/calls', () => ({
     return got.cards[id] ?? got.message
   },
 }))
-vi.mock('../../api/conversation', () => ({ answerGate: () => Promise.reject(new Unreachable('lost')) }))
+vi.mock('../../api/conversation', () => ({ answerGate: () => Promise.reject(new Unreachable('lost')), dropTask: got.drop }))
 vi.mock('../../app/route', () => ({ useLedTo: () => {}, go: (a: unknown) => got.went.push(a), goToTask: (project: string, t: { id: string; intent: string }) => got.went.push({ kind: 'intent', project, intent: t.intent, task: t.id }) }))
 
 const ID = (n: number) => `0193a000-0000-7000-8000-00000000000${n}`
@@ -64,6 +65,8 @@ beforeEach(() => {
   root = createRoot(host)
   live = new Live({ hidden: () => false }, () => 0)
   got.went.splice(0)
+  got.drop.mockReset().mockResolvedValue({})
+  got.add.mockReset().mockResolvedValue({ note_made: 'n9' })
   show.mockClear()
 })
 afterEach(() => {
@@ -585,6 +588,120 @@ describe('its output', () => {
     await settle()
     expect(output().textContent).toContain('the beginning')
     expect(output().querySelector('[data-failed] button')).not.toBeNull()
+  })
+})
+
+describe('what the user does with it', () => {
+  const foot = () => host.querySelector('[data-foot]')
+  const button = (name: string, all: ParentNode = foot()!) => [...all.querySelectorAll('button')].find(b => b.textContent === name)
+  const field = () => foot()!.querySelector<HTMLInputElement | HTMLTextAreaElement>('input:not([type=file]), textarea')!
+  const write = (text: string) => act(async () => {
+    const e = field()
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), 'value')!.set!.call(e, text)
+    e.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const pass = (ms: number) => act(() => new Promise(r => setTimeout(r, ms)))
+  const dropped = (by: string) => ({ by, at: '2026-11-20T12:00:00Z', why: 'superseded by \u202E#17\nsee there' })
+  const said = () => host.querySelector('[data-dropped]')
+
+  it('it is no longer needed: only with why, not before the seconds to take it back, and once', async () => {
+    await draw(whole())
+    await press(button('No longer needed…')!)
+    expect(button('Mark no longer needed')).toHaveProperty('disabled', true)
+    await write(' \n ')
+    expect(button('Mark no longer needed')).toHaveProperty('disabled', true)
+    await write(' superseded ')
+    await press(button('Mark no longer needed')!)
+    expect(foot()!.textContent).toContain('Not sent yet')
+    await press(button('Undo')!)
+    await pass(HOLD_MS + 50)
+    expect(got.drop).not.toHaveBeenCalled()
+    expect(field().value).toBe(' superseded ')
+    await press(button('Mark no longer needed')!)
+    await pass(HOLD_MS + 50)
+    expect(got.drop.mock.calls).toEqual([[ID(1), 'superseded']])
+    expect(foot()!.textContent).toContain('Recorded')
+    await again(whole({ state: 'dropped', dropped: dropped('user') }))
+    expect(said()!.textContent).toMatch(/^You marked it no longer needed, /)
+    expect(foot()!.querySelector('button')).toBeNull()
+  }, 15_000)
+
+  it('refused, it says why and keeps the reason; taken away, the form closes', async () => {
+    await draw(whole())
+    await press(button('No longer needed…')!)
+    await write('old')
+    got.drop.mockRejectedValue(new Refused(422, { code: 'work.task_over', error: 'task 1 is over' } as never))
+    await press(button('Mark no longer needed')!)
+    await pass(HOLD_MS + 50)
+    expect(foot()!.querySelector('[role="alert"]')).not.toBeNull()
+    expect(field().value).toBe('old')
+    await press(button('Cancel')!)
+    expect(foot()!.querySelector('[role="alert"], input:not([type=file])')).toBeNull()
+    expect(button('No longer needed…')).toBeDefined()
+  }, 15_000)
+
+  it('an answer that was lost is not said to be no record', async () => {
+    await draw(whole())
+    await press(button('No longer needed…')!)
+    await write('old')
+    got.drop.mockRejectedValue(new Unreachable('lost'))
+    await press(button('Mark no longer needed')!)
+    await pass(HOLD_MS + 50)
+    expect(foot()!.querySelector('[role="alert"]')!.textContent).toContain('it may be recorded')
+  }, 15_000)
+
+  it.each(['todo', 'doing', 'waiting'] as const)('both are offered while it is %s', async state => {
+    await draw(whole({ state, ...(state === 'waiting' && { kind: 'gate' as const, subkind: 'test' }) }))
+    expect([...foot()!.querySelectorAll('button')].map(b => b.textContent)).toEqual(['Add to what it asks…', 'No longer needed…'])
+  })
+
+  it.each(['delivered', 'answered', 'dropped'] as const)('neither once it is %s', async state => {
+    await draw(whole({ state, dropped: state === 'dropped' ? dropped('lead') : undefined }, NAMES))
+    expect(foot()).toBeNull()
+  })
+
+  it('dropped by the teamlead: who, when and why, between the head and the input', async () => {
+    await draw(whole({ state: 'dropped', dropped: dropped('lead') }, NAMES))
+    expect(said()!.textContent).toMatch(/^lead-14 marked it no longer needed, .*superseded by /)
+    expect(said()!.textContent).not.toContain('\u202E')
+    expect(head().compareDocumentPosition(said()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(said()!.compareDocumentPosition(input()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('dropped by the teamlead while it is open: said in the foot, which stays, with nothing to press', async () => {
+    await draw(whole(), { lead })
+    await again(whole({ state: 'dropped', dropped: dropped('lead') }, NAMES))
+    expect(foot()!.contains(said())).toBe(true)
+    expect(foot()!.textContent).toMatch(/^lead-14 marked it no longer needed, .*superseded by /)
+    expect(foot()!.textContent).not.toContain('\u202E')
+    expect(foot()!.querySelector('button, a, [tabindex]')).toBeNull()
+  })
+
+  it('an addition: sent as written, drawn at once when it is read; what is empty is not sent', async () => {
+    await draw(whole())
+    await press(button('Add to what it asks…')!)
+    expect(button('Add')).toHaveProperty('disabled', true)
+    await write('Keep the old name')
+    await press(button('Add')!)
+    expect(got.add.mock.calls).toEqual([[ID(1), 'Keep the old name', []]])
+    expect(button('Add to what it asks…')).toBeDefined()
+    await again(whole({ notes: [{ ...note(1, 'Keep the old name', 'user'), id: 'n9' }] }))
+    const li = input().querySelector('li')!
+    expect(li.textContent).toMatch(/^You added to what it asks · .*Keep the old name/)
+    expect([li.hasAttribute('data-held'), host.querySelector('[data-came-place] [data-came]')]).toEqual([false, null])
+  })
+
+  it('an addition refused keeps its text, and says so', async () => {
+    await draw(whole())
+    await press(button('Add to what it asks…')!)
+    await write('Keep the old name')
+    got.add.mockRejectedValue(new Refused(422, { code: 'work.task_over', error: 'over' } as never))
+    await press(button('Add')!)
+    expect(foot()!.querySelector('[role="alert"]')).not.toBeNull()
+    expect(field().value).toBe('Keep the old name')
+    got.add.mockRejectedValue(new Unreachable('lost'))
+    await press(button('Add')!)
+    expect(foot()!.querySelector('[role="alert"]')!.textContent).toContain('it may be recorded')
   })
 })
 

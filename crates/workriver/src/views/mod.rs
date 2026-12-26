@@ -12,6 +12,7 @@ pub mod diff;
 pub mod halted;
 pub mod names;
 pub mod needs;
+pub mod put_off;
 pub mod said;
 
 use crate::store::Sqlite;
@@ -489,8 +490,9 @@ pub fn task_alone(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>
     let notes = || d.notes.iter().chain(&d.additions).chain(&parts.cause_notes);
     let found = d.findings.iter().chain(&parts.causes).flat_map(|f| [Some(f.text.as_str()), Some(f.impact.as_str()), f.suggestion.as_ref().map(|s| s.reason.as_str()), f.decided_note.as_deref()]).flatten();
     let answers = parts.answers.iter().flatten().filter_map(|a| a.verdict.note());
-    let writers = notes().map(|n| n.by.as_str()).chain(d.evidence.iter().map(|e| e.by.as_str())).chain(d.task.agent.as_ref().map(AgentId::as_str)).chain(d.findings.iter().chain(&parts.causes).filter_map(|f| match &f.decided_by { Some(work::By::Agent(a)) => Some(a.as_str()), _ => None })).chain(match &d.task.made_by { Some(work::By::Agent(a)) => Some(a.as_str()), _ => None });
-    let texts = std::iter::once(d.task.text.as_str()).chain(d.delivery_note.as_deref()).chain(notes().map(|n| n.text.as_str())).chain(found).chain(answers).chain(writers).chain(parts.asks.iter().flatten().filter_map(|(e, _)| Some(e.note.as_ref()?.0.as_str())));
+    fn agent(by: &work::By) -> Option<&str> { match by { work::By::Agent(a) => Some(a.as_str()), work::By::Human => None } }
+    let writers = notes().filter_map(|n| agent(&n.by)).chain(d.evidence.iter().map(|e| e.by.as_str())).chain(d.task.agent.as_ref().map(AgentId::as_str)).chain(d.findings.iter().chain(&parts.causes).filter_map(|f| f.decided_by.as_ref().and_then(agent))).chain(d.task.made_by.as_ref().and_then(agent)).chain(d.task.dropped.as_ref().and_then(|d| agent(&d.by)));
+    let texts = std::iter::once(d.task.text.as_str()).chain(d.task.dropped.as_ref().map(|d| d.why.as_str())).chain(d.delivery_note.as_deref()).chain(notes().map(|n| n.text.as_str())).chain(found).chain(answers).chain(writers).chain(parts.asks.iter().flatten().filter_map(|(e, _)| Some(e.note.as_ref()?.0.as_str())));
     let names = names::of_texts(b, view, c, texts)?;
     if names.is_some() {
         parts.led_to = Some(work::led_to(b, view, &parts.detail)?);

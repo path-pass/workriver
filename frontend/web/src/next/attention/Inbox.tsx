@@ -6,7 +6,7 @@ import { Button } from '@/ui/primitives/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/ui/primitives/collapsible'
 import { contentLang } from '@/i18n'
 import { visible } from '@/content/visible'
-import { Icon } from '@/ui/Icon'
+import { Icon, Mark } from '@/ui/Icon'
 import { Tip } from '@/ui/Tip'
 import * as calls from '../api/calls'
 import { useAct } from '../api/act'
@@ -69,7 +69,7 @@ function Place({ project, thing }: { project: string; thing?: string }) {
 }
 
 function useDrawn(r: InboxRow, { titles, names, machines }: Naming, act: ReturnType<typeof useAct>): Drawn {
-  const { t, waited, lang } = useAttentionText()
+  const { t, num, waited, lang } = useAttentionText()
   const chat = useChatText()
   const intents = useIntentText()
   const projects = useProjectsText()
@@ -119,6 +119,23 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, act: ReturnT
         kind: 'seat', icon: 'manager',
         title: t('leadGone', { intent: `i${l.no}` }),
         meta: <><span className={`truncate ${TONE[said.tone]}`} title={word}>{word}</span><Place project={project(l.project)} thing={l.title} /></>,
+        open: middle,
+      }
+    }
+    case 'findings': {
+      const f = r.findings
+      const said = t('suggested', { count: f.suggested })
+      return {
+        kind: 'decision', icon: kindIcon({ kind: 'review' }, 'you'),
+        title: <><span className="font-mono">{f.name}</span> {visible(f.title)}</>, lang: contentLang(f.title),
+        meta: (
+          <>
+            {f.blind && <Mark name="blind" label={intents.t('task.blindHint')} />}
+            <span className="flex-none font-mono">{f.open.flatMap((k, i) => (k > 0 ? [`P${i + 1} ${k}`] : [])).join(' · ')}</span>
+            {f.suggested > 0 && <Tip text={said}><span className="inline-flex flex-none items-center gap-0.5"><Icon name="agent" className="size-3.5" /><span aria-hidden>{num(f.suggested)}</span><span className="sr-only">{said}</span></span></Tip>}
+            <Place project={project(f.project)} />
+          </>
+        ),
         open: middle,
       }
     }
