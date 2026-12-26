@@ -278,7 +278,7 @@ pub fn add_repository<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, project: 
             return Err(Error::Invalid(Why::new("projects.repository_name_taken", format!("project {project} already has a repository named {name:?}, in some case")).with("name", &name)));
         }
         check_source(b, view, source)?;
-        let repository = Repository { id: RepositoryId::new(), project: project.clone(), name: name.to_string(), source: source.clone(), state: RepositoryState::Active };
+        let repository = Repository { id: RepositoryId::new(), project: project.clone(), name: name.to_string(), source: source.clone(), state: RepositoryState::Active, moved_at: None };
         b.insert_repository(O, unit, &repository)?;
         Ok(repository.id)
     })
@@ -312,7 +312,10 @@ pub fn edit_repository<B: ProjectsStore>(
         authorize(p, Action::ProjectRepository, &Target::project(&r.project))?;
         closable::<B>(view, &r, &open_line)?;
         check_source(b, view, source)?;
-        r.source = source.clone();
+        if r.source != *source {
+            r.source = source.clone();
+            r.moved_at = Some(crate::ids::now());
+        }
         b.update_repository(O, unit, &r)?;
         Ok(())
     })

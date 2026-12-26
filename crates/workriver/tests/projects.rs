@@ -256,7 +256,7 @@ fn a_repository_s_places_follow_from_its_project_and_name() {
     let data = Path::new("/data");
     let project = ProjectId::new();
     let pdir = data.join("repos").join(project.as_str());
-    let r = |source: Source| Repository { id: RepositoryId::new(), project: project.clone(), name: "app".into(), source, state: RepositoryState::Active };
+    let r = |source: Source| Repository { id: RepositoryId::new(), project: project.clone(), name: "app".into(), source, state: RepositoryState::Active, moved_at: None };
     let remote = r(remote("https://example.org/u.git"));
     assert_eq!(projects::places(data, &remote, &mid(A)), Some(Places { base: pdir.join("app"), worktrees: pdir.join("app.worktrees") }));
     let local = r(Source::Local { path: "/src/app".into(), machine: mid(B) });
