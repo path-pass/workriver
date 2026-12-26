@@ -90,7 +90,7 @@ fn whole_path_dry() {
     let findings = lead(&["task","show",&review,"--full"]);
     for (f,decision) in ids.iter().zip(["accept","reject","defer"]) {
         assert!(findings.contains(f));
-        lead(&["finding","decide",f,decision]);
+        lead(&["finding","decide",f,decision,"--text","read it"]);
     }
     let fix = made(&lead(&["task","add",&i,"--kind","implement","--line",&line,"--cause",ids[0],
         "--title","Heading","--text","Add a heading"]),"task ");
@@ -102,8 +102,8 @@ fn whole_path_dry() {
     assert_eq!(checked["reviewed_sha"],first);
     let states: Vec<_> = checked["findings"].as_array().unwrap().iter().map(|f| f["state"].as_str().unwrap()).collect();
     assert_eq!(states,["accepted","rejected","deferred"]);
-    assert_eq!(checked["findings"][0]["fix_task"],fix);
-    assert_eq!(task_row(&s,&user,&fix)["cause"],ids[0]);
+    assert_eq!(checked["findings"][0]["leads_to"],serde_json::json!([fix]));
+    assert_eq!(task_row(&s,&user,&fix)["causes"],serde_json::json!([ids[0]]));
 
     let write = made(&lead(&["task","add",&i,"--kind","implement","--line",&manual,"--after",&fix,
         "--title","Manual","--text","Document CSV"]),"task ");

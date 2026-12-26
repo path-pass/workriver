@@ -49,7 +49,7 @@ export function Flow({ address, parts }: { address: IntentAddress; parts: Intent
       <Goal goal={parts.intent.goal} note={parts.intent.brief} />
       {parts.team?.handoff && <Handoff key={parts.team.handoff} project={address.project} message={parts.team.handoff} of="team" />}
       <LineKey project={address.project} lines={lines} requests={parts.merge_requests ?? []} picked={pickedLine} pick={l => setPickedLine(p => (p === l ? null : l))} />
-      <Tasks address={address} intentNo={parts.intent.no} lines={lines} pickedLine={pickedLine} />
+      <Tasks address={address} intentNo={parts.intent.no} decider={parts.intent.findings} lines={lines} pickedLine={pickedLine} />
     </div>
   )
 }
@@ -92,7 +92,7 @@ function Goal({ goal, note }: { goal: string; note: string | null }) {
 }
 
 /** The tasks' read and the agents' (their marks), then the graph. */
-function Tasks({ address, intentNo, lines, pickedLine }: { address: IntentAddress; intentNo: number; lines: NonNullable<IntentOne['lines']>; pickedLine: string | null }) {
+function Tasks({ address, intentNo, decider, lines, pickedLine }: { address: IntentAddress; intentNo: number; decider: IntentOne['intent']['findings']; lines: NonNullable<IntentOne['lines']>; pickedLine: string | null }) {
   const tasks = useLive(`flow:${address.intent}`, ['work'], () => calls.tasks(address.intent))
   const agents = useLive(`flow-agents:${address.intent}`, ['agents'], () => calls.liveAgents(address.project, address.intent))
   const first = useRef(true)
@@ -113,7 +113,7 @@ function Tasks({ address, intentNo, lines, pickedLine }: { address: IntentAddres
       {!(narrow && address.task) && <div className="flex min-h-0 flex-1 flex-col">{graph}</div>}
       {address.task && (
         <Under whole={narrow}>
-          <TaskPanel key={address.task} address={address} task={address.task} intentNo={intentNo} lines={lines} rows={tasks.data} failed={tasks.error === undefined ? undefined : { error: tasks.error, retry: tasks.retry }} narrow={narrow} />
+          <TaskPanel key={address.task} address={address} task={address.task} intentNo={intentNo} decider={decider} lines={lines} rows={tasks.data} failed={tasks.error === undefined ? undefined : { error: tasks.error, retry: tasks.retry }} narrow={narrow} />
         </Under>
       )}
     </div>

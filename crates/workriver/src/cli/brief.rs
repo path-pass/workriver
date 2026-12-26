@@ -249,7 +249,7 @@ struct Lead {
     agent:Agent,state:String,project:String,project_title:String,intent:String,title:String,goal:Body,brief:Option<Body>,
     model:Model,source:Option<Body>,supersedes:Option<String>,split_from:Option<String>,
     repositories:Rows<Paths>,local:String,harnesses:Rows<Harness>,team:String,lines:Rows<Line>,tasks:Rows<Task>,
-    findings:Rows<Finding>,finding_tasks:Rows<String>,gates:Rows<Gate>,approvals:Rows<Approval>,merges:Rows<Merge>,
+    #[serde(default)] decider:String,findings:Rows<Finding>,finding_tasks:Rows<String>,gates:Rows<Gate>,approvals:Rows<Approval>,merges:Rows<Merge>,
     agents:Rows<Member>,waiting:Rows<Message>,recent:Vec<Message>,notes:Vec<Note>,
 }
 
@@ -307,7 +307,7 @@ fn lead(b: Lead,text: &mut String) {
         if b.finding_tasks.more > 0 { tail += &format!(" and {} more tasks: {all_tasks}",b.finding_tasks.more); }
         findings.push(tail);
     }
-    section("Findings to decide",findings);
+    section(if b.decider == "user" { "Findings the user decides" } else { "Findings to decide" },findings);
     section("Waiting on the user",b.gates.lines(|g|format!("gate {} {}",g.id,short(g.title)))
         .chain(b.approvals.lines(|a|format!("approval {} of agent {}",a.id,a.agent))).collect());
     section("Merge requests",b.merges.lines_then(|m| merge(m,false),&intent_show).collect());

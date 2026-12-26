@@ -45,6 +45,10 @@ export interface Finding {
   state: FindingState;
   /** The decision's note. */
   note?: string;
+  /** Whose the decision is, and when; what it was before the user changed it. */
+  decidedBy?: 'user' | 'agent';
+  decidedAt?: string;
+  decidedBefore?: FindingState;
   /** Tasks it caused. */
   leadsTo: string[];
   files?: Attachment[];
@@ -91,6 +95,8 @@ export interface Unit {
   project: string;
   tasks: Task[];
   lead?: string;
+  /** Why its open findings wait for the user, if they do: said so for the intent, or no teamlead runs. */
+  yours?: 'said' | 'noLead';
   read: boolean;
 }
 

@@ -32,6 +32,8 @@ pub enum RecordKind {
     Finding,
     /// Something was added to a finding.
     FindingNoted,
+    /// The user decided a finding, to the teamlead.
+    FindingDecided,
     /// A line closed, with its handoff.
     Line,
     /// A team finished, with its handoff.
@@ -128,6 +130,10 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Posts<B> for ChatPosts<'_, B> {
 
     fn finding_noted(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, finding: &FindingId, text: &str) -> Result<MessageId, Error> {
         self.post(unit, by, Recipient::Teamlead, Post { place: thread, agent: None, text, kind: RecordKind::FindingNoted, id: finding.to_string() })
+    }
+
+    fn finding_decided(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, finding: &FindingId, text: &str) -> Result<MessageId, Error> {
+        self.post(unit, by, Recipient::Teamlead, Post { place: thread, agent: None, text, kind: RecordKind::FindingDecided, id: finding.to_string() })
     }
 
     fn cause_noted(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, finding: &FindingId, task: &TaskId, agent: &AgentRef) -> Result<MessageId, Error> {

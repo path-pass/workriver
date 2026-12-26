@@ -144,6 +144,7 @@ const ja: OneForm<typeof en> = {
       gate_answered: '手動ステップへの回答',
       finding: '指摘',
       finding_noted: '指摘への追記',
+      finding_decided: '指摘へのあなたの判断',
       line: 'ラインの終了',
       team: 'チームの完了',
       intent: 'インテントの終了',
@@ -163,6 +164,7 @@ const ja: OneForm<typeof en> = {
     finding: {
       state: { open: '未決', accepted: '受け入れ', rejected: '却下', deferred: '保留', revised: '修正方法を指定' },
       added: '{{name}} への追記',
+      decided: '{{name}} をあなたが判断',
       see: 'この指摘を見る',
     },
     gate: { done: '完了', problem: '問題あり', answer: '回答する', see: '見る' },

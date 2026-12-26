@@ -78,7 +78,7 @@ fn task_files() {
     assert!(show.contains(&format!("\nNotes: {on_task} by {by} at {at_task}\n  | see the shot\nFiles:\n  11 bytes image/png \"shot.png\"\n")),"{show}");
     assert!(show.contains(&part),"{part}\n--\n{show}");
     let show = lead(&["task","show",&fix,"--full"],0);
-    assert!(show.contains(&format!("\nThe finding that caused it: {f} P2-1 revised fix task {fix}\n  | it is slow\nIf left:\n  | a wait\n")) && show.contains(&part),"{show}");
+    assert!(show.contains(&format!("\nA finding that caused it: {f} P2-1 revised\n  | it is slow\nIf left:\n  | a wait\n")) && show.contains(&part),"{show}");
     // Through the machine and its link too, a check's files have a post's budget, not 1 MiB.
     let big = file("big.log");
     std::fs::write(&big,vec![b'x';2 << 20]).unwrap();
@@ -437,4 +437,29 @@ fn an_earlier_command_line_reads_the_new_kinds() {
         let one: Detail = serde_json::from_value(read(&format!("/api/tasks/{t}"))["task"].clone()).unwrap();
         assert_eq!(one.row.kind,*named);
     }
+}
+
+/// Whose the findings are, where the teamlead reads: its brief and the intent; a decision of its
+/// own is then refused, and the user's from the page stands.
+#[test]
+fn a_teamlead_reads_whose_the_findings_are_to_decide() {
+    let (fx,s,user) = served_up();
+    let port = machine_port(&fx,&s);
+    let i = fx.team.intent.as_str();
+    let lead = |args: &[&str],code| run(&mut agent(port,&fx.teamlead,args),code);
+    let t = made(&lead(&["task","add",i,"--kind","tests","--title","try it","--text","all"],0),"task ");
+    lead(&["task","start",&t],0);
+    lead(&["task","deliver",&t,"--text","tried","--findings",&findings_file(&fx,&[("P2","it is slow")])],0);
+    let f = ok(get(s.port,&format!("/api/tasks/{t}"),&user))["task"]["findings"][0]["id"].as_str().unwrap().to_owned();
+    assert!(lead(&["brief"],0).contains("Findings to decide") && !lead(&["intent","show",i],0).contains("Findings:"));
+    let edit = format!("/api/intents/{i}/edit");
+    assert_eq!(post(s.port,&edit,&fx.manager,&json!({"findings":"user"})).code(),"work.decider_is_the_users");
+    let _ = ok(post(s.port,&edit,&user,&json!({"findings":"user"})));
+    assert!(lead(&["brief"],0).contains("Findings the user decides"));
+    assert!(lead(&["intent","show",i],0).contains("\nFindings: the user decides them, not the teamlead\n"));
+    assert!(lead(&["finding","decide",&f,"accept","--text","real"],1).contains("the user's to decide"));
+    let _ = ok(post(s.port,&format!("/api/findings/{f}/decide"),&user,&json!({"decision":"accepted"})));
+    // Made the teamlead's again, what the user decided stays the user's.
+    let _ = ok(post(s.port,&edit,&user,&json!({"findings":"teamlead"})));
+    assert!(lead(&["finding","decide",&f,"reject","--text","no"],1).contains("only the user changes a decision"));
 }

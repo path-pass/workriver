@@ -107,6 +107,7 @@ fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
     team::EvidenceIn::export_all(cfg)?;
     team::NoteIn::export_all(cfg)?;
     team::DecideIn::export_all(cfg)?;
+    team::DecideIn::export_all(cfg)?;
     team::RequestIn::export_all(cfg)?;
     team::DoneIn::export_all(cfg)?;
     team::StopIn::export_all(cfg)?;
@@ -133,6 +134,7 @@ fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
     work::Level::export_all(cfg)?;
     work::Suggested::export_all(cfg)?;
     work::FindingState::export_all(cfg)?;
+    work::Decider::export_all(cfg)?;
     work::RecordKind::export_all(cfg)?;
     delivery::Kind::export_all(cfg)?;
     delivery::State::export_all(cfg)?;

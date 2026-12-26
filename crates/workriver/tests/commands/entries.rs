@@ -334,7 +334,7 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
     w.n.set_life(&blind, "running", false);
     call("T8", &blind, "tasks/{}/start", &rev, json!({}));
     let f = call("T9", &blind, "tasks/{}/deliver", &rev, json!({"note":"seen","reviewed_sha":sha("abc"),"findings":[{"level":"p1","text":"bad","impact":"i","places":["a"]}]}));
-    call("T11", lead, "findings/{}/decide", &id(f[0].clone()), json!({"decision":"accepted"}));
+    call("T11", lead, "findings/{}/decide", &id(f[0].clone()), json!({"decision":"accepted","note":"right"}));
     r.one("SELECT count(*) FROM finding WHERE task_id=?1 AND state='accepted'", &[&rev]);
     let note = id(call("T10 T20", &blind, "tasks/{}/notes", &rev, json!({"text":"detail"})));
     r.one("SELECT count(*) FROM note WHERE id=?1 AND agent_id=?2 AND task_id=?3", &[&note, &reviewer, &rev]);

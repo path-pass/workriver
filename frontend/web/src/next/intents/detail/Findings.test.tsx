@@ -1,15 +1,21 @@
 // A review's findings, mounted: the reason of a decision, what became of each, where it led.
-import { act } from 'react'
+import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import '@/i18n'
 import '@/i18n/next'
+import { Refused, Unreachable } from '../../api/client'
 import type { Names } from '../../api/wire'
 import { goToTask } from '../../app/route'
 import { RefsContext } from '../../chat/refs'
 import type { Finding, Task, Unit } from './types'
+import { HOLD_MS } from './answers'
+import { DecisionsContext, useDecisions } from './decisions'
 import { Findings } from './Findings'
+
+const sent = vi.hoisted(() => ({ calls: [] as unknown[], fails: undefined as unknown }))
+vi.mock('../../api/conversation', () => ({ decideFinding: async (...a: unknown[]) => { sent.calls.push(a); if (sent.fails !== undefined) throw sent.fails } }))
 
 declare global { var IS_REACT_ACT_ENVIRONMENT: boolean }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -32,13 +38,14 @@ beforeEach(() => {
 })
 afterEach(() => { act(() => root.unmount()); host.remove() })
 
-const show = (n: Task, { others = [] as Task[], lead = 'lead-14' as string | null, picked = undefined as string | undefined, names = undefined as Names | undefined, read = true } = {}) => act(() => root.render(
+const show = (n: Task, { others = [] as Task[], lead = 'lead-14' as string | null, picked = undefined as string | undefined, names = undefined as Names | undefined, read = true, yours = undefined as Unit['yours'] } = {}) => act(() => root.render(
   <TooltipProvider>
     <RefsContext.Provider value={{ project: 'p', names, agents: undefined }}>
-      <Findings unit={{ id: 'u1', project: 'p', tasks: [n, ...others], read } satisfies Unit} n={n} finding={picked} lead={lead ?? undefined} onPick={onPick} />
+      <Held><Findings unit={{ id: 'u1', project: 'p', tasks: [n, ...others], read, yours } satisfies Unit} n={n} finding={picked} lead={lead ?? undefined} onPick={onPick} /></Held>
     </RefsContext.Provider>
   </TooltipProvider>,
 ))
+const Held = ({ children }: { children: ReactNode }) => <DecisionsContext.Provider value={useDecisions()}>{children}</DecisionsContext.Provider>
 const button = (name: string) => [...host.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') ?? b.textContent) === name)!
 const click = (e: Element) => act(() => (e as HTMLElement).click())
 const row = (id = 'f1') => host.querySelector(`[data-finding="${id}"]`)!
@@ -183,4 +190,98 @@ it('without names (a blind reader) an id is as it was written', () => {
   show(review(finding({ problem: `As in ${id}` })))
   expect(row().textContent).toContain(`As in ${id}`)
   expect(row().querySelector('[data-chip]')).toBeNull()
+})
+
+// The present page's cases of a decision (work/TaskDetail.test.tsx, app/App.test.tsx), and whose it is.
+describe('the user decides', () => {
+  const NOTE = 'Note for the agent (optional)'
+  const note = (id = 'f1') => row(id).querySelector<HTMLInputElement>(`input[aria-label="${NOTE}"]`)
+  const enter = (field: HTMLInputElement, text: string) => {
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    act(() => { set.call(field, text); field.dispatchEvent(new Event('input', { bubbles: true })) })
+  }
+  const later = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  const open = (id = 'P2-1') => click(button(`Details of ${id}`))
+  beforeEach(() => { vi.useFakeTimers(); sent.calls = []; sent.fails = undefined })
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+
+  it('an open one: a button for each decision but to defer, the suggested one marked, revise off until there is a note', () => {
+    show(review(finding({ recommendation: { decision: 'reject', reason: 'rare' } })))
+    open()
+    const group = host.querySelector('[role="group"][aria-label="Decide on P2-1"]')!
+    expect([...group.querySelectorAll('button')].map(b => b.textContent)).toEqual(['Accept', 'Revise', 'Reject(the agent suggests this)'])
+    expect(button('Revise').disabled).toBe(true)
+    expect(document.getElementById(button('Revise').getAttribute('aria-describedby')!)!.textContent).toBe('Revise needs a note saying how it is to be fixed.')
+    enter(note()!, 'Use a set')
+    expect(button('Revise').disabled).toBe(false)
+    expect(host.textContent).not.toContain('Revise needs a note')
+  })
+
+  it('is held three seconds and can be taken back, then sent once with its note', async () => {
+    show(review(finding()))
+    open()
+    enter(note()!, ' Use a set ')
+    click(button('Revise'))
+    expect(note()).toBeNull()
+    expect(row().querySelector('[data-decision]')!.textContent).toBe('Revise ·Not sent yetUndo')
+    await later(HOLD_MS - 1)
+    click(button('Undo'))
+    await later(HOLD_MS)
+    expect(sent.calls).toEqual([])
+    expect(note()!.value).toBe(' Use a set ')
+    click(button('Revise'))
+    await later(HOLD_MS)
+    expect(sent.calls).toEqual([['f1', { decision: 'revised', note: 'Use a set' }]])
+    // Until the read has it, nothing else is offered; then the row says whose it is.
+    expect(note()).toBeNull()
+    show(review(finding({ state: 'revised', decidedBy: 'user', decidedAt: '2026-12-20T10:00:00Z', note: 'Use a set' })))
+    expect(row().querySelector('[data-decision]')).toBeNull()
+    expect(note()).toBeNull()
+  })
+
+  it.each([
+    [new Refused(400, { code: 'x', message: 'It is already accepted', params: {} } as never), false],
+    [new Unreachable(), true],
+  ])('not recorded, or not known: said, and the form is back with its note', async (error, unknown) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    sent.fails = error
+    show(review(finding()))
+    open()
+    enter(note()!, 'why')
+    click(button('Reject'))
+    await later(HOLD_MS)
+    expect(row().querySelector('[data-decision="failed"]')!.textContent!.includes('may be recorded')).toBe(unknown)
+    expect(note()!.value).toBe('why')
+  })
+
+  it("the teamlead's can be changed, the user's own shows what it was before", () => {
+    show(review(finding({ state: 'accepted', decidedBy: 'agent', decidedAt: 'x' }), finding({ id: 'f2', name: 'P2-2', state: 'rejected', decidedBy: 'user', decidedAt: 'y', decidedBefore: 'accepted' })))
+    open(); open('P2-2')
+    expect(row().textContent).toContain('Decided by the teamlead. You can decide differently:')
+    expect(note()).not.toBeNull()
+    expect(became().textContent).toBe('Accepted by the teamlead')
+    expect(became('f2').textContent).toBe('Rejected by you')
+    expect(row('f2').textContent).toContain('Before you changed it: accepted')
+    expect(note('f2')).toBeNull()
+  })
+
+  it.each([
+    ['said', 'Waiting for you', true],
+    ['noLead', 'No teamlead running: yours to decide', true],
+    [undefined, 'The teamlead decides', false],
+  ] as const)('whose an open one is: %s', (yours, text, you) => {
+    show(review(finding()), { yours })
+    expect(became().textContent).toContain(text)
+    expect(became().querySelector('.text-you-ink') !== null).toBe(you)
+  })
+
+  it('keeps the note with its finding while it is folded, and gives it to no other', () => {
+    show(review(finding(), finding({ id: 'f2', name: 'P2-2' })))
+    open(); open('P2-2')
+    enter(note()!, 'Check the token expiry too')
+    open()
+    expect(note()).toBeNull()
+    open()
+    expect([note()!.value, note('f2')!.value]).toEqual(['Check the token expiry too', ''])
+  })
 })

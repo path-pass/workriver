@@ -541,6 +541,7 @@ static INVENTORY: &[Row] = &[
     row("W33", UserAndManagers, &[A::HarnessDetect], USER),
     row("W33a", UserAndManagers, &[A::HarnessRemove], USER),
     row("W34", UserAndManagers, &[A::HarnessCheck], USER),
+    row("W36", UserAndManagers, &[A::FindingDecide], USER),
     // Section 5: writes on a team's machine (that machine's stream).
     row("T1", TeamMachine, &[A::TeamFinish], TEAMLEAD),
     pair("T2", TeamMachine, &[A::LineWrite], TEAMLEAD, S::OwnProject),

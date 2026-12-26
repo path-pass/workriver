@@ -417,8 +417,12 @@ field for the reason and two buttons.
 **Four decisions, as now**: `accept`; **`revise`**, to be fixed the way the note says, which it
 therefore needs; `reject`; `defer`. A revised finding leads to work as an accepted one does, wherever
 the rules say "accepted" (T5's cause, a merge request's unhandled ones). A teamlead's decision needs
-its reason, as the manager's does now. **As built (step 8)**: the four are the teamlead's, `revise`
-refused without its note; the others need theirs, and the rest of this section comes, with step 9.
+its reason, as the manager's does now.
+
+**As built (step 9)**: the user decides and changes a decision; whose they are to decide; a task of several
+findings. **Not yet, a step of its own**: findings put off, with `scheduled`, `done` and `dropped`, and the row in
+"needs you" for a review whose findings wait for the user. Until then **the page offers the user no "Defer"**:
+what the user put off would be listed nowhere. The teamlead defers as before, and the user may change that.
 
 **The user decides too. PRESENT.** T11 today has the teamlead alone; the user's row beside it:
 
@@ -692,7 +696,7 @@ route, no new right. `{at}` is the row's
 | Where | Field | Source |
 |---|---|---|
 | `Note` | `at` | `note.created_at` |
-| `Finding` | `leads_to`: the ids of the tasks it caused | One read for all of the review's findings by `task.cause` (`task_cause` after step 9); their numbers and states are in the intent's flow, which the page has |
+| `Finding` | `leads_to`: the ids of the tasks it caused | One read for all of the review's findings by `task_cause`; their numbers and states are in the intent's flow, which the page has |
 | `GateAnswer` | `at` | `gate_answer.created_at` |
 | `GET /api/tasks/{id}` | `cause_finding`: the whole `Finding`, beside `cause` | `WorkStore::finding`, in the same view. Read by `show_finding` on its own review, so by that review's rights; left out where that answers "not here" (a blind reader). For every kind. Put in `views::TaskParts` as `answers` is, so that a conversation's cards do not each read one |
 | `GET /api/tasks/{id}` | `names`, beside `task`: the names of the ids in its text, notes, short delivery, findings and their decisions, the cause, and a gate's answers | `views::names::of_texts`, one batch in the same view, as a conversation's page has it. An id of something the reader may not read is "not here"; a blind reader gets no names, only the ids (R8) |
@@ -873,7 +877,7 @@ every value of the present enums has one.** Three states and no fourth:
 | Who decided, when, with what note | step 9 | `finding.decided_by`, `decided_at`, `decided_note` |
 | Earlier decisions | step 9 | `finding.decided_before`: the one before, not all («按加列»; section 11) |
 | The tasks it led to, with their states | step 2 |  |
-| Later states: scheduled, done, dropped | step 9 |  |
+| Later states: scheduled, done, dropped | step 9's second part |  |
 
 **What you do**
 
@@ -883,7 +887,7 @@ every value of the present enums has one.** Three states and no fourth:
 | Decide a finding; change the teamlead's decision | step 9 |  |
 | No teamlead running: findings fall to you | step 9 |  |
 | Say, per intent, that you decide its findings | step 9 |  |
-| Deferred findings: have several done together, or drop them with a reason | step 9 | in the project's to-dos: «合并成待办吧» (decision 129) |
+| Deferred findings: have several done together, or drop them with a reason | step 9's second part | in the project's to-dos: «合并成待办吧» (decision 129) |
 | Undo a decision within three seconds | step 9 |  |
 | Mark a task no longer needed, with a reason | step 10 | `task.dropped_by`, `dropped_at`, `dropped_why` |
 | End a unit, with a reason | step 15 |  |

@@ -16,7 +16,7 @@ import { Middle } from './Middle'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const read = vi.hoisted(() => ({ intent: 0, machines: 0, team: null as string | null, connected: true }))
-const intent: Intent = { id: 'i', project: 'p', no: 1, title: 'one', goal: 'g', state: 'delegated', rank: 1, size: null, machine: 'm', brief: null, lead: { harness: 'h', model: null }, supersedes: null, split_from: null, close_note: null }
+const intent: Intent = { id: 'i', project: 'p', no: 1, title: 'one', goal: 'g', state: 'delegated', rank: 1, size: null, machine: 'm', brief: null, lead: { harness: 'h', model: null }, supersedes: null, split_from: null, close_note: null, findings: 'teamlead' }
 vi.mock('../api/calls', () => ({
   intent: async () => {
     read.intent += 1

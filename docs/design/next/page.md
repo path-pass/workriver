@@ -617,8 +617,14 @@ the present page's panel: the same order, words and marks, on what the new recor
   it, oldest first, each with who, when and its files; the decision's note); a press on its name
   or its text picks it (3.3), which unfolds it too. Its name is its level and its place within
   it, `P2-1`, given by the service; it never changes, findings being only added. Ids in its text
-  and in the note are chips. What became of it: **open**, the teamlead's mark and "The teamlead
-  decides"; **accepted**, the agent icon, "Accepted by the teamlead", and once it caused any,
+  and in the note are chips. Unfolded, an open one has **the user's decision**: a note and a button
+  each to accept, revise (off until there is a note) and reject, the reviewer's suggestion marked;
+  one the teamlead decided has the same under "Decided by the teamlead. You can decide
+  differently:", and one the user changed says what it was. What became of it: **open**, the
+  teamlead's mark and "The teamlead decides", or in violet "Waiting for you" when the intent's
+  findings are the user's (its edit dialog says whose) and "No teamlead running: yours to decide";
+  **accepted**, the agent icon, "Accepted by the teamlead" ("by you", with no icon, of the
+  user's), and once it caused any,
   "Leads to" with **every** task it caused, each by its name and state, a link; **revised**, the
   same with a pencil and "Revise"; **rejected**, its text quiet and struck through;
   **deferred**, its text quiet, a clock. Before it stand its number in an outside tracker, a chip
@@ -1830,6 +1836,7 @@ all the same and refused in place.
 | W24 | Mark read | As the page reads (7.1), and "mark read" in needs you | — | — |
 | W25 | Take back | On the user's own message while it is `waiting` (decision 111); nothing else can be taken back | — | "take-back asked", then "taken back" or "came too late" |
 | W26 | Answer a gate | Its panel | problem: a note; "Undo" for three seconds | **Section 9's words** (a receipt) |
+| W36 | Decide a finding, or change its decision | The review's panel, in the unfolded finding | to revise: a note; "Undo" for three seconds | In place: "Not sent yet", "Sending", "Recorded"; a refusal over the form, the note kept |
 | W27 | Answer an approval, a question, a denied card | Its card (not its row in needs you, 7.2) | — | **Section 9's words** |
 | W28 | Stop a turn | The agent's line (middle, agents) | — | **Section 9's words** (a delivery) |
 | W29 | Close an agent | The agent's line, in rows 7 to 15 | once | **Section 9's words** (a delivery) |

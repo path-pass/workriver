@@ -1,6 +1,6 @@
 // The panel's task from the task as the service answers it (`GET /api/tasks/{id}`) and from the
 // intent's rows: one place, pure.
-import type { Agent, Finding as Found, GateAnswer, Line, Names, Note as Added, TaskDetail, TaskRow } from '../../api/wire'
+import type { Agent, Decider, Finding as Found, GateAnswer, Line, Names, Note as Added, TaskDetail, TaskRow } from '../../api/wire'
 import { taskName } from '../graph'
 import { lineName } from '../LineKey'
 import type { Answer, Finding, Note, Task, TaskState, Trace, Unit } from './types'
@@ -15,6 +15,8 @@ export interface Around {
   lines: Line[]
   agents: ReadonlyMap<string, Agent> | undefined
   names: Names | undefined
+  /** Who decides the intent's findings. */
+  decider: Decider
 }
 
 /** An agent's name, also of one that is closed and in no list; else its id's first characters. */
@@ -53,14 +55,14 @@ const findingOf = (f: Found, a: Around): Finding => ({
   id: f.id, name: f.name, severity: f.level.toUpperCase(), problem: f.text, impact: f.impact, evidence: f.places, recommendation: f.suggestion,
   // An agent wrote the link: one of the web, or none.
   external: f.external && { ...f.external, url: /^https?:\/\//i.test(f.external.url ?? '') ? f.external.url : undefined },
-  state: f.state, note: f.decided_note ?? undefined, leadsTo: f.leads_to ?? [], files: f.files, notes: f.notes?.map(x => noteOf(x, a)),
+  state: f.state, note: f.decided_note ?? undefined, decidedBy: f.decided_by === null ? undefined : f.decided_by === 'user' ? 'user' : 'agent', decidedAt: f.decided_at ?? undefined, decidedBefore: f.decided_before ?? undefined, leadsTo: f.leads_to ?? [], files: f.files, notes: f.notes?.map(x => noteOf(x, a)),
 })
 
 const answerOf = (a: GateAnswer): Answer => ({ id: a.id, result: a.result, note: a.text ?? undefined, at: a.at, files: a.files ?? [], refused: a.reason ?? undefined, said: a.said ?? undefined })
 
-/** The task `t` among the tasks of its intent, the review that found its cause with that finding. */
+/** The task `t` among the tasks of its intent, the reviews that found its causes with those findings. */
 export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
-  const c = t.cause_finding
+  const caused = t.cause_findings ?? []
   const line = a.lines.find(l => l.id === t.line)
   const n: Task = {
     ...ofRow(t, a),
@@ -69,7 +71,7 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
     times: { you: t.made_by === 'user', by: t.made_by === undefined ? undefined : agentName(t.made_by, a), made: t.made_at, started: t.started_at, delivered: t.delivered_at },
     input: {
       text: t.text,
-      causes: c ? [{ review: c.task, findings: [c.id] }] : [],
+      causes: [...new Set(caused.map(c => c.task))].map(review => ({ review, findings: caused.filter(c => c.task === review).map(c => c.id) })),
       notes: t.notes.map(x => noteOf(x, a)),
       of: t.reviews ?? undefined,
       sha: t.reviewed_sha ?? undefined,
@@ -86,12 +88,14 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
     },
   }
   const others = (a.rows ?? []).filter(r => r.id !== t.id).map(r => ofRow(r, a))
-  if (c) {
-    let review = others.find(x => x.id === c.task)
+  for (const { review: id } of n.input.causes) {
+    let review = others.find(x => x.id === id)
     // Before the intent's tasks are read, the review is known by its id alone.
-    if (!review) others.push((review = { ...n, id: c.task, kind: 'review', its: { kind: 'review' }, title: '', input: { text: '', causes: [], notes: [] } }))
-    review.output = { evidence: [], findings: [findingOf(c, a)] }
+    if (!review) others.push((review = { ...n, id, kind: 'review', its: { kind: 'review' }, title: '', input: { text: '', causes: [], notes: [] } }))
+    review.output = { evidence: [], findings: caused.filter(c => c.task === id).map(c => findingOf(c, a)) }
   }
   const lead = [...(a.agents?.values() ?? [])].find(x => x.role === 'teamlead' && x.intent === t.intent && x.state !== 'closed')
-  return { unit: { id: t.intent, project: a.project, tasks: [n, ...others], lead: lead?.name, read: a.rows !== undefined }, n }
+  // Not read is not known: nothing is said of it then.
+  const runs = a.agents === undefined || (lead !== undefined && lead.state !== 'lost' && lead.state !== 'stopped')
+  return { unit: { id: t.intent, project: a.project, tasks: [n, ...others], lead: lead?.name, yours: a.decider === 'user' ? 'said' : runs ? undefined : 'noLead', read: a.rows !== undefined }, n }
 }

@@ -219,13 +219,15 @@ pub(super) struct EditIn {
     #[serde(default, deserialize_with = "super::todos::present")]
     #[ts(optional)]
     size: Option<Option<String>>,
+    /// Who decides its findings, `teamlead` or `user`: the user's alone to say.
+    findings: Option<String>,
 }
 
 /// W9 `intent edit`.
 async fn edit(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<IntentNow>> {
     let id = intent_id(&id)?;
     let x: EditIn = body(&b)?;
-    let edit = IntentEdit { title: x.title, goal: x.goal, brief: x.brief, size: super::todos::size_edit(x.size)? };
+    let edit = IntentEdit { title: x.title, goal: x.goal, brief: x.brief, size: super::todos::size_edit(x.size)?, findings: x.findings.map(|f| super::team::one_of(&f, &[work::Decider::Teamlead, work::Decider::User], "decider")).transpose()? };
     blocking(move || {
         e.parts.work.edit_intent(&called.caller, &id, &edit)?;
         intent_now(&e, &called, &id, More::default())

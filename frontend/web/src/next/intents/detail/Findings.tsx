@@ -1,6 +1,8 @@
 // A review's findings and their decisions. Copied from the present page's work/Findings.tsx and
 // cut to what the new record holds.
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
+import { Button } from '@/ui/primitives/button'
+import { DraftInput } from '@/ui/DraftField'
 import { ExternalChip } from '@/content/Chips'
 import { visible } from '@/content/visible'
 import type { Finding, Task, Unit } from './types'
@@ -13,14 +15,73 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/ui/primit
 import { findingsOf, SEVERITIES } from './select'
 import { cn } from '@/lib/utils'
 import { PICKED } from '../../app/roles'
+import { RefusalLine } from '../../app/frames'
 import { useLedTo } from '../../app/route'
 import { NotHere, Refs } from '../../chat/refs'
 import { useIntentText } from '../text'
+import { DecisionsContext, refused, type Decision } from './decisions'
+import { DraftText } from './drafts'
 
-/** The decision's note, when present. */
+/** The user's decision on a finding: a note, and the buttons, the suggested one marked. */
+function Decide({ f }: { f: Finding }) {
+  const { t } = useIntentText()
+  const { notes, decide } = useContext(DecisionsContext)!
+  const read = () => notes.get(f.id) ?? ''
+  const [, refresh] = useState(0)
+  const hasNote = !!read().trim()
+  return (
+    <div className="mt-2 flex flex-col gap-1.5" data-decide="">
+      <DraftText read={read} save={note => { notes.set(f.id, note); if (!!note.trim() !== hasNote) refresh(n => n + 1) }}>
+        {(note, onText) => <DraftInput value={note} onChange={e => onText(e.target.value)} placeholder={t('decide.note')} aria-label={t('decide.note')} className="h-7 text-xs md:text-xs" />}
+      </DraftText>
+      <div role="group" aria-label={t('decide.label', { id: visible(f.name) })} className="flex flex-wrap gap-1.5">
+        {(['accept', 'revise', 'reject'] as const).map(d => {
+          const suggested = f.recommendation?.decision === d
+          // Revise is fixing it the user's way: the note says how, so it needs one.
+          const needsNote = d === 'revise' && !hasNote
+          return (
+            <Button key={d} type="button" size="xs" variant={suggested ? 'default' : 'outline'} className="rounded-sm" disabled={needsNote} aria-describedby={needsNote ? `revise-${f.id}` : undefined} onClick={() => decide(f.id, d, f.decidedAt)}>
+              {suggested && <Icon name="agent" className="size-3" />}
+              {t(`decide.${d}`)}
+              {suggested && <span className="sr-only">{t('decide.suggested')}</span>}
+            </Button>
+          )
+        })}
+      </div>
+      {!hasNote && <p id={`revise-${f.id}`} className="text-xs text-ink-2">{t('decide.reviseNeedsNote')}</p>}
+    </div>
+  )
+}
+
+/** The user's part of a finding's details: the form, or the decision on its way in its place. */
+function Yours({ f }: { f: Finding }) {
+  const { t } = useIntentText()
+  const { made, undo } = useContext(DecisionsContext)!
+  const m = made[f.id]
+  if (m && m.step !== 'failed' && (m.step !== 'recorded' || m.at === f.decidedAt))
+    return (
+      <div className="mt-2 flex flex-wrap items-center gap-x-1.5 text-xs" aria-live="polite" data-decision={m.step}>
+        <span>{t(`decide.${m.decision as Decision}`)} ·</span>
+        <span className="font-semibold">{t(`deliver.${m.step}`)}</span>
+        {m.step === 'pending' && <Button variant="ghost" size="xs" className="rounded-sm" onClick={() => undo(f.id)}>{t('deliver.undo')}</Button>}
+      </div>
+    )
+  // The teamlead's decision stands until the user makes another: theirs overrides it.
+  const over = f.decidedBy === 'agent' && ['accepted', 'revised', 'rejected', 'deferred'].includes(f.state)
+  if (f.state !== 'open' && !over) return null
+  return (
+    <div className="mt-2">
+      {m?.step === 'failed' && <div data-decision="failed">{refused(m.error) ? <RefusalLine error={m.error} /> : <p role="alert">{t('decide.lost')}</p>}</div>}
+      {over && <span className="text-ink-2">{t('finding.override')}</span>}
+      <Decide f={f} />
+    </div>
+  )
+}
+
+/** The decision's note, when present, and what was decided before the user changed it. */
 function Decided({ f }: { f: Finding }) {
   const { t } = useIntentText()
-  return f.note ? <div className="whitespace-pre-line"><span className="text-ink-2">{t('io.field', { name: t('decide.noteShort') })}</span><span lang={contentLang(f.note)}><Refs text={f.note} /></span></div> : null
+  return <>{f.decidedBefore && f.decidedBefore !== 'open' && <div className="text-ink-2">{t('finding.before', { decision: t(`finding.was.${f.decidedBefore}`) })}</div>}{f.note ? <div className="whitespace-pre-line"><span className="text-ink-2">{t('io.field', { name: t('decide.noteShort') })}</span><span lang={contentLang(f.note)}><Refs text={f.note} /></span></div> : null}</>
 }
 
 /** What was added to a finding after it was reported: who, when, what; oldest first. `came`: those held on a narrow panel (`Added`). */
@@ -89,11 +150,13 @@ function FindingRow({ unit, f, picked, lead, onSelect, onPick }: { unit: Unit; f
         <div className="flex h-7 w-1/2 flex-none items-center gap-1 overflow-x-auto text-xs whitespace-nowrap text-ink-2 [scrollbar-width:none] @max-[640px]/found:w-full @max-[640px]/found:pl-5" data-became="">
           <ExternalChip ext={f.external} />
           {suggests && <span className="max-[700px]:hidden">{suggests} ·</span>}
-          {f.state === 'open' ? (lead === undefined ? <Icon name="agent" className="size-3.5" /> : <Who name={lead} />) : <Icon name="agent" className="size-3.5" />}
+          {f.state === 'open' ? !unit.yours && (lead === undefined ? <Icon name="agent" className="size-3.5" /> : <Who name={lead} />) : f.decidedBy !== 'user' && <Icon name="agent" className="size-3.5" />}
           {f.state === 'deferred' && <Icon name="later" className="size-3.5" />}
           {/* Revised: the note specifies the fix, and the pencil marks the decision. */}
           {f.state === 'revised' && <Mark name="pen" label={t('finding.revised')} />}
-          <span>{t(`finding.${f.state}`)}</span>
+          {f.state === 'open'
+            ? <span className={cn(unit.yours && 'text-you-ink')}>{t(unit.yours === 'said' ? 'finding.open' : unit.yours ? 'finding.noLead' : 'finding.leadDecides')}</span>
+            : <span>{t(f.decidedBy === 'user' && f.state !== 'revised' ? `finding.byYou.${f.state}` : `finding.${f.state}`)}</span>}
           {(f.state === 'accepted' || f.state === 'revised') && f.leadsTo.length > 0 && (
             <span role="group" aria-label={t('finding.leadsTo')} className="flex flex-none items-center gap-1">
               <span>· {t('finding.leadsTo')}</span>
@@ -118,6 +181,7 @@ function FindingRow({ unit, f, picked, lead, onSelect, onPick }: { unit: Unit; f
         <Files list={f.files ?? []} />
         <FindingNotes f={f} />
         <Decided f={f} />
+        <Yours f={f} />
       </CollapsibleContent>
     </Collapsible>
   )

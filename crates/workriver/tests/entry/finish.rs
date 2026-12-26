@@ -25,8 +25,8 @@ fn review_to_finish() {
         if decision=="accept" { accepted = f; }
     }
     let fix = made(&lead(&["task","add",i,"--kind","implement","--cause",accepted,"--title","repair","--text","change"]),"task ");
-    assert_eq!(task_row(&s,&user,&fix)["cause"],accepted);
-    assert!(lead(&["task","show",&review]).contains(&format!("fix task {fix}")));
+    assert_eq!(task_row(&s,&user,&fix)["causes"],serde_json::json!([accepted]));
+    assert!(lead(&["task","show",&review]).contains(&format!(" leads to task {fix}")));
     lead(&["task","drop",&fix]);
 
     let q = fx.requests[0].as_str();

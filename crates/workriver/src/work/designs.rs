@@ -19,7 +19,7 @@ pub(super) struct Graph {
     /// Those a task was put after.
     after: Vec<Vec<usize>>,
     /// The task whose finding it answers.
-    cause: Vec<Option<usize>>,
+    cause: Vec<Vec<usize>>,
     /// The design a design revises.
     revises: Vec<Option<usize>>,
 }
@@ -65,10 +65,10 @@ impl Graph {
                 after[*t].push(*b);
             }
         }
-        let mut cause = vec![None; tasks.len()];
+        let mut cause = vec![Vec::new(); tasks.len()];
         for (task, found_in) in b.causes_in(O, view, intent)? {
-            if let Some(t) = at.get(&task) {
-                cause[*t] = at.get(&found_in).copied();
+            if let (Some(t), Some(r)) = (at.get(&task), at.get(&found_in)) {
+                cause[*t].push(*r);
             }
         }
         let mut graph = Graph { revises: vec![None; tasks.len()], tasks, at, after, cause };
@@ -89,16 +89,18 @@ impl Graph {
         if self.tasks[t].revises.is_some() {
             return self.index(&self.tasks[t].revises);
         }
-        let mut k = self.cause[t]?;
-        while self.tasks[k].kind == Kind::Review {
-            k = self.index(&self.tasks[k].reviews).filter(|r| *r < k)?;
-        }
-        (self.tasks[k].kind == Kind::Design).then_some(k)
+        self.cause[t].iter().find_map(|r| {
+            let mut k = *r;
+            while self.tasks[k].kind == Kind::Review {
+                k = self.index(&self.tasks[k].reviews).filter(|r| *r < k)?;
+            }
+            (self.tasks[k].kind == Kind::Design).then_some(k)
+        })
     }
 
     fn follows(&self, t: usize) -> impl Iterator<Item = usize> + '_ {
         let named = [&self.tasks[t].reviews, &self.tasks[t].revises].into_iter().filter_map(|k| self.index(k));
-        self.after[t].iter().copied().chain(named).chain(self.cause[t]).filter(move |b| *b < t)
+        self.after[t].iter().copied().chain(named).chain(self.cause[t].iter().copied()).filter(move |b| *b < t)
     }
 
     /// Every task before `t`: through all of them, or only those `through` lets by.

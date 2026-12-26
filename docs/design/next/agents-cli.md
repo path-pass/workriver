@@ -124,11 +124,11 @@ and delegated intents. This R4 read gives no counts from the user's sidebar.
 | `line add INTENT --title T [--repository R --branch B --base BASE] [--worktree W]`, `line edit LINE [--title T] [--branch B] [--base BASE] [--worktree W]` | `POST /api/intents/{id}/lines`, `/api/lines/{id}/edit` | T2 |
 | `line close LINE TEXT` (the handoff), `line drop LINE` | `POST /api/lines/{id}/close`, `/drop` | T3 |
 | `line reopen LINE` | `POST /api/lines/{id}/reopen` | T4 |
-| `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide] --title T TEXT [--line L] [--after TASK]… [--reviews TASK] [--revises DESIGN] [--blind] [--cause FINDING]`, `task edit TASK [--title T] [TEXT]` | `POST /api/intents/{id}/tasks`, `/api/tasks/{id}/edit` | T5 |
+| `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide] --title T TEXT [--line L] [--after TASK]… [--reviews TASK] [--revises DESIGN] [--blind] [--cause FINDING]…`, `task edit TASK [--title T] [TEXT]` | `POST /api/intents/{id}/tasks`, `/api/tasks/{id}/edit` | T5 |
 | `task assign TASK AGENT` | `POST /api/tasks/{id}/assign` | T6 |
 | `task assign TASK --new NAME --harness H [--model M] [--dir D]` | `POST /api/tasks/{id}/assign-new` | T6a |
 | `task drop TASK` | `POST /api/tasks/{id}/drop` | T7 |
-| `finding decide FINDING accept\|reject\|defer\|revise [TEXT]` (to revise it needs the text) | `POST /api/findings/{id}/decide` | T11 |
+| `finding decide FINDING accept\|reject\|defer\|revise TEXT` (the reason), once, while the intent's findings are the teamlead's | `POST /api/findings/{id}/decide` | T11 |
 | `merge request LINE --branch B --sha S` | `POST /api/lines/{id}/merge-requests` | T12 |
 | `merge withdraw REQUEST` | `POST /api/merge-requests/{id}/withdraw` | T13 |
 | `merge done REQUEST --sha S --how fast_forward\|merge_commit\|other`, `merge failed REQUEST TEXT` | `POST /api/merge-requests/{id}/done`, `/failed` | T13a |
@@ -510,7 +510,8 @@ fields below.
   each relation. Read the latest ten messages across the tasks' threads
   together, each marked with its task, and print oldest first. A blind
   reviewer's only task stays visible after delivery. Its brief has no project,
-  predecessors, waiting list, evidence or findings list.
+  predecessors, waiting list, evidence or findings list. Of an intent whose findings are the user's, the brief
+  heads them "Findings the user decides", and `intent show` says so.
 - A teamlead gets the handoff of the team of the intent it supersedes or was
   split from, if written. R18 grants that message alone. Only the teamlead can
   read it whole with `workriver brief --handoff`, without a selector. R14 still

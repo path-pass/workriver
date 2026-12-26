@@ -253,6 +253,7 @@ project with one repository is a list of one, with no special case. **[one-way]*
 | `lead_harness?`, `lead_model?` | The teamlead's; copied from the project when the intent is made; the manager or the user sets it when the intent is made or delegated |
 | `supersedes?`, `split_from?` | |
 | `start_try` INTEGER | Raised by `intent start-again`, the user's or the manager's. `team.tried` is the request last taken up |
+| `findings` | Who decides its findings: `teamlead`, unless the user said `user` |
 | `close_note?` | |
 
 There is no range of worker models: a worker's harness and model are the teamlead's choice.
@@ -329,7 +330,6 @@ line whose branch is `spike/…` is a spike. No column says either.
 | `reviews?`, `reviewed_sha?` | A review: which task, and the full id of the reviewed commit (40 or 64 lowercase hex digits). `tests` may name the commit they ran on in the same column |
 | `revises?` | A design: the design it was said to be a new version of (`--revises`). One that answers a finding of a design's review revises that design with this empty. Nothing else says a revision: no edge does |
 | `asks?` | A `decide` gate: the designs and research it asks the user about, a JSON list of task ids, written once with `state = waiting` (X17): the newest delivered form of each. The answer stays with them, whatever is delivered later. Empty when it asks about none, and for any other task |
-| `cause?` | The finding that led to it |
 | `asked_harness?`, `asked_model?`, `ran_model?` | Copied from its agent at delivery: what it was started with, and what the harness reported it ran (empty when not reported) |
 | `delivery_message_id?` | Set by `task deliver` only |
 | `counted?` | What the delivery counted, written in its unit: the checks recorded by then (`passed`, `failed`, `not_said`) and its findings (`p1`, `p2`, `p3`), a JSON object. The teamlead's notice, given again or not, and the page's line of the delivery read it; what is recorded later changes none of it, and no id or clock says what came before. A task is delivered once |
@@ -344,6 +344,9 @@ when" is the row's `updated_at`: its becoming `waiting`, unless its title or tex
 edited after (`task edit`); such an edit moves it, a limit accepted.
 
 **`task_dep`** — key: `task_id`, `after_id`.
+
+**`task_cause`** — key: `task_id`, `no`; `finding_id`. The findings a task answers, of one review or of
+several, in the order given.
 
 **`evidence`** — `task_id`, `agent_id` (who added it: a blind worker reads only its own),
 `command`, `result`, `outcome?` (`passed` or `failed`, by the word of the agent that ran it; empty when
@@ -364,9 +367,9 @@ review `task_id` then is), `agent_id`, `text`.
 opened by the service), `suggestion?` (JSON: its reviewer's `decision`, one of `accept`, `reject` and
 `defer`, and `reason`), `external?` (JSON: `system`, `key`, `url?` of an outside tracker, only kept
 and shown), `state`: `open` / `accepted` / `rejected` / `deferred` / `revised` (to be fixed in the way
-the note gives; it leads to work as an accepted one), `decided_note?` (never empty of a revised one), `fix_task_id?`
-(the first task made with this finding as its `cause`, for display; whether the finding is
-handled is read from the tasks whose `cause` it is, README section 5.6).
+the note gives; it leads to work as an accepted one), `decided_note?` (never empty of a revised one),
+`decided_by?` (`user` or an agent's id), `decided_at?`, `decided_before?` (the state it had when the user
+changed a decision). What it led to, and whether it is handled, is read from `task_cause` (README section 5.6).
 
 **`merge_request`** `+u` — `line_id`, `intent_id`, **`project_id`** (its intent's, which never
 changes: a project's requests are read without the intent), **`repository_id`** (its line's),

@@ -71,7 +71,7 @@ pub enum Command {
         #[arg(long)] blind: bool,
         #[arg(long)] reviews: Option<String>,
         #[arg(long,help="The design a new design is a new version of")] revises: Option<String>,
-        #[arg(long)] cause: Option<String>,
+        #[arg(long,help="A finding it answers; repeat for several")] cause: Vec<String>,
     },
     Edit { task: Id, #[arg(long)] title: Option<String>, #[command(flatten)] body: Text },
     Assign {
@@ -165,7 +165,7 @@ impl Command {
                     if given.is_some() && kind != of { return Err((2,format!("{name} is for --kind {of}"))) }
                 }
                 let id = post(&format!("/api/intents/{intent}/tasks"),json!({"kind":kind,"subkind":reviewer.or(gate),"title":title,"text":body.read()?,
-                    "line":line,"after":after,"blind":blind,"reviews":reviews,"revises":revises,"cause":cause}))?;
+                    "line":line,"after":after,"blind":blind,"reviews":reviews,"revises":revises,"causes":cause}))?;
                 Ok(format!("task {} todo",string(&id)?))
             }
         }
@@ -177,10 +177,10 @@ struct Detail {
     #[serde(flatten)] row: Row,
     text: String, thread_root: String, made_by: Option<String>, made_at: String,
     started_at: Option<String>, delivered_at: Option<String>, after: Vec<String>, predecessor_dropped: bool,
-    cause: Option<String>, reviews: Option<String>, revises: Option<String>, reviewed_sha: Option<String>,
+    causes: Vec<String>, reviews: Option<String>, revises: Option<String>, reviewed_sha: Option<String>,
     delivery: Option<String>, delivery_note: Option<String>, #[serde(default)] delivery_files: Vec<File>, #[serde(default)] delivery_long: bool, result: Option<String>,
     asked: Option<Model>, ran_model: Option<String>,
-    evidence: Vec<Evidence>, findings: Vec<Finding>, cause_finding: Option<Finding>, notes: Vec<Note>, #[serde(default)] earlier: Vec<Earlier>, asks: Option<Vec<Earlier>>,
+    evidence: Vec<Evidence>, findings: Vec<Finding>, #[serde(default)] cause_findings: Vec<Finding>, notes: Vec<Note>, #[serde(default)] earlier: Vec<Earlier>, asks: Option<Vec<Earlier>>,
 }
 #[derive(Deserialize)]
 struct Model { harness: String, model: Option<String> }
@@ -190,7 +190,7 @@ struct Evidence { id: String, by: String, command: String, result: String, outco
 struct Finding {
     id: String, name: Option<String>, level: String, state: String, text: String,
     #[serde(default)] impact: String, #[serde(default)] places: Vec<String>, suggestion: Option<Suggestion>, external: Option<External>,
-    decided_note: Option<String>, fix_task: Option<String>, #[serde(default)] files: Vec<File>, #[serde(default)] notes: Vec<Note>,
+    decided_note: Option<String>, #[serde(default)] leads_to: Vec<String>, #[serde(default)] files: Vec<File>, #[serde(default)] notes: Vec<Note>,
 }
 #[derive(Deserialize)]
 struct Earlier {
@@ -237,7 +237,7 @@ impl Note {
 impl Finding {
     fn show(self, out: &mut String, budget: &mut Budget, head: &str) {
         *out += &format!("\n{head}: {} {} {}",self.id,self.name.unwrap_or_else(|| self.level.to_uppercase()),self.state);
-        if let Some(t) = self.fix_task { *out += &format!(" fix task {t}"); }
+        for t in self.leads_to { *out += &format!(" leads to task {t}"); }
         if let Some(e) = self.external { *out += &format!(" {}",quoted(format!("{}:{}",e.system,e.key))); }
         budget.body(out,&self.text);
         *out += "\nIf left:";
@@ -274,7 +274,7 @@ impl Detail {
         if self.predecessor_dropped { out += "\nPredecessor dropped"; }
         if let Some(t) = self.reviews { out += &format!("\nReviews task {t}"); }
         if let Some(t) = self.revises { out += &format!("\nRevises task {t}"); }
-        if let Some(f) = self.cause { out += &format!("\nCause: finding {f}"); }
+        for f in self.causes { out += &format!("\nCause: finding {f}"); }
         if let Some(s) = self.reviewed_sha { out += &format!("\n{}: {}",if tests { "Tests ran on commit" } else { "Reviewed commit" },quoted(s)); }
         if let Some(m) = self.asked {
             out += &format!("\nModel settings: {}",quoted(m.harness));
@@ -283,7 +283,7 @@ impl Detail {
         if let Some(s) = self.ran_model { out += &format!("\nRan model: {}",quoted(s)); }
         let mut budget = Budget::new(full);
         budget.body(&mut out,&self.text);
-        if let Some(f) = self.cause_finding { f.show(&mut out,&mut budget,"The finding that caused it"); }
+        for f in self.cause_findings { f.show(&mut out,&mut budget,"A finding that caused it"); }
         if let Some(m) = self.delivery {
             out += &format!("\nDelivery: {m}");
             if let Some(note) = self.delivery_note { preview(&mut out,&note,self.delivery_long,Some(&format!("chat show {m}"))); }

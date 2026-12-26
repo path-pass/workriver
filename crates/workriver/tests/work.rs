@@ -517,8 +517,8 @@ fn t9_tests_deliver_findings_and_need_no_commit_and_a_design_has_neither() {
     invalid(w.work().deliver(&t.tl, &tests, &Delivery { reviewed_sha: Some("HEAD".into()), ..found() }), "the commit the tests ran on must be a full id");
     let ids = w.work().deliver(&t.tl, &tests, &found()).unwrap();
     // Decided and followed by its fix, as a review's.
-    w.work().decide(&t.tl, &ids[0], FindingState::Accepted, None).unwrap();
-    w.work().add_task(&t.tl, &t.intent, &NewTask { cause: Some(ids[0].clone()), ..new_task(Kind::Implement, "fix") }).unwrap();
+    w.work().decide(&t.tl, &ids[0], FindingState::Accepted, Some("right")).unwrap();
+    w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![ids[0].clone()], ..new_task(Kind::Implement, "fix") }).unwrap();
     for kind in [Kind::Implement, Kind::Design, Kind::Research] {
         let id = started(kind);
         invalid(w.work().deliver(&t.tl, &id, &found()), "findings belong to a review or tests task; record a review task and deliver them there");
@@ -655,18 +655,18 @@ fn t9_a_review_delivers_its_findings_and_commit_and_t11_decides_them() {
     invalid(w.work().decide(&t.tl, &found[0], FindingState::Open, None), "accepts, rejects, defers or revises");
     w.work().decide(&t.tl, &found[0], FindingState::Accepted, Some("fix it")).unwrap();
     w.work().decide(&t.tl, &found[1], FindingState::Rejected, Some("not so")).unwrap();
-    w.work().decide(&t.tl, &found[2], FindingState::Deferred, None).unwrap();
-    invalid(w.work().decide(&t.tl, &found[0], FindingState::Rejected, None), "not open");
+    w.work().decide(&t.tl, &found[2], FindingState::Deferred, Some("right")).unwrap();
+    invalid(w.work().decide(&t.tl, &found[0], FindingState::Rejected, Some("right")), "not open");
     // A fix: a task caused by an accepted finding, which then names it.
-    invalid(w.work().add_task(&t.tl, &t.intent, &NewTask { cause: Some(found[1].clone()), ..new_task(Kind::Implement, "fix") }), "not accepted");
-    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { cause: Some(found[0].clone()), line: Some(line), ..new_task(Kind::Implement, "fix") }).unwrap();
+    invalid(w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![found[1].clone()], ..new_task(Kind::Implement, "fix") }), "not accepted");
+    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![found[0].clone()], line: Some(line), ..new_task(Kind::Implement, "fix") }).unwrap();
     let detail = task_of(&w, &w.user, &review).unwrap();
-    assert_eq!(detail.findings.iter().map(|f| (f.state, f.fix_task.clone())).collect::<Vec<_>>(), vec![
-        (FindingState::Accepted, Some(fix.clone())),
-        (FindingState::Rejected, None),
-        (FindingState::Deferred, None)
+    assert_eq!(detail.findings.iter().map(|f| f.state).collect::<Vec<_>>(), vec![
+        FindingState::Accepted,
+        FindingState::Rejected,
+        FindingState::Deferred
     ]);
-    assert_eq!(task_of(&w, &w.user, &fix).unwrap().task.cause.as_ref(), Some(&found[0]));
+    assert_eq!(task_of(&w, &w.user, &fix).unwrap().task.causes, [found[0].clone()]);
 }
 
 #[test]
@@ -706,8 +706,8 @@ fn t10_a_finding_is_added_to_after_it_is_decided() {
     let _ = w.work().assign(&t.tl, &review, &reviewer.id).unwrap();
     w.work().start_task(&rc, &review).unwrap();
     let f = w.work().deliver(&rc, &review, &Delivery { findings: vec![finding(Level::P1, "bypass"), finding(Level::P1, "other")], reviewed_sha: Some(sha("c1")), ..note("n") }).unwrap();
-    w.work().decide(&t.tl, &f[0], FindingState::Accepted, None).unwrap();
-    let caused = |kind, blind| w.work().add_task(&t.tl, &t.intent, &NewTask { cause: Some(f[0].clone()), blind, ..new_task(kind, "fix") }).unwrap();
+    w.work().decide(&t.tl, &f[0], FindingState::Accepted, Some("right")).unwrap();
+    let caused = |kind, blind| w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone()], blind, ..new_task(kind, "fix") }).unwrap();
     let (fix, done, _nobodys, blind) = (caused(Kind::Implement, false), caused(Kind::Implement, false), caused(Kind::Implement, false), caused(Kind::Review, true));
     let _ = w.blind_worker(&t, &blind, &model("codex", None));
     let _ = w.work().assign(&t.tl, &done, &fixer.id).unwrap();
@@ -777,9 +777,112 @@ fn t11_revise_needs_a_note_and_leads_to_work() {
     }
     not_allowed(w.work().decide(&rc, &f, FindingState::Revised, Some("mine")));
     w.work().decide(&t.tl, &f, FindingState::Revised, Some("Use a set")).unwrap();
-    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { cause: Some(f.clone()), ..new_task(Kind::Implement, "fix") }).unwrap();
+    w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f.clone()], ..new_task(Kind::Implement, "fix") }).unwrap();
     let d = task_of(&w, &w.user, &review).unwrap().findings.remove(0);
-    assert_eq!((d.state, d.decided_note.as_deref(), d.fix_task), (FindingState::Revised, Some("Use a set"), Some(fix)));
+    assert_eq!((d.state, d.decided_note.as_deref()), (FindingState::Revised, Some("Use a set")));
+}
+
+/// A delivered review of `team` with one finding a level given; its reviewer and what it found.
+fn found(w: &World, t: &node::world::Team, levels: &[Level]) -> (TaskId, Vec<FindingId>, Calling) {
+    let (reviewer, rc) = w.worker(t, &model("claude", None));
+    let review = w.task(t, Kind::Review, None);
+    let _ = w.work().assign(&t.tl, &review, &reviewer.id).unwrap();
+    w.work().start_task(&rc, &review).unwrap();
+    let ids = w.work().deliver(&rc, &review, &Delivery { findings: levels.iter().map(|l| finding(*l, "x")).collect(), reviewed_sha: Some(sha("c1")), ..note("n") }).unwrap();
+    (review, ids, rc)
+}
+
+/// W36: the user decides any finding and changes any decision; whose it is follows from the
+/// caller alone; the teamlead is told what it changes and what was already made for it.
+#[test]
+fn w36_the_user_decides_a_finding_and_changes_a_decision() {
+    let w = World::new();
+    let t = w.team("one");
+    let (review, f, rc) = found(&w, &t, &[Level::P1, Level::P2]);
+    let row = |k: usize| task_of(&w, &w.user, &review).unwrap().findings.remove(k);
+    let decide = |c, k: usize, to, note| w.work().decide(c, &f[k], to, note);
+    // An open one, with no reason needed; told once, by workriver, in the review's thread.
+    // A note of what chat takes away is none.
+    for note in [None, Some(" \u{200b}")] {
+        invalid(decide(&w.user, 1, FindingState::Revised, note), "revise needs a note");
+    }
+    decide(&w.user, 1, FindingState::Rejected, None).unwrap();
+    assert_eq!((row(1).state, row(1).decided_by, row(1).decided_note, row(1).decided_before), (FindingState::Rejected, Some(By::Human), None, None));
+    let told = || w.n.posted("finding_decided");
+    let of = |m: &node::stand::Msg| (m.author.clone(), m.recipient.clone().unwrap(), m.root.clone(), m.record.clone());
+    assert_eq!(told().iter().map(of).collect::<Vec<_>>(), [("system".into(), "teamlead".into(), Some(task_of(&w, &w.user, &review).unwrap().task.thread_root), Some(f[1].to_string()))]);
+    assert!(told()[0].text.starts_with("The user rejected finding P2-1.\nNo work is needed"), "{}", told()[0].text);
+    // The teamlead's own: with its reason, once, and nobody is told.
+    invalid(decide(&t.tl, 0, FindingState::Accepted, Some(" \u{200b}")), "needs its reason");
+    decide(&t.tl, 0, FindingState::Accepted, Some("real")).unwrap();
+    assert_eq!((row(0).decided_by, row(0).decided_at.is_some(), told().len()), (Some(By::Agent(t.lead.id.clone())), true, 1));
+    for k in [0, 1] {
+        invalid(decide(&t.tl, k, FindingState::Deferred, Some("later")), "only the user changes a decision");
+    }
+    for c in [&rc, &w.mc] {
+        not_allowed(decide(c, 0, FindingState::Rejected, Some("mine")));
+    }
+    // The user changes it: the earlier one is kept, and what was made for it is named.
+    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone()], ..new_task(Kind::Implement, "fix") }).unwrap();
+    invalid(decide(&w.user, 0, FindingState::Accepted, None), "already Accepted");
+    decide(&w.user, 0, FindingState::Revised, Some("Use a set")).unwrap();
+    assert_eq!((row(0).state, row(0).decided_by, row(0).decided_before), (FindingState::Revised, Some(By::Human), Some(FindingState::Accepted)));
+    let text = told()[1].text.clone();
+    for part in ["fixed their way", "it was accepted); the user's decision stands. Work already handed out for it: ", &format!("{fix} (todo). Stop or adjust"), "\n\nUse a set"] {
+        assert!(text.contains(part), "{part}\n--\n{text}");
+    }
+    assert_eq!(task_of(&w, &w.user, &fix).unwrap().task.state, TaskState::Todo, "the work itself is the teamlead's to stop");
+    decide(&w.user, 0, FindingState::Revised, Some("Use a map")).unwrap();
+    assert_eq!(row(0).decided_note.as_deref(), Some("Use a map"));
+}
+
+/// One task for several findings, of several reviews: kept in the order given, once each, and
+/// named by each of them; one that may not lead to work refuses them all.
+#[test]
+fn t5_a_task_answers_several_findings_of_several_reviews() {
+    let w = World::new();
+    let t = w.team("one");
+    let ((first, f, _), (second, g, _)) = (found(&w, &t, &[Level::P1, Level::P2]), found(&w, &t, &[Level::P1]));
+    for x in [&f[0], &g[0]] {
+        w.work().decide(&t.tl, x, FindingState::Accepted, Some("real")).unwrap();
+    }
+    let add = |causes: Vec<FindingId>| w.work().add_task(&t.tl, &t.intent, &NewTask { causes, ..new_task(Kind::Implement, "fix") });
+    let tasks = || w.n.b.read(|v| work::tasks(w.n.b, v, &w.user, &t.intent)).unwrap().len();
+    let before = tasks();
+    invalid(add(vec![g[0].clone(), f[1].clone()]), "not accepted");
+    let other = w.team("two");
+    let (_, foreign, _) = found(&w, &other, &[Level::P1]);
+    w.work().decide(&other.tl, &foreign[0], FindingState::Accepted, Some("real")).unwrap();
+    invalid(add(vec![g[0].clone(), foreign[0].clone()]), "another intent");
+    assert_eq!(tasks(), before, "none is made of a part of them");
+    let fix = add(vec![g[0].clone(), f[0].clone(), g[0].clone()]).unwrap();
+    assert_eq!(task_of(&w, &w.user, &fix).unwrap().task.causes, [g[0].clone(), f[0].clone()]);
+    for (review, of) in [(&first, &f[0]), (&second, &g[0])] {
+        let d = task_of(&w, &w.user, review).unwrap();
+        assert_eq!(w.n.b.read(|v| work::led_to(w.n.b, v, &d)).unwrap().get(of), Some(&vec![fix.clone()]));
+    }
+    // Decided otherwise by the user: the one task is named.
+    w.work().decide(&w.user, &g[0], FindingState::Rejected, None).unwrap();
+    assert!(w.n.posted("finding_decided")[0].text.contains(&format!("{fix} (todo)")));
+}
+
+/// Whose an intent's findings are to decide is the user's alone to say, and it holds.
+#[test]
+fn the_user_alone_says_who_decides_an_intents_findings() {
+    let w = World::new();
+    let t = w.team("one");
+    let (_, f, _) = found(&w, &t, &[Level::P1]);
+    let set = |c, findings| w.work().edit_intent(c, &t.intent, &IntentEdit { findings: Some(findings), ..IntentEdit::default() });
+    set(&w.user, work::Decider::User).unwrap();
+    invalid(set(&w.mc, work::Decider::Teamlead), "only the user says who decides");
+    not_allowed(set(&t.tl, work::Decider::Teamlead));
+    // The manager's other edits leave it as it is.
+    w.work().edit_intent(&w.mc, &t.intent, &IntentEdit { brief: Some("b".into()), ..IntentEdit::default() }).unwrap();
+    invalid(w.work().decide(&t.tl, &f[0], FindingState::Accepted, Some("real")), "the user's to decide");
+    w.work().decide(&w.user, &f[0], FindingState::Accepted, None).unwrap();
+    let (_, g, _) = found(&w, &t, &[Level::P1]);
+    set(&w.user, work::Decider::Teamlead).unwrap();
+    w.work().decide(&t.tl, &g[0], FindingState::Accepted, Some("real")).unwrap();
 }
 
 #[test]
@@ -1392,10 +1495,10 @@ fn r8_returns_the_causing_findings_id_to_a_blind_reviewer() {
     let _ = w.work().assign(&t.tl, &review, &reviewer.id).unwrap();
     let _ = w.work().start_task(&rc, &review).unwrap();
     let f = w.work().deliver(&rc, &review, &Delivery { note: "n".into(), findings: vec![finding(Level::P2, "x")], reviewed_sha: Some(sha("c1")) }).unwrap();
-    w.work().decide(&t.tl, &f[0], FindingState::Accepted, None).unwrap();
-    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, cause: Some(f[0].clone()), ..new_task(Kind::Review, "b") }).unwrap();
+    w.work().decide(&t.tl, &f[0], FindingState::Accepted, Some("right")).unwrap();
+    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, causes: vec![f[0].clone()], ..new_task(Kind::Review, "b") }).unwrap();
     let (_, oc) = w.blind_worker(&t, &blind, &model("codex", None));
-    assert_eq!(task_of(&w, &oc, &blind).unwrap().task.cause, Some(f[0].clone()));
+    assert_eq!(task_of(&w, &oc, &blind).unwrap().task.causes, [f[0].clone()]);
 }
 
 #[test]
@@ -1814,8 +1917,8 @@ impl Designing<'_> {
         self.add(Kind::Review, &[], NewTask { reviews: Some(of.clone()), ..new_task(Kind::Review, "review") })
     }
     fn answering(&self, kind: Kind, finding: &FindingId) -> TaskId {
-        self.w.work().decide(&self.t.tl, finding, FindingState::Accepted, None).unwrap();
-        self.add(kind, &[], NewTask { cause: Some(finding.clone()), ..new_task(kind, "answers a finding") })
+        self.w.work().decide(&self.t.tl, finding, FindingState::Accepted, Some("right")).unwrap();
+        self.add(kind, &[], NewTask { causes: vec![finding.clone()], ..new_task(kind, "answers a finding") })
     }
     fn revising(&self, of: &TaskId, after: &[&TaskId]) -> TaskId {
         self.add(Kind::Design, after, NewTask { revises: Some(of.clone()), ..new_task(Kind::Design, "revises a design") })

@@ -459,7 +459,7 @@ pub(super) struct LeadBrief {
     source: Option<BriefBody>, supersedes: Option<String>, split_from: Option<String>,
     repositories: BriefList<BriefPaths>, local: Short, harnesses: BriefList<BriefHarness>,
     team: work::TeamState, lines: BriefList<BriefLine>, tasks: BriefList<BriefTask>,
-    findings: BriefList<BriefFinding>, finding_tasks: BriefList<TaskId>,
+    decider: work::Decider, findings: BriefList<BriefFinding>, finding_tasks: BriefList<TaskId>,
     gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, merges: BriefList<BriefMerge>,
     agents: BriefList<BriefMember>, waiting: BriefList<BriefMessage>, recent: Vec<BriefMessage>, notes: Vec<BriefNote>,
 }
@@ -491,7 +491,7 @@ impl LeadBrief {
                 repository:r.repository, branch:r.branch.as_deref().map(Short::new), handoff:r.handoff.map(preview) }),
             tasks:list(l.tasks,|t| BriefTask { id:t.id,title:Short::new(&t.title),kind:t.kind,state:t.state,
                 agent:t.agent.map(|a| a.to_string()),blind:t.blind,line:t.line,delivery:t.delivery.map(preview) }),
-            findings:list(l.findings,|f| BriefFinding { id:f.id.to_string(),task:f.task,level:f.level,body:body(&f.text) }),
+            decider:i.findings,findings:list(l.findings,|f| BriefFinding { id:f.id.to_string(),task:f.task,level:f.level,body:body(&f.text) }),
             finding_tasks:list(tail,|t|t),
             gates:list(l.gates,|t| BriefGate { id:t.id,intent:t.intent,title:Short::new(&t.title) }),
             approvals:list(l.approvals,|a| BriefApproval { id:a.id,agent:a.agent }),

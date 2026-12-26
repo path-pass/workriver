@@ -77,6 +77,8 @@ const ja: OneForm<typeof en> = {
     title: 'タイトル',
     goal: '目標',
     brief: '委任メモ',
+    decider: '指摘を判断する人',
+    deciders: { teamlead: 'teamlead', user: 'あなた' },
     note: 'メモ（任意）',
     name: '名前',
     harness: 'Harness',

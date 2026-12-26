@@ -88,7 +88,7 @@ it.each([
   const { IntentAct } = await import('./acts')
   const intent = {
     id: 'i', project: 'p', no: 1, title: 'Draft', goal: 'Goal', state: 'draft' as const, rank: 1, size: null,
-    machine: null, brief: null, lead: { harness: 'remote', model: null }, supersedes: null, split_from: null, close_note: null,
+    machine: null, brief: null, lead: { harness: 'remote', model: null }, supersedes: null, split_from: null, close_note: null, findings: 'teamlead' as const,
   }
   const choices = [
     { ...machines[0], connected: online, heard_at_ms: online ? null : 123, harnesses: installed ? machines[0].harnesses : [] },

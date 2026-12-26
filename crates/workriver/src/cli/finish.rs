@@ -6,7 +6,7 @@ use super::{client::Failure, records::*};
 pub enum Finding {
     Decide {
         finding: Id,
-        #[arg(value_parser=["accept","reject","defer","revise"],help="revise: to be fixed in the way your text gives, which it needs")] decision: String,
+        #[arg(value_parser=["accept","reject","defer","revise"],help="with your reason; revise: to be fixed in the way your text gives")] decision: String,
         #[command(flatten)] body: Text,
     },
     /// Add to a finding, whatever was decided of it: its reviewer or the teamlead.

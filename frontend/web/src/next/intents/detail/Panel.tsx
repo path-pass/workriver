@@ -6,7 +6,7 @@ import { visible } from '@/content/visible'
 import { Button } from '@/ui/primitives/button'
 import * as calls from '../../api/calls'
 import { useLive } from '../../api/useLive'
-import type { Line, TaskDetail, TaskRow } from '../../api/wire'
+import type { Decider, Line, TaskDetail, TaskRow } from '../../api/wire'
 import { format, type Address } from '../../app/address'
 import { FailedRead, isNotHere, NotHere, Placeholder } from '../../app/frames'
 import { go } from '../../app/route'
@@ -28,7 +28,7 @@ const GATE_KINDS = [...KINDS, 'deliveries', 'agents', 'projects'] as const
 
 type IntentAddress = Extract<Address, { kind: 'intent' }>
 
-export function TaskPanel({ address, task, intentNo, lines, rows, failed, narrow }: { address: IntentAddress; task: string; intentNo: number; lines: Line[]; rows: TaskRow[] | undefined; failed?: { error: unknown; retry: () => void }; narrow: boolean }) {
+export function TaskPanel({ address, task, intentNo, decider, lines, rows, failed, narrow }: { address: IntentAddress; task: string; intentNo: number; decider: Decider; lines: Line[]; rows: TaskRow[] | undefined; failed?: { error: unknown; retry: () => void }; narrow: boolean }) {
   const { t: text, when } = useIntentText()
   // Not known while the intent's tasks are not read, or could not be: it may be a gate.
   const kind = rows?.find(r => r.id === task)?.kind ?? 'gate'
@@ -62,7 +62,7 @@ export function TaskPanel({ address, task, intentNo, lines, rows, failed, narrow
       {failed && <div className="flex-none border-b border-line bg-surface"><FailedRead {...failed} /></div>}
       <Detail
         key={t.id}
-        {...unitOf(t, { project: address.project, intentNo, rows, lines, agents, names })}
+        {...unitOf(t, { project: address.project, intentNo, rows, lines, agents, names, decider })}
         waits={t.state === 'doing' && <Waits t={t} idle={agent?.state === 'idle' ? when(agent.state_since_ms) : undefined} open={card => go({ ...address, thread: undefined, talk: undefined, right: undefined, message: card })} />}
         link={new URL(format({ kind: 'intent', project: address.project, intent: address.intent, task }), window.location.href).href}
         finding={address.finding}

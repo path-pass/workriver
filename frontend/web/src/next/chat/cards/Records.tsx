@@ -68,7 +68,8 @@ export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
     case 'gate_answered':
       return r.task ? <TaskEvent m={m} kind={kind} task={r.task} /> : <Hidden m={m} />
     case 'finding':
-    case 'finding_noted': {
+    case 'finding_noted':
+    case 'finding_decided': {
       // The review's thread, when this is in it: workriver's own notice of an addition is in the thread of a task the finding caused.
       const root = kind === 'finding_noted' && m.author.kind === 'system' ? undefined : (m.place.root ?? undefined)
       return r.finding ? (
@@ -76,7 +77,7 @@ export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
           {kind === 'finding' ? <>
             <span className="font-mono text-ink">{visible(r.finding.name)}</span>
             <span>· {t(`card.finding.state.${r.finding.state}`)}</span>
-          </> : <span className="text-ink">{t('card.finding.added', { name: visible(r.finding.name) })}</span>}
+          </> : <span className="text-ink">{t(kind === 'finding_noted' ? 'card.finding.added' : 'card.finding.decided', { name: visible(r.finding.name) })}</span>}
           <Link to={() => goToTask(m.project, { id: r.finding!.task, intent: m.place.channel.id, root, finding: r.finding!.id })}>{t('card.finding.see')}</Link>
         </Head>
       ) : (
