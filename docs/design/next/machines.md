@@ -721,14 +721,15 @@ git --git-dir=<data>/pushes/<repository id>.git push --porcelain --no-verify \
   it is kept between pushes. One that is not as a push needs it (its settings, its format, the cut
   of a shallow clone that has moved) is left as it is, and the next name is used:
   `<repository id>.git`, `.git.1`, `.git.2`.
-- **workriver never takes away a directory it finds**, not here and not among the mirrors. A
-  directory is made under a name nothing has, `.unfinished-<its name>.<a number>`, and renamed when
-  it is whole; only the call that made one takes it away, when it fails. **What a crash leaves**: the
-  directory being made at that moment, an empty repository of some kilobytes, beside where it was to
-  be: in the mirrors' directory (one at a time is made) or in `<data>/pushes/` (two at a time). One is
-  made once for each repository, or for each cut, and not at each start, so a crash leaves three at
-  most and mostly none. Nothing reads them and nothing clears them: a person may, while workriver is
-  stopped.
+  The repository that is copied is never the one it is pushed from, whatever its name.
+- **workriver takes nothing away**, not here and not among the mirrors. A directory is made under a
+  name nothing has, `.unfinished-<its name>.<a number>`, and renamed when it is whole. **A crash, or
+  a making that fails, leaves it there**, beside where it was to be: in the mirrors' directory (one
+  at a time is made) or in `<data>/pushes/` (two at a time). That is three at most at one moment for
+  a data service and a machine service, **not a sum over time**: a cause that stays leaves one more
+  at each try. One can be only partly made; it has some kilobytes, or some megabytes for a shallow
+  clone with very many cuts. Nothing reads them and nothing clears them: a person may, while
+  workriver is stopped.
 - **Each git of a look has 30 s. A push has five minutes, and an hour while the mirror holds
   nothing of the repository** **[two-way]**: a line's new commits took 0.1 to 0.3 s and a first copy
   of 22 MB 2.4 s, so an hour is some 30 GB; a push that is ended begins again from nothing.

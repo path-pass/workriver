@@ -161,8 +161,8 @@ const ELSEWHERE: &[&str] = &[".git", "commondir", "config.worktree", "objects/in
 const CUT_MOST: u64 = 4 << 20;
 /// The settings of the directory a machine pushes from.
 const OWN: &[(&str, &str, &str)] = &[("core", "hooksPath", "/dev/null")];
-/// How the name of a directory of ours begins until it is whole. **Nothing that is there already is
-/// ever taken away**, so one that a crash left stays, and says by its name what it is.
+/// How the name of a directory of ours begins until it is whole. **Nothing is ever taken away
+/// here**, so one that was not finished stays, and says by its name what it is.
 const UNFINISHED: &str = ".unfinished-";
 
 /// Makes the mirror `<root>/<id>.git` of `format`, empty. `root` is an absolute path of a
@@ -301,7 +301,7 @@ pub fn push(own: &Path, place: &Path, mirror: &Path, line: &str, pair: &Pair, ex
         if commit.len() > PAIR_MOST {
             return Err(other("the line's names are too long"));
         }
-        let own = kept(own, format, cut.as_deref())?;
+        let own = kept(own, &common, format, cut.as_deref())?;
         let id = run(git(&own, &["hash-object", "-t", "commit", "-w", "--stdin"]), commit.as_bytes(), LOOK_LIMIT, &[])?;
         Ok((text(&id.stdout), objects, own))
     };
@@ -536,7 +536,7 @@ pub fn same(a: &Path, b: &Path) -> bool {
 
 /// A new repository of ours at `at`, with `settings` and cut at `cut`, whole once it has that name:
 /// it is made beside it under a name nothing has, its settings are read back, and it is renamed.
-/// **When that fails, what this call made is taken away, and never anything else.**
+/// **When that fails, what was made stays**: by then its path can lead to another directory.
 fn made(at: &Path, format: Format, settings: &[(&str, &str, &str)], cut: Option<&str>) -> Result<(), Reason> {
     use std::os::unix::fs::DirBuilderExt;
     let name = at.file_name().ok_or_else(|| other("not a directory's name"))?.to_string_lossy();
@@ -545,13 +545,9 @@ fn made(at: &Path, format: Format, settings: &[(&str, &str, &str)], cut: Option<
         made => Some(made.map(|()| dir)),
     });
     let dir = free.expect("the numbers do not end").map_err(io)?;
-    let whole = init(&dir, format, settings)
-        .and_then(|()| cut.map_or(Ok(()), |cut| std::fs::write(dir.join("shallow"), cut).map_err(io)))
-        .and_then(|()| std::fs::rename(&dir, at).map_err(io));
-    if whole.is_err() {
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-    whole
+    init(&dir, format, settings)?;
+    if let Some(cut) = cut { std::fs::write(dir.join("shallow"), cut).map_err(io)? }
+    std::fs::rename(&dir, at).map_err(io)
 }
 
 /// A bare repository in the empty directory `dir`, with `settings` and no template's files.
@@ -581,12 +577,13 @@ fn borrowed(place: &Path) -> Result<(Format, PathBuf, PathBuf, Option<String>), 
 
 /// The directory a machine pushes from: the first of `own`, `own.1`, `own.2` … that is as we make
 /// it, of the place's format and cut where the place is (a push from a cut that moved fails
-/// without that); made under the first name that nothing has. **What is not so is left as it is.**
-fn kept(own: &Path, format: Format, cut: Option<&str>) -> Result<PathBuf, Reason> {
+/// without that); made under the first name that nothing has. **What is not so is left as it is**,
+/// and so is the repository that is copied, whose git directory is `common`.
+fn kept(own: &Path, common: &Path, format: Format, cut: Option<&str>) -> Result<PathBuf, Reason> {
     let mut at = own.to_path_buf();
     for n in 1.. {
         match there(&at).and_then(|()| as_made(&at, OWN)) {
-            Ok(of) if of == format && cut_at(&at.join("shallow"), format).is_ok_and(|have| have.as_deref() == cut) => break,
+            Ok(of) if of == format && !same(&at, common) && cut_at(&at.join("shallow"), format).is_ok_and(|have| have.as_deref() == cut) => break,
             Err(Reason::NoMirror) => {
                 made(&at, format, OWN, cut)?;
                 break;

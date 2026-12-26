@@ -1396,15 +1396,39 @@ fn nothing_that_stands_where_a_mirror_is_made_aside_is_taken_away() {
     assert_eq!(std::fs::read_dir(root).unwrap().count(), 4, "nothing of its own is left aside");
 }
 
-/// What could not be finished is taken away by the call that began it.
+/// The repository that is copied can look like a directory to push from, and stand where one is
+/// looked for: the first name, or a later one. Nothing is written in it.
 #[test]
-fn a_directory_that_cannot_be_made_leaves_nothing() {
+fn the_repository_itself_is_never_what_it_is_pushed_from() {
+    let rig = Rig::new();
+    let mut expected = None;
+    for (own, at) in [("a", "a"), ("b", "b.1")] {
+        write(&rig.path("b"), "taken");
+        let bare = rig.path(at);
+        made(&bare, Format::Sha1, OWN, None).unwrap();
+        commit(&rig.place, "a.txt", at);
+        // With no upkeep of git's own, which would go on in the background.
+        sh(&bare, &["-c", "maintenance.auto=false", "-c", "gc.auto=0", "fetch", "-q", rig.place.to_str().unwrap(), "main:main", "work:work"]);
+        let before = contents(&bare);
+        let of = seen(&bare, &def("work", "main"));
+        expected = Some(done(push(&rig.path(own), &bare, &rig.mirror, L1, &of, expected.as_deref())));
+        assert!(contents(&bare) == before, "{at}: something was written");
+        assert_eq!(held(&rig.mirror, L1).pair, of);
+    }
+}
+
+/// Nothing is taken away, not even what could not be finished: its path can lead elsewhere by then.
+#[test]
+fn a_directory_that_cannot_be_made_is_left_as_it_is() {
     let rig = Rig::new();
     let root = rig.path("root");
     std::fs::create_dir(&root).unwrap();
     // Its place is taken between the look at it and the end of its making.
     let at = root.join("x");
     write(&at.join("kept"), "kept");
+    let before = contents(&root);
     assert!(made(&at, Format::Sha1, OWN, None).is_err());
-    assert_eq!(contents(&root).len(), 2);
+    let after = contents(&root);
+    assert!(before.iter().all(|had| after.contains(had)));
+    assert!(root.join(format!("{UNFINISHED}x.0/config")).exists());
 }
