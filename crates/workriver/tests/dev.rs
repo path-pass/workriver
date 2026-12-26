@@ -1979,7 +1979,7 @@ fn chats_reads_on_the_longest_channel() {
     let page = median(&|| {
         b.read(|v| {
             let p = chat.read_around(v, &scope, thread_place.clone(), root.clone(), 50)?;
-            let counts: Vec<u32> = p.messages.iter().filter_map(|m| m.replies).filter(|&n| n > 0).collect();
+            let counts: Vec<u32> = p.messages.iter().filter_map(|m| m.replies).map(|r| r.all).filter(|&n| n > 0).collect();
             assert_eq!(counts.iter().filter(|&&n| n == 320).count(), 20, "twenty of 320 on the page: {counts:?}");
             assert!(counts.contains(&(replies as u32)), "the longest thread's root: {counts:?}");
             Ok::<_, workriver_chat::Error>(counts.iter().sum::<u32>() as usize)

@@ -1818,8 +1818,10 @@ fn a3a_pages_are_read_part_by_part_by_each_principal() {
         let after = ok(get(s.port, &format!("/api/chat?place=intent:{i}&after={}", page["newer"].as_str().unwrap()), token));
         for m in messages.iter().chain(after["messages"].as_array().unwrap()) {
             let mut alone = one(token, m["id"].as_str().unwrap());
-            // `replies` is a page's, never one message's (chat.md 4).
-            alone["replies"] = m["replies"].clone();
+            // The counts of replies are a page's, never one message's (chat.md 4).
+            for count in ["replies", "replies_shown"] {
+                alone[count] = m[count].clone();
+            }
             assert_eq!(m, &alone, "a message of a page is the message read alone");
         }
     }
@@ -1850,7 +1852,9 @@ fn a3a_pages_are_read_part_by_part_by_each_principal() {
     let rows = ok(get(s.port, &format!("/api/unread?place=intent:{i}"), &user));
     for m in rows["items"].as_array().unwrap() {
         let mut alone = one(&user, m["id"].as_str().unwrap());
-        alone["replies"] = m["replies"].clone();
+        for count in ["replies", "replies_shown"] {
+            alone[count] = m[count].clone();
+        }
         assert_eq!(m, &alone);
     }
     for token in [&fx.worker, &fx.other_worker, &fx.blind] {

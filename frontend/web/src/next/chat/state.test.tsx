@@ -20,7 +20,7 @@ const T0 = Date.parse('2026-12-10T08:00:00Z')
 function message(author: Message['author'], delivery?: Partial<Said>): Message {
   return {
     id: 'm1', project: 'p1', place: { channel: { kind: 'intent', id: 'i1' }, root: null }, author, kind: 'text', text: 'x', long: false,
-    record: null, recipient: 'teamlead', created_at: '2026-12-10T08:00:00Z', pos: 1, replies: null, draft: null, attachments: [],
+    record: null, recipient: 'teamlead', created_at: '2026-12-10T08:00:00Z', pos: 1, replies: null, replies_shown: null, draft: null, attachments: [],
     delivery: delivery && { kind: 'message', agent: 'a1', word: 'not_delivered', reason: null, beside: null, since: null, take_back: null, ...delivery },
   }
 }

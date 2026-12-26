@@ -16,7 +16,7 @@ use rusqlite::{self, Connection, OptionalExtension, Row, params, params_from_ite
 use super::{Sqlite, Table, Unit, View, fault, json};
 use workriver_unit::{Fault, FaultKind};
 
-use workriver_chat::{Addressed, AgentId, Author, Channel, IntentId, Kind, Message, MessageId, Place, Pos, ProjectId, Recipient, RecordRef};
+use workriver_chat::{Addressed, AgentId, Author, Channel, IntentId, Kind, Message, MessageId, Place, Pos, ProjectId, Recipient, RecordRef, Replies};
 use workriver_chat::store::{ChannelKey, ChatChanged, Cut, MentionFrom, MentionPlace, NewMessage, Own, Port};
 
 const MESSAGE: Table = Table {
@@ -41,6 +41,8 @@ pub const V1: &[Table] = &[MESSAGE, READ];
 /// - `message_place`: a place's messages by `pos`, for every page (chat.md 4: a seek and the
 ///   page's rows) and a thread's reply counts.
 /// - `message_unread`: the same key, of the messages to the user only (chat.md 3.3).
+/// - `message_shown`: the replies that are not between agents, for a root's count of them
+///   (chat.md 3.4).
 /// - `message_pos`: a channel's one message at a `pos` (chat.md 3.1), and its highest `pos`
 ///   for the next post. A project's channel has no intent, and a unique index takes NULLs as
 ///   distinct: the key is the intent as text, empty when absent.
@@ -56,6 +58,7 @@ pub fn v1(c: &Connection) -> rusqlite::Result<()> {
              order_no INTEGER, pos INTEGER NOT NULL, draft TEXT);
          CREATE INDEX message_place ON message(project_id, intent_id, thread_root, pos);
          CREATE INDEX message_unread ON message(project_id, intent_id, thread_root, pos) WHERE recipient = 'human';
+         CREATE INDEX message_shown ON message(project_id, intent_id, thread_root, author, recipient) WHERE thread_root IS NOT NULL AND (author = 'human' OR recipient IS NULL OR recipient = 'human');
          CREATE UNIQUE INDEX message_pos ON message(project_id, ifnull(intent_id, ''), pos);
          CREATE UNIQUE INDEX message_draft ON message(author, draft) WHERE draft IS NOT NULL;
          CREATE TABLE chat_read(
@@ -341,10 +344,10 @@ impl Port for Sqlite {
             &[prefix, whole, text(key.project.as_str()), opt(key.intent.as_ref().map(|i| i.as_str())), text(&json(roots)), int(n.into())])
     }
 
-    fn replies(&self, _: Own, view: &View<'_>, channel: &ChannelKey, roots: &[MessageId]) -> Result<Vec<(MessageId, u32)>, Fault> {
+    fn replies(&self, _: Own, view: &View<'_>, channel: &ChannelKey, roots: &[MessageId]) -> Result<Vec<(MessageId, Replies)>, Fault> {
         let mut st = view.conn().prepare_cached(REPLIES).map_err(fault)?;
         let rows = st
-            .query_map(params![channel.project.as_str(), channel.intent.as_ref().map(|i| i.as_str()), json(roots)], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?)))
+            .query_map(params![channel.project.as_str(), channel.intent.as_ref().map(|i| i.as_str()), json(roots)], |r| Ok((r.get::<_, String>(0)?, Replies { all: r.get(1)?, shown: r.get(2)? })))
             .map_err(fault)?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(fault)?;
@@ -480,8 +483,14 @@ fn threads_sql() -> String {
     )
 }
 
-/// The replies of each root among `?3` in a channel, one seek of the place index per root.
-const REPLIES: &str = "SELECT m.thread_root, count(*) FROM message m INDEXED BY message_place
+/// The replies of each root among `?3` in a channel, one seek of the place index per root;
+/// of each with some, those not between agents (`Message::between_agents`, in the words of
+/// the `message_shown` index), one seek of that index.
+const REPLIES: &str = "SELECT m.thread_root, count(*),
+        (SELECT count(*) FROM message s INDEXED BY message_shown
+          WHERE s.project_id = ?1 AND s.intent_id IS ?2 AND s.thread_root = m.thread_root
+            AND s.thread_root IS NOT NULL AND (s.author = 'human' OR s.recipient IS NULL OR s.recipient = 'human'))
+       FROM message m INDEXED BY message_place
       WHERE m.project_id = ?1 AND m.intent_id IS ?2 AND m.thread_root IN (SELECT value FROM json_each(?3))
       GROUP BY m.thread_root";
 
@@ -807,6 +816,7 @@ mod tests {
     fn reply_counts_seek_each_root_on_the_place_index() {
         let p = plan(&db(), REPLIES);
         assert!(p.contains("SEARCH m USING COVERING INDEX message_place (project_id=? AND intent_id=? AND thread_root=?)") && !p.contains("SCAN m"), "{p}");
+        assert!(p.contains("SEARCH s USING COVERING INDEX message_shown (project_id=? AND intent_id=? AND thread_root=?)"), "{p}");
         let mut seen = Vec::new();
         for n in [60, 60_000] {
             let c = db();

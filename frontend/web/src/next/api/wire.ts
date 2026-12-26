@@ -621,7 +621,11 @@ export type Message = { id: string, project: string, place: Place, author: Autho
 /**
  * `human`, `manager`, `teamlead` or `agent:<id>`.
  */
-recipient: string | null, created_at: string, pos: number, replies: number | null, draft: string | null, attachments: Array<Attachment>, delivery?: Said, head?: string, };
+recipient: string | null, created_at: string, pos: number, 
+/**
+ * A root's: its thread's replies, and those of them the page does not fold (chat.md 3.4).
+ */
+replies: number | null, replies_shown: number | null, draft: string | null, attachments: Array<Attachment>, delivery?: Said, head?: string, };
 
 /**
  * A list of messages with the names its texts use.

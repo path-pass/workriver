@@ -41,7 +41,7 @@ const agents = new Map([[A, agent(A, 'worker-3', 'worker', I)], ['lead', agent('
 function message(over: Partial<Message>): Message {
   return {
     id: 'm1', project: 'p1', place: { channel: { kind: 'intent', id: I }, root: null }, author: { kind: 'user' }, kind: 'text', text: 'x', long: false,
-    record: null, recipient: 'teamlead', created_at: new Date().toISOString(), pos: 1, replies: null, draft: null, attachments: [], ...over,
+    record: null, recipient: 'teamlead', created_at: new Date().toISOString(), pos: 1, replies: null, replies_shown: null, draft: null, attachments: [], ...over,
   }
 }
 

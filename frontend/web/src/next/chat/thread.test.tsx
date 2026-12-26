@@ -83,7 +83,7 @@ describe('workriver messages to agents', () => {
   const notice = (id: string, change: Partial<Message> = {}): Message => ({
     id, project: 'p', place: { channel: { kind: 'intent', id: 'i1' }, root: null }, author: { kind: 'system' },
     kind: 'system', text: id, long: false, record: null, recipient: 'agent:w', created_at: '2026-12-10T08:00:00Z',
-    pos: got.rows.length + 1, replies: 0, draft: null, attachments: [], ...change,
+    pos: got.rows.length + 1, replies: 0, replies_shown: 0, draft: null, attachments: [], ...change,
   })
   const drawn = () => [...host.querySelectorAll<HTMLElement>('[data-row]')].map(e => e.dataset.row)
 
@@ -168,7 +168,7 @@ describe('a thread', () => {
     const first: Message = {
       id: 'root', project: 'p', place: { channel: { kind: 'intent', id: 'i1' }, root: null }, author: { kind: 'user' },
       kind: 'text', text: 'start', long: false, record: null, recipient: 'teamlead', created_at: '2026-12-10T08:00:00Z',
-      pos: 1, replies: null, draft: null, attachments: [],
+      pos: 1, replies: null, replies_shown: null, draft: null, attachments: [],
     }
     got.rows.push(first)
     const draft = 'd'
