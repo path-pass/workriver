@@ -3778,8 +3778,8 @@ fn a_tasks_own_read_names_its_ids_and_gives_its_cause_whole() {
     let path = format!("/api/tasks/{}", n.fix.as_str());
     let mine = ok(get(s.port, &path, &user));
     let task = &mine["task"];
-    assert_eq!((&task["causes"], &task["cause_findings"][0]["id"]), (&json!([n.finding.as_str()]), &json!(n.finding.as_str())), "{mine}");
-    assert_eq!((&task["cause_findings"][0]["text"], &task["cause_findings"][0]["decided_note"]), (&json!("it breaks"), &json!("right")));
+    assert_eq!((&task["causes"], &task["cause_finding"]["id"]), (&json!([n.finding.as_str()]), &json!(n.finding.as_str())), "{mine}");
+    assert_eq!((&task["cause_finding"]["text"], &task["cause_finding"]["decided_note"]), (&json!("it breaks"), &json!("right")));
     let note = &task["notes"][0];
     assert!(note["at"].as_str().is_some_and(|at| at.starts_with("20") && at.ends_with('Z')), "{note}");
     let names = &mine["names"];
@@ -3791,11 +3791,38 @@ fn a_tasks_own_read_names_its_ids_and_gives_its_cause_whole() {
     let worker = ok(get(s.port, &path, &fx.worker));
     assert_eq!(keys(&worker["names"]), keys(names));
     assert_eq!(worker["names"][n.elsewhere.as_str()], json!({"kind": "not_here"}));
-    assert_eq!(worker["task"]["cause_findings"], task["cause_findings"]);
+    assert_eq!(worker["task"]["cause_finding"], task["cause_finding"]);
 
     // A task no finding caused carries none.
     let plain = ok(get(s.port, &format!("/api/tasks/{}", fx.implement.as_str()), &user));
-    assert!(plain["task"].get("cause_findings").is_none(), "{plain}");
+    assert!(plain["task"].get("cause_findings").is_none() && plain["task"].get("cause_finding").is_none(), "{plain}");
+}
+
+/// A finding of the largest texts with its additions is in the answer once, alone or with others:
+/// a second copy of it would not fit what the command line takes (5 MiB).
+#[test]
+fn the_findings_that_caused_a_task_are_sent_once() {
+    let (fx, s, user) = served();
+    let (tl, b) = (&fx.teamlead, fx.blind_task.as_str());
+    ok(post(s.port, &format!("/api/tasks/{b}/start"), &fx.blind, &json!({})));
+    let long = |c: &str| c.repeat(900 * 1024);
+    let found = |text: &str| json!({"level": "p1", "text": text, "impact": "i", "places": ["a.rs"]});
+    let made = ok(post(s.port, &format!("/api/tasks/{b}/deliver"), &fx.blind, &json!({"note": "seen", "findings": [found(&long("x")), found("small")], "reviewed_sha": sha("a1")})));
+    let made: Vec<&str> = made["findings_made"].as_array().unwrap().iter().map(|f| f.as_str().unwrap()).collect();
+    for c in ["y", "z"] {
+        ok(post(s.port, &format!("/api/findings/{}/notes", made[0]), tl, &json!({"text": long(c)})));
+    }
+    for f in &made {
+        ok(post(s.port, &format!("/api/findings/{f}/decide"), tl, &json!({"decision": "accepted", "note": "right"})));
+    }
+    let fix = |causes: &[&str]| ok(post(s.port, &format!("/api/intents/{}/tasks", fx.team.intent), tl, &json!({"kind": "implement", "title": "fix", "text": "t", "causes": causes})))["task"]["id"].as_str().unwrap().to_string();
+    for (causes, whole, not) in [(&made[..1], "cause_finding", "cause_findings"), (&made[..], "cause_findings", "cause_finding")] {
+        let read = get(s.port, &format!("/api/tasks/{}", fix(causes)), &user);
+        assert_eq!(["x", "y", "z"].map(|c| read.body.matches(&long(c)).count()), [1, 1, 1], "{whole}");
+        assert!(read.body.len() < 3 << 20, "{whole}: {} bytes", read.body.len());
+        let task = ok(read)["task"].clone();
+        assert!(!task[whole].is_null() && task.get(not).is_none(), "{whole}");
+    }
 }
 
 /// A review's own read names each finding by its place within its level, and says every task
@@ -3810,7 +3837,7 @@ fn a_reviews_own_read_names_its_findings_and_says_what_each_led_to() {
     assert_eq!(found[0]["leads_to"], json!([n.fix.as_str(), n.blind.as_str()]), "{found:?}");
     assert!(found[1..].iter().all(|f| f["leads_to"] == json!([])), "{found:?}");
     let fix = ok(get(s.port, &format!("/api/tasks/{}", n.fix.as_str()), &user));
-    assert_eq!(fix["task"]["cause_findings"][0]["name"], json!("P1-1"));
+    assert_eq!(fix["task"]["cause_finding"]["name"], json!("P1-1"));
 }
 
 /// A blind reviewer's read of its own task names nothing and shows no other review's finding:
@@ -5372,7 +5399,7 @@ fn files_of_a_note_are_read_by_whoever_reads_the_note() {
     let both = ["the lead's: l.log", "its own: b.log"];
     assert_eq!(texts(&review["findings"][0]["notes"]), both);
     assert_eq!(review["notes"], json!([]));
-    let cause = detail(&fix, &fx.worker)["cause_findings"][0].clone();
+    let cause = detail(&fix, &fx.worker)["cause_finding"].clone();
     assert_eq!((texts(&cause["notes"]), cause["state"].as_str(), cause["decided_note"].as_str()), (both.map(String::from).to_vec(), Some("revised"), Some("with a set")));
     assert_eq!(texts(&detail(fx.blind_task.as_str(), &fx.blind)["findings"][0]["notes"]), ["its own: b.log"]);
     let work = detail(task.as_str(), &user);

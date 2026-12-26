@@ -19,7 +19,7 @@ import { RefusalLine } from '../../app/frames'
 import { useLedTo } from '../../app/route'
 import { NotHere, Refs } from '../../chat/refs'
 import { useIntentText } from '../text'
-import { DecisionsContext, refused, written, type Decision, type Made } from './decisions'
+import { DECISIONS, DecisionsContext, refused, written, type Decision, type Made } from './decisions'
 import { DraftText } from './drafts'
 
 /** The user's decision on a finding: a note, and the buttons, the suggested one marked. */
@@ -53,8 +53,11 @@ function Decide({ f, at }: { f: Finding; at?: string }) {
   )
 }
 
-/** Whether the read `f` has the user's decision `m`, which was made when it stood as `m.at`. */
-const shows = (f: Finding, m: Made) => f.decidedBy === 'user' && f.decidedAt !== m.at
+/**
+ * Whether the read `f` has the user's decision `m`, which was made when it stood as `m.at`. One sent
+ * again after a lost answer may stand there already: recorded once, its time is the first's.
+ */
+const shows = (f: Finding, m: Made) => f.decidedBy === 'user' && (f.decidedAt !== m.at || (f.state === DECISIONS[m.decision] && written(f.note) === m.note))
 
 /** The user's part of a finding's details: the form, or the decision on its way in its place. `now`: as it is read now, `f` as it is drawn. */
 function Yours({ f, now }: { f: Finding; now: Finding }) {

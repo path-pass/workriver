@@ -312,16 +312,18 @@ pub struct TaskDetail {
     #[ts(optional)]
     pub revises: Option<TaskId>,
     pub causes: Vec<FindingId>,
-    /// The findings that caused it, whole: in the task's own read, for a reader of their reviews; absent when none.
+    /// The findings that caused it, whole, when they are several: in the task's own read, for a reader of their
+    /// reviews. One alone is `cause_finding`: each is sent once, whatever its size.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<Finding>>")]
     pub cause_findings: Vec<Finding>,
-    /// The two above for a command line of an earlier build, which knows of one (`one_of`).
+    /// `causes` for a command line of an earlier build, which knows of one (`one_of`).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub cause: Option<String>,
+    /// The one finding that caused it, whole; as an earlier build knows it.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(skip)]
+    #[ts(optional)]
     pub cause_finding: Option<Box<Finding>>,
     pub asked: Option<Model>,
     pub ran_model: Option<String>,
@@ -466,7 +468,7 @@ impl From<&TaskParts> for TaskDetail {
             evidence: t.detail.evidence.iter().map(|e| Evidence { files: files(Owner::Evidence(e.id.clone())), ..Evidence::from(e) }).collect(),
             answers: t.answers.as_ref().map(|a| a.iter().map(answer).collect()),
             notes: t.detail.notes.iter().map(note).collect(),
-            cause_findings: t.causes.iter().map(finding).collect(),
+            cause_findings: if t.causes.len() > 1 { t.causes.iter().map(finding).collect() } else { Vec::new() },
             cause_finding: if let [one] = &t.causes[..] { Some(Box::new(finding(one))) } else { None },
             earlier: t.earlier.iter().map(|(e, files)| Earlier::of(e, files)).collect(),
             asks: t.asks.as_ref().map(|a| a.iter().map(|(e, files)| Earlier::of(e, files)).collect()),

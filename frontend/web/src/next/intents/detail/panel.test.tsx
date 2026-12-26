@@ -285,7 +285,7 @@ describe('its input', () => {
   })
 
   it.each(['implement', 'review', 'gate'] as const)('%s: an addition to a finding that caused it is held behind the same line, with one of its own', async kind => {
-    const cause = (...notes: ReturnType<typeof note>[]) => ({ kind, causes: ['f1'], cause_findings: [{ id: 'f1', task: ID(3), no: 1, name: 'P2-1', level: 'p2', text: 'Read twice', impact: 'i', places: ['a.rs'], state: 'accepted', decided_note: null, notes }] }) as unknown as Parameters<typeof whole>[0]
+    const cause = (...notes: ReturnType<typeof note>[]) => ({ kind, causes: ['f1'], cause_finding: { id: 'f1', task: ID(3), no: 1, name: 'P2-1', level: 'p2', text: 'Read twice', impact: 'i', places: ['a.rs'], state: 'accepted', decided_note: null, notes } }) as unknown as Parameters<typeof whole>[0]
     const shot = { ...note(1, 'slower yet'), files: [{ id: 'a1', name: 'shot.png', mime: 'image/png', size: 9 }] } as ReturnType<typeof note>
     await draw(whole(cause(), NAMES))
     await again(whole(cause(shot), NAMES))
@@ -310,7 +310,7 @@ describe('its input', () => {
   })
 
   it.each(['implement', 'review', 'gate'] as const)('%s: names the finding that caused it, and opens its review', async kind => {
-    await draw(whole({ kind, causes: ['f1'], cause_findings: [{ id: 'f1', task: ID(3), no: 2, name: 'P2-1', level: 'p2', text: `Read twice, as in ${ID(2)} and ${ID(9)}`, impact: 'i', places: ['a.rs'], state: 'accepted', decided_note: null, decided_by: null, decided_at: null, decided_before: null }] }, { [ID(2)]: { kind: 'task', name: 'i14#2', title: 'task 2', project: 'p', intent: 'i1', earlier: false }, [ID(9)]: { kind: 'not_here' } }))
+    await draw(whole({ kind, causes: ['f1'], cause_finding: { id: 'f1', task: ID(3), no: 2, name: 'P2-1', level: 'p2', text: `Read twice, as in ${ID(2)} and ${ID(9)}`, impact: 'i', places: ['a.rs'], state: 'accepted', decided_note: null, decided_by: null, decided_at: null, decided_before: null } }, { [ID(2)]: { kind: 'task', name: 'i14#2', title: 'task 2', project: 'p', intent: 'i1', earlier: false }, [ID(9)]: { kind: 'not_here' } }))
     const cause = input().querySelector('[data-cause]')!
     expect(cause.textContent).toBe('FindingsReviewP2-1Read twice, as in i14#2 task 2 and 0193a000 not here')
     expect(cause.querySelector('button button')).toBeNull()
@@ -329,7 +329,7 @@ describe('its input', () => {
   })
 
   it('a gate with an addition, a check and a cause shows all three, waiting and once answered', async () => {
-    const all = { kind: 'gate', agent: null, notes: [note(0, 'try Safari')], evidence: [{ id: 'e1', command: 'npm test', result: '3 passed', at: '' }], causes: ['f1'], cause_findings: [{ id: 'f1', task: ID(3), no: 2, name: 'P2-1', level: 'p2', text: 'Read twice', state: 'accepted', decided_note: null, decided_by: null, decided_at: null, decided_before: null }] } as unknown as Partial<TaskDetail>
+    const all = { kind: 'gate', agent: null, notes: [note(0, 'try Safari')], evidence: [{ id: 'e1', command: 'npm test', result: '3 passed', at: '' }], causes: ['f1'], cause_finding: { id: 'f1', task: ID(3), no: 2, name: 'P2-1', level: 'p2', text: 'Read twice', state: 'accepted', decided_note: null, decided_by: null, decided_at: null, decided_before: null } } as unknown as Partial<TaskDetail>
     await draw(whole({ ...all, state: 'waiting' }, NAMES))
     for (const state of ['waiting', 'answered'] as const) {
       await again(whole({ ...all, state }, NAMES))
@@ -513,7 +513,7 @@ describe('its output', () => {
     expect(output().querySelector('[data-finding] li')!.textContent).toContain('and here')
     expect(filesIn(output().querySelector('[data-finding]'))).toEqual(['more.log'])
     act(() => root.render(null))
-    await draw(whole({ ...over, notes: [], causes: ['f1'], cause_findings: [{ ...found, task: ID(3), files: [], notes: added }] } as unknown as Partial<TaskDetail>))
+    await draw(whole({ ...over, notes: [], causes: ['f1'], cause_finding: { ...found, task: ID(3), files: [], notes: added } } as unknown as Partial<TaskDetail>))
     const cause = host.querySelector('[data-cause]')!
     expect(cause.querySelector('[data-cause-of="f1"] li')!.textContent).toMatch(/ added · .*and here/)
     expect(filesIn(cause)).toEqual(['more.log'])
@@ -546,7 +546,7 @@ describe('its output', () => {
   })
 
   it('draws the files of the finding that caused it, under that', async () => {
-    await draw(whole({ state: 'delivered', delivery_note: 'the note', delivery_files: [file('notes.txt')], causes: ['f1'], cause_findings: [{ ...found, task: ID(3) }] } as unknown as Partial<TaskDetail>))
+    await draw(whole({ state: 'delivered', delivery_note: 'the note', delivery_files: [file('notes.txt')], causes: ['f1'], cause_finding: { ...found, task: ID(3) } } as unknown as Partial<TaskDetail>))
     expect(filesIn(output())).toEqual(['notes.txt'])
     expect(filesIn(host.querySelector('[data-cause]'))).toEqual(['found.log'])
   })

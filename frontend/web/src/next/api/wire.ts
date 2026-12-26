@@ -1168,9 +1168,14 @@ delivered_at?: string, reviews: TaskId | null, reviewed_sha: string | null,
  */
 revises?: TaskId, causes: Array<FindingId>, 
 /**
- * The findings that caused it, whole: in the task's own read, for a reader of their reviews; absent when none.
+ * The findings that caused it, whole, when they are several: in the task's own read, for a reader of their
+ * reviews. One alone is `cause_finding`: each is sent once, whatever its size.
  */
-cause_findings?: Array<Finding>, asked: Model | null, ran_model: string | null, delivery: string | null, 
+cause_findings?: Array<Finding>, 
+/**
+ * The one finding that caused it, whole; as an earlier build knows it.
+ */
+cause_finding?: Finding, asked: Model | null, ran_model: string | null, delivery: string | null, 
 /**
  * What the delivery counted, as written with it; absent before it and for a blind worker.
  */

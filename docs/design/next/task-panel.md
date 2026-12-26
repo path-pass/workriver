@@ -459,6 +459,7 @@ caused is delivered) or **drops** them with a reason. The teamlead may drop one 
 
 **A task answers several findings, of several reviews**, as now: `task_cause` (task, finding) takes the
 place of `task.cause`; `task add --cause FINDING…`. `finding.fix_task` goes: "leads to" is read from it.
+A single cause is read whole as `cause_finding`, several as `cause_findings`: a finding is sent once, whatever its size.
 Reads keep `cause`, `cause_finding` and `fix_task` for a command line of an earlier build, which knows of one: the one
 when there is one; of several, a sentence in its place that it must be updated, and no finding. This build's reads them
 from an earlier service, and names a single cause as that one takes it.

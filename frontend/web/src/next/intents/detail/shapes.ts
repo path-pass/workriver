@@ -62,7 +62,7 @@ const answerOf = (a: GateAnswer): Answer => ({ id: a.id, result: a.result, note:
 
 /** The task `t` among the tasks of its intent, the reviews that found its causes with those findings. */
 export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
-  const caused = t.cause_findings ?? []
+  const caused = t.cause_findings ?? (t.cause_finding ? [t.cause_finding] : [])
   const line = a.lines.find(l => l.id === t.line)
   const n: Task = {
     ...ofRow(t, a),

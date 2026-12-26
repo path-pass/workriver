@@ -524,7 +524,7 @@ test('the line of the finding that caused a task opens its review with that find
   const { task: review } = await d.api.get<{ task: { findings: { id: string }[] } }>(`/api/tasks/${i.task}`)
   await page.route(`**/api/tasks/${t.id}`, r => rewrite(r, b => {
     b.task.causes = [i.f.id]
-    b.task.cause_findings = review.findings.filter(f => f.id === i.f.id)
+    b.task.cause_finding = review.findings.find(f => f.id === i.f.id)
   }))
   await page.setViewportSize({ width: 1440, height: 900 })
   await openFlow(page, d, i.project, i.id, `&task=${t.id}`)

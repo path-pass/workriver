@@ -331,6 +331,42 @@ describe('the user decides', () => {
     expect(row().textContent).toContain('Before you changed it: accepted')
   })
 
+  // The first answer was lost, the decision was recorded and read while the form was held: sent
+  // again it is the one there, so its time is the same as when the form was used.
+  it('a decision sent again after a lost answer settles, though the read has the same time as before', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    sent.fails = new Unreachable()
+    show(review(finding()))
+    open()
+    enter(note()!, ' Use a set ')
+    click(button('Revise'))
+    await later(HOLD_MS)
+    show(review(finding({ state: 'revised', decidedBy: 'user', decidedAt: at, note: 'Use a set' })))
+    expect(row().querySelector('[data-decision="failed"]')).not.toBeNull()
+    sent.fails = undefined
+    click(button('Revise'))
+    await later(HOLD_MS)
+    expect(sent.calls).toEqual([1, 2].map(() => ['f1', { decision: 'revised', note: 'Use a set' }]))
+    expect(row().querySelector('[data-decide], [data-decision], [data-came]')).toBeNull()
+    expect(row().textContent).toContain('Decided by you · ')
+    expect(row().textContent).toContain('Note: Use a set')
+  })
+
+  it.each([
+    ['another decision', { state: 'rejected', note: 'Use a set' }],
+    ['another note', { state: 'revised', note: 'Use a list' }],
+  ] as const)('recorded, and the read still has %s of the same time: it goes on waiting for its own', async (_, there) => {
+    show(review(finding()))
+    open()
+    show(review(finding({ ...there, decidedBy: 'user', decidedAt: at })))
+    enter(note()!, 'Use a set')
+    click(button('Revise'))
+    await later(HOLD_MS)
+    expect(row().querySelector('[data-decision="recorded"]')).not.toBeNull()
+    show(review(finding({ state: 'revised', decidedBy: 'user', decidedAt: '2026-12-20T11:00:00Z', note: 'Use a set' })))
+    expect(row().querySelector('[data-decision]')).toBeNull()
+  })
+
   it('says who decided, by the name recorded, for a pointer, the keyboard and a screen reader, and when', () => {
     show(review(finding(theirs)), { lead: 'lead-14' })
     const who = became().querySelector<HTMLElement>('[data-decider]')!

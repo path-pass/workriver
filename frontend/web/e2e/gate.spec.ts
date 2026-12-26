@@ -176,10 +176,10 @@ test(`at ${width} px an addition with a picture to the finding that caused a gat
   let added = false
   await page.route(`**/api/tasks/${g.gate}`, r => rewrite(r, b => {
     b.task.causes = ['f1']
-    b.task.cause_findings = [{
+    b.task.cause_finding = {
       id: 'f1', task: 'aaaaaaaa-0000-7000-8000-0000000000aa', no: 1, name: 'P2-1', level: 'p2', text: 'it is slow', impact: 'a wait', places: ['a.rs'], state: 'accepted', decided_note: null,
       notes: added ? [{ id: 'n1', intent: g.intent, task: null, by: 'x', text: 'slower yet', at: '2026-01-01T00:00:00Z', files: [{ id: 'a1', name: 'shot.png', mime: 'image/png', size: 9 }] }] : [],
-    }]
+    }
   }))
   await page.route('**/api/attachments/a1*', r => r.fulfill({ contentType: 'image/png', body: Buffer.from(PNG, 'base64') }))
   await page.setViewportSize({ width, height: 900 })
