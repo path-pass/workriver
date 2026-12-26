@@ -1097,7 +1097,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let mut ids = Vec::new();
             for (n, f) in d.findings.iter().enumerate() {
                 let no = i64::try_from(n).ok().and_then(|n| n.checked_add(1)).ok_or_else(|| broken("too many findings to number".into()))?;
-                let finding = Finding { id: FindingId::new(), task: id.clone(), no, level: f.level, text: f.text.clone(), state: FindingState::Open, decided_note: None, fix_task: None };
+                let in_level = 1 + i64::try_from(d.findings[..n].iter().filter(|x| x.level == f.level).count()).unwrap_or(0);
+                let finding = Finding { id: FindingId::new(), task: id.clone(), no, level: f.level, place: in_level, text: f.text.clone(), state: FindingState::Open, decided_note: None, fix_task: None };
                 self.b.insert_finding(O, unit, &finding)?;
                 self.posts.finding(unit, by.poster()?, &place, id, &finding)?;
                 ids.push(finding.id);
@@ -1718,6 +1719,19 @@ pub fn show_task<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others
     let p = c.principal(view)?;
     let task = readable(b, view, &p, id)?;
     Ok(details(b, view, others, &p, vec![task])?.remove(0))
+}
+
+/// The tasks each finding of `t` led to, by number, for a reader [`show_task`] gave it to: they
+/// are of its intent.
+pub fn led_to<B: WorkStore>(b: &B, view: &B::View<'_>, t: &TaskDetail) -> Result<HashMap<FindingId, Vec<TaskId>>, Fault> {
+    let ids: Vec<FindingId> = t.findings.iter().map(|f| f.id.clone()).collect();
+    let mut out: HashMap<FindingId, Vec<TaskId>> = ids.iter().map(|id| (id.clone(), Vec::new())).collect();
+    if !ids.is_empty() {
+        for (f, task) in b.caused_by(O, view, &ids)? {
+            out.entry(f).or_default().push(task);
+        }
+    }
+    Ok(out)
 }
 
 /// What follows each of these intents (decision 81), in one read: the intents that supersede

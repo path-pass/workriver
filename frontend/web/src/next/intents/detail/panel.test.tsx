@@ -241,7 +241,7 @@ describe('its input', () => {
   })
 
   it.each(['implement', 'review', 'gate'] as const)('%s: names the finding that caused it, and opens its review', async kind => {
-    await draw(whole({ kind, cause: 'f1', cause_finding: { id: 'f1', task: ID(3), no: 2, level: 'p2', text: `Read twice, as in ${ID(2)} and ${ID(9)}`, state: 'accepted', decided_note: null, fix_task: null } }, { [ID(2)]: { kind: 'task', name: 'i14#2', title: 'task 2', project: 'p', intent: 'i1', earlier: false }, [ID(9)]: { kind: 'not_here' } }))
+    await draw(whole({ kind, cause: 'f1', cause_finding: { id: 'f1', task: ID(3), no: 2, name: 'P2-1', level: 'p2', text: `Read twice, as in ${ID(2)} and ${ID(9)}`, state: 'accepted', decided_note: null, fix_task: null } }, { [ID(2)]: { kind: 'task', name: 'i14#2', title: 'task 2', project: 'p', intent: 'i1', earlier: false }, [ID(9)]: { kind: 'not_here' } }))
     const cause = input().querySelector('[data-cause]')!
     expect(cause.textContent).toBe('FindingsReviewP2finding 2Read twice, as in i14#2 task 2 and 0193a000 not here')
     expect(cause.querySelector('button button')).toBeNull()
@@ -260,7 +260,7 @@ describe('its input', () => {
   })
 
   it('a gate with an addition, a check and a cause shows all three, waiting and once answered', async () => {
-    const all = { kind: 'gate', agent: null, notes: [note(0, 'try Safari')], evidence: [{ id: 'e1', command: 'npm test', result: '3 passed', at: '' }], cause: 'f1', cause_finding: { id: 'f1', task: ID(3), no: 2, level: 'p2', text: 'Read twice', state: 'accepted', decided_note: null, fix_task: null } } as unknown as Partial<TaskDetail>
+    const all = { kind: 'gate', agent: null, notes: [note(0, 'try Safari')], evidence: [{ id: 'e1', command: 'npm test', result: '3 passed', at: '' }], cause: 'f1', cause_finding: { id: 'f1', task: ID(3), no: 2, name: 'P2-1', level: 'p2', text: 'Read twice', state: 'accepted', decided_note: null, fix_task: null } } as unknown as Partial<TaskDetail>
     await draw(whole({ ...all, state: 'waiting' }, NAMES))
     for (const state of ['waiting', 'answered'] as const) {
       await again(whole({ ...all, state }, NAMES))

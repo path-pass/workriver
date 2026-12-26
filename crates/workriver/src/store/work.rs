@@ -412,22 +412,29 @@ fn task(r: TaskRow) -> Result<Task, Fault> {
 
 // --- finding, evidence, note ---
 
-const FINDING_COLUMNS: &str = "id, task_id, no, level, text, state, decided_note, fix_task_id";
+const FINDING_COLUMNS: &str = "id, task_id, no, level, text, state, decided_note, fix_task_id,
+    (SELECT count(*) FROM finding f WHERE f.task_id = finding.task_id AND f.level = finding.level AND f.no <= finding.no)";
+const CAUSED_BY: &str = "SELECT cause, id FROM task WHERE cause IN (SELECT value FROM json_each(?1)) ORDER BY cause, no, id";
 
-type FindingRow = (String, String, i64, String, String, String, Option<String>, Option<String>);
+type FindingRow = (String, String, i64, String, String, String, Option<String>, Option<String>, i64);
+
+fn findings_of_sql() -> String {
+    format!("SELECT {FINDING_COLUMNS} FROM finding WHERE task_id IN (SELECT value FROM json_each(?1)) ORDER BY task_id, no, id")
+}
 
 fn finding_row(r: &Row<'_>) -> SqlResult<FindingRow> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?))
 }
 
 fn finding(r: FindingRow) -> Result<Finding, Fault> {
     const T: &str = "finding";
-    let (id_, task, no, level, text, state, decided_note, fix) = r;
+    let (id_, task, no, level, text, state, decided_note, fix, place) = r;
     Ok(Finding {
         id: id(T, &id_, FindingId::parse)?,
         task: id(T, &task, TaskId::parse)?,
         no,
         level: from_text(T, "a level", LEVELS, &level)?,
+        place,
         text,
         state: from_text(T, "a state", FINDING_STATES, &state)?,
         decided_note,
@@ -959,7 +966,13 @@ impl Port for Sqlite {
     }
 
     fn findings_of(&self, _: Own, view: &View<'_>, tasks: &[TaskId]) -> Result<Vec<Finding>, Fault> {
-        all(view, &format!("SELECT {FINDING_COLUMNS} FROM finding WHERE task_id IN (SELECT value FROM json_each(?1)) ORDER BY task_id, no, id"), [json(tasks)], finding_row, finding)
+        all(view, &findings_of_sql(), [json(tasks)], finding_row, finding)
+    }
+
+    fn caused_by(&self, _: Own, view: &View<'_>, findings: &[FindingId]) -> Result<Vec<(FindingId, TaskId)>, Fault> {
+        let ids = json(&findings.iter().map(FindingId::as_str).collect::<Vec<_>>());
+        let row = |r: &Row<'_>| Ok((r.get(0)?, r.get(1)?));
+        all(view, CAUSED_BY, [ids], row, |(f, t): (String, String)| Ok((id("task", &f, FindingId::parse)?, id("task", &t, TaskId::parse)?)))
     }
 
     fn latest_notes(&self, _: Own, view: &View<'_>, intent: &IntentId, by: &AgentId, limit: u32) -> Result<Vec<Note>, Fault> {
@@ -1054,7 +1067,7 @@ mod tests {
     #[test]
     fn the_reads_of_a_list_seek_and_never_scan_a_table() {
         let one = json(&["a"]);
-        let (intents_in, tasks_in, task_by_no) = (intents_in_sql(), tasks_in_sql(), task_by_no_sql());
+        let (intents_in, tasks_in, task_by_no, findings_of) = (intents_in_sql(), tasks_in_sql(), task_by_no_sql(), findings_of_sql());
         type Args<'a> = Vec<&'a dyn rusqlite::ToSql>;
         let cases: Vec<(&str, &str, Args<'_>, bool)> = vec![
             ("reviews_of", REVIEWS_OF, vec![&r#"[["a","b"]]"#], false),
@@ -1070,6 +1083,8 @@ mod tests {
             ("tasks_in", &tasks_in, vec![&one], false),
             ("task_by_no", &task_by_no, vec![&"i", &1], false),
             ("task_counts", TASK_COUNTS, vec![&"i"], false),
+            ("caused_by", CAUSED_BY, vec![&one], false),
+            ("findings_of", &findings_of, vec![&one], false),
         ];
         for (name, sql, args, sorted) in cases {
             let plan = plan(sql, &args);
