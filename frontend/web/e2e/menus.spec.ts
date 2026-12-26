@@ -1,6 +1,6 @@
 // An open menu keeps its items (page.md 10): what the page reads while it is open does not
-// change them, so the act aimed at is the act done. An agent's line holds still while a button
-// of it is pressed. The mouse is moved, pressed and released by itself: a locator's click would
+// change them, so the act aimed at is the act done. A press on an agent's line does what was
+// pressed, whatever the line says by its release (still.spec.ts has the rule for every control). The mouse is moved, pressed and released by itself: a locator's click would
 // look for the item again wherever it went.
 import type { Locator, Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
@@ -103,7 +103,7 @@ async function teamleadLine(page: Page, d: Daemon, lead: () => object) {
   return { line, other: page.locator(`li[data-agent="${other}"]`), stop: line.locator('[data-act="stop"]'), shown, again, stopped, sent }
 }
 
-// What waited is taken: the line under the state says so, or goes, and the button would move up.
+// What waited is taken while the stop is pressed.
 for (const [what, held, by] of [
   ['is being taken', true, 'mouse'],
   ['is gone', false, 'mouse'],
@@ -113,7 +113,7 @@ for (const [what, held, by] of [
     let waiting = 1
     const { line, stop, shown, again, stopped } = await teamleadLine(page, d, () => ({ waits: { held: waiting === 0 && held ? { message: 'm', since: new Date().toISOString() } : null, waiting } }))
     await shown()
-    await expect(line.locator('[data-waiting]')).toBeVisible()
+    await expect(line.locator('[data-act="waiting"]')).toBeVisible()
     if (by === 'mouse') {
       await aim(page, stop)
       await page.mouse.down()
@@ -126,7 +126,7 @@ for (const [what, held, by] of [
     const sent = stopped()
     await (by === 'mouse' ? page.mouse.up() : page.keyboard.up('Space'))
     expect(await sent).toMatchObject({ turn: 7 })
-    await expect(line.locator('[data-waiting]')).toHaveCount(0)
+    await expect(line.locator('[data-act="waiting"]')).toHaveCount(0)
     await page.unrouteAll({ behavior: 'ignoreErrors' })
   })
 
@@ -152,20 +152,19 @@ for (const [what, by, begin, meanwhile] of [
     await meanwhile(page)
     turn = 8
     await again()
-    // once: what the line says while the button is held.
-    const held = await line.locator('[data-says]').innerText()
+    // The line is not held: it says what is so while the button is down.
+    await expect(line.locator('[data-says]')).toContainText('turn 8')
     const sent = stopped()
     await (by === 'mouse' ? page.mouse.up() : page.keyboard.up('Space'))
     expect(await sent).toEqual({ generation: 2, turn: 7 })
-    expect(held).toContain('turn 7')
-    await expect(line.locator('[data-says]')).toContainText('turn 8')
     await page.unrouteAll({ behavior: 'ignoreErrors' })
   })
 
-// Space is held on "close" when the mouse presses "stop": the page's two presses overlap. How
-// often the browser then activates "stop" is its own affair; each time it names the turn shown.
+// Space is held on "close" when the mouse presses "stop": the page's two presses overlap. Tab
+// takes the focus from the button in a browser that gave it the focus, and that ends the press;
+// where the press goes on, it names the turn that was pressed.
 for (const tabs of [0, 2, 3])
-  test(`the line stays while either of two presses is down, and names the turn it shows, after ${tabs} Tabs`, async ({ page, d }) => {
+  test(`of two presses that overlap, the mouse's names the turn it was pressed on, after ${tabs} Tabs`, async ({ page, d }) => {
     let turn = 7
     const { line, stop, shown, again, sent } = await teamleadLine(page, d, () => ({ generation: turn - 5, turn }))
     await shown()
@@ -179,27 +178,16 @@ for (const tabs of [0, 2, 3])
     await page.keyboard.up('Space')
     turn = 9
     await again()
-    await expect(line.locator('[data-says]')).toContainText('turn 7')
-    // Tabbing may put the next line's facts over stop. Observe the browser's hit
-    // at release itself, so a tooltip opening or closing cannot race the check.
-    const hit = await stop.evaluateHandle(button => {
-      const result = { reached: undefined as boolean | undefined, over: false }
-      window.addEventListener('pointerup', e => {
-        const r = button.getBoundingClientRect()
-        result.over = e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom
-        result.reached = e.composedPath().includes(button)
-      }, { capture: true, once: true })
-      return result
-    })
-    await page.mouse.up()
     await expect(line.locator('[data-says]')).toContainText('turn 9')
-    // once: what the page recorded at the release.
-    const { reached, over } = await hit.evaluate(result => result)
-    expect(over, 'the button is still under the pointer, covered or not').toBe(true)
-    expect(reached).toBeDefined()
-    if (reached) await expect.poll(() => sent.length).toBeGreaterThan(0)
-    else expect(sent).toEqual([])
-    for (const request of sent) expect(request).toEqual({ generation: 2, turn: 7 })
+    await page.mouse.up()
+    // A later change is drawn: whatever the release did is done.
+    turn = 10
+    await again()
+    await expect(line.locator('[data-says]')).toContainText('turn 10')
+    if (tabs === 0) await expect.poll(() => sent).toEqual([{ generation: 2, turn: 7 }])
+    // once: read after the page drew a later change.
+    expect(sent.filter(x => (x as { turn: number }).turn !== 7)).toEqual([])
+    await expect(page.getByRole('dialog')).toHaveCount(0)
     await page.unrouteAll({ behavior: 'ignoreErrors' })
   })
 
@@ -240,9 +228,9 @@ test('Enter after a press a context menu took stops the turn the line says', asy
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
-test('"may be stuck" is not said under the button while it is pressed: the stop is sent', async ({ page, d }) => {
+test('"may be stuck" appears while stop is pressed, and moves nothing: the stop is sent', async ({ page, d }) => {
   const start = Date.now()
-  const { line, other, stop, shown, again, stopped } = await teamleadLine(page, d, () => ({ waits: { held: { message: 'm', since: new Date(start - 29_000).toISOString() }, waiting: 0 } }))
+  const { line, stop, shown, again, stopped } = await teamleadLine(page, d, () => ({ waits: { held: { message: 'm', since: new Date(start - 29_000).toISOString() }, waiting: 0 } }))
   await page.clock.setFixedTime(start)
   await shown()
   await expect(line.locator('[data-stuck]')).toHaveCount(0)
@@ -250,30 +238,10 @@ test('"may be stuck" is not said under the button while it is pressed: the stop 
   await page.mouse.down()
   await page.clock.setFixedTime(start + 1500)
   await again()
-  await expect(other.locator('[data-stuck]')).toBeVisible()
-  await expect(line.locator('[data-stuck]')).toHaveCount(0)
+  await expect(line.locator('[data-stuck]')).toBeVisible()
   const sent = stopped()
   await page.mouse.up()
   expect(await sent).toMatchObject({ turn: 7 })
-  await expect(line.locator('[data-stuck]')).toBeVisible()
-  await page.unrouteAll({ behavior: 'ignoreErrors' })
-})
-
-test('the message pressed is the message opened, though another is held by the release', async ({ page, d }) => {
-  let message = 'm7'
-  const { line, shown, again } = await teamleadLine(page, d, () => ({ waits: { held: { message, since: new Date().toISOString() }, waiting: 0 } }))
-  await shown()
-  const link = line.locator('[data-message-link]')
-  await aim(page, link)
-  await page.mouse.down()
-  message = 'm8'
-  await again()
-  await page.mouse.up()
-  let opened = ''
-  await expect.poll(() => (opened = new URL(page.url()).hash)).not.toBe('')
-  // once: the first message opened, which passed above.
-  expect(opened).toBe('#m-m7')
-  await expect(link).toHaveAttribute('data-message-link', 'm8')
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
@@ -291,7 +259,7 @@ test('stop names its hint while something waits, and none otherwise', async ({ p
   await line.locator('[data-pick]').focus()
   waiting = 1
   await again()
-  await expect(line.locator('[data-waiting]')).toBeVisible()
+  await expect(line.locator('[data-act="waiting"]')).toBeVisible()
   await stop.focus()
   let named = ''
   await expect.poll(async () => (named = await hint())).not.toBe('none')

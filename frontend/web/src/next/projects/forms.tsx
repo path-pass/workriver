@@ -25,6 +25,7 @@ export function ActDialog({
   onSubmit,
   children,
   disabled = false,
+  invalid = null,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -35,12 +36,14 @@ export function ActDialog({
   onSubmit: () => Promise<unknown>
   children?: ReactNode
   disabled?: boolean
+  /** Why what it asks about cannot be done any more, as last read: said in place, and nothing is sent. */
+  invalid?: string | null
 }) {
   const { t } = useProjectsText()
   const act = useAct()
   const send = async (e: FormEvent) => {
     e.preventDefault()
-    if (disabled) return
+    if (disabled || invalid !== null) return
     if (await act.run(onSubmit)) onOpenChange(false)
   }
   return (
@@ -58,12 +61,18 @@ export function ActDialog({
             {ask && <DialogDescription className="wrap-anywhere">{visible(ask)}</DialogDescription>}
           </DialogHeader>
           {children}
+          {/* Once sent, its answer says how it ended. */}
+          {invalid !== null && !act.busy && (
+            <p role="alert" className="text-sm" data-invalid="">
+              {invalid}
+            </p>
+          )}
           {act.error !== null && <RefusalLine error={act.error} />}
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
               {t('form.cancel')}
             </Button>
-            <Button type="submit" variant={danger ? 'destructive' : 'default'} disabled={act.busy || disabled}>
+            <Button type="submit" variant={danger ? 'destructive' : 'default'} disabled={act.busy || disabled || invalid !== null}>
               {submit}
             </Button>
           </DialogFooter>

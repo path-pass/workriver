@@ -11,7 +11,7 @@ export class OneAtATime {
   error: unknown = null
 
   /** `changed` is told when `busy` or `error` changes. */
-  constructor(private readonly changed: () => void) {}
+  constructor(protected readonly changed: () => void) {}
 
   /**
    * Runs `f` unless a run is on its way (then nothing is sent: null). The answer, or null when

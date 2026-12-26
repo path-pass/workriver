@@ -88,7 +88,9 @@ fixedTest('read_the_right_machine shows the two services and a cut on the open c
   const card = page.locator(`[data-machine-card="${id}"]`)
   await expect(card.locator('[data-load]')).toContainText('The machine is cut off.')
   await expect(card.locator('[data-machine-processes]')).toContainText('The machine is cut off.')
-  await expect(card.locator('[data-files]')).toHaveCount(0)
+  // What was read before stays, in its place, and cannot be acted on.
+  await expect(card.locator('[data-act="readAgain"]')).toBeVisible()
+  for (const box of await card.locator('[data-machine-processes] input').all()) await expect(box).toBeDisabled()
 })
 
 const processTest = test.extend({ seeded: processSeed })
@@ -121,7 +123,7 @@ processTest("this machine's card opens first: its harnesses, an expired sign-in,
   // The fixture waits for the local service to bind before returning.
   expect(here.connected).toBe(true)
   expect(here.version).toBeTruthy()
-  await expect(card.getByText(`Machine service ${here.version} · connected`, { exact: true })).toBeVisible()
+  await expect(card.locator('[data-machine-head] p').first()).toHaveText(`Machine service ${here.version} · connected`)
 })
 
 // Count at fetch time in the document. Only the load interval is under test control.
@@ -329,12 +331,11 @@ test.describe('W33', () => {
     await check(() => confirm.click(), 'added')
     await expect(dialog).toHaveCount(0)
     await expect(card.locator('[data-harness="claude"]')).toContainText('2.1.341')
-    await expect(card.locator('[data-harness="codex"] [title]')).toHaveAttribute('title', other)
+    await expect(card.locator('[data-harness="codex"] [data-path]')).toHaveAttribute('data-path', other)
   })
 })
 
 fixedTest('the open settings menu follows its machine card', async ({ page, d }) => {
-  // Leave room below the second card for the menu even after both reads above it arrive.
   await page.setViewportSize({ width: 1680, height: 1800 })
   const m = await machines(d)
   const holdRead = async (part: string) => {
@@ -364,21 +365,16 @@ fixedTest('the open settings menu follows its machine card', async ({ page, d })
   })
   const start = await position()
   const follows = () => expect.poll(async () => (await position()).gap).toEqual(start.gap)
-  // The place that passed is the one the next step is held against.
-  const below = async (from: typeof start) => {
-    let at = from
-    await expect.poll(async () => (at = await position()).y).toBeGreaterThan(from.y)
-    return at
-  }
+  // What is read of the open card above moves neither the next card nor its menu (page.md 6.2).
+  const still = () => expect.poll(position).toEqual(start)
   load()
   await expect(page.locator('[data-load-chart]')).toBeVisible()
-  const loaded = await below(start)
-  await follows()
+  await still()
   processes()
   await expect(page.locator('[data-files] h3')).toContainText('in all')
-  const both = await below(loaded)
-  await follows()
+  await still()
+  // The user's own act moves the card, and the menu with it.
   await page.setViewportSize({ width: 1280, height: 1800 })
-  await expect.poll(async () => (await position()).x).toBeLessThan(both.x)
+  await expect.poll(async () => (await position()).x).toBeLessThan(start.x)
   await follows()
 })

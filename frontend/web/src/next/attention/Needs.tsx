@@ -4,8 +4,8 @@
 // A row's action is the card's own (one component, one write: W26, W24); a click on its head
 // opens it where it is. A request has no action here: it is answered on its card, where it is
 // shown whole (page.md 17 P4). A plain list: bounded by what waits, it holds no place. While
-// open it changes only by the reader's act (useKept): what arrives waits behind "N new".
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+// open it changes only by the reader's act (lib/kept.ts): what arrives waits behind "N new".
+import { useState, type ReactNode } from 'react'
 import { visible } from '@/content/visible'
 import * as calls from '../api/calls'
 import { markRead } from '../api/conversation'
@@ -16,6 +16,7 @@ import { useLive } from '../api/useLive'
 import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
 import { TONE } from '../app/roles'
 import { go } from '../app/route'
+import { useKept } from '../lib/kept'
 import { NO_VERDICT, Verdicts } from '../chat/cards/Gate'
 import { useWritten } from '../chat/cards/written'
 import { useChatText } from '../chat/text'
@@ -42,7 +43,7 @@ function Opened({ n, again }: { n: AllNeeds; again: () => void }) {
   const signIns = useKept(n.sign_in, s => `${s.machine}:${s.harness}`)
   // A machine cut off again is a row of its own beside the settled one.
   const cutOff = useKept(n.cut_off, c => `${c.machine}@${c.since_ms}`)
-  const held = gates.held + approvals.held + messages.held + cutOff.held + signIns.held
+  const held = [gates, approvals, messages, cutOff, signIns].reduce((n, g) => n + g.came.length, 0)
   const waiting = (g: { shown: { settled: boolean }[] }) => g.shown.filter(s => !s.settled).length
   if (gates.shown.length + approvals.shown.length + messages.shown.length + cutOff.shown.length + signIns.shown.length + held === 0) return <p className="px-4 py-6 text-sm text-ink-2">{t('nothing')}</p>
   return (
@@ -129,32 +130,6 @@ function Since({ at }: { at: number }) {
   const { t } = useAttentionText()
   const { when } = useChatText()
   return <span>· {t('since', { when: when(at) })}</span>
-}
-
-/**
- * A group's rows as the list was opened: while it is open it changes only by the reader's act,
- * so no row's action comes under the pointer by itself (page.md 7.2). The rows of the read that
- * were there when it was opened, in the read's order, and in their places the rows drawn that
- * left since, each where it was last drawn, settled (`here`: answered by the reader here,
- * otherwise settled elsewhere); a row that came since is held, counted (`held`). Both until the
- * list is opened again (its "N new", or reopening it).
- */
-function useKept<T>(rows: T[], key: (r: T) => string) {
-  const [opened] = useState(() => new Set(rows.map(key)))
-  const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set())
-  // The rows last drawn, in their order.
-  const last = useRef<[string, T][]>([])
-  const present = new Set(rows.map(key))
-  const admitted = rows.filter(row => opened.has(key(row)))
-  const shown = admitted.map(row => ({ row, settled: false, here: false }))
-  last.current.forEach(([k, row], at) => {
-    if (!present.has(k)) shown.splice(Math.min(at, shown.length), 0, { row, settled: true, here: answered.has(k) })
-  })
-  const drawn = shown.map(s => [key(s.row), s.row] as [string, T])
-  useLayoutEffect(() => {
-    last.current = drawn
-  })
-  return { shown, held: rows.length - admitted.length, settle: (row: T) => setAnswered(m => new Set(m).add(key(row))) }
 }
 
 function GateRow({ g, settled, here: mine, answered }: { g: Answer['gates'][number]; settled: boolean; here: boolean; answered: () => void }) {
