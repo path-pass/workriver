@@ -622,7 +622,7 @@ the present page's panel: the same order, words and marks, on what the new recor
   one the teamlead decided has the same under "Decided by the teamlead. You can decide
   differently:", and one the user changed says what it was. What became of it: **open**, the
   teamlead's mark and "The teamlead decides", or in violet "Waiting for you" when the intent's
-  findings are the user's (its edit dialog says whose) and "No teamlead running: yours to decide";
+  findings are the user's (no control sets that yet, task-panel.md 2.11) and "No teamlead running: yours to decide";
   **accepted**, the agent icon, "Accepted by the teamlead" ("by you", with no icon, of the
   user's), and once it caused any,
   "Leads to" with **every** task it caused, each by its name and state, a link; **revised**, the

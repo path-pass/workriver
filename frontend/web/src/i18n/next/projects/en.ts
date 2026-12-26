@@ -78,8 +78,6 @@ const en = {
     title: 'Title',
     goal: 'Goal',
     brief: 'Delegation note',
-    decider: 'Who decides its findings',
-    deciders: { teamlead: 'The teamlead', user: 'You' },
     note: 'Note (optional)',
     name: 'Name',
     harness: 'Harness',

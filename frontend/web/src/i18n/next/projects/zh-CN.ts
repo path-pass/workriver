@@ -77,8 +77,6 @@ const zhCN: OneForm<typeof en> = {
     title: '标题',
     goal: '目标',
     brief: '委派说明',
-    decider: '发现由谁决定',
-    deciders: { teamlead: 'teamlead', user: '你' },
     note: '备注（可选）',
     name: '名称',
     harness: 'Harness',

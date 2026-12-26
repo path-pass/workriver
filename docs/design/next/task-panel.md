@@ -420,8 +420,9 @@ the rules say "accepted" (T5's cause, a merge request's unhandled ones). A teaml
 its reason, as the manager's does now.
 
 **As built (step 9)**: the user decides and changes a decision; whose they are to decide; a task of several
-findings. **Not yet, a step of its own**: findings put off, with `scheduled`, `done` and `dropped`, and the row in
-"needs you" for a review whose findings wait for the user. Until then **the page offers the user no "Defer"**:
+findings. **Not yet, a step of its own**: findings put off, with `scheduled`, `done` and `dropped`; the row in
+"needs you" for a review whose findings wait for the user; and, with that row, the control in the edit dialog that
+makes an intent's findings the user's: the service has the rule, but nothing would call the user to them. Until then **the page offers the user no "Defer"**:
 what the user put off would be listed nowhere. The teamlead defers as before, and the user may change that.
 
 **The user decides too. PRESENT.** T11 today has the teamlead alone; the user's row beside it:
