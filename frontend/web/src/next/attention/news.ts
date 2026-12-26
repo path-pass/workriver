@@ -46,6 +46,8 @@ export function newsOf(n: AllNeeds, t: T): News[] {
         return { key: r.key, once: `${r.key}@${r.gate.since}`, title: t('notify.gate'), body: `${r.gate.name} ${visible(r.gate.title)}`, open }
       case 'lead':
         return { key: r.key, once: `${r.key}@${r.since}`, title: t('notify.lead'), body: `i${r.lead.no} ${visible(r.lead.title)}`, open }
+      case 'findings':
+        return { key: r.key, once: `${r.key}@${r.since}`, title: t('notify.findings'), body: `${r.findings.name} ${visible(r.findings.title)}`, open }
       case 'message':
         return { key: r.key, once: r.key, title: t('notify.message'), body: visible(r.message.text.split('\n')[0]!), open: () => goTo(r.message) }
       case 'cut_off':

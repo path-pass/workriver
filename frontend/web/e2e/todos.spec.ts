@@ -127,3 +127,53 @@ test("W18a: the manager's start does not move the page", async ({ page, d }) => 
   expect(page.url()).toBe(at)
   await expect(page.locator(`[data-level="two"] [data-intent]`).filter({ hasText: first.title })).toBeVisible()
 })
+
+interface PutOff { intent: string; takes: boolean; finding: { id: string; task: string; state: string } }
+const putOff = async (d: Daemon, p: string): Promise<PutOff[]> => {
+  const { items, intents } = await d.api.get<{ items: Omit<PutOff, 'takes'>[]; intents: { id: string; takes: boolean }[] }>(`/api/projects/${p}/put-off`)
+  return items.map(i => ({ ...i, takes: intents.find(x => x.id === i.intent)!.takes }))
+}
+
+/** Two of the sample's findings put off in one intent under way, in the to-dos' last group. */
+async function twoPutOff(page: Page, d: Daemon) {
+  const p = await todos(page, d)
+  const off = (await putOff(d, p)).filter(i => i.takes && i.finding.state === 'deferred')
+  const two = off.filter(i => i.intent === off[0]!.intent).slice(0, 2)
+  expect(two, 'the sample has two put off in one intent').toHaveLength(2)
+  const row = (k: number) => page.locator(`[data-put-off] [data-finding="${two[k]!.finding.id}"]`)
+  const state = async (k: number) => (await putOff(d, p)).find(i => i.finding.id === two[k]!.finding.id)?.finding.state
+  return { p, two, row, state, acts: page.locator('[data-put-off-acts]') }
+}
+
+for (const width of [420, 1440])
+  test(`at ${width} px W37: findings put off are done together, one of them is dropped then, with a reason`, async ({ page, d }) => {
+    const { row, state, acts } = await twoPutOff(page, d)
+    await page.setViewportSize({ width, height: 800 })
+    if (width < 960) await page.locator('[data-width="narrow"] > nav button').nth(1).click()
+    await row(0).getByRole('checkbox').check()
+    // The acts are in sight from the first pick, wherever the list stands.
+    await expect(acts.getByRole('button', { name: 'Do together' })).toBeInViewport()
+    await row(1).getByRole('checkbox').check()
+    await expect(acts).toContainText('2 selected')
+    await acts.getByRole('button', { name: 'Do together' }).click()
+    await expect(row(0)).toContainText('scheduled')
+    await expect(row(1)).toContainText('scheduled')
+    await expect.poll(() => state(0)).toBe('scheduled')
+    await row(1).getByRole('checkbox').check()
+    await expect(acts.getByRole('button', { name: 'Do together' })).toBeDisabled()
+    await acts.getByRole('button', { name: 'Drop', exact: true }).click()
+    await acts.getByRole('textbox').fill('the screen is gone')
+    await acts.getByRole('button', { name: 'Drop 1' }).click()
+    await expect(row(1)).toHaveCount(0)
+    await expect(row(0)).toBeVisible()
+    await expect.poll(() => state(1)).toBeUndefined()
+  })
+
+test("a finding put off leads to its review, unfolded there; its text ticks nothing", async ({ page, d }) => {
+  const { two, row } = await twoPutOff(page, d)
+  await row(0).getByRole('button').first().click()
+  const f = two[0]!.finding
+  await expect(page.locator(`[data-task-panel="${f.task}"] [data-finding="${f.id}"]`).getByText('If left alone')).toBeVisible()
+  await page.goBack()
+  await expect(row(0).getByRole('checkbox')).not.toBeChecked()
+})

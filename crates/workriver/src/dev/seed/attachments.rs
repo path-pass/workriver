@@ -24,7 +24,8 @@ use super::{BEGIN, Calling, Gen, m, words};
 use crate::agents;
 use crate::files::{self, Owner, Posted};
 use crate::inputs::{self, Post};
-use crate::work;
+use crate::ids::{FindingId, IntentId};
+use crate::work::{self, FindingState};
 
 /// The largest file, in bytes.
 const MOST: f64 = 50.0 * 1024.0;
@@ -113,6 +114,19 @@ impl Gen {
                 m("an addition", mx.work().add_note_with(&tl, &on, &words::sentence(&mut r, 14), &sent))?;
             }
             Ok(())
+        })
+    }
+
+    /// The user has the first two findings put off in `intent` done together, now; the first of
+    /// them is what the next task answers. None while there are fewer.
+    pub(super) fn pick(&self, x: usize, intent: &IntentId) -> anyhow::Result<Option<Vec<FindingId>>> {
+        seeded::kind("put off", || {
+            seeded::set(self.now);
+            let mx = &self.machines[x];
+            let off = mx.b.read(|v| m("findings", work::findings_in(mx.b, v, std::slice::from_ref(intent), &[FindingState::Deferred])))?;
+            let [one, two, ..] = &off[..] else { return Ok(None) };
+            m("done together", mx.work().together(&self.user, &[one.id.clone(), two.id.clone()]))?;
+            Ok(Some(vec![one.id.clone()]))
         })
     }
 

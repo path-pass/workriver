@@ -337,6 +337,7 @@ test(`at its least height and 440 px wide a panel with a long title, many depend
   expect(inside.body, 'the texts keep their room').toBeGreaterThanOrEqual(90)
   expect(inside.clipped, 'the facts are cut').toBe(true)
   expect(inside.facts, 'and can be scrolled to').toBeGreaterThan(15)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 /** A delivered review of the busiest intent with a finding decided with a note, and that finding. */
@@ -463,6 +464,7 @@ test(`at ${width} px the tasks a finding leads to come without moving the next f
   await settled(page)
   // once: one layout, already still.
   expect(await y()).toBe(before)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 test('a finding named already is led to again: unfolded, in view, with no entry in the history', async ({ page, d }) => {
@@ -515,12 +517,13 @@ test("with the intent's tasks not read, a narrow page's review says so and reads
   await page.locator('[data-task-place] [data-failed]').getByRole('button', { name: 'try again' }).click()
   await expect(chips.first()).toContainText(`#${caused[0]!.no}`)
   await expect(page.locator('[data-task-place] [data-failed]')).toHaveCount(0)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 test('the line of the finding that caused a task opens its review with that finding unfolded', async ({ page, d }) => {
   const i = await reviewed(d)
   const t = i.tasks.find(t => (t as Task & { kind: string }).kind === 'implement')!
-  // No seeded task has a cause.
+  // Its cause is this finding, whatever the sample has.
   const { task: review } = await d.api.get<{ task: { findings: { id: string }[] } }>(`/api/tasks/${i.task}`)
   await page.route(`**/api/tasks/${t.id}`, r => rewrite(r, b => {
     b.task.causes = [i.f.id]
@@ -534,6 +537,7 @@ test('the line of the finding that caused a task opens its review with that find
   await expect(row.getByText(i.f.decided_note!)).toBeVisible()
   await expect(page).toHaveURL(new RegExp(`task=${i.task}&finding=${i.f.id}`))
   await expect(page.locator(`[data-task-head="${i.task}"]`)).toBeVisible()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 /** A finding of the made-up data that was added to, with its review. */
@@ -615,7 +619,7 @@ test('what comes to an unfolded finding moves neither its buttons nor its Undo',
 })
 
 // The service's own record, from the page: held, taken back, sent; then over the teamlead's.
-test('the user decides an open finding with a note, and changes a decision of the teamlead', async ({ page, d }) => {
+test('the user decides an open finding with a note, puts one off, and changes a decision of the teamlead', async ({ page, d }) => {
   type F = { id: string; name: string; state: string; decided_by: string | null; decided_before: string | null; decided_note: string | null }
   const { project, intent } = await idleTeamlead(d)
   await workersStopped(d, { project, id: intent })
@@ -626,10 +630,10 @@ test('the user decides an open finding with a note, and changes a decision of th
   const task = (await made())!.id
   await lead(`/api/tasks/${task}/start`, {})
   await expect.poll(async () => (await made())!.state).toBe('doing')
-  await lead(`/api/tasks/${task}/deliver`, { note: 'tried', findings: ['it is slow', 'it breaks'].map(text => ({ level: 'p2', text, impact: 'a wait', places: ['a.rs'] })) })
+  await lead(`/api/tasks/${task}/deliver`, { note: 'tried', findings: ['it is slow', 'it breaks', 'it flickers'].map(text => ({ level: 'p2', text, impact: 'a wait', places: ['a.rs'] })) })
   await expect.poll(async () => (await made())!.state).toBe('delivered')
   const read = async () => (await d.api.get<{ task: { findings: F[] } }>(`/api/tasks/${task}`)).task.findings
-  const [mine, theirs] = (await read()).map(f => f.id) as [string, string]
+  const [mine, theirs, later] = (await read()).map(f => f.id) as [string, string, string]
   await lead(`/api/findings/${theirs}/decide`, { decision: 'accepted', note: 'real' })
   const now = async (id: string) => { const f = (await read()).find(f => f.id === id)!; return [f.state, f.decided_by === 'user', f.decided_before, f.decided_note] }
   await expect.poll(() => now(theirs)).toEqual(['accepted', false, null, 'real'])
@@ -638,7 +642,7 @@ test('the user decides an open finding with a note, and changes a decision of th
   await openFlow(page, d, project, intent, `&task=${task}&finding=${mine}`)
   const row = (id: string) => panel(page, task).locator(`[data-finding="${id}"]`)
   await expect(row(mine).getByRole('button', { name: 'Revise' })).toBeDisabled()
-  await expect(row(mine).locator('[data-decide]').getByRole('button')).toHaveText(['Accept', 'Revise', 'Reject'])
+  await expect(row(mine).locator('[data-decide]').getByRole('button')).toHaveText(['Accept', 'Revise', 'Reject', 'Defer'])
   await row(mine).getByRole('textbox').fill('use a set')
   await row(mine).getByRole('button', { name: 'Revise' }).click()
   await row(mine).getByRole('button', { name: 'Undo' }).click()
@@ -647,6 +651,11 @@ test('the user decides an open finding with a note, and changes a decision of th
   await expect.poll(() => now(mine), { timeout: 15_000 }).toEqual(['revised', true, null, 'use a set'])
   await expect(row(mine).locator('[data-became]')).toContainText('Revise')
   await expect(row(mine).locator('[data-decide], [data-decision]')).toHaveCount(0)
+
+  await row(later).locator('.fchev').click()
+  await row(later).getByRole('button', { name: 'Defer' }).click()
+  await expect.poll(() => now(later), { timeout: 15_000 }).toEqual(['deferred', true, null, null])
+  await expect(row(later).locator('[data-became]')).toContainText('Deferred by you')
 
   await row(theirs).locator('.fchev').click()
   await expect(row(theirs)).toContainText('You can decide differently')

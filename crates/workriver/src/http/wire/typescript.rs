@@ -19,7 +19,7 @@ fn committed() -> PathBuf {
 /// Every type of the wire, each with what it names (ts-rs follows those into the same file):
 /// what each route answers, what each route takes, and the states the page reads by name.
 fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
-    use super::super::{agents as a, answer, changes, chat, inputs as i, intents, needs, projects as p, session, team, todos};
+    use super::super::{agents as a, answer, changes, chat, inputs as i, intents, needs, projects as p, put_off, session, team, todos};
     use super::{Items, Page, agents::*, chat::*, code::*, projects::*, work::*};
     use crate::{delivery, inputs, merges, projects, views, work};
     // What the routes answer.
@@ -113,6 +113,10 @@ fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
     team::StopIn::export_all(cfg)?;
     team::CloseIn::export_all(cfg)?;
     todos::TodoIn::export_all(cfg)?;
+    put_off::PutOffs::export_all(cfg)?;
+    put_off::TogetherIn::export_all(cfg)?;
+    put_off::TogetherOut::export_all(cfg)?;
+    put_off::DropIn::export_all(cfg)?;
     todos::EditIn::export_all(cfg)?;
     todos::RankIn::export_all(cfg)?;
     // The states, each read by name.

@@ -284,6 +284,8 @@ export type DeliveryState = "waiting" | "begun" | "effect" | "not_done" | "unkno
  */
 export type Disk = { path: string, free: number, total: number, };
 
+export type DropIn = { findings: Array<string>, reason: string, };
+
 /**
  * A design or research delivered before a task (task-panel.md 2.15).
  */
@@ -418,7 +420,24 @@ export type FindingLevel = "p1" | "p2" | "p3";
  */
 export type FindingNow = { finding: Finding, note_made?: NoteId, };
 
-export type FindingState = "open" | "accepted" | "rejected" | "deferred" | "revised";
+export type FindingState = "open" | "accepted" | "rejected" | "deferred" | "revised" | "scheduled" | "done" | "dropped";
+
+/**
+ * A review whose open findings are the user's to decide.
+ */
+export type FindingsNeed = { task: TaskId, name: string, title: string, blind: boolean, intent: string, project: string, 
+/**
+ * How many are open of each level, P1 first.
+ */
+open: [number, number, number], 
+/**
+ * How many of them come with a suggestion.
+ */
+suggested: number, 
+/**
+ * The first of the highest level.
+ */
+finding: FindingId, since: string, };
 
 /**
  * How an entry of the list was found (sidecar.md 6.3): one field, two forms.
@@ -774,7 +793,7 @@ export type Names = { [key in string]: Name };
  * "Needs you" (R22): the gates, the requests, the unread messages a page at a time, the
  * expired sign-ins, the machines cut off with work waiting.
  */
-export type Needs = { project_titles: { [key in string]: string }, gates: Array<GateNeed>, approvals: Array<ApprovalNeed>, stopped: Array<StoppedNeed>, leads: Array<LeadNeed>, messages: MessagePage, sign_in: Array<MachineSignIn>, cut_off: Array<MachineCutOff>, };
+export type Needs = { project_titles: { [key in string]: string }, gates: Array<GateNeed>, approvals: Array<ApprovalNeed>, stopped: Array<StoppedNeed>, leads: Array<LeadNeed>, findings: Array<FindingsNeed>, messages: MessagePage, sign_in: Array<MachineSignIn>, cut_off: Array<MachineCutOff>, };
 
 export type Note = { id: NoteId, intent: string, task: TaskId | null, by: string, text: string, 
 /**
@@ -923,6 +942,26 @@ export type ProjectNow = { project: Project, start_try?: number, };
 export type ProjectOne = { project: Project, manager: Agent, repositories?: Array<Repository>, };
 
 export type ProjectState = "open" | "archived";
+
+/**
+ * A finding put off, or picked since to be done, with the review it came from.
+ */
+export type PutOff = { finding: Finding, 
+/**
+ * The review's page name.
+ */
+name: string, intent: string, };
+
+export type PutOffOf = { id: string, no: number, title: string, 
+/**
+ * Whether it has a team to do them.
+ */
+takes: boolean, };
+
+/**
+ * The findings put off, and each intent of theirs once: a title may be long.
+ */
+export type PutOffs = { items: Array<PutOff>, intents: Array<PutOffOf>, };
 
 /**
  * A task of the request's line: its number, what it was started with and what it ran.
@@ -1328,6 +1367,14 @@ export type TodoState = "open" | "started" | "archived";
  * R21's lists: the open to-dos with the count of the archived ones, or the archived ones.
  */
 export type Todos = { items: Array<Todo>, archived?: number, };
+
+export type TogetherIn = { findings: Array<string>, };
+
+/**
+ * The findings asked for, and whether their teamlead was told now: not when all of them were
+ * scheduled already.
+ */
+export type TogetherOut = { items: Array<string>, sent: boolean, };
 
 /**
  * A new session's token.

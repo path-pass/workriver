@@ -367,7 +367,10 @@ review `task_id` then is), `agent_id`, `text`.
 opened by the service), `suggestion?` (JSON: its reviewer's `decision`, one of `accept`, `reject` and
 `defer`, and `reason`), `external?` (JSON: `system`, `key`, `url?` of an outside tracker, only kept
 and shown), `state`: `open` / `accepted` / `rejected` / `deferred` / `revised` (to be fixed in the way
-the note gives; it leads to work as an accepted one), `decided_note?` (never empty of a revised one),
+the note gives; it leads to work as an accepted one) / `scheduled` (a `deferred` one the user picked to be
+done; it leads to work) / `done` (a `scheduled` one, when a task it caused is delivered) / `dropped` (a
+`deferred` or `scheduled` one the user gave up; its note is why). A move to `scheduled` or `done` leaves
+the decision's columns as they are. `decided_note?` (never empty of a revised one),
 `decided_by?` (`user` or an agent's id), `decided_at?`, `decided_before?` (the state it had when the user
 changed a decision). What it led to, and whether it is handled, is read from `task_cause` (README section 5.6).
 

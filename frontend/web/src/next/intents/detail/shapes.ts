@@ -55,7 +55,7 @@ const findingOf = (f: Found, a: Around): Finding => ({
   id: f.id, name: f.name, severity: f.level.toUpperCase(), problem: f.text, impact: f.impact, evidence: f.places, recommendation: f.suggestion,
   // An agent wrote the link: one of the web, or none.
   external: f.external && { ...f.external, url: /^https?:\/\//i.test(f.external.url ?? '') ? f.external.url : undefined },
-  state: f.state, note: f.decided_note ?? undefined, decidedBy: f.decided_by === null ? undefined : f.decided_by === 'user' ? 'user' : 'agent', decider: !f.decided_by || f.decided_by === 'user' ? undefined : agentName(f.decided_by, a), decidedAt: f.decided_at ?? undefined, decidedBefore: f.decided_before ?? undefined, leadsTo: f.leads_to ?? [], files: f.files, notes: f.notes?.map(x => noteOf(x, a)),
+  state: f.state, note: f.decided_note ?? undefined, decidedBy: f.decided_by === null ? undefined : f.decided_by === 'user' ? 'user' : 'agent', decider: !f.decided_by || f.decided_by === 'user' ? undefined : agentName(f.decided_by, a), decidedAt: f.decided_at ?? undefined, decidedBefore: (f.decided_before ?? undefined) as Finding['decidedBefore'], leadsTo: f.leads_to ?? [], files: f.files, notes: f.notes?.map(x => noteOf(x, a)),
 })
 
 const answerOf = (a: GateAnswer): Answer => ({ id: a.id, result: a.result, note: a.text ?? undefined, at: a.at, files: a.files ?? [], refused: a.reason ?? undefined, said: a.said ?? undefined })

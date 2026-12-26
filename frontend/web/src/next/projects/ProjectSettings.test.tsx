@@ -26,7 +26,7 @@ const machines: Machine[] = [
 ]
 
 let root: ReturnType<typeof createRoot>
-afterEach(() => act(() => root.unmount()))
+afterEach(() => { act(() => root.unmount()); vi.mocked(editIntent).mockClear() })
 
 async function settings(manager: Model = { harness: 'codex', model: null }, row: Parameters<typeof ProjectSettings>[0]['manager'] = { machine: 'here', state: 'working' }) {
   const project: Project = { id: 'p', title: 'First', state: 'open', manager, lead: { harness: 'alpha', model: null } }
@@ -110,24 +110,67 @@ it.each([
   else if (!installed) expect(options[0].textContent).toContain('Add remote on server')
 })
 
-// Until a finding that waits for the user is a row of "needs you", nothing would call them to it.
-it("an intent's edit dialog does not ask who decides its findings, whoever it is", async () => {
+it("an intent's edit dialog asks who decides its findings, and sends it", async () => {
   const { IntentAct } = await import('./acts')
-  for (const findings of ['teamlead', 'user'] as const) {
-    const intent = {
-      id: 'i', project: 'p', no: 1, title: 'Draft', goal: 'Goal', state: 'draft' as const, rank: 1, size: null,
-      machine: null, brief: null, lead: { harness: 'remote', model: null }, supersedes: null, split_from: null, close_note: null, findings,
-    }
-    root = createRoot(document.createElement('div'))
-    await act(async () => root.render(<IntentAct act="edit" intent={intent} machines={[]} onClose={() => {}} />))
-    const dialog = document.querySelector('[role="dialog"]')!
-    expect(dialog.querySelectorAll('input, textarea')).toHaveLength(3)
-    expect(dialog.textContent).toContain('Delegation note')
-    expect(dialog.textContent).not.toMatch(/finding|teamlead/i)
-    await act(async () => [...dialog.querySelectorAll('button')].find(b => b.textContent === 'Save')!.click())
-    expect(editIntent).toHaveBeenLastCalledWith('i', { title: 'Draft', goal: 'Goal', size: null, brief: '' })
-    act(() => root.unmount())
+  const intent = {
+    id: 'i', project: 'p', no: 1, title: 'Draft', goal: 'Goal', state: 'draft' as const, rank: 1, size: null,
+    machine: null, brief: null, lead: { harness: 'remote', model: null }, supersedes: null, split_from: null, close_note: null, findings: 'teamlead' as const,
   }
+  root = createRoot(document.createElement('div'))
+  await act(async () => root.render(<IntentAct act="edit" intent={intent} machines={[]} onClose={() => {}} />))
+  const dialog = document.querySelector('[role="dialog"]')!
+  expect(dialog.textContent).toContain('Who decides its findings')
+  const save = () => act(async () => [...dialog.querySelectorAll('button')].find(b => b.textContent === 'Save')!.click())
+  const trigger = [...dialog.querySelectorAll('[role="combobox"]')].find(c => c.textContent === 'The teamlead')!
+  act(() => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+  const you = [...document.querySelectorAll('[role="option"]')].find(o => o.textContent === 'You')!
+  act(() => { you.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  await save()
+  expect(editIntent).toHaveBeenLastCalledWith('i', { findings: 'user' })
+})
+
+it("who decides an intent's findings, changed elsewhere while its edit dialog is open, is shown and not sent back", async () => {
+  const { IntentAct } = await import('./acts')
+  const intent = {
+    id: 'i', project: 'p', no: 1, title: 'Draft', goal: 'Goal', state: 'draft' as const, rank: 1, size: null,
+    machine: null, brief: null, lead: { harness: 'remote', model: null }, supersedes: null, split_from: null, close_note: null,
+  }
+  root = createRoot(document.createElement('div'))
+  const draw = (findings: 'teamlead' | 'user') => act(async () => root.render(<IntentAct act="edit" intent={{ ...intent, findings }} machines={[]} onClose={() => {}} />))
+  await draw('teamlead')
+  const dialog = document.querySelector('[role="dialog"]')!
+  const whose = () => [...dialog.querySelectorAll('[role="combobox"]')].map(c => c.textContent)
+  expect(whose()).toContain('The teamlead')
+  await draw('user')
+  expect(whose()).toContain('You')
+  await act(async () => [...dialog.querySelectorAll('button')].find(b => b.textContent === 'Save')!.click())
+  expect(editIntent).not.toHaveBeenCalled()
+})
+
+it("an intent's edit sends what was changed in it alone: not a goal changed elsewhere since, and no size as none", async () => {
+  const { IntentAct } = await import('./acts')
+  const intent = {
+    id: 'i', project: 'p', no: 1, title: 'Draft', goal: 'Goal', state: 'draft' as const, rank: 1, size: 'M' as const,
+    machine: null, brief: 'Brief', lead: { harness: 'remote', model: null }, supersedes: null, split_from: null, close_note: null, findings: 'teamlead' as const,
+  }
+  root = createRoot(document.createElement('div'))
+  const draw = (over: object) => act(async () => root.render(<IntentAct act="edit" intent={{ ...intent, ...over }} machines={[]} onClose={() => {}} />))
+  await draw({})
+  const dialog = document.querySelector('[role="dialog"]')!
+  const pick = async (now: string, to: string) => {
+    const trigger = [...dialog.querySelectorAll('[role="combobox"]')].find(c => c.textContent === now)!
+    act(() => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+    const o = [...document.querySelectorAll('[role="option"]')].find(o => o.textContent === to)!
+    act(() => { o.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  }
+  const save = () => act(async () => [...dialog.querySelectorAll('button')].find(b => b.textContent === 'Save')!.click())
+  await draw({ title: 'Renamed', goal: 'Another goal', size: 'S', brief: 'Another brief' })
+  await pick('The teamlead', 'You')
+  await save()
+  expect(editIntent).toHaveBeenLastCalledWith('i', { findings: 'user' })
+  await pick('S', 'none')
+  await save()
+  expect(editIntent).toHaveBeenLastCalledWith('i', { size: null, findings: 'user' })
 })
 
 it('remove_one_harness keeps the saved value visible without offering it in the picker', async () => {
@@ -136,4 +179,57 @@ it('remove_one_harness keeps the saved value visible without offering it in the 
   expect(trigger.textContent).toBe('absent')
   act(() => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
   expect([...document.querySelectorAll('[role="option"]')].map(o => o.textContent)).toEqual(['alpha', 'codex', 'remote'])
+})
+
+// What was done in the form (`pick` a decider, `type` in a field), what another tab wrote before or after it, and what is sent.
+type Did = ['pick', 'You' | 'The teamlead'] | ['type', 'Title' | 'Goal' | 'Delegation note', string] | ['live', object]
+// As `intent add` and `intent edit` keep them: word for word.
+const SPACED = { title: ' Draft', goal: '    first line\n    second line', brief: ' Brief\n' }
+it.each<[string, Did[], object | null, object?]>([
+  ['nothing', [], null],
+  ['nothing, and changed elsewhere', [['live', { title: 'Renamed', goal: 'Another goal', brief: 'Another', findings: 'user' }]], null],
+  ['a pick', [['pick', 'You']], { findings: 'user' }],
+  ['a pick taken back', [['pick', 'You'], ['pick', 'The teamlead']], null],
+  ['a pick taken back, then changed elsewhere', [['pick', 'You'], ['pick', 'The teamlead'], ['live', { findings: 'user' }]], null],
+  ['a pick that another tab made too', [['pick', 'You'], ['live', { findings: 'user' }]], null],
+  ['a pick after a change elsewhere', [['live', { findings: 'user' }], ['pick', 'The teamlead']], { findings: 'teamlead' }],
+  ['spaces at the ends', [['type', 'Title', 'Draft '], ['type', 'Goal', ' Goal\n']], null],
+  ['a title taken back, then changed elsewhere', [['type', 'Title', 'Draft 2'], ['type', 'Title', 'Draft'], ['live', { title: 'Renamed' }]], null],
+  ['a title', [['type', 'Title', ' Draft 2 '], ['live', { goal: 'Another goal' }]], { title: 'Draft 2' }],
+  ['a note emptied', [['type', 'Delegation note', '']], { brief: '' }],
+  ['nothing, of texts with spaces at their ends', [], null, SPACED],
+  ['a pick, of texts with spaces at their ends', [['pick', 'You']], { findings: 'user' }, SPACED],
+  ['a title, of texts with spaces at their ends', [['type', 'Title', 'Draft 2']], { title: 'Draft 2' }, SPACED],
+])("an intent's edit sends a field only when it was changed here and what it would send is not what the intent has now: %s", async (_, did, sent, had = {}) => {
+  const { IntentAct } = await import('./acts')
+  let intent = {
+    id: 'i', project: 'p', no: 1, title: 'Draft', goal: 'Goal', state: 'draft' as const, rank: 1, size: 'M' as const,
+    machine: null, brief: 'Brief', lead: { harness: 'remote', model: null }, supersedes: null, split_from: null, close_note: null, findings: 'teamlead' as const,
+    ...had,
+  }
+  root = createRoot(document.createElement('div'))
+  const draw = () => act(async () => root.render(<IntentAct act="edit" intent={intent} machines={[]} onClose={() => {}} />))
+  await draw()
+  const dialog = document.querySelector('[role="dialog"]')!
+  for (const d of did) {
+    if (d[0] === 'live') {
+      intent = { ...intent, ...d[1] }
+      await draw()
+    } else if (d[0] === 'pick') {
+      const trigger = [...dialog.querySelectorAll('[role="combobox"]')].find(c => ['You', 'The teamlead'].includes(c.textContent!))!
+      act(() => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+      const o = [...document.querySelectorAll('[role="option"]')].find(o => o.textContent === d[1])!
+      act(() => { o.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+    } else {
+      const box = [...dialog.querySelectorAll('label')].find(l => l.textContent!.startsWith(d[1]))!
+      const field = (box.querySelector('input, textarea') ?? document.getElementById(box.htmlFor)) as HTMLInputElement
+      act(() => {
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, d[2])
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    }
+  }
+  await act(async () => [...dialog.querySelectorAll('button')].find(b => b.textContent === 'Save')!.click())
+  if (sent) expect(editIntent).toHaveBeenCalledExactlyOnceWith('i', sent)
+  else expect(editIntent).not.toHaveBeenCalled()
 })
