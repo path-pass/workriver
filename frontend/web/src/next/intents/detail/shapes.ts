@@ -1,9 +1,9 @@
 // The panel's task from the task as the service answers it (`GET /api/tasks/{id}`) and from the
 // intent's rows: one place, pure.
-import type { Agent, Finding as Found, GateAnswer, Line, Names, TaskDetail, TaskRow } from '../../api/wire'
+import type { Agent, Finding as Found, GateAnswer, Line, Names, Note as Added, TaskDetail, TaskRow } from '../../api/wire'
 import { taskName } from '../graph'
 import { lineName } from '../LineKey'
-import type { Answer, Finding, Task, TaskState, Trace, Unit } from './types'
+import type { Answer, Finding, Note, Task, TaskState, Trace, Unit } from './types'
 
 const STATE: Record<TaskDetail['state'], TaskState> = { todo: 'todo', doing: 'running', waiting: 'waiting', delivered: 'done', answered: 'done', dropped: 'dropped' }
 
@@ -47,7 +47,14 @@ const ofRow = (t: TaskRow, a: Around): Task => ({
   output: { evidence: [] },
 })
 
-const findingOf = (f: Found): Finding => ({ id: f.id, name: f.name, severity: f.level.toUpperCase(), problem: f.text, state: f.state, note: f.decided_note ?? undefined, leadsTo: f.leads_to ?? [], files: f.files })
+const noteOf = (x: Added, a: Around): Note => ({ id: x.id, by: agentName(x.by, a), at: x.at, text: x.text, files: x.files })
+
+const findingOf = (f: Found, a: Around): Finding => ({
+  id: f.id, name: f.name, severity: f.level.toUpperCase(), problem: f.text, impact: f.impact, evidence: f.places, recommendation: f.suggestion,
+  // An agent wrote the link: one of the web, or none.
+  external: f.external && { ...f.external, url: /^https?:\/\//i.test(f.external.url ?? '') ? f.external.url : undefined },
+  state: f.state, note: f.decided_note ?? undefined, leadsTo: f.leads_to ?? [], files: f.files, notes: f.notes?.map(x => noteOf(x, a)),
+})
 
 const answerOf = (a: GateAnswer): Answer => ({ id: a.id, result: a.result, note: a.text ?? undefined, at: a.at, files: a.files ?? [], refused: a.reason ?? undefined, said: a.said ?? undefined })
 
@@ -63,14 +70,14 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
     input: {
       text: t.text,
       causes: c ? [{ review: c.task, findings: [c.id] }] : [],
-      notes: t.notes.map(x => ({ id: x.id, by: agentName(x.by, a), at: x.at, text: x.text })),
+      notes: t.notes.map(x => noteOf(x, a)),
       of: t.reviews ?? undefined,
       sha: t.reviewed_sha ?? undefined,
       predecessorDropped: t.predecessor_dropped || undefined,
       asks: t.asks?.map(e => ({ task: e.task, title: e.title, note: e.note, whole: e.note_long ? e.delivery : undefined })),
     },
     output: {
-      findings: t.findings.map(findingOf),
+      findings: t.findings.map(f => findingOf(f, a)),
       answers: t.answers?.map(answerOf),
       note: t.delivery_note ?? undefined,
       files: t.delivery_files,
@@ -83,7 +90,7 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
     let review = others.find(x => x.id === c.task)
     // Before the intent's tasks are read, the review is known by its id alone.
     if (!review) others.push((review = { ...n, id: c.task, kind: 'review', its: { kind: 'review' }, title: '', input: { text: '', causes: [], notes: [] } }))
-    review.output = { evidence: [], findings: [findingOf(c)] }
+    review.output = { evidence: [], findings: [findingOf(c, a)] }
   }
   const lead = [...(a.agents?.values() ?? [])].find(x => x.role === 'teamlead' && x.intent === t.intent && x.state !== 'closed')
   return { unit: { id: t.intent, project: a.project, tasks: [n, ...others], lead: lead?.name, read: a.rows !== undefined }, n }

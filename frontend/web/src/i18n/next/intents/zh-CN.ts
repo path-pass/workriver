@@ -38,6 +38,11 @@ const zh: OneForm<typeof en> = {
     accepted: 'teamlead 已接受',
     rejected: 'teamlead 已驳回',
     deferred: 'teamlead 已延后',
+    revised: '修改',
+    notes_other: '{{count, number}} 条补充',
+    noted: '{{by}} 补充',
+    suggests: '建议{{decision}}',
+    decision: { accept: '接受', reject: '驳回', defer: '延后' },
   },
   decide: { noteShort: '备注' },
   io: {
@@ -50,6 +55,9 @@ const zh: OneForm<typeof en> = {
     field: '{{name}}：',
     noFindingsYet: '还没有。',
     noFindings: '没有发现问题。',
+    impact: '不处理的后果',
+    evidence: '出处',
+    sep: '、',
   },
   gate: {
     asks: '所问的内容',

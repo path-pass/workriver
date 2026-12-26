@@ -536,6 +536,35 @@ test('the line of the finding that caused a task opens its review with that find
   await expect(page.locator(`[data-task-head="${i.task}"]`)).toBeVisible()
 })
 
+/** A finding of the made-up data that was added to, with its review. */
+async function addedTo(d: Daemon) {
+  const p = await project(d, 'harbor')
+  for (const i of p.intents.filter(i => i.state === 'delegated')) {
+    for (const t of (await d.api.get<{ items: Task[] }>(`/api/intents/${i.id}/tasks`)).items.filter(t => t.state === 'delivered')) {
+      const { task } = await d.api.get<{ task: { findings: { id: string; impact: string; places: string[]; notes?: { text: string; files?: { id: string }[] }[] }[] } }>(`/api/tasks/${t.id}`)
+      const f = task.findings.find(f => f.notes)
+      if (f) return { project: p.id, id: i.id, task: t.id, f, notes: f.notes! }
+    }
+  }
+  throw new Error('no finding of the made-up data was added to')
+}
+
+test('a finding says what is left, where, and what was added to it, with its picture', async ({ page, d }) => {
+  const i = await addedTo(d)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFlow(page, d, i.project, i.id, `&task=${i.task}`)
+  const row = panel(page, i.task).locator(`[data-finding="${i.f.id}"]`)
+  await expect(row.locator('[data-added]')).toContainText(String(i.notes.length))
+  await row.locator('.fchev').click()
+  await expect(row).toContainText(i.f.impact)
+  await expect(row).toContainText(i.f.places[0]!)
+  await expect(row.locator('li')).toHaveCount(i.notes.length)
+  for (const [k, n] of i.notes.entries()) await expect(row.locator('li').nth(k)).toContainText(n.text)
+  const picture = row.locator('li img')
+  await expect(picture).toHaveCount(1)
+  await expect.poll(() => picture.evaluate((x: HTMLImageElement) => x.naturalWidth)).toBeGreaterThan(0)
+})
+
 const REVIEWERS = {
   en: { 'code-review': ['Code', 'Code review'], 'security-review': ['Sec.', 'Security review'], 'architecture-review': ['Arch.', 'Architecture review'] },
   'zh-CN': { 'code-review': ['代码', '代码 review'], 'security-review': ['安全', '安全审查'], 'architecture-review': ['架构', '架构审查'] },

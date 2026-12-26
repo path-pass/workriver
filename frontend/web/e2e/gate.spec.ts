@@ -3,7 +3,7 @@
 // again; what the service holds then, and what is left of it on the right.
 import type { Page } from '@playwright/test'
 import { signIn, type Daemon } from './daemon'
-import { expect, idleTeamlead, test, workersStopped } from './fixtures'
+import { expect, idleTeamlead, rewrite, settled, test, workersStopped } from './fixtures'
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
 
@@ -167,4 +167,43 @@ test('a gate shows the design it asked about, not the one delivered while it wai
   await expect(panel.locator('[data-answer="confirmed"]')).toBeVisible({ timeout: 15_000 })
   await expect(asks).toContainText('Tokens go to the keychain.')
   await expect(panel).not.toContainText('Tokens go to a file.')
+})
+
+// Under its input (a narrow panel) and beside it: what is pressed stays where it was.
+for (const width of [420, 1440])
+test(`at ${width} px an addition with a picture to the finding that caused a gate, come while it is answered, moves no control`, async ({ page, d }) => {
+  const g = await waits(d)
+  let added = false
+  await page.route(`**/api/tasks/${g.gate}`, r => rewrite(r, b => {
+    b.task.cause = 'f1'
+    b.task.cause_finding = {
+      id: 'f1', task: 'aaaaaaaa-0000-7000-8000-0000000000aa', no: 1, name: 'P2-1', level: 'p2', text: 'it is slow', impact: 'a wait', places: ['a.rs'], state: 'accepted', decided_note: null, fix_task: null,
+      notes: added ? [{ id: 'n1', intent: g.intent, task: null, by: 'x', text: 'slower yet', at: '2026-01-01T00:00:00Z', files: [{ id: 'a1', name: 'shot.png', mime: 'image/png', size: 9 }] }] : [],
+    }
+  }))
+  await page.route('**/api/attachments/a1*', r => r.fulfill({ contentType: 'image/png', body: Buffer.from(PNG, 'base64') }))
+  await page.setViewportSize({ width, height: 900 })
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${g.project}/i/${g.intent}?task=${g.gate}`)
+  if (width < 960) await page.locator('[data-width="narrow"] > nav button').nth(1).click()
+  const panel = page.locator(`[data-task-panel="${g.gate}"]`), submit = panel.getByRole('button', { name: 'Submit' })
+  await panel.locator('[data-gate-form] textarea').fill('works')
+  await submit.scrollIntoViewIfNeeded()
+  await settled(page)
+  // once: one layout, already still.
+  const before = (await submit.boundingBox())!.y
+  added = true
+  expect((await d.api.post(`/api/intents/${g.intent}/edit`, { goal: `A goal changed at ${width}.` })).status).toBe(200)
+  const note = panel.locator('[data-cause] [data-held]')
+  await expect(note).toHaveCount(1)
+  await settled(page)
+  // once: the same layout, still.
+  expect((await submit.boundingBox())!.y).toBe(before)
+  if (width < 960) {
+    await expect(note).toBeHidden()
+    await panel.getByRole('button', { name: '1 new addition' }).click()
+  }
+  await expect(panel.locator('[data-cause]')).toContainText('slower yet')
+  await expect(panel.locator('[data-cause]').getByRole('button', { name: 'Open shot.png' })).toBeVisible()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })

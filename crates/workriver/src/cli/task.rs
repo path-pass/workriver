@@ -1,14 +1,39 @@
 //! The task and the parts its reader may see.
 use std::path::PathBuf;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
+use crate::work::{External, Suggestion};
 use super::{chat::{files, File}, client, quoted};
 use super::{client::Failure, records::*};
 
-const ATTACH_HELP: &str = "Attach a file: the user opens it on the page; an agent sees only its name, type and size, so say in words what it shows";
+pub(super) const ATTACH_HELP: &str = "Attach a file: the user opens it on the page; an agent sees only its name, type and size, so say in words what it shows";
 
-fn numbered(s: &str) -> Result<(usize,PathBuf),&'static str> {
-    s.split_once('=').and_then(|(n,path)| Some((n.parse().ok()?,PathBuf::from(path)))).ok_or("write N=PATH")
+const FINDINGS_HELP: &str = r#"A review's or tests' findings, a JSON file (-: standard input): [{"severity": "P1|P2|P3", "problem": "...", "impact": "what happens if it is left", "where": ["path/to/file:12"], "suggestion": {"decision": "accept|reject|defer", "reason": "..."}, "external": {"system": "jira", "key": "ABC-12", "url": "..."}, "attachments": ["PATH"]}]. The last three may be left out"#;
+
+/// One entry of `--findings`. What one needs is the service's rule, which names the entry.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Found {
+    severity: String,
+    #[serde(default)] problem: String,
+    #[serde(default)] impact: String,
+    #[serde(default)] r#where: Vec<String>,
+    suggestion: Option<Suggestion>,
+    external: Option<External>,
+    #[serde(default)] attachments: Vec<PathBuf>,
+}
+
+/// The findings of `raw` as the service takes them, their files after those of `attach`.
+fn found(raw: &str, attach: &mut Vec<PathBuf>) -> Result<Vec<Value>,Failure> {
+    let bad = |n: usize, why: String| (2,format!("finding {n} of the list: {why}"));
+    let list: Vec<Value> = serde_json::from_str(raw).map_err(|e| (2,format!("--findings is a JSON list: {e}")))?;
+    list.into_iter().zip(1..).map(|(one,n)| {
+        let f: Found = serde_json::from_value(one).map_err(|e| bad(n,e.to_string()))?;
+        if !matches!(f.severity.as_str(),"P1"|"P2"|"P3") { return Err(bad(n,"its severity is P1, P2 or P3".into())) }
+        let files: Vec<_> = (attach.len()..attach.len()+f.attachments.len()).collect();
+        attach.extend(f.attachments);
+        Ok(json!({"level":f.severity.to_ascii_lowercase(),"text":f.problem,"impact":f.impact,"places":f.r#where,"suggestion":f.suggestion,"external":f.external,"files":files}))
+    }).collect()
 }
 
 #[derive(clap::Subcommand)]
@@ -25,17 +50,14 @@ pub enum Command {
         task: Id,
         #[command(flatten)] body: Text,
         #[arg(long)] reviewed: Option<String>,
-        #[arg(long)] finding: Vec<String>,
-        #[arg(long)] finding_file: Vec<PathBuf>,
+        #[arg(long,value_name="PATH",help=FINDINGS_HELP)] findings: Option<PathBuf>,
         #[arg(long,value_name="PATH",help=ATTACH_HELP)] attach: Vec<PathBuf>,
-        #[arg(long,value_name="N=PATH",value_parser=numbered,help="Attach a file to finding N: 1 is the first --finding, the --finding-file ones follow")]
-        finding_attach: Vec<(usize,PathBuf)>,
     },
     #[command(group(clap::ArgGroup::new("outcome").required(true).args(["passed","failed"])))]
     Evidence { task: Id, #[arg(long)] command: String, #[arg(long)] result: String, #[arg(long)] passed: bool, #[arg(long)] failed: bool,
         #[arg(long,value_name="PATH",help=ATTACH_HELP)] attach: Vec<PathBuf> },
     #[command(group(clap::ArgGroup::new("body").required(true).args(["text","file"])))]
-    Note { task: Id, #[command(flatten)] body: Text },
+    Note { task: Id, #[command(flatten)] body: Text, #[arg(long,value_name="PATH",help=ATTACH_HELP)] attach: Vec<PathBuf> },
     #[command(group(clap::ArgGroup::new("body").required(true).args(["text","file"])))]
     Add {
         intent: Id,
@@ -117,32 +139,12 @@ impl Command {
                 post(&format!("/api/tasks/{task}/start"),json!({}))?;
                 Ok(format!("task {task} doing"))
             }
-            Self::Deliver { task, body, reviewed, finding, finding_file, mut attach, finding_attach } => {
-                body.check_stdin(&finding_file)?;
+            Self::Deliver { task, body, reviewed, findings, mut attach } => {
+                body.check_stdin(findings.as_slice())?;
                 let route = format!("/api/tasks/{task}/deliver");
-                let mut findings = Vec::new();
-                for raw in finding.into_iter().map(Ok).chain(finding_file.iter().map(|f| read_for(&route,f))) {
-                    let raw = raw?;
-                    let (level,text) = raw.trim_start().split_once(char::is_whitespace).unwrap_or_default();
-                    if !matches!(level,"P1"|"P2"|"P3") || text.trim().is_empty() {
-                        return Err((2,"a finding starts with P1, P2 or P3 and needs text".into()))
-                    }
-                    findings.push(json!({"level":level.to_ascii_lowercase(),"text":text.trim_start()}));
-                }
                 let mut request = json!({"note":body.read_to(&route)?,"reviewed_sha":reviewed});
                 if !attach.is_empty() { request["files"] = json!((0..attach.len()).collect::<Vec<_>>()); }
-                // The files after the note's, each named by its finding.
-                for (n,path) in finding_attach {
-                    let count = findings.len();
-                    let finding = n.checked_sub(1).and_then(|n| findings.get_mut(n))
-                        .ok_or_else(|| (2,format!("--finding-attach {n}: this delivery has {count} findings, numbered from 1")))?;
-                    match finding["files"].as_array_mut() {
-                        Some(files) => files.push(json!(attach.len())),
-                        None => finding["files"] = json!([attach.len()]),
-                    }
-                    attach.push(path);
-                }
-                request["findings"] = json!(findings);
+                if let Some(path) = findings { request["findings"] = json!(found(&read_findings(&path)?,&mut attach)?); }
                 let ids = post_with(&route,request,&attach)?;
                 let ids: Vec<_> = ids.as_array().ok_or_else(client::failed)?.iter().map(string).collect::<Result<_,_>>()?;
                 let mut line = format!("task {task} delivered");
@@ -153,8 +155,9 @@ impl Command {
                 let id = post_with(&format!("/api/tasks/{task}/evidence"),json!({"command":command,"result":result,"outcome":if passed {"passed"} else {"failed"}}),&attach)?;
                 Ok(format!("task {task} evidence {}",string(&id)?))
             }
-            Self::Note { task, body } => {
-                let id = post(&format!("/api/tasks/{task}/notes"),json!({"text":body.read()?}))?;
+            Self::Note { task, body, attach } => {
+                let route = format!("/api/tasks/{task}/notes");
+                let id = post_with(&route,json!({"text":body.read_to(&route)?}),&attach)?;
                 Ok(format!("task {task} note {}",string(&id)?))
             }
             Self::Add { intent, kind, reviewer, gate, title, body, line, after, blind, reviews, revises, cause } => {
@@ -177,7 +180,7 @@ struct Detail {
     cause: Option<String>, reviews: Option<String>, revises: Option<String>, reviewed_sha: Option<String>,
     delivery: Option<String>, delivery_note: Option<String>, #[serde(default)] delivery_files: Vec<File>, #[serde(default)] delivery_long: bool, result: Option<String>,
     asked: Option<Model>, ran_model: Option<String>,
-    evidence: Vec<Evidence>, findings: Vec<Finding>, notes: Vec<Note>, #[serde(default)] earlier: Vec<Earlier>, asks: Option<Vec<Earlier>>,
+    evidence: Vec<Evidence>, findings: Vec<Finding>, cause_finding: Option<Finding>, notes: Vec<Note>, #[serde(default)] earlier: Vec<Earlier>, asks: Option<Vec<Earlier>>,
 }
 #[derive(Deserialize)]
 struct Model { harness: String, model: Option<String> }
@@ -185,8 +188,9 @@ struct Model { harness: String, model: Option<String> }
 struct Evidence { id: String, by: String, command: String, result: String, outcome: Option<String>, #[serde(default)] files: Vec<File> }
 #[derive(Deserialize)]
 struct Finding {
-    id: String, level: String, state: String, text: String,
-    decided_note: Option<String>, fix_task: Option<String>, #[serde(default)] files: Vec<File>,
+    id: String, name: Option<String>, level: String, state: String, text: String,
+    #[serde(default)] impact: String, #[serde(default)] places: Vec<String>, suggestion: Option<Suggestion>, external: Option<External>,
+    decided_note: Option<String>, fix_task: Option<String>, #[serde(default)] files: Vec<File>, #[serde(default)] notes: Vec<Note>,
 }
 #[derive(Deserialize)]
 struct Earlier {
@@ -221,7 +225,41 @@ impl Earlier {
 }
 
 #[derive(Deserialize)]
-struct Note { id: String, by: String, text: String }
+struct Note { id: String, by: String, #[serde(default)] at: Option<String>, text: String, #[serde(default)] files: Vec<File> }
+
+impl Note {
+    /// Whose it is, and when when the service says.
+    fn head(&self, what: &str) -> String {
+        format!("\n{what}: {} by {}{}",self.id,self.by,self.at.as_ref().map(|t| format!(" at {t}")).unwrap_or_default())
+    }
+}
+
+impl Finding {
+    fn show(self, out: &mut String, budget: &mut Budget, head: &str) {
+        *out += &format!("\n{head}: {} {} {}",self.id,self.name.unwrap_or_else(|| self.level.to_uppercase()),self.state);
+        if let Some(t) = self.fix_task { *out += &format!(" fix task {t}"); }
+        if let Some(e) = self.external { *out += &format!(" {}",quoted(format!("{}:{}",e.system,e.key))); }
+        budget.body(out,&self.text);
+        *out += "\nIf left:";
+        budget.body(out,&self.impact);
+        *out += "\nWhere:";
+        budget.body(out,&self.places.join("\n"));
+        if let Some(s) = self.suggestion {
+            *out += &format!("\nSuggests {}:",json!(s.decision).as_str().unwrap_or_default());
+            budget.body(out,&s.reason);
+        }
+        files(out,&self.files);
+        for n in self.notes {
+            *out += &n.head("Added");
+            budget.body(out,&n.text);
+            files(out,&n.files);
+        }
+        if let Some(note) = self.decided_note {
+            *out += "\nDecision:";
+            budget.body(out,&note);
+        }
+    }
+}
 
 impl Detail {
     fn show(self, full: bool) -> String {
@@ -245,6 +283,7 @@ impl Detail {
         if let Some(s) = self.ran_model { out += &format!("\nRan model: {}",quoted(s)); }
         let mut budget = Budget::new(full);
         budget.body(&mut out,&self.text);
+        if let Some(f) = self.cause_finding { f.show(&mut out,&mut budget,"The finding that caused it"); }
         if let Some(m) = self.delivery {
             out += &format!("\nDelivery: {m}");
             if let Some(note) = self.delivery_note { preview(&mut out,&note,self.delivery_long,Some(&format!("chat show {m}"))); }
@@ -258,19 +297,11 @@ impl Detail {
             files(&mut out,&e.files);
         }
         for n in self.notes {
-            out += &format!("\nNotes: {} by {}",n.id,n.by);
+            out += &n.head("Notes");
             budget.body(&mut out,&n.text);
+            files(&mut out,&n.files);
         }
-        for f in self.findings {
-            out += &format!("\nFindings: {} {} {}",f.id,f.level.to_uppercase(),f.state);
-            if let Some(t) = f.fix_task { out += &format!(" fix task {t}"); }
-            budget.body(&mut out,&f.text);
-            files(&mut out,&f.files);
-            if let Some(note) = f.decided_note {
-                out += "\nDecision:";
-                budget.body(&mut out,&note);
-            }
-        }
+        for f in self.findings { f.show(&mut out,&mut budget,"Findings"); }
         let gate = self.asks.is_some();
         if let Some(asks) = self.asks {
             out += if asks.is_empty() { "\nThis gate asks about no delivered design." } else { "\nWhat this gate asks the user about:" };

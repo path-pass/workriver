@@ -10,7 +10,7 @@ use workriver_chat::{Channel, Chat, ChatStore, Quiet, RecordRef};
 use super::{Finding, Posts, WorkStore, team_of};
 use crate::access::chat::{self, Place, PlaceFacts, Poster, Recipient};
 use crate::access::{AgentRef, Error};
-use crate::ids::{IntentId, LineId, MessageId, TaskId, TeamId, TodoId};
+use crate::ids::{FindingId, IntentId, LineId, MessageId, TaskId, TeamId, TodoId};
 use crate::projects::ProjectsStore;
 
 /// The kind of record a card shows (page.md 8), as the chat crate stores it and the wire
@@ -30,6 +30,8 @@ pub enum RecordKind {
     /// A gate answered, to the teamlead.
     GateAnswered,
     Finding,
+    /// Something was added to a finding.
+    FindingNoted,
     /// A line closed, with its handoff.
     Line,
     /// A team finished, with its handoff.
@@ -122,6 +124,15 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Posts<B> for ChatPosts<'_, B> {
 
     fn finding(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, _: &TaskId, finding: &Finding) -> Result<MessageId, Error> {
         self.card(unit, by, Post { place: thread, agent: None, text: &finding.text, kind: RecordKind::Finding, id: finding.id.to_string() })
+    }
+
+    fn finding_noted(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, finding: &FindingId, text: &str) -> Result<MessageId, Error> {
+        self.post(unit, by, Recipient::Teamlead, Post { place: thread, agent: None, text, kind: RecordKind::FindingNoted, id: finding.to_string() })
+    }
+
+    fn cause_noted(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, finding: &FindingId, task: &TaskId, agent: &AgentRef) -> Result<MessageId, Error> {
+        let text = format!("Something was added to the finding that caused your task {task}. Your work must meet it too: run `workriver task show {task} --full`.");
+        self.post(unit, by, Recipient::Agent(agent.id.clone()), Post { place: thread, agent: Some(agent), text: &text, kind: RecordKind::FindingNoted, id: finding.to_string() })
     }
 
     fn line_closed(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, line: &LineId, handoff: &str) -> Result<MessageId, Error> {

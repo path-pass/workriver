@@ -71,7 +71,7 @@ use workriver_unit::{Backend, Fault, FaultKind};
 use crate::access::chat::{self as access_chat, Channel, Place, PlaceFacts, Recipient, Scope};
 use crate::delivery::{self, Deliveries, DeliveryStore, New, Order, Origin, Sender, Things};
 use crate::access::{self, AccessStore, Action, AgentRef, AgentRow, BlindTask, Caller, Each, End, Error, Principal, Role, Target, Who, authorize};
-use crate::ids::{AgentId, ApprovalId, Fresh, IntentId, MachineId, MessageId, ProjectId, TaskId, ThingId};
+use crate::ids::{AgentId, ApprovalId, FindingId, Fresh, IntentId, MachineId, MessageId, ProjectId, TaskId, ThingId};
 use crate::inputs::{self, InputsStore};
 use crate::projects::{self, Here, Model, Project, ProjectState, ProjectsStore};
 use crate::work::{self, AgentFacts, CloseArrived, Life, Task as WorkTask, TeamState, WorkStore};
@@ -228,8 +228,13 @@ impl<B: AgentsStore + InputsStore + WorkStore> Things<B> for AgentThings<'_, B> 
     }
 
     fn said_with(&self, view: &B::View<'_>, message: &MessageId, record: &workriver_chat::RecordRef) -> Result<Option<String>, Fault> {
-        if work::RecordKind::of(&record.kind) != Some(work::RecordKind::Delivered) {
-            return Ok(None);
+        match work::RecordKind::of(&record.kind) {
+            Some(work::RecordKind::Delivered) => {}
+            Some(work::RecordKind::FindingNoted) => {
+                let finding = FindingId::parse(&record.id).map_err(|_| Fault::new(FaultKind::Broken, format!("message {message} names no finding")))?;
+                return work::noted_with(self.b, view, &finding);
+            }
+            _ => return Ok(None),
         }
         let task = TaskId::parse(&record.id).map_err(|_| Fault::new(FaultKind::Broken, format!("message {message} names no task")))?;
         work::delivered_with(self.b, view, &task)

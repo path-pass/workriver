@@ -151,7 +151,7 @@ the additions, each with who and when; "Note: " and the decision's note; **the b
 |---|---|---|
 | `open` | "+1", its additions; "Suggests accept ·"; the teamlead's mark, "The teamlead decides" | |
 | `accepted` | The agent icon, "Accepted by the teamlead"; with tasks it led to: "· Leads to" and each task's chip with its state ("To do", "Running", "Done", "No longer needed") | |
-| `revised` | As `accepted`, with the pencil and "To be fixed as said"; the note says how | |
+| `revised` | As `accepted`, with the pencil and "Revise", the present panel's own word; the note says how | |
 | `rejected` | The agent icon, "Rejected by the teamlead" | Quiet, struck through |
 | `deferred` | The agent icon, the clock, "Deferred by the teamlead" | Quiet |
 | `scheduled`, `done`, `dropped` | The clock and "Scheduled"; "Done"; "Dropped" and its reason (2.11) | Quiet |
@@ -213,7 +213,7 @@ that message's files.**
 | `Verdict::Done` | Takes a note that may be absent; the store's check "pass has no text" goes. The message has the note under either |
 | `gate_answer` | One column, `message_id?`: the message of an accepted answer; none for a refused one |
 | `POST /api/tasks/{id}/answer` | `done` takes `text?`. JSON as now, or `multipart/form-data` with a part `answer` and the files, read by the post's own reader, with the post's limits (20 files, 32 MiB in 60 s). The files are pictures or any other |
-| Rules | W26 as it is, with `attachment.add` on the gate's thread as in W32. The files are stored before the unit; the answer, the message and the files' rows are one unit. A refused answer has no message, so no files: the page still has them, and the bytes go at the next start as a lost post's do |
+| Rules | W26 as it is, with `attachment.add` on the gate's thread as in W32. The files are stored before the unit; the answer, the message and the files' rows are one unit. Whether the gate takes the answer is asked before they are stored, by the function its write asks again: for one it does not take, no byte is stored and the receipt says why. A refused answer has no message, so no files: the page still has them, and the bytes go at the next start as a lost post's do |
 | Reading | `GateAnswer.files`, by `message_id`. The bytes by R16, unchanged: whoever may read the message, so the teamlead too |
 
 | Turned down | What it costs |
@@ -285,7 +285,8 @@ other right is made, and no route: `GET /api/attachments/{id}` as it is.
   command**, its findings together. **Its texts have 1 MiB of that together**, its JSON as sent (the
   note, the findings, a check's command and words, a gate's answer), with files or without; the
   service refuses more (`http.texts_too_large`) and the command line says the same before it
-  sends: what is longer goes into a file. So what one command adds to a task's
+  sends: what is longer goes into a file. The file of `--findings` is not what is sent: it is read up to
+  16 MiB, refused apart. So what one command adds to a task's
   read is at most that; `task show` reads up to 5 MiB, all the task's records together, and nothing
   bounds how many there are. The budget is one path today (`POST_ROUTE`, asked in the
   guard, in the machine's local listener and on both ends of the link): it becomes "a route that
@@ -310,10 +311,8 @@ these owners as well: `workriver file ID`, which has the machine fetch one file 
 read into the agent's own directory and prints the path. **PROPOSED for that step**; until then the
 words must say it, and the guides do ("an agent cannot open a file; say in words what it shows").
 
-**As built (step 7)**: the three owners `message`, `evidence` and `finding`; `note` comes with the
-additions (step 8), and so do `task note --attach` and `finding note`. Until a finding has an entry
-of its own (2.9) its file is given as `--finding-attach N=PATH`. Every file sent with evidence is
-the evidence's, so its JSON names none. What the write asks (the right, the states, the texts) is
+**As built (steps 7 and 8)**: every file sent with evidence or with a note is that record's, so its
+JSON names none. What the write asks (the right, the states, the texts) is
 one function, asked before the bytes are stored and again in the write. The budget is the route's,
 for its texts and files together, with files or without, in the command line as in the service.
 
@@ -376,6 +375,14 @@ that reported it, the teamlead of its intent, or **the user** (from the page), a
 delivery, also when it is decided; a blind reviewer to its own. As now, whoever has open work for the
 finding is told, and the teamlead, never the one who wrote it.
 Shown in the unfolded finding, counted in its row, and under a task it caused.
+**As built (step 8)**: by its reviewer and the teamlead, as T10 on the review's task, so also while
+the finding is open; the user's own comes with the user's other acts (step 10). The teamlead is
+told in the review's thread, with the reviewer's words; the agent of each task the finding caused
+that is `todo` or `doing`, in that task's thread, by a fixed sentence that says to read the task
+again, whose `task show` has the finding whole, by its name (`P2-1`), each addition with who and when. A
+delivery's note, its findings and an addition are cleaned as a message is (chat.md 3.2) before anything is
+asked of them: one with nothing left is refused, and no file of it stored. The agent of a blind task is not told: it reads of
+its cause the id alone.
 
 **The user adds to what a task or a gate asks. PRESENT**, by the same table: "Add to what it asks…" at the
 panel's foot, while the task is not done; text and files. `note.by` is the user or an agent. The
@@ -410,7 +417,8 @@ field for the reason and two buttons.
 **Four decisions, as now**: `accept`; **`revise`**, to be fixed the way the note says, which it
 therefore needs; `reject`; `defer`. A revised finding leads to work as an accepted one does, wherever
 the rules say "accepted" (T5's cause, a merge request's unhandled ones). A teamlead's decision needs
-its reason, as the manager's does now.
+its reason, as the manager's does now. **As built (step 8)**: the four are the teamlead's, `revise`
+refused without its note; the others need theirs, and the rest of this section comes, with step 9.
 
 **The user decides too. PRESENT.** T11 today has the teamlead alone; the user's row beside it:
 
@@ -426,7 +434,7 @@ its reason, as the manager's does now.
 - **The teamlead is told** in the review's thread, as the manager is now: the decision, "This changes the
   earlier decision (it was …); the user's decision stands", the tasks already made for it with
   their states, what to do next, and the user's note.
-- `POST /api/findings/{id}/decide`, the same route; `finding decide` takes `--revise`.
+- `POST /api/findings/{id}/decide`, the same route; `finding decide FINDING revise TEXT`.
 - **Whose they are to decide** is set per intent, by the user alone, as now: `intent.findings`, `teamlead`
   (when nothing is said) or `user`, in the intent's edit dialog. "Waiting for you": the
   intent's are the user's, or its teamlead does not run. Such a review is a row of "needs you".
@@ -858,7 +866,8 @@ every value of the present enums has one.** Three states and no fourth:
 | If left; where; suggestion and why | step 8 |  |
 | Its number in Jira, Linear or GitHub | step 8 |  |
 | Pictures and files | step 7 |  |
-| Added to it later, by its reviewer, the teamlead or you; who and when | step 8 |  |
+| Added to it later, by its reviewer or the teamlead; who and when | step 8 |  |
+| Added to it later, by you | step 10 |  |
 | Decision: accept, reject, defer | item (1) | the teamlead, in the manager's place (item 1) |
 | Decision: revise (fix it as the note says) | step 8 |  |
 | Who decided, when, with what note | step 9 | `finding.decided_by`, `decided_at`, `decided_note` |
@@ -1210,6 +1219,7 @@ spec; this file is removed by whichever lands last.**
   read and the press. The answer does not say what the user had seen, and this design adds no
   such check.
 - An agent cannot open any file yet (2.4, 2.6).
+- The texts of one task have no limit together: about five near 1 MiB each pass the 5 MiB `task show` reads (2.6).
 - Files are never removed (data.md 1), and records that carry them will be many: a delivery with
   screenshots is some MiB for good. No limit in all is proposed; the count is to be looked at.
 - The line of a waiting request follows the task its agent is doing **now**. A request raised in

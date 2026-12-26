@@ -318,6 +318,11 @@ export type EvidenceId = string;
 export type EvidenceIn = { command: string, result: string, outcome?: Outcome | null, };
 
 /**
+ * A finding's number in an outside tracker: only kept and shown.
+ */
+export type External = { system: string, key: string, url?: string, };
+
+/**
  * What did not get through, on its `delivery_failed` card: its words, and the card of the
  * thing that failed when it has one.
  */
@@ -343,7 +348,19 @@ export type FileRefusal = "older";
  */
 export type FileRow = { seq: number, generation: number, turn: number, at: string, body: unknown, };
 
-export type Finding = { id: FindingId, task: TaskId, no: number, level: FindingLevel, text: string, state: FindingState, decided_note: string | null, fix_task: TaskId | null, 
+export type Finding = { id: FindingId, task: TaskId, no: number, level: FindingLevel, text: string, 
+/**
+ * What happens if it is left.
+ */
+impact: string, 
+/**
+ * Where it shows: file paths, as text.
+ */
+places: Array<string>, 
+/**
+ * What its reviewer suggests be decided.
+ */
+suggestion?: Suggestion, external?: External, state: FindingState, decided_note: string | null, fix_task: TaskId | null, 
 /**
  * Its level and its place within it, `P2-1`.
  */
@@ -355,7 +372,11 @@ leads_to?: Array<TaskId>,
 /**
  * Its files, in the task's own read; absent when it has none.
  */
-files?: Array<Attachment>, };
+files?: Array<Attachment>, 
+/**
+ * What was added to it, oldest first, in the task's own read; absent when nothing was.
+ */
+notes?: Array<Note>, };
 
 /**
  * The findings of the line's reviews and tests, by what was decided of them.
@@ -369,6 +390,10 @@ export type FindingId = string;
 
 export type FindingIn = { level: string, text: string, 
 /**
+ * It and `places` are needed: the write says which finding lacks one.
+ */
+impact: string, places: Array<string>, suggestion?: Suggestion | null, external?: External | null, 
+/**
  * Its files, by their place among the files sent.
  */
 files?: Array<number>, };
@@ -376,11 +401,11 @@ files?: Array<number>, };
 export type FindingLevel = "p1" | "p2" | "p3";
 
 /**
- * A finding after its decision.
+ * A finding after its decision, or after something was added to it.
  */
-export type FindingNow = { finding: Finding, };
+export type FindingNow = { finding: Finding, note_made?: NoteId, };
 
-export type FindingState = "open" | "accepted" | "rejected" | "deferred";
+export type FindingState = "open" | "accepted" | "rejected" | "deferred" | "revised";
 
 /**
  * How an entry of the list was found (sidecar.md 6.3): one field, two forms.
@@ -730,7 +755,11 @@ export type Note = { id: NoteId, intent: string, task: TaskId | null, by: string
 /**
  * When it was added.
  */
-at: string, };
+at: string, 
+/**
+ * Its files, in the task's own read; absent when it has none.
+ */
+files?: Array<Attachment>, };
 
 /**
  * On the wire, its text (wire.md 2 item 3).
@@ -897,7 +926,7 @@ export type Record = { kind: RecordKind, id: string, task?: TaskDetail, finding?
  * task, so the page draws the card without reading who sent it to whom; each carries the
  * task (R7).
  */
-export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "line" | "team" | "intent" | "todo" | "merge_request" | "merge_result" | "agent" | "approval" | "delivery_failed";
+export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "finding_noted" | "line" | "team" | "intent" | "todo" | "merge_request" | "merge_result" | "agent" | "approval" | "delivery_failed";
 
 /**
  * Every refusal's body: `{ refused }`.
@@ -1059,6 +1088,16 @@ export type StoppedNeed = { task: TaskId, name: string, title: string, intent: s
  * A stop ordered: the delivery it waits on.
  */
 export type Stopping = { waits: string, };
+
+/**
+ * What its reviewer suggests be decided of a finding.
+ */
+export type Suggested = "accept" | "reject" | "defer";
+
+/**
+ * A reviewer's suggestion, with one sentence of why. Who decides does so all the same.
+ */
+export type Suggestion = { decision: Suggested, reason: string, };
 
 /**
  * A user's sweep with its receipt (inputs.md 2.4): the entries as ordered, and the machine's

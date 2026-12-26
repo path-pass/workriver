@@ -146,6 +146,17 @@ pub struct Finding {
     pub no: i64,
     pub level: Level,
     pub text: String,
+    /// What happens if it is left.
+    pub impact: String,
+    /// Where it shows: file paths, as text.
+    pub places: Vec<String>,
+    /// What its reviewer suggests be decided.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub suggestion: Option<work::Suggestion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub external: Option<work::External>,
     pub state: FindingState,
     pub decided_note: Option<String>,
     pub fix_task: Option<TaskId>,
@@ -159,11 +170,15 @@ pub struct Finding {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<Attachment>>")]
     pub files: Vec<Attachment>,
+    /// What was added to it, oldest first, in the task's own read; absent when nothing was.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<Note>>")]
+    pub notes: Vec<Note>,
 }
 
 impl From<&work::Finding> for Finding {
     fn from(f: &work::Finding) -> Finding {
-        Finding { id: f.id.clone(), task: f.task.clone(), no: f.no, level: f.level, text: f.text.clone(), state: f.state, decided_note: f.decided_note.clone(), fix_task: f.fix_task.clone(), name: f.name(), leads_to: None, files: Vec::new() }
+        Finding { id: f.id.clone(), task: f.task.clone(), no: f.no, level: f.level, text: f.text.clone(), impact: f.impact.clone(), places: f.places.clone(), suggestion: f.suggestion.clone(), external: f.external.clone(), state: f.state, decided_note: f.decided_note.clone(), fix_task: f.fix_task.clone(), name: f.name(), leads_to: None, files: Vec::new(), notes: Vec::new() }
     }
 }
 
@@ -177,11 +192,15 @@ pub struct Note {
     pub text: String,
     /// When it was added.
     pub at: String,
+    /// Its files, in the task's own read; absent when it has none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<Attachment>>")]
+    pub files: Vec<Attachment>,
 }
 
 impl From<&work::Note> for Note {
     fn from(n: &work::Note) -> Note {
-        Note { id: n.id.clone(), intent: n.intent.to_string(), task: n.task.clone(), by: n.by.to_string(), text: n.text.clone(), at: n.at.clone() }
+        Note { id: n.id.clone(), intent: n.intent.to_string(), task: n.task.clone(), by: n.by.to_string(), text: n.text.clone(), at: n.at.clone(), files: Vec::new() }
     }
 }
 
@@ -405,11 +424,14 @@ impl From<&TaskParts> for TaskDetail {
             GateAnswer { files: told.map(|(files, _)| files.iter().map(Attachment::from).collect()), said: told.and_then(|(_, said)| said.as_ref().map(Said::from)), ..GateAnswer::from(a) }
         };
         let files = |of: Owner| t.files.get(&of).map(|f| f.iter().map(Attachment::from).collect()).unwrap_or_default();
-        let finding = |f: &work::Finding| Finding { files: files(Owner::Finding(f.id.clone())), ..Finding::from(f) };
+        let note = |n: &work::Note| Note { files: files(Owner::Note(n.id.clone())), ..Note::from(n) };
+        let added = |f: &work::Finding| t.detail.additions.iter().chain(&t.cause_notes).filter(|n| n.finding.as_ref() == Some(&f.id)).map(note).collect();
+        let finding = |f: &work::Finding| Finding { files: files(Owner::Finding(f.id.clone())), notes: added(f), ..Finding::from(f) };
         TaskDetail {
             delivery_files: t.detail.task.delivery.clone().map(|m| files(Owner::Message(m))).unwrap_or_default(),
             evidence: t.detail.evidence.iter().map(|e| Evidence { files: files(Owner::Evidence(e.id.clone())), ..Evidence::from(e) }).collect(),
             answers: t.answers.as_ref().map(|a| a.iter().map(answer).collect()),
+            notes: t.detail.notes.iter().map(note).collect(),
             cause_finding: t.cause.as_ref().map(finding),
             earlier: t.earlier.iter().map(|(e, files)| Earlier::of(e, files)).collect(),
             asks: t.asks.as_ref().map(|a| a.iter().map(|(e, files)| Earlier::of(e, files)).collect()),

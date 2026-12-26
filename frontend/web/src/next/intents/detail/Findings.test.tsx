@@ -14,7 +14,7 @@ import { Findings } from './Findings'
 declare global { var IS_REACT_ACT_ENVIRONMENT: boolean }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-const finding = (o: Partial<Finding> = {}): Finding => ({ id: 'f1', name: 'P2-1', severity: 'P2', problem: 'Expired tokens still work', state: 'open', leadsTo: [], ...o })
+const finding = (o: Partial<Finding> = {}): Finding => ({ id: 'f1', name: 'P2-1', severity: 'P2', problem: 'Expired tokens still work', impact: 'Anyone gets in', evidence: ['auth.rs:41', 'session.rs'], state: 'open', leadsTo: [], ...o })
 const task = (id: string, o: Partial<Task> = {}): Task => ({
   id, kind: 'implement', its: { kind: 'implement' }, state: 'done', name: `i14#${id}`, title: `task ${id}`, agent: null, after: [],
   input: { text: '', causes: [], notes: [] }, output: { evidence: [] }, ...o,
@@ -55,6 +55,39 @@ describe('a finding decided by the teamlead', () => {
   })
 })
 
+describe('what it says besides the problem', () => {
+  const at = '2026-12-20T10:00:00Z'
+  it('in its details, in the present order: the suggestion, what is left, where, what was added, the decision', () => {
+    show(review(finding({ recommendation: { decision: 'accept', reason: 'One line fixes it' }, notes: [{ id: 'n1', by: 'rev', at, text: 'An expired one too' }, { id: 'n2', by: 'lead-14', at, text: 'And a revoked one' }], note: 'Use a set' })))
+    expect(row().textContent).not.toContain('Anyone gets in')
+    click(button('Details of P2-1'))
+    const said = ['Suggests accept: One line fixes it', 'If left alone: Anyone gets in', 'Where: auth.rs:41, session.rs', 'rev added', 'An expired one too', 'lead-14 added', 'And a revoked one', 'Note: Use a set'].map(x => row().textContent!.lastIndexOf(x))
+    expect(said).toEqual([...said].sort((a, b) => a - b))
+    expect(Math.min(...said)).toBeGreaterThan(0)
+  })
+
+  it('counts its additions in the row, and none is no count', () => {
+    show(review(finding({ notes: [{ id: 'n1', by: 'rev', at, text: 'x' }] }), finding({ id: 'f2' })))
+    expect(row().querySelector('[data-added] .sr-only')!.textContent).toBe('1 addition')
+    expect(row('f2').querySelector('[data-added]')).toBeNull()
+  })
+
+  it('what is suggested stands in the row of an open one only', () => {
+    const recommendation = { decision: 'defer', reason: 'rare' } as const
+    show(review(finding({ recommendation }), finding({ id: 'f2', state: 'rejected', recommendation })))
+    expect(became().textContent).toContain('Suggests defer ·')
+    expect(became('f2').textContent).not.toContain('Suggests')
+    click(button('Details of P2-1'))
+    expect(row('f2').textContent).not.toContain('rare')
+  })
+
+  it('its number in an outside tracker is a chip, a link when it has one', () => {
+    show(review(finding({ external: { system: 'jira', key: 'ABC-12', url: 'https://jira.example/ABC-12' } }), finding({ id: 'f2', external: { system: 'gh', key: '7' } })))
+    const chip = (id: string) => became(id).querySelector('.ext-chip')!
+    expect([chip('f1').textContent, chip('f1').getAttribute('href'), chip('f2').textContent, chip('f2').tagName]).toEqual(['jira:ABC-12', 'https://jira.example/ABC-12', 'gh:7', 'SPAN'])
+  })
+})
+
 it('groups them by level, each with its count, in the order they were numbered', () => {
   show(review(finding({ id: 'a' }), finding({ id: 'b', name: 'P1-1', severity: 'P1' }), finding({ id: 'c', name: 'P2-2' })))
   expect([...host.querySelectorAll('h4')].map(h => h.textContent)).toEqual(['P11', 'P22'])
@@ -67,6 +100,7 @@ describe('what became of it', () => {
     ['accepted', 'Accepted by the teamlead', false, false],
     ['rejected', 'Rejected by the teamlead', true, true],
     ['deferred', 'Deferred by the teamlead', true, false],
+    ['revised', 'Revise', false, false],
   ] as const)('%s', (state, said, quiet, struck) => {
     show(review(finding({ state })))
     expect(became().textContent).toBe(said)

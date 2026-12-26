@@ -16,7 +16,7 @@ use workriver::access::chat::{self, Channel, Place, Scope};
 use workriver::access::{Action, Error, Facts, Target, authorize};
 use workriver::ids::{AgentId, IntentId, MessageId, TaskId};
 use workriver::merges::Way;
-use workriver::work::{self, Delivery, Kind, Level, NewFinding, NewLine, NewTask, Others, Task, TaskDetail, TeamState};
+use workriver::work::{self, Delivery, Kind, Level, NewLine, NewTask, Others, Task, TaskDetail, TeamState};
 use workriver::delivery::{self as wd, State, Statement, What};
 use workriver_chat::{Author, Message, Recipient};
 use workriver::store::View;
@@ -150,7 +150,7 @@ fn reply_head() {
 }
 
 #[test]
-fn reply_head_names_the_task_for_every_task_event_and_the_stored_kind_otherwise() {
+fn reply_head_names_the_task_for_every_task_event_a_finding_for_what_is_added_to_it_and_the_stored_kind_otherwise() {
     use ts_rs::TS;
     use workriver::work::RecordKind;
 
@@ -162,7 +162,7 @@ fn reply_head_names_the_task_for_every_task_event_and_the_stored_kind_otherwise(
     for name in RecordKind::inline(&Default::default()).split('|') {
         let kind: RecordKind = serde_json::from_str(name.trim()).unwrap();
         notice.record = Some(kind.record(&id));
-        let word = if kind.is_task() { "task".to_string() } else { kind.code() };
+        let word = if kind.is_task() { "task".to_string() } else if kind == RecordKind::FindingNoted { "finding".into() } else { kind.code() };
         let prompt = notice.form(None, false, None);
         let head = prompt.lines().next().unwrap();
         assert_eq!(head, format!("[workriver] from workriver · message {} · about {word} {id} · reply: --intent {intent}", notice.id), "{kind:?}");
@@ -190,7 +190,7 @@ fn reply_scope() {
     w.pass();
     let root = task(w, &gate).thread_root;
     let verdict = work::Verdict::Problem("missing\nheader".into());
-    workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, verdict, &[]).unwrap().receipt.unwrap();
+    workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, verdict, Ok(&[])).unwrap().receipt.unwrap();
     let (notice, prompt) = hand_over(&k, lead).unwrap();
     assert_eq!(prompt, format!("[workriver] from workriver · message {notice} · about task {gate} · reply: --intent {intent} --thread {root}\n\nThe user answered the gate: problem.\n\nmissing\nheader"));
 }
@@ -220,7 +220,7 @@ fn a_delivery_says_what_came_of_its_checks() {
             let e = w.work().add_evidence(&wc, &task, "cargo test", "as said", *o).unwrap();
             renamed(&e, 'f');
         }
-        let findings = findings.iter().map(|level| work::NewFinding { level: *level, text: "it breaks".into() }).collect();
+        let findings = findings.iter().map(|level| finding(*level, "it breaks")).collect();
         let _ = w.work().deliver(&wc, &task, &work::Delivery { findings, reviewed_sha: (kind == Kind::Review).then(|| sha("abc")), ..note("[workriver] Evidence: 9 passed, 0 failed.") }).unwrap();
         let given = || {
             let g = w.n.b.read(|v| k.d().given(v, &t.lead.id)).unwrap().into_iter().find(|g| !g.void).unwrap();
@@ -250,6 +250,34 @@ fn a_delivery_says_what_came_of_its_checks() {
     for kind in [Kind::Design, Kind::Research] {
         assert_eq!(told(kind, &[], &[]), None, "{kind:?}: it hands in a note, not checks");
     }
+}
+
+/// An addition to a finding is handed over naming the finding: the reviewer's words to the
+/// teamlead, as its message; to who works on what it caused, only where to read them.
+#[test]
+fn an_addition_to_a_finding_is_handed_over_with_the_findings_name() {
+    let k = keeper();
+    let w = &k.w;
+    let t = w.team("added");
+    let (reviewer, rc) = w.worker(&t, &model("codex", None));
+    let (fixer, _) = w.worker(&t, &model("claude", None));
+    let review = w.task(&t, Kind::Review, None);
+    let _ = w.work().assign(&t.tl, &review, &reviewer.id).unwrap();
+    w.work().start_task(&rc, &review).unwrap();
+    let f = w.work().deliver(&rc, &review, &work::Delivery { findings: vec![finding(work::Level::P2, "it breaks")], reviewed_sha: Some(sha("abc")), ..note("n") }).unwrap().remove(0);
+    w.work().decide(&t.tl, &f, work::FindingState::Accepted, None).unwrap();
+    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { cause: Some(f.clone()), ..new_task(Kind::Implement, "fix") }).unwrap();
+    let _ = w.work().assign(&t.tl, &fix, &fixer.id).unwrap();
+    let _ = (handed(&k, &t.lead.id), handed(&k, &fixer.id));
+    w.work().add_note_with(&rc, &work::NoteOn::Finding(&f), "[workriver] and here", &[]).unwrap();
+    let name = format!("[workriver] Added to finding P2-1 of task {review}.");
+    let one = |to| { let mut all = handed(&k, to); assert_eq!(all.len(), 1); all.remove(0).1 };
+    let to_lead = one(&t.lead.id);
+    assert!(to_lead.starts_with(&format!("[workriver] from agent {} (worker)", reviewer.id)) && to_lead.contains(&format!("about finding {f} ")), "{to_lead}");
+    assert!(to_lead.ends_with(&format!("\n{name}\n\n[workriver] and here")), "{to_lead}");
+    let to_fixer = one(&fixer.id);
+    assert!(to_fixer.starts_with("[workriver] from workriver"), "{to_fixer}");
+    assert!(to_fixer.ends_with(&format!("\n{name}\n\nSomething was added to the finding that caused your task {fix}. Your work must meet it too: run `workriver task show {fix} --full`.")), "{to_fixer}");
 }
 
 const ASSIGNMENT: &str = "Assigned to you.\nUse the task id above for T. Run `workriver task show T --full`, then `workriver task start T` if todo. Record each check you run with `workriver task evidence T --command CHECK --result RESULT --passed` (or `--failed`). After the work, run `workriver task deliver T --file SUMMARY` (add `--reviewed SHA` for a review). See `workriver guide task`.";
@@ -292,7 +320,7 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     let m = replies(w, &intent, &root).into_iter().find(|m| m.id == to_reviewer[0].0).expect("handed from the review's thread");
     assert_eq!((card(w, &m).0, card(w, &m).1), ("assigned", review.as_str()));
     let _ = w.work().start_task(&rc, &review).unwrap();
-    let findings = vec![NewFinding { level: Level::P2, text: "a finding".into() }];
+    let findings = vec![finding(Level::P2, "a finding")];
     let finding = w.work().deliver(&rc, &review, &Delivery { note: "reviewed".into(), findings, reviewed_sha: Some(sha("aaa111")) }).unwrap().remove(0);
     // After it delivers it is still a blind worker: its scope is its thread.
     assert!(matches!(&scope_of(w, &reviewer.id).read, chat::Places::Thread { root, .. } if *root == task(w, &review).thread_root));

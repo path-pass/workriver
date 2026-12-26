@@ -275,7 +275,11 @@
         "no": 1,
         "state": "open",
         "task": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
-        "text": "it breaks"
+        "text": "it breaks",
+        "impact": "nobody gets in",
+        "places": [
+         "src/a.rs:3"
+        ]
        }
       ],
       "id": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
@@ -295,7 +299,7 @@
       "title": "a task"
      }
     },
-    "replies": 3,
+    "replies": 4,
     "text": "a task"
    },
    {
@@ -364,7 +368,11 @@
         "no": 1,
         "state": "open",
         "task": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
-        "text": "it breaks"
+        "text": "it breaks",
+        "impact": "nobody gets in",
+        "places": [
+         "src/a.rs:3"
+        ]
        }
       ],
       "id": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
@@ -453,7 +461,11 @@
         "no": 1,
         "state": "open",
         "task": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
-        "text": "it breaks"
+        "text": "it breaks",
+        "impact": "nobody gets in",
+        "places": [
+         "src/a.rs:3"
+        ]
        }
       ],
       "id": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
@@ -507,13 +519,72 @@
       "no": 1,
       "state": "open",
       "task": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
-      "text": "it breaks"
+      "text": "it breaks",
+      "impact": "nobody gets in",
+      "places": [
+       "src/a.rs:3"
+      ]
      },
      "id": "01a25fe1-7bb5-70a7-b913-ae685a2ba2a3",
      "kind": "finding"
     },
     "replies": null,
     "text": "it breaks"
+   },
+   {
+    "attachments": [],
+    "author": {
+     "agent": "01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
+     "kind": "agent"
+    },
+    "created_at": "2026-12-10T12:15:42.516Z",
+    "delivery": {
+     "agent": "01a25fe1-7b8b-7392-8999-d07c0d70cf64",
+     "beside": {
+      "kind": "place",
+      "place": 3
+     },
+     "kind": "message",
+     "reason": null,
+     "since": "2026-12-10T12:15:42.517Z",
+     "take_back": null,
+     "word": "not_delivered"
+    },
+    "draft": null,
+    "id": "01a25fe1-7bb6-7c11-8f0a-3b1d5a2c9e47",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "intent"
+     },
+     "root": "01a25fe1-7bb0-7592-9fa7-45db5069c139"
+    },
+    "pos": 8,
+    "project": "01a25fe1-7b74-73f6-991f-1cf761a95b7b",
+    "recipient": "teamlead",
+    "record": {
+     "finding": {
+      "decided_note": null,
+      "fix_task": null,
+      "id": "01a25fe1-7bb5-70a7-b913-ae685a2ba2a3",
+      "level": "p1",
+      "name": "P1-1",
+      "no": 1,
+      "state": "open",
+      "task": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
+      "text": "it breaks",
+      "impact": "nobody gets in",
+      "places": [
+       "src/a.rs:3"
+      ]
+     },
+     "id": "01a25fe1-7bb5-70a7-b913-ae685a2ba2a3",
+     "kind": "finding_noted"
+    },
+    "replies": null,
+    "text": "and here"
    }
   ],
   "gate": [

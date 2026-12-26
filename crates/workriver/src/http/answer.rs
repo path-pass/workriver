@@ -273,14 +273,19 @@ pub const MOST_FILES: usize = 20;
 pub const MOST_NAME: usize = 255;
 
 /// The one list of the writes that may carry files, a post's budget with them, here and on a
-/// machine: a post, a gate's answer, a delivery and evidence. Answers the name of the part that
+/// machine: a post, a gate's answer, a delivery, evidence and a note. Answers the name of the part that
 /// holds the write itself, beside its files.
 pub(crate) fn files_part(path: &str) -> Option<&'static str> {
     if path == POST_ROUTE {
         return Some("post");
     }
-    let (_, write) = path.strip_prefix("/api/tasks/")?.split_once('/')?;
-    ["answer", "deliver", "evidence"].into_iter().find(|w| *w == write)
+    let (of, rest) = path.strip_prefix("/api/")?.split_once('/')?;
+    let writes: &[_] = match of {
+        "tasks" => &["answer", "deliver", "evidence", "notes"],
+        "findings" => &["notes"],
+        _ => &[],
+    };
+    writes.iter().copied().find(|w| Some(*w) == rest.split_once('/').map(|(_, write)| write))
 }
 
 /// The budget of a request's body: a post's for a write with files ([`files_part`]) whose bearer token names someone (the

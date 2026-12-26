@@ -394,7 +394,7 @@ fn a_card_shows_its_request_to_whom_r10_allows_and_to_another_worker_its_kind_an
 // ---- W26: a gate's answer ----------------------------------------------------------------
 
 fn answer_gate(w: &World, c: &Calling, gate: &TaskId, v: Verdict) -> Result<inputs::GateAnswer, Error> {
-    inputs::answer_gate(w.n.b, &w.work(), c, gate, v, &[])
+    inputs::answer_gate(w.n.b, &w.work(), c, gate, v, Ok(&[]))
 }
 
 /// A gate of `t` made to wait by a pass (X17), with nothing before it.

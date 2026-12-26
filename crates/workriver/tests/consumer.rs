@@ -1713,7 +1713,7 @@ fn an_agent_whose_task_comes_after_a_waiting_gate_is_reminded_only_once_the_gate
     pass_reminding(&t);
     assert_eq!(gate_state(w, &gate), workriver::work::TaskState::Waiting, "X17 in the same pass");
     assert_eq!(reminded(&t).len(), 0, "waiting on the user");
-    workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Done(None), &[]).unwrap();
+    workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Done(None), Ok(&[])).unwrap();
     pass_reminding(&t);
     assert_eq!(reminded(&t), vec![(after.to_string(), "task".into(), 1)]);
 }
@@ -1751,7 +1751,7 @@ fn the_agent_of_a_design_is_not_free_until_its_gate_is_answered() {
     idle_for(&t, &x, agents::FIRST_REMINDER + PAST);
     pass_reminding(&t);
     assert_eq!(reminded(&t), vec![], "the user is asked about its design");
-    workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Done(None), &[]).unwrap();
+    workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Done(None), Ok(&[])).unwrap();
     idle_for(&t, &x, agents::FIRST_REMINDER + PAST);
     pass_reminding(&t);
     assert_eq!(reminded(&t), vec![(x.to_string(), "free".into(), 1)]);

@@ -5,7 +5,7 @@
 
 use workriver_unit::{Backend, Fault};
 
-use crate::ids::{AttachmentId, EvidenceId, FindingId, MessageId};
+use crate::ids::{AttachmentId, EvidenceId, FindingId, MessageId, NoteId};
 
 /// The witness of a call from inside `files`.
 #[derive(Clone, Copy)]
@@ -18,6 +18,7 @@ pub enum Owner {
     Message(MessageId),
     Evidence(EvidenceId),
     Finding(FindingId),
+    Note(NoteId),
 }
 
 impl Owner {
@@ -26,6 +27,7 @@ impl Owner {
             Owner::Message(id) => id.as_str(),
             Owner::Evidence(id) => id.as_str(),
             Owner::Finding(id) => id.as_str(),
+            Owner::Note(id) => id.as_str(),
         }
     }
 }

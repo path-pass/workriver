@@ -39,7 +39,7 @@ const f = fx as unknown as {
 }
 
 const ALL: RecordKind[] = [
-  'task', 'assigned', 'delivered', 'gate', 'gate_answered', 'finding', 'line', 'team', 'intent', 'todo',
+  'task', 'assigned', 'delivered', 'gate', 'gate_answered', 'finding', 'finding_noted', 'line', 'team', 'intent', 'todo',
   'merge_request', 'merge_result', 'agent', 'approval', 'delivery_failed',
 ]
 const every: Message[] = [...Object.values(f.threads).flat(), ...Object.values(f.asks).map(a => a.card), ...f.needs.messages.items, f.todo]
@@ -198,6 +198,22 @@ it("a finding: its name and state in one line, with a link to it in its review's
   expect(text()).not.toContain('it breaks')
   await click('see the finding')
   expect(moved.pop()).toEqual({ project: m.project, task: { id: m.record!.finding!.task, intent: m.place.channel.id, root: m.place.root, finding: m.record!.id } })
+})
+
+it('an addition to a finding: to which, with the same link, and its words in the panel', async () => {
+  const m = of(f.threads.review, 'finding_noted')
+  await draw(m)
+  expect(text()).toContain('An addition to P1-1see the finding')
+  expect(text()).not.toContain('and here')
+  await click('see the finding')
+  expect(moved.pop()).toEqual({ project: m.project, task: { id: m.record!.finding!.task, intent: m.place.channel.id, root: m.place.root, finding: m.record!.id } })
+})
+
+it("the notice in a fix's thread that its cause was added to leads to the review with the review's own thread", async () => {
+  const m = of(f.threads.review, 'finding_noted')
+  await draw({ ...m, author: { kind: 'system' } })
+  await click('see the finding')
+  expect(moved.pop()).toEqual({ project: m.project, task: { id: m.record!.finding!.task, intent: m.place.channel.id, root: undefined, finding: m.record!.id } })
 })
 
 it("a line's and a team's handoff: what it is, and its text", async () => {

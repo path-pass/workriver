@@ -35,12 +35,13 @@ pub(crate) mod store;
 
 pub use designs::{Earlier, History};
 pub use posts::{ChatPosts, RecordKind};
-pub use store::{Copied, Counted, Evidence, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Phase, By, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};
+pub use store::{Copied, Counted, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::SystemTime;
 
 use store::{Own, Port};
+use workriver_chat::clean;
 use workriver_unit::{Backend, Fault, FaultKind};
 
 use crate::access::chat::{self, Channel, Place, Poster, Scope};
@@ -192,6 +193,10 @@ pub trait Posts<B: Backend>: Send + Sync {
     fn delivered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, note: &str) -> Result<MessageId, Error>;
     /// The record card of one finding of a review's delivery, in its thread. No recipient.
     fn finding(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, finding: &Finding) -> Result<MessageId, Error>;
+    /// What a finding's reviewer added to it, in the review's thread, to the teamlead.
+    fn finding_noted(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, finding: &FindingId, text: &str) -> Result<MessageId, Error>;
+    /// That the finding which caused `task` was added to, in `task`'s thread, to `agent`.
+    fn cause_noted(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, finding: &FindingId, task: &TaskId, agent: &AgentRef) -> Result<MessageId, Error>;
     /// A line's handoff, in the intent's channel, to the manager.
     fn line_closed(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, line: &LineId, handoff: &str) -> Result<MessageId, Error>;
     /// A team's handoff, in the intent's channel, to the manager.
@@ -209,6 +214,12 @@ pub trait Posts<B: Backend>: Send + Sync {
     /// The record card of a started to-do, in the project's channel (decision 134). No
     /// recipient (W18a).
     fn todo_started(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, todo: &TodoId, text: &str) -> Result<MessageId, Error>;
+}
+
+/// What a note is added to.
+pub enum NoteOn<'a> {
+    Task(&'a TaskId),
+    Finding(&'a FindingId),
 }
 
 /// `work` over one backend, with what `node` gives it: where it runs and the other modules'
@@ -408,6 +419,18 @@ pub struct TaskEdit {
 pub struct NewFinding {
     pub level: Level,
     pub text: String,
+    pub impact: String,
+    pub places: Vec<String>,
+    pub suggestion: Option<Suggestion>,
+    pub external: Option<External>,
+}
+
+impl NewFinding {
+    /// What it lacks, by the present version's rule.
+    fn lacks(&self) -> Option<&'static str> {
+        let blank = |s: &String| s.trim().is_empty();
+        [(blank(&self.text), "problem"), (blank(&self.impact), "impact"), (self.places.iter().all(blank), "where")].into_iter().find(|(lacks, _)| *lacks).map(|(_, what)| what)
+    }
 }
 
 /// What `task deliver` carries: its note; the findings of a review or of tests (possibly
@@ -417,6 +440,21 @@ pub struct Delivery {
     pub note: String,
     pub findings: Vec<NewFinding>,
     pub reviewed_sha: Option<String>,
+}
+
+impl Delivery {
+    /// Its texts as chat keeps them, without what hides: what is asked of them, stored and posted
+    /// is one text.
+    fn cleaned(&self) -> Delivery {
+        let findings = self.findings.iter().map(|f| NewFinding {
+            text: clean(&f.text),
+            impact: clean(&f.impact),
+            places: f.places.iter().map(|p| clean(p)).collect(),
+            suggestion: f.suggestion.as_ref().map(|s| Suggestion { reason: clean(&s.reason), ..s.clone() }),
+            ..f.clone()
+        });
+        Delivery { note: clean(&self.note), findings: findings.collect(), reviewed_sha: self.reviewed_sha.clone() }
+    }
 }
 
 /// The files given with a delivery, by the record each belongs to: the note's, and each
@@ -911,7 +949,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 Some(f) => {
                     let finding = found("finding", f, self.b.finding(O, view, f)?)?;
                     of_intent("the finding", &found("task", &finding.task, self.b.task(O, view, &finding.task)?)?.intent)?;
-                    if finding.state != FindingState::Accepted {
+                    if !finding.state.leads_to_work() {
                         return Err(Error::Invalid(format!("{row}: finding {f} is {:?}, not accepted", finding.state).into()));
                     }
                     Some(finding)
@@ -1142,8 +1180,12 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             }
             require_commit("the commit the tests ran on", sha)?;
         }
-        for f in &d.findings {
-            nonempty("a finding's text", &f.text)?;
+        for (n, f) in d.findings.iter().enumerate() {
+            if let Some(what) = f.lacks() {
+                // A command line made before a finding had these fields sends neither.
+                let older = if f.impact.is_empty() && f.places.is_empty() { "; if the command line has no --findings, update workriver on this machine" } else { "" };
+                return Err(Error::Invalid(format!("{row}: a finding needs a problem, an impact and at least one where (a file path); finding {} of the list has no {what}{older}", n + 1).into()));
+            }
         }
         Ok(())
     }
@@ -1152,13 +1194,20 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// asked alone before a route stores any, so that a refusal known by then leaves no byte.
     pub fn may_deliver(&self, view: &B::View<'_>, c: &Caller<'_, B>, id: &TaskId, d: &Delivery) -> Result<(), Error> {
         let (row, intent, task) = self.may_write_files(view, c, id, Action::TaskDeliver)?;
-        self.deliverable(view, row, &intent, &task, d)
+        self.deliverable(view, row, &intent, &task, &d.cleaned())
     }
 
     /// [`Work::may_deliver`] for evidence.
     pub fn may_add_evidence(&self, view: &B::View<'_>, c: &Caller<'_, B>, id: &TaskId, command: &str, result: &str) -> Result<(), Error> {
         let (row, _, task) = self.may_write_files(view, c, id, Action::TaskAnnotate)?;
         provable(row, &task, command, result)
+    }
+
+    /// [`Work::may_deliver`] for a note.
+    pub fn may_add_note(&self, view: &B::View<'_>, c: &Caller<'_, B>, on: &NoteOn<'_>, text: &str) -> Result<(), Error> {
+        let (id, _) = self.note_place(view, on)?;
+        let (row, _, task) = self.may_write_files(view, c, &id, Action::TaskAnnotate)?;
+        notable(row, &task, &clean(text))
     }
 
     fn may_write_files(&self, view: &B::View<'_>, c: &Caller<'_, B>, id: &TaskId, action: Action) -> Result<(&'static Row, Intent, Task), Error> {
@@ -1174,6 +1223,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     where
         B: FilesStore,
     {
+        let d = &d.cleaned();
         self.task_unit(c, id, Action::TaskDeliver, Self::plain, |unit, by, row, intent, mut task| {
             let view = B::view(unit);
             if !files.note.is_empty() || files.findings.iter().any(|f| !f.is_empty()) {
@@ -1191,7 +1241,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 let no = i64::try_from(n).ok().and_then(|n| n.checked_add(1)).ok_or_else(|| broken("too many findings to number".into()))?;
                 let place_in_level = places.entry(f.level).or_default();
                 *place_in_level += 1;
-                let finding = Finding { id: FindingId::new(), task: id.clone(), no, level: f.level, place: *place_in_level, text: f.text.clone(), state: FindingState::Open, decided_note: None, fix_task: None };
+                let finding = Finding { id: FindingId::new(), task: id.clone(), no, level: f.level, place: *place_in_level, text: f.text.clone(), impact: f.impact.clone(), places: f.places.clone(), suggestion: f.suggestion.clone(), external: f.external.clone(), state: FindingState::Open, decided_note: None, fix_task: None };
                 self.b.insert_finding(O, unit, &finding)?;
                 if let Some(its) = files.findings.get(n) {
                     files::attach(self.b, unit, &Owner::Finding(finding.id.clone()), its)?;
@@ -1238,19 +1288,69 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     }
 
     /// T10 `note add`: as `evidence add`.
-    pub fn add_note(&self, c: &Caller<'_, B>, id: &TaskId, text: &str) -> Result<NoteId, Error> {
-        self.task_unit(c, id, Action::TaskAnnotate, Self::plain, |unit, by, row, _, task| {
-            annotatable(row, &task)?;
-            nonempty("the note", text)?;
-            let by = by.agent.ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
+    pub fn add_note(&self, c: &Caller<'_, B>, id: &TaskId, text: &str) -> Result<NoteId, Error>
+    where
+        B: FilesStore,
+    {
+        self.add_note_with(c, &NoteOn::Task(id), text, &[])
+    }
+
+    /// [`Work::add_note`] with files (T20), or on a finding, whatever was decided of it: T10 on
+    /// the task that found it. The finding stays as reported; who works from it is told.
+    pub fn add_note_with(&self, c: &Caller<'_, B>, on: &NoteOn<'_>, text: &str, files: &[Posted]) -> Result<NoteId, Error>
+    where
+        B: FilesStore,
+    {
+        let text = &clean(text);
+        let (id, finding) = self.b.read(|view| self.note_place(view, on))?;
+        self.task_unit(c, &id, Action::TaskAnnotate, Self::plain, |unit, by, row, intent, task| {
+            notable(row, &task, text)?;
+            if !files.is_empty() {
+                may_attach(&c.principal(B::view(unit))?, &intent, &task)?;
+            }
+            let writer = by.agent.clone().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
             let note = NoteId::new();
-            self.b.insert_note(O, unit, &note, &task, &by, text)?;
+            self.b.insert_note(O, unit, &note, &task, finding, &writer, text)?;
+            files::attach(self.b, unit, &Owner::Note(note.clone()), files)?;
+            if let Some(f) = finding {
+                self.tell_of_note(unit, &by, &writer, &intent, &task, f, text)?;
+            }
             Ok(note)
         })
     }
 
-    /// T11 `finding decide`: the teamlead; the finding `open`; accepted, rejected or deferred.
-    /// A fix is a task added with the finding as its cause.
+    /// The task a note is written on, and its finding when it is on one.
+    fn note_place<'n>(&self, view: &B::View<'_>, on: &NoteOn<'n>) -> Result<(TaskId, Option<&'n FindingId>), Error> {
+        Ok(match on {
+            NoteOn::Task(id) => ((*id).clone(), None),
+            NoteOn::Finding(id) => (found("finding", *id, self.b.finding(O, view, id)?)?.task, Some(id)),
+        })
+    }
+
+    /// An addition is told to the teamlead, and to the agent of each open task the finding
+    /// caused, but not to its writer. A blind task's agent is told nothing of its cause.
+    #[allow(clippy::too_many_arguments)]
+    fn tell_of_note(&self, unit: &mut B::Unit<'_>, by: &Acting, writer: &AgentId, intent: &Intent, review: &Task, finding: &FindingId, text: &str) -> Result<(), Error> {
+        let lead = self.others.teamlead(B::view(unit), &intent.project, &intent.id)?.agent.id;
+        if *writer != lead {
+            self.posts.finding_noted(unit, by.poster()?, &thread(intent, review), finding, text)?;
+        }
+        let caused: Vec<TaskId> = self.b.caused_by(O, B::view(unit), std::slice::from_ref(finding))?.into_iter().map(|(_, task)| task).collect();
+        for task in self.b.tasks_in(O, B::view(unit), &caused)? {
+            let Some(agent) = task.agent.as_ref().filter(|a| **a != *writer && **a != lead) else { continue };
+            if task.blind || !matches!(task.state, TaskState::Todo | TaskState::Doing) {
+                continue;
+            }
+            let a = self.others.agent(B::view(unit), agent)?.ok_or_else(|| broken(format!("the agent {agent} of task {} is not here", task.id)))?;
+            if !a.closed() {
+                self.posts.cause_noted(unit, &system()?, &thread(intent, &task), finding, &task.id, &a.agent)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// T11 `finding decide`: the teamlead; the finding `open`; accepted, rejected, deferred, or
+    /// revised: accepted, to be fixed in the way the note gives, which it needs. A fix is a task added with the finding as its cause.
     pub fn decide(&self, c: &Caller<'_, B>, id: &FindingId, decision: FindingState, note: Option<&str>) -> Result<(), Error> {
         c.write(self.b, |unit| {
             let view = B::view(unit);
@@ -1264,7 +1364,10 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 return Err(Error::Invalid(format!("{row}: finding {id} is {:?}, not open", finding.state).into()));
             }
             if decision == FindingState::Open {
-                return Err(Error::Invalid(format!("{row}: a decision accepts, rejects or defers").into()));
+                return Err(Error::Invalid(format!("{row}: a decision accepts, rejects, defers or revises").into()));
+            }
+            if decision == FindingState::Revised && note.is_none_or(|n| n.trim().is_empty()) {
+                return Err(Error::Invalid(Why::new("revise_without_note", "revise needs a note saying how it is to be fixed")));
             }
             finding.state = decision;
             finding.decided_note = note.map(str::to_string);
@@ -1275,17 +1378,9 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
     // --- gates (X5's part; X17 is below) ---
 
-    /// W26's part in `work`, in the unit `inputs` opened to write the answer `answer`: the
-    /// gate's rows classified there (inputs.md 1.2). Accepted, the gate `waiting` becomes
-    /// `answered` with its result and the answer, and the message of it goes to the teamlead
-    /// in the gate's thread (a system message, order 1000), whose id is returned; nothing is
-    /// written otherwise. A
-    /// waiting gate's intent is delegated with its team working, or abandoned: X17 makes it
-    /// wait only so, `team finish` is refused while it waits, and only abandoning stops a
-    /// team (README 5.2). Anything else is a fault.
-    pub fn answer_gate(&self, unit: &mut B::Unit<'_>, id: &TaskId, verdict: &Verdict, answer: &InputId) -> Result<Result<MessageId, GateRefusal>, Error> {
-        let view = B::view(unit);
-        let Some(mut task) = self.b.task(O, view, id)?.filter(|t| t.kind == Kind::Gate) else { return Ok(Err(GateRefusal::NoTarget)) };
+    /// The gate `id` and its intent when it takes an answer now, or why not (inputs.md 1.2).
+    pub fn answerable(&self, view: &B::View<'_>, id: &TaskId) -> Result<Result<(Task, Intent), GateRefusal>, Error> {
+        let Some(task) = self.b.task(O, view, id)?.filter(|t| t.kind == Kind::Gate) else { return Ok(Err(GateRefusal::NoTarget)) };
         match task.state {
             TaskState::Waiting => {}
             TaskState::Answered => return Ok(Err(GateRefusal::AlreadyAnswered)),
@@ -1301,6 +1396,22 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         if intent.state != IntentState::Delegated || team.state != TeamState::Working {
             return Err(broken(format!("the waiting gate {id}'s intent is {:?} and its team {:?}", intent.state, team.state)));
         }
+        Ok(Ok((task, intent)))
+    }
+
+    /// W26's part in `work`, in the unit `inputs` opened to write the answer `answer`: the
+    /// gate's rows classified there (inputs.md 1.2). Accepted, the gate `waiting` becomes
+    /// `answered` with its result and the answer, and the message of it goes to the teamlead
+    /// in the gate's thread (a system message, order 1000), whose id is returned; nothing is
+    /// written otherwise. A
+    /// waiting gate's intent is delegated with its team working, or abandoned: X17 makes it
+    /// wait only so, `team finish` is refused while it waits, and only abandoning stops a
+    /// team (README 5.2). Anything else is a fault.
+    pub fn answer_gate(&self, unit: &mut B::Unit<'_>, id: &TaskId, verdict: &Verdict, answer: &InputId) -> Result<Result<MessageId, GateRefusal>, Error> {
+        let (mut task, intent) = match self.answerable(B::view(unit), id)? {
+            Ok(waits) => waits,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
         task.state = TaskState::Answered;
         task.result = Some(verdict.result());
         task.answer = Some(answer.clone());
@@ -1606,6 +1717,12 @@ fn annotatable(row: &Row, task: &Task) -> Result<(), Error> {
     Ok(())
 }
 
+/// What T10 asks of the task and the note itself.
+fn notable(row: &Row, task: &Task, text: &str) -> Result<(), Error> {
+    annotatable(row, task)?;
+    if text.trim().is_empty() { Err(Error::Invalid(Why::new("empty", "a note needs its text").with("what", &"the note"))) } else { Ok(()) }
+}
+
 /// What T10 asks of the task and the evidence itself.
 fn provable(row: &Row, task: &Task, command: &str, result: &str) -> Result<(), Error> {
     annotatable(row, task)?;
@@ -1733,6 +1850,8 @@ pub struct TaskDetail {
     pub evidence: Vec<Evidence>,
     pub findings: Vec<Finding>,
     pub notes: Vec<Note>,
+    /// What was added to its findings, each finding's oldest first.
+    pub additions: Vec<Note>,
     /// A gate: a task it comes after was dropped (README 5.4); the teamlead deals with it.
     pub predecessor_dropped: bool,
 }
@@ -1798,6 +1917,11 @@ fn findings_seen(p: &Principal<'_>, task: &Task) -> bool {
     task.agent.as_ref().is_some_and(|by| sight(p, Thing::Written { by, task: &task.id }) == Sight::Whole)
 }
 
+/// Whether a reader may read a note (R8: a blind worker, what it added to a finding itself).
+fn note_seen(p: &Principal<'_>, n: &Note) -> bool {
+    only_by(p).is_none_or(|me| n.finding.is_some() && n.by == me)
+}
+
 fn by_task<T>(rows: Vec<T>, task: impl Fn(&T) -> Option<&TaskId>) -> HashMap<TaskId, Vec<T>> {
     let mut groups = HashMap::<TaskId, Vec<T>>::new();
     for row in rows {
@@ -1810,7 +1934,8 @@ fn by_task<T>(rows: Vec<T>, task: impl Fn(&T) -> Option<&TaskId>) -> HashMap<Tas
 
 /// The details of tasks: one read per kind of child for them all, of the children the
 /// reader may see alone: a blind worker's evidence is its own,
-/// its notes none, and its findings those of a task whose findings it may read.
+/// its notes none, its findings those of a task whose findings it may read, and of what was
+/// added to them its own.
 fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, p: &Principal<'_>, tasks: Vec<Task>) -> Result<Vec<TaskDetail>, Error> {
     let ids: Vec<TaskId> = tasks.iter().map(|t| t.id.clone()).collect();
     let blind = p.blind().is_some();
@@ -1818,13 +1943,14 @@ fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn
     let seen: Vec<TaskId> = tasks.iter().filter(|t| !blind || findings_seen(p, t)).map(|t| t.id.clone()).collect();
     let findings = if seen.is_empty() { Vec::new() } else { b.findings_of(O, view, &seen)? };
     let evidence = b.evidence_of(O, view, &ids, only_by(p).as_ref())?;
-    let notes = if blind { Vec::new() } else { b.notes_of(O, view, &ids)? };
+    let (additions, notes): (Vec<Note>, Vec<Note>) = b.notes_of(O, view, &ids)?.into_iter().filter(|n| note_seen(p, n)).partition(|n| n.finding.is_some());
     let messages: Vec<MessageId> = tasks.iter().filter_map(|t| t.delivery.clone()).collect();
     let texts = if messages.is_empty() || blind { Vec::new() } else { others.texts(view, &chat::scope(p)?, &messages)? };
     let mut deps = by_task(deps, |(task, _, _)| Some(task));
     let mut evidence = by_task(evidence, |e| Some(&e.task));
     let mut findings = by_task(findings, |f| Some(&f.task));
     let mut notes = by_task(notes, |n| n.task.as_ref());
+    let mut additions = by_task(additions, |n| n.task.as_ref());
     let texts: HashMap<_, _> = texts.into_iter().collect();
     let mut out = Vec::new();
     for mut task in tasks {
@@ -1834,6 +1960,7 @@ fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn
         let evidence = evidence.remove(&task.id).unwrap_or_default();
         let findings = findings.remove(&task.id).unwrap_or_default();
         let notes = notes.remove(&task.id).unwrap_or_default();
+        let additions = additions.remove(&task.id).unwrap_or_default();
         let delivery = task.delivery.as_ref().and_then(|m| texts.get(m));
         let delivery_note = delivery.map(|(text, _)| text.clone());
         let delivery_long = delivery.is_some_and(|(_, long)| *long);
@@ -1844,7 +1971,7 @@ fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn
             task.counted = None;
             task.made_by = None;
         }
-        out.push(TaskDetail { task, after, delivery_note, delivery_long, evidence, findings, notes, predecessor_dropped });
+        out.push(TaskDetail { task, after, delivery_note, delivery_long, evidence, findings, notes, additions, predecessor_dropped });
     }
     Ok(out)
 }
@@ -2101,6 +2228,7 @@ pub fn may_read_file_of<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, 
     let task = match owner {
         Owner::Evidence(id) => show_evidence(b, view, c, id)?.task,
         Owner::Finding(id) => show_finding(b, view, c, id)?.task,
+        Owner::Note(id) => show_note(b, view, c, id)?,
         Owner::Message(id) => return Err(broken(format!("message {id} is no record of work"))),
     };
     let p = c.principal(view)?;
@@ -2120,6 +2248,28 @@ fn show_evidence<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id:
         return found("evidence", id, None);
     }
     Ok(e)
+}
+
+/// The task of a note, for a reader of the note ([`note_seen`]; else it is not here for it).
+fn show_note<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &NoteId) -> Result<TaskId, Error> {
+    let p = c.principal(view)?;
+    let n = found("note", id, b.note(O, view, id)?)?;
+    let task = n.task.clone().ok_or_else(|| broken(format!("note {id} is of no task")))?;
+    readable(b, view, &p, &task)?;
+    if note_seen(&p, &n) { Ok(task) } else { found("note", id, None) }
+}
+
+/// What was added to one finding, oldest first, for a reader of the finding.
+pub fn additions<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, f: &Finding) -> Result<Vec<Note>, Error> {
+    let p = c.principal(view)?;
+    readable(b, view, &p, &f.task)?;
+    Ok(b.notes_of(O, view, std::slice::from_ref(&f.task))?.into_iter().filter(|n| n.finding.as_ref() == Some(&f.id) && note_seen(&p, n)).collect())
+}
+
+/// What an agent is told with an addition to the finding `id`, before its text: which finding
+/// it is, by the name its review gives it.
+pub fn noted_with<B: WorkStore>(b: &B, view: &B::View<'_>, id: &FindingId) -> Result<Option<String>, Fault> {
+    Ok(b.finding(O, view, id)?.map(|f| format!("Added to finding {} of task {}.", f.name(), f.task)))
 }
 
 /// R7 one finding, as its task gives it (a blind worker: one of a task whose findings it may

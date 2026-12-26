@@ -33,7 +33,8 @@
 //! The receipts (`receipts` below) are the third, after the to-dos; the inputs (`inputs.rs`)
 //! the fourth, after the receipts; the attachments (`attachments.rs`) the fifth, after the
 //! inputs; the checks that failed (`failed_checks` in `inputs.rs`) the sixth, after those; the
-//! files of records (`record_files` in `attachments.rs`) the seventh.
+//! files of records (`record_files` in `attachments.rs`) the seventh; what is added to findings
+//! (`additions` there) the eighth.
 
 mod attachments;
 mod inputs;
@@ -48,7 +49,7 @@ use anyhow::{Context, anyhow, bail};
 use fastrand::Rng;
 use workriver_chat::{Addressee, Channel, Chat, Place, Quiet, Recipient};
 use crate::store::Sqlite;
-use workriver_unit::Backend;
+use workriver_unit::{Backend, seeded};
 
 use crate::access::chat::Routed;
 use crate::access::{self, AgentRef, Bound, Caller, Connection};
@@ -57,7 +58,7 @@ use crate::delivery::{self, ChatNotices, Deliveries, New, Order, Origin, Sender,
 use crate::ids::{AgentId, IntentId, LineId, MachineId, MessageId, ProjectId, RepositoryId, TaskId, ThingId};
 use crate::merges::{self, Merges, Way};
 use crate::projects::{self, Here, Model, NewProject, NewTodo, Size, Source};
-use crate::work::{self, FindingState, Kind, Level, NewFinding, NewIntent, NewLine, NewTask, Work};
+use crate::work::{self, External, FindingState, Kind, Level, NewFinding, NewIntent, NewLine, NewTask, Suggested, Suggestion, Work};
 pub use profile::Profile;
 
 type Calling = Caller<'static, Sqlite>;
@@ -179,6 +180,16 @@ fn ran<K: std::fmt::Display>(what: &str, r: Result<access::Each<K>, access::Erro
         m(&format!("{what}: {k}"), r)?;
     }
     Ok(())
+}
+
+/// A finding of `text` with what it needs besides: a place or two, a suggestion two times in
+/// three, now and then its number in a tracker.
+fn finding(r: &mut Rng, level: Level, text: String) -> NewFinding {
+    let places = (0..r.usize(1..3)).map(|_| format!("src/{}.rs:{}", ["entry", "store", "queue", "view"][r.usize(..4)], r.usize(1..400))).collect();
+    let suggested = [Some(Suggested::Accept), Some(Suggested::Defer), None][r.usize(..3)];
+    let suggestion = suggested.map(|decision| Suggestion { decision, reason: words::sentence(r, 8) });
+    let external = (r.usize(..8) == 0).then(|| External { system: "jira".into(), key: format!("ABC-{}", r.usize(1..900)), url: None });
+    NewFinding { level, text, impact: words::sentence(r, 10), places, suggestion, external }
 }
 
 /// `total` split into `n` parts that differ by at most one, the larger first.
@@ -372,6 +383,7 @@ fn generate(data: &Path, settings: crate::settings::Settings, p: Profile, seed: 
     g.attachments()?;
     g.failed_checks()?;
     g.record_files()?;
+    g.additions()?;
     crate::store::seed::met(g.page().b, &g.p)?;
     let counted = crate::store::seed::count(g.page().b)?;
     Ok((g.p, g.launches, g.output_rows, counted, g.spent))
@@ -833,11 +845,14 @@ impl Gen {
             };
             let mx = &self.machines[x];
             m("review start", mx.work().start_task(&reviewer.c, &review))?;
-            let findings: Vec<NewFinding> = (0..reviews[k.min(reviews.len() - 1)]).map(|_| NewFinding { level: [Level::P1, Level::P2, Level::P3][self.r.usize(..3)], text: words::sentence(&mut self.r, 16) }).collect();
+            // A stream of its own: the rest of the store stays as it was before findings had fields.
+            let mut fields = Rng::with_seed(seeded::of(self.seed, &format!("finding fields {review}")));
+            let findings: Vec<NewFinding> = (0..reviews[k.min(reviews.len() - 1)]).map(|_| ([Level::P1, Level::P2, Level::P3][self.r.usize(..3)], words::sentence(&mut self.r, 16))).map(|(level, text)| finding(&mut fields, level, text)).collect();
             let sha = words::sha(&mut self.r);
             let found = m("review deliver", mx.work().deliver(&reviewer.c, &review, &work::Delivery { note: words::sentence(&mut self.r, 20), findings, reviewed_sha: Some(sha) }))?;
             for f in found {
                 let d = [FindingState::Accepted, FindingState::Rejected, FindingState::Deferred][self.r.usize(..3)];
+                let d = if d == FindingState::Accepted && fields.u8(..4) == 0 { FindingState::Revised } else { d };
                 m("decide", mx.work().decide(&tl.c, &f, d, Some("decided in the review round")))?;
             }
             if blind {

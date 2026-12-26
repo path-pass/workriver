@@ -241,7 +241,7 @@ impl Gen {
         ];
         for (task, verdict) in answers {
             tick();
-            m("gate answer", inputs::answer_gate(a.b, &a.work(), &self.user, task, verdict, &[]))?;
+            m("gate answer", inputs::answer_gate(a.b, &a.work(), &self.user, task, verdict, Ok(&[])))?;
         }
         Ok(())
     }

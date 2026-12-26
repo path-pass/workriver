@@ -131,7 +131,12 @@ async fn answer_gate(State(e): State<Arc<Entry>>, called: Called, Path(task): Pa
     };
     blocking(move || {
         let b = e.parts.b;
-        let row = inputs::answer_gate(b, e.parts.work, &called.caller, &id, verdict, &stored(&e, &sent)?)?;
+        let takes = if sent.is_empty() { Ok(()) } else { b.read(|v| inputs::gate_takes(v, e.parts.work, &id, &verdict))? };
+        let files = match takes {
+            Ok(()) => Ok(stored(&e, &sent)?),
+            Err(refusal) => Err(refusal),
+        };
+        let row = inputs::answer_gate(b, e.parts.work, &called.caller, &id, verdict, files.as_deref().map_err(|r| *r))?;
         let read = b.read(|v| views::task(b, v, e.parts.work.others, &called.caller, &id)).map_err(Refusal::from).map(|t| GateAnswered { answer: (&row).into(), task: (&t).into() });
         receipt(Written::of("answer", GateAnswer::from(&row)), read)
     })

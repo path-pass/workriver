@@ -187,7 +187,7 @@ describe('the kinds of task, in the present words', () => {
   })
 
   it('tests report first, then what they found, as findings', async () => {
-    await draw(whole({ kind: 'tests', state: 'delivered', delivery: 'm9', delivery_note: 'Ran them all', findings: [{ id: 'f1', task: ID(1), no: 1, name: 'P2-1', level: 'p2', text: 'It fails twice', state: 'open', decided_note: null }] as unknown as TaskDetail['findings'] }))
+    await draw(whole({ kind: 'tests', state: 'delivered', delivery: 'm9', delivery_note: 'Ran them all', findings: [{ id: 'f1', task: ID(1), no: 1, name: 'P2-1', level: 'p2', text: 'It fails twice', impact: 'i', places: ['a.rs'], state: 'open', decided_note: null }] as unknown as TaskDetail['findings'] }))
     const out = host.querySelector('[data-io="output"]')!.textContent!
     expect(out.indexOf('Ran them all')).toBeGreaterThan(-1)
     expect(out.indexOf('It fails twice')).toBeGreaterThan(out.indexOf('Ran them all'))
@@ -282,6 +282,23 @@ describe('its input', () => {
     expect(input().textContent).toContain('second')
   })
 
+  it.each(['implement', 'review', 'gate'] as const)('%s: an addition to a finding that caused it is held behind the same line, with one of its own', async kind => {
+    const cause = (...notes: ReturnType<typeof note>[]) => ({ kind, cause: 'f1', cause_finding: { id: 'f1', task: ID(3), no: 1, name: 'P2-1', level: 'p2', text: 'Read twice', impact: 'i', places: ['a.rs'], state: 'accepted', decided_note: null, fix_task: null, notes } }) as Parameters<typeof whole>[0]
+    const shot = { ...note(1, 'slower yet'), files: [{ id: 'a1', name: 'shot.png', mime: 'image/png', size: 9 }] } as ReturnType<typeof note>
+    await draw(whole(cause(), NAMES))
+    await again(whole(cause(shot), NAMES))
+    const list = () => input().querySelector('[data-cause] ul[aria-label="1 addition"]')!
+    expect(list().className).toMatch(/(^| )hidden/)
+    expect(input().querySelector('[data-came]')!.textContent).toBe('1 new addition')
+    await again(whole({ ...cause(shot), notes: [note(0, 'first')] }, NAMES))
+    expect(input().querySelector('[data-came]')!.textContent).toBe('2 new additions')
+    expect(input().querySelectorAll('[data-held]')).toHaveLength(2)
+    await press(input().querySelector('[data-came]'))
+    expect(input().querySelectorAll('[data-held], [data-came]')).toHaveLength(0)
+    expect(list().className).not.toMatch(/(^| )hidden/)
+    expect(list().textContent).toContain('slower yet')
+  })
+
   it('the first addition, held, leaves no trace of its list on a narrow panel', async () => {
     await draw(whole())
     await again(whole({ notes: [note(0, 'first')] }, NAMES))
@@ -291,7 +308,7 @@ describe('its input', () => {
   })
 
   it.each(['implement', 'review', 'gate'] as const)('%s: names the finding that caused it, and opens its review', async kind => {
-    await draw(whole({ kind, cause: 'f1', cause_finding: { id: 'f1', task: ID(3), no: 2, name: 'P2-1', level: 'p2', text: `Read twice, as in ${ID(2)} and ${ID(9)}`, state: 'accepted', decided_note: null, fix_task: null } }, { [ID(2)]: { kind: 'task', name: 'i14#2', title: 'task 2', project: 'p', intent: 'i1', earlier: false }, [ID(9)]: { kind: 'not_here' } }))
+    await draw(whole({ kind, cause: 'f1', cause_finding: { id: 'f1', task: ID(3), no: 2, name: 'P2-1', level: 'p2', text: `Read twice, as in ${ID(2)} and ${ID(9)}`, impact: 'i', places: ['a.rs'], state: 'accepted', decided_note: null, fix_task: null } }, { [ID(2)]: { kind: 'task', name: 'i14#2', title: 'task 2', project: 'p', intent: 'i1', earlier: false }, [ID(9)]: { kind: 'not_here' } }))
     const cause = input().querySelector('[data-cause]')!
     expect(cause.textContent).toBe('FindingsReviewP2-1Read twice, as in i14#2 task 2 and 0193a000 not here')
     expect(cause.querySelector('button button')).toBeNull()
@@ -446,13 +463,13 @@ describe('its output', () => {
   })
 
   it('of a review: its findings, then its note, then its checks; what each led to, by the read', async () => {
-    const f = (o: object) => ({ id: 'f1', task: ID(1), no: 1, name: 'P1-1', level: 'p1', text: 'it breaks', state: 'accepted', decided_note: 'right', fix_task: ID(2), leads_to: [ID(2), ID(3)], ...o })
+    const f = (o: object) => ({ id: 'f1', task: ID(1), no: 1, name: 'P1-1', level: 'p1', text: 'it breaks', impact: 'i', places: ['a.rs'], state: 'accepted', decided_note: 'right', fix_task: ID(2), leads_to: [ID(2), ID(3)], ...o })
     await draw(whole({ kind: 'review', state: 'delivered', delivery_note: 'the note', findings: [f({}), f({ id: 'f2', no: 2, name: 'P3-1', level: 'p3', state: 'open', leads_to: [] })], evidence: [{ id: 'e1', command: 'npm test', result: '3 passed' }] } as unknown as Partial<TaskDetail>))
     expect(output().textContent).toMatch(/^OutputP11P1-1it breaksAccepted by the teamlead· Leads toi14#2 .*i14#3 .*P31P3-1it breaks.*The teamlead decidesthe notenpm test3 passed$/)
   })
 
   const file = (name: string) => ({ id: name, name, mime: 'text/plain', size: 9 })
-  const found = { id: 'f1', task: ID(1), no: 1, name: 'P1-1', level: 'p1', text: 'it breaks', state: 'open', decided_note: null, fix_task: null, leads_to: [], files: [file('found.log')] }
+  const found = { id: 'f1', task: ID(1), no: 1, name: 'P1-1', level: 'p1', text: 'it breaks', impact: 'i', places: ['a.rs'], state: 'open', decided_note: null, fix_task: null, leads_to: [], files: [file('found.log')] }
   const filesIn = (x: Element | null | undefined) => [...(x?.querySelectorAll('[data-file]') ?? [])].map(b => b.getAttribute('data-file'))
   it("draws each record's files with it: under the note, on its check's row, in the unfolded finding", async () => {
     const evidence = [{ id: 'e1', command: 'npm test', result: '3 passed', outcome: 'passed', files: [file('run.log')] }, { id: 'e2', command: 'npm run lint', result: 'clean', outcome: 'passed' }]
@@ -463,6 +480,27 @@ describe('its output', () => {
     expect(filesIn(output().querySelector('[data-finding]'))).toEqual(['found.log'])
   })
 
+  it('draws what was added, with its files: to a task, to a finding in its details, and under the task the finding caused', async () => {
+    const added = [{ id: 'n1', by: 'w', at: '2026-12-20T10:00:00Z', text: 'and here', files: [file('more.log')] }]
+    const over = { state: 'delivered', delivery_note: 'the note', notes: [{ ...added[0], id: 'n2', files: [file('task.log')] }] }
+    await draw(whole({ ...over, kind: 'review', findings: [{ ...found, files: [], notes: added }] } as unknown as Partial<TaskDetail>))
+    expect(filesIn(input())).toEqual(['task.log'])
+    await act(async () => output().querySelector<HTMLButtonElement>('.fchev')!.click())
+    expect(output().querySelector('[data-finding] li')!.textContent).toContain('and here')
+    expect(filesIn(output().querySelector('[data-finding]'))).toEqual(['more.log'])
+    act(() => root.render(null))
+    await draw(whole({ ...over, notes: [], cause: 'f1', cause_finding: { ...found, task: ID(3), files: [], notes: added } } as unknown as Partial<TaskDetail>))
+    const cause = host.querySelector('[data-cause]')!
+    expect(cause.querySelector('li')!.textContent).toMatch(/P1-1 .* added · .*and here/)
+    expect(filesIn(cause)).toEqual(['more.log'])
+  })
+
+  it("an outside tracker's address an agent wrote is a link of the web, or no link", async () => {
+    const f = (id: string, url: string) => ({ ...found, id, name: id, files: [], external: { system: 's', key: id, url } })
+    await draw(whole({ kind: 'review', state: 'delivered', findings: [f('a', 'https://x.example/1'), f('b', 'javascript:alert(1)')] } as unknown as Partial<TaskDetail>))
+    expect([...output().querySelectorAll('.ext-chip')].map(x => x.getAttribute('href'))).toEqual(['https://x.example/1', null])
+  })
+
   it('draws the files of the finding that caused it, under that', async () => {
     await draw(whole({ state: 'delivered', delivery_note: 'the note', delivery_files: [file('notes.txt')], cause: 'f1', cause_finding: { ...found, task: ID(3) } } as unknown as Partial<TaskDetail>))
     expect(filesIn(output())).toEqual(['notes.txt'])
@@ -470,7 +508,7 @@ describe('its output', () => {
   })
 
   it("of a review: with the intent's tasks not read, says so with a retry, and still names what a finding led to", async () => {
-    const f = { id: 'f1', task: ID(1), no: 1, name: 'P1-1', level: 'p1', text: 'it breaks', state: 'accepted', decided_note: null, fix_task: ID(2), leads_to: [ID(2), ID(3)] }
+    const f = { id: 'f1', task: ID(1), no: 1, name: 'P1-1', level: 'p1', text: 'it breaks', impact: 'i', places: ['a.rs'], state: 'accepted', decided_note: null, fix_task: ID(2), leads_to: [ID(2), ID(3)] }
     const answer = whole({ kind: 'review', state: 'delivered', findings: [f] } as unknown as Partial<TaskDetail>)
     const retry = vi.fn()
     await draw(answer, { list: undefined, failed: { error: new Error('no'), retry } })
@@ -483,7 +521,7 @@ describe('its output', () => {
   })
 
   it('of a review: a finding picked is named in the address, its conversation left as it is', async () => {
-    const f = { id: 'f1', task: ID(1), no: 1, name: 'P1-1', level: 'p1', text: 'it breaks', state: 'open', decided_note: null, fix_task: null, leads_to: [] }
+    const f = { id: 'f1', task: ID(1), no: 1, name: 'P1-1', level: 'p1', text: 'it breaks', impact: 'i', places: ['a.rs'], state: 'open', decided_note: null, fix_task: null, leads_to: [] }
     await draw(whole({ kind: 'review', state: 'delivered', findings: [f] } as unknown as Partial<TaskDetail>))
     await press(output().querySelector('[data-problem]'))
     expect(got.went.pop()).toEqual({ ...at, finding: 'f1' })

@@ -23,7 +23,7 @@ const task = (notes: Task['input']['notes'] = []): Task => ({
 
 function shown(n: Task) {
   const root = createRoot(host)
-  act(() => root.render(<TooltipProvider><Added n={n} /></TooltipProvider>))
+  act(() => root.render(<TooltipProvider><Added n={n} came={[]} again={() => {}} /></TooltipProvider>))
   const list = host.querySelector('ul')
   const items = [...host.querySelectorAll('li')].map(li => li.textContent ?? '')
   act(() => root.unmount())

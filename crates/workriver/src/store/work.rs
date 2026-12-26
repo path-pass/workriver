@@ -89,10 +89,10 @@ const TASK_DEP: Table = Table { name: "task_dep", columns: &["task_id", "after_i
 const EVIDENCE: Table = Table { name: "evidence", columns: &["id", "created_at", "task_id", "agent_id", "command", "result", "outcome"], key: &["id"] };
 const FINDING: Table = Table {
     name: "finding",
-    columns: &["id", "created_at", "updated_at", "task_id", "no", "level", "text", "state", "decided_note", "fix_task_id"],
+    columns: &["id", "created_at", "updated_at", "task_id", "no", "level", "text", "state", "decided_note", "fix_task_id", "impact", "places", "suggestion", "external"],
     key: &["id"],
 };
-const NOTE: Table = Table { name: "note", columns: &["id", "created_at", "intent_id", "task_id", "agent_id", "text"], key: &["id"] };
+const NOTE: Table = Table { name: "note", columns: &["id", "created_at", "intent_id", "task_id", "finding_id", "agent_id", "text"], key: &["id"] };
 
 /// The tables `work` registers at schema version 1.
 pub const V1: &[Table] = &[INTENT, TEAM, LINE, TASK, TASK_DEP, EVIDENCE, FINDING, NOTE];
@@ -148,11 +148,11 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE TABLE finding(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             task_id TEXT NOT NULL, no INTEGER NOT NULL, level TEXT NOT NULL, text TEXT NOT NULL, state TEXT NOT NULL,
-            decided_note TEXT, fix_task_id TEXT);
+            decided_note TEXT, fix_task_id TEXT, impact TEXT NOT NULL, places TEXT NOT NULL, suggestion TEXT, external TEXT);
          CREATE INDEX finding_task ON finding(task_id, no, id);
          CREATE TABLE note(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL,
-            intent_id TEXT NOT NULL, task_id TEXT, agent_id TEXT NOT NULL, text TEXT NOT NULL);
+            intent_id TEXT NOT NULL, task_id TEXT, finding_id TEXT, agent_id TEXT NOT NULL, text TEXT NOT NULL);
          CREATE INDEX note_task ON note(task_id, id);",
     )
 }
@@ -191,7 +191,7 @@ const TASK_STATES: &[(TaskState, &str)] = &[
 const RESULTS: &[(GateResult, &str)] = &[(GateResult::Done, "done"), (GateResult::Problem, "problem")];
 const OUTCOMES: &[(Outcome, &str)] = &[(Outcome::Passed, "passed"), (Outcome::Failed, "failed")];
 const LEVELS: &[(Level, &str)] = &[(Level::P1, "P1"), (Level::P2, "P2"), (Level::P3, "P3")];
-const FINDING_STATES: &[(FindingState, &str)] = &[(FindingState::Open, "open"), (FindingState::Accepted, "accepted"), (FindingState::Rejected, "rejected"), (FindingState::Deferred, "deferred")];
+const FINDING_STATES: &[(FindingState, &str)] = &[(FindingState::Open, "open"), (FindingState::Accepted, "accepted"), (FindingState::Rejected, "rejected"), (FindingState::Deferred, "deferred"), (FindingState::Revised, "revised")];
 
 /// Reads the rows `sql` selects with `args`, each as `row` makes it, then converts them.
 fn all<R, T>(view: &View<'_>, sql: &str, args: impl rusqlite::Params, row: fn(&Row<'_>) -> SqlResult<R>, convert: fn(R) -> Result<T, Fault>) -> Result<Vec<T>, Fault> {
@@ -441,41 +441,80 @@ fn task(r: TaskRow) -> Result<Task, Fault> {
             Some(list) => serde_json::from_str::<Vec<String>>(&list).map_err(|_| broken(T, "what a gate asks about"))?.iter().map(|t| id(T, t, TaskId::parse)).collect::<Result<_, _>>()?,
             None => Vec::new(),
         },
-        counted: r.counted.map(|c| serde_json::from_str(&c).map_err(|_| broken(T, "what a delivery counted"))).transpose()?,
+        counted: r.counted.map(|c| of_json(T, "what a delivery counted", &c)).transpose()?,
     })
 }
 
 // --- finding, evidence, note ---
 
-const FINDING_BY_ID: &str = "SELECT id, task_id, no, level, text, state, decided_note, fix_task_id,
+const FINDING_BY_ID: &str = "SELECT id, task_id, no, level, text, state, decided_note, fix_task_id, impact, places, suggestion, external,
     (SELECT count(*) FROM finding f WHERE f.task_id = finding.task_id AND f.level = finding.level AND f.no <= finding.no) FROM finding WHERE id = ?1";
 const UNCHECKED_IN: &str = "SELECT id FROM task WHERE intent_id = ?1 AND kind = 'implement' AND state = 'delivered' AND NOT EXISTS (SELECT 1 FROM evidence e WHERE e.task_id = task.id)";
 const CAUSES_IN: &str = "SELECT t.id, f.task_id FROM task t JOIN finding f ON f.id = t.cause WHERE t.intent_id = ?1";
 const CAUSED_BY: &str = "SELECT cause, id FROM task WHERE cause IN (SELECT value FROM json_each(?1)) ORDER BY cause, no, id";
 
-type FindingRow = (String, String, i64, String, String, String, Option<String>, Option<String>, i64);
+struct FindingRow {
+    id: String,
+    task: String,
+    no: i64,
+    level: String,
+    text: String,
+    state: String,
+    decided_note: Option<String>,
+    fix_task: Option<String>,
+    impact: String,
+    places: String,
+    suggestion: Option<String>,
+    external: Option<String>,
+    place: i64,
+}
 
 /// Each with its place within its level, as `FINDING_BY_ID`'s, counted in one pass.
-const FINDINGS_OF: &str = "SELECT id, task_id, no, level, text, state, decided_note, fix_task_id,
+const FINDINGS_OF: &str = "SELECT id, task_id, no, level, text, state, decided_note, fix_task_id, impact, places, suggestion, external,
     row_number() OVER (PARTITION BY task_id, level ORDER BY no) FROM finding WHERE task_id IN (SELECT value FROM json_each(?1)) ORDER BY task_id, no, id";
 
+fn as_json(v: &impl serde::Serialize) -> String {
+    serde_json::to_string(v).expect("a list or an object of texts")
+}
+
+fn of_json<T: serde::de::DeserializeOwned>(table: &str, what: &str, s: &str) -> Result<T, Fault> {
+    serde_json::from_str(s).map_err(|_| broken(table, what))
+}
+
 fn finding_row(r: &Row<'_>) -> SqlResult<FindingRow> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?))
+    Ok(FindingRow {
+        id: r.get(0)?,
+        task: r.get(1)?,
+        no: r.get(2)?,
+        level: r.get(3)?,
+        text: r.get(4)?,
+        state: r.get(5)?,
+        decided_note: r.get(6)?,
+        fix_task: r.get(7)?,
+        impact: r.get(8)?,
+        places: r.get(9)?,
+        suggestion: r.get(10)?,
+        external: r.get(11)?,
+        place: r.get(12)?,
+    })
 }
 
 fn finding(r: FindingRow) -> Result<Finding, Fault> {
     const T: &str = "finding";
-    let (id_, task, no, level, text, state, decided_note, fix, place) = r;
     Ok(Finding {
-        id: id(T, &id_, FindingId::parse)?,
-        task: id(T, &task, TaskId::parse)?,
-        no,
-        level: from_text(T, "a level", LEVELS, &level)?,
-        place,
-        text,
-        state: from_text(T, "a state", FINDING_STATES, &state)?,
-        decided_note,
-        fix_task: opt(T, fix, TaskId::parse)?,
+        id: id(T, &r.id, FindingId::parse)?,
+        task: id(T, &r.task, TaskId::parse)?,
+        no: r.no,
+        level: from_text(T, "a level", LEVELS, &r.level)?,
+        place: r.place,
+        text: r.text,
+        impact: r.impact,
+        places: of_json(T, "its places", &r.places)?,
+        suggestion: r.suggestion.map(|s| of_json(T, "a suggestion", &s)).transpose()?,
+        external: r.external.map(|s| of_json(T, "an outside number", &s)).transpose()?,
+        state: from_text(T, "a state", FINDING_STATES, &r.state)?,
+        decided_note: r.decided_note,
+        fix_task: opt(T, r.fix_task, TaskId::parse)?,
     })
 }
 
@@ -492,14 +531,18 @@ fn evidence(r: EvidenceRow) -> Result<Evidence, Fault> {
     Ok(Evidence { id: id(T, &id_, EvidenceId::parse)?, task: id(T, &task, TaskId::parse)?, by: id(T, &by, AgentId::parse)?, command, result, outcome })
 }
 
-fn note(r: (String, String, Option<String>, String, String, String)) -> Result<Note, Fault> {
+type NoteRow = (String, String, Option<String>, Option<String>, String, String, String);
+
+const NOTE_COLUMNS: &str = "id, intent_id, task_id, finding_id, agent_id, text, created_at";
+
+fn note(r: NoteRow) -> Result<Note, Fault> {
     const T: &str = "note";
-    let (id_, intent, task, by, text, at) = r;
-    Ok(Note { id: id(T, &id_, NoteId::parse)?, intent: id(T, &intent, IntentId::parse)?, task: opt(T, task, TaskId::parse)?, by: id(T, &by, AgentId::parse)?, text, at })
+    let (id_, intent, task, finding, by, text, at) = r;
+    Ok(Note { id: id(T, &id_, NoteId::parse)?, intent: id(T, &intent, IntentId::parse)?, task: opt(T, task, TaskId::parse)?, finding: opt(T, finding, FindingId::parse)?, by: id(T, &by, AgentId::parse)?, text, at })
 }
 
-fn note_row(r: &Row<'_>) -> SqlResult<(String, String, Option<String>, String, String, String)> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+fn note_row(r: &Row<'_>) -> SqlResult<NoteRow> {
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
 }
 
 /// A list of texts as a JSON array, for `json_each`: one parameter however long the list.
@@ -973,8 +1016,8 @@ impl Port for Sqlite {
         unit.conn()
             .execute(
                 &format!(
-                    "INSERT INTO finding(id, created_at, updated_at, task_id, no, level, text, state, decided_note, fix_task_id)
-                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
+                    "INSERT INTO finding(id, created_at, updated_at, task_id, no, level, text, state, decided_note, fix_task_id, impact, places, suggestion, external)
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
                 ),
                 params![
                     f.id.as_str(),
@@ -984,7 +1027,11 @@ impl Port for Sqlite {
                     f.text,
                     text(FINDING_STATES, f.state),
                     f.decided_note,
-                    f.fix_task.as_ref().map(|x| x.as_str())
+                    f.fix_task.as_ref().map(|x| x.as_str()),
+                    f.impact,
+                    as_json(&f.places),
+                    f.suggestion.as_ref().map(as_json),
+                    f.external.as_ref().map(as_json)
                 ],
             )
             .map_err(fault)?;
@@ -1016,11 +1063,11 @@ impl Port for Sqlite {
         Ok(())
     }
 
-    fn insert_note(&self, _: Own, unit: &mut Unit<'_>, id: &NoteId, task: &Task, by: &AgentId, text: &str) -> Result<(), Fault> {
+    fn insert_note(&self, _: Own, unit: &mut Unit<'_>, id: &NoteId, task: &Task, finding: Option<&FindingId>, by: &AgentId, text: &str) -> Result<(), Fault> {
         unit.conn()
             .execute(
-                &format!("INSERT INTO note(id, created_at, intent_id, task_id, agent_id, text) VALUES (?1, {NOW}, ?2, ?3, ?4, ?5)"),
-                params![id.as_str(), task.intent.as_str(), task.id.as_str(), by.as_str(), text],
+                &format!("INSERT INTO note(id, created_at, intent_id, task_id, finding_id, agent_id, text) VALUES (?1, {NOW}, ?2, ?3, ?4, ?5, ?6)"),
+                params![id.as_str(), task.intent.as_str(), task.id.as_str(), finding.map(FindingId::as_str), by.as_str(), text],
             )
             .map_err(fault)?;
         Ok(())
@@ -1079,12 +1126,16 @@ impl Port for Sqlite {
     }
 
     fn latest_notes(&self, _: Own, view: &View<'_>, intent: &IntentId, by: &AgentId, limit: u32) -> Result<Vec<Note>, Fault> {
-        all(view, "SELECT id, intent_id, task_id, agent_id, text, created_at FROM note WHERE intent_id=?1 AND agent_id=?2 AND task_id IS NOT NULL
-            ORDER BY created_at DESC, id DESC LIMIT ?3", params![intent.as_str(),by.as_str(),limit], note_row, note)
+        all(view, &format!("SELECT {NOTE_COLUMNS} FROM note WHERE intent_id=?1 AND agent_id=?2 AND task_id IS NOT NULL AND finding_id IS NULL
+            ORDER BY created_at DESC, id DESC LIMIT ?3"), params![intent.as_str(),by.as_str(),limit], note_row, note)
+    }
+
+    fn note(&self, _: Own, view: &View<'_>, id: &NoteId) -> Result<Option<Note>, Fault> {
+        first(view, &format!("SELECT {NOTE_COLUMNS} FROM note WHERE id = ?1"), [id.as_str()], note_row, note)
     }
 
     fn notes_of(&self, _: Own, view: &View<'_>, tasks: &[TaskId]) -> Result<Vec<Note>, Fault> {
-        all(view, "SELECT id, intent_id, task_id, agent_id, text, created_at FROM note WHERE task_id IN (SELECT value FROM json_each(?1)) ORDER BY task_id, id", [json(tasks)], note_row, note)
+        all(view, &format!("SELECT {NOTE_COLUMNS} FROM note WHERE task_id IN (SELECT value FROM json_each(?1)) ORDER BY task_id, id"), [json(tasks)], note_row, note)
     }
 
     fn intents(&self, _: Own, view: &View<'_>, project: &ProjectId, phase: Option<Phase>) -> Result<Vec<Intent>, Fault> {

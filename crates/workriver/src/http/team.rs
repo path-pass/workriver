@@ -16,7 +16,7 @@ use workriver_unit::Backend;
 
 use super::Entry;
 use super::answer::{Answer, Called, Receipt, Refusal, Written, blocking, receipt};
-use super::chat::{sent, stored};
+use super::chat::{Sent, sent, stored};
 use super::projects::body;
 use super::wire::agents::Agent;
 use super::wire::merges::MergeRequest;
@@ -27,7 +27,7 @@ use crate::agents::CloseAccepted;
 use crate::ids::{AgentId, EvidenceId, FindingId, IntentId, LineId, MergeRequestId, NoteId, RepositoryId, TaskId};
 use crate::merges::{self, Way};
 use crate::views;
-use crate::work::{self, Delivery, DeliveryFiles, FindingState, Kind, Level, LineEdit, NewFinding, NewLine, NewTask, NewWorker, Outcome, TaskEdit};
+use crate::work::{self, Delivery, DeliveryFiles, FindingState, Kind, Level, LineEdit, NewFinding, NewLine, NewTask, NewWorker, NoteOn, Outcome, TaskEdit};
 
 type View<'v> = <Sqlite as Backend>::View<'v>;
 
@@ -47,7 +47,8 @@ pub(super) fn routes() -> super::Operations {
         ("/api/tasks/{id}/start", post(start_task)),
         ("/api/tasks/{id}/deliver", post(deliver).layer(DefaultBodyLimit::disable())),
         ("/api/tasks/{id}/evidence", post(add_evidence).layer(DefaultBodyLimit::disable())),
-        ("/api/tasks/{id}/notes", post(add_note)),
+        ("/api/tasks/{id}/notes", post(add_note).layer(DefaultBodyLimit::disable())),
+        ("/api/findings/{id}/notes", post(add_to_finding).layer(DefaultBodyLimit::disable())),
         ("/api/findings/{id}/decide", post(decide)),
         ("/api/lines/{id}/merge-requests", post(request_merge)),
         ("/api/merge-requests/{id}/withdraw", post(withdraw)),
@@ -184,15 +185,19 @@ fn task_now(e: &Entry, called: &Called, task: &TaskId, more: TaskMore) -> Answer
     now(e, Written::of("task", task).with(&more), |b, v| Ok(TaskNow { task: (&work::show_task(b, v, e.parts.work.others, &called.caller, task)?).into(), more: more.clone() }))
 }
 
-/// A finding after its decision.
+/// A finding after its decision, or after something was added to it.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub(super) struct FindingNow {
     finding: Finding,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    note_made: Option<NoteId>,
 }
 
-fn finding_now(e: &Entry, called: &Called, finding: &FindingId) -> Answer<Receipt<FindingNow>> {
-    now(e, Written::of("finding", finding), |b, v| Ok(FindingNow { finding: (&work::show_finding(b, v, &called.caller, finding)?).into() }))
+fn finding_now(e: &Entry, called: &Called, finding: &FindingId, note_made: Option<NoteId>) -> Answer<Receipt<FindingNow>> {
+    let written = Written::of("finding", finding).with(&TaskMore { note_made: note_made.clone(), ..TaskMore::default() });
+    now(e, written, |b, v| Ok(FindingNow { finding: (&work::show_finding(b, v, &called.caller, finding)?).into(), note_made: note_made.clone() }))
 }
 
 /// A merge request after a write (R9).
@@ -485,6 +490,17 @@ async fn start_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<
 pub(super) struct FindingIn {
     level: String,
     text: String,
+    /// It and `places` are needed: the write says which finding lacks one.
+    #[serde(default)]
+    #[ts(as = "String")]
+    impact: String,
+    #[serde(default)]
+    #[ts(as = "Vec<String>")]
+    places: Vec<String>,
+    #[serde(default)]
+    suggestion: Option<work::Suggestion>,
+    #[serde(default)]
+    external: Option<work::External>,
     /// Its files, by their place among the files sent.
     #[serde(default)]
     #[ts(optional = nullable)]
@@ -518,7 +534,7 @@ async fn deliver(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Str
     if !named.into_iter().eq(0..sent.len()) {
         return Err(Refusal::invalid("http.files_named_once", "each file sent is named once, by the note or by one finding, by its place from 0"));
     }
-    let findings = x.findings.into_iter().map(|f| Ok(NewFinding { level: one_of(&f.level, &[Level::P1, Level::P2, Level::P3], "finding level")?, text: f.text })).collect::<Result<_, Refusal>>()?;
+    let findings = x.findings.into_iter().map(|f| Ok(NewFinding { level: one_of(&f.level, &[Level::P1, Level::P2, Level::P3], "finding level")?, text: f.text, impact: f.impact, places: f.places, suggestion: f.suggestion, external: f.external })).collect::<Result<_, Refusal>>()?;
     let d = Delivery { note: x.note, findings, reviewed_sha: x.reviewed_sha };
     blocking(move || {
         if !sent.is_empty() {
@@ -564,12 +580,31 @@ pub(super) struct NoteIn {
     text: String,
 }
 
-/// T10 `task note`.
-async fn add_note(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<TaskNow>> {
-    let id = task_id(&id)?;
-    let x: NoteIn = body(&b)?;
+/// The note of a request, with its files, written on `on` (T10).
+fn noted(e: &Entry, called: &Called, on: &NoteOn<'_>, x: &NoteIn, sent: &Sent) -> Result<NoteId, Refusal> {
+    if !sent.is_empty() {
+        e.parts.b.read(|v| e.parts.work.may_add_note(v, &called.caller, on, &x.text))?;
+    }
+    Ok(e.parts.work.add_note_with(&called.caller, on, &x.text, &stored(e, sent)?)?)
+}
+
+/// T10 `finding note`, as JSON or with files.
+async fn add_to_finding(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, request: Request) -> Answer<Receipt<FindingNow>> {
+    let id = finding_id(&id)?;
+    let (x, sent) = sent::<NoteIn>(request, "notes").await?;
     blocking(move || {
-        let made = e.parts.work.add_note(&called.caller, &id, &x.text)?;
+        let made = noted(&e, &called, &NoteOn::Finding(&id), &x, &sent)?;
+        finding_now(&e, &called, &id, Some(made))
+    })
+    .await
+}
+
+/// T10 `task note`, as JSON or with files.
+async fn add_note(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, request: Request) -> Answer<Receipt<TaskNow>> {
+    let id = task_id(&id)?;
+    let (x, sent) = sent::<NoteIn>(request, "notes").await?;
+    blocking(move || {
+        let made = noted(&e, &called, &NoteOn::Task(&id), &x, &sent)?;
         task_now(&e, &called, &id, TaskMore { note_made: Some(made), ..TaskMore::default() })
     })
     .await
@@ -584,14 +619,14 @@ pub(super) struct DecideIn {
     note: Option<String>,
 }
 
-/// T11 `finding accept|reject|defer`.
+/// T11 `finding accept|reject|defer|revise`.
 async fn decide(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<FindingNow>> {
     let id = finding_id(&id)?;
     let x: DecideIn = body(&b)?;
-    let decision = one_of(&x.decision, &[FindingState::Accepted, FindingState::Rejected, FindingState::Deferred], "decision")?;
+    let decision = one_of(&x.decision, &[FindingState::Accepted, FindingState::Rejected, FindingState::Deferred, FindingState::Revised], "decision")?;
     blocking(move || {
         e.parts.work.decide(&called.caller, &id, decision, x.note.as_deref())?;
-        finding_now(&e, &called, &id)
+        finding_now(&e, &called, &id, None)
     })
     .await
 }

@@ -84,7 +84,7 @@ fn whole_path_dry() {
     let inspect = |args: &[&str]| run(&mut agent(port,&reader,args),0);
     inspect(&["task","start",&review]);
     let receipt = inspect(&["task","deliver",&review,"--reviewed",&first,"--text","Checked CSV",
-        "--finding","P1 No heading","--finding","P2 Use JSON","--finding","P3 Add examples"]);
+        "--findings",&findings_file(&fx,&[("P1","No heading"),("P2","Use JSON"),("P3","Add examples")])]);
     let ids: Vec<_> = receipt.split_once("findings ").unwrap().1.split_whitespace().collect();
     assert_eq!(ids.len(),3);
     let findings = lead(&["task","show",&review,"--full"]);

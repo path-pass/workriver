@@ -34,7 +34,7 @@ use workriver::access::Role;
 use workriver::ids::{AgentId, ApprovalId, FindingId, Fresh, IntentId, LineId, MergeRequestId, MessageId, ProjectId, TaskId, TodoId};
 use workriver::projects::{self, NewProject};
 use workriver::views;
-use workriver::work::{Delivery, FindingState, Kind, Level, NewFinding, NewTask};
+use workriver::work::{Delivery, FindingState, Kind, Level, NewTask};
 use workriver_sidecar::process::{System, Table, runs, table::Hold};
 use workriver_unit::Backend;
 
@@ -1565,7 +1565,7 @@ fn an_intents_tasks_come_whole_with_every_nested_list() {
         let r = w.work().add_task(&team.tl, &team.intent, &NewTask { reviews: Some(t.clone()), ..new_task(Kind::Review, "review") }).unwrap();
         let _ = w.work().assign(&team.tl, &r, &worker.id).unwrap();
         let _ = w.work().start_task(wc, &r).unwrap();
-        let findings = (0..51).map(|n| NewFinding { level: Level::P3, text: format!("finding {n}") }).collect();
+        let findings = (0..51).map(|n| finding(Level::P3, &format!("finding {n}"))).collect();
         let _ = w.work().deliver(wc, &r, &Delivery { note: "found".into(), findings, reviewed_sha: Some(sha("abc")) }).unwrap();
         for _ in 0..500 {
             w.task(team, Kind::Implement, None);
@@ -2898,7 +2898,7 @@ fn t8_to_t11_a_tasks_work_through_http() {
     // The blind reviewer starts and delivers its review, with a finding.
     let b = fx.blind_task.as_str();
     assert_eq!(ok(post(s.port, &format!("/api/tasks/{b}/start"), &fx.blind, &json!({})))["task"]["state"], json!("doing"));
-    let a = ok(post(s.port, &format!("/api/tasks/{b}/deliver"), &fx.blind, &json!({"note": "seen", "findings": [{"level": "p1", "text": "it breaks"}], "reviewed_sha": sha("a1")})));
+    let a = ok(post(s.port, &format!("/api/tasks/{b}/deliver"), &fx.blind, &json!({"note": "seen", "findings": [{"level": "p1", "text": "it breaks", "impact": "still", "places": ["a.rs"]}], "reviewed_sha": sha("a1")})));
     let finding = a["findings_made"][0].as_str().unwrap().to_string();
     assert_eq!(a["task"]["state"], json!("delivered"), "{a}");
     // T11 finding decide.
@@ -3205,7 +3205,7 @@ fn kept_lists_only_my_numbers_and_reads_the_whole_saved_result() {
     let b = review["task"]["id"].as_str().unwrap();
     let start = format!("/api/tasks/{b}/start");
     assert_eq!(ok(post(port,&start,&fx.teamlead,&json!({})))["seq"],1);
-    let body = json!({"note":"private note","reviewed_sha":sha("a1"),"findings":vec![json!({"level":"p1","text":"x"});2000]});
+    let body = json!({"note":"private note","reviewed_sha":sha("a1"),"findings":vec![json!({"level":"p1","text":"x","impact":"i","places":["a"]});2000]});
     let answer = ok(post(port,&format!("/api/tasks/{b}/deliver"),&fx.teamlead,&body));
     let ids: Vec<String> = store(&fx).prepare("SELECT id FROM finding WHERE task_id=?1 ORDER BY no").unwrap()
         .query_map([b],|r| r.get(0)).unwrap().collect::<Result<_,_>>().unwrap();
@@ -3734,7 +3734,7 @@ fn with_a_fix() -> (Fx, Fix) {
         let _ = w.work().assign(&team.tl, &review, &reviewer.id).unwrap();
         let _ = w.work().start_task(&rc, &review).unwrap();
         // Numbered 1 to 4 in the order given; each named by its place within its level.
-        let findings = [(Level::P1, "it breaks"), (Level::P2, "slow"), (Level::P1, "it breaks again"), (Level::P2, "unclear")].map(|(level, text)| NewFinding { level, text: text.into() });
+        let findings = [(Level::P1, "it breaks"), (Level::P2, "slow"), (Level::P1, "it breaks again"), (Level::P2, "unclear")].map(|(level, text)| finding(level, text));
         let found = w.work().deliver(&rc, &review, &Delivery { findings: findings.into(), reviewed_sha: Some(sha("abc123")), ..note("four problems") }).unwrap();
         w.work().decide(&team.tl, &found[0], FindingState::Accepted, Some("right")).unwrap();
         let caused = |kind, blind| w.work().add_task(&team.tl, &team.intent, &NewTask { cause: Some(found[0].clone()), blind, ..new_task(kind, "after the finding") }).unwrap();
@@ -4272,10 +4272,10 @@ fn a_task_s_card_names_its_event_and_a_finding_s_card_carries_the_finding() {
     let review = w.task(&team, Kind::Review, None);
     let _ = w.work().assign(&team.tl, &review, &worker.id).unwrap();
     let _ = w.work().start_task(&worker_caller, &review).unwrap();
-    let _ = w.work().deliver(&worker_caller, &review, &Delivery { note: "seen".into(), findings: vec![NewFinding { level: Level::P1, text: "it breaks".into() }], reviewed_sha: Some(sha("a1")) }).unwrap();
+    let _ = w.work().deliver(&worker_caller, &review, &Delivery { note: "seen".into(), findings: vec![finding(Level::P1, "it breaks")], reviewed_sha: Some(sha("a1")) }).unwrap();
     let gate = w.task(&team, Kind::Gate, None);
     w.pass();
-    let _ = workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Done(None), &[]).unwrap();
+    let _ = workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Done(None), Ok(&[])).unwrap();
     let kinds = |task: &TaskId| -> Vec<(String, Option<String>)> {
         let root = w.n.b.read(|v| views::task(w.n.b, v, w.n.others, &w.user, task)).unwrap().detail.task.thread_root;
         let channel = workriver_chat::Channel::Intent(team.intent.clone());
@@ -5243,10 +5243,16 @@ fn a_gates_answer_carries_a_note_and_files_the_teamlead_reads() {
     // Refused: a receipt, with no message and so no file of it.
     let again = ok(answer_with_files(s.port, &user, gate, &json!({"result": "problem", "text": "no"}), &[("late.png", b"late")]));
     assert_eq!(again["answer"]["reason"], json!("already_answered"), "{again}");
-    let named: i64 = store(&fx).query_row("SELECT count(*) FROM attachment WHERE name = 'late.png'", [], |r| r.get(0)).unwrap();
-    assert_eq!(named, 0);
+    assert_eq!(files_on_disk(&fx).len(), 2, "no byte is stored of an answer the gate no longer takes");
     let last = ok(get(s.port, &format!("/api/tasks/{gate}"), &user))["task"]["answers"][1].clone();
     assert!(last.get("files").is_none() && last.get("said").is_none(), "{last}");
+}
+
+/// A file for `--findings`: each finding a level and a problem.
+fn findings_file(fx: &Fx, of: &[(&str, &str)]) -> String {
+    let p = fx.data.join("findings.json");
+    std::fs::write(&p, findings(of)).unwrap();
+    p.to_str().unwrap().to_owned()
 }
 
 fn write_with_files(port: u16, token: &str, task: &TaskId, write: &str, json: &Value, files: &[(&str, &[u8])]) -> Answer {
@@ -5285,7 +5291,7 @@ fn files_of_a_delivery_a_check_and_a_finding_are_read_by_whoever_reads_the_recor
     let _ = ok(write_with_files(s.port, &fx.teamlead, &fx.blind_task, "evidence", &check, &[("lead.log", b"the teamlead's")]));
     let _ = ok(post(s.port, &format!("/api/tasks/{}/start", fx.blind_task), &fx.blind, &json!({})));
     let _ = ok(write_with_files(s.port, &fx.blind, &fx.blind_task, "evidence", &check, &[("mine.log", b"the blind one's")]));
-    let found = json!({"note": "read", "reviewed_sha": sha("a1"), "findings": [{"level": "p1", "text": "it breaks", "files": [2, 0]}, {"level": "p2", "text": "it is slow"}, {"level": "p2", "text": "and odd", "files": [1]}]});
+    let found = json!({"note": "read", "reviewed_sha": sha("a1"), "findings": [{"level": "p1", "text": "it breaks", "impact": "i", "places": ["a"], "files": [2, 0]}, {"level": "p2", "text": "it is slow", "impact": "i", "places": ["a"]}, {"level": "p2", "text": "and odd", "impact": "i", "places": ["a"], "files": [1]}]});
     let _ = ok(write_with_files(s.port, &fx.blind, &fx.blind_task, "deliver", &found, &[("b.txt", b"bee"), ("c.txt", b"see"), ("a.png", b"ay")]));
 
     let detail = |t: &TaskId, token: &str| ok(get(s.port, &format!("/api/tasks/{t}"), token))["task"].clone();
@@ -5310,6 +5316,59 @@ fn files_of_a_delivery_a_check_and_a_finding_are_read_by_whoever_reads_the_recor
     assert_eq!((shot.body.as_str(), shot.header("content-type"), shot.header("content-security-policy")), ("shot", Some("image/png"), Some("sandbox")));
 }
 
+/// T10 with files (T20), on a task and on a finding: R16 reads each by its note's own right, a
+/// blind worker those of what it added to its finding itself; the finding that caused a task is
+/// read there with what was added to it. A refused note leaves no byte.
+#[test]
+fn files_of_a_note_are_read_by_whoever_reads_the_note() {
+    let (fx, s, user, task) = served_with_work();
+    let send_to = |path: String, token: &str, text: &str, files: &[(&str, &[u8])]| send(s.port, &path, token, &format!("multipart/form-data; boundary={BOUNDARY}"), &multipart_of("notes", Some(&json!({"text": text})), files));
+    let on_task = |t: &TaskId| format!("/api/tasks/{t}/notes");
+    let one: &[(&str, &[u8])] = &[("a.png", b"theirs")];
+    for token in [&fx.other_worker, &fx.other_teamlead, &fx.blind, &user] {
+        assert_eq!(send_to(on_task(&task), token, "n", one).status, 403);
+    }
+    assert_eq!(send_to(on_task(&task), &fx.worker, " ", one).status, 422);
+    let _ = ok(post(s.port, &format!("/api/tasks/{}/start", fx.blind_task), &fx.blind, &json!({})));
+    let found = json!({"note": "read", "reviewed_sha": sha("a1"), "findings": [{"level": "p2", "text": "it breaks", "impact": "i", "places": ["a"]}]});
+    let f = ok(post(s.port, &format!("/api/tasks/{}/deliver", fx.blind_task), &fx.blind, &found))["findings_made"][0].as_str().unwrap().to_string();
+    let on_finding = || format!("/api/findings/{f}/notes");
+    for token in [&fx.worker, &fx.other_worker, &fx.other_teamlead, &user] {
+        assert_eq!(send_to(on_finding(), token, "n", one).status, 403);
+    }
+    for text in [" ", "\u{200b}"] {
+        let empty = send_to(on_finding(), &fx.blind, text, one);
+        assert!(empty.status == 422 && empty.body.contains("a note needs its text"), "{}", empty.body);
+    }
+    assert_eq!(send_to(format!("/api/findings/{}/notes", FindingId::new()), &fx.teamlead, "n", one).status, 404);
+    assert_eq!(files_on_disk(&fx), BTreeSet::new(), "no byte of a refused note");
+
+    let _ = ok(send_to(on_task(&task), &fx.worker, "of the task", &[("t.log", b"tee")]));
+    let _ = ok(send_to(on_finding(), &fx.teamlead, "the lead\u{202e}'s", &[("l.log", b"ell")]));
+    let made = ok(send_to(on_finding(), &fx.blind, "its own", &[("b.log", b"bee")]));
+    assert_eq!((made["finding"]["id"].as_str(), made["note_made"].is_string()), (Some(f.as_str()), true));
+    let _ = ok(post(s.port, &format!("/api/findings/{f}/decide"), &fx.teamlead, &json!({"decision": "revised", "note": "with a set"})));
+    let fix = ok(post(s.port, &format!("/api/intents/{}/tasks", fx.team.intent), &fx.teamlead, &json!({"kind": "implement", "title": "fix", "text": "t", "cause": f})))["task"]["id"].as_str().unwrap().to_string();
+
+    let detail = |t: &str, token: &str| ok(get(s.port, &format!("/api/tasks/{t}"), token))["task"].clone();
+    let texts = |v: &Value| v.as_array().map(|a| a.iter().map(|n| format!("{}: {}", n["text"].as_str().unwrap(), n["files"][0]["name"].as_str().unwrap())).collect::<Vec<_>>()).unwrap_or_default();
+    let review = detail(fx.blind_task.as_str(), &user);
+    let both = ["the lead's: l.log", "its own: b.log"];
+    assert_eq!(texts(&review["findings"][0]["notes"]), both);
+    assert_eq!(review["notes"], json!([]));
+    let cause = detail(&fix, &fx.worker)["cause_finding"].clone();
+    assert_eq!((texts(&cause["notes"]), cause["state"].as_str(), cause["decided_note"].as_str()), (both.map(String::from).to_vec(), Some("revised"), Some("with a set")));
+    assert_eq!(texts(&detail(fx.blind_task.as_str(), &fx.blind)["findings"][0]["notes"]), ["its own: b.log"]);
+    let work = detail(task.as_str(), &user);
+    assert_eq!(texts(&work["notes"]), ["of the task: t.log"]);
+    let read = |n: &Value, token: &str| get(s.port, &format!("/api/attachments/{}", n["files"][0]["id"].as_str().unwrap()), token).status;
+    for (n, blind) in [(&work["notes"][0], 403), (&review["findings"][0]["notes"][0], 404), (&review["findings"][0]["notes"][1], 200)] {
+        assert_eq!([&user, &fx.manager, &fx.teamlead, &fx.worker].map(|t| read(n, t)), [200; 4], "{n}");
+        assert_eq!([&fx.other_worker, &fx.other_teamlead].map(|t| read(n, t)), [403; 2], "{n}");
+        assert_eq!(read(n, &fx.blind), blind, "{n}");
+    }
+}
+
 /// Each file sent is named once, by the note or by one finding; the limits are a post's, over
 /// the whole command; what is refused leaves no row.
 #[test]
@@ -5321,17 +5380,27 @@ fn a_deliverys_files_are_each_named_once_and_have_a_posts_limits() {
     for named in [json!([]), json!([0]), json!([0, 0]), json!([0, 1, 1]), json!([0, 2])] {
         assert_eq!(deliver(json!({"note": "n", "files": named}), two).code(), "http.files_named_once", "{named}");
     }
-    assert_eq!(deliver(json!({"note": "n", "files": [0, 1], "findings": [{"level": "p1", "text": "t", "files": [1]}]}), two).code(), "http.files_named_once");
+    assert_eq!(deliver(json!({"note": "n", "files": [0, 1], "findings": [{"level": "p1", "text": "t", "impact": "i", "places": ["a"], "files": [1]}]}), two).code(), "http.files_named_once");
     let many: Vec<String> = (0..=MOST_FILES).map(|i| format!("f{i}.txt")).collect();
     let many: Vec<(&str, &[u8])> = many.iter().map(|n| (n.as_str(), &b"x"[..])).collect();
     let long = "n".repeat(MOST_NAME + 1);
-    for write in ["deliver", "evidence"] {
-        let json = if write == "deliver" { json!({"note": "n"}) } else { json!({"command": "c", "result": "r"}) };
+    for (write, json) in [("deliver", json!({"note": "n"})), ("evidence", json!({"command": "c", "result": "r"})), ("notes", json!({"text": "n"}))] {
         assert_eq!(write_with_files(s.port, &fx.worker, &task, write, &json, &many).code(), "http.too_many_files", "{write}");
         assert_eq!(write_with_files(s.port, &fx.worker, &task, write, &json, &[(&long, b"x")]).code(), "http.name_too_long", "{write}");
     }
+    // Of what chat would leave nothing of, nothing is said.
+    let unseen = " \u{200b}\u{2060}\n";
+    assert_eq!(deliver(json!({"note": unseen, "files": [0]}), &[("a.txt", b"a")]).status, 422);
+    assert_eq!(write_with_files(s.port, &fx.worker, &task, "notes", &json!({"text": unseen}), &[("a.txt", b"a")]).status, 422);
+    let b = &fx.blind_task;
+    let _ = ok(post(s.port, &format!("/api/tasks/{b}/start"), &fx.blind, &json!({})));
+    let found = |field: &str, to: Value| { let mut f = json!({"level": "p1", "text": "t", "impact": "i", "places": ["a"], "files": [0]}); f[field] = to; json!({"note": "n", "reviewed_sha": sha("a1"), "findings": [f]}) };
+    for (field, to) in [("text", json!(unseen)), ("impact", json!(unseen)), ("places", json!([unseen]))] {
+        let r = write_with_files(s.port, &fx.blind, b, "deliver", &found(field, to), &[("a.txt", b"a")]);
+        assert!(r.status == 422 && r.body.contains("a finding needs"), "{field}: {}", r.body);
+    }
     // Known bad before any is stored: an implementation has no findings and names no commit.
-    for json in [json!({"note": "n", "findings": [{"level": "p1", "text": "t", "files": [0]}]}), json!({"note": " ", "files": [0]}), json!({"note": "n", "files": [0], "reviewed_sha": sha("a")})] {
+    for json in [json!({"note": "n", "findings": [{"level": "p1", "text": "t", "impact": "i", "places": ["a"], "files": [0]}]}), json!({"note": " ", "files": [0]}), json!({"note": "n", "files": [0], "reviewed_sha": sha("a")})] {
         assert_eq!(deliver(json.clone(), &[("a.txt", b"a")]).status, 422, "{json}");
     }
     assert_eq!(write_with_files(s.port, &fx.worker, &task, "evidence", &json!({"command": "c", "result": " "}), &[("a.txt", b"a")]).status, 422);
@@ -5361,6 +5430,7 @@ fn the_texts_of_a_command_on_a_task_have_their_own_limit() {
     let each = [
         ("deliver", fx.worker.as_str(), &task, json!({"note": long, "files": [0]})),
         ("evidence", fx.worker.as_str(), &task, json!({"command": "c", "result": long})),
+        ("notes", fx.worker.as_str(), &task, json!({"text": long})),
         ("answer", user.as_str(), &fx.gate, json!({"result": "problem", "text": long})),
     ];
     for (write, by, id, json) in &each {
@@ -5398,6 +5468,7 @@ fn files_for_a_dropped_task_or_a_stopped_team_are_not_stored() {
     assert!(ok(get(s.port, &format!("/api/tasks/{task}"), &user))["task"]["agent"].is_string());
     refused("deliver", &note, "not doing");
     refused("evidence", &check, "is dropped");
+    refused("notes", &json!({"text": "n"}), "is dropped");
 }
 
 /// A gate's answer has a post's budget and its limits on files, for a caller its token names.
@@ -5412,6 +5483,7 @@ fn a_gates_answer_has_a_posts_budget_and_limits() {
     assert_eq!(answer_with_files(s.port, &user, gate, &done, &many).code(), "http.too_many_files");
     let long = "n".repeat(MOST_NAME + 1);
     assert_eq!(answer_with_files(s.port, &user, gate, &done, &[(&long, b"x")]).code(), "http.name_too_long");
+    assert_eq!(answer_with_files(s.port, &user, gate, &json!({"result": "problem", "text": " "}), &[("a.png", b"x")]).code(), "inputs.problem_without_text");
     assert_eq!(files_on_disk(&fx).len(), 0, "nothing stored of a refused one");
     let big = vec![b'x'; 3 << 20];
     assert_eq!(ok(answer_with_files(s.port, &user, gate, &done, &[("big.png", &big)]))["answer"]["progress"], json!("confirmed"));

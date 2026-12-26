@@ -6,7 +6,7 @@ use crate::store::{NOW, Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use crate::files::store::{Attachment, Own, Owner, Port};
-use crate::ids::{AttachmentId, EvidenceId, FindingId, MessageId};
+use crate::ids::{AttachmentId, EvidenceId, FindingId, MessageId, NoteId};
 
 const ATTACHMENT: Table = Table { name: "attachment", columns: &["id", "created_at", "owner", "owner_id", "no", "sha256", "name", "mime", "size"], key: &["id"] };
 
@@ -51,6 +51,7 @@ fn kind(owner: &Owner) -> &'static str {
         Owner::Message(_) => "message",
         Owner::Evidence(_) => "evidence",
         Owner::Finding(_) => "finding",
+        Owner::Note(_) => "note",
     }
 }
 
@@ -59,6 +60,7 @@ fn owner(kind: &str, id: &str) -> Result<Owner, Fault> {
         "message" => MessageId::parse(id).map(Owner::Message).ok(),
         "evidence" => EvidenceId::parse(id).map(Owner::Evidence).ok(),
         "finding" => FindingId::parse(id).map(Owner::Finding).ok(),
+        "note" => NoteId::parse(id).map(Owner::Note).ok(),
         _ => None,
     };
     parsed.ok_or_else(|| broken("an owner of no kind, or an owner's id not in its canonical spelling"))

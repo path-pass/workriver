@@ -1,5 +1,5 @@
 // The work of an intent as a task's panel draws it, whatever the service's rows call things: shapes.ts makes it.
-import type { Attachment, GateResult, ReceiptCode, Said } from '../../api/wire'
+import type { Attachment, External, GateResult, ReceiptCode, Said, Suggestion } from '../../api/wire'
 import type { Kinded } from '../kinds'
 
 /**
@@ -23,8 +23,9 @@ export type TaskState = 'done' | 'running' | 'todo' | 'waiting' | 'dropped';
  * accepted   to be fixed
  * rejected   will not be fixed
  * deferred   later
+ * revised    to be fixed in the way the decision's note gives
  */
-export type FindingState = 'open' | 'accepted' | 'rejected' | 'deferred';
+export type FindingState = 'open' | 'accepted' | 'rejected' | 'deferred' | 'revised';
 
 /** One problem a review found. */
 export interface Finding {
@@ -33,21 +34,32 @@ export interface Finding {
   name: string;
   severity: string;
   problem: string;
+  /** What happens if it is left. */
+  impact: string;
+  /** Where it shows. */
+  evidence: string[];
+  /** What the agent that found it suggests be decided. */
+  recommendation?: Suggestion;
+  /** Its id in the user's own bug or task system. */
+  external?: External;
   state: FindingState;
   /** The decision's note. */
   note?: string;
   /** Tasks it caused. */
   leadsTo: string[];
   files?: Attachment[];
+  /** What was added to it since, oldest first. */
+  notes?: Note[];
 }
 
-/** Something added later to what a task asks: by whom, when, what. */
+/** Something added later to what a task asks, or to a finding: by whom, when, what. */
 export interface Note {
   id: string;
   /** The name its author is shown by. */
   by: string;
   at: string;
   text: string;
+  files?: Attachment[];
 }
 
 /** A check run on a piece of work: the command and its result, e.g. "12 passed". */
