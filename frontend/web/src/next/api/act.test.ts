@@ -79,7 +79,10 @@ describe('every action is one at a time and shows its refusal in place', () => {
       }
       new Visitor({
         VariableDeclarator({ id, init }) {
-          if (id.type === 'Identifier' && init?.type === 'CallExpression' && init.callee.type === 'Identifier' && init.callee.name === 'useAct') runners.add(id.name)
+          if (id.type !== 'Identifier') return
+          if (init?.type === 'CallExpression' && init.callee.type === 'Identifier' && init.callee.name === 'useAct') runners.add(id.name)
+          // An agent's runner, held by the view of the list (agents/acted.ts).
+          if (init?.type === 'MemberExpression' && init.property.type === 'Identifier' && init.property.name === 'acted') runners.add(id.name)
         },
         JSXOpeningElement({ name, attributes }) {
           if (name.type !== 'JSXIdentifier' || name.name !== 'ActDialog') return
