@@ -354,7 +354,8 @@ empty for a task with no line. It is recorded and shown, and nothing is conclude
 no rule calls evidence stale when the line moves on. A file attached to it comes with
 attachments, not in N1; no column is kept for it now.
 
-**`note`** — `intent_id`, `task_id?`, `agent_id`, `text`.
+**`note`** — `intent_id`, `task_id?`, `finding_id?` (what it was added to when that is a finding, whose
+review `task_id` then is), `agent_id`, `text`.
 
 **`commit_link`** — not in N1.
 
@@ -362,7 +363,8 @@ attachments, not in N1; no column is kept for it now.
 `impact` (what happens if it is left), `places` (file paths, a JSON list, at least one; text, never
 opened by the service), `suggestion?` (JSON: its reviewer's `decision`, one of `accept`, `reject` and
 `defer`, and `reason`), `external?` (JSON: `system`, `key`, `url?` of an outside tracker, only kept
-and shown), `state`: `open` / `accepted` / `rejected` / `deferred`, `decided_note?`, `fix_task_id?`
+and shown), `state`: `open` / `accepted` / `rejected` / `deferred` / `revised` (to be fixed in the way
+the note gives; it leads to work as an accepted one), `decided_note?` (never empty of a revised one), `fix_task_id?`
 (the first task made with this finding as its `cause`, for display; whether the finding is
 handled is read from the tasks whose `cause` it is, README section 5.6).
 
@@ -491,7 +493,7 @@ agent for the others
 ([runtime.md](runtime.md) section 6).
 
 **`attachment`** — `id`, `created_at`, `sha256`, `name`, `mime`, `size`, the record it
-was given with: `owner` (`message`, `evidence` or `finding`) and `owner_id`, both always there
+was given with: `owner` (`message`, `evidence`, `finding` or `note`) and `owner_id`, both always there
 (a delivery's files, and a gate's answer's, are its message's), and `no`, its place among that
 record's files from 0 (the order given); indexes `(owner_id, no)` (a page's rows) and
 `(sha256)` (the start's removal below). A reader may fetch it when it may read that

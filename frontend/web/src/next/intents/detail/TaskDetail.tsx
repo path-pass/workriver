@@ -17,7 +17,7 @@ import { useLive } from '../../api/useLive'
 import { FailedRead } from '../../app/frames'
 import { Files } from '../../attachments/Files'
 import { Chip, NotHere, RefsContext } from '../../chat/refs'
-import { Findings } from './Findings'
+import { FindingNotes, Findings } from './Findings'
 import { GateOutput } from './GateForm'
 import { Prose } from './Prose'
 import { useKept } from '../../lib/kept'
@@ -81,6 +81,7 @@ export function Added({ n }: { n: Task }) {
                 {t('task.added', { by: visible(x.by) })} · {when(Date.parse(x.at))}
               </div>
               <div className="mt-0.5"><Prose text={x.text} /></div>
+              <Files list={x.files ?? []} />
             </li>
           ))}
         </ul>
@@ -188,6 +189,7 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
         </div>
       ))}
       <Files list={causes.flatMap(c => c.f.files ?? [])} />
+      {causes.map(({ f }) => <FindingNotes key={f.id} f={f} id />)}
     </div>
   )
   // The delivery's, under its note.

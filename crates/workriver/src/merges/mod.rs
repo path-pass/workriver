@@ -270,7 +270,7 @@ fn views<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, list: Vec<MergeR
                 c.open += n;
                 c.unhandled += n;
             }
-            FindingState::Accepted => {
+            FindingState::Accepted | FindingState::Revised => {
                 c.accepted += n;
                 if !handled {
                     c.unhandled += n;

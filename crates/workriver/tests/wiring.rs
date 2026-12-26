@@ -150,7 +150,7 @@ fn reply_head() {
 }
 
 #[test]
-fn reply_head_names_the_task_for_every_task_event_and_the_stored_kind_otherwise() {
+fn reply_head_names_the_task_for_every_task_event_a_finding_for_what_is_added_to_it_and_the_stored_kind_otherwise() {
     use ts_rs::TS;
     use workriver::work::RecordKind;
 
@@ -162,7 +162,7 @@ fn reply_head_names_the_task_for_every_task_event_and_the_stored_kind_otherwise(
     for name in RecordKind::inline(&Default::default()).split('|') {
         let kind: RecordKind = serde_json::from_str(name.trim()).unwrap();
         notice.record = Some(kind.record(&id));
-        let word = if kind.is_task() { "task".to_string() } else { kind.code() };
+        let word = if kind.is_task() { "task".to_string() } else if kind == RecordKind::FindingNoted { "finding".into() } else { kind.code() };
         let prompt = notice.form(None, false, None);
         let head = prompt.lines().next().unwrap();
         assert_eq!(head, format!("[workriver] from workriver · message {} · about {word} {id} · reply: --intent {intent}", notice.id), "{kind:?}");
@@ -250,6 +250,34 @@ fn a_delivery_says_what_came_of_its_checks() {
     for kind in [Kind::Design, Kind::Research] {
         assert_eq!(told(kind, &[], &[]), None, "{kind:?}: it hands in a note, not checks");
     }
+}
+
+/// An addition to a finding is handed over naming the finding: the reviewer's words to the
+/// teamlead, as its message; to who works on what it caused, only where to read them.
+#[test]
+fn an_addition_to_a_finding_is_handed_over_with_the_findings_name() {
+    let k = keeper();
+    let w = &k.w;
+    let t = w.team("added");
+    let (reviewer, rc) = w.worker(&t, &model("codex", None));
+    let (fixer, _) = w.worker(&t, &model("claude", None));
+    let review = w.task(&t, Kind::Review, None);
+    let _ = w.work().assign(&t.tl, &review, &reviewer.id).unwrap();
+    w.work().start_task(&rc, &review).unwrap();
+    let f = w.work().deliver(&rc, &review, &work::Delivery { findings: vec![finding(work::Level::P2, "it breaks")], reviewed_sha: Some(sha("abc")), ..note("n") }).unwrap().remove(0);
+    w.work().decide(&t.tl, &f, work::FindingState::Accepted, None).unwrap();
+    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { cause: Some(f.clone()), ..new_task(Kind::Implement, "fix") }).unwrap();
+    let _ = w.work().assign(&t.tl, &fix, &fixer.id).unwrap();
+    let _ = (handed(&k, &t.lead.id), handed(&k, &fixer.id));
+    w.work().add_note_with(&rc, &work::NoteOn::Finding(&f), "[workriver] and here", &[]).unwrap();
+    let name = format!("[workriver] Added to finding P2-1 of task {review}.");
+    let one = |to| { let mut all = handed(&k, to); assert_eq!(all.len(), 1); all.remove(0).1 };
+    let to_lead = one(&t.lead.id);
+    assert!(to_lead.starts_with(&format!("[workriver] from agent {} (worker)", reviewer.id)) && to_lead.contains(&format!("about finding {f} ")), "{to_lead}");
+    assert!(to_lead.ends_with(&format!("\n{name}\n\n[workriver] and here")), "{to_lead}");
+    let to_fixer = one(&fixer.id);
+    assert!(to_fixer.starts_with("[workriver] from workriver"), "{to_fixer}");
+    assert!(to_fixer.ends_with(&format!("\n{name}\n\nSomething was added to the finding that caused your task {fix}. Your work must meet it too: run `workriver task show {fix} --full`.")), "{to_fixer}");
 }
 
 const ASSIGNMENT: &str = "Assigned to you.\nUse the task id above for T. Run `workriver task show T --full`, then `workriver task start T` if todo. Record each check you run with `workriver task evidence T --command CHECK --result RESULT --passed` (or `--failed`). After the work, run `workriver task deliver T --file SUMMARY` (add `--reviewed SHA` for a review). See `workriver guide task`.";

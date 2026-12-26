@@ -80,6 +80,7 @@ impl Message {
             // Task cards distinguish events on the page. Each names the same kind of record.
             let kind = match record.kind.as_str() {
                 "assigned" | "delivered" | "gate" | "gate_answered" => "task",
+                "finding_noted" => "finding",
                 other => other,
             };
             about = format!(" · about {kind} {}", record.id);

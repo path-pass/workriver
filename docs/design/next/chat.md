@@ -434,6 +434,7 @@ only from a credential.
 | The worker's questions and reports | Worker | Text, @teamlead | The teamlead |
 | Delivery | `task deliver` | System message: the delivery note | The teamlead |
 | Findings | The review's delivery, one each | Record cards: system messages with no recipient | Nobody (the delivery's message prompts the teamlead once) |
+| An addition to a finding | `finding note` | By its reviewer: a system message of its text, in the review's thread. To whoever works on a task it caused: a fixed sentence naming that task, in the task's thread | The teamlead; that task's agent |
 | A gate waiting / answered | The system | Waiting: a record card. Answered: a notice | Waiting: nobody. Answered: the teamlead |
 | A reminder, a quota notice, a close (a stop leaves no message as built, [permissions.md](permissions.md) X7) | The system | System message | [runtime.md](runtime.md) section 6 |
 
@@ -458,6 +459,7 @@ request). A review's delivery is one notice and as many cards as it has findings
 |---|---|---|
 | A task made | The intent channel (it becomes the thread's root) | None |
 | A task's delivery | The task's thread | The teamlead |
+| An addition to a finding (`finding_noted`) | The review's thread; and the thread of each task the finding caused that is `todo` or `doing` and not blind | The teamlead, unless it wrote it; that task's agent, unless it wrote it or is the teamlead |
 | A line's handoff | The intent channel | The manager |
 | **An intent's handoff** | **The intent channel** | The manager |
 | A merge request | The intent channel | The manager |

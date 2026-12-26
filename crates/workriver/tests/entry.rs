@@ -5316,6 +5316,57 @@ fn files_of_a_delivery_a_check_and_a_finding_are_read_by_whoever_reads_the_recor
     assert_eq!((shot.body.as_str(), shot.header("content-type"), shot.header("content-security-policy")), ("shot", Some("image/png"), Some("sandbox")));
 }
 
+/// T10 with files (T20), on a task and on a finding: R16 reads each by its note's own right, a
+/// blind worker those of what it added to its finding itself; the finding that caused a task is
+/// read there with what was added to it. A refused note leaves no byte.
+#[test]
+fn files_of_a_note_are_read_by_whoever_reads_the_note() {
+    let (fx, s, user, task) = served_with_work();
+    let send_to = |path: String, token: &str, text: &str, files: &[(&str, &[u8])]| send(s.port, &path, token, &format!("multipart/form-data; boundary={BOUNDARY}"), &multipart_of("notes", Some(&json!({"text": text})), files));
+    let on_task = |t: &TaskId| format!("/api/tasks/{t}/notes");
+    let one: &[(&str, &[u8])] = &[("a.png", b"theirs")];
+    for token in [&fx.other_worker, &fx.other_teamlead, &fx.blind, &user] {
+        assert_eq!(send_to(on_task(&task), token, "n", one).status, 403);
+    }
+    assert_eq!(send_to(on_task(&task), &fx.worker, " ", one).status, 422);
+    let _ = ok(post(s.port, &format!("/api/tasks/{}/start", fx.blind_task), &fx.blind, &json!({})));
+    let found = json!({"note": "read", "reviewed_sha": sha("a1"), "findings": [{"level": "p2", "text": "it breaks", "impact": "i", "places": ["a"]}]});
+    let f = ok(post(s.port, &format!("/api/tasks/{}/deliver", fx.blind_task), &fx.blind, &found))["findings_made"][0].as_str().unwrap().to_string();
+    let on_finding = || format!("/api/findings/{f}/notes");
+    for token in [&fx.worker, &fx.other_worker, &fx.other_teamlead, &user] {
+        assert_eq!(send_to(on_finding(), token, "n", one).status, 403);
+    }
+    let empty = send_to(on_finding(), &fx.blind, " ", one);
+    assert!(empty.status == 422 && empty.body.contains("a note needs its text"), "{}", empty.body);
+    assert_eq!(send_to(format!("/api/findings/{}/notes", FindingId::new()), &fx.teamlead, "n", one).status, 404);
+    assert_eq!(files_on_disk(&fx), BTreeSet::new(), "no byte of a refused note");
+
+    let _ = ok(send_to(on_task(&task), &fx.worker, "of the task", &[("t.log", b"tee")]));
+    let _ = ok(send_to(on_finding(), &fx.teamlead, "the lead's", &[("l.log", b"ell")]));
+    let made = ok(send_to(on_finding(), &fx.blind, "its own", &[("b.log", b"bee")]));
+    assert_eq!((made["finding"]["id"].as_str(), made["note_made"].is_string()), (Some(f.as_str()), true));
+    let _ = ok(post(s.port, &format!("/api/findings/{f}/decide"), &fx.teamlead, &json!({"decision": "revised", "note": "with a set"})));
+    let fix = ok(post(s.port, &format!("/api/intents/{}/tasks", fx.team.intent), &fx.teamlead, &json!({"kind": "implement", "title": "fix", "text": "t", "cause": f})))["task"]["id"].as_str().unwrap().to_string();
+
+    let detail = |t: &str, token: &str| ok(get(s.port, &format!("/api/tasks/{t}"), token))["task"].clone();
+    let texts = |v: &Value| v.as_array().map(|a| a.iter().map(|n| format!("{}: {}", n["text"].as_str().unwrap(), n["files"][0]["name"].as_str().unwrap())).collect::<Vec<_>>()).unwrap_or_default();
+    let review = detail(fx.blind_task.as_str(), &user);
+    let both = ["the lead's: l.log", "its own: b.log"];
+    assert_eq!(texts(&review["findings"][0]["notes"]), both);
+    assert_eq!(review["notes"], json!([]));
+    let cause = detail(&fix, &fx.worker)["cause_finding"].clone();
+    assert_eq!((texts(&cause["notes"]), cause["state"].as_str(), cause["decided_note"].as_str()), (both.map(String::from).to_vec(), Some("revised"), Some("with a set")));
+    assert_eq!(texts(&detail(fx.blind_task.as_str(), &fx.blind)["findings"][0]["notes"]), ["its own: b.log"]);
+    let work = detail(task.as_str(), &user);
+    assert_eq!(texts(&work["notes"]), ["of the task: t.log"]);
+    let read = |n: &Value, token: &str| get(s.port, &format!("/api/attachments/{}", n["files"][0]["id"].as_str().unwrap()), token).status;
+    for (n, blind) in [(&work["notes"][0], 403), (&review["findings"][0]["notes"][0], 404), (&review["findings"][0]["notes"][1], 200)] {
+        assert_eq!([&user, &fx.manager, &fx.teamlead, &fx.worker].map(|t| read(n, t)), [200; 4], "{n}");
+        assert_eq!([&fx.other_worker, &fx.other_teamlead].map(|t| read(n, t)), [403; 2], "{n}");
+        assert_eq!(read(n, &fx.blind), blind, "{n}");
+    }
+}
+
 /// Each file sent is named once, by the note or by one finding; the limits are a post's, over
 /// the whole command; what is refused leaves no row.
 #[test]
@@ -5331,8 +5382,7 @@ fn a_deliverys_files_are_each_named_once_and_have_a_posts_limits() {
     let many: Vec<String> = (0..=MOST_FILES).map(|i| format!("f{i}.txt")).collect();
     let many: Vec<(&str, &[u8])> = many.iter().map(|n| (n.as_str(), &b"x"[..])).collect();
     let long = "n".repeat(MOST_NAME + 1);
-    for write in ["deliver", "evidence"] {
-        let json = if write == "deliver" { json!({"note": "n"}) } else { json!({"command": "c", "result": "r"}) };
+    for (write, json) in [("deliver", json!({"note": "n"})), ("evidence", json!({"command": "c", "result": "r"})), ("notes", json!({"text": "n"}))] {
         assert_eq!(write_with_files(s.port, &fx.worker, &task, write, &json, &many).code(), "http.too_many_files", "{write}");
         assert_eq!(write_with_files(s.port, &fx.worker, &task, write, &json, &[(&long, b"x")]).code(), "http.name_too_long", "{write}");
     }
@@ -5367,6 +5417,7 @@ fn the_texts_of_a_command_on_a_task_have_their_own_limit() {
     let each = [
         ("deliver", fx.worker.as_str(), &task, json!({"note": long, "files": [0]})),
         ("evidence", fx.worker.as_str(), &task, json!({"command": "c", "result": long})),
+        ("notes", fx.worker.as_str(), &task, json!({"text": long})),
         ("answer", user.as_str(), &fx.gate, json!({"result": "problem", "text": long})),
     ];
     for (write, by, id, json) in &each {
@@ -5404,6 +5455,7 @@ fn files_for_a_dropped_task_or_a_stopped_team_are_not_stored() {
     assert!(ok(get(s.port, &format!("/api/tasks/{task}"), &user))["task"]["agent"].is_string());
     refused("deliver", &note, "not doing");
     refused("evidence", &check, "is dropped");
+    refused("notes", &json!({"text": "n"}), "is dropped");
 }
 
 /// A gate's answer has a post's budget and its limits on files, for a caller its token names.

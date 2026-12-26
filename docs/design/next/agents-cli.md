@@ -52,7 +52,8 @@ model and its text. This replaces `--note` and `--handoff-file` of
 | `task start TASK` | `POST /api/tasks/{id}/start` | T8 |
 | `task deliver TASK TEXT [--findings FILE] [--reviewed SHA] [--attach PATH]…` | `POST /api/tasks/{id}/deliver` | T9; files T20 |
 | `task evidence TASK --command C --result R --passed\|--failed [--attach PATH]…` | `POST /api/tasks/{id}/evidence` | T10; files T20 |
-| `task note TASK TEXT` | `POST /api/tasks/{id}/notes` | T10 |
+| `task note TASK TEXT [--attach PATH]…` | `POST /api/tasks/{id}/notes` | T10; files T20 |
+| `finding note FINDING TEXT [--attach PATH]…` | `POST /api/findings/{id}/notes` | T10; files T20 |
 
 - **`--to` is required**: `human`, `manager`, `teamlead`, `agent:ID`, or `nobody`. The
   argument parser refuses a post without it, so a post that prompts no one is never an
@@ -63,8 +64,8 @@ model and its text. This replaces `--note` and `--handoff-file` of
   (`accept`, `reject`, `defer`) with its `reason`, `external` a `system` with its `key` and `url?`,
   `attachments` paths. A list that cannot be read is not sent; an entry without a problem, an
   impact or a place is refused by its number, and nothing is delivered. `task show` prints each
-  field, then the files and the decision; of a task a finding caused, that finding
-  whole. It lists the files of the delivery, of each check and finding by size, type and quoted name, as `chat show` a message's; an agent cannot open
+  field, then the files, what was added and the decision; of a task a finding caused, that finding
+  whole. It lists the files of the delivery, of each check, note and finding by size, type and quoted name, as `chat show` a message's; an agent cannot open
   one yet, and the options' help and the guide `task` say so.
 - A review requires `--reviewed` with the full commit id (40 or 64 lowercase hex
   digits). `tests` may name the commit they ran on with it; `task show` then says "Tests ran on
@@ -73,7 +74,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
   in a shell argument would run.
 - `--before MESSAGE` reads the page strictly older than that message. `before=` takes a
   signed position (300 characters, void after a restart); `around=` holds the message.
-- A manager is refused the four `task` writes above by their rows. A blind worker has this
+- A manager is refused the five writes above by their rows. A blind worker has this
   table and nothing else, before its delivery and after.
 
 ### 2.2 Manager, teamlead, worker (not a blind worker)
@@ -127,7 +128,7 @@ and delegated intents. This R4 read gives no counts from the user's sidebar.
 | `task assign TASK AGENT` | `POST /api/tasks/{id}/assign` | T6 |
 | `task assign TASK --new NAME --harness H [--model M] [--dir D]` | `POST /api/tasks/{id}/assign-new` | T6a |
 | `task drop TASK` | `POST /api/tasks/{id}/drop` | T7 |
-| `finding decide FINDING accept\|reject\|defer [TEXT]` | `POST /api/findings/{id}/decide` | T11 |
+| `finding decide FINDING accept\|reject\|defer\|revise [TEXT]` (to revise it needs the text) | `POST /api/findings/{id}/decide` | T11 |
 | `merge request LINE --branch B --sha S` | `POST /api/lines/{id}/merge-requests` | T12 |
 | `merge withdraw REQUEST` | `POST /api/merge-requests/{id}/withdraw` | T13 |
 | `merge done REQUEST --sha S --how fast_forward\|merge_commit\|other`, `merge failed REQUEST TEXT` | `POST /api/merge-requests/{id}/done`, `/failed` | T13a |
@@ -225,8 +226,8 @@ are exercised at the client until the first write command in slice 3.
 | An answer over the client's limit | `the answer is larger than 5 MiB: read it in parts` | 5 |
 | A text file the caller cannot read | `cannot read PATH: ERROR` | 2 |
 | A team command over its route’s body budget, measured as encoded | `a body holds at most 1048576 bytes` | 2 |
-| A post, a delivery or evidence over the request budget, its texts and files together, measured as encoded | `the whole post must fit in 32 MiB` | 2 |
-| A delivery or evidence whose texts together, measured as encoded, pass 1 MiB, with files or without | `the texts of one command must fit in 1 MiB; put what is longer into a file with --attach` | 2; the service refuses the same |
+| A post, a delivery, evidence or a note over the request budget, its texts and files together, measured as encoded | `the whole post must fit in 32 MiB` | 2 |
+| A delivery, evidence or a note whose texts together, measured as encoded, pass 1 MiB, with files or without | `the texts of one command must fit in 1 MiB; put what is longer into a file with --attach` | 2; the service refuses the same |
 | A local error writing the answer, except a broken pipe | `cannot write to standard output: ERROR` with the operating system's reason | 5 |
 | A write whose exchange failed after connection, even if the machine may have saved it | `result unknown. Check workriver kept before sending another command.` | 5 |
 
@@ -401,7 +402,8 @@ the head and the body.
   The events `assigned`, `delivered`, `gate` and `gate_answered` all name their
   task as `about task ID`. The assignment opens with `Assigned to you.` and gives
   the commands to read and start that task, record the evidence of each check and
-  deliver it, including the commit for a review.
+  deliver it, including the commit for a review. `finding_noted` names its finding, as
+  `about finding ID`.
   The stored kind and the page's card stay as they were.
   In `about merge_result ID`, the id is the merge request's.
 - **With a delivery the teamlead is told what came of it**: one line of workriver's own under the
@@ -411,7 +413,8 @@ the head and the body.
   and research hand in a note, not checks, and with nothing to say there is no line. The counts
   are written with the delivery (`task.counted`), so a message given again says the same. A note that
   writes such a line is under the blank line, as all of an agent's text. Only the prompt has
-  it: the head in a brief and in `chat read` does not.
+  it: the head in a brief and in `chat read` does not. With an addition to a finding the line is
+  `[workriver] Added to finding P2-1 of task ID.`
 - After the text, slice L6 adds the paths of the message's files. Nothing else is added.
 
 **Every system message is a fixed sentence with no text an agent wrote** (the user,
@@ -581,10 +584,10 @@ machine to fetch it.
 |---|---|---|---|
 | `manager`, `teamlead`, `worker` | That role | Its start guide, the same file (5.3) | 240 |
 | `chat` | All | Places and threads; `--to` and who each word reaches; a here-document; `--attach`; file names, types and sizes in `chat show` | 250 |
-| `task` | Worker, teamlead | Show, start, evidence, a note, deliver; a review's findings by `--findings` and the commit reviewed; a blind review | 300 |
+| `task` | Worker, teamlead | Show, start, evidence, a note, deliver; a review's findings by `--findings` and the commit reviewed; adding to a finding; a blind review | 300 |
 | `manager-work` | Manager | A to-do to an intent, and an intent added only for work on no to-do; the brief of an intent; delegate (the teamlead is prompted by the notice; a post `--to teamlead` adds what the brief does not say); answering a merge request (wait, or merge now); supersede and split; done, after the notice that the team is closed | 400 |
 | `plan` | Teamlead | Lines and the four branch prefixes; where the base and the worktrees are; tasks, their kinds and what each is for, `--after`, gates; starting, assigning, stopping, closing and resuming workers; an idle worker costs memory | 400 |
-| `review` | Teamlead | A review task; a blind review and its worker; deciding findings; a fix task with `--cause`; reading the delivered review with `task show --full` and making a gate for a user check | 300 |
+| `review` | Teamlead | A review task; a blind review and its worker; deciding findings, adding to one; a fix task with `--cause`; reading the delivered review with `task show --full` and making a gate for a user check | 300 |
 | `merge` | Teamlead | Close a line with its handoff; request; on "merge now": fetch, merge that commit, push, `merge done`; a failed push; `team finish`, its six conditions, the pending card | 350 |
 
 Nine names, at most 2,700 words. Count words separated by whitespace, excluding a

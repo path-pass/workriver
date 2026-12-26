@@ -61,6 +61,22 @@ fn task_files() {
         assert!(show.contains(part),"{part}\n--\n{show}");
     }
     assert!(!show.contains("in run.log"));
+    // Added to afterwards, each with its files, and read where the finding is and by who fixes it.
+    let f = row["findings"][1]["id"].as_str().unwrap();
+    let on_task = made(&lead(&["task","note",&t,"--text","see the shot","--attach",&shot],0),&format!("task {t} note "));
+    let added = made(&lead(&["finding","note",f,"--text","slower yet","--attach",&log],0),&format!("finding {f} note "));
+    assert_eq!(lead(&["finding","note",f,"--text"," "],1),"refused: a note needs its text\n");
+    let refused = lead(&["finding","decide",f,"revise"],1);
+    assert!(refused.contains("revise needs a note saying how it is to be fixed"),"{refused}");
+    assert_eq!(lead(&["finding","decide",f,"revise","--text","use a set"],0),format!("finding {f} revised\n"));
+    let fix = made(&lead(&["task","add",i,"--kind","implement","--title","fix","--text","it","--cause",f],0),"task ");
+    let show = lead(&["task","show",&t,"--full"],0);
+    let by = fx.team.lead.id.as_str();
+    let part = format!("\nAdded: {added} by {by}\n  | slower yet\nFiles:\n  10 bytes text/plain \"run.log\"\nDecision:\n  | use a set");
+    assert!(show.contains(&format!("\nNotes: {on_task} by {by}\n  | see the shot\nFiles:\n  11 bytes image/png \"shot.png\"\n")),"{show}");
+    assert!(show.contains(&part),"{part}\n--\n{show}");
+    let show = lead(&["task","show",&fix,"--full"],0);
+    assert!(show.contains(&format!("\nThe finding that caused it: {f} P2 revised fix task {fix}\n  | it is slow\nIf left:\n  | a wait\n")) && show.contains(&part),"{show}");
     // Through the machine and its link too, a check's files have a post's budget, not 1 MiB.
     let big = file("big.log");
     std::fs::write(&big,vec![b'x';2 << 20]).unwrap();
@@ -249,7 +265,7 @@ fn task_input() {
     let t = t.as_str();
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("report");
-    let args = ["task","note",t,"--file",path.to_str().unwrap()];
+    let args = ["task","edit",t,"--file",path.to_str().unwrap()];
     assert!(run(&mut cli(&args),2).starts_with("cannot read "));
     // Just over the limit only after JSON escaping.
     std::fs::write(&path,vec![b'"';1<<19]).unwrap();

@@ -463,6 +463,21 @@ describe('its output', () => {
     expect(filesIn(output().querySelector('[data-finding]'))).toEqual(['found.log'])
   })
 
+  it('draws what was added, with its files: to a task, to a finding in its details, and under the task the finding caused', async () => {
+    const added = [{ id: 'n1', by: 'w', at: '2026-12-20T10:00:00Z', text: 'and here', files: [file('more.log')] }]
+    const over = { state: 'delivered', delivery_note: 'the note', notes: [{ ...added[0], id: 'n2', files: [file('task.log')] }] }
+    await draw(whole({ ...over, kind: 'review', findings: [{ ...found, files: [], notes: added }] } as unknown as Partial<TaskDetail>))
+    expect(filesIn(input())).toEqual(['task.log'])
+    await act(async () => output().querySelector<HTMLButtonElement>('.fchev')!.click())
+    expect(output().querySelector('[data-finding] li')!.textContent).toContain('and here')
+    expect(filesIn(output().querySelector('[data-finding]'))).toEqual(['more.log'])
+    act(() => root.render(null))
+    await draw(whole({ ...over, notes: [], cause: 'f1', cause_finding: { ...found, task: ID(3), files: [], notes: added } } as unknown as Partial<TaskDetail>))
+    const cause = host.querySelector('[data-cause]')!
+    expect(cause.querySelector('li')!.textContent).toMatch(/P1-1 .* added · .*and here/)
+    expect(filesIn(cause)).toEqual(['more.log'])
+  })
+
   it("an outside tracker's address an agent wrote is a link of the web, or no link", async () => {
     const f = (id: string, url: string) => ({ ...found, id, name: id, files: [], external: { system: 's', key: id, url } })
     await draw(whole({ kind: 'review', state: 'delivered', findings: [f('a', 'https://x.example/1'), f('b', 'javascript:alert(1)')] } as unknown as Partial<TaskDetail>))

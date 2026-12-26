@@ -6,18 +6,29 @@ use super::{client::Failure, records::*};
 pub enum Finding {
     Decide {
         finding: Id,
-        #[arg(value_parser=["accept","reject","defer"])] decision: String,
+        #[arg(value_parser=["accept","reject","defer","revise"],help="revise: to be fixed in the way your text gives, which it needs")] decision: String,
         #[command(flatten)] body: Text,
     },
+    /// Add to a finding, whatever was decided of it: its reviewer or the teamlead.
+    #[command(group(clap::ArgGroup::new("body").required(true).args(["text","file"])))]
+    Note { finding: Id, #[command(flatten)] body: Text, #[arg(long,value_name="PATH",help=super::task::ATTACH_HELP)] attach: Vec<std::path::PathBuf> },
 }
 
 impl Finding {
     pub(super) fn run(self) -> Result<String,Failure> {
-        let Self::Decide { finding,decision,body } = self;
+        let (finding,decision,body) = match self {
+            Self::Decide { finding,decision,body } => (finding,decision,body),
+            Self::Note { finding,body,attach } => {
+                let route = format!("/api/findings/{finding}/notes");
+                let id = post_with(&route,json!({"text":body.read_to(&route)?}),&attach)?;
+                return Ok(format!("finding {finding} note {}",string(&id)?));
+            }
+        };
         let state = match decision.as_str() {
             "accept" => "accepted",
             "reject" => "rejected",
             "defer" => "deferred",
+            "revise" => "revised",
             _ => unreachable!("clap checks the decision"),
         };
         post(&format!("/api/findings/{finding}/decide"),json!({"decision":state,"note":body.optional()?}))?;

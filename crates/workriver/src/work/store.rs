@@ -313,6 +313,15 @@ pub enum FindingState {
     Accepted,
     Rejected,
     Deferred,
+    /// To be fixed in the way its decision's note gives.
+    Revised,
+}
+
+impl FindingState {
+    /// Whether a task may be made for a finding of this state.
+    pub fn leads_to_work(self) -> bool {
+        matches!(self, FindingState::Accepted | FindingState::Revised)
+    }
 }
 
 /// What its reviewer suggests be decided of a finding.
@@ -405,6 +414,8 @@ pub struct Note {
     pub id: NoteId,
     pub intent: IntentId,
     pub task: Option<TaskId>,
+    /// The finding of that task it was added to; none when it is the task's.
+    pub finding: Option<FindingId>,
     pub by: AgentId,
     pub text: String,
     /// When it was added.
@@ -560,9 +571,11 @@ pub trait Port: Backend {
     /// order added (by id: ids sort as they were made).
     fn evidence_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId], by: Option<&AgentId>) -> Result<Vec<Evidence>, Fault>;
 
-    fn insert_note(&self, own: Own, unit: &mut Self::Unit<'_>, id: &NoteId, task: &Task, by: &AgentId, text: &str) -> Result<(), Fault>;
-    /// The notes of `tasks`, each task's in the order added (by id).
+    fn insert_note(&self, own: Own, unit: &mut Self::Unit<'_>, id: &NoteId, task: &Task, finding: Option<&FindingId>, by: &AgentId, text: &str) -> Result<(), Fault>;
+    fn note(&self, own: Own, view: &Self::View<'_>, id: &NoteId) -> Result<Option<Note>, Fault>;
+    /// The notes of `tasks` and of their findings, each task's in the order added (by id).
     fn notes_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<Note>, Fault>;
+    /// The last `limit` notes `by` added to tasks of `intent`, those on findings aside.
     fn latest_notes(&self, own: Own, view: &Self::View<'_>, intent: &IntentId, by: &AgentId, limit: u32) -> Result<Vec<Note>, Fault>;
 
     /// Calls `f` after every commit that changed one of these tables, outside the unit.

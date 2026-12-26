@@ -68,10 +68,13 @@ export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
     case 'gate_answered':
       return r.task ? <TaskEvent m={m} kind={kind} task={r.task} /> : <Hidden m={m} />
     case 'finding':
+    case 'finding_noted':
       return r.finding ? (
         <Head>
-          <span className="font-mono text-ink">{visible(r.finding.name)}</span>
-          <span>· {t(`card.finding.state.${r.finding.state}`)}</span>
+          {kind === 'finding' ? <>
+            <span className="font-mono text-ink">{visible(r.finding.name)}</span>
+            <span>· {t(`card.finding.state.${r.finding.state}`)}</span>
+          </> : <span className="text-ink">{t('card.finding.added', { name: visible(r.finding.name) })}</span>}
           <Link to={() => goToTask(m.project, { id: r.finding!.task, intent: m.place.channel.id, root: m.place.root ?? undefined, finding: r.finding!.id })}>{t('card.finding.see')}</Link>
         </Head>
       ) : (

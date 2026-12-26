@@ -372,7 +372,11 @@ leads_to?: Array<TaskId>,
 /**
  * Its files, in the task's own read; absent when it has none.
  */
-files?: Array<Attachment>, };
+files?: Array<Attachment>, 
+/**
+ * What was added to it, oldest first, in the task's own read; absent when nothing was.
+ */
+notes?: Array<Note>, };
 
 /**
  * The findings of the line's reviews and tests, by what was decided of them.
@@ -397,11 +401,11 @@ files?: Array<number>, };
 export type FindingLevel = "p1" | "p2" | "p3";
 
 /**
- * A finding after its decision.
+ * A finding after its decision, or after something was added to it.
  */
-export type FindingNow = { finding: Finding, };
+export type FindingNow = { finding: Finding, note_made?: NoteId, };
 
-export type FindingState = "open" | "accepted" | "rejected" | "deferred";
+export type FindingState = "open" | "accepted" | "rejected" | "deferred" | "revised";
 
 /**
  * How an entry of the list was found (sidecar.md 6.3): one field, two forms.
@@ -751,7 +755,11 @@ export type Note = { id: NoteId, intent: string, task: TaskId | null, by: string
 /**
  * When it was added.
  */
-at: string, };
+at: string, 
+/**
+ * Its files, in the task's own read; absent when it has none.
+ */
+files?: Array<Attachment>, };
 
 /**
  * On the wire, its text (wire.md 2 item 3).
@@ -918,7 +926,7 @@ export type Record = { kind: RecordKind, id: string, task?: TaskDetail, finding?
  * task, so the page draws the card without reading who sent it to whom; each carries the
  * task (R7).
  */
-export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "line" | "team" | "intent" | "todo" | "merge_request" | "merge_result" | "agent" | "approval" | "delivery_failed";
+export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "finding_noted" | "line" | "team" | "intent" | "todo" | "merge_request" | "merge_result" | "agent" | "approval" | "delivery_failed";
 
 /**
  * Every refusal's body: `{ refused }`.

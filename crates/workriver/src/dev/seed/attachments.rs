@@ -86,6 +86,36 @@ impl Gen {
         })
     }
 
+    /// What is added to findings, on its own stream, after the files of records: in each live
+    /// intent, to the first finding decided, a line of its reviewer's and a picture of the teamlead's.
+    pub(super) fn additions(&mut self) -> anyhow::Result<()> {
+        let mut r = Rng::with_seed(seeded::of(self.seed, "additions"));
+        let dir = files::dir(&self.machines[0].data);
+        seeded::kind("additions", || {
+            seeded::set(UNIX_EPOCH + Duration::from_secs(BEGIN) + Duration::from_secs_f64(self.p.days as f64 * 86_400.0 * 0.997));
+            for (k, l) in self.live_intents()?.into_iter().enumerate() {
+                let mx = &self.machines[l.x];
+                let tl = mx.caller(&agents::reference(&l.lead))?;
+                let mut decided = None;
+                for t in mx.b.read(|v| m("tasks", work::tasks(mx.b, v, &tl, &l.intent.id)))? {
+                    let t = mx.b.read(|v| m("a task", work::show_task(mx.b, v, mx.others, &tl, &t.task.id)))?;
+                    decided = t.findings.into_iter().find(|f| f.state.leads_to_work()).zip(t.task.agent);
+                    if decided.is_some() {
+                        break;
+                    }
+                }
+                let Some((f, by)) = decided else { continue };
+                let reviewer = mx.b.read(|v| agents::agent(mx.b, v, &by))?.ok_or_else(|| anyhow!("the reviewer {by} is not here"))?;
+                let on = work::NoteOn::Finding(&f.id);
+                m("an addition", mx.work().add_note_with(&mx.caller(&agents::reference(&reviewer))?, &on, &words::sentence(&mut r, 14), &[]))?;
+                let (name, bytes) = file(&mut r, Shown::Picture, k);
+                let sent = [Posted { name, stored: files::store(&dir, &bytes).map_err(|e| anyhow!("a file into {}: {e}", dir.display()))? }];
+                m("an addition", mx.work().add_note_with(&tl, &on, &words::sentence(&mut r, 14), &sent))?;
+            }
+            Ok(())
+        })
+    }
+
     fn attachments_on_their_stream(&mut self, seed: u64) -> anyhow::Result<()> {
         let mut r = Rng::with_seed(seeded::of(seed, "attachments"));
         // After the inputs' (from 0.975 of the days, a minute a step): from 0.99, 30 s a post.

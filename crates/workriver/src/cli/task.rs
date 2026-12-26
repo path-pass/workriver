@@ -6,7 +6,7 @@ use crate::work::{External, Suggestion};
 use super::{chat::{files, File}, client, quoted};
 use super::{client::Failure, records::*};
 
-const ATTACH_HELP: &str = "Attach a file: the user opens it on the page; an agent sees only its name, type and size, so say in words what it shows";
+pub(super) const ATTACH_HELP: &str = "Attach a file: the user opens it on the page; an agent sees only its name, type and size, so say in words what it shows";
 
 const FINDINGS_HELP: &str = r#"A review's or tests' findings, a JSON file (-: standard input): [{"severity": "P1|P2|P3", "problem": "...", "impact": "what happens if it is left", "where": ["path/to/file:12"], "suggestion": {"decision": "accept|reject|defer", "reason": "..."}, "external": {"system": "jira", "key": "ABC-12", "url": "..."}, "attachments": ["PATH"]}]. The last three may be left out"#;
 
@@ -57,7 +57,7 @@ pub enum Command {
     Evidence { task: Id, #[arg(long)] command: String, #[arg(long)] result: String, #[arg(long)] passed: bool, #[arg(long)] failed: bool,
         #[arg(long,value_name="PATH",help=ATTACH_HELP)] attach: Vec<PathBuf> },
     #[command(group(clap::ArgGroup::new("body").required(true).args(["text","file"])))]
-    Note { task: Id, #[command(flatten)] body: Text },
+    Note { task: Id, #[command(flatten)] body: Text, #[arg(long,value_name="PATH",help=ATTACH_HELP)] attach: Vec<PathBuf> },
     #[command(group(clap::ArgGroup::new("body").required(true).args(["text","file"])))]
     Add {
         intent: Id,
@@ -155,8 +155,9 @@ impl Command {
                 let id = post_with(&format!("/api/tasks/{task}/evidence"),json!({"command":command,"result":result,"outcome":if passed {"passed"} else {"failed"}}),&attach)?;
                 Ok(format!("task {task} evidence {}",string(&id)?))
             }
-            Self::Note { task, body } => {
-                let id = post(&format!("/api/tasks/{task}/notes"),json!({"text":body.read()?}))?;
+            Self::Note { task, body, attach } => {
+                let route = format!("/api/tasks/{task}/notes");
+                let id = post_with(&route,json!({"text":body.read_to(&route)?}),&attach)?;
                 Ok(format!("task {task} note {}",string(&id)?))
             }
             Self::Add { intent, kind, reviewer, gate, title, body, line, after, blind, reviews, revises, cause } => {
@@ -179,7 +180,7 @@ struct Detail {
     cause: Option<String>, reviews: Option<String>, revises: Option<String>, reviewed_sha: Option<String>,
     delivery: Option<String>, delivery_note: Option<String>, #[serde(default)] delivery_files: Vec<File>, #[serde(default)] delivery_long: bool, result: Option<String>,
     asked: Option<Model>, ran_model: Option<String>,
-    evidence: Vec<Evidence>, findings: Vec<Finding>, notes: Vec<Note>, #[serde(default)] earlier: Vec<Earlier>, asks: Option<Vec<Earlier>>,
+    evidence: Vec<Evidence>, findings: Vec<Finding>, cause_finding: Option<Finding>, notes: Vec<Note>, #[serde(default)] earlier: Vec<Earlier>, asks: Option<Vec<Earlier>>,
 }
 #[derive(Deserialize)]
 struct Model { harness: String, model: Option<String> }
@@ -189,7 +190,7 @@ struct Evidence { id: String, by: String, command: String, result: String, outco
 struct Finding {
     id: String, level: String, state: String, text: String,
     #[serde(default)] impact: String, #[serde(default)] places: Vec<String>, suggestion: Option<Suggestion>, external: Option<External>,
-    decided_note: Option<String>, fix_task: Option<String>, #[serde(default)] files: Vec<File>,
+    decided_note: Option<String>, fix_task: Option<String>, #[serde(default)] files: Vec<File>, #[serde(default)] notes: Vec<Note>,
 }
 #[derive(Deserialize)]
 struct Earlier {
@@ -224,7 +225,34 @@ impl Earlier {
 }
 
 #[derive(Deserialize)]
-struct Note { id: String, by: String, text: String }
+struct Note { id: String, by: String, text: String, #[serde(default)] files: Vec<File> }
+
+impl Finding {
+    fn show(self, out: &mut String, budget: &mut Budget, head: &str) {
+        *out += &format!("\n{head}: {} {} {}",self.id,self.level.to_uppercase(),self.state);
+        if let Some(t) = self.fix_task { *out += &format!(" fix task {t}"); }
+        if let Some(e) = self.external { *out += &format!(" {}",quoted(format!("{}:{}",e.system,e.key))); }
+        budget.body(out,&self.text);
+        *out += "\nIf left:";
+        budget.body(out,&self.impact);
+        *out += "\nWhere:";
+        budget.body(out,&self.places.join("\n"));
+        if let Some(s) = self.suggestion {
+            *out += &format!("\nSuggests {}:",json!(s.decision).as_str().unwrap_or_default());
+            budget.body(out,&s.reason);
+        }
+        files(out,&self.files);
+        for n in self.notes {
+            *out += &format!("\nAdded: {} by {}",n.id,n.by);
+            budget.body(out,&n.text);
+            files(out,&n.files);
+        }
+        if let Some(note) = self.decided_note {
+            *out += "\nDecision:";
+            budget.body(out,&note);
+        }
+    }
+}
 
 impl Detail {
     fn show(self, full: bool) -> String {
@@ -248,6 +276,7 @@ impl Detail {
         if let Some(s) = self.ran_model { out += &format!("\nRan model: {}",quoted(s)); }
         let mut budget = Budget::new(full);
         budget.body(&mut out,&self.text);
+        if let Some(f) = self.cause_finding { f.show(&mut out,&mut budget,"The finding that caused it"); }
         if let Some(m) = self.delivery {
             out += &format!("\nDelivery: {m}");
             if let Some(note) = self.delivery_note { preview(&mut out,&note,self.delivery_long,Some(&format!("chat show {m}"))); }
@@ -263,26 +292,9 @@ impl Detail {
         for n in self.notes {
             out += &format!("\nNotes: {} by {}",n.id,n.by);
             budget.body(&mut out,&n.text);
+            files(&mut out,&n.files);
         }
-        for f in self.findings {
-            out += &format!("\nFindings: {} {} {}",f.id,f.level.to_uppercase(),f.state);
-            if let Some(t) = f.fix_task { out += &format!(" fix task {t}"); }
-            if let Some(e) = f.external { out += &format!(" {}",quoted(format!("{}:{}",e.system,e.key))); }
-            budget.body(&mut out,&f.text);
-            out += "\nIf left:";
-            budget.body(&mut out,&f.impact);
-            out += "\nWhere:";
-            budget.body(&mut out,&f.places.join("\n"));
-            if let Some(s) = f.suggestion {
-                out += &format!("\nSuggests {}:",json!(s.decision).as_str().unwrap_or_default());
-                budget.body(&mut out,&s.reason);
-            }
-            files(&mut out,&f.files);
-            if let Some(note) = f.decided_note {
-                out += "\nDecision:";
-                budget.body(&mut out,&note);
-            }
-        }
+        for f in self.findings { f.show(&mut out,&mut budget,"Findings"); }
         let gate = self.asks.is_some();
         if let Some(asks) = self.asks {
             out += if asks.is_empty() { "\nThis gate asks about no delivered design." } else { "\nWhat this gate asks the user about:" };

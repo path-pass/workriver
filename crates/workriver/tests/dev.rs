@@ -889,8 +889,9 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     ("task", "revises"), ("task", "asks"), ("task", "counted"),
     // What came of a check (data.md, `evidence`).
     ("evidence", "outcome"),
-    // What a finding says besides its text (data.md 6).
+    // What a finding says besides its text, and the finding a note was added to (data.md 6).
     ("finding", "impact"), ("finding", "places"), ("finding", "suggestion"), ("finding", "external"),
+    ("note", "finding_id"),
 ];
 const LATER_ROWS: &[(&str, &str)] = &[
     // A started to-do's draft, its record card and the card's place in the order.
@@ -915,6 +916,10 @@ const LATER_ROWS: &[(&str, &str)] = &[
     ("evidence", "outcome = 'passed'"),
     // The attachments (A5b): their posts, to nobody (no delivery).
     ("message", workriver::store::seed::NOT_WITH_FILES),
+    // What was added to findings, and the notices of it to the teamlead.
+    ("note", "finding_id IS NULL"),
+    ("message", workriver::store::seed::NOT_AN_ADDITION),
+    ("delivery", "thing_id NOT IN (SELECT id FROM message WHERE record_kind = 'finding_noted')"),
     (
         "delivery",
         "kind <> 'answer' AND NOT (by = 'human' AND kind IN ('stop', 'close'))
@@ -948,7 +953,12 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
         let filter: Vec<&str> = LATER_ROWS.iter().filter(|(x, _)| *x == t).map(|(_, f)| *f).collect();
         let filter = if filter.is_empty() { String::new() } else { format!(" WHERE {}", filter.join(" AND ")) };
         // An odd task was research; since the kinds came it is a design or tests in turn.
-        let list = cols.iter().map(|n| if t == "task" && n == "kind" { "CASE WHEN kind IN ('design','tests') THEN 'research' ELSE kind END".to_string() } else { format!("\"{n}\"") }).collect::<Vec<_>>().join(", ");
+        // Some accepted findings are revised since that decision came.
+        let list = cols.iter().map(|n| match (t, n.as_str()) {
+            ("task", "kind") => "CASE WHEN kind IN ('design','tests') THEN 'research' ELSE kind END".to_string(),
+            ("finding", "state") => "CASE state WHEN 'revised' THEN 'accepted' ELSE state END".to_string(),
+            _ => format!("\"{n}\""),
+        }).collect::<Vec<_>>().join(", ");
         let mut st = c.prepare(&format!("SELECT {list} FROM \"{t}\"{filter}")).unwrap();
         let mut rows: Vec<Vec<u8>> = st
             .query_map([], |r| {
@@ -1319,13 +1329,21 @@ fn has_shape(data: &Path, want: &Shape) {
     let with_files = format!("SELECT COUNT(*) FROM message WHERE NOT ({})", workriver::store::seed::NOT_WITH_FILES);
     assert_eq!(n(&with_files), want.file_posts);
     assert_eq!(n("SELECT COUNT(*) FROM attachment WHERE size < 1024 OR size > 50 * 1024"), 0, "each file 1 to 50 KiB");
-    assert_eq!(n("SELECT COUNT(*) FROM message"), want.messages + want.todos.2 + n(&receipts) + n(&inputs) + n(&with_files));
+    // Each finding added to has a line of its reviewer's, which the teamlead is told, and a picture
+    // of the teamlead's.
+    let additions = format!("SELECT COUNT(*) FROM message WHERE NOT ({})", workriver::store::seed::NOT_AN_ADDITION);
+    assert!(n(&additions) > 0);
+    assert_eq!(n("SELECT COUNT(*) FROM note"), 2 * n(&additions));
+    assert_eq!(n("SELECT COUNT(*) FROM attachment WHERE owner = 'note'"), n(&additions));
+    assert!(n("SELECT COUNT(*) FROM finding WHERE state = 'revised'") > 0);
+    assert_eq!(n("SELECT COUNT(*) FROM message"), want.messages + want.todos.2 + n(&receipts) + n(&inputs) + n(&with_files) + n(&additions));
     assert_eq!(
         n(&format!(
-            "SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo' AND {} AND {} AND {}",
+            "SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo' AND {} AND {} AND {} AND {}",
             workriver::store::seed::NOT_A_RECEIPT,
             workriver::store::seed::NOT_AN_INPUT,
-            workriver::store::seed::NOT_WITH_FILES
+            workriver::store::seed::NOT_WITH_FILES,
+            workriver::store::seed::NOT_AN_ADDITION
         )),
         want.messages
     );
@@ -1525,8 +1543,8 @@ fn the_demo_has_attachments_of_every_kind_the_page_shows() {
     let n = |sql: &str| one::<i64>(&c, sql);
     let posts = format!("SELECT id FROM message WHERE NOT {}", workriver::store::seed::NOT_WITH_FILES);
     assert_eq!(rows(&posts).len(), 24);
-    // Beside the posts: a check's, a delivery's and a finding's, for the panel.
-    assert_eq!(rows("SELECT DISTINCT owner FROM attachment ORDER BY 1"), ["evidence", "finding", "message"]);
+    // Beside the posts: a check's, a delivery's, a finding's and an addition's, for the panel.
+    assert_eq!(rows("SELECT DISTINCT owner FROM attachment ORDER BY 1"), ["evidence", "finding", "message", "note"]);
     assert!(n("SELECT COUNT(*) FROM message WHERE record_kind = 'delivered' AND id IN (SELECT owner_id FROM attachment)") > 0);
     assert_eq!(rows("SELECT DISTINCT mime FROM attachment ORDER BY 1"), ["application/octet-stream", "image/svg+xml", "text/markdown", "text/plain"]);
     assert!(n("SELECT COUNT(*) FROM (SELECT owner_id FROM attachment WHERE owner = 'message' GROUP BY owner_id HAVING COUNT(*) = 2)") > 0, "a post with two files");

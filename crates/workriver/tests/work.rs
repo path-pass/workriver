@@ -652,7 +652,7 @@ fn t9_a_review_delivers_its_findings_and_commit_and_t11_decides_them() {
     // T11: the teamlead only; open only; the three decisions.
     not_allowed(w.work().decide(&rc, &found[0], FindingState::Accepted, None));
     not_allowed(w.work().decide(&w.mc, &found[0], FindingState::Accepted, None));
-    invalid(w.work().decide(&t.tl, &found[0], FindingState::Open, None), "accepts, rejects or defers");
+    invalid(w.work().decide(&t.tl, &found[0], FindingState::Open, None), "accepts, rejects, defers or revises");
     w.work().decide(&t.tl, &found[0], FindingState::Accepted, Some("fix it")).unwrap();
     w.work().decide(&t.tl, &found[1], FindingState::Rejected, Some("not so")).unwrap();
     w.work().decide(&t.tl, &found[2], FindingState::Deferred, None).unwrap();
@@ -692,6 +692,94 @@ fn t10_evidence_and_notes_on_a_task_not_dropped() {
     w.work().drop_task(&t.tl, &task).unwrap();
     invalid(w.work().add_note(&wc, &task, "late"), "dropped");
     invalid(w.work().drop_task(&t.tl, &task), "Dropped");
+}
+
+/// T10 on a finding, whatever was decided of it: its reviewer and the teamlead add to it, each
+/// told of what the other's work needs; the finding itself stays as it was reported.
+#[test]
+fn t10_a_finding_is_added_to_after_it_is_decided() {
+    let w = World::new();
+    let t = w.team("one");
+    let (reviewer, rc) = w.worker(&t, &model("claude", None));
+    let (fixer, fc) = w.worker(&t, &model("codex", None));
+    let review = w.task(&t, Kind::Review, None);
+    let _ = w.work().assign(&t.tl, &review, &reviewer.id).unwrap();
+    w.work().start_task(&rc, &review).unwrap();
+    let f = w.work().deliver(&rc, &review, &Delivery { findings: vec![finding(Level::P1, "bypass"), finding(Level::P1, "other")], reviewed_sha: Some(sha("c1")), ..note("n") }).unwrap();
+    w.work().decide(&t.tl, &f[0], FindingState::Accepted, None).unwrap();
+    let caused = |kind, blind| w.work().add_task(&t.tl, &t.intent, &NewTask { cause: Some(f[0].clone()), blind, ..new_task(kind, "fix") }).unwrap();
+    let (fix, done, _nobodys, blind) = (caused(Kind::Implement, false), caused(Kind::Implement, false), caused(Kind::Implement, false), caused(Kind::Review, true));
+    let _ = w.blind_worker(&t, &blind, &model("codex", None));
+    let _ = w.work().assign(&t.tl, &done, &fixer.id).unwrap();
+    w.work().start_task(&fc, &done).unwrap();
+    w.work().deliver(&fc, &done, &note("done")).unwrap();
+    let _ = w.work().assign(&t.tl, &fix, &fixer.id).unwrap();
+
+    let add = |c, text: &str| w.work().add_note_with(c, &NoteOn::Finding(&f[0]), text, &[]);
+    for c in [&fc, &w.user, &w.mc] {
+        not_allowed(add(c, "I would rather not"));
+    }
+    invalid(add(&rc, " "), "a note needs its text");
+    assert!(matches!(w.work().add_note_with(&rc, &NoteOn::Finding(&FindingId::new()), "x", &[]), Err(Error::Missing(_))));
+    assert_eq!(w.n.posted("finding_noted").len(), 0, "a refused one tells nobody");
+    add(&rc, "test an expired token").unwrap();
+    add(&t.tl, "and a revoked one").unwrap();
+    w.work().add_note(&rc, &review, "of the task").unwrap();
+
+    let d = task_of(&w, &w.user, &review).unwrap();
+    assert_eq!((d.findings[0].text.as_str(), d.findings[0].state), ("bypass", FindingState::Accepted));
+    let said = |f: &FindingId| d.additions.iter().filter(|n| n.finding.as_ref() == Some(f)).map(|n| (n.by.clone(), n.text.as_str())).collect::<Vec<_>>();
+    assert_eq!(said(&f[0]), [(reviewer.id.clone(), "test an expired token"), (t.lead.id.clone(), "and a revoked one")], "oldest first");
+    assert_eq!(said(&f[1]), []);
+    assert_eq!(d.notes.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(), ["of the task"], "not among the task's own");
+    // The teamlead has the reviewer's words; who works on what it caused is told to read it.
+    let told = w.n.posted("finding_noted");
+    let to = |m: &node::stand::Msg| (m.author.clone(), m.recipient.clone().unwrap(), m.root.clone().unwrap());
+    let root = |id: &TaskId| task_of(&w, &w.user, id).unwrap().task.thread_root;
+    let to_fixer = ("system".to_string(), fixer.id.to_string(), root(&fix));
+    assert_eq!(told.iter().map(to).collect::<Vec<_>>(), [(reviewer.id.to_string(), "teamlead".into(), root(&review)), to_fixer.clone(), to_fixer]);
+    assert_eq!(told[0].text, "test an expired token");
+    assert!(told[1].text.contains(&format!("workriver task show {fix} --full")) && !told[1].text.contains("expired"), "{}", told[1].text);
+    assert!(told.iter().all(|m| m.record.as_deref() == Some(f[0].as_str())));
+}
+
+/// R8: a blind reviewer adds to its own finding, and reads back what it added itself alone.
+#[test]
+fn a_blind_reviewer_reads_only_its_own_additions() {
+    let w = World::new();
+    let t = w.team("one");
+    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "b") }).unwrap();
+    let (row, bc) = w.blind_worker(&t, &blind, &model("codex", None));
+    w.work().start_task(&bc, &blind).unwrap();
+    let f = w.work().deliver(&bc, &blind, &Delivery { findings: vec![finding(Level::P2, "x")], reviewed_sha: Some(sha("c1")), ..note("n") }).unwrap();
+    for (c, text) in [(&t.tl, "the lead's"), (&bc, "its own")] {
+        w.work().add_note_with(c, &NoteOn::Finding(&f[0]), text, &[]).unwrap();
+    }
+    w.work().add_note(&bc, &blind, "on the task").unwrap();
+    let read = |c| { let d = task_of(&w, c, &blind).unwrap(); (d.notes.len(), d.additions.into_iter().map(|n| n.text).collect::<Vec<_>>()) };
+    assert_eq!(read(&bc), (0, vec!["its own".to_string()]));
+    assert_eq!(read(&t.tl), (1, vec!["the lead's".to_string(), "its own".into()]));
+    assert_eq!(w.n.posted("finding_noted").len(), 1, "the lead's is told to nobody: {}", row.id);
+}
+
+/// The fourth decision: how it is to be fixed is said, and it leads to work as an accepted one.
+#[test]
+fn t11_revise_needs_a_note_and_leads_to_work() {
+    let w = World::new();
+    let t = w.team("one");
+    let (reviewer, rc) = w.worker(&t, &model("claude", None));
+    let review = w.task(&t, Kind::Review, None);
+    let _ = w.work().assign(&t.tl, &review, &reviewer.id).unwrap();
+    w.work().start_task(&rc, &review).unwrap();
+    let f = w.work().deliver(&rc, &review, &Delivery { findings: vec![finding(Level::P2, "a list is slow")], reviewed_sha: Some(sha("c1")), ..note("n") }).unwrap().remove(0);
+    for blank in [None, Some(" ")] {
+        invalid(w.work().decide(&t.tl, &f, FindingState::Revised, blank), "revise needs a note saying how it is to be fixed");
+    }
+    not_allowed(w.work().decide(&rc, &f, FindingState::Revised, Some("mine")));
+    w.work().decide(&t.tl, &f, FindingState::Revised, Some("Use a set")).unwrap();
+    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { cause: Some(f.clone()), ..new_task(Kind::Implement, "fix") }).unwrap();
+    let d = task_of(&w, &w.user, &review).unwrap().findings.remove(0);
+    assert_eq!((d.state, d.decided_note.as_deref(), d.fix_task), (FindingState::Revised, Some("Use a set"), Some(fix)));
 }
 
 #[test]

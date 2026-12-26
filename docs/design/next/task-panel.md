@@ -310,9 +310,8 @@ these owners as well: `workriver file ID`, which has the machine fetch one file 
 read into the agent's own directory and prints the path. **PROPOSED for that step**; until then the
 words must say it, and the guides do ("an agent cannot open a file; say in words what it shows").
 
-**As built (step 7)**: the three owners `message`, `evidence` and `finding`; `note` comes with the
-additions (step 8), and so do `task note --attach` and `finding note`. Every file sent with evidence
-is the evidence's, so its JSON names none. What the write asks (the right, the states, the texts) is
+**As built (steps 7 and 8)**: every file sent with evidence or with a note is that record's, so its
+JSON names none. What the write asks (the right, the states, the texts) is
 one function, asked before the bytes are stored and again in the write. The budget is the route's,
 for its texts and files together, with files or without, in the command line as in the service.
 
@@ -375,6 +374,12 @@ that reported it, the teamlead of its intent, or **the user** (from the page), a
 delivery, also when it is decided; a blind reviewer to its own. As now, whoever has open work for the
 finding is told, and the teamlead, never the one who wrote it.
 Shown in the unfolded finding, counted in its row, and under a task it caused.
+**As built (step 8)**: by its reviewer and the teamlead, as T10 on the review's task, so also while
+the finding is open; the user's own comes with the user's other acts (step 10). The teamlead is
+told in the review's thread, with the reviewer's words; the agent of each task the finding caused
+that is `todo` or `doing`, in that task's thread, by a fixed sentence that says to read the task
+again, whose `task show` has the finding whole. The agent of a blind task is not told: it reads of
+its cause the id alone.
 
 **The user adds to what a task or a gate asks. PRESENT**, by the same table: "Add to what it asks…" at the
 panel's foot, while the task is not done; text and files. `note.by` is the user or an agent. The
@@ -409,7 +414,8 @@ field for the reason and two buttons.
 **Four decisions, as now**: `accept`; **`revise`**, to be fixed the way the note says, which it
 therefore needs; `reject`; `defer`. A revised finding leads to work as an accepted one does, wherever
 the rules say "accepted" (T5's cause, a merge request's unhandled ones). A teamlead's decision needs
-its reason, as the manager's does now.
+its reason, as the manager's does now. **As built (step 8)**: the four are the teamlead's, `revise`
+refused without its note; the others need theirs, and the rest of this section comes, with step 9.
 
 **The user decides too. PRESENT.** T11 today has the teamlead alone; the user's row beside it:
 
@@ -425,7 +431,7 @@ its reason, as the manager's does now.
 - **The teamlead is told** in the review's thread, as the manager is now: the decision, "This changes the
   earlier decision (it was …); the user's decision stands", the tasks already made for it with
   their states, what to do next, and the user's note.
-- `POST /api/findings/{id}/decide`, the same route; `finding decide` takes `--revise`.
+- `POST /api/findings/{id}/decide`, the same route; `finding decide FINDING revise TEXT`.
 - **Whose they are to decide** is set per intent, by the user alone, as now: `intent.findings`, `teamlead`
   (when nothing is said) or `user`, in the intent's edit dialog. "Waiting for you": the
   intent's are the user's, or its teamlead does not run. Such a review is a row of "needs you".
@@ -857,7 +863,8 @@ every value of the present enums has one.** Three states and no fourth:
 | If left; where; suggestion and why | step 8 |  |
 | Its number in Jira, Linear or GitHub | step 8 |  |
 | Pictures and files | step 7 |  |
-| Added to it later, by its reviewer, the teamlead or you; who and when | step 8 |  |
+| Added to it later, by its reviewer or the teamlead; who and when | step 8 |  |
+| Added to it later, by you | step 10 |  |
 | Decision: accept, reject, defer | item (1) | the teamlead, in the manager's place (item 1) |
 | Decision: revise (fix it as the note says) | step 8 |  |
 | Who decided, when, with what note | step 9 | `finding.decided_by`, `decided_at`, `decided_note` |

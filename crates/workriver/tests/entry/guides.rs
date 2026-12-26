@@ -4,8 +4,8 @@ use clap::Subcommand;
 
 const GUIDES: [(&str, usize, usize); 9] = [
     ("manager", 240, 0), ("teamlead", 240, 0), ("worker", 240, 0),
-    ("chat", 250, 4), ("task", 300, 7), ("manager-work", 400, 6),
-    ("plan", 400, 11), ("review", 300, 5), ("merge", 350, 5),
+    ("chat", 250, 4), ("task", 300, 8), ("manager-work", 400, 6),
+    ("plan", 400, 11), ("review", 300, 7), ("merge", 350, 5),
 ];
 
 fn tree() -> clap::Command {

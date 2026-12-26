@@ -56,13 +56,20 @@ describe('a finding decided by the teamlead', () => {
 })
 
 describe('what it says besides the problem', () => {
-  it('in its details, in the present order: the suggestion, what is left, where, the decision', () => {
-    show(review(finding({ recommendation: { decision: 'accept', reason: 'One line fixes it' }, note: 'Use a set' })))
+  const at = '2026-12-20T10:00:00Z'
+  it('in its details, in the present order: the suggestion, what is left, where, what was added, the decision', () => {
+    show(review(finding({ recommendation: { decision: 'accept', reason: 'One line fixes it' }, notes: [{ id: 'n1', by: 'rev', at, text: 'An expired one too' }, { id: 'n2', by: 'lead-14', at, text: 'And a revoked one' }], note: 'Use a set' })))
     expect(row().textContent).not.toContain('Anyone gets in')
     click(button('Details of P2-1'))
-    const said = ['Suggests accept: One line fixes it', 'If left alone: Anyone gets in', 'Where: auth.rs:41, session.rs', 'Note: Use a set'].map(x => row().textContent!.lastIndexOf(x))
+    const said = ['Suggests accept: One line fixes it', 'If left alone: Anyone gets in', 'Where: auth.rs:41, session.rs', 'rev added', 'An expired one too', 'lead-14 added', 'And a revoked one', 'Note: Use a set'].map(x => row().textContent!.lastIndexOf(x))
     expect(said).toEqual([...said].sort((a, b) => a - b))
     expect(Math.min(...said)).toBeGreaterThan(0)
+  })
+
+  it('counts its additions in the row, and none is no count', () => {
+    show(review(finding({ notes: [{ id: 'n1', by: 'rev', at, text: 'x' }] }), finding({ id: 'f2' })))
+    expect(row().querySelector('[data-added] .sr-only')!.textContent).toBe('1 addition')
+    expect(row('f2').querySelector('[data-added]')).toBeNull()
   })
 
   it('what is suggested stands in the row of an open one only', () => {
@@ -93,6 +100,7 @@ describe('what became of it', () => {
     ['accepted', 'Accepted by the teamlead', false, false],
     ['rejected', 'Rejected by the teamlead', true, true],
     ['deferred', 'Deferred by the teamlead', true, false],
+    ['revised', 'To be fixed as said', false, false],
   ] as const)('%s', (state, said, quiet, struck) => {
     show(review(finding({ state })))
     expect(became().textContent).toBe(said)

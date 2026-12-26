@@ -33,7 +33,8 @@
 //! The receipts (`receipts` below) are the third, after the to-dos; the inputs (`inputs.rs`)
 //! the fourth, after the receipts; the attachments (`attachments.rs`) the fifth, after the
 //! inputs; the checks that failed (`failed_checks` in `inputs.rs`) the sixth, after those; the
-//! files of records (`record_files` in `attachments.rs`) the seventh.
+//! files of records (`record_files` in `attachments.rs`) the seventh; what is added to findings
+//! (`additions` there) the eighth.
 
 mod attachments;
 mod inputs;
@@ -382,6 +383,7 @@ fn generate(data: &Path, settings: crate::settings::Settings, p: Profile, seed: 
     g.attachments()?;
     g.failed_checks()?;
     g.record_files()?;
+    g.additions()?;
     crate::store::seed::met(g.page().b, &g.p)?;
     let counted = crate::store::seed::count(g.page().b)?;
     Ok((g.p, g.launches, g.output_rows, counted, g.spent))
@@ -850,6 +852,7 @@ impl Gen {
             let found = m("review deliver", mx.work().deliver(&reviewer.c, &review, &work::Delivery { note: words::sentence(&mut self.r, 20), findings, reviewed_sha: Some(sha) }))?;
             for f in found {
                 let d = [FindingState::Accepted, FindingState::Rejected, FindingState::Deferred][self.r.usize(..3)];
+                let d = if d == FindingState::Accepted && fields.u8(..4) == 0 { FindingState::Revised } else { d };
                 m("decide", mx.work().decide(&tl.c, &f, d, Some("decided in the review round")))?;
             }
             if blind {

@@ -336,8 +336,10 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
     let f = call("T9", &blind, "tasks/{}/deliver", &rev, json!({"note":"seen","reviewed_sha":sha("abc"),"findings":[{"level":"p1","text":"bad","impact":"i","places":["a"]}]}));
     call("T11", lead, "findings/{}/decide", &id(f[0].clone()), json!({"decision":"accepted"}));
     r.one("SELECT count(*) FROM finding WHERE task_id=?1 AND state='accepted'", &[&rev]);
-    let note = id(call("T10", &blind, "tasks/{}/notes", &rev, json!({"text":"detail"})));
+    let note = id(call("T10 T20", &blind, "tasks/{}/notes", &rev, json!({"text":"detail"})));
     r.one("SELECT count(*) FROM note WHERE id=?1 AND agent_id=?2 AND task_id=?3", &[&note, &reviewer, &rev]);
+    let added = id(call("T10 T20", &blind, "findings/{}/notes", &id(f[0].clone()), json!({"text":"more"})));
+    r.one("SELECT count(*) FROM note WHERE id=?1 AND agent_id=?2 AND finding_id=?3", &[&added, &reviewer, &id(f[0].clone())]);
     let wrong = r.command(&blind, &format!("/api/tasks/{task}/notes"));
     assert!(r.twice(&wrong, r#"{"text":"wrong"}"#, "application/json", 1)["refused"].as_str().unwrap().contains("outside"));
 
@@ -349,8 +351,8 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
         let msg = id(call(rows, by, "chat/post", "", json!({"place":format!("intent:{intent}"),"root":thread,"text":"attached"})));
         r.one("SELECT count(*) FROM message m JOIN attachment f ON f.owner_id=m.id WHERE m.id=?1 AND author=?2 AND f.size=3", &[&msg, by.as_str()]);
     }
-    // With the check's and the two deliveries', each once though its command was sent twice.
-    r.one("SELECT count(*)=7 FROM attachment", &[]);
+    // With the check's, the two deliveries' and the two notes', each once though its command was sent twice.
+    r.one("SELECT count(*)=9 FROM attachment", &[]);
     r.one("SELECT count(*) FROM attachment WHERE owner='evidence' AND owner_id=?1", &[&e]);
     let stop = id(call("T15", lead, "agents/{}/stop", &worker, json!({"generation":2,"turn":1})));
     r.one("SELECT count(*) FROM delivery WHERE 'order:'||thing_id=?1 AND by=?2 AND generation=2 AND turn=1", &[&stop, lead.as_str()]);
@@ -360,5 +362,5 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
     let expected = access::rows().iter().filter(|row| matches!(row.section, Section::TeamMachine | Section::UserAndManagers)
         && row.allowed.iter().any(|(who, _)| *who != Who::User)).map(|row| row.id).collect::<BTreeSet<_>>();
     assert_eq!(seen, expected);
-    assert_eq!(paths.len(), 41, "{paths:?}");
+    assert_eq!(paths.len(), 42, "{paths:?}");
 }
