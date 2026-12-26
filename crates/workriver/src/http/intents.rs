@@ -16,6 +16,7 @@ use workriver_unit::Backend;
 use super::Entry;
 use super::answer::{Answer, Called, Receipt, Refusal, Written, blocking, receipt};
 use super::projects::{ModelIn, body};
+use super::wire::chat::Names;
 use super::wire::merges::MergeRequest;
 use super::wire::work::{Intent, Line, TaskCounts, TaskDetail, TaskRow, Team, task_counts};
 use super::wire::{Items, id};
@@ -109,19 +110,23 @@ async fn tasks(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Strin
 }
 
 /// `GET /api/tasks/{id}` (R7; a blind worker's own task by R8, as `work` leaves it).
-/// A task (R7), with a gate's answers when they are its part.
+/// A task (R7), with a gate's answers when they are its part, and the names of the ids in its
+/// texts (none for a blind worker).
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub(super) struct TaskOne {
     task: TaskDetail,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    names: Option<Names>,
 }
 
 async fn task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<TaskOne> {
     let id = id_task(&id)?;
     blocking(move || {
         let b = e.parts.b;
-        let t = b.read(|v| views::task(b, v, e.parts.work.others, &called.caller, &id))?;
-        Ok(axum::Json(TaskOne { task: (&t).into() }))
+        let (t, names) = b.read(|v| views::task_alone(b, v, e.parts.work.others, &called.caller, &id))?;
+        Ok(axum::Json(TaskOne { task: (&t).into(), names: names.as_ref().map(Names::from) }))
     })
     .await
 }

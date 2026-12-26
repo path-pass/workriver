@@ -652,7 +652,11 @@ export type Names = { [key in string]: Name };
  */
 export type Needs = { project_titles: { [key in string]: string }, gates: Array<GateNeed>, approvals: Array<ApprovalNeed>, messages: MessagePage, sign_in: Array<MachineSignIn>, cut_off: Array<MachineCutOff>, };
 
-export type Note = { id: NoteId, intent: string, task: TaskId | null, by: string, text: string, };
+export type Note = { id: NoteId, intent: string, task: TaskId | null, by: string, text: string, 
+/**
+ * When it was added.
+ */
+at: string, };
 
 /**
  * On the wire, its text (wire.md 2 item 3).
@@ -998,7 +1002,11 @@ export type TakeBack = "offered" | "asked" | "too_late";
  * A task whole (R7; R8 for a blind worker: what `work` left of it is what is here): its row
  * and what it holds.
  */
-export type TaskDetail = { text: string, thread_root: string, reviews: TaskId | null, reviewed_sha: string | null, cause: FindingId | null, asked: Model | null, ran_model: string | null, delivery: string | null, result: GateResult | null, delivery_note: string | null, evidence: Array<Evidence>, findings: Array<Finding>, notes: Array<Note>, predecessor_dropped: boolean, 
+export type TaskDetail = { text: string, thread_root: string, reviews: TaskId | null, reviewed_sha: string | null, cause: FindingId | null, 
+/**
+ * The finding that caused it, whole: in the task's own read, for a reader of its review.
+ */
+cause_finding?: Finding, asked: Model | null, ran_model: string | null, delivery: string | null, result: GateResult | null, delivery_note: string | null, evidence: Array<Evidence>, findings: Array<Finding>, notes: Array<Note>, predecessor_dropped: boolean, 
 /**
  * A gate's answers, each with its receipt, when they are its part (R24).
  */
@@ -1031,9 +1039,10 @@ export type TaskNow = { task: TaskDetail, agent?: string, findings_made?: Array<
 
 /**
  * `GET /api/tasks/{id}` (R7; a blind worker's own task by R8, as `work` leaves it).
- * A task (R7), with a gate's answers when they are its part.
+ * A task (R7), with a gate's answers when they are its part, and the names of the ids in its
+ * texts (none for a blind worker).
  */
-export type TaskOne = { task: TaskDetail, };
+export type TaskOne = { task: TaskDetail, names?: Names, };
 
 /**
  * A task as an intent's list gives it (R7; R8 for a blind worker, its one task): what the

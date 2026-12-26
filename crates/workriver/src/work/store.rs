@@ -292,6 +292,8 @@ pub struct Note {
     pub task: Option<TaskId>,
     pub by: AgentId,
     pub text: String,
+    /// When it was added.
+    pub at: String,
 }
 
 /// A gate that waits for the user (page.md 7.2), and since when: its row's last change, which
@@ -422,7 +424,7 @@ pub trait Port: Backend {
     /// order added (by id: ids sort as they were made).
     fn evidence_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId], by: Option<&AgentId>) -> Result<Vec<Evidence>, Fault>;
 
-    fn insert_note(&self, own: Own, unit: &mut Self::Unit<'_>, note: &Note) -> Result<(), Fault>;
+    fn insert_note(&self, own: Own, unit: &mut Self::Unit<'_>, id: &NoteId, task: &Task, by: &AgentId, text: &str) -> Result<(), Fault>;
     /// The notes of `tasks`, each task's in the order added (by id).
     fn notes_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<Note>, Fault>;
     fn latest_notes(&self, own: Own, view: &Self::View<'_>, intent: &IntentId, by: &AgentId, limit: u32) -> Result<Vec<Note>, Fault>;

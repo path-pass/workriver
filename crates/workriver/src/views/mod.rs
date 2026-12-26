@@ -424,12 +424,35 @@ pub struct Failed {
 pub struct TaskParts {
     pub detail: TaskDetail,
     pub answers: Option<Vec<inputs::GateAnswer>>,
+    /// The finding that caused it, by its own review's row (R7). The task's own read alone
+    /// fills it ([`task_alone`]): a conversation's cards do not draw it.
+    pub cause: Option<work::Finding>,
 }
 
 pub fn task(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, id: &TaskId) -> Result<TaskParts, Error> {
     let detail = work::show_task(b, view, others, c, id)?;
     let answers = if detail.task.kind == work::Kind::Gate { part(inputs::gate_answers(b, view, c, id))? } else { None };
-    Ok(TaskParts { detail, answers })
+    Ok(TaskParts { detail, answers, cause: None })
+}
+
+/// The task's own read (`tasks/{id}`): [`task`] with the finding that caused it, and the names
+/// (page.md 3.4) of the ids in its texts and of the agents that wrote them. A blind worker
+/// gets neither: each of the two reads refuses it (R8).
+pub fn task_alone(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, id: &TaskId) -> Result<(TaskParts, Option<BTreeMap<String, names::Named>>), Error> {
+    let mut parts = task(b, view, others, c, id)?;
+    if let Some(f) = &parts.detail.task.cause {
+        parts.cause = part(work::show_finding(b, view, c, f))?;
+    }
+    let d = &parts.detail;
+    let found = d.findings.iter().chain(&parts.cause).flat_map(|f| [Some(f.text.as_str()), f.decided_note.as_deref()]).flatten();
+    let answers = parts.answers.iter().flatten().filter_map(|a| match &a.verdict {
+        work::Verdict::Fail(text) => Some(text.as_str()),
+        work::Verdict::Pass => None,
+    });
+    let writers = d.notes.iter().map(|n| n.by.as_str()).chain(d.evidence.iter().map(|e| e.by.as_str())).chain(d.task.agent.as_ref().map(AgentId::as_str));
+    let texts = std::iter::once(d.task.text.as_str()).chain(d.delivery_note.as_deref()).chain(d.notes.iter().map(|n| n.text.as_str())).chain(found).chain(answers).chain(writers);
+    let names = names::of_texts(b, view, c, texts)?;
+    Ok((parts, names))
 }
 
 /// A list of messages with what is read for the list as a whole: the names of the ids in

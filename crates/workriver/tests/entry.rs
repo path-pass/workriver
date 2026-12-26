@@ -31,10 +31,10 @@ use node::*;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use workriver::access::Role;
-use workriver::ids::{AgentId, ApprovalId, Fresh, IntentId, LineId, MergeRequestId, MessageId, ProjectId, TaskId, TodoId};
+use workriver::ids::{AgentId, ApprovalId, FindingId, Fresh, IntentId, LineId, MergeRequestId, MessageId, ProjectId, TaskId, TodoId};
 use workriver::projects::{self, NewProject};
 use workriver::views;
-use workriver::work::{Delivery, Kind, Level, NewFinding, NewTask};
+use workriver::work::{Delivery, FindingState, Kind, Level, NewFinding, NewTask};
 use workriver_sidecar::process::{System, Table, runs, table::Hold};
 use workriver_unit::Backend;
 
@@ -3687,6 +3687,86 @@ fn a_pages_ids_are_named_as_its_reader_may_read_them() {
     // A blind worker gets no map (R8): the ids as written.
     let blind = fx.w.n.b.read(|v| views::names::of_texts(fx.w.n.b, v, &fx.blind_caller, [format!("{}", fx.team.intent.as_str()).as_str()])).unwrap();
     assert!(blind.is_none());
+}
+
+/// What [`with_a_fix`] wrote: a finding of the first team's review, the fix it caused, and
+/// the ids the fix's note names besides.
+struct Fix {
+    finding: FindingId,
+    fix: TaskId,
+    /// A blind review the same finding caused, and its reviewer.
+    blind: TaskId,
+    blind_caller: Calling,
+    /// The second intent's task, whose row the first team's worker may not read.
+    elsewhere: TaskId,
+    missing: IntentId,
+}
+
+/// [`Fx`] with a fix caused by an accepted finding, a note and evidence on it, and a blind
+/// review of the same cause.
+fn with_a_fix() -> (Fx, Fix) {
+    let got = std::cell::RefCell::new(None);
+    let fx = Fx::with(|w, team, _| {
+        let (reviewer, rc) = w.worker(team, &model("claude", None));
+        let review = w.task(team, Kind::Review, None);
+        let _ = w.work().assign(&team.tl, &review, &reviewer.id).unwrap();
+        let _ = w.work().start_task(&rc, &review).unwrap();
+        let found = w.work().deliver(&rc, &review, &Delivery { findings: vec![NewFinding { level: Level::P1, text: "it breaks".into() }], reviewed_sha: Some(sha("abc123")), ..note("one problem") }).unwrap();
+        w.work().decide(&team.tl, &found[0], FindingState::Accepted, Some("right")).unwrap();
+        let caused = |kind, blind| w.work().add_task(&team.tl, &team.intent, &NewTask { cause: Some(found[0].clone()), blind, ..new_task(kind, "after the finding") }).unwrap();
+        let fix = caused(Kind::Implement, false);
+        let blind = caused(Kind::Review, true);
+        let (_, blind_caller) = w.blind_worker(team, &blind, &model("claude", None));
+        let other = w.team("elsewhere");
+        let elsewhere = w.task(&other, Kind::Research, None);
+        let missing = IntentId::new();
+        w.work().add_note(&team.tl, &fix, &format!("as <#task:{}> and {} do, not {}", review.as_str(), elsewhere.as_str(), missing.as_str())).unwrap();
+        w.work().add_evidence(&team.tl, &fix, "cargo test", "12 passed").unwrap();
+        *got.borrow_mut() = Some(Fix { finding: found[0].clone(), fix, blind, blind_caller, elsewhere, missing });
+    });
+    let fix = got.into_inner().unwrap();
+    (fx, fix)
+}
+
+/// `tasks/{id}` gives what the task's panel draws besides the row: when each note was added,
+/// the finding that caused it whole, and the names of the ids in its texts and of who wrote
+/// them, each by the reader's own rows.
+#[test]
+fn a_tasks_own_read_names_its_ids_and_gives_its_cause_whole() {
+    let (fx, n) = with_a_fix();
+    let (fx, s, user) = serve_fx(fx);
+    let path = format!("/api/tasks/{}", n.fix.as_str());
+    let mine = ok(get(s.port, &path, &user));
+    let task = &mine["task"];
+    assert_eq!((&task["cause"], &task["cause_finding"]["id"]), (&json!(n.finding.as_str()), &json!(n.finding.as_str())), "{mine}");
+    assert_eq!((&task["cause_finding"]["text"], &task["cause_finding"]["decided_note"]), (&json!("it breaks"), &json!("right")));
+    let note = &task["notes"][0];
+    assert!(note["at"].as_str().is_some_and(|at| at.starts_with("20") && at.ends_with('Z')), "{note}");
+    let names = &mine["names"];
+    assert_eq!(names[note["by"].as_str().unwrap()]["kind"], json!("agent"), "who added the note: {names}");
+    assert_eq!(names[n.elsewhere.as_str()]["kind"], json!("task"), "a task of another intent: {names}");
+    assert_eq!(names[n.missing.as_str()], json!({"kind": "not_here"}));
+
+    // A worker of the intent: the same ids; another intent's task is not here for it.
+    let worker = ok(get(s.port, &path, &fx.worker));
+    assert_eq!(keys(&worker["names"]), keys(names));
+    assert_eq!(worker["names"][n.elsewhere.as_str()], json!({"kind": "not_here"}));
+    assert_eq!(worker["task"]["cause_finding"], task["cause_finding"]);
+
+    // A task no finding caused carries none.
+    let plain = ok(get(s.port, &format!("/api/tasks/{}", fx.implement.as_str()), &user));
+    assert!(plain["task"].get("cause_finding").is_none(), "{plain}");
+}
+
+/// A blind reviewer's read of its own task names nothing and shows no other review's finding:
+/// the ids as written (R8).
+#[test]
+fn a_blind_reviewers_task_carries_no_names_and_no_cause() {
+    let (fx, n) = with_a_fix();
+    let b = fx.w.n.b;
+    let (parts, names) = b.read(|v| views::task_alone(b, v, fx.w.n.others, &n.blind_caller, &n.blind)).unwrap();
+    assert_eq!(parts.detail.task.cause, Some(n.finding.clone()));
+    assert!(parts.cause.is_none() && names.is_none(), "{names:?}");
 }
 
 /// A typed name resolves to what it names now in the project: an intent's number to its

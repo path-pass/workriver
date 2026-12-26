@@ -260,7 +260,13 @@ impl From<&Named> for Name {
 pub struct Names(BTreeMap<String, Name>);
 
 pub fn names(m: &Messages) -> Option<Names> {
-    m.names.as_ref().map(|names| Names(names.iter().map(|(id, n)| (id.clone(), Name::from(n))).collect()))
+    m.names.as_ref().map(Names::from)
+}
+
+impl From<&BTreeMap<String, Named>> for Names {
+    fn from(names: &BTreeMap<String, Named>) -> Names {
+        Names(names.iter().map(|(id, n)| (id.clone(), Name::from(n))).collect())
+    }
 }
 
 /// A list of messages with the names its texts use.
