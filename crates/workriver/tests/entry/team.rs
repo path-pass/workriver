@@ -189,7 +189,9 @@ fn blind_review() {
         assert!(!text.contains("private note"));
         text
     };
-    run(&mut agent(port,&fx.teamlead,&["task","note",t,"--text","private note"]),0);
+    run(&mut agent(port,&fx.teamlead,&["task","note",fx.implement.as_str(),"--text","private note"]),0);
+    run(&mut agent(port,&fx.teamlead,&["task","note",t,"--text","look at the empty case too"]),0);
+    assert!(call(&["task","show",t]).contains("look at the empty case too"));
     scope();
     call(&["task","start",t]);
     call(&["task","evidence",t,"--command","inspect","--result","saw code","--passed"]);

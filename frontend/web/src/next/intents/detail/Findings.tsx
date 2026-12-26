@@ -20,6 +20,7 @@ import { useLedTo } from '../../app/route'
 import { NotHere, Refs } from '../../chat/refs'
 import { useIntentText } from '../text'
 import { DECISIONS, DecisionsContext, refused, written, type Decision, type Made } from './decisions'
+import { Add } from './Add'
 import { DraftText } from './drafts'
 
 /** The user's decision on a finding: a note, and the buttons, the suggested one marked. */
@@ -57,7 +58,7 @@ function Decide({ f, at }: { f: Finding; at?: string }) {
  * Whether the read `f` has the user's decision `m`, which was made when it stood as `m.at`. One sent
  * again after a lost answer may stand there already: recorded once, its time is the first's.
  */
-const shows = (f: Finding, m: Made) => f.decidedBy === 'user' && (f.decidedAt !== m.at || (f.state === DECISIONS[m.decision] && written(f.note) === m.note))
+const shows = (f: Finding, m: Made) => m.decision !== 'drop' && f.decidedBy === 'user' && (f.decidedAt !== m.at || (f.state === DECISIONS[m.decision] && written(f.note) === m.note))
 
 /** The user's part of a finding's details: the form, or the decision on its way in its place. `now`: as it is read now, `f` as it is drawn. */
 function Yours({ f, now }: { f: Finding; now: Finding }) {
@@ -106,9 +107,9 @@ export function FindingNotes({ f, came = [], always = false }: { f: Finding; cam
     <ul className={cn('mt-1.5 flex flex-col gap-1 text-xs', f.notes.every(n => came.includes(n.id)) && held)} aria-label={t('finding.notes', { count: f.notes.length })}>
       {f.notes.map(n => (
         <li key={n.id} className={cn('flex items-start gap-1.5', came.includes(n.id) && held)} data-held={came.includes(n.id) || undefined}>
-          <Who name={n.by} />
+          {n.you ? <Icon name="you" className="mt-0.5 size-3.5" /> : <Who name={n.by} />}
           <div className="min-w-0">
-            <span className="text-ink-2">{t('finding.noted', { by: visible(n.by) })} · {when(Date.parse(n.at))}</span>
+            <span className="text-ink-2">{n.you ? t('finding.notedByYou') : t('finding.noted', { by: visible(n.by) })} · {when(Date.parse(n.at))}</span>
             <span className="block whitespace-pre-line wrap-anywhere" lang={contentLang(n.text)}><Refs text={n.text} /></span>
             <Files list={n.files ?? []} />
           </div>
@@ -143,6 +144,12 @@ function FindingRow({ unit, f, picked, lead, onSelect, onPick }: { unit: Unit; f
     setOpen(to)
   }
   if (mine?.step === 'recorded' && mine !== seen.mine && shows(f, mine)) setSeen({ f, mine })
+  // So is an addition they made here, once it is read.
+  const [own, setOwn] = useState<string>()
+  if (own !== undefined && f.notes?.some(n => n.id === own)) {
+    setOwn(undefined)
+    setSeen(s => ({ ...s, f: { ...s.f, notes: f.notes } }))
+  }
   const had = seen.f
   const came = (f.notes ?? []).filter(n => !had.notes?.some(x => x.id === n.id)).map(n => n.id)
   const changed = f.decidedAt !== had.decidedAt || f.state !== had.state
@@ -215,6 +222,7 @@ function FindingRow({ unit, f, picked, lead, onSelect, onPick }: { unit: Unit; f
         </div>
         <Decided f={drawn} />
         <Yours f={drawn} now={f} />
+        <div className="mt-2"><Add on="finding" id={f.id} onAdded={setOwn} /></div>
       </CollapsibleContent>
     </Collapsible>
   )

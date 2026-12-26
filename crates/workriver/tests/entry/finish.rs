@@ -27,7 +27,7 @@ fn review_to_finish() {
     let fix = made(&lead(&["task","add",i,"--kind","implement","--cause",accepted,"--title","repair","--text","change"]),"task ");
     assert_eq!(task_row(&s,&user,&fix)["causes"],serde_json::json!([accepted]));
     assert!(lead(&["task","show",&review]).contains(&format!(" leads to task {fix}")));
-    lead(&["task","drop",&fix]);
+    lead(&["task","drop",&fix,"--text","x"]);
 
     let q = fx.requests[0].as_str();
     let withdraw = ["merge","withdraw",q];
@@ -67,7 +67,7 @@ fn review_to_finish() {
     let finish = ["team","finish",i,"--text","handover"];
     refused(&finish);
     assert!(run(&mut agent(port,&fx.teamlead,&finish),1).contains("task"));
-    for t in [&fx.implement,&fx.blind_task,&fx.gate] { lead(&["task","drop",t.as_str()]); }
+    for t in [&fx.implement,&fx.blind_task,&fx.gate] { lead(&["task","drop",t.as_str(),"--text","x"]); }
     for a in [&fx.worker_id,&fx.agents[3]] {
         let id = a.as_str();
         let first = fx.w.n.row_of(a).generation;
@@ -87,7 +87,7 @@ fn pending_approval() {
     let (fx,s,_) = serve_fx(Fx::with(|w,_,worker| pending_denial(w, &worker.0.id)));
     let port = machine_port(&fx,&s);
     let call = |args: &[&str],exit| run(&mut agent(port,&fx.teamlead,args),exit);
-    for t in [&fx.implement,&fx.blind_task,&fx.gate] { call(&["task","drop",t.as_str()],0); }
+    for t in [&fx.implement,&fx.blind_task,&fx.gate] { call(&["task","drop",t.as_str(),"--text","x"],0); }
     let error = call(&["team","finish",fx.team.intent.as_str(),"--text","handoff"],1);
     assert!(error.contains("approval") && error.contains("pending"),"{error}");
     assert!(error.contains("awaits the user's answer"),"{error}");

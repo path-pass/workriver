@@ -713,7 +713,7 @@ fn w26_each_refusal_is_a_row_not_accepted_with_its_reason_and_nothing_else_chang
     assert_eq!(task_now(w, &todo).state, TaskState::Todo);
     refused(&todo, GateRefusal::NotWaiting);
     let dropped = waiting_gate(w, &c.t);
-    w.work().drop_task(&c.t.tl, &dropped).unwrap();
+    w.work().drop_task(&c.t.tl, &dropped, "not needed").unwrap();
     refused(&dropped, GateRefusal::NotWaiting);
     // Answered: the second answer of two; the first stays the gate's.
     let gate = waiting_gate(w, &c.t);

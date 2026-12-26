@@ -40,6 +40,8 @@ All require the state "page machine, serving". Agents here are managers.
 | W34 | `harness check` (the behaviour test) | harness.check · a machine and a harness | user | — | that harness is installed there; nothing carries it out yet |
 | W36 | the page's decision on a finding | finding.decide · the finding | user | — | not scheduled, done or dropped |
 | W37 | findings put off, on the page: done together, or dropped | finding.put_off · the findings, their intent | user | — | done together: deferred, of one intent under way; dropped: deferred or scheduled, with a reason |
+| W38 | a task dropped, on the page | task.drop · the task | user | — | intent under way; not done; with a reason |
+| W39 | an addition, on the page, to what a task asks or to a finding | task.note · the task | user | — | a task not done; a finding at any time |
 
 ## 4. Local entries of the user, on any machine
 

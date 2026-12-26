@@ -253,12 +253,14 @@ fn other_project_stays_private() {
     let review = made(&lead(&["task","add",&i,"--kind","review","--reviews",&task,"--blind","--title","Check","--text","read me"]),"task ");
     let who = made(&lead(&["task","assign",&review,"--new","reader","--harness","codex"]),&format!("task {review} assigned to agent "));
     let (_,reader) = remote.launch(&s,&user,&who,&dir);
-    lead(&["task","note",&review,"--text","private note"]);
+    // What is added to its own task is part of what it asks; to another's, not here.
+    lead(&["task","note",&review,"--text","read this too"]);
+    lead(&["task","note",&task,"--text","private note"]);
     let root:String = store(&fx).query_row("SELECT thread_root FROM task WHERE id=?1",[&review],|r|r.get(0)).unwrap();
     ok(post(s.port,"/api/chat/post",&user,&json!({"place":format!("intent:{i}"),"root":root,"text":"for the reviewer"})));
     for port in [s.port,pb] {
         let mine = ok(get(port,&format!("/api/tasks/{review}"),&reader)).to_string();
-        assert!(mine.contains("read me") && !mine.contains("private note") && !mine.contains("private work"));
+        assert!(mine.contains("read me") && mine.contains("read this too") && !mine.contains("private note") && !mine.contains("private work"));
         let thread = ok(get(port,&format!("/api/chat?place=intent:{i}&root={root}"),&reader)).to_string();
         assert!(thread.contains("for the reviewer") && !thread.contains("second only"));
         refused(port,&reader,&path);

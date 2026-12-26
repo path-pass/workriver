@@ -1,11 +1,11 @@
 // The calls of the page (page.md 14.1, 14.2; 21.2's A1 row), each one request (a list whole:
 // services.md 4.3). One POST per act of the user, naming the exact target.
-import { Broken, http, notRead, together, type Receipt } from './client'
+import { Broken, http, notRead, together, withFiles, type Receipt } from './client'
 import { withQuery } from './pages'
 import type {
   Agent, AgentNow, HarnessAnswer, HarnessRequest, Machine, SignIn, AgentOne, AnswerIn, ApprovalAnswered, ChatPage, CloseIn, DelegateIn, InputOne, Intent, IntentLine, IntentEditIn, IntentIn, IntentNoteIn, IntentNow, IntentOne,
   IntentRankIn, Items, LineDiff, Listed, Load, MachineIn, MachineNow, MachineProcesses, Machines, Message, MessageItems, MessageOne, MessagePage, ModelIn, Needs, OutputPage, OutputRow,
-  DropIn, PutOffs, TogetherIn, TogetherOut, Processes, ProjectEditIn, ProjectIn, ProjectList, ProjectMerge, ProjectNow, ProjectOne, RepositoryEditIn, RepositoryIn, RepositoryNow, RequestWhole, Resolution, Session, Sidebar, StopIn,
+  DropIn, FindingNow, TaskNow, PutOffs, TogetherIn, TogetherOut, Processes, ProjectEditIn, ProjectIn, ProjectList, ProjectMerge, ProjectNow, ProjectOne, RepositoryEditIn, RepositoryIn, RepositoryNow, RequestWhole, Resolution, Session, Sidebar, StopIn,
   Sweep, SweepIn, SweepNow, TaskOne, TaskRow, TodoEditIn, TodoIn, TodoNow, TodoRankIn, Todos, WaitingItem, WholeFile,
 } from './wire'
 
@@ -166,6 +166,9 @@ export const editRepository = (id: string, r: RepositoryEditIn): Promise<Reposit
 export const removeRepository = (id: string): Promise<RepositoryReceipt> => http().post(`/api/repositories/${enc(id)}/remove`)
 
 type IntentReceipt = Receipt<IntentNow>
+/** W39: the user adds to what a task asks, or to a finding, with files. */
+export const addToTask = (task: string, text: string, files: File[]): Promise<Receipt<TaskNow>> => http().postForm(`/api/tasks/${enc(task)}/notes`, withFiles('notes', { text }, files))
+export const addToFinding = (finding: string, text: string, files: File[]): Promise<Receipt<FindingNow>> => http().postForm(`/api/findings/${enc(finding)}/notes`, withFiles('notes', { text }, files))
 export const addIntent = (project: string, i: IntentIn): Promise<IntentReceipt> => http().post(`/api/projects/${enc(project)}/intents`, i)
 export const editIntent = (id: string, e: IntentEditIn): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/edit`, e)
 export const setLead = (id: string, m: ModelIn): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/lead`, m)

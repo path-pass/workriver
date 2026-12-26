@@ -546,7 +546,7 @@ the present page's panel: the same order, words and marks, on what the new recor
 
 - **Its place.** 55 % of the height under the line key until its upper edge is dragged (or
   moved by the arrow keys), then the height this browser remembers, for every task and
-  intent; never under 200 px, and the graph keeps 120 px. The graph is not made anew when the
+  intent; never under 236 px, and the graph keeps 120 px. The graph is not made anew when the
   panel comes or goes, and scrolls so that the picked node is whole in view in what is left
   of it. In one column (13) the panel is in the graph's place, with "← flow".
 - **Its look** is the present panel's: a rounded frame in from the column's edges, the head,
@@ -643,6 +643,9 @@ the present page's panel: the same order, words and marks, on what the new recor
   addition that comes while the panel is open, to the task or to a finding that caused it, waits
   behind "1 new addition", in a place that was there: nothing below it moves (10). With several causes it waits so
   at any width, and in an unfolded finding too, with a decision made meanwhile (task-panel.md 2.11). A delivery note that comes does move the checks under it.
+- **The user's acts on it** (W38, W39) are at its foot while it is not done: "Add to what it asks…" and "No longer needed…".
+  A task dropped says who, when and why between the head and the input; one dropped while its panel is open says it in the
+  foot, which stays, in one line of text: nothing moves.
 - **What it reads**: `GET /api/tasks/{id}`, again on a `work` or an `inputs` notice. Ids in its
   texts are drawn by that read's names; a blind reviewer's read has none, and no cause, so
   they stay as written (3.4). A task the reader may not read, or of another intent, says "not
@@ -1553,6 +1556,7 @@ through is read when it is seen, as any message to the user (7.1); "mark read" i
 | A task made (a thread's root) | "i14#12 implement: <title>", "assigned to worker-3" or "not assigned", and "see it", which opens its panel, where the facts are (5.1a) |
 | A task's delivery | "i14#12 delivered by worker-3 · see the result", which opens its panel; the thread it is pressed in, when it is the task's, stays as it is. One with checks says how many of them passed and failed, as the delivery counted them (data.md, `task.counted`), and so are its findings. A review's says the commit and its findings' count, by level, too |
 | A finding | "P2-1 · accepted · see the finding", which opens it in its review's panel; its text and the decision's note are there |
+| An addition to what a task asks; a task dropped | `i14#5 · something was added to what it asks`, `i14#5 · no longer needed`, each with "see it", which opens its panel, where the words are |
 | An addition to a finding | "An addition to P2-1 · see the finding", in the same way |
 | A line's handoff, the team's handoff | The handoff text, its beginning, "show all". It is to the manager, so folded; its text is in the flow too (5.1) |
 | A merge request, its result | One line with a link to the project's merges (section 6.1) |
@@ -1846,6 +1850,8 @@ all the same and refused in place.
 | W25 | Take back | On the user's own message while it is `waiting` (decision 111); nothing else can be taken back | — | "take-back asked", then "taken back" or "came too late" |
 | W26 | Answer a gate | Its panel | problem: a note; "Undo" for three seconds | **Section 9's words** (a receipt) |
 | W36 | Decide a finding, or change its decision | The review's panel, in the unfolded finding | to revise: a note; "Undo" for three seconds | In place: "Not sent yet", "Sending", "Recorded"; a refusal over the form, the note kept |
+| W38 | Drop a task: "No longer needed…" | Its panel's foot, while it is not done | why; "Undo" for three seconds | In place: "Not sent yet", "Sending", "Recorded"; a refusal over the reason kept |
+| W39 | Add to what a task asks, or to a finding, with files | The task's panel's foot, while it is not done; the unfolded finding, whatever was decided of it | — | In place: drawn with the others once read; a refusal, the text and files kept |
 | W37 | Have findings that were put off done together, or drop them | The project's to-dos, their last group (6.1) | to drop: a reason | In place: the rows; "Sent to …'s teamlead as one message", or that they were scheduled already and nothing was sent |
 | W27 | Answer an approval, a question, a denied card | Its card (not its row in needs you, 7.2) | — | **Section 9's words** |
 | W28 | Stop a turn | The agent's line (middle, agents) | — | **Section 9's words** (a delivery) |

@@ -60,8 +60,9 @@ export interface Finding {
 /** Something added later to what a task asks, or to a finding: by whom, when, what. */
 export interface Note {
   id: string;
-  /** The name its author is shown by. */
+  /** The name its author is shown by, and whether that is the user. */
   by: string;
+  you?: boolean;
   at: string;
   text: string;
   files?: Attachment[];
@@ -118,6 +119,8 @@ export interface Task {
   after: string[];
   /** Who made it and when; when it was started and first delivered. */
   times?: { by?: string; you: boolean; made: string; started?: string; delivered?: string };
+  /** Who said it is no longer needed, when, and why. */
+  dropped?: { by: string; you: boolean; at: string; why: string };
   /** Done without seeing other work (notes, evidence, other findings): an independent view. */
   blind?: boolean;
   /** Its agent: the harness and the model it said. */

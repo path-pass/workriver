@@ -35,7 +35,7 @@ pub(crate) mod store;
 
 pub use designs::{Earlier, History};
 pub use posts::{ChatPosts, RecordKind};
-pub use store::{Copied, Counted, Decider, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};
+pub use store::{Copied, Counted, Decider, Dropped, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::SystemTime;
@@ -197,6 +197,8 @@ pub trait Posts<B: Backend>: Send + Sync {
     fn finding_noted(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, finding: &FindingId, text: &str) -> Result<MessageId, Error>;
     /// What the user decided of a finding, in the review's thread (a blind one's: the intent's channel), to the teamlead.
     fn finding_decided(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, finding: &FindingId, text: &str) -> Result<MessageId, Error>;
+    /// What was added to a task, or that it was dropped (`kind`), in its thread, to `agent` or, with none, the teamlead.
+    fn task_told(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, kind: RecordKind, agent: Option<&AgentRef>, text: &str) -> Result<MessageId, Error>;
     /// That the finding which caused `task` was added to, in `task`'s thread, to `agent`.
     fn cause_noted(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, finding: &FindingId, task: &TaskId, agent: &AgentRef) -> Result<MessageId, Error>;
     /// A line's handoff, in the intent's channel, to the manager.
@@ -1016,6 +1018,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 result: None,
                 answer: None,
                 card: None,
+                dropped: None,
             };
             self.b.insert_task(O, unit, &task)?;
             let mut after = new.after.clone();
@@ -1051,7 +1054,10 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         let task = found("task", id, self.b.task(O, view, id)?)?;
         let intent = self.intent(view, &task.intent)?;
         let row = authorize(p, action, &target(view, &intent, &task)?)?;
-        require_on_machine(p, intent.target_machine()?, row)?;
+        // The user's rows (W38, W39) are of no machine.
+        if p.who() != Who::User {
+            require_on_machine(p, intent.target_machine()?, row)?;
+        }
         Ok((row, intent, task))
     }
 
@@ -1059,10 +1065,14 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         Ok(task_target(intent, task))
     }
 
-    /// T5 `task edit`: its title or text; the team working.
+    /// T5 `task edit`: its title or text, until it is started or, a gate, waits: from then it is
+    /// added to (T10); the team working.
     pub fn edit_task(&self, c: &Caller<'_, B>, id: &TaskId, edit: &TaskEdit) -> Result<(), Error> {
         self.task_unit(c, id, Action::TaskWrite, Self::plain, |unit, _, row, intent, mut task| {
             self.working(B::view(unit), row, &intent)?;
+            if task.state != TaskState::Todo {
+                return Err(Error::Invalid(format!("{row}: task {} is {:?}: what it asks is not rewritten any more; add to it with `workriver task note`", task.no, task.state).into()));
+            }
             if let Some(title) = &edit.title {
                 nonempty("the title", title)?;
                 task.title = title.clone();
@@ -1134,18 +1144,52 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         })
     }
 
-    /// T7 `task drop`: the teamlead; the team working; not delivered (a gate: not answered).
-    /// The teamlead may drop a gate at any time.
-    pub fn drop_task(&self, c: &Caller<'_, B>, id: &TaskId) -> Result<(), Error> {
-        self.task_unit(c, id, Action::TaskDrop, Self::plain, |unit, _, row, intent, mut task| {
+    /// T7 `task drop`: the teamlead; W38: the user; with why; the team working; not delivered (a
+    /// gate: not answered). The teamlead is told of the user's, and its agent of either, which is
+    /// not stopped. The findings it answers stay as they are.
+    pub fn drop_task(&self, c: &Caller<'_, B>, id: &TaskId, why: &str) -> Result<(), Error> {
+        let why = clean(why);
+        let why = why.trim();
+        self.task_unit(c, id, Action::TaskDrop, Self::plain, |unit, by, row, intent, task| {
+            let user = by.by() == By::Human;
+            // The same again, after an answer that did not arrive.
+            if user && task.dropped.as_ref().is_some_and(|d| d.by == By::Human && d.why == why) {
+                return Ok(());
+            }
+            delegated(row, &intent)?;
             self.working(B::view(unit), row, &intent)?;
             if matches!(task.state, TaskState::Delivered | TaskState::Answered | TaskState::Dropped) {
-                return Err(Error::Invalid(format!("{row}: task {} is {:?}", task.no, task.state).into()));
+                return Err(Error::Invalid(Why::new("work.task_over", format!("{row}: task {} is {:?}; only work not done yet is dropped", task.no, task.state))));
             }
-            task.state = TaskState::Dropped;
-            self.b.update_task(O, unit, &task)?;
-            Ok(())
+            if why.is_empty() {
+                return Err(Error::Invalid(Why::new("work.drop_without_reason", "dropping a task needs a reason: `workriver task drop TASK --text WHY`")));
+            }
+            self.b.drop_task(O, unit, id, &by.by(), why)?;
+            let said = if user { "The user dropped this task." } else { "The teamlead dropped this task." };
+            let to_agent = format!("{said} It is no longer needed: stop working on it and do not deliver it; keep what you committed.\n\n{why}");
+            let to_lead = format!("{said} It is no longer needed; its agent, if it has one, is told to stop. Plan again what comes after it, a gate above all: it does not come to wait after a dropped task.\n\n{why}");
+            self.tell_of_task(unit, &by, &intent, &task, RecordKind::TaskDropped, &to_lead, Some(&to_agent))
         })
+    }
+
+    /// Tells what became of a task's row in its thread: the teamlead when the user did it, its
+    /// agent when there is something `to_agent`; never the one who did it, never a closed one.
+    #[allow(clippy::too_many_arguments)]
+    fn tell_of_task(&self, unit: &mut B::Unit<'_>, by: &Acting, intent: &Intent, task: &Task, kind: RecordKind, to_lead: &str, to_agent: Option<&str>) -> Result<(), Error> {
+        let system = system()?;
+        let user = by.by() == By::Human;
+        let poster = if user { &system } else { by.poster()? };
+        let place = thread(intent, task);
+        let lead = self.others.teamlead(B::view(unit), &intent.project, &intent.id)?.agent.id;
+        if user {
+            self.posts.task_told(unit, poster, &place, &task.id, kind, None, to_lead)?;
+        }
+        let Some((agent, text)) = task.agent.as_ref().filter(|a| **a != lead && Some(*a) != by.agent.as_ref()).zip(to_agent) else { return Ok(()) };
+        let a = self.others.agent(B::view(unit), agent)?.ok_or_else(|| broken(format!("the agent {agent} of task {} is not here", task.id)))?;
+        if !a.closed() {
+            self.posts.task_told(unit, poster, &place, &task.id, kind, Some(&a.agent), text)?;
+        }
+        Ok(())
     }
 
     /// T8 `task start`: its agent (a teamlead: also an unassigned task, which becomes its
@@ -1230,8 +1274,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// [`Work::may_deliver`] for a note.
     pub fn may_add_note(&self, view: &B::View<'_>, c: &Caller<'_, B>, on: &NoteOn<'_>, text: &str) -> Result<(), Error> {
         let (id, _) = self.note_place(view, on)?;
-        let (row, _, task) = self.may_write_files(view, c, &id, Action::TaskAnnotate)?;
-        notable(row, &task, &clean(text))
+        let (row, intent, task) = self.may_write_files(view, c, &id, Action::TaskNote)?;
+        notable(row, &intent, &task, matches!(on, NoteOn::Task(_)), &clean(text))
     }
 
     fn may_write_files(&self, view: &B::View<'_>, c: &Caller<'_, B>, id: &TaskId, action: Action) -> Result<(&'static Row, Intent, Task), Error> {
@@ -1314,7 +1358,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         })
     }
 
-    /// T10 `note add`: as `evidence add`.
+    /// T10 `task note`: as `task evidence`; W39: the user.
     pub fn add_note(&self, c: &Caller<'_, B>, id: &TaskId, text: &str) -> Result<NoteId, Error>
     where
         B: FilesStore,
@@ -1323,24 +1367,33 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     }
 
     /// [`Work::add_note`] with files (T20), or on a finding, whatever was decided of it: T10 on
-    /// the task that found it. The finding stays as reported; who works from it is told.
+    /// the task that found it. The finding stays as reported; who works from it is told. W39: the
+    /// user, to a task not done, or to a finding.
     pub fn add_note_with(&self, c: &Caller<'_, B>, on: &NoteOn<'_>, text: &str, files: &[Posted]) -> Result<NoteId, Error>
     where
         B: FilesStore,
     {
         let text = &clean(text);
         let (id, finding) = self.b.read(|view| self.note_place(view, on))?;
-        self.task_unit(c, &id, Action::TaskAnnotate, Self::plain, |unit, by, row, intent, task| {
-            notable(row, &task, text)?;
+        self.task_unit(c, &id, Action::TaskNote, Self::plain, |unit, by, row, intent, task| {
+            notable(row, &intent, &task, finding.is_none(), text)?;
             if !files.is_empty() {
                 may_attach(&c.principal(B::view(unit))?, &intent, &task)?;
             }
-            let writer = by.agent.clone().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
             let note = NoteId::new();
-            self.b.insert_note(O, unit, &note, &task, finding, &writer, text)?;
+            self.b.insert_note(O, unit, &note, &task, finding, &by.by(), text)?;
             files::attach(self.b, unit, &Owner::Note(note.clone()), files)?;
-            if let Some(f) = finding {
-                self.tell_of_note(unit, &by, &writer, &intent, &task, f, text)?;
+            // An agent writes in a team at work; the user also in an intent that is over.
+            match finding {
+                Some(f) if by.agent.is_some() || intent.state == IntentState::Delegated => self.tell_of_note(unit, &by, &intent, &task, f, text)?,
+                Some(_) => {}
+                None => {
+                    let said = if by.agent.is_none() { "The user" } else { "The teamlead" };
+                    let to_agent = format!("{said} added to what your task {id} asks: it is part of the task now. Read it: `workriver task show {id} --full`.\n\n{text}");
+                    // One not started reads it there when it starts.
+                    let at_work = task.state == TaskState::Doing;
+                    self.tell_of_task(unit, &by, &intent, &task, RecordKind::TaskNoted, &format!("The user added to what this task asks.\n\n{text}"), at_work.then_some(to_agent.as_str()))?;
+                }
             }
             Ok(note)
         })
@@ -1366,15 +1419,19 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
     /// An addition is told to the teamlead, and to the agent of each open task the finding
     /// caused, but not to its writer. A blind task's agent is told nothing of its cause.
-    #[allow(clippy::too_many_arguments)]
-    fn tell_of_note(&self, unit: &mut B::Unit<'_>, by: &Acting, writer: &AgentId, intent: &Intent, review: &Task, finding: &FindingId, text: &str) -> Result<(), Error> {
+    fn tell_of_note(&self, unit: &mut B::Unit<'_>, by: &Acting, intent: &Intent, review: &Task, finding: &FindingId, text: &str) -> Result<(), Error> {
         let lead = self.others.teamlead(B::view(unit), &intent.project, &intent.id)?.agent.id;
-        if *writer != lead {
+        let writer = by.agent.as_ref();
+        if writer.is_none() {
+            // A blind review's thread is read by its reviewer.
+            let place = if review.blind { channel(intent) } else { thread(intent, review) };
+            self.posts.finding_noted(unit, &system()?, &place, finding, &format!("The user added this.\n\n{text}"))?;
+        } else if writer != Some(&lead) {
             self.posts.finding_noted(unit, by.poster()?, &thread(intent, review), finding, text)?;
         }
         let caused: Vec<TaskId> = self.b.caused_by(O, B::view(unit), std::slice::from_ref(finding))?.into_iter().map(|(_, task)| task).collect();
         for task in self.b.tasks_in(O, B::view(unit), &caused)? {
-            let Some(agent) = task.agent.as_ref().filter(|a| **a != *writer && **a != lead) else { continue };
+            let Some(agent) = task.agent.as_ref().filter(|a| Some(*a) != writer && **a != lead) else { continue };
             if task.blind || !matches!(task.state, TaskState::Todo | TaskState::Doing) {
                 continue;
             }
@@ -1912,9 +1969,16 @@ fn annotatable(row: &Row, task: &Task) -> Result<(), Error> {
     Ok(())
 }
 
-/// What T10 asks of the task and the note itself.
-fn notable(row: &Row, task: &Task, text: &str) -> Result<(), Error> {
+/// What T10 and W39 ask of the task and the note itself; `asked`: added to what the task asks, by
+/// the user only while it is not done.
+fn notable(row: &Row, intent: &Intent, task: &Task, asked: bool, text: &str) -> Result<(), Error> {
     annotatable(row, task)?;
+    if asked && row.id == "W39" {
+        delegated(row, intent)?;
+        if matches!(task.state, TaskState::Delivered | TaskState::Answered) {
+            return Err(Error::Invalid(Why::new("work.task_over", format!("{row}: task {} is {:?}; what it asked is not changed after that: ask the teamlead for more work", task.no, task.state))));
+        }
+    }
     if text.trim().is_empty() { Err(Error::Invalid(Why::new("empty", "a note needs its text").with("what", &"the note"))) } else { Ok(()) }
 }
 
@@ -2112,9 +2176,10 @@ fn findings_seen(p: &Principal<'_>, task: &Task) -> bool {
     task.agent.as_ref().is_some_and(|by| sight(p, Thing::Written { by, task: &task.id }) == Sight::Whole)
 }
 
-/// Whether a reader may read a note (R8: a blind worker, what it added to a finding itself).
+/// Whether a reader may read a note (R8: a blind worker, what was added to its own task, which is
+/// part of what it asks, and to a finding what it added itself).
 fn note_seen(p: &Principal<'_>, n: &Note) -> bool {
-    only_by(p).is_none_or(|me| n.finding.is_some() && n.by == me)
+    only_by(p).is_none_or(|me| n.finding.is_none() || n.by == By::Agent(me))
 }
 
 fn by_task<T>(rows: Vec<T>, task: impl Fn(&T) -> Option<&TaskId>) -> HashMap<TaskId, Vec<T>> {
@@ -2129,7 +2194,7 @@ fn by_task<T>(rows: Vec<T>, task: impl Fn(&T) -> Option<&TaskId>) -> HashMap<Tas
 
 /// The details of tasks: one read per kind of child for them all, of the children the
 /// reader may see alone: a blind worker's evidence is its own,
-/// its notes none, its findings those of a task whose findings it may read, and of what was
+/// its notes all, its findings those of a task whose findings it may read, and of what was
 /// added to them its own.
 fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, p: &Principal<'_>, tasks: Vec<Task>) -> Result<Vec<TaskDetail>, Error> {
     let ids: Vec<TaskId> = tasks.iter().map(|t| t.id.clone()).collect();

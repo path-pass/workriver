@@ -2858,9 +2858,54 @@ fn t2_to_t7_a_teamleads_lines_and_tasks_through_http() {
     refused_in_state(post(s.port, &format!("/api/tasks/{t1}/assign-new"), tl, &json!({"name": "reviewer-four", "harness": "claude"})), "not a blind task waiting for its worker");
     // T7 task drop.
     let path = format!("/api/tasks/{t1}/drop");
-    refused_but(&fx, &s, &user, &path, &json!({}), &lead, "T7");
-    assert_eq!(ok(post(s.port, &path, tl, &json!({})))["task"]["state"], json!("dropped"));
-    refused_in_state(post(s.port, &path, tl, &json!({})), "Dropped");
+    let why = json!({"reason": "superseded"});
+    // The other intent's teamlead too: T7 is of its own intent's tasks.
+    refused_but(&fx, &s, &user, &path, &why, &["the teamlead", "the user", "the other intent's teamlead"], "W38,T7");
+    assert_eq!(post(s.port, &path, &fx.other_teamlead, &why).status, 403);
+    // A command line of an earlier build sends no reason.
+    refused_in_state(post(s.port, &path, tl, &json!({})), "dropping a task needs a reason");
+    let a = ok(post(s.port, &path, tl, &why));
+    assert_eq!((a["task"]["state"].clone(), a["task"]["dropped"]["by"].clone(), a["task"]["dropped"]["why"].clone()), (json!("dropped"), json!(fx.team.lead.id.as_str()), json!("superseded")), "{a}");
+    refused_in_state(post(s.port, &path, tl, &why), "Dropped");
+}
+
+/// W38, W39: the user drops a task and adds to one and to a finding, by the session alone; the
+/// reason, the files and whose they are come back with the task.
+#[test]
+fn the_user_drops_a_task_and_adds_to_what_is_asked() {
+    let (fx, s, user) = served();
+    let (tl, i) = (&fx.teamlead, fx.team.intent.as_str());
+    let t = ok(post(s.port, &format!("/api/intents/{i}/tasks"), tl, &json!({"kind": "implement", "title": "t", "text": "x"})))["task"]["id"].as_str().unwrap().to_string();
+    let t = TaskId::parse(&t).unwrap();
+    let (drop, notes) = (format!("/api/tasks/{t}/drop"), format!("/api/tasks/{t}/notes"));
+    // Who acts is the session's: a request that names someone is no request.
+    for (path, body) in [(&drop, json!({"reason": "x", "by": "user"})), (&notes, json!({"text": "x", "by": "user"}))] {
+        for who in [tl, &user] {
+            assert_eq!(post(s.port, path, who, &body).code(), "http.bad_body");
+        }
+    }
+    let sent = write_with_files(s.port, &user, &t, "notes", &json!({"text": "as in the picture"}), &[("a.png", b"png")]);
+    let note = &ok(sent)["task"]["notes"][0];
+    assert_eq!((note["by"].clone(), note["text"].clone()), (json!("user"), json!("as in the picture")), "{note}");
+    let read = ok(get(s.port, &format!("/api/tasks/{t}"), tl))["task"]["notes"][0].clone();
+    assert_eq!(read["files"][0]["name"], json!("a.png"), "the teamlead sees its file: {read}");
+    let a = ok(post(s.port, &drop, &user, &json!({"reason": "done elsewhere"})));
+    assert_eq!((a["task"]["dropped"]["by"].clone(), a["task"]["dropped"]["why"].clone(), a["task"]["dropped"]["at"].is_string()), (json!("user"), json!("done elsewhere"), true), "{a}");
+    // Refused, no file of it is stored.
+    let had = files_on_disk(&fx);
+    let late = write_with_files(s.port, &user, &t, "notes", &json!({"text": "late"}), &[("b.png", b"other")]);
+    assert_eq!((late.status, files_on_disk(&fx)), (422, had), "{}", late.body);
+    // On a finding, by the user as by its reviewer.
+    let b = fx.blind_task.as_str();
+    ok(post(s.port, &format!("/api/tasks/{b}/start"), &fx.blind, &json!({})));
+    let a = ok(post(s.port, &format!("/api/tasks/{b}/deliver"), &fx.blind, &json!({"note": "seen", "findings": [{"level": "p1", "text": "x", "impact": "y", "places": ["a.rs"]}], "reviewed_sha": sha("a1")})));
+    let path = format!("/api/findings/{}/notes", a["findings_made"][0].as_str().unwrap());
+    for who in [&fx.manager, &fx.worker, &fx.other_worker, &fx.other_teamlead] {
+        assert_eq!(post(s.port, &path, who, &json!({"text": "n"})).status, 403);
+    }
+    let _ = ok(post(s.port, &path, &user, &json!({"text": "on tablets too"})));
+    let shown = |who: &str| ok(get(s.port, &format!("/api/tasks/{b}"), who))["task"]["findings"][0]["notes"].clone();
+    assert_eq!((shown(&user)[0]["by"].clone(), shown(&fx.blind)), (json!("user"), Value::Null), "not to the blind reviewer");
 }
 
 #[test]
@@ -2886,11 +2931,14 @@ fn t8_to_t11_a_tasks_work_through_http() {
     let a = ok(post(s.port, &path, wk, &e));
     assert_eq!((a["task"]["evidence"][0]["result"].clone(), a["task"]["evidence"][0]["by"].clone(), a["evidence_made"].clone()), (json!("12 passed"), json!(fx.worker_id.as_str()), a["task"]["evidence"][0]["id"].clone()), "{a}");
     let path = format!("/api/tasks/{t}/notes");
-    refused_but(&fx, &s, &user, &path, &json!({"text": "n"}), &["the worker", "the teamlead"], "T10");
+    for (who, row) in [(&fx.manager, "W39,T10"), (&fx.blind, "T10"), (&fx.other_worker, "T10"), (&fx.other_teamlead, "T10")] {
+        let r = post(s.port, &path, who, &json!({"text": "n"}));
+        assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!(row)), "{}", r.body);
+    }
     let a = ok(post(s.port, &path, tl, &json!({"text": "from the lead"})));
     assert_eq!(a["task"]["notes"][0]["text"], json!("from the lead"), "{a}");
     let dropped = task("dropped");
-    ok(post(s.port, &format!("/api/tasks/{dropped}/drop"), tl, &json!({})));
+    ok(post(s.port, &format!("/api/tasks/{dropped}/drop"), tl, &json!({"reason": "x"})));
     refused_in_state(post(s.port, &format!("/api/tasks/{dropped}/notes"), tl, &json!({"text": "n"})), "is dropped");
     // T9 task deliver: the worker its task; the teamlead only one whose agent it is.
     let path = format!("/api/tasks/{t}/deliver");
@@ -5426,7 +5474,8 @@ fn files_of_a_note_are_read_by_whoever_reads_the_note() {
     let send_to = |path: String, token: &str, text: &str, files: &[(&str, &[u8])]| send(s.port, &path, token, &format!("multipart/form-data; boundary={BOUNDARY}"), &multipart_of("notes", Some(&json!({"text": text})), files));
     let on_task = |t: &TaskId| format!("/api/tasks/{t}/notes");
     let one: &[(&str, &[u8])] = &[("a.png", b"theirs")];
-    for token in [&fx.other_worker, &fx.other_teamlead, &fx.blind, &user] {
+    // The user may (W39).
+    for token in [&fx.other_worker, &fx.other_teamlead, &fx.blind] {
         assert_eq!(send_to(on_task(&task), token, "n", one).status, 403);
     }
     assert_eq!(send_to(on_task(&task), &fx.worker, " ", one).status, 422);
@@ -5434,7 +5483,7 @@ fn files_of_a_note_are_read_by_whoever_reads_the_note() {
     let found = json!({"note": "read", "reviewed_sha": sha("a1"), "findings": [{"level": "p2", "text": "it breaks", "impact": "i", "places": ["a"]}]});
     let f = ok(post(s.port, &format!("/api/tasks/{}/deliver", fx.blind_task), &fx.blind, &found))["findings_made"][0].as_str().unwrap().to_string();
     let on_finding = || format!("/api/findings/{f}/notes");
-    for token in [&fx.worker, &fx.other_worker, &fx.other_teamlead, &user] {
+    for token in [&fx.worker, &fx.other_worker, &fx.other_teamlead] {
         assert_eq!(send_to(on_finding(), token, "n", one).status, 403);
     }
     for text in [" ", "\u{200b}"] {
@@ -5565,7 +5614,7 @@ fn files_for_a_dropped_task_or_a_stopped_team_are_not_stored() {
     state("UPDATE team SET state = 'stopped' WHERE intent_id = ?1", fx.team.intent.as_str());
     refused("deliver", &note, "not working");
     state("UPDATE team SET state = 'working' WHERE intent_id = ?1", fx.team.intent.as_str());
-    let _ = ok(post(s.port, &format!("/api/tasks/{task}/drop"), &fx.teamlead, &json!({})));
+    let _ = ok(post(s.port, &format!("/api/tasks/{task}/drop"), &fx.teamlead, &json!({"reason": "x"})));
     assert!(ok(get(s.port, &format!("/api/tasks/{task}"), &user))["task"]["agent"].is_string());
     refused("deliver", &note, "not doing");
     refused("evidence", &check, "is dropped");

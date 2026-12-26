@@ -14,7 +14,8 @@ import { HOLD_MS } from './answers'
 import { DecisionsContext, useDecisions } from './decisions'
 import { Findings } from './Findings'
 
-const sent = vi.hoisted(() => ({ calls: [] as unknown[], fails: undefined as unknown }))
+const sent = vi.hoisted(() => ({ calls: [] as unknown[], fails: undefined as unknown, added: [] as unknown[] }))
+vi.mock('../../api/calls', () => ({ addToFinding: async (...a: unknown[]) => { sent.added.push(a); return { note_made: 'n9' } } }))
 vi.mock('../../api/conversation', () => ({ decideFinding: async (...a: unknown[]) => { sent.calls.push(a); if (sent.fails !== undefined) throw sent.fails } }))
 
 declare global { var IS_REACT_ACT_ENVIRONMENT: boolean }
@@ -71,6 +72,25 @@ describe('what it says besides the problem', () => {
     const said = ['Suggests accept: One line fixes it', 'If left alone: Anyone gets in', 'Where: auth.rs:41, session.rs', 'rev added', 'An expired one too', 'lead-14 added', 'And a revoked one', 'Note: Use a set'].map(x => row().textContent!.lastIndexOf(x))
     expect(said).toEqual([...said].sort((a, b) => a - b))
     expect(Math.min(...said)).toBeGreaterThan(0)
+  })
+
+  it("the user adds to one, whatever was decided: sent as written, drawn at once when it is read; another's waits", async () => {
+    const f = finding({ state: 'rejected' })
+    show(review(f))
+    click(button('Details of P2-1'))
+    click(button('Add to this finding…'))
+    const e = row().querySelector('form textarea')!
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(e, 'With an empty list too')
+      e.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => button('Add').click())
+    expect(sent.added).toEqual([['f1', 'With an empty list too', []]])
+    const other = { id: 'n1', by: 'rev', at, text: 'theirs' }
+    show(review({ ...f, notes: [other] }))
+    expect(row().querySelector('li')).toBeNull()
+    show(review({ ...f, notes: [other, { id: 'n9', by: 'user', you: true, at, text: 'With an empty list too' }] }))
+    expect([...row().querySelectorAll('li')].map(l => l.textContent)).toEqual([expect.stringMatching(/^R.*rev added/), expect.stringMatching(/^You added · .*With an empty list too$/)])
   })
 
   it('counts its additions in the row, and none is no count', () => {

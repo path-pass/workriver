@@ -286,6 +286,12 @@ export type Disk = { path: string, free: number, total: number, };
 
 export type DropIn = { findings: Array<string>, reason: string, };
 
+export type Dropped = { 
+/**
+ * `user` or an agent's id.
+ */
+by: string, at: string, why: string, };
+
 /**
  * A design or research delivered before a task (task-panel.md 2.15).
  */
@@ -795,7 +801,11 @@ export type Names = { [key in string]: Name };
  */
 export type Needs = { project_titles: { [key in string]: string }, gates: Array<GateNeed>, approvals: Array<ApprovalNeed>, stopped: Array<StoppedNeed>, leads: Array<LeadNeed>, findings: Array<FindingsNeed>, messages: MessagePage, sign_in: Array<MachineSignIn>, cut_off: Array<MachineCutOff>, };
 
-export type Note = { id: NoteId, intent: string, task: TaskId | null, by: string, text: string, 
+export type Note = { id: NoteId, intent: string, task: TaskId | null, 
+/**
+ * `user` or an agent's id.
+ */
+by: string, text: string, 
 /**
  * When it was added.
  */
@@ -990,7 +1000,7 @@ export type Record = { kind: RecordKind, id: string, task?: TaskDetail, finding?
  * task, so the page draws the card without reading who sent it to whom; each carries the
  * task (R7).
  */
-export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "finding_noted" | "finding_decided" | "line" | "team" | "intent" | "todo" | "merge_request" | "merge_result" | "agent" | "approval" | "delivery_failed";
+export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "task_noted" | "task_dropped" | "finding_noted" | "finding_decided" | "line" | "team" | "intent" | "todo" | "merge_request" | "merge_result" | "agent" | "approval" | "delivery_failed";
 
 /**
  * Every refusal's body: `{ refused }`.
@@ -1197,7 +1207,11 @@ export type TaskDetail = { text: string, thread_root: string,
 /**
  * Who made it, `user` or an agent's id; absent for a blind worker.
  */
-made_by?: string, made_at: string, started_at?: string, 
+made_by?: string, made_at: string, 
+/**
+ * Who dropped it, when, and why.
+ */
+dropped?: Dropped, started_at?: string, 
 /**
  * When it was first delivered.
  */
@@ -1249,6 +1263,12 @@ after: Array<TaskId>,
  * In an intent's list: an implement task delivered with no check run.
  */
 untested?: boolean, };
+
+export type TaskDropIn = { 
+/**
+ * Needed; a command line of an earlier build sends none, and is told so.
+ */
+reason: string, };
 
 export type TaskEditIn = { title?: string | null, text?: string | null, };
 

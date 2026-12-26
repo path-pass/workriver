@@ -25,7 +25,7 @@ use crate::agents;
 use crate::files::{self, Owner, Posted};
 use crate::inputs::{self, Post};
 use crate::ids::{FindingId, IntentId};
-use crate::work::{self, FindingState};
+use crate::work::{self, FindingState, Kind, NewTask, TaskState};
 
 /// The largest file, in bytes.
 const MOST: f64 = 50.0 * 1024.0;
@@ -112,6 +112,40 @@ impl Gen {
                 let (name, bytes) = file(&mut r, Shown::Picture, k);
                 let sent = [Posted { name, stored: files::store(&dir, &bytes).map_err(|e| anyhow!("a file into {}: {e}", dir.display()))? }];
                 m("an addition", mx.work().add_note_with(&tl, &on, &words::sentence(&mut r, 14), &sent))?;
+            }
+            Ok(())
+        })
+    }
+
+    /// What was given up and what the user added, on its own stream, after the additions: in the
+    /// last live intent with a finding and a task at work, two tasks made, one dropped by the
+    /// teamlead and one by the user, and a line of the user's on that task and on that finding.
+    pub(super) fn drops(&mut self) -> anyhow::Result<()> {
+        seeded::kind("drops", || {
+            let mut at = UNIX_EPOCH + Duration::from_secs(BEGIN) + Duration::from_secs_f64(self.p.days as f64 * 86_400.0 * 0.998);
+            let mut tick = || {
+                at += Duration::from_secs(60);
+                seeded::set(at);
+            };
+            tick();
+            for l in self.live_intents()?.into_iter().rev() {
+                let mx = &self.machines[l.x];
+                let tl = mx.caller(&agents::reference(&l.lead))?;
+                let tasks = mx.b.read(|v| m("tasks", work::tasks(mx.b, v, &tl, &l.intent.id)))?;
+                let findings = mx.b.read(|v| m("findings", work::findings_in(mx.b, v, std::slice::from_ref(&l.intent.id), &[FindingState::Accepted, FindingState::Rejected])))?;
+                let (Some(t), Some(f)) = (tasks.iter().find(|t| t.task.state == TaskState::Doing), findings.first()) else { continue };
+                let new = |title: &str, text: &str| NewTask { kind: Kind::Implement, subkind: None, title: title.into(), text: text.into(), line: None, blind: false, after: Vec::new(), reviews: None, revises: None, causes: Vec::new() };
+                let one = m("task add", mx.work().add_task(&tl, &l.intent.id, &new("Cache the parsed settings", "Read the settings once and keep them.")))?;
+                let two = m("task add", mx.work().add_task(&tl, &l.intent.id, &new("Export the list as CSV", "A button that saves the list as CSV.")))?;
+                tick();
+                m("a drop", mx.work().drop_task(&tl, &one, "Measured: reading them takes under a millisecond."))?;
+                tick();
+                m("the user's drop", mx.work().drop_task(&self.user, &two, "Nobody asked for the export any more."))?;
+                tick();
+                m("the user's addition", mx.work().add_note(&self.user, &t.task.id, "Keep the old name working for one release."))?;
+                tick();
+                m("the user's addition", mx.work().add_note_with(&self.user, &work::NoteOn::Finding(&f.id), "It happened to me with an empty list too.", &[]))?;
+                return Ok(());
             }
             Ok(())
         })

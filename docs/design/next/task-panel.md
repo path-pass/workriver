@@ -412,6 +412,13 @@ field for the reason and two buttons.
   the same when it is at work on it; it is not stopped.
 - What waited on the task is as with the teamlead's drop: a gate waits and says so (X17).
 
+**As built (step 10)**: a panel that is open when its task is dropped says who, when and why in its foot, in one line of text, so
+that nothing in it moves; opened after that, between the head and the Input. A finding the task answers stays `scheduled`, as on `main`. The
+same drop of the user's again, after an answer that was lost, writes nothing more. The user's addition to a task (2.9) is told to the
+teamlead as well as to its agent at work. A blind worker reads the additions to its own task, which are part of what it
+asks. **The user adds no task from the page**: the present page has no such control (`main` has the command alone), so none was built. The panel's least height is 36 px more, the foot's. The commits of a
+task (2.14) and the line (2.16) are later steps'.
+
 ### 2.11 The decision on a finding
 
 **Four decisions, as now**: `accept`; **`revise`**, to be fixed the way the note says, which it

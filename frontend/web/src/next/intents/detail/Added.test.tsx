@@ -50,6 +50,11 @@ describe('requirements added to a task', () => {
     expect(items[0]).not.toContain('You added')
   })
 
+  it("the user's own says so", () => {
+    const { items } = shown(task([{ id: 'n1', by: 'user', you: true, at: '2026-11-20T10:00:00Z', text: 'x' }]))
+    expect(items[0]).toContain('You added to what it asks')
+  })
+
   it('nothing for a task with none', () => {
     expect(shown(task()).items).toEqual([])
     expect(shown(task([])).label).toBeUndefined()

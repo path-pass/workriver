@@ -34,7 +34,8 @@
 //! the fourth, after the receipts; the attachments (`attachments.rs`) the fifth, after the
 //! inputs; the checks that failed (`failed_checks` in `inputs.rs`) the sixth, after those; the
 //! files of records (`record_files` in `attachments.rs`) the seventh; what is added to findings
-//! (`additions` there) the eighth. What the user picked of the findings put off (`pick` there)
+//! (`additions` there) the eighth; the tasks dropped and what the user added (`drops` there) the
+//! ninth. What the user picked of the findings put off (`pick` there)
 //! runs among the first kinds' tasks, on a stream of its own: a task that answers one must come
 //! after its review and the pick.
 
@@ -386,6 +387,7 @@ fn generate(data: &Path, settings: crate::settings::Settings, p: Profile, seed: 
     g.failed_checks()?;
     g.record_files()?;
     g.additions()?;
+    g.drops()?;
     crate::store::seed::met(g.page().b, &g.p)?;
     let counted = crate::store::seed::count(g.page().b)?;
     Ok((g.p, g.launches, g.output_rows, counted, g.spent))

@@ -9,6 +9,7 @@ import '@/i18n'
 import '@/i18n/next'
 import type { Task, Unit } from './types'
 import { AnswersContext, useAnswers } from './answers'
+import { DecisionsContext, useDecisions } from './decisions'
 import { GateDraftsContext } from './drafts'
 import { Detail } from './TaskDetail'
 
@@ -29,8 +30,8 @@ beforeEach(() => { host = document.createElement('div'); document.body.append(ho
 afterEach(() => { act(() => root.unmount()); host.remove() })
 
 function Page({ u }: { u: Unit }) {
-  const answers = useAnswers()
-  return <AnswersContext.Provider value={answers}><GateDraftsContext.Provider value={answers.drafts}><Detail unit={u} n={u.tasks[0]} onPick={() => {}} /></GateDraftsContext.Provider></AnswersContext.Provider>
+  const answers = useAnswers(), decisions = useDecisions()
+  return <AnswersContext.Provider value={answers}><GateDraftsContext.Provider value={answers.drafts}><DecisionsContext.Provider value={decisions}><Detail unit={u} n={u.tasks[0]} onPick={() => {}} /></DecisionsContext.Provider></GateDraftsContext.Provider></AnswersContext.Provider>
 }
 const show = (u: Unit) => act(() => root.render(<LiveContext.Provider value={live}><TooltipProvider><Page u={u} /></TooltipProvider></LiveContext.Provider>))
 

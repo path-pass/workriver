@@ -491,12 +491,12 @@ fn a_task_says_who_made_it_and_when_it_was_started_and_delivered() {
     w.work().deliver(&t.tl, &task, &note("done")).unwrap();
     let after = at();
     assert!(after.2 == started && after.3 >= started, "{after:?}");
-    // A later write of the row changes none of them.
-    w.work().edit_task(&t.tl, &task, &TaskEdit { title: Some("another".into()), ..TaskEdit::default() }).unwrap();
+    // Delivered, what it asks is not rewritten: none of them changes.
+    invalid(w.work().edit_task(&t.tl, &task, &TaskEdit { title: Some("another".into()), ..TaskEdit::default() }), "workriver task note");
     assert_eq!(at(), after);
     // One dropped before it was started has neither.
     let dropped = w.task(&t, Kind::Implement, None);
-    w.work().drop_task(&t.tl, &dropped).unwrap();
+    w.work().drop_task(&t.tl, &dropped, "not needed").unwrap();
     let d = task_of(&w, &w.user, &dropped).unwrap().task;
     assert_eq!((d.times.started, d.times.delivered), (None, None));
 }
@@ -687,11 +687,12 @@ fn t10_evidence_and_notes_on_a_task_not_dropped() {
     assert_eq!(d.evidence.iter().map(|e| (e.command.as_str(), &e.by)).collect::<Vec<_>>(), vec![("cargo test", &worker.id), ("cargo clippy", &t.lead.id), ("cargo doc", &worker.id)]);
     assert_eq!(d.evidence.iter().map(|e| e.outcome).collect::<Vec<_>>(), vec![Some(work::Outcome::Failed), Some(work::Outcome::Passed), None]);
     assert_eq!(d.notes.len(), 1);
-    not_allowed(w.work().add_note(&w.user, &task, "x"));
     not_allowed(w.work().add_note(&w.mc, &task, "x"));
-    w.work().drop_task(&t.tl, &task).unwrap();
+    // The user adds to what is asked, but records no check of an agent's.
+    not_allowed(w.work().add_evidence(&w.user, &task, "cargo test", "ok", None));
+    w.work().drop_task(&t.tl, &task, "not needed").unwrap();
     invalid(w.work().add_note(&wc, &task, "late"), "dropped");
-    invalid(w.work().drop_task(&t.tl, &task), "Dropped");
+    invalid(w.work().drop_task(&t.tl, &task, "not needed"), "Dropped");
 }
 
 /// T10 on a finding, whatever was decided of it: its reviewer and the teamlead add to it, each
@@ -716,7 +717,7 @@ fn t10_a_finding_is_added_to_after_it_is_decided() {
     let _ = w.work().assign(&t.tl, &fix, &fixer.id).unwrap();
 
     let add = |c, text: &str| w.work().add_note_with(c, &NoteOn::Finding(&f[0]), text, &[]);
-    for c in [&fc, &w.user, &w.mc] {
+    for c in [&fc, &w.mc] {
         not_allowed(add(c, "I would rather not"));
     }
     invalid(add(&rc, " "), "a note needs its text");
@@ -729,7 +730,7 @@ fn t10_a_finding_is_added_to_after_it_is_decided() {
     let d = task_of(&w, &w.user, &review).unwrap();
     assert_eq!((d.findings[0].text.as_str(), d.findings[0].state), ("bypass", FindingState::Accepted));
     let said = |f: &FindingId| d.additions.iter().filter(|n| n.finding.as_ref() == Some(f)).map(|n| (n.by.clone(), n.text.as_str())).collect::<Vec<_>>();
-    assert_eq!(said(&f[0]), [(reviewer.id.clone(), "test an expired token"), (t.lead.id.clone(), "and a revoked one")], "oldest first");
+    assert_eq!(said(&f[0]), [(By::Agent(reviewer.id.clone()), "test an expired token"), (By::Agent(t.lead.id.clone()), "and a revoked one")], "oldest first");
     assert_eq!(said(&f[1]), []);
     assert_eq!(d.notes.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(), ["of the task"], "not among the task's own");
     // The teamlead has the reviewer's words; who works on what it caused is told to read it.
@@ -743,7 +744,141 @@ fn t10_a_finding_is_added_to_after_it_is_decided() {
     assert!(told.iter().all(|m| m.record.as_deref() == Some(f[0].as_str())));
 }
 
-/// R8: a blind reviewer adds to its own finding, and reads back what it added itself alone.
+/// T7, W38: who dropped a task, when and why, on its row; the reason needed; the user's own beside
+/// the teamlead's, nobody else's; what it does not touch.
+#[test]
+fn a_dropped_task_says_who_when_and_why() {
+    let w = World::new();
+    let t = w.team("one");
+    let (worker, wc) = w.worker(&t, &model("codex", None));
+    let task = w.task(&t, Kind::Implement, None);
+    let _ = w.work().assign(&t.tl, &task, &worker.id).unwrap();
+    w.work().start_task(&wc, &task).unwrap();
+    let after = w.work().add_task(&t.tl, &t.intent, &NewTask { after: vec![task.clone()], ..new_task(Kind::Implement, "after") }).unwrap();
+    let dropped = |id: &TaskId| task_of(&w, &w.user, id).unwrap().task.dropped;
+    for c in [&wc, &w.mc] {
+        not_allowed(w.work().drop_task(c, &task, "mine"));
+    }
+    for c in [&t.tl, &w.user] {
+        invalid(w.work().drop_task(c, &task, " \u{200b}\n"), "dropping a task needs a reason");
+    }
+    assert_eq!((dropped(&task), w.n.posted("task_dropped").len()), (None, 0), "a refused one writes and tells nothing");
+
+    w.work().drop_task(&w.user, &task, "superseded by the other one").unwrap();
+    let d = dropped(&task).unwrap();
+    assert_eq!((d.by, d.why.as_str(), d.at.is_empty()), (By::Human, "superseded by the other one", false));
+    // Its agent and the teamlead, once each, in its thread, with the user's words.
+    let told = w.n.posted("task_dropped");
+    let root = task_of(&w, &w.user, &task).unwrap().task.thread_root;
+    assert_eq!(told.iter().map(|m| (m.author.as_str(), m.recipient.clone().unwrap(), m.root.clone().unwrap())).collect::<Vec<_>>(),
+        [("system", "teamlead".to_string(), root.clone()), ("system", worker.id.to_string(), root)]);
+    assert!(told.iter().all(|m| m.text.starts_with("The user dropped this task.") && m.text.ends_with("\n\nsuperseded by the other one") && m.record.as_deref() == Some(task.as_str())), "{told:?}");
+    assert!(told[1].text.contains("stop working on it and do not deliver it"), "{}", told[1].text);
+    // Sent again after an answer that did not arrive: done already, told once. Another reason, or another's: refused.
+    w.work().drop_task(&w.user, &task, " superseded by the other one\n").unwrap();
+    invalid(w.work().drop_task(&w.user, &task, "no, another"), "is Dropped");
+    invalid(w.work().drop_task(&t.tl, &task, "superseded by the other one"), "is Dropped");
+    assert_eq!((w.n.posted("task_dropped").len(), dropped(&task).unwrap()), (2, Dropped { by: By::Human, at: d.at, why: d.why }));
+    invalid(w.work().deliver(&wc, &task, &note("late")).map(|_| ()), "Dropped");
+    assert_eq!(task_of(&w, &w.user, &after).unwrap().task.state, TaskState::Todo, "what comes after it stays");
+
+    // The teamlead's own: its agent hears it from the teamlead, the teamlead nothing.
+    let _ = w.work().assign(&t.tl, &after, &worker.id).unwrap();
+    w.work().drop_task(&t.tl, &after, "the first is enough").unwrap();
+    let told = w.n.posted("task_dropped");
+    assert_eq!((told.len(), told[2].author.clone(), told[2].recipient.clone()), (3, t.lead.id.to_string(), Some(worker.id.to_string())));
+    assert_eq!(dropped(&after).unwrap().by, By::Agent(t.lead.id.clone()));
+    // The teamlead's own task, dropped by it: nobody is told.
+    let own = w.task(&t, Kind::Implement, None);
+    w.work().start_task(&t.tl, &own).unwrap();
+    w.work().drop_task(&t.tl, &own, "x").unwrap();
+    // A gate that waits, by the user; a delivered task, by nobody.
+    let gate = w.task(&t, Kind::Gate, None);
+    w.pass();
+    w.work().drop_task(&w.user, &gate, "tried it already").unwrap();
+    assert_eq!(w.n.posted("task_dropped").len(), 4, "a gate has no agent: the teamlead alone");
+    let done = w.task(&t, Kind::Implement, None);
+    let _ = w.work().assign(&t.tl, &done, &worker.id).unwrap();
+    w.work().start_task(&wc, &done).unwrap();
+    w.work().deliver(&wc, &done, &note("done")).unwrap();
+    invalid(w.work().drop_task(&w.user, &done, "late"), "is Delivered; only work not done yet is dropped");
+    // An intent that is over takes no act of the user's on its tasks.
+    let open = w.task(&t, Kind::Implement, None);
+    let _ = w.work().abandon(&w.user, &t.intent, None).unwrap();
+    invalid(w.work().drop_task(&w.user, &open, "over"), "not delegated");
+    invalid(w.work().add_note(&w.user, &open, "over"), "not delegated");
+}
+
+/// W39: the user adds to what a task asks while it is not done, and to a finding whatever became of
+/// it; who works on it and the teamlead are told, with files as any note's.
+#[test]
+fn the_user_adds_to_a_task_and_to_a_finding() {
+    let w = World::new();
+    let t = w.team("one");
+    let (worker, wc) = w.worker(&t, &model("codex", None));
+    let task = w.task(&t, Kind::Implement, None);
+    let _ = w.work().assign(&t.tl, &task, &worker.id).unwrap();
+    let told = |kind: &str| w.n.posted(kind).into_iter().map(|m| (m.author, m.recipient.unwrap(), m.text)).collect::<Vec<_>>();
+    // Not started: its agent reads it at `task show`, the teamlead hears of it.
+    w.work().add_note(&w.user, &task, "in both languages").unwrap();
+    assert_eq!(told("task_noted").iter().map(|m| m.1.as_str()).collect::<Vec<_>>(), ["teamlead"]);
+    w.work().start_task(&wc, &task).unwrap();
+    w.work().add_note(&w.user, &task, "and in dark").unwrap();
+    // The teamlead's own is told to its agent alone, by the teamlead; its agent's to nobody.
+    w.work().add_note(&t.tl, &task, "with a test").unwrap();
+    w.work().add_note(&wc, &task, "found one more").unwrap();
+    let all = told("task_noted");
+    let (lead, agent) = (t.lead.id.to_string(), worker.id.to_string());
+    assert_eq!(all[1..].iter().map(|m| (m.0.as_str(), m.1.as_str())).collect::<Vec<_>>(), [("system", "teamlead"), ("system", agent.as_str()), (lead.as_str(), agent.as_str())]);
+    assert!(all[2].2.contains(&format!("workriver task show {task} --full")) && all[2].2.ends_with("\n\nand in dark"), "{}", all[2].2);
+    let notes: Vec<_> = task_of(&w, &wc, &task).unwrap().notes.into_iter().map(|n| (n.by, n.text)).collect();
+    let by = |b: By, s: &str| (b, s.to_string());
+    assert_eq!(notes, [by(By::Human, "in both languages"), by(By::Human, "and in dark"), by(By::Agent(t.lead.id.clone()), "with a test"), by(By::Agent(worker.id.clone()), "found one more")]);
+    // Delivered work is judged as it was asked.
+    w.work().deliver(&wc, &task, &note("done")).unwrap();
+    invalid(w.work().add_note(&w.user, &task, "one more"), "is Delivered; what it asked is not changed after that");
+
+    // A finding of a blind review, decided: the intent's channel has the user's words, for its reviewer reads its thread.
+    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "b") }).unwrap();
+    let (reviewer, bc) = w.blind_worker(&t, &blind, &model("codex", None));
+    w.work().start_task(&bc, &blind).unwrap();
+    // A blind worker is told of what is added to its own task, and reads it.
+    w.work().add_note(&w.user, &blind, "look at the cold start too").unwrap();
+    assert_eq!(told("task_noted").last().unwrap().1, reviewer.id.to_string());
+    assert_eq!(task_of(&w, &bc, &blind).unwrap().notes.into_iter().map(|n| n.text).collect::<Vec<_>>(), ["look at the cold start too"]);
+    let f = w.work().deliver(&bc, &blind, &Delivery { findings: vec![finding(Level::P2, "x")], reviewed_sha: Some(sha("c1")), ..note("n") }).unwrap();
+    w.work().decide(&t.tl, &f[0], FindingState::Accepted, Some("right")).unwrap();
+    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone()], ..new_task(Kind::Implement, "fix") }).unwrap();
+    let _ = w.work().assign(&t.tl, &fix, &worker.id).unwrap();
+    w.work().add_note_with(&w.user, &NoteOn::Finding(&f[0]), "on tablets too", &[]).unwrap();
+    let noted = w.n.posted("finding_noted");
+    assert_eq!(noted.iter().map(|m| (m.author.as_str(), m.recipient.clone().unwrap(), m.root.is_some())).collect::<Vec<_>>(), [("system", "teamlead".to_string(), false), ("system", agent, true)]);
+    assert!(noted[0].text.ends_with("\n\non tablets too") && !noted[1].text.contains("tablets"), "{noted:?}");
+    let seen = |c| task_of(&w, c, &blind).unwrap().additions.into_iter().map(|n| (n.by, n.text)).collect::<Vec<_>>();
+    assert_eq!((seen(&t.tl), seen(&bc)), (vec![by(By::Human, "on tablets too")], vec![]), "a blind reviewer does not read what others add to its findings");
+    // The intent over, its findings are still added to; nobody is there to be told.
+    let _ = w.work().abandon(&w.user, &t.intent, None).unwrap();
+    w.work().add_note_with(&w.user, &NoteOn::Finding(&f[0]), "for later", &[]).unwrap();
+    assert_eq!((seen(&t.tl).len(), w.n.posted("finding_noted").len()), (2, 2));
+}
+
+/// T5: what a task asks is rewritten until it is started, a gate until it waits; then it is added to.
+#[test]
+fn what_a_started_task_asks_is_not_rewritten() {
+    let w = World::new();
+    let t = w.team("one");
+    let (task, gate) = (w.task(&t, Kind::Implement, None), w.task(&t, Kind::Gate, None));
+    let edit = |id: &TaskId| w.work().edit_task(&t.tl, id, &TaskEdit { text: Some("otherwise".into()), ..TaskEdit::default() });
+    edit(&task).unwrap();
+    edit(&gate).unwrap();
+    w.work().start_task(&t.tl, &task).unwrap();
+    w.pass();
+    for id in [&task, &gate] {
+        invalid(edit(id), "workriver task note");
+    }
+}
+
+/// R8: a blind reviewer adds to its own finding, and reads back what it added itself alone; of its own task, everything added.
 #[test]
 fn a_blind_reviewer_reads_only_its_own_additions() {
     let w = World::new();
@@ -757,7 +892,7 @@ fn a_blind_reviewer_reads_only_its_own_additions() {
     }
     w.work().add_note(&bc, &blind, "on the task").unwrap();
     let read = |c| { let d = task_of(&w, c, &blind).unwrap(); (d.notes.len(), d.additions.into_iter().map(|n| n.text).collect::<Vec<_>>()) };
-    assert_eq!(read(&bc), (0, vec!["its own".to_string()]));
+    assert_eq!(read(&bc), (1, vec!["its own".to_string()]));
     assert_eq!(read(&t.tl), (1, vec!["the lead's".to_string(), "its own".into()]));
     assert_eq!(w.n.posted("finding_noted").len(), 1, "the lead's is told to nobody: {}", row.id);
 }
@@ -922,7 +1057,7 @@ fn w37_findings_put_off_are_done_together_or_dropped_by_the_user() {
     }
     together(&w.user, &[&f[1]]).unwrap();
     let late = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[1].clone()], ..new_task(Kind::Implement, "late") }).unwrap();
-    w.work().drop_task(&t.tl, &late).unwrap();
+    w.work().drop_task(&t.tl, &late, "not needed").unwrap();
     assert_eq!(state(&f[1]), FindingState::Scheduled, "a dropped task leaves it to be done");
     for _ in 0..2 {
         drop(&w.user, &[&f[1]], "obsolete ").unwrap();
@@ -1258,12 +1393,12 @@ fn a_gate_whose_predecessor_was_dropped_does_not_wait_and_shows_it() {
     let t = w.team("one");
     let before = w.task(&t, Kind::Implement, None);
     let gate = w.work().add_task(&t.tl, &t.intent, &NewTask { after: vec![before.clone()], ..new_task(Kind::Gate, "try it") }).unwrap();
-    w.work().drop_task(&t.tl, &before).unwrap();
+    w.work().drop_task(&t.tl, &before, "not needed").unwrap();
     w.pass();
     let d = task_of(&w, &t.tl, &gate).unwrap();
     assert_eq!((d.task.state, d.predecessor_dropped), (TaskState::Todo, true));
     // The teamlead may drop a gate.
-    w.work().drop_task(&t.tl, &gate).unwrap();
+    w.work().drop_task(&t.tl, &gate, "not needed").unwrap();
 }
 
 // --- team finish (T1) and the fence ---
@@ -1287,11 +1422,11 @@ fn t1_team_finish_is_refused_until_everything_is_settled() {
     // An open task; a waiting gate.
     let open = w.task(&t, Kind::Implement, None);
     invalid(w.work().finish_team(&t.tl, &t.intent, "h"), "Todo");
-    w.work().drop_task(&t.tl, &open).unwrap();
+    w.work().drop_task(&t.tl, &open, "not needed").unwrap();
     let gate = w.task(&t, Kind::Gate, None);
     w.pass();
     invalid(w.work().finish_team(&t.tl, &t.intent, "h"), "Waiting");
-    w.work().drop_task(&t.tl, &gate).unwrap();
+    w.work().drop_task(&t.tl, &gate, "not needed").unwrap();
     // An open line.
     let line = w.line(&t, None);
     invalid(w.work().finish_team(&t.tl, &t.intent, "h"), "is open");
@@ -1334,11 +1469,11 @@ fn after_team_finish_everything_that_adds_work_is_fenced() {
     let _ = w.work().assign(&t.tl, &task, &worker.id).unwrap();
     let code = w.line(&t, Some(&w.remote));
     let _ = w.work().close_line(&t.tl, &code, "h").unwrap();
-    w.work().drop_task(&t.tl, &task).unwrap();
+    w.work().drop_task(&t.tl, &task, "not needed").unwrap();
     let todo = w.task(&t, Kind::Research, None);
-    w.work().drop_task(&t.tl, &todo).unwrap();
+    w.work().drop_task(&t.tl, &todo, "not needed").unwrap();
     let review = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "b") }).unwrap();
-    w.work().drop_task(&t.tl, &review).unwrap();
+    w.work().drop_task(&t.tl, &review, "not needed").unwrap();
     w.n.set_life(&worker.id, "closed", false);
     let _ = w.work().finish_team(&t.tl, &t.intent, "done").unwrap();
     invalid(w.work().add_task(&t.tl, &t.intent, &new_task(Kind::Implement, "late")), "not working");
@@ -1406,7 +1541,7 @@ fn section_5_is_refused_for_an_agent_whose_row_is_on_another_machine() {
     let far = w.n.put_agent(Role::Teamlead, &w.project, Some(&t.intent), &mid(B), &model("codex", None));
     let fc = w.n.caller_of(&far);
     invalid(w.work().add_task(&fc, &t.intent, &new_task(Kind::Implement, "x")), "not on this machine");
-    invalid(w.work().drop_task(&fc, &task), "not on this machine");
+    invalid(w.work().drop_task(&fc, &task, "not needed"), "not on this machine");
     invalid(w.work().finish_team(&fc, &t.intent, "h"), "not on this machine");
 }
 
@@ -1781,9 +1916,9 @@ fn a_blind_reviewer_always_reaches_its_own_evidence() {
     w.work().add_evidence(&rc, &blind, "mine", "ok", None).unwrap();
     let d = task_of(&w, &rc, &blind).unwrap();
     assert_eq!(d.evidence.iter().map(|e| e.command.as_str()).collect::<Vec<_>>(), vec!["mine"]);
-    // Notes are none for it.
+    // What was added to its own task is part of what it asks.
     w.work().add_note(&t.tl, &blind, "the lead's").unwrap();
-    assert!(task_of(&w, &rc, &blind).unwrap().notes.is_empty());
+    assert_eq!(task_of(&w, &rc, &blind).unwrap().notes.len(), 1);
     // The teamlead sees all of it.
     let lead = task_of(&w, &t.tl, &blind).unwrap();
     assert_eq!((lead.evidence.len(), lead.evidence.last().map(|e| e.command.as_str()), lead.notes.len()), (61, Some("mine"), 1));
@@ -1796,7 +1931,7 @@ fn r7_reads_the_tasks_dependencies_with_their_state_at_once() {
     let t = w.team("one");
     let first = w.task(&t, Kind::Implement, None);
     let gates: Vec<TaskId> = (0..3).map(|_| w.work().add_task(&t.tl, &t.intent, &NewTask { after: vec![first.clone()], ..new_task(Kind::Gate, "g") }).unwrap()).collect();
-    w.work().drop_task(&t.tl, &first).unwrap();
+    w.work().drop_task(&t.tl, &first, "not needed").unwrap();
     let page = w.n.b.read(|v| work::tasks(w.n.b, v, &w.user, &t.intent)).unwrap();
     let dropped: Vec<TaskId> = page.iter().filter(|d| task_of(&w, &w.user, &d.task.id).unwrap().predecessor_dropped).map(|d| d.task.id.clone()).collect();
     assert_eq!(dropped, gates);
@@ -1887,7 +2022,7 @@ fn x1_a_managers_start_after_the_users_close_is_refused_and_starts_nothing() {
 }
 
 #[test]
-fn r7_a_blind_reviewer_is_not_told_of_notes_it_cannot_read() {
+fn r7_a_blind_reviewer_reads_all_that_was_added_to_its_task() {
     // Review 3, P3-1: 51 notes of the teamlead on the blind task.
     let w = World::new();
     let t = w.team("one");
@@ -1896,7 +2031,7 @@ fn r7_a_blind_reviewer_is_not_told_of_notes_it_cannot_read() {
     for _ in 0..51 {
         w.work().add_note(&t.tl, &blind, "the lead's").unwrap();
     }
-    assert!(task_of(&w, &rc, &blind).unwrap().notes.is_empty());
+    assert_eq!(task_of(&w, &rc, &blind).unwrap().notes.len(), 51);
     assert_eq!(task_of(&w, &t.tl, &blind).unwrap().notes.len(), 51);
 }
 
@@ -2194,7 +2329,7 @@ fn designs_their_gates_and_their_revisions() {
     let dropped = d.answering(Kind::Design, &on_design[0]);
     assert_eq!(of(&design, &d.earlier(&d.t.tl, &build)).revised_in, Some(dropped.clone()));
     assert_eq!(of(&older, &d.earlier(&d.t.tl, &build)).revised_in, None);
-    w.work().drop_task(&d.t.tl, &dropped).unwrap();
+    w.work().drop_task(&d.t.tl, &dropped, "not needed").unwrap();
     assert_eq!(of(&design, &d.earlier(&d.t.tl, &build)).revised_in, None);
     // One said to revise it does too.
     let second = d.revising(&design, &[&gate]);
@@ -2280,7 +2415,7 @@ fn a_gate_binds_only_a_delivered_design() {
     for dropped in [false, true] {
         let design = d.plain(Kind::Design, &[]);
         if dropped {
-            w.work().drop_task(&d.t.tl, &design).unwrap();
+            w.work().drop_task(&d.t.tl, &design, "not needed").unwrap();
         }
         let review = d.review(&design);
         d.done(&review);
@@ -2363,7 +2498,7 @@ fn any_open_gate_about_a_result_keeps_its_agent() {
         // Each says its own answer of the result, not the other's.
         let said = |g: &TaskId| d.history(&d.t.tl, g).asks.unwrap()[0].confirmed;
         assert_eq!((said(&gates[first]), said(&gates[1 - first])), (Some(true), None));
-        if first == 0 { d.answer(&gates[1], Verdict::Done(None)); } else { w.work().drop_task(&d.t.tl, &gates[0]).unwrap(); }
+        if first == 0 { d.answer(&gates[1], Verdict::Done(None)); } else { w.work().drop_task(&d.t.tl, &gates[0], "not needed").unwrap(); }
         assert!(!kept(&x), "{kind:?}: none asks any more");
     }
 }
@@ -2497,7 +2632,7 @@ fn a_results_gate_is_found_through_its_reviews_and_keeps_its_agent() {
         let review = d.review(&result);
         let gate = d.plain(Kind::Gate, &[&review]);
         assert_eq!(kept(&x), kind != Kind::Implement, "{kind:?}");
-        w.work().drop_task(&d.t.tl, &gate).unwrap();
+        w.work().drop_task(&d.t.tl, &gate, "not needed").unwrap();
         assert!(!kept(&x));
         d.done(&review);
         let again = d.plain(Kind::Gate, &[&review]);
