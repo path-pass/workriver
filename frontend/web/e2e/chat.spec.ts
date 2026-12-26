@@ -3,7 +3,7 @@
 // when shown again (rule 4: page after page, until a page has no `newer`).
 import type { Page, Request } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { atFirstMeasured, expect, fixedTest, managersRestarted, settled, test } from './fixtures'
+import { atFirstMeasured, expect, fixedTest, managersRestarted, settled, test, visibility } from './fixtures'
 
 interface Message {
   id: string
@@ -25,15 +25,6 @@ async function whole(d: Daemon, place: string): Promise<Message[]> {
     if (!p.older) return all
     before = p.older
   }
-}
-
-/** Shows or hides the tab, as the browser does when it goes to the background and back. */
-async function visibility(page: Page, state: 'hidden' | 'visible') {
-  await page.evaluate(s => {
-    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => s })
-    Object.defineProperty(document, 'hidden', { configurable: true, get: () => s === 'hidden' })
-    document.dispatchEvent(new Event('visibilitychange'))
-  }, state)
 }
 
 const list = (page: Page) => page.locator('[data-conversation-list]')

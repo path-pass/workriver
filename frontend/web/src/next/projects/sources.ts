@@ -6,6 +6,7 @@
 // that should carry it and its R-row: it is drawn when that response carries it (rule 1: an
 // addition not there is absent, never made up, and never one read per row to make it up).
 import * as calls from '../api/calls'
+import { together } from '../api/client'
 import { going, type Life } from '../api/live'
 import type { Agent, Intent, IntentLine, Machine, Project } from '../api/wire'
 
@@ -35,7 +36,7 @@ export interface ProjectLevel {
 }
 
 export async function projectLevel(id: string): Promise<ProjectLevel> {
-  const [{ project, manager }, side, m] = await Promise.all([calls.project(id), calls.sidebar(id), calls.machines()])
+  const [{ project, manager }, side, m] = await together([calls.project(id), calls.sidebar(id), calls.machines()])
   return { project, manager, intents: side.items, ended: side.ended, othersNeed: side.others_need, machines: m.items }
 }
 

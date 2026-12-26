@@ -11,7 +11,11 @@
 //   or the notification is on.
 // - **On every first event of the stream** (the first connection and each one after a loss)
 //   every open view reads again: a change committed while no connection was open is read then.
-import type { Kind, Notice } from './stream'
+// - **A read that got no answer is owed and made again** (page.md 11): while the stream is
+//   connected and the view may read, after the stream's own pauses (`RETRY_MS`). No timer runs
+//   for a view that has its answer; with the stream away its first event reads, hidden `shown`.
+import { Unreachable } from './client'
+import { RETRY_MS, type Kind, type Notice } from './stream'
 
 /**
  * A read's lifetime: ended once its view closed or the tab is hidden. A read that makes more
@@ -62,12 +66,16 @@ export class Reader {
   private waiting: ReturnType<typeof setTimeout> | null = null
   private again = false
   private owed = false
+  /** The one timer of a read that got no answer, and how many in a row got none. */
+  private retry: ReturnType<typeof setTimeout> | null = null
+  private tries = 0
   private closed = false
   private readonly life: Life
 
   constructor(
     readonly spec: ViewSpec,
     private readonly vis: Visibility,
+    private readonly connected: () => boolean,
   ) {
     const self = this
     this.life = {
@@ -100,15 +108,22 @@ export class Reader {
     this.poke()
   }
 
-  /** The tab is shown again: the read it owes, if any. */
+  /** The tab is shown again, or a pause after no answer passed: the read it owes, if any. */
   shown(): void {
     if (!this.owed) return
     this.owed = false
     this.poke()
   }
 
+  /** The stream went away: its first event reads again, not the timer. */
+  lost(): void {
+    if (this.retry !== null) clearTimeout(this.retry)
+    this.retry = null
+  }
+
   close(): void {
     this.closed = true
+    this.lost()
     if (this.waiting !== null) clearTimeout(this.waiting)
     this.waiting = null
   }
@@ -124,17 +139,35 @@ export class Reader {
     void this.run()
   }
 
+  /** No answer: the read is owed, and made again after a pause. Hidden by then, it stays owed. */
+  private unanswered() {
+    this.owed = true
+    if (!this.connected() || this.hidden()) return
+    const ms = RETRY_MS[Math.min(this.tries, RETRY_MS.length - 1)]
+    this.tries += 1
+    this.retry = setTimeout(() => {
+      this.retry = null
+      this.shown()
+    }, ms)
+  }
+
   private async run() {
     this.inFlight = true
+    this.owed = false
+    this.lost()
     this.waiting = setTimeout(() => {
       this.waiting = null
       this.next()
     }, READ_EVERY_MS)
     try {
       await this.spec.read(this.life)
+      this.tries = 0
     } catch (e) {
+      if (this.closed) return
+      if (e instanceof Unreachable) this.unanswered()
+      else this.tries = 0
       // A read stopped by the tab hiding is owed: shown again, it reads from the start.
-      if (e instanceof Stopped && !this.closed) this.owed = true
+      if (e instanceof Stopped) this.owed = true
       /* otherwise the view shows its own failure */
     } finally {
       this.inFlight = false
@@ -164,7 +197,7 @@ export class Live {
 
   /** A view opens: it reads at once, and on every notice of a kind it reads. */
   open(spec: ViewSpec): Reader {
-    const r = new Reader(spec, this.vis)
+    const r = new Reader(spec, this.vis, () => this.connection.connected === true)
     this.readers.add(r)
     r.poke()
     return r
@@ -191,6 +224,7 @@ export class Live {
   lost(): void {
     if (this.connection.connected === false) return
     this.set({ ...this.connection, connected: false })
+    for (const r of this.readers) r.lost()
   }
 
   /** The tab is shown again. */

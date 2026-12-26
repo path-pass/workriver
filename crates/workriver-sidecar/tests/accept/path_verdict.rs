@@ -317,6 +317,30 @@ pub fn settled(live: &[Value]) -> Result<bool, String> {
         .all(|a| a["state"] == "idle" && a["situation"]["row"] == "idle" && a["waits"] == json!({"held":null,"waiting":0})))
 }
 
+/// The intent the path is judged by, and the ids of the intents set aside. An intent
+/// abandoned on no machine was given up before it was ever delegated (an intent's machine
+/// is set at delegation and never changed): it did no work and is not the path's. Every
+/// other intent counts, and there must be exactly one.
+pub fn path_intent(intents: &[Value]) -> Result<(&Value, Vec<&str>), String> {
+    let given_up = |i: &Value| i["state"] == "abandoned" && i["machine"].is_null();
+    let set_aside = intents.iter().filter(|i| given_up(i)).filter_map(|i| i["id"].as_str()).collect();
+    let counted: Vec<_> = intents.iter().filter(|i| !given_up(i)).collect();
+    let [intent] = counted[..] else {
+        return Err(format!("expected one intent, got {}", counted.len()));
+    };
+    Ok((intent, set_aside))
+}
+
+/// The agents the path is judged by: all but the teamlead row of an intent set aside that
+/// never started (made with the intent, closed, generation 0). Any other row counts.
+pub fn path_agents(agents: Vec<Value>, set_aside: &[&str]) -> Vec<Value> {
+    let unstarted = |a: &Value| {
+        a["role"] == "teamlead" && a["state"] == "closed" && a["generation"] == 0
+            && a["intent"].as_str().is_some_and(|i| set_aside.contains(&i))
+    };
+    agents.into_iter().filter(|a| !unstarted(a)).collect()
+}
+
 pub fn models(agents: &[Value], harness: &str, model: &str) -> Result<(), String> {
     let count = |role: &str| agents.iter().filter(|a| a["role"] == role).count();
     check(

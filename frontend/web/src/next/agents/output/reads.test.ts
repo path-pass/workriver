@@ -198,8 +198,10 @@ describe("an output's reads", () => {
     const { r, seen, seqs } = reads(s)
     void r.read(ALWAYS)
     await s.answer(page([8, 9]))
-    void r.read(ALWAYS)
+    // It tells its reader, which reads again (live.ts).
+    const cut = expect(r.read(ALWAYS)).rejects.toBeInstanceOf(Unreachable)
     await s.answer(new Unreachable())
+    await cut
     expect(seqs()).toEqual([8, 9])
     void r.read(ALWAYS)
     await s.answer(refused('position.invalid'))
@@ -209,6 +211,45 @@ describe("an output's reads", () => {
     void r.read(ALWAYS)
     await s.answer(refused('agents.not_found'))
     expect(seen.at(-1)).toEqual({ held: undefined, error: refused('agents.not_found') })
+  })
+
+  it('a list read anew without an answer keeps the one shown, until the next read shows the new one', async () => {
+    const s = service()
+    let owed: Promise<void> = Promise.resolve()
+    const seen: { held?: Held; error?: unknown }[] = []
+    const r: OutputReads = new OutputReads({ read: s.read, again: () => void (owed = r.read(ALWAYS)) }, (held, error) => seen.push({ held, error }))
+    const seqs = () => seen.at(-1)!.held?.items.map(x => x.seq)
+    void r.read(ALWAYS)
+    await s.answer(page([8, 9], { older: 'o8' }))
+    void r.older('a/1/8')
+    void r.read(ALWAYS)
+    await s.answer(refused('position.invalid'), 1)
+    const cut = expect(owed).rejects.toBeInstanceOf(Unreachable)
+    await s.answer(new Unreachable(), 1)
+    await cut
+    expect(seqs()).toEqual([8, 9])
+    // The old list's page up is not used, though that list still stands.
+    await s.answer(page([7]))
+    expect(seqs()).toEqual([8, 9])
+    void r.read(ALWAYS)
+    expect(s.asked.at(-1)).toEqual({})
+    await s.answer(page([20]))
+    expect(seqs()).toEqual([20])
+    expect(seen.every(x => x.error === undefined)).toBe(true)
+  })
+
+  it('a page up without an answer is the scroll\'s to ask again, not owed', async () => {
+    const s = service()
+    const { r, seqs } = reads(s)
+    void r.read(ALWAYS)
+    await s.answer(page([8, 9], { older: 'o8' }))
+    for (let k = 1; k <= 2; k++) {
+      const one = r.older('a/1/8')
+      expect(s.asked).toHaveLength(1 + k)
+      await s.answer(new Unreachable())
+      await one
+    }
+    expect(seqs()).toEqual([8, 9])
   })
 
   it('a closed view uses no answer and reads nothing more', async () => {

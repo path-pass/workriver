@@ -195,7 +195,7 @@ fn reply_scope() {
     assert_eq!(prompt, format!("[workriver] from workriver · message {notice} · about task {gate} · reply: --intent {intent} --thread {root}\n\nThe user answered the gate: fail.\n\nmissing\nheader"));
 }
 
-const ASSIGNMENT: &str = "Assigned to you.\nUse the task id above for T. Run `workriver task show T --full`, then `workriver task start T` if todo. After the work, run `workriver task deliver T --file SUMMARY` (add `--reviewed SHA` for a review). See `workriver guide task`.";
+const ASSIGNMENT: &str = "Assigned to you.\nUse the task id above for T. Run `workriver task show T --full`, then `workriver task start T` if todo. Record each check you run with `workriver task evidence T --command CHECK --result RESULT`. After the work, run `workriver task deliver T --file SUMMARY` (add `--reviewed SHA` for a review). See `workriver guide task`.";
 
 #[test]
 fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_chat_md_says() {

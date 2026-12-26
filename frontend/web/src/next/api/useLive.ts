@@ -4,7 +4,7 @@
 // - **A view shows the answer to its latest read**, and nothing arrives after it closed: an
 //   answer for a key that is no longer the view's is dropped.
 // - What it showed stays while it reads again, and while the service cannot be reached (the
-//   connection's strip says why it is not new).
+//   connection's strip says why it is not new); a read without an answer is made again (live.ts).
 // - **A read the service answered with a refusal (missing, not the reader's, a fault)
 //   replaces what was shown**: the view draws its frame (section 11), never stale content and
 //   its stale actions.
@@ -66,6 +66,7 @@ export function useLive<T>(key: string | null, kinds: readonly Kind[], read: (li
           if (!alive || e instanceof SignedOut) return
           // Offline, what was shown stays; a refusal replaces it with its frame.
           setState(s => (s.key === key && s.data !== undefined && e instanceof Unreachable ? s : { key, error: e }))
+          if (e instanceof Unreachable) throw e
         }
       },
     })

@@ -11,6 +11,7 @@ import { remember } from '@/lib/storage'
 import { keptText } from './kept'
 import { Button } from '@/ui/primitives/button'
 import * as calls from '../api/calls'
+import { together } from '../api/client'
 import { useLive } from '../api/useLive'
 import { AgentsView } from '../agents/View'
 import { CodeView } from '../code/View'
@@ -145,7 +146,7 @@ function ProjectMiddle({ address }: { address: Extract<Address, { kind: 'project
 function IntentMiddle({ address }: { address: Extract<Address, { kind: 'intent' }> }) {
   const { t } = useAppText()
   const live = useLive(`intent:${address.intent}`, ['work', 'merges', 'projects', 'agents'], async life => {
-    const [parts, m] = await Promise.all([calls.intent(address.intent), calls.machines()])
+    const [parts, m] = await together([calls.intent(address.intent), calls.machines()])
     // An earlier attempt names its present one: the end of the chain of attempts after it.
     const present = parts.intent.state === 'abandoned' && parts.intent.project === address.project ? await presentAttempt(parts.intent, life) : undefined
     return { parts, machines: m.items, present }
