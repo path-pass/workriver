@@ -102,7 +102,7 @@ export type Problem = { kind: 'noText' } | Over
 export type Over = { kind: 'tooMany'; most: number } | { kind: 'longName'; name: string; most: number } | { kind: 'tooLarge'; most: number }
 
 export function problem(text: string, files: readonly File[]): Problem | null {
-  return text.trim() === '' ? { kind: 'noText' } : tooMuch(text, files)
+  return written(text) === '' ? { kind: 'noText' } : tooMuch(text, files)
 }
 
 export function tooMuch(text: string, files: readonly File[]): Over | null {

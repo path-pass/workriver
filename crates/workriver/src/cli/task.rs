@@ -96,7 +96,8 @@ pub struct Choice {
 }
 
 impl Choice {
-    fn read(self) -> Result<Vec<GateOption>,Failure> {
+    /// `without`: what to give in place of a single option.
+    fn read(self, without: &str) -> Result<Vec<GateOption>,Failure> {
         if self.option.is_empty() && !self.require_note.is_empty() {
             return Err((2,"--require-note goes with --option: it names an option whose answer needs a note".into()));
         }
@@ -105,7 +106,7 @@ impl Choice {
             None => Err((2,format!("--option takes ID=LABEL (e.g. --option 'review=Review again'): {o}"))),
         }).collect::<Result<Vec<_>,_>>()?;
         if options.len() == 1 {
-            return Err((2,"a decide gate that asks which takes at least 2 --option, not 1; to ask may I, give no --option".into()));
+            return Err((2,format!("a decide gate that asks which takes at least 2 --option, not 1; {without}")));
         }
         for id in self.require_note {
             options.iter_mut().find(|o| o.id == id.trim()).ok_or_else(|| (2,format!("--require-note {id} names no option")))?.needs_note = true;
@@ -141,7 +142,7 @@ impl Command {
                     .map(|r|r.line(None,false)).collect::<Vec<_>>().join("\n"))
             }
             Self::Edit { task,title,body,choice,no_options } => {
-                let options = choice.read()?;
+                let options = choice.read("--no-options takes the options away, and with neither they stay as they are")?;
                 let mut request = json!({"title":title,"text":body.optional()?});
                 if no_options || !options.is_empty() { request["options"] = json!(options); }
                 post(&format!("/api/tasks/{task}/edit"),request)?;
@@ -198,7 +199,7 @@ impl Command {
                     if given.is_some() && kind != of { return Err((2,format!("{name} is for --kind {of}"))) }
                 }
                 let (name,given) = caused_by(&cause);
-                let options = choice.read()?;
+                let options = choice.read("to ask may I, give no --option")?;
                 let mut request = json!({"kind":kind,"subkind":reviewer.or(gate),"title":title,"text":body.read()?,
                     "line":line,"after":after,"blind":blind,"reviews":reviews,"revises":revises,name:given});
                 if !options.is_empty() { request["options"] = json!(options); }

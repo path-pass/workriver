@@ -2855,6 +2855,10 @@ fn t2_to_t7_a_teamleads_lines_and_tasks_through_http() {
     let path = format!("/api/tasks/{review}/assign-new");
     let new = json!({"name": "reviewer-two", "harness": "claude"});
     refused_but(&fx, &s, &user, &path, &new, &lead, "T6a");
+    // A name is read by a person: a joiner alone is none, by either way in; one within a name stays.
+    for path in [path.clone(), format!("/api/intents/{i}/agents")] {
+        refused_in_state(post(s.port, &path, tl, &json!({"name": "\u{200d}", "harness": "claude"})), "the name is empty");
+    }
     let a = ok(post(s.port, &path, tl, &new));
     let made = a["agent"].as_str().unwrap().to_string();
     assert_eq!(a["task"]["agent"], json!(made), "{a}");

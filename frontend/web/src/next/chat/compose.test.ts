@@ -71,6 +71,7 @@ describe("a post's limits (14.2)", () => {
   const file = (name: string, size: number) => ({ name, size }) as File
   it('a post always has a text: files alone are refused', () => {
     expect(problem('  \n', [file('a.png', 1)])).toEqual({ kind: 'noText' })
+    expect(problem('\u200d\u200b', [])).toEqual({ kind: 'noText' })
     expect(problem('x', [])).toBeNull()
   })
   it('at most 20 files, 255 bytes a name, 32 MiB a post', () => {

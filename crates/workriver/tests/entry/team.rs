@@ -544,6 +544,8 @@ fn a_gate_with_options_from_the_command_line() {
     call(&["task","edit",&t,"--option","a=A","--option","b=B"],0);
     assert!(shown(&t).contains("  a \"A\"\n  b \"B\"\n") && !shown(&t).contains("Merge it"),"{}",shown(&t));
     assert!(call(&["task","edit",&t,"--no-options","--option","a=A"],2).contains("--no-options"));
+    let one = call(&["task","edit",&t,"--title","yes?","--option","a=A"],2);
+    assert!(one.contains("not 1; --no-options takes the options away, and with neither they stay as they are"),"{one}");
     call(&["task","edit",&t,"--no-options"],0);
     assert!(!shown(&t).contains("Choices"));
     // Asked, answered: the row for the page says that it is a question; the pick is shown by its words.

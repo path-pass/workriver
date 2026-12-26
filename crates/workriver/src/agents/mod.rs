@@ -831,7 +831,9 @@ pub fn claim_teamlead<B: AgentsStore + InputsStore + AccessStore + DeliveryStore
 #[allow(clippy::too_many_arguments)]
 pub fn claim_worker<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineId, row: &access::Row, project: &ProjectId, intent: &IntentId, new: &NewWorker, by: &AgentId, blind: Option<&TaskId>) -> Result<AgentId, Error> {
     let view = B::view(unit);
-    nonempty("the name", &new.name)?;
+    if workriver_chat::shows_nothing(&new.name) {
+        return Err(Error::Invalid("the name is empty".into()));
+    }
     nonempty("the harness", &new.harness)?;
     let registered: Vec<String> = b.harnesses(O, view, me)?.into_iter().filter(Harness::registered).map(|h| h.harness).collect();
     if !registered.contains(&new.harness) {

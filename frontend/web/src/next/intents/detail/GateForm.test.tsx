@@ -557,6 +557,13 @@ describe('a gate with options', () => {
     if (never) expect(said).not.toContain(never)
   })
 
+  // `--no-options` took the whole list away since: the read has none.
+  it.each(['not_waiting', 'already_answered'] as const)('Other keeps the page’s word with no list left: %s', async refused => {
+    await open(gateOf({}, [{ id: 'a1', result: 'answered', picked: 'other', note: 'Neither', at: '2026-11-21T10:00:00Z', files: [], refused }]))
+    expect(el.querySelector('[data-answer] p')!.textContent).toContain(app.choice.other)
+    expect(el.querySelector('[data-answer]')!.textContent).toContain('Neither')
+  })
+
   it('needs a note that shows something: a joiner alone does not, one within an emoji stays', async () => {
     await open(question())
     await pick('other')

@@ -85,6 +85,10 @@ fn the_whole_path_request_done_and_who_writes_what() {
     assert_eq!((posted.len(), posted[0].recipient.as_deref(), posted[0].intent.as_ref()), (1, Some("manager"), Some(&t.intent)));
     let v = shown(&w, &t.tl, &id);
     assert_eq!((v.request.state, v.result), (RequestState::Requested, None));
+    // Why it failed has to say something: refused, a real reason can still follow.
+    for unseen in ["", " ", "\u{200B}", "\u{200D}\u{1b}"] {
+        invalid(w.merges().failed(&t.tl, &id, unseen), "the note is empty");
+    }
     // The result is the team's machine's, and prompts the manager.
     let _ = w.merges().done(&t.tl, &id, &sha("bbb222"), Way::MergeCommit).unwrap();
     assert_eq!(w.n.posted("merge_result")[0].recipient.as_deref(), Some("manager"));

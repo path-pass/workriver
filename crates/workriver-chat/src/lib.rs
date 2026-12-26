@@ -133,14 +133,14 @@ impl<B: ChatStore> Chat<B> {
     /// Writes a message: one above its channel's highest `pos`, in this unit, under `draft`
     /// when the one post function of a text the user or an agent writes gives the page's draft
     /// id (page.md P5; whether it was posted before is that function's question,
-    /// [`Chat::drafted`], asked in its unit). A text that is empty once cleaned is refused.
+    /// [`Chat::drafted`], asked in its unit). A text that shows nothing is refused.
     #[allow(clippy::too_many_arguments)]
     fn write(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: &Place, text: &str, recipient: Option<&Recipient>, record: Option<RecordRef>, draft: Option<&str>) -> Result<(MessageId, ChannelKey, Author)> {
         let author = scope.who.author();
         let key = self.reach(B::view(tx), &scope.post, place)?;
         self.check_root(B::view(tx), &key, place)?;
         let text = text::clean(text);
-        if text.trim().is_empty() {
+        if text::shows_nothing(&text) {
             return refuse(Refusal::EmptyText);
         }
         fits(&key, recipient)?;

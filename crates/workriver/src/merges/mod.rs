@@ -79,7 +79,7 @@ fn found<T>(what: &str, id: &impl std::fmt::Display, t: Option<T>) -> Result<T, 
 }
 
 fn nonempty(what: &str, s: &str) -> Result<(), Error> {
-    if s.trim().is_empty() { Err(Error::Invalid(Why::new("empty", format!("{what} is empty")).with("what", &what))) } else { Ok(()) }
+    if workriver_chat::shows_nothing(s) { Err(Error::Invalid(Why::new("empty", format!("{what} is empty")).with("what", &what))) } else { Ok(()) }
 }
 
 fn intent_of<B: WorkStore>(b: &B, view: &B::View<'_>, id: &IntentId) -> Result<Intent, Error> {

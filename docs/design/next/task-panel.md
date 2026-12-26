@@ -260,7 +260,7 @@ it may, and what it asked about is told together with the pick. A card carries t
 not the list.
 
 **A text that must say something** (a note that is required, a label, a title, a delivery's note, a finding's words, the
-reason of a drop, an addition) shows something: spaces, control characters, the marks chat removes and joiners alone
+reason of a drop, an addition, why a merge failed, an agent's name, a message) shows something: spaces, control characters, the marks chat removes and joiners alone
 are none (`shows_nothing`, the present version's test). A joiner within a text stays.
 
 The refusals' words are the present version's but for these:
@@ -268,7 +268,7 @@ The refusals' words are the present version's but for these:
 | Where | Here | Why |
 |---|---|---|
 | A design's gate | "a design is confirmed with a decide gate without --option; put the choices in --text", without "(--go)" | There is no `--go`: a `decide` gate without options asks "may I" |
-| One option only | "… takes at least 2 --option, not 1; to ask may I, give no --option" | The same |
+| One option only | "… takes at least 2 --option, not 1; to ask may I, give no --option"; of an edit: "…; --no-options takes the options away, and with neither they stay as they are" | The same; an edit without either leaves the list |
 | `done` at a gate with options | "asks the user to choose; answer it with an option", for "submit answered --select ID" | The answer is a tagged body, not a command |
 | `answered` at a gate without | "has no options; answer done or problem", for "has no choices; submit …" | The same |
 | No option in the answer | The body is refused as not of its form, for "pick one option to answer" | The body's type asks for it |

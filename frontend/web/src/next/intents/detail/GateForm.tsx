@@ -150,14 +150,15 @@ export function GateForm({ intent, gate, answers, late }: { intent: string; gate
 function Given({ unit, gate, a }: { unit: Unit; gate: Task; a: Answer }) {
   const { t, when } = useIntentText()
   // Before a gate waits its options can still change: such a pick is said by its id, never by the words that id has now.
-  const mayChange = a.refused === 'not_waiting' && a.picked !== OTHER
+  // Other is no option's: its word is the page's own, also of a gate that has no list any more.
+  const choice = a.picked === OTHER ? gate.input.choice ?? { surface: {} } : a.refused === 'not_waiting' ? undefined : gate.input.choice
   return (
     <li className="flex flex-col gap-1" data-answer={a.refused ? 'not_accepted' : a.id === undefined ? 'here' : 'confirmed'}>
       <div className="text-xs text-ink-2">
         <span className={a.refused ? 'text-ink' : a.result === 'problem' ? 'font-semibold text-del' : 'font-semibold text-add'}>{t(`gate.${a.result}`)}</span> · {when(Date.parse(a.at))}
         {a.refused && <> · {t(`gate.refused.${a.refused}`)}</>}
       </div>
-      {a.picked !== undefined && <Chose choice={mayChange ? undefined : gate.input.choice} value={a.picked} />}
+      {a.picked !== undefined && <Chose choice={choice} value={a.picked} />}
       {a.note && <div><Prose text={a.note} /></div>}
       <Files list={a.files} />
       {a.id === undefined ? <DeliveryLine id={gate.id} message />
