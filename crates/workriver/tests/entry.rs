@@ -34,7 +34,7 @@ use workriver::access::Role;
 use workriver::ids::{AgentId, ApprovalId, FindingId, Fresh, IntentId, LineId, MergeRequestId, MessageId, ProjectId, TaskId, TodoId};
 use workriver::projects::{self, NewProject};
 use workriver::views;
-use workriver::work::{Delivery, FindingState, Kind, Level, NewFinding, NewTask};
+use workriver::work::{Delivery, FindingState, Kind, Level, NewTask};
 use workriver_sidecar::process::{System, Table, runs, table::Hold};
 use workriver_unit::Backend;
 
@@ -1565,7 +1565,7 @@ fn an_intents_tasks_come_whole_with_every_nested_list() {
         let r = w.work().add_task(&team.tl, &team.intent, &NewTask { reviews: Some(t.clone()), ..new_task(Kind::Review, "review") }).unwrap();
         let _ = w.work().assign(&team.tl, &r, &worker.id).unwrap();
         let _ = w.work().start_task(wc, &r).unwrap();
-        let findings = (0..51).map(|n| NewFinding { level: Level::P3, text: format!("finding {n}") }).collect();
+        let findings = (0..51).map(|n| finding(Level::P3, &format!("finding {n}"))).collect();
         let _ = w.work().deliver(wc, &r, &Delivery { note: "found".into(), findings, reviewed_sha: Some(sha("abc")) }).unwrap();
         for _ in 0..500 {
             w.task(team, Kind::Implement, None);
@@ -2898,7 +2898,7 @@ fn t8_to_t11_a_tasks_work_through_http() {
     // The blind reviewer starts and delivers its review, with a finding.
     let b = fx.blind_task.as_str();
     assert_eq!(ok(post(s.port, &format!("/api/tasks/{b}/start"), &fx.blind, &json!({})))["task"]["state"], json!("doing"));
-    let a = ok(post(s.port, &format!("/api/tasks/{b}/deliver"), &fx.blind, &json!({"note": "seen", "findings": [{"level": "p1", "text": "it breaks"}], "reviewed_sha": sha("a1")})));
+    let a = ok(post(s.port, &format!("/api/tasks/{b}/deliver"), &fx.blind, &json!({"note": "seen", "findings": [{"level": "p1", "text": "it breaks", "impact": "still", "places": ["a.rs"]}], "reviewed_sha": sha("a1")})));
     let finding = a["findings_made"][0].as_str().unwrap().to_string();
     assert_eq!(a["task"]["state"], json!("delivered"), "{a}");
     // T11 finding decide.
@@ -3205,7 +3205,7 @@ fn kept_lists_only_my_numbers_and_reads_the_whole_saved_result() {
     let b = review["task"]["id"].as_str().unwrap();
     let start = format!("/api/tasks/{b}/start");
     assert_eq!(ok(post(port,&start,&fx.teamlead,&json!({})))["seq"],1);
-    let body = json!({"note":"private note","reviewed_sha":sha("a1"),"findings":vec![json!({"level":"p1","text":"x"});2000]});
+    let body = json!({"note":"private note","reviewed_sha":sha("a1"),"findings":vec![json!({"level":"p1","text":"x","impact":"i","places":["a"]});2000]});
     let answer = ok(post(port,&format!("/api/tasks/{b}/deliver"),&fx.teamlead,&body));
     let ids: Vec<String> = store(&fx).prepare("SELECT id FROM finding WHERE task_id=?1 ORDER BY no").unwrap()
         .query_map([b],|r| r.get(0)).unwrap().collect::<Result<_,_>>().unwrap();
@@ -3734,7 +3734,7 @@ fn with_a_fix() -> (Fx, Fix) {
         let _ = w.work().assign(&team.tl, &review, &reviewer.id).unwrap();
         let _ = w.work().start_task(&rc, &review).unwrap();
         // Numbered 1 to 4 in the order given; each named by its place within its level.
-        let findings = [(Level::P1, "it breaks"), (Level::P2, "slow"), (Level::P1, "it breaks again"), (Level::P2, "unclear")].map(|(level, text)| NewFinding { level, text: text.into() });
+        let findings = [(Level::P1, "it breaks"), (Level::P2, "slow"), (Level::P1, "it breaks again"), (Level::P2, "unclear")].map(|(level, text)| finding(level, text));
         let found = w.work().deliver(&rc, &review, &Delivery { findings: findings.into(), reviewed_sha: Some(sha("abc123")), ..note("four problems") }).unwrap();
         w.work().decide(&team.tl, &found[0], FindingState::Accepted, Some("right")).unwrap();
         let caused = |kind, blind| w.work().add_task(&team.tl, &team.intent, &NewTask { cause: Some(found[0].clone()), blind, ..new_task(kind, "after the finding") }).unwrap();
@@ -4272,7 +4272,7 @@ fn a_task_s_card_names_its_event_and_a_finding_s_card_carries_the_finding() {
     let review = w.task(&team, Kind::Review, None);
     let _ = w.work().assign(&team.tl, &review, &worker.id).unwrap();
     let _ = w.work().start_task(&worker_caller, &review).unwrap();
-    let _ = w.work().deliver(&worker_caller, &review, &Delivery { note: "seen".into(), findings: vec![NewFinding { level: Level::P1, text: "it breaks".into() }], reviewed_sha: Some(sha("a1")) }).unwrap();
+    let _ = w.work().deliver(&worker_caller, &review, &Delivery { note: "seen".into(), findings: vec![finding(Level::P1, "it breaks")], reviewed_sha: Some(sha("a1")) }).unwrap();
     let gate = w.task(&team, Kind::Gate, None);
     w.pass();
     let _ = workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Done(None), Ok(&[])).unwrap();
@@ -5248,6 +5248,13 @@ fn a_gates_answer_carries_a_note_and_files_the_teamlead_reads() {
     assert!(last.get("files").is_none() && last.get("said").is_none(), "{last}");
 }
 
+/// A file for `--findings`: each finding a level and a problem.
+fn findings_file(fx: &Fx, of: &[(&str, &str)]) -> String {
+    let p = fx.data.join("findings.json");
+    std::fs::write(&p, findings(of)).unwrap();
+    p.to_str().unwrap().to_owned()
+}
+
 fn write_with_files(port: u16, token: &str, task: &TaskId, write: &str, json: &Value, files: &[(&str, &[u8])]) -> Answer {
     send(port, &format!("/api/tasks/{task}/{write}"), token, &format!("multipart/form-data; boundary={BOUNDARY}"), &multipart_of(write, Some(json), files))
 }
@@ -5284,7 +5291,7 @@ fn files_of_a_delivery_a_check_and_a_finding_are_read_by_whoever_reads_the_recor
     let _ = ok(write_with_files(s.port, &fx.teamlead, &fx.blind_task, "evidence", &check, &[("lead.log", b"the teamlead's")]));
     let _ = ok(post(s.port, &format!("/api/tasks/{}/start", fx.blind_task), &fx.blind, &json!({})));
     let _ = ok(write_with_files(s.port, &fx.blind, &fx.blind_task, "evidence", &check, &[("mine.log", b"the blind one's")]));
-    let found = json!({"note": "read", "reviewed_sha": sha("a1"), "findings": [{"level": "p1", "text": "it breaks", "files": [2, 0]}, {"level": "p2", "text": "it is slow"}, {"level": "p2", "text": "and odd", "files": [1]}]});
+    let found = json!({"note": "read", "reviewed_sha": sha("a1"), "findings": [{"level": "p1", "text": "it breaks", "impact": "i", "places": ["a"], "files": [2, 0]}, {"level": "p2", "text": "it is slow", "impact": "i", "places": ["a"]}, {"level": "p2", "text": "and odd", "impact": "i", "places": ["a"], "files": [1]}]});
     let _ = ok(write_with_files(s.port, &fx.blind, &fx.blind_task, "deliver", &found, &[("b.txt", b"bee"), ("c.txt", b"see"), ("a.png", b"ay")]));
 
     let detail = |t: &TaskId, token: &str| ok(get(s.port, &format!("/api/tasks/{t}"), token))["task"].clone();
@@ -5320,7 +5327,7 @@ fn a_deliverys_files_are_each_named_once_and_have_a_posts_limits() {
     for named in [json!([]), json!([0]), json!([0, 0]), json!([0, 1, 1]), json!([0, 2])] {
         assert_eq!(deliver(json!({"note": "n", "files": named}), two).code(), "http.files_named_once", "{named}");
     }
-    assert_eq!(deliver(json!({"note": "n", "files": [0, 1], "findings": [{"level": "p1", "text": "t", "files": [1]}]}), two).code(), "http.files_named_once");
+    assert_eq!(deliver(json!({"note": "n", "files": [0, 1], "findings": [{"level": "p1", "text": "t", "impact": "i", "places": ["a"], "files": [1]}]}), two).code(), "http.files_named_once");
     let many: Vec<String> = (0..=MOST_FILES).map(|i| format!("f{i}.txt")).collect();
     let many: Vec<(&str, &[u8])> = many.iter().map(|n| (n.as_str(), &b"x"[..])).collect();
     let long = "n".repeat(MOST_NAME + 1);
@@ -5330,7 +5337,7 @@ fn a_deliverys_files_are_each_named_once_and_have_a_posts_limits() {
         assert_eq!(write_with_files(s.port, &fx.worker, &task, write, &json, &[(&long, b"x")]).code(), "http.name_too_long", "{write}");
     }
     // Known bad before any is stored: an implementation has no findings and names no commit.
-    for json in [json!({"note": "n", "findings": [{"level": "p1", "text": "t", "files": [0]}]}), json!({"note": " ", "files": [0]}), json!({"note": "n", "files": [0], "reviewed_sha": sha("a")})] {
+    for json in [json!({"note": "n", "findings": [{"level": "p1", "text": "t", "impact": "i", "places": ["a"], "files": [0]}]}), json!({"note": " ", "files": [0]}), json!({"note": "n", "files": [0], "reviewed_sha": sha("a")})] {
         assert_eq!(deliver(json.clone(), &[("a.txt", b"a")]).status, 422, "{json}");
     }
     assert_eq!(write_with_files(s.port, &fx.worker, &task, "evidence", &json!({"command": "c", "result": " "}), &[("a.txt", b"a")]).status, 422);

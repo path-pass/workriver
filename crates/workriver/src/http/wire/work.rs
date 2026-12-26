@@ -146,6 +146,17 @@ pub struct Finding {
     pub no: i64,
     pub level: Level,
     pub text: String,
+    /// What happens if it is left.
+    pub impact: String,
+    /// Where it shows: file paths, as text.
+    pub places: Vec<String>,
+    /// What its reviewer suggests be decided.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub suggestion: Option<work::Suggestion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub external: Option<work::External>,
     pub state: FindingState,
     pub decided_note: Option<String>,
     pub fix_task: Option<TaskId>,
@@ -163,7 +174,7 @@ pub struct Finding {
 
 impl From<&work::Finding> for Finding {
     fn from(f: &work::Finding) -> Finding {
-        Finding { id: f.id.clone(), task: f.task.clone(), no: f.no, level: f.level, text: f.text.clone(), state: f.state, decided_note: f.decided_note.clone(), fix_task: f.fix_task.clone(), name: f.name(), leads_to: None, files: Vec::new() }
+        Finding { id: f.id.clone(), task: f.task.clone(), no: f.no, level: f.level, text: f.text.clone(), impact: f.impact.clone(), places: f.places.clone(), suggestion: f.suggestion.clone(), external: f.external.clone(), state: f.state, decided_note: f.decided_note.clone(), fix_task: f.fix_task.clone(), name: f.name(), leads_to: None, files: Vec::new() }
     }
 }
 

@@ -47,7 +47,12 @@ const ofRow = (t: TaskRow, a: Around): Task => ({
   output: { evidence: [] },
 })
 
-const findingOf = (f: Found): Finding => ({ id: f.id, name: f.name, severity: f.level.toUpperCase(), problem: f.text, state: f.state, note: f.decided_note ?? undefined, leadsTo: f.leads_to ?? [], files: f.files })
+const findingOf = (f: Found): Finding => ({
+  id: f.id, name: f.name, severity: f.level.toUpperCase(), problem: f.text, impact: f.impact, evidence: f.places, recommendation: f.suggestion,
+  // An agent wrote the link: one of the web, or none.
+  external: f.external && { ...f.external, url: /^https?:\/\//i.test(f.external.url ?? '') ? f.external.url : undefined },
+  state: f.state, note: f.decided_note ?? undefined, leadsTo: f.leads_to ?? [], files: f.files,
+})
 
 const answerOf = (a: GateAnswer): Answer => ({ id: a.id, result: a.result, note: a.text ?? undefined, at: a.at, files: a.files ?? [], refused: a.reason ?? undefined, said: a.said ?? undefined })
 

@@ -147,7 +147,7 @@ fn blind_stays_blind() {
     for after in [false,true] {
         if after {
             task(t,"deliver",&blind,json!({"note":"delivered","reviewed_sha":sha("sha"),
-                "findings":[{"level":"p1","text":"a finding"}]}));
+                "findings":[{"level":"p1","text":"a finding","impact":"i","places":["a"]}]}));
         }
         let (b,text) = both(&fx,&s,&blind);
         assert!(text.contains("You are a blind worker: you see this task and its thread only."));
@@ -270,9 +270,7 @@ fn brief_edges() {
             let id = w.task(t,Kind::Review,None);
             w.work().start_task(&t.tl,&id).unwrap();
             w.work().add_note(&t.tl,&id,&format!("private-{n}")).unwrap();
-            let findings = (0..if n==0 { 32 } else { 1 }).map(|j| NewFinding {
-                level: Level::P2, text: format!("issue-{n}-{j}\n{}",large())
-            }).collect();
+            let findings = (0..if n==0 { 32 } else { 1 }).map(|j| finding(Level::P2,&format!("issue-{n}-{j}\n{}",large()))).collect();
             w.work().deliver(&t.tl,&id,&Delivery {note:"reported".into(),findings,reviewed_sha:Some(sha("sha"))}).unwrap();
             ids.push(id);
         }

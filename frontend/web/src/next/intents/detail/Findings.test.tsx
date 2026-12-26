@@ -14,7 +14,7 @@ import { Findings } from './Findings'
 declare global { var IS_REACT_ACT_ENVIRONMENT: boolean }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-const finding = (o: Partial<Finding> = {}): Finding => ({ id: 'f1', name: 'P2-1', severity: 'P2', problem: 'Expired tokens still work', state: 'open', leadsTo: [], ...o })
+const finding = (o: Partial<Finding> = {}): Finding => ({ id: 'f1', name: 'P2-1', severity: 'P2', problem: 'Expired tokens still work', impact: 'Anyone gets in', evidence: ['auth.rs:41', 'session.rs'], state: 'open', leadsTo: [], ...o })
 const task = (id: string, o: Partial<Task> = {}): Task => ({
   id, kind: 'implement', its: { kind: 'implement' }, state: 'done', name: `i14#${id}`, title: `task ${id}`, agent: null, after: [],
   input: { text: '', causes: [], notes: [] }, output: { evidence: [] }, ...o,
@@ -52,6 +52,32 @@ describe('a finding decided by the teamlead', () => {
     expect(host.textContent).toContain('Note: Expired tokens can be reused')
     click(button('Details of P2-1'))
     expect(host.textContent).not.toContain('Expired tokens can be reused')
+  })
+})
+
+describe('what it says besides the problem', () => {
+  it('in its details, in the present order: the suggestion, what is left, where, the decision', () => {
+    show(review(finding({ recommendation: { decision: 'accept', reason: 'One line fixes it' }, note: 'Use a set' })))
+    expect(row().textContent).not.toContain('Anyone gets in')
+    click(button('Details of P2-1'))
+    const said = ['Suggests accept: One line fixes it', 'If left alone: Anyone gets in', 'Where: auth.rs:41, session.rs', 'Note: Use a set'].map(x => row().textContent!.lastIndexOf(x))
+    expect(said).toEqual([...said].sort((a, b) => a - b))
+    expect(Math.min(...said)).toBeGreaterThan(0)
+  })
+
+  it('what is suggested stands in the row of an open one only', () => {
+    const recommendation = { decision: 'defer', reason: 'rare' } as const
+    show(review(finding({ recommendation }), finding({ id: 'f2', state: 'rejected', recommendation })))
+    expect(became().textContent).toContain('Suggests defer ·')
+    expect(became('f2').textContent).not.toContain('Suggests')
+    click(button('Details of P2-1'))
+    expect(row('f2').textContent).not.toContain('rare')
+  })
+
+  it('its number in an outside tracker is a chip, a link when it has one', () => {
+    show(review(finding({ external: { system: 'jira', key: 'ABC-12', url: 'https://jira.example/ABC-12' } }), finding({ id: 'f2', external: { system: 'gh', key: '7' } })))
+    const chip = (id: string) => became(id).querySelector('.ext-chip')!
+    expect([chip('f1').textContent, chip('f1').getAttribute('href'), chip('f2').textContent, chip('f2').tagName]).toEqual(['jira:ABC-12', 'https://jira.example/ABC-12', 'gh:7', 'SPAN'])
   })
 })
 

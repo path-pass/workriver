@@ -131,6 +131,7 @@ fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
     work::GateResult::export_all(cfg)?;
     work::GateRefusal::export_all(cfg)?;
     work::Level::export_all(cfg)?;
+    work::Suggested::export_all(cfg)?;
     work::FindingState::export_all(cfg)?;
     work::RecordKind::export_all(cfg)?;
     delivery::Kind::export_all(cfg)?;

@@ -1,6 +1,7 @@
 // A review's findings and their decisions. Copied from the present page's work/Findings.tsx and
 // cut to what the new record holds.
 import { useEffect, useRef, useState } from 'react'
+import { ExternalChip } from '@/content/Chips'
 import { visible } from '@/content/visible'
 import type { Finding, Task, Unit } from './types'
 import { contentLang, useT } from '@/i18n'
@@ -22,6 +23,12 @@ function Decided({ f }: { f: Finding }) {
   return f.note ? <div className="whitespace-pre-line"><span className="text-ink-2">{t('io.field', { name: t('decide.noteShort') })}</span><span lang={contentLang(f.note)}><Refs text={f.note} /></span></div> : null
 }
 
+/** A field of a finding's details. */
+function Field({ name, text }: { name: string; text: string }) {
+  const { t } = useIntentText()
+  return <div><span className="text-ink-2">{t('io.field', { name })}</span><span lang={contentLang(text)}><Refs text={text} /></span></div>
+}
+
 /**
  * One finding of the picked review: a line to scan, its details behind the chevron. `picked`: the
  * address names it; it is unfolded then. `lead`: the teamlead, who decides an open one.
@@ -41,6 +48,7 @@ function FindingRow({ unit, f, picked, lead, onSelect, onPick }: { unit: Unit; f
   // Arriving from the work a finding caused, the finding may sit below the fold of the list.
   useEffect(() => { if (picked) row.current?.scrollIntoView({ block: 'nearest' }) }, [picked, led])
   const quiet = f.state !== 'open' && f.state !== 'accepted'
+  const suggests = f.state === 'open' && f.recommendation ? t('finding.suggests', { decision: t(`finding.decision.${f.recommendation.decision}`) }) : ''
   return (
     <Collapsible ref={row} open={open} onOpenChange={setOpen} className={cn('frow group', picked && PICKED)} data-picked={picked || undefined} data-finding={f.id}>
       <div className="flex items-start gap-1 @max-[640px]/found:flex-wrap @max-[640px]/found:gap-y-0">
@@ -52,6 +60,8 @@ function FindingRow({ unit, f, picked, lead, onSelect, onPick }: { unit: Unit; f
         </div>
         {/* Half the row, or a line of its own where the list is narrow, whatever it says: what comes of a finding moves nothing. */}
         <div className="flex h-7 w-1/2 flex-none items-center gap-1 overflow-x-auto text-xs whitespace-nowrap text-ink-2 [scrollbar-width:none] @max-[640px]/found:w-full @max-[640px]/found:pl-5" data-became="">
+          <ExternalChip ext={f.external} />
+          {suggests && <span className="max-[700px]:hidden">{suggests} ·</span>}
           {f.state === 'open' ? (lead === undefined ? <Icon name="agent" className="size-3.5" /> : <Who name={lead} />) : <Icon name="agent" className="size-3.5" />}
           {f.state === 'deferred' && <Icon name="later" className="size-3.5" />}
           <span>{t(`finding.${f.state}`)}</span>
@@ -72,7 +82,13 @@ function FindingRow({ unit, f, picked, lead, onSelect, onPick }: { unit: Unit; f
           )}
         </div>
       </div>
-      <CollapsibleContent className="pb-1.5 pl-6 text-xs whitespace-pre-line"><Files list={f.files ?? []} /><Decided f={f} /></CollapsibleContent>
+      <CollapsibleContent className="pb-1.5 pl-6 text-xs whitespace-pre-line">
+        {suggests && <Field name={suggests} text={f.recommendation!.reason} />}
+        <Field name={t('io.impact')} text={f.impact} />
+        <div><span className="text-ink-2">{t('io.field', { name: t('io.evidence') })}</span><span className="font-mono">{f.evidence.map(visible).join(t('io.sep'))}</span></div>
+        <Files list={f.files ?? []} />
+        <Decided f={f} />
+      </CollapsibleContent>
     </Collapsible>
   )
 }

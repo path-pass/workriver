@@ -34,6 +34,16 @@ pub fn new_task(kind: Kind, title: &str) -> NewTask {
     NewTask { kind, subkind, title: title.into(), text: format!("do {title}"), line: None, blind: false, after: Vec::new(), reviews: None, revises: None, cause: None }
 }
 
+/// `--findings` as a review writes it: each a level and a problem, with what else it needs.
+pub fn findings(of: &[(&str, &str)]) -> String {
+    serde_json::Value::from(of.iter().map(|(level, text)| serde_json::json!({"severity": level, "problem": text, "impact": "it stays so", "where": ["src/a.rs:3"]})).collect::<Vec<_>>()).to_string()
+}
+
+/// A finding with all it needs.
+pub fn finding(level: work::Level, text: &str) -> work::NewFinding {
+    work::NewFinding { level, text: text.into(), impact: format!("{text}, still"), places: vec!["src/a.rs:3".into()], suggestion: None, external: None }
+}
+
 pub fn note(text: &str) -> Delivery {
     Delivery { note: text.into(), ..Delivery::default() }
 }

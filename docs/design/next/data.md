@@ -358,8 +358,11 @@ attachments, not in N1; no column is kept for it now.
 
 **`commit_link`** — not in N1.
 
-**`finding`** `+u` — `task_id`, `no`, `level`, `text`,
-`state`: `open` / `accepted` / `rejected` / `deferred`, `decided_note?`, `fix_task_id?`
+**`finding`** `+u` — `task_id`, `no`, `level`, `text` (the problem),
+`impact` (what happens if it is left), `places` (file paths, a JSON list, at least one; text, never
+opened by the service), `suggestion?` (JSON: its reviewer's `decision`, one of `accept`, `reject` and
+`defer`, and `reason`), `external?` (JSON: `system`, `key`, `url?` of an outside tracker, only kept
+and shown), `state`: `open` / `accepted` / `rejected` / `deferred`, `decided_note?`, `fix_task_id?`
 (the first task made with this finding as its `cause`, for display; whether the finding is
 handled is read from the tasks whose `cause` it is, README section 5.6).
 

@@ -11,7 +11,7 @@ fn review_to_finish() {
     let refused = |args: &[&str]| assert!(run(&mut agent(port,&fx.manager,args),1).starts_with("refused: "));
     let review = made(&lead(&["task","add",i,"--kind","review","--title","check","--reviews",fx.implement.as_str(),"--text","read"]),"task ");
     lead(&["task","start",&review]);
-    lead(&["task","deliver",&review,"--text","found","--reviewed",&sha("abc"),"--finding","P1 one","--finding","P2 two","--finding","P3 three"]);
+    lead(&["task","deliver",&review,"--text","found","--reviewed",&sha("abc"),"--findings",&findings_file(&fx,&[("P1","one"),("P2","two"),("P3","three")])]);
     let findings = task_row(&s,&user,&review)["findings"].take();
     let mut accepted = "";
     for (n,(decision,state)) in [("accept","accepted"),("reject","rejected"),("defer","deferred")].into_iter().enumerate() {

@@ -89,7 +89,7 @@ const TASK_DEP: Table = Table { name: "task_dep", columns: &["task_id", "after_i
 const EVIDENCE: Table = Table { name: "evidence", columns: &["id", "created_at", "task_id", "agent_id", "command", "result", "outcome"], key: &["id"] };
 const FINDING: Table = Table {
     name: "finding",
-    columns: &["id", "created_at", "updated_at", "task_id", "no", "level", "text", "state", "decided_note", "fix_task_id"],
+    columns: &["id", "created_at", "updated_at", "task_id", "no", "level", "text", "state", "decided_note", "fix_task_id", "impact", "places", "suggestion", "external"],
     key: &["id"],
 };
 const NOTE: Table = Table { name: "note", columns: &["id", "created_at", "intent_id", "task_id", "agent_id", "text"], key: &["id"] };
@@ -148,7 +148,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE TABLE finding(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             task_id TEXT NOT NULL, no INTEGER NOT NULL, level TEXT NOT NULL, text TEXT NOT NULL, state TEXT NOT NULL,
-            decided_note TEXT, fix_task_id TEXT);
+            decided_note TEXT, fix_task_id TEXT, impact TEXT NOT NULL, places TEXT NOT NULL, suggestion TEXT, external TEXT);
          CREATE INDEX finding_task ON finding(task_id, no, id);
          CREATE TABLE note(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL,
@@ -441,41 +441,80 @@ fn task(r: TaskRow) -> Result<Task, Fault> {
             Some(list) => serde_json::from_str::<Vec<String>>(&list).map_err(|_| broken(T, "what a gate asks about"))?.iter().map(|t| id(T, t, TaskId::parse)).collect::<Result<_, _>>()?,
             None => Vec::new(),
         },
-        counted: r.counted.map(|c| serde_json::from_str(&c).map_err(|_| broken(T, "what a delivery counted"))).transpose()?,
+        counted: r.counted.map(|c| of_json(T, "what a delivery counted", &c)).transpose()?,
     })
 }
 
 // --- finding, evidence, note ---
 
-const FINDING_BY_ID: &str = "SELECT id, task_id, no, level, text, state, decided_note, fix_task_id,
+const FINDING_BY_ID: &str = "SELECT id, task_id, no, level, text, state, decided_note, fix_task_id, impact, places, suggestion, external,
     (SELECT count(*) FROM finding f WHERE f.task_id = finding.task_id AND f.level = finding.level AND f.no <= finding.no) FROM finding WHERE id = ?1";
 const UNCHECKED_IN: &str = "SELECT id FROM task WHERE intent_id = ?1 AND kind = 'implement' AND state = 'delivered' AND NOT EXISTS (SELECT 1 FROM evidence e WHERE e.task_id = task.id)";
 const CAUSES_IN: &str = "SELECT t.id, f.task_id FROM task t JOIN finding f ON f.id = t.cause WHERE t.intent_id = ?1";
 const CAUSED_BY: &str = "SELECT cause, id FROM task WHERE cause IN (SELECT value FROM json_each(?1)) ORDER BY cause, no, id";
 
-type FindingRow = (String, String, i64, String, String, String, Option<String>, Option<String>, i64);
+struct FindingRow {
+    id: String,
+    task: String,
+    no: i64,
+    level: String,
+    text: String,
+    state: String,
+    decided_note: Option<String>,
+    fix_task: Option<String>,
+    impact: String,
+    places: String,
+    suggestion: Option<String>,
+    external: Option<String>,
+    place: i64,
+}
 
 /// Each with its place within its level, as `FINDING_BY_ID`'s, counted in one pass.
-const FINDINGS_OF: &str = "SELECT id, task_id, no, level, text, state, decided_note, fix_task_id,
+const FINDINGS_OF: &str = "SELECT id, task_id, no, level, text, state, decided_note, fix_task_id, impact, places, suggestion, external,
     row_number() OVER (PARTITION BY task_id, level ORDER BY no) FROM finding WHERE task_id IN (SELECT value FROM json_each(?1)) ORDER BY task_id, no, id";
 
+fn as_json(v: &impl serde::Serialize) -> String {
+    serde_json::to_string(v).expect("a list or an object of texts")
+}
+
+fn of_json<T: serde::de::DeserializeOwned>(table: &str, what: &str, s: &str) -> Result<T, Fault> {
+    serde_json::from_str(s).map_err(|_| broken(table, what))
+}
+
 fn finding_row(r: &Row<'_>) -> SqlResult<FindingRow> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?))
+    Ok(FindingRow {
+        id: r.get(0)?,
+        task: r.get(1)?,
+        no: r.get(2)?,
+        level: r.get(3)?,
+        text: r.get(4)?,
+        state: r.get(5)?,
+        decided_note: r.get(6)?,
+        fix_task: r.get(7)?,
+        impact: r.get(8)?,
+        places: r.get(9)?,
+        suggestion: r.get(10)?,
+        external: r.get(11)?,
+        place: r.get(12)?,
+    })
 }
 
 fn finding(r: FindingRow) -> Result<Finding, Fault> {
     const T: &str = "finding";
-    let (id_, task, no, level, text, state, decided_note, fix, place) = r;
     Ok(Finding {
-        id: id(T, &id_, FindingId::parse)?,
-        task: id(T, &task, TaskId::parse)?,
-        no,
-        level: from_text(T, "a level", LEVELS, &level)?,
-        place,
-        text,
-        state: from_text(T, "a state", FINDING_STATES, &state)?,
-        decided_note,
-        fix_task: opt(T, fix, TaskId::parse)?,
+        id: id(T, &r.id, FindingId::parse)?,
+        task: id(T, &r.task, TaskId::parse)?,
+        no: r.no,
+        level: from_text(T, "a level", LEVELS, &r.level)?,
+        place: r.place,
+        text: r.text,
+        impact: r.impact,
+        places: of_json(T, "its places", &r.places)?,
+        suggestion: r.suggestion.map(|s| of_json(T, "a suggestion", &s)).transpose()?,
+        external: r.external.map(|s| of_json(T, "an outside number", &s)).transpose()?,
+        state: from_text(T, "a state", FINDING_STATES, &r.state)?,
+        decided_note: r.decided_note,
+        fix_task: opt(T, r.fix_task, TaskId::parse)?,
     })
 }
 
@@ -973,8 +1012,8 @@ impl Port for Sqlite {
         unit.conn()
             .execute(
                 &format!(
-                    "INSERT INTO finding(id, created_at, updated_at, task_id, no, level, text, state, decided_note, fix_task_id)
-                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
+                    "INSERT INTO finding(id, created_at, updated_at, task_id, no, level, text, state, decided_note, fix_task_id, impact, places, suggestion, external)
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
                 ),
                 params![
                     f.id.as_str(),
@@ -984,7 +1023,11 @@ impl Port for Sqlite {
                     f.text,
                     text(FINDING_STATES, f.state),
                     f.decided_note,
-                    f.fix_task.as_ref().map(|x| x.as_str())
+                    f.fix_task.as_ref().map(|x| x.as_str()),
+                    f.impact,
+                    as_json(&f.places),
+                    f.suggestion.as_ref().map(as_json),
+                    f.external.as_ref().map(as_json)
                 ],
             )
             .map_err(fault)?;

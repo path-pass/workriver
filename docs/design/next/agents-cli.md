@@ -50,7 +50,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
 | `task show TASK [--full]` | `GET /api/tasks/{id}` | R7; R8 |
 | `task list INTENT [--state todo\|doing\|waiting\|answered\|delivered\|dropped]` | `GET /api/intents/{id}/tasks` | R7; R8 |
 | `task start TASK` | `POST /api/tasks/{id}/start` | T8 |
-| `task deliver TASK TEXT [--finding 'P1 …']… [--finding-file PATH]… [--reviewed SHA] [--attach PATH]… [--finding-attach N=PATH]…` | `POST /api/tasks/{id}/deliver` | T9; files T20 |
+| `task deliver TASK TEXT [--findings FILE] [--reviewed SHA] [--attach PATH]…` | `POST /api/tasks/{id}/deliver` | T9; files T20 |
 | `task evidence TASK --command C --result R --passed\|--failed [--attach PATH]…` | `POST /api/tasks/{id}/evidence` | T10; files T20 |
 | `task note TASK TEXT` | `POST /api/tasks/{id}/notes` | T10 |
 
@@ -58,16 +58,19 @@ model and its text. This replaces `--note` and `--handoff-file` of
   argument parser refuses a post without it, so a post that prompts no one is never an
   accident (README 9.1 item 15 stays: `nobody` prompts no one).
 - `task evidence` needs one of `--passed` and `--failed`; the argument parser refuses it without.
-- `--finding-attach N=PATH` gives a file to finding N of the delivery: 1 is the first `--finding`,
-  the `--finding-file` ones follow. `task show` lists the files of the delivery, of each check and
-  of each finding by size, type and quoted name, as `chat show` a message's; an agent cannot open
+- `--findings FILE` (`-`: standard input) is a JSON list of `{severity, problem, impact, where,
+  suggestion?, external?, attachments?}`: `where` a list of file paths, `suggestion` a `decision`
+  (`accept`, `reject`, `defer`) with its `reason`, `external` a `system` with its `key` and `url?`,
+  `attachments` paths. A list that cannot be read is not sent; an entry without a problem, an
+  impact or a place is refused by its number, and nothing is delivered. `task show` prints each
+  field, then the files and the decision; of a task a finding caused, that finding
+  whole. It lists the files of the delivery, of each check and finding by size, type and quoted name, as `chat show` a message's; an agent cannot open
   one yet, and the options' help and the guide `task` say so.
 - A review requires `--reviewed` with the full commit id (40 or 64 lowercase hex
   digits). `tests` may name the commit they ran on with it; `task show` then says "Tests ran on
   commit", not "Reviewed commit". No other task takes it.
-- A finding's first word is its level (`P1`, `P2`, `P3`), the rest its text. The `task`
-  recipe shows `--finding-file`, one file a finding, by a here-document: a finding quotes
-  code, and a backtick in a shell argument would run. `--finding` is for one plain line.
+- The `task` recipe gives the findings by a here-document: a finding quotes code, and a backtick
+  in a shell argument would run.
 - `--before MESSAGE` reads the page strictly older than that message. `before=` takes a
   signed position (300 characters, void after a restart); `around=` holds the message.
 - A manager is refused the four `task` writes above by their rows. A blind worker has this
@@ -578,7 +581,7 @@ machine to fetch it.
 |---|---|---|---|
 | `manager`, `teamlead`, `worker` | That role | Its start guide, the same file (5.3) | 240 |
 | `chat` | All | Places and threads; `--to` and who each word reaches; a here-document; `--attach`; file names, types and sizes in `chat show` | 250 |
-| `task` | Worker, teamlead | Show, start, evidence, a note, deliver; a review's findings by `--finding-file` and the commit reviewed; a blind review | 300 |
+| `task` | Worker, teamlead | Show, start, evidence, a note, deliver; a review's findings by `--findings` and the commit reviewed; a blind review | 300 |
 | `manager-work` | Manager | A to-do to an intent, and an intent added only for work on no to-do; the brief of an intent; delegate (the teamlead is prompted by the notice; a post `--to teamlead` adds what the brief does not say); answering a merge request (wait, or merge now); supersede and split; done, after the notice that the team is closed | 400 |
 | `plan` | Teamlead | Lines and the four branch prefixes; where the base and the worktrees are; tasks, their kinds and what each is for, `--after`, gates; starting, assigning, stopping, closing and resuming workers; an idle worker costs memory | 400 |
 | `review` | Teamlead | A review task; a blind review and its worker; deciding findings; a fix task with `--cause`; reading the delivered review with `task show --full` and making a gate for a user check | 300 |

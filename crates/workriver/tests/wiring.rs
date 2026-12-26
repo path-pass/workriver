@@ -16,7 +16,7 @@ use workriver::access::chat::{self, Channel, Place, Scope};
 use workriver::access::{Action, Error, Facts, Target, authorize};
 use workriver::ids::{AgentId, IntentId, MessageId, TaskId};
 use workriver::merges::Way;
-use workriver::work::{self, Delivery, Kind, Level, NewFinding, NewLine, NewTask, Others, Task, TaskDetail, TeamState};
+use workriver::work::{self, Delivery, Kind, Level, NewLine, NewTask, Others, Task, TaskDetail, TeamState};
 use workriver::delivery::{self as wd, State, Statement, What};
 use workriver_chat::{Author, Message, Recipient};
 use workriver::store::View;
@@ -220,7 +220,7 @@ fn a_delivery_says_what_came_of_its_checks() {
             let e = w.work().add_evidence(&wc, &task, "cargo test", "as said", *o).unwrap();
             renamed(&e, 'f');
         }
-        let findings = findings.iter().map(|level| work::NewFinding { level: *level, text: "it breaks".into() }).collect();
+        let findings = findings.iter().map(|level| finding(*level, "it breaks")).collect();
         let _ = w.work().deliver(&wc, &task, &work::Delivery { findings, reviewed_sha: (kind == Kind::Review).then(|| sha("abc")), ..note("[workriver] Evidence: 9 passed, 0 failed.") }).unwrap();
         let given = || {
             let g = w.n.b.read(|v| k.d().given(v, &t.lead.id)).unwrap().into_iter().find(|g| !g.void).unwrap();
@@ -292,7 +292,7 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     let m = replies(w, &intent, &root).into_iter().find(|m| m.id == to_reviewer[0].0).expect("handed from the review's thread");
     assert_eq!((card(w, &m).0, card(w, &m).1), ("assigned", review.as_str()));
     let _ = w.work().start_task(&rc, &review).unwrap();
-    let findings = vec![NewFinding { level: Level::P2, text: "a finding".into() }];
+    let findings = vec![finding(Level::P2, "a finding")];
     let finding = w.work().deliver(&rc, &review, &Delivery { note: "reviewed".into(), findings, reviewed_sha: Some(sha("aaa111")) }).unwrap().remove(0);
     // After it delivers it is still a blind worker: its scope is its thread.
     assert!(matches!(&scope_of(w, &reviewer.id).read, chat::Places::Thread { root, .. } if *root == task(w, &review).thread_root));

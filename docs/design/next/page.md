@@ -612,19 +612,22 @@ the present page's panel: the same order, words and marks, on what the new recor
     are the files of the message that tells the teamlead), what became of that message in section
     9's words, "Copy message"; one not accepted with its receipt's words.
 - **A finding** is a row, as on the present page: grouped by level with each level's count, in
-  the order they were numbered. Its chevron unfolds it (its whole text, the decision's note);
-  a press on its name or its text picks it (3.3), which unfolds it too. Its name is its level
-  and its place within it, `P2-1`, given by the service; it never changes, findings being only
-  added. Ids in its text and in the note are chips. What became of it: **open**, the
+  the order they were numbered. Its chevron unfolds it (its whole text; while it is open, what
+  its reviewer suggests and why; what happens if it is left; where; its files; the decision's
+  note); a press on its name or its text picks it (3.3), which unfolds it too. Its name is its
+  level and its place within it, `P2-1`, given by the service; it never changes, findings being
+  only added. Ids in its text and in the note are chips. What became of it: **open**, the
   teamlead's mark and "The teamlead decides"; **accepted**, the agent icon, "Accepted by the
   teamlead", and once it caused any, "Leads to" with **every** task it caused, each by its name
   and state, a link; **rejected**, its text quiet and struck through; **deferred**, its text
-  quiet, a clock. That has half the row, or a line of its own where the list is narrower than
-  640 px, for every state, and scrolls sideways when long: a decision or a new task moves nothing.
-  A task the list does not hold keeps its place by the start of its id ("not here"); while the
-  intent's tasks are not read it is a link still, and when that read failed the panel says so,
-  with "try again". A picked one has the ink mark (section 4), never violet; led to again ("see
-  the finding"), it is unfolded and brought into view again.
+  quiet, a clock. Before it stand its number in an outside tracker, a chip (a link only to an
+  address of the web), and of an open one "Suggests accept". What became of it has half the row,
+  or a line of its own where the list is narrower than 640 px, for every state, and scrolls
+  sideways when long: a decision or a new task moves nothing. A task the list does not hold keeps
+  its place by the start of its id ("not here"); while the intent's tasks are not read it is a
+  link still, and when that read failed the panel says so, with "try again". A picked one has the
+  ink mark (section 4), never violet; led to again ("see the finding"), it is unfolded and
+  brought into view again.
 - **Input and output** stand side by side from 560 px of the panel's own width, a review's
   output twice as wide as its input, else one under the other. One under the other, an
   addition that comes while the panel is open waits behind "1 new addition", in a place that
@@ -1952,7 +1955,7 @@ not designs of this file.
 | `GET /api/intents/{id}` | R4, R5, R6 | The intent and team rows, the lines with their merge requests and results, the teamlead's line, earlier attempts, **the counts of its tasks by state** | Lines: all (120 at most in the year set) | **Requirement**: a count by state on the tasks' intent index (a named read of `work`) |
 | `GET /api/intents/{id}/tasks` | R7 | Tasks for the flow: id, name (`i14#5`), line, kind, state, agent, blind, dependencies, title | Whole | `work` |
 | `GET /api/names?project=&names=…` | R4, R7 | The intents and tasks the names typed in the box or in ⌘K (`i14`, `i14#5`, comma-separated, at most 100) name now in the project, with their ids, titles and kinds; the page sends ids (section 3.4) | All the names of one box, in one read | `intent` by (project, `no`) among intents with no successor; `task` by (intent, `no`): **requirement** if `work` has no such named read |
-| `GET /api/tasks/{id}` | R7, R8 | A task's panel and its thread's head: the task's facts and text, its evidence, its additions with who and when, the finding that caused it whole; its findings, each with its name (`P2-1`) and **every task it led to** (`leads_to`, in this read only); **the names of the ids in its texts and of the agents who wrote them**, as `chat`'s; a gate's answers, each with when, its words (section 9, a receipt's) and, once accepted, its `files` and what became of the message that tells the teamlead (`said`; both in this read only). A blind worker's own task has no names, no cause and no `leads_to` | — | `work`; names: `views`; gate answers: **requirement**, `gate_answer` by task (a named read of `inputs`) |
+| `GET /api/tasks/{id}` | R7, R8 | A task's panel and its thread's head: the task's facts and text, its evidence, its additions with who and when, the finding that caused it whole; its findings, each with its name (`P2-1`), its fields and **every task it led to** (`leads_to`, in this read only); **the names of the ids in its texts and of the agents who wrote them**, as `chat`'s; a gate's answers, each with when, its words (section 9, a receipt's) and, once accepted, its `files` and what became of the message that tells the teamlead (`said`; both in this read only). A blind worker's own task has no names, no cause and no `leads_to` | — | `work`; names: `views`; gate answers: **requirement**, `gate_answer` by task (a named read of `inputs`) |
 | `GET /api/chat?place=&before=&limit=` | R14 | A page back from the newest or from a `pos` (chat.md 4 `read`); each message with author, recipient, a long text's beginning, attachments' rows, its record's fields, **its delivery's state as section 9's words, the reason, the agent it is delivered to, its place in the line and the time it has waited (cannot be confirmed: since it was begun), the take-back request**, **the names of the ids in the page's texts, in the texts its cards draw from their records (a gate's text), of the agents who wrote its messages and of the intents whose conversations hold them** (a list over several places, "needs you", has no conversation to name them by): one map, for every reference and every bare full id found in them, every agent author and every intent place, to its kind, its page name (`i14`, `i14#5`, an agent's name), title and attempt, or "not here" (section 3.4), and **the reply count of each root** | 50, clamped 1..200 | `read` exists; reply counts: **requirement** (19, item 1); the ids' names: **requirement** (19, item 8) |
 | `GET /api/chat?place=&around=<message id>` | R14 | A page around a message, with the `pos` to go on older and newer; for the jump and `#m-…` | 50 | **Requirement** (19, item 1) |
 | `GET /api/chat?place=&after=<pos>` | R14 | A page forward after a `pos`: catching up after a hidden tab, scrolling down after a jump | 50 | **Requirement** (19, item 1) |

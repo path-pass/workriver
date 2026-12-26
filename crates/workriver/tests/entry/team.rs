@@ -45,15 +45,19 @@ fn task_files() {
     let file = |name: &str| { let p = dir.path().join(name); std::fs::write(&p,format!("in {name}")).unwrap(); p.to_str().unwrap().to_owned() };
     let (shot,log,odd) = (file("shot.png"),file("run.log"),file("it's odd.txt"));
     lead(&["task","evidence",&t,"--command","npm test","--result","1 failed","--failed","--attach",&log],0);
-    let base = ["task","deliver",&t,"--text","tried","--finding","P1 it breaks","--finding","P2 it is slow"];
-    for bad in ["3=x","0=x","x","=x"] { assert!(!run(agent(port,&fx.teamlead,&base).args(["--finding-attach",bad]),2).is_empty(),"{bad}"); }
-    run(agent(port,&fx.teamlead,&base).args(["--attach",&shot,"--finding-attach",&format!("2={odd}"),"--finding-attach",&format!("2={log}")]),0);
+    let list = file("findings.json");
+    std::fs::write(&list,json!([
+        {"severity":"P1","problem":"it breaks","impact":"no entry","where":["a.rs:3","b.rs"],"suggestion":{"decision":"defer","reason":"rare"},"external":{"system":"jira","key":"ABC-12"}},
+        {"severity":"P2","problem":"it is slow","impact":"a wait","where":["c.rs"],"attachments":[odd,log]}]).to_string()).unwrap();
+    lead(&["task","deliver",&t,"--text","tried","--findings",&list,"--attach",&shot],0);
     let row = ok(get(s.port,&format!("/api/tasks/{t}"),&user))["task"].take();
     let names = |v: &Value| v.as_array().map(|a| a.iter().map(|f| f["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>()).unwrap_or_default();
     assert_eq!(names(&row["delivery_files"]),["shot.png"]);
     assert_eq!([names(&row["findings"][0]["files"]),names(&row["findings"][1]["files"])],[vec![],vec!["it's odd.txt".to_owned(),"run.log".into()]]);
     let show = lead(&["task","show",&t,"--full"],0);
-    for part in ["  | tried\nFiles:\n  11 bytes image/png \"shot.png\"\n","  | 1 failed\nFiles:\n  10 bytes text/plain \"run.log\"\n","  | it is slow\nFiles:\n  15 bytes text/plain \"it's odd.txt\"\n  10 bytes text/plain \"run.log\""] {
+    for part in ["  | tried\nFiles:\n  11 bytes image/png \"shot.png\"\n","  | 1 failed\nFiles:\n  10 bytes text/plain \"run.log\"\n",
+        " \"jira:ABC-12\"\n  | it breaks\nIf left:\n  | no entry\nWhere:\n  | a.rs:3\n  | b.rs\nSuggests defer:\n  | rare\n",
+        "  | it is slow\nIf left:\n  | a wait\nWhere:\n  | c.rs\nFiles:\n  15 bytes text/plain \"it's odd.txt\"\n  10 bytes text/plain \"run.log\""] {
         assert!(show.contains(part),"{part}\n--\n{show}");
     }
     assert!(!show.contains("in run.log"));
@@ -65,15 +69,20 @@ fn task_files() {
     lead(&["task","evidence",&other,"--command","npm test","--result","all","--passed","--attach",&big],0);
     assert_eq!(ok(get(s.port,&format!("/api/tasks/{other}"),&user))["task"]["evidence"][0]["files"][0]["size"],2 << 20);
     // Its texts have 1 MiB together, whatever its files: each of these fits, the two do not.
-    let (note,finding) = (file("note.md"),file("finding.md"));
+    let note = file("note.md");
     std::fs::write(&note,"n".repeat(600 << 10)).unwrap();
-    std::fs::write(&finding,format!("P1 {}","f".repeat(600 << 10))).unwrap();
-    let deliver = ["task","deliver",&other,"--file",&note,"--finding-file",&finding,"--finding-attach",&format!("1={big}")];
+    let write = |n: usize| {
+        let mut one: Value = serde_json::from_str(&findings(&[("P1",&"f".repeat(n))])).unwrap();
+        one[0]["attachments"] = json!([big]);
+        std::fs::write(&list,one.to_string()).unwrap();
+    };
+    write(600 << 10);
+    let deliver = ["task","deliver",&other,"--file",&note,"--findings",&list];
     assert_eq!(lead(&deliver,2),format!("{TEXTS_TOO_LARGE}\n"));
     // What is taken at that limit is read back, by the command line, the brief and the page.
     // (The note is read by its beginning, a finding whole.)
     std::fs::write(&note,"n").unwrap();
-    std::fs::write(&finding,format!("P1 {}","f".repeat((1 << 20) - 200))).unwrap();
+    write((1 << 20) - 200);
     lead(&deliver,0);
     let read = get(s.port,&format!("/api/tasks/{other}"),&user);
     assert!((1 << 20..(1 << 20) + (4 << 10)).contains(&read.body.len()),"{} bytes",read.body.len());
@@ -110,7 +119,8 @@ fn task_round_trip() {
     assert_eq!(count(&fx),4);
     let delivery = (1..=13).map(|n| format!("sent {n}")).collect::<Vec<_>>().join("\n");
     let deliver = ["task","deliver",&t,"--text",&delivery];
-    for extra in [["--reviewed",&sha("abc")],["--finding","P1 misplaced"]] {
+    let list = findings_file(&fx,&[("P1","misplaced")]);
+    for extra in [["--reviewed",&sha("abc")],["--findings",&list]] {
         assert!(run(agent(port,&fx.teamlead,&deliver).args(extra),1).starts_with("refused: "));
         assert_eq!(detail()["state"],"doing");
     }
@@ -163,15 +173,28 @@ fn blind_review() {
     call(&["task","evidence",t,"--command","inspect","--result","saw code","--passed"]);
     let file = fx.data.join("finding");
     let issue = format!("{}last","界".repeat(5600));
-    std::fs::write(&file,format!("P2 {issue}")).unwrap();
+    let write = |of: &Value| std::fs::write(&file,of.to_string()).unwrap();
     let reviewed = sha("a123");
     let deliver = ["task","deliver",t,"--text","checked","--reviewed",&reviewed];
     let before = count(&fx);
-    for bad in [&["--finding","P2"][..],&["--finding","P0 no"],&["--finding-file","-","--finding-file","-"]] {
-        run(agent(port,&token,&deliver).args(bad),2);
+    let whole = json!({"severity":"P2","problem":"p","impact":"i","where":["a.rs"]});
+    let but = |field: &str, v: Value| { let mut f = whole.clone(); f[field] = v; json!([whole,f]) };
+    // A list that cannot be read is not sent; what an entry lacks is refused by its place.
+    for (bad,why) in [(json!({}),"JSON list"),(but("severity",json!("P0")),"finding 2 of the list"),(but("wher",json!(["a"])),"finding 2 of the list"),(but("suggestion",json!({"decision":"maybe","reason":"r"})),"finding 2 of the list")] {
+        write(&bad);
+        let said = run(agent(port,&token,&deliver).args(["--findings",file.to_str().unwrap()]),2);
+        assert!(said.contains(why),"{bad}: {said}");
     }
+    run(agent(port,&token,&["task","deliver",t,"--file","-","--findings","-"]).args(["--reviewed",&reviewed]),2);
     assert_eq!(count(&fx),before);
-    let receipt = run(agent(port,&token,&deliver).args(["--finding","P1 use `a`","--finding-file",file.to_str().unwrap()]),0);
+    for (field,v,why) in [("problem",json!(" "),"no problem"),("impact",json!(""),"no impact"),("where",json!([]),"no where"),("where",json!([" "]),"no where")] {
+        write(&but(field,v));
+        let said = run(agent(port,&token,&deliver).args(["--findings",file.to_str().unwrap()]),1);
+        assert_eq!(ok(get(s.port,&format!("/api/tasks/{t}"),&user))["task"]["state"],"doing");
+        assert!(said.starts_with("refused: ") && said.contains("a finding needs a problem, an impact and at least one where (a file path)") && said.contains(&format!("finding 2 of the list has {why}")),"{said}");
+    }
+    write(&serde_json::from_str(&findings(&[("P1","use `a`"),("P2",&issue)])).unwrap());
+    let receipt = run(agent(port,&token,&deliver).args(["--findings",file.to_str().unwrap()]),0);
     let row = ok(get(s.port,&format!("/api/tasks/{t}"),&user));
     let f = &row["task"]["findings"];
     let ids: Vec<_> = f.as_array().unwrap().iter().map(|f| f["id"].as_str().unwrap()).collect();
@@ -237,7 +260,7 @@ fn task_input() {
     too_large(&deliver);
     std::fs::write(&path,vec![b'"';(1 << 20) + 1]).unwrap();
     too_large(&deliver);
-    too_large(&["task","deliver",t,"--text","n","--finding-file",path.to_str().unwrap()]);
+    too_large(&["task","deliver",t,"--text","n","--findings",path.to_str().unwrap()]);
     for args in [&["task","note",t][..], &["task","note",t,"--file","-","--text","hi"],
         &["task","show","short"], &["task","list",t,"--state","other"]] {
         assert_ne!(run(&mut cli(args),2),MISSING);
@@ -289,7 +312,7 @@ fn a_task_of_each_kind_from_the_command_line() {
     let t = made(&add(&["--kind","tests"],0),"task ");
     call(&["task","start",&t],0);
     let on = "a".repeat(40);
-    call(&["task","deliver",&t,"--text","ran them","--reviewed",&on,"--finding","P2 it fails twice"],0);
+    call(&["task","deliver",&t,"--text","ran them","--reviewed",&on,"--findings",&findings_file(&fx,&[("P2","it fails twice")])],0);
     let text = call(&["task","show",&t],0);
     assert!(text.contains(&format!("\nTests ran on commit: \"{on}\"")) && !text.contains("Reviewed commit"),"{text}");
     assert!(text.contains("\nStarted: ") && text.contains("\nDelivered: ") && text.contains(" P2 open"),"{text}");

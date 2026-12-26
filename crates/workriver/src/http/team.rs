@@ -485,6 +485,17 @@ async fn start_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<
 pub(super) struct FindingIn {
     level: String,
     text: String,
+    /// It and `places` are needed: the write says which finding lacks one.
+    #[serde(default)]
+    #[ts(as = "String")]
+    impact: String,
+    #[serde(default)]
+    #[ts(as = "Vec<String>")]
+    places: Vec<String>,
+    #[serde(default)]
+    suggestion: Option<work::Suggestion>,
+    #[serde(default)]
+    external: Option<work::External>,
     /// Its files, by their place among the files sent.
     #[serde(default)]
     #[ts(optional = nullable)]
@@ -518,7 +529,7 @@ async fn deliver(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Str
     if !named.into_iter().eq(0..sent.len()) {
         return Err(Refusal::invalid("http.files_named_once", "each file sent is named once, by the note or by one finding, by its place from 0"));
     }
-    let findings = x.findings.into_iter().map(|f| Ok(NewFinding { level: one_of(&f.level, &[Level::P1, Level::P2, Level::P3], "finding level")?, text: f.text })).collect::<Result<_, Refusal>>()?;
+    let findings = x.findings.into_iter().map(|f| Ok(NewFinding { level: one_of(&f.level, &[Level::P1, Level::P2, Level::P3], "finding level")?, text: f.text, impact: f.impact, places: f.places, suggestion: f.suggestion, external: f.external })).collect::<Result<_, Refusal>>()?;
     let d = Delivery { note: x.note, findings, reviewed_sha: x.reviewed_sha };
     blocking(move || {
         if !sent.is_empty() {

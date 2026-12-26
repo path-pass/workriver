@@ -318,6 +318,11 @@ export type EvidenceId = string;
 export type EvidenceIn = { command: string, result: string, outcome?: Outcome | null, };
 
 /**
+ * A finding's number in an outside tracker: only kept and shown.
+ */
+export type External = { system: string, key: string, url?: string, };
+
+/**
  * What did not get through, on its `delivery_failed` card: its words, and the card of the
  * thing that failed when it has one.
  */
@@ -343,7 +348,19 @@ export type FileRefusal = "older";
  */
 export type FileRow = { seq: number, generation: number, turn: number, at: string, body: unknown, };
 
-export type Finding = { id: FindingId, task: TaskId, no: number, level: FindingLevel, text: string, state: FindingState, decided_note: string | null, fix_task: TaskId | null, 
+export type Finding = { id: FindingId, task: TaskId, no: number, level: FindingLevel, text: string, 
+/**
+ * What happens if it is left.
+ */
+impact: string, 
+/**
+ * Where it shows: file paths, as text.
+ */
+places: Array<string>, 
+/**
+ * What its reviewer suggests be decided.
+ */
+suggestion?: Suggestion, external?: External, state: FindingState, decided_note: string | null, fix_task: TaskId | null, 
 /**
  * Its level and its place within it, `P2-1`.
  */
@@ -368,6 +385,10 @@ export type FindingCounts = { open: number, accepted: number, rejected: number, 
 export type FindingId = string;
 
 export type FindingIn = { level: string, text: string, 
+/**
+ * It and `places` are needed: the write says which finding lacks one.
+ */
+impact: string, places: Array<string>, suggestion?: Suggestion | null, external?: External | null, 
 /**
  * Its files, by their place among the files sent.
  */
@@ -1059,6 +1080,16 @@ export type StoppedNeed = { task: TaskId, name: string, title: string, intent: s
  * A stop ordered: the delivery it waits on.
  */
 export type Stopping = { waits: string, };
+
+/**
+ * What its reviewer suggests be decided of a finding.
+ */
+export type Suggested = "accept" | "reject" | "defer";
+
+/**
+ * A reviewer's suggestion, with one sentence of why. Who decides does so all the same.
+ */
+export type Suggestion = { decision: Suggested, reason: string, };
 
 /**
  * A user's sweep with its receipt (inputs.md 2.4): the entries as ordered, and the machine's

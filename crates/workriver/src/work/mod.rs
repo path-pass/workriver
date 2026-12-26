@@ -35,7 +35,7 @@ pub(crate) mod store;
 
 pub use designs::{Earlier, History};
 pub use posts::{ChatPosts, RecordKind};
-pub use store::{Copied, Counted, Evidence, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Phase, By, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};
+pub use store::{Copied, Counted, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::SystemTime;
@@ -408,6 +408,18 @@ pub struct TaskEdit {
 pub struct NewFinding {
     pub level: Level,
     pub text: String,
+    pub impact: String,
+    pub places: Vec<String>,
+    pub suggestion: Option<Suggestion>,
+    pub external: Option<External>,
+}
+
+impl NewFinding {
+    /// What it lacks, by the present version's rule.
+    fn lacks(&self) -> Option<&'static str> {
+        let blank = |s: &String| s.trim().is_empty();
+        [(blank(&self.text), "problem"), (blank(&self.impact), "impact"), (self.places.iter().all(blank), "where")].into_iter().find(|(lacks, _)| *lacks).map(|(_, what)| what)
+    }
 }
 
 /// What `task deliver` carries: its note; the findings of a review or of tests (possibly
@@ -1142,8 +1154,12 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             }
             require_commit("the commit the tests ran on", sha)?;
         }
-        for f in &d.findings {
-            nonempty("a finding's text", &f.text)?;
+        for (n, f) in d.findings.iter().enumerate() {
+            if let Some(what) = f.lacks() {
+                // A command line made before a finding had these fields sends neither.
+                let older = if f.impact.is_empty() && f.places.is_empty() { "; if the command line has no --findings, update workriver on this machine" } else { "" };
+                return Err(Error::Invalid(format!("{row}: a finding needs a problem, an impact and at least one where (a file path); finding {} of the list has no {what}{older}", n + 1).into()));
+            }
         }
         Ok(())
     }
@@ -1191,7 +1207,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 let no = i64::try_from(n).ok().and_then(|n| n.checked_add(1)).ok_or_else(|| broken("too many findings to number".into()))?;
                 let place_in_level = places.entry(f.level).or_default();
                 *place_in_level += 1;
-                let finding = Finding { id: FindingId::new(), task: id.clone(), no, level: f.level, place: *place_in_level, text: f.text.clone(), state: FindingState::Open, decided_note: None, fix_task: None };
+                let finding = Finding { id: FindingId::new(), task: id.clone(), no, level: f.level, place: *place_in_level, text: f.text.clone(), impact: f.impact.clone(), places: f.places.clone(), suggestion: f.suggestion.clone(), external: f.external.clone(), state: FindingState::Open, decided_note: None, fix_task: None };
                 self.b.insert_finding(O, unit, &finding)?;
                 if let Some(its) = files.findings.get(n) {
                     files::attach(self.b, unit, &Owner::Finding(finding.id.clone()), its)?;

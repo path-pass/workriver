@@ -889,6 +889,8 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     ("task", "revises"), ("task", "asks"), ("task", "counted"),
     // What came of a check (data.md, `evidence`).
     ("evidence", "outcome"),
+    // What a finding says besides its text (data.md 6).
+    ("finding", "impact"), ("finding", "places"), ("finding", "suggestion"), ("finding", "external"),
 ];
 const LATER_ROWS: &[(&str, &str)] = &[
     // A started to-do's draft, its record card and the card's place in the order.

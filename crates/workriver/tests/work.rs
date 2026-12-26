@@ -507,7 +507,7 @@ fn a_task_says_who_made_it_and_when_it_was_started_and_delivered() {
 fn t9_tests_deliver_findings_and_need_no_commit_and_a_design_has_neither() {
     let w = World::new();
     let t = w.team("one");
-    let found = || Delivery { findings: vec![NewFinding { level: Level::P2, text: "it fails twice".into() }], ..note("ran them") };
+    let found = || Delivery { findings: vec![finding(Level::P2, "it fails twice")], ..note("ran them") };
     let started = |kind| {
         let id = w.task(&t, kind, None);
         w.work().start_task(&t.tl, &id).unwrap();
@@ -577,7 +577,7 @@ fn t6_to_t9_a_task_is_assigned_started_and_delivered_with_a_note() {
     invalid(w.work().start_task(&wc, &task), "not a task to start");
     // No note: refused. Findings are a review's.
     invalid(w.work().deliver(&wc, &task, &note(" ")), "delivery note is empty");
-    let with_findings = Delivery { findings: vec![NewFinding { level: Level::P2, text: "x".into() }], ..note("done") };
+    let with_findings = Delivery { findings: vec![finding(Level::P2, "x")], ..note("done") };
     invalid(w.work().deliver(&wc, &task, &with_findings), "findings belong to a review or tests task");
     w.n.set_runs_model(&worker.id, Some("gpt-5-2026"));
     let _ = w.work().deliver(&wc, &task, &note("done, 12 passed")).unwrap();
@@ -643,7 +643,7 @@ fn t9_a_review_delivers_its_findings_and_commit_and_t11_decides_them() {
     invalid(w.work().deliver(&rc, &review, &note("looked")), "reviewed commit is empty");
     let d = Delivery {
         note: "three findings".into(),
-        findings: vec![NewFinding { level: Level::P1, text: "a".into() }, NewFinding { level: Level::P2, text: "b".into() }, NewFinding { level: Level::P3, text: "c".into() }],
+        findings: vec![finding(Level::P1, "a"), finding(Level::P2, "b"), finding(Level::P3, "c")],
         reviewed_sha: Some(sha("abc123")),
     };
     let found = w.work().deliver(&rc, &review, &d).unwrap();
@@ -1272,7 +1272,7 @@ fn the_posts_the_text_requires_are_made_with_their_records() {
     let assigned = w.n.posted("assigned");
     assert_eq!((assigned.len(), assigned[0].recipient.as_deref(), assigned[0].record.as_deref()), (1, Some(reviewer.id.as_str()), Some(review.as_str())));
     let _ = w.work().start_task(&rc, &review).unwrap();
-    let found = w.work().deliver(&rc, &review, &Delivery { note: "one".into(), findings: vec![NewFinding { level: Level::P2, text: "x".into() }], reviewed_sha: Some(sha("c")) }).unwrap();
+    let found = w.work().deliver(&rc, &review, &Delivery { note: "one".into(), findings: vec![finding(Level::P2, "x")], reviewed_sha: Some(sha("c")) }).unwrap();
     let (delivered, cards) = (w.n.posted("delivered"), w.n.posted("finding"));
     assert_eq!((delivered.len(), delivered[0].author.as_str()), (1, reviewer.id.as_str()));
     assert_eq!((cards.len(), cards[0].recipient.as_deref(), cards[0].record.as_deref()), (1, None, Some(found[0].as_str())));
@@ -1303,7 +1303,7 @@ fn r8_returns_the_causing_findings_id_to_a_blind_reviewer() {
     let review = w.task(&t, Kind::Review, None);
     let _ = w.work().assign(&t.tl, &review, &reviewer.id).unwrap();
     let _ = w.work().start_task(&rc, &review).unwrap();
-    let f = w.work().deliver(&rc, &review, &Delivery { note: "n".into(), findings: vec![NewFinding { level: Level::P2, text: "x".into() }], reviewed_sha: Some(sha("c1")) }).unwrap();
+    let f = w.work().deliver(&rc, &review, &Delivery { note: "n".into(), findings: vec![finding(Level::P2, "x")], reviewed_sha: Some(sha("c1")) }).unwrap();
     w.work().decide(&t.tl, &f[0], FindingState::Accepted, None).unwrap();
     let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, cause: Some(f[0].clone()), ..new_task(Kind::Review, "b") }).unwrap();
     let (_, oc) = w.blind_worker(&t, &blind, &model("codex", None));
@@ -1735,7 +1735,7 @@ impl Designing<'_> {
     fn done(&self, id: &TaskId) -> Vec<FindingId> {
         let review = task_of(self.w, &self.t.tl, id).unwrap().task.kind == Kind::Review;
         self.w.work().start_task(&self.t.tl, id).unwrap();
-        let findings = if review { vec![NewFinding { level: Level::P2, text: "x".into() }] } else { vec![] };
+        let findings = if review { vec![finding(Level::P2, "x")] } else { vec![] };
         self.w.work().deliver(&self.t.tl, id, &Delivery { note: format!("note of {id}"), findings, reviewed_sha: review.then(|| sha("a")) }).unwrap()
     }
     /// The user's answer to a gate, and what the teamlead is told.
@@ -1980,7 +1980,7 @@ fn each_of_two_revisions_sees_the_design_it_revises() {
     d.done(&first);
     let review = d.review(&first);
     w.work().start_task(&d.t.tl, &review).unwrap();
-    let two = ["x", "y"].map(|text| NewFinding { level: Level::P2, text: text.into() }).to_vec();
+    let two = ["x", "y"].map(|text| finding(Level::P2, text)).to_vec();
     let found = w.work().deliver(&d.t.tl, &review, &Delivery { note: "two".into(), findings: two, reviewed_sha: Some(sha("a")) }).unwrap();
     let pairs = [
         [d.revising(&first, &[]), d.revising(&first, &[&oldest])],

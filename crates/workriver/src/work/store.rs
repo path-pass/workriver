@@ -315,6 +315,37 @@ pub enum FindingState {
     Deferred,
 }
 
+/// What its reviewer suggests be decided of a finding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
+pub enum Suggested {
+    Accept,
+    Reject,
+    Defer,
+}
+
+/// A reviewer's suggestion, with one sentence of why. Who decides does so all the same.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export_to = "wire.ts")]
+pub struct Suggestion {
+    pub decision: Suggested,
+    pub reason: String,
+}
+
+/// A finding's number in an outside tracker: only kept and shown.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export_to = "wire.ts")]
+pub struct External {
+    pub system: String,
+    pub key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub url: Option<String>,
+}
+
 /// A problem a review found, delivered with it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Finding {
@@ -325,7 +356,14 @@ pub struct Finding {
     pub level: Level,
     /// Its place within its level, in the order of `no`: counted in the read, no column.
     pub place: i64,
+    /// The problem.
     pub text: String,
+    /// What happens if it is left.
+    pub impact: String,
+    /// File paths that show it, each with a line if there is one: text, never opened here.
+    pub places: Vec<String>,
+    pub suggestion: Option<Suggestion>,
+    pub external: Option<External>,
     pub state: FindingState,
     pub decided_note: Option<String>,
     pub fix_task: Option<TaskId>,

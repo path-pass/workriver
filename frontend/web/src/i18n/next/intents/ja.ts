@@ -38,6 +38,8 @@ const ja: OneForm<typeof en> = {
     accepted: 'teamlead が採用',
     rejected: 'teamlead が却下',
     deferred: 'teamlead が保留',
+    suggests: '提案：{{decision}}',
+    decision: { accept: '採用', reject: '却下', defer: '保留' },
   },
   decide: { noteShort: 'メモ' },
   io: {
@@ -50,6 +52,9 @@ const ja: OneForm<typeof en> = {
     field: '{{name}}：',
     noFindingsYet: 'まだありません。',
     noFindings: '問題は見つかりませんでした。',
+    impact: '放置した場合',
+    evidence: '場所',
+    sep: '、',
   },
   gate: {
     asks: '確認の対象',

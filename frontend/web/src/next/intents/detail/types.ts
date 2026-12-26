@@ -1,5 +1,5 @@
 // The work of an intent as a task's panel draws it, whatever the service's rows call things: shapes.ts makes it.
-import type { Attachment, GateResult, ReceiptCode, Said } from '../../api/wire'
+import type { Attachment, External, GateResult, ReceiptCode, Said, Suggestion } from '../../api/wire'
 import type { Kinded } from '../kinds'
 
 /**
@@ -33,6 +33,14 @@ export interface Finding {
   name: string;
   severity: string;
   problem: string;
+  /** What happens if it is left. */
+  impact: string;
+  /** Where it shows. */
+  evidence: string[];
+  /** What the agent that found it suggests be decided. */
+  recommendation?: Suggestion;
+  /** Its id in the user's own bug or task system. */
+  external?: External;
   state: FindingState;
   /** The decision's note. */
   note?: string;

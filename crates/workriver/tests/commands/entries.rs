@@ -106,7 +106,7 @@ fn delivery_returns_one_set_of_findings() {
     let task = w.task(&t, work::Kind::Review, None);
     w.work().start_task(&t.tl, &task).unwrap();
     let result = r.json(&t.lead.id, &format!("/api/tasks/{task}/deliver"),
-        json!({"note":"seen","reviewed_sha":sha("abc"),"findings":[{"level":"p1","text":"broken"}]}));
+        json!({"note":"seen","reviewed_sha":sha("abc"),"findings":[{"level":"p1","text":"broken","impact":"i","places":["a"]}]}));
     assert_eq!(result.as_array().unwrap().len(), 1);
     r.one("SELECT count(*) FROM finding", &[]);
     r.one("SELECT count(*) FROM task t JOIN finding f ON f.task_id=t.id JOIN message m ON m.id=t.delivery_message_id
@@ -333,7 +333,7 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
     r.one("SELECT count(*) FROM agent WHERE id=?1 AND blind_task_id=?2 AND started_by=?3", &[&reviewer, &rev, lead.as_str()]);
     w.n.set_life(&blind, "running", false);
     call("T8", &blind, "tasks/{}/start", &rev, json!({}));
-    let f = call("T9", &blind, "tasks/{}/deliver", &rev, json!({"note":"seen","reviewed_sha":sha("abc"),"findings":[{"level":"p1","text":"bad"}]}));
+    let f = call("T9", &blind, "tasks/{}/deliver", &rev, json!({"note":"seen","reviewed_sha":sha("abc"),"findings":[{"level":"p1","text":"bad","impact":"i","places":["a"]}]}));
     call("T11", lead, "findings/{}/decide", &id(f[0].clone()), json!({"decision":"accepted"}));
     r.one("SELECT count(*) FROM finding WHERE task_id=?1 AND state='accepted'", &[&rev]);
     let note = id(call("T10", &blind, "tasks/{}/notes", &rev, json!({"text":"detail"})));

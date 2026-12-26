@@ -275,7 +275,11 @@
         "no": 1,
         "state": "open",
         "task": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
-        "text": "it breaks"
+        "text": "it breaks",
+        "impact": "nobody gets in",
+        "places": [
+         "src/a.rs:3"
+        ]
        }
       ],
       "id": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
@@ -364,7 +368,11 @@
         "no": 1,
         "state": "open",
         "task": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
-        "text": "it breaks"
+        "text": "it breaks",
+        "impact": "nobody gets in",
+        "places": [
+         "src/a.rs:3"
+        ]
        }
       ],
       "id": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
@@ -453,7 +461,11 @@
         "no": 1,
         "state": "open",
         "task": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
-        "text": "it breaks"
+        "text": "it breaks",
+        "impact": "nobody gets in",
+        "places": [
+         "src/a.rs:3"
+        ]
        }
       ],
       "id": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
@@ -507,7 +519,11 @@
       "no": 1,
       "state": "open",
       "task": "01a25fe1-7baf-77a6-ba0e-45d330f2b38b",
-      "text": "it breaks"
+      "text": "it breaks",
+      "impact": "nobody gets in",
+      "places": [
+       "src/a.rs:3"
+      ]
      },
      "id": "01a25fe1-7bb5-70a7-b913-ae685a2ba2a3",
      "kind": "finding"

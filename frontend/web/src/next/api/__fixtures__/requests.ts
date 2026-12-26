@@ -33,7 +33,7 @@ export const smallest = {
   taskEdit: {} satisfies W.TaskEditIn,
   assign: { agent: 'a' } satisfies W.AssignIn,
   worker: { name: 'n', harness: 'h' } satisfies W.WorkerIn,
-  finding: { level: 'P1', text: 't' } satisfies W.FindingIn,
+  finding: { level: 'P1', text: 't', impact: 'i', places: ['a.rs'] } satisfies W.FindingIn,
   deliver: { note: 'n' } satisfies W.DeliverIn,
   evidence: { command: 'c', result: 'r' } satisfies W.EvidenceIn,
   text: { text: 't' } satisfies W.TextIn,

@@ -39,6 +39,8 @@ const en = {
     accepted: 'Accepted by the teamlead',
     rejected: 'Rejected by the teamlead',
     deferred: 'Deferred by the teamlead',
+    suggests: 'Suggests {{decision}}',
+    decision: { accept: 'accept', reject: 'reject', defer: 'defer' },
   },
   decide: { noteShort: 'Note' },
   io: {
@@ -51,6 +53,9 @@ const en = {
     field: '{{name}}: ',
     noFindingsYet: 'Nothing yet.',
     noFindings: 'No problems found.',
+    impact: 'If left alone',
+    evidence: 'Where',
+    sep: ', ',
   },
   gate: {
     asks: 'What this asks about',

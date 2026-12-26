@@ -479,7 +479,7 @@ pub fn task_alone(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>
         parts.told = told.into_iter().map(|m| { let of = (files.remove(&m).unwrap_or_default(), said.remove(m.as_str())); (m, of) }).collect();
     }
     let d = &parts.detail;
-    let found = d.findings.iter().chain(&parts.cause).flat_map(|f| [Some(f.text.as_str()), f.decided_note.as_deref()]).flatten();
+    let found = d.findings.iter().chain(&parts.cause).flat_map(|f| [Some(f.text.as_str()), Some(f.impact.as_str()), f.suggestion.as_ref().map(|s| s.reason.as_str()), f.decided_note.as_deref()]).flatten();
     let answers = parts.answers.iter().flatten().filter_map(|a| a.verdict.note());
     let writers = d.notes.iter().map(|n| n.by.as_str()).chain(d.evidence.iter().map(|e| e.by.as_str())).chain(d.task.agent.as_ref().map(AgentId::as_str)).chain(match &d.task.made_by { Some(work::By::Agent(a)) => Some(a.as_str()), _ => None });
     let texts = std::iter::once(d.task.text.as_str()).chain(d.delivery_note.as_deref()).chain(d.notes.iter().map(|n| n.text.as_str())).chain(found).chain(answers).chain(writers).chain(parts.asks.iter().flatten().filter_map(|(e, _)| Some(e.note.as_ref()?.0.as_str())));

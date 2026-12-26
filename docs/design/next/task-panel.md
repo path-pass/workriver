@@ -311,9 +311,8 @@ read into the agent's own directory and prints the path. **PROPOSED for that ste
 words must say it, and the guides do ("an agent cannot open a file; say in words what it shows").
 
 **As built (step 7)**: the three owners `message`, `evidence` and `finding`; `note` comes with the
-additions (step 8), and so do `task note --attach` and `finding note`. Until a finding has an entry
-of its own (2.9) its file is given as `--finding-attach N=PATH`. Every file sent with evidence is
-the evidence's, so its JSON names none. What the write asks (the right, the states, the texts) is
+additions (step 8), and so do `task note --attach` and `finding note`. Every file sent with evidence
+is the evidence's, so its JSON names none. What the write asks (the right, the states, the texts) is
 one function, asked before the bytes are stored and again in the write. The budget is the route's,
 for its texts and files together, with files or without, in the command line as in the service.
 
@@ -1210,6 +1209,7 @@ spec; this file is removed by whichever lands last.**
   read and the press. The answer does not say what the user had seen, and this design adds no
   such check.
 - An agent cannot open any file yet (2.4, 2.6).
+- The texts of one task have no limit together: about five near 1 MiB each pass the 5 MiB `task show` reads (2.6).
 - Files are never removed (data.md 1), and records that carry them will be many: a delivery with
   screenshots is some MiB for good. No limit in all is proposed; the count is to be looked at.
 - The line of a waiting request follows the task its agent is doing **now**. A request raised in
