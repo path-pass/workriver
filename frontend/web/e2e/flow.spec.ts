@@ -284,6 +284,17 @@ test('"needs you" and back keep the thread that was there, by the tabs, by the k
   await expect(page.locator('[data-back]')).toHaveCount(0)
 })
 
+test('"g" then "n" goes to "needs you" when the page is drawn again between the two keys', async ({ page, d }) => {
+  const i = await busiest(d)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFlow(page, d, i.project, i.id)
+  await page.keyboard.press('g')
+  await page.setViewportSize({ width: 1100, height: 900 })
+  await expect(page.locator('[data-width="medium"]')).toBeVisible()
+  await page.keyboard.press('n')
+  await expect(tab(page, 1)).toHaveAttribute('aria-selected', 'true')
+})
+
 for (const [named, name] of [['one unbroken word', 'w'.repeat(48)], ['many words', 'worker '.repeat(40).trim()]] as const)
 test(`at its least height and 440 px wide a panel with a long title, many dependencies and a long agent's name (${named}) keeps its controls, its request and its texts in reach`, async ({ page, d }) => {
   const i = await busiest(d)
