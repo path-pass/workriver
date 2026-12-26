@@ -519,15 +519,16 @@ of what it changes and never the whole suite; nobody runs the suite on a develop
 | `rust` | `cargo check --workspace --all-targets --features dev`, `cargo test --workspace --no-fail-fast`, the page's typecheck and vitest |
 | `product` | The isolated release, and the product-path case on it |
 | `pages` | The Playwright specs on Chromium and WebKit, in shards, each a share of the tests (`fullyParallel`) |
-| `rust-macos` | On macOS: `cargo test`, the isolated release and the product-path case |
-| `pages-macos` | On macOS: the Playwright specs on WebKit; on `next` on Chromium too |
+| `macos` | On macOS, on one machine: `cargo test`, the isolated release and the product-path case, then the Playwright specs on WebKit; on `next` on Chromium too. The specs run also when a Rust test failed |
 | `result` | The page tests' reports of all shards and systems merged (it fails when one is missing), and one answer for the jobs that were to run: on a draft, those of Linux |
 | `whole-suite` | **The one check to read before a merge.** Green only when every job above ran and passed, on both systems. It fails on a draft, a fork and a cancelled run, and when any job was skipped |
 
 The macOS half is there because the product is used on a Mac: a caller's process, the process
-tests and WebKit are the system's own. An account has 5 macOS jobs at once in all its
-repositories, so a run takes 2 and a draft pull request none. **Open a pull request as a draft,
-and mark it ready when the work is done**: a push to a ready one takes two macOS jobs each time.
+tests and WebKit are the system's own. It is one job because GitHub does not always have a
+machine to give: a job that gets none in 15 minutes is cancelled, and `whole-suite` is then red
+with nothing wrong in the change. An account has 5 macOS jobs at once in all its repositories; a
+draft pull request takes none. **Open a pull request as a draft, and mark it ready when the work
+is done**: a push to a ready one takes a macOS job each time.
 A pull request from a fork runs nothing: whoever takes it reads it first and pushes it to a branch
 here. A pull request whose base is changed to `next` gets a run; an edit of its title or text
 gets none (it leaves skipped jobs and a check `text-edited`, and `whole-suite` as it was). The
@@ -547,7 +548,7 @@ repository's owner sets a rule for `next`; it is the user's to set:
 
 **The seven tests macOS in CI skips.** GitHub's macOS runs with SIP off, so a system program's
 environment is not withheld there. The seven tests about a withheld one are skipped on it, by
-exact name, in `rust-macos`'s step; on Linux they run, and the manager runs them on a Mac with SIP
+exact name, in `macos`'s step; on Linux they run, and the manager runs them on a Mac with SIP
 on before each push of `next`:
 
 ```sh
@@ -566,7 +567,7 @@ cases of their own, which then run everywhere.
 **The deadlines of a close, in real time.** One test holds a close to its 3 s and 5 s on the
 machine's own clock, with a real harness (`host::tests::in_real_time_a_close_on_a_slow_table_keeps_its_deadlines`,
 macOS). A machine that stalls across a deadline makes it red though the close is right, so it is
-not in the suite: `rust-macos` runs it in a step of its own. What a close does and says is tested
+not in the suite: `macos` runs it in a step of its own. What a close does and says is tested
 without the machine's clock (`process/tests.rs`).
 
 **A test that fails now and then.** In CI, and only there, a failed page test is run once more
@@ -575,7 +576,7 @@ in its summary and in a warning, and its trace is in the report. The manager rec
 something to cure. What fails twice fails the run, and a run is not started again to turn it
 green. The Rust tests are not run again. The product path is run once more in the same way, but
 `result` does not have its report: **look for the word "flaky" in the summaries of `product` and
-`rust-macos`**, on a green run too.
+`macos`**, on a green run too.
 
 After the page and development build, `bash crates/workriver/tests/product.sh`
 checks the development symbols as a control, checks the product's dependency tree
@@ -611,4 +612,4 @@ Reading a run with `gh`:
 - The page tests' report, with the traces of what was run again and the failed tests'
   attachments: `gh run download <id> -n pages-report -D <dir>`, then
   `pnpm exec playwright show-report <dir>`. The other jobs' whole output:
-  `-n rust-output`, `rust-macos-output`, `product-output`.
+  `-n rust-output`, `macos-output`, `product-output`.
