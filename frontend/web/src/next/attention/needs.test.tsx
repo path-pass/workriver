@@ -120,9 +120,11 @@ const all = (first: Answer, pages: Page[]): AllNeeds => ({
 const waits = () => all(f.waits.first, f.waits.pages)
 const asks = () => all(f.asks.needs, [])
 
+let live: Live
 function frame(children: ReactNode, projects = f.waits.projects) {
+  live = new Live({ hidden: () => false }, () => 0)
   return (
-    <LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}>
+    <LiveContext.Provider value={live}>
       <TooltipProvider>
         <SharedProjects.Provider value={{ data: projects, error: undefined, retry: () => {} }}><ShowWork.Provider value={shown}>{children}</ShowWork.Provider></SharedProjects.Provider>
       </TooltipProvider>
@@ -195,6 +197,16 @@ describe('the groups and their rows (7.2)', () => {
     expect(r.querySelectorAll('button')).toHaveLength(1)
     await act(async () => head(r).click())
     expect(moved).toEqual([{ kind: 'machines', machine: s.machine, right: 'needs' }])
+  })
+
+  it('expired sign-ins, however many: the machines are read once, and once more when they change', async () => {
+    const s = f.waits.first.sign_in[0]!
+    await draw({ ...waits(), sign_in: [s, { ...s, harness: 'claude' }] })
+    expect(rows('sign_in')).toHaveLength(2)
+    const read = () => svc.calls.filter(c => c[0] === 'machines').length
+    await vi.waitFor(() => expect(read()).toBe(1))
+    await act(async () => live.notice({ kinds: ['projects'] }))
+    await vi.waitFor(() => expect(read()).toBe(2), { timeout: 3000 })
   })
 
   it("a request: its agent, what it asks; its head opens its card where it is, where it is answered", async () => {

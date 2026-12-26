@@ -60,8 +60,10 @@ pub fn halted(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>, asking: &
     let agents: BTreeMap<AgentId, agents::Agent> = agents::halted_of(b, view, &holders.into_iter().collect::<Vec<_>>())?
         .into_iter()
         .filter(|a| a.machine.as_ref().is_some_and(|m| machines.contains(m)))
+        // It waits for the user and has that row, also once it is gone: what it waits for stays.
+        .filter(|a| a.unusable_reason.is_none() && !asking.contains(&a.id))
         .filter(|a| match a.state {
-            AgentState::Idle => a.unusable_reason.is_none() && !asking.contains(&a.id),
+            AgentState::Idle => true,
             // A teamlead that ended is its intent's row.
             _ => a.role() == Role::Worker && a.state_since + GONE_FOR <= now,
         })

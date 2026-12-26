@@ -156,11 +156,12 @@ function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | '
           <Link to={open}>{t('card.gate.see')}</Link>
         </Head>
       )
+    // Whom this notice told, not who has the task now: it may have been assigned again since.
     case 'assigned':
       return (
         <Head>
           <span className="font-mono text-ink">{name}</span>
-          {task.agent === null ? <span>{t('card.notAssigned')}</span> : <span>{t('card.assignedTo')} <AgentName id={task.agent} /></span>}
+          <span>{t('card.assignedTo')} <AgentName id={(m.recipient ?? '').replace(/^agent:/, '')} /></span>
         </Head>
       )
     case 'delivered': {

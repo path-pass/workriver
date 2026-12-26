@@ -471,6 +471,37 @@ fn what_stands_still_with_nobody_at_it_needs_the_user() {
     assert_eq!((ended.stopped.len(), ended.leadless.len()), (0, 0));
 }
 
+/// page.md 7.2: a worker that cannot be seen any more keeps what it waited for: the request, or
+/// the sign-in, is its row, and it is no second one as stopped, however long it is gone.
+#[test]
+fn a_lost_worker_that_waits_for_the_user_is_not_also_stopped() {
+    use workriver::views::needs;
+    let w = World::new();
+    let t = w.team("first");
+    let held = |name: &str| {
+        let (x, xc) = w.worker(&t, &model(name, None));
+        let doing = w.task(&t, Kind::Implement, None);
+        w.work().assign(&t.tl, &doing, &x.id).unwrap();
+        w.work().start_task(&xc, &doing).unwrap();
+        (x, doing)
+    };
+    let ((asks, _), (signed_out, _), (gone, its)) = (held("codex"), held("codex"), held("codex"));
+    w.n.ask_offer(&asks.id, asks.generation, 1, Offer::Options(vec![Choice { id: "accept".into(), label: None }]));
+    let since = |ago: u64| humantime::format_rfc3339_micros(std::time::SystemTime::now() - std::time::Duration::from_secs(ago)).to_string();
+    w.n.raw().execute("UPDATE agent SET unusable_reason = 'sign_in', unusable_since = ?2 WHERE id = ?1", [signed_out.id.as_str(), since(90).as_str()]).unwrap();
+    for x in [&asks, &signed_out, &gone] {
+        w.n.raw().execute("UPDATE agent SET state = 'lost', state_since = ?2 WHERE id = ?1", [x.id.as_str(), since(61).as_str()]).unwrap();
+    }
+    w.n.raw().execute("UPDATE agent SET state = 'working' WHERE id = ?1", [t.lead.id.as_str()]).unwrap();
+    let (list, counts) = w.n.b.read(|v| {
+        let open = needs::open(w.n.b, v, &w.user)?;
+        Ok::<_, Error>((needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)?, needs::counts(w.n.b, v, w.n.chat, &w.user, &open)?))
+    }).unwrap();
+    assert_eq!(list.halted.stopped.iter().map(|s| (s.task.id.clone(), s.gone)).collect::<Vec<_>>(), [(its, true)]);
+    assert_eq!(list.approvals.len(), 1);
+    assert_eq!(counts.of_intent(&t.intent), 2, "the request and the one that is gone");
+}
+
 /// What the writes of gate answers left: the rows, and the messages about `gate` in its thread
 /// with their deliveries to the teamlead.
 fn gate_written(w: &World, gate: &TaskId) -> (i64, i64, i64) {

@@ -1,7 +1,7 @@
 // The rows of "needs you" in their groups: of the present page's attention/Inbox.tsx. Each is a
 // link to where its thing is dealt with, and holds no answer; a message has "mark read" beside it
 // (W24). Which rows stand in the list, and until when, is Needs.tsx's.
-import { useContext, useState, type ReactNode } from 'react'
+import { useContext, useMemo, useState, type ReactNode } from 'react'
 import { Button } from '@/ui/primitives/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/ui/primitives/collapsible'
 import { contentLang } from '@/i18n'
@@ -37,6 +37,8 @@ export interface Listed {
 interface Naming {
   titles: AllNeeds['project_titles']
   names: AllNeeds['names']
+  /** The machines' names by id; none before they are read. */
+  machines: ReadonlyMap<string, string>
 }
 
 /** An id's page name, as the answer names it; the id itself when it is not here. */
@@ -64,13 +66,11 @@ function Place({ project, thing }: { project: string; thing?: string }) {
   return <span className="unit"><span className="opacity-70"><span lang={contentLang(project)}>{visible(project)}</span>{thing && ' / '}</span>{thing && <span lang={contentLang(thing)}>{visible(thing)}</span>}</span>
 }
 
-function useDrawn(r: InboxRow, { titles, names }: Naming, act: ReturnType<typeof useAct>): Drawn {
+function useDrawn(r: InboxRow, { titles, names, machines }: Naming, act: ReturnType<typeof useAct>): Drawn {
   const { t, waited, lang } = useAttentionText()
   const chat = useChatText()
   const projects = useProjectsText()
   const work = useContext(ShowWork)
-  // Named only for a sign-in (its row alone has the machine's id without its name).
-  const machines = useLive(r.kind === 'sign_in' ? 'needs:machines' : null, ['projects'], () => calls.machines())
   const project = (id: string) => titles[id] ?? id
   const middle = () => {
     goToNeed(r, 'needs')
@@ -125,7 +125,7 @@ function useDrawn(r: InboxRow, { titles, names }: Naming, act: ReturnType<typeof
     }
     case 'sign_in': {
       const s = r.signIn
-      const machine = machines.data?.items.find(x => x.id === s.machine)?.name ?? s.machine
+      const machine = machines.get(s.machine) ?? s.machine
       return {
         kind: 'machine', level: 'warn', icon: 'machine',
         title: t('signIn', { harness: visible(s.harness), machine: visible(machine) }),
@@ -199,9 +199,12 @@ type Folds = Partial<Record<Group, boolean>>
 const readFolds = (): Folds => { try { return JSON.parse(localStorage.getItem(FOLDED) ?? '{}') ?? {} } catch { return {} } }
 
 /** The rows in their groups, an empty group not drawn. Each group folds by its heading, which counts what waits. */
-export function InboxList({ rows, titles, names, read }: Naming & { rows: Listed[]; read: (r: InboxRow) => void }) {
+export function InboxList({ rows, titles, names, read }: Omit<Naming, 'machines'> & { rows: Listed[]; read: (r: InboxRow) => void }) {
   const { t, num } = useAttentionText()
   useMinute(rows.length > 0)
+  // Read once for all the rows, and only for a sign-in's: it alone has the machine's id without its name.
+  const all = useLive(rows.some(l => l.row.kind === 'sign_in') ? 'needs:machines' : null, ['projects'], () => calls.machines())
+  const machines = useMemo(() => new Map(all.data?.items.map(m => [m.id, m.name])), [all.data])
   const [folds, setFolds] = useState(readFolds)
   const fold = (g: Group, folded: boolean) => {
     const next = { ...folds, [g]: folded }
@@ -220,7 +223,7 @@ export function InboxList({ rows, titles, names, read }: Naming & { rows: Listed
             </CollapsibleTrigger>
           </h3>
           <CollapsibleContent asChild>
-            <ul className="flex flex-col gap-0.5">{mine.map(l => <Row key={l.row.key} l={l} naming={{ titles, names }} read={read} />)}</ul>
+            <ul className="flex flex-col gap-0.5">{mine.map(l => <Row key={l.row.key} l={l} naming={{ titles, names, machines }} read={read} />)}</ul>
           </CollapsibleContent>
         </section>
       </Collapsible>

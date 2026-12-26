@@ -133,6 +133,15 @@ describe("a task's events", () => {
     expect(text()).toContain('assigned to worker-3')
   })
 
+  it('assigned again, to another: each line says whom it told, whoever has the task now', async () => {
+    const second = of(f.threads.done, 'assigned')
+    const first = { ...second, id: 'm-first', recipient: `agent:${failedTo}` }
+    for (const [m, who] of [[first, 'worker-9'], [second, 'worker-3']] as const) {
+      await draw(m)
+      expect(text()).toContain(`assigned to ${who}`)
+    }
+  })
+
   it("delivered: by whom, in one line with a link to the task's panel, where the note is; a review's with its commit and findings' count", async () => {
     const m = of(f.threads.done, 'delivered')
     await draw(m)
