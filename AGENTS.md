@@ -224,6 +224,6 @@ moves code keeps the guards of `docs/design/guards.md` green without editing the
   loop: all agents share the account's API limit. A red run is read from its `result` job and its
   artifacts (`docs/design/next/code.md` section 6), not run again here or there. A test that
   passed only when run again is reported to the manager, to be cured: `result` names the page's;
-  the product path's stand in the summaries of `product` and `rust-macos`, on a green run too.
+  the product path's stand in the summaries of `product` and `macos`, on a green run too.
 - Runtimes come from mise (node, rust). Do not install tools globally; keep dependencies
   inside the project.
