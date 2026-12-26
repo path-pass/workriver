@@ -100,7 +100,7 @@ const TURNS: &[(&str, &[Step])] = &[
         ],
     ),
     (
-        "The user answered the gate: pass.",
+        "The user answered the gate: done.",
         &[
             ("", "", "workriver line close {line} --text Ready"),
             ("", "", "workriver merge request {line} --branch feat/blue --sha {sha}"),

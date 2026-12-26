@@ -213,7 +213,7 @@ impl Gen {
         mx.b.write(|u| mx.deliveries.stated(u, &w.id, &st).map(drop)).map_err(|e| anyhow!("{e}"))
     }
 
-    /// The user's answers to gates (W26): pass and fail, each on a gate made to wait and then
+    /// The user's answers to gates (W26): done and a problem, each on a gate made to wait and then
     /// answered; the pass answered again (`already_answered`); a gate still waiting for a
     /// task (`not_waiting`); a task that is no gate (`no_target`). The intents first that need
     /// nobody and are of a machine other than the first: what the answer tells the teamlead
@@ -233,15 +233,15 @@ impl Gen {
         let open = tasks.iter().find(|t| t.task.kind == Kind::Implement && matches!(t.task.state, TaskState::Todo | TaskState::Doing)).ok_or_else(|| anyhow!("live intent {} has no open task", one.intent.id))?;
         let early = self.gate_waits(one, vec![open.task.id.clone()], tick)?;
         let answers = [
-            (&pass, Verdict::Pass),
-            (&fail, Verdict::Fail("The check printed an error on the second device: the build is for the wrong architecture.".into())),
-            (&pass, Verdict::Pass),
-            (&early, Verdict::Pass),
-            (&open.task.id, Verdict::Pass),
+            (&pass, Verdict::Done(None)),
+            (&fail, Verdict::Problem("The check printed an error on the second device: the build is for the wrong architecture.".into())),
+            (&pass, Verdict::Done(None)),
+            (&early, Verdict::Done(None)),
+            (&open.task.id, Verdict::Done(None)),
         ];
         for (task, verdict) in answers {
             tick();
-            m("gate answer", inputs::answer_gate(a.b, &a.work(), &self.user, task, verdict))?;
+            m("gate answer", inputs::answer_gate(a.b, &a.work(), &self.user, task, verdict, &[]))?;
         }
         Ok(())
     }

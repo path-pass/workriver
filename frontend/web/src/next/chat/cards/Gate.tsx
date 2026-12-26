@@ -1,5 +1,5 @@
 // A gate's card (page.md 8.2, W26): its name, title and text (a command in a code block has
-// "copy", as every code block has); "pass" and "fail" (fail with what happened) while it
+// "copy", as every code block has); "done" and "problem" (with what happened) while it
 // waits; every answer written for it, oldest first, each with its receipt (inputs.md 2.2: a
 // gate answer has a receipt, not a delivery). A gate whose predecessor was dropped says so and
 // is still answerable. The write names the gate the card shows; what it wrote comes back with
@@ -71,7 +71,7 @@ function Answer({ a }: { a: GateAnswer }) {
   )
 }
 
-/** Whether "fail" is opened, and the text written for it. */
+/** Whether "problem" is opened, and the text written for it. */
 export interface VerdictDraft {
   failing: boolean
   why: string
@@ -80,7 +80,7 @@ export interface VerdictDraft {
 export const NO_VERDICT: VerdictDraft = { failing: false, why: '' }
 
 /**
- * "pass", and "fail" with what happened (inputs.md 2.2: fail needs its text). The card's and its
+ * "done", and "problem" with what happened (inputs.md 2.2: it needs its text). The card's and its
  * row's in "needs you", each keeping its `draft` where its rows are kept. Off while `off` (a
  * write came back, written.ts); `took` is told what came back.
  */
@@ -103,8 +103,8 @@ export function Verdicts({ task, off, took, draft }: { task: string; off: boolea
         <>
           <Field label={t('card.gate.why')} value={why} onChange={setWhy} lines={3} />
           <div className="flex gap-1.5">
-            <Button size="sm" variant="outline" disabled={busy || why.trim() === ''} onClick={() => send({ result: 'fail', text: why })}>
-              {t('card.gate.sendFail')}
+            <Button size="sm" variant="outline" disabled={busy || why.trim() === ''} onClick={() => send({ result: 'problem', text: why })}>
+              {t('card.gate.sendProblem')}
             </Button>
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => setFailing(false)}>
               {t('card.cancel')}
@@ -113,11 +113,11 @@ export function Verdicts({ task, off, took, draft }: { task: string; off: boolea
         </>
       ) : (
         <div className="flex gap-1.5">
-          <Button size="sm" disabled={busy} onClick={() => send({ result: 'pass' })}>
-            {t('card.gate.pass')}
+          <Button size="sm" disabled={busy} onClick={() => send({ result: 'done' })}>
+            {t('card.gate.done')}
           </Button>
           <Button size="sm" variant="outline" disabled={busy} onClick={() => setFailing(true)}>
-            {t('card.gate.failOpen')}
+            {t('card.gate.problemOpen')}
           </Button>
         </div>
       )}

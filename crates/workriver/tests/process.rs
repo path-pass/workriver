@@ -2060,7 +2060,7 @@ fn x17_x3_gate_and_finish() {
     assert!(needs.to_string().contains(&gate), "the gate is under needs you: {needs}");
     let waiting = c.intent_line(&user, false);
     assert_eq!(c.count(&format!("SELECT count(*) FROM message WHERE record_kind = 'gate' AND record_id = '{gate}'")), 1);
-    c.ok("POST", &format!("/api/tasks/{gate}/answer"), &user, Some(json!({"result": "pass"})));
+    c.ok("POST", &format!("/api/tasks/{gate}/answer"), &user, Some(json!({"result": "done"})));
     assert_eq!(c.told("The team is closed: the intent can be done."), 0);
     let by = close_deadline();
     c.ok("POST", &format!("/api/intents/{id}/finish"), &tl, Some(json!({"handoff": "what the team did"})));
@@ -2071,7 +2071,7 @@ fn x17_x3_gate_and_finish() {
     let to: String = c.n.raw().query_row("SELECT recipient FROM message WHERE text = 'The team is closed: the intent can be done.'", [], |r| r.get(0)).unwrap();
     assert_eq!(to, "manager");
     assert_eq!(c.told("This intent is delegated to you."), 1);
-    assert_eq!(c.told("The user answered the gate: pass."), 1);
+    assert_eq!(c.told("The user answered the gate: done."), 1);
     let finished = c.intent_line(&user, false);
     c.ok("POST", &format!("/api/intents/{id}/done"), &user, None);
     let done = c.intent_line(&user, true);

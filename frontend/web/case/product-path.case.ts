@@ -331,8 +331,8 @@ test('the product path', async ({ page, beside, c }) => {
     await view('Flow')
     await task('i1#2').click() // its thread holds the card
     await right.getByRole('tab', { name: 'Conversation' }).click()
-    await right.getByRole('button', { name: 'pass', exact: true }).click()
-    await expect(right.locator('[data-card="gate"]')).toContainText('answered: pass')
+    await right.getByRole('button', { name: 'done', exact: true }).click()
+    await expect(right.locator('[data-card="gate"]')).toContainText('answered: done')
     await expect(number(i1)).toHaveCount(0)
     await left.getByRole('button', { name: 'All projects' }).click()
     await expect(project).toBeVisible()

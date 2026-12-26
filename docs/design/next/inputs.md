@@ -72,7 +72,7 @@ a receipt:
 
 | Kind | Result |
 |---|---|
-| Gate answer | `pass` / `fail` |
+| Gate answer | `done` / `problem` |
 | Sweep | per process: `ended` / `alive` / `unverifiable` |
 
 After `accepted` a receipt never becomes `not_accepted`.
@@ -162,15 +162,19 @@ message whose recipient is the user has no delivery.
 
 **`gate_answer`** — key: `id` (the task's `answer_id` when accepted). `task_id`, `no` (its
 written number among the task's answers, given by the unit that writes it: the order they
-were written, [data.md](data.md) section 3), `result`: `pass` / `fail`, `text?` (required
-for `fail`); its receipt: `progress`: `confirmed` /
-`not_accepted`, `reason?`. The receipt's result is the answer's own `result`: a gate
+were written, [data.md](data.md) section 3), `result`: `done` / `problem`, `text?` (the
+user's note: required for `problem`); its receipt: `progress`: `confirmed` /
+`not_accepted`, `reason?`, `message_id?`: the message of an accepted answer, none of a
+refused one. The receipt's result is the answer's own `result`: a gate
 answer is never `accepted` without being `confirmed`.
 
 Accepted when: the gate is `waiting`, the team is `working`. Then in the
 same transaction: `task.state = answered`, `task.result`, `task.answer_id`; a message in the
-task's thread to the teamlead (a system message: order number 1000); the row
-`confirmed`. All or nothing.
+task's thread to the teamlead (a system message: order number 1000; the result, and the note
+when there is one); **the files given with the answer, which are that message's**; the row
+`confirmed`. All or nothing. A refused answer has no message, so no files: the page still has
+them. The page holds an answer three seconds, so that it can be undone, before it sends it
+([page.md](page.md) 5.1a): an answer sent is not taken back.
 
 Not accepted: `already_answered`, `not_waiting`, `intent_abandoned`, `no_target`.
 
@@ -388,7 +392,7 @@ answer and the sweep in the same situations, and what the user does.
 
 | Situation | Gate answer | Sweep | What is sent to an agent: the page, and the user |
 |---|---|---|---|
-| Online, the agent free | Receipt `confirmed`, `pass` or `fail`, in one transaction: completes the gate, posts to the teamlead, writes the receipt, all or nothing. The gate card shows the answer; this "needs you" clears | Receipt `confirmed`, each process's outcome; no message. Each named process is checked at the signal | "not delivered", "in progress", "took effect" (an answer: "answered: <option>", the card closed when its request is settled). A stop with no turn running: "not delivered: that turn has ended". After a close that left processes the user sweeps what is listed |
+| Online, the agent free | Receipt `confirmed`, `done` or `problem`, in one transaction: completes the gate, posts to the teamlead, writes the receipt, all or nothing. The gate card shows the answer; this "needs you" clears | Receipt `confirmed`, each process's outcome; no message. Each named process is checked at the signal | "not delivered", "in progress", "took effect" (an answer: "answered: <option>", the card closed when its request is settled). A stop with no turn running: "not delivered: that turn has ended". After a close that left processes the user sweeps what is listed |
 | A turn is running | The gate does not wait for anyone. Its notice to the teamlead is a message of order number 1000 and waits its turn: "not delivered" | `confirmed`, per process, whatever the turn does | A message: "not delivered", its place among the waiting and how long; the user takes it back, or stops the turn. An answer, a stop and a close are not held behind it |
 | B is cut off, and comes back | `confirmed` or `not_accepted` at once: the gate is a record, not on B. Its notice waits as a message | `accepted`, owed to B, carried out when it is back. Nothing is signalled while cut off | Every input is written at once ([services.md](services.md) 6.3). "not delivered: B cut off since …", or, for what B's sidecar stated begun before the cut, "in progress" until B is back (decision 174). A close is not carried out by any other machine |
 | The target is gone | `not_accepted`: `already_answered`, `not_waiting`, `intent_abandoned`, `no_target`; result empty. "did not take effect" with the reason | `confirmed`; a named process that is gone is `ended`, one that no longer matches is not signalled and is `unverifiable` | A message to an agent that is closed, or whose team is stopped: "not delivered" beside the agent's state; it stays so (decision 171) and the user may take it back. An answer whose request ended: "not delivered: the request has ended"; the card is already closed |

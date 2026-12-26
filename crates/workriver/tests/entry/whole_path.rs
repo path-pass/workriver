@@ -114,8 +114,8 @@ fn whole_path_dry() {
     let gate = made(&lead(&["task","add",&i,"--kind","gate","--after",&write,
         "--title","Try it","--text","Check the report against the manual"]),"task ");
     task_until(&s,&user,&gate,"gate open",|t|t["state"]=="waiting");
-    ok(post(s.port,&format!("/api/tasks/{gate}/answer"),&user,&json!({"result":"pass"})));
-    assert!(lead(&["task","show",&gate]).contains(&format!("task {gate} answered pass")));
+    ok(post(s.port,&format!("/api/tasks/{gate}/answer"),&user,&json!({"result":"done"})));
+    assert!(lead(&["task","show",&gate]).contains(&format!("task {gate} answered done")));
 
     for (l,repo,base,sha) in [(&line,fx.w.remote.as_str(),app.as_path(),&candidate),
         (&manual,local_id,docs.path(),&written)] {

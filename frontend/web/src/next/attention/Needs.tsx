@@ -136,7 +136,7 @@ function Since({ at }: { at: number }) {
 function GateRow({ g, settled, here: mine, answered }: { g: Answer['gates'][number]; settled: boolean; here: boolean; answered: () => void }) {
   const { t } = useChatText()
   const here = useAttentionText()
-  // Its answer came back: "pass" stays off until the row read changes (written.ts).
+  // Its answer came back: "done" stays off until the row read changes (written.ts).
   const w = useWritten(g)
   const draft = useState(NO_VERDICT)
   return (

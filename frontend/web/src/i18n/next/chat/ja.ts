@@ -168,11 +168,11 @@ const ja: OneForm<typeof en> = {
       see: 'この指摘を見る',
     },
     gate: {
-      pass: '合格',
-      fail: '不合格',
-      failOpen: '不合格…',
+      done: '完了',
+      problem: '問題あり',
+      problemOpen: '問題あり…',
       why: '起きたこと',
-      sendFail: '不合格を送る',
+      sendProblem: '問題を送る',
       predecessorDropped: 'その前のタスクは取り下げられました。このゲートには引き続き回答できます。',
       receipt: {
         already_answered: '受け付けられませんでした：別の回答で回答済み',

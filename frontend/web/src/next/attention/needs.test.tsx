@@ -149,28 +149,28 @@ describe('the groups and their rows (7.2)', () => {
     expect(host.textContent).toBe('Nothing needs you.')
   })
 
-  it('a gate: its name, title, since when; "pass" answers the gate shown; its head opens the thread at its card', async () => {
+  it('a gate: its name, title, since when; "done" answers the gate shown; its head opens the thread at its card', async () => {
     await draw(waits())
     const g = f.waits.first.gates[0]!
     const r = rows('gate')[0]!
     expect(head(r).textContent).toContain(`${g.name}gate: ${g.title}`)
     expect(head(r).textContent).toContain('since')
-    await act(async () => button(r, 'pass').click())
-    expect(svc.calls).toContainEqual(['answerGate', g.task, { result: 'pass' }])
+    await act(async () => button(r, 'done').click())
+    expect(svc.calls).toContainEqual(['answerGate', g.task, { result: 'done' }])
     await act(async () => head(r).click())
     expect(moved).toEqual([{ kind: 'intent', project: g.project, intent: g.intent, task: g.task, message: g.card }])
   })
 
-  it('a gate answered here: "pass" stays off until the row read changes (no second answer in between)', async () => {
+  it('a gate answered here: "done" stays off until the row read changes (no second answer in between)', async () => {
     const n = waits()
     await draw(n)
     const r = () => rows('gate')[0]!
-    await act(async () => button(r(), 'pass').click())
+    await act(async () => button(r(), 'done').click())
     expect(svc.calls.filter(c => c[0] === 'answerGate')).toHaveLength(1)
-    expect(button(r(), 'pass').disabled).toBe(true)
+    expect(button(r(), 'done').disabled).toBe(true)
     // A read from before the answer: the same row, still off.
     await draw({ ...n, gates: n.gates.map(g => ({ ...g })) })
-    expect(button(r(), 'pass').disabled).toBe(true)
+    expect(button(r(), 'done').disabled).toBe(true)
   })
 
   it('a message to you: its author and place by name, its first line; "mark read" names its conversation and its position', async () => {
@@ -231,13 +231,13 @@ describe('the groups and their rows (7.2)', () => {
 })
 
 describe('a row answered here stays in its place until the list is opened again (P2-1)', () => {
-  it("two gates: after the first's pass, the read drops it, and the second's pass is not where the first one was", async () => {
+  it("two gates: after the first's done, the read drops it, and the second's done is not where the first one was", async () => {
     const n = waits()
     const [g] = n.gates
     const second = { ...g!, task: `${g!.task}-2`, name: `${g!.name}-2`, card: `${g!.card}-2` }
     await draw({ ...n, gates: [g!, second] })
-    await act(async () => button(rows('gate')[0]!, 'pass').click())
-    expect(svc.calls).toContainEqual(['answerGate', g!.task, { result: 'pass' }])
+    await act(async () => button(rows('gate')[0]!, 'done').click())
+    expect(svc.calls).toContainEqual(['answerGate', g!.task, { result: 'done' }])
     // The next read: the first gate no longer waits.
     await draw({ ...n, gates: [second] })
     const [first, next] = rows('gate')

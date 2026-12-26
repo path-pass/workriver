@@ -160,22 +160,31 @@ pub enum TaskState {
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = "wire.ts")]
 pub enum GateResult {
-    Pass,
-    Fail,
+    Done,
+    Problem,
 }
 
-/// The user's answer to a gate as given (inputs.md 2.2): a failure says why.
+/// The user's answer to a gate as given (inputs.md 2.2): done, with a note or none; a problem
+/// says what it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verdict {
-    Pass,
-    Fail(String),
+    Done(Option<String>),
+    Problem(String),
 }
 
 impl Verdict {
     pub fn result(&self) -> GateResult {
         match self {
-            Verdict::Pass => GateResult::Pass,
-            Verdict::Fail(_) => GateResult::Fail,
+            Verdict::Done(_) => GateResult::Done,
+            Verdict::Problem(_) => GateResult::Problem,
+        }
+    }
+
+    /// What the user wrote with it.
+    pub fn note(&self) -> Option<&str> {
+        match self {
+            Verdict::Done(note) => note.as_deref(),
+            Verdict::Problem(what) => Some(what),
         }
     }
 }

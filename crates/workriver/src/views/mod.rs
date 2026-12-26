@@ -430,12 +430,15 @@ pub struct TaskParts {
     /// The tasks its findings led to, in the task's own read too; none for a blind worker, who
     /// reads no other task (R8).
     pub led_to: Option<HashMap<FindingId, Vec<TaskId>>>,
+    /// Of each answer that was accepted, by the message that tells the teamlead: its files, and
+    /// what became of it (section 9). In the task's own read.
+    pub told: BTreeMap<MessageId, (Vec<Attachment>, Option<said::Said>)>,
 }
 
 pub fn task(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, id: &TaskId) -> Result<TaskParts, Error> {
     let detail = work::show_task(b, view, others, c, id)?;
     let answers = if detail.task.kind == work::Kind::Gate { part(inputs::gate_answers(b, view, c, id))? } else { None };
-    Ok(TaskParts { detail, answers, cause: None, led_to: None })
+    Ok(TaskParts { detail, answers, cause: None, led_to: None, told: BTreeMap::new() })
 }
 
 /// The task's own read (`tasks/{id}`): [`task`] with the finding that caused it, and the names
@@ -446,12 +449,14 @@ pub fn task_alone(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>
     if let Some(f) = &parts.detail.task.cause {
         parts.cause = part(work::show_finding(b, view, c, f))?;
     }
+    let told: Vec<MessageId> = parts.answers.iter().flatten().filter_map(|a| a.receipt.as_ref().ok().cloned()).collect();
+    if !told.is_empty() {
+        let (mut files, mut said) = (files::of_messages(b, view, &told)?, deliveries(b, view, c, told.iter().map(|m| (m, false, false)))?);
+        parts.told = told.into_iter().map(|m| { let of = (files.remove(&m).unwrap_or_default(), said.remove(m.as_str())); (m, of) }).collect();
+    }
     let d = &parts.detail;
     let found = d.findings.iter().chain(&parts.cause).flat_map(|f| [Some(f.text.as_str()), f.decided_note.as_deref()]).flatten();
-    let answers = parts.answers.iter().flatten().filter_map(|a| match &a.verdict {
-        work::Verdict::Fail(text) => Some(text.as_str()),
-        work::Verdict::Pass => None,
-    });
+    let answers = parts.answers.iter().flatten().filter_map(|a| a.verdict.note());
     let writers = d.notes.iter().map(|n| n.by.as_str()).chain(d.evidence.iter().map(|e| e.by.as_str())).chain(d.task.agent.as_ref().map(AgentId::as_str));
     let texts = std::iter::once(d.task.text.as_str()).chain(d.delivery_note.as_deref()).chain(d.notes.iter().map(|n| n.text.as_str())).chain(found).chain(answers).chain(writers);
     let names = names::of_texts(b, view, c, texts)?;
@@ -509,7 +514,7 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
         .collect();
     let p = c.principal(view)?;
     let head = p.agent().map(|_| heads(b, view, messages.iter(), p.blind().is_some())).transpose()?;
-    let said = deliveries(b, view, c, &messages)?;
+    let said = deliveries(b, view, c, messages.iter().map(|m| (&m.id, m.author == Author::Human, m.void_requested)))?;
     let failed = failures(b, view, c, &messages)?;
     let files = files::of_messages(b, view, &messages.iter().map(|m| m.id.clone()).collect::<Vec<_>>())?;
     let items = messages
@@ -597,8 +602,9 @@ fn failures(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, messages: &[Mes
 
 /// R24, the user's alone: what each of these messages that has a delivery says (page.md
 /// section 9), by message id; nothing for anyone else. One read of the rows, and per agent
-/// they name its row; per agent of a waiting message, its line (page.md 19 item 6).
-fn deliveries(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, messages: &[Message]) -> Result<BTreeMap<String, said::Said>, Error> {
+/// they name its row; per agent of a waiting message, its line (page.md 19 item 6). Each of
+/// `messages` with whether it is the user's own and whether its take-back was asked.
+fn deliveries<'m>(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, messages: impl Iterator<Item = (&'m MessageId, bool, bool)>) -> Result<BTreeMap<String, said::Said>, Error> {
     let p = c.principal(view)?;
     match authorize(&p, Action::ReadReceipt, &Target::none()) {
         Ok(_) => {}
@@ -606,9 +612,10 @@ fn deliveries(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, messages: &[M
         Err(e) => return Err(e),
     }
     // A message's id is its thing's (delivery.md section 4).
-    let things = messages
-        .iter()
-        .map(|m| ThingId::parse(m.id.as_str()).map_err(|_| Fault::new(FaultKind::Broken, format!("message {} is no thing id", m.id))))
+    let by_id: BTreeMap<&str, (bool, bool)> = messages.map(|(m, own, void)| (m.as_str(), (own, void))).collect();
+    let things = by_id
+        .keys()
+        .map(|m| ThingId::parse(m).map_err(|_| Fault::new(FaultKind::Broken, format!("message {m} is no thing id"))))
         .collect::<Result<Vec<_>, Fault>>()?;
     let rows = delivery::of_things(b, view, &things)?;
     let mut ids: Vec<AgentId> = rows.iter().map(|t| t.row.agent.clone()).collect();
@@ -619,14 +626,13 @@ fn deliveries(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, messages: &[M
     waiting.sort();
     waiting.dedup();
     let lines = waiting.into_iter().map(|id| Ok((id.clone(), delivery::line(b, view, id)?))).collect::<Result<BTreeMap<_, _>, Fault>>()?;
-    let by_id: BTreeMap<&str, &Message> = messages.iter().map(|m| (m.id.as_str(), m)).collect();
     let mut out = BTreeMap::new();
     for t in &rows {
         let thing = t.row.thing.as_str();
-        let m = by_id.get(thing).ok_or_else(|| Fault::new(FaultKind::Broken, format!("the delivery of {thing} was read for no message asked")))?;
+        let (own, void) = *by_id.get(thing).ok_or_else(|| Fault::new(FaultKind::Broken, format!("the delivery of {thing} was read for no message asked")))?;
         let agent = agents.get(&t.row.agent).ok_or_else(|| Fault::new(FaultKind::Broken, format!("agent {} of the delivery of {thing} is not here", t.row.agent)))?;
         let place = lines.get(&t.row.agent).and_then(|l| l.place(&t.row.thing));
-        out.insert(thing.to_string(), said::said(t, place, agent, away(b, view, agent)?, m.author == Author::Human, m.void_requested)?);
+        out.insert(thing.to_string(), said::said(t, place, agent, away(b, view, agent)?, own, void)?);
     }
     Ok(out)
 }

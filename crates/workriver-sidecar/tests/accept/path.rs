@@ -281,7 +281,7 @@ impl Driver<'_> {
                 return Err("main changed before gate".into());
             }
         }
-        let answer = self.post(&format!("/api/tasks/{gate}/answer"), json!({"result":"pass"}), "answer")?;
+        let answer = self.post(&format!("/api/tasks/{gate}/answer"), json!({"result":"done"}), "answer")?;
         record["answer"] = json!(answer);
         record["after"] = self.snapshot(cards)?;
         let after = &record["after"];

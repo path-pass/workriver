@@ -59,7 +59,7 @@ fn rehearsal(push: bool, change: impl FnOnce(&mut Value)) -> Result<(), String> 
         "tasks":[
             {"id":"t","kind":"implement","line":"l","agent":"writer","state":"delivered","evidence":[{"result":sha}]},
             {"id":"v","kind":"review","agent":"reader","state":"delivered","reviews":"t","reviewed_sha":sha,"findings":[{"state":"deferred"}]},
-            {"id":"g","kind":"gate","state":"answered","result":"pass","answers":[{"id":"a","task":"g","result":"pass","progress":"confirmed"}]}],
+            {"id":"g","kind":"gate","state":"answered","result":"done","answers":[{"id":"a","task":"g","result":"done","progress":"confirmed"}]}],
         "merge_requests":[{"id":"q","line":"l","repository":"r","branch":"feat/blue","head_sha":sha,
             "result":{"request_sha":sha,"outcome":{"merged":{"sha":sha}}}}],
         "messages":[

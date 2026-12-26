@@ -1170,11 +1170,12 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// W26's part in `work`, in the unit `inputs` opened to write the answer `answer`: the
     /// gate's rows classified there (inputs.md 1.2). Accepted, the gate `waiting` becomes
     /// `answered` with its result and the answer, and the message of it goes to the teamlead
-    /// in the gate's thread (a system message, order 1000); nothing is written otherwise. A
+    /// in the gate's thread (a system message, order 1000), whose id is returned; nothing is
+    /// written otherwise. A
     /// waiting gate's intent is delegated with its team working, or abandoned: X17 makes it
     /// wait only so, `team finish` is refused while it waits, and only abandoning stops a
     /// team (README 5.2). Anything else is a fault.
-    pub fn answer_gate(&self, unit: &mut B::Unit<'_>, id: &TaskId, verdict: &Verdict, answer: &InputId) -> Result<Result<(), GateRefusal>, Error> {
+    pub fn answer_gate(&self, unit: &mut B::Unit<'_>, id: &TaskId, verdict: &Verdict, answer: &InputId) -> Result<Result<MessageId, GateRefusal>, Error> {
         let view = B::view(unit);
         let Some(mut task) = self.b.task(O, view, id)?.filter(|t| t.kind == Kind::Gate) else { return Ok(Err(GateRefusal::NoTarget)) };
         match task.state {
@@ -1196,12 +1197,12 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         task.result = Some(verdict.result());
         task.answer = Some(answer.clone());
         self.b.update_task(O, unit, &task)?;
-        let text = match verdict {
-            Verdict::Pass => "The user answered the gate: pass.",
-            Verdict::Fail(why) => &format!("The user answered the gate: fail.\n\n{why}"),
+        let said = match verdict.result() {
+            GateResult::Done => "The user answered the gate: done.",
+            GateResult::Problem => "The user answered the gate: problem.",
         };
-        self.posts.gate_answered(unit, &system()?, &thread(&intent, &task), id, text)?;
-        Ok(Ok(()))
+        let text = verdict.note().map_or(said.to_string(), |note| format!("{said}\n\n{note}"));
+        Ok(Ok(self.posts.gate_answered(unit, &system()?, &thread(&intent, &task), id, &text)?))
     }
 
 }

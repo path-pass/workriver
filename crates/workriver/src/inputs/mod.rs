@@ -196,23 +196,30 @@ pub fn take_back<B: InputsStore + ChatStore>(b: &B, chat: &Chat<B>, c: &Caller<'
 
 /// W26: the user's answer to the gate `task`, with its receipt, in one unit (inputs.md 2.2):
 /// accepted, the gate answered and its message to the teamlead (`work`'s part) and the row
-/// `confirmed`; else the row `not_accepted` with the reason `work` found, and nothing else. A
-/// failure without its text is refused and nothing is written. Returns the row.
-pub fn answer_gate<B: InputsStore + WorkStore + ProjectsStore + MergesStore>(b: &B, work: &Work<'_, B>, c: &Caller<'_, B>, task: &TaskId, verdict: Verdict) -> Result<GateAnswer, Error> {
-    if let Verdict::Fail(why) = &verdict
-        && why.trim().is_empty()
-    {
-        return Err(Error::Invalid(Why::new("inputs.fail_without_text", format!("a failed gate {task} says why")).with("task", task)));
-    }
+/// `confirmed`, `files` the message's (W32); else the row `not_accepted` with the reason `work`
+/// found, and nothing else. A problem without its text is refused and nothing is written.
+/// Returns the row.
+pub fn answer_gate<B: InputsStore + WorkStore + ProjectsStore + MergesStore + FilesStore>(b: &B, work: &Work<'_, B>, c: &Caller<'_, B>, task: &TaskId, verdict: Verdict, files: &[files::Posted]) -> Result<GateAnswer, Error> {
+    let blank = verdict.note().is_some_and(|note| note.trim().is_empty());
+    let verdict = match verdict {
+        Verdict::Problem(_) if blank => return Err(Error::Invalid(Why::new("inputs.problem_without_text", format!("a problem at the gate {task} says what it is")).with("task", task))),
+        Verdict::Done(_) if blank => Verdict::Done(None),
+        given => given,
+    };
     let id = InputId::new();
     b.write(|unit| {
         let view = B::view(unit);
         let p = c.principal(view)?;
-        authorize(&p, Action::GateAnswer, &work::gate_target(b, view, task)?)?;
+        let target = work::gate_target(b, view, task)?;
+        authorize(&p, Action::GateAnswer, &target)?;
+        if !files.is_empty() {
+            authorize(&p, Action::AttachmentAdd, &target)?;
+        }
         let receipt = work.answer_gate(unit, task, &verdict, &id)?;
-        let row = GateAnswer { id: id.clone(), task: task.clone(), verdict: verdict.clone(), receipt };
-        b.insert_gate_answer(O, unit, &row)?;
-        Ok(row)
+        if let Ok(message) = &receipt {
+            files::attach(b, unit, message, files)?;
+        }
+        Ok(b.insert_gate_answer(O, unit, id.clone(), task.clone(), verdict.clone(), receipt)?)
     })
 }
 

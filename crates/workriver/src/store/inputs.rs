@@ -11,7 +11,7 @@ use workriver_unit::{Fault, FaultKind};
 
 use crate::inputs::store::{Answered, Approval, ApprovalState, Choice, GateAnswer, Offer, Own, Port, Settled, Sweep, Waiting};
 use crate::agents::{CloseOutcome, Listed};
-use crate::work::{GateRefusal, Verdict};
+use crate::work::{GateRefusal, GateResult, Verdict};
 use crate::delivery::Answer;
 use crate::ids::{AgentId, ApprovalId, InputId, MachineId, MessageId, TaskId, ThingId};
 
@@ -24,7 +24,7 @@ const APPROVAL: Table = Table {
     key: &["id"],
 };
 const APPROVAL_ANSWER: Table = Table { name: "approval_answer", columns: &["id", "created_at", "updated_at", "approval_id", "option", "answer"], key: &["id"] };
-const GATE_ANSWER: Table = Table { name: "gate_answer", columns: &["id", "created_at", "updated_at", "task_id", "no", "result", "text", "progress", "reason"], key: &["id"] };
+const GATE_ANSWER: Table = Table { name: "gate_answer", columns: &["id", "created_at", "updated_at", "task_id", "no", "result", "text", "progress", "reason", "message_id"], key: &["id"] };
 const SWEEP: Table = Table { name: "sweep", columns: &["id", "created_at", "updated_at", "machine_id", "no", "processes", "progress", "result"], key: &["id"] };
 
 /// The tables `inputs` registers at schema version 1.
@@ -50,7 +50,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE INDEX approval_answer_of ON approval_answer(approval_id, id);
          CREATE TABLE gate_answer(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-            task_id TEXT NOT NULL, no INTEGER NOT NULL, result TEXT NOT NULL, text TEXT, progress TEXT NOT NULL, reason TEXT);
+            task_id TEXT NOT NULL, no INTEGER NOT NULL, result TEXT NOT NULL, text TEXT, progress TEXT NOT NULL, reason TEXT, message_id TEXT);
          CREATE UNIQUE INDEX gate_answer_task ON gate_answer(task_id, no);
          CREATE TABLE sweep(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
@@ -157,29 +157,33 @@ fn answered((i, approval, option, answer): AnswerRow) -> Result<Answered, Fault>
 
 // --- gate_answer ---
 
-/// A gate answer's columns as read: id, task, result, text, progress, reason.
-type GateRow = (String, String, String, Option<String>, String, Option<String>);
+const GATE_ANSWER_COLUMNS: &str = "id, task_id, result, text, progress, reason, message_id, created_at";
+
+/// A gate answer's columns as read, in [`GATE_ANSWER_COLUMNS`]' order.
+type GateRow = (String, String, String, Option<String>, String, Option<String>, Option<String>, String);
 
 fn gate_row(r: &Row<'_>) -> SqlResult<GateRow> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
 }
 
-fn gate_answer((i, task, result, text, progress, reason): GateRow) -> Result<GateAnswer, Fault> {
+fn gate_answer((i, task, result, text, progress, reason, message, at): GateRow) -> Result<GateAnswer, Fault> {
     const T: &str = "gate_answer";
     let verdict = match (result.as_str(), text) {
-        ("pass", None) => Verdict::Pass,
-        ("fail", Some(t)) => Verdict::Fail(t),
+        ("done", note) => Verdict::Done(note),
+        ("problem", Some(t)) => Verdict::Problem(t),
         _ => return Err(broken(T, "a result and a text that do not go together")),
     };
-    let receipt = match (progress.as_str(), reason) {
-        ("confirmed", None) => Ok(()),
-        ("not_accepted", Some(r)) => Err(GateRefusal::ALL.into_iter().find(|x| x.code() == r).ok_or_else(|| broken(T, "an unknown reason"))?),
-        _ => return Err(broken(T, "a progress and a reason that do not go together")),
+    let receipt = match (progress.as_str(), reason, message) {
+        ("confirmed", None, Some(m)) => Ok(id(T, &m, MessageId::parse)?),
+        ("not_accepted", Some(r), None) => Err(GateRefusal::ALL.into_iter().find(|x| x.code() == r).ok_or_else(|| broken(T, "an unknown reason"))?),
+        _ => return Err(broken(T, "a progress, a reason and a message that do not go together")),
     };
-    Ok(GateAnswer { id: id(T, &i, InputId::parse)?, task: id(T, &task, TaskId::parse)?, verdict, receipt })
+    Ok(GateAnswer { id: id(T, &i, InputId::parse)?, task: id(T, &task, TaskId::parse)?, verdict, receipt, at })
 }
 
-const GATE_ANSWER_BY_ID: &str = "SELECT id, task_id, result, text, progress, reason FROM gate_answer WHERE id = ?1";
+fn gate_answer_by_id() -> String {
+    format!("SELECT {GATE_ANSWER_COLUMNS} FROM gate_answer WHERE id = ?1")
+}
 
 // --- sweep ---
 
@@ -207,7 +211,9 @@ fn sweep((i, machine, processes, progress, result): SweepRow) -> Result<Sweep, F
 const SWEEP_BY_ID: &str = "SELECT id, machine_id, processes, progress, result FROM sweep WHERE id = ?1";
 const OWED: &str = "SELECT id, machine_id, processes, progress, result FROM sweep INDEXED BY sweep_owed WHERE machine_id = ?1 AND progress = 'accepted' ORDER BY no";
 
-const GATE_ANSWERS_OF: &str = "SELECT id, task_id, result, text, progress, reason FROM gate_answer WHERE task_id = ?1 ORDER BY no";
+fn gate_answers_of() -> String {
+    format!("SELECT {GATE_ANSWER_COLUMNS} FROM gate_answer WHERE task_id = ?1 ORDER BY no")
+}
 
 const PENDING_OF: &str = "SELECT id, agent_id, generation, request, turn, source, kind, summary, why, why_kind, shape, offer, state, settled_how, card, cwd
                             FROM approval WHERE agent_id = ?1 AND state = 'pending' ORDER BY id";
@@ -305,35 +311,37 @@ impl Port for Sqlite {
         rows.into_iter().map(answered).collect()
     }
 
-    fn insert_gate_answer(&self, _: Own, unit: &mut Unit<'_>, a: &GateAnswer) -> Result<(), Fault> {
-        let (result, text) = match &a.verdict {
-            Verdict::Pass => ("pass", None),
-            Verdict::Fail(t) => ("fail", Some(t.as_str())),
+    fn insert_gate_answer(&self, _: Own, unit: &mut Unit<'_>, id: InputId, task: TaskId, verdict: Verdict, receipt: Result<MessageId, GateRefusal>) -> Result<GateAnswer, Fault> {
+        let result = match verdict.result() {
+            GateResult::Done => "done",
+            GateResult::Problem => "problem",
         };
-        let (progress, reason) = match a.receipt {
-            Ok(()) => ("confirmed", None),
-            Err(r) => ("not_accepted", Some(r.code())),
+        let (progress, reason, message) = match &receipt {
+            Ok(m) => ("confirmed", None, Some(m.as_str())),
+            Err(r) => ("not_accepted", Some(r.code()), None),
         };
-        unit.conn()
-            .execute(
+        let at = unit
+            .conn()
+            .query_row(
                 &format!(
-                    "INSERT INTO gate_answer(id, task_id, no, result, text, progress, reason, created_at, updated_at)
-                     VALUES (?1, ?2, (SELECT COALESCE(MAX(no), 0) + 1 FROM gate_answer WHERE task_id = ?2), ?3, ?4, ?5, ?6, {NOW}, {NOW})"
+                    "INSERT INTO gate_answer(id, task_id, no, result, text, progress, reason, message_id, created_at, updated_at)
+                     VALUES (?1, ?2, (SELECT COALESCE(MAX(no), 0) + 1 FROM gate_answer WHERE task_id = ?2), ?3, ?4, ?5, ?6, ?7, {NOW}, {NOW}) RETURNING created_at"
                 ),
-                params![a.id.as_str(), a.task.as_str(), result, text, progress, reason],
+                params![id.as_str(), task.as_str(), result, verdict.note(), progress, reason, message],
+                |r| r.get(0),
             )
             .map_err(fault)?;
-        Ok(())
+        Ok(GateAnswer { id, task, verdict, receipt, at })
     }
 
     fn gate_answers_of(&self, _: Own, view: &View<'_>, task: &TaskId) -> Result<Vec<GateAnswer>, Fault> {
-        let mut st = view.conn().prepare_cached(GATE_ANSWERS_OF).map_err(fault)?;
+        let mut st = view.conn().prepare_cached(&gate_answers_of()).map_err(fault)?;
         let rows = st.query_map(params![task.as_str()], gate_row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
         rows.into_iter().map(gate_answer).collect()
     }
 
     fn gate_answer(&self, _: Own, view: &View<'_>, id: &InputId) -> Result<Option<GateAnswer>, Fault> {
-        let row = view.conn().prepare_cached(GATE_ANSWER_BY_ID).map_err(fault)?.query_row(params![id.as_str()], gate_row).optional().map_err(fault)?;
+        let row = view.conn().prepare_cached(&gate_answer_by_id()).map_err(fault)?.query_row(params![id.as_str()], gate_row).optional().map_err(fault)?;
         row.map(gate_answer).transpose()
     }
 
@@ -423,7 +431,7 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         v1(&conn).unwrap();
         crate::store::agents::v1(&conn).unwrap();
-        for (name, sql) in [("pending_of", PENDING_OF), ("answers_of", ANSWERS_OF), ("gate_answers_of", GATE_ANSWERS_OF), ("owed", OWED)] {
+        for (name, sql) in [("pending_of", PENDING_OF), ("answers_of", ANSWERS_OF), ("gate_answers_of", &gate_answers_of()), ("owed", OWED)] {
             let mut st = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
             let plan = st.query_map(["x"], |r| r.get::<_, String>(3)).unwrap().collect::<SqlResult<Vec<_>>>().unwrap();
             let bad: Vec<&String> = plan.iter().filter(|l| l.starts_with("SCAN") || l.contains("TEMP B-TREE")).collect();

@@ -175,11 +175,11 @@ const en = {
       see: 'see the finding',
     },
     gate: {
-      pass: 'pass',
-      fail: 'fail',
-      failOpen: 'fail…',
+      done: 'done',
+      problem: 'problem',
+      problemOpen: 'problem…',
       why: 'What happened',
-      sendFail: 'send fail',
+      sendProblem: 'send problem',
       predecessorDropped: 'The task before it was dropped; the gate can still be answered.',
       receipt: {
         already_answered: 'not accepted: answered by another answer',

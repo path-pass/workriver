@@ -168,11 +168,11 @@ const zhCN: OneForm<typeof en> = {
       see: '看这个发现',
     },
     gate: {
-      pass: '通过',
-      fail: '不通过',
-      failOpen: '不通过…',
+      done: '做完了',
+      problem: '有问题',
+      problemOpen: '有问题…',
       why: '发生了什么',
-      sendFail: '提交不通过',
+      sendProblem: '提交问题',
       predecessorDropped: '它前面的任务已放弃；这个关卡仍可回答。',
       receipt: {
         already_answered: '未被接受：已由另一个回答作答',

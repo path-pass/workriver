@@ -267,13 +267,18 @@ pub(crate) fn command_budget(path: &str) -> (usize, Duration) {
 pub const MOST_FILES: usize = 20;
 pub const MOST_NAME: usize = 255;
 
-/// The budget of a request's body: a post's for a post whose bearer token names someone (the
+/// Whether a write of the page to `path` may carry files: a post, a gate's answer.
+fn carries_files(path: &str) -> bool {
+    path == POST_ROUTE || path.strip_prefix("/api/tasks/").and_then(|p| p.strip_suffix("/answer")).is_some_and(|id| !id.contains('/'))
+}
+
+/// The budget of a request's body: a post's for a write with files ([`carries_files`]) whose bearer token names someone (the
 /// check [`Called`] makes, made here before any of the body is read), every route's for any
-/// other request, a post without a token included. A token that names nobody is refused as
+/// other request, one without a token included. A token that names nobody is refused as
 /// [`Called`] refuses it.
 async fn budget(e: &Arc<Entry>, path: &str, headers: &HeaderMap, kept: bool) -> Result<(usize, Duration), Refusal> {
     if path == POST_ROUTE && kept { return Ok(POST_BUDGET) }
-    let Some(token) = bearer(headers).filter(|_| path == POST_ROUTE).map(str::to_string) else {
+    let Some(token) = bearer(headers).filter(|_| carries_files(path)).map(str::to_string) else {
         return Ok((BODY_MOST, BODY_WITHIN));
     };
     let b = e.parts.b;
@@ -283,8 +288,8 @@ async fn budget(e: &Arc<Entry>, path: &str, headers: &HeaderMap, kept: bool) -> 
 
 /// The guard every request passes: its `Host` is this machine's loopback, or it is refused
 /// (the page is then never served under a name someone else controls). Its body arrives
-/// within its budget ([`budget`]: [`BODY_WITHIN`] and [`BODY_MOST`], a known caller's post
-/// [`POST_BUDGET`]), read here before any handler.
+/// within its budget ([`budget`]: [`BODY_WITHIN`] and [`BODY_MOST`], a known caller's write
+/// with files [`POST_BUDGET`]), read here before any handler.
 /// What goes out is never cross-origin and sets no cookie: no `Access-Control-*` header is
 /// ever written, and any `Set-Cookie` a layer might add is taken off; and every refusal of an
 /// API route, the framework's own included (a method, a path or a query it cannot take), has

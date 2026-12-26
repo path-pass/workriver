@@ -118,7 +118,7 @@ test("a gate's pass answers it; its row stays in its place, answered, until the 
   const [g] = (await needs(d)).gates
   await open(page, d)
   const row = page.locator(`[data-row="gate"][data-id="${g!.task}"]`)
-  await row.getByRole('button', { name: 'pass' }).click()
+  await row.getByRole('button', { name: 'done' }).click()
   await expect.poll(async () => (await needs(d)).gates.map(x => x.task).includes(g!.task)).toBe(false)
   await expect(row).toContainText('answered here')
   await expect(row.getByRole('button')).toHaveCount(1)

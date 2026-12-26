@@ -90,8 +90,8 @@ impl Scene<'_> {
                 if a["id"] == id
                     && a["task"] == g["id"]
                     && a["progress"] == "confirmed"
-                    && a["result"] == "pass"
-                    && g["result"] == "pass"
+                    && a["result"] == "done"
+                    && g["result"] == "done"
                     && g["state"] == "answered" =>
             {
                 Ok(())

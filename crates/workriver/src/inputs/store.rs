@@ -83,14 +83,16 @@ pub struct Answered {
     pub answer: Answer,
 }
 
-/// A gate answer and its receipt, one row (inputs.md 2.2): `Ok` is `confirmed`, its result
-/// the answer's own; `Err` is `not_accepted` with its reason.
+/// A gate answer and its receipt, one row (inputs.md 2.2): `Ok` is `confirmed`, its result the
+/// answer's own, with the message that tells the teamlead, whose files are the answer's; `Err`
+/// is `not_accepted` with its reason. `at`: when it was written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GateAnswer {
     pub id: InputId,
     pub task: TaskId,
     pub verdict: Verdict,
-    pub receipt: Result<(), GateRefusal>,
+    pub receipt: Result<MessageId, GateRefusal>,
+    pub at: String,
 }
 
 /// A user's sweep and its receipt, one row (inputs.md 2.4): the processes as the page listed
@@ -120,8 +122,8 @@ pub trait Port: Backend {
     fn answered(&self, own: Own, view: &Self::View<'_>, thing: &ThingId) -> Result<Option<Answered>, Fault>;
     /// The answers to the request `approval`, in the order written.
     fn answers_of(&self, own: Own, view: &Self::View<'_>, approval: &ApprovalId) -> Result<Vec<Answered>, Fault>;
-    /// Writes a gate answer with its receipt.
-    fn insert_gate_answer(&self, own: Own, unit: &mut Self::Unit<'_>, a: &GateAnswer) -> Result<(), Fault>;
+    /// Writes a gate answer with its receipt; the row written, with its time.
+    fn insert_gate_answer(&self, own: Own, unit: &mut Self::Unit<'_>, id: InputId, task: TaskId, verdict: Verdict, receipt: Result<MessageId, GateRefusal>) -> Result<GateAnswer, Fault>;
     /// The answers to the task `task`, in the order written (their written number).
     fn gate_answers_of(&self, own: Own, view: &Self::View<'_>, task: &TaskId) -> Result<Vec<GateAnswer>, Fault>;
     /// The gate answer `id`.
@@ -170,10 +172,9 @@ mod tests {
         let machine = MachineId::parse("0193a000-0000-7000-8000-0000000000bb").unwrap();
         let listed = Listed { machine: machine.clone(), entry: Entry { pid: 7, start: 1, boot: "b".into(), found: Found::Record, agent: AgentId::new(), sidecar: false, fence: None, command: "codex".into() }, listed: ListedAs::Leftover };
         for id in [&late, &early] {
-            let gate = GateAnswer { id: id.clone(), task: task.clone(), verdict: Verdict::Pass, receipt: Ok(()) };
             let sweep = Sweep { id: id.clone(), machine: machine.clone(), processes: vec![listed.clone()], report: None };
             b.write(|u| {
-                b.insert_gate_answer(O, u, &gate)?;
+                b.insert_gate_answer(O, u, id.clone(), task.clone(), Verdict::Done(None), Err(GateRefusal::NotWaiting))?;
                 b.insert_sweep(O, u, &sweep)
             })
             .unwrap();

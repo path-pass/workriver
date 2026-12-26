@@ -126,7 +126,7 @@ const teamlead: Rules = ({ head, text, brief }) => {
     return 'L2'
   }
   const gate = /task (\S+) \S+ gate /.exec(brief)?.[1]
-  if (gate !== undefined && head.includes('from workriver ') && head.includes(`about task ${gate} `) && run(`workriver task show ${gate}`).startsWith(`task ${gate} answered pass`)) {
+  if (gate !== undefined && head.includes('from workriver ') && head.includes(`about task ${gate} `) && run(`workriver task show ${gate}`).startsWith(`task ${gate} answered done`)) {
     const line = read(brief, /line (\S+) open /)
     const sha = run(`${GIT} -C ${tree} rev-parse HEAD`)
     run(`workriver line close ${line} --text '${story.done}'`)

@@ -75,44 +75,44 @@ function type(value: string) {
   })
 }
 
-it('a gate waiting: its name, title, "waiting for you" and its text; "pass" answers it', async () => {
+it('a gate waiting: its name, title, "waiting for you" and its text; "done" answers it', async () => {
   await draw(waiting)
   const task = waiting.record!.task!
   expect(text()).toContain(`i1#${task.no}gate: ${task.title}`)
   expect(card().querySelector('[data-gate-state="waiting"]')!.className).toContain('text-you-ink')
   expect(text()).toContain(task.text)
   expect(card().querySelector('[data-answers]')).toBeNull()
-  await press('pass')
-  expect(svc.asked).toEqual([[task.id, { result: 'pass' }]])
+  await press('done')
+  expect(svc.asked).toEqual([[task.id, { result: 'done' }]])
 })
 
-it('"fail" needs what happened, and sends it with the gate the card shows', async () => {
+it('"problem" needs what happened, and sends it with the gate the card shows', async () => {
   await draw(waiting)
-  await press('fail…')
-  expect(button('send fail')!.disabled).toBe(true)
+  await press('problem…')
+  expect(button('send problem')!.disabled).toBe(true)
   type('  ')
-  expect(button('send fail')!.disabled).toBe(true)
+  expect(button('send problem')!.disabled).toBe(true)
   type('the page is blank')
-  await press('send fail')
-  expect(svc.asked).toEqual([[waiting.record!.task!.id, { result: 'fail', text: 'the page is blank' }]])
+  await press('send problem')
+  expect(svc.asked).toEqual([[waiting.record!.task!.id, { result: 'problem', text: 'the page is blank' }]])
 })
 
-it('"fail" opened and its text stay when the row is dropped and drawn again (opened.ts)', async () => {
+it('"problem" opened and its text stay when the row is dropped and drawn again (opened.ts)', async () => {
   await draw(waiting)
-  await press('fail…')
+  await press('problem…')
   type('the page is blank')
   await act(async () => root.render(<></>))
   await draw(waiting)
   expect(card().querySelector('textarea')!.value).toBe('the page is blank')
-  expect(button('send fail')!.disabled).toBe(false)
+  expect(button('send problem')!.disabled).toBe(false)
 })
 
 it('a refusal is shown in place, and the gate can be answered again', async () => {
-  svc.answer = () => Promise.reject(new Refused(422, { kind: 'invalid', code: 'inputs.fail_without_text', params: {}, message: 'a fail needs its text' }))
+  svc.answer = () => Promise.reject(new Refused(422, { kind: 'invalid', code: 'inputs.problem_without_text', params: {}, message: 'a problem says what it is' }))
   await draw(waiting)
-  await press('pass')
+  await press('done')
   expect(card().querySelector('[role="alert"]')).not.toBeNull()
-  expect(button('pass')!.disabled).toBe(false)
+  expect(button('done')!.disabled).toBe(false)
 })
 
 it('a gate answered: no buttons; every answer, oldest first, with its receipt', async () => {
@@ -121,38 +121,38 @@ it('a gate answered: no buttons; every answer, oldest first, with its receipt', 
   expect(card().querySelector('[data-verdicts]')).toBeNull()
   const answers = [...card().querySelectorAll('[data-answer]')].map(a => [a.getAttribute('data-answer'), a.textContent])
   expect(answers).toEqual([
-    ['confirmed', 'answered: fail · the page is blank'],
-    ['not_accepted', 'pass · not accepted: answered by another answer'],
+    ['confirmed', 'answered: problem · the page is blank'],
+    ['not_accepted', 'done · not accepted: answered by another answer'],
   ])
 })
 
-it('a confirmed pass reads answered: pass', async () => {
-  const pass = structuredClone(answered)
-  const a = pass.record!.task!.answers![0]!
-  Object.assign(a, { result: 'pass', text: null })
-  await draw(pass)
-  expect(card().querySelector('[data-answer="confirmed"]')?.textContent).toBe('answered: pass')
+it('a confirmed done reads answered: done', async () => {
+  const done = structuredClone(answered)
+  const a = done.record!.task!.answers![0]!
+  Object.assign(a, { result: 'done', text: null })
+  await draw(done)
+  expect(card().querySelector('[data-answer="confirmed"]')?.textContent).toBe('answered: done')
 })
 
 it('a gate whose predecessor was dropped says so and is still answerable', async () => {
   const dropped = { ...waiting, record: { ...waiting.record!, task: { ...waiting.record!.task!, predecessor_dropped: true } } }
   await draw(dropped)
   expect(text()).toContain('The task before it was dropped; the gate can still be answered.')
-  expect(button('pass')).toBeDefined()
+  expect(button('done')).toBeDefined()
 })
 
-it('once its answer came back, "pass" is off until the record changes: the answer is drawn from the write itself', async () => {
+it('once its answer came back, "done" is off until the record changes: the answer is drawn from the write itself', async () => {
   // The reviewer's window: W26 answered, the conversation not read again yet.
   const after = answered.record!.task!
   await draw(waiting)
-  await press('pass')
+  await press('done')
   expect(svc.asked).toHaveLength(1)
-  expect(button('pass')).toBeUndefined()
+  expect(button('done')).toBeUndefined()
   expect(card().querySelector(`[data-gate-state="${after.state}"]`)).not.toBeNull()
   // A read from before the answer (the same record) changes nothing.
   await draw({ ...waiting })
-  expect(button('pass')).toBeUndefined()
+  expect(button('done')).toBeUndefined()
   // A record read that differs is drawn again: still waiting, it is answerable.
   await draw({ ...waiting, record: { ...waiting.record!, task: { ...waiting.record!.task!, text: 'read again' } } })
-  expect(button('pass')?.disabled).toBe(false)
+  expect(button('done')?.disabled).toBe(false)
 })

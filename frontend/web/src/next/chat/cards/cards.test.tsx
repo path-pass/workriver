@@ -150,7 +150,7 @@ describe("a task's events", () => {
   it("a gate answered: the gate's name and the service's words", async () => {
     await draw(of(f.threads.gate, 'gate_answered'))
     expect(text()).toContain('i1#3')
-    expect(text()).toContain('The user answered the gate: fail.')
+    expect(text()).toContain('The user answered the gate: problem.')
     expect(text()).toContain('the page is blank')
   })
 })
