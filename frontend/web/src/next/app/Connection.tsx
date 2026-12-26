@@ -1,6 +1,7 @@
 // The connection's bar (page.md 21.2 item 2): while the stream is lost, what is shown stays and
-// a thin bar says so, with the time of the last change seen. It goes when the stream is back,
-// whose first event makes every view read again. A pause (machines.md 7.3) takes the same line.
+// a thin bar says so, with the time the last update was received, not that of the loss. It goes
+// when the stream is back, whose first event makes every view read again. A pause (machines.md
+// 7.3) takes the same line.
 //
 // The page's stop (build.ts): once the service is another build, one fixed line says so, with
 // the control that loads the page again. The page never does that on its own.
@@ -30,7 +31,7 @@ export function ConnectionBar({ older, stop = STOP, reload = () => window.locati
   if (!pause && c.connected !== false) return null
   return (
     <div role="status" className="flex flex-none items-center justify-center gap-2 bg-hold-bg px-4 py-1 text-xs wrap-anywhere text-hold-ink" data-connection={pause ? 'older' : 'lost'}>
-      {pause ? visible(reasonText(pause)) : c.lastChange !== null ? t('lostSince', { time: when(c.lastChange) }) : t('lost')}
+      {pause ? visible(reasonText(pause)) : c.lastChange !== null ? t('lostUpdated', { time: when(c.lastChange) }) : t('lost')}
     </div>
   )
 }

@@ -50,7 +50,7 @@ const ja: OneForm<typeof en> = {
     storage: 'ブラウザーにセッションを保存できません。サイトデータの保存を許可してから、もう一度お試しください。',
   },
   lost: '未接続：表示内容は古い可能性があります。再試行中…',
-  lostSince: '{{time}} から未接続：表示内容は古い可能性があります。再試行中…',
+  lostUpdated: '未接続、再試行中。最終更新の受信：{{time}}。古い可能性があります。',
   updated: 'workriver が更新されました：このページを再読み込みしてください',
   reload: '再読み込み',
   counts: { doing: '作業中 {{count}}', waiting: 'あなた待ち {{count}}', todo: '未着手 {{count}}', delivered: '納品済み {{count}}', answered: '回答済み {{count}}', dropped: '取りやめ {{count}}' },

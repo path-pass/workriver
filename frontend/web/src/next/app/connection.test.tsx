@@ -65,3 +65,24 @@ it.each([
   expect(host.querySelector('[role="status"]')).toBeNull()
   act(() => root.unmount())
 })
+
+it('gives the time of the last update received while not connected, not the time of the loss', () => {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const received = new Date(2026, 11, 26, 9, 5).getTime()
+  const lost = new Date(2026, 11, 26, 9, 47).getTime()
+  let now = received
+  const live = new Live({ hidden: () => false }, () => now)
+  const written = (t: number) => new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' }).format(t)
+  act(() => root.render(<LiveContext.Provider value={live}><ConnectionBar /></LiveContext.Provider>))
+  act(() => {
+    live.first()
+    live.notice({ kinds: [] })
+  })
+  now = lost
+  act(() => live.lost())
+  const line = host.querySelector('[data-connection="lost"]')!
+  expect(line.textContent).toContain(`Last update received ${written(received)}`)
+  expect(line.textContent).not.toContain(written(lost))
+  act(() => root.unmount())
+})
