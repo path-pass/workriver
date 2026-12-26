@@ -317,7 +317,7 @@ async function duringMeasurement(page: Page, d: Daemon, trigger: 'chat' | 'lines
   if (trigger === 'lines') await page.evaluate(() => (window as MeasurementWindow).renewed)
   await checkJump(page, target)
   // The first notice of a node decides it for good.
-  if (test.info().project.name === 'webkit') await expect.poll(() => page.evaluate(() => (window as MeasurementWindow).releasedBeforeNodes)).toBe(true)
+  if (page.context().browser()!.browserType().name() === 'webkit') await expect.poll(() => page.evaluate(() => (window as MeasurementWindow).releasedBeforeNodes)).toBe(true)
   // once: what the page recorded.
   expect(await page.evaluate(() => (window as MeasurementWindow).errors)).toEqual([])
 }

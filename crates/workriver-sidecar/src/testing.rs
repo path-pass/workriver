@@ -6,9 +6,45 @@
 /// For a walk that meets the writer just before it gives the file its identity.
 pub const OUTPUT_SCHEMA: &str = crate::file::SCHEMA;
 
-/// Like the services, give SQLite's no-follow reader a directory with no links above it.
+/// A temporary directory with no link above it (macOS's own is under /var, a link): the services
+/// resolve their data directory's parent and SQLite's no-follow reader refuses a link, so a test
+/// that compares paths or reads such a file makes its directory here.
 pub fn output_dir() -> tempfile::TempDir {
     tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap()
+}
+
+/// Whether a test binary with a `main` of its own runs the case of this name, by the arguments
+/// `cargo test` hands to every binary alike: libtest's names, `--skip NAME` and `--exact`; its
+/// other flags choose nothing.
+pub fn chosen(args: &[String]) -> impl Fn(&str) -> bool + use<> {
+    let (mut names, mut skipped, mut exact) = (Vec::new(), Vec::new(), false);
+    let mut args = args.iter();
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--skip" => skipped.push(args.next().expect("--skip takes a name").clone()),
+            "--exact" => exact = true,
+            flag if flag.starts_with('-') => {}
+            _ => names.push(a.clone()),
+        }
+    }
+    move |case| {
+        let is = |n: &String| if exact { case == n } else { case.contains(n.as_str()) };
+        (names.is_empty() || names.iter().any(is)) && !skipped.iter().any(is)
+    }
+}
+
+#[test]
+fn a_binary_with_its_own_main_is_filtered_as_libtest_is() {
+    let of = |args: &str| {
+        let chosen = chosen(&args.split_whitespace().map(String::from).collect::<Vec<_>>());
+        ["w2", "w20", "v1"].into_iter().filter(|n| chosen(n)).collect::<Vec<_>>()
+    };
+    assert_eq!(of("--nocapture"), ["w2", "w20", "v1"]);
+    assert_eq!(of("w2"), ["w2", "w20"]);
+    assert_eq!(of("--exact w2"), ["w2"]);
+    assert_eq!(of("--skip w2"), ["v1"]);
+    assert_eq!(of("--exact --skip w2 --skip v1"), ["w20"]);
+    assert_eq!(of("w --exact --skip w2"), [] as [&str; 0]);
 }
 
 pub mod fake {

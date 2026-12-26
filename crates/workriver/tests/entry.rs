@@ -323,7 +323,7 @@ impl Fx {
         let (manager, worker, blind, teamlead, other_worker, other_teamlead) = (String::new(), String::new(), String::new(), String::new(), String::new(), String::new());
         // The records copied whole into a directory of their own: the test's store keeps its
         // write connection, and a daemon opens a store no other writes.
-        let dir = TempDir::new().unwrap();
+        let dir = workriver_sidecar::testing::output_dir();
         let data = dir.path().join("data");
         node::here(&data, &data, 0);
         let from = workriver::store::rusqlite::Connection::open_with_flags(w.n.dir.path().join("workriver.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();

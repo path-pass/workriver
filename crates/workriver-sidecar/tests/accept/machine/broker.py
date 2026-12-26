@@ -25,6 +25,7 @@ import http.server
 import json
 import os
 import re
+import socketserver
 import ssl
 import sys
 import threading
@@ -253,10 +254,19 @@ def read_key():
     return key
 
 
+class Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+
+    def server_bind(self):
+        """HTTPServer's asks the resolver for the name of its address, which nothing here uses: a
+        slow resolver would keep the broker from listening for longer than run.sh waits."""
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def serve(port, limit, context):
     key = read_key()
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler(Broker(key, limit, context)))
-    server.daemon_threads = True
+    server = Server(("127.0.0.1", port), handler(Broker(key, limit, context)))
     log("listening model %s, at most %d requests" % (MODEL, limit))
     server.serve_forever()
 
