@@ -3,20 +3,32 @@
 // drop still in its seconds is taken back, whether or not its panel is open. What was written stays
 // (page.md 10). One on its way is left alone.
 import { useContext, useEffect } from 'react'
-import type { IntentState, TaskDetail, TeamState } from '../../api/wire'
+import type { IntentState, TaskDetail, TaskState, TeamState } from '../../api/wire'
 import { AnswersContext } from './answers'
 import { DecisionsContext } from './decisions'
-import { lateOf } from './shapes'
+
+/**
+ * The states nothing comes back from, by what an answer (W26) and a drop (W38) act on. No other
+ * state takes one back: a list can still say `todo` of a gate its own read already has waiting, and
+ * a team that starts or failed can still work. An older read never shows an end the newest has not.
+ */
+const ENDS: Record<'gate' | 'drop', { task: TaskState[]; intent: IntentState[]; team: TeamState[] }> = {
+  gate: { task: ['answered', 'dropped'], intent: ['abandoned'], team: [] },
+  drop: { task: ['delivered', 'answered', 'dropped'], intent: ['done', 'abandoned'], team: ['finished', 'stopped'] },
+}
 
 /** `at`: how the intent stands, nothing while it is not read; `tasks`: those of its tasks this read has. */
 export function useEnded(id: string, at: { intent: IntentState; team: TeamState | undefined } | undefined, tasks?: readonly Pick<TaskDetail, 'id' | 'state'>[]) {
   const answers = useContext(AnswersContext), decisions = useContext(DecisionsContext)
   useEffect(() => {
     if (!at) return
-    const stateOf = (task: string) => tasks?.find(t => t.id === task)?.state
+    const ended = (of: 'gate' | 'drop', task: string) => {
+      const ends = ENDS[of], state = tasks?.find(t => t.id === task)?.state
+      return ends.intent.includes(at.intent) || (at.team !== undefined && ends.team.includes(at.team)) || (state !== undefined && ends.task.includes(state))
+    }
     for (const [task, { intent, delivery }] of Object.entries(answers?.sent ?? {}))
-      if (intent === id && delivery.step === 'pending' && (at.intent === 'abandoned' || (stateOf(task) ?? 'waiting') !== 'waiting')) answers!.undo(task)
+      if (intent === id && delivery.step === 'pending' && ended('gate', task)) answers!.undo(task)
     for (const [task, { intent, step }] of Object.entries(decisions?.made ?? {}))
-      if (intent === id && step === 'pending' && lateOf(stateOf(task) ?? 'doing', at).drop) decisions!.undo(task)
+      if (intent === id && step === 'pending' && ended('drop', task)) decisions!.undo(task)
   })
 }
