@@ -157,6 +157,17 @@ impl Graph {
         asks.then(|| self.tasks[g].asks.iter().filter_map(|d| self.at.get(d)).copied().collect())
     }
 
+    /// Why the gate `gate` may not offer options, if it may not: a design before it, as
+    /// [`Graph::asked`] reaches one, whatever its state; or something that follows it already.
+    pub(super) fn no_question(&self, gate: &TaskId) -> Option<String> {
+        let g = self.at.get(gate).copied()?;
+        if self.before(g, |k| k == Kind::Review).into_iter().any(|k| self.tasks[k].kind == Kind::Design) {
+            return Some("a design is confirmed with a decide gate without --option; put the choices in its text".into());
+        }
+        let next = (g + 1..self.tasks.len()).find(|t| self.tasks[*t].state != TaskState::Dropped && self.follows(*t).any(|b| b == g))?;
+        Some(format!("task {} follows it already; what follows a question is added once it is answered", self.tasks[next].no))
+    }
+
     /// Each gate not dropped with each design and research it asks the user about, by number: as
     /// written on it, or, before it waits, what it would ask about now.
     fn gates(&self) -> Vec<(usize, usize)> {
@@ -190,6 +201,8 @@ impl Graph {
     fn told(&self, n: usize, d: usize, gate: Option<usize>) -> Earlier {
         let id = |t: usize| self.tasks[t].id.clone();
         let t = &self.tasks[d];
+        // A pick confirms nothing: such a gate says itself what was picked.
+        let gate = gate.filter(|g| self.tasks[*g].options.is_empty());
         let revises = self.revises[n] == Some(d);
         Earlier {
             task: t.id.clone(),

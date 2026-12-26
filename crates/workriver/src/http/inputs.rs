@@ -88,7 +88,7 @@ async fn input(State(e): State<Arc<Entry>>, called: Called, Path(input): Path<St
     .await
 }
 
-/// W26's body: `done`, with a note or none, or `problem` with what it is; with files, the part
+/// W26's body: `done`, with a note or none, `problem` with what it is, or `answered` with the option; with files, the part
 /// `answer` of a `multipart/form-data` (W32).
 #[derive(Deserialize, TS)]
 #[serde(tag = "result", rename_all = "snake_case", deny_unknown_fields)]
@@ -100,6 +100,12 @@ pub(super) enum GateIn {
     },
     Problem {
         text: String,
+    },
+    /// A pick at a gate that offers options.
+    Answered {
+        option: String,
+        #[ts(optional = nullable)]
+        text: Option<String>,
     },
 }
 
@@ -128,6 +134,7 @@ async fn answer_gate(State(e): State<Arc<Entry>>, called: Called, Path(task): Pa
     let verdict = match given {
         GateIn::Done { text } => Verdict::Done(text),
         GateIn::Problem { text } => Verdict::Problem(text),
+        GateIn::Answered { option, text } => Verdict::Answered { option, note: text },
     };
     blocking(move || {
         let b = e.parts.b;

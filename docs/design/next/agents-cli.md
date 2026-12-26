@@ -124,7 +124,7 @@ and delegated intents. This R4 read gives no counts from the user's sidebar.
 | `line add INTENT --title T [--repository R --branch B --base BASE] [--worktree W]`, `line edit LINE [--title T] [--branch B] [--base BASE] [--worktree W]` | `POST /api/intents/{id}/lines`, `/api/lines/{id}/edit` | T2 |
 | `line close LINE TEXT` (the handoff), `line drop LINE` | `POST /api/lines/{id}/close`, `/drop` | T3 |
 | `line reopen LINE` | `POST /api/lines/{id}/reopen` | T4 |
-| `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide] --title T TEXT [--line L] [--after TASK]… [--reviews TASK] [--revises DESIGN] [--blind] [--cause FINDING]…`, `task edit TASK [--title T] [TEXT]` (while it is todo; after that, task note) | `POST /api/intents/{id}/tasks`, `/api/tasks/{id}/edit` | T5 |
+| `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide] --title T TEXT [--line L] [--after TASK]… [--reviews TASK] [--revises DESIGN] [--blind] [--cause FINDING]… [--option ID=LABEL]… [--require-note ID]…` (options: a decide gate's, task-panel.md 2.5), `task edit TASK [--title T] [TEXT] [--option … \| --no-options]` (while it is todo; after that, task note) | `POST /api/intents/{id}/tasks`, `/api/tasks/{id}/edit` | T5 |
 | `task assign TASK AGENT` | `POST /api/tasks/{id}/assign` | T6 |
 | `task assign TASK --new NAME --harness H [--model M] [--dir D]` | `POST /api/tasks/{id}/assign-new` | T6a |
 | `task drop TASK --reason WHY`, or TEXT for it (without why, refused) | `POST /api/tasks/{id}/drop` | T7 |

@@ -508,3 +508,59 @@ fn a_teamlead_reads_whose_the_findings_are_to_decide() {
     let _ = ok(post(s.port,&edit,&user,&json!({"findings":"teamlead"})));
     assert!(lead(&["finding","decide",&f,"reject","--text","no"],1).contains("only the user changes a decision"));
 }
+
+/// A question with options from the command line: what `--option` and `--require-note` take, what
+/// is refused before anything is sent, how `task show` prints them, the edit, and the user's pick.
+#[test]
+fn a_gate_with_options_from_the_command_line() {
+    let (fx,s,user) = served_up();
+    let port = machine_port(&fx,&s);
+    let i = fx.team.intent.as_str();
+    let call = |args:&[&str],code| run(&mut agent(port,&fx.teamlead,args),code);
+    let add = |more:&[&str],code| call(&[&["task","add",i,"--title","which?","--text","read"],more].concat(),code);
+    let gate = |more:&[&str],code| add(&[&["--kind","gate","--gate","decide"],more].concat(),code);
+    for (args,code,says) in [
+        (&["--option","merge"][..],2,"--option takes ID=LABEL (e.g. --option 'review=Review again'): merge"),
+        (&["--option","a=A","--option","b=B","--require-note","c"],2,"--require-note c names no option"),
+        (&["--require-note","a"],2,"--option"),
+        (&["--option","a=A"],1,"a choice has 2 to 8 options, not 1"),
+        (&["--option","a=A","--option","other=O"],1,"an option's ID may not be other"),
+    ] {
+        let said = gate(args,code);
+        assert!(said.contains(says),"{args:?}: {said}");
+    }
+    assert!(add(&["--kind","implement","--option","a=A","--option","b=B"],1).contains("options are for a decide gate"));
+    // Words an agent wrote are quoted, and one of them can hold a "=".
+    let before = made(&add(&["--kind","implement"],0),"task ");
+    let t = made(&gate(&["--after",&before,"--option","merge = Merge it, x=1","--option","hold=Not yet","--require-note","hold"],0),"task ");
+    let shown = |t:&str| call(&["task","show",t],0);
+    let list = "\nChoices (the user picks one):\n  merge \"Merge it, x=1\"\n  hold \"Not yet\" (a note required)\n  other Other: what the note says instead (added by workriver; a note required)";
+    assert!(shown(&t).contains(list) && !shown(&t).contains("Chose:"),"{}",shown(&t));
+    call(&["task","edit",&t,"--title","which one?"],0);
+    assert!(shown(&t).contains(list),"an edit of the title leaves them");
+    call(&["task","edit",&t,"--option","a=A","--option","b=B"],0);
+    assert!(shown(&t).contains("  a \"A\"\n  b \"B\"\n") && !shown(&t).contains("Merge it"),"{}",shown(&t));
+    assert!(call(&["task","edit",&t,"--no-options","--option","a=A"],2).contains("--no-options"));
+    call(&["task","edit",&t,"--no-options"],0);
+    assert!(!shown(&t).contains("Choices"));
+    // Asked, answered: the row for the page says that it is a question; the pick is shown by its words.
+    let t = made(&gate(&["--option","merge=Merge","--option","hold=Not yet"],0),"task ");
+    let path = format!("/api/tasks/{t}");
+    let whole = || ok(get(s.port,&path,&user))["task"].clone();
+    for _ in 0..200 {
+        if whole()["state"] == json!("waiting") { break }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!((whole()["state"].clone(),whole()["choice"].clone(),whole()["options"].clone()),(json!("waiting"),json!(true),json!([{"id":"merge","label":"Merge","needs_note":false},{"id":"hold","label":"Not yet","needs_note":false}])));
+    let need = ok(get(s.port,"/api/needs",&user))["gates"].as_array().unwrap().iter().find(|g| g["task"] == json!(t)).cloned().unwrap();
+    assert_eq!(need["choice"],json!(true));
+    let answer = |token:&str,body:Value| post(s.port,&format!("{path}/answer"),token,&body);
+    assert_eq!(answer(&fx.teamlead,json!({"result":"answered","option":"hold"})).json()["refused"]["params"]["row"],json!("W26"));
+    assert_eq!(answer(&user,json!({"result":"answered"})).code(),"http.bad_body");
+    let no = answer(&user,json!({"result":"answered","option":"later"}));
+    assert_eq!((no.status,no.code().as_str(),no.json()["refused"]["params"]["option"].clone()),(422,"inputs.not_an_option",json!("later")));
+    let got = ok(answer(&user,json!({"result":"answered","option":"hold","text":"after lunch"})));
+    assert_eq!((got["answer"]["result"].clone(),got["answer"]["option"].clone(),got["answer"]["text"].clone()),(json!("answered"),json!("hold"),json!("after lunch")));
+    assert_eq!((whole()["result"].clone(),whole()["picked"].clone(),whole()["answers"][0]["option"].clone()),(json!("answered"),json!("hold"),json!("hold")));
+    assert!(shown(&t).contains("\nChose: hold \"Not yet\""),"{}",shown(&t));
+}

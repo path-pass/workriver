@@ -2774,3 +2774,160 @@ fn the_list_says_which_delivered_work_has_no_check() {
     w.work().add_evidence(&d.t.tl, &built, "cargo test", "12 passed", None).unwrap();
     assert!(untested().is_empty());
 }
+
+fn option(id: &str, label: &str) -> GateOption {
+    GateOption { id: id.into(), label: label.into(), needs_note: false }
+}
+
+fn two_options() -> Vec<GateOption> {
+    vec![option("merge", "核对通过后合并并推送"), GateOption { needs_note: true, ..option("hold", "Not yet") }]
+}
+
+/// The present version's `only_the_subset_built_from_good_options_is_accepted`, of a list that is
+/// no A2UI: when the gate is made and when it is edited, by the same rule; a refusal writes nothing.
+#[test]
+fn a_gate_offers_only_a_good_list() {
+    let w = World::new();
+    let t = w.team("one");
+    let gate = |options: Vec<GateOption>| NewTask { subkind: Some("decide".into()), options, ..new_task(Kind::Gate, "which?") };
+    let made = w.work().add_task(&t.tl, &t.intent, &gate(two_options())).unwrap();
+    let offered = |id: &TaskId| task_of(&w, &t.tl, id).unwrap().task.options;
+    assert_eq!(offered(&made), two_options());
+    let list = |ids: &[&str]| ids.iter().map(|id| option(id, "x")).collect::<Vec<_>>();
+    let label = |label: &str| vec![option("a", label), option("b", "B")];
+    let nine: Vec<String> = (0..9).map(|k| format!("o{k}")).collect();
+    let nine: Vec<&str> = nine.iter().map(String::as_str).collect();
+    let long = "a".repeat(33);
+    let cases = [
+        (list(&["a"]), "a choice has 2 to 8 options, not 1"),
+        (list(&nine), "a choice has 2 to 8 options, not 9"),
+        (list(&["A", "b"]), "an option's ID is 1 to 32 of [a-z0-9-], not \"A\""),
+        (list(&["", "b"]), "an option's ID is 1 to 32 of [a-z0-9-], not \"\""),
+        (list(&["b", &long]), "an option's ID is 1 to 32 of [a-z0-9-], not \"aaa"),
+        (list(&["a", "other"]), "an option's ID may not be other: workriver adds Other with a note to every choice itself"),
+        (list(&["a", "b", "a"]), "option a is given twice"),
+        (label(" "), "option a's label is one line of 1 to 200 characters"),
+        (label("\u{2060}"), "option a's label"),
+        (label("two\nlines"), "option a's label"),
+        (label("two\u{2028}lines"), "option a's label"),
+        (label(&"长".repeat(201)), "option a's label"),
+    ];
+    for (options, says) in cases {
+        invalid(w.work().add_task(&t.tl, &t.intent, &gate(options.clone())), says);
+        invalid(w.work().edit_task(&t.tl, &made, &TaskEdit { options: Some(options), ..TaskEdit::default() }).map(|_| ()), says);
+    }
+    let tasks = w.n.b.read(|v| work::tasks(w.n.b, v, &t.tl, &t.intent)).unwrap();
+    assert_eq!((tasks.iter().filter(|r| r.task.kind == Kind::Gate).count(), offered(&made)), (1, two_options()), "a refusal writes nothing");
+    for good in [list(&nine[..8]), label(&"长".repeat(200)), list(&["a", &long[..32]])] {
+        w.work().edit_task(&t.tl, &made, &TaskEdit { options: Some(good.clone()), ..TaskEdit::default() }).unwrap();
+        assert_eq!(offered(&made), good, "the whole list anew");
+    }
+    // An edit of something else leaves them; an empty list takes them away.
+    w.work().edit_task(&t.tl, &made, &TaskEdit { title: Some("another".into()), ..TaskEdit::default() }).unwrap();
+    assert!(!offered(&made).is_empty());
+    w.work().edit_task(&t.tl, &made, &TaskEdit { options: Some(vec![]), ..TaskEdit::default() }).unwrap();
+    assert!(offered(&made).is_empty());
+}
+
+/// Options are a decide gate's: any other kind of task and any other gate is refused, made or edited.
+#[test]
+fn only_a_decide_gate_offers_options() {
+    let w = World::new();
+    let t = w.team("one");
+    let kinds = [Kind::Implement, Kind::Review, Kind::Design, Kind::Research, Kind::Tests];
+    let all = kinds.map(|k| (k, new_task(k, "x").subkind)).into_iter().chain(["test", "deploy"].map(|s| (Kind::Gate, Some(s.to_string()))));
+    let reviewed = w.work().add_task(&t.tl, &t.intent, &new_task(Kind::Implement, "reviewed")).unwrap();
+    for (kind, subkind) in all {
+        let new = NewTask { subkind, reviews: (kind == Kind::Review).then(|| reviewed.clone()), ..new_task(kind, "x") };
+        let says = "options are for a decide gate: --kind gate --gate decide --option ID=LABEL";
+        invalid(w.work().add_task(&t.tl, &t.intent, &NewTask { options: two_options(), ..new.clone() }), says);
+        let made = w.work().add_task(&t.tl, &t.intent, &new).unwrap();
+        invalid(w.work().edit_task(&t.tl, &made, &TaskEdit { options: Some(two_options()), ..TaskEdit::default() }), says);
+        w.work().edit_task(&t.tl, &made, &TaskEdit { options: Some(vec![]), ..TaskEdit::default() }).unwrap();
+    }
+}
+
+/// A pick is no go: a gate that asks about a design, directly or through reviews and in whatever
+/// state the design is, offers none. After anything else it may, and the design before that is
+/// not asked about.
+#[test]
+fn a_design_is_confirmed_with_no_options() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let ask = |after: &TaskId, options: bool| w.work().add_task(&d.t.tl, &d.t.intent, &NewTask { subkind: Some("decide".into()), after: vec![after.clone()], options: if options { two_options() } else { vec![] }, ..new_task(Kind::Gate, "?") });
+    for state in ["todo", "delivered", "dropped"] {
+        let design = d.plain(Kind::Design, &[]);
+        let review = d.review(&design);
+        let second = d.plain(Kind::Review, &[&review]);
+        match state {
+            "delivered" => _ = d.done(&design),
+            "dropped" => w.work().drop_task(&d.t.tl, &design, "no").unwrap(),
+            _ => {}
+        }
+        for after in [&design, &review, &second] {
+            let says = "a design is confirmed with a decide gate without --option; put the choices in its text";
+            invalid(ask(after, true), says);
+            let gate = ask(after, false).unwrap();
+            invalid(w.work().edit_task(&d.t.tl, &gate, &TaskEdit { options: Some(two_options()), ..TaskEdit::default() }), says);
+        }
+        for kind in [Kind::Implement, Kind::Research, Kind::Tests, Kind::Gate] {
+            ask(&d.plain(kind, &[&design]), true).unwrap();
+        }
+    }
+}
+
+/// What follows a question depends on the pick: nothing is put after a gate that offers options
+/// while it is open, and a gate something follows already offers none.
+#[test]
+fn nothing_follows_a_question_until_it_is_answered() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let ask = || d.add(Kind::Gate, &[], NewTask { options: two_options(), ..new_task(Kind::Gate, "?") });
+    let after = |gate: &TaskId| w.work().add_task(&d.t.tl, &d.t.intent, &NewTask { after: vec![gate.clone()], ..new_task(Kind::Implement, "next") });
+    let says = "asks the user to choose; add what follows once it is answered";
+    let (todo, dropped, answered) = (ask(), ask(), ask());
+    invalid(after(&todo), says);
+    w.work().drop_task(&d.t.tl, &dropped, "no").unwrap();
+    after(&dropped).unwrap();
+    w.pass();
+    assert_eq!(task_of(&w, &d.t.tl, &answered).unwrap().task.state, TaskState::Waiting);
+    invalid(after(&answered), says);
+    // It is asked: its list stays as the user reads it.
+    invalid(w.work().edit_task(&d.t.tl, &answered, &TaskEdit { options: Some(vec![]), ..TaskEdit::default() }), "");
+    d.answer(&answered, Verdict::Answered { option: "merge".into(), note: None });
+    after(&answered).unwrap();
+    // The other way round: a gate that something follows.
+    let first = d.plain(Kind::Implement, &[]);
+    let gate = d.plain(Kind::Gate, &[&first]);
+    let next = after(&gate).unwrap();
+    let edit = || w.work().edit_task(&d.t.tl, &gate, &TaskEdit { options: Some(two_options()), ..TaskEdit::default() });
+    invalid(edit(), "follows it already; what follows a question is added once it is answered");
+    w.work().drop_task(&d.t.tl, &next, "no").unwrap();
+    edit().unwrap();
+}
+
+/// What the teamlead is told of a pick: the option by its id and never by the words it was given,
+/// the note, what the gate asked about, and that nothing starts from it. Research asked so is
+/// not said to be unconfirmed.
+#[test]
+fn a_pick_is_told_by_its_id_with_what_the_gate_asked_about() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let research = d.plain(Kind::Research, &[]);
+    d.done(&research);
+    let gate = d.add(Kind::Gate, &[&research], NewTask { options: two_options(), ..new_task(Kind::Gate, "which way?") });
+    let told = d.answer(&gate, Verdict::Answered { option: "hold".into(), note: Some("after the release".into()) });
+    assert_eq!(told, format!("The user answered gate {gate}, which asked about {research}, with option `hold`; its words: `workriver task show {gate}`.\nNext: do what that option says, within the question; add its task with `--after {gate}`. Nothing follows from the answer by itself.\n\nafter the release"));
+    let t = task_of(&w, &d.t.tl, &gate).unwrap().task;
+    assert_eq!((t.state, t.result, t.picked.as_deref(), t.asks), (TaskState::Answered, Some(GateResult::Answered), Some("hold"), vec![research.clone()]));
+    let next = d.plain(Kind::Implement, &[&gate]);
+    let seen = d.only(&next);
+    assert_eq!((seen.task, seen.gate, seen.confirmed), (research, None, None));
+    // About nothing, with none of its options.
+    let gate = d.add(Kind::Gate, &[], NewTask { options: two_options(), ..new_task(Kind::Gate, "which way?") });
+    let told = d.answer(&gate, Verdict::Answered { option: OTHER.into(), note: Some("ask the team first".into()) });
+    assert_eq!(told, format!("The user answered gate {gate} with none of its options: Other (`other`), with a note saying what to do instead.\nNext: do what the note says, within the question; add its task with `--after {gate}`. Nothing follows from the answer by itself.\n\nask the team first"));
+    // A problem is told as at any gate.
+    let gate = d.add(Kind::Gate, &[], NewTask { options: two_options(), ..new_task(Kind::Gate, "which way?") });
+    assert_eq!(d.answer(&gate, Verdict::Problem("the question is wrong".into())), format!("The user did not confirm gate {gate}.\nNext: the work behind it waits until what the user says is dealt with.\n\nthe question is wrong"));
+}

@@ -9,6 +9,7 @@ use std::time::SystemTime;
 
 use workriver_unit::{Backend, Fault};
 
+use super::options::GateOption;
 use crate::ids::{AgentId, EvidenceId, FindingId, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
 
 /// The witness of a call from inside `work`.
@@ -187,14 +188,17 @@ pub enum TaskState {
 pub enum GateResult {
     Done,
     Problem,
+    /// An option picked, of a gate that offers some: an answer, not a go.
+    Answered,
 }
 
 /// The user's answer to a gate as given (inputs.md 2.2): done, with a note or none; a problem
-/// says what it is.
+/// says what it is; or the option picked, with its note.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verdict {
     Done(Option<String>),
     Problem(String),
+    Answered { option: String, note: Option<String> },
 }
 
 impl Verdict {
@@ -202,14 +206,23 @@ impl Verdict {
         match self {
             Verdict::Done(_) => GateResult::Done,
             Verdict::Problem(_) => GateResult::Problem,
+            Verdict::Answered { .. } => GateResult::Answered,
         }
     }
 
     /// What the user wrote with it.
     pub fn note(&self) -> Option<&str> {
         match self {
-            Verdict::Done(note) => note.as_deref(),
+            Verdict::Done(note) | Verdict::Answered { note, .. } => note.as_deref(),
             Verdict::Problem(what) => Some(what),
+        }
+    }
+
+    /// The option picked.
+    pub fn picked(&self) -> Option<&str> {
+        match self {
+            Verdict::Answered { option, .. } => Some(option),
+            Verdict::Done(_) | Verdict::Problem(_) => None,
         }
     }
 }
@@ -298,6 +311,8 @@ pub struct Task {
     /// A `decide` gate that waits or waited: the designs and research it asks the user about,
     /// as they were when it began to.
     pub asks: Vec<TaskId>,
+    /// A `decide` gate that asks which: what the user picks from; empty: none.
+    pub options: Vec<GateOption>,
     /// The finding that led to it.
     pub causes: Vec<FindingId>,
     /// Copied from its agent at delivery: what it was started with.
@@ -311,6 +326,8 @@ pub struct Task {
     pub counted: Option<Counted>,
     /// A gate: its result, and the answer that completed it.
     pub result: Option<GateResult>,
+    /// The option the answer picked.
+    pub picked: Option<String>,
     pub answer: Option<InputId>,
     /// A gate: the message that shows it waiting to the user (its card, page.md 8.2), kept in
     /// the unit that makes it wait.

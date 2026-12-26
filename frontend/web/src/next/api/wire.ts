@@ -464,6 +464,10 @@ export type Found = { "marker": string } | "record";
  */
 export type GateAnswer = { id: InputId, task: TaskId, result: GateResult, 
 /**
+ * The option picked, of an `answered` one.
+ */
+option?: string, 
+/**
  * What the user wrote with it: always with a problem.
  */
 text: string | null, at: string, progress: GateProgress, reason: ReceiptCode | null, word: Word, 
@@ -481,10 +485,10 @@ files?: Array<Attachment>, said?: Said, };
 export type GateAnswered = { answer: GateAnswer, task: TaskDetail, };
 
 /**
- * W26's body: `done`, with a note or none, or `problem` with what it is; with files, the part
+ * W26's body: `done`, with a note or none, `problem` with what it is, or `answered` with the option; with files, the part
  * `answer` of a `multipart/form-data` (W32).
  */
-export type GateIn = { "result": "done", text?: string | null, } | { "result": "problem", text: string, };
+export type GateIn = { "result": "done", text?: string | null, } | { "result": "problem", text: string, } | { "result": "answered", option: string, text?: string | null, };
 
 /**
  * A gate that waits for the user: its task, the intent and project it is of, its line,
@@ -494,14 +498,27 @@ export type GateNeed = { task: TaskId, name: string,
 /**
  * The gate's own kind.
  */
-subkind?: string, title: string, intent: string, project: string, line: Line | null, since: string, card: string, };
+subkind?: string, 
+/**
+ * It offers options.
+ */
+choice: boolean, title: string, intent: string, project: string, line: Line | null, since: string, card: string, };
+
+/**
+ * One option: what is recorded of a pick, and the words the user reads, the asker's.
+ */
+export type GateOption = { id: string, label: string, 
+/**
+ * Picking it needs a note saying why.
+ */
+needs_note?: boolean, };
 
 /**
  * Whether the service accepted an input it was given: `confirmed`, or `not_accepted` with why.
  */
 export type GateProgress = "confirmed" | "not_accepted";
 
-export type GateResult = "done" | "problem";
+export type GateResult = "done" | "problem" | "answered";
 
 export type HandoffIn = { handoff: string, };
 
@@ -1217,7 +1234,15 @@ export type TakeBack = "offered" | "asked" | "too_late";
  * What a card draws of its task, not
  * what the task asks, its notes or anything else of its own read (`tasks/{id}`).
  */
-export type TaskCard = { id: TaskId, intent: string, no: number, kind: TaskKind, subkind?: string, title: string, state: TaskState, agent: string | null, thread_root: string, reviewed_sha: string | null, counted?: Counted, result: GateResult | null, };
+export type TaskCard = { id: TaskId, intent: string, no: number, kind: TaskKind, subkind?: string, title: string, state: TaskState, agent: string | null, thread_root: string, reviewed_sha: string | null, counted?: Counted, result: GateResult | null, 
+/**
+ * A gate that offers options.
+ */
+choice?: boolean, 
+/**
+ * The words of the option its answer picked; none for Other, whose words are the answer's note.
+ */
+picked?: string, };
 
 /**
  * A task whole (R7; R8 for a blind worker: what `work` left of it is what is here): its row
@@ -1252,7 +1277,11 @@ cause_finding?: Finding, asked: Model | null, ran_model: string | null, delivery
 /**
  * What the delivery counted, as written with it; absent before it and for a blind worker.
  */
-counted?: Counted, result: GateResult | null, delivery_note: string | null, 
+counted?: Counted, result: GateResult | null, 
+/**
+ * A gate's options, in the order given, and the one picked (`other`: none of them).
+ */
+options?: Array<GateOption>, picked?: string, delivery_note: string | null, 
 /**
  * The files of its delivery, in the task's own read; absent when it has none.
  */
@@ -1276,6 +1305,10 @@ asks?: Array<Earlier>, delivery_long?: boolean, id: TaskId, intent: string, no: 
  */
 subkind?: string, title: string, state: TaskState, agent: string | null, blind: boolean, 
 /**
+ * A gate that offers options: it asks which, not whether.
+ */
+choice?: boolean, 
+/**
  * The tasks it comes after.
  */
 after: Array<TaskId>, 
@@ -1290,7 +1323,11 @@ export type TaskDropIn = {
  */
 reason: string, };
 
-export type TaskEditIn = { title?: string | null, text?: string | null, };
+export type TaskEditIn = { title?: string | null, text?: string | null, 
+/**
+ * The whole list a gate offers; empty: none any more.
+ */
+options?: Array<GateOption> | null, };
 
 /**
  * On the wire, its text (wire.md 2 item 3).
@@ -1309,7 +1346,11 @@ revises?: string | null,
 /**
  * The findings it answers.
  */
-causes?: Array<string>, };
+causes?: Array<string>, 
+/**
+ * A `decide` gate: what the user picks from.
+ */
+options?: Array<GateOption>, };
 
 export type TaskKind = "implement" | "review" | "tests" | "gate" | "design" | "research";
 
@@ -1340,6 +1381,10 @@ export type TaskRow = { id: TaskId, intent: string, no: number, line: LineId | n
  * A review's or a gate's own kind.
  */
 subkind?: string, title: string, state: TaskState, agent: string | null, blind: boolean, 
+/**
+ * A gate that offers options: it asks which, not whether.
+ */
+choice?: boolean, 
 /**
  * The tasks it comes after.
  */

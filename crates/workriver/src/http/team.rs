@@ -27,7 +27,7 @@ use crate::agents::CloseAccepted;
 use crate::ids::{AgentId, EvidenceId, FindingId, IntentId, LineId, MergeRequestId, NoteId, RepositoryId, TaskId};
 use crate::merges::{self, Way};
 use crate::views;
-use crate::work::{self, Delivery, DeliveryFiles, FindingState, Kind, Level, LineEdit, NewFinding, NewLine, NewTask, NewWorker, NoteOn, Outcome, TaskEdit};
+use crate::work::{GateOption, self, Delivery, DeliveryFiles, FindingState, Kind, Level, LineEdit, NewFinding, NewLine, NewTask, NewWorker, NoteOn, Outcome, TaskEdit};
 
 type View<'v> = <Sqlite as Backend>::View<'v>;
 
@@ -373,6 +373,10 @@ pub(super) struct TaskIn {
     #[serde(default)]
     #[ts(optional = nullable)]
     causes: Vec<String>,
+    /// A `decide` gate: what the user picks from.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    options: Vec<GateOption>,
     /// The one a command line of an earlier build names, or its null.
     #[serde(default)]
     #[ts(skip)]
@@ -394,6 +398,7 @@ async fn add_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<St
         reviews: x.reviews.as_deref().map(task_id).transpose()?,
         revises: x.revises.as_deref().map(task_id).transpose()?,
         causes: x.causes.iter().chain(&x.cause).map(|f| finding_id(f)).collect::<Result<_, _>>()?,
+        options: x.options,
     };
     blocking(move || {
         let made = e.parts.work.add_task(&called.caller, &id, &new)?;
@@ -408,13 +413,15 @@ async fn add_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<St
 pub(super) struct TaskEditIn {
     title: Option<String>,
     text: Option<String>,
+    /// The whole list a gate offers; empty: none any more.
+    options: Option<Vec<GateOption>>,
 }
 
 /// T5 `task edit`.
 async fn edit_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<TaskNow>> {
     let id = task_id(&id)?;
     let x: TaskEditIn = body(&b)?;
-    let edit = TaskEdit { title: x.title, text: x.text };
+    let edit = TaskEdit { title: x.title, text: x.text, options: x.options };
     blocking(move || {
         e.parts.work.edit_task(&called.caller, &id, &edit)?;
         task_now(&e, &called, &id, TaskMore::default())

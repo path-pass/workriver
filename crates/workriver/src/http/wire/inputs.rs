@@ -28,6 +28,10 @@ pub struct GateAnswer {
     pub id: InputId,
     pub task: TaskId,
     pub result: GateResult,
+    /// The option picked, of an `answered` one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub option: Option<String>,
     /// What the user wrote with it: always with a problem.
     pub text: Option<String>,
     pub at: String,
@@ -54,6 +58,7 @@ impl From<&inputs::GateAnswer> for GateAnswer {
             id: a.id.clone(),
             task: a.task.clone(),
             result: a.verdict.result(),
+            option: a.verdict.picked().map(str::to_string),
             text: a.verdict.note().map(str::to_string),
             at: a.at.clone(),
             progress,

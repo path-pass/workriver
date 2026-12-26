@@ -114,6 +114,14 @@ pub struct TaskCard {
     #[ts(optional)]
     pub counted: Option<Counted>,
     pub result: Option<GateResult>,
+    /// A gate that offers options.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub choice: bool,
+    /// The words of the option its answer picked; none for Other, whose words are the answer's note.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub picked: Option<String>,
 }
 
 impl From<&crate::work::Task> for TaskCard {
@@ -131,6 +139,8 @@ impl From<&crate::work::Task> for TaskCard {
             reviewed_sha: t.reviewed_sha.clone(),
             counted: t.counted.clone(),
             result: t.result,
+            choice: !t.options.is_empty(),
+            picked: t.options.iter().find(|o| Some(&o.id) == t.picked.as_ref()).map(|o| o.label.clone()),
         }
     }
 }

@@ -252,6 +252,10 @@ pub struct TaskRow {
     pub state: TaskState,
     pub agent: Option<String>,
     pub blind: bool,
+    /// A gate that offers options: it asks which, not whether.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub choice: bool,
     /// The tasks it comes after.
     pub after: Vec<TaskId>,
     /// In an intent's list: an implement task delivered with no check run.
@@ -273,6 +277,7 @@ impl TaskRow {
             state: t.state,
             agent: t.agent.as_ref().map(ToString::to_string),
             blind: t.blind,
+            choice: !t.options.is_empty(),
             after: after.to_vec(),
             untested: false,
         }
@@ -347,6 +352,13 @@ pub struct TaskDetail {
     #[ts(optional)]
     pub counted: Option<work::Counted>,
     pub result: Option<GateResult>,
+    /// A gate's options, in the order given, and the one picked (`other`: none of them).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<work::GateOption>>")]
+    pub options: Vec<work::GateOption>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub picked: Option<String>,
     pub delivery_note: Option<String>,
     /// The files of its delivery, in the task's own read; absent when it has none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -453,6 +465,8 @@ impl From<&work::TaskDetail> for TaskDetail {
             delivery: t.delivery.as_ref().map(ToString::to_string),
             counted: t.counted.clone(),
             result: t.result,
+            options: t.options.clone(),
+            picked: t.picked.clone(),
             delivery_note: d.delivery_note.clone(),
             delivery_long: d.delivery_long.then_some(true),
             delivery_files: Vec::new(),

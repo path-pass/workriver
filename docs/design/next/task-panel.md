@@ -248,6 +248,16 @@ buttons, none picked, with "say why" or "say what to do instead" beside those th
 the note; pictures; "Answer", off until one is picked. The head reads "Question" with the scales,
 as now. Answered: "Chose: LABEL", when, the note, the files.
 
+**As built (step 11).** The limits, the rules and the refusals' words are the present version's; the record is the
+list above, so nothing of `choices/` came along: what the user sees and picks is the same, the stored form is not.
+The page makes the shape its component reads (`content/choice/`) from the list. **No new right**: T5 makes and edits
+the options, W26 is the pick. A label is an agent's text: the page draws it as text, `task show` quotes it, and no
+message carries it; the teamlead's names the gate, what it asked about, the option's id (or Other), the note, and that
+nothing follows from the answer by itself. **With a design**: a gate that asks about one, directly or through its reviews,
+offers no options, refused when the gate is made and when its options are edited, and what comes before a gate is not edited; after research
+it may, and what it asked about is told together with the pick. A card carries the words of the option picked and
+not the list.
+
 ### 2.6 Files on a delivery, on evidence, on a finding
 
 **USER**: wanted on all three, and shown in the panel with the thing they belong to, not as
@@ -867,10 +877,10 @@ every value of the present enums has one.** Three states and no fourth:
 | Pictures and files in the answer | step 3 |  |
 | What was answered, when, and whether it reached the agent | step 3 |  |
 | Undo within three seconds; copy the message that is sent | step 3 |  |
-| Options to pick, "Other", some asking for a note | step 11 |  |
-| Nothing is put after a question until it is answered | step 11 |  |
+| Options to pick, "Other", some asking for a note | step 11 | same; the record's form differs (2.5) |
+| Nothing is put after a question until it is answered | step 11 | same |
 | Which design it asks about; "you confirmed the design …" to the teamlead, with what comes next | step 13 |  |
-| No options on a gate that confirms a design | step 13 |  |
+| No options on a gate that confirms a design | step 11 | same |
 | Put before a task that is stuck; the answer goes to the agent that waits | step 13 |  |
 | A list of what the template did, left out, did not do | item (4) |  |
 | "Problem" as itemised findings | item (6) |  |
@@ -1107,6 +1117,7 @@ line, beside the branch: measured with `i1234#567` and an agent's mark, the firs
 | A finding of a review that is about several designs revises them all | The design the review names (`--reviews`) | The same: one revision, one design |
 | What a gate asks about is read again at each look | Written on the gate when it begins to wait | An answer is of what the user was shown; a design delivered later has no answer |
 | `task add` without a kind is `implement`, without a text its title is the text; `--after` is needed once a unit has a task, unless a cause names one | Kind, title and text are said; `--after` may be left out | Already so before the kinds. A kind left out would silently make work that changes code; a task that follows nothing is common in an intent with several lines |
+| A question's options are an A2UI surface with its write rule | A list of `{id, label, needs_note}` (2.5) | Nothing else here draws A2UI, and what is shown and picked is the same |
 | Research may deliver a file and no note | Every delivery has a note | The next worker is shown the note; the new version's deliveries have no files yet, and an agent cannot open one |
 | T9 says a wrong finding first, and has words of its own for a design's and a research's empty note | The empty note first, in one sentence for all kinds | Only which of several errors is said first; everything is checked before anything is written |
 | A gate after an answered gate waits | **The same** (X17 took only delivered predecessors until this was compared) | A gate that never asks stops the work behind it and says nothing |

@@ -334,7 +334,8 @@ line whose branch is `spike/…` is a spike. No column says either.
 | `delivery_message_id?` | Set by `task deliver` only |
 | `counted?` | What the delivery counted, written in its unit: the checks recorded by then (`passed`, `failed`, `not_said`) and its findings (`p1`, `p2`, `p3`), a JSON object. The teamlead's notice, given again or not, and the page's line of the delivery read it; what is recorded later changes none of it, and no id or clock says what came before. A task is delivered once |
 | `dropped_by?`, `dropped_at?`, `dropped_why?` | Who said it is no longer needed (`human` or an agent), when, and why, written once with `state = dropped`. Empty in a row dropped before these were kept |
-| `result?`, `answer_id?` | A gate: `done` / `problem`, and the answer that completed it |
+| `options?`, `picked?` | A `decide` gate that asks which (task-panel.md 2.5): a JSON list of `{id, label, needs_note}` in the order shown, edited only before it waits; and the id its answer picked, or `other` |
+| `result?`, `answer_id?` | A gate: `done` / `problem` / `answered`, and the answer that completed it |
 | `card_message_id?` | A gate: the message that shows it waiting to the user (its card, [page.md](page.md) 8.2), written in the unit that makes it wait. Chat's `message` is never read for it |
 
 Index (the SQLite backend's; **[two-way]**), beside those of the intent's tasks: (`updated_at`,

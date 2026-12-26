@@ -896,6 +896,8 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     ("intent", "findings"), ("finding", "decided_by"), ("finding", "decided_at"), ("finding", "decided_before"),
     // Who dropped a task, when and why.
     ("task", "dropped_by"), ("task", "dropped_at"), ("task", "dropped_why"),
+    // What a gate offers the user to pick from, what was picked, and the answer that says so.
+    ("task", "options"), ("task", "picked"),
 ];
 /// The columns gone since, empty in every row pinned: (table, column, the one it followed).
 const GONE_COLUMNS: &[(&str, &str, &str)] = &[("task", "cause", "reviewed_sha"), ("finding", "fix_task_id", "decided_note")];
@@ -925,6 +927,8 @@ const LATER_ROWS: &[(&str, &str)] = &[
     // What was added to findings and to a task, the tasks dropped, and the notices of both.
     ("note", "0"),
     ("task", "state <> 'dropped'"),
+    // The questions with options.
+    ("task", "options IS NULL"),
     ("message", workriver::store::seed::NOT_AN_ADDITION),
     ("delivery", "thing_id NOT IN (SELECT id FROM message WHERE record_kind IN ('finding_noted', 'task_noted', 'task_dropped'))"),
     // The findings put off that the user picked, told their teamleads.
@@ -1214,6 +1218,7 @@ fn a_kind_added_to_the_generator_moves_no_earlier_row() {
         .collect();
     assert_eq!(mix.iter().map(|(k, s, n)| (k.as_str(), s.as_deref(), *n)).collect::<Vec<_>>(), [
         ("design", None, 1),
+        ("gate", Some("decide"), 2),
         ("gate", Some("test"), 5),
         ("implement", None, 40),
         ("review", Some("architecture-review"), 2),
@@ -1334,11 +1339,14 @@ fn has_shape(data: &Path, want: &Shape) {
     // The tasks perf.md counts; the gates the inputs made to answer come beside them, none
     // left waiting (A2).
     // and so do the two dropped, one by the teamlead and one by the user, each with why.
-    assert_eq!(n("SELECT COUNT(*) FROM task WHERE NOT (kind = 'gate' AND state <> 'waiting') AND state <> 'dropped'"), want.tasks);
+    assert_eq!(n("SELECT COUNT(*) FROM task WHERE NOT (kind = 'gate' AND state <> 'waiting') AND state <> 'dropped' AND options IS NULL"), want.tasks);
+    // Two questions with options: one waits, one was answered with an option and its note.
+    assert_eq!(list("SELECT COUNT(*) FROM task WHERE options IS NOT NULL GROUP BY state, picked ORDER BY state"), [1, 1]);
+    assert_eq!(n("SELECT COUNT(*) FROM task t JOIN gate_answer a ON a.id = t.answer_id AND a.option = t.picked AND a.text <> '' WHERE t.result = 'answered'"), 1);
     assert_eq!(n("SELECT COUNT(*) FROM task WHERE state = 'dropped'"), 2);
     assert_eq!(n("SELECT COUNT(*) FROM task WHERE state = 'dropped' AND dropped_by = 'human' AND dropped_at > created_at AND dropped_why <> ''"), 1);
     assert_eq!(n("SELECT COUNT(*) FROM task WHERE state = 'dropped' AND dropped_by <> 'human' AND dropped_at > created_at AND dropped_why <> ''"), 1);
-    assert_eq!(n("SELECT COUNT(*) FROM task WHERE kind = 'gate' AND state <> 'waiting'"), 3);
+    assert_eq!(n("SELECT COUNT(*) FROM task WHERE kind = 'gate' AND state <> 'waiting'"), 4);
     // Every kind is among them, and every reviewer.
     assert_eq!(n("SELECT COUNT(DISTINCT kind) FROM task"), 6);
     assert_eq!(n("SELECT COUNT(DISTINCT subkind) FROM task WHERE kind = 'review'"), 3);
@@ -1517,6 +1525,7 @@ fn the_demo_has_inputs_of_every_kind() {
     assert_eq!(n("SELECT COUNT(*) FROM message m JOIN delivery d ON d.thing_id = m.record_id WHERE m.record_kind = 'delivery_failed' AND d.kind IN ('answer', 'stop')"), 2);
     // Gates: both results, and the refusals.
     assert_eq!(rows("SELECT result || ' ' || progress || coalesce(' ' || reason, '') FROM gate_answer ORDER BY 1"), [
+        "answered confirmed",
         "done confirmed",
         "done not_accepted already_answered",
         "done not_accepted no_target",

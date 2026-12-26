@@ -17,7 +17,7 @@ use workriver::ids::ApprovalId;
 use workriver::inputs::{self, Choice, Offer};
 use workriver::projects::{self, NewProject};
 use workriver::ids::TaskId;
-use workriver::work::{GateRefusal, Kind, NewTask, TaskState, Verdict};
+use workriver::work::{GateOption, GateRefusal, Kind, NewTask, TaskState, Verdict};
 use workriver_unit::Backend;
 
 #[test]
@@ -851,4 +851,62 @@ fn w25_the_user_takes_back_their_own_message_alone() {
     // What becomes of it is the sidecar's to state (delivery.md 7, a take-back; its lives are
     // sidecar_delivery.rs's, through this function): here only asked.
     assert_eq!((void(&mine), state.as_str()), (true, "waiting"));
+}
+
+/// Which answers a gate takes, by whether it offers options: the present version's
+/// `an_answer_is_one_stored_value_with_its_note`. What it does not take writes nothing, and the
+/// check before any file is stored (`answers`) says the same.
+#[test]
+fn w26_a_gate_takes_a_pick_when_it_offers_options_and_else_done() {
+    let c = cast();
+    let w = &c.w;
+    let options = vec![
+        GateOption { id: "merge".into(), label: "先再审一轮".into(), needs_note: false },
+        GateOption { id: "hold".into(), label: "Not yet".into(), needs_note: true },
+    ];
+    let ask = |offers: bool| {
+        let new = NewTask { subkind: Some("decide".into()), options: if offers { options.clone() } else { vec![] }, ..new_task(Kind::Gate, "which?") };
+        let gate = w.work().add_task(&c.t.tl, &c.t.intent, &new).unwrap();
+        w.pass();
+        gate
+    };
+    let pick = |option: &str, note: Option<&str>| Verdict::Answered { option: option.into(), note: note.map(Into::into) };
+    let (plain, choice) = (ask(false), ask(true));
+    let hidden = Some(" \u{2060}\u{200b}");
+    let refused = [
+        (&choice, Verdict::Done(None), "inputs.asks_to_choose"),
+        (&choice, Verdict::Problem(" ".into()), "inputs.problem_without_text"),
+        (&choice, pick("", None), "inputs.not_an_option"),
+        (&choice, pick("先再审一轮", None), "inputs.not_an_option"),
+        (&choice, pick("Merge", None), "inputs.not_an_option"),
+        (&choice, pick("hold", None), "inputs.option_needs_note"),
+        (&choice, pick("hold", hidden), "inputs.option_needs_note"),
+        (&choice, pick("other", None), "inputs.option_needs_note"),
+        (&choice, pick("other", hidden), "inputs.option_needs_note"),
+        (&plain, pick("merge", None), "inputs.no_options"),
+        (&plain, pick("other", Some("this")), "inputs.no_options"),
+    ];
+    for (gate, verdict, code) in refused {
+        invalid(answer_gate(w, &w.user, gate, verdict), code);
+        assert_eq!((gate_written(w, gate), task_now(w, gate).state), ((0, 0, 0), TaskState::Waiting), "a refusal writes nothing");
+    }
+    // Only the user picks, as only the user answers.
+    for by in [&w.mc, &c.t.tl, &c.xc, &c.bc] {
+        assert!(matches!(answer_gate(w, by, &choice, pick("merge", None)), Err(Error::NotAllowed(_))));
+    }
+    for (verdict, kept) in [
+        (pick("merge", None), pick("merge", None)),
+        (pick("merge", hidden), pick("merge", None)),
+        (pick("merge", Some("go\u{2060} on")), pick("merge", Some("go on"))),
+        (pick("hold", Some("after the release")), pick("hold", Some("after the release"))),
+        (pick("other", Some("ask first")), pick("other", Some("ask first"))),
+        (Verdict::Problem("the question is wrong".into()), Verdict::Problem("the question is wrong".into())),
+    ] {
+        let gate = ask(true);
+        let row = answer_gate(w, &w.user, &gate, verdict).unwrap();
+        let t = task_now(w, &gate);
+        assert_eq!((&row.verdict, t.result, t.picked.as_deref()), (&kept, Some(kept.result()), kept.picked()));
+        // A second answer is told that the gate has one, whatever it says.
+        assert_eq!(answer_gate(w, &w.user, &gate, pick("merge", None)).unwrap().receipt.unwrap_err(), GateRefusal::AlreadyAnswered);
+    }
 }

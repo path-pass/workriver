@@ -30,11 +30,13 @@
 
 mod designs;
 mod kinds;
+mod options;
 mod posts;
 pub(crate) mod store;
 
 pub use designs::{Earlier, History};
 pub use posts::{ChatPosts, RecordKind};
+pub use options::{GateOption, OTHER};
 pub use store::{Copied, Counted, Decider, Dropped, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -427,6 +429,8 @@ pub struct NewTask {
     pub revises: Option<TaskId>,
     /// The accepted findings it answers, of any reviews of the intent.
     pub causes: Vec<FindingId>,
+    /// A `decide` gate: what the user picks from; empty: none.
+    pub options: Vec<GateOption>,
 }
 
 /// What `task edit` changes; a field left out stays.
@@ -434,6 +438,8 @@ pub struct NewTask {
 pub struct TaskEdit {
     pub title: Option<String>,
     pub text: Option<String>,
+    /// The whole list a gate offers; empty: none any more.
+    pub options: Option<Vec<GateOption>>,
 }
 
 /// A finding as a review delivers it.
@@ -979,7 +985,11 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 }
             }
             for t in &new.after {
-                of_intent("a task it comes after", &found("task", t, self.b.task(O, view, t)?)?.intent)?;
+                let before = found("task", t, self.b.task(O, view, t)?)?;
+                of_intent("a task it comes after", &before.intent)?;
+                if !before.options.is_empty() && matches!(before.state, TaskState::Todo | TaskState::Waiting) {
+                    return Err(Error::Invalid(format!("{row}: task {} asks the user to choose; add what follows once it is answered", before.no).into()));
+                }
             }
             let mut causes: Vec<FindingId> = Vec::new();
             let mut designs: Vec<TaskId> = Vec::new();
@@ -1024,12 +1034,14 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 reviewed_sha: None,
                 revises: new.revises.clone(),
                 asks: Vec::new(),
+                options: new.options.clone(),
                 causes,
                 asked: None,
                 ran_model: None,
                 delivery: None,
                 counted: None,
                 result: None,
+                picked: None,
                 answer: None,
                 card: None,
                 dropped: None,
@@ -1041,8 +1053,26 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             for a in &after {
                 self.b.put_dep(O, unit, &id, a)?;
             }
+            self.may_offer(B::view(unit), row, &task)?;
             Ok(id)
         })
+    }
+
+    /// What T5 asks of a gate that offers options, once it is written: a good list, on a `decide`
+    /// gate that asks about no design (a pick is no go, so it confirms none) and that nothing
+    /// follows yet (what does depends on the pick).
+    fn may_offer(&self, view: &B::View<'_>, row: &Row, task: &Task) -> Result<(), Error> {
+        if task.options.is_empty() {
+            return Ok(());
+        }
+        let refuse = |why: String| Err(Error::Invalid(format!("{row}: {why}").into()));
+        if task.kind != Kind::Gate || task.subkind.as_deref() != Some(kinds::DECIDE) {
+            return refuse("options are for a decide gate: --kind gate --gate decide --option ID=LABEL".into());
+        }
+        if let Some(why) = options::wrong(&task.options).or(designs::Graph::read(self.b, view, &task.intent)?.no_question(&task.id)) {
+            return refuse(why);
+        }
+        Ok(())
     }
 
     /// A task of this machine's team, its intent, and the row that allows `action` on
@@ -1079,7 +1109,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         Ok(task_target(intent, task))
     }
 
-    /// T5 `task edit`: its title or text, until it is started or, a gate, waits: from then it is
+    /// T5 `task edit`: its title, text or options, until it is started or, a gate, waits: from then it is
     /// added to (T10); the team working.
     pub fn edit_task(&self, c: &Caller<'_, B>, id: &TaskId, edit: &TaskEdit) -> Result<(), Error> {
         self.task_unit(c, id, Action::TaskWrite, Self::plain, |unit, _, row, intent, mut task| {
@@ -1094,7 +1124,13 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if let Some(text) = &edit.text {
                 task.text = text.clone();
             }
+            if let Some(options) = &edit.options {
+                task.options = options.clone();
+            }
             self.b.update_task(O, unit, &task)?;
+            if edit.options.is_some() {
+                self.may_offer(B::view(unit), row, &task)?;
+            }
             Ok(())
         })
     }
@@ -1671,6 +1707,23 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         Ok(Ok((task, intent)))
     }
 
+    /// Whether the gate `id` takes `verdict`: [`Work::answerable`], then that it answers what the gate
+    /// asks. One that offers options is answered by a pick, any other by "done"; a problem is
+    /// open to both.
+    pub fn takes(&self, view: &B::View<'_>, id: &TaskId, verdict: &Verdict) -> Result<Result<(Task, Intent), GateRefusal>, Error> {
+        let waits = self.answerable(view, id)?;
+        if let Ok((task, _)) = &waits {
+            let refuse = |code, why: String| Err(Error::Invalid(Why::new(code, why).with("task", id)));
+            match (verdict, task.options.is_empty()) {
+                (Verdict::Done(_), false) => return refuse("inputs.asks_to_choose", format!("{id} asks the user to choose; answer it with an option")),
+                (Verdict::Answered { .. }, true) => return refuse("inputs.no_options", format!("{id} has no options; answer done or problem")),
+                (Verdict::Answered { option, note }, false) => options::picked(&task.options, option, note.as_deref())?,
+                (Verdict::Done(_), true) | (Verdict::Problem(_), _) => {}
+            }
+        }
+        Ok(waits)
+    }
+
     /// W26's part in `work`, in the unit `inputs` opened to write the answer `answer`: the
     /// gate's rows classified there (inputs.md 1.2). Accepted, the gate `waiting` becomes
     /// `answered` with its result and the answer, and the message of it goes to the teamlead
@@ -1680,12 +1733,13 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// wait only so, `team finish` is refused while it waits, and only abandoning stops a
     /// team (README 5.2). Anything else is a fault.
     pub fn answer_gate(&self, unit: &mut B::Unit<'_>, id: &TaskId, verdict: &Verdict, answer: &InputId) -> Result<Result<MessageId, GateRefusal>, Error> {
-        let (mut task, intent) = match self.answerable(B::view(unit), id)? {
+        let (mut task, intent) = match self.takes(B::view(unit), id, verdict)? {
             Ok(waits) => waits,
             Err(refusal) => return Ok(Err(refusal)),
         };
         task.state = TaskState::Answered;
         task.result = Some(verdict.result());
+        task.picked = verdict.picked().map(str::to_string);
         task.answer = Some(answer.clone());
         self.b.update_task(O, unit, &task)?;
         let said = if task.subkind.as_deref() == Some(kinds::DECIDE) {
@@ -1695,12 +1749,12 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                     designs.push(asked.clone());
                 }
             }
-            decided(&task, &designs, verdict.result())
-        } else {
-            match verdict.result() {
-                GateResult::Done => "The user answered the gate: done.".into(),
-                GateResult::Problem => "The user answered the gate: problem.".into(),
+            match verdict.picked() {
+                Some(option) => chosen(&task, option),
+                None => decided(&task, &designs, verdict.result() == GateResult::Done),
             }
+        } else {
+            format!("The user answered the gate: {}.", if verdict.result() == GateResult::Done { "done" } else { "problem" })
         };
         let text = verdict.note().map_or(said.clone(), |note| format!("{said}\n\n{note}"));
         Ok(Ok(self.posts.gate_answered(unit, &system()?, &thread(&intent, &task), id, &text)?))
@@ -2336,23 +2390,36 @@ pub fn show_task<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others
 /// What the message of a `decide` gate's answer says, and what to do next: of a design only when
 /// the gate asks about one; any other question (merge, deploy, the goal) is confirmed or not as
 /// what it is.
-fn decided(gate: &Task, designs: &[TaskId], result: GateResult) -> String {
+fn decided(gate: &Task, designs: &[TaskId], done: bool) -> String {
     let (id, intent) = (&gate.id, &gate.intent);
     let which = designs.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
     let (one, each) = match designs {
         [one] => (one.to_string(), ""),
         _ => ("DESIGN".to_string(), " (one for each of them that changes)"),
     };
-    match (designs.is_empty(), result) {
-        (false, GateResult::Done) => format!(
+    match (designs.is_empty(), done) {
+        (false, true) => format!(
             "The user confirmed the design {which} in gate {id}.\nNext: hand out the implementation accordingly, after this gate: `workriver task add {intent} --kind implement --after {id} --title OUTCOME --file JOB`, citing the user's decision in the task's text."
         ),
-        (false, GateResult::Problem) => format!(
+        (false, false) => format!(
             "The user did not confirm the design {which} in gate {id}: revise the design.\nNext: a revised design task after this gate: `workriver task add {intent} --kind design --revises {one} --after {id} --title OUTCOME --file JOB`{each}, its architecture review if the design sets the shape of the work, and a new decide gate after that; the implementation comes after the new gate, not after this one."
         ),
-        (true, GateResult::Done) => format!("The user confirmed gate {id}.\nNext: do what it asked about, as the user decided."),
-        (true, GateResult::Problem) => format!("The user did not confirm gate {id}.\nNext: the work behind it waits until what the user says is dealt with."),
+        (true, true) => format!("The user confirmed gate {id}.\nNext: do what it asked about, as the user decided."),
+        (true, false) => format!("The user did not confirm gate {id}.\nNext: the work behind it waits until what the user says is dealt with."),
     }
+}
+
+/// What the message of a pick says: the option by its id, never by the words an agent wrote; what
+/// the gate asked about; and that nothing starts from it.
+fn chosen(gate: &Task, option: &str) -> String {
+    let id = &gate.id;
+    let about = if gate.asks.is_empty() { String::new() } else { format!(", which asked about {},", gate.asks.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")) };
+    let (which, what) = if option == options::OTHER {
+        ("with none of its options: Other (`other`), with a note saying what to do instead.".to_string(), "what the note says")
+    } else {
+        (format!("with option `{option}`; its words: `workriver task show {id}`."), "what that option says")
+    };
+    format!("The user answered gate {id}{about} {which}\nNext: do {what}, within the question; add its task with `--after {id}`. Nothing follows from the answer by itself.")
 }
 
 /// What was designed and found before a task that [`show_task`] gave to `c`, each with its note.
