@@ -1,6 +1,7 @@
 // The checked git calls every read goes through, each bound to its place.
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use crate::*;
 
@@ -26,25 +27,36 @@ pub(crate) fn bound_git() -> String {
 /// What else of the place's config could start a program is not read by these reads: a
 /// patch is plumbing's (`diff-tree -p`, no external diff, no textconv, its commit's
 /// attributes), nothing reads the work tree.
-const GIT: &str = "git --no-lazy-fetch --no-optional-locks --no-replace-objects -c core.fsmonitor=false -c log.showSignature=false";
+pub(crate) const GIT: &str = "git --no-lazy-fetch --no-optional-locks --no-replace-objects -c core.fsmonitor=false -c log.showSignature=false";
 
 /// The process that runs git with `args` in `dir`, bound to it as a place ([`bound_git`]).
-fn command(dir: &Path, args: &[&str]) -> Command {
+pub(crate) fn command(dir: &Path, args: &[&str]) -> Command {
     let mut c = Command::new("sh");
     c.env("LC_ALL", "C").args(["-c", &format!("{}; exec $G \"$@\"", bound_git()), "sh"]).arg(dir).args(args);
     c
 }
 
-/// Ask the version only when git rejects the first fixed option (in the C locale).
-/// This also lets a git with the option backported read without an extra call.
-fn failure(dir: &Path, args: &[&str], err: &str) -> Error {
+/// The oldest git with every option [`GIT`] names.
+pub(crate) const REQUIRED: &str = "2.45";
+
+/// The version of a git too old to read with, from what it said. Asked only when git rejects the
+/// first fixed option (in the C locale): this also lets a git with the option backported read
+/// without an extra call.
+pub(crate) fn too_old(err: &str) -> Option<String> {
     if err.lines().next().is_some_and(|line| line.eq_ignore_ascii_case("unknown option: --no-lazy-fetch"))
         && let Ok(out) = Command::new("git").env("LC_ALL", "C").arg("--version").output()
         && out.status.success()
         && let Ok(version) = std::str::from_utf8(&out.stdout)
         && let Some(found) = version.strip_prefix("git version ").and_then(|s| s.split_whitespace().next())
     {
-        return Error::GitTooOld { found: found.into(), required: "2.45" };
+        return Some(found.into());
+    }
+    None
+}
+
+fn failure(dir: &Path, args: &[&str], err: &str) -> Error {
+    if let Some(found) = too_old(err) {
+        return Error::GitTooOld { found, required: REQUIRED };
     }
     Error::Git(format!("git {} in {}: {}", args.join(" "), dir.display(), err.trim()))
 }
@@ -107,4 +119,66 @@ pub(crate) fn run_until(dir: &Path, args: &[&str], mut hit: impl FnMut(&str) -> 
         return Err(failure(dir, args, &err));
     }
     Ok(false)
+}
+
+/// The most a bounded run holds of what git prints; past it git is cut off, and so fails.
+const MOST: u64 = 64 << 20;
+/// How long a process told to end has for it: git takes its lock files away in that time.
+const GRACE: Duration = Duration::from_secs(2);
+
+/// Runs `cmd` with `input` on its stdin, for `limit` at most: then it is ended with every process
+/// it started, and the answer is None. It has a process group of its own for that.
+pub(crate) fn run_within(mut cmd: Command, input: &[u8], limit: Duration) -> std::io::Result<Option<Output>> {
+    use std::io::{Read, Write};
+    use std::os::unix::process::CommandExt;
+    let end = Instant::now() + limit;
+    let mut child = cmd.process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let group = -(child.id() as i32);
+    let (mut stdin, stdout, stderr) = (child.stdin.take().expect("piped"), child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));
+    let input = input.to_vec();
+    std::thread::spawn(move || stdin.write_all(&input));
+    let (told, read) = std::sync::mpsc::channel();
+    let pipes: [Box<dyn Read + Send>; 2] = [Box::new(stdout), Box::new(stderr)];
+    for (k, pipe) in pipes.into_iter().enumerate() {
+        let told = told.clone();
+        std::thread::spawn(move || {
+            let mut bytes = vec![];
+            let got = pipe.take(MOST).read_to_end(&mut bytes);
+            let _ = told.send((k, got.map(|_| bytes)));
+        });
+    }
+    let mut said = [vec![], vec![]];
+    let mut whole = 0;
+    for _ in 0..2 {
+        match read.recv_timeout(end.saturating_duration_since(Instant::now())) {
+            Ok((k, bytes)) => {
+                said[k] = bytes?;
+                whole += 1;
+            }
+            Err(_) => break,
+        }
+    }
+    // Both pipes close when git ends. One still open is held by a process it left behind.
+    let mut signal = libc::SIGTERM;
+    let mut until = end;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            if whole == 2 && signal == libc::SIGTERM {
+                let [stdout, stderr] = said;
+                return Ok(Some(Output { status, stdout, stderr }));
+            }
+            // It is gone; what else is in its group goes with it.
+            // SAFETY: a signal to the group this call made. Its id is not given to another while
+            // a process of the group lives; with none left, there is no such group.
+            unsafe { libc::kill(group, libc::SIGKILL) };
+            return Ok(None);
+        }
+        if Instant::now() >= until {
+            // SAFETY: the child is not waited for yet, so its id, the group's, is still its own.
+            unsafe { libc::kill(group, signal) };
+            signal = libc::SIGKILL;
+            until = Instant::now() + GRACE;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }
