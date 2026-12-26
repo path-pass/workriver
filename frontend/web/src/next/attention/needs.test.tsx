@@ -32,7 +32,7 @@ const f = fx as unknown as {
 }
 
 const { svc, record } = vi.hoisted(() => {
-  const svc = { calls: [] as unknown[][], needs: null as unknown, pages: [] as unknown[], messageFails: false }
+  const svc = { calls: [] as unknown[][], needs: null as unknown, pages: [] as unknown[], messageFails: false, thread: 'none' as string | null }
   /** A call of the service the test answers, recorded with what it was asked. */
   const record =
     (name: string, answer: (...a: unknown[]) => unknown = () => ({})) =>
@@ -46,6 +46,7 @@ vi.mock('../api/calls', () => ({
   needs: record('needs', () => svc.needs),
   unreadAll: record('unreadAll', () => svc.pages.shift()),
   machines: record('machines', () => f.waits.machines),
+  task: record('task', () => ({ thread_root: svc.thread })),
   message: record('message', () => {
     if (svc.messageFails) throw new Error('not read')
     return f.asks.card
@@ -91,6 +92,8 @@ beforeEach(() => {
   root = createRoot(host)
   svc.calls.splice(0)
   svc.messageFails = false
+  svc.thread = 'none'
+  localStorage.clear()
   moved.splice(0)
   told.notified.splice(0)
   told.played.splice(0)
@@ -134,18 +137,19 @@ const head = (r: Element) => r.querySelector('button')!
 const button = (r: Element, label: string) => [...r.querySelectorAll('button')].find(b => b.textContent === label)!
 
 describe('the groups and their rows (7.2)', () => {
-  it('four groups at most, in their order, each head counting its rows in words; rows in the order given', async () => {
+  it('four groups at most, in their order, each head counting its rows; the messages in the order given', async () => {
     const n = waits()
     await draw(n)
-    expect([...host.querySelectorAll('[data-group]')].map(g => g.getAttribute('data-group'))).toEqual(['gates', 'messages', 'signIn'])
-    expect(group('gates')!.querySelector('h3')!.textContent).toBe('1 manual step')
-    expect(group('messages')!.querySelector('h3')!.textContent).toBe(`${n.messages.length} messages to you`)
-    expect(group('signIn')!.querySelector('h3')!.textContent).toBe('1 expired sign-in')
-    expect(rows('message').map(r => r.querySelector('p')!.textContent)).toEqual(n.messages.map(m => m.text.split('\n')[0]))
+    expect([...host.querySelectorAll('[data-group]')].map(g => g.getAttribute('data-group'))).toEqual(['blocking', 'machines', 'messages'])
+    expect(group('blocking')!.querySelector('h3')!.textContent).toBe('Blocking 1')
+    expect(group('messages')!.querySelector('h3')!.textContent).toBe(`Messages ${n.messages.length}`)
+    expect(group('machines')!.querySelector('h3')!.textContent).toBe('Machines 1')
+    expect(rows('message').map(r => r.querySelector('.title')!.textContent)).toEqual(n.messages.map(m => m.text.split('\n')[0]))
     // Opened again (while open, what arrives waits behind "N new").
     await act(async () => root.render(<></>))
     await draw(asks(), f.asks.projects)
-    expect(group('approvals')!.querySelector('h3')!.textContent).toBe('1 request')
+    expect(rows('approval')).toHaveLength(1)
+    expect(group('blocking')!.querySelector('h3')!.textContent).toBe(`Blocking ${1 + asks().gates.length}`)
   })
 
   it('nothing waits: it says so', async () => {
@@ -153,12 +157,12 @@ describe('the groups and their rows (7.2)', () => {
     expect(host.textContent).toBe('Nothing needs you.')
   })
 
-  it('a gate: its name, title, since when; it leads to its panel, "needs you" staying beside it, and holds no answer', async () => {
+  it('a gate: its name, title, how long; it leads to its panel, "needs you" staying beside it, and holds no answer', async () => {
     await draw(waits())
     const g = f.waits.first.gates[0]!
     const r = rows('gate')[0]!
-    expect(head(r).textContent).toContain(`${g.name}manual step: ${g.title}`)
-    expect(head(r).textContent).toContain('since')
+    expect(head(r).textContent).toContain(`${g.name} ${g.title}`)
+    expect(r.querySelector('.age')!.textContent).toMatch(/\d/)
     expect(r.querySelectorAll('button, textarea, input')).toHaveLength(1)
     await act(async () => head(r).click())
     expect(moved).toEqual([{ kind: 'intent', project: g.project, intent: g.intent, task: g.task, right: 'needs' }])
@@ -190,7 +194,7 @@ describe('the groups and their rows (7.2)', () => {
     expect(head(r).textContent).toContain(`${s.agents} agents`)
     expect(r.querySelectorAll('button')).toHaveLength(1)
     await act(async () => head(r).click())
-    expect(moved).toEqual([{ kind: 'machines', machine: s.machine }])
+    expect(moved).toEqual([{ kind: 'machines', machine: s.machine, right: 'needs' }])
   })
 
   it("a request: its agent, what it asks; its head opens its card where it is, where it is answered", async () => {
@@ -198,11 +202,63 @@ describe('the groups and their rows (7.2)', () => {
     await draw(n, f.asks.projects)
     const a = n.approvals[0]!
     const r = rows('approval')[0]!
-    expect(head(r).textContent).toContain(`${a.agent_name}asks to change a file`)
+    expect(head(r).textContent).toContain(`${a.agent_name} asks to change a file`)
     await act(async () => head(r).click())
     const card = f.asks.card.message
     expect(svc.calls).toContainEqual(['message', a.approval.card])
     expect(moved).toEqual([{ kind: 'intent', project: card.project, intent: card.place.channel.id, thread: card.place.root ?? undefined, message: card.id }])
+  })
+
+  it('a request asked in the thread of its task: its card there, and that task’s panel in the middle', async () => {
+    const n = asks()
+    const card = f.asks.card.message
+    const a = { ...n.approvals[0]!, task: { id: 't1', name: 'i1#2' } }
+    const at = { ...card, place: { channel: { kind: 'intent' as const, id: 'i1' }, root: 'r1' } }
+    f.asks.card = { message: at }
+    try {
+      await draw({ ...n, approvals: [a] }, f.asks.projects)
+      svc.thread = 'r1'
+      await act(async () => head(rows('approval')[0]!).click())
+      expect(moved.pop()).toEqual({ kind: 'intent', project: card.project, intent: 'i1', task: 't1', message: card.id })
+      // Its agent does another task now: the card is where it was asked.
+      svc.thread = 'r2'
+      await act(async () => head(rows('approval')[0]!).click())
+      expect(moved.pop()).toEqual({ kind: 'intent', project: card.project, intent: 'i1', thread: 'r1', message: card.id })
+    } finally {
+      f.asks.card = { message: card }
+    }
+  })
+
+  const none = () => ({ ...waits(), gates: [], messages: [], sign_in: [] })
+  it.each([[false, 'i14#3: worker-2 stopped 2h ago without delivering'], [true, 'i14#3: worker-2 is gone']])('a worker that stopped without delivering (gone: %s): its task, and it leads to its panel', async (gone, said) => {
+    const s = { task: 't3', name: 'i14#3', title: 'Build it', intent: 'i14', project: 'p', agent: 'w', agent_name: 'worker-2', gone, since_ms: Date.now() - 125 * 60_000 }
+    await draw({ ...none(), stopped: [s] })
+    expect(head(rows('stopped')[0]!).textContent).toContain(`${said}p / Build it`)
+    expect(rows('stopped')[0]!.querySelectorAll('button')).toHaveLength(1)
+    await act(async () => head(rows('stopped')[0]!).click())
+    expect(moved).toEqual([{ kind: 'intent', project: 'p', intent: 'i14', task: 't3', right: 'needs' }])
+    expect(shown).toHaveBeenCalledOnce()
+  })
+
+  it('an intent whose teamlead does not run: the left column’s word for why, and it leads to its agents', async () => {
+    const lead = { intent: 'i14', no: 14, title: 'Limits', project: 'p', shown: { word: 'teamlead_closed' as const, by: { kind: 'user' as const } }, since_ms: 1 }
+    await draw({ ...none(), leads: [lead, { ...lead, intent: 'i15', no: 15, shown: { word: 'start_failed', reason: 'no worktree' }, since_ms: 2 }] })
+    expect(group('seats')!.querySelector('h3')!.textContent).toBe('Teamleads 2')
+    expect(rows('lead').map(r => head(r).querySelector('.title')!.textContent)).toEqual(['i14: its teamlead is not running', 'i15: its teamlead is not running'])
+    expect(rows('lead').map(r => head(r).querySelector('.meta')!.textContent)).toEqual(['Teamlead closed by youp / Limits', 'Start failed: no worktreep / Limits'])
+    await act(async () => head(rows('lead')[0]!).click())
+    expect(moved).toEqual([{ kind: 'intent', project: 'p', intent: 'i14', view: 'agents', right: 'needs' }])
+  })
+
+  it('a group folds by its heading, and stays so in this browser', async () => {
+    const n = waits()
+    await draw(n)
+    await act(async () => group('messages')!.querySelector<HTMLButtonElement>('h3 button')!.click())
+    expect(rows('message')).toHaveLength(0)
+    expect(group('messages')!.querySelector('h3')!.textContent).toBe(`Messages ${n.messages.length}`)
+    await act(async () => root.render(<></>))
+    await draw(n)
+    expect([rows('message').length, rows('gate').length]).toEqual([0, 1])
   })
 
   it('a request is answered on its card only: its row offers no option of any kind (page.md 17 P4)', async () => {
@@ -246,8 +302,9 @@ describe('a row dealt with stays in its place until the list is opened again (P2
     expect(order()).toEqual(before)
     const [gate] = rows('gate')
     expect(gate!.textContent).toContain('no longer waits')
+    expect(head(gate!).hasAttribute('data-kind'), 'nothing is left to do: no ground of its own').toBe(false)
     expect(gate!.querySelectorAll('button')).toHaveLength(1)
-    expect(group('gates')!.querySelector('h3')!.textContent).toBe('0 manual steps')
+    expect(group('blocking')!.querySelector('h3')!.textContent).toBe('Blocking 0')
     // Opened again: only what waits.
     await act(async () => root.render(<></>))
     await draw({ ...two, gates: [] })
@@ -269,14 +326,13 @@ describe('a machine cut off with work waiting for it', () => {
 
   it('is one row: its name, since when, how many wait; no control; its head opens its card', async () => {
     await draw(none)
-    expect(group('cutOff')!.querySelector('h3')!.textContent).toBe('1 machine cut off')
+    expect(group('machines')!.querySelector('h3')!.textContent).toBe('Machines 1')
     const [r] = rows('cut_off')
-    expect(r!.textContent).toContain('desk⟨U+202E⟩mini')
-    expect(r!.textContent).toContain('cut off since')
+    expect(r!.textContent).toContain('desk⟨U+202E⟩mini: cut off since')
     expect(r!.textContent).toContain('2 agents, including pending starts')
     expect(r!.querySelectorAll('button')).toHaveLength(1)
     await act(async () => head(r!).click())
-    expect(moved).toEqual([{ kind: 'machines', machine: 'far' }])
+    expect(moved).toEqual([{ kind: 'machines', machine: 'far', right: 'needs' }])
     await draw({ ...none, cut_off: [{ ...cut, agents: 1 }] })
     expect(rows('cut_off')[0]!.textContent).toContain('1 agent, including pending starts')
   })
@@ -291,7 +347,7 @@ describe('a machine cut off with work waiting for it', () => {
     expect(rows('cut_off')).toHaveLength(1)
     await draw({ ...none, cut_off: [] })
     expect(rows('cut_off')[0]!.textContent).toContain('no longer waits')
-    expect(group('cutOff')!.querySelector('h3')!.textContent).toBe('0 machines cut off')
+    expect(group('machines')!.querySelector('h3')!.textContent).toBe('Machines 0')
     await act(async () => root.render(<></>))
     await draw({ ...none, cut_off: [] })
     expect(rows('cut_off')).toHaveLength(0)
@@ -310,7 +366,7 @@ describe('while open, the list changes only by the reader\'s act: what arrives w
     expect(fresh()).toBeNull()
     await draw({ ...two, gates: n.gates })
     expect(order()).toEqual(before)
-    expect(group('gates')).toBeNull()
+    expect(group('blocking')).toBeNull()
     expect(fresh()!.textContent).toBe('1 new')
     await act(async () => fresh()!.click())
     expect(fresh()).toBeNull()
@@ -325,7 +381,7 @@ describe('while open, the list changes only by the reader\'s act: what arrives w
     const a = asks().approvals
     await draw({ ...one, approvals: a, messages: n.messages.slice(0, 2) })
     expect(fresh()!.textContent).toBe('2 new')
-    expect(group('approvals')).toBeNull()
+    expect(rows('approval')).toHaveLength(0)
     expect(rows('message')).toHaveLength(1)
     await act(async () => root.render(<></>))
     await draw({ ...one, approvals: a, messages: n.messages.slice(0, 2) })

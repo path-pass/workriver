@@ -4,21 +4,16 @@ const en = {
   // Rows that came while the list is open: a click puts them in.
   fresh_one: '{{count}} new',
   fresh_other: '{{count}} new',
-  // Each group's head counts its rows in words.
+  // The present page's groups, and the words of its rows.
   groups: {
-    gates_one: '{{count}} manual step',
-    gates_other: '{{count}} manual steps',
-    approvals_one: '{{count}} request',
-    approvals_other: '{{count}} requests',
-    messages_one: '{{count}} message to you',
-    messages_other: '{{count}} messages to you',
-    cutOff_one: '{{count}} machine cut off',
-    cutOff_other: '{{count}} machines cut off',
-    signIn_one: '{{count}} expired sign-in',
-    signIn_other: '{{count}} expired sign-ins',
+    blocking: 'Blocking',
+    seats: 'Teamleads',
+    machines: 'Machines',
+    messages: 'Messages',
   },
-  since: 'since {{when}}',
-  open: 'Open it where it is',
+  stopped: '{{task}}: {{agent}} stopped {{ago}} ago without delivering',
+  stoppedGone: '{{task}}: {{agent}} is gone',
+  leadGone: '{{intent}}: its teamlead is not running',
   // A message marked read here, kept in its place until the list is opened again.
   readHere: 'marked read here',
   // A row whose thing was settled elsewhere while the list is open.
@@ -29,7 +24,7 @@ const en = {
   signIn: "{{harness}}'s sign-in expired on {{machine}}",
   agents_one: '{{count}} agent',
   agents_other: '{{count}} agents',
-  cutOff: 'cut off since {{when}}',
+  cutOff: '{{machine}}: cut off since {{when}}',
   waitingAgents_one: '{{count}} agent, including pending starts',
   waitingAgents_other: '{{count}} agents, including pending starts',
   noControl: 'Sign in again on that machine.',
@@ -37,6 +32,8 @@ const en = {
   notify: {
     gate: 'A manual step waits for you',
     approval: '{{agent}} asks you',
+    stopped: '{{agent}} stopped without delivering',
+    lead: 'A teamlead is not running',
     message: 'A message to you',
     cutOff: 'A machine is cut off',
     signIn: 'A sign-in expired',

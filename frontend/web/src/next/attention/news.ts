@@ -10,10 +10,10 @@ import { useEffect, useRef } from 'react'
 import { notify, notifyWanted } from '@/attention/notice'
 import { rowPlayer, rowSound, soundWanted, useAllowSound, type Sounding } from '@/attention/sound'
 import { visible } from '@/content/visible'
-import * as calls from '../api/calls'
 import type { LiveRead } from '../api/useLive'
 import { go } from '../app/route'
-import { goTo, type AllNeeds } from './shared'
+import { inbox } from './select'
+import { goTo, goToNeed, openRequest, type AllNeeds } from './shared'
 import { useAttentionText } from './text'
 
 /** A row as news: its key, its coming, and what its notification says and opens. */
@@ -26,48 +26,34 @@ interface News extends Sounding {
 type T = ReturnType<typeof useAttentionText>['t']
 
 export function newsOf(n: AllNeeds, t: T): News[] {
-  return [
-    ...n.gates.map(g => ({
-      key: `gate:${g.task}`,
-      once: `gate:${g.task}@${g.since}`,
-      title: t('notify.gate'),
-      body: `${g.name} ${visible(g.title)}`,
-      open: () => go({ kind: 'intent', project: g.project, intent: g.intent, task: g.task }),
-    })),
-    ...n.approvals.map(a => ({
-      key: `approval:${a.approval.id}`,
-      once: `approval:${a.approval.id}`,
-      title: t('notify.approval', { agent: visible(a.agent_name) }),
-      body: visible(a.approval.summary),
-      // Its card, where it is answered; when the card cannot be read, "needs you", where its row is.
-      open: () =>
-        void calls
-          .message(a.approval.card)
-          .then(r => goTo(r.message))
-          .catch(() => go({ kind: 'home', right: 'needs' })),
-    })),
-    ...n.messages.map(m => ({
-      key: `message:${m.id}`,
-      once: `message:${m.id}`,
-      title: t('notify.message'),
-      body: visible(m.text.split('\n')[0]!),
-      open: () => goTo(m),
-    })),
-    ...n.cut_off.map(c => ({
-      key: `cut_off:${c.machine}`,
-      once: `cut_off:${c.machine}@${c.since_ms}`,
-      title: t('notify.cutOff'),
-      body: visible(c.name),
-      open: () => go({ kind: 'machines', machine: c.machine }),
-    })),
-    ...n.sign_in.map(s => ({
-      key: `sign_in:${s.machine}:${s.harness}`,
-      once: `sign_in:${s.machine}:${s.harness}@${s.since_ms}`,
-      title: t('notify.signIn'),
-      body: visible(s.harness),
-      open: () => go({ kind: 'machines', machine: s.machine }),
-    })),
-  ]
+  return inbox(n).map((r): News => {
+    const open = () => goToNeed(r)
+    switch (r.kind) {
+      case 'approval': {
+        const a = r.approval
+        return {
+          key: r.key,
+          once: r.key,
+          title: t('notify.approval', { agent: visible(a.agent_name) }),
+          body: visible(a.approval.summary),
+          // Its card, where it is answered; when the card cannot be read, "needs you", where its row is.
+          open: () => void openRequest(a).catch(() => go({ kind: 'home', right: 'needs' })),
+        }
+      }
+      case 'stopped':
+        return { key: r.key, once: `${r.key}@${r.since}`, title: t('notify.stopped', { agent: visible(r.stopped.agent_name) }), body: `${r.stopped.name} ${visible(r.stopped.title)}`, open }
+      case 'gate':
+        return { key: r.key, once: `${r.key}@${r.gate.since}`, title: t('notify.gate'), body: `${r.gate.name} ${visible(r.gate.title)}`, open }
+      case 'lead':
+        return { key: r.key, once: `${r.key}@${r.since}`, title: t('notify.lead'), body: `i${r.lead.no} ${visible(r.lead.title)}`, open }
+      case 'message':
+        return { key: r.key, once: r.key, title: t('notify.message'), body: visible(r.message.text.split('\n')[0]!), open: () => goTo(r.message) }
+      case 'cut_off':
+        return { key: `cut_off:${r.machine.machine}`, once: r.key, title: t('notify.cutOff'), body: visible(r.machine.name), open }
+      case 'sign_in':
+        return { key: r.key, once: `${r.key}@${r.since}`, title: t('notify.signIn'), body: visible(r.signIn.harness), open }
+    }
+  })
 }
 
 /** The sound and the notification for the shared read's new rows (App.tsx). */

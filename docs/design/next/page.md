@@ -1377,15 +1377,21 @@ message to you in this place as read".
 
 ### 7.2 Needs you (where: decision 128)
 
-**Five kinds, and only these** (README 5.2; decision 125; [services.md](services.md) U24,
-U26, 6.3): a gate waiting, an approval pending, an unread message that @s the user, a
-machine cut off, a sign-in expired. "Needs you" says "do something"; a system
+**A list of links** (the user, 2026-12-26: «这个还和现行版一样 做成跳转到task节点的链接»), as the
+present version's: **seven kinds, and only these** (README 5.2; decision 125;
+[services.md](services.md) U24, U26, 6.3): an approval pending, a worker that stopped without
+delivering, a gate waiting, an intent whose teamlead is not running, a machine cut off, a
+sign-in expired, an unread message that @s the user. "Needs you" says "do something"; a system
 message says "know it". **Its label carries no number** (the user, 2026-12-02): the
-numbers are on the left's rows (section 4). Each group's head counts its rows in words
-("要你动手 1 条"), not in the needs-you style.
+numbers are on the left's rows (section 4). **Four groups, in this order**: blocking (approvals,
+stopped workers, gates), teamleads, machines (cut off, sign-in), messages. A group's head has its
+name and the number of what waits in it, and folds it; an empty group is not drawn. Every row
+says its project; what only blocks work is drawn as the present list draws it.
 
 | Kind | A row | Read from | A click |
 |---|---|---|---|
+| A worker that stopped | "i14#5: worker-2 stopped 3h ago without delivering", the task's title. A worker that holds a task and is idle, once its teamlead was told (the second reminder), or whose process has been gone for a minute. Not one that waits on a request or a gate, or whose harness cannot be used, nor one on a machine cut off: those are other rows | The agents and the reminders sent (`views/halted.rs`) | The flow, the task's node picked, its panel |
+| A teamlead not running | "i14: its teamlead is not running", why, the intent's title. An intent under way whose teamlead was closed, failed to start, lost its machine, or has been gone for a minute (until then it may be started again) | The same read | The intent's agents (5.3) |
 | A gate | A gate `waiting`: its name and title, its line, since when; no answer on it | `task` (the waiting-gate index) | The flow, its node picked, its panel, where it is answered (5.1a); the right column stays on "needs you" |
 | An approval | An approval `pending` of any kind (command, file, permissions, question, denied): the agent, the task's name, since when; a denied card leaves by itself when the sidecar settles it at its limit ("not approved in time") | `approval` (the pending index) | Its thread at the card |
 | A message to you | A message that @s the user, unread: first line, author, place; "mark read". **This includes the notice that something you sent did not get through** (7.1): it is a message to you like any other | Chat's unread list (section 14.1) | Its place at the message |
@@ -1400,7 +1406,7 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
   agent of such an intent, an unread message in an open project's places. What waits in an
   abandoned intent needs nobody. What
   waits in an archived project is in no row and no number; archiving is not refused for it.
-- Rows sort by kind, then oldest first; messages in one list over every place,
+- Rows sort by group, in a group by kind, then oldest first; messages in one list over every place,
   by conversation, oldest first inside one (21.2 rule 4; decided by the user 2026-12-09). A row leaves when its source settles: the gate
   answered, the approval settled, the message read, the machine back, no agent of that
   machine and harness, not closed, carrying that fact.
@@ -1415,7 +1421,7 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
   Both measured versions took a replacement login in place against a fixture
   ([sidecar.md](sidecar.md) 5B.4). Quota keeps the message of [chat.md](chat.md)
   section 7. A separate quota row awaits the user.
-- **Nothing else is a row.** What only the user can resolve and is none of the five is
+- **Nothing else is a row.** What only the user can resolve and is none of the seven is
   shown where its object is, by section 3.2: a manager stopped after a failed launch, on
   its project's line on the left and on its own line; an agent whose close cannot complete
   or that left processes, in orange on its line (5.3); leftover processes, on the
@@ -1434,7 +1440,7 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
 - **As built (P6).** One read for the page (`needs`, then the unread pages to the end, 21.2
   rule 4), shared by the view, the sound and the notification, of the kinds `work`,
   `inputs`, `deliveries`, `chat`, `agents` (14.3; its one exception for a hidden tab is
-  there). A row's head opens it where it is; one kind has an act under it, a message's
+  there). A row opens it where it is; one kind has an act beside it, a message's
   "mark read" (W24), which marks it and every earlier
   message to the user in its conversation read (read positions, chat.md 3.3). **A gate's row is a
   link** (the user, 2026-12-26): it is answered in its panel only. **A request
