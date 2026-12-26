@@ -219,7 +219,7 @@ thread's head; a task's panel; `@` completion): `id`, `intent`, `no`, `line`, `k
 `agent`, `blind`, `after`, and `untested?`, there for an implement task delivered with no check
 run. Everything else is `GET /api/tasks/{id}`'s, whose `TaskDetail`
 is `TaskRow` flattened with the rest (text, thread root, delivery note, evidence,
-findings, notes, a gate's answers, who made it and when, `earlier?`: what was designed and
+findings, notes, a gate's answers, who made it and when, the design it `revises?`, `earlier?`: what was designed and
 found before it, never for a blind worker).
 
 `work::tasks` reads the task rows, their `after` (`deps_of`) and which have no check

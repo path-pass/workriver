@@ -61,6 +61,8 @@ function Request({ request: r, project, intent }: { request: ProjectMerge; proje
   const { t } = useProjectsText()
   const said = outcome(r)
   const f = r.shows.findings
+  // The tests run on the commit come with its reviews and are none: with them alone nobody reviewed it.
+  const tests = r.shows.reviews.filter(x => x.kind === 'tests')
   const findings = (['open', 'accepted', 'rejected', 'deferred'] as const).filter(k => f[k] > 0)
   return (
     <li className="flex flex-col gap-1 border-b border-line py-2.5 text-sm" data-merge={r.id} data-open={isOpen(r) ? '' : undefined}>
@@ -75,7 +77,8 @@ function Request({ request: r, project, intent }: { request: ProjectMerge; proje
         </span>
       </div>
       <Tasks label={t('merges.implementation')} none={t('merges.noImplementation')} ran={r.shows.implementations} project={project} intent={intent} />
-      <Tasks label={t('merges.reviews')} none={t('merges.noReview')} ran={r.shows.reviews} project={project} intent={intent} />
+      <Tasks label={t('merges.reviews')} none={t('merges.noReview')} ran={r.shows.reviews.filter(x => x.kind !== 'tests')} project={project} intent={intent} />
+      {tests.length > 0 && <Tasks label={t('merges.tests')} none="" ran={tests} project={project} intent={intent} />}
       <div className="text-xs text-ink-2" data-findings="">
         {findings.length === 0 ? t('merges.noFindings') : findings.map(k => t(`merges.findings.${k}`, { count: f[k] })).join(' · ')}
         {f.unhandled > 0 && <span className="text-amber-ink"> · {t('merges.unhandled', { count: f.unhandled })}</span>}

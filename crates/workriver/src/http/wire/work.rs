@@ -250,6 +250,10 @@ pub struct TaskDetail {
     pub delivered_at: Option<String>,
     pub reviews: Option<TaskId>,
     pub reviewed_sha: Option<String>,
+    /// The design it was said to revise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub revises: Option<TaskId>,
     pub cause: Option<FindingId>,
     /// The finding that caused it, whole: in the task's own read, for a reader of its review.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -305,7 +309,7 @@ pub struct Earlier {
     pub revises: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub revised_in: Option<TaskId>,
-    /// The design whose place it took.
+    /// The design it revises itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub in_place_of: Option<TaskId>,
 }
@@ -347,6 +351,7 @@ impl From<&work::TaskDetail> for TaskDetail {
             delivered_at: t.times.delivered.clone(),
             reviews: t.reviews.clone(),
             reviewed_sha: t.reviewed_sha.clone(),
+            revises: t.revises.clone(),
             cause: t.cause.clone(),
             cause_finding: None,
             asked: t.asked.as_ref().map(Model::from),

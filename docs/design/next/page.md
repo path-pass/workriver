@@ -1008,7 +1008,8 @@ and the switch keeps no other choice between visits. Nothing here lists the inte
   **grouped by intent in the intents' rank, and within an intent as its team made them**.
   Within a group, its open requests (no result, not withdrawn) come first. Each request: repository, its line's branch, the candidate
   commit, the line's review tasks whose `reviewed_sha` is that commit ("no review of this
-  commit" when none), the
+  commit" when none), apart from them the delivered `tests` that ran on it, when there are any (they
+  are no review: with them alone it still says "no review of this commit"), the
   line's findings by state, what the implementation and each review were started with and
   ran, and its result: "merged <commit> (fast-forward / merge commit / other)", "failed:
   <note>", "withdrawn". The user has no merge action. The implementation and each review

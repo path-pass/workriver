@@ -360,6 +360,9 @@ pub(super) struct TaskIn {
     after: Vec<String>,
     #[serde(default)]
     reviews: Option<String>,
+    /// A design: the design it is a new version of.
+    #[serde(default)]
+    revises: Option<String>,
     #[serde(default)]
     cause: Option<String>,
 }
@@ -377,6 +380,7 @@ async fn add_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<St
         blind: x.blind,
         after: x.after.iter().map(|t| task_id(t)).collect::<Result<_, _>>()?,
         reviews: x.reviews.as_deref().map(task_id).transpose()?,
+        revises: x.revises.as_deref().map(task_id).transpose()?,
         cause: x.cause.as_deref().map(finding_id).transpose()?,
     };
     blocking(move || {

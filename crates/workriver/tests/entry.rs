@@ -989,7 +989,7 @@ fn merges_are_by_rank_then_request() {
     let first = &got[0]["shows"];
     let ran = first["implementations"].as_array().unwrap();
     assert_eq!(ran.iter().map(|r| r["task"].as_str().unwrap()).collect::<Vec<_>>(), vec![fx.implement.as_str()]);
-    assert_eq!(keys(&ran[0]), BTreeSet::from(["asked", "no", "ran_model", "task"].map(String::from)));
+    assert_eq!(keys(&ran[0]), BTreeSet::from(["asked", "kind", "no", "ran_model", "task"].map(String::from)));
     assert!(ran[0]["no"].is_i64());
     // Rule 1: the response is R9's base alone, read whole by whoever reads R9 (the user and the
     // project's manager alike); a worker of that intent, a worker of another and a blind
@@ -2827,7 +2827,7 @@ fn t2_to_t7_a_teamleads_lines_and_tasks_through_http() {
     let t = ok(post(s.port, &path, tl, &new));
     let t1 = t["task"]["id"].as_str().unwrap().to_string();
     assert_eq!((t["task"]["kind"].clone(), t["task"]["state"].clone(), t["task"]["line"].clone(), t["task"]["agent"].clone()), (json!("implement"), json!("todo"), json!(l2), Value::Null));
-    refused_in_state(post(s.port, &path, tl, &json!({"kind": "implement", "title": "b", "text": "x", "blind": true})), "only a review is blind");
+    refused_in_state(post(s.port, &path, tl, &json!({"kind": "implement", "title": "b", "text": "x", "blind": true})), "a review, tests, research or design task");
     assert_eq!(post(s.port, &path, tl, &json!({"kind": "chore", "title": "b", "text": "x"})).code(), "http.bad_body");
     let path = format!("/api/tasks/{t1}/edit");
     refused_but(&fx, &s, &user, &path, &json!({"title": "t2"}), &lead, "T5");

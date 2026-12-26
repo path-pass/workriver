@@ -37,6 +37,7 @@ pub enum Command {
         #[arg(long)] after: Vec<String>,
         #[arg(long)] blind: bool,
         #[arg(long)] reviews: Option<String>,
+        #[arg(long,help="The design a new design is a new version of")] revises: Option<String>,
         #[arg(long)] cause: Option<String>,
     },
     Edit { task: Id, #[arg(long)] title: Option<String>, #[command(flatten)] body: Text },
@@ -131,12 +132,12 @@ impl Command {
                 let id = post(&format!("/api/tasks/{task}/notes"),json!({"text":body.read()?}))?;
                 Ok(format!("task {task} note {}",string(&id)?))
             }
-            Self::Add { intent, kind, reviewer, gate, title, body, line, after, blind, reviews, cause } => {
+            Self::Add { intent, kind, reviewer, gate, title, body, line, after, blind, reviews, revises, cause } => {
                 for (name,given,of) in [("--reviewer",&reviewer,"review"),("--gate",&gate,"gate")] {
                     if given.is_some() && kind != of { return Err((2,format!("{name} is for --kind {of}"))) }
                 }
                 let id = post(&format!("/api/intents/{intent}/tasks"),json!({"kind":kind,"subkind":reviewer.or(gate),"title":title,"text":body.read()?,
-                    "line":line,"after":after,"blind":blind,"reviews":reviews,"cause":cause}))?;
+                    "line":line,"after":after,"blind":blind,"reviews":reviews,"revises":revises,"cause":cause}))?;
                 Ok(format!("task {} todo",string(&id)?))
             }
         }
@@ -148,7 +149,7 @@ struct Detail {
     #[serde(flatten)] row: Row,
     text: String, thread_root: String, made_by: Option<String>, made_at: String,
     started_at: Option<String>, delivered_at: Option<String>, after: Vec<String>, predecessor_dropped: bool,
-    cause: Option<String>, reviews: Option<String>, reviewed_sha: Option<String>,
+    cause: Option<String>, reviews: Option<String>, revises: Option<String>, reviewed_sha: Option<String>,
     delivery: Option<String>, delivery_note: Option<String>, #[serde(default)] delivery_long: bool, result: Option<String>,
     asked: Option<Model>, ran_model: Option<String>,
     evidence: Vec<Evidence>, findings: Vec<Finding>, notes: Vec<Note>, #[serde(default)] earlier: Vec<Earlier>,
@@ -200,6 +201,7 @@ struct Note { id: String, by: String, text: String }
 impl Detail {
     fn show(self, full: bool) -> String {
         let cmd = format!("task show {}",self.row.id);
+        let tests = self.row.kind == "tests";
         let mut out = self.row.line(self.result,true);
         out += &format!("\nThread: {}\nMade: {}",self.thread_root,self.made_at);
         if let Some(by) = self.made_by { out += &format!(" by {by}"); }
@@ -208,8 +210,9 @@ impl Detail {
         for t in self.after { out += &format!("\nAfter task {t}"); }
         if self.predecessor_dropped { out += "\nPredecessor dropped"; }
         if let Some(t) = self.reviews { out += &format!("\nReviews task {t}"); }
+        if let Some(t) = self.revises { out += &format!("\nRevises task {t}"); }
         if let Some(f) = self.cause { out += &format!("\nCause: finding {f}"); }
-        if let Some(s) = self.reviewed_sha { out += &format!("\nReviewed commit: {}",quoted(s)); }
+        if let Some(s) = self.reviewed_sha { out += &format!("\n{}: {}",if tests { "Tests ran on commit" } else { "Reviewed commit" },quoted(s)); }
         if let Some(m) = self.asked {
             out += &format!("\nModel settings: {}",quoted(m.harness));
             if let Some(s) = m.model { out += &format!(" {}",quoted(s)); }

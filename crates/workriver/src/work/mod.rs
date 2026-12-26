@@ -388,6 +388,9 @@ pub struct NewTask {
     pub after: Vec<TaskId>,
     /// A review: the task it reviews.
     pub reviews: Option<TaskId>,
+    /// A design: the design it is a new version of. One that answers a finding of a design's
+    /// review revises that design without it.
+    pub revises: Option<TaskId>,
     /// The accepted finding it fixes.
     pub cause: Option<FindingId>,
 }
@@ -885,6 +888,13 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if let Some(t) = &new.reviews {
                 of_intent("the reviewed task", &found("task", t, self.b.task(O, view, t)?)?.intent)?;
             }
+            if let Some(t) = &new.revises {
+                let revised = found("task", t, self.b.task(O, view, t)?)?;
+                of_intent("the revised design", &revised.intent)?;
+                if new.kind != Kind::Design || revised.kind != Kind::Design {
+                    return Err(Error::Invalid(format!("{row}: only a design revises a task, and only a design").into()));
+                }
+            }
             for t in &new.after {
                 of_intent("a task it comes after", &found("task", t, self.b.task(O, view, t)?)?.intent)?;
             }
@@ -921,6 +931,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 thread_root,
                 reviews: new.reviews.clone(),
                 reviewed_sha: None,
+                revises: new.revises.clone(),
+                asks: Vec::new(),
                 cause: new.cause.clone(),
                 asked: None,
                 ran_model: None,
@@ -1220,7 +1232,12 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         task.answer = Some(answer.clone());
         self.b.update_task(O, unit, &task)?;
         let said = if task.subkind.as_deref() == Some(kinds::DECIDE) {
-            let designs = designs::Graph::read(self.b, B::view(unit), &task.intent)?.designs_asked(id);
+            let mut designs = Vec::new();
+            for asked in &task.asks {
+                if self.b.task(O, B::view(unit), asked)?.is_some_and(|t| t.kind == Kind::Design) {
+                    designs.push(asked.clone());
+                }
+            }
             decided(&task, &designs, verdict.result())
         } else {
             match verdict.result() {
@@ -1348,8 +1365,8 @@ impl<B: WorkStore> Work<'_, B> {
     }
 
     /// X17, make a gate wait: a `todo` gate whose intent is delegated to this machine and
-    /// whose team is `working`, every task it comes after delivered, all checked in the unit
-    /// that writes. Sets it `waiting` and posts its card in its thread. A gate with a
+    /// whose team is `working`, every task it comes after delivered (a gate: answered), all checked in the unit
+    /// that writes. Sets it `waiting` with what it asks about and posts its card in its thread. A gate with a
     /// dropped predecessor is left as it is: the read shows that. Safe to run again.
     fn make_gate_wait(&self, me: &MachineId, id: &TaskId) -> Result<(), Error> where B: ProjectsStore {
         self.b.write(|unit| {
@@ -1363,8 +1380,11 @@ impl<B: WorkStore> Work<'_, B> {
             if !here || !projects::active(self.b, view, me)? || self.b.team(O, view, &intent.id, me)?.is_none_or(|t| t.state != TeamState::Working) {
                 return Ok(());
             }
-            if self.b.deps_of(O, view, std::slice::from_ref(id))?.iter().any(|(_, _, state)| *state != Some(TaskState::Delivered)) {
+            if self.b.deps_of(O, view, std::slice::from_ref(id))?.iter().any(|(_, _, state)| !matches!(state, Some(TaskState::Delivered | TaskState::Answered))) {
                 return Ok(());
+            }
+            if task.subkind.as_deref() == Some(kinds::DECIDE) {
+                task.asks = designs::Graph::read(self.b, view, &task.intent)?.asks(id);
             }
             let sys = system()?;
             task.card = Some(self.posts.gate_waits(unit, &sys, &thread(&intent, &task), id)?);
@@ -1762,12 +1782,16 @@ pub fn show_task<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others
 fn decided(gate: &Task, designs: &[TaskId], result: GateResult) -> String {
     let (id, intent) = (&gate.id, &gate.intent);
     let which = designs.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
+    let (one, each) = match designs {
+        [one] => (one.to_string(), ""),
+        _ => ("DESIGN".to_string(), " (one for each of them that changes)"),
+    };
     match (designs.is_empty(), result) {
         (false, GateResult::Done) => format!(
             "The user confirmed the design {which} in gate {id}.\nNext: hand out the implementation accordingly, after this gate: `workriver task add {intent} --kind implement --after {id} --title OUTCOME --file JOB`, citing the user's decision in the task's text."
         ),
         (false, GateResult::Problem) => format!(
-            "The user did not confirm the design {which} in gate {id}: revise the design.\nNext: a revised design task after this gate: `workriver task add {intent} --kind design --after {id} --title OUTCOME --file JOB`, its architecture review if the design sets the shape of the work, and a new decide gate after that; the implementation comes after the new gate, not after this one."
+            "The user did not confirm the design {which} in gate {id}: revise the design.\nNext: a revised design task after this gate: `workriver task add {intent} --kind design --revises {one} --after {id} --title OUTCOME --file JOB`{each}, its architecture review if the design sets the shape of the work, and a new decide gate after that; the implementation comes after the new gate, not after this one."
         ),
         (true, GateResult::Done) => format!("The user confirmed gate {id}.\nNext: do what it asked about, as the user decided."),
         (true, GateResult::Problem) => format!("The user did not confirm gate {id}.\nNext: the work behind it waits until what the user says is dealt with."),
@@ -1779,7 +1803,7 @@ fn decided(gate: &Task, designs: &[TaskId], result: GateResult) -> String {
 pub fn earlier<B: WorkStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, c: &Caller<'_, B>, t: &TaskDetail) -> Result<Vec<Earlier>, Error> {
     let p = c.principal(view)?;
     // One that follows nothing has nothing before it.
-    if p.blind().is_some() || (t.after.is_empty() && t.task.reviews.is_none() && t.task.cause.is_none()) {
+    if p.blind().is_some() || (t.after.is_empty() && t.task.reviews.is_none() && t.task.revises.is_none() && t.task.cause.is_none()) {
         return Ok(Vec::new());
     }
     let mut out = designs::Graph::read(b, view, &t.task.intent)?.earlier(&t.task.id);
@@ -1796,12 +1820,12 @@ pub fn earlier<B: WorkStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, 
 /// Whether a design or research `agent` delivered waits for the gate that asks the user about
 /// it: until it is answered the user may discuss it with the agent.
 pub fn awaited<B: WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault> {
-    let mut read: HashMap<IntentId, designs::Graph> = HashMap::new();
+    let mut results: HashMap<IntentId, Vec<TaskId>> = HashMap::new();
     for t in b.results_by(O, view, agent)? {
-        if !read.contains_key(&t.intent) {
-            read.insert(t.intent.clone(), designs::Graph::read(b, view, &t.intent)?);
-        }
-        if read[&t.intent].awaited(&t.id) {
+        results.entry(t.intent).or_default().push(t.id);
+    }
+    for (intent, results) in results {
+        if designs::Graph::read(b, view, &intent)?.awaited(&results) {
             return Ok(true);
         }
     }

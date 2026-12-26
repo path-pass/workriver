@@ -1722,6 +1722,9 @@ impl Designing<'_> {
         self.w.work().decide(&self.t.tl, finding, FindingState::Accepted, None).unwrap();
         self.add(kind, &[], NewTask { cause: Some(finding.clone()), ..new_task(kind, "answers a finding") })
     }
+    fn revising(&self, of: &TaskId, after: &[&TaskId]) -> TaskId {
+        self.add(Kind::Design, after, NewTask { revises: Some(of.clone()), ..new_task(Kind::Design, "revises a design") })
+    }
     fn done(&self, id: &TaskId) -> Vec<FindingId> {
         let review = task_of(self.w, &self.t.tl, id).unwrap().task.kind == Kind::Review;
         self.w.work().start_task(&self.t.tl, id).unwrap();
@@ -1776,7 +1779,7 @@ fn designs_their_gates_and_their_revisions() {
     assert!(of(&design, &d.earlier(&d.t.tl, &review)).under_review && !of(&older, &d.earlier(&d.t.tl, &review)).under_review);
     // The gate says which design it asked about, and what to do next.
     let told = d.answer(&gate, Verdict::Problem("tokens belong in the keychain".into()));
-    assert!(told.starts_with(&format!("The user did not confirm the design {design} in gate {gate}: revise the design.\nNext: a revised design task after this gate: `workriver task add {} --kind design --after {gate} ", d.t.intent)), "{told}");
+    assert!(told.starts_with(&format!("The user did not confirm the design {design} in gate {gate}: revise the design.\nNext: a revised design task after this gate: `workriver task add {} --kind design --revises {design} --after {gate} ", d.t.intent)), "{told}");
     assert!(told.ends_with("\n\ntokens belong in the keychain") && !told.contains(older.as_str()), "{told}");
     assert_eq!(of(&design, &d.earlier(&d.t.tl, &build)).confirmed, Some(false));
     // A question to merge, asked after the work, is about no design.
@@ -1796,8 +1799,8 @@ fn designs_their_gates_and_their_revisions() {
     assert_eq!(of(&older, &d.earlier(&d.t.tl, &build)).revised_in, None);
     w.work().drop_task(&d.t.tl, &dropped).unwrap();
     assert_eq!(of(&design, &d.earlier(&d.t.tl, &build)).revised_in, None);
-    // One after the gate at which it was not confirmed does too.
-    let second = d.plain(Kind::Design, &[&gate]);
+    // One said to revise it does too.
+    let second = d.revising(&design, &[&gate]);
     let seen = of(&design, &d.earlier(&d.t.tl, &second));
     assert!(seen.revises && seen.revised_in.is_none() && seen.confirmed == Some(false), "{seen:?}");
     // Delivered, it stands in the old one's place for every task after that, and for itself not.
@@ -1808,11 +1811,179 @@ fn designs_their_gates_and_their_revisions() {
     // Asked again: its gate is its own, and a third takes the place of both, once.
     let again = d.plain(Kind::Gate, &[&second]);
     d.answer(&again, Verdict::Problem("no".into()));
-    let third = d.plain(Kind::Design, &[&again]);
+    let third = d.revising(&second, &[&again]);
     assert_eq!(d.before(&build), [older.clone(), second.clone()], "the third is not delivered yet");
+    // Before and after its delivery the third sees the one it revises, once, as that.
+    let history = || {
+        let all = d.earlier(&d.t.tl, &third);
+        assert_eq!(all.iter().map(|e| e.task.clone()).collect::<Vec<_>>(), [older.clone(), second.clone()]);
+        let seen = of(&second, &all);
+        assert_eq!((seen.revises, seen.in_place_of, seen.confirmed, seen.revised_in), (true, Some(design.clone()), Some(false), None));
+    };
+    history();
     d.done(&third);
+    history();
     let last = d.plain(Kind::Implement, &[&design, &third]);
     assert_eq!((d.before(&build), d.before(&last)), (vec![older.clone(), third.clone()], vec![older, third]));
+}
+
+/// An edge says no revision: a design after the gate at which two were not confirmed takes the
+/// place of the one it was said to revise, and of neither when nothing was said. The message
+/// names both, and that each needs its own.
+#[test]
+fn a_revision_is_said_and_never_read_from_an_edge() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let (a, b) = (d.plain(Kind::Design, &[]), d.plain(Kind::Design, &[]));
+    d.done(&a);
+    d.done(&b);
+    let gate = d.plain(Kind::Gate, &[&a, &b]);
+    let told = d.answer(&gate, Verdict::Problem("a is wrong".into()));
+    assert!(told.starts_with(&format!("The user did not confirm the design {a}, {b} in gate {gate}")) && told.contains("--revises DESIGN --after") && told.contains("(one for each of them that changes)"), "{told}");
+    let apart = d.plain(Kind::Design, &[&gate]);
+    d.done(&apart);
+    assert_eq!(d.before(&d.plain(Kind::Implement, &[&apart])), [a.clone(), b.clone(), apart.clone()]);
+    let c = d.revising(&a, &[&gate]);
+    d.done(&c);
+    assert_eq!(d.before(&d.plain(Kind::Implement, &[&c])), [b.clone(), c.clone()]);
+    // A finding revises the design its review names, not one the review also comes after.
+    let review = d.add(Kind::Review, &[&b], NewTask { reviews: Some(c.clone()), ..new_task(Kind::Review, "review") });
+    let found = d.done(&review);
+    let e = d.answering(Kind::Design, &found[0]);
+    d.done(&e);
+    assert_eq!(d.before(&d.plain(Kind::Implement, &[&e])), [b.clone(), e]);
+
+    // Only a design revises, only a design, of the same intent.
+    let other = Designing { w: &w, t: w.team("two") };
+    let refused = |kind: Kind, of: &TaskId| w.work().add_task(&d.t.tl, &d.t.intent, &NewTask { revises: Some(of.clone()), ..new_task(kind, "no") }).unwrap_err().to_string();
+    assert!(refused(Kind::Implement, &a).contains("only a design revises"));
+    assert!(refused(Kind::Design, &review).contains("only a design revises"));
+    assert!(refused(Kind::Design, &other.plain(Kind::Design, &[])).contains("of another intent"));
+}
+
+/// A gate asks about what is delivered: a design its review names that is unfinished or dropped
+/// is not in the answer, and the answer is not that design's when it is delivered later.
+#[test]
+fn a_gate_binds_only_a_delivered_design() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    for dropped in [false, true] {
+        let design = d.plain(Kind::Design, &[]);
+        if dropped {
+            w.work().drop_task(&d.t.tl, &design).unwrap();
+        }
+        let review = d.review(&design);
+        d.done(&review);
+        let gate = d.plain(Kind::Gate, &[&review]);
+        assert_eq!(d.answer(&gate, Verdict::Done(None)), format!("The user confirmed gate {gate}.\nNext: do what it asked about, as the user decided."));
+        let build = d.plain(Kind::Implement, &[&gate]);
+        assert!(d.before(&build).is_empty());
+        if !dropped {
+            d.done(&design);
+            let seen = d.only(&build);
+            assert_eq!((seen.task, seen.gate, seen.confirmed), (design, None, None), "the answer was before its delivery");
+        }
+    }
+}
+
+/// A gate put after the review of an older version asks about the newest delivered one: the
+/// worker that is kept, the answer and the next task all name it. One delivered while the gate
+/// waits is not what the user was shown.
+#[test]
+fn a_gate_and_all_that_follow_it_name_the_same_revision() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let kept = |x: &workriver::access::AgentRef| w.n.b.read(|v| work::awaited(w.n.b, v, &x.id)).unwrap();
+    let ((x1, c1), (x2, c2)) = (w.worker(&d.t, &model("codex", None)), w.worker(&d.t, &model("codex", None)));
+    let first = w.delivered(&d.t, Kind::Design, None, &x1.id, &c1, None);
+    let review = d.review(&first);
+    let found = d.done(&review);
+    let second = d.answering(Kind::Design, &found[0]);
+    w.work().assign(&d.t.tl, &second, &x2.id).unwrap();
+    w.work().start_task(&c2, &second).unwrap();
+    w.work().deliver(&c2, &second, &note("the second")).unwrap();
+    let gate = d.plain(Kind::Gate, &[&review]);
+    let build = d.plain(Kind::Implement, &[&gate]);
+    for waits in [false, true] {
+        if waits {
+            w.pass();
+        }
+        assert_eq!((kept(&x1), kept(&x2)), (false, true));
+        let seen = d.only(&build);
+        assert_eq!((seen.task, seen.gate, seen.confirmed), (second.clone(), Some(gate.clone()), None));
+    }
+    let third = d.revising(&second, &[]);
+    d.done(&third);
+    assert!(kept(&x2), "the gate still asks about the second");
+    let told = d.answer(&gate, Verdict::Done(None));
+    assert!(told.starts_with(&format!("The user confirmed the design {second} in gate {gate}.")), "{told}");
+    assert!(!kept(&x2));
+    let seen = d.only(&build);
+    assert_eq!((seen.task, seen.gate, seen.confirmed, seen.in_place_of), (third, None, None, Some(second)), "nobody was asked about the third");
+}
+
+/// A gate after a gate asks once that one is answered, as in the present version, and is about
+/// no design the first one asked about.
+#[test]
+fn a_gate_after_an_answered_gate_waits() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let design = d.plain(Kind::Design, &[]);
+    d.done(&design);
+    let first = d.plain(Kind::Gate, &[&design]);
+    let second = d.plain(Kind::Gate, &[&first]);
+    let state = |t: &TaskId| task_of(&w, &d.t.tl, t).unwrap().task.state;
+    w.pass();
+    assert_eq!((state(&first), state(&second)), (TaskState::Waiting, TaskState::Todo));
+    d.answer(&first, Verdict::Done(None));
+    w.pass();
+    assert_eq!(state(&second), TaskState::Waiting);
+    assert!(d.answer(&second, Verdict::Done(None)).starts_with(&format!("The user confirmed gate {second}.")));
+}
+
+/// Reviews that follow each other by both links are walked once each: a walk of every path would
+/// take 2^40 steps.
+#[test]
+fn a_gate_after_many_linked_reviews_is_asked_at_once() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let design = d.plain(Kind::Design, &[]);
+    d.done(&design);
+    let mut last = design.clone();
+    for _ in 0..40 {
+        last = d.add(Kind::Review, &[&last, &design], NewTask { reviews: Some(last.clone()), ..new_task(Kind::Review, "review") });
+        d.done(&last);
+    }
+    let gate = d.plain(Kind::Gate, &[&last]);
+    assert!(d.answer(&gate, Verdict::Done(None)).starts_with(&format!("The user confirmed the design {design} in gate {gate}.")));
+}
+
+/// A design on one line, its gate and its revision on another, the work on both: the line does
+/// not matter to what a gate asks about nor to what stands in a design's place.
+#[test]
+fn a_design_its_gate_and_its_revision_across_two_lines() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let (one, two) = (w.line(&d.t, None), w.line(&d.t, None));
+    assert_ne!(one, two);
+    let on = |line: &workriver::ids::LineId, kind: Kind, after: &[&TaskId], revises: Option<&TaskId>| d.add(kind, after, NewTask { line: Some(line.clone()), revises: revises.cloned(), ..new_task(kind, "on a line") });
+    let design = on(&one, Kind::Design, &[], None);
+    d.done(&design);
+    let gate = on(&two, Kind::Gate, &[&design], None);
+    let (here, there) = (on(&one, Kind::Implement, &[&gate], None), on(&two, Kind::Implement, &[&gate], None));
+    assert!(d.answer(&gate, Verdict::Problem("no".into())).starts_with(&format!("The user did not confirm the design {design} in gate {gate}")));
+    let revised = on(&two, Kind::Design, &[&gate], Some(&design));
+    for build in [&here, &there] {
+        let seen = d.only(build);
+        assert_eq!((seen.task, seen.confirmed, seen.revised_in), (design.clone(), Some(false), Some(revised.clone())));
+    }
+    d.done(&revised);
+    let again = on(&one, Kind::Gate, &[&revised], None);
+    d.answer(&again, Verdict::Done(None));
+    for build in [&here, &there] {
+        let seen = d.only(build);
+        assert_eq!((seen.task, seen.confirmed, seen.in_place_of), (revised.clone(), Some(true), Some(design.clone())));
+    }
 }
 
 /// The present version's `design_tasks_decide_gates_and_revised_findings` for what is told: a

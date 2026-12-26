@@ -252,7 +252,7 @@ impl Gen {
         let tl = mx.caller(&agents::reference(&l.lead))?;
         tick();
         let waits = after.is_empty();
-        let new = NewTask { kind: Kind::Gate, subkind: Some("test".into()), title: "Try it on the staging server".into(), text: "Open the staging page and say whether the new form saves.".into(), line: None, blind: false, after, reviews: None, cause: None };
+        let new = NewTask { kind: Kind::Gate, subkind: Some("test".into()), title: "Try it on the staging server".into(), text: "Open the staging page and say whether the new form saves.".into(), line: None, blind: false, after, reviews: None, revises: None, cause: None };
         let gate = m("gate add", mx.work().add_task(&tl, &l.intent.id, &new))?;
         if waits {
             super::ran("gate waits", mx.work().make_gates_wait(&mx.me))?;

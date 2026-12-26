@@ -6,6 +6,7 @@ use ts_rs::TS;
 use super::projects::Model;
 use crate::ids::{LineId, MergeRequestId, RepositoryId, TaskId};
 use crate::merges::{self, MergeView, Outcome, RequestState, Way};
+use crate::work::Kind;
 
 /// How a merge went: in as a commit, and how; or not, with why.
 #[derive(Serialize, TS)]
@@ -40,17 +41,19 @@ impl From<&merges::MergeResult> for MergeResult {
 pub struct Ran {
     pub task: TaskId,
     pub no: i64,
+    /// Under `reviews` also the tests run on the commit, which are no review of it.
+    pub kind: Kind,
     pub asked: Option<Model>,
     pub ran_model: Option<String>,
 }
 
 impl From<&merges::Ran> for Ran {
     fn from(r: &merges::Ran) -> Ran {
-        Ran { task: r.task.clone(), no: r.no, asked: r.asked.as_ref().map(Model::from), ran_model: r.ran_model.clone() }
+        Ran { task: r.task.clone(), no: r.no, kind: r.kind, asked: r.asked.as_ref().map(Model::from), ran_model: r.ran_model.clone() }
     }
 }
 
-/// The findings of the line's reviews, by what was decided of them.
+/// The findings of the line's reviews and tests, by what was decided of them.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub struct FindingCounts {

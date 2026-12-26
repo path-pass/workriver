@@ -181,6 +181,7 @@ const zhCN: OneForm<typeof en> = {
     noImplementation: '没有',
     reviews: '这个提交的审查',
     noReview: '这个提交没有审查',
+    tests: '在这个提交上跑的测试',
     notAsked: '没有开始',
     ran: '实际跑的 {{model}}',
     notReported: '没有报告实际跑的模型',

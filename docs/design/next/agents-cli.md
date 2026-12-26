@@ -58,7 +58,8 @@ model and its text. This replaces `--note` and `--handoff-file` of
   argument parser refuses a post without it, so a post that prompts no one is never an
   accident (README 9.1 item 15 stays: `nobody` prompts no one).
 - A review requires `--reviewed` with the full commit id (40 or 64 lowercase hex
-  digits). No other task takes it.
+  digits). `tests` may name the commit they ran on with it; `task show` then says "Tests ran on
+  commit", not "Reviewed commit". No other task takes it.
 - A finding's first word is its level (`P1`, `P2`, `P3`), the rest its text. The `task`
   recipe shows `--finding-file`, one file a finding, by a here-document: a finding quotes
   code, and a backtick in a shell argument would run. `--finding` is for one plain line.
@@ -114,7 +115,7 @@ and delegated intents. This R4 read gives no counts from the user's sidebar.
 | `line add INTENT --title T [--repository R --branch B --base BASE] [--worktree W]`, `line edit LINE [--title T] [--branch B] [--base BASE] [--worktree W]` | `POST /api/intents/{id}/lines`, `/api/lines/{id}/edit` | T2 |
 | `line close LINE TEXT` (the handoff), `line drop LINE` | `POST /api/lines/{id}/close`, `/drop` | T3 |
 | `line reopen LINE` | `POST /api/lines/{id}/reopen` | T4 |
-| `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide] --title T TEXT [--line L] [--after TASK]… [--reviews TASK] [--blind] [--cause FINDING]`, `task edit TASK [--title T] [TEXT]` | `POST /api/intents/{id}/tasks`, `/api/tasks/{id}/edit` | T5 |
+| `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide] --title T TEXT [--line L] [--after TASK]… [--reviews TASK] [--revises DESIGN] [--blind] [--cause FINDING]`, `task edit TASK [--title T] [TEXT]` | `POST /api/intents/{id}/tasks`, `/api/tasks/{id}/edit` | T5 |
 | `task assign TASK AGENT` | `POST /api/tasks/{id}/assign` | T6 |
 | `task assign TASK --new NAME --harness H [--model M] [--dir D]` | `POST /api/tasks/{id}/assign-new` | T6a |
 | `task drop TASK` | `POST /api/tasks/{id}/drop` | T7 |

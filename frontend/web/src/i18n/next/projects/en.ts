@@ -185,6 +185,7 @@ const en = {
     noImplementation: 'none',
     reviews: 'review of this commit',
     noReview: 'no review of this commit',
+    tests: 'tests run on this commit',
     notAsked: 'not started',
     ran: 'ran {{model}}',
     notReported: 'what it ran was not reported',

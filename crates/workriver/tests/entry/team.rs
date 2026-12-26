@@ -222,8 +222,10 @@ fn a_task_of_each_kind_from_the_command_line() {
     assert!(add(&["--kind","review","--gate","test"],2).contains("--gate is for --kind gate"));
     let t = made(&add(&["--kind","tests"],0),"task ");
     call(&["task","start",&t],0);
-    call(&["task","deliver",&t,"--text","ran them","--finding","P2 it fails twice"],0);
+    let on = "a".repeat(40);
+    call(&["task","deliver",&t,"--text","ran them","--reviewed",&on,"--finding","P2 it fails twice"],0);
     let text = call(&["task","show",&t],0);
+    assert!(text.contains(&format!("\nTests ran on commit: \"{on}\"")) && !text.contains("Reviewed commit"),"{text}");
     assert!(text.contains("\nStarted: ") && text.contains("\nDelivered: ") && text.contains(" P2 open"),"{text}");
 }
 
@@ -248,4 +250,67 @@ fn a_task_shows_what_was_designed_before_it_and_whether_the_user_confirmed_it() 
     let review = add("Read it",&["--kind","review","--reviewer","architecture-review","--reviews",&design]);
     assert!(call(&["task","show",&review]).contains(&format!("design {design} \"Where tokens live\", the design under review, designed by")),"the design it reads");
     assert!(!call(&["task","show",&research]).contains("before this task"));
+    let revised = add("Where they live now",&["--kind","design","--revises",&design,"--after",&gate]);
+    let text = call(&["task","show",&revised]);
+    assert!(text.contains(&format!("\nRevises task {design}")) && text.contains(&format!("design {design} \"Where tokens live\", the design you revise")),"{text}");
+    assert!(run(&mut agent(port,&fx.teamlead,&["task","add",i,"--title","x","--text","y","--kind","design","--revises",&research]),1).contains("only a design revises a task, and only a design"));
+}
+
+/// What a command line of the build before the six kinds decodes, as it was then: every field it
+/// names has to be there, and a field it does not name is passed over.
+#[allow(dead_code)]
+mod earlier_reader {
+    use serde::Deserialize;
+    #[derive(Deserialize)]
+    pub struct Row {
+        pub id: String, pub state: String, pub kind: String, pub title: String,
+        pub agent: Option<String>, pub line: Option<String>, pub blind: bool,
+    }
+    #[derive(Deserialize)]
+    pub struct Items { pub items: Vec<Row> }
+    #[derive(Deserialize)]
+    pub struct Detail {
+        #[serde(flatten)] pub row: Row,
+        text: String, thread_root: String, after: Vec<String>, predecessor_dropped: bool,
+        cause: Option<String>, reviews: Option<String>, reviewed_sha: Option<String>,
+        delivery: Option<String>, delivery_note: Option<String>, #[serde(default)] delivery_long: bool, result: Option<String>,
+        asked: Option<Model>, ran_model: Option<String>,
+        evidence: Vec<Evidence>, findings: Vec<Finding>, notes: Vec<Note>,
+    }
+    #[derive(Deserialize)]
+    struct Model { harness: String, model: Option<String> }
+    #[derive(Deserialize)]
+    struct Evidence { id: String, by: String, command: String, result: String }
+    #[derive(Deserialize)]
+    struct Finding { id: String, level: String, state: String, text: String, decided_note: Option<String>, fix_task: Option<String> }
+    #[derive(Deserialize)]
+    struct Note { id: String, by: String, text: String }
+    #[derive(Deserialize)]
+    pub struct Brief { pub tasks: Items }
+}
+
+/// The list, one task and the teamlead's brief are read by a command line of an earlier build:
+/// each new kind is there as its name.
+#[test]
+fn an_earlier_command_line_reads_the_new_kinds() {
+    use earlier_reader::{Brief, Detail, Items, Row};
+    let (fx,s,_) = served_up();
+    let port = machine_port(&fx,&s);
+    let i = fx.team.intent.as_str();
+    let add = |more:&[&str]| made(&run(&mut agent(port,&fx.teamlead,&[&["task","add",i,"--title","one","--text","read"],more].concat()),0),"task ");
+    let design = add(&["--kind","design"]);
+    let made = [
+        (add(&["--kind","design","--revises",&design]),"design"), (add(&["--kind","tests","--blind"]),"tests"), (add(&["--kind","research"]),"research"),
+        (add(&["--kind","review","--reviewer","security-review"]),"review"), (add(&["--kind","gate","--gate","decide","--after",&design]),"gate"), (design,"design"),
+    ];
+    let read = |path:&str| ok(get(s.port,path,&fx.teamlead));
+    let list: Items = serde_json::from_value(read(&format!("/api/intents/{i}/tasks"))).unwrap();
+    let brief: Brief = serde_json::from_value(read("/api/brief")).unwrap();
+    let kind = |rows:&[Row],t:&str| rows.iter().find(|r| r.id==t).map(|r| r.kind.clone());
+    for (t,named) in &made {
+        assert_eq!(kind(&list.items,t).as_deref(),Some(*named));
+        assert_eq!(kind(&brief.tasks.items,t).as_deref(),Some(*named));
+        let one: Detail = serde_json::from_value(read(&format!("/api/tasks/{t}"))["task"].clone()).unwrap();
+        assert_eq!(one.row.kind,*named);
+    }
 }

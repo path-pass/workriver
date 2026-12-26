@@ -259,6 +259,11 @@ pub struct Task {
     /// A review: the task it reviews, and the commit it reviewed (given at delivery).
     pub reviews: Option<TaskId>,
     pub reviewed_sha: Option<String>,
+    /// A design: the design it was said to revise.
+    pub revises: Option<TaskId>,
+    /// A `decide` gate that waits or waited: the designs and research it asks the user about,
+    /// as they were when it began to.
+    pub asks: Vec<TaskId>,
     /// The finding that led to it.
     pub cause: Option<FindingId>,
     /// Copied from its agent at delivery: what it was started with.

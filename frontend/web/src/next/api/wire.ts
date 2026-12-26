@@ -289,7 +289,7 @@ gate?: TaskId, confirmed?: boolean,
  */
 under_review: boolean, revises: boolean, revised_in?: TaskId, 
 /**
- * The design whose place it took.
+ * The design it revises itself.
  */
 in_place_of?: TaskId, };
 
@@ -339,7 +339,7 @@ name: string,
 leads_to?: Array<TaskId>, };
 
 /**
- * The findings of the line's reviews, by what was decided of them.
+ * The findings of the line's reviews and tests, by what was decided of them.
  */
 export type FindingCounts = { open: number, accepted: number, rejected: number, deferred: number, unhandled: number, };
 
@@ -845,7 +845,11 @@ export type ProjectState = "open" | "archived";
 /**
  * A task of the request's line: its number, what it was started with and what it ran.
  */
-export type Ran = { task: TaskId, no: number, asked: Model | null, ran_model: string | null, };
+export type Ran = { task: TaskId, no: number, 
+/**
+ * Under `reviews` also the tests run on the commit, which are no review of it.
+ */
+kind: TaskKind, asked: Model | null, ran_model: string | null, };
 
 /**
  * Why a gate answer is not accepted (inputs.md 1.2): what the gate's rows say in the unit
@@ -1066,7 +1070,11 @@ made_by?: string, made_at: string, started_at?: string,
 /**
  * When it was first delivered.
  */
-delivered_at?: string, reviews: TaskId | null, reviewed_sha: string | null, cause: FindingId | null, 
+delivered_at?: string, reviews: TaskId | null, reviewed_sha: string | null, 
+/**
+ * The design it was said to revise.
+ */
+revises?: TaskId, cause: FindingId | null, 
 /**
  * The finding that caused it, whole: in the task's own read, for a reader of its review.
  */
@@ -1103,7 +1111,11 @@ export type TaskIn = { kind: string,
 /**
  * A gate's or a review's own kind.
  */
-subkind?: string | null, title: string, text: string, line?: string | null, blind?: boolean, after?: Array<string>, reviews?: string | null, cause?: string | null, };
+subkind?: string | null, title: string, text: string, line?: string | null, blind?: boolean, after?: Array<string>, reviews?: string | null, 
+/**
+ * A design: the design it is a new version of.
+ */
+revises?: string | null, cause?: string | null, };
 
 export type TaskKind = "implement" | "review" | "tests" | "gate" | "design" | "research";
 
