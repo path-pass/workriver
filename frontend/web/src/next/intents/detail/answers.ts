@@ -30,6 +30,8 @@ export type Delivery = { step: 'pending' | 'sending' } | { step: 'unknown'; erro
 
 /** An answer given in this page; its files until it is recorded or refused. */
 export interface Sent {
+  /** The gate's intent. */
+  intent: string
   result: GateResult
   note: string
   files: Local[]
@@ -55,7 +57,8 @@ export interface Answers {
   drafts: GateDrafts
   sent: Record<string, Sent & { delivery: Delivery }>
   /** `known`: the gate's answers as the form saw them, none of which is this one. */
-  submit(task: string, draft: GateDraft, known: readonly string[]): void
+  submit(task: string, intent: string, draft: GateDraft, known: readonly string[]): void
+  /** Takes back an answer still in its seconds; one on its way is not. */
   undo(task: string): void
   /** Reads the gate again to see whether it has the answer (`unknown`). */
   recheck(task: string): void
@@ -70,21 +73,23 @@ export function useAnswers(): Answers {
   const [drafts] = useState<GateDrafts>(() => new Map())
   // The way back of each answer held or being sent: its presence keeps a second one out.
   const cancels = useRef(new Map<string, () => void>())
+  // Those of them still in their seconds.
+  const held = useRef(new Set<string>())
   // The gates read to see whether they have an answer that no reply came for.
   const checks = useRef(new Map<string, Reader>())
   const live = useLiveContext()
   useEffect(() => {
-    const held = cancels.current
-    return () => held.forEach(cancel => cancel())
+    const all = cancels.current
+    return () => all.forEach(cancel => cancel())
   }, [])
   const acts = useMemo(() => {
     const drop = (task: string) => setSent(all => { const { [task]: _gone, ...rest } = all; return rest })
     return {
-      submit(task: string, draft: GateDraft, known: readonly string[]) {
+      submit(task: string, intent: string, draft: GateDraft, known: readonly string[]) {
         if (cancels.current.has(task)) return
         // What was written stays until the service has accepted it: taken back, not taken or
         // refused, the form is there again with all of it.
-        const r: Sent = { result: draft.result, note: clean(draft.note ?? '').trim(), files: draft.files, at: new Date().toISOString() }
+        const r: Sent = { intent, result: draft.result, note: clean(draft.note ?? '').trim(), files: draft.files, at: new Date().toISOString() }
         let on = true
         let timer: ReturnType<typeof setTimeout>
         const unread = () => {
@@ -108,6 +113,7 @@ export function useAnswers(): Answers {
           step({ step: 'recorded', id })
         }
         const send = async () => {
+          held.current.delete(task)
           step({ step: 'sending' })
           try {
             const got = await answerGate(task, r.result === 'problem' ? { result: 'problem', text: r.note } : { result: 'done', text: r.note || null }, r.files.map(f => f.file))
@@ -144,16 +150,19 @@ export function useAnswers(): Answers {
             },
           }))
         }
+        held.current.add(task)
         step({ step: 'pending' })
         timer = setTimeout(() => void send(), HOLD_MS)
       },
       undo(task: string) {
+        if (!held.current.delete(task)) return
         cancels.current.get(task)?.()
         cancels.current.delete(task)
         drop(task)
       },
       recheck: (task: string) => checks.current.get(task)?.poke(),
       close(task: string) {
+        held.current.delete(task)
         cancels.current.get(task)?.()
         cancels.current.delete(task)
         drafts.delete(task)

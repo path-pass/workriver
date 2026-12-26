@@ -552,6 +552,9 @@ pub struct Records {
     pub todos: Read<Todo>,
     /// By R10, each with its answers.
     pub approvals: Read<ApprovalParts>,
+    /// The tasks read for their findings alone, by R7 as those of cards are: no card names one,
+    /// so none is part of an answer.
+    parents: Read<work::Task>,
 }
 
 fn once<T>(seen: &mut Read<T>, id: &str, read: impl FnOnce() -> Result<Option<T>, Error>) -> Result<(), Error> {
@@ -567,9 +570,25 @@ impl Records {
     fn read(&mut self, b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, message: &MessageId, kind: RecordKind, id: &str) -> Result<(), Error> {
         let bad = |_| Fault::new(FaultKind::Broken, format!("message {message}: the record it shows is named {id:?}"));
         match kind {
-            k if k.is_task() => once(&mut self.tasks, id, || card(message, work::task_card(b, view, c, &TaskId::parse(id).map_err(bad)?))),
+            k if k.is_task() => {
+                let parent = self.parents.remove(id);
+                once(&mut self.tasks, id, || match parent {
+                    Some(read) => Ok(read),
+                    None => card(message, work::task_card(b, view, c, &TaskId::parse(id).map_err(bad)?)),
+                })
+            }
             RecordKind::Finding | RecordKind::FindingNoted | RecordKind::FindingDecided => {
-                once(&mut self.findings, id, || card(message, work::show_finding(b, view, c, &FindingId::parse(id).map_err(bad)?)))
+                let (tasks, parents) = (&self.tasks, &mut self.parents);
+                once(&mut self.findings, id, || {
+                    let f = work::finding_card(b, view, c, &FindingId::parse(id).map_err(bad)?, move |of| {
+                        if let Some(read) = tasks.get(of.as_str()) {
+                            return Ok(read.as_ref());
+                        }
+                        once(parents, of.as_str(), || card(message, work::task_card(b, view, c, of)))?;
+                        Ok(parents[of.as_str()].as_ref())
+                    });
+                    Ok(card(message, f)?.flatten())
+                })
             }
             RecordKind::Todo => once(&mut self.todos, id, || card(message, projects::show_todo(b, view, c, &TodoId::parse(id).map_err(bad)?))),
             RecordKind::Approval => once(&mut self.approvals, id, || {

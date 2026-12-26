@@ -18,6 +18,7 @@ import { RefsContext, type Lookup } from '../../chat/refs'
 import { useEscape } from '../../lib/escape'
 import { useIntentText } from '../text'
 import { AnswersContext } from './answers'
+import { useEnded } from './ended'
 import { unitOf } from './shapes'
 import { Detail } from './TaskDetail'
 
@@ -42,6 +43,7 @@ export function TaskPanel({ address, task, intentNo, decider, intent, team, line
   const { sent, close: forget } = useContext(AnswersContext)!
   const found = sent[task]?.delivery
   const own = read.data?.task
+  useEnded(address.intent, { intent, team }, own && [own])
   const stale = own?.state === 'waiting' && found?.step === 'over'
   const caught = own !== undefined && !stale && found?.step === 'over'
   useEffect(() => { if (caught) forget(task) }, [caught, forget, task])

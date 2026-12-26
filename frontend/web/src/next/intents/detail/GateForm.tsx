@@ -54,7 +54,7 @@ export function AttachButton({ onAdd, disabled }: { onAdd: (a: Local[]) => void;
 const BLANK: GateDraft = { result: 'done', files: [] }
 
 /** A waiting gate's output: what came of it and a note, which a problem needs; files welcome. */
-export function GateForm({ gate, answers, late }: { gate: Task; answers: Answer[]; late?: Late }) {
+export function GateForm({ intent, gate, answers, late }: { intent: string; gate: Task; answers: Answer[]; late?: Late }) {
   const { t } = useIntentText()
   const { sent, submit: send, close } = useContext(AnswersContext)!
   const [draft, save, saved] = useGateDraft(gate.id)
@@ -70,13 +70,14 @@ export function GateForm({ gate, answers, late }: { gate: Task; answers: Answer[
   const add = (a: Local[]) => { if (a.length) setFiles([...current().files, ...a]) }
   const { onPaste, onDrop } = takes(add)
   const submit = () => {
+    if (late) return
     const now = current()
     const note = readNote()
     // Pictures alone do not say what failed.
     if (now.result === 'problem' && showsNothing(clean(note))) return setNoteMissing(true)
     const much = tooMuch(note, now.files.map(f => f.file))
     if (much) return setOver(much)
-    send(gate.id, now, answers.flatMap(a => a.id ?? []))
+    send(gate.id, intent, now, answers.flatMap(a => a.id ?? []))
   }
 
   return (
@@ -152,7 +153,7 @@ function Given({ unit, gate, a }: { unit: Unit; gate: Task; a: Answer }) {
  */
 export function GateOutput({ unit, gate }: { unit: Unit; gate: Task }) {
   const { t } = useIntentText()
-  const { sent, close, undo, drafts } = useContext(AnswersContext)!
+  const { sent, close, drafts } = useContext(AnswersContext)!
   const mine = sent[gate.id]
   const step = mine?.delivery.step
   const list = gate.output.answers ?? []
@@ -163,15 +164,12 @@ export function GateOutput({ unit, gate }: { unit: Unit; gate: Task }) {
   const held = mine !== undefined && step !== 'failed' && !past && !read && (waits || step === 'pending')
   const over = (gate.state === 'done' || gate.state === 'dropped') && step !== 'pending' && step !== 'sending' && !past
   useEffect(() => { if (over) close(gate.id) }, [over, close, gate.id])
-  // One not sent yet when the intent ended is not sent: it is there again as it was written.
-  const back = unit.abandoned === true && waits && step === 'pending'
-  useEffect(() => { if (back) undo(gate.id) }, [back, undo, gate.id])
   const given: Answer[] = held ? [...list, { result: mine.result, note: mine.note, files: mine.files, at: mine.at }] : list
   return (
     <>
       {given.length > 0 && <ol className="mb-2 flex flex-col gap-3" data-answers="">{given.map(a => <Given key={a.id ?? 'here'} unit={unit} gate={gate} a={a} />)}</ol>}
       {/* No answer is accepted in an abandoned intent; what was being written for one stays, to be read, copied or discarded. */}
-      {waits ? !held && !past && (unit.abandoned && !drafts.has(gate.id) ? <div className="text-xs text-ink-2">{t('task.late.intent')}</div> : <GateForm gate={gate} answers={list} late={unit.abandoned ? 'intent' : undefined} />) : gate.state === 'todo' && <div className="text-xs text-ink-2">{t('io.notWaiting')}</div>}
+      {waits ? !held && !past && (unit.abandoned && !drafts.has(gate.id) ? <div className="text-xs text-ink-2">{t('task.late.intent')}</div> : <GateForm intent={unit.id} gate={gate} answers={list} late={unit.abandoned ? 'intent' : undefined} />) : gate.state === 'todo' && <div className="text-xs text-ink-2">{t('io.notWaiting')}</div>}
     </>
   )
 }

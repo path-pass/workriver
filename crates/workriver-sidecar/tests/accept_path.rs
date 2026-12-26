@@ -374,11 +374,20 @@ fn a_card_requires_the_whole_command_and_one_delivered_answer_of_ours() {
     assert!(check_request(&answered, &request, "workriver brief").is_err());
     answered["state"] = json!("settled");
     answered["settled_how"] = json!("answered");
-    let mut messages = vec![json!({"record":{"kind":"approval","approval":answered}})];
+    // As the service answers it (`workriver`'s own test reads a real page with these functions).
+    let page = |records: Value| json!({"messages":[{"record":{"kind":"approval","id":"c"}},{"record":null},{"record":{"kind":"task","id":"t"}}],"records":records});
+    let mut messages = messages_of(&mut page(json!({"approvals":{"c":answered.clone()},"tasks":{}}))).unwrap();
+    assert_eq!(messages.len(), 3);
     let receipts = std::collections::HashMap::from([("c".to_string(), "receipt".to_string())]);
     assert!(approval_receipts(&messages, &receipts).is_ok());
     assert!(approval_receipts(&messages, &Default::default()).is_err());
     assert!(approval_receipts(&[], &receipts).is_err());
+    // A card whose approval the answer does not have; an answer of another receipt; no page.
+    for records in [json!({"approvals":{}}), json!({"approvals":{"d":answered}}), Value::Null] {
+        assert_eq!(approval_receipts(&messages_of(&mut page(records)).unwrap(), &receipts).unwrap_err(), "INVALID missing approval");
+    }
+    assert!(approval_receipts(&messages, &std::collections::HashMap::from([("c".into(), "another".into())])).is_err());
+    assert!(messages_of(&mut json!({})).is_none());
     let answers = &mut messages[0]["record"]["approval"]["answers"];
     answers[0]["delivery"]["state"] = json!("not_done");
     assert!(approval_receipts(&messages, &receipts).is_err());

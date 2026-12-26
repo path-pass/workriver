@@ -17,7 +17,7 @@ export type Decision = keyof typeof DECISIONS
 export const written = (note: string | undefined) => clean(note ?? '').trim()
 
 /** `at`: when the finding was decided as it stood, so the read that has this decision is known. */
-export interface Made { decision: Decision | 'drop'; note: string; at?: string; step: 'pending' | 'sending' | 'recorded' | 'failed'; error?: unknown }
+export interface Made { decision: Decision | 'drop'; note: string; /** The intent of a task dropped. */ intent?: string; at?: string; step: 'pending' | 'sending' | 'recorded' | 'failed'; error?: unknown }
 
 /** What the user writes to add to a task or a finding. */
 export interface Adding { text: string; files: Local[] }
@@ -32,7 +32,7 @@ export interface Decisions {
   made: Record<string, Made>
   decide(finding: string, decision: Decision, at?: string): void
   /** The task is no longer needed; its note is why. */
-  drop(task: string): void
+  drop(task: string, intent: string): void
   undo(id: string): void
   add(on: 'task' | 'finding', id: string): void
   /** What was written to add to it goes, with what came of it; not while it is on its way. */
@@ -56,13 +56,13 @@ export function useDecisions(): Decisions {
     return () => all.forEach(timer => timer && clearTimeout(timer))
   }, [])
   const acts = useMemo(() => {
-    const hold = (id: string, decision: Made['decision'], at: string | undefined, write: (note: string) => Promise<unknown>) => {
+    const hold = (id: string, decision: Made['decision'], { at, intent }: Pick<Made, 'at' | 'intent'>, write: (note: string) => Promise<unknown>) => {
       if (held.current.has(id)) return
       // What was written stays until the service has it: taken back or refused, it is there again.
       const note = written(notes.get(id))
       const step = (step: Made['step'], error?: unknown) => {
         if (step === 'recorded' || step === 'failed') held.current.delete(id)
-        setMade(all => ({ ...all, [id]: { decision, note, at, step, error } }))
+        setMade(all => ({ ...all, [id]: { decision, note, intent, at, step, error } }))
       }
       const send = async () => {
         held.current.set(id, null)
@@ -80,8 +80,8 @@ export function useDecisions(): Decisions {
       step('pending')
     }
     return {
-      decide: (finding: string, decision: Decision, at?: string) => hold(finding, decision, at, note => decideFinding(finding, { decision: DECISIONS[decision], note: note || null })),
-      drop: (task: string) => hold(task, 'drop', undefined, reason => dropTask(task, reason)),
+      decide: (finding: string, decision: Decision, at?: string) => hold(finding, decision, { at }, note => decideFinding(finding, { decision: DECISIONS[decision], note: note || null })),
+      drop: (task: string, intent: string) => hold(task, 'drop', { intent }, reason => dropTask(task, reason)),
       undo(id: string) {
         const timer = held.current.get(id)
         // On its way: too late.
