@@ -562,7 +562,8 @@ the present page's panel: the same order, words and marks, on what the new recor
   turn says that it does not wait for the user yet; then it is as below.
 - **A gate is answered here and nowhere else** (W26; the user, 2026-12-26), in the present page's
   form: "Done", picked at first, and "Problem"; a note, which "Problem" needs (files alone do not
-  say what failed); "Attach", and files pasted into the note or dropped on the form, of any kind,
+  say what failed, nor does a note with nothing left of it once chat has removed what hides text,
+  chat.md 3.2); "Add files", and files pasted into the note or dropped on the form, of any kind,
   each with a ✕, with the limits of a post (14.2); "Submit". With files there, a line says that the
   teamlead sees a file's name, type and size and cannot open it yet.
   - **What is written is kept by task** while the page is open: closing the panel or picking
@@ -573,8 +574,16 @@ the present page's panel: the same order, words and marks, on what the new recor
     are over; the panel may be closed. Undone, nothing was sent and the form is there with all that
     was in it. A page closed in those seconds has sent nothing. **Once sent it is not taken back**:
     "Undo" goes, the gate is answered and the teamlead told in one unit (inputs.md 2.2).
-  - One answer at a time: the form is away until the read has the answer. One the service did not
-    take gives the form back as it was sent, with why.
+  - One answer at a time: the form is away until the read has the answer, found by its id, also
+    where the answer was written and the read after it failed. It says "Sending…" while it is on
+    its way.
+  - **What is said of an answer is what is known.** One the service refused gives the form back as
+    it was sent, with why. When no reply came back, or a fault, it may be recorded: the page says
+    so and reads the gate, again every 5 s while that read gets no answer, and offers no other
+    meanwhile. An answer of this result and note that was not there before is this one; with none
+    there, the page says that no reply came and that the task has no record of it, and the form is
+    back.
+  - Once an answer is recorded or refused the page holds no file for it but those in its form.
   - **Every answer written is listed**, oldest first: its result, when, its note, its files (they
     are the files of the message that tells the teamlead), what became of that message in section
     9's words, "Copy message"; one not accepted with its receipt's words.

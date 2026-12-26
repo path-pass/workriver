@@ -92,6 +92,35 @@ test('from "needs you" to its panel: a note and a pasted picture, taken back, se
   await expect(thread.locator('[data-files], [data-gate-form]')).toHaveCount(0)
 })
 
+test('a reply lost after the answer was written: it is recorded once, and never said not to be', async ({ page, d }) => {
+  const g = await waits(d)
+  let posts = 0
+  // The service has it; the page gets no reply.
+  await page.route('**/api/tasks/*/answer', async route => {
+    posts++
+    await route.fetch()
+    await route.abort()
+  })
+  // The gate's own read comes late, so what is said meanwhile is seen.
+  let read = true
+  await page.route(`**/api/tasks/${g.gate}`, route => (read ? route.continue() : route.abort()))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${g.project}/i/${g.intent}?task=${g.gate}`)
+  const panel = page.locator(`[data-task-panel="${g.gate}"]`)
+  await panel.locator('[data-gate-form] textarea').fill('works')
+  read = false
+  await panel.getByRole('button', { name: 'Submit' }).click()
+  await expect(panel.locator('[data-sent="unknown"]')).toContainText('No answer came back', { timeout: 15_000 })
+  await expect(panel.locator('[data-gate-form]')).toHaveCount(0)
+  read = true
+  await expect(panel.locator('[data-answer="confirmed"]')).toContainText('works', { timeout: 15_000 })
+  await expect(panel.locator('[data-answer]')).toHaveCount(1)
+  await expect(panel.locator('[data-gate-form]')).toHaveCount(0)
+  // once: the gate is answered, and nothing on the page can send another.
+  expect(posts).toBe(1)
+})
+
 test('a file dropped beside the form is not opened in the page\'s place', async ({ page, d }) => {
   await signIn(page, d)
   await expect(page.locator('.next-page')).toBeVisible()

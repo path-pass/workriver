@@ -10,6 +10,9 @@ import { MOST_FILES, MOST_NAME_BYTES, MOST_POST_BYTES } from '../api/limits'
 import type { Resolution } from '../api/wire'
 import { readAgents } from './agents'
 
+/** What the service removes from a text when it is posted (workriver-chat's `clean`): what hides text or turns its order. */
+export const clean = (text: string) => text.replace(/[\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/gu, '')
+
 export interface Found {
   start: number
   end: number

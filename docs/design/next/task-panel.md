@@ -190,7 +190,7 @@ addition" in a place kept for it.
 **USER**: the input field is back, and pictures in it. **PROPOSED**: how.
 
 **On the page**, the present form, its words and order: "Done" (picked at first) and "Problem", the
-note ("Note (paste screenshots here)"), the button for pictures with its hint, the pictures each with
+note ("Note (paste screenshots here)"), "Add files" with its hint, the files each with
 ✕, "Submit". "Done" may have a note, "Problem" needs one; pictures alone do not say what failed. Files are
 pasted, dropped or picked, with the limits and rows of the conversation's input box. **It is in the gate's panel and nowhere else**; "needs you" links to it (3.3).
 
@@ -321,6 +321,10 @@ words must say it, and the guides do ("an agent cannot open a file; say in words
 | The head has no title | Number, title, branch, predecessors on the second line; ✕ | Added: the graph above can be scrolled away |
 | The gate's commands after the additions | Before them | They are part of its text, not steps of their own (decision 150) |
 | An answered gate shows its note only | The result and the time first | Added: stored here |
+| A gate's "Undo" stays while the answer is being sent; pressed then, it takes the page's own row away after the write went out | "Undo" goes when the answer is sent | The page would say undone of an answer that is recorded, and the teamlead told |
+| Submitting a gate's answer drops its note and files; "Undo" gives an empty form | They are kept until the service has accepted the answer; "Undo" gives all of it back | What was written is not lost by taking it back (2.4) |
+| The form's button takes pictures only | "Add files": any kind, as the conversation's input box takes; with files there, a line says the teamlead cannot open one yet | A log or a trace says what a picture cannot (2.4) |
+| Nothing but the form's going away keeps a second answer of a gate out | One unsent answer of a gate at a time, held by task | The same in effect; here the page's own record of it holds it, whatever panel is open |
 | Adding to what a task asks is a typed command | "Add to what it asks…" at the panel's foot | The user has no command line in the new version (services.md U7), so the act needs a place on the page |
 
 The mock draws all icons as the built page will. "← channel" and "→ teamlead" stay characters:

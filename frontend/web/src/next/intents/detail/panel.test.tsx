@@ -78,7 +78,7 @@ async function draw(answer: unknown, { agent = worker(), approvals = [] as unkno
         <LiveContext.Provider value={live}>
           <SharedAgents.Provider value={{ project: 'p', intent: 'i1', agents }}>
             <SharedNeeds.Provider value={needs}>
-              <ShowConversation.Provider value={show}><Answered>{node ?? <TaskPanel key={live as never} address={at} task={ID(1)} intentNo={14} lines={[line]} rows={list} failed={failed} narrow={false} />}</Answered></ShowConversation.Provider>
+              <ShowConversation.Provider value={show}><Answered>{node ?? <TaskPanel key={live as never} address={at} task={ID(1)} intentNo={14} lines={[line]} rows={failed ? undefined : list} failed={failed} narrow={false} />}</Answered></ShowConversation.Provider>
             </SharedNeeds.Provider>
           </SharedAgents.Provider>
         </LiveContext.Provider>
@@ -329,6 +329,21 @@ describe('its output', () => {
     await again(whole({ kind: 'gate', state: 'answered', agent: null, answers }, { [ID(2)]: { kind: 'task', name: 'i14#2', title: 'task 2', project: 'p', intent: 'i1', earlier: false } }))
     expect(output().querySelector('[data-gate-form]')).toBeNull()
     expect(output().querySelector('[data-answer="confirmed"]')!.textContent).toMatch(/^Problem · .*blank, see i14#2 task 2log\.txt1 kBCopy message/)
+  })
+
+  // What a gate says of its answer changes with each of these alone: the delivery, its agent, that agent's machine.
+  it.each([
+    ['the list read', rows.map(r => (r.id === ID(1) ? { ...r, kind: 'gate' as const } : r)), undefined],
+    ['the list not read', undefined, { error: new Error('no'), retry: () => {} }],
+  ])('a gate is read again on a notice of its delivery, its agent or its machine alone: %s', async (_, list, failed) => {
+    const answered = (word: string) => whole({ kind: 'gate', state: 'answered', answers: [{ id: 'a1', task: ID(1), result: 'done', text: null, at: '2026-11-20T10:00:00Z', progress: 'confirmed', reason: null, word: 'took_effect', files: [], said: { kind: 'message', agent: 'lead', word, reason: null, beside: null, since: null, take_back: null } }] } as never)
+    await draw(answered('not_delivered'), { list, failed })
+    for (const [kind, word] of [['deliveries', 'in_progress'], ['agents', 'not_delivered'], ['projects', 'took_effect']] as const) {
+      const before = host.textContent
+      got.task = answered(word)
+      await act(async () => { await new Promise(r => setTimeout(r, 210)); live.notice({ kinds: [kind] }); await new Promise(r => setTimeout(r, 0)) })
+      expect(host.textContent, kind).not.toBe(before)
+    }
   })
 
   it.each(['implement', 'review', 'gate'] as const)('%s: has each check with its command and its result, saying neither passed nor failed', async kind => {

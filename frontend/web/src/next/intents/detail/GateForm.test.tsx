@@ -9,17 +9,18 @@ import intents from '@/i18n/next/intents/en'
 import '@/i18n'
 import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
-import { Refused } from '../../api/client'
+import { Refused, Unreachable } from '../../api/client'
 import type { GateIn } from '../../api/wire'
 import { RefsContext } from '../../chat/refs'
-import { AnswersContext, HOLD_MS, useAnswers } from './answers'
+import { AnswersContext, CHECK_MS, HOLD_MS, useAnswers, type Answers } from './answers'
 import { GateDraftsContext } from './drafts'
 import { GateOutput } from './GateForm'
 import type { Answer, Task, Unit } from './types'
 
 type Sent = [task: string, v: GateIn, files: File[]]
-const svc = vi.hoisted(() => ({ sent: [] as unknown[][], answer: (): Promise<unknown> => Promise.resolve({})}))
+const svc = vi.hoisted(() => ({ sent: [] as unknown[][], answer: (): Promise<unknown> => Promise.resolve({}), read: (): Promise<unknown> => Promise.resolve({}), reads: 0 }))
 vi.mock('../../api/conversation', () => ({ answerGate: (...a: unknown[]) => { svc.sent.push(a); return svc.answer() } }))
+vi.mock('../../api/calls', () => ({ taskWhole: () => { svc.reads++; return svc.read() } }))
 vi.mock('../../app/route', () => ({ go: () => {}, goToTask: () => {} }))
 const posts = () => svc.sent as Sent[]
 
@@ -27,6 +28,8 @@ const gateOf = (o: Partial<Task> = {}, answers: Answer[] = []): Task => ({ id: '
 const gate = gateOf()
 const unit: Unit = { id: 'i1', project: 'p', tasks: [gate], read: true }
 const accepted = (id = 'a1') => ({ answer: { id, progress: 'confirmed' }, task: {} })
+/** The gate as the service reads it (`GET /api/tasks/{id}`), with these answers. */
+const whole = (...answers: unknown[]) => ({ task: { answers } })
 const W = intents
 
 let root: Root
@@ -38,6 +41,8 @@ beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   svc.sent.splice(0)
   svc.answer = async () => accepted()
+  svc.read = async () => whole()
+  svc.reads = 0
   el = document.createElement('div')
   document.body.append(el)
   root = createRoot(el)
@@ -45,8 +50,9 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); el.remove(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 /** The page's part that outlives the panel. */
+let held: Answers
 function Page({ children }: { children: ReactNode }) {
-  const answers = useAnswers()
+  const answers = (held = useAnswers())
   return <AnswersContext.Provider value={answers}><GateDraftsContext.Provider value={answers.drafts}>{children}</GateDraftsContext.Provider></AnswersContext.Provider>
 }
 const page = (node: ReactNode) => <TooltipProvider><RefsContext.Provider value={{ project: 'p', names: {}, agents: new Map() }}><Page>{node}</Page></RefsContext.Provider></TooltipProvider>
@@ -151,14 +157,18 @@ describe('a problem', () => {
     await choose(file('a.png'))
     await click(W.gate.submit)
     expect(el.querySelector('[role=alert]')?.textContent).toBe(W.gate.needNote)
-    typeText('\u200b\n\u202e')
-    await click(W.gate.submit)
-    expect(el.querySelector('[role=alert]')?.textContent).toBe(W.gate.needNote)
-    typeText('It is blank')
+    for (const nothing of ['\u200b\n\u202e', '\u2060', ' \u2063\n', '\u061c\u180e', '\u{e0041}']) {
+      typeText('x')
+      typeText(nothing)
+      await click(W.gate.submit)
+      expect(el.querySelector('[role=alert]')?.textContent, JSON.stringify(nothing)).toBe(W.gate.needNote)
+    }
+    // With words between the marks it goes as the teamlead gets it.
+    typeText('It \u2060is\u2063 blank')
     await click(W.gate.submit)
     expect(el.querySelector('[role=alert]')).toBeNull()
     await pass(HOLD_MS)
-    expect(posts()).toHaveLength(1)
+    expect(posts().map(p => p[1])).toEqual([{ result: 'problem', text: 'It is blank' }])
   })
 })
 
@@ -252,7 +262,7 @@ describe('an answer the service did not take', () => {
   })
 
   it('shows the record of a gate that ended over this page’s failed attempt', async () => {
-    svc.answer = () => Promise.reject(new Error('lost'))
+    svc.answer = () => Promise.reject(new Unreachable('lost'))
     await open()
     await click(W.gate.submit)
     await pass(HOLD_MS)
@@ -262,7 +272,105 @@ describe('an answer the service did not take', () => {
   })
 })
 
+describe('an answer no reply came back for', () => {
+  const lost = async () => {
+    svc.answer = () => Promise.reject(new Unreachable('lost'))
+    await open()
+    await click(W.gate.problem)
+    typeText('It is blank')
+    await choose(file('blank.png'))
+    await click(W.gate.submit)
+    await pass(HOLD_MS)
+  }
+  const line = () => el.querySelector('[data-sent]')?.textContent ?? ''
+
+  it('is said to be on its way while it is, and not as one not sent yet', async () => {
+    svc.answer = () => new Promise(() => {})
+    await open()
+    await click(W.gate.submit)
+    await pass(HOLD_MS)
+    expect(line()).toContain(W.deliver.sending)
+    expect(line()).not.toContain(W.deliver.pending)
+  })
+
+  it('was recorded all the same: the gate read after it says so, no other is offered, and its draft goes', async () => {
+    svc.read = async () => whole({ id: 'a0', result: 'problem', text: 'other', progress: 'not_accepted' }, { id: 'a1', result: 'problem', text: 'It is blank', progress: 'confirmed' })
+    await lost()
+    expect(line()).toContain(W.deliver.recorded)
+    expect(el.textContent).not.toContain(W.deliver.failed)
+    expect(form()).toBeNull()
+    expect([held.drafts.has('g1'), posts().length]).toEqual([false, 1])
+    // The panel's read has it: its record alone.
+    await open(gateOf({ state: 'done' }, [{ id: 'a1', result: 'problem', note: 'It is blank', at: '2026-11-21T10:00:00Z', files: [] }]))
+    expect(el.querySelectorAll('[data-answer]')).toHaveLength(1)
+  })
+
+  it('while the gate cannot be read either, neither is claimed and no other is offered; then it is told', async () => {
+    svc.read = () => Promise.reject(new Unreachable('down'))
+    await lost()
+    expect(line()).toContain(W.deliver.unknown)
+    expect(form()).toBeNull()
+    expect(button(W.deliver.undo)).toBeUndefined()
+    await pass(CHECK_MS)
+    expect(svc.reads).toBe(2)
+    expect(line()).toContain(W.deliver.unknown)
+    svc.read = async () => whole({ id: 'a1', result: 'problem', text: 'It is blank', progress: 'confirmed' })
+    await pass(CHECK_MS)
+    expect(line()).toContain(W.deliver.recorded)
+    await pass(CHECK_MS * 3)
+    expect([svc.reads, posts().length], 'no read runs on, and nothing was sent twice').toEqual([3, 1])
+  })
+
+  it('and none of it recorded: that is said, not that it was refused, and the form is back with all of it', async () => {
+    // The same answer, refused, was there before this one: it is not this one.
+    const before = { id: 'a0', result: 'problem' as const, note: 'It is blank', at: '2026-11-21T09:00:00Z', files: [], refused: 'intent_abandoned' as const }
+    svc.answer = () => Promise.reject(new Refused(500, { kind: 'broken', code: 'http.500', params: {}, message: 'fault' }))
+    svc.read = async () => whole({ id: 'a0', result: 'problem', text: 'It is blank', progress: 'not_accepted' })
+    await open(gateOf({}, [before]))
+    await click(W.gate.problem)
+    typeText('It is blank')
+    await choose(file('blank.png'))
+    await click(W.gate.submit)
+    await pass(HOLD_MS)
+    expect(form()!.textContent).toContain(W.deliver.lost)
+    expect(form()!.textContent).not.toContain(W.deliver.failed)
+    expect([picked(), note(), files()]).toEqual([W.gate.problem, 'It is blank', ['blank.png']])
+  })
+})
+
 describe('an answer recorded and not accepted', () => {
+  // Read back with it, or written and that read failed: the same record.
+  it.each([
+    ['read back', { answer: { id: 'a1', progress: 'not_accepted' }, task: {} }],
+    ['not read back', { written: { answer: { id: 'a1', progress: 'not_accepted' } }, not_read: { refused: {} } }],
+  ])('%s: listed once with its receipt, and the form is there again as it was sent', async (_, answer) => {
+    svc.answer = async () => answer
+    await open()
+    typeText('Mine')
+    await choose(file('mine.png'))
+    await click(W.gate.submit)
+    await pass(HOLD_MS)
+    expect(form(), 'until the read has it').toBeNull()
+    const read = gateOf({}, [{ id: 'a1', result: 'done', note: 'Mine', at: '2026-11-21T10:00:00Z', files: [], refused: 'intent_abandoned' }])
+    await open(read)
+    expect(el.querySelectorAll('[data-answer]')).toHaveLength(1)
+    expect([note(), files()]).toEqual(['Mine', ['mine.png']])
+    await away()
+    await open(read)
+    expect([el.querySelectorAll('[data-answer]').length, note()]).toEqual([1, 'Mine'])
+    expect(svc.reads, 'a receipt needs no other read').toBe(0)
+  })
+
+  it('an answer written without its record is one not known, and the gate is read', async () => {
+    svc.answer = async () => ({ written: {}, not_read: { refused: {} } })
+    svc.read = async () => whole({ id: 'a1', result: 'done', text: null, progress: 'confirmed' })
+    await open()
+    await click(W.gate.submit)
+    await pass(HOLD_MS)
+    expect(svc.reads).toBe(1)
+    expect(el.querySelector('[data-sent="recorded"]')).not.toBeNull()
+  })
+
   it('is listed with its receipt; while the gate still waits, what was written is there again', async () => {
     svc.answer = async () => ({ answer: { id: 'a1', progress: 'not_accepted' }, task: {} })
     await open()
@@ -272,6 +380,26 @@ describe('an answer recorded and not accepted', () => {
     await open(gateOf({}, [{ id: 'a1', result: 'done', note: 'Mine', at: '2026-11-21T10:00:00Z', files: [], refused: 'intent_abandoned' }]))
     expect(el.querySelector('[data-answer="not_accepted"]')!.textContent).toContain(W.gate.refused.intent_abandoned)
     expect(note()).toBe('Mine')
+  })
+})
+
+describe('the files of an answer', () => {
+  it.each([
+    ['read back', accepted()],
+    ['not read back', { written: accepted(), not_read: { refused: {} } }],
+  ])('%s: are let go once it is recorded, its panel closed before and not opened again', async (_, answer) => {
+    svc.answer = async () => answer
+    await open()
+    await choose(file('shot.png'))
+    await click(W.gate.submit)
+    await away()
+    expect(held.sent.g1!.files).toHaveLength(1)
+    await pass(HOLD_MS)
+    expect(held.sent.g1).toMatchObject({ files: [], delivery: { step: 'recorded', id: 'a1' } })
+    expect(held.drafts.has('g1')).toBe(false)
+    // What is left keeps a second one out until the read has it.
+    await open()
+    expect(form()).toBeNull()
   })
 })
 

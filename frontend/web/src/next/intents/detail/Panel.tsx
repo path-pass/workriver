@@ -21,14 +21,17 @@ import { unitOf } from './shapes'
 import { Detail } from './TaskDetail'
 
 const KINDS = ['work', 'inputs'] as const
-const GATE_KINDS = [...KINDS, 'deliveries'] as const
+// What became of a gate's answer is a delivery's, in words that also say how its agent and that
+// agent's machine are (page.md 14.3: a view names every kind of what it draws).
+const GATE_KINDS = [...KINDS, 'deliveries', 'agents', 'projects'] as const
 
 type IntentAddress = Extract<Address, { kind: 'intent' }>
 
 export function TaskPanel({ address, task, intentNo, lines, rows, failed, narrow }: { address: IntentAddress; task: string; intentNo: number; lines: Line[]; rows: TaskRow[] | undefined; failed?: { error: unknown; retry: () => void }; narrow: boolean }) {
   const { t: text, when } = useIntentText()
-  // What became of a gate's answer is a delivery's.
-  const kinds = rows?.find(r => r.id === task)?.kind === 'gate' ? GATE_KINDS : KINDS
+  // Not known while the intent's tasks are not read, or could not be: it may be a gate.
+  const kind = rows?.find(r => r.id === task)?.kind ?? 'gate'
+  const kinds = kind === 'gate' ? GATE_KINDS : KINDS
   const read = useLive(`task-panel:${task}`, kinds, () => calls.taskWhole(task))
   const agents = useAgents(address.project, address.intent).byId
   // Unpicked, the channel is back on the right, whatever was there; the flow stays, whatever view is kept.

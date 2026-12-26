@@ -13,7 +13,7 @@ const zhCN: OneForm<typeof en> = {
   back: '← {{name}} 频道',
   backProject: '← 项目频道',
   head: {
-    kinds: { implement: '实现', review: '评审', gate: '要你动手', research: '调研' },
+    kinds: { implement: '实现', review: '审查', gate: '要你动手', research: '调研' },
     states: { todo: '待做', doing: '进行中', delivered: '已交付', dropped: '已放弃', waiting: '在等你', answered: '已回答' },
   },
   unshown: '这条消息无法显示（{{id}}）',
@@ -31,7 +31,7 @@ const zhCN: OneForm<typeof en> = {
     noIntent: '{{name}} 不是这个项目里的 intent，会按原文发送',
     noTask: '{{name}} 不是这个项目里的任务，会按原文发送',
     closed: '已关闭',
-    notVisible: '它看不到：它只看得到自己评审的线程',
+    notVisible: '它看不到：它只看得到自己审查的线程',
     noText: '消息要有正文，带不带文件都一样。',
     tooMany: '一条消息最多 {{most}} 个文件。',
     longName: '{{name}}：文件名最长 {{most}} 字节。',
@@ -52,7 +52,7 @@ const zhCN: OneForm<typeof en> = {
   reason: {
     turn_ended: '未送达：那一轮已经结束',
     request_ended: '未送达：请求已经结束',
-    not_visible: '未送达：它只看得到自己评审的线程',
+    not_visible: '未送达：它只看得到自己审查的线程',
     cannot_read: '未送达：agent 所在的机器读不了这个请求',
     refused: '未生效：harness 拒绝了它',
     no_output: '未生效：这一轮结束时没有输出',

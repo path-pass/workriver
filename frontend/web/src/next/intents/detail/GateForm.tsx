@@ -12,7 +12,7 @@ import { RefusalLine } from '../../app/frames'
 import { local, type Local } from '../../attachments/bytes'
 import { Files } from '../../attachments/Files'
 import type { GateResult } from '../../api/wire'
-import { tooMuch } from '../../chat/compose'
+import { clean, tooMuch } from '../../chat/compose'
 import { SaidLine } from '../../chat/StateLine'
 import { TooMuch } from '../../chat/TooMuch'
 import { useIntentText } from '../text'
@@ -41,7 +41,7 @@ function AttachButton({ onAdd }: { onAdd: (a: Local[]) => void }) {
 const BLANK: GateDraft = { result: 'done', files: [] }
 
 /** A waiting gate's output: what came of it and a note, which a problem needs; files welcome. */
-export function GateForm({ gate }: { gate: Task }) {
+export function GateForm({ gate, answers }: { gate: Task; answers: Answer[] }) {
   const { t } = useIntentText()
   const { sent, submit: send } = useContext(AnswersContext)!
   const [draft, save, saved] = useGateDraft(gate.id)
@@ -67,10 +67,10 @@ export function GateForm({ gate }: { gate: Task }) {
     const now = current()
     const note = readNote()
     // Pictures alone do not say what failed.
-    if (now.result === 'problem' && showsNothing(note)) return setNoteMissing(true)
+    if (now.result === 'problem' && showsNothing(clean(note))) return setNoteMissing(true)
     const much = tooMuch(note, now.files.map(f => f.file))
     if (much) return setOver(much)
-    send(gate.id, now)
+    send(gate.id, now, answers.flatMap(a => a.id ?? []))
   }
 
   return (
@@ -82,8 +82,8 @@ export function GateForm({ gate }: { gate: Task }) {
       onDragOver={e => e.preventDefault()}
       onDrop={dropped}
     >
-      {/* An answer sent from here that the service did not take: said, and the form is back. */}
-      {failed?.step === 'failed' && <div><DeliveryLine id={gate.id} /><RefusalLine error={failed.error} /></div>}
+      {/* An answer sent from here that is not recorded: said, and the form is back. */}
+      {failed?.step === 'failed' && <div><DeliveryLine id={gate.id} />{failed.error !== undefined && <RefusalLine error={failed.error} />}</div>}
       <ToggleGroup
         type="single" variant="outline" size="sm" value={result} aria-label={t('gate.result')}
         onValueChange={v => {
@@ -148,7 +148,7 @@ export function GateOutput({ unit, gate }: { unit: Unit; gate: Task }) {
   const mine = sent[gate.id]
   const step = mine?.delivery.step
   const list = gate.output.answers ?? []
-  const read = mine?.delivery.step === 'recorded' && list.some(a => a.id !== undefined && a.id === (mine.delivery as { id?: string }).id)
+  const read = mine?.delivery.step === 'recorded' && list.some(a => a.id !== undefined && a.id === (mine.delivery as { id: string }).id)
   const waits = gate.state === 'waiting'
   const held = mine !== undefined && step !== 'failed' && !read && (waits || step === 'pending')
   const over = (gate.state === 'done' || gate.state === 'dropped') && step !== 'pending' && step !== 'sending'
@@ -157,7 +157,7 @@ export function GateOutput({ unit, gate }: { unit: Unit; gate: Task }) {
   return (
     <>
       {given.length > 0 && <ol className="mb-2 flex flex-col gap-3" data-answers="">{given.map(a => <Given key={a.id ?? 'here'} unit={unit} gate={gate} a={a} />)}</ol>}
-      {waits ? !held && <GateForm gate={gate} /> : gate.state === 'todo' && <div className="text-xs text-ink-2">{t('io.notWaiting')}</div>}
+      {waits ? !held && <GateForm gate={gate} answers={list} /> : gate.state === 'todo' && <div className="text-xs text-ink-2">{t('io.notWaiting')}</div>}
     </>
   )
 }

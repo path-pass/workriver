@@ -63,14 +63,17 @@ const zh: OneForm<typeof en> = {
     },
   },
   attach: {
-    add: '添加图片',
+    add: '添加文件',
     hint: '也可以粘贴或拖进来',
     unopened: 'teamlead 目前只看得到文件的名字、类型和大小，还打不开：它需要知道的请写在备注里。',
   },
   deliver: {
     pending: '还没送出',
+    sending: '正在送出…',
+    unknown: '没有收到回应，正在核对是否已记下',
     recorded: '已记下',
     failed: '没记下：服务没有收下',
+    lost: '没有收到回应，任务里也没有它的记录：可以再提交一次',
     undo: '撤回',
     copy: '复制消息',
   },
