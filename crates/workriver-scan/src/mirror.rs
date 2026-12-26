@@ -164,6 +164,9 @@ const OWN: &[(&str, &str, &str)] = &[("core", "hooksPath", "/dev/null")];
 /// How the name of a directory of ours begins until it is whole. **Nothing is ever taken away
 /// here**, so one that was not finished stays, and says by its name what it is.
 const UNFINISHED: &str = ".unfinished-";
+/// How many of one name there may be: a crash or two stop nothing, and a cause that stays does not
+/// fill the disk.
+const UNFINISHED_MOST: u32 = 3;
 
 /// Makes the mirror `<root>/<id>.git` of `format`, empty. `root` is an absolute path of a
 /// directory that is there; nothing above the mirror is ever made. One that is there
@@ -540,11 +543,16 @@ pub fn same(a: &Path, b: &Path) -> bool {
 fn made(at: &Path, format: Format, settings: &[(&str, &str, &str)], cut: Option<&str>) -> Result<(), Reason> {
     use std::os::unix::fs::DirBuilderExt;
     let name = at.file_name().ok_or_else(|| other("not a directory's name"))?.to_string_lossy();
-    let free = (0..).map(|n| at.with_file_name(format!("{UNFINISHED}{name}.{n}"))).find_map(|dir| match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+    let free = (0..UNFINISHED_MOST).map(|n| at.with_file_name(format!("{UNFINISHED}{name}.{n}"))).find_map(|dir| match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => None,
         made => Some(made.map(|()| dir)),
     });
-    let dir = free.expect("the numbers do not end").map_err(io)?;
+    let Some(dir) = free else {
+        // A reason never shows a path; the log does.
+        tracing::warn!(place = %at.with_file_name("").display(), "unfinished directories are in the way: remove {UNFINISHED}{name}.*");
+        return Err(other(&format!("{UNFINISHED_MOST} unfinished directories are in the way: remove {UNFINISHED}{name}.* (the log says where)")));
+    };
+    let dir = dir.map_err(io)?;
     init(&dir, format, settings)?;
     if let Some(cut) = cut { std::fs::write(dir.join("shallow"), cut).map_err(io)? }
     std::fs::rename(&dir, at).map_err(io)

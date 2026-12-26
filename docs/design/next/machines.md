@@ -725,11 +725,13 @@ git --git-dir=<data>/pushes/<repository id>.git push --porcelain --no-verify \
 - **workriver takes nothing away**, not here and not among the mirrors. A directory is made under a
   name nothing has, `.unfinished-<its name>.<a number>`, and renamed when it is whole. **A crash, or
   a making that fails, leaves it there**, beside where it was to be: in the mirrors' directory (one
-  at a time is made) or in `<data>/pushes/` (two at a time). That is three at most at one moment for
-  a data service and a machine service, **not a sum over time**: a cause that stays leaves one more
-  at each try. One can be only partly made; it has some kilobytes, or some megabytes for a shallow
-  clone with very many cuts. Nothing reads them and nothing clears them: a person may, while
-  workriver is stopped.
+  at a time is made) or in `<data>/pushes/` (two at a time). **At most three of one name are left**:
+  one crash stops nothing, and with three there a try makes no fourth and fails, with a reason that
+  names them, the pauses of any failure, and their directory in the service's log (a reason never shows a
+  path). **What a person does then**: put right why they could not be finished (a full disk, a git
+  that is too old), and remove the `.unfinished-` directories there; the next try goes on by itself.
+  One can be only partly made; it has some kilobytes, or some megabytes for a shallow clone with very
+  many cuts. workriver itself removes none.
 - **Each git of a look has 30 s. A push has five minutes, and an hour while the mirror holds
   nothing of the repository** **[two-way]**: a line's new commits took 0.1 to 0.3 s and a first copy
   of 22 MB 2.4 s, so an hour is some 30 GB; a push that is ended begins again from nothing.

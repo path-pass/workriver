@@ -1432,3 +1432,28 @@ fn a_directory_that_cannot_be_made_is_left_as_it_is() {
     assert!(before.iter().all(|had| after.contains(had)));
     assert!(root.join(format!("{UNFINISHED}x.0/config")).exists());
 }
+
+/// A cause that stays does not fill the disk: a few are left, and then the reason says what to do.
+#[test]
+fn a_making_that_goes_on_failing_leaves_a_few_and_says_what_is_in_the_way() {
+    let rig = Rig::new();
+    let root = rig.path("root");
+    let at = root.join("x.git");
+    write(&at.join("kept"), "kept");
+    let make = || made(&at, Format::Sha1, OWN, None);
+    let left = |n: u32| root.join(format!("{UNFINISHED}x.git.{n}"));
+    for n in 0..UNFINISHED_MOST {
+        assert!(make().is_err() && left(n).exists(), "{n}");
+    }
+    // The cause is gone, and what it left is still there.
+    std::fs::remove_dir_all(&at).unwrap();
+    let before = contents(&root);
+    let Err(Reason::Other { detail }) = make().map_err(Reason::received) else { panic!() };
+    assert!(detail.contains(&format!("{UNFINISHED}x.git.")) && detail.contains("remove"), "{detail}");
+    assert!(contents(&root) == before);
+    // Of another name none is in the way, nor one of those once it was taken away by hand.
+    made(&root.join("y.git"), Format::Sha1, OWN, None).unwrap();
+    std::fs::remove_dir_all(left(1)).unwrap();
+    make().unwrap();
+    assert!(at.join("config").exists() && !left(1).exists());
+}
