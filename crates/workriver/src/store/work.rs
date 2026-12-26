@@ -46,7 +46,7 @@ const TEAM: Table = Table {
 };
 const LINE: Table = Table {
     name: "line",
-    columns: &["id", "created_at", "updated_at", "intent_id", "no", "title", "repository_id", "branch", "base", "worktree", "state", "handoff_message_id", "ended_at"],
+    columns: &["id", "created_at", "updated_at", "intent_id", "no", "title", "repository_id", "branch", "base", "worktree", "state", "handoff_message_id", "ended_at", "left_behind"],
     key: &["id"],
 };
 const TASK: Table = Table {
@@ -112,7 +112,8 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE TABLE line(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             intent_id TEXT NOT NULL, no INTEGER NOT NULL, title TEXT NOT NULL, repository_id TEXT,
-            branch TEXT, base TEXT, worktree TEXT, state TEXT NOT NULL, handoff_message_id TEXT, ended_at TEXT);
+            branch TEXT, base TEXT, worktree TEXT, state TEXT NOT NULL, handoff_message_id TEXT, ended_at TEXT,
+            left_behind INTEGER NOT NULL DEFAULT 0);
          CREATE INDEX line_intent ON line(intent_id, no, id);
          CREATE INDEX line_ended ON line(ended_at);
          CREATE INDEX line_repository ON line(repository_id, state);
@@ -494,7 +495,7 @@ const LINES: &str = "SELECT id, intent_id, no, title, repository_id, branch, bas
 /// open, so one index serves both.
 const COPIED_LINES: &str = "SELECT l.id, l.intent_id, l.no, l.title, l.repository_id, l.branch, l.base, l.worktree, l.state, l.handoff_message_id, l.ended_at
      FROM line l JOIN intent i ON i.id = l.intent_id
-     WHERE i.machine_id = ?1 AND (l.ended_at IS NULL OR l.ended_at > ?2)
+     WHERE i.machine_id = ?1 AND (l.ended_at IS NULL OR l.ended_at > ?2) AND NOT l.left_behind
        AND l.repository_id IS NOT NULL AND l.branch IS NOT NULL
      ORDER BY l.repository_id, l.id";
 
@@ -741,7 +742,8 @@ impl Port for Sqlite {
             .conn()
             .execute(
                 &format!("UPDATE line SET updated_at = {NOW}, title = ?2, branch = ?3, base = ?4, worktree = ?5, state = ?6, handoff_message_id = ?7,
-                    ended_at = CASE WHEN ?6 = 'open' THEN NULL ELSE coalesce(ended_at, {NOW}) END WHERE id = ?1"),
+                    ended_at = CASE WHEN ?6 = 'open' THEN NULL ELSE coalesce(ended_at, {NOW}) END,
+                    left_behind = CASE WHEN ?6 = 'open' THEN 0 ELSE left_behind END WHERE id = ?1"),
                 params![l.id.as_str(), l.title, l.branch, l.base, l.worktree, text(LINE_STATES, l.state), l.handoff.as_ref().map(|m| m.as_str())],
             )
             .map_err(fault)?;
@@ -762,6 +764,11 @@ impl Port for Sqlite {
 
     fn open_line_in(&self, _: Own, view: &View<'_>, repository: &RepositoryId) -> Result<bool, Fault> {
         Ok(view.conn().query_row("SELECT 1 FROM line WHERE repository_id = ?1 AND state = 'open' LIMIT 1", [repository.as_str()], |_| Ok(())).optional().map_err(fault)?.is_some())
+    }
+
+    fn leave_lines(&self, _: Own, unit: &mut Unit<'_>, repository: &RepositoryId) -> Result<(), Fault> {
+        unit.conn().execute("UPDATE line SET left_behind = 1 WHERE repository_id = ?1 AND state != 'open'", [repository.as_str()]).map_err(fault)?;
+        Ok(())
     }
 
     fn copied_lines(&self, _: Own, view: &View<'_>, machine: &MachineId, since: SystemTime) -> Result<Vec<Copied>, Fault> {

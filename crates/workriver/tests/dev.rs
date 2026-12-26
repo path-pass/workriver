@@ -878,8 +878,8 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     ("message", "draft"),
     // When a line was closed or dropped (data.md 6.1).
     ("line", "ended_at"),
-    // When a repository's source was last changed (data.md 6.1).
-    ("repository", "moved_at"),
+    // Whether its repository's source was changed after its end (data.md 6.1).
+    ("line", "left_behind"),
     // A waiting gate's card, kept on its task (data.md 6, `card_message_id`).
     ("task", "card_message_id"),
     // A merge request's project, its intent's, read without the intent (data.md 6).

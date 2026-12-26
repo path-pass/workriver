@@ -224,17 +224,17 @@ fn w3_a_source_is_edited_and_a_repository_removed_only_with_no_open_line_in_it()
     let w = world();
     let app = projects::add_repository(w.n.b, &w.user, &w.project, "app", &remote("https://example.org/old.git")).unwrap();
     let open = |_: &<workriver::store::Sqlite as workriver_unit::Backend>::View<'_>, r: &RepositoryId| Ok::<_, Fault>(r == &app);
-    invalid(projects::edit_repository(w.n.b, &w.user, &app, &remote("https://example.org/new.git"), open), "open");
+    invalid(projects::edit_repository(w.n.b, &w.user, &app, &remote("https://example.org/new.git"), open, |_, _| Ok(())), "open");
     invalid(projects::remove_repository(w.n.b, &w.user, &app, open), "open");
     for p in w.others() {
-        not_allowed(projects::edit_repository(w.n.b, &p, &app, &remote("https://example.org/new.git"), no_line));
+        not_allowed(projects::edit_repository(w.n.b, &p, &app, &remote("https://example.org/new.git"), no_line, |_, _| Ok(())));
         not_allowed(projects::remove_repository(w.n.b, &p, &app, no_line));
     }
-    projects::edit_repository(w.n.b, &w.user, &app, &remote("https://example.org/new.git"), no_line).unwrap();
+    projects::edit_repository(w.n.b, &w.user, &app, &remote("https://example.org/new.git"), no_line, |_, _| Ok(())).unwrap();
     let r = &rd::repositories(&w.n, &w.user, &w.project).unwrap()[0];
     assert_eq!((r.name.as_str(), &r.source), ("app", &remote("https://example.org/new.git")));
     projects::remove_repository(w.n.b, &w.user, &app, no_line).unwrap();
-    invalid(projects::edit_repository(w.n.b, &w.user, &app, &remote("https://example.org/newer.git"), no_line), "removed");
+    invalid(projects::edit_repository(w.n.b, &w.user, &app, &remote("https://example.org/newer.git"), no_line, |_, _| Ok(())), "removed");
     invalid(projects::remove_repository(w.n.b, &w.user, &app, no_line), "removed");
 }
 
@@ -256,7 +256,7 @@ fn a_repository_s_places_follow_from_its_project_and_name() {
     let data = Path::new("/data");
     let project = ProjectId::new();
     let pdir = data.join("repos").join(project.as_str());
-    let r = |source: Source| Repository { id: RepositoryId::new(), project: project.clone(), name: "app".into(), source, state: RepositoryState::Active, moved_at: None };
+    let r = |source: Source| Repository { id: RepositoryId::new(), project: project.clone(), name: "app".into(), source, state: RepositoryState::Active };
     let remote = r(remote("https://example.org/u.git"));
     assert_eq!(projects::places(data, &remote, &mid(A)), Some(Places { base: pdir.join("app"), worktrees: pdir.join("app.worktrees") }));
     let local = r(Source::Local { path: "/src/app".into(), machine: mid(B) });

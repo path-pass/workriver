@@ -375,8 +375,10 @@ pub trait Port: Backend {
     /// Whether a line in `repository` is open, of any machine whose rows are here.
     /// Needs: read in a unit, no line of this machine opens before it commits.
     fn open_line_in(&self, own: Own, view: &Self::View<'_>, repository: &RepositoryId) -> Result<bool, Fault>;
+    /// The ended lines in `repository` are left behind, until they are opened again.
+    fn leave_lines(&self, own: Own, unit: &mut Self::Unit<'_>, repository: &RepositoryId) -> Result<(), Fault>;
     /// The lines of `machine`'s intents that name a repository and a branch, and are open or
-    /// ended after `since`; by repository, then id.
+    /// ended after `since` and were not left behind; by repository, then id.
     fn copied_lines(&self, own: Own, view: &Self::View<'_>, machine: &MachineId, since: SystemTime) -> Result<Vec<Copied>, Fault>;
     fn insert_task(&self, own: Own, unit: &mut Self::Unit<'_>, task: &Task) -> Result<(), Fault>;
     /// Writes every field of a task that is here but its intent, number, kind, blindness and

@@ -178,8 +178,16 @@ impl Rig {
         self.w.n.b.write(|u| Ok::<_, Fault>(assert_eq!(u.conn().execute(sql, crate::store::rusqlite::params_from_iter(args)).unwrap(), 1))).unwrap();
     }
 
-    fn ended(&self, line: &LineId, ago: Duration) {
-        self.sql("UPDATE line SET ended_at = ?2 WHERE id = ?1", &[line.as_str(), &humantime::format_rfc3339_millis(SystemTime::now() - ago).to_string()]);
+    fn ended(&self, line: &LineId, ago: Duration) { self.ends_at(line, SystemTime::now() - ago) }
+
+    fn ends_at(&self, line: &LineId, at: SystemTime) {
+        self.sql("UPDATE line SET ended_at = ?2 WHERE id = ?1", &[line.as_str(), &humantime::format_rfc3339_millis(at).to_string()]);
+    }
+
+    fn moves_to(&self, repository: &RepositoryId, path: &str) {
+        let (b, w) = (self.w.n.b, &self.w);
+        projects::edit_repository(b, &w.user, repository, &projects::Source::Local { path: path.into(), machine: w.n.me.clone() }, |v, id| crate::work::open_line_in(b, v, id),
+            |unit, id| crate::work::leave_lines(b, unit, id)).unwrap();
     }
 
     fn orders(&self, id: &str) {
@@ -888,18 +896,26 @@ fn an_ended_line_is_not_looked_for_after_its_repository_was_removed_or_moved() {
     assert_eq!(lines(&list(&mut peer)), sorted(&[&removed, &moved]));
     let open = |v: &crate::store::View<'_>, id: &RepositoryId| crate::work::open_line_in(w.n.b, v, id);
     // The same source again is no change of it.
-    projects::edit_repository(w.n.b, &w.user, &w.local_here, &projects::Source::Local { path: "/srv/tools".into(), machine: w.n.me.clone() }, open).unwrap();
+    r.moves_to(&w.local_here, "/srv/tools");
     assert_eq!(r.lists(&mirrors, later()).map(|wait| wait > HOUR), Some(true));
     projects::remove_repository(w.n.b, &w.user, &w.remote, open).unwrap();
-    projects::edit_repository(w.n.b, &w.user, &w.local_here, &projects::Source::Local { path: "/srv/other".into(), machine: w.n.me.clone() }, open).unwrap();
+    // The clock was set back since the line ended.
+    r.ends_at(&moved, SystemTime::now() + HOUR);
+    r.moves_to(&w.local_here, "/srv/other");
     r.lists(&mirrors, later());
     assert!(list(&mut peer).repositories.is_empty());
-    // A line opened since is of the new place, also once it ends.
+    // A line opened since is of the new place, also once it ends, whatever the clock says.
     let new = line(&w.local_here, "feat/b");
     r.close(&t, &new);
+    r.ended(&new, HOUR);
     r.lists(&mirrors, later());
     let again = list(&mut peer);
     assert_eq!((lines(&again), again.repositories[0].path.as_deref()), (sorted(&[&new]), Some("/srv/other")));
+    // So is an old one that is opened again.
+    w.work().reopen_line(&t.tl, &moved).unwrap();
+    r.close(&t, &moved);
+    r.lists(&mirrors, later());
+    assert_eq!(lines(&list(&mut peer)), sorted(&[&new, &moved]));
 }
 
 #[test]

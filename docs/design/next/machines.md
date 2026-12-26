@@ -576,7 +576,7 @@ commit that changes it and when a mirror is made, **to a machine whose M1 says t
 (`lines`)**; another stays connected without one. It is read from the rows each time; the
 machine holds it in memory. A repository whose mirror is there and cannot be read is left out,
 and tried again after five minutes. A repository that was removed is not in the list, nor a line
-that ended before its repository's source was changed (`moved_at`, data.md 6.1); what was copied
+that ended before its repository's source was changed (`left_behind`, data.md 6.1); what was copied
 of them stays readable.
 
 **A list is sent whole and has at most 8 MiB**, some 20,000 lines, far past a year's use: it
