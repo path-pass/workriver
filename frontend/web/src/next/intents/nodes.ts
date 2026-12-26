@@ -29,6 +29,7 @@ export function factsOf(t: TaskRow, a: Around): NodeFacts {
     title: t.title,
     kind: t.kind,
     subkind: t.subkind,
+    choice: t.choice,
     untested: t.untested === true,
     look: look(t.state),
     branch: t.line ? a.branchOf(t.line) : null,

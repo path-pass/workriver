@@ -5,6 +5,8 @@ import type { Local } from '../../attachments/bytes'
 
 export type GateDraft = {
   result: GateResult
+  /** The option picked, whether or not it is what is answered with. */
+  picked?: string
   note?: string
   files: Local[]
 }

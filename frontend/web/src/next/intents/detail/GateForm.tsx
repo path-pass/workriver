@@ -5,7 +5,9 @@ import { useContext, useEffect, useRef, useState, type ClipboardEvent, type Drag
 import { Button } from '@/ui/primitives/button'
 import { DraftTextarea } from '@/ui/DraftField'
 import { ToggleGroup, ToggleGroupItem } from '@/ui/primitives/toggle-group'
-import { showsNothing } from '@/content/choice/surface'
+import { Chose, ChoiceSurface } from '@/content/choice/Choice'
+import { needsNote, noteWords, showsNothing } from '@/content/choice/surface'
+import { useT } from '@/i18n'
 import { CopyButton } from '@/ui/CopyButton'
 import { Icon } from '@/ui/Icon'
 import { RefusalLine } from '../../app/frames'
@@ -51,15 +53,20 @@ export function AttachButton({ onAdd, disabled }: { onAdd: (a: Local[]) => void;
   )
 }
 
-const BLANK: GateDraft = { result: 'done', files: [] }
-
-/** A waiting gate's output: what came of it and a note, which a problem needs; files welcome. */
+/**
+ * A waiting gate's output: what came of it and a note, which a problem needs; files welcome. A
+ * gate with options (a choice) is answered by picking one, or found a problem with. `late`: why
+ * none can be sent.
+ */
 export function GateForm({ gate, answers, late }: { gate: Task; answers: Answer[]; late?: Late }) {
   const { t } = useIntentText()
+  const shared = useT().t
+  const choice = gate.input.choice
+  const blank: GateDraft = { result: choice ? 'answered' : 'done', files: [] }
   const { sent, submit: send, close } = useContext(AnswersContext)!
   const [draft, save, saved] = useGateDraft(gate.id)
-  const current = () => saved() ?? BLANK
-  const { result, files } = draft ?? BLANK
+  const current = () => saved() ?? blank
+  const { result, picked, files } = draft ?? blank
   const readNote = () => current().note ?? ''
   const [noteMissing, setNoteMissing] = useState(false)
   const [over, setOver] = useState<ReturnType<typeof tooMuch>>(null)
@@ -74,10 +81,38 @@ export function GateForm({ gate, answers, late }: { gate: Task; answers: Answer[
     const note = readNote()
     // Pictures alone do not say what failed.
     if (now.result === 'problem' && showsNothing(clean(note))) return setNoteMissing(true)
+    if (choice && now.result === 'answered') {
+      if (!now.picked) return
+      if (needsNote(choice, now.picked) && showsNothing(clean(note))) return setNoteMissing(true)
+    }
     const much = tooMuch(note, now.files.map(f => f.file))
     if (much) return setOver(much)
     send(gate.id, now, answers.flatMap(a => a.id ?? []))
   }
+
+  const asked = result === 'answered' ? choice : undefined
+  // What the note is for: why, for an option that asks it; what to do instead, for Other.
+  const words = asked && noteWords(asked, picked)
+  const prompt = words ? shared(words.prompt) : t('gate.note')
+  const noteBlock = (
+    <>
+      <DraftText read={readNote} save={note => { if (late) return; update({ note }, false); if (noteMissing) setNoteMissing(false) }}>
+        {(text, onText) => <DraftTextarea
+          className="field" rows={2} readOnly={late !== undefined} value={text} placeholder={prompt} aria-label={prompt}
+          aria-required={result === 'problem' || words !== undefined || undefined} aria-invalid={noteMissing || undefined}
+          onChange={e => onText(e.target.value)} onPaste={onPaste}
+        />}
+      </DraftText>
+      {noteMissing && <p className="text-xs text-del" role="alert">{words ? shared(words.missing) : t('gate.needNote')}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        <AttachButton onAdd={add} disabled={late !== undefined} />
+        <span className="text-xs text-ink-2">{t('attach.hint')}</span>
+      </div>
+      <Files list={files} onRemove={a => setFiles(current().files.filter(x => x.id !== a.id))} fixed={late !== undefined} />
+      {files.length > 0 && <p className="text-xs text-ink-2">{t('attach.unopened')}</p>}
+      {over && <TooMuch over={over} />}
+    </>
+  )
 
   return (
     <form
@@ -99,26 +134,12 @@ export function GateForm({ gate, answers, late }: { gate: Task; answers: Answer[
         }}
       >
         {/* The picked one must read as picked in both themes: its own colour, not a grey tint. */}
-        <ToggleGroupItem value="done" className="h-7 px-3 text-xs data-[state=on]:border-add data-[state=on]:bg-add-row data-[state=on]:font-semibold data-[state=on]:text-add">{t('gate.done')}</ToggleGroupItem>
+        <ToggleGroupItem value={choice ? 'answered' : 'done'} className="h-7 px-3 text-xs data-[state=on]:border-add data-[state=on]:bg-add-row data-[state=on]:font-semibold data-[state=on]:text-add">{t(choice ? 'gate.answered' : 'gate.done')}</ToggleGroupItem>
         <ToggleGroupItem value="problem" className="h-7 px-3 text-xs data-[state=on]:border-del data-[state=on]:bg-del-row data-[state=on]:font-semibold data-[state=on]:text-del">{t('gate.problem')}</ToggleGroupItem>
       </ToggleGroup>
-      <DraftText read={readNote} save={note => { if (late) return; update({ note }, false); if (noteMissing) setNoteMissing(false) }}>
-        {(text, onText) => <DraftTextarea
-          className="field" rows={2} readOnly={late !== undefined} value={text} placeholder={t('gate.note')} aria-label={t('gate.note')}
-          aria-required={result === 'problem' || undefined} aria-invalid={noteMissing || undefined}
-          onChange={e => onText(e.target.value)} onPaste={onPaste}
-        />}
-      </DraftText>
-      {noteMissing && <p className="text-xs text-del" role="alert">{t('gate.needNote')}</p>}
-      <div className="flex flex-wrap items-center gap-2">
-        <AttachButton onAdd={add} disabled={late !== undefined} />
-        <span className="text-xs text-ink-2">{t('attach.hint')}</span>
-      </div>
-      <Files list={files} onRemove={a => setFiles(current().files.filter(x => x.id !== a.id))} fixed={late !== undefined} />
-      {files.length > 0 && <p className="text-xs text-ink-2">{t('attach.unopened')}</p>}
-      {over && <TooMuch over={over} />}
+      {asked ? <ChoiceSurface choice={asked} picked={picked} disabled={late !== undefined} onPick={v => { update({ picked: v }); setNoteMissing(false) }}>{noteBlock}</ChoiceSurface> : noteBlock}
       <Room instead={late && <><Why late={late} /><Left text={readNote()} discard={() => close(gate.id)} /></>}>
-        <Button type="submit" size="sm" className="rounded-sm" disabled={late !== undefined}>{t('gate.submit')}</Button>
+        <Button type="submit" size="sm" className="rounded-sm" disabled={late !== undefined || (asked && !picked)}>{asked ? shared('choice.answer') : t('gate.submit')}</Button>
       </Room>
     </form>
   )
@@ -130,9 +151,10 @@ function Given({ unit, gate, a }: { unit: Unit; gate: Task; a: Answer }) {
   return (
     <li className="flex flex-col gap-1" data-answer={a.refused ? 'not_accepted' : a.id === undefined ? 'here' : 'confirmed'}>
       <div className="text-xs text-ink-2">
-        <span className={a.refused ? 'text-ink' : a.result === 'done' ? 'font-semibold text-add' : 'font-semibold text-del'}>{t(`gate.${a.result}`)}</span> · {when(Date.parse(a.at))}
+        <span className={a.refused ? 'text-ink' : a.result === 'problem' ? 'font-semibold text-del' : 'font-semibold text-add'}>{t(`gate.${a.result}`)}</span> · {when(Date.parse(a.at))}
         {a.refused && <> · {t(`gate.refused.${a.refused}`)}</>}
       </div>
+      {a.picked !== undefined && <Chose choice={gate.input.choice} value={a.picked} />}
       {a.note && <div><Prose text={a.note} /></div>}
       <Files list={a.files} />
       {a.id === undefined ? <DeliveryLine id={gate.id} message />
@@ -166,7 +188,7 @@ export function GateOutput({ unit, gate }: { unit: Unit; gate: Task }) {
   // One not sent yet when the intent ended is not sent: it is there again as it was written.
   const back = unit.abandoned === true && waits && step === 'pending'
   useEffect(() => { if (back) undo(gate.id) }, [back, undo, gate.id])
-  const given: Answer[] = held ? [...list, { result: mine.result, note: mine.note, files: mine.files, at: mine.at }] : list
+  const given: Answer[] = held ? [...list, { result: mine.result, picked: mine.picked, note: mine.note, files: mine.files, at: mine.at }] : list
   return (
     <>
       {given.length > 0 && <ol className="mb-2 flex flex-col gap-3" data-answers="">{given.map(a => <Given key={a.id ?? 'here'} unit={unit} gate={gate} a={a} />)}</ol>}

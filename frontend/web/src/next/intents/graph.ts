@@ -78,6 +78,7 @@ export type NodeFacts = {
   title: string
   kind: TaskRow['kind']
   subkind?: string
+  choice?: boolean
   /** Delivered work with no check run. */
   untested: boolean
   look: Look

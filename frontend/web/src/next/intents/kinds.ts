@@ -5,10 +5,11 @@ import type { Look } from './graph'
 import type { useIntentText } from './text'
 
 type T = ReturnType<typeof useIntentText>['t']
-export type Kinded = Pick<TaskRow, 'kind' | 'subkind'>
+export type Kinded = Pick<TaskRow, 'kind' | 'subkind' | 'choice'>
 
 /** A kind's words. A name of its own that the page does not know is drawn as its kind's. */
 export function kindName(t: T, n: Kinded): string {
+  if (n.choice) return t('gate.choice')
   switch (n.subkind) {
     case 'code-review':
     case 'security-review':

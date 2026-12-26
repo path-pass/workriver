@@ -1,5 +1,6 @@
 // The work of an intent as a task's panel draws it, whatever the service's rows call things: shapes.ts makes it.
 import type { Attachment, External, GateResult, ReceiptCode, Said, Suggestion } from '../../api/wire'
+import type { Choice } from '@/content/choice/surface'
 import type { Kinded } from '../kinds'
 
 /**
@@ -82,6 +83,8 @@ export interface Answer {
   /** Its record's; none of one given in this page that is not read yet. */
   id?: string;
   result: GateResult;
+  /** The option picked, of an answer to a question. */
+  picked?: string;
   note?: string;
   at: string;
   files: Attachment[];
@@ -142,6 +145,8 @@ export interface Task {
     sha?: string;
     /** A gate: a task before it was dropped. */
     predecessorDropped?: boolean;
+    /** A gate that offers options: a question. */
+    choice?: Choice;
     /** A gate that asks or has asked: the designs and research it asks about, as they were delivered when it began to wait. */
     asks?: { task: string; title: string; note?: string; whole?: string }[];
   };

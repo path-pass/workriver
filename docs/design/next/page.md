@@ -586,8 +586,12 @@ the present page's panel: the same order, words and marks, on what the new recor
   chat.md 3.2); "Add files", and files pasted into the note or dropped on the form, of any kind,
   each with a ✕, with the limits of a post (14.2); "Submit". With files there, a line says that the
   teamlead sees a file's name, type and size and cannot open it yet.
+  - **A gate with options is a question** (the user, 2026-12-26: «关卡给几个选项让你点 需要»), the present page's form: "Answer", picked
+    at first, and "Problem"; under "Answer" the options as radio buttons, none picked, the teamlead's words as text, then
+    workriver's "Other"; "say why" or "say what to do instead" beside those that need a note; "Answer" off until one is
+    picked. Its kind reads "Question". Answered: "Chose:" and the option's words. A pick answers; it is not a go.
   - **What is written is kept by task** while the page is open: closing the panel or picking
-    another task loses neither the note nor the files, until the service has accepted the answer
+    another task loses neither the option, the note nor the files, until the service has accepted the answer
     or the gate no longer waits.
   - **It can be undone for three seconds.** After "Submit" the answer stands in the form's place
     under "Not sent yet → Recorded" with "Undo" and "Copy message", and the page sends it when they
@@ -1583,7 +1587,7 @@ through is read when it is seen, as any message to the user (7.1); "mark read" i
 ### 8.2 A gate (W26)
 
 One line in its thread: its name, what it is, its title, where it stands ("waiting for you",
-"answered: done"), and the way to its panel, where what it asks, its answers and its form are
+"answered: done", or the words of the option picked), and the way to its panel, where what it asks, its answers and its form are
 (5.1a). The message that tells the teamlead of an answer is one line too; its note and files are
 drawn with the answer. **What only the user can do** is called by the gate's kind (5.1); where no
 kind is said (a notification), "manual step", 「要你动手」, 「手動ステップ」.
@@ -1861,7 +1865,7 @@ all the same and refused in place.
 | W22 | Post | The conversation's input box; never held by an earlier message (7.1) | — | **Section 9's words**, with its place while it waits |
 | W24 | Mark read | As the page reads (7.1), and "mark read" in needs you | — | — |
 | W25 | Take back | On the user's own message while it is `waiting` (decision 111); nothing else can be taken back | — | "take-back asked", then "taken back" or "came too late" |
-| W26 | Answer a gate | Its panel | problem: a note; "Undo" for three seconds | **Section 9's words** (a receipt) |
+| W26 | Answer a gate, or pick one of its options | Its panel | problem, Other, an option that asks for it: a note; "Undo" for three seconds | **Section 9's words** (a receipt) |
 | W36 | Decide a finding, or change its decision | The review's panel, in the unfolded finding | to revise: a note; "Undo" for three seconds | In place: "Not sent yet", "Sending", "Recorded"; a refusal over the form, the note kept |
 | W38 | Drop a task: "No longer needed…" | Its panel's foot, while it is not done | why; "Undo" for three seconds | In place: "Not sent yet", "Sending", "Recorded"; a refusal over the reason kept |
 | W39 | Add to what a task asks, or to a finding, with files | The task's panel's foot, while it is not done; the unfolded finding, whatever was decided of it | — | In place: drawn with the others once read; a refusal, the text and files kept |
@@ -2025,7 +2029,7 @@ not designs of this file.
 One `POST` per W-row of section 10, each taking the exact target the user saw: a stop the
 agent, start number and turn; a close the agent and start number; a sweep the list as shown,
 each entry whole ([inputs.md](inputs.md) 2.4); an approval answer the request and the
-option id or the form's answer; a gate answer done or problem, with its note; a post its place, at
+option id or the form's answer; a gate answer done, problem or the option's id, with its note; a post its place, at
 most one recipient, and the page's draft id **[one-way]**; a take-back the input's id.
 Each answers at once with the row written or the refusal with its code.
 
