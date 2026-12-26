@@ -49,6 +49,9 @@ pub struct Settings {
     pub machine_name: String,
     pub socket: PathBuf,
     pub page_port: u16,
+    /// Where the data service keeps the copies of the code, when not beside its database. The
+    /// user's own directory: never made, and never needed to start (machines.md 5.8).
+    pub mirrors: Option<PathBuf>,
 }
 
 /// A struct lets serde name missing and repeated fields. Check values
@@ -60,6 +63,13 @@ struct Fields {
     machine_name: Value,
     socket: Value,
     page_port: Value,
+    #[serde(default, deserialize_with = "given")]
+    mirrors: Option<Value>,
+}
+
+/// A field that may be left out, and is refused as `null`.
+fn given<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    serde::Deserialize::deserialize(d).map(Some)
 }
 
 pub fn read(data: &Path) -> anyhow::Result<Settings> {
@@ -83,7 +93,9 @@ fn parse(bytes: &[u8]) -> anyhow::Result<Settings> {
     crate::link::check_path(&socket).context("socket")?;
     let page_port = f.page_port.as_u64().and_then(|n| u16::try_from(n).ok())
         .context("page_port must be an integer from 0 to 65535")?;
-    Ok(Settings { machine_id, machine_name, socket, page_port })
+    let mirrors = f.mirrors.map(|v| v.as_str().map(PathBuf::from).filter(|p| p.is_absolute())
+        .context("mirrors must be an absolute path")).transpose()?;
+    Ok(Settings { machine_id, machine_name, socket, page_port, mirrors })
 }
 
 pub fn for_serve(data: &Path, socket_dir: &Path) -> anyhow::Result<Settings> {
@@ -107,9 +119,18 @@ mod tests {
         for wrong in [
             format!(r#"{{{valid},"page_port":1}}"#),
             format!(r#"{{{valid},"extra":true}}"#),
+            format!(r#"{{{valid},"mirrors":"copies"}}"#),
+            format!(r#"{{{valid},"mirrors":""}}"#),
+            format!(r#"{{{valid},"mirrors":null}}"#),
+            format!(r#"{{{valid},"mirrors":true}}"#),
+            format!(r#"{{{valid},"mirrors":"/a","mirrors":"/b"}}"#),
             format!(r#"["{id}","host","/tmp/api.sock",0]"#),
         ] {
             assert!(super::parse(wrong.as_bytes()).is_err(), "{wrong}");
         }
+        // Not looked for: a disk that is away stops neither service (machines.md 5.8).
+        let mirrors = |line: &str| super::parse(format!("{{{valid}{line}}}").as_bytes()).unwrap().mirrors;
+        assert_eq!(mirrors(""), None);
+        assert_eq!(mirrors(r#","mirrors":"/Volumes/away/copies""#), Some("/Volumes/away/copies".into()));
     }
 }

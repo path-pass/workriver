@@ -14,6 +14,7 @@ use crate::link::{client::Client, wire::{Outcome, Up}};
 use crate::node::DataDir;
 
 mod output;
+pub(crate) mod code;
 pub(crate) mod command;
 
 pub struct Machine {
@@ -21,6 +22,7 @@ pub struct Machine {
     pub(crate) load: Arc<crate::metrics::Load>,
     pub(crate) data: PathBuf,
     commands: Mutex<command::Commands>,
+    pub(crate) code: Arc<code::Code>,
     pub(crate) id: MachineId,
     pub(crate) socket: PathBuf,
     /// The data service said that this machine was removed.
@@ -71,7 +73,7 @@ impl Machine {
         sidecars.set_port(listener.local_addr()?.port());
         let sidecars = Box::leak(Box::new(sidecars));
         Ok(Arc::new(Self {
-            output: Default::default(), load: Arc::default(), data,
+            output: Default::default(), load: Arc::default(), code: Arc::new(code::Code::new(data.clone())), data,
             commands: Mutex::new(command::Commands::new(last)),
             id, socket, removed: watch::channel(false).0, link: watch::channel(None).0, queue, sidecars,
             #[cfg(feature = "stand-in")]
@@ -166,6 +168,7 @@ impl Machine {
                 (e, current.borrow_and_update().clone())
             });
             self.notice(&mut connections, &event);
+            if let Event::Frame { frame: workriver_sidecar::protocol::ToDaemon::TurnEnded { .. }, .. } = &event { self.code.turn_ended() }
             let up = match event {
                 Event::Frame { conn, frame } => Up::Frame { conn: conn.0, frame },
                 Event::Disconnected { conn } => Up::End { conn: conn.0 },
@@ -232,6 +235,7 @@ impl Machine {
         #[cfg(feature = "stand-in")]
         self.tap("connected");
         let (send, receive) = mpsc::channel(1);
+        self.code.linked(send.downgrade());
         self.queue.open_link(|| { self.link.send_replace(Some(send)); });
         receive
     }
@@ -269,6 +273,10 @@ impl Machine {
         std::thread::Builder::new().name("machine-orders".into()).spawn(move || {
             while let Some(order) = orders.blocking_recv() { machine.order(order); }
         })?;
+        for _ in 0..code::AT_ONCE {
+            let code = self.code.clone();
+            std::thread::Builder::new().name("machine-code".into()).spawn(move || code.run())?;
+        }
         let machine = self.clone();
         let handle = runtime.handle().clone();
         let output = self.clone().output(table.clone(), self.link.subscribe());

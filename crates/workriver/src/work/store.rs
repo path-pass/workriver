@@ -5,6 +5,8 @@
 //! An intent is the project's record. Everything else here is the team's work, written by
 //! the team's machine (data.md 2).
 
+use std::time::SystemTime;
+
 use workriver_unit::{Backend, Fault};
 
 use crate::ids::{AgentId, EvidenceId, FindingId, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
@@ -131,6 +133,15 @@ pub struct Line {
     pub state: LineState,
     /// Set by `line close` only.
     pub handoff: Option<MessageId>,
+}
+
+/// A line whose code is copied to the data service (machines.md 5.2): it names a repository and
+/// a branch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Copied {
+    pub line: Line,
+    /// When its close or drop was recorded; none while it is open.
+    pub ended_at: Option<SystemTime>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
@@ -366,6 +377,7 @@ pub trait Port: Backend {
     fn live_teams_of(&self, own: Own, view: &Self::View<'_>, machine: &MachineId) -> Result<Vec<IntentId>, Fault>;
 
     fn insert_line(&self, own: Own, unit: &mut Self::Unit<'_>, line: &Line) -> Result<(), Fault>;
+    /// Writes when it ended too, once: at its close or drop, and not again until it is open.
     /// Writes the fields of a line that change: its title, branch, base, worktree, state and
     /// handoff. Its intent, number and repository stay.
     fn update_line(&self, own: Own, unit: &mut Self::Unit<'_>, line: &Line) -> Result<(), Fault>;
@@ -384,6 +396,11 @@ pub trait Port: Backend {
     /// Whether a line in `repository` is open, of any machine whose rows are here.
     /// Needs: read in a unit, no line of this machine opens before it commits.
     fn open_line_in(&self, own: Own, view: &Self::View<'_>, repository: &RepositoryId) -> Result<bool, Fault>;
+    /// The ended lines in `repository` are left behind, until they are opened again.
+    fn leave_lines(&self, own: Own, unit: &mut Self::Unit<'_>, repository: &RepositoryId) -> Result<(), Fault>;
+    /// The lines of `machine`'s intents that name a repository and a branch, and are open or
+    /// ended after `since` and were not left behind; by repository, then id.
+    fn copied_lines(&self, own: Own, view: &Self::View<'_>, machine: &MachineId, since: SystemTime) -> Result<Vec<Copied>, Fault>;
     fn insert_task(&self, own: Own, unit: &mut Self::Unit<'_>, task: &Task) -> Result<(), Fault>;
     /// Writes every field of a task that is here but its intent, number, kind, blindness and
     /// thread.

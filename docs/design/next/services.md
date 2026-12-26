@@ -784,7 +784,7 @@ output of every agent of every machine.
   exist. The same check as for both services (sidecar.md 2.1) makes just the last
   directory at 0700 if missing and refuses a link there or a directory that is
   not private to this account. A lock left by an early start can stay.
-  `init` validates the four settings with the reader's rules. It syncs a
+  `init` validates the four settings it writes with the reader's rules. It syncs a
   temporary file at 0600 in that directory, publishes it as `workriver.json`
   only if the name is free, then syncs the directory. A second caller can
   briefly make a temporary file but never replaces the first caller's file.
@@ -818,6 +818,10 @@ output of every agent of every machine.
     "page_port": 32109
   }
   ```
+
+  A fifth line may be added by hand, `"mirrors"`: the absolute path of the directory the copies
+  of the code are in, when not `mirror/` in the data directory ([machines.md](machines.md) 5.8).
+  Both services accept it; the data service uses it, and neither looks whether it is there.
 
   The id is a lower-case UUID and the name a nonempty string. The socket is the
   absolute path of `api.sock` in the data service's directory, also when a test

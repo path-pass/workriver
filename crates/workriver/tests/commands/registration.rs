@@ -4,9 +4,9 @@ use tokio_tungstenite::tungstenite::{self, Message, client::IntoClientRequest};
 use std::time::{Duration, Instant};
 use node::{A, B, mid};
 
-type Peer = tungstenite::WebSocket<UnixStream>;
+pub(super) type Peer = tungstenite::WebSocket<UnixStream>;
 
-fn reply(peer: &mut Peer) -> Message {
+pub(super) fn reply(peer: &mut Peer) -> Message {
     loop {
         match peer.read().unwrap() {
             Message::Ping(_) => peer.flush().unwrap(),
