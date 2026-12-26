@@ -248,22 +248,27 @@ fn look_within(place: &Path, lines: &[Definition], limit: Duration) -> Result<Lo
 /// The commit `base` names, and its upstream's when it has one. **An upstream that cannot be read
 /// is a failure**, never taken for a base without one: the change would be another.
 fn base_ids(ask: &dyn Fn(&[&str], &[i32]) -> Result<Output, Reason>, absent: &dyn Fn(&str) -> Result<(), Reason>, refs: &HashMap<&str, (&str, &str)>, base: &str) -> Result<Vec<String>, Reason> {
-    let named = |args: &[&str], rev: &str| {
-        let out = ask(&[&["rev-parse", "--verify", "--quiet"], args, &["--end-of-options", rev]].concat(), &[1])?;
+    let named = |rev: String| {
+        let out = ask(&["rev-parse", "--verify", "--quiet", "--end-of-options", &rev], &[1])?;
         // An empty ref is given as a null id.
-        let name = Some(text(&out.stdout)).filter(|name| !name.bytes().all(|b| b == b'0'));
-        Ok((name, String::from_utf8_lossy(&out.stderr).contains("broken ref")))
+        let id = Some(text(&out.stdout)).filter(|id| !id.bytes().all(|b| b == b'0'));
+        Ok((id, String::from_utf8_lossy(&out.stderr).contains("broken ref")))
     };
-    let id = match named(&[], &format!("{base}^{{commit}}"))? {
+    let id = match named(format!("{base}^{{commit}}"))? {
         (Some(id), _) => id,
         (None, broken) => return Err(if broken { Reason::BrokenRef } else { Reason::NoBase }),
     };
-    let (upstream, _) = named(&[], &format!("{base}@{{upstream}}"))?;
+    let (upstream, _) = named(format!("{base}@{{upstream}}"))?;
     if upstream.is_none() {
         // Named by the branch and not to be had: gone, or there and not readable. Git's warning
         // does not say: it gives none for a file it may not open, and others for other things.
-        let (branch, _) = named(&["--symbolic-full-name"], base)?;
-        if let Some((_, name)) = refs.get(branch.unwrap_or_default().as_str()).filter(|(_, name)| !name.is_empty()) {
+        // **The branch is the one git takes the upstream of**: by its own name, whatever it
+        // points to and whatever else is called so. Any other spelling has none.
+        let branch = match base {
+            "HEAD" | "@" => text(&ask(&["symbolic-ref", "--quiet", "HEAD"], &[1])?.stdout),
+            _ => format!("refs/heads/{base}"),
+        };
+        if let Some((_, name)) = refs.get(branch.as_str()).filter(|(_, name)| !name.is_empty()) {
             absent(name)?;
         }
     }
@@ -363,10 +368,17 @@ fn value(mirror: &Path, line: &str) -> Result<Option<String>, Reason> {
     Ok(refs(mirror, &format!("{LINES}{line}"))?.into_iter().find(|(name, _)| name == line).map(|(_, id)| id))
 }
 
-/// The lines' refs under `pattern` and their values; none of the objects is read.
+/// The lines' refs under `pattern` and their values; none of the objects is read. **Only of a
+/// mirror as it was made**: its settings are checked at each read, beside git's list and not
+/// before it, for time; the list starts nothing they could name, and is not looked at till then.
 fn refs(mirror: &Path, pattern: &str) -> Result<Vec<(String, String)>, Reason> {
     there(mirror)?;
-    let out = run(git(mirror, &["for-each-ref", "--format=%(objectname) %(refname)", pattern]), b"", LOOK_LIMIT, &[])?;
+    let out = std::thread::scope(|s| {
+        let made = s.spawn(|| as_made(mirror, MIRROR));
+        let out = run(git(mirror, &["for-each-ref", "--format=%(objectname) %(refname)", pattern]), b"", LOOK_LIMIT, &[]);
+        made.join().unwrap_or_else(|_| Err(other("the check of the settings failed")))?;
+        out
+    })?;
     // Git leaves out one it cannot read, with a warning: the line would seem to have none.
     if !out.stderr.is_empty() {
         return Err(Reason::BrokenRef);
@@ -486,7 +498,10 @@ fn there(dir: &Path) -> Result<(), Reason> {
 /// The format of a repository of ours whose settings are `settings` and what `git init` writes,
 /// each once and nothing else; `NotOurs` for any other.
 fn as_made(dir: &Path, settings: &[(&str, &str, &str)]) -> Result<Format, Reason> {
-    let out = match run(git(dir, &["config", "--local", "--list", "--null"]), b"", LOOK_LIMIT, &[]) {
+    // The file itself: from one that contradicts itself git would make out no repository.
+    let mut list = git(dir, &["config", "--list", "--null", "--file"]);
+    list.arg(dir.join("config"));
+    let out = match run(list, b"", LOOK_LIMIT, &[]) {
         Err(Reason::BadConfig) => return Err(Reason::NotOurs),
         out => text(&out?.stdout),
     };
@@ -497,7 +512,12 @@ fn as_made(dir: &Path, settings: &[(&str, &str, &str)]) -> Result<Format, Reason
     must.extend(settings.iter().map(|(section, name, value)| (format!("{section}.{}", name.to_lowercase()), *value)));
     let kept = must.iter().all(|(name, value)| of(name) == [*value]);
     let known = have.iter().all(|(n, _)| INIT.contains(n) || must.iter().any(|(name, _)| name == n));
-    if !kept || !known {
+    // Each once: git takes the last of two. An extension counts from version 1 on.
+    let once = have.iter().all(|(n, _)| of(n).len() == 1);
+    let version = of("core.repositoryformatversion");
+    let extended = have.iter().any(|(n, _)| n.starts_with("extensions."));
+    let sound = (version == ["1"] || version == ["0"] && !extended) && matches!(of("extensions.refstorage")[..], [] | ["files"]);
+    if !(kept && known && once && sound) {
         return Err(Reason::NotOurs);
     }
     of("extensions.objectformat").first().map_or(Ok(Format::Sha1), |name| format_named(name.as_bytes()))

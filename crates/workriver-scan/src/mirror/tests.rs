@@ -299,6 +299,9 @@ fn a_directory_that_is_not_as_we_made_it_is_not_used() {
         ("an include", Box::new(|| set("[include]\n\tpath = other\n"))),
         ("pairs forgotten", Box::new(|| set("[gc]\n\treflogExpire = now\n"))),
         ("not bare", Box::new(|| set("[core]\n\tbare = false\n"))),
+        ("its format said twice", Box::new(|| set("[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectFormat = sha1\n\tobjectFormat = sha1\n"))),
+        ("a format its version does not have", Box::new(|| set("[extensions]\n\tobjectFormat = sha1\n"))),
+        ("refs kept in another way", Box::new(|| write(&at("config"), &(config.replace("repositoryformatversion = 0", "repositoryformatversion = 1") + "[extensions]\n\trefStorage = reftable\n")))),
         ("a setting gone", Box::new(|| write(&at("config"), &config.replace("shallowUpdate = true", "")))),
         ("its settings a link", Box::new(|| { std::fs::rename(at("config"), rig.path("cfg")).unwrap(); symlink(rig.path("cfg"), at("config")).unwrap() })),
     ];
@@ -313,6 +316,7 @@ fn a_directory_that_is_not_as_we_made_it_is_not_used() {
         assert_eq!(rig.push(L1, &of, None), Pushed::Failed(Reason::NotOurs), "{what}");
         assert_eq!(format_of(&rig.mirror), Err(Reason::NotOurs), "{what}");
         assert_eq!(make(rig.mirror.parent().unwrap(), REPO, Format::Sha1), Err(Reason::NotOurs), "{what}");
+        assert_eq!((pair(&rig.mirror, L1), pairs(&rig.mirror), cuts(&rig.mirror)), (Err(Reason::NotOurs), Err(Reason::NotOurs), Err(Reason::NotOurs)), "{what}");
         assert_eq!(files(), before, "{what}: nothing is written there");
         for name in [".git", "commondir", "config.worktree", "objects/info/alternates"] {
             let _ = std::fs::remove_dir_all(at(name)).or_else(|_| std::fs::remove_file(at(name)));
@@ -323,6 +327,30 @@ fn a_directory_that_is_not_as_we_made_it_is_not_used() {
     assert_eq!(sh(&else_where, &["for-each-ref"]), "");
     done(rig.push(L1, &of, None));
     assert_eq!(held(&rig.mirror, L1).pair, of);
+}
+
+/// The format said is the one git works in, as it was made and as a file may have been changed.
+#[test]
+fn a_mirrors_format_is_the_one_git_has_in_effect() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (id, format) in [("one", Format::Sha1), ("two", Format::Sha256)] {
+        make(tmp.path(), id, format).unwrap();
+        let mirror = tmp.path().join(format!("{id}.git"));
+        let file = std::fs::read_to_string(mirror.join("config")).unwrap();
+        let plain = file.replace("\tobjectformat = sha256\n", "").replace("\tobjectFormat = sha256\n", "").replace("formatversion = 0", "formatversion = 1");
+        let both = |a: &str, b: &str| format!("{plain}[extensions]\n\tobjectFormat = {a}\n\tobjectFormat = {b}\n");
+        for text in [file.clone(), format!("{plain}[extensions]\n\tobjectFormat = {}\n", if format == Format::Sha1 { "sha1" } else { "sha256" })] {
+            write(&mirror.join("config"), &text);
+            let git = sh(&mirror, &["rev-parse", "--show-object-format"]);
+            assert_eq!(format_of(&mirror), Ok(format));
+            assert_eq!(git, if format == Format::Sha1 { "sha1" } else { "sha256" });
+        }
+        for text in [both("sha256", "sha1"), both("sha1", "sha256"), format!("{file}[core]\n\trepositoryformatversion = 1\n")] {
+            write(&mirror.join("config"), &text);
+            assert_eq!(format_of(&mirror), Err(Reason::NotOurs), "{text}");
+        }
+        println!("{file}");
+    }
 }
 
 #[test]
@@ -456,6 +484,49 @@ fn a_broken_ref_is_a_failure_and_never_an_absent_one() {
     // Without a base, that of the branch checked out.
     sh(p, &["checkout", "-q", "main"]);
     assert_eq!(look()[3], broken);
+}
+
+/// The upstream asked about is the one git takes: that of the branch the base names, by its own
+/// name, whatever that branch points to and whatever else has the name.
+#[test]
+fn a_bases_own_upstream_is_the_one_that_is_asked_for() {
+    let rig = Rig::new();
+    let p = &rig.place;
+    let (tip, main) = (sh(p, &["rev-parse", "work"]), sh(p, &["rev-parse", "main"]));
+    sh(p, &["symbolic-ref", "refs/heads/alias", "refs/heads/main"]);
+    sh(p, &["config", "remote.origin.url", "/nowhere"]);
+    sh(p, &["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
+    let track = |branch: &str| {
+        sh(p, &["config", &format!("branch.{branch}.remote"), "origin"]);
+        sh(p, &["config", &format!("branch.{branch}.merge"), &format!("refs/heads/{branch}")]);
+    };
+    let upstream = |branch: &str| p.join(".git/refs/remotes/origin").join(branch);
+    let base = |base: &str| look(p, &[def("work", base)]).unwrap().lines.remove(0);
+    let good = |name: &str, at: &str| Seen::Pair(Pair { head: tip.clone(), base: Some(at.into()), of: def("work", name) });
+    let broken = Seen::Failed(Reason::BrokenRef);
+    track("alias");
+    write(&upstream("alias"), &format!("{tip}\n"));
+    assert_eq!((base("alias"), base("main")), (good("alias", &tip), good("main", &main)));
+    write(&upstream("alias"), "junk\n");
+    assert_eq!((base("alias"), base("main")), (broken.clone(), good("main", &main)));
+    // The other way round: the branch pointed to is broken, and is not what the alias follows.
+    track("main");
+    write(&upstream("alias"), &format!("{tip}\n"));
+    write(&upstream("main"), "junk\n");
+    assert_eq!((base("alias"), base("main")), (good("alias", &tip), broken.clone()));
+    // A tag of the same name.
+    sh(p, &["tag", "main", "main"]);
+    assert_eq!(base("main"), broken);
+    // What is checked out, when the base is that.
+    sh(p, &["checkout", "-q", "refs/heads/main", "--"]);
+    assert_eq!(base("HEAD"), good("HEAD", &main), "no branch is checked out");
+    sh(p, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    assert_eq!(base("HEAD"), broken);
+    // Names of the same commit that git gives no upstream to.
+    for name in ["heads/main", "refs/heads/main", "main~0", main.as_str()] {
+        assert_eq!(base(name), good(name, &main));
+        assert_eq!(crate::merge_base(p, name, "refs/heads/work").unwrap(), Some(main.clone()), "{name}");
+    }
 }
 
 #[test]
@@ -1049,7 +1120,11 @@ fn nothing_the_account_or_the_place_names_is_started() {
             out.status.success()
         };
         // The account does start programs where nothing keeps it from it.
-        assert!(open(&["init", "-q", dir.join("proof").to_str().unwrap()]));
+        let proof = dir.join("proof");
+        let proof = proof.to_str().unwrap();
+        assert!(open(&["init", "-q", proof]));
+        let empty = fed(Path::new(proof), &["hash-object", "-w", "--stdin"], b"");
+        assert!(open(&["-C", proof, "update-ref", "refs/proof/x", &empty]));
         assert!(log().contains("reference-transaction"), "the hooks are armed: {:?}", log());
         std::fs::remove_file(dir.join("log")).unwrap();
 
