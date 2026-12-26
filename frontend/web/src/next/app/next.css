@@ -17,6 +17,10 @@
   outline-offset: 1px;
 }
 
+/* A tooltip is there to be read: a press or the pointer over it goes to what lies under it. One
+   opened by the focus stays for as long as the focus does, over the controls beside its own. */
+[data-radix-popper-content-wrapper]:has(> [data-slot='tooltip-content']) { pointer-events: none; }
+
 /* Picked: a thin straight bar (2 px, square ends, its own element) at the left edge and the
    title in semibold. Never a fill. */
 .picked {

@@ -477,6 +477,27 @@ test('a reader who has left the box keeps the focus where it is when the thread 
   await expect(box(page)).not.toBeFocused()
 })
 
+test('a tooltip kept open by the focus lies over the way back and lets a press through', async ({ page, d }) => {
+  const b = await idleTeamlead(d)
+  await open(page, d, `/p/${b.project}/i/${b.intent}`)
+  // Higher than the room above its control, as with another font: it opens below, over the thread's head.
+  await page.addStyleTag({ content: '[data-slot="tooltip-content"] { min-height: 90px }' })
+  await page.locator('[data-reply]').first().click()
+  const back = page.locator('[data-back]')
+  await expect(back).toBeVisible()
+  await page.locator('[data-conversation-title]').getByRole('switch').focus()
+  const tip = page.locator('[data-slot="tooltip-content"]')
+  await expect(tip).toHaveAttribute('data-side', 'bottom')
+  // It covers the button's middle, where the press lands.
+  await expect.poll(async () => {
+    const [t, k] = [(await tip.boundingBox())!, (await back.boundingBox())!]
+    const [x, y] = [k.x + k.width / 2, k.y + k.height / 2]
+    return t.x < x && x < t.x + t.width && t.y < y && y < t.y + t.height
+  }).toBe(true)
+  await back.click()
+  await expect(back).toHaveCount(0)
+})
+
 test('a_task_thread_has_its_head_and_a_name_typed_is_sent_as_its_id', async ({ page, d }) => {
   const b = await idleTeamlead(d)
   const tasks = await d.api.get<{ items: { id: string; no: number; title: string }[] }>(`/api/intents/${b.intent}/tasks`)

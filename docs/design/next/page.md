@@ -1906,6 +1906,8 @@ on the page. The user asks the teamlead in its channel.
 Focus is visible: an ink ring (section 4; on the dark left column, its own ink). Every action is a named button; a state line is text,
 not only colour; the moving dot is still under "reduce motion". A card's buttons are
 reached by Tab in the harness's order.
+A tooltip is only read: a press or the pointer over it goes to what lies under it, since one that
+the focus opened stays as long as the focus does, over the controls beside its own.
 
 **Narrow width** (the user, 2026-12-02)
 
