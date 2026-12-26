@@ -36,6 +36,10 @@ pub struct Opening {
     pub command_table: String,
     pub remaining: Vec<(String, Option<u32>)>,
     pub acted: Vec<(String, u32)>,
+    /// It takes the list of its lines to copy ([`Down::Lines`]). One that does not say so is
+    /// sent none, and stays connected: an unknown frame would end its link.
+    #[serde(default)]
+    pub lines: bool,
 }
 
 impl Opening {
@@ -295,6 +299,8 @@ pub(crate) enum Up {
     End { conn: u64 },
     Observation { agent: AgentId, generation: u32, report: crate::agents::Report },
     Exited { agent: AgentId, generation: u32, child: u64, error: Option<String> },
+    /// Only after a list: a data service that sends none does not know it.
+    Code(crate::code::Answer),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -305,6 +311,8 @@ pub(crate) enum Down {
     Harnesses { request: String, programs: Vec<super::harnesses::Program> },
     Send { conn: u64, frame: workriver_sidecar::protocol::FromDaemon },
     HangUp { conn: u64 },
+    /// Only to a machine whose opening says that it takes it.
+    Lines(crate::code::List),
 }
 
 /// An order's result (M8). The start number belongs to the action, even

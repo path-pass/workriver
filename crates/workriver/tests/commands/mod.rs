@@ -520,6 +520,7 @@ fn unwritable_attachment_directory_leaves_no_decision() {
 }
 
 mod entries;
+mod lines;
 pub(crate) mod machine;
 
 mod registration;

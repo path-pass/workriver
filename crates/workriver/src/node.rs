@@ -76,6 +76,8 @@ enum Service {
 pub struct Opened {
     /// Keep the configured spelling for api.sock, including its path length.
     socket_dir: PathBuf,
+    /// Where the copies of the code are, for the data service.
+    mirrors: PathBuf,
     writers: Writers,
     parts: Parts,
     handle: Handle,
@@ -265,7 +267,16 @@ impl Node {
             data: data.to_owned(), port: port.unwrap_or(file.page_port), me: file.machine_id,
             timings: Timings::default(),
         };
-        Self::assemble(s, socket_dir.to_owned(), lock, db, output, |_, _, db| Service::Data(Arc::new(Server::new(db))))
+        // The user's own place is neither made nor looked at (machines.md 5.8).
+        let mirrors = file.mirrors.unwrap_or_else(|| {
+            let own = data.join("mirror");
+            if let Err(why) = workriver_sidecar::dir::private(&own, workriver_sidecar::dir::Policy::Check { create: true }) {
+                tracing::error!(%why, "the directory of the copies of the code cannot be used");
+            }
+            own
+        });
+        let open = Self::assemble(s, socket_dir.to_owned(), lock, db, output, |_, _, db| Service::Data(Arc::new(Server::new(db))))?;
+        Ok(Opened { mirrors, ..open })
     }
 
     fn store(data: &DataDir) -> anyhow::Result<Arc<Sqlite>> {
@@ -315,7 +326,7 @@ impl Node {
             #[cfg(feature = "stand-in")]
             Service::Local(_) => {}
         }
-        Ok(Opened { socket_dir, writers, parts, handle, service, listener, timings: s.timings, lock })
+        Ok(Opened { mirrors: PathBuf::new(), socket_dir, writers, parts, handle, service, listener, timings: s.timings, lock })
     }
 
 }
@@ -360,7 +371,7 @@ impl Opened {
         if matches!(&self.service, Service::Data(_)) { self.listen(&server)?; }
         // writers last: bindings drop in reverse, so on an error return below the writers
         // close before the lock goes.
-        let Opened { parts, handle, service, listener, timings, lock, writers, .. } = self;
+        let Opened { mirrors, parts, handle, service, listener, timings, lock, writers, .. } = self;
         let listener = {
             let _in = server.enter();
             tokio::net::TcpListener::from_std(listener).context("the listener cannot be served")?
@@ -388,6 +399,7 @@ impl Opened {
             #[cfg(feature = "stand-in")]
             Service::Local(rt) => { server.spawn(crate::http::serve(listener, entry, rt, rx)); }
             Service::Data(link) => {
+                server.spawn(link.clone().keep_lists(Arc::new(crate::code::Disk { root: mirrors })));
                 link.commands.set(crate::http::commands(entry.clone())).unwrap();
                 link.reads.set(crate::http::agent_reads(entry.clone())).unwrap();
                 let app = crate::http::data_router(entry, link);

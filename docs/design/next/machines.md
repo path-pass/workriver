@@ -567,11 +567,26 @@ project: that is the teamlead's (data.md 6.1).
 **The machine service, of the machine the line's intent is on.** It can touch the
 checkout (S2); what it pushes it reads from git and decides nothing about.
 
-**What to keep mirrored is given to it as a list** (S4): the open lines of its machine
-that have a repository, each `{line, project, repository name or local path, branch,
-base, the mirror's path}`. The data service sends the list on the WebSocket at every
-opening and after every commit that changes it. It is read from the rows each time, and
-kept nowhere; the machine holds it in memory. It differs from an order in one thing: what
+**What to keep mirrored is given to it as a list** (S4): the lines of its machine that have
+a repository and a branch and are open, or ended less than 24 hours ago with no look that
+succeeded since. Each has its repository (project and name, or the local path), its branch and
+base, the mirror's path and format (none: there is no mirror yet, or its place is away), and what the mirror holds for
+it. The data service sends the list on the WebSocket (`Lines`) at every opening, after every
+commit that changes it and when a mirror is made, **to a machine whose M1 says that it takes it
+(`lines`)**; another stays connected without one. It is read from the rows each time; the
+machine holds it in memory. A repository whose mirror is there and cannot be read is left out,
+and tried again after five minutes.
+
+**What the machine answers** (`Code`, with the number of the list it looked by) is taken only
+from the link that is bound, of a machine that is not removed, for a line or a repository of the
+list that link was given; it is held in memory and dropped with the link. `arrived`: the look
+succeeded. `failed`: with a typed reason, git's own words in it cut to one line of 200
+characters. `stale`: the mirror does not hold what the list said, and the list is sent again.
+`no_mirror`, with the repository's format: a mirror is made if the repository is still in the
+machine's list and has none, one at a time, and the list is sent again to each machine that has
+the repository in its list; one of another format is reported and never replaced. A mirror made
+anew forgets which ended lines were done. When it cannot be made (its place is away), the reason
+is recorded and no list is sent: the next look asks again. It differs from an order in one thing: what
 it asks can be done again without harm (pushing a commit the mirror has changes nothing),
 so it needs no row of the machine's record and no "once per id".
 
@@ -752,7 +767,7 @@ and for nothing else.**
 
 | | |
 |---|---|
-| Who reads the line | **The data service**, which owns the copies: at its start, with the rest of its configuration. No machine service has such a line: each learns a mirror's path from the list (5.2), as before, and a changed line reaches them with the list of the next start |
+| Who reads the line | **The data service**, which owns the copies: at its start, with the rest of its configuration. No machine service has such a line: each learns a mirror's path from the list (5.2), as before, and a changed line reaches them with the list of the next start. It is `"mirrors"` in `workriver.json`, an absolute path. Without it the data service makes `mirror/` in its data directory, private to the account |
 | What the data service makes | Only `<repository id>.git` inside the place, never the place or a directory above it. A disk that is not attached is then a directory that is not there, and nothing is written where the disk would be. **A stated limit**: a place that is a mount point itself still exists, empty, when its disk is away on Linux, and mirrors would be made on the disk under it. The line names a folder on the disk, not the disk; said where the line is documented |
 | The data service's start | **Does not look at the place.** A place that is not there stops nothing and is no error of the start |
 | A push to a place that is not there | Git's own failure, by the path or over ssh alike (the repository is not found): the line's `{line, why}` with git's last line (5.3). Nothing of workriver's answers in git's stead |

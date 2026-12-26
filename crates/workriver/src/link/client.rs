@@ -73,6 +73,8 @@ impl Client {
             command_table,
             remaining: remaining.iter().map(|(agent, n)| (agent.to_string(), *n)).collect(),
             acted,
+            // Until this service looks at its repositories and pushes.
+            lines: false,
         };
         Ok(opening)
     }
@@ -162,6 +164,8 @@ impl Client {
                 }
                 Down::Send { conn, frame } => { machine.sidecars.publish(Conn(conn), frame); }
                 Down::HangUp { conn } => machine.sidecars.hang_up(Conn(conn)),
+                // Not asked for in the opening.
+                Down::Lines(_) => anyhow::bail!("an unexpected list of lines"),
             }
             Ok(())
         }).await
