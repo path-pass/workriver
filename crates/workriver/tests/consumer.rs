@@ -3732,3 +3732,62 @@ fn remove_one_harness_before_recovery_gives_no_path_to_the_next_start() {
     assert_eq!(next.harness_path, None);
     t.no_failures();
 }
+
+// ---- a hello of another protocol over the machine link (sidecar.md 3.2) ------------------
+
+/// `a` claimed and not started yet, with a message that waits for it. `team`: its team too.
+fn claimed(t: &T, a: &AgentId, team: bool) -> ThingId {
+    let raw = t.k.w.n.raw();
+    assert_eq!(raw.execute("UPDATE agent SET state='starting' WHERE id=?1", [a.as_str()]).unwrap(), 1);
+    if team {
+        assert_eq!(raw.execute("UPDATE team SET state='starting' WHERE intent_id=?1", [t.crew.team.intent.as_str()]).unwrap(), 1);
+    }
+    // The pair of tokens a claim issues with the row: without it nothing is launched.
+    raw.execute("DELETE FROM token WHERE agent_id=?1", [a.as_str()]).unwrap();
+    let generation = t.agent(a).generation;
+    for bound in [workriver::access::Bound::Agent { agent: a.clone(), generation }, workriver::access::Bound::Sidecar { agent: a.clone(), generation }] {
+        t.k.w.n.b.write(|u| workriver::access::issue(t.k.w.n.b, u, &bound)).unwrap();
+    }
+    let m = thing(&t.send(Who::Human, Recipient::Agent(a.clone()), "one"));
+    t.tell(Event::Changed);
+    m
+}
+
+/// Refused, the connection ended, nothing of it acted on; the start fails with words that name
+/// the side to update.
+#[test]
+fn a_hello_of_another_protocol_fails_the_start_and_says_what_to_update() {
+    for (protocol, update) in [(p::PROTOCOL - 1, "Update workriver on here"), (p::PROTOCOL + 1, "Update workriver where the data service runs")] {
+        let t = T::new();
+        let x = t.x();
+        let m = claimed(&t, &x, false);
+        let e = t.run_to(|e| matches!(e, Event::Connected { agent, .. } if agent == &x));
+        let Event::Connected { conn, generation, .. } = e else { unreachable!() };
+        let before = t.position(&x);
+        t.handle(Event::OtherProtocol { conn, agent: x.clone(), generation, protocol });
+        {
+            let out = t.m.out.lock().unwrap();
+            assert!(matches!(&out[..], [Out::Publish(c, p::FromDaemon::Refused { reason }), Out::HangUp(d)] if c == &conn && d == &conn && reason == "protocol"), "{out:?}");
+        }
+        let a = t.agent(&x);
+        assert_eq!(a.state, AgentState::Stopped);
+        assert!(a.start_error.as_deref().is_some_and(|w| w.contains(update)), "{:?}", a.start_error);
+        assert_eq!((t.position(&x), a.session), (before, None), "nothing of the hello is recorded");
+        assert_eq!(t.consumer.borrow().bound(&x), None);
+        assert_eq!(t.state(&m).0, State::Waiting);
+    }
+}
+
+/// An agent that ran when one side was updated: its sidecar ends itself on the refusal, and
+/// the reason stands beside the agent once it is stopped.
+#[test]
+fn a_running_agent_refused_for_its_protocol_keeps_the_reason() {
+    let t = up();
+    let x = t.x();
+    t.cut(&x);
+    t.handle(Event::OtherProtocol { conn: agents::Conn(9500), agent: x.clone(), generation: 1, protocol: p::PROTOCOL - 1 });
+    t.kill(&x);
+    let a = t.agent(&x);
+    assert_eq!(a.state, AgentState::Stopped);
+    assert!(a.start_error.as_deref().is_some_and(|w| w.contains("Update workriver on here")), "{:?}", a.start_error);
+}

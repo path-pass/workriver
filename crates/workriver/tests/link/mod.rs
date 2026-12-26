@@ -1737,6 +1737,72 @@ pub fn two_links_one_cut() {
     });
 }
 
+/// A machine of another build (sidecar.md 3.2): its sidecar's `hello` is refused by its number,
+/// also when the rest of it does not decode here. Only that connection ends: the link and its
+/// other agent go on. Red: the number not read over a link, so the first two were bound and
+/// given their deliveries, and the third ended the whole link.
+pub fn other_protocol() {
+    use tokio_tungstenite::tungstenite::Message;
+    use workriver_sidecar::protocol::PROTOCOL;
+    use workriver_unit::new_id;
+    let (c, server) = api();
+    let users = c.users.as_ref().unwrap();
+    let b = node::mid(node::B);
+    let _here = bind(&c, &server, node::A, &new_id(), &new_id(), json!([]));
+    // Its teamlead is told of a worker that did not start.
+    c.delegate(&c.user_token());
+    let (table, start) = (new_id(), new_id());
+    let mut away = bind(&c, &server, node::B, &table, &start, json!([]));
+    let agents: Vec<_> = (0..4).map(|_| c.n.put_agent(Role::Worker, &users.project, Some(&c.names.intent), &b, &node::world::model("codex", None))).collect();
+    let mut tokens = std::collections::HashMap::new();
+    for a in &agents {
+        let issue = |bound| c.b().write(|u| access::issue(c.b(), u, &bound)).unwrap();
+        let (agent, generation) = (a.id.clone(), a.generation);
+        c.n.raw().execute("DELETE FROM token WHERE agent_id=?1", [a.id.as_str()]).unwrap();
+        issue(Bound::Agent { agent: agent.clone(), generation });
+        tokens.insert(a.id.to_string(), issue(Bound::Sidecar { agent, generation }).expose().to_owned());
+        assert_eq!(c.n.raw().execute("UPDATE agent SET state='starting' WHERE id=?1", [a.id.as_str()]).unwrap(), 1);
+    }
+    let odd: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../workriver-sidecar/tests/__fixtures__/frames/other_protocol/to_daemon_hello.json")).unwrap()).unwrap();
+    let hello = |a: &AgentId, protocol: u32| json!({"jsonrpc":"2.0","method":"hello","params":{"protocol":protocol,"agent":a,"generation":1,"harness":"codex","turn":0,"head":0,"file":"f"}});
+    let hellos = [hello(&agents[0].id, PROTOCOL - 1), hello(&agents[1].id, PROTOCOL + 1), odd, hello(&agents[3].id, PROTOCOL)];
+    for (conn, (a, h)) in agents.iter().zip(&hellos).enumerate() {
+        let answer = {
+            let mut s = std::os::unix::net::UnixStream::connect(c.data.join("api.sock")).unwrap();
+            s.set_read_timeout(Some(BOUND)).unwrap();
+            write!(s, "POST /api/v1/sidecar HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: 0\r\nx-workriver-machine: {}\r\nx-workriver-connection: {conn}\r\nAuthorization: Bearer {}\r\n\r\n", node::B, tokens[a.id.as_str()]).unwrap();
+            let mut answer = String::new();
+            s.read_to_string(&mut answer).unwrap();
+            answer
+        };
+        assert!(answer.starts_with("HTTP/1.1 200"), "connection {conn}: {answer}");
+        away.send(Message::text(json!({"Frame":{"conn":conn,"frame":h}}).to_string())).unwrap();
+    }
+    // What each connection was sent, up to the last one's first batch.
+    let mut sent: [Vec<String>; 4] = Default::default();
+    while sent[3].len() < 2 {
+        let f = down(&c, "the answers", End::Input, &mut away);
+        if let Some(conn) = f["Send"]["conn"].as_u64() {
+            let m = &f["Send"]["frame"];
+            sent[conn as usize].push(format!("{} {}", m["method"].as_str().unwrap(), m["params"]["reason"].as_str().unwrap_or_default()));
+        } else if let Some(conn) = f["HangUp"]["conn"].as_u64() {
+            sent[conn as usize].push("hang up".into());
+        }
+    }
+    let refused = vec!["refused protocol".to_owned(), "hang up".to_owned()];
+    assert_eq!(sent, [refused.clone(), refused.clone(), refused, vec!["give ".to_owned(), "events ".to_owned()]]);
+    assert_eq!(server.bound(&b).unwrap().start, start, "the link is the same one");
+    let name = c.b().read(|v| workriver::projects::machine(c.b(), v, &b)).unwrap().unwrap().name;
+    for (a, update) in agents.iter().zip([format!("Update workriver on {name}"), "Update workriver where the data service runs".into(), "Update workriver where the data service runs".into()]) {
+        let row = c.agent(&a.id);
+        assert_eq!(row.state, AgentState::Stopped);
+        assert!(row.start_error.as_deref().is_some_and(|w| w.contains(&update)), "{:?}", row.start_error);
+        assert_eq!(c.count(&format!("SELECT count(*) FROM agent_position WHERE agent_id = '{}'", a.id)), 0);
+    }
+    assert_eq!(c.agent(&agents[3].id).state, AgentState::Starting, "its harness is not up yet");
+}
+
 pub fn processes_other_table() {
     use workriver_unit::new_id;
     let (c, server) = api();

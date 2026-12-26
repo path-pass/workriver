@@ -34,7 +34,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant, SystemTime};
 
-use workriver_sidecar::protocol::{FromDaemon, Hello, Live};
+use workriver_sidecar::protocol::{FromDaemon, Hello, Live, PROTOCOL};
 
 use super::*;
 
@@ -265,7 +265,7 @@ impl Consumer {
             // S1-S8 remain live. The next pass after removal looks again
             // and reads all the work owed, as at a link opening.
             match &event {
-                Event::Connected { .. } | Event::Frame { .. } | Event::Disconnected { .. } | Event::LinkLost { .. } => {}
+                Event::Connected { .. } | Event::OtherProtocol { .. } | Event::Frame { .. } | Event::Disconnected { .. } | Event::LinkLost { .. } => {}
                 Event::Swept(_) | Event::Report { report: Report::Spawned(..) | Report::Killed(..), .. } => {
                     out.failures.push(why.to_string());
                     return out;
@@ -280,6 +280,13 @@ impl Consumer {
         match event {
             Event::Connected { conn, agent, generation, hello } => {
                 let r = self.connected(ag, conn, &agent, generation, &hello, &mut out);
+                self.failed(ag, &agent, r, &mut out);
+            }
+            Event::OtherProtocol { conn, agent, generation, protocol } => {
+                tracing::warn!(agent = %agent, generation, protocol, "a hello of another protocol is refused");
+                let r = ag.other_protocol_said(&agent, generation, protocol);
+                ag.runtime.publish(conn, FromDaemon::Refused { reason: "protocol".into() });
+                ag.runtime.hang_up(conn);
                 self.failed(ag, &agent, r, &mut out);
             }
             Event::Frame { conn, frame } => {
@@ -458,8 +465,8 @@ impl Consumer {
         out.deadlines.push(agent.clone());
     }
 
-    /// S1: a `hello` (of this daemon's protocol: another is refused where the connection reads
-    /// it, sidecar.md 3.2) binds its connection, in one unit with what it says of
+    /// S1: a `hello` (of this daemon's protocol: another is an `OtherProtocol`, sidecar.md
+    /// 3.2) binds its connection, in one unit with what it says of
     /// the agent (whether its harness can be used: what a `hello` states is what holds,
     /// sidecar.md 8.2); then one `give` of every delivery of the agent not ended (delivery.md
     /// R2) and `events` from the position in this file (0 when it names another). The first hello of
@@ -1366,6 +1373,31 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                 }
             };
             self.settle_launch(unit, a, Err(reason))
+        })
+    }
+
+    /// A `hello` of another protocol came from this start (sidecar.md 3.2). Its machine and the
+    /// data service are of different builds: the agent keeps which one to update. A start still
+    /// `starting` fails with it; a running one shows it once its sidecar has ended.
+    fn other_protocol_said(&self, id: &AgentId, generation: u32, protocol: u32) -> Result<(), Error> {
+        let why = self.b.read(|view| {
+            let a = self.row(view, id)?;
+            let on = a.on()?;
+            let name = projects::machine(self.b, view, on)?.ok_or_else(|| broken(format!("no machine {on}")))?.name;
+            Ok::<_, Error>(if protocol < PROTOCOL {
+                format!("Update workriver on {name}: it is older than where the data service runs.")
+            } else {
+                format!("Update workriver where the data service runs: {name} has a newer one.")
+            })
+        })?;
+        self.fail_launch(id, generation, &Fail::Failed(why.clone()))?;
+        self.b.write(|unit| {
+            let mut a = self.row(B::view(unit), id)?;
+            if a.generation == generation && running(&a) {
+                a.start_error = Some(why.clone());
+                self.b.update_agent(O, unit, &a)?;
+            }
+            Ok(())
         })
     }
 

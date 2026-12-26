@@ -24,7 +24,7 @@ use super::wire::{self, Down, Frame, Link, Opening, Outcome, Up};
 use crate::access::{self, Caller, Connection, Secret};
 use crate::agents::{ChildId, Conn, Event, Handle, MachineOrder, Report, Runtime, Seen, reads::{self, Machines, Ask, Answer}};
 use crate::http::Accepted;
-use crate::ids::MachineId;
+use crate::ids::{AgentId, MachineId};
 use crate::node::Parts;
 use crate::{projects, store::Sqlite};
 
@@ -391,7 +391,7 @@ impl Server {
             let guard = &guard;
             link.send(Frame::encode(&wire::OPENED)?).await?;
             link.exchange(frames, |(frame, _permit)| Frame::encode(frame),
-                |message| async move { guard.receive(message.decode()?).await }).await
+                |message| async move { guard.receive(message.up()?).await }).await
         };
         let result = tokio::select! {
             biased;
@@ -727,29 +727,39 @@ impl Binding<'_> {
             .filter(|b| Arc::ptr_eq(&b.opening, &self.opening)).map(f)
     }
 
-    async fn receive(&self, up: Up) -> anyhow::Result<()> {
+    /// The entry's judgement of what came on `conn`. One that is not of the token there ends
+    /// that connection alone.
+    async fn judge(&self, conn: u64, entry: impl FnOnce(&Caller<'static, Sqlite>, Conn) -> Result<(AgentId, Event), access::Error> + Send + 'static) -> anyhow::Result<Option<Event>> {
+        let Some((conn, c)) = self.current(|b| b.sidecars.get(&conn).filter(|s| !s.closing).map(|s| (s.conn, s.caller.clone()))).flatten() else { return Ok(None) };
+        let Ok((_, event)) = tokio::task::spawn_blocking(move || entry(&c, conn)).await? else {
+            self.server.publish(conn, FromDaemon::Refused { reason: "sidecar identity".into() });
+            self.server.hang_up(conn);
+            return Ok(None);
+        };
+        Ok(Some(event))
+    }
+
+    async fn receive(&self, up: Result<Up, (u64, u32)>) -> anyhow::Result<()> {
         let (parts, queue) = self.server.data.get().context("unexpected machine frame after opening")?;
         let parts = *parts;
         let event = match up {
-            Up::Observation { report: Report::Spawned(..) | Report::Killed(..), .. } =>
+            Err((conn, protocol)) => {
+                let Some(event) = self.judge(conn, move |c, conn| parts.agents.other_protocol(c, conn, protocol)).await? else { return Ok(()) };
+                event
+            }
+            Ok(Up::Observation { report: Report::Spawned(..) | Report::Killed(..), .. }) =>
                 bail!("an order result requires HTTP"),
-            Up::End { conn } => {
+            Ok(Up::End { conn }) => {
                 self.current(|b| {
                     if let Some(s) = b.sidecars.remove(&conn) { queue.put(Event::Disconnected { conn: s.conn }) }
                 });
                 return Ok(());
             }
-            Up::Frame { conn, frame } => {
-                let Some((conn, c)) = self.current(|b| b.sidecars.get(&conn).filter(|s| !s.closing).map(|s| (s.conn, s.caller.clone()))).flatten() else { return Ok(()) };
-                let judged = tokio::task::spawn_blocking(move || parts.agents.frame(&c, conn, frame)).await?;
-                let Ok((_, event)) = judged else {
-                    self.server.publish(conn, FromDaemon::Refused { reason: "sidecar identity".into() });
-                    self.server.hang_up(conn);
-                    return Ok(());
-                };
+            Ok(Up::Frame { conn, frame }) => {
+                let Some(event) = self.judge(conn, move |c, conn| parts.agents.frame(c, conn, frame)).await? else { return Ok(()) };
                 event
             }
-            report => {
+            Ok(report) => {
                 let id = self.id.clone();
                 let Some(event) = tokio::task::spawn_blocking(move || {
                     let (agent, generation) = match &report {
