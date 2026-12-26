@@ -3758,6 +3758,23 @@ impl Case {
         self.parts().agents.processes().unwrap()
     }
 
+    /// The list once it leaves nothing open about `a`: to be read where a process of `a` has
+    /// just lost its parent. The system may show such a process for a moment under the parent
+    /// that is gone, and the list then says rightly that it does not know whose it is.
+    fn list_whole(&self, a: &AgentId) -> Listing {
+        let mut said = Vec::new();
+        self.until("the list leaves nothing open about the agent", End::TestAction, || {
+            let l = self.list();
+            let of_none = l.incomplete.iter().filter(|(owner, _)| owner.as_ref() == Some(a)).map(|(_, why)| why);
+            let open: Vec<String> = l.incomplete_by_agent.get(a).into_iter().flatten().chain(of_none).cloned().collect();
+            if !open.is_empty() && open != said {
+                eprintln!("the list of {a} is not whole yet: {open:?}");
+                said = open.clone();
+            }
+            open.is_empty().then_some(l)
+        })
+    }
+
     /// The manager.
     fn manager(&self) -> AgentId {
         self.users.as_ref().expect("a case built here").manager.clone()
@@ -3825,7 +3842,7 @@ fn g1() {
     let boot = workriver_sidecar::process::boot().unwrap();
     {
         let s = c.spawn_shapes(&x, 1, &["far", "second", "both:agent", "both:tag"]);
-        let l = c.list();
+        let l = c.list_whole(&x);
         let marker = format!("WORKRIVER_AGENT={}/1/test", x.as_str());
         let far = entries_of(&l, s.of("far"));
         assert_eq!(far.len(), 1, "{l:?}");
@@ -3867,12 +3884,13 @@ fn harness_left() {
     c.until("the chatty turn runs", End::Input, || (c.state(&x) == AgentState::Working).then_some(()));
     let dir = c.dir(&x);
     let (sidecar, harness) = (sidecar_of(&dir).unwrap(), harness_of(&dir).unwrap());
+    eprintln!("the sidecar is process {}, its harness {}", sidecar.0, harness.0);
     crash(&dir, 1);
     c.until("the sidecar gone, the lock free", End::TestAction, || (!alive(sidecar.0, sidecar.1) && workriver_sidecar::host::lock::try_once(&dir).is_ok()).then_some(()));
     assert!(alive(harness.0, harness.1), "the harness outlives its sidecar");
-    let l = c.list();
+    let l = c.list_whole(&x);
     let e = entries_of(&l, harness);
-    assert_eq!(e.len(), 1, "one entry, whatever its marker shows: {l:?}");
+    assert_eq!(e.len(), 1, "one entry of {harness:?} (its sidecar was {sidecar:?}), whatever its marker shows: {l:?}");
     assert_eq!((&e[0].entry.agent, &e[0].entry.found, e[0].listed, e[0].entry.fence, e[0].entry.sidecar), (&x, &Found::Record, ListedAs::HarnessLeft, Some(1), false));
 }
 
@@ -5230,7 +5248,7 @@ fn u3() {
             match case {
                 "c" => {
                     let s = c.spawn_shapes(&x, 1, &["far"]);
-                    let l = c.list();
+                    let l = c.list_whole(&x);
                     let mine: Vec<Entry> = l.entries.iter().filter(|e| e.entry.agent == x).map(|e| e.entry.clone()).collect();
                     let e = entries_of(&l, s.of("far"));
                     assert_eq!((e.len(), e[0].listed, e[0].entry.fence), (1, ListedAs::Generation, Some(1)), "{l:?}");
@@ -5247,7 +5265,7 @@ fn u3() {
                 }
                 "g" => {
                     let s = c.spawn_shapes(&x, 1, &["far"]);
-                    let l = c.list();
+                    let l = c.list_whole(&x);
                     let e = entries_of(&l, s.of("far"));
                     assert_eq!((e.len(), e[0].listed, e[0].entry.fence, e[0].entry.sidecar), (1, ListedAs::Generation, Some(1), false), "{l:?}");
                     let sends = guard(&held.sends).len();
@@ -5263,7 +5281,7 @@ fn u3() {
                 }
                 "e" | "f" => {
                     let s = c.spawn_shapes(&x, 1, &["far"]);
-                    let l = c.list();
+                    let l = c.list_whole(&x);
                     let e = entries_of(&l, s.of("far"));
                     assert_eq!((e.len(), e[0].listed, e[0].entry.fence), (1, ListedAs::Generation, Some(1)), "{l:?}");
                     guard(&held.refuse).insert(s.pid("far"));
