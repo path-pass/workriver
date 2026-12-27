@@ -24,8 +24,8 @@ use super::{BEGIN, Calling, Gen, m, words};
 use crate::agents;
 use crate::files::{self, Owner, Posted};
 use crate::inputs::{self, Post};
-use crate::ids::{FindingId, IntentId};
-use crate::work::{self, FindingState, Kind, NewTask, TaskState};
+use crate::ids::{FindingId, IntentId, TaskId};
+use crate::work::{self, FindingState, Kind, NewTask, TaskState, Verdict};
 
 /// The largest file, in bytes.
 const MOST: f64 = 50.0 * 1024.0;
@@ -134,7 +134,7 @@ impl Gen {
                 let tasks = mx.b.read(|v| m("tasks", work::tasks(mx.b, v, &tl, &l.intent.id)))?;
                 let findings = mx.b.read(|v| m("findings", work::findings_in(mx.b, v, std::slice::from_ref(&l.intent.id), &[FindingState::Accepted, FindingState::Rejected])))?;
                 let (Some(t), Some(f)) = (tasks.iter().find(|t| t.task.state == TaskState::Doing), findings.first()) else { continue };
-                let new = |title: &str, text: &str| NewTask { kind: Kind::Implement, subkind: None, title: title.into(), text: text.into(), line: None, blind: false, after: Vec::new(), reviews: None, revises: None, causes: Vec::new() };
+                let new = |title: &str, text: &str| NewTask { kind: Kind::Implement, subkind: None, title: title.into(), text: text.into(), line: None, blind: false, after: Vec::new(), reviews: None, revises: None, causes: Vec::new(), options: Vec::new() };
                 let one = m("task add", mx.work().add_task(&tl, &l.intent.id, &new("Cache the parsed settings", "Read the settings once and keep them.")))?;
                 let two = m("task add", mx.work().add_task(&tl, &l.intent.id, &new("Export the list as CSV", "A button that saves the list as CSV.")))?;
                 tick();
@@ -145,6 +145,39 @@ impl Gen {
                 m("the user's addition", mx.work().add_note(&self.user, &t.task.id, "Keep the old name working for one release."))?;
                 tick();
                 m("the user's addition", mx.work().add_note_with(&self.user, &work::NoteOn::Finding(&f.id), "It happened to me with an empty list too.", &[]))?;
+                return Ok(());
+            }
+            Ok(())
+        })
+    }
+
+    /// Questions with options, on their own stream, after the drops: in the first live intent
+    /// whose gate waits for the user, one answered with an option and its note, and one waiting.
+    pub(super) fn questions(&mut self) -> anyhow::Result<()> {
+        seeded::kind("questions", || {
+            let mut at = UNIX_EPOCH + Duration::from_secs(BEGIN) + Duration::from_secs_f64(self.p.days as f64 * 86_400.0 * 0.9985);
+            for l in self.live_intents()? {
+                let mx = &self.machines[l.x];
+                let tl = mx.caller(&agents::reference(&l.lead))?;
+                if !mx.b.read(|v| m("tasks", work::tasks(mx.b, v, &tl, &l.intent.id)))?.iter().any(|t| t.task.state == TaskState::Waiting) {
+                    continue;
+                }
+                let ask = |title: &str, text: &str, options: [(&str, &str); 3]| -> anyhow::Result<TaskId> {
+                    let options = options.map(|(id, label)| work::GateOption { id: id.into(), label: label.into(), needs_note: id == "hold" }).into();
+                    let new = NewTask { kind: Kind::Gate, subkind: Some("decide".into()), title: title.into(), text: text.into(), line: None, blind: false, after: Vec::new(), reviews: None, revises: None, causes: Vec::new(), options };
+                    let gate = m("gate add", mx.work().add_task(&tl, &l.intent.id, &new))?;
+                    super::ran("gate waits", mx.work().make_gates_wait(&mx.me))?;
+                    Ok(gate)
+                };
+                seeded::set(at);
+                let first = ask("When does this go out?", "The change is reviewed and its checks passed.", [("now", "Now, with this build"), ("next", "With the next release"), ("hold", "Not yet")])?;
+                at += Duration::from_secs(60);
+                seeded::set(at);
+                let pick = Verdict::Answered { option: "hold".into(), note: Some("Wait until the support team has read the notes.".into()) };
+                m("gate answer", inputs::answer_gate(mx.b, &mx.work(), &self.user, &first, pick, Ok(&[])))?;
+                at += Duration::from_secs(60);
+                seeded::set(at);
+                ask("Which export comes first?", "Both are asked for; one fits into this release.", [("csv", "CSV, for spreadsheets"), ("json", "JSON, for scripts"), ("hold", "Neither in this release")])?;
                 return Ok(());
             }
             Ok(())

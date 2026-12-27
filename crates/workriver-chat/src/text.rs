@@ -18,6 +18,13 @@ pub fn clean(text: &str) -> String {
     text.chars().filter(|c| !hides(*c)).collect()
 }
 
+/// Whether nothing of `text` is seen: spaces, control characters, what [`clean`] removes, and the
+/// two joiners, which it keeps because they shape the letters and emoji beside them. The one
+/// test of a text that has to say something.
+pub fn shows_nothing(text: &str) -> bool {
+    text.chars().all(|c| c.is_whitespace() || c.is_control() || hides(c) || matches!(c, '\u{200C}' | '\u{200D}'))
+}
+
 fn hides(c: char) -> bool {
     matches!(c,
         // Bidirectional embeddings, overrides, isolates and marks.

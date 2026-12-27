@@ -53,7 +53,7 @@ pub struct Here {
 }
 
 fn nonempty(what: &str, s: &str) -> Result<(), Error> {
-    if s.trim().is_empty() { Err(Error::Invalid(Why::new("empty", format!("{what} is empty")).with("what", &what))) } else { Ok(()) }
+    if workriver_chat::shows_nothing(s) { Err(Error::Invalid(Why::new("empty", format!("{what} is empty")).with("what", &what))) } else { Ok(()) }
 }
 
 fn model(what: &str, m: &Model) -> Result<(), Error> {

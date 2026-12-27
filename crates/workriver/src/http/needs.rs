@@ -41,6 +41,8 @@ pub(super) struct GateNeed {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     subkind: Option<String>,
+    /// It offers options.
+    choice: bool,
     title: String,
     intent: String,
     project: String,
@@ -147,6 +149,7 @@ async fn needs(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) ->
                 task: g.task.id.clone(),
                 name: g.name.clone(),
                 subkind: g.task.subkind.clone(),
+                choice: !g.task.options.is_empty(),
                 title: g.task.title.clone(),
                 intent: g.task.intent.to_string(),
                 project: g.project.to_string(),

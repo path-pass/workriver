@@ -2,7 +2,7 @@
 use std::path::PathBuf;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use crate::work::{External, Suggestion};
+use crate::work::{External, GateOption, OTHER, Suggestion};
 use super::{chat::{files, File}, client, quoted};
 use super::{client::Failure, records::*};
 
@@ -71,8 +71,10 @@ pub enum Command {
         #[arg(long)] reviews: Option<String>,
         #[arg(long,help="The design a new design is a new version of")] revises: Option<String>,
         #[arg(long,help="A finding it answers; repeat for several")] cause: Vec<String>,
+        #[command(flatten)] choice: Choice,
     },
-    Edit { task: Id, #[arg(long)] title: Option<String>, #[command(flatten)] body: Text },
+    Edit { task: Id, #[arg(long)] title: Option<String>, #[command(flatten)] body: Text, #[command(flatten)] choice: Choice,
+        #[arg(long,conflicts_with="option",help="The gate offers no options any more")] no_options: bool },
     Assign {
         task: Id,
         #[arg(required_unless_present="new",conflicts_with="new")] agent: Option<Id>,
@@ -84,6 +86,33 @@ pub enum Command {
     #[command(group(clap::ArgGroup::new("why").required(true).args(["reason","text","file"])))]
     /// It is no longer needed: say why. Whoever works on it is told.
     Drop { task: Id, #[arg(long,allow_hyphen_values=true)] reason: Option<String>, #[command(flatten)] body: Text },
+}
+
+/// What a decide gate offers.
+#[derive(clap::Args)]
+pub struct Choice {
+    #[arg(long,value_name="ID=LABEL",help="For --gate decide: an option the user picks from (ID: 1 to 32 of a-z, 0-9, -); 2 to 8, in the order shown. workriver adds Other. A pick is an answer, not a go")] option: Vec<String>,
+    #[arg(long,value_name="ID",help="An option whose answer needs the user's note (why)")] require_note: Vec<String>,
+}
+
+impl Choice {
+    /// `without`: what to give in place of a single option.
+    fn read(self, without: &str) -> Result<Vec<GateOption>,Failure> {
+        if self.option.is_empty() && !self.require_note.is_empty() {
+            return Err((2,"--require-note goes with --option: it names an option whose answer needs a note".into()));
+        }
+        let mut options = self.option.iter().map(|o| match o.split_once('=') {
+            Some((id,label)) => Ok(GateOption { id:id.trim().into(),label:label.trim().into(),needs_note:false }),
+            None => Err((2,format!("--option takes ID=LABEL (e.g. --option 'review=Review again'): {o}"))),
+        }).collect::<Result<Vec<_>,_>>()?;
+        if options.len() == 1 {
+            return Err((2,format!("a decide gate that asks which takes at least 2 --option, not 1; {without}")));
+        }
+        for id in self.require_note {
+            options.iter_mut().find(|o| o.id == id.trim()).ok_or_else(|| (2,format!("--require-note {id} names no option")))?.needs_note = true;
+        }
+        Ok(options)
+    }
 }
 
 #[derive(Deserialize)]
@@ -112,8 +141,11 @@ impl Command {
                 Ok(rows.items.into_iter().filter(|r| state.as_ref().is_none_or(|s| *s == r.state))
                     .map(|r|r.line(None,false)).collect::<Vec<_>>().join("\n"))
             }
-            Self::Edit { task,title,body } => {
-                post(&format!("/api/tasks/{task}/edit"),json!({"title":title,"text":body.optional()?}))?;
+            Self::Edit { task,title,body,choice,no_options } => {
+                let options = choice.read("--no-options takes the options away, and with neither they stay as they are")?;
+                let mut request = json!({"title":title,"text":body.optional()?});
+                if no_options || !options.is_empty() { request["options"] = json!(options); }
+                post(&format!("/api/tasks/{task}/edit"),request)?;
                 Ok(format!("task {task} edited"))
             }
             Self::Assign { task,agent,new,harness,model,dir } => {
@@ -162,13 +194,16 @@ impl Command {
                 let id = post_with(&route,json!({"text":body.any_to(&route)?}),&attach)?;
                 Ok(format!("task {task} note {}",string(&id)?))
             }
-            Self::Add { intent, kind, reviewer, gate, title, body, line, after, blind, reviews, revises, cause } => {
+            Self::Add { intent, kind, reviewer, gate, title, body, line, after, blind, reviews, revises, cause, choice } => {
                 for (name,given,of) in [("--reviewer",&reviewer,"review"),("--gate",&gate,"gate")] {
                     if given.is_some() && kind != of { return Err((2,format!("{name} is for --kind {of}"))) }
                 }
                 let (name,given) = caused_by(&cause);
-                let id = post(&format!("/api/intents/{intent}/tasks"),json!({"kind":kind,"subkind":reviewer.or(gate),"title":title,"text":body.read()?,
-                    "line":line,"after":after,"blind":blind,"reviews":reviews,"revises":revises,name:given}))?;
+                let options = choice.read("to ask may I, give no --option")?;
+                let mut request = json!({"kind":kind,"subkind":reviewer.or(gate),"title":title,"text":body.read()?,
+                    "line":line,"after":after,"blind":blind,"reviews":reviews,"revises":revises,name:given});
+                if !options.is_empty() { request["options"] = json!(options); }
+                let id = post(&format!("/api/intents/{intent}/tasks"),request)?;
                 Ok(format!("task {} todo",string(&id)?))
             }
         }
@@ -194,6 +229,7 @@ struct Detail {
     // `cause`, `cause_finding` and a finding's `fix_task`: what a service of an earlier build says instead.
     #[serde(default)] causes: Vec<String>, cause: Option<String>, cause_finding: Option<Finding>, reviews: Option<String>, revises: Option<String>, reviewed_sha: Option<String>,
     delivery: Option<String>, delivery_note: Option<String>, #[serde(default)] delivery_files: Vec<File>, #[serde(default)] delivery_long: bool, result: Option<String>,
+    #[serde(default)] options: Vec<GateOption>, picked: Option<String>,
     asked: Option<Model>, ran_model: Option<String>,
     evidence: Vec<Evidence>, findings: Vec<Finding>, #[serde(default)] cause_findings: Vec<Finding>, notes: Vec<Note>, #[serde(default)] earlier: Vec<Earlier>, asks: Option<Vec<Earlier>>,
 }
@@ -304,6 +340,15 @@ impl Detail {
             budget.body(&mut out,&d.why);
         }
         budget.body(&mut out,&self.text);
+        if !self.options.is_empty() {
+            out += "\nChoices (the user picks one):";
+            for o in &self.options { out += &format!("\n  {} {}{}",o.id,quoted(o.label.clone()),if o.needs_note { " (a note required)" } else { "" }); }
+            out += &format!("\n  {OTHER} Other: what the note says instead (added by workriver; a note required)");
+        }
+        if let Some(p) = self.picked {
+            let label = self.options.iter().find(|o| o.id == p).map_or("(the note says what to do)".into(),|o| quoted(o.label.clone()));
+            out += &format!("\nChose: {p} {label}");
+        }
         for f in or_one(self.cause_findings,self.cause_finding) { f.show(&mut out,&mut budget,"A finding that caused it"); }
         if let Some(m) = self.delivery {
             out += &format!("\nDelivery: {m}");

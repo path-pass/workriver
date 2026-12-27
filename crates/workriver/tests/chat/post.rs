@@ -124,5 +124,6 @@ fn the_text_is_kept_as_it_is_but_for_characters_that_hide_it() {
     let id = n.post(&worker(), intent_main(), text, Routing::default()).unwrap();
     assert_eq!(n.full(&id).text, "line one\n  \"quoted\" and 'single' `code`\neviltxt.exe");
     assert_eq!(refused(n.post(&worker(), intent_main(), " \n\u{200B}", Routing::default())), Refusal::EmptyText);
+    assert_eq!(refused(n.post(&worker(), intent_main(), "\u{200D}\u{1b}", Routing::default())), Refusal::EmptyText);
 }
 

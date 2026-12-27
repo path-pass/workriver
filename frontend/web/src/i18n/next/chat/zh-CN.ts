@@ -171,7 +171,7 @@ const zhCN: OneForm<typeof en> = {
       decided: '你对 {{name}} 做了决定',
       see: '看这个发现',
     },
-    gate: { done: '做完了', problem: '有问题', answer: '去回答', see: '去看' },
+    gate: { answered: '其他', done: '做完了', problem: '有问题', answer: '去回答', see: '去看' },
     line: '一条线已关闭，交接：',
     team: '团队已完成，交接：',
     merge_request: '请求合并。',

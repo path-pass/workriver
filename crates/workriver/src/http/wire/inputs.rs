@@ -28,6 +28,10 @@ pub struct GateAnswer {
     pub id: InputId,
     pub task: TaskId,
     pub result: GateResult,
+    /// The option picked, of an `answered` one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub option: Option<String>,
     /// What the user wrote with it: always with a problem.
     pub text: Option<String>,
     pub at: String,
@@ -42,6 +46,10 @@ pub struct GateAnswer {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub said: Option<Said>,
+    /// That message's text, whole, in the same read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub told: Option<String>,
 }
 
 impl From<&inputs::GateAnswer> for GateAnswer {
@@ -54,6 +62,7 @@ impl From<&inputs::GateAnswer> for GateAnswer {
             id: a.id.clone(),
             task: a.task.clone(),
             result: a.verdict.result(),
+            option: a.verdict.picked().map(str::to_string),
             text: a.verdict.note().map(str::to_string),
             at: a.at.clone(),
             progress,
@@ -61,6 +70,7 @@ impl From<&inputs::GateAnswer> for GateAnswer {
             word: said::gate_answer(a),
             files: None,
             said: None,
+            told: None,
         }
     }
 }

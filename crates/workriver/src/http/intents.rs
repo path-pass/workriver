@@ -125,7 +125,7 @@ async fn task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String
     let id = id_task(&id)?;
     blocking(move || {
         let b = e.parts.b;
-        let (t, names) = b.read(|v| views::task_alone(b, v, e.parts.work.others, &called.caller, &id))?;
+        let (t, names) = b.read(|v| views::task_alone(b, v, e.parts.work.others, e.parts.chat, &called.caller, &id))?;
         Ok(axum::Json(TaskOne { task: (&t).into(), names: names.as_ref().map(Names::from) }))
     })
     .await

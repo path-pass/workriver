@@ -2855,6 +2855,10 @@ fn t2_to_t7_a_teamleads_lines_and_tasks_through_http() {
     let path = format!("/api/tasks/{review}/assign-new");
     let new = json!({"name": "reviewer-two", "harness": "claude"});
     refused_but(&fx, &s, &user, &path, &new, &lead, "T6a");
+    // A name is read by a person: a joiner alone is none, by either way in; one within a name stays.
+    for path in [path.clone(), format!("/api/intents/{i}/agents")] {
+        refused_in_state(post(s.port, &path, tl, &json!({"name": "\u{200d}", "harness": "claude"})), "the name is empty");
+    }
     let a = ok(post(s.port, &path, tl, &new));
     let made = a["agent"].as_str().unwrap().to_string();
     assert_eq!(a["task"]["agent"], json!(made), "{a}");
@@ -3990,7 +3994,7 @@ fn a_reviews_own_read_names_its_findings_and_says_what_each_led_to() {
 fn a_blind_reviewers_task_carries_no_names_and_no_cause() {
     let (fx, n) = with_a_fix();
     let b = fx.w.n.b;
-    let (parts, names) = b.read(|v| views::task_alone(b, v, fx.w.n.others, &n.blind_caller, &n.blind)).unwrap();
+    let (parts, names) = b.read(|v| views::task_alone(b, v, fx.w.n.others, fx.w.n.chat, &n.blind_caller, &n.blind)).unwrap();
     assert_eq!(parts.detail.task.causes, [n.finding.clone()]);
     assert!(parts.causes.is_empty() && parts.led_to.is_none() && names.is_none(), "{names:?}");
 }

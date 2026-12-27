@@ -1,6 +1,8 @@
 // The panel's task from the task as the service answers it (`GET /api/tasks/{id}`) and from the
 // intent's rows: one place, pure.
-import type { Agent, Decider, Finding as Found, GateAnswer, IntentState, Line, Names, Note as Added, TaskDetail, TaskRow, TeamState } from '../../api/wire'
+import type { Choice } from '@/content/choice/surface'
+import { visible } from '@/content/visible'
+import type { Agent, Decider, Finding as Found, GateAnswer, GateOption, IntentState, Line, Names, Note as Added, TaskDetail, TaskRow, TeamState } from '../../api/wire'
 import { taskName } from '../graph'
 import { lineName } from '../LineKey'
 import type { Answer, Finding, Late, Note, Task, TaskState, Trace, Unit } from './types'
@@ -47,7 +49,7 @@ function traceOf(t: TaskDetail, agents: Around['agents']): Trace | undefined {
 const ofRow = (t: TaskRow, a: Around): Task => ({
   id: t.id,
   kind: t.kind === 'research' || t.kind === 'design' ? 'implement' : t.kind === 'tests' ? 'review' : t.kind,
-  its: { kind: t.kind, subkind: t.subkind },
+  its: { kind: t.kind, subkind: t.subkind, choice: t.choice },
   state: STATE[t.state],
   name: taskName(a.intentNo, t),
   title: t.title,
@@ -67,7 +69,13 @@ const findingOf = (f: Found, a: Around): Finding => ({
   state: f.state, note: f.decided_note ?? undefined, decidedBy: f.decided_by === null ? undefined : f.decided_by === 'user' ? 'user' : 'agent', decider: !f.decided_by || f.decided_by === 'user' ? undefined : agentName(f.decided_by, a), decidedAt: f.decided_at ?? undefined, decidedBefore: (f.decided_before ?? undefined) as Finding['decidedBefore'], leadsTo: f.leads_to ?? [], files: f.files, notes: f.notes?.map(x => noteOf(x, a)),
 })
 
-const answerOf = (a: GateAnswer): Answer => ({ id: a.id, result: a.result, note: a.text ?? undefined, at: a.at, files: a.files ?? [], refused: a.reason ?? undefined, said: a.said ?? undefined })
+/** A gate's options in the form the present page's component reads (content/choice), their words as they may be shown. */
+const choiceOf = (options: GateOption[]): Choice => ({
+  surface: { version: '1.0', createSurface: { components: [{}, { component: 'ChoicePicker', options: options.map(o => ({ value: o.id, label: visible(o.label) })) }] } },
+  needs_note: options.filter(o => o.needs_note).map(o => o.id),
+})
+
+const answerOf = (a: GateAnswer): Answer => ({ id: a.id, result: a.result, picked: a.option, note: a.text ?? undefined, at: a.at, files: a.files ?? [], refused: a.reason ?? undefined, said: a.said ?? undefined, told: a.told })
 
 /** The task `t` among the tasks of its intent, the reviews that found its causes with those findings. */
 export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
@@ -86,6 +94,7 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
       of: t.reviews ?? undefined,
       sha: t.reviewed_sha ?? undefined,
       predecessorDropped: t.predecessor_dropped || undefined,
+      choice: t.options && choiceOf(t.options),
       asks: t.asks?.map(e => ({ task: e.task, title: e.title, note: e.note, whole: e.note_long ? e.delivery : undefined })),
     },
     output: {

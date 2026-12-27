@@ -7,14 +7,11 @@ import { notRead, Refused, SessionMoved, SignedOut } from '../../api/client'
 import { addToFinding, addToTask, decideFinding, dropTask } from '../../api/conversation'
 import type { FindingState } from '../../api/wire'
 import type { Local } from '../../attachments/bytes'
-import { clean } from '../../chat/compose'
+import { written } from '../../chat/compose'
 import { HOLD_MS } from './answers'
 
 export const DECISIONS = { accept: 'accepted', revise: 'revised', reject: 'rejected', defer: 'deferred' } as const satisfies Record<string, FindingState>
 export type Decision = keyof typeof DECISIONS
-
-/** The note as it is sent: "Revise" needs one of this, not of what is only typed. */
-export const written = (note: string | undefined) => clean(note ?? '').trim()
 
 /** `at`: when the finding was decided as it stood, so the read that has this decision is known. */
 export interface Made { decision: Decision | 'drop'; note: string; /** The intent of a task dropped. */ intent?: string; at?: string; step: 'pending' | 'sending' | 'recorded' | 'failed'; error?: unknown }

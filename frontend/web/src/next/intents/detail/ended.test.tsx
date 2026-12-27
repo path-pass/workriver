@@ -74,6 +74,17 @@ describe('what is still in its seconds', () => {
     if (!sent.includes('drop')) expect([decisions.notes.get('t'), decisions.made.t]).toEqual(['superseded', undefined])
   })
 
+  it('a pick at a question is taken back with what was picked', async () => {
+    await act(async () => {
+      const draft = { result: 'answered' as const, picked: 'a', note: 'why', files: [] }
+      answers.drafts.set('q', draft)
+      answers.submit('q', 'i1', draft, [])
+    })
+    await act(async () => see(['i1', { ...on, intent: 'abandoned' }]))
+    await pass(HOLD_MS + 50)
+    expect([svc.sent, answers.sent.q, answers.drafts.get('q')]).toEqual([[], undefined, { result: 'answered', picked: 'a', note: 'why', files: [] }])
+  })
+
   it('the list still says todo of a gate its own read has waiting, then catches up: sent once', async () => {
     await act(async () => see(['i1', on, at('todo', 'doing')]))
     await pass(HOLD_MS / 2)

@@ -7,9 +7,9 @@ import { Broken, notRead, Refused, SessionMoved, SignedOut, Unreachable } from '
 import { answerGate } from '../../api/conversation'
 import type { Reader } from '../../api/live'
 import { useLiveContext } from '../../api/useLive'
-import type { GateAnswer, GateResult, TaskDetail } from '../../api/wire'
+import type { GateAnswer, GateIn, GateResult, TaskDetail } from '../../api/wire'
 import type { Local } from '../../attachments/bytes'
-import { clean } from '../../chat/compose'
+import { written } from '../../chat/compose'
 import type { GateDraft, GateDrafts } from './drafts'
 
 /** How long an answer can be taken back, in ms. */
@@ -33,6 +33,8 @@ export interface Sent {
   /** The gate's intent. */
   intent: string
   result: GateResult
+  /** The option picked, of an answer to a question. */
+  picked?: string
   note: string
   files: Local[]
   at: string
@@ -50,8 +52,8 @@ function recordedOf(a: unknown): Recorded {
 /** Whether a failure says that nothing was written: a refusal. A fault or no answer does not. */
 const refused = (e: unknown) => (e instanceof Refused && e.status < 500) || e instanceof SignedOut || e instanceof SessionMoved
 
-/** What a gate's answer says to the teamlead: the service's own words (work/mod.rs `answer_gate`). */
-export const gateMessage = (r: { result: GateResult; note?: string }): string => `The user answered the gate: ${r.result}.${r.note ? `\n\n${r.note}` : ''}`
+/** A gate's answer in short, to copy while it is on its way: once it is recorded, the message the teamlead got is copied. */
+export const gateMessage = (r: { result: GateResult; picked?: string; note?: string }): string => `The user answered the gate: ${r.picked === undefined ? r.result : `option \`${r.picked}\``}.${r.note ? `\n\n${r.note}` : ''}`
 
 export interface Answers {
   drafts: GateDrafts
@@ -89,7 +91,7 @@ export function useAnswers(): Answers {
         if (cancels.current.has(task)) return
         // What was written stays until the service has accepted it: taken back, not taken or
         // refused, the form is there again with all of it.
-        const r: Sent = { intent, result: draft.result, note: clean(draft.note ?? '').trim(), files: draft.files, at: new Date().toISOString() }
+        const r: Sent = { intent, result: draft.result, picked: draft.result === 'answered' ? draft.picked : undefined, note: written(draft.note), files: draft.files, at: new Date().toISOString() }
         let on = true
         let timer: ReturnType<typeof setTimeout>
         const unread = () => {
@@ -116,7 +118,10 @@ export function useAnswers(): Answers {
           held.current.delete(task)
           step({ step: 'sending' })
           try {
-            const got = await answerGate(task, r.result === 'problem' ? { result: 'problem', text: r.note } : { result: 'done', text: r.note || null }, r.files.map(f => f.file))
+            const said: GateIn = r.result === 'problem' ? { result: 'problem', text: r.note }
+              : r.picked !== undefined ? { result: 'answered', option: r.picked, text: r.note || null }
+                : { result: 'done', text: r.note || null }
+            const got = await answerGate(task, said, r.files.map(f => f.file))
             recorded(recordedOf(notRead(got) ? got.written.answer : got.answer))
           } catch (error) {
             console.warn(error)
@@ -139,7 +144,7 @@ export function useAnswers(): Answers {
                   if (on) drafts.delete(task)
                   return step({ step: 'over', gate })
                 }
-                const mine = gate.answers?.find(a => !known.includes(a.id) && a.result === r.result && (a.text ?? '') === r.note)
+                const mine = gate.answers?.find(a => !known.includes(a.id) && a.result === r.result && a.option === r.picked && (a.text ?? '') === r.note)
                 if (mine) recorded(mine)
                 else step({ step: 'failed' })
               } catch (error) {

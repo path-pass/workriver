@@ -236,17 +236,43 @@ teamlead reads it and decides.
 |---|---|
 | Who sets them | The teamlead: `task add --kind gate --gate decide … --option ID=LABEL… [--require-note ID]…`, as today's commands; `task edit` with the same, replacing the whole list, `--no-options` empties it. T5 as it is. Refused on any other gate or task, as now, and **once the gate waits**: the user must not press words that changed under the pointer. Then the teamlead drops the gate and makes another |
 | An option | `ID`: 1 to 32 of `a-z`, `0-9`, `-`, once in the list, never `other`; `LABEL`: one line, 1 to 200 characters. 2 to 8 options. **"Other" is always there**, last, added by workriver, and needs a note |
-| What follows | As now, `task add --after` a gate with options is refused until it is answered: what comes next depends on the pick |
+| What follows | As now, a task that follows a gate with options (`--after`, or a review of it by `--reviews`; the present version has the one list of inputs for both) is refused until it is answered: what comes next depends on the pick. The same where the options are edited in after it |
 | Stored | `task.options?`: a JSON list of `{id, label, needs_note}`, in the order given. Not the present A2UI form: nothing in the new model draws it, and this is all it says |
 | The answer | `Verdict::Answered { option, note? }`; result `answered`, the present word; `gate_answer` has a column `option?` |
-| `POST /api/tasks/{id}/answer` | `{"answered": {"option", "text?"}}`, with files as 2.4. Refused, with nothing written, as a failure without a text is: an option not offered; `other` or an option that asks for a note without one; `answered` at a gate with no options; `done` at a gate with options. `problem` is open to every gate |
+| `POST /api/tasks/{id}/answer` | One flat object, tagged by `result`: `{"result": "answered", "option": "hold", "text": "after the release"}`; with files as 2.4, the same object as the part `answer` of the `multipart/form-data` body (`Content-Type: application/json`). Refused, with nothing written, as a failure without a text is: an option not offered; `other` or an option that asks for a note without one; `answered` at a gate with no options; `done` at a gate with options. `problem` is open to every gate. **Asked whatever the gate's state is**, before any file is kept: only an answer the gate could take gets a receipt that it came too late |
 | What the teamlead is told | The same message: "The user answered the gate: option `shared`.", then the note, then the files. The id and not the label: a system message holds no text an agent wrote (permissions.md 1.1), and an id cannot say anything. `task show` prints the options with their labels, and marks the one picked |
-| Reading | `options` with the task (R7); `GateAnswer.option` |
+| Reading | `options` with the task (R7); `GateAnswer.option`; with an answer that was accepted, `told`: the message the teamlead got, whole, which "Copy message" copies (R24) |
 
 **On the page**, the present form: "Answer" and "Problem"; under "Answer" the options as radio
 buttons, none picked, with "say why" or "say what to do instead" beside those that need a note;
 the note; pictures; "Answer", off until one is picked. The head reads "Question" with the scales,
-as now. Answered: "Chose: LABEL", when, the note, the files.
+as now. Answered: "Chose: LABEL", when, the note, the files. A pick not accepted because the gate did not wait yet is
+shown by its id: its options could still change, and the words that id has now may not be those the user picked.
+
+**As built (step 11).** The limits and the rules are the present version's; the record is the
+list above, so nothing of `choices/` came along: what the user sees and picks is the same, the stored form is not.
+The page makes the shape its component reads (`content/choice/`) from the list. **No new right**: T5 makes and edits
+the options, W26 is the pick. A label is an agent's text: the page draws it as text, `task show` quotes it, and no
+message carries it; the teamlead's names the gate, what it asked about, the option's id (or Other), the note, and that
+nothing follows from the answer by itself. **With a design**: a gate that asks about one, directly or through its reviews,
+offers no options, refused when the gate is made and when its options are edited, and what comes before a gate is not edited; after research
+it may, and what it asked about is told together with the pick. A card carries the words of the option picked and
+not the list.
+
+**A text that must say something** (a note that is required, a label, a title, a delivery's note, a finding's words, the
+reason of a drop, an addition, why a merge failed, an agent's name, a message) shows something: spaces, control characters, the marks chat removes and joiners alone
+are none (`shows_nothing`, the present version's test). A joiner within a text stays.
+
+The refusals' words are the present version's but for these:
+
+| Where | Here | Why |
+|---|---|---|
+| A design's gate | "a design is confirmed with a decide gate without --option; put the choices in --text", without "(--go)" | There is no `--go`: a `decide` gate without options asks "may I" |
+| One option only | "… takes at least 2 --option, not 1; to ask may I, give no --option"; of an edit: "…; --no-options takes the options away, and with neither they stay as they are" | The same; an edit without either leaves the list |
+| `done` at a gate with options | "asks the user to choose; answer it with an option", for "submit answered --select ID" | The answer is a tagged body, not a command |
+| `answered` at a gate without | "has no options; answer done or problem", for "has no choices; submit …" | The same |
+| No option in the answer | The body is refused as not of its form, for "pick one option to answer" | The body's type asks for it |
+| A label | One line also excludes tabs, other control characters and Unicode's line separators | The present version excludes only line breaks, in the same words |
 
 ### 2.6 Files on a delivery, on evidence, on a finding
 
@@ -867,10 +893,10 @@ every value of the present enums has one.** Three states and no fourth:
 | Pictures and files in the answer | step 3 |  |
 | What was answered, when, and whether it reached the agent | step 3 |  |
 | Undo within three seconds; copy the message that is sent | step 3 |  |
-| Options to pick, "Other", some asking for a note | step 11 |  |
-| Nothing is put after a question until it is answered | step 11 |  |
+| Options to pick, "Other", some asking for a note | step 11 | same; the record's form differs (2.5) |
+| Nothing is put after a question until it is answered | step 11 | same |
 | Which design it asks about; "you confirmed the design …" to the teamlead, with what comes next | step 13 |  |
-| No options on a gate that confirms a design | step 13 |  |
+| No options on a gate that confirms a design | step 11 | same |
 | Put before a task that is stuck; the answer goes to the agent that waits | step 13 |  |
 | A list of what the template did, left out, did not do | item (4) |  |
 | "Problem" as itemised findings | item (6) |  |
@@ -1107,6 +1133,7 @@ line, beside the branch: measured with `i1234#567` and an agent's mark, the firs
 | A finding of a review that is about several designs revises them all | The design the review names (`--reviews`) | The same: one revision, one design |
 | What a gate asks about is read again at each look | Written on the gate when it begins to wait | An answer is of what the user was shown; a design delivered later has no answer |
 | `task add` without a kind is `implement`, without a text its title is the text; `--after` is needed once a unit has a task, unless a cause names one | Kind, title and text are said; `--after` may be left out | Already so before the kinds. A kind left out would silently make work that changes code; a task that follows nothing is common in an intent with several lines |
+| A question's options are an A2UI surface with its write rule | A list of `{id, label, needs_note}` (2.5) | Nothing else here draws A2UI, and what is shown and picked is the same |
 | Research may deliver a file and no note | Every delivery has a note | The next worker is shown the note; the new version's deliveries have no files yet, and an agent cannot open one |
 | T9 says a wrong finding first, and has words of its own for a design's and a research's empty note | The empty note first, in one sentence for all kinds | Only which of several errors is said first; everything is checked before anything is written |
 | A gate after an answered gate waits | **The same** (X17 took only delivered predecessors until this was compared) | A gate that never asks stops the work behind it and says nothing |

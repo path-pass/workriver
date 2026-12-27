@@ -24,7 +24,7 @@ const APPROVAL: Table = Table {
     key: &["id"],
 };
 const APPROVAL_ANSWER: Table = Table { name: "approval_answer", columns: &["id", "created_at", "updated_at", "approval_id", "option", "answer"], key: &["id"] };
-const GATE_ANSWER: Table = Table { name: "gate_answer", columns: &["id", "created_at", "updated_at", "task_id", "no", "result", "text", "progress", "reason", "message_id"], key: &["id"] };
+const GATE_ANSWER: Table = Table { name: "gate_answer", columns: &["id", "created_at", "updated_at", "task_id", "no", "result", "option", "text", "progress", "reason", "message_id"], key: &["id"] };
 const SWEEP: Table = Table { name: "sweep", columns: &["id", "created_at", "updated_at", "machine_id", "no", "processes", "progress", "result"], key: &["id"] };
 
 /// The tables `inputs` registers at schema version 1.
@@ -50,7 +50,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE INDEX approval_answer_of ON approval_answer(approval_id, id);
          CREATE TABLE gate_answer(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-            task_id TEXT NOT NULL, no INTEGER NOT NULL, result TEXT NOT NULL, text TEXT, progress TEXT NOT NULL, reason TEXT, message_id TEXT);
+            task_id TEXT NOT NULL, no INTEGER NOT NULL, result TEXT NOT NULL, option TEXT, text TEXT, progress TEXT NOT NULL, reason TEXT, message_id TEXT);
          CREATE UNIQUE INDEX gate_answer_task ON gate_answer(task_id, no);
          CREATE TABLE sweep(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
@@ -157,21 +157,22 @@ fn answered((i, approval, option, answer): AnswerRow) -> Result<Answered, Fault>
 
 // --- gate_answer ---
 
-const GATE_ANSWER_COLUMNS: &str = "id, task_id, result, text, progress, reason, message_id, created_at";
+const GATE_ANSWER_COLUMNS: &str = "id, task_id, result, text, progress, reason, message_id, created_at, option";
 
 /// A gate answer's columns as read, in [`GATE_ANSWER_COLUMNS`]' order.
-type GateRow = (String, String, String, Option<String>, String, Option<String>, Option<String>, String);
+type GateRow = (String, String, String, Option<String>, String, Option<String>, Option<String>, String, Option<String>);
 
 fn gate_row(r: &Row<'_>) -> SqlResult<GateRow> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?))
 }
 
-fn gate_answer((i, task, result, text, progress, reason, message, at): GateRow) -> Result<GateAnswer, Fault> {
+fn gate_answer((i, task, result, text, progress, reason, message, at, option): GateRow) -> Result<GateAnswer, Fault> {
     const T: &str = "gate_answer";
-    let verdict = match (result.as_str(), text) {
-        ("done", note) => Verdict::Done(note),
-        ("problem", Some(t)) => Verdict::Problem(t),
-        _ => return Err(broken(T, "a result and a text that do not go together")),
+    let verdict = match (result.as_str(), text, option) {
+        ("done", note, None) => Verdict::Done(note),
+        ("problem", Some(t), None) => Verdict::Problem(t),
+        ("answered", note, Some(option)) => Verdict::Answered { option, note },
+        _ => return Err(broken(T, "a result, an option and a text that do not go together")),
     };
     let receipt = match (progress.as_str(), reason, message) {
         ("confirmed", None, Some(m)) => Ok(id(T, &m, MessageId::parse)?),
@@ -315,6 +316,7 @@ impl Port for Sqlite {
         let result = match verdict.result() {
             GateResult::Done => "done",
             GateResult::Problem => "problem",
+            GateResult::Answered => "answered",
         };
         let (progress, reason, message) = match &receipt {
             Ok(m) => ("confirmed", None, Some(m.as_str())),
@@ -324,10 +326,10 @@ impl Port for Sqlite {
             .conn()
             .query_row(
                 &format!(
-                    "INSERT INTO gate_answer(id, task_id, no, result, text, progress, reason, message_id, created_at, updated_at)
-                     VALUES (?1, ?2, (SELECT COALESCE(MAX(no), 0) + 1 FROM gate_answer WHERE task_id = ?2), ?3, ?4, ?5, ?6, ?7, {NOW}, {NOW}) RETURNING created_at"
+                    "INSERT INTO gate_answer(id, task_id, no, result, text, progress, reason, message_id, option, created_at, updated_at)
+                     VALUES (?1, ?2, (SELECT COALESCE(MAX(no), 0) + 1 FROM gate_answer WHERE task_id = ?2), ?3, ?4, ?5, ?6, ?7, ?8, {NOW}, {NOW}) RETURNING created_at"
                 ),
-                params![id.as_str(), task.as_str(), result, verdict.note(), progress, reason, message],
+                params![id.as_str(), task.as_str(), result, verdict.note(), progress, reason, message, verdict.picked()],
                 |r| r.get(0),
             )
             .map_err(fault)?;

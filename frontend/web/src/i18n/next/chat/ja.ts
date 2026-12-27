@@ -171,7 +171,7 @@ const ja: OneForm<typeof en> = {
       decided: '{{name}} をあなたが判断',
       see: 'この指摘を見る',
     },
-    gate: { done: '完了', problem: '問題あり', answer: '回答する', see: '見る' },
+    gate: { answered: 'その他', done: '完了', problem: '問題あり', answer: '回答する', see: '見る' },
     line: 'ラインが終了しました。引き継ぎ：',
     team: 'チームが完了しました。引き継ぎ：',
     merge_request: 'マージが依頼されました。',

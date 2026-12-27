@@ -181,7 +181,7 @@ const en = {
       decided: 'You decided on {{name}}',
       see: 'see the finding',
     },
-    gate: { done: 'done', problem: 'problem', answer: 'answer it', see: 'see it' },
+    gate: { answered: 'Other', done: 'done', problem: 'problem', answer: 'answer it', see: 'see it' },
     line: 'A line closed; its handoff:',
     team: 'The team finished; its handoff:',
     merge_request: 'A merge is asked.',

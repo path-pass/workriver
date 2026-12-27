@@ -200,11 +200,13 @@ fn said(task: &TaskId, verdict: Verdict) -> Result<Verdict, Error> {
     let verdict = match verdict {
         Verdict::Done(note) => Verdict::Done(note.map(|n| workriver_chat::clean(&n))),
         Verdict::Problem(note) => Verdict::Problem(workriver_chat::clean(&note)),
+        Verdict::Answered { option, note } => Verdict::Answered { option, note: note.map(|n| workriver_chat::clean(&n)) },
     };
-    let blank = verdict.note().is_some_and(|note| note.trim().is_empty());
+    let blank = verdict.note().is_some_and(workriver_chat::shows_nothing);
     match verdict {
         Verdict::Problem(_) if blank => Err(Error::Invalid(Why::new("inputs.problem_without_text", format!("a problem at the gate {task} says what it is")).with("task", task))),
         Verdict::Done(_) if blank => Ok(Verdict::Done(None)),
+        Verdict::Answered { option, .. } if blank => Ok(Verdict::Answered { option, note: None }),
         given => Ok(given),
     }
 }
@@ -219,8 +221,8 @@ pub fn may_answer_gate<B: InputsStore + WorkStore>(b: &B, view: &B::View<'_>, c:
 /// Whether the gate `task` takes `verdict` now, by what [`answer_gate`] asks again: asked alone
 /// before a route stores any file of it. A refusal is what its receipt will say.
 pub fn gate_takes<B: InputsStore + WorkStore + ProjectsStore + MergesStore>(view: &B::View<'_>, work: &Work<'_, B>, task: &TaskId, verdict: &Verdict) -> Result<Result<(), GateRefusal>, Error> {
-    said(task, verdict.clone())?;
-    Ok(work.answerable(view, task)?.map(|_| ()))
+    let verdict = said(task, verdict.clone())?;
+    Ok(work.takes(view, task, &verdict)?.map(|_| ()))
 }
 
 /// W26: the user's answer to the gate `task`, with its receipt, in one unit (inputs.md 2.2):
@@ -249,7 +251,11 @@ pub fn answer_gate<B: InputsStore + WorkStore + ProjectsStore + MergesStore + Fi
                 }
                 receipt
             }
-            Err(found) => Err(found),
+            Err(found) => {
+                // Its list may have changed since.
+                let _ = work.takes(view, task, &verdict)?;
+                Err(found)
+            }
         };
         Ok(b.insert_gate_answer(O, unit, id.clone(), task.clone(), verdict.clone(), receipt)?)
     })
