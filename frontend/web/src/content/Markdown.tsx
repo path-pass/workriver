@@ -1,7 +1,7 @@
 // Markdown an agent wrote, rendered: an attachment in the viewer, or (compact) a task's input,
 // a delivery note, an answer; a conversation's message; an agent's output. Its text is
 // untrusted: react-markdown builds React elements (never an HTML string), raw HTML in it is
-// shown as its text, and so is what Markdown would leave out (`nothingLost`), every text it draws has its controls visible after the parse decoded it
+// shown as code, as it was written (`rawAsCode`), every text it draws has its controls visible after the parse decoded it
 // (visible.ts: `&#x202E;` is drawn `⟨U+202E⟩`), and links follow one rule: unsafe protocols are
 // removed (its default urlTransform), a link to the page itself (a footnote's) or one so
 // removed is its text, workriver's own open in place, and the others open in a new tab
@@ -58,41 +58,18 @@ function workriverPath(href: string | undefined): string | undefined {
   return finding ? `${route}?finding=${encodeURIComponent(finding)}` : route
 }
 
-type MdNode = { type: string; value?: string; url?: string; title?: string | null; identifier?: string; lang?: string | null; meta?: string | null; align?: unknown[]; children?: MdNode[]; position?: { start: { offset?: number }; end?: { offset?: number } } }
+type MdNode = { type: string; value?: string; url?: string; children?: MdNode[]; position?: { start: { offset?: number } } }
 
 /**
- * A remark plugin: who reads the text decides on it, so what Markdown reads and does not draw is
- * shown as it was written: a link's definition or a footnote that nothing refers to, that comes a
- * second time, or whose title no link shows; a link's or an image's title; the cells of a row past
- * its table's head; the words after a code block's language.
+ * Raw HTML is shown as it was written, as code: a block where it was one, else inline. Code is
+ * what no plugin after this makes a link or a chip of, and no element is ever made of it.
  */
-function nothingLost() {
-  return (tree: unknown, file: { value: unknown }) => {
-    const source = String(file.value), named = new Set<string>()
-    const key = (n: MdNode) => `${n.type.startsWith('footnote') ? '^' : ''}${n.identifier}`
-    const refer = (n: MdNode) => {
-      if (n.type.endsWith('Reference')) named.add(key(n))
-      n.children?.forEach(refer)
-    }
-    const text = (value: string): MdNode => ({ type: 'text', value })
-    const line = (value: string): MdNode => ({ type: 'paragraph', children: [text(value)] })
-    const walk = (n: MdNode): MdNode[] => {
-      if (n.type === 'definition' || n.type === 'footnoteDefinition') {
-        // The first of a name is the one that is referred to.
-        const used = named.delete(key(n))
-        if (!used || n.title) {
-          const written = line(source.slice(n.position?.start.offset, n.position?.end?.offset))
-          return used ? [n, written] : [written]
-        }
-      }
-      if (n.type === 'table') n.align = Array.from({ length: Math.max(...n.children!.map(r => r.children!.length)) }, (_, k) => n.align?.[k] ?? null)
-      n.children = n.children?.flatMap(walk)
-      if (n.type === 'code' && n.meta) return [line(`${n.lang} ${n.meta}`), n]
-      return n.title && (n.type === 'link' || n.type === 'image') ? [n, text(` "${n.title}"`)] : [n]
-    }
-    refer(tree as MdNode)
-    walk(tree as MdNode)
-  }
+function rawAsCode() {
+  const walk = (node: MdNode) => node.children?.forEach(c => {
+    if (c.type === 'html') c.type = ['root', 'blockquote', 'listItem', 'footnoteDefinition'].includes(node.type) ? 'code' : 'inlineCode'
+    walk(c)
+  })
+  return (tree: unknown) => walk(tree as MdNode)
 }
 
 /**
@@ -157,12 +134,12 @@ function filePaths() {
 type HastNode = { type: string; value?: string; properties?: Record<string, unknown>; children?: HastNode[] }
 
 /**
- * A rehype plugin: every text drawn, once the parse has decoded its references (and raw HTML
- * shown as text, and an image's alt text), with its controls visible.
+ * A rehype plugin: every text drawn, once the parse has decoded its references (and an
+ * image's alt text), with its controls visible.
  */
 function controlsVisible() {
   const walk = (n: HastNode) => {
-    if ((n.type === 'text' || n.type === 'raw') && n.value !== undefined) n.value = visible(n.value)
+    if (n.type === 'text' && n.value !== undefined) n.value = visible(n.value)
     if (typeof n.properties?.alt === 'string') n.properties.alt = visible(n.properties.alt)
     n.children?.forEach(walk)
   }
@@ -216,7 +193,7 @@ export default function MarkdownView({ text, compact = false, onFile, extend, as
   return (
     <div className={compact ? 'md md-sm' : 'md'} lang={contentLang(text)}>
       <Markdown
-        remarkPlugins={[...SYNTAX, nothingLost, bareUrls, ...(onFile ? [filePaths] : []), ...(extend?.remarkPlugins ?? [])]}
+        remarkPlugins={[...SYNTAX, rawAsCode, bareUrls, ...(onFile ? [filePaths] : []), ...(extend?.remarkPlugins ?? [])]}
         rehypePlugins={[controlsVisible]}
         {...(webLinks && { urlTransform: webOnly })}
         components={{

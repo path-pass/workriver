@@ -13,8 +13,8 @@ import { CopyButton } from '@/ui/CopyButton'
 import { Icon } from '@/ui/Icon'
 import { Tip } from '@/ui/Tip'
 import * as calls from '../../api/calls'
-import { Broken, Refused, together } from '../../api/client'
-import { useLive } from '../../api/useLive'
+import { Broken, Refused, Unreachable } from '../../api/client'
+import { Partly, useLive } from '../../api/useLive'
 import { FailedRead } from '../../app/frames'
 import { Files } from '../../attachments/Files'
 import { Chip, NotHere, Refs, RefsContext } from '../../chat/refs'
@@ -115,15 +115,26 @@ function WholeNote({ note, read, quiet = false }: { note: string; read: ReturnTy
 }
 
 /**
- * The long texts a gate asks about, by their messages, as they are on the page now: one read, and
- * of each its message or its refusal. A text that a later read refuses is not whole here any more.
+ * The long texts a gate asks about, by their messages, as they are on the page now: one read. A
+ * refused text is not whole here any more, whatever became of the others; one with no answer
+ * keeps what it had, and is read again.
  */
 function useAsked(messages: string[]): Map<string, ReturnType<typeof useWhole>> {
-  const { data, error, retry } = useLive(messages.length ? `asked:${messages.join(',')}` : null, [], () => together(messages.map(m => calls.message(m).then(data => ({ data, error: undefined }), error => {
-    if (error instanceof Refused || error instanceof Broken) return { data: undefined, error }
-    throw error
-  }))))
-  return new Map(messages.map((m, k) => [m, { data: data?.[k]?.data, error: data ? data[k]?.error : error, retry }]))
+  type One = Pick<ReturnType<typeof useWhole>, 'data' | 'error'>
+  const had = useRef(new Map<string, One>())
+  const { data, retry } = useLive(messages.length ? `asked:${messages.join(',')}` : null, [], async () => {
+    let lost = false
+    const got = await Promise.all(messages.map(m => calls.message(m).then((data): One => ({ data, error: undefined }), (error): One => {
+      if (error instanceof Refused || error instanceof Broken) return { data: undefined, error }
+      if (!(error instanceof Unreachable)) throw error
+      lost = true
+      return had.current.get(m) ?? { data: undefined, error }
+    })))
+    had.current = new Map(messages.map((m, k) => [m, got[k]!]))
+    if (lost) throw new Partly(had.current)
+    return had.current
+  })
+  return new Map(messages.map(m => [m, { data: undefined, error: undefined, ...data?.get(m), retry }]))
 }
 
 /**

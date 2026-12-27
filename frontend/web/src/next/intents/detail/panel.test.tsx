@@ -9,6 +9,7 @@ import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Refused, Unreachable } from '../../api/client'
 import { Live } from '../../api/live'
+import { RETRY_MS } from '../../api/stream'
 import { LiveContext } from '../../api/useLive'
 import type { Agent, Decider, IntentState, Line, TaskDetail, TaskOne, TaskRow, TeamState } from '../../api/wire'
 import type { Address } from '../../app/address'
@@ -422,6 +423,35 @@ describe('its input', () => {
     expect(sent()).toBe(false)
     await reads(all)
     expect(submit().disabled).toBe(false)
+    got.cards = {}
+  })
+
+  it.each([['m2', 'm3'], ['m3', 'm2']])('of one read, a refused text (%s) is not here though another (%s) had no answer; that one keeps its words and is read again', async (refused, lost) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const no = new Refused(500, { code: 'fault', message: 'no' } as never)
+    const all = Object.fromEntries(['m2', 'm3'].map(m => [m, { message: { text: `all of ${m}`, place: {} } }]))
+    const asks = ['m2', 'm3'].map((m, k) => ({ task: ID(k + 2), kind: 'research', title: m, note: 'beginning', note_long: true, delivery: m, files: [], under_review: false, revises: false }))
+    const reads = async (cards: Record<string, unknown>) => { got.cards = { ...all, ...cards }; await act(async () => { live.first(); await new Promise(r => setTimeout(r, 250)) }) }
+    const seen = () => [...input().querySelectorAll('[data-asked-whole]')].map(p => [p.getAttribute('data-asked-whole'), p.textContent])
+    const submit = () => output().querySelector<HTMLButtonElement>('button[type="submit"]')!
+    const form = () => act(async () => void output().querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    const sent = () => output().querySelector('[data-answer="here"]') !== null
+    const mixed = asks.map(a => (a.delivery === refused ? ['failed', expect.stringMatching(/^beginning.*Try again$/)] : ['here', `all of ${lost}`]))
+    got.cards = all
+    await draw(whole({ kind: 'gate', state: 'waiting', agent: null, asks } as unknown as Partial<TaskDetail>))
+    await reads({ [refused]: no, [lost]: new Unreachable('lost') })
+    expect([seen(), submit().disabled]).toEqual([mixed, true])
+    await form()
+    expect(sent()).toBe(false)
+    // It is owed: made again by itself, with no press and no new connection.
+    got.cards = all
+    await act(async () => await new Promise(r => setTimeout(r, RETRY_MS[0]! + 250)))
+    expect(submit().disabled).toBe(false)
+    await form()
+    await reads({ [refused]: no, [lost]: new Unreachable('lost') })
+    expect(sent(), 'a press already made stands').toBe(true)
+    await press([...output().querySelectorAll('button')].find(b => b.textContent === 'Undo')!)
+    expect([sent(), seen(), submit().disabled]).toEqual([false, mixed, true])
     got.cards = {}
   })
 
