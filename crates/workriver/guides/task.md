@@ -1,8 +1,9 @@
-Read the task, then start it. Record each check and its result; when it failed, say failed in place of passed. What changes the task is a note on it, never only a message. What you find out later about a finding of yours is a note on the finding. Deliver with a summary; of a design or research, the whole result. Each text you hand in is an output with a number. A check or a delivery can carry files. The user opens them. No agent can yet, so say in words what each shows. For a review, name the commit. Findings of a review or tests are a JSON list. Each needs its severity (P1, P2 or P3), the problem, the impact if it is left, and where. Suggest accept, reject or defer if you can say why. Its attachments are a list of paths. A blind review stays in its own thread after delivery.
+Start the task, then read it and the input it names. Record each check and its result; when it failed, say failed in place of passed. What changes the task is a note on it, never only a message. What you find out later about a finding of yours is a note on the finding. Deliver with a summary; of a design or research, the whole result. Each text you hand in is an output with a number. Deliver as `task show` says. A check or a delivery can carry files. The user opens them. No agent can yet, so say in words what each shows. For a review of code, name the commit. Findings of a review or tests are a JSON list. Each needs its severity (P1, P2 or P3), the problem, the impact if it is left, and where. Suggest accept, reject or defer if you can say why. Its attachments are a list of paths. A blind review stays in its own thread after delivery.
 
 ```sh
-workriver task show "$T" --full
 workriver task start "$T"
+workriver task show "$T" --full
+workriver output show "$O"
 workriver task evidence "$T" --command "$CHECK" --result "$RESULT" --passed
 workriver task evidence "$T" --command "$CHECK" --result "$RESULT" --passed --attach "$FILE"
 workriver task note "$T" --file "$NOTE"
@@ -10,7 +11,7 @@ workriver finding note "$F" --file "$NOTE"
 workriver task deliver "$T" --file "$SUMMARY"
 ```
 
-For a review, replace the last command with this one.
+For a review, replace the last command with this one; of a document, without --reviewed.
 
 ```sh
 workriver task deliver "$T" --file "$SUMMARY" --reviewed "$SHA" --findings - <<'END'
