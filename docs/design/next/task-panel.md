@@ -560,11 +560,12 @@ teamlead: what is given replaces what was there, the rest stays.
 - **What the user has at a finding that is replaced is never taken away** (page.md 10): the row stays, "Replaced by a corrected
   list", with the note and the addition as they were written, read-only, to copy or discard; also in a panel opened later,
   and when the new list is empty. A decision in its three seconds is not sent, and never goes to the finding that took
-  its number: "Accept · Not sent: the finding was replaced". What came of an act that was on its way is said there. A row with
-  nothing of the user's goes.
+  its number: "Accept · Not sent: the finding was replaced". What came of an act that was on its way is said there, until
+  it is shown or discarded; a text being written comes before it, and each is discarded alone. A row with nothing of the user's goes.
 - **While a finding is unfolded nothing comes above it or goes**: new findings, a list's replacement and, of a tests task, the
   note and files above the findings wait behind "2 new findings · The delivery note changed" beside "Output", in a line that
-  is there. Shown when pressed, when the last one is folded, or when the user is led to one of them.
+  is there. Shown when pressed, when the last one is folded, or when the user is led to one of them. An ordinary review's
+  note and files are under its findings: they come at once, and bring nothing else with them.
 
 - **A review that read the earlier text says so.** A review's row gets `read_delivery?`, the delivery message of the reviewed task
   when the review started. When it is no longer that task's, the panel and `task show` say "it read an earlier

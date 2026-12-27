@@ -24,8 +24,8 @@ type Seen = Pick<TaskDetail, 'id' | 'state'> & Partial<Pick<TaskDetail, 'finding
  * The end of a finding: a read of its review corrected since it was drawn, without it. One that is
  * not corrected since is an older read, which may be from before the finding was added.
  */
-const replaced = ({ f, amended }: Drawn, review: Seen | undefined) =>
-  review?.findings !== undefined && (review.amended_at ?? '') > (amended ?? '') && !review.findings.some(x => x.id === f.id)
+const replaced = ({ f, amended }: Drawn, review: Seen) =>
+  review.findings !== undefined && (review.amended_at ?? '') > (amended ?? '') && !review.findings.some(x => x.id === f.id)
 
 /** `at`: how the intent stands, nothing while it is not read; `tasks`: those of its tasks this read has. */
 export function useEnded(id: string, at: { intent: IntentState; team: TeamState | undefined } | undefined, tasks?: readonly Seen[]) {
@@ -40,9 +40,8 @@ export function useEnded(id: string, at: { intent: IntentState; team: TeamState 
       if (intent === id && delivery.step === 'pending' && ended('gate', task)) answers!.undo(task)
     for (const [task, { intent, step }] of Object.entries(decisions?.made ?? {}))
       if (intent === id && step === 'pending' && ended('drop', task)) decisions!.undo(task)
-    for (const [finding, { decision, step }] of Object.entries(decisions?.made ?? {})) {
-      const had = decisions!.drawn.get(finding)
-      if (decision !== 'drop' && step === 'pending' && had && replaced(had, tasks?.find(t => t.id === had.task))) decisions!.retire(finding)
-    }
+    for (const review of tasks ?? [])
+      for (const [finding, had] of decisions?.drawn.get(review.id) ?? [])
+        if (decisions!.made[finding]?.step === 'pending' && replaced(had, review)) decisions!.retire(finding)
   })
 }

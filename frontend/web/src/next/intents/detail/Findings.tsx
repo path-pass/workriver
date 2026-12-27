@@ -22,7 +22,7 @@ import { written } from '../../chat/compose'
 import { NotHere, Refs } from '../../chat/refs'
 import { useIntentText } from '../text'
 import { useKept } from '../../lib/kept'
-import { DECISIONS, DecisionsContext, refused, touched, type Decision, type Made } from './decisions'
+import { DECISIONS, DecisionsContext, drafted, refused, release, touched, type Decision, type Made } from './decisions'
 import { Add } from './Add'
 import { DraftText } from './drafts'
 import { Left, Room, Why } from './late'
@@ -150,7 +150,15 @@ function FindingRow({ unit, n, f: read, gone, picked, lead, onOpen, onSelect, on
   const [seen, setSeen] = useState<{ f: Finding; mine?: Made }>({ f })
   const drafts = useContext(DecisionsContext)
   const mine = drafts?.made[f.id]
-  useLayoutEffect(() => { if (!gone) drafts?.drawn.set(read.id, { task: n.id, amended: n.amended, f: read }) })
+  useEffect(() => {
+    if (!drafts) return
+    if (!gone) drafts.drawn.set(n.id, (drafts.drawn.get(n.id) ?? new Map()).set(read.id, { amended: n.amended, f: read }))
+    return () => release(drafts, n.id, read.id)
+  })
+  const sent = drafts?.adding[read.id]
+  const receipt = sent?.step === 'recorded' ? sent : undefined
+  const shown = !gone && receipt !== undefined && !!read.notes?.some(x => x.id === receipt.note)
+  useEffect(() => { if (shown) drafts!.seen(read.id) })
   useLayoutEffect(() => { onOpen(read.id, open); return () => onOpen(read.id, false) }, [onOpen, read.id, open])
   const unfold = (to: boolean) => {
     if (to && !open) setSeen({ f, mine: seen.mine })
@@ -236,8 +244,8 @@ function FindingRow({ unit, n, f: read, gone, picked, lead, onOpen, onSelect, on
         <Decided f={drawn} />
         <Yours f={drawn} now={f} />
         <div className="mt-2 min-h-6">
-          {/* Taken, and then no read showed it: its finding was gone. */}
-          {gone && drafts?.adding[f.id]?.step === 'recorded' ? <div className="flex h-6 items-center gap-2" role="status" data-added-before="">{t('finding.addedBefore')}<Left text="" discard={() => drafts.discard(f.id)} /></div>
+          {/* Taken, and then no read showed it: its finding was gone. What is being written now comes first. */}
+          {gone && receipt && !drafted(drafts!.adds.get(f.id)) ? <div className="flex h-6 items-center gap-2" role="status" data-added-before="">{t('finding.addedBefore')}<Left text="" discard={() => drafts!.seen(f.id)} /></div>
             : <Add on="finding" id={f.id} late={gone ? 'replaced' : undefined} onAdded={setOwn} />}
         </div>
       </CollapsibleContent>
@@ -247,7 +255,9 @@ function FindingRow({ unit, n, f: read, gone, picked, lead, onOpen, onSelect, on
 
 /** What stands above the findings of a tests task: its delivery's note and files. */
 interface Above { note?: string; whole?: string; files?: Attachment[] }
-const same = (a: Above, b: Above) => a.note === b.note && a.whole === b.whole && (a.files ?? []).map(f => f.id).join() === (b.files ?? []).map(f => f.id).join()
+// A correction's message has its own copies of the files there were.
+const sameFiles = (a: Attachment[] = [], b: Attachment[] = []) => a.length === b.length && a.every((f, i) => f.name === b[i]!.name && f.size === b[i]!.size)
+const same = (a: Above, b: Above) => a.note === b.note && a.whole === b.whole && sameFiles(a.files, b.files)
 
 /**
  * The findings of `n` to draw, and what of its output is above them. While one is unfolded, the
@@ -260,7 +270,7 @@ export function useFindings(n: Task, picked?: string) {
   const decisions = useContext(DecisionsContext)
   const read = findingsOf(n)
   const ids = new Set(read.map(f => f.id))
-  const left = decisions ? [...decisions.drawn.values()].filter(d => d.task === n.id && !ids.has(d.f.id) && touched(decisions, d.f.id)).map(d => d.f) : []
+  const left = decisions ? [...decisions.drawn.get(n.id)?.values() ?? []].map(d => d.f).filter(f => !ids.has(f.id) && touched(decisions, f.id)) : []
   const rows = [...left, ...read]
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
   const [onOpen] = useState(() => (id: string, is: boolean) => setOpen(all => {
@@ -281,7 +291,9 @@ export function useFindings(n: Task, picked?: string) {
   const other = !same(above, now)
   const again = () => { kept.again(); setAbove(now) }
   // Led to one that is held: that is the user's own act.
-  if ((other && !(holds && tests)) || (picked !== undefined && kept.came.includes(picked))) again()
+  if (picked !== undefined && kept.came.includes(picked)) again()
+  // An ordinary review's note is under its findings: it moves none.
+  else if (other && !(holds && tests)) setAbove(now)
   const drawn = kept.shown.map(({ row }) => ({ f: row, gone: !ids.has(row.id) }))
   const moves = kept.came.length + kept.left.length > 0
   const said = [moves && (drawn.some(r => r.gone) ? t('finding.listReplaced') : t('finding.came', { count: kept.came.length })), other && tests && t('finding.noteChanged')].filter(Boolean)

@@ -86,7 +86,7 @@ describe('what is still in its seconds', () => {
     ['an empty one', [{ id: 'r', state: 'delivered', amended_at: '2026-12-20T11:00:00Z', findings: [] }], false],
   ])('a decision on a finding: %s', async (_, tasks, sent) => {
     await act(async () => {
-      decisions.drawn.set('f', { task: 'r', amended: '2026-12-20T10:00:00Z', f: { id: 'f' } as Finding })
+      decisions.drawn.set('r', new Map([['f', { amended: '2026-12-20T10:00:00Z', f: { id: 'f' } as Finding }]]))
       decisions.notes.set('f', 'with a set')
       decisions.decide('f', 'revise')
     })

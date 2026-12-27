@@ -11,11 +11,11 @@ import { goToTask } from '../../app/route'
 import { RefsContext } from '../../chat/refs'
 import type { Finding, Task, Unit } from './types'
 import { HOLD_MS } from './answers'
-import { DecisionsContext, useDecisions } from './decisions'
+import { DecisionsContext, useDecisions, type Decisions } from './decisions'
 import { Findings, useFindings } from './Findings'
 
-const sent = vi.hoisted(() => ({ calls: [] as unknown[], fails: undefined as unknown, added: [] as unknown[], waits: undefined as Promise<void> | undefined }))
-vi.mock('../../api/conversation', () => ({ addToFinding: async (...a: unknown[]) => { sent.added.push(a); await sent.waits; return { note_made: 'n9' } }, decideFinding: async (...a: unknown[]) => { sent.calls.push(a); await sent.waits; if (sent.fails !== undefined) throw sent.fails } }))
+const sent = vi.hoisted(() => ({ calls: [] as unknown[], fails: undefined as unknown, added: [] as unknown[], waits: undefined as Promise<void> | undefined, unread: false }))
+vi.mock('../../api/conversation', () => ({ addToFinding: async (...a: unknown[]) => { sent.added.push(a); await sent.waits; return sent.unread ? { written: { finding: a[0], note_made: 'n9' }, not_read: { code: 'x', message: 'no', params: {} } } : { note_made: 'n9' } }, decideFinding: async (...a: unknown[]) => { sent.calls.push(a); await sent.waits; if (sent.fails !== undefined) throw sent.fails } }))
 
 declare global { var IS_REACT_ACT_ENVIRONMENT: boolean }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -49,7 +49,8 @@ const Drawn = (p: Omit<ComponentProps<typeof Findings>, 'shown'>) => {
   const found = useFindings(p.n, p.finding)
   return <>{found.came}<div data-above="">{found.above.note}{found.above.files?.map(f => f.name)}</div><Findings {...p} shown={found} none="none left" /></>
 }
-const Held = ({ children }: { children: ReactNode }) => <DecisionsContext.Provider value={useDecisions()}>{children}</DecisionsContext.Provider>
+let decisions: Decisions
+const Held = ({ children }: { children: ReactNode }) => <DecisionsContext.Provider value={(decisions = useDecisions())}>{children}</DecisionsContext.Provider>
 const button = (name: string) => [...host.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') ?? b.textContent) === name)!
 const click = (e: Element) => act(() => (e as HTMLElement).click())
 const row = (id = 'f1') => host.querySelector(`[data-finding="${id}"]`)!
@@ -555,5 +556,103 @@ describe('a list corrected while the panel is open', () => {
     }
     click(came()!)
     expect([above(), came()]).toEqual(['ran twoa.log', null])
+    // The same file, as the next message's own copy.
+    const copied = tests('ran two', ['a.log'])
+    copied.output.files![0]!.id = 'copy'
+    show(copied)
+    expect(came()).toBeNull()
+  })
+
+  const add = async (words: string, press = true) => {
+    if (!row().querySelector('textarea')) click(button('Add to this finding…'))
+    type(row().querySelector('textarea')!, words)
+    if (press) await act(async () => button('Add').click())
+  }
+  const discards = () => [...row().querySelectorAll('button')].filter(b => b.textContent === 'Discard')
+  const n9 = { id: 'n9', by: 'user', you: true, at: '2026-12-20T10:00:00Z', text: 'one' }
+
+  // The first addition recorded, shown by a read or not yet; a second being written.
+  it.each([
+    ['shown', ...lists[0]], ['shown', ...lists[1]], ['not shown', ...lists[0]], ['not shown', ...lists[1]],
+  ])('the first addition %s, a second written, then %s: the second is there, and is what Discard discards', async (first, _, list) => {
+    show(review(finding()))
+    click(button('Details of P2-1'))
+    await add('one')
+    if (first === 'shown') show(review(finding({ notes: [n9] })))
+    await add('two', false)
+    next(...list)
+    show(task('3'))
+    next(...list)
+    click(button('Details of P2-1'))
+    expect(row().querySelector('textarea')!.value).toBe('two')
+    expect(row().querySelector('[data-added-before]')).toBeNull()
+    click(discards()[0])
+    expect(row().querySelector('textarea')).toBeNull()
+    if (first === 'not shown') {
+      expect(row().querySelector('[data-added-before]')).not.toBeNull()
+      click(discards()[0])
+    }
+    click(button('Details of P2-1'))
+    expect(drawn()).toEqual(list.map(f => f.id))
+  })
+
+  it.each([false, true])('an addition taken with the panel closed, its list replaced: said when it is opened (not read back: %s)', async unread => {
+    let end!: () => void
+    sent.waits = new Promise<void>(ok => { end = ok })
+    sent.unread = unread
+    show(review(finding()))
+    click(button('Details of P2-1'))
+    await add('one')
+    show(task('3'))
+    await act(async () => end())
+    sent.waits = undefined
+    sent.unread = false
+    next(finding({ id: 'g1' }))
+    expect(drawn()).toEqual(['f1', 'g1'])
+    click(button('Details of P2-1'))
+    expect(row().querySelector('[data-added-before]')!.textContent).toContain('Your addition was recorded')
+    // Read after all, it is told: nothing is kept of it.
+    show(review(finding({ notes: [n9] })))
+    expect(decisions.adding).toEqual({})
+  })
+
+  it("an ordinary review's note and files, under its findings, come at once and let nothing above in", () => {
+    const at = (note: string, copy: string, ...f: Finding[]) => { const t = review(...f); return { ...t, output: { ...t.output, note, files: [{ id: copy, name: 'a.log', mime: 'text/plain', size: 1 }] } } }
+    const p1 = finding({ id: 'g1', name: 'P1-1', severity: 'P1' })
+    show(at('read', 'c1', finding()))
+    click(button('Details of P2-1'))
+    for (const [note, copy] of [['read', 'c2'], ['read again', 'c3']] as const) {
+      show(at(note, copy, p1, finding()))
+      expect([host.querySelector('[data-above]')!.textContent, drawn(), came()!.textContent]).toEqual([`${note}a.log`, ['f1'], '1 new finding'])
+    }
+    click(button('Details of P2-1'))
+    expect(drawn()).toEqual(['g1', 'f1'])
+  })
+
+  it('keeps nothing of a finding nobody draws, but where the user has something, and that until it is over', async () => {
+    const kept = () => [...decisions.drawn.values()].flatMap(of => [...of.keys()])
+    const away = () => show(task('3'))
+    show(review(finding(), finding({ id: 'f2', name: 'P2-2' })))
+    expect(kept()).toEqual(['f1', 'f2'])
+    away()
+    expect(decisions.drawn.size).toBe(0)
+    show(review(finding(), finding({ id: 'f2', name: 'P2-2' })))
+    click(button('Details of P2-1'))
+    type(text(), 'Use a set')
+    away()
+    expect(kept()).toEqual(['f1'])
+    next()
+    click(button('Details of P2-1'))
+    click(discards()[0])
+    away()
+    expect(decisions.drawn.size).toBe(0)
+    // A decision sent with the panel closed.
+    show(review(finding()))
+    click(button('Details of P2-1'))
+    click(button('Accept'))
+    away()
+    expect(kept()).toEqual(['f1'])
+    await later(HOLD_MS)
+    expect([sent.calls.length, decisions.drawn.size]).toEqual([1, 0])
   })
 })
