@@ -1,7 +1,7 @@
 //! `work` (code.md 4.3): intents, teams, lines, tasks and what is recorded of them.
 //!
 //! It owns `intent` (the project stream's) and `team`, `line`, `task`, `task_dep`, `task_cause`,
-//! `evidence`, `finding` and `note` (the team's machine's; data.md 2 and 6). Its commands
+//! `task_output`, `task_input`, `evidence`, `finding` and `note` (the team's machine's; data.md 2 and 6). Its commands
 //! are permissions.md W8-W17, and T1-T11 on the team's machine; its
 //! reactions X1 (start a team), X2's first target (stop a team) and X17 (make a gate wait),
 //! which the daemon's one consumer runs in its pass (`agents`; X2's second target, closing a
