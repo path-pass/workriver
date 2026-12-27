@@ -3101,7 +3101,9 @@ fn a_delivery_hands_in_several_documents() {
     let w = World::new();
     let d = Designing { w: &w, t: w.team("one") };
     let (one, two, three) = (d.handed(Kind::Design), d.handed(Kind::Design), d.handed(Kind::Design));
-    let t = d.started(Kind::Design, &[&one, &two]);
+    // The third is only given to be read.
+    let t = d.add(Kind::Design, &[], NewTask { inputs: inputs(&[&three]), revises: inputs(&[&one, &two]), ..new_task(Kind::Design, "change it") });
+    w.work().start_task(&d.t.tl, &t).unwrap();
     let refused = [
         (vec![], "1 to 100 texts, not 0"),
         (vec![written("x", None, Some("t")); 101], "1 to 100 texts, not 101"),
