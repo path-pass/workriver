@@ -1,7 +1,8 @@
 //! The task and the parts its reader may see.
 use std::path::{Path, PathBuf};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Value, json, value::RawValue};
+use crate::http::answer::BODY_MOST;
 use crate::work::{External, GateOption, OTHER, Suggestion};
 use super::{chat::{files, File}, client, output::Output, quoted};
 use super::{client::Failure, records::*};
@@ -36,12 +37,16 @@ struct Entry {
     #[serde(default)] attachments: Vec<PathBuf>,
 }
 
+/// What is wrong with entry `n` of `--outputs`.
+fn of_entry(n: usize, (code,why): Failure) -> Failure { (code,format!("output {n} of the list: {why}")) }
+
 /// The entries of `--outputs`; standard input is read once, by it or by one of its files.
 fn entries(path: &Path, findings: Option<&PathBuf>) -> Result<Vec<Entry>,Failure> {
-    let list: Vec<Value> = serde_json::from_str(&read_list(path)?).map_err(|e| (2,format!("--outputs is a JSON list: {e}")))?;
+    let raw = read_list(path)?;
+    let list: Vec<&RawValue> = serde_json::from_str(&raw).map_err(|e| (2,format!("--outputs is a JSON list: {e}")))?;
     let list = list.into_iter().zip(1..).map(|(one,n)| {
-        let bad = |why: String| (2,format!("output {n} of the list: {why}"));
-        let e: Entry = serde_json::from_value(one).map_err(|e| bad(e.to_string()))?;
+        let bad = |why: String| of_entry(n,(2,why));
+        let e: Entry = serde_json::from_str(one.get()).map_err(|e| bad(e.to_string()))?;
         if e.of.is_some() == e.new.is_some() { return Err(bad("it says of, the output it is the next version of, or new, the title of a new document".into())) }
         if e.new.is_some() && e.title.is_some() { return Err(bad("the title of a new document is what new says".into())) }
         Ok(e)
@@ -220,10 +225,15 @@ impl Command {
                 let route = format!("/api/tasks/{task}/deliver");
                 let mut request = json!({"reviewed_sha":reviewed});
                 if let Some(path) = outputs {
-                    let mut all = entries(&path,findings.as_ref())?.into_iter().map(|e| {
+                    let mut read = 0;
+                    let mut all = entries(&path,findings.as_ref())?.into_iter().zip(1..).map(|(e,n)| {
+                        let text = read_for(&route,&e.file).map_err(|why| of_entry(n,why))?;
+                        // The next is not read once these are more than one command sends.
+                        read += text.len();
+                        if read > BODY_MOST { return Err(of_entry(n,over(&route)())) }
                         let files: Vec<_> = (attach.len()..attach.len()+e.attachments.len()).collect();
                         attach.extend(e.attachments);
-                        Ok(json!({"text":read_for(&route,&e.file)?,"of":e.of,"title":e.new.or(e.title),"files":files}))
+                        Ok(json!({"text":text,"of":e.of,"title":e.new.or(e.title),"files":files}))
                     }).collect::<Result<Vec<_>,Failure>>()?.into_iter();
                     // The first is sent as a delivery of one text is.
                     let mut first = all.next().expect("an entry at least");
@@ -438,8 +448,9 @@ impl Detail {
         for f in self.findings { f.show(&mut out,&mut budget,"Findings"); }
         if doing {
             let code = review && !document;
-            let texts = match &revises[..] { [] => "--file SUMMARY".into(), [one] => format!("--file DOCUMENT --of {one}"), _ => "--outputs LIST (task deliver --help)".to_string() };
+            let texts = match &revises[..] { [] => "--file SUMMARY".into(), [one] => format!("--file DOCUMENT --of {one}"), _ => "--outputs LIST".to_string() };
             out += &format!("\nDeliver: workriver task deliver {id} {texts}{}{}",if code { " --reviewed SHA" } else { "" },if review { " --findings FILE" } else { "" });
+            if revises.len() > 1 { out += "\nLIST is a JSON file; its form: workriver task deliver --help"; }
         }
         if let Some(i) = list { out += &format!("\nEvery output of the intent: workriver output list {i}"); }
         budget.finish(&mut out,&cmd);

@@ -55,6 +55,14 @@ describe('the rows drawn', () => {
     expect(drawn([page([task, m('b')])]).rows, 'in the channel').toEqual(['t', 'b'])
   })
 
+  it('draws one card of a delivery of several texts, the one to the teamlead, on whatever pages they lie; another only when the address names it', () => {
+    const delivered = (id: string, to: string | null) => m(id, agent, to, { kind: 'system', record: { kind: 'delivered', id: 't' } as Message['record'] })
+    const p = [page([m('a'), delivered('one', 'teamlead'), delivered('two', null)]), page([delivered('three', null)]), page([between('b'), m('c')])]
+    expect(drawn(p)).toEqual({ rows: ['a', '[one,b]', 'c'], sizes: [1, 0, 2], keys: ['folded:c'] })
+    expect(drawn(p, { all: true })).toEqual({ rows: ['a', 'one', 'b', 'c'], sizes: [2, 0, 2], keys: [] })
+    expect(drawn(p, { all: true, at: 'three' }).rows).toEqual(['a', 'one', 'three', 'b', 'c'])
+  })
+
   it('counts a run over pages as one, of the page of its last message, and says where there may be more', () => {
     const p = [page([between('a')], 'older'), page([between('b'), m('c'), between('d')])]
     expect(drawn(p, {}, false)).toEqual({ rows: ['[a,b+]', 'c', '[d+]'], sizes: [0, 3], keys: ['folded:c', 'folded:end'] })

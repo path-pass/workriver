@@ -432,7 +432,7 @@ only from a credential.
 | The root: the task as made | The system, in the transaction that makes the task | System message in the intent channel | None; when the task has an agent, a reply "assigned to you" goes to it |
 | The teamlead to the worker | Teamlead | Text, @worker | The worker |
 | The worker's questions and reports | Worker | Text, @teamlead | The teamlead |
-| Delivery | `task deliver` | System message: the delivery note; one for each other text it hands in | The teamlead; the others nobody (the first says what came with it) |
+| Delivery | `task deliver` | System message: the delivery note; one for each other text it hands in | The teamlead; the others nobody (the first says what came with it), and the page draws no card of them |
 | Findings | The review's delivery, one each | Record cards: system messages with no recipient | Nobody (the delivery's message prompts the teamlead once) |
 | An addition to a finding | `finding note` | By its reviewer: a system message of its text, in the review's thread. To whoever works on a task it caused: a fixed sentence naming that task, in the task's thread | The teamlead; that task's agent |
 | A gate waiting / answered | The system | Waiting: a record card. Answered: a notice | Waiting: nobody. Answered: the teamlead |

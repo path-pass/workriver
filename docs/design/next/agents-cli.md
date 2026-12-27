@@ -187,7 +187,7 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
    output: `Output: dN vN[, based on dN vN], workriver output show ID`, and each other text of the same delivery so, with its beginning.
    **A title** is the task's, of a new version its base's, or what `--title` says. `--outputs` takes several texts, a JSON list
    (`-`: standard input): `{file, of, title?, attachments?}` for the next version of `of`, `{file, new, attachments?}` for a new document titled `new`; numbered in its order,
-   all or none, all of it in one command's 1 MiB. `--of` and `of` take only what the task was given with `--revises`.
+   all or none, all of it in one command's 1 MiB; a key twice in an entry is refused. `--of` and `of` take only what the task was given with `--revises`.
    **What a task will do to a document is said as a fact, and nothing is refused for it**: `Will change dN vN (ID).`, or `No document to change is named: what it
    delivers will be a new document.`, by `task add` (not of a gate) and by `task show` until it is delivered; the message of the delivery says
    `Output dN vN (based on dN vN)` or `(new document)`, what was handed in with it, and which document it was to change and did not.
@@ -240,7 +240,7 @@ are exercised at the client until the first write command in slice 3.
 | A text file the caller cannot read | `cannot read PATH: ERROR` | 2 |
 | A team command over its route’s body budget, measured as encoded | `a body holds at most 1048576 bytes` | 2 |
 | A post, a delivery, evidence or a note over the request budget, its texts and files together, measured as encoded | `the whole post must fit in 32 MiB` | 2 |
-| A delivery, evidence or a note whose texts together, measured as encoded, pass 1 MiB, with files or without | `the texts of one command must fit in 1 MiB; put what is longer into a file with --attach` | 2; the service refuses the same |
+| A delivery, evidence or a note whose texts together, measured as encoded, pass 1 MiB, with files or without | `the texts of one command must fit in 1 MiB; put what is longer into a file with --attach, in a list of outputs with its attachments`; of a list, `output N of the list: ` before it, and nothing after that one is read | 2; the service refuses the same |
 | A local error writing the answer, except a broken pipe | `cannot write to standard output: ERROR` with the operating system's reason | 5 |
 | A write whose exchange failed after connection, even if the machine may have saved it | `result unknown. Check workriver kept before sending another command.` | 5 |
 

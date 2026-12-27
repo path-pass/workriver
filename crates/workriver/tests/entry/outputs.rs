@@ -295,7 +295,7 @@ fn several_documents_by_one_command() {
     let (one,two) = (hand("one"),hand("two"));
     let t = task(&["--revises",&one,"--revises",&two]);
     assert!(lead(&["task","show",&t],0).contains(&format!("\nWill change d1 v1 ({one}), d2 v1 ({two}).\n")));
-    assert!(lead(&["task","show",&t],0).contains(&format!("\nDeliver: workriver task deliver {t} --outputs LIST (task deliver --help)\n")));
+    assert!(lead(&["task","show",&t],0).contains(&format!("\nDeliver: workriver task deliver {t} --outputs LIST\nLIST is a JSON file; its form: workriver task deliver --help\n")));
 
     let dir = tempfile::tempdir().unwrap();
     let path = |name: &str, text: &str| { let p = dir.path().join(name); std::fs::write(&p,text).unwrap(); p.to_str().unwrap().to_owned() };
@@ -311,7 +311,7 @@ fn several_documents_by_one_command() {
         (json!([{"file":a,"new":"x","title":"y"}]),"the title of a new document is what new says"),
         (json!([{"file":a,"new":"x","as":"y"}]),"output 1 of the list: unknown field"),
         (json!([{"file":"-","new":"x"},{"file":"-","new":"y"}]),"use standard input only once"),
-        (json!([{"file":dir.path().join("none"),"new":"x"}]),"cannot read"),
+        (json!([{"file":a,"new":"x"},{"file":dir.path().join("none"),"new":"x"}]),"output 2 of the list: cannot read"),
     ] {
         let said = deliver(all,&[],2);
         assert!(said.contains(says),"{said}");
@@ -320,10 +320,32 @@ fn several_documents_by_one_command() {
         assert!(deliver(json!([{"file":a,"new":"x"}]),&more,2).contains(says),"{says}");
     }
     let big = path("big.md",&"x".repeat(600 << 10));
-    assert_eq!(deliver(json!([{"file":big,"new":"x"},{"file":big,"new":"y"}]),&[],2),format!("{TEXTS_TOO_LARGE}\n"),"all of one command together");
+    // Read no further than the one that passes what a command carries: the third is not there.
+    let none = dir.path().join("none");
+    let past = |n: usize| format!("output {n} of the list: {TEXTS_TOO_LARGE}\n");
+    assert_eq!(deliver(json!([{"file":big,"new":"x"},{"file":big,"new":"y"},{"file":none,"new":"z"}]),&[],2),past(2),"all of one command together");
+    let alone = path("alone.md",&"x".repeat((1 << 20)+1));
+    assert_eq!(deliver(json!([{"file":alone,"new":"x"},{"file":none,"new":"z"}]),&[],2),past(1));
+    // Within it as read, past it as sent.
+    let quoted = path("quoted.md",&"\"".repeat(600 << 10));
+    assert_eq!(deliver(json!([{"file":quoted,"new":"x"}]),&[],2),format!("{TEXTS_TOO_LARGE}\n"));
+    assert!(TEXTS_TOO_LARGE.contains("--attach") && TEXTS_TOO_LARGE.contains("attachments"),"how a list names a file too");
+    // One key twice in an entry says two things: neither is taken.
+    for (twice,entry) in [("file",format!(r#"{{"file":"{a}","file":"{b}","of":"{one}"}}"#)),("of",format!(r#"{{"file":"{a}","of":"{one}","of":"{two}"}}"#))] {
+        std::fs::write(list,format!(r#"[{{"file":"{a}","new":"x"}},{entry}]"#)).unwrap();
+        let said = lead(&["task","deliver",&t,"--outputs",list],2);
+        assert!(said.contains(&format!("output 2 of the list: duplicate field `{twice}`")),"{said}");
+    }
     assert!(handed(&t).is_empty());
     let both = json!([{"file":a,"new":"Steps","attachments":[shot]},{"file":b,"of":two,"title":"sign in again","attachments":[b,shot]}]);
-    deliver(both.clone(),&[],0);
+    // By the line `task show` gives, as a shell reads it, its placeholder alone replaced.
+    let shown = lead(&["task","show",&t],0);
+    let line = shown.lines().find_map(|l| l.strip_prefix("Deliver: workriver ")).unwrap().replace("LIST",list);
+    std::fs::write(list,both.to_string()).unwrap();
+    let as_lead = agent(port,&fx.teamlead,&[]);
+    let mut sh = Command::new("/bin/sh");
+    sh.env_clear().envs(as_lead.get_envs().filter_map(|(k,v)| Some((k,v?)))).args(["-c",&format!("'{}' {line}",env!("CARGO_BIN_EXE_workriver"))]);
+    run(&mut sh,0);
     let got = handed(&t);
     // The same delivery again is refused and makes no other version of anything.
     assert!(deliver(both,&[],1).contains("not doing"));

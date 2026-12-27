@@ -51,7 +51,7 @@ pub(super) fn short(s: String) -> String {
 
 /// The JSON of a request to `route` over [`BODY_MOST`]: where files can be sent, a long text
 /// goes into one.
-fn over(route: &str) -> fn() -> Failure {
+pub(super) fn over(route: &str) -> fn() -> Failure {
     if files_part(route).is_some() { || (2,TEXTS_TOO_LARGE.into()) } else { too_large }
 }
 
