@@ -543,6 +543,21 @@ describe('a list corrected while the panel is open', () => {
     expect([drawn(), came()]).toEqual([['g1', 'f1', 'g3'], null])
   })
 
+  // A correction writes the note into a message of its own: another message is not another text.
+  it.each([
+    ['a long note in another message, the same as far as known', { whole: 'm2' }, 'The delivery was updated'],
+    ['another beginning', { note: 'ran two', whole: 'm2' }, 'The delivery note changed'],
+    ['short now', { whole: undefined }, 'The delivery note changed'],
+    ['another file', { whole: 'm2', files: [{ id: 'x', name: 'b.log', mime: 'text/plain', size: 2 }] }, 'The delivery note changed'],
+    ['nothing', {}, undefined],
+  ])('a tests task under an unfolded finding: %s', (_, change, says) => {
+    const tests = (o: object) => { const t = review(finding()); return { ...t, its: { kind: 'tests' } as Task['its'], output: { ...t.output, note: 'ran', whole: 'm1', files: [], ...o } } }
+    show(tests({}))
+    click(button('Details of P2-1'))
+    show(tests(change))
+    expect(came()?.textContent).toBe(says)
+  })
+
   it('a tests task\'s note and files, above its findings, wait too', () => {
     const tests = (note: string, files: string[]) => { const t = review(finding()); return { ...t, its: { kind: 'tests' } as Task['its'], output: { ...t.output, note, files: files.map(name => ({ id: name, name, mime: 'text/plain', size: 1 })) } } }
     const above = () => host.querySelector('[data-above]')!.textContent

@@ -56,9 +56,9 @@ export function AttachButton({ onAdd, disabled }: { onAdd: (a: Local[]) => void;
 /**
  * A waiting gate's output: what came of it and a note, which a problem needs; files welcome. A
  * gate with options (a choice) is answered by picking one, or found a problem with. `late`: why
- * none can be sent.
+ * none can be sent. `unread`: what it asks about is not whole on the page: only a problem can be sent.
  */
-export function GateForm({ intent, gate, answers, late }: { intent: string; gate: Task; answers: Answer[]; late?: Late }) {
+export function GateForm({ intent, gate, answers, late, unread = false }: { intent: string; gate: Task; answers: Answer[]; late?: Late; unread?: boolean }) {
   const { t } = useIntentText()
   const shared = useT().t
   const choice = gate.input.choice
@@ -79,6 +79,7 @@ export function GateForm({ intent, gate, answers, late }: { intent: string; gate
   const submit = () => {
     if (late) return
     const now = current()
+    if (unread && now.result !== 'problem') return
     const note = readNote()
     // Pictures alone do not say what failed.
     if (now.result === 'problem' && showsNothing(clean(note))) return setNoteMissing(true)
@@ -91,6 +92,7 @@ export function GateForm({ intent, gate, answers, late }: { intent: string; gate
     send(gate.id, intent, now, answers.flatMap(a => a.id ?? []))
   }
 
+  const waits = unread && result !== 'problem'
   const asked = result === 'answered' ? choice : undefined
   // What the note is for: why, for an option that asks it; what to do instead, for Other.
   const words = asked && noteWords(asked, picked)
@@ -140,7 +142,8 @@ export function GateForm({ intent, gate, answers, late }: { intent: string; gate
       </ToggleGroup>
       {asked ? <ChoiceSurface choice={asked} picked={picked} disabled={late !== undefined} onPick={v => { update({ picked: v }); setNoteMissing(false) }}>{noteBlock}</ChoiceSurface> : noteBlock}
       <Room instead={late && <><Why late={late} /><Left text={readNote()} discard={() => close(gate.id)} /></>}>
-        <Button type="submit" size="sm" className="rounded-sm" disabled={late !== undefined || (asked && !picked)}>{asked ? shared('choice.answer') : t('gate.submit')}</Button>
+        <Button type="submit" size="sm" className="rounded-sm" disabled={late !== undefined || waits || (asked && !picked)}>{asked ? shared('choice.answer') : t('gate.submit')}</Button>
+        {waits && <span className="min-w-0 flex-1 truncate text-xs text-ink-2" title={t('gate.unread')} data-unread="">{t('gate.unread')}</span>}
       </Room>
     </form>
   )
@@ -176,7 +179,7 @@ function Given({ unit, gate, a }: { unit: Unit; gate: Task; a: Answer }) {
  * A gate's output: every answer written, oldest first, and the form while it waits. The answer
  * given here stands in the form's place from the press until the read has it.
  */
-export function GateOutput({ unit, gate }: { unit: Unit; gate: Task }) {
+export function GateOutput({ unit, gate, unread }: { unit: Unit; gate: Task; unread?: boolean }) {
   const { t } = useIntentText()
   const { sent, close, drafts } = useContext(AnswersContext)!
   const mine = sent[gate.id]
@@ -194,7 +197,7 @@ export function GateOutput({ unit, gate }: { unit: Unit; gate: Task }) {
     <>
       {held && given([{ result: mine.result, picked: mine.picked, note: mine.note, files: mine.files, at: mine.at }])}
       {/* No answer is accepted in an abandoned intent; what was being written for one stays, to be read, copied or discarded. */}
-      {waits ? !held && !past && (unit.abandoned && !drafts.has(gate.id) ? <div className="text-xs text-ink-2">{t('task.late.intent')}</div> : <GateForm intent={unit.id} gate={gate} answers={list} late={unit.abandoned ? 'intent' : undefined} />) : gate.state === 'todo' && <div className="text-xs text-ink-2">{t('io.notWaiting')}</div>}
+      {waits ? !held && !past && (unit.abandoned && !drafts.has(gate.id) ? <div className="text-xs text-ink-2">{t('task.late.intent')}</div> : <GateForm intent={unit.id} gate={gate} answers={list} unread={unread} late={unit.abandoned ? 'intent' : undefined} />) : gate.state === 'todo' && <div className="text-xs text-ink-2">{t('io.notWaiting')}</div>}
       {/* Under the form: one that arrives moves nothing the user is about to press. */}
       {given(list)}
     </>

@@ -355,7 +355,7 @@ several, in the order given.
 **`task_delivery`** — `message_id` (its key: a delivery's or a correction's message), `task_id`, `counted`,
 `changed?`, `begun?`. Written in the unit of the message. `counted`: the checks recorded by then (`passed`, `failed`,
 `not_said`) and its findings (`p1`, `p2`, `p3`), a JSON object; `changed`: what a correction corrected, `begun`: what had begun
-on the delivery before and what to do about it, both in workriver's words. The teamlead's notice, given again or not, and the page's line of that message read it;
+on the delivery before or on a still earlier one, each named with its own, and what to do about it, both in workriver's words. The teamlead's notice, given again or not, and the page's line of that message read it;
 what is recorded later changes none of it, and no id or clock says what came before.
 
 **`evidence`** — `task_id`, `agent_id` (who added it: a blind worker reads only its own),

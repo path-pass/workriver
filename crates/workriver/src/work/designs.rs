@@ -177,23 +177,30 @@ impl Graph {
         asked.filter(|d| self.put(g, *d) != self.tasks[*d].delivery.as_ref()).map(|d| self.tasks[d].id.clone()).collect()
     }
 
-    /// What the teamlead is told with a correction of `task` of what had begun on the delivery
-    /// before: a review started on it, a gate that asks or asked the user about it. One not begun
-    /// yet reads the new one, and nothing is said of it.
-    pub(super) fn begun_on(&self, task: &TaskId) -> Option<String> {
-        let reviews: Vec<&str> = self.tasks.iter().filter(|r| r.reviews.as_ref() == Some(task) && r.read.is_some() && r.state != TaskState::Dropped).map(|r| r.id.as_str()).collect();
-        let gates = |state| self.tasks.iter().filter(move |g| g.state == state && g.asks.iter().any(|a| a.task == *task)).map(|g| &g.id);
+    /// What the teamlead is told with a correction of `task`, whose delivery `before` it replaces, of
+    /// what had begun: a review started, a gate that asks or asked the user about it, each named with
+    /// the delivery it is bound to, `before` or one still earlier. One not begun yet reads the new
+    /// one, and nothing is said of it.
+    pub(super) fn begun_on(&self, task: &TaskId, before: Option<&MessageId>) -> Option<String> {
+        const BEFORE: &str = "the delivery before";
+        const EARLIER: &str = "a still earlier delivery";
+        let which = |bound: &MessageId| if Some(bound) == before { BEFORE } else { EARLIER };
+        let reviews: Vec<(&str, &str)> = self.tasks.iter().filter(|r| r.reviews.as_ref() == Some(task) && r.state != TaskState::Dropped).filter_map(|r| Some((r.id.as_str(), which(r.read.as_ref()?)))).collect();
+        let gates = |state| self.tasks.iter().filter(move |g| g.state == state).filter_map(|g| Some((&g.id, which(&g.asks.iter().find(|a| a.task == *task)?.delivery))));
         let mut said = Vec::new();
-        if !reviews.is_empty() {
-            said.push(format!("Review {} started on the delivery before.", reviews.join(", ")));
+        for on in [BEFORE, EARLIER] {
+            let on_it: Vec<&str> = reviews.iter().filter(|(_, o)| *o == on).map(|(r, _)| *r).collect();
+            if !on_it.is_empty() {
+                said.push(format!("Review {} started on {on}.", on_it.join(", ")));
+            }
         }
-        for g in gates(TaskState::Answered) {
-            said.push(format!("The user answered gate {g} about the delivery before, and the answer stays with that one."));
+        for (g, on) in gates(TaskState::Answered) {
+            said.push(format!("The user answered gate {g} about {on}, and the answer stays with that one."));
         }
         let again = if reviews.is_empty() { "add a new decide gate" } else { "add the review again and a new decide gate after it" };
         let waiting: Vec<_> = gates(TaskState::Waiting).collect();
-        for g in &waiting {
-            said.push(format!("Gate {g} waits and still asks the user about the delivery before. If the change matters to the answer: drop it (`workriver task drop {g} --reason \"...\"`), then {again}."));
+        for (g, on) in &waiting {
+            said.push(format!("Gate {g} waits and still asks the user about {on}. If the change matters to the answer: drop it (`workriver task drop {g} --reason \"...\"`), then {again}."));
         }
         if waiting.is_empty() && !said.is_empty() {
             said.push(format!("If the change matters to {}, ask for it again.", if reviews.is_empty() { "the answer" } else { "the review" }));

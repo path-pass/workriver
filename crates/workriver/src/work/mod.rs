@@ -1540,7 +1540,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         let view = B::view(unit);
         let id = std::slice::from_ref(&task.id);
         let counted = counted(&self.b.evidence_of(O, view, id, None)?, &self.b.findings_of(O, view, id)?);
-        let begun = if changed.is_some() { designs::Graph::read(self.b, view, &task.intent)?.begun_on(&task.id) } else { None };
+        let begun = if changed.is_some() { designs::Graph::read(self.b, view, &task.intent)?.begun_on(&task.id, task.delivery.as_ref()) } else { None };
         self.b.insert_handed(O, unit, &message, &task.id, &Handed { counted, changed: changed.map(str::to_string), begun })?;
         task.delivery = Some(message);
         Ok(self.b.update_task(O, unit, &task)?)

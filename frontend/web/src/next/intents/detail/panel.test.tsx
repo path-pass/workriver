@@ -28,8 +28,9 @@ vi.mock('../../api/calls', () => ({
     return got.task
   },
   message: async (id: string) => {
-    if (got.message instanceof Error) throw got.message
-    return got.cards[id] ?? got.message
+    const one = got.cards[id] ?? got.message
+    if (one instanceof Error) throw one
+    return one
   },
 }))
 vi.mock('../../api/conversation', () => ({ answerGate: () => Promise.reject(new Unreachable('lost')), dropTask: got.drop, addToTask: got.add }))
@@ -358,6 +359,46 @@ describe('its input', () => {
       expect(output().textContent).toContain('npm test')
       expect(output().textContent).toContain('3 passed')
     }
+  })
+
+  it.each([
+    ['confirms', undefined], ['asks', [{ id: 'a', label: 'One', needs_note: false }, { id: 'b', label: 'Two', needs_note: false }]],
+  ])('a gate that %s: only a problem is sent until all it asks about is whole here; a text not read says so and is read again', async (_, options) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const asked = (n: number, o: object = {}) => ({ task: ID(n), kind: 'research', title: `task ${n}`, note: `beginning ${n}`, note_long: true, delivery: `m${n}`, files: [], under_review: false, revises: false, ...o })
+    // One short, two long, and one whose beginning no read had.
+    const gate = { kind: 'gate', state: 'waiting', agent: null, options, asks: [asked(2), asked(3), asked(4, { note: 'short', note_long: false }), asked(5, { note: undefined, note_long: false })] } as unknown as Partial<TaskDetail>
+    const letter = (n: number) => ({ message: { text: `beginning ${n} and line 13`, place: {} } })
+    got.message = new Unreachable('lost')
+    got.cards = { m2: letter(2) }
+    await draw(whole(gate))
+    const places = () => [...input().querySelectorAll('[data-asked-whole]')]
+    const submit = () => output().querySelector<HTMLButtonElement>('button[type="submit"]')!
+    const pick = async (label: string) => press([...output().querySelectorAll('[role="radio"]')].find(b => b.textContent!.includes(label) || b.getAttribute('value') === label)!)
+    const retry = async (k: number) => { await press(places()[k]!.querySelector('button')); await act(async () => await new Promise(r => setTimeout(r, 250))) }
+    const form = () => act(async () => void output().querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    const sent = () => output().querySelector('[data-answer="here"]') !== null
+    if (options) await pick('a')
+    expect(places().map(p => [p.getAttribute('data-asked-whole'), p.textContent])).toEqual([
+      ['here', 'beginning 2 and line 13'], ['failed', expect.stringMatching(/^beginning 3.*Try again$/)], ['failed', expect.stringMatching(/Try again$/)],
+    ])
+    expect([submit().disabled, output().querySelector('[data-unread]') !== null]).toEqual([true, true])
+    // Enter in the form is a way to send, too.
+    await form()
+    expect(sent()).toBe(false)
+    // A problem is no yes.
+    await pick('Problem')
+    expect([submit().disabled, output().querySelector('[data-unread]')]).toEqual([false, null])
+    await pick(options ? 'Answer' : 'Done')
+    got.cards = { m2: letter(2), m3: letter(3) }
+    await retry(1)
+    expect([places()[1]!.textContent, submit().disabled]).toEqual(['beginning 3 and line 13', true])
+    got.cards = { m2: letter(2), m3: letter(3), m5: letter(5) }
+    await retry(2)
+    expect([places()[2]!.textContent, submit().disabled, output().querySelector('[data-unread]')]).toEqual(['beginning 5 and line 13', false, null])
+    await form()
+    expect(sent()).toBe(true)
+    got.cards = {}
   })
 
   it('a gate shows the design it asks about, with its note and the way to it, waiting and once answered; about none, it says so', async () => {

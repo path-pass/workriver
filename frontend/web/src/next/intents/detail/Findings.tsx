@@ -289,6 +289,8 @@ export function useFindings(n: Task, picked?: string) {
   const [above, setAbove] = useState(now)
   const tests = n.its.kind === 'tests'
   const other = !same(above, now)
+  // A correction writes a long note into a message of its own, changed or not: only its beginning tells of a change here.
+  const changed = above.note !== now.note || !sameFiles(above.files, now.files) || (above.whole === undefined) !== (now.whole === undefined)
   const again = () => { kept.again(); setAbove(now) }
   // Led to one that is held: that is the user's own act.
   if (picked !== undefined && kept.came.includes(picked)) again()
@@ -296,7 +298,7 @@ export function useFindings(n: Task, picked?: string) {
   else if (other && !(holds && tests)) setAbove(now)
   const drawn = kept.shown.map(({ row }) => ({ f: row, gone: !ids.has(row.id) }))
   const moves = kept.came.length + kept.left.length > 0
-  const said = [moves && (drawn.some(r => r.gone) ? t('finding.listReplaced') : t('finding.came', { count: kept.came.length })), other && tests && t('finding.noteChanged')].filter(Boolean)
+  const said = [moves && (drawn.some(r => r.gone) ? t('finding.listReplaced') : t('finding.came', { count: kept.came.length })), other && tests && t(changed ? 'finding.noteChanged' : 'finding.deliveryUpdated')].filter(Boolean)
   return {
     rows: drawn,
     above,

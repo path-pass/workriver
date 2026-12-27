@@ -265,6 +265,81 @@ test(`at ${width} px a gate shows the design it asked about, not what is deliver
   await expect(panel).not.toContainText(/Tokens go to (a file|the sky)/)
 })
 
+// The note is longer than a read of the gate gives: what is past its beginning has its own read.
+for (const width of [420, 1440])
+test(`at ${width} px a gate about a long delivery is confirmed only once all of it is shown: reading, failed, tried again, with nothing pressed moving`, async ({ page, d }) => {
+  const { project, intent } = await idleTeamlead(d)
+  await workersStopped(d, { project, id: intent })
+  interface Row { id: string; title: string; state: string }
+  const find = async (title: string) => (await d.api.get<{ items: Row[] }>(`/api/intents/${intent}/tasks`)).items.find(t => t.title === title)
+  const call = async (path: string, body: object) => expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST ${path} ${JSON.stringify(body)}` })).status).toBe(200)
+  const add = async (title: string, state: string, more: object) => {
+    await call(`/api/intents/${intent}/tasks`, { title, text: 'as said', ...more })
+    await expect.poll(async () => (await find(title))?.state).toBe(state)
+    return (await find(title))!.id
+  }
+  const long = (last: string) => [...Array.from({ length: 24 }, (_, k) => `Point ${k + 1} of it.${' And why it is so, at length.'.repeat(20)}`), last].join('\n\n')
+  const design = await add('Where tokens live', 'todo', { kind: 'design' })
+  await call(`/api/tasks/${design}/start`, {})
+  await call(`/api/tasks/${design}/deliver`, { note: long('But only on a Mac.'), findings: [] })
+  await expect.poll(async () => (await find('Where tokens live'))?.state).toBe('delivered')
+  const gate = await add('Confirm it', 'waiting', { kind: 'gate', subkind: 'decide', after: [design] })
+  const { task } = await d.api.get<{ task: { asks: { delivery: string }[] } }>(`/api/tasks/${gate}`)
+  const pinned = task.asks[0]!.delivery
+  // Amended since: what is read is still the message the gate asks about.
+  await call(`/api/tasks/${design}/amend`, { note: long('Everywhere now.') })
+  await page.setViewportSize({ width, height: 900 })
+  await signIn(page, d)
+  // Held, then failed; held again, then let through.
+  let end!: () => void, held!: Promise<void>, how: 'fail' | 'go' = 'fail'
+  const hold = () => { held = new Promise<void>(ok => { end = ok }) }
+  hold()
+  await page.route(url => url.pathname === `/api/messages/${pinned}`, async route => {
+    await held
+    return how === 'fail' ? route.abort() : route.continue()
+  })
+  await page.goto(`${new URL(page.url()).origin}/p/${project}/i/${intent}?task=${gate}`)
+  if (width < 960) await page.locator('[data-width="narrow"] > nav button').nth(1).click()
+  const panel = page.locator(`[data-task-panel="${gate}"]`)
+  const place = panel.locator('[data-asked-whole]'), submit = panel.getByRole('button', { name: 'Submit' }), given = panel.locator('[data-answer]')
+  await expect(place).toHaveAttribute('data-asked-whole', 'reading')
+  await expect(place).toContainText('Reading the whole text…')
+  await expect(place).toContainText('Point 1 of it.')
+  await expect(submit).toBeDisabled()
+  // Where it is while the read is held, and that it is there when the read has ended.
+  const stays = async (ended: () => Promise<void>) => {
+    await submit.scrollIntoViewIfNeeded()
+    await settled(page)
+    // once: one layout, already still.
+    const before = await submit.boundingBox()
+    end()
+    await ended()
+    await settled(page)
+    // once: the same layout, still.
+    expect(await submit.boundingBox()).toEqual(before)
+  }
+  const again = place.getByRole('button', { name: 'Try again' })
+  await stays(() => expect(again).toBeVisible())
+  await expect(submit).toBeDisabled()
+  // A problem needs no whole text to be said.
+  await panel.getByRole('radio', { name: 'Problem' }).click()
+  await expect(submit).toBeEnabled()
+  await panel.getByRole('radio', { name: 'Done' }).click()
+  await expect(submit).toBeDisabled()
+  await expect(given).toHaveCount(0)
+  how = 'go'
+  hold()
+  await again.click()
+  await expect(submit).toBeDisabled()
+  await stays(() => expect(place).toHaveAttribute('data-asked-whole', 'here'))
+  await expect(place).toContainText('But only on a Mac.')
+  await expect(place).not.toContainText('Everywhere now.')
+  await expect(submit).toBeEnabled()
+  await submit.click()
+  await expect(panel.locator('[data-answer="confirmed"]')).toBeVisible({ timeout: 15_000 })
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
 // Under its input (a narrow panel) and beside it: what is pressed stays where it was.
 for (const width of [420, 1440])
 test(`at ${width} px an addition with a picture to the finding that caused a gate, come while it is answered, moves no control`, async ({ page, d }) => {

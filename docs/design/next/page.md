@@ -580,6 +580,11 @@ the present page's panel: the same order, words and marks, on what the new recor
 - **A gate that confirms a design shows the design**: under its text, each design and research it asks about by
   name, a link, with its delivery note, as written on the gate when it began to wait (`asks`; task-panel.md 2.15);
   one delivered later is not drawn there. With none: "This asks about no delivered design."
+  - **The user can say yes only to what was shown whole.** A long note is read by the message the gate
+    is bound to. Until every one is whole on the page, "Submit" is off for "Done" and for a pick, by the button and by the
+    keyboard, with why beside it; "Problem" can always be sent. A long note is in a place of one
+    height that scrolls, at whose foot stands "Reading the whole text…", or that it could not be read, with
+    "Try again": nothing moves when the rest comes.
 - **A gate is answered here and nowhere else** (W26; the user, 2026-12-26), in the present page's
   form: "Done", picked at first, and "Problem"; a note, which "Problem" needs (files alone do not
   say what failed, nor does a note with nothing left of it once chat has removed what hides text,

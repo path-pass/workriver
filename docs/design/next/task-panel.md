@@ -564,7 +564,8 @@ teamlead: what is given replaces what was there, the rest stays.
   it is shown or discarded; a text being written comes before it, and each is discarded alone. A row with nothing of the user's goes.
 - **While a finding is unfolded nothing comes above it or goes**: new findings, a list's replacement and, of a tests task, the
   note and files above the findings wait behind "2 new findings · The delivery note changed" beside "Output", in a line that
-  is there. Shown when pressed, when the last one is folded, or when the user is led to one of them. An ordinary review's
+  is there. A long note has a message of its own with each correction, changed or not: with the same beginning in another
+  message it says "The delivery was updated". Shown when pressed, when the last one is folded, or when the user is led to one of them. An ordinary review's
   note and files are under its findings: they come at once, and bring nothing else with them.
 
 - **A review that read the earlier text says so.** A review's row gets `read_delivery?`, the delivery message of the reviewed task
@@ -580,7 +581,13 @@ teamlead: what is given replaces what was there, the rest stays.
 | A gate that waits | still shows the text it began to wait with, "amended since" beside it (its room is there before, so that no button moves), and its answer is about that; the answer's message says so too | to drop it if the change matters to the answer, add the review again if one had started, and a new decide gate |
 | A gate answered | keeps its answer, about the earlier text; "amended since" | that the answer stays with that one |
 
+  Each is named with the delivery it is bound to: "the delivery before", which this correction replaces, or "a still
+  earlier delivery"; an answer about the first is never read as one about the second.
+
   Present: a gate that waits asks about the amended text. The third row is decided in one function (`Graph::put`).
+- **The user says yes only to what was shown whole** (page.md 5.1a). That holds whichever text a waiting gate shows. Were it to
+  show the newest, as `main` does, the answer would in addition have to name the versions shown and be refused when they are
+  no longer the newest.
 
 ### 2.14 A task's own commits
 

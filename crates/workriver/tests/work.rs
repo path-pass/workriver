@@ -2853,6 +2853,67 @@ fn what_began_on_a_delivery_stays_with_it_when_it_is_amended() {
     }
 }
 
+/// Each is named with the delivery it is bound to, whatever was corrected: what began on the one
+/// just replaced, and what began on one before that, apart; and what a correction said, it says again.
+#[test]
+fn what_began_is_named_with_the_delivery_it_is_bound_to() {
+    use workriver::work::Amendment;
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    // A task whose list of findings can be replaced, corrected in its checks, its note and its list.
+    let t = d.review(&{ let i = d.plain(Kind::Design, &[]); d.done(&i); i });
+    d.done(&t);
+    let on_it = || d.add(Kind::Review, &[], NewTask { reviews: Some(t.clone()), ..new_task(Kind::Review, "of it") });
+    // A round: a review started, a gate answered and one that waits, all on what is delivered now.
+    let design = d.plain(Kind::Design, &[]);
+    d.done(&design);
+    let round = |of: &TaskId| {
+        let review = d.review(of);
+        w.work().start_task(&d.t.tl, &review).unwrap();
+        let (answered, waits) = (d.plain(Kind::Gate, &[of]), d.plain(Kind::Gate, &[of]));
+        d.answer(&answered, Verdict::Done(None));
+        (review, answered, waits)
+    };
+    let amend = |of: &TaskId, a: Amendment| w.work().amend(&d.t.tl, of, &a, &Default::default()).map(|_| told(&w, of).0).unwrap();
+    let noted = |n: &str| Amendment { note: Some(n.into()), ..Amendment::default() };
+    let rest = |waits: &[&TaskId]| waits.iter().map(|g| format!("If the change matters to the answer: drop it (`workriver task drop {g} --reason \"...\"`), then add the review again and a new decide gate after it.")).collect::<Vec<_>>();
+
+    let (r1, a1, w1) = round(&design);
+    let first = amend(&design, noted("b"));
+    assert!(first.contains(&format!("Review {r1} started on the delivery before. The user answered gate {a1} about the delivery before, and the answer stays with that one. Gate {w1} waits and still asks the user about the delivery before. {}", rest(&[&w1])[0])) && !first.contains("still earlier"), "{first}");
+    let (r2, a2, w2) = round(&design);
+    let r0 = d.review(&design);
+    let second = amend(&design, noted("c"));
+    for says in [
+        format!("Review {r2} started on the delivery before. Review {r1} started on a still earlier delivery."),
+        format!("The user answered gate {a1} about a still earlier delivery, and the answer stays with that one."),
+        format!("The user answered gate {a2} about the delivery before, and the answer stays with that one."),
+        format!("Gate {w1} waits and still asks the user about a still earlier delivery. {}", rest(&[&w1])[0]),
+        format!("Gate {w2} waits and still asks the user about the delivery before. {}", rest(&[&w2])[0]),
+    ] {
+        assert!(second.contains(&says), "{says}\n{second}");
+    }
+    assert!(!second.contains(r0.as_str()), "one not started reads the new one: {second}");
+    assert_eq!(told(&w, &design).0, second, "given again it says the same");
+    // A check corrected alone makes a delivery too.
+    let check = w.work().add_evidence(&d.t.tl, &design, "check", "1 failed", None).unwrap();
+    w.work().start_task(&d.t.tl, &r0).unwrap();
+    w.work().add_evidence_with(&d.t.tl, &design, "check", "ok", None, &[], Some(&check)).unwrap();
+    let third = told(&w, &design).0;
+    assert!(third.contains(&format!("Review {r0} started on the delivery before. Review {r1}, {r2} started on a still earlier delivery.")) && third.matches("the delivery before").count() == 1, "{third}");
+
+    // The findings replaced: the same.
+    let one = on_it();
+    w.work().start_task(&d.t.tl, &one).unwrap();
+    let list = || Amendment { findings: Some(vec![finding(Level::P1, "another")]), ..Amendment::default() };
+    let said = amend(&t, list());
+    assert!(said.contains(&format!("Review {one} started on the delivery before.")), "{said}");
+    let two = on_it();
+    w.work().start_task(&d.t.tl, &two).unwrap();
+    let said = amend(&t, Amendment { findings: Some(vec![finding(Level::P1, "a third")]), ..Amendment::default() });
+    assert!(said.contains(&format!("Review {two} started on the delivery before. Review {one} started on a still earlier delivery.")), "{said}");
+}
+
 /// A blind review is told nothing of what became of what it reviews; its readers are.
 #[test]
 fn a_blind_review_is_not_told_that_it_read_an_earlier_delivery() {
