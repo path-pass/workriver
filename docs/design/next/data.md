@@ -329,7 +329,8 @@ line whose branch is `spike/…` is a spike. No column says either.
 | `thread_root` | The system message posted when the task was made; its thread is the task's thread |
 | `reviews?`, `reviewed_sha?` | A review: which task, and the full id of the reviewed commit (40 or 64 lowercase hex digits). `tests` may name the commit they ran on in the same column |
 | `revises?` | A design: the design it was said to be a new version of (`--revises`). One that answers a finding of a design's review revises that design with this empty. Nothing else says a revision: no edge does |
-| `asks?` | A `decide` gate: the designs and research it asks the user about, a JSON list of task ids, written once with `state = waiting` (X17): the newest delivered form of each. The answer stays with them, whatever is delivered later. Empty when it asks about none, and for any other task |
+| `asks?` | A `decide` gate: the designs and research it asks the user about, a JSON list of pairs, a task's id and the id of its delivery's message, written once with `state = waiting` (X17): the newest delivered form of each. The answer stays with those deliveries, whatever is delivered or amended later. Empty when it asks about none, and for any other task |
+| `read_delivery_id?` | A review: the delivery's message of the task it reviews as it was when the review was started, written then and never again; empty when nothing was delivered. It read an earlier delivery when this is no longer that task's `delivery_message_id` |
 | `asked_harness?`, `asked_model?`, `ran_model?` | Copied from its agent at delivery: what it was started with, and what the harness reported it ran (empty when not reported) |
 | `delivery_message_id?` | Set by `task deliver` only |
 | `amended_at?` | When its delivery was last corrected (`task deliver --amend`, `task evidence --instead`): `delivery_message_id` is the correction's message then |
@@ -352,9 +353,9 @@ the moment it waits (T5).
 several, in the order given.
 
 **`task_delivery`** — `message_id` (its key: a delivery's or a correction's message), `task_id`, `counted`,
-`changed?`. Written in the unit of the message. `counted`: the checks recorded by then (`passed`, `failed`,
-`not_said`) and its findings (`p1`, `p2`, `p3`), a JSON object; `changed`: what a correction corrected, in
-workriver's words. The teamlead's notice, given again or not, and the page's line of that message read it;
+`changed?`, `begun?`. Written in the unit of the message. `counted`: the checks recorded by then (`passed`, `failed`,
+`not_said`) and its findings (`p1`, `p2`, `p3`), a JSON object; `changed`: what a correction corrected, `begun`: what had begun
+on the delivery before and what to do about it, both in workriver's words. The teamlead's notice, given again or not, and the page's line of that message read it;
 what is recorded later changes none of it, and no id or clock says what came before.
 
 **`evidence`** — `task_id`, `agent_id` (who added it: a blind worker reads only its own),

@@ -79,6 +79,7 @@ const ja: OneForm<typeof en> = {
     input: '入力',
     output: '出力',
     amended: '{{when}} に修正',
+    readEarlier: '以前の納品を読みました',
     changesOf: '{{label}} による変更',
     notStarted: 'まだ開始していません。',
     notDelivered: 'まだ納品されていません。',
@@ -93,6 +94,7 @@ const ja: OneForm<typeof en> = {
   gate: {
     asks: '確認の対象',
     asksNone: '提出済みの設計は対象になっていません。',
+    amendedSince: 'その後に修正',
     deploy: '手動デプロイ',
     test: '手動テスト',
     decide: '設計の確認',

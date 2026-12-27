@@ -94,10 +94,11 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
       causes: [...new Set(caused.map(c => c.task))].map(review => ({ review, findings: caused.filter(c => c.task === review).map(c => c.id) })),
       notes: t.notes.map(x => noteOf(x, a)),
       of: t.reviews ?? undefined,
+      readEarlier: t.read_earlier,
       sha: t.reviewed_sha ?? undefined,
       predecessorDropped: t.predecessor_dropped || undefined,
       choice: t.options && choiceOf(t.options),
-      asks: t.asks?.map(e => ({ task: e.task, title: e.title, note: e.note, whole: e.note_long ? e.delivery : undefined })),
+      asks: t.asks?.map(e => ({ task: e.task, title: e.title, note: e.note, whole: e.note_long ? e.delivery : undefined, amended: e.amended_since })),
     },
     output: {
       findings: t.findings.map(f => findingOf(f, a)),

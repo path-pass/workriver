@@ -281,6 +281,15 @@ pub struct Handed {
     pub counted: Counted,
     /// Of a correction: which parts it changed.
     pub changed: Option<String>,
+    /// Of a correction: what had begun on the delivery before, and what to do about it.
+    pub begun: Option<String>,
+}
+
+/// A design or research a gate asks about: the task, and which of its deliveries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asked {
+    pub task: TaskId,
+    pub delivery: MessageId,
 }
 
 /// A task that is no longer needed: who said so, when, and why.
@@ -317,11 +326,13 @@ pub struct Task {
     /// A review: the task it reviews, and the commit it reviewed (given at delivery).
     pub reviews: Option<TaskId>,
     pub reviewed_sha: Option<String>,
+    /// A review: the delivery of the task it reviews that stood when it was started; none when there was none.
+    pub read: Option<MessageId>,
     /// A design: the design it was said to revise.
     pub revises: Option<TaskId>,
     /// A `decide` gate that waits or waited: the designs and research it asks the user about,
-    /// as they were when it began to.
-    pub asks: Vec<TaskId>,
+    /// as they were delivered when it began to.
+    pub asks: Vec<Asked>,
     /// A `decide` gate that asks which: what the user picks from; empty: none.
     pub options: Vec<GateOption>,
     /// The finding that led to it.

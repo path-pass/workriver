@@ -221,7 +221,8 @@ run. Everything else is `GET /api/tasks/{id}`'s, whose `TaskDetail`
 is `TaskRow` flattened with the rest (text, thread root, delivery note, evidence,
 findings, notes, a gate's answers, who made it and when, the design it `revises?`, `earlier?`: what was designed and
 found before it, `asks?`: what a `decide` gate that waits or is answered asks about, from its row, empty when it is no
-delivered design; neither ever for a blind worker).
+delivered design, each with `amended_since?` when that gate asks about an earlier delivery; `read_earlier?`: a review started on a
+delivery amended since; none of these ever for a blind worker).
 
 `work::tasks` reads the task rows, their `after` (`deps_of`) and which have no check
 (`unchecked_in`) and nothing else: today's

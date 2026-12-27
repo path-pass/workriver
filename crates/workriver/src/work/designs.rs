@@ -3,7 +3,8 @@
 //! which design stands in another's place, and what was designed and found before a task. What
 //! revises what is said, never read from an edge: by the finding of a design's review that a
 //! design answers, or by `--revises`. What a gate asks about is written on it when it begins
-//! to wait ([`Task::asks`]), so an answer stays with what the user was shown.
+//! to wait ([`Task::asks`]), with the delivery that stood then, so an answer stays with what the
+//! user was shown.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -31,12 +32,14 @@ pub struct Earlier {
     pub kind: Kind,
     pub title: String,
     pub by: Option<AgentId>,
-    /// Its delivery's message; its note, as the page gives a message, and whether that is a beginning.
+    /// Its delivery's message, of what a gate asks about the one it asks about; its note, as the page gives a message, and whether that is a beginning.
     pub delivery: Option<MessageId>,
     pub note: Option<(String, bool)>,
     /// A design: the gate that asks about it, and what the user answered.
     pub gate: Option<TaskId>,
     pub confirmed: Option<bool>,
+    /// It was amended after that gate began to wait, which asks about the delivery before.
+    pub amended_since: bool,
     /// The task that reads this follows it as its review, or revises it.
     pub under_review: bool,
     pub revises: bool,
@@ -53,6 +56,8 @@ pub struct History {
     pub asks: Option<Vec<Earlier>>,
     /// The others before the task; of such a gate, not what it asks about.
     pub earlier: Vec<Earlier>,
+    /// A review started on a delivery that was amended since.
+    pub read_earlier: bool,
 }
 
 impl Graph {
@@ -146,15 +151,54 @@ impl Graph {
 
     /// What the gate `gate` asks the user about as it begins to wait: nothing for a gate of
     /// another kind.
-    pub(super) fn asks(&self, gate: &TaskId) -> Vec<TaskId> {
+    pub(super) fn asks(&self, gate: &TaskId) -> Vec<Asked> {
         let Some(g) = self.at.get(gate).copied().filter(|g| self.decides(*g)) else { return Vec::new() };
-        self.asked(g, &self.standing(None)).into_iter().map(|d| self.tasks[d].id.clone()).collect()
+        self.asked(g, &self.standing(None)).into_iter().filter_map(|d| Some(Asked { task: self.tasks[d].id.clone(), delivery: self.tasks[d].delivery.clone()? })).collect()
     }
 
     /// What was written on the gate `g` when it began to wait; none of one that does not ask.
     fn written(&self, g: usize) -> Option<BTreeSet<usize>> {
         let asks = self.decides(g) && matches!(self.tasks[g].state, TaskState::Waiting | TaskState::Answered);
-        asks.then(|| self.tasks[g].asks.iter().filter_map(|d| self.at.get(d)).copied().collect())
+        asks.then(|| self.tasks[g].asks.iter().filter_map(|d| self.at.get(&d.task)).copied().collect())
+    }
+
+    /// The delivery of `d` that the gate `g` puts to the user; none before it waits. This alone
+    /// decides what a waiting gate shows once that delivery is amended: still the one it began to
+    /// wait with. To show the newest instead, give that here while `g` waits, and write it on the
+    /// gate with the answer.
+    fn put(&self, g: usize, d: usize) -> Option<&MessageId> {
+        self.tasks[g].asks.iter().find(|a| a.task == self.tasks[d].id).map(|a| &a.delivery)
+    }
+
+    /// Those of what the gate `gate` asks about that were amended since it began to wait.
+    pub(super) fn amended_since(&self, gate: &TaskId) -> Vec<TaskId> {
+        let Some(g) = self.at.get(gate).copied() else { return Vec::new() };
+        let asked = self.tasks[g].asks.iter().filter_map(|a| self.at.get(&a.task)).copied();
+        asked.filter(|d| self.put(g, *d) != self.tasks[*d].delivery.as_ref()).map(|d| self.tasks[d].id.clone()).collect()
+    }
+
+    /// What the teamlead is told with a correction of `task` of what had begun on the delivery
+    /// before: a review started on it, a gate that asks or asked the user about it. One not begun
+    /// yet reads the new one, and nothing is said of it.
+    pub(super) fn begun_on(&self, task: &TaskId) -> Option<String> {
+        let reviews: Vec<&str> = self.tasks.iter().filter(|r| r.reviews.as_ref() == Some(task) && r.read.is_some() && r.state != TaskState::Dropped).map(|r| r.id.as_str()).collect();
+        let gates = |state| self.tasks.iter().filter(move |g| g.state == state && g.asks.iter().any(|a| a.task == *task)).map(|g| &g.id);
+        let mut said = Vec::new();
+        if !reviews.is_empty() {
+            said.push(format!("Review {} started on the delivery before.", reviews.join(", ")));
+        }
+        for g in gates(TaskState::Answered) {
+            said.push(format!("The user answered gate {g} about the delivery before, and the answer stays with that one."));
+        }
+        let again = if reviews.is_empty() { "add a new decide gate" } else { "add the review again and a new decide gate after it" };
+        let waiting: Vec<_> = gates(TaskState::Waiting).collect();
+        for g in &waiting {
+            said.push(format!("Gate {g} waits and still asks the user about the delivery before. If the change matters to the answer: drop it (`workriver task drop {g} --reason \"...\"`), then {again}."));
+        }
+        if waiting.is_empty() && !said.is_empty() {
+            said.push(format!("If the change matters to {}, ask for it again.", if reviews.is_empty() { "the answer" } else { "the review" }));
+        }
+        (!said.is_empty()).then(|| said.join(" "))
     }
 
     /// Why the gate `gate` may not offer options, if it may not: a design before it, as
@@ -201,13 +245,21 @@ impl Graph {
         let asked = |d: &usize| asks.as_ref().is_some_and(|a| a.contains(d));
         let shown: BTreeSet<usize> = found.map(|k| stands[k]).filter(|k| self.delivered(*k) && !asked(k)).collect();
         let earlier = shown.into_iter().map(|d| self.told(n, d, gates.get(&d).copied().filter(|_| self.tasks[d].kind == Kind::Design))).collect();
-        History { asks: asks.map(|a| a.into_iter().map(|d| self.told(n, d, Some(n))).collect()), earlier }
+        History { asks: asks.map(|a| a.into_iter().map(|d| self.told(n, d, Some(n))).collect()), earlier, read_earlier: self.read_earlier(n) }
+    }
+
+    /// Whether the review `r` started on a delivery that no longer stands.
+    fn read_earlier(&self, r: usize) -> bool {
+        let of = self.index(&self.tasks[r].reviews);
+        self.tasks[r].read.is_some() && of.is_some_and(|t| self.tasks[t].delivery != self.tasks[r].read)
     }
 
     /// The design or research `d` as the task `n` is told of it, with the gate that asks about it.
     fn told(&self, n: usize, d: usize, gate: Option<usize>) -> Earlier {
         let id = |t: usize| self.tasks[t].id.clone();
         let t = &self.tasks[d];
+        let own = gate == Some(n);
+        let put = gate.and_then(|g| self.put(g, d));
         // A pick confirms nothing: such a gate says itself what was picked.
         let gate = gate.filter(|g| self.tasks[*g].options.is_empty());
         let revises = self.revises[n] == Some(d);
@@ -216,10 +268,11 @@ impl Graph {
             kind: t.kind,
             title: t.title.clone(),
             by: t.agent.clone(),
-            delivery: t.delivery.clone(),
+            delivery: put.filter(|_| own).or(t.delivery.as_ref()).cloned(),
             note: None,
             gate: gate.map(id),
             confirmed: gate.and_then(|g| self.tasks[g].result).map(|r| r == GateResult::Done),
+            amended_since: (own || gate.is_some()) && put.is_some() && put != t.delivery.as_ref(),
             under_review: t.kind == Kind::Design && self.tasks[n].kind == Kind::Review && self.follows(n).any(|b| b == d),
             revises,
             revised_in: (d + 1..self.tasks.len()).find(|r| !revises && *r != n && self.revises[*r] == Some(d) && self.tasks[*r].state != TaskState::Dropped).map(id),

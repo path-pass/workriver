@@ -386,6 +386,10 @@ pub struct TaskDetail {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub delivery_long: Option<bool>,
+    /// Of a review, in its own read: it started on a delivery that was amended since; else absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub read_earlier: Option<bool>,
 }
 
 /// A design or research delivered before a task (task-panel.md 2.15).
@@ -410,6 +414,9 @@ pub struct Earlier {
     pub gate: Option<TaskId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confirmed: Option<bool>,
+    /// It was amended after that gate began to wait, which asks about the delivery before; else absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub amended_since: Option<bool>,
     /// The task that is read reviews it, or revises it.
     pub under_review: bool,
     pub revises: bool,
@@ -433,6 +440,7 @@ impl Earlier {
             files: files.iter().map(Attachment::from).collect(),
             gate: e.gate.clone(),
             confirmed: e.confirmed,
+            amended_since: e.amended_since.then_some(true),
             under_review: e.under_review,
             revises: e.revises,
             revised_in: e.revised_in.clone(),
@@ -477,6 +485,7 @@ impl From<&work::TaskDetail> for TaskDetail {
             answers: None,
             earlier: Vec::new(),
             asks: None,
+            read_earlier: None,
         }
     }
 }
@@ -501,6 +510,7 @@ impl From<&TaskParts> for TaskDetail {
             cause_finding: if let [one] = &t.causes[..] { Some(Box::new(finding(one))) } else { None },
             earlier: t.earlier.iter().map(|(e, files)| Earlier::of(e, files)).collect(),
             asks: t.asks.as_ref().map(|a| a.iter().map(|(e, files)| Earlier::of(e, files)).collect()),
+            read_earlier: t.read_earlier.then_some(true),
             findings: t.detail.findings.iter().map(|f| { let to = led_to(f); Finding { fix_task: to.as_deref().and_then(one_of), leads_to: to, ..finding(f) } }).collect(),
             ..TaskDetail::from(&t.detail)
         }

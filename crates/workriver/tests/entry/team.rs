@@ -177,6 +177,37 @@ fn an_amended_delivery_from_the_command_line() {
     assert_eq!(lines,[("first".to_owned(),0,1),("second".to_owned(),0,1),("second".to_owned(),0,2),("second".to_owned(),1,2)]);
 }
 
+/// A review and a gate begun on a delivery, which is then amended: each says so in its own read.
+#[test]
+fn what_began_on_an_earlier_delivery_says_so() {
+    let (fx,s,user) = served_up();
+    let port = machine_port(&fx,&s);
+    let call = |args:&[&str]| run(&mut agent(port,&fx.teamlead,args),0);
+    let i = fx.team.intent.as_str();
+    let add = |args:&[&str]| made(&call(&[&["task","add",i,"--title","t","--text","x"],args].concat()),"task ");
+    let read = |t:&str| ok(get(s.port,&format!("/api/tasks/{t}"),&user))["task"].take();
+    let design = add(&["--kind","design"]);
+    call(&["task","start",&design]);
+    call(&["task","deliver",&design,"--text","the first text"]);
+    let review = add(&["--kind","review","--reviewer","architecture-review","--reviews",&design]);
+    call(&["task","start",&review]);
+    let gate = add(&["--kind","gate","--gate","decide","--after",&design]);
+    let end = Instant::now() + Duration::from_secs(20);
+    while read(&gate)["state"] != "waiting" {
+        assert!(Instant::now() < end,"the gate never waited");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let (late,old) = ("(it read an earlier delivery; amended since)",", amended after that gate began to wait");
+    assert!(!call(&["task","show",&review]).contains(late) && !call(&["task","show",&gate]).contains(old));
+    assert!(read(&review)["read_earlier"].is_null() && read(&gate)["asks"][0]["amended_since"].is_null());
+    call(&["task","deliver",&design,"--amend","--text","the second text"]);
+    let shown = call(&["task","show",&gate]);
+    assert!(shown.contains(old) && shown.contains("the first text") && !shown.contains("the second text"),"{shown}");
+    assert!(call(&["task","show",&review]).contains(late));
+    let asks = read(&gate)["asks"][0].take();
+    assert_eq!((read(&review)["read_earlier"].clone(),asks["amended_since"].clone(),asks["note"].clone()),(json!(true),json!(true),json!("the first text")));
+}
+
 #[test]
 fn task_round_trip() {
     let (fx,s,user) = served_up();

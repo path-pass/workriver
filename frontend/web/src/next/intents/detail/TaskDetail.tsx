@@ -249,7 +249,8 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
           <h4 className="text-xs text-ink-2">{t(n.input.asks.length ? 'gate.asks' : 'gate.asksNone')}</h4>
           {n.input.asks.map(e => (
             <div key={e.task} className="mt-1 flex flex-col gap-1">
-              <div>{byId(e.task) ? chip(e.task) : visible(e.title)}</div>
+              {/* What shows is the text it began to wait with, which the answer is about. The mark has its room before it comes: no button under it moves. */}
+              <div className="flex flex-wrap items-baseline gap-x-1.5">{byId(e.task) ? chip(e.task) : visible(e.title)}<span className={cn('text-xs text-ink-2', !e.amended && 'invisible')} data-amended={e.amended || undefined}>{t('gate.amendedSince')}</span></div>
               {e.note && <Delivered note={e.note} whole={e.whole} />}
             </div>
           ))}
@@ -303,7 +304,7 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
       {n.dropped && !(had && foot) && <div className="max-h-24 min-h-9 shrink-[1000] overflow-y-auto border-b border-line px-3 py-2" tabIndex={0} role="group" aria-label={t('task.dropping')}><Dropped {...n.dropped} /></div>}
       <div className="min-h-8 flex-[1_1000_96px] overflow-y-auto" tabIndex={0} role="group" aria-label={visible(n.name)}>
       <div className={cn('grid text-sm wrap-anywhere', n.kind === 'review' ? '@min-[560px]/task:grid-cols-[1fr_2fr]' : '@min-[560px]/task:grid-cols-2')}>
-        <div className="min-w-0 p-3" data-io="input"><h3 className="mb-1.5 text-xs font-semibold text-ink-2">{t('io.input')}</h3>{input}</div>
+        <div className="min-w-0 p-3" data-io="input"><h3 className="mb-1.5 flex items-baseline gap-2 text-xs font-semibold whitespace-nowrap text-ink-2">{t('io.input')}{n.input.readEarlier && <span className="min-w-0 truncate font-normal">{t('io.readEarlier')}</span>}</h3>{input}</div>
         <div className="min-w-0 border-t border-line p-3 @min-[560px]/task:border-t-0 @min-[560px]/task:border-l" data-io="output">
           <h3 className="mb-1.5 flex items-baseline gap-2 text-xs font-semibold whitespace-nowrap text-ink-2">
             {t('io.output')}

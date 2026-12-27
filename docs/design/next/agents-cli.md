@@ -64,6 +64,8 @@ model and its text. This replaces `--note` and `--handoff-file` of
   `--instead` names the check this one replaces. Findings are their reviewer's to change, and a blind task is corrected
   by its own agent alone (T10). The teamlead gets one new message for each correction, with the whole note
   and what is delivered now; `task show` says `Amended:` with the time. The same correction again writes nothing.
+  A review started on the delivery before, or a gate that asks about it, stays with that one: the message names them and what to do, and
+  their own `task show` says it.
 - `--findings FILE` (`-`: standard input) is a JSON list of `{severity, problem, impact, where,
   suggestion?, external?, attachments?}`: `where` a list of file paths, `suggestion` a `decision`
   (`accept`, `reject`, `defer`) with its `reason`, `external` a `system` with its `key` and `url?`,

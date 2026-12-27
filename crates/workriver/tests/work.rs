@@ -2787,6 +2787,88 @@ fn a_gate_and_all_that_follow_it_name_the_same_revision() {
     assert_eq!((seen.task, seen.gate, seen.confirmed, seen.in_place_of), (third, None, None, Some(second)), "nobody was asked about the third");
 }
 
+/// What had begun on a delivery stays with it when that is amended, and says so; what had not yet
+/// begun reads the new one. The teamlead is told what to do about the first, and the same again.
+#[test]
+fn what_began_on_a_delivery_stays_with_it_when_it_is_amended() {
+    use workriver::work::Amendment;
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Gate { None, Todo, Waiting, Answered }
+    for gate_is in [Gate::None, Gate::Todo, Gate::Waiting, Gate::Answered] {
+        for started in [false, true] {
+            let at = format!("{gate_is:?}, review started: {started}");
+            let w = World::new();
+            let d = Designing { w: &w, t: w.team("one") };
+            let design = d.plain(Kind::Design, &[]);
+            d.done(&design);
+            // The review stands beside the gate, so that each has its own state.
+            let review = d.review(&design);
+            if started {
+                w.work().start_task(&d.t.tl, &review).unwrap();
+            }
+            let gate = (gate_is != Gate::None).then(|| d.plain(Kind::Gate, &[&design]));
+            if gate_is == Gate::Waiting { w.pass(); }
+            if gate_is == Gate::Answered { d.answer(gate.as_ref().unwrap(), Verdict::Done(None)); }
+            let old = format!("note of {design}");
+            let read_earlier = || d.history(&d.t.tl, &review).read_earlier;
+            assert!(!read_earlier(), "{at}");
+            w.work().amend(&d.t.tl, &design, &Amendment { note: Some("amended".into()), ..Amendment::default() }, &Default::default()).unwrap();
+
+            let g = gate.as_ref().map(ToString::to_string).unwrap_or_default();
+            let mut says = Vec::new();
+            if started { says.push(format!("Review {review} started on the delivery before.")); }
+            let again = if started { "add the review again and a new decide gate after it" } else { "add a new decide gate" };
+            match gate_is {
+                Gate::Waiting => says.push(format!("Gate {g} waits and still asks the user about the delivery before. If the change matters to the answer: drop it (`workriver task drop {g} --reason \"...\"`), then {again}.")),
+                Gate::Answered => {
+                    says.push(format!("The user answered gate {g} about the delivery before, and the answer stays with that one."));
+                    says.push(format!("If the change matters to {}, ask for it again.", if started { "the review" } else { "the answer" }));
+                }
+                _ if started => says.push("If the change matters to the review, ask for it again.".into()),
+                _ => {}
+            }
+            let all = [vec!["The delivery was amended: the note. This takes the place of the one before.".to_string()], says].concat().join(" ");
+            assert_eq!(told(&w, &design).0, all, "{at}");
+
+            // Started after it, a review reads the new one.
+            if !started { w.work().start_task(&d.t.tl, &review).unwrap(); }
+            assert_eq!(read_earlier(), started, "{at}");
+            assert_eq!(told(&w, &design).0, all, "{at}: given again it says the same");
+
+            let Some(gate) = gate else { continue };
+            if gate_is == Gate::Todo { w.pass(); }
+            let late = matches!(gate_is, Gate::Waiting | Gate::Answered);
+            let asks = || d.history(&d.t.tl, &gate).asks.unwrap().into_iter().map(|e| (e.note.unwrap().0, e.confirmed, e.amended_since)).collect::<Vec<_>>();
+            let text = if late { old } else { "amended".to_string() };
+            assert_eq!(asks(), [(text.clone(), (gate_is == Gate::Answered).then_some(true), late)], "{at}");
+            if gate_is != Gate::Answered {
+                let line = format!("\nAmended after the gate began to wait, so that the answer is about the delivery before: {design}.");
+                assert_eq!(d.answer(&gate, Verdict::Done(None)).ends_with(&line), late, "{at}");
+            }
+            assert_eq!(asks(), [(text, Some(true), late)], "{at}: the answer stays with what was shown");
+            // A later task reads the design as it stands, and that the user confirmed the one before.
+            let seen = d.only(&d.plain(Kind::Implement, &[&gate]));
+            assert_eq!((seen.note.unwrap().0.as_str(), seen.gate, seen.confirmed, seen.amended_since), ("amended", Some(gate), Some(true), late), "{at}");
+        }
+    }
+}
+
+/// A blind review is told nothing of what became of what it reviews; its readers are.
+#[test]
+fn a_blind_review_is_not_told_that_it_read_an_earlier_delivery() {
+    use workriver::work::Amendment;
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let work = d.plain(Kind::Implement, &[]);
+    d.done(&work);
+    let review = d.add(Kind::Review, &[], NewTask { reviews: Some(work.clone()), blind: true, ..new_task(Kind::Review, "blind") });
+    let (_, blind) = w.blind_worker(&d.t, &review, &model("codex", None));
+    w.work().start_task(&blind, &review).unwrap();
+    w.work().amend(&d.t.tl, &work, &Amendment { note: Some("amended".into()), ..Amendment::default() }, &Default::default()).unwrap();
+    let read = |c: &Calling| (d.history(c, &review).read_earlier, task_of(&w, c, &review).unwrap().task.read.is_some());
+    assert_eq!((read(&blind), read(&d.t.tl), read(&w.user)), ((false, false), (true, true), (true, true)));
+}
+
 /// Every gate that still asks about a result keeps its agent, whichever is answered first and
 /// whatever a later one says.
 #[test]
@@ -3181,7 +3263,7 @@ fn a_pick_is_told_by_its_id_with_what_the_gate_asked_about() {
     let told = d.answer(&gate, Verdict::Answered { option: "hold".into(), note: Some("after the release".into()) });
     assert_eq!(told, format!("The user answered gate {gate}, which asked about {research}, with option `hold`; its words: `workriver task show {gate}`.\nNext: do what that option says, within the question; add its task with `--after {gate}`. Nothing follows from the answer by itself.\n\nafter the release"));
     let t = task_of(&w, &d.t.tl, &gate).unwrap().task;
-    assert_eq!((t.state, t.result, t.picked.as_deref(), t.asks), (TaskState::Answered, Some(GateResult::Answered), Some("hold"), vec![research.clone()]));
+    assert_eq!((t.state, t.result, t.picked.as_deref(), t.asks), (TaskState::Answered, Some(GateResult::Answered), Some("hold"), vec![work::Asked { task: research.clone(), delivery: task_of(&w, &d.t.tl, &research).unwrap().task.delivery.unwrap() }]));
     let next = d.plain(Kind::Implement, &[&gate]);
     let seen = d.only(&next);
     assert_eq!((seen.task, seen.gate, seen.confirmed), (research, None, None));

@@ -148,12 +148,14 @@ export interface Task {
     /** A review: the task whose changes it looks at, and at which commit. */
     of?: string;
     sha?: string;
+    /** A review: it started on a delivery that was amended since. */
+    readEarlier?: boolean;
     /** A gate: a task before it was dropped. */
     predecessorDropped?: boolean;
     /** A gate that offers options: a question. */
     choice?: Choice;
-    /** A gate that asks or has asked: the designs and research it asks about, as they were delivered when it began to wait. */
-    asks?: { task: string; title: string; note?: string; whole?: string }[];
+    /** A gate that asks or has asked: the designs and research it asks about, as they were delivered when it began to wait; `amended`: one was amended after that. */
+    asks?: { task: string; title: string; note?: string; whole?: string; amended?: boolean }[];
   };
   output: {
     /** Of a review: what was found. */

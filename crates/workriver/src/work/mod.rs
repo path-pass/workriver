@@ -37,7 +37,7 @@ pub(crate) mod store;
 pub use designs::{Earlier, History};
 pub use posts::{ChatPosts, RecordKind};
 pub use options::{GateOption, OTHER};
-pub use store::{Copied, Counted, Decider, Dropped, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Handed, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};
+pub use store::{Asked, Copied, Counted, Decider, Dropped, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Handed, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::SystemTime;
@@ -1061,6 +1061,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 reviewed_sha: None,
                 revises: new.revises.clone(),
                 asks: Vec::new(),
+                read: None,
                 options: new.options.clone(),
                 causes,
                 asked: None,
@@ -1314,6 +1315,10 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let to = if taken { Some(found("agent", &agent, self.others.agent(view, &agent)?)?.agent) } else { None };
             task.agent = Some(agent.clone());
             task.state = TaskState::Doing;
+            // What a review reads is what stands now: a correction made later is not that.
+            if let Some(of) = &task.reviews {
+                task.read = self.b.task(O, view, of)?.and_then(|t| t.delivery);
+            }
             self.b.update_task(O, unit, &task)?;
             let Some(to) = &to else { return Ok(()) };
             self.posts.assigned(unit, by.poster()?, &thread(&intent, &task), &task.id, to)?;
@@ -1535,7 +1540,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         let view = B::view(unit);
         let id = std::slice::from_ref(&task.id);
         let counted = counted(&self.b.evidence_of(O, view, id, None)?, &self.b.findings_of(O, view, id)?);
-        self.b.insert_handed(O, unit, &message, &task.id, &Handed { counted, changed: changed.map(str::to_string) })?;
+        let begun = if changed.is_some() { designs::Graph::read(self.b, view, &task.intent)?.begun_on(&task.id) } else { None };
+        self.b.insert_handed(O, unit, &message, &task.id, &Handed { counted, changed: changed.map(str::to_string), begun })?;
         task.delivery = Some(message);
         Ok(self.b.update_task(O, unit, &task)?)
     }
@@ -1991,13 +1997,17 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         let said = if task.subkind.as_deref() == Some(kinds::DECIDE) {
             let mut designs = Vec::new();
             for asked in &task.asks {
-                if self.b.task(O, B::view(unit), asked)?.is_some_and(|t| t.kind == Kind::Design) {
-                    designs.push(asked.clone());
+                if self.b.task(O, B::view(unit), &asked.task)?.is_some_and(|t| t.kind == Kind::Design) {
+                    designs.push(asked.task.clone());
                 }
             }
-            match verdict.picked() {
+            let said = match verdict.picked() {
                 Some(option) => chosen(&task, option),
                 None => decided(&task, &designs, verdict.result() == GateResult::Done),
+            };
+            match &designs::Graph::read(self.b, B::view(unit), &task.intent)?.amended_since(id)[..] {
+                [] => said,
+                late => format!("{said}\nAmended after the gate began to wait, so that the answer is about the delivery before: {}.", late.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")),
             }
         } else {
             format!("The user answered the gate: {}.", if verdict.result() == GateResult::Done { "done" } else { "problem" })
@@ -2521,7 +2531,7 @@ fn counted(checks: &[Evidence], findings: &[Finding]) -> Counted {
 /// delivery counted, so a message given again says the same.
 pub fn delivered_with<B: WorkStore>(b: &B, view: &B::View<'_>, message: &MessageId, id: &TaskId) -> Result<Option<String>, Fault> {
     let Some(task) = b.task(O, view, id)? else { return Ok(None) };
-    let Some((_, Handed { counted: n, changed })) = b.handed(O, view, std::slice::from_ref(message))?.pop() else { return Ok(None) };
+    let Some((_, Handed { counted: n, changed, begun })) = b.handed(O, view, std::slice::from_ref(message))?.pop() else { return Ok(None) };
     let mut said: Vec<String> = changed.iter().map(|what| format!("The delivery was amended: {what}. This takes the place of the one before.")).collect();
     if n.passed + n.failed + n.not_said > 0 {
         let more = if n.not_said > 0 { format!(", {} not said", n.not_said) } else { String::new() };
@@ -2534,6 +2544,7 @@ pub fn delivered_with<B: WorkStore>(b: &B, view: &B::View<'_>, message: &Message
     if !per.is_empty() {
         said.push(format!("Findings: {}.", per.join(", ")));
     }
+    said.extend(begun);
     Ok((!said.is_empty()).then(|| said.join(" ")))
 }
 
@@ -2606,6 +2617,7 @@ fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn
             task.ran_model = None;
             task.delivery = None;
             task.amended = None;
+            task.read = None;
             task.made_by = None;
         }
         out.push(TaskDetail { task, after, delivery_note, delivery_long, evidence, findings, notes, additions, predecessor_dropped });
@@ -2638,6 +2650,7 @@ pub fn tasks<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller
                 task.ran_model = None;
                 task.delivery = None;
                 task.amended = None;
+                task.read = None;
                 task.made_by = None;
             }
             let after = deps.remove(&task.id).unwrap_or_default().into_iter().map(|(_, id, _)| id).collect();
@@ -2689,7 +2702,7 @@ fn decided(gate: &Task, designs: &[TaskId], done: bool) -> String {
 /// the gate asked about; and that nothing starts from it.
 fn chosen(gate: &Task, option: &str) -> String {
     let id = &gate.id;
-    let about = if gate.asks.is_empty() { String::new() } else { format!(", which asked about {},", gate.asks.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")) };
+    let about = if gate.asks.is_empty() { String::new() } else { format!(", which asked about {},", gate.asks.iter().map(|a| a.task.to_string()).collect::<Vec<_>>().join(", ")) };
     let (which, what) = if option == options::OTHER {
         ("with none of its options: Other (`other`), with a note saying what to do instead.".to_string(), "what the note says")
     } else {

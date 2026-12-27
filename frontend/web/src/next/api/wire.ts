@@ -309,6 +309,10 @@ note_long: boolean, files: Array<Attachment>,
  */
 gate?: TaskId, confirmed?: boolean, 
 /**
+ * It was amended after that gate began to wait, which asks about the delivery before; else absent.
+ */
+amended_since?: boolean, 
+/**
  * The task that is read reviews it, or revises it.
  */
 under_review: boolean, revises: boolean, revised_in?: TaskId, 
@@ -1311,7 +1315,11 @@ earlier?: Array<Earlier>,
  * about, as written when it began to wait; empty: no delivered design. `earlier` is then
  * what it does not ask about.
  */
-asks?: Array<Earlier>, delivery_long?: boolean, id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, 
+asks?: Array<Earlier>, delivery_long?: boolean, 
+/**
+ * Of a review, in its own read: it started on a delivery that was amended since; else absent.
+ */
+read_earlier?: boolean, id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, 
 /**
  * A review's or a gate's own kind.
  */

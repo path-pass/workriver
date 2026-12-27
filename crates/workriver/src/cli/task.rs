@@ -245,7 +245,7 @@ struct Detail {
     delivery: Option<String>, delivery_note: Option<String>, #[serde(default)] delivery_files: Vec<File>, #[serde(default)] delivery_long: bool, result: Option<String>,
     #[serde(default)] options: Vec<GateOption>, picked: Option<String>,
     asked: Option<Model>, ran_model: Option<String>,
-    evidence: Vec<Evidence>, findings: Vec<Finding>, #[serde(default)] cause_findings: Vec<Finding>, notes: Vec<Note>, #[serde(default)] earlier: Vec<Earlier>, asks: Option<Vec<Earlier>>,
+    evidence: Vec<Evidence>, findings: Vec<Finding>, #[serde(default)] cause_findings: Vec<Finding>, notes: Vec<Note>, #[serde(default)] earlier: Vec<Earlier>, asks: Option<Vec<Earlier>>, #[serde(default)] read_earlier: bool,
 }
 #[derive(Deserialize)]
 struct Dropped { by: String, at: String, why: String }
@@ -262,7 +262,7 @@ struct Finding {
 #[derive(Deserialize)]
 struct Earlier {
     task: String, kind: String, title: String, by: Option<String>, delivery: Option<String>,
-    note: Option<String>, note_long: bool, files: Vec<EarlierFile>, gate: Option<String>, confirmed: Option<bool>,
+    note: Option<String>, note_long: bool, files: Vec<EarlierFile>, gate: Option<String>, confirmed: Option<bool>, #[serde(default)] amended_since: bool,
     under_review: bool, revises: bool, revised_in: Option<String>, in_place_of: Option<String>,
 }
 #[derive(Deserialize)]
@@ -282,6 +282,7 @@ impl Earlier {
                 None => format!(", not confirmed yet (gate {g})"),
             };
         }
+        if self.amended_since { *out += ", amended after that gate began to wait"; }
         if let Some(t) = self.revised_in { *out += &format!(", being revised in {t}"); }
         match self.note.filter(|n| !n.is_empty()) {
             Some(n) => preview(out,&n,self.note_long,self.delivery.map(|m| format!("chat show {m}")).as_deref()),
@@ -340,7 +341,7 @@ impl Detail {
         if let Some(at) = self.amended_at { out += &format!("\nAmended: {at}"); }
         for t in self.after { out += &format!("\nAfter task {t}"); }
         if self.predecessor_dropped { out += "\nPredecessor dropped"; }
-        if let Some(t) = self.reviews { out += &format!("\nReviews task {t}"); }
+        if let Some(t) = self.reviews { out += &format!("\nReviews task {t}"); if self.read_earlier { out += " (it read an earlier delivery; amended since)"; } }
         if let Some(t) = self.revises { out += &format!("\nRevises task {t}"); }
         for f in or_one(self.causes,self.cause) { out += &format!("\nCause: finding {f}"); }
         if let Some(s) = self.reviewed_sha { out += &format!("\n{}: {}",if tests { "Tests ran on commit" } else { "Reviewed commit" },quoted(s)); }

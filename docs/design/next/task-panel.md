@@ -568,8 +568,19 @@ teamlead: what is given replaces what was there, the rest stays.
   note and files are under its findings: they come at once, and bring nothing else with them.
 
 - **A review that read the earlier text says so.** A review's row gets `read_delivery?`, the delivery message of the reviewed task
-  when the review started. When it is no longer that task's, the panel and `task show` say "it read an earlier
-  delivery", and so does the message to the teamlead, with what to do about a gate that waits.
+  when the review started (`task.read_delivery_id`). When it is no longer that task's, the panel (beside "Input") and
+  `task show` say "it read an earlier delivery". A blind reviewer is not told.
+- **What had begun on a delivery stays with it**; what had not begun reads the new one. A gate keeps which delivery
+  it asks about (`task.asks`). The correction's message tells the teamlead of the first, with what to do:
+
+| When it is amended | It then | The teamlead is told |
+|---|---|---|
+| A review not started; a gate that does not wait yet | reads, or asks about, the new delivery | nothing |
+| A review started | says that it read an earlier delivery | which review; to ask for it again if the change matters to it |
+| A gate that waits | still shows the text it began to wait with, "amended since" beside it (its room is there before, so that no button moves), and its answer is about that; the answer's message says so too | to drop it if the change matters to the answer, add the review again if one had started, and a new decide gate |
+| A gate answered | keeps its answer, about the earlier text; "amended since" | that the answer stays with that one |
+
+  Present: a gate that waits asks about the amended text. The third row is decided in one function (`Graph::put`).
 
 ### 2.14 A task's own commits
 

@@ -82,6 +82,7 @@ const en = {
     input: 'Input',
     output: 'Output',
     amended: 'amended {{when}}',
+    readEarlier: 'it read an earlier delivery',
     changesOf: 'Changes from {{label}}',
     notStarted: 'Not started yet.',
     notDelivered: 'Not delivered yet.',
@@ -96,6 +97,7 @@ const en = {
   gate: {
     asks: 'What this asks about',
     asksNone: 'This asks about no delivered design.',
+    amendedSince: 'amended since',
     deploy: 'Manual deploy',
     test: 'Manual test',
     decide: 'Confirm design',

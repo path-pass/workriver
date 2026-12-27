@@ -216,6 +216,15 @@ describe('who made it, and its times', () => {
     await draw(whole({ amended_at: '2026-11-20T13:00:00Z' }))
     expect(output()).toMatch(/^Outputamended .*2026/)
   })
+
+  it('a review started on a delivery amended since says that it read an earlier one', async () => {
+    const heading = () => host.querySelector('[data-io="input"] h3')!.textContent!
+    for (const [read_earlier, says] of [[undefined, 'Input'], [true, 'Inputit read an earlier delivery']] as const) {
+      act(() => root.render(null))
+      await draw(whole({ kind: 'review', reviews: ID(2), read_earlier }))
+      expect(heading()).toBe(says)
+    }
+  })
 })
 
 describe('a request its agent waits on', () => {
@@ -359,9 +368,16 @@ describe('its input', () => {
     await draw(whole({ ...gate, state: 'waiting' }))
     for (const state of ['waiting', 'answered'] as const) {
       await again(whole({ ...gate, state }))
-      expect(input().querySelector('[data-asks]')!.textContent).toBe('What this asks abouti14#2 task 2Tokens in the keychain')
+      // The mark's room is there, the mark is not.
+      expect([...input().querySelectorAll('[data-asks] .invisible')].map(e => e.textContent)).toEqual(['amended since'])
+      expect(input().querySelector('[data-asks]')!.textContent).toBe('What this asks abouti14#2 task 2amended sinceTokens in the keychain')
       expect(host.textContent).not.toContain('Tokens in a file')
     }
+    // Amended since: the text stays the one it asks about, and says so.
+    await again(whole({ ...gate, state: 'waiting', asks: [{ ...asks[0]!, amended_since: true }] } as unknown as Partial<TaskDetail>))
+    expect(input().querySelector('[data-asks]')!.textContent).toBe('What this asks abouti14#2 task 2amended sinceTokens in the keychain')
+    expect(input().querySelector('[data-asks] .invisible')).toBeNull()
+    expect(input().querySelector('[data-asks] [data-amended]')!.textContent).toBe('amended since')
     await press(input().querySelector('[data-asks] [data-chip="task"]')!)
     expect(got.went.pop()).toMatchObject({ task: ID(2) })
     await again(whole({ ...gate, state: 'waiting', asks: [] }))

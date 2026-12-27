@@ -216,7 +216,8 @@ test('a file dropped beside the form is not opened in the page\'s place', async 
   expect(kept).toBe(true)
 })
 
-test('a gate shows the design it asked about, not the one delivered while it waits, before and after the answer', async ({ page, d }) => {
+for (const width of [420, 1440])
+test(`at ${width} px a gate shows the design it asked about, not what is delivered or amended while it waits, before and after the answer`, async ({ page, d }) => {
   const { project, intent } = await idleTeamlead(d)
   await workersStopped(d, { project, id: intent })
   interface Row { id: string; title: string; state: string }
@@ -237,17 +238,31 @@ test('a gate shows the design it asked about, not the one delivered while it wai
   const first = await design('Where tokens live', 'Tokens go to the keychain.')
   const gate = await add('Confirm it', 'waiting', { kind: 'gate', subkind: 'decide', after: [first] })
   await design('Where they live now', 'Tokens go to a file.', { revises: first })
-  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.setViewportSize({ width, height: 900 })
   await signIn(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${project}/i/${intent}?task=${gate}`)
+  if (width < 960) await page.locator('[data-width="narrow"] > nav button').nth(1).click()
   const panel = page.locator(`[data-task-panel="${gate}"]`)
   const asks = panel.locator('[data-asks]')
   await expect(asks).toContainText('Where tokens live')
   await expect(asks).toContainText('Tokens go to the keychain.')
-  await panel.getByRole('button', { name: 'Submit' }).click()
+  const submit = panel.getByRole('button', { name: 'Submit' }), mark = asks.getByText('amended since')
+  await expect(mark).toBeHidden()
+  await submit.scrollIntoViewIfNeeded()
+  await settled(page)
+  // once: one layout, already still.
+  const before = await submit.boundingBox()
+  await call(`/api/tasks/${first}/amend`, { note: 'Tokens go to the sky.' })
+  await expect(asks.locator('[data-amended]')).toHaveText('amended since')
+  await settled(page)
+  // once: the same layout, still.
+  expect(await submit.boundingBox()).toEqual(before)
+  await expect(asks).toContainText('Tokens go to the keychain.')
+  await submit.click()
   await expect(panel.locator('[data-answer="confirmed"]')).toBeVisible({ timeout: 15_000 })
   await expect(asks).toContainText('Tokens go to the keychain.')
-  await expect(panel).not.toContainText('Tokens go to a file.')
+  await expect(mark).toBeVisible()
+  await expect(panel).not.toContainText(/Tokens go to (a file|the sky)/)
 })
 
 // Under its input (a narrow panel) and beside it: what is pressed stays where it was.
