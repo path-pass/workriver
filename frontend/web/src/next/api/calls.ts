@@ -6,7 +6,7 @@ import { shown, shownOne, shownPage, type ChatPage, type Message, type Needs } f
 import type * as Sent from './wire'
 import type {
   Agent, AgentNow, HarnessAnswer, HarnessRequest, Machine, SignIn, AgentOne, AnswerIn, ApprovalAnswered, CloseIn, DelegateIn, InputOne, Intent, IntentLine, IntentEditIn, IntentIn, IntentNoteIn, IntentNow, IntentOne,
-  IntentRankIn, Items, LineDiff, Listed, Load, MachineIn, MachineNow, MachineProcesses, Machines, ModelIn, OutputPage, OutputRow,
+  IntentRankIn, Items, LineDiff, Listed, Load, MachineIn, MachineNow, MachineProcesses, Machines, ModelIn, OutputOne, OutputPage, OutputRow,
   DropIn, PutOffs, TogetherIn, TogetherOut, Processes, ProjectEditIn, ProjectIn, ProjectList, ProjectMerge, ProjectNow, ProjectOne, RepositoryEditIn, RepositoryIn, RepositoryNow, RequestWhole, Resolution, Session, Sidebar, StopIn,
   Sweep, SweepIn, SweepNow, TaskOne, TaskRow, TodoEditIn, TodoIn, TodoNow, TodoRankIn, Todos, WaitingItem, WholeFile,
 } from './wire'
@@ -63,6 +63,9 @@ export const names = (project: string, typed: string[]) =>
 
 /** One message whole (R14): a long message's rest, read when asked. */
 export const message = (id: string) => http().get<Sent.MessageOne>(`/api/messages/${enc(id)}`).then(shownOne)
+
+/** An output whole (R27), a gate's answer in its parts. */
+export const outputWhole = (id: string) => http().get<OutputOne>(`/api/outputs/${enc(id)}`)
 
 /** A file's bytes (R16), read with the session's header: never the route opened as a link. */
 export const attachment = (id: string) => http().bytes(`/api/attachments/${enc(id)}`)

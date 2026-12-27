@@ -243,10 +243,16 @@ test('a gate shows the design it asked about, not the one delivered while it wai
   const panel = page.locator(`[data-task-panel="${gate}"]`)
   const asks = panel.locator('[data-asks]')
   await expect(asks).toContainText('Where tokens live')
-  await expect(asks).toContainText('Tokens go to the keychain.')
+  // A link to the text it asked about, read in its window; opened or not, it can be answered.
+  const read = async () => {
+    await asks.getByRole('button', { name: 'd1 v1 Where tokens live' }).click()
+    await expect(page.locator('[data-viewer]')).toContainText('Tokens go to the keychain.')
+    await page.locator('[data-viewer]').getByRole('button', { name: 'Close' }).click()
+  }
+  await expect(asks).not.toContainText('Tokens go to the keychain.')
   await panel.getByRole('button', { name: 'Submit' }).click()
   await expect(panel.locator('[data-answer="confirmed"]')).toBeVisible({ timeout: 15_000 })
-  await expect(asks).toContainText('Tokens go to the keychain.')
+  await read()
   await expect(panel).not.toContainText('Tokens go to a file.')
 })
 

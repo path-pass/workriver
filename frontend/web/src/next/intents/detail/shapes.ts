@@ -95,14 +95,15 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
       sha: t.reviewed_sha ?? undefined,
       predecessorDropped: t.predecessor_dropped || undefined,
       choice: t.options && choiceOf(t.options),
-      asks: t.asks?.map(e => ({ task: e.task, title: e.title, note: e.note, whole: e.note_long ? e.delivery : undefined })),
+      asks: t.asks?.map(e => ({ task: e.task, title: e.title, version: e.output })),
     },
     output: {
       findings: t.findings.map(f => findingOf(f, a)),
       answers: t.answers?.map(answerOf),
       note: t.delivery_note ?? undefined,
       files: t.delivery_files,
-      whole: t.delivery_long && t.delivery !== null ? t.delivery : undefined,
+      long: t.delivery_long,
+      version: t.output,
       evidence: t.evidence.map(e => ({ command: e.command, result: e.outcome ?? undefined, summary: e.result, files: e.files })),
     },
   }

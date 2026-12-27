@@ -10,7 +10,7 @@ import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Refused, Unreachable } from '../../api/client'
 import { Live } from '../../api/live'
 import { LiveContext } from '../../api/useLive'
-import type { Agent, Decider, IntentState, Line, TaskDetail, TaskOne, TaskRow, TeamState } from '../../api/wire'
+import type { Agent, Decider, IntentState, Line, OutputVersion, TaskDetail, TaskOne, TaskRow, TeamState } from '../../api/wire'
 import type { Address } from '../../app/address'
 import { ShowConversation } from '../../app/showConversation'
 import { SharedNeeds, type AllNeeds } from '../../attention/shared'
@@ -21,7 +21,7 @@ import { GateDraftsContext } from './drafts'
 import { TaskPanel } from './Panel'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const got = vi.hoisted(() => ({ task: undefined as unknown, message: undefined as unknown, cards: {} as Record<string, unknown>, went: [] as unknown[], drop: vi.fn(), add: vi.fn() }))
+const got = vi.hoisted(() => ({ task: undefined as unknown, message: undefined as unknown, output: undefined as unknown, asked: [] as string[], cards: {} as Record<string, unknown>, went: [] as unknown[], drop: vi.fn(), add: vi.fn() }))
 vi.mock('../../api/calls', () => ({
   taskWhole: async () => {
     if (got.task instanceof Error) throw got.task
@@ -30,6 +30,11 @@ vi.mock('../../api/calls', () => ({
   message: async (id: string) => {
     if (got.message instanceof Error) throw got.message
     return got.cards[id] ?? got.message
+  },
+  outputWhole: async (id: string) => {
+    got.asked.push(id)
+    if (got.output instanceof Error) throw got.output
+    return got.output
   },
 }))
 vi.mock('../../api/conversation', () => ({ answerGate: () => Promise.reject(new Unreachable('lost')), dropTask: got.drop, addToTask: got.add }))
@@ -53,6 +58,8 @@ const worker = (o: Partial<Agent> = {}): Agent => ({
 const lead = worker({ id: 'lead', role: 'teamlead', name: 'lead-14' })
 const note = (n: number, text: string, by = 'lead') => ({ id: `n${n}`, intent: 'i1', task: ID(1), by, text, at: `2026-11-20T1${n}:00:00Z` })
 const line = { id: 'l1', branch: 'feat/a', title: 'a' } as Line
+/** The output numbered `doc`, of the task `n`. */
+const version = (doc: number, n = 1, o: Partial<OutputVersion> = {}): OutputVersion => ({ id: `o${doc}`, doc, version: 1, title: `task ${n}`, task: ID(n), task_no: n, gate: false, ...o })
 const NAMES: TaskOne['names'] = { lead: { kind: 'agent', name: 'lead-14' } }
 
 beforeAll(async () => void (await import('@/content/Markdown')))
@@ -64,6 +71,7 @@ beforeEach(() => {
   root = createRoot(host)
   live = new Live({ hidden: () => false }, () => 0)
   got.went.splice(0)
+  got.asked.splice(0)
   got.drop.mockReset().mockResolvedValue({})
   got.add.mockReset().mockResolvedValue({ note_made: 'n9' })
   show.mockClear()
@@ -342,15 +350,15 @@ describe('its input', () => {
     }
   })
 
-  it('a gate shows the design it asks about, with its note and the way to it, waiting and once answered; about none, it says so', async () => {
-    const asks = [{ task: ID(2), kind: 'design', title: 'task 2', note: 'Tokens in the keychain', note_long: false, delivery: 'm2', files: [], under_review: false, revises: false }]
+  it('a gate shows the design it asks about, the way to it and a link to its text, waiting and once answered; about none, it says so', async () => {
+    const asks = [{ task: ID(2), kind: 'design', title: 'task 2', note: 'Tokens in the keychain', note_long: false, delivery: 'm2', output: version(1, 2), files: [], under_review: false, revises: false }]
     // One delivered since is in the read and is not drawn as what it asks about.
     const earlier = [{ ...asks[0]!, task: ID(3), title: 'task 3', note: 'Tokens in a file', in_place_of: ID(2) }]
     const gate = { kind: 'gate', agent: null, asks, earlier } as unknown as Partial<TaskDetail>
     await draw(whole({ ...gate, state: 'waiting' }))
     for (const state of ['waiting', 'answered'] as const) {
       await again(whole({ ...gate, state }))
-      expect(input().querySelector('[data-asks]')!.textContent).toBe('What this asks abouti14#2 task 2Tokens in the keychain')
+      expect(input().querySelector('[data-asks]')!.textContent).toBe('What this asks abouti14#2 task 2d1 v1 task 2')
       expect(host.textContent).not.toContain('Tokens in a file')
     }
     await press(input().querySelector('[data-asks] [data-chip="task"]')!)
@@ -573,20 +581,62 @@ describe('its output', () => {
     expect(got.went.pop()).toEqual({ ...at, finding: 'f1' })
   })
 
-  it.each(['implement', 'review'] as const)('of %s: reads a long note whole, with the names of its message', async kind => {
-    got.message = { message: { text: `the end: ${ID(2)}` }, names: { [ID(2)]: { kind: 'task', name: 'i14#2', title: 'task 2', project: 'p', intent: 'i1', earlier: false } } }
-    await draw(whole({ kind, state: 'delivered', delivery: 'm5', delivery_note: 'the beginning', delivery_long: true }))
-    await settle()
-    expect(output().textContent).toContain('the end: i14#2 task 2')
-    expect(output().textContent).not.toContain('the beginning')
+  const shown = () => document.querySelector('[data-viewer]')
+  const link = () => host.querySelector('[data-output]')!
+
+  it.each(['implement', 'design', 'research', 'review'] as const)('of %s: a short delivery stands there under its number, and nothing more is read', async kind => {
+    await draw(whole({ kind, state: 'delivered', delivery: 'm5', delivery_note: 'All of it.', output: version(3) }))
+    expect(output().textContent).toContain('d3 v1 task 1All of it.')
+    expect(got.asked).toEqual([])
   })
 
-  it('keeps the beginning of a long note whose rest could not be read, and offers to read again', async () => {
-    got.message = new Refused(500, { code: 'x', message: 'broken' } as never)
-    await draw(whole({ state: 'delivered', delivery: 'm5', delivery_note: 'the beginning', delivery_long: true }))
+  it.each(['implement', 'design', 'research', 'review'] as const)('of %s: a long delivery is its number and title, read whole when opened, with the names in it', async kind => {
+    got.output = { output: version(3), text: `the end: ${ID(2)}\n\n<b>raw</b>`, files: [], names: { [ID(2)]: { kind: 'task', name: 'i14#2', title: 'task 2', project: 'p', intent: 'i1', earlier: false } } }
+    await draw(whole({ kind, state: 'delivered', delivery: 'm5', delivery_note: 'the beginning', delivery_long: true, output: version(3) }))
+    expect(link().textContent).toBe('d3 v1 task 1')
+    expect(output().textContent).not.toContain('the beginning')
+    expect(got.asked).toEqual([])
+    await press(link())
     await settle()
-    expect(output().textContent).toContain('the beginning')
-    expect(output().querySelector('[data-failed] button')).not.toBeNull()
+    expect(got.asked).toEqual(['o3'])
+    expect(shown()!.textContent).toContain('the end: i14#2 task 2')
+    expect([...shown()!.querySelectorAll('code')].map(c => c.textContent)).toEqual(['<b>', '</b>'])
+    // A way out of it closes it: what it leads to is under it.
+    await press(shown()!.querySelector('[data-chip="task"]')!)
+    expect(got.went.pop()).toMatchObject({ task: ID(2) })
+    expect(shown()).toBeNull()
+  })
+
+  it('one that cannot be read says so in the window it opened, and is read again there', async () => {
+    got.output = new Refused(500, { code: 'x', message: 'broken' } as never)
+    await draw(whole({ kind: 'gate', state: 'waiting', agent: null, asks: [{ task: ID(2), title: 'task 2', output: version(1, 2) }] } as unknown as Partial<TaskDetail>))
+    // Not opened, or not read, it keeps nobody from answering.
+    const submit = () => [...output().querySelectorAll('button')].find(b => b.textContent === 'Submit')!
+    expect(submit().disabled).toBe(false)
+    await press(link())
+    await settle()
+    expect(shown()!.querySelector('[data-failed]')!.textContent).toContain('broken')
+    expect(submit().disabled).toBe(false)
+    got.output = { output: version(1, 2), text: 'Tokens in the keychain', files: [] }
+    await press(shown()!.querySelector('[data-failed] button')!)
+    await settle()
+    expect(shown()!.textContent).toContain('Tokens in the keychain')
+    expect(got.asked).toEqual(['o1', 'o1'])
+  })
+
+  const said = (o: object) => ({ output: version(2, 1, { gate: true, task_no: 6 }), files: [], ...o })
+  it.each([
+    ['an option picked, with words', { answer: { result: 'answered', picked: 'a', option: 'Use *the* keychain' }, text: 'Only on macOS' }, 'ResultAnswerOption picked (the teamlead’s words)Use *the* keychainYour wordsOnly on macOS'],
+    ['Other', { answer: { result: 'answered', picked: 'other' }, text: 'Neither' }, 'ResultAnswerOption pickedOtherYour wordsNeither'],
+    ['confirmed, no word', { answer: { result: 'done' } }, 'ResultDoneYou wrote nothing with it.'],
+    ['a problem', { answer: { result: 'problem' }, text: 'It broke' }, 'ResultProblemYour wordsIt broke'],
+  ])('an answer to a gate comes in its parts, each said whose it is: %s', async (_, o, words) => {
+    got.output = said(o)
+    await draw(whole({ kind: 'gate', state: 'answered', agent: null, output: version(2, 1, { gate: true, task_no: 6 }), answers: [{ id: 'm6', result: 'done', text: null, at: '2026-11-20T12:00:00Z', files: [] }] } as unknown as Partial<TaskDetail>))
+    expect(link().textContent).toBe('d2 v1 Your answer to gate #6: task 1')
+    await press(link())
+    await settle()
+    expect(shown()!.querySelector('[data-output-body]')!.textContent).toBe(words)
   })
 })
 
