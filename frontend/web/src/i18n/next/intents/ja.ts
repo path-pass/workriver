@@ -93,12 +93,12 @@ const ja: OneForm<typeof en> = {
     sep: '、',
   },
   standing: {
-    confirmed: '{{gate}} で確認済み',
-    refused: '{{gate}} で確認されませんでした',
-    open: '未確認：{{gate}} が確認を求めます',
+    confirmed: '確認済み：',
+    refused: '確認されず：',
+    open: '確認待ち：',
     notAsked: '未確認：確認を求めるゲートはありません',
-    revising: '{{design}} で改訂中',
-    revised: '{{design}} で改訂済み',
+    revising: '改訂中：',
+    revised: '改訂済み：',
   },
   gate: {
     asks: '確認の対象',

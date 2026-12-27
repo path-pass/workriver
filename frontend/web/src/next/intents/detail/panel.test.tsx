@@ -538,21 +538,30 @@ describe('its output', () => {
     expect(output().textContent).toBe(`Output${said}`)
   })
 
+  // What the intent's list says of these tasks is not asked: it is read apart, and is late, or fails.
   it.each([
-    [{}, 'open', 'Not confirmed yet: no gate asks about it'],
-    [{ gate: ID(2) }, 'open', 'Not confirmed yet: i14#2 asks about it'],
-    [{ gate: ID(2), confirmed: true }, 'confirmed', 'Confirmed in i14#2'],
-    [{ gate: ID(2), confirmed: true, amended_since: true }, 'confirmed', 'Confirmed in i14#2· amended since'],
-    [{ gate: ID(2), confirmed: false, revised_in: ID(3) }, 'refused', /^Not confirmed in i14#2.*(Being revised|Revised) in i14#3/],
-  ] as [TaskDetail['standing'], string, string | RegExp][])('a delivered design says how it stands: %o', async (standing, state, said) => {
-    await draw(whole({ kind: 'design', state: 'delivered', delivery_note: 'In the keychain', standing }))
-    const line = output().querySelector('[data-standing]')!
-    expect(line.getAttribute('data-standing')).toBe(state)
-    const text = line.textContent!.replace(/ task \d+/g, '')
-    if (typeof said === 'string') expect(text).toBe(said)
-    else expect(text).toMatch(said)
-    // Its two lines are there whatever they say: nothing under them moves.
-    expect(line.className).toContain('h-10')
+    [{}, 'open', ['Not confirmed yet: no gate asks about it', '']],
+    [{ gate: ID(2) }, 'open', ['Not confirmed yet:i14#2 task 2', '']],
+    [{ gate: ID(2), confirmed: true }, 'confirmed', ['Confirmed ini14#2 task 2', '']],
+    [{ gate: ID(2), confirmed: true, amended_since: true }, 'confirmed', ['Confirmed ini14#2 task 2', 'amended since']],
+    [{ gate: ID(2), confirmed: false, at_work: ID(3) }, 'refused', ['Not confirmed ini14#2 task 2', 'Being revised ini14#3 task 3']],
+    [{ gate: ID(2), confirmed: false, replaced_by: ID(3) }, 'refused', ['Not confirmed ini14#2 task 2', 'Revised ini14#3 task 3']],
+    [{ gate: ID(2), confirmed: true, amended_since: true, replaced_by: ID(3), at_work: ID(4) }, 'confirmed', ['Confirmed ini14#2 task 2', 'amended since ·Revised ini14#3 task 3', 'Being revised ini14#4 task 4']],
+  ] as [TaskDetail['standing'], string, string[]][])('a delivered design says how it stands: %o', async (standing, state, said) => {
+    const names = Object.fromEntries([2, 3, 4].map(n => [ID(n), { kind: 'task', name: `i14#${n}`, title: `task ${n}`, project: 'p', intent: 'i1', earlier: false }])) as TaskOne['names']
+    const lists: Parameters<typeof draw>[1][] = [
+      { list: [2, 3, 4].map(n => row(n, { state: 'doing' })) as TaskRow[] },
+      { list: [2, 3, 4].map(n => row(n, { state: 'delivered' })) as TaskRow[] },
+      { list: undefined },
+      { failed: { error: new Error('refused'), retry: () => {} } },
+    ]
+    for (const list of lists) {
+      await draw(whole({ kind: 'design', state: 'delivered', delivery_note: 'In the keychain', standing }, names), list)
+      const box = output().querySelector('[data-standing]')!
+      expect(box.getAttribute('data-standing')).toBe(state)
+      expect([...box.children].map(l => l.textContent)).toEqual(said)
+      act(() => root.render(null))
+    }
   })
 
   it('of a gate that waits: the form, and its checks under it; once answered, the answer with its files, and no form', async () => {

@@ -93,12 +93,12 @@ const zh: OneForm<typeof en> = {
     sep: '、',
   },
   standing: {
-    confirmed: '已在 {{gate}} 确认',
-    refused: '在 {{gate}} 未获确认',
-    open: '还没确认：由 {{gate}} 来问',
+    confirmed: '已确认：',
+    refused: '未获确认：',
+    open: '等确认：',
     notAsked: '还没确认：没有关卡问到它',
-    revising: '正在 {{design}} 修订',
-    revised: '已在 {{design}} 修订',
+    revising: '正在修订：',
+    revised: '已修订：',
   },
   gate: {
     asks: '所问的内容',

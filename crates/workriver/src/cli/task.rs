@@ -263,8 +263,10 @@ struct Finding {
 struct Earlier {
     task: String, kind: String, title: String, by: Option<String>, delivery: Option<String>,
     note: Option<String>, note_long: bool, files: Vec<EarlierFile>, gate: Option<String>, confirmed: Option<bool>, #[serde(default)] amended_since: bool,
-    under_review: bool, revises: bool, revised_in: Option<String>, in_place_of: Option<String>,
+    under_review: bool, revises: bool, replaced_by: Option<Revision>, at_work: Option<Revision>, in_place_of: Option<String>,
 }
+#[derive(Deserialize)]
+struct Revision { task: String, title: String }
 #[derive(Deserialize)]
 struct EarlierFile { id: String, name: String }
 
@@ -283,7 +285,8 @@ impl Earlier {
             };
         }
         if self.amended_since { *out += ", amended after that gate began to wait"; }
-        if let Some(t) = self.revised_in { *out += &format!(", being revised in {t}"); }
+        if let Some(r) = self.replaced_by { *out += &format!(", revised in {} {}",r.task,quoted(r.title)); }
+        if let Some(r) = self.at_work { *out += &format!(", being revised in {} {}",r.task,quoted(r.title)); }
         match self.note.filter(|n| !n.is_empty()) {
             Some(n) => preview(out,&n,self.note_long,self.delivery.map(|m| format!("chat show {m}")).as_deref()),
             None => *out += "\n(no note)",

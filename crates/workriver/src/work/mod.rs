@@ -34,7 +34,7 @@ mod options;
 mod posts;
 pub(crate) mod store;
 
-pub use designs::{Earlier, History};
+pub use designs::{Earlier, History, Revision};
 pub use posts::{ChatPosts, RecordKind};
 pub use options::{GateOption, OTHER};
 pub use store::{Asked, Copied, Counted, Decider, Dep, Dropped, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Handed, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};

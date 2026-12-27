@@ -118,8 +118,8 @@ export function NotHere({ id }: { id: string }) {
   )
 }
 
-/** An id as its chip. */
-export function Chip({ id, n }: { id: string; n: Name }) {
+/** An id as its chip. `short`: in a line of one height, its title cut to what room is left, whole on hover and on focus. */
+export function Chip({ id, n, short = false }: { id: string; n: Name; short?: boolean }) {
   const { t } = useChatText()
   const l = useLookup()
   const show = useContext(ShowWork)
@@ -133,12 +133,12 @@ export function Chip({ id, n }: { id: string; n: Name }) {
       </>
     ) : (
       <>
-        <span className="font-mono">{n.name}</span> <span>{visible(n.title)}</span>
+        <span className={cn('font-mono', short && 'flex-none')}>{n.name}</span> <span className={cn(short && 'truncate')}>{visible(n.title)}</span>
         {n.earlier && <span className="text-ink-2"> · {t('chip.earlier')}</span>}
       </>
     )
-  const cls = 'ref-chip inline-flex max-w-full items-baseline gap-1 rounded-sm px-1 align-baseline'
-  return to === undefined ? (
+  const cls = cn('ref-chip inline-flex max-w-full items-baseline gap-1 rounded-sm px-1 align-baseline', short && 'min-w-0')
+  const chip = to === undefined ? (
     <span className={cls} data-chip={n.kind} data-id={id}>
       {body}
     </span>
@@ -151,6 +151,7 @@ export function Chip({ id, n }: { id: string; n: Name }) {
       {body}
     </button>
   )
+  return short && n.kind !== 'agent' ? <Tip text={n.title}>{chip}</Tip> : chip
 }
 
 /** A reference or a bare id in prose. */

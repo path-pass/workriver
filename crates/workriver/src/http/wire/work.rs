@@ -401,6 +401,20 @@ pub struct TaskDetail {
     pub standing: Option<Standing>,
 }
 
+/// A design that revises another, by its title.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Revision {
+    pub task: TaskId,
+    pub title: String,
+}
+
+impl From<&work::Revision> for Revision {
+    fn from(r: &work::Revision) -> Revision {
+        Revision { task: r.task.clone(), title: r.title.clone() }
+    }
+}
+
 /// A design or research delivered before a task (task-panel.md 2.15).
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts", optional_fields)]
@@ -429,8 +443,11 @@ pub struct Earlier {
     /// The task that is read reviews it, or revises it.
     pub under_review: bool,
     pub revises: bool,
+    /// The delivered design that stands in its place, and the one at work on a newer version.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub revised_in: Option<TaskId>,
+    pub replaced_by: Option<Revision>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at_work: Option<Revision>,
     /// The design it revises itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub in_place_of: Option<TaskId>,
@@ -452,14 +469,16 @@ impl Earlier {
             amended_since: e.amended_since.then_some(true),
             under_review: e.under_review,
             revises: e.revises,
-            revised_in: e.revised_in.clone(),
+            replaced_by: e.replaced_by.as_ref().map(Revision::from),
+            at_work: e.at_work.as_ref().map(Revision::from),
             in_place_of: e.in_place_of.clone(),
         }
     }
 }
 
 /// How a delivered design stands: the latest gate that asks the user about it and what was
-/// answered, as a later task is told of it, and the design at work on a newer version of it.
+/// answered, as a later task is told of it, the delivered design that stands in its place, and the
+/// one at work on a newer version. Their names are in the answer's `names`.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub struct Standing {
@@ -474,12 +493,15 @@ pub struct Standing {
     pub amended_since: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub revised_in: Option<TaskId>,
+    pub replaced_by: Option<TaskId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub at_work: Option<TaskId>,
 }
 
 impl From<&work::Earlier> for Standing {
     fn from(e: &work::Earlier) -> Standing {
-        Standing { gate: e.gate.clone(), confirmed: e.confirmed, amended_since: e.amended_since.then_some(true), revised_in: e.revised_in.clone() }
+        Standing { gate: e.gate.clone(), confirmed: e.confirmed, amended_since: e.amended_since.then_some(true), replaced_by: e.replaced_by.as_ref().map(|r| r.task.clone()), at_work: e.at_work.as_ref().map(|r| r.task.clone()) }
     }
 }
 

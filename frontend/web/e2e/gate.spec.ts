@@ -236,8 +236,9 @@ test(`at ${width} px a gate shows the design it asked about, not what is deliver
     return id
   }
   const first = await design('Where tokens live', 'Tokens go to the keychain.')
-  const gate = await add('Confirm it', 'waiting', { kind: 'gate', subkind: 'decide', after: [first] })
-  await design('Where they live now', 'Tokens go to a file.', { revises: first })
+  const [asked, revised] = ['Confirm it: is the keychain where every one of the tokens is to live from now on', 'Where they live now: a file of their own, beside the settings, for every machine']
+  const gate = await add(asked, 'waiting', { kind: 'gate', subkind: 'decide', after: [first] })
+  await design(revised, 'Tokens go to a file.', { revises: first })
   await page.setViewportSize({ width, height: 900 })
   await signIn(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${project}/i/${intent}?task=${gate}`)
@@ -268,14 +269,31 @@ test(`at ${width} px a gate shows the design it asked about, not what is deliver
   if (width < 960) await page.locator('[data-width="narrow"] > nav button').nth(1).click()
   const stands = page.locator(`[data-task-panel="${first}"] [data-standing]`)
   await expect(stands).toHaveAttribute('data-standing', 'confirmed')
-  await expect(stands).toContainText(/Confirmed in .*Confirm it.*amended since/)
-  await expect(stands.locator('[data-revised]')).toContainText(/Revised in .*Where they live now/)
-  // once: one layout. What it says is not cut.
-  expect(await stands.locator('> div').evaluateAll(ls => ls.every(l => l.scrollWidth <= l.clientWidth))).toBe(true)
-  if (process.env.WORKRIVER_LOOK) await page.screenshot({ path: `${process.env.WORKRIVER_LOOK}/standing-${width}.png` })
+  // Whatever room there is, the words and the ids are whole; a title is shortened, and whole when asked for.
+  for (const [lang, says] of [['en', ['Confirmed in', 'amended since ·', 'Revised in']], ['zh-CN', ['已确认：', '之后改过 ·', '已修订：']], ['ja', ['確認済み：', 'その後に修正 ·', '改訂済み：']]] as const) {
+    await page.evaluate(l => localStorage.setItem('workriver.lang', l), lang)
+    await page.reload()
+    if (width < 960) await page.locator('[data-width="narrow"] > nav button').nth(1).click()
+    for (const w of width < 960 ? [width, 320] : [width, 1410, 960]) {
+      await page.setViewportSize({ width: w, height: 900 })
+      await expect(stands.locator('[data-chip="task"]')).toHaveCount(2)
+      for (const word of says) await expect(stands.getByText(word, { exact: true })).toBeVisible()
+      await settled(page)
+      // once: one layout, still.
+      const cut = await stands.locator('> div').evaluateAll(ls => ls.flatMap(l => {
+        const end = l.getBoundingClientRect().right + 0.5
+        const words = [...l.querySelectorAll<HTMLElement>(':scope > span, .font-mono')]
+        return [...words.filter(x => x.scrollWidth > x.clientWidth && x.clientWidth > 0 || x.getBoundingClientRect().right > end).map(x => x.textContent), ...(l.scrollWidth > l.clientWidth ? ['the line'] : []), ...(l.getBoundingClientRect().height === 20 ? [] : ['its height'])]
+      }))
+      expect(cut, `${lang} at ${w} px`).toEqual([])
+      if (process.env.WORKRIVER_LOOK) await page.screenshot({ path: `${process.env.WORKRIVER_LOOK}/standing-${lang}-${w}.png` })
+    }
+  }
+  await stands.locator('[data-chip="task"]').first().focus()
+  await expect(page.getByRole('tooltip')).toContainText(asked)
 })
 
-test('the lines of the flow: into work under way they move, a secondary one is dashed, and with less motion asked for both are still', async ({ page, d }) => {
+test('the lines of the flow: dots into work under way, dashes from a secondary input, both still; the legend lies over nothing until it is asked for', async ({ page, d }) => {
   const { project, intent } = await idleTeamlead(d)
   await workersStopped(d, { project, id: intent })
   const find = async (title: string) => (await d.api.get<{ items: { id: string; title: string; state: string }[] }>(`/api/intents/${intent}/tasks`)).items.find(t => t.title === title)
@@ -294,17 +312,27 @@ test('the lines of the flow: into work under way they move, a secondary one is d
   const drawn = (from: string) => page.locator(`.react-flow__edge[data-id="${from}>${both}"] path.react-flow__edge-path`)
   await expect(drawn(two)).toHaveCSS('stroke-dasharray', /^2(px)?, 6(px)?$/)
   await expect(drawn(one)).toHaveCSS('stroke-dasharray', /^4(px)?, 4(px)?$/)
-  for (const from of [one, two]) await expect(drawn(from)).toHaveCSS('animation-name', 'flow-on')
-  // Folded until asked for, and as this browser left it after that.
-  const key = page.locator('[data-edge-key]')
-  await expect(key).toHaveText('Legend')
-  await key.getByRole('button').click()
-  await expect(key.locator('span')).toHaveText(['Flowed', 'Flowing now', 'Secondary input'])
-  await page.reload()
-  await expect(key.locator('span')).toHaveCount(3)
-  if (process.env.WORKRIVER_LOOK) await page.screenshot({ path: `${process.env.WORKRIVER_LOOK}/lines.png` })
-  await page.emulateMedia({ reducedMotion: 'reduce' })
   for (const from of [one, two]) await expect(drawn(from)).toHaveCSS('animation-name', 'none')
+  // Outside the graph, closed at first and after a reload; Esc closes it and not the panel, and so does a press elsewhere.
+  const legend = page.getByRole('button', { name: 'Legend' }), lines = page.locator('.edge-key')
+  await expect(legend).toBeVisible()
+  await expect(page.locator('.react-flow').getByRole('button', { name: 'Legend' })).toHaveCount(0)
+  await expect(lines).toHaveCount(0)
+  await legend.click()
+  await expect(lines).toHaveText(['Flowed', 'Flowing now', 'Secondary input'])
+  if (process.env.WORKRIVER_LOOK) await page.screenshot({ path: `${process.env.WORKRIVER_LOOK}/lines.png` })
+  await page.keyboard.press('Escape')
+  await expect(lines).toHaveCount(0)
+  await expect(page.locator(`[data-task-panel="${both}"]`)).toBeVisible()
+  await legend.click()
+  await expect(lines).toHaveCount(3)
+  await page.locator(`[data-task-panel="${both}"]`).click({ position: { x: 5, y: 5 } })
+  await expect(lines).toHaveCount(0)
+  await legend.click()
+  await expect(lines).toHaveCount(3)
+  await page.reload()
+  await expect(legend).toBeVisible()
+  await expect(lines).toHaveCount(0)
 })
 
 // The note is longer than a read of the gate gives: what is past its beginning has its own read.

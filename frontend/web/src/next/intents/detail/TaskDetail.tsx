@@ -97,6 +97,35 @@ export function Added({ n, came, always = false, again }: { n: Task; came: strin
   )
 }
 
+/**
+ * How a delivered design stands. Its first two lines are there from the delivery on: an answer, a
+ * correction or a first revision that comes moves nothing under them. What is said and the ids have
+ * their room first; a title takes what is left.
+ */
+function Stands({ gate, confirmed, amended, replacedBy, atWork }: NonNullable<Task['standing']>) {
+  const { t } = useIntentText()
+  const names = useContext(RefsContext)?.names
+  const line = (said: string, id?: string, before?: string) => {
+    const name = id === undefined ? undefined : names?.[id]
+    return (
+      <div className="flex h-5 items-center gap-1 whitespace-nowrap">
+        {before && <span className="flex-none">{before}</span>}
+        <span className="flex-none">{said}</span>
+        {id !== undefined && (name ? <Chip id={id} n={name} short /> : <NotHere id={id} />)}
+      </div>
+    )
+  }
+  const [first, second] = [replacedBy && ([t('standing.revised'), replacedBy] as const), atWork && ([t('standing.revising'), atWork] as const)].filter(x => x !== undefined && x !== '')
+  const since = amended ? t('gate.amendedSince') : ''
+  return (
+    <div className="min-h-10 text-xs text-ink-2" data-standing={confirmed === undefined ? 'open' : confirmed ? 'confirmed' : 'refused'}>
+      {line(t(gate === undefined ? 'standing.notAsked' : confirmed === undefined ? 'standing.open' : confirmed ? 'standing.confirmed' : 'standing.refused'), gate)}
+      {first ? line(first[0], first[1], since && `${since} ·`) : line(since)}
+      {second && line(...second)}
+    </div>
+  )
+}
+
 /** The delivery note, whole: a long one's message is read (its beginning until then, and when that fails). */
 function Delivered({ note, whole }: { note: string; whole?: string }) {
   return <WholeNote note={note} read={useWhole(whole)} />
@@ -318,20 +347,7 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
     </>
     output = <>
       {n.state === 'todo' ? quiet(t('io.notStarted')) : n.state === 'running' && quiet(t('io.notDelivered'))}
-      {n.standing && (
-        // Two lines that are there from the delivery on: an answer or a revision that comes moves nothing under them.
-        <div className="h-10 text-xs leading-5 whitespace-nowrap text-ink-2" data-standing={n.standing.confirmed === undefined ? 'open' : n.standing.confirmed ? 'confirmed' : 'refused'}>
-          <div className="flex h-5 items-center gap-1 overflow-hidden">
-            {n.standing.gate === undefined ? t('standing.notAsked') : <Slot text={t(n.standing.confirmed === undefined ? 'standing.open' : n.standing.confirmed ? 'standing.confirmed' : 'standing.refused', { gate: SLOT })}>{chip(n.standing.gate)}</Slot>}
-            {n.standing.amended && <span>· {t('gate.amendedSince')}</span>}
-          </div>
-          {n.standing.revisedIn !== undefined && (
-            <div className="flex h-5 items-center gap-1 overflow-hidden" data-revised="">
-              <Slot text={t(byId(n.standing.revisedIn)?.state === 'done' ? 'standing.revised' : 'standing.revising', { design: SLOT })}>{chip(n.standing.revisedIn)}</Slot>
-            </div>
-          )}
-        </div>
-      )}
+      {n.standing && <Stands {...n.standing} />}
       {n.output.note && <div className="mt-1"><Delivered note={n.output.note} whole={n.output.whole} />{files}</div>}
       <Checks n={n} />
     </>

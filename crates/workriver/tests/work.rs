@@ -2628,19 +2628,19 @@ fn designs_their_gates_and_their_revisions() {
 
     // A design answering a finding about the code revises nothing.
     let other = d.answering(Kind::Design, &on_code[0]);
-    assert_eq!(of(&design, &d.earlier(&d.t.tl, &build)).revised_in, None);
+    assert_eq!(of(&design, &d.earlier(&d.t.tl, &build)).at_work.map(|r| r.task), None);
     d.done(&other);
     assert_eq!(d.before(&build), [older.clone(), design.clone()]);
     // One answering its review does, until it is dropped; it is itself shown what it revises.
     let dropped = d.answering(Kind::Design, &on_design[0]);
-    assert_eq!(of(&design, &d.earlier(&d.t.tl, &build)).revised_in, Some(dropped.clone()));
-    assert_eq!(of(&older, &d.earlier(&d.t.tl, &build)).revised_in, None);
+    assert_eq!(of(&design, &d.earlier(&d.t.tl, &build)).at_work.map(|r| r.task), Some(dropped.clone()));
+    assert_eq!(of(&older, &d.earlier(&d.t.tl, &build)).at_work.map(|r| r.task), None);
     w.work().drop_task(&d.t.tl, &dropped, "not needed").unwrap();
-    assert_eq!(of(&design, &d.earlier(&d.t.tl, &build)).revised_in, None);
+    assert_eq!(of(&design, &d.earlier(&d.t.tl, &build)).at_work.map(|r| r.task), None);
     // One said to revise it does too.
     let second = d.revising(&design, &[&gate]);
     let seen = of(&design, &d.earlier(&d.t.tl, &second));
-    assert!(seen.revises && seen.revised_in.is_none() && seen.confirmed == Some(false), "{seen:?}");
+    assert!(seen.revises && seen.at_work.is_none() && seen.confirmed == Some(false), "{seen:?}");
     // Delivered, it stands in the old one's place for every task after that, and for itself not.
     d.done(&second);
     assert_eq!((d.before(&build), d.before(&second)), (vec![older.clone(), second.clone()], vec![older.clone(), design.clone()]));
@@ -2656,7 +2656,7 @@ fn designs_their_gates_and_their_revisions() {
         let all = d.earlier(&d.t.tl, &third);
         assert_eq!(all.iter().map(|e| e.task.clone()).collect::<Vec<_>>(), [older.clone(), second.clone()]);
         let seen = of(&second, &all);
-        assert_eq!((seen.revises, seen.in_place_of, seen.confirmed, seen.revised_in), (true, Some(design.clone()), Some(false), None));
+        assert_eq!((seen.revises, seen.in_place_of, seen.confirmed, seen.at_work.map(|r| r.task)), (true, Some(design.clone()), Some(false), None));
     };
     history();
     d.done(&third);
@@ -2672,27 +2672,79 @@ fn a_delivered_design_says_how_it_stands_itself() {
     let w = World::new();
     let d = Designing { w: &w, t: w.team("one") };
     let design = d.plain(Kind::Design, &[]);
-    let own = |id: &TaskId| d.history(&d.t.tl, id).own.map(|e| (e.gate, e.confirmed, e.amended_since, e.revised_in));
+    let own = |id: &TaskId| d.history(&d.t.tl, id).own.map(|e| (e.gate, e.confirmed, e.amended_since, e.replaced_by.map(|r| r.task), e.at_work.map(|r| r.task)));
     assert_eq!(own(&design), None, "not delivered");
     d.done(&design);
-    assert_eq!(own(&design), Some((None, None, false, None)), "it follows nothing, and still says so");
+    assert_eq!(own(&design), Some((None, None, false, None, None)), "it follows nothing, and still says so");
     let gate = d.plain(Kind::Gate, &[&design]);
-    assert_eq!(own(&design), Some((Some(gate.clone()), None, false, None)));
+    assert_eq!(own(&design), Some((Some(gate.clone()), None, false, None, None)));
     w.pass();
     w.work().amend(&d.t.tl, &design, &work::Amendment { note: Some("another".into()), ..Default::default() }, &Default::default()).unwrap();
-    assert_eq!(own(&design), Some((Some(gate.clone()), None, true, None)));
+    assert_eq!(own(&design), Some((Some(gate.clone()), None, true, None, None)));
     d.answer(&gate, Verdict::Problem("no".into()));
     let next = d.revising(&design, &[&gate]);
-    let refused = Some((Some(gate.clone()), Some(false), true, Some(next.clone())));
-    assert_eq!(own(&design), refused);
+    let refused = |by: Option<&TaskId>, at_work: Option<&TaskId>| Some((Some(gate.clone()), Some(false), true, by.cloned(), at_work.cloned()));
+    assert_eq!(own(&design), refused(None, Some(&next)));
     d.done(&next);
-    assert_eq!(own(&design), refused, "a delivered revision is still named");
+    assert_eq!(own(&design), refused(Some(&next), None));
     let again = d.plain(Kind::Gate, &[&next]);
     d.answer(&again, Verdict::Done(None));
-    assert_eq!(own(&next), Some((Some(again), Some(true), false, None)));
+    assert_eq!(own(&next), Some((Some(again), Some(true), false, None, None)));
     let look = d.plain(Kind::Research, &[&next]);
     d.done(&look);
     assert_eq!((own(&look), own(&gate)), (None, None));
+}
+
+/// What stands in a design's place is one rule: the design itself, a gate made now and a later
+/// task name the same one, whatever order its revisions are delivered in; the one at work is
+/// said apart, and never to the task that revises it.
+#[test]
+fn a_design_and_all_that_follow_it_name_the_same_revision() {
+    // Two revisions of one design; the later made stands once it is delivered, else the other.
+    for later_first in [true, false] {
+        let w = World::new();
+        let d = Designing { w: &w, t: w.team("one") };
+        let design = d.plain(Kind::Design, &[]);
+        d.done(&design);
+        let (one, two) = (d.revising(&design, &[]), d.revising(&design, &[]));
+        let seen = |by: Option<&TaskId>, at_work: Option<&TaskId>| {
+            let own = d.history(&d.t.tl, &design).own.unwrap();
+            assert_eq!((own.replaced_by.map(|r| r.task), own.at_work.map(|r| r.task)), (by.cloned(), at_work.cloned()));
+            let stands = by.unwrap_or(&design);
+            assert_eq!(&d.only(&d.plain(Kind::Implement, &[&design])).task, stands, "a later task");
+            let gate = d.plain(Kind::Gate, &[&design]);
+            w.pass();
+            assert_eq!(d.history(&d.t.tl, &gate).asks.unwrap()[0].task, *stands, "a gate made now");
+            w.work().drop_task(&d.t.tl, &gate, "asked for the test").unwrap();
+            for r in [&one, &two] {
+                let of = d.only(r);
+                assert_eq!((of.task, of.revises, of.replaced_by, of.at_work), (design.clone(), true, None, None), "the revision itself");
+            }
+        };
+        seen(None, Some(&two));
+        if later_first {
+            d.done(&two);
+            seen(Some(&two), Some(&one));
+            d.done(&one);
+        } else {
+            d.done(&one);
+            seen(Some(&one), Some(&two));
+            d.done(&two);
+        }
+        seen(Some(&two), None);
+        // A chain: at work on the one that stands, then in its place; the one between says the same.
+        let third = d.revising(&two, &[]);
+        seen(Some(&two), Some(&third));
+        assert_eq!(d.history(&d.t.tl, &two).own.unwrap().at_work, Some(Revision { task: third.clone(), title: "revises a design".into() }));
+        let dropped = d.revising(&two, &[]);
+        w.work().drop_task(&d.t.tl, &dropped, "not needed").unwrap();
+        d.done(&third);
+        seen(Some(&third), None);
+        assert_eq!(d.history(&d.t.tl, &two).own.unwrap().replaced_by.unwrap().task, third);
+        // One that another of the same design came before is replaced by nothing of its own.
+        let own = d.history(&d.t.tl, &one).own.unwrap();
+        assert_eq!((own.replaced_by, own.at_work), (None, None));
+    }
 }
 
 /// The first task named in `--after` is the main one, whatever its id or number, in the list and
@@ -3082,7 +3134,7 @@ fn a_design_its_gate_and_its_revision_across_two_lines() {
     let revised = on(&two, Kind::Design, &[&gate], Some(&design));
     for build in [&here, &there] {
         let seen = d.only(build);
-        assert_eq!((seen.task, seen.confirmed, seen.revised_in), (design.clone(), Some(false), Some(revised.clone())));
+        assert_eq!((seen.task, seen.confirmed, seen.at_work.map(|r| r.task)), (design.clone(), Some(false), Some(revised.clone())));
     }
     d.done(&revised);
     let again = on(&one, Kind::Gate, &[&revised], None);

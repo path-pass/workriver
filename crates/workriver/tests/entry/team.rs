@@ -468,7 +468,7 @@ fn a_task_shows_what_was_designed_before_it_and_whether_the_user_confirmed_it() 
     call(&["task","start",&revised]);
     call(&["task","deliver",&revised,"--text","In the keychain."]);
     let text = call(&["task","show",&gate]);
-    assert!(text.contains(&format!("\nWhat this gate asks the user about:\ndesign {design} \"Where tokens live\", designed by {lead}, not confirmed yet (gate {gate}), being revised in {revised}\n  | In the store.\n  | The page holds none.\nDesigned and found before this task, not what this gate asks about:\nresearch {research} ")),"{text}");
+    assert!(text.contains(&format!("\nWhat this gate asks the user about:\ndesign {design} \"Where tokens live\", designed by {lead}, not confirmed yet (gate {gate}), revised in {revised} \"Where they live now\"\n  | In the store.\n  | The page holds none.\nDesigned and found before this task, not what this gate asks about:\nresearch {research} ")),"{text}");
     assert!(text.contains(&format!("\ndesign {revised} \"Where they live now\", revises {design}, designed by {lead}\n  | In the keychain.")),"{text}");
     let none = add("Go",&["--kind","gate","--gate","decide"]);
     task_until(&s,&user,&none,"the second gate waits",|t| t["state"]=="waiting");

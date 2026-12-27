@@ -205,10 +205,10 @@ describe('the picture and the layout beside it (page.md 5.1)', () => {
   })
 
   it.each([
-    ['todo', 'none'], ['doing', 'flowing'], ['delivered', 'flowed'],
-  ] as const)('of what a %s task comes after, all but the main one are secondary, in look and in words', async (state, look) => {
+    ['delivered', 'todo', 'none'], ['delivered', 'doing', 'flowing'], ['delivered', 'delivered', 'flowed'], ['delivered', 'dropped', 'none'],
+    ['todo', 'delivered', 'flowed'], ['doing', 'todo', 'none'], ['doing', 'delivered', 'flowed'], ['dropped', 'doing', 'flowing'],
+  ] as const)('a line from a %s task into a %s one takes the state of the one it leads into; all but the main one are secondary, in look and in words', async (from, state, look) => {
     const fake = new Fake()
-    const from = state === 'delivered' ? 'delivered' : 'todo'
     const rows = (main?: string) => [task(1, { state: from }), task(2, { state: from }), task(3, { state, after: ['t2', 't1'], main })]
     draw(fake, rows('t2'))
     await fake.answer()

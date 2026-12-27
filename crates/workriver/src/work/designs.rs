@@ -25,6 +25,13 @@ pub(super) struct Graph {
     revises: Vec<Option<usize>>,
 }
 
+/// A design that revises another, by its title.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Revision {
+    pub task: TaskId,
+    pub title: String,
+}
+
 /// A design or research before a task, as `task show` tells of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Earlier {
@@ -43,8 +50,10 @@ pub struct Earlier {
     /// The task that reads this follows it as its review, or revises it.
     pub under_review: bool,
     pub revises: bool,
-    /// The design at work on a newer version of it; the one it revises itself.
-    pub revised_in: Option<TaskId>,
+    /// The delivered design that stands in its place; the one at work on a newer version of the one
+    /// that stands; the one it revises itself. Neither of the first two for the task that revises it.
+    pub replaced_by: Option<Revision>,
+    pub at_work: Option<Revision>,
     pub in_place_of: Option<TaskId>,
 }
 
@@ -136,6 +145,13 @@ impl Graph {
             }
         }
         stands
+    }
+
+    /// The newest design not delivered yet that revises `d`, or one on the way from it to the one
+    /// that stands in its place.
+    fn at_work(&self, d: usize, stands: &[usize]) -> Option<usize> {
+        let open = |r: &usize| matches!(self.tasks[*r].state, TaskState::Todo | TaskState::Doing);
+        (d + 1..self.tasks.len()).rev().filter(open).find(|r| self.revises[*r].is_some_and(|of| of >= d && stands[of] == stands[d]))
     }
 
     fn decides(&self, t: usize) -> bool {
@@ -254,9 +270,9 @@ impl Graph {
         let asked = |d: &usize| asks.as_ref().is_some_and(|a| a.contains(d));
         let shown: BTreeSet<usize> = found.map(|k| stands[k]).filter(|k| self.delivered(*k) && !asked(k)).collect();
         let gate = |d: usize| gates.get(&d).copied().filter(|_| self.tasks[d].kind == Kind::Design);
-        let earlier = shown.into_iter().map(|d| self.told(n, d, gate(d))).collect();
-        let own = (self.tasks[n].kind == Kind::Design && self.delivered(n)).then(|| self.told(n, n, gate(n)));
-        History { asks: asks.map(|a| a.into_iter().map(|d| self.told(n, d, Some(n))).collect()), earlier, read_earlier: self.read_earlier(n), own }
+        let earlier = shown.into_iter().map(|d| self.told(n, d, gate(d), &stands)).collect();
+        let own = (self.tasks[n].kind == Kind::Design && self.delivered(n)).then(|| self.told(n, n, gate(n), &stands));
+        History { asks: asks.map(|a| a.into_iter().map(|d| self.told(n, d, Some(n), &stands)).collect()), earlier, read_earlier: self.read_earlier(n), own }
     }
 
     /// Whether the review `r` started on a delivery that no longer stands.
@@ -266,8 +282,9 @@ impl Graph {
     }
 
     /// The design or research `d` as the task `n` is told of it, with the gate that asks about it.
-    fn told(&self, n: usize, d: usize, gate: Option<usize>) -> Earlier {
+    fn told(&self, n: usize, d: usize, gate: Option<usize>, stands: &[usize]) -> Earlier {
         let id = |t: usize| self.tasks[t].id.clone();
+        let revision = |t: usize| Revision { task: id(t), title: self.tasks[t].title.clone() };
         let t = &self.tasks[d];
         let own = gate == Some(n);
         let put = gate.and_then(|g| self.put(g, d));
@@ -286,7 +303,8 @@ impl Graph {
             amended_since: (own || gate.is_some()) && put.is_some() && put != t.delivery.as_ref(),
             under_review: t.kind == Kind::Design && self.tasks[n].kind == Kind::Review && self.follows(n).any(|b| b == d),
             revises,
-            revised_in: (d + 1..self.tasks.len()).find(|r| !revises && *r != n && self.revises[*r] == Some(d) && self.tasks[*r].state != TaskState::Dropped).map(id),
+            replaced_by: (stands[d] != d).then(|| revision(stands[d])),
+            at_work: if revises { None } else { self.at_work(d, stands).filter(|r| *r != n).map(revision) },
             in_place_of: self.revises[d].map(id),
         }
     }

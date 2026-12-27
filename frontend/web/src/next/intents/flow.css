@@ -46,16 +46,11 @@
 
 .flow-edge path { fill: none; stroke: var(--line-2); stroke-width: 1.5; }
 .flow-edge.flowed path { stroke: var(--water); }
-.flow-edge.flowing path { stroke: var(--amber); stroke-width: 2; stroke-dasharray: 2 6; stroke-linecap: round; animation: flow-on 1.2s linear infinite; }
+.flow-edge.flowing path { stroke: var(--amber); stroke-width: 2; stroke-dasharray: 2 6; stroke-linecap: round; }
 /* Not the main one of what a task comes after. */
 .flow-edge.also path { stroke-dasharray: 4 4; }
-@keyframes flow-on { to { stroke-dashoffset: -16; } }
-@media (prefers-reduced-motion: reduce) { .flow-edge.flowing path { animation: none; } }
-/* What the lines mean: in the graph's bottom left corner, so that it takes no height. */
-.edge-key { display: flex; flex-direction: column-reverse; gap: 2px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink-2); font-size: 10px; line-height: 14px; }
-.edge-key button { text-align: left; font-weight: 600; }
-.edge-key button:hover { color: var(--ink); }
-.edge-key span { display: flex; align-items: center; gap: 5px; }
+/* What the lines mean, in the legend. */
+.edge-key { display: flex; align-items: center; gap: 6px; }
 .edge-key i { width: 18px; border-top: 2px solid var(--line-2); }
 .edge-key i.flowed { border-color: var(--water); }
 .edge-key i.flowing { border-top: 2px dotted var(--amber); }

@@ -78,12 +78,8 @@ export function nodesOf(tasks: readonly TaskRow[], pos: Positions, a: Around, ca
   return out
 }
 
-/** How an edge is drawn: flowed (out of done work), flowing (into work under way), or neither. */
-function edgeLook(from: Look | undefined, to: Look | undefined): 'flowed' | 'flowing' | 'none' {
-  if (to === 'doing') return 'flowing'
-  if (from === 'done') return 'flowed'
-  return 'none'
-}
+/** How an edge is drawn, by the work it leads into: flowed (done), flowing (under way), or neither. */
+const edgeLook = (to: Look | undefined) => (to === 'doing' ? 'flowing' : to === 'done' ? 'flowed' : 'none')
 
 export type EdgeCache = Map<string, Edge>
 
@@ -105,7 +101,7 @@ export function edgesOf(shape: Shape, byId: ReadonlyMap<string, TaskRow>, pos: P
     const id = `${a}>${b}`
     const dim = pickedLine !== null && !(ta.line === pickedLine && tb.line === pickedLine)
     const also = tb.main !== undefined && tb.main !== a
-    const className = `flow-edge ${edgeLook(look(ta.state), look(tb.state))}${also ? ' also' : ''}${dim ? ' dim' : ''}`
+    const className = `flow-edge ${edgeLook(look(tb.state))}${also ? ' also' : ''}${dim ? ' dim' : ''}`
     const ariaLabel = words.label(ta, tb, also)
     seen.add(id)
     const had = cache.get(id)

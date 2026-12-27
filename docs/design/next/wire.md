@@ -222,7 +222,7 @@ is `TaskRow` flattened with the rest (text, thread root, delivery note, evidence
 findings, notes, a gate's answers, who made it and when, the design it `revises?`, `earlier?`: what was designed and
 found before it, `asks?`: what a `decide` gate that waits or is answered asks about, from its row, empty when it is no
 delivered design, each with `amended_since?` when that gate asks about an earlier delivery; `read_earlier?`: a review started on a
-delivery amended since; `standing?`: of a delivered design, the gate that asks about it, the answer, whether it was amended since and what revises it; none of these ever for a blind worker).
+delivery amended since; `standing?`: of a delivered design, the gate that asks about it, the answer, whether it was amended since, the delivered design that stands in its place (`replaced_by`) and the one at work on a newer version (`at_work`), named in the answer's `names`; an `earlier` and an `asks` entry says the two by id and title; none of these ever for a blind worker).
 
 `work::tasks` reads the task rows, their `after` (`deps_of`) and which have no check
 (`unchecked_in`) and nothing else: today's

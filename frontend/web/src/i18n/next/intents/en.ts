@@ -96,12 +96,12 @@ const en = {
     sep: ', ',
   },
   standing: {
-    confirmed: 'Confirmed in {{gate}}',
-    refused: 'Not confirmed in {{gate}}',
-    open: 'Not confirmed yet: {{gate}} asks about it',
+    confirmed: 'Confirmed in',
+    refused: 'Not confirmed in',
+    open: 'Not confirmed yet:',
     notAsked: 'Not confirmed yet: no gate asks about it',
-    revising: 'Being revised in {{design}}',
-    revised: 'Revised in {{design}}',
+    revising: 'Being revised in',
+    revised: 'Revised in',
   },
   gate: {
     asks: 'What this asks about',

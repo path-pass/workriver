@@ -187,7 +187,7 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
    `[cut]` when shortened. A task reads `task ID STATE KIND [blind] [line L] [agent A] "TITLE"`.
    Only `task show` lists the tasks it comes after, and what was **designed and found before it**:
    each delivered design and research on the way to it, by whom, whether the user confirmed the
-   design and in which gate, which design it revises or is revised in, its note and its files. A
+   design and in which gate, which design it revises, was revised in or is being revised in (the last two with their titles), its note and its files. A
    delivered revision stands in the place of what it revises. Never for a blind worker.
    A `decide` gate that waits or is answered lists apart, first, what it asks the user about, as
    it was delivered when the gate began to wait, or says that it is no delivered design.

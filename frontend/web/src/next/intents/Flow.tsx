@@ -8,11 +8,10 @@
 // `flow:drawn` when the graph is first drawn from it.
 import { memo, StrictMode, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Handle, MiniMap, Panel, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, type AriaLabelConfig, type NodeProps } from '@xyflow/react'
+import { Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, type AriaLabelConfig, type NodeProps } from '@xyflow/react'
 import { visible } from '@/content/visible'
 import { Who } from '@/agents/Mark'
 import { contentLang } from '@/i18n'
-import { remember } from '@/lib/storage'
 import { useResize } from '@/lib/useResize'
 import { cn } from '@/lib/utils'
 import * as calls from '../api/calls'
@@ -23,9 +22,9 @@ import { useWidth } from '../app/Columns'
 import { FailedRead, Placeholder } from '../app/frames'
 import { Icon, Mark } from '@/ui/Icon'
 import { Button } from '@/ui/primitives/button'
+import { Popover, PopoverContent, PopoverTrigger } from '@/ui/primitives/popover'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Tip } from '@/ui/Tip'
-import { keptText } from '../app/kept'
 import { perfMark } from '../app/perf'
 import { go } from '../app/route'
 import { branchTail, H, shapeOf, taskName, W, type Positions } from './graph'
@@ -50,7 +49,10 @@ export function Flow({ address, parts }: { address: IntentAddress; parts: Intent
   return (
     // What stands over the graph can be long: the column scrolls then, and the graph and the panel keep their least.
     <div className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto" data-flow="">
-      <Goal goal={parts.intent.goal} note={parts.intent.brief} />
+      <div className="flex flex-none items-start gap-2 border-b border-line px-5 py-2 text-xs text-ink-2">
+        <Goal goal={parts.intent.goal} note={parts.intent.brief} />
+        <Legend />
+      </div>
       {parts.team?.handoff && <Handoff key={parts.team.handoff} project={address.project} message={parts.team.handoff} of="team" />}
       <LineKey project={address.project} lines={lines} requests={parts.merge_requests ?? []} picked={pickedLine} pick={l => setPickedLine(p => (p === l ? null : l))} />
       <Tasks address={address} intentNo={parts.intent.no} intent={parts.intent} team={parts.team?.state} lines={lines} pickedLine={pickedLine} />
@@ -74,7 +76,7 @@ function Goal({ goal, note }: { goal: string; note: string | null }) {
     return () => ro?.disconnect()
   }, [goal, note, open])
   return (
-    <div className="flex flex-none items-start gap-2 border-b border-line px-5 py-2 text-xs text-ink-2" data-goal="">
+    <div className="flex min-w-0 flex-1 items-start gap-2" data-goal="">
       <div ref={box} className={cn('min-w-0 flex-1 whitespace-pre-line', !open && 'line-clamp-2')}>
         <b className="font-semibold text-ink">{t('goal')}</b>{' '}
         <span lang={contentLang(goal)}>{visible(goal)}</span>
@@ -92,6 +94,19 @@ function Goal({ goal, note }: { goal: string; note: string | null }) {
         </button>
       )}
     </div>
+  )
+}
+
+/** What the graph's lines mean, opened by the user's press: nothing of it lies over the graph until then. */
+function Legend() {
+  const { t } = useIntentText()
+  return (
+    <Popover>
+      <PopoverTrigger className="flex-none text-ink-2 underline decoration-dotted underline-offset-[3px] hover:text-ink" data-legend="">{t('graph.key')}</PopoverTrigger>
+      <PopoverContent align="end" className="w-auto gap-1 text-xs text-ink-2" aria-label={t('graph.key')}>
+        {(['flowed', 'flowing', 'also'] as const).map(k => <span key={k} className="edge-key"><i className={k} />{t(`graph.lines.${k}`)}</span>)}
+      </PopoverContent>
+    </Popover>
   )
 }
 
@@ -190,7 +205,6 @@ function Graph({ address, intentNo, lines, tasks, agents, pickedLine }: { addres
             ariaLabelConfig={aria}
             onNodeClick={(_, n) => go({ kind: 'intent', project: address.project, intent: address.intent, view: 'flow', task: n.id })}
           >
-            <Panel position="bottom-left"><EdgeKey /></Panel>
             <MiniMap pannable nodeClassName={n => `mini-${(n.data as FlowNode['data']).look}`} />
             <Center id={picked} pos={picked ? picture.pos.get(picked) : undefined} />
           </ReactFlow>
@@ -227,20 +241,6 @@ function Canvas({ count, children }: { count: number; children: ReactNode }) {
     })
   }, [])
   return <div ref={host} className="flow-graph relative min-h-0 flex-1" aria-label={t('graph.label')} data-graph="" data-nodes={count} />
-}
-
-const KEY_OPEN = 'workriver.next.edge-key-open'
-
-/** What the lines mean: one word over the graph's corner until it is opened, as this browser remembers. */
-function EdgeKey() {
-  const { t } = useIntentText()
-  const [open, setOpen] = useState(() => keptText(KEY_OPEN) === '1')
-  return (
-    <div className="edge-key" data-edge-key="">
-      <button type="button" aria-expanded={open} onClick={() => { setOpen(!open); remember(KEY_OPEN, open ? '0' : '1') }}>{t('graph.key')}</button>
-      {open && (['flowed', 'flowing', 'also'] as const).map(k => <span key={k}><i className={k} />{t(`graph.lines.${k}`)}</span>)}
-    </div>
-  )
 }
 
 /** The viewport that shows the picture's top left corner with a margin. */

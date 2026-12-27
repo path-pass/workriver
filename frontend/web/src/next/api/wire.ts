@@ -315,7 +315,11 @@ amended_since?: boolean,
 /**
  * The task that is read reviews it, or revises it.
  */
-under_review: boolean, revises: boolean, revised_in?: TaskId, 
+under_review: boolean, revises: boolean, 
+/**
+ * The delivered design that stands in its place, and the one at work on a newer version.
+ */
+replaced_by?: Revision, at_work?: Revision, 
 /**
  * The design it revises itself.
  */
@@ -1115,6 +1119,11 @@ export type RequestWhole = { request: RequestRow, item?: FileRow | null, };
 export type Resolution = { "kind": "intent", name: string, id: string, title: string, } | { "kind": "task", name: string, id: string, title: string, } | { "kind": "not_here", name: string, };
 
 /**
+ * A design that revises another, by its title.
+ */
+export type Revision = { task: TaskId, title: string, };
+
+/**
  * An agent's role. The chat crate's `Role` carries no wire type (it takes no serde): this is
  * its spelling on the wire, one arm per role.
  */
@@ -1200,9 +1209,10 @@ export type SourceIn = { "kind": "remote", url: string, } | { "kind": "local", p
 
 /**
  * How a delivered design stands: the latest gate that asks the user about it and what was
- * answered, as a later task is told of it, and the design at work on a newer version of it.
+ * answered, as a later task is told of it, the delivered design that stands in its place, and the
+ * one at work on a newer version. Their names are in the answer's `names`.
  */
-export type Standing = { gate?: TaskId, confirmed?: boolean, amended_since?: boolean, revised_in?: TaskId, };
+export type Standing = { gate?: TaskId, confirmed?: boolean, amended_since?: boolean, replaced_by?: TaskId, at_work?: TaskId, };
 
 export type StopIn = { generation: number, turn: number, };
 
