@@ -369,7 +369,8 @@ describe('its input', () => {
     // One short, two long, and one whose beginning no read had.
     const gate = { kind: 'gate', state: 'waiting', agent: null, options, asks: [asked(2), asked(3), asked(4, { note: 'short', note_long: false }), asked(5, { note: undefined, note_long: false })] } as unknown as Partial<TaskDetail>
     const letter = (n: number) => ({ message: { text: `beginning ${n} and line 13`, place: {} } })
-    got.message = new Unreachable('lost')
+    const refused = new Refused(500, { code: 'fault', message: 'no' } as never)
+    got.message = refused
     got.cards = { m2: letter(2) }
     await draw(whole(gate))
     const places = () => [...input().querySelectorAll('[data-asked-whole]')]
@@ -396,8 +397,45 @@ describe('its input', () => {
     got.cards = { m2: letter(2), m3: letter(3), m5: letter(5) }
     await retry(2)
     expect([places()[2]!.textContent, submit().disabled, output().querySelector('[data-unread]')]).toEqual(['beginning 5 and line 13', false, null])
-    await form()
+    // It is of what is here now: every read is made again when the stream connects again, and one
+    // text goes as the other comes. The page never holds both, and takes no yes in between.
+    const reads = async (cards: Record<string, unknown>) => { got.cards = cards; await act(async () => { live.first(); await new Promise(r => setTimeout(r, 250)) }) }
+    const all = { m2: letter(2), m3: letter(3), m5: letter(5) }
+    for (const lost of ['m2', 'm3', 'm5', 'm2']) {
+      await reads({ ...all, [lost]: refused })
+      expect([places().filter(p => p.getAttribute('data-asked-whole') === 'here').length, submit().disabled], lost).toEqual([2, true])
+      await form()
+      expect(sent()).toBe(false)
+    }
+    // Nothing answered at all takes nothing from the page: what it holds is still whole.
+    await reads(all)
+    await reads({ ...all, m3: new Unreachable('lost') })
+    expect([places().every(p => p.getAttribute('data-asked-whole') === 'here'), submit().disabled]).toEqual([true, false])
+    // What was pressed stands, though a text goes after it; taken back, the next yes waits for the text.
+    await (options ? press(submit()) : form())
     expect(sent()).toBe(true)
+    await reads({ ...all, m3: refused })
+    expect(sent()).toBe(true)
+    await press([...output().querySelectorAll('button')].find(b => b.textContent === 'Undo')!)
+    expect([sent(), submit().disabled]).toEqual([false, true])
+    await form()
+    expect(sent()).toBe(false)
+    await reads(all)
+    expect(submit().disabled).toBe(false)
+    got.cards = {}
+  })
+
+  // Markup is shown as it was written: a condition inside it can be read before the yes.
+  it('what a gate asks about shows its raw markup: a short note that is one block, and a block past the beginning of a long one', async () => {
+    const asks = [
+      { task: ID(2), title: 'a', note: '<div>Only on a Mac.</div>', note_long: false, delivery: 'm2' },
+      { task: ID(3), title: 'b', note: 'It is so.', note_long: true, delivery: 'm3' },
+    ].map(a => ({ kind: 'design', files: [], under_review: false, revises: false, ...a }))
+    got.cards = { m3: { message: { text: 'It is so.\n\n<div>\nNot before June.\n</div>', place: {} } } }
+    await draw(whole({ kind: 'gate', state: 'waiting', agent: null, asks } as unknown as Partial<TaskDetail>))
+    const said = input().querySelector('[data-asks]')!.textContent!
+    expect(said).toContain('<div>Only on a Mac.</div>')
+    expect(said).toMatch(/It is so\.\s*<div>\s*Not before June\.\s*<\/div>/)
     got.cards = {}
   })
 

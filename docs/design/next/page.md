@@ -584,7 +584,15 @@ the present page's panel: the same order, words and marks, on what the new recor
     is bound to. Until every one is whole on the page, "Submit" is off for "Done" and for a pick, by the button and by the
     keyboard, with why beside it; "Problem" can always be sent. A long note is in a place of one
     height that scrolls, at whose foot stands "Reading the whole text…", or that it could not be read, with
-    "Try again": nothing moves when the rest comes.
+    "Try again": nothing moves when the rest comes. This is computed from what is on the page now, never remembered: a
+    text that a later read refuses is not whole there any more, and the next yes waits for it again. A press already made
+    stands: the delivery it is about does not change.
+  - **No word an agent wrote is left out of what a person reads** (`content/Markdown.tsx`, so every message, delivery,
+    finding, addition, reason, answer and Markdown file, on the present page too). Raw HTML is shown as its text and never
+    becomes markup. What Markdown reads and does not draw is shown as written: a definition or a footnote nothing refers
+    to, or a second one of its name; a link's or an image's title; a row's cells past the table's head; the words after a
+    code block's language. Not shown as text, by their own rules: where a link the page does not open leads (its words are),
+    a code block's language, and what a drawn diagram's code says beside its picture.
 - **A gate is answered here and nowhere else** (W26; the user, 2026-12-26), in the present page's
   form: "Done", picked at first, and "Problem"; a note, which "Problem" needs (files alone do not
   say what failed, nor does a note with nothing left of it once chat has removed what hides text,
@@ -980,8 +988,7 @@ the message's own place are how it shows.
 - **Every text of a row is the harness's and is drawn as text, never as markup** (the
   manager's decision C): an agent's `message` and `delta` text is Markdown, drawn by the page's
   one renderer (`content/Markdown.tsx`, with the conversation's links, images and text rules)
-  as written: raw HTML shown as its text and no diagram drawn are its only two differences
-  (`asWritten`); no chip; no image fetched (a link to its address, named by its alt text);
+  as written: no diagram drawn is its only difference (`asWritten`); no chip; no image fetched (a link to its address, named by its alt text);
   links by the one rule of this page's renderings (`webLinks`: a message, an output, a
   Markdown file in the viewer): an `http:` or `https:` address with a host opens apart
   (`noopener`); any other (another scheme, `mailto:` and a bare e-mail address too, a path of

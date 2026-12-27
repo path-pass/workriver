@@ -1,4 +1,4 @@
-// What an agent wrote is untrusted: the renderer drops raw HTML, keeps unsafe link
+// What an agent wrote is untrusted: the renderer shows raw HTML as its text, keeps unsafe link
 // protocols out, opens links without access to this page, and never fetches an image.
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
@@ -10,10 +10,42 @@ import { NavigateContext } from './navigation'
 const html = (text: string, onFile?: (path: string) => void) => renderToStaticMarkup(<MarkdownView text={text} onFile={onFile} />)
 
 describe('Markdown an agent wrote', () => {
-  it('drops raw HTML, inline and as a block', () => {
+  it('shows raw HTML as its text, inline and as a block, and makes nothing of it', () => {
     const out = html('Hi <script>alert(1)</script> <b onclick="x()">bold</b>\n\n<div><img src=x onerror="alert(2)"></div>\n\n<iframe src="https://example.invalid"></iframe>')
-    for (const bad of ['<script', 'onclick', 'onerror', '<img', '<iframe', '<div><img', '<b']) expect(out).not.toContain(bad)
-    expect(out).toContain('Hi ')
+    for (const bad of ['<script', '<img', '<iframe', '<div><img', '<b']) expect(out).not.toContain(bad)
+    const host = document.createElement('div')
+    host.innerHTML = out
+    expect(host.textContent!.replace(/\n/g, '')).toBe('Hi <script>alert(1)</script> <b onclick="x()">bold</b><div><img src=x onerror="alert(2)"></div><iframe src="https://example.invalid"></iframe>')
+  })
+
+  // Who reads the text decides on it: no word of it is left out without a sign.
+  it.each([
+    ['a block of markup, alone', '<div>Only on a Mac.</div>'],
+    ['a comment', 'Ready. <!-- Only on a Mac. -->'],
+    ['an attribute', '<p title="Only on a Mac.">x</p>'],
+    ['an instruction', '<?Only on a Mac.?>'],
+    ['a definition nothing refers to', '[x]: https://example.invalid "Only on a Mac."'],
+    ["a used definition's title", '[x]\n\n[x]: https://example.invalid "Only on a Mac."'],
+    ['a second definition of one name', '[x]\n\n[x]: https://example.invalid\n[x]: https://example.invalid "Only on a Mac."'],
+    ['a footnote nothing refers to', 'Ready.\n\n[^1]: Only on a Mac.'],
+    ['a second footnote of one name', 'Ready[^1].\n\n[^1]: Yes.\n\n[^1]: Only on a Mac.'],
+    ['a definition in a quote', '> [x]: https://example.invalid "Only on a Mac."'],
+    ['a cell past the head', '| a |\n| - |\n| b | Only on a Mac. |'],
+    ["the words after a code block's language", '```sh Only on a Mac.\nmake\n```'],
+    ["a link's title", '[docs](https://example.invalid "Only on a Mac.")'],
+    ["an image's title", '![docs](https://example.invalid/a.png "Only on a Mac.")'],
+  ])('loses no words: %s', (_, text) => {
+    const host = document.createElement('div')
+    host.innerHTML = html(text)
+    expect(host.textContent!.split('Only on a Mac.')).toHaveLength(2)
+  })
+
+  it('shows a used definition and a used footnote once, as Markdown does', () => {
+    const host = document.createElement('div')
+    host.innerHTML = html('[docs][x], see[^1]\n\n[x]: https://example.invalid/a\n\n[^1]: the note')
+    expect(host.querySelector('a')!.getAttribute('href')).toBe('https://example.invalid/a')
+    expect(host.textContent!.split('the note')).toHaveLength(2)
+    expect(host.textContent).not.toContain('[x]:')
   })
 
   it('keeps unsafe link protocols out of links', () => {
@@ -268,7 +300,7 @@ describe('Markdown an agent wrote', () => {
 
   })
 
-  it('as written (an output): raw HTML stays its text, a mermaid block stays code; the rest is the one rendering', () => {
+  it('as written (an output): a mermaid block stays code; the rest is the one rendering', () => {
     const out = renderToStaticMarkup(<MarkdownView text={'<b>raw</b> <script>x()</script>\n\n```mermaid\ngraph TD; a-->b\n```\n\n[ok](https://example.invalid/)'} asWritten />)
     const host = document.createElement('div')
     host.innerHTML = out

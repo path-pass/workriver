@@ -1,6 +1,6 @@
 // The picked task in full: what went in, what came out and its checks (page.md 5.1a). Copied
 // from the present page's work/TaskDetail.tsx and cut to what the new record holds.
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { visible } from '@/content/visible'
 import { Button } from '@/ui/primitives/button'
 import { untested, finderLabel, findingsOf } from './select'
@@ -13,6 +13,7 @@ import { CopyButton } from '@/ui/CopyButton'
 import { Icon } from '@/ui/Icon'
 import { Tip } from '@/ui/Tip'
 import * as calls from '../../api/calls'
+import { Broken, Refused, together } from '../../api/client'
 import { useLive } from '../../api/useLive'
 import { FailedRead } from '../../app/frames'
 import { Files } from '../../attachments/Files'
@@ -114,16 +115,25 @@ function WholeNote({ note, read, quiet = false }: { note: string; read: ReturnTy
 }
 
 /**
- * A long text the user is asked about, read by its message (`whole`): in a place of one height that
- * scrolls, so that nothing under it moves when the rest comes. Until it is whole here a line at
- * the foot of that place says so, or that it could not be read, with a way to try again; then
- * `onWhole`: before that no yes to it can be sent.
+ * The long texts a gate asks about, by their messages, as they are on the page now: one read, and
+ * of each its message or its refusal. A text that a later read refuses is not whole here any more.
  */
-function AskedWhole({ note, whole, onWhole }: { note: string; whole: string; onWhole: (message: string) => void }) {
+function useAsked(messages: string[]): Map<string, ReturnType<typeof useWhole>> {
+  const { data, error, retry } = useLive(messages.length ? `asked:${messages.join(',')}` : null, [], () => together(messages.map(m => calls.message(m).then(data => ({ data, error: undefined }), error => {
+    if (error instanceof Refused || error instanceof Broken) return { data: undefined, error }
+    throw error
+  }))))
+  return new Map(messages.map((m, k) => [m, { data: data?.[k]?.data, error: data ? data[k]?.error : error, retry }]))
+}
+
+/**
+ * A long text the user is asked about: in a place of one height that scrolls, so that nothing
+ * under it moves when the rest comes. Until it is whole here a line at the foot of that place says
+ * so, or that it could not be read, with a way to try again; until then no yes to it can be sent.
+ */
+function AskedWhole({ note, read }: { note: string; read: ReturnType<typeof useWhole> }) {
   const { t } = useIntentText()
-  const read = useWhole(whole)
   const here = read.data !== undefined
-  useEffect(() => { if (here) onWhole(whole) }, [here, whole, onWhole])
   return (
     <div className="h-60 overflow-y-auto rounded-sm border border-line px-2" tabIndex={0} role="group" aria-label={t('gate.asks')} data-asked-whole={here ? 'here' : read.error !== undefined ? 'failed' : 'reading'}>
       <WholeNote note={note} read={read} quiet />
@@ -228,9 +238,7 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
   const { came, again, own } = useKept([...n.input.notes, ...causes.flatMap(c => c.f.notes ?? [])], x => x.id)
   const several = causes.length > 1
   const found = useFindings(n, finding)
-  // Of what a gate asks about: the messages whose text is on the page whole.
-  const [wholes, setWholes] = useState<ReadonlySet<string>>(new Set())
-  const [onWhole] = useState(() => (message: string) => setWholes(s => new Set(s).add(message)))
+  const asked = useAsked(n.input.asks?.flatMap(e => e.whole ?? []) ?? [])
   const caused = causes.length > 0 && (
     <div className="mt-2" data-cause="">
       <h4 className="text-xs text-ink-2">{t('finding.causes')}</h4>
@@ -282,14 +290,14 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
             <div key={e.task} className="mt-1 flex flex-col gap-1">
               {/* What shows is the text it began to wait with, which the answer is about. The mark has its room before it comes: no button under it moves. */}
               <div className="flex flex-wrap items-baseline gap-x-1.5">{byId(e.task) ? chip(e.task) : visible(e.title)}<span className={cn('text-xs text-ink-2', !e.amended && 'invisible')} data-amended={e.amended || undefined}>{t('gate.amendedSince')}</span></div>
-              {e.whole !== undefined ? <AskedWhole key={e.whole} note={e.note ?? ''} whole={e.whole} onWhole={onWhole} /> : e.note && <Prose text={e.note} fold={false} />}
+              {e.whole !== undefined ? <AskedWhole key={e.whole} note={e.note ?? ''} read={asked.get(e.whole)!} /> : e.note && <Prose text={e.note} fold={false} />}
             </div>
           ))}
         </div>
       )}
       {caused}
     </>
-    output = <><GateOutput unit={unit} gate={n} unread={n.input.asks?.some(e => e.whole !== undefined && !wholes.has(e.whole))} /><Checks n={n} /></>
+    output = <><GateOutput unit={unit} gate={n} unread={[...asked.values()].some(r => r.data === undefined)} /><Checks n={n} /></>
   } else {
     head = <>{n.agent ? <Who name={n.agent} /> : <Icon name={glyph(n)} />}<Title kind={finderLabel(t, n)} agent={n.agent} state={t(`state.${n.state}`)} /></>
     input = <>

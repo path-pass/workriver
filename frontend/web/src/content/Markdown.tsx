@@ -1,7 +1,7 @@
 // Markdown an agent wrote, rendered: an attachment in the viewer, or (compact) a task's input,
 // a delivery note, an answer; a conversation's message; an agent's output. Its text is
 // untrusted: react-markdown builds React elements (never an HTML string), raw HTML in it is
-// dropped, every text it draws has its controls visible after the parse decoded it
+// shown as its text, and so is what Markdown would leave out (`nothingLost`), every text it draws has its controls visible after the parse decoded it
 // (visible.ts: `&#x202E;` is drawn `⟨U+202E⟩`), and links follow one rule: unsafe protocols are
 // removed (its default urlTransform), a link to the page itself (a footnote's) or one so
 // removed is its text, workriver's own open in place, and the others open in a new tab
@@ -10,8 +10,7 @@
 // paths are not its own. Images are not fetched: each is a link to where it points.
 // Bare links are found by one detector (links.ts), and every code block has "copy". A
 // ```mermaid block is drawn as a diagram, shown only as an image (Diagram.tsx). An output
-// (`asWritten`, page.md 5.3) differs in two things only: raw HTML is shown as its text and a
-// mermaid block stays code. Loaded only when one is shown (react-markdown with remark-gfm,
+// (`asWritten`, page.md 5.3) differs in one thing only: a mermaid block stays code. Loaded only when one is shown (react-markdown with remark-gfm,
 // about 50 kB gzip), so the main bundle does not carry it.
 import { useContext, type ComponentProps } from 'react'
 import Markdown, { type Components, type ExtraProps, type Options } from 'react-markdown'
@@ -59,7 +58,42 @@ function workriverPath(href: string | undefined): string | undefined {
   return finding ? `${route}?finding=${encodeURIComponent(finding)}` : route
 }
 
-type MdNode = { type: string; value?: string; url?: string; children?: MdNode[]; position?: { start: { offset?: number } } }
+type MdNode = { type: string; value?: string; url?: string; title?: string | null; identifier?: string; lang?: string | null; meta?: string | null; align?: unknown[]; children?: MdNode[]; position?: { start: { offset?: number }; end?: { offset?: number } } }
+
+/**
+ * A remark plugin: who reads the text decides on it, so what Markdown reads and does not draw is
+ * shown as it was written: a link's definition or a footnote that nothing refers to, that comes a
+ * second time, or whose title no link shows; a link's or an image's title; the cells of a row past
+ * its table's head; the words after a code block's language.
+ */
+function nothingLost() {
+  return (tree: unknown, file: { value: unknown }) => {
+    const source = String(file.value), named = new Set<string>()
+    const key = (n: MdNode) => `${n.type.startsWith('footnote') ? '^' : ''}${n.identifier}`
+    const refer = (n: MdNode) => {
+      if (n.type.endsWith('Reference')) named.add(key(n))
+      n.children?.forEach(refer)
+    }
+    const text = (value: string): MdNode => ({ type: 'text', value })
+    const line = (value: string): MdNode => ({ type: 'paragraph', children: [text(value)] })
+    const walk = (n: MdNode): MdNode[] => {
+      if (n.type === 'definition' || n.type === 'footnoteDefinition') {
+        // The first of a name is the one that is referred to.
+        const used = named.delete(key(n))
+        if (!used || n.title) {
+          const written = line(source.slice(n.position?.start.offset, n.position?.end?.offset))
+          return used ? [n, written] : [written]
+        }
+      }
+      if (n.type === 'table') n.align = Array.from({ length: Math.max(...n.children!.map(r => r.children!.length)) }, (_, k) => n.align?.[k] ?? null)
+      n.children = n.children?.flatMap(walk)
+      if (n.type === 'code' && n.meta) return [line(`${n.lang} ${n.meta}`), n]
+      return n.title && (n.type === 'link' || n.type === 'image') ? [n, text(` "${n.title}"`)] : [n]
+    }
+    refer(tree as MdNode)
+    walk(tree as MdNode)
+  }
+}
 
 /**
  * Bare links by one detector (links.ts): GFM's own literal links are undone into their text,
@@ -175,16 +209,15 @@ export interface Extend {
   components: Components
 }
 
-/** `asWritten`: an agent's output (page.md 5.3), raw HTML shown as its text and no diagram drawn. `webLinks`: the new page's links (webOnly). */
+/** `asWritten`: an agent's output (page.md 5.3), no diagram drawn. `webLinks`: the new page's links (webOnly). */
 export default function MarkdownView({ text, compact = false, onFile, extend, asWritten = false, webLinks = false }: { text: string; compact?: boolean; onFile?: (path: string) => void; extend?: Extend; asWritten?: boolean; webLinks?: boolean }) {
   const { t } = useT()
   const navigate = useContext(NavigateContext)
   return (
     <div className={compact ? 'md md-sm' : 'md'} lang={contentLang(text)}>
       <Markdown
-        remarkPlugins={[...SYNTAX, bareUrls, ...(onFile ? [filePaths] : []), ...(extend?.remarkPlugins ?? [])]}
+        remarkPlugins={[...SYNTAX, nothingLost, bareUrls, ...(onFile ? [filePaths] : []), ...(extend?.remarkPlugins ?? [])]}
         rehypePlugins={[controlsVisible]}
-        skipHtml={!asWritten}
         {...(webLinks && { urlTransform: webOnly })}
         components={{
           ...extend?.components,
