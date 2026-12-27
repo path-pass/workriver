@@ -224,6 +224,8 @@ found before it, `asks?`: what a `decide` gate that waits or is answered asks ab
 delivered design; `output?`: the number and title of what it handed in, or of the answer a gate accepted, also on each of `earlier?` and
 `asks?`; none of the three ever for a blind worker). An output whole is `GET /api/outputs/{id}`'s `OutputOne`: that number, and `text?`, `files` and
 `names?`, of a gate's answer `answer?` too (`result`, `picked?`, and `option?`, the words of the option picked), never the message the teamlead got.
+`names?` is the page's alone: no agent is sent it. The list, `GET /api/intents/{id}/outputs`, is whole, never in pages; the CLI reads 5 MiB of an
+answer at most.
 
 `work::tasks` reads the task rows, their `after` (`deps_of`) and which have no check
 (`unchecked_in`) and nothing else: today's

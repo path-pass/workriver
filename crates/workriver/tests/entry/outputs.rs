@@ -61,10 +61,28 @@ fn listed_and_shown() {
         assert!(!shown.contains("Next:"));
         assert!(lead(&["task","show",gate.as_str()],0).contains(&format!("\nOutput: d{} v1, workriver output show {}\n",n+2,id(n+1))));
     }
+    // The page draws the ids in a text by their names; an agent reads the text alone.
+    let list = made(&lead(&["task","add",i,"--kind","research","--title","index","--text","x"],0),"task ");
+    lead(&["task","start",&list],0);
+    lead(&["task","deliver",&list,"--text",&format!("see {t}")],0);
+    let whole = |token: &str| ok(get(s.port,&format!("/api/outputs/{}",ok(get(s.port,&format!("/api/tasks/{list}"),&user))["task"]["output"]["id"].as_str().unwrap()),token));
+    assert_eq!(whole(&user)["names"][&t]["title"],"sign \"in\"");
+    for agent in [&fx.teamlead,&fx.worker,&fx.manager] {
+        let o = whole(agent);
+        assert_eq!((o["text"].as_str().unwrap(),o.get("names")),(format!("see {t}").as_str(),None));
+    }
     // A message that is no output, and an id of nothing, are the same.
     let root = ok(get(s.port,&format!("/api/tasks/{t}"),&user))["task"]["thread_root"].as_str().unwrap().to_owned();
     for none in [root.as_str(),i] {
         assert_eq!(get(s.port,&format!("/api/outputs/{none}"),&user).status,404,"{none}");
+    }
+    // Records that do not agree are a fault, never an answer with a part left out.
+    let db = workriver::store::rusqlite::Connection::open(fx.data.join("workriver.sqlite")).unwrap();
+    for (n,sql,back) in [(1,"option='gone'","option='now'"),(2,"task_id='another'","task_id=?1")] {
+        let gate = gates[n-1].as_str();
+        let set = |to: &str, of: &str| db.execute(&format!("UPDATE gate_answer SET {to} WHERE message_id=?2 AND ?1=?1"),[of,id(n)]).unwrap();
+        assert_eq!((set(sql,gate),get(s.port,&format!("/api/outputs/{}",id(n)),&user).status),(1,500),"{sql}");
+        set(back,gate);
     }
 }
 

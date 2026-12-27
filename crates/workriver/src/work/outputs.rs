@@ -3,9 +3,15 @@
 
 use super::*;
 
-/// The number of `message`, as an agent it is given to is told it; none of one that is no output.
-pub fn numbered<B: WorkStore>(b: &B, view: &B::View<'_>, message: &MessageId) -> Result<Option<String>, Fault> {
-    Ok(b.output(O, view, message)?.map(|o| format!("Output d{} v{}.", o.doc, o.version)))
+/// A delivery, or an answer a gate accepted, has its number since the unit that wrote it.
+pub(super) fn unnumbered(message: &MessageId) -> Fault {
+    Fault::new(FaultKind::Broken, format!("message {message} handed something in and has no number"))
+}
+
+/// The number of `message`, a delivery or an accepted answer, as an agent it is given to is told it.
+pub fn numbered<B: WorkStore>(b: &B, view: &B::View<'_>, message: &MessageId) -> Result<String, Fault> {
+    let o = b.output(O, view, message)?.ok_or_else(|| unnumbered(message))?;
+    Ok(format!("Output d{} v{}.", o.doc, o.version))
 }
 
 /// No row lets a blind worker read these: refused before anything is looked up, so that no

@@ -231,7 +231,7 @@ impl<B: AgentsStore + InputsStore + WorkStore> Things<B> for AgentThings<'_, B> 
     fn said_with(&self, view: &B::View<'_>, message: &MessageId, record: &workriver_chat::RecordRef) -> Result<Option<String>, Fault> {
         match work::RecordKind::of(&record.kind) {
             Some(work::RecordKind::Delivered) => {}
-            Some(work::RecordKind::GateAnswered) => return work::numbered(self.b, view, message),
+            Some(work::RecordKind::GateAnswered) => return work::numbered(self.b, view, message).map(Some),
             Some(work::RecordKind::FindingNoted) => {
                 let finding = FindingId::parse(&record.id).map_err(|_| Fault::new(FaultKind::Broken, format!("message {message} names no finding")))?;
                 return work::noted_with(self.b, view, &finding);

@@ -2261,7 +2261,7 @@ fn counted(checks: &[Evidence], findings: &[NewFinding]) -> Counted {
 /// the delivery counted, so a message given again says the same.
 pub fn delivered_with<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId, message: &MessageId) -> Result<Option<String>, Fault> {
     let Some(task) = b.task(O, view, id)? else { return Ok(None) };
-    let mut said: Vec<String> = numbered(b, view, message)?.into_iter().collect();
+    let mut said: Vec<String> = vec![numbered(b, view, message)?];
     let Some(n) = task.counted else { return Ok(said.pop()) };
     if n.passed + n.failed + n.not_said > 0 {
         let more = if n.not_said > 0 { format!(", {} not said", n.not_said) } else { String::new() };
@@ -2345,6 +2345,9 @@ fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn
             task.made_by = None;
         }
         let output = outputs.remove(&task.id);
+        if output.is_none() && !blind && (task.delivery.is_some() || task.answer.is_some()) {
+            return Err(Fault::new(FaultKind::Broken, format!("task {} handed something in and has no output", task.id)).into());
+        }
         out.push(TaskDetail { task, after, delivery_note, delivery_long, output, evidence, findings, notes, additions, predecessor_dropped });
     }
     Ok(out)
@@ -2447,9 +2450,10 @@ pub fn earlier<B: WorkStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, 
     let messages: Vec<MessageId> = out.earlier.iter().chain(out.asks.iter().flatten()).filter_map(|e| e.delivery.clone()).collect();
     if !messages.is_empty() {
         let mut texts: HashMap<_, _> = others.texts(view, &chat::scope(&p)?, &messages)?.into_iter().collect();
-        let mut outputs: HashMap<MessageId, Output> = b.outputs(O, view, &t.task.intent)?.into_iter().map(|o| (o.id.clone(), o)).collect();
+        let tasks: Vec<TaskId> = out.earlier.iter().chain(out.asks.iter().flatten()).map(|e| e.task.clone()).collect();
+        let outputs: HashMap<MessageId, Output> = b.outputs_of(O, view, &tasks)?.into_iter().map(|o| (o.id.clone(), o)).collect();
         for e in out.earlier.iter_mut().chain(out.asks.iter_mut().flatten()) {
-            e.output = e.delivery.as_ref().and_then(|m| outputs.remove(m));
+            e.output = e.delivery.as_ref().map(|m| outputs.get(m).cloned().ok_or_else(|| outputs::unnumbered(m))).transpose()?;
             e.note = e.delivery.as_ref().and_then(|m| texts.remove(m));
         }
     }

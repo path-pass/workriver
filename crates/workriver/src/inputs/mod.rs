@@ -272,7 +272,7 @@ pub fn gate_answers<B: InputsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>
 /// The answer the gate `task` accepted, told by `message`, for a reader of that message (R27).
 pub fn accepted<B: InputsStore>(b: &B, view: &B::View<'_>, task: &work::Task, message: &MessageId) -> Result<GateAnswer, Fault> {
     let answer = task.answer.as_ref().map(|a| b.gate_answer(O, view, a)).transpose()?.flatten();
-    answer.filter(|a| a.receipt.as_ref() == Ok(message)).ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {message} is not of the answer gate {} accepted", task.id)))
+    answer.filter(|a| a.task == task.id && a.receipt.as_ref() == Ok(message)).ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {message} is not of the answer gate {} accepted", task.id)))
 }
 
 /// W30: the user's sweep of `processes`, each entry whole as the page listed it, on

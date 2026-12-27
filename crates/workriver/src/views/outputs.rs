@@ -11,6 +11,7 @@ use crate::files::{self, Attachment};
 use crate::ids::MessageId;
 use crate::store::{Sqlite, View};
 use crate::work::{self, GateResult, Output};
+use workriver_unit::{Fault, FaultKind};
 use crate::inputs;
 
 pub struct Whole {
@@ -30,12 +31,16 @@ pub fn one(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqli
     let message = chat.full(view, &access_chat::scope(&c.principal(view)?)?, id.clone())?;
     let (answer, text) = if output.gate {
         let v = inputs::accepted(b, view, &task, id)?.verdict;
-        let words = v.picked().and_then(|p| task.options.iter().find(|o| o.id == p)).map(|o| o.label.clone());
+        let words = v.picked().filter(|p| *p != work::OTHER).map(|p| {
+            let picked = task.options.iter().find(|o| o.id == p).map(|o| o.label.clone());
+            picked.ok_or_else(|| Fault::new(FaultKind::Broken, format!("the answer to gate {} picked {p:?}, none of its options", task.id)))
+        }).transpose()?;
         (Some((v.result(), v.picked().map(str::to_string), words)), v.note().map(str::to_string))
     } else {
         (None, Some(message.text))
     };
     let files = files::of_messages(b, view, std::slice::from_ref(id))?.remove(id).unwrap_or_default();
-    let names = names::of_texts(b, view, c, text.as_deref())?;
+    // The page's alone: an agent reads the text, and the names of many ids may be far longer than it.
+    let names = if c.principal(view)?.agent().is_some() { None } else { names::of_texts(b, view, c, text.as_deref())? };
     Ok(Whole { output, answer, text, files, names })
 }

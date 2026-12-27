@@ -3048,3 +3048,42 @@ fn whatever_a_task_of_any_kind_hands_in_is_numbered_and_what_is_refused_is_not()
     assert_eq!(list(&other.intent, None).unwrap().iter().map(|o| (o.task.clone(), o.doc)).collect::<Vec<_>>(), [(late.clone(), 1)]);
     invalid(list(&d.t.intent, Some(&late)), "another intent");
 }
+
+/// What was handed in always has its number. A record of it that is gone is a fault, never
+/// "no output"; only the tasks a read is about are read.
+#[test]
+fn a_number_that_is_gone_is_a_fault_of_the_reads_that_need_it_alone() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let [design, gate, build, aside] = [d.plain(Kind::Design, &[]), d.plain(Kind::Gate, &[]), d.plain(Kind::Implement, &[]), d.plain(Kind::Implement, &[])];
+    let next = d.plain(Kind::Implement, &[&design]);
+    for id in [&design, &build, &aside] {
+        d.done(id);
+    }
+    w.pass();
+    d.answer(&gate, Verdict::Done(None));
+    let told = |id: &TaskId| w.n.b.read(|v| {
+        let o = work::outputs(w.n.b, v, &w.user, &d.t.intent, Some(id)).unwrap();
+        Ok::<_, Error>(o.first().map(|o| o.id.clone()))
+    }).unwrap().unwrap();
+    let messages = [&design, &gate].map(told);
+    // Unreadable, and of a task no other read here is about.
+    w.n.raw().execute("UPDATE task_output SET message_id = 'x' WHERE task_id = ?1", [aside.as_str()]).unwrap();
+    let before = |id: &TaskId| w.n.b.read(|v| {
+        let t = work::show_task(w.n.b, v, w.n.others, &d.t.tl, id)?;
+        work::earlier(w.n.b, v, w.n.others, &d.t.tl, &t)
+    });
+    assert!(before(&next).unwrap().earlier[0].output.is_some());
+
+    w.n.raw().execute("DELETE FROM task_output WHERE task_id <> ?1", [aside.as_str()]).unwrap();
+    let gone = |r: Result<(), Error>, what: &str| assert!(matches!(&r, Err(Error::Fault(f)) if f.kind == workriver_unit::FaultKind::Broken), "{what}: {r:?}");
+    gone(before(&next).map(|_| ()), "what was before a task");
+    for id in [&design, &gate, &build] {
+        gone(task_of(&w, &d.t.tl, id).map(|_| ()), "a task");
+    }
+    for m in &messages {
+        gone(w.n.b.read(|v| work::numbered(w.n.b, v, m)).map(|_| ()).map_err(Error::Fault), "a message");
+    }
+    // One that handed in nothing has none, and that is no fault.
+    assert!(task_of(&w, &d.t.tl, &next).unwrap().output.is_none());
+}

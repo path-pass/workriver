@@ -184,7 +184,8 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
    `dN vN the user's answer to gate ID "TITLE": output ID`, by document, then version. `output show`
    prints that line, the files, then a delivery's whole text; of an answer its result, the words of the
    option picked, said to be the teamlead's, and the user's own words. `task show` names a task's
-   output: `Output: dN vN, workriver output show ID`.
+   output: `Output: dN vN, workriver output show ID`. The title is the task's; an agent cannot give one of its own yet.
+   `output list` is whole, never in pages: one over 5 MiB is refused as any answer is (the table below); `--task` asks for one task's.
    Only `task show` lists the tasks it comes after, and what was **designed and found before it**:
    each delivered design and research on the way to it, by whom, whether the user confirmed the
    design and in which gate, which design it revises or is revised in, its note and its files. A
