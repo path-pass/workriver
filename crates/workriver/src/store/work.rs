@@ -93,7 +93,7 @@ const TASK: Table = Table {
 const TASK_DEP: Table = Table { name: "task_dep", columns: &["task_id", "after_id", "created_at"], key: &["task_id", "after_id"] };
 /// What a task answers, in the order it was given.
 const TASK_CAUSE: Table = Table { name: "task_cause", columns: &["task_id", "no", "finding_id"], key: &["task_id", "no"] };
-const OUTPUT: Table = Table { name: "output", columns: &["message_id", "created_at", "intent_id", "doc", "version", "title", "task_id"], key: &["message_id"] };
+const OUTPUT: Table = Table { name: "task_output", columns: &["message_id", "created_at", "intent_id", "doc", "version", "title", "task_id"], key: &["message_id"] };
 const EVIDENCE: Table = Table { name: "evidence", columns: &["id", "created_at", "task_id", "agent_id", "command", "result", "outcome"], key: &["id"] };
 const FINDING: Table = Table {
     name: "finding",
@@ -152,11 +152,11 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             task_id TEXT NOT NULL, no INTEGER NOT NULL, finding_id TEXT NOT NULL,
             PRIMARY KEY (task_id, no));
          CREATE INDEX task_cause_finding ON task_cause(finding_id, task_id);
-         CREATE TABLE output(
+         CREATE TABLE task_output(
             message_id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, intent_id TEXT NOT NULL,
             doc INTEGER NOT NULL, version INTEGER NOT NULL, title TEXT NOT NULL, task_id TEXT NOT NULL,
             UNIQUE (intent_id, doc, version));
-         CREATE INDEX output_task ON output(task_id);
+         CREATE INDEX task_output_task ON task_output(task_id);
          CREATE TABLE evidence(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL,
             task_id TEXT NOT NULL, agent_id TEXT NOT NULL, command TEXT NOT NULL, result TEXT NOT NULL, outcome TEXT);
@@ -559,7 +559,7 @@ type OutputRow = (String, i64, i64, String, String, i64, String);
 /// Outputs with their task's number and kind, where `$cond`.
 macro_rules! outputs_where {
     ($cond:literal) => {
-        concat!("SELECT o.message_id, o.doc, o.version, o.title, o.task_id, t.no, t.kind FROM output o JOIN task t ON t.id = o.task_id WHERE ", $cond)
+        concat!("SELECT o.message_id, o.doc, o.version, o.title, o.task_id, t.no, t.kind FROM task_output o JOIN task t ON t.id = o.task_id WHERE ", $cond)
     };
 }
 const OUTPUTS: &str = outputs_where!("o.intent_id = ?1 ORDER BY o.doc, o.version");
@@ -570,7 +570,7 @@ fn output_row(r: &Row<'_>) -> SqlResult<OutputRow> {
 }
 
 fn output((message, doc, version, title, task, task_no, kind): OutputRow) -> Result<Output, Fault> {
-    const T: &str = "output";
+    const T: &str = "task_output";
     Ok(Output { id: id(T, &message, MessageId::parse)?, doc, version, title, task: id(T, &task, TaskId::parse)?, task_no, gate: from_text("task", "a kind", KINDS, &kind)? == Kind::Gate })
 }
 
@@ -1156,9 +1156,9 @@ impl Port for Sqlite {
     }
 
     fn insert_output(&self, _: Own, unit: &mut Unit<'_>, message: &MessageId, task: &Task) -> Result<(), Fault> {
-        let sql = format!("INSERT INTO output(message_id, created_at, intent_id, doc, version, title, task_id)
-                           SELECT ?1, {NOW}, ?2, COALESCE(MAX(doc), 0) + 1, 1, ?3, ?4 FROM output WHERE intent_id = ?2");
-        one(unit.conn().execute(&sql, params![message.as_str(), task.intent.as_str(), task.title, task.id.as_str()]).map_err(fault)?, "output")
+        let sql = format!("INSERT INTO task_output(message_id, created_at, intent_id, doc, version, title, task_id)
+                           SELECT ?1, {NOW}, ?2, COALESCE(MAX(doc), 0) + 1, 1, ?3, ?4 FROM task_output WHERE intent_id = ?2");
+        one(unit.conn().execute(&sql, params![message.as_str(), task.intent.as_str(), task.title, task.id.as_str()]).map_err(fault)?, "task_output")
     }
 
     fn output(&self, _: Own, view: &View<'_>, id: &MessageId) -> Result<Option<Output>, Fault> {

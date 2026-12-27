@@ -351,7 +351,7 @@ the moment it waits (T5).
 **`task_cause`** — key: `task_id`, `no`; `finding_id`. The findings a task answers, of one review or of
 several, in the order given.
 
-**`output`** — key: `message_id`, the message that has its text, which is the output's id; `intent_id`,
+**`task_output`** — key: `message_id`, the message that has its text, which is the output's id; `intent_id`,
 `doc`, `version`, `title`, `task_id`. **Everything a task hands in is a numbered document**: each delivery,
 and each answer of the user a gate accepted, whatever the task's kind; shown as `d1 v1`. The row is written in
 the unit that writes the message and never changed: `doc` is one above the intent's highest, `version` is 1,
