@@ -2,7 +2,8 @@
 // control character (an escape of a terminal, any C0 but tab and newline, and DEL) as its
 // visible symbol, and an invisible or reordering character (a direction control, a zero-width
 // joiner or space, a byte order mark: Unicode's Default_Ignorable_Code_Point, security.md "Shown
-// as text") as its code point (`⟨U+202E⟩`), so nothing of it acts, reorders what is read, or
+// as text") or a line or paragraph separator (U+2028, U+2029: WebKit starts a line at one) as its
+// code point (`⟨U+202E⟩`), so nothing of it acts, reorders what is read, or
 // makes two different texts look the same. The output's plain text and the one Markdown renderer
 // (Markdown.tsx, on the text its parse decoded) draw through it.
 
@@ -16,19 +17,20 @@
  * display rule: a joiner between two pictographs with no composed form stays as written.
  */
 // eslint-disable-next-line no-control-regex
-const SHOWN = /(\u{1F3F4}\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*|[0-9#*]\uFE0F?\u20E3)|[\u0000-\u0008\u000b-\u001f\u007f\p{Default_Ignorable_Code_Point}]/gu
+const SHOWN = /(\u{1F3F4}\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*|[0-9#*]\uFE0F?\u20E3)|[\u0000-\u0008\u000b-\u001f\u007f\u2028\u2029\p{Default_Ignorable_Code_Point}]/gu
 
 /**
  * `s` with each control character but tab and newline as its symbol (U+2400 to U+241F, U+2421),
  * and each invisible or reordering character (Unicode's Default_Ignorable_Code_Point, which
- * holds every Bidi_Control) as its code point, but inside a well-formed emoji sequence.
+ * holds every Bidi_Control) or line or paragraph separator as its code point, but inside a
+ * well-formed emoji sequence.
  */
 export function visible(s: string): string {
   return s.replace(SHOWN, (c: string, emoji: string | undefined) => (emoji !== undefined ? c : symbol(c)))
 }
 
 // eslint-disable-next-line no-control-regex
-const EVERY = /[\u0000-\u0008\u000b-\u001f\u007f\p{Default_Ignorable_Code_Point}]/gu
+const EVERY = /[\u0000-\u0008\u000b-\u001f\u007f\u2028\u2029\p{Default_Ignorable_Code_Point}]/gu
 
 /**
  * `s` as visible() draws it, but with no emoji exception: every joiner, presentation selector
