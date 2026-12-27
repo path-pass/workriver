@@ -975,8 +975,8 @@ the message's own place are how it shows.
 - **Every text of a row is the harness's and is drawn as text, never as markup** (the
   manager's decision C): an agent's `message` and `delta` text is Markdown, drawn by the page's
   one renderer (`content/Markdown.tsx`, with the conversation's links, images and text rules)
-  as written: raw HTML shown as its text and no diagram drawn are its only two differences
-  (`asWritten`); no chip; no image fetched (a link to its address, named by its alt text);
+  as written: no diagram drawn is its only difference (`asWritten`; raw HTML is shown as code
+  everywhere); no chip; no image fetched (a link to its address, named by its alt text);
   links by the one rule of this page's renderings (`webLinks`: a message, an output, a
   Markdown file in the viewer): an `http:` or `https:` address with a host opens apart
   (`noopener`); any other (another scheme, `mailto:` and a bare e-mail address too, a path of

@@ -1,7 +1,7 @@
 // Markdown an agent wrote, rendered: an attachment in the viewer, or (compact) a task's input,
 // a delivery note, an answer; a conversation's message; an agent's output. Its text is
 // untrusted: react-markdown builds React elements (never an HTML string), raw HTML in it is
-// dropped, every text it draws has its controls visible after the parse decoded it
+// shown as code, as it was written (`rawAsCode`), every text it draws has its controls visible after the parse decoded it
 // (visible.ts: `&#x202E;` is drawn `⟨U+202E⟩`), and links follow one rule: unsafe protocols are
 // removed (its default urlTransform), a link to the page itself (a footnote's) or one so
 // removed is its text, workriver's own open in place, and the others open in a new tab
@@ -10,8 +10,7 @@
 // paths are not its own. Images are not fetched: each is a link to where it points.
 // Bare links are found by one detector (links.ts), and every code block has "copy". A
 // ```mermaid block is drawn as a diagram, shown only as an image (Diagram.tsx). An output
-// (`asWritten`, page.md 5.3) differs in two things only: raw HTML is shown as its text and a
-// mermaid block stays code. Loaded only when one is shown (react-markdown with remark-gfm,
+// (`asWritten`, page.md 5.3) differs in one thing only: a mermaid block stays code. Loaded only when one is shown (react-markdown with remark-gfm,
 // about 50 kB gzip), so the main bundle does not carry it.
 import { useContext, type ComponentProps } from 'react'
 import Markdown, { type Components, type ExtraProps, type Options } from 'react-markdown'
@@ -60,6 +59,18 @@ function workriverPath(href: string | undefined): string | undefined {
 }
 
 type MdNode = { type: string; value?: string; url?: string; children?: MdNode[]; position?: { start: { offset?: number } } }
+
+/**
+ * Raw HTML is shown as it was written, as code: a block where it was one, else inline. Code is
+ * what no plugin after this makes a link or a chip of, and no element is ever made of it.
+ */
+function rawAsCode() {
+  const walk = (node: MdNode) => node.children?.forEach(c => {
+    if (c.type === 'html') c.type = ['root', 'blockquote', 'listItem', 'footnoteDefinition'].includes(node.type) ? 'code' : 'inlineCode'
+    walk(c)
+  })
+  return (tree: unknown) => walk(tree as MdNode)
+}
 
 /**
  * Bare links by one detector (links.ts): GFM's own literal links are undone into their text,
@@ -123,12 +134,12 @@ function filePaths() {
 type HastNode = { type: string; value?: string; properties?: Record<string, unknown>; children?: HastNode[] }
 
 /**
- * A rehype plugin: every text drawn, once the parse has decoded its references (and raw HTML
- * shown as text, and an image's alt text), with its controls visible.
+ * A rehype plugin: every text drawn, once the parse has decoded its references (and an
+ * image's alt text), with its controls visible.
  */
 function controlsVisible() {
   const walk = (n: HastNode) => {
-    if ((n.type === 'text' || n.type === 'raw') && n.value !== undefined) n.value = visible(n.value)
+    if (n.type === 'text' && n.value !== undefined) n.value = visible(n.value)
     if (typeof n.properties?.alt === 'string') n.properties.alt = visible(n.properties.alt)
     n.children?.forEach(walk)
   }
@@ -175,16 +186,15 @@ export interface Extend {
   components: Components
 }
 
-/** `asWritten`: an agent's output (page.md 5.3), raw HTML shown as its text and no diagram drawn. `webLinks`: the new page's links (webOnly). */
+/** `asWritten`: an agent's output (page.md 5.3), no diagram drawn. `webLinks`: the new page's links (webOnly). */
 export default function MarkdownView({ text, compact = false, onFile, extend, asWritten = false, webLinks = false }: { text: string; compact?: boolean; onFile?: (path: string) => void; extend?: Extend; asWritten?: boolean; webLinks?: boolean }) {
   const { t } = useT()
   const navigate = useContext(NavigateContext)
   return (
     <div className={compact ? 'md md-sm' : 'md'} lang={contentLang(text)}>
       <Markdown
-        remarkPlugins={[...SYNTAX, bareUrls, ...(onFile ? [filePaths] : []), ...(extend?.remarkPlugins ?? [])]}
+        remarkPlugins={[...SYNTAX, rawAsCode, bareUrls, ...(onFile ? [filePaths] : []), ...(extend?.remarkPlugins ?? [])]}
         rehypePlugins={[controlsVisible]}
-        skipHtml={!asWritten}
         {...(webLinks && { urlTransform: webOnly })}
         components={{
           ...extend?.components,

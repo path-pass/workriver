@@ -22,7 +22,7 @@ its sections went.
   "Ask the manager", and a download button for every file. Markdown is rendered (tables, code,
   links) by react-markdown with remark-gfm, loaded only when one is shown (50 kB gzip,
   against 24 kB for marked + DOMPurify: chosen because it never puts an HTML string into
-  the page, and the text is an agent's). Raw HTML is dropped. A control or direction-format
+  the page, and the text is an agent's). Raw HTML is shown as it was written, as code. A control or direction-format
   character in the decoded text is drawn as its symbol or code point (`⟨U+202E⟩`). A link to
   the page itself (a footnote's) or to an address the renderer refused is drawn as its text.
   Links to workriver's own
