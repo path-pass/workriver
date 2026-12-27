@@ -763,6 +763,51 @@ test('a finding says what is left, where, and what was added to it, with its pic
   await expect.poll(() => picture.evaluate((x: HTMLImageElement) => x.naturalWidth)).toBeGreaterThan(0)
 })
 
+// A correction with a finding above it and, of a tests task, another note and a file: then a whole other list.
+test('what a correction brings moves nothing of an unfolded finding, and takes no text away', async ({ page, d }) => {
+  const i = await addedTo(d)
+  let step = 0
+  await page.route(`**/api/tasks/${i.task}`, r => rewrite(r, b => {
+    const of = (o: object) => ({ ...b.task.findings.find((f: { id: string }) => f.id === i.f.id), notes: [], state: 'open', decided_by: null, decided_at: null, decided_note: null, decided_before: null, leads_to: [], ...o })
+    const mine = of({ level: 'p2', name: 'P2-1' }), above = of({ id: i.task, level: 'p1', name: 'P1-1', text: 'worse '.repeat(40) })
+    Object.assign(b.task, { kind: 'tests', subkind: null, delivery_long: false, delivery_note: ['ran', 'ran '.repeat(200), 'ran again'][step], findings: [[mine], [above, mine], [above]][step], amended_at: step ? `2026-12-20T1${step}:00:00Z` : undefined })
+  }))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFlow(page, d, i.project, i.id, `&task=${i.task}&finding=${i.f.id}`)
+  const row = panel(page, i.task).locator(`[data-finding="${i.f.id}"]`), other = panel(page, i.task).locator(`[data-finding="${i.task}"]`)
+  const came = panel(page, i.task).locator('[data-came="findings"]')
+  const accept = row.getByRole('button', { name: 'Accept' })
+  const comes = async (to: number, said: string) => {
+    step = to
+    expect((await d.api.post(`/api/intents/${i.id}/edit`, { goal: `A goal changed, ${Math.random()}.` })).status).toBe(200)
+    await expect(came).toHaveText(said)
+    await settled(page)
+  }
+  const note = row.locator('[data-decide] input')
+  await note.fill('with a set')
+  await settled(page)
+  const box = async () => { const b = await accept.boundingBox(), f = await note.boundingBox(); return [b!.x, b!.y, f!.x, f!.y].map(Math.round) }
+  const before = await box()
+  await comes(1, '1 new finding · The delivery note changed')
+  // once: one layout, already still.
+  expect(await box()).toEqual(before)
+  await comes(2, 'The findings were replaced · The delivery note changed')
+  await expect(note).toHaveValue('with a set')
+  await expect(note).not.toBeEditable()
+  const at = await note.boundingBox()
+  // once: one layout, already still.
+  expect([at!.x, at!.y].map(Math.round)).toEqual(before.slice(2))
+  await expect(accept).toBeHidden()
+  await came.click()
+  await expect(other).toBeVisible()
+  await expect(note).toHaveValue('with a set')
+  await row.getByRole('button', { name: 'Discard' }).click()
+  await row.locator('.fchev').click()
+  await expect(row).toHaveCount(0)
+  await expect(other).toBeVisible()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
 // An addition with its picture and a decision of the teamlead come while the user is about to press.
 test('what comes to an unfolded finding moves neither its buttons nor its Undo', async ({ page, d }) => {
   const i = await addedTo(d)

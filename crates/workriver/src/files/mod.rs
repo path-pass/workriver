@@ -100,6 +100,27 @@ impl Posted {
     }
 }
 
+/// A file as a record names it, before or after its bytes are kept: two of the same name and
+/// digest are the same file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Named {
+    pub name: String,
+    pub sha256: String,
+}
+
+impl Named {
+    /// Of bytes that are kept nowhere yet.
+    pub fn of(name: &str, bytes: &[u8]) -> Named {
+        Named { name: name.to_string(), sha256: crate::ids::hex(&Sha256::digest(bytes)) }
+    }
+}
+
+impl From<&Posted> for Named {
+    fn from(p: &Posted) -> Named {
+        Named { name: p.name.clone(), sha256: p.stored.sha256.clone() }
+    }
+}
+
 /// What a file is shown as: taken from its name's extension, never from what the poster
 /// claims (data.md 6.1); an extension not known is `application/octet-stream`.
 pub fn mime(name: &str) -> String {

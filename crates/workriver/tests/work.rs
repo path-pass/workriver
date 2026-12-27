@@ -744,6 +744,81 @@ fn t10_who_may_amend_a_delivery_and_when() {
     assert_eq!(told(&w, &task).1, 3);
 }
 
+/// Who corrects which part, of a task that is blind and of one that is not: findings their
+/// reviewer alone, so that they are always the task's agent's; a blind task its own agent alone.
+#[test]
+fn t10_findings_are_the_reviewers_and_a_blind_task_its_own_agents_to_correct() {
+    use workriver::work::Amendment;
+    for blind in [false, true] {
+        let w = World::new();
+        let t = w.team("one");
+        let review = w.work().add_task(&t.tl, &t.intent, &NewTask { blind, ..new_task(Kind::Review, "r") }).unwrap();
+        let mine = if blind { w.blind_worker(&t, &review, &model("codex", None)).1 } else {
+            let (a, c) = w.worker(&t, &model("codex", None));
+            w.work().assign(&t.tl, &review, &a.id).unwrap();
+            c
+        };
+        w.work().start_task(&mine, &review).unwrap();
+        let mut check = w.work().add_evidence(&mine, &review, "cargo test", "1 failed", Some(Outcome::Failed)).unwrap();
+        w.work().deliver(&mine, &review, &Delivery { findings: vec![finding(Level::P2, "a")], reviewed_sha: Some(sha("c1")), ..note("n") }).unwrap();
+        let of = |note: Option<&str>, findings: Option<&str>, add: Option<&str>| Amendment { note: note.map(Into::into), findings: findings.map(|f| vec![finding(Level::P2, f)]), add: add.map(|f| finding(Level::P2, f)).into_iter().collect() };
+        let (reviewers, own) = ("are its reviewer's to change", "a blind task is corrected only by its own agent");
+        for (by, lead) in [(&t.tl, true), (&mine, false)] {
+            for (part, a, whose) in [("note", of(Some("x"), None, None), None), ("findings", of(None, Some("x"), None), Some(reviewers)), ("more findings", of(None, None, Some("y")), Some(reviewers)), ("both", of(Some("y"), Some("z"), None), Some(reviewers))] {
+                let got = w.work().amend(by, &review, &a, &Default::default());
+                match if blind { Some(own) } else { whose }.filter(|_| lead) {
+                    Some(why) => { invalid(got, why); }
+                    None => { got.unwrap_or_else(|e| panic!("{part}, blind {blind}, teamlead {lead}: {e:?}")); }
+                }
+            }
+            let got = w.work().add_evidence_with(by, &review, "cargo test", if lead { "2 passed" } else { "3 passed" }, Some(Outcome::Passed), &[], Some(&check));
+            if blind && lead { invalid(got, own); } else { check = got.unwrap(); }
+        }
+    }
+}
+
+/// A finding that was replaced takes no addition, whichever is first: asked in the write itself.
+#[test]
+fn t10_an_addition_and_a_replacement_one_after_the_other_in_either_order() {
+    use workriver::work::Amendment;
+    for replaced_first in [false, true] {
+        let w = World::new();
+        let t = w.team("one");
+        let (review, ids, rc) = found(&w, &t, &[Level::P2]);
+        let replace = || w.work().amend(&rc, &review, &Amendment { findings: Some(vec![finding(Level::P2, "b")]), ..Amendment::default() }, &Default::default()).unwrap();
+        let add = || w.work().add_note_with(&w.user, &NoteOn::Finding(&ids[0]), "x", &[]);
+        let may = || w.n.b.read(|v| w.work().may_add_note(v, &w.user, &NoteOn::Finding(&ids[0]), "x"));
+        if replaced_first { replace(); }
+        assert_eq!((may().is_ok(), add().is_ok()), (!replaced_first, !replaced_first));
+        assert_eq!(w.n.posted("finding_noted").len(), usize::from(!replaced_first), "a refused one is told to nobody");
+        if !replaced_first { replace(); }
+        assert!(matches!(may(), Err(Error::Missing(_))) && matches!(add(), Err(Error::Missing(_))));
+    }
+}
+
+/// The number a finding had stays its own, whatever lists come after: an old card or a late notice
+/// names it as it did.
+#[test]
+fn t10_a_finding_keeps_its_number_when_its_list_is_replaced() {
+    use workriver::work::Amendment;
+    let w = World::new();
+    let t = w.team("one");
+    let (review, mut all, rc) = found(&w, &t, &[Level::P2, Level::P1, Level::P2]);
+    let name = |id: &FindingId| w.n.b.read(|v| work::noted_with(w.n.b, v, id)).unwrap().unwrap();
+    let names = |all: &[FindingId]| all.iter().map(name).collect::<Vec<_>>();
+    let mut had = names(&all);
+    for text in ["b", "c"] {
+        let list = Amendment { findings: Some(vec![finding(Level::P2, text), finding(Level::P2, text)]), ..Amendment::default() };
+        let new = w.work().amend(&rc, &review, &list, &Default::default()).unwrap();
+        assert_eq!(names(&all), had, "{text}");
+        had.extend(["P2-1", "P2-2"].map(|n| format!("Added to finding {n} of task {review}.")));
+        all.extend(new);
+        assert_eq!(names(&all), had, "{text}");
+    }
+    let more = w.work().amend(&rc, &review, &Amendment { add: vec![finding(Level::P2, "d")], ..Amendment::default() }, &Default::default()).unwrap();
+    assert_eq!(names(&more), [format!("Added to finding P2-3 of task {review}.")]);
+}
+
 /// A correction is one new message with the whole of what is delivered now; the one before stays
 /// with its text and what it counted then. The same one again writes nothing.
 #[test]
@@ -806,7 +881,6 @@ fn t10_what_was_decided_of_a_finding_is_never_undone_by_an_amendment() {
         w.n.raw().execute("UPDATE finding SET state = ?1 WHERE id = ?2", [state, ids[1].as_str()]).unwrap();
         let of = |findings: Option<Vec<NewFinding>>, add: Vec<NewFinding>| Amendment { note: None, findings, add };
         let more = of(None, vec![finding(Level::P2, "more")]);
-        invalid(w.work().amend(&t.tl, &review, &more, &Default::default()), "are added by the agent that delivered it");
         w.work().amend(&rc, &review, &more, &Default::default()).unwrap();
         let now = || task_of(&w, &w.user, &review).unwrap().findings.iter().map(|f| (f.text.clone(), f.no, f.place)).collect::<Vec<_>>();
         let had = now();

@@ -97,7 +97,7 @@ export function MessageRow({ m, at }: { m: Message; at: boolean }) {
       <Head m={m} />
       {m.kind === 'system' && m.record !== null ? <Card m={m as Carded} /> : <MessageText m={m} />}
       {/* A gate's answer's files and a delivery's are drawn with them, in the task's panel. */}
-      {m.record?.kind !== 'gate_answered' && m.record?.kind !== 'delivered' && <Files list={m.attachments} />}
+      {m.record?.kind !== 'gate_answered' && m.record?.kind !== 'delivered' && m.record?.kind !== 'task_amended' && <Files list={m.attachments} />}
       {pending && out && (pending.state === 'held' || pending.state === 'refused') ? <NotSent p={pending} outbox={out.outbox} /> : <StateLine m={m} />}
       {openThread && m.place.root === null && pending === undefined && <Reply m={m} open={openThread} />}
     </div>

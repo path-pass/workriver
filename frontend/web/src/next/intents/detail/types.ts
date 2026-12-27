@@ -25,8 +25,9 @@ export type TaskState = 'done' | 'running' | 'todo' | 'waiting' | 'dropped';
  * rejected   will not be fixed
  * deferred   later
  * revised    to be fixed in the way the decision's note gives
+ * replaced   a corrected list came in its place: no read has it, the page keeps it while the user's text is there
  */
-export type FindingState = 'open' | 'accepted' | 'rejected' | 'deferred' | 'revised' | 'scheduled' | 'done' | 'dropped';
+export type FindingState = 'open' | 'accepted' | 'rejected' | 'deferred' | 'revised' | 'scheduled' | 'done' | 'dropped' | 'replaced';
 
 /** One problem a review found. */
 export interface Finding {
@@ -50,7 +51,7 @@ export interface Finding {
   decidedBy?: 'user' | 'agent';
   decider?: string;
   decidedAt?: string;
-  decidedBefore?: Exclude<FindingState, 'done' | 'dropped'>;
+  decidedBefore?: Exclude<FindingState, 'done' | 'dropped' | 'replaced'>;
   /** Tasks it caused. */
   leadsTo: string[];
   files?: Attachment[];
@@ -110,8 +111,8 @@ export interface Unit {
   abandoned?: true;
 }
 
-/** Done or dropped, the intent over, or its team not at work. */
-export type Late = 'done' | 'dropped' | 'intent' | 'team';
+/** Done or dropped, the intent over, or its team not at work; of a finding: replaced. */
+export type Late = 'done' | 'dropped' | 'intent' | 'team' | 'replaced';
 
 /** One piece of work handed to one agent (implement, review) or to the user (gate). */
 export interface Task {

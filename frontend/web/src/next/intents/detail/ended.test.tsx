@@ -9,12 +9,13 @@ import type { IntentState, TaskDetail, TaskState, TeamState } from '../../api/wi
 import { AnswersContext, HOLD_MS, useAnswers, type Answers } from './answers'
 import { DecisionsContext, useDecisions, type Decisions } from './decisions'
 import { useEnded } from './ended'
+import type { Finding } from './types'
 
 const svc = vi.hoisted(() => ({ sent: [] as string[], reply: undefined as Promise<unknown> | undefined }))
 const sends = vi.hoisted(() => (what: string) => () => { svc.sent.push(what); return svc.reply ?? Promise.resolve({ answer: { id: 'a1', progress: 'confirmed' } }) })
-vi.mock('../../api/conversation', () => ({ answerGate: sends('answer'), dropTask: sends('drop') }))
+vi.mock('../../api/conversation', () => ({ answerGate: sends('answer'), dropTask: sends('drop'), decideFinding: sends('decide') }))
 
-type Tasks = Pick<TaskDetail, 'id' | 'state'>[] | undefined
+type Tasks = (Pick<TaskDetail, 'id' | 'state'> & Partial<Pick<TaskDetail, 'findings' | 'amended_at'>>)[] | undefined
 type Read = [id: string, at: { intent: IntentState; team: TeamState | undefined } | undefined, tasks?: Tasks]
 let root: Root, answers: Answers, decisions: Decisions, see: (r: Read) => void
 const live = new Live({ hidden: () => false }, () => 0)
@@ -72,6 +73,26 @@ describe('what is still in its seconds', () => {
     // Taken back, what was written is there; nothing is held.
     if (!sent.includes('answer')) expect([answers.drafts.get('g')?.note, answers.sent.g]).toEqual(['Saw it', undefined])
     if (!sent.includes('drop')) expect([decisions.notes.get('t'), decisions.made.t]).toEqual(['superseded', undefined])
+  })
+
+  // A decision on `f` of the review `r`, last read with a correction at 10: what the reads after show.
+  it.each<[string, Tasks, boolean]>([
+    ['its review not read', at('waiting', 'doing'), true],
+    ['a list read without its findings', [{ id: 'r', state: 'delivered', amended_at: '2026-12-20T11:00:00Z' }], true],
+    ['it, still there after a correction', [{ id: 'r', state: 'delivered', amended_at: '2026-12-20T11:00:00Z', findings: [{ id: 'f' }] as TaskDetail['findings'] }], true],
+    ['an older read, before it was added', [{ id: 'r', state: 'delivered', amended_at: '2026-12-20T09:00:00Z', findings: [] }], true],
+    ['one from before any correction', [{ id: 'r', state: 'delivered', findings: [] }], true],
+    ['another list in its place', [{ id: 'r', state: 'delivered', amended_at: '2026-12-20T11:00:00Z', findings: [{ id: 'g' }] as TaskDetail['findings'] }], false],
+    ['an empty one', [{ id: 'r', state: 'delivered', amended_at: '2026-12-20T11:00:00Z', findings: [] }], false],
+  ])('a decision on a finding: %s', async (_, tasks, sent) => {
+    await act(async () => {
+      decisions.drawn.set('f', { task: 'r', amended: '2026-12-20T10:00:00Z', f: { id: 'f' } as Finding })
+      decisions.notes.set('f', 'with a set')
+      decisions.decide('f', 'revise')
+    })
+    await act(async () => see(['i1', on, tasks]))
+    await pass(HOLD_MS + 50)
+    expect([svc.sent.includes('decide'), decisions.made.f?.step, decisions.notes.get('f')]).toEqual(sent ? [true, 'recorded', undefined] : [false, 'replaced', 'with a set'])
   })
 
   it('a pick at a question is taken back with what was picked', async () => {

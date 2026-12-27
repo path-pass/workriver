@@ -5586,6 +5586,75 @@ fn files_of_a_delivery_a_check_and_a_finding_are_read_by_whoever_reads_the_recor
     assert_eq!((shot.body.as_str(), shot.header("content-type"), shot.header("content-security-policy")), ("shot", Some("image/png"), Some("sandbox")));
 }
 
+/// T10 a correction with files. What it replaces is compared with all of its files, so that one
+/// left out goes; what was replaced has no files any more, but a delivery's message keeps its own;
+/// a check that may not be replaced is refused before a byte is kept.
+#[test]
+fn a_corrections_files_are_all_that_its_record_has() {
+    let (fx, s, user) = served_up();
+    let _ = ok(post(s.port, &format!("/api/tasks/{}/start", fx.blind_task), &fx.blind, &json!({})));
+    let (blind, two): (_, &[(&str, &[u8])]) = (&fx.blind_task, &[("a.txt", b"ay"), ("b.txt", b"bee")]);
+    let write = |what: &str, json: Value, files: &[(&str, &[u8])]| write_with_files(s.port, &fx.blind, blind, what, &json, files);
+    let detail = |token: &str| ok(get(s.port, &format!("/api/tasks/{blind}"), token))["task"].clone();
+    let names = |v: &Value| v.as_array().map(|a| a.iter().map(|f| f["name"].as_str().unwrap().to_string()).collect::<Vec<_>>()).unwrap_or_default();
+    let of = |v: &Value| v[0]["id"].as_str().unwrap().to_string();
+    let read = |id: &str| [&user, &fx.teamlead, &fx.blind].map(|t| get(s.port, &format!("/api/attachments/{id}"), t).status);
+    let check = |result: &str, instead: Option<&str>| json!({"command": "npm test", "result": result, "outcome": "failed", "instead": instead});
+    let list = |files: &[usize]| json!([{"level": "p2", "text": "slow", "impact": "i", "places": ["a"], "files": files}]);
+
+    // The teamlead's own check of it: its agent reads neither that nor that there is one.
+    let _ = ok(post(s.port, &format!("/api/tasks/{blind}/evidence"), &fx.teamlead, &json!({"command": "the lead's", "result": "x", "outcome": "passed"})));
+    let first = ok(write("evidence", check("1 failed", None), two))["evidence_made"].as_str().unwrap().to_string();
+    let _ = ok(write("deliver", json!({"note": "first", "files": [2], "reviewed_sha": sha("a1"), "findings": list(&[0, 1])}), &[two, &[("n.txt", b"en")]].concat()));
+    let had = detail(&fx.blind);
+    let (old_note, old_finding, old_check) = (of(&detail(&user)["delivery_files"]), of(&had["findings"][0]["files"]), of(&had["evidence"][0]["files"]));
+    let f = had["findings"][0]["id"].as_str().unwrap().to_string();
+    let added = |f: &str| send(s.port, &format!("/api/findings/{f}/notes"), &fx.blind, &format!("multipart/form-data; boundary={BOUNDARY}"), &multipart_of("notes", Some(&json!({"text": "more"})), &[("x.txt", b"ex")]));
+    let _ = ok(added(&f));
+    let old_added = of(&detail(&fx.blind)["findings"][0]["notes"][0]["files"]);
+    assert_eq!([&old_note, &old_finding, &old_check, &old_added].map(|id| read(id)), [[200; 3]; 4]);
+
+    // All of its files the same: a repeat. One left out, or in another order: another list.
+    let messages = || store(&fx).query_row("SELECT count(*) FROM task_delivery WHERE task_id = ?1", [blind.as_str()], |r| r.get::<_, i64>(0)).unwrap();
+    let mut stands = f.clone();
+    let renamed: &[(&str, &[u8])] = &[("c.txt", b"ay"), two[1]];
+    for (again, files, wants, sent) in [(true, vec![0, 1], vec!["a.txt", "b.txt"], two), (false, vec![0, 1], vec!["c.txt", "b.txt"], renamed), (false, vec![1, 0], vec!["b.txt", "a.txt"], two), (false, vec![0], vec!["a.txt"], &two[..1]), (false, vec![], vec![], &[])] {
+        let before = messages();
+        let made = ok(write("amend", json!({"findings": list(&files)}), sent))["findings_made"][0].as_str().unwrap().to_string();
+        assert_eq!((made == stands, messages() - before), if again { (true, 0) } else { (false, 1) }, "{wants:?}");
+        assert_eq!(names(&detail(&user)["findings"][0]["files"]), wants);
+        stands = made;
+    }
+    assert_eq!(added(&f).status, 404, "a replaced one takes no more");
+    let now = ok(write("evidence", check("2 failed", Some(&first)), two))["evidence_made"].clone();
+    assert_eq!(ok(write("evidence", check("2 failed", Some(&first)), two))["evidence_made"], now, "given again");
+    assert_eq!([&old_note, &old_finding, &old_check, &old_added].map(|id| read(id)), [[200; 3], [404; 3], [404; 3], [404; 3]]);
+
+    // No byte of a check that takes no place.
+    let kept = files_on_disk(&fx);
+    let new: &[(&str, &[u8])] = &[("new.txt", b"never kept")];
+    let of_another = ok(post(s.port, &format!("/api/tasks/{}/evidence", fx.gate), &fx.teamlead, &json!({"command": "c", "result": "r", "outcome": "passed"})))["evidence_made"].as_str().unwrap().to_string();
+    for (what, token, instead, says) in [("replaced already", &fx.blind, first.as_str(), "was replaced by"), ("of another task", &fx.blind, &of_another, "not_found"), ("of nothing", &fx.blind, workriver::ids::EvidenceId::new().as_str(), "not_found"), ("a blind one's, by the teamlead", &fx.teamlead, now.as_str().unwrap(), "only by its own agent")] {
+        let r = write_with_files(s.port, token, blind, "evidence", &check("3 failed", Some(instead)), new);
+        assert!([404, 422].contains(&r.status) && r.body.contains(says), "{what}: {} {}", r.status, r.body);
+    }
+    assert_eq!(write("evidence", check("2 failed", Some(&first)), &two[..1]).status, 422, "one file of the two is no repeat");
+    let r = write_with_files(s.port, &fx.teamlead, blind, "amend", &json!({"note": "the lead's", "files": [0]}), new);
+    assert!(r.status == 422 && r.body.contains("only by its own agent"), "{}", r.body);
+    assert_eq!(files_on_disk(&fx), kept);
+
+    // Its agent reads only what it wrote: the task, its thread, one message of it.
+    let own = detail(&fx.blind);
+    let thread = ok(get(s.port, &format!("/api/chat?place=intent:{}&root={}", fx.team.intent, own["thread_root"].as_str().unwrap()), &fx.blind));
+    let newest = thread["messages"].as_array().unwrap().iter().rfind(|m| m["record"]["kind"] == "task_amended").unwrap().clone();
+    let one = ok(get(s.port, &format!("/api/messages/{}", newest["id"].as_str().unwrap()), &fx.blind));
+    for read in [&own, &thread, &one] {
+        assert!(!read.to_string().contains("the lead's") && !read.to_string().contains(" passed"), "{read}");
+    }
+    assert_eq!((&newest["counted"], &one["message"]["counted"]), (&Value::Null, &Value::Null), "nor counts another's check");
+    assert_eq!(own["evidence"].as_array().unwrap().iter().map(|e| &e["id"]).collect::<Vec<_>>(), [&now]);
+}
+
 /// T10 with files (T20), on a task and on a finding: R16 reads each by its note's own right, a
 /// blind worker those of what it added to its finding itself; the finding that caused a task is
 /// read there with what was added to it. A refused note leaves no byte.

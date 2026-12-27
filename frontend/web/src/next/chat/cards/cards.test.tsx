@@ -242,6 +242,8 @@ it('a delivery amended: by whom, with what it counted then', async () => {
   expect(text()).toContain('delivery amended by ')
   expect(text()).not.toContain('delivered by')
   expect(text()).toContain('· 3 passed, 0 failedsee the result')
+  await draw({ ...m, attachments: [{ id: 'f1', name: 'blank.png', mime: 'image/png', size: 1 }], record: { ...m.record!, kind: 'task_amended' } })
+  expect(host.querySelector('[data-files]'), 'its files are its panel\'s, as a delivery\'s').toBeNull()
   await click('see the result')
   expect(moved.pop()).toMatchObject({ task: { id: m.record!.id } })
 })

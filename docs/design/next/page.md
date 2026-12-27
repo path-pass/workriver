@@ -661,7 +661,7 @@ the present page's panel: the same order, words and marks, on what the new recor
   still in its three seconds is the page's, not its form's: once any read of the page shows that its task, the intent or
   the team has ended, it is taken back, with its panel open or closed; one on its way is left alone. Only an
   end does it (a gate answered or dropped; a task done or dropped; the intent done or abandoned; the team finished,
-  for a drop also stopped), never a state that can come before: the list may still say "todo" of a gate that already waits.
+  for a drop also stopped; a decision's finding replaced, which stays with its text until discarded), never a state that can come before: the list may still say "todo" of a gate that already waits.
 - **In a low panel** what scrolls gives way: its facts, then a drop's words and the input and output, each to a least that
   is still there, and last the foot, which scrolls. Lower than all of these together, the panel scrolls: no control is out of reach.
   What stands over the graph (a goal unfolded, a team's end) can leave less than the panel's and the graph's least height, also in

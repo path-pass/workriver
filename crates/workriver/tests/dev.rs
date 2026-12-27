@@ -888,7 +888,7 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     ("task", "subkind"), ("task", "made_by"), ("task", "started_at"), ("task", "delivered_at"),
     ("task", "revises"), ("task", "asks"), ("task", "amended_at"),
     // What came of a check (data.md, `evidence`).
-    ("evidence", "outcome"), ("evidence", "replaced_by"),
+    ("evidence", "outcome"), ("evidence", "replaced_by"), ("finding", "place"),
     // What a finding says besides its text, and the finding a note was added to (data.md 6).
     ("finding", "impact"), ("finding", "places"), ("finding", "suggestion"), ("finding", "external"),
     ("note", "finding_id"),

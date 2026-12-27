@@ -372,7 +372,8 @@ review `task_id` then is), `agent_id?` (empty: the user), `text`.
 
 **`commit_link`** — not in N1.
 
-**`finding`** `+u` — `task_id`, `no`, `level`, `text` (the problem),
+**`finding`** `+u` — `task_id`, `no`, `place` (its number within its level, in its list: `P2-1`; written once, so that a
+replaced one keeps the name it was told by), `level`, `text` (the problem),
 `impact` (what happens if it is left), `places` (file paths, a JSON list, at least one; text, never
 opened by the service), `suggestion?` (JSON: its reviewer's `decision`, one of `accept`, `reject` and
 `defer`, and `reason`), `external?` (JSON: `system`, `key`, `url?` of an outside tracker, only kept

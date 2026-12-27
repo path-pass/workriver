@@ -98,7 +98,7 @@ const TASK_DELIVERY: Table = Table { name: "task_delivery", columns: &["message_
 const EVIDENCE: Table = Table { name: "evidence", columns: &["id", "created_at", "task_id", "agent_id", "command", "result", "outcome", "replaced_by"], key: &["id"] };
 const FINDING: Table = Table {
     name: "finding",
-    columns: &["id", "created_at", "updated_at", "task_id", "no", "level", "text", "state", "decided_note", "decided_by", "decided_at", "decided_before", "impact", "places", "suggestion", "external"],
+    columns: &["id", "created_at", "updated_at", "task_id", "no", "level", "text", "state", "decided_note", "decided_by", "decided_at", "decided_before", "impact", "places", "suggestion", "external", "place"],
     key: &["id"],
 };
 const NOTE: Table = Table { name: "note", columns: &["id", "created_at", "intent_id", "task_id", "finding_id", "agent_id", "text"], key: &["id"] };
@@ -163,7 +163,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE TABLE finding(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             task_id TEXT NOT NULL, no INTEGER NOT NULL, level TEXT NOT NULL, text TEXT NOT NULL, state TEXT NOT NULL,
-            decided_note TEXT, decided_by TEXT, decided_at TEXT, decided_before TEXT, impact TEXT NOT NULL, places TEXT NOT NULL, suggestion TEXT, external TEXT);
+            decided_note TEXT, decided_by TEXT, decided_at TEXT, decided_before TEXT, impact TEXT NOT NULL, places TEXT NOT NULL, suggestion TEXT, external TEXT, place INTEGER NOT NULL);
          CREATE INDEX finding_task ON finding(task_id, no, id);
          CREATE TABLE note(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL,
@@ -479,8 +479,8 @@ fn task(r: TaskRow) -> Result<Task, Fault> {
 
 // --- finding, evidence, note ---
 
-const FINDING_BY_ID: &str = "SELECT id, task_id, no, level, text, state, decided_note, impact, places, suggestion, external, decided_by, decided_at, decided_before,
-    (SELECT count(*) FROM finding f WHERE f.task_id = finding.task_id AND f.level = finding.level AND f.no <= finding.no AND (f.state = 'replaced') = (finding.state = 'replaced')) FROM finding WHERE id = ?1";
+const FINDING_BY_ID: &str = "SELECT id, task_id, no, level, text, state, decided_note, impact, places, suggestion, external, decided_by, decided_at, decided_before, place
+     FROM finding WHERE id = ?1";
 const UNCHECKED_IN: &str = "SELECT id FROM task WHERE intent_id = ?1 AND kind = 'implement' AND state = 'delivered' AND NOT EXISTS (SELECT 1 FROM evidence e WHERE e.task_id = task.id)";
 const CAUSES_IN: &str = "SELECT t.id, f.task_id FROM task t JOIN task_cause c ON c.task_id = t.id JOIN finding f ON f.id = c.finding_id WHERE t.intent_id = ?1 ORDER BY t.no, t.id, c.no";
 const CAUSED_BY: &str = "SELECT c.finding_id, t.id FROM task_cause c JOIN task t ON t.id = c.task_id WHERE c.finding_id IN (SELECT value FROM json_each(?1)) ORDER BY c.finding_id, t.no, t.id";
@@ -503,10 +503,9 @@ struct FindingRow {
     place: i64,
 }
 
-/// Each that stands (not `replaced`) with its place within its level, as `FINDING_BY_ID`'s, counted
-/// in one pass.
-const FINDINGS_OF: &str = "SELECT id, task_id, no, level, text, state, decided_note, impact, places, suggestion, external, decided_by, decided_at, decided_before,
-    row_number() OVER (PARTITION BY task_id, level ORDER BY no) FROM finding WHERE state <> 'replaced' AND task_id IN (SELECT value FROM json_each(?1)) ORDER BY task_id, no, id";
+/// Each that stands (not `replaced`).
+const FINDINGS_OF: &str = "SELECT id, task_id, no, level, text, state, decided_note, impact, places, suggestion, external, decided_by, decided_at, decided_before, place
+     FROM finding WHERE state <> 'replaced' AND task_id IN (SELECT value FROM json_each(?1)) ORDER BY task_id, no, id";
 
 fn as_json(v: &impl serde::Serialize) -> String {
     serde_json::to_string(v).expect("a list or an object of texts")
@@ -1087,8 +1086,8 @@ impl Port for Sqlite {
         unit.conn()
             .execute(
                 &format!(
-                    "INSERT INTO finding(id, created_at, updated_at, task_id, no, level, text, state, decided_note, impact, places, suggestion, external)
-                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
+                    "INSERT INTO finding(id, created_at, updated_at, task_id, no, level, text, state, decided_note, impact, places, suggestion, external, place)
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
                 ),
                 params![
                     f.id.as_str(),
@@ -1101,7 +1100,8 @@ impl Port for Sqlite {
                     f.impact,
                     as_json(&f.places),
                     f.suggestion.as_ref().map(as_json),
-                    f.external.as_ref().map(as_json)
+                    f.external.as_ref().map(as_json),
+                    f.place
                 ],
             )
             .map_err(fault)?;

@@ -505,6 +505,16 @@ impl Amendment {
     }
 }
 
+/// A check as `task evidence` gives it, `instead` of another of the same task or not.
+#[derive(Clone, Debug)]
+pub struct Check<'a> {
+    pub command: &'a str,
+    pub result: &'a str,
+    pub outcome: Option<Outcome>,
+    pub instead: Option<&'a EvidenceId>,
+    pub files: Vec<files::Named>,
+}
+
 /// The files given with a delivery, by the record each belongs to: the note's, and each
 /// finding's by its place in the delivery (none there: no files).
 #[derive(Clone, Debug, Default)]
@@ -1345,8 +1355,9 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     }
 
     /// What T10 asks of a correction: the team at work, the task delivered, and each part as its
-    /// delivery needs it. Findings are put in the place of others only while nobody has decided any,
-    /// and are added by the agent that found the first.
+    /// delivery needs it. A blind task is corrected by its own agent alone, and findings, of any task,
+    /// by the agent that found the first: who reads a task's findings may take them for that agent's.
+    /// They are put in the place of others only while nobody has decided any.
     fn amendable(&self, view: &B::View<'_>, row: &Row, intent: &Intent, task: &Task, by: Option<&AgentId>, a: &Amendment, files: bool) -> Result<(), Error> {
         self.working(view, row, intent)?;
         let refuse = |why: String| Err(Error::Invalid(format!("{row}: {why}").into()));
@@ -1354,6 +1365,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         if task.kind == Kind::Gate || task.state != TaskState::Delivered {
             return refuse(format!("task {no} is not a delivered task; only a delivered task can be amended"));
         }
+        whose(row, task, by)?;
         if a.note.is_none() && a.findings.is_none() && a.add.is_empty() && !files {
             return refuse("nothing to amend: give a note, findings or a file".into());
         }
@@ -1366,15 +1378,15 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         if (a.findings.is_some() || !a.add.is_empty()) && !task.kind.finds() {
             return refuse("findings belong to a review or tests task; record a review task and deliver them there".into());
         }
+        if (a.findings.is_some() || !a.add.is_empty()) && by != task.agent.as_ref() {
+            return refuse(format!("the findings of task {no} are its reviewer's to change"));
+        }
         whole(row, a.findings.as_deref().unwrap_or(&a.add))?;
         if a.findings.is_some() && self.b.findings_of(O, view, std::slice::from_ref(&task.id))?.iter().any(|f| f.state != FindingState::Open) {
             return refuse(format!(
                 "some findings of task {no} are already decided, so they cannot be replaced; add new ones with `workriver task deliver {id} --amend --add-findings FILE`, or add to a finding with `workriver finding note FINDING --text TEXT`",
                 id = task.id
             ));
-        }
-        if !a.add.is_empty() && by != task.agent.as_ref() {
-            return refuse(format!("findings of task {no} are added by the agent that delivered it"));
         }
         Ok(())
     }
@@ -1464,6 +1476,15 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         Ok(given.iter().filter(|g| !had.iter().any(|h| h.name == g.name && h.sha256 == g.stored.sha256())).cloned().collect())
     }
 
+    /// Whether `given` are the files of the record `owner`: every one, in this order, and no other.
+    fn same_files(&self, view: &B::View<'_>, owner: Owner, given: &[files::Named]) -> Result<bool, Fault>
+    where
+        B: FilesStore,
+    {
+        let had = files::of(self.b, view, std::slice::from_ref(&owner))?.remove(&owner).unwrap_or_default();
+        Ok(had.len() == given.len() && had.iter().zip(given).all(|(h, g)| h.name == g.name && h.sha256 == g.sha256))
+    }
+
     /// The ids of `stand` when they are the findings `given`, each with its files.
     fn standing(&self, view: &B::View<'_>, stand: Option<&[Finding]>, given: &[NewFinding], files: &DeliveryFiles) -> Result<Option<Vec<FindingId>>, Fault>
     where
@@ -1472,7 +1493,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         let Some(stand) = stand.filter(|s| s.len() == given.len()) else { return Ok(None) };
         for (n, (f, g)) in stand.iter().zip(given).enumerate() {
             let same = (f.level, &f.text, &f.impact, &f.places, &f.suggestion, &f.external) == (g.level, &g.text, &g.impact, &g.places, &g.suggestion, &g.external);
-            if !same || !self.not_held(view, Owner::Finding(f.id.clone()), files.findings.get(n).map_or(&[], Vec::as_slice))?.is_empty() {
+            let its: Vec<files::Named> = files.findings.get(n).into_iter().flatten().map(files::Named::from).collect();
+            if !same || !self.same_files(view, Owner::Finding(f.id.clone()), &its)? {
                 return Ok(None);
             }
         }
@@ -1526,14 +1548,43 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     }
 
     /// [`Work::may_deliver`] for evidence.
-    pub fn may_add_evidence(&self, view: &B::View<'_>, c: &Caller<'_, B>, id: &TaskId, command: &str, result: &str) -> Result<(), Error> {
-        let (row, _, task) = self.may_write_files(view, c, id, Action::TaskAnnotate)?;
-        provable(row, &task, command, result)
+    pub fn may_add_evidence(&self, view: &B::View<'_>, c: &Caller<'_, B>, id: &TaskId, new: &Check<'_>) -> Result<(), Error>
+    where
+        B: FilesStore,
+    {
+        let (row, intent, task) = self.may_write_files(view, c, id, Action::TaskAnnotate)?;
+        self.checkable(view, &c.principal(view)?, row, &intent, &task, new).map(|_| ())
+    }
+
+    /// What T10 asks of a check, before its files are stored and again in its write; of one in the
+    /// place of another also that this one is of the task, read by the caller and not replaced yet.
+    /// Given again, the check that took the place already.
+    fn checkable(&self, view: &B::View<'_>, p: &Principal<'_>, row: &Row, intent: &Intent, task: &Task, new: &Check<'_>) -> Result<Option<EvidenceId>, Error>
+    where
+        B: FilesStore,
+    {
+        provable(row, task, new.command, new.result)?;
+        let Some(old) = new.instead else { return Ok(None) };
+        whose(row, task, p.agent_id())?;
+        let mine = only_by(p);
+        let was = found("evidence", old, self.b.evidence(O, view, old)?.filter(|e| e.task == task.id && mine.is_none_or(|me| me == e.by)))?;
+        if let Some(by) = &was.replaced_by {
+            let now = found("evidence", by, self.b.evidence(O, view, by)?)?;
+            if (now.command.as_str(), now.result.as_str(), now.outcome) == (new.command, new.result, new.outcome) && self.same_files(view, Owner::Evidence(now.id.clone()), &new.files)? {
+                return Ok(Some(now.id));
+            }
+            return Err(Error::Invalid(format!("{row}: {old} was replaced by {by}; name that one").into()));
+        }
+        if task.state == TaskState::Delivered {
+            self.working(view, row, intent)?;
+        }
+        Ok(None)
     }
 
     /// [`Work::may_deliver`] for a note.
     pub fn may_add_note(&self, view: &B::View<'_>, c: &Caller<'_, B>, on: &NoteOn<'_>, text: &str) -> Result<(), Error> {
-        let (id, _) = self.note_place(view, on)?;
+        let (id, finding) = self.note_place(view, on)?;
+        self.stands(view, finding)?;
         let (row, intent, task) = self.may_write_files(view, c, &id, Action::TaskNote)?;
         notable(row, &intent, &task, matches!(on, NoteOn::Task(_)), &clean(text), true)
     }
@@ -1593,26 +1644,14 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         B: FilesStore,
     {
         self.task_unit(c, id, Action::TaskAnnotate, Self::plain, |unit, by, row, intent, task| {
-            provable(row, &task, command, result)?;
+            let new = Check { command, result, outcome, instead, files: files.iter().map(files::Named::from).collect() };
+            if let Some(again) = self.checkable(B::view(unit), &c.principal(B::view(unit))?, row, &intent, &task, &new)? {
+                return Ok(again);
+            }
             if !files.is_empty() {
                 may_attach(&c.principal(B::view(unit))?, &intent, &task)?;
             }
             let agent = by.agent.clone().ok_or_else(|| broken(format!("{row} allowed a principal that is no agent")))?;
-            if let Some(old) = instead {
-                let view = B::view(unit);
-                let mine = only_by(&c.principal(view)?);
-                let was = found("evidence", old, self.b.evidence(O, view, old)?.filter(|e| e.task == *id && mine.is_none_or(|me| me == e.by)))?;
-                if let Some(new) = &was.replaced_by {
-                    let now = found("evidence", new, self.b.evidence(O, view, new)?)?;
-                    if (now.command.as_str(), now.result.as_str(), now.outcome) == (command, result, outcome) && self.not_held(view, Owner::Evidence(now.id.clone()), files)?.is_empty() {
-                        return Ok(now.id);
-                    }
-                    return Err(Error::Invalid(format!("{row}: {old} was replaced by {new}; name that one").into()));
-                }
-                if task.state == TaskState::Delivered {
-                    self.working(view, row, &intent)?;
-                }
-            }
             let evidence = Evidence { id: EvidenceId::new(), task: id.clone(), by: agent, command: command.to_string(), result: result.to_string(), outcome, replaced_by: None };
             self.b.insert_evidence(O, unit, &evidence)?;
             files::attach(self.b, unit, &Owner::Evidence(evidence.id.clone()), files)?;
@@ -1645,6 +1684,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         let text = if shows_nothing(text) { "" } else { text };
         let (id, finding) = self.b.read(|view| self.note_place(view, on))?;
         self.task_unit(c, &id, Action::TaskNote, Self::plain, |unit, by, row, intent, task| {
+            self.stands(B::view(unit), finding)?;
             notable(row, &intent, &task, finding.is_none(), text, !files.is_empty())?;
             if !files.is_empty() {
                 may_attach(&c.principal(B::view(unit))?, &intent, &task)?;
@@ -1688,9 +1728,15 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     fn note_place<'n>(&self, view: &B::View<'_>, on: &NoteOn<'n>) -> Result<(TaskId, Option<&'n FindingId>), Error> {
         Ok(match on {
             NoteOn::Task(id) => ((*id).clone(), None),
-            // One that was replaced is shown nowhere: what is added to it would be lost.
-            NoteOn::Finding(id) => (found("finding", *id, self.b.finding(O, view, id)?.filter(|f| f.state != FindingState::Replaced))?.task, Some(id)),
+            NoteOn::Finding(id) => (found("finding", *id, self.b.finding(O, view, id)?)?.task, Some(id)),
         })
+    }
+
+    /// The finding `id`, if one is named, was not replaced: such a one is shown nowhere, and what is
+    /// added to it would be lost. Asked in the write itself: its task never changes, its state does.
+    fn stands(&self, view: &B::View<'_>, id: Option<&FindingId>) -> Result<(), Error> {
+        let Some(id) = id else { return Ok(()) };
+        found("finding", id, self.b.finding(O, view, id)?.filter(|f| f.state != FindingState::Replaced)).map(|_| ())
     }
 
     /// An addition is told to the teamlead, and to the agent of each open task the finding
@@ -2301,6 +2347,14 @@ fn whole(row: &Row, findings: &[NewFinding]) -> Result<(), Error> {
     Ok(())
 }
 
+/// A blind task is corrected by its own agent alone: its reads give it nothing that another wrote.
+fn whose(row: &Row, task: &Task, by: Option<&AgentId>) -> Result<(), Error> {
+    if task.blind && by != task.agent.as_ref() {
+        return Err(Error::Invalid(format!("{row}: task {} is blind: a blind task is corrected only by its own agent", task.no).into()));
+    }
+    Ok(())
+}
+
 fn provable(row: &Row, task: &Task, command: &str, result: &str) -> Result<(), Error> {
     annotatable(row, task)?;
     nonempty("the command", command)?;
@@ -2826,13 +2880,19 @@ fn may_attach(p: &Principal<'_>, intent: &Intent, task: &Task) -> Result<(), Err
 }
 
 /// R16 for a file of a record of `work`: its owner by the owner's own read (R7; R8 for a blind
-/// worker), which refuses as it does, then the file in the task's thread. A message's file is
-/// not asked here.
+/// worker), which refuses as it does, then the file in the task's thread. Of a record that a
+/// correction replaced, or an addition to one, there is no file any more. A message's file is not
+/// asked here.
 pub fn may_read_file_of<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, owner: &Owner) -> Result<(), Error> {
+    let stands = |id: &FindingId| found("finding", id, Some(show_finding(b, view, c, id)?).filter(|f| f.state != FindingState::Replaced));
     let task = match owner {
-        Owner::Evidence(id) => show_evidence(b, view, c, id)?.task,
-        Owner::Finding(id) => show_finding(b, view, c, id)?.task,
-        Owner::Note(id) => show_note(b, view, c, id)?,
+        Owner::Evidence(id) => found("evidence", id, Some(show_evidence(b, view, c, id)?).filter(|e| e.replaced_by.is_none()))?.task,
+        Owner::Finding(id) => stands(id)?.task,
+        Owner::Note(id) => {
+            let (task, finding) = show_note(b, view, c, id)?;
+            finding.map(|f| stands(&f)).transpose()?;
+            task
+        }
         Owner::Message(id) => return Err(broken(format!("message {id} is no record of work"))),
     };
     let p = c.principal(view)?;
@@ -2854,13 +2914,13 @@ fn show_evidence<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id:
     Ok(e)
 }
 
-/// The task of a note, for a reader of the note ([`note_seen`]; else it is not here for it).
-fn show_note<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &NoteId) -> Result<TaskId, Error> {
+/// The task of a note, and its finding when it is on one, for a reader of the note ([`note_seen`]; else it is not here for it).
+fn show_note<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &NoteId) -> Result<(TaskId, Option<FindingId>), Error> {
     let p = c.principal(view)?;
     let n = found("note", id, b.note(O, view, id)?)?;
     let task = n.task.clone().ok_or_else(|| broken(format!("note {id} is of no task")))?;
     readable(b, view, &p, &task)?;
-    if note_seen(&p, &n) { Ok(task) } else { found("note", id, None) }
+    if note_seen(&p, &n) { Ok((task, n.finding)) } else { found("note", id, None) }
 }
 
 /// What was added to one finding, oldest first, for a reader of the finding.

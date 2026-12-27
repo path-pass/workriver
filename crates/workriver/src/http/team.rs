@@ -28,7 +28,7 @@ use crate::agents::CloseAccepted;
 use crate::ids::{AgentId, EvidenceId, FindingId, IntentId, LineId, MergeRequestId, NoteId, RepositoryId, TaskId};
 use crate::merges::{self, Way};
 use crate::views;
-use crate::work::{GateOption, self, Amendment, Delivery, DeliveryFiles, FindingState, Kind, Level, LineEdit, NewFinding, NewLine, NewTask, NewWorker, NoteOn, Outcome, TaskEdit};
+use crate::work::{GateOption, self, Amendment, Check, Delivery, DeliveryFiles, FindingState, Kind, Level, LineEdit, NewFinding, NewLine, NewTask, NewWorker, NoteOn, Outcome, TaskEdit};
 
 type View<'v> = <Sqlite as Backend>::View<'v>;
 
@@ -649,7 +649,9 @@ async fn add_evidence(State(e): State<Arc<Entry>>, called: Called, Path(id): Pat
     let instead = x.instead.as_deref().map(evidence_id).transpose()?;
     blocking(move || {
         if !sent.is_empty() {
-            e.parts.b.read(|v| e.parts.work.may_add_evidence(v, &called.caller, &id, &x.command, &x.result))?;
+            let files = sent.iter().map(|(name, bytes)| crate::files::Named::of(name, bytes)).collect();
+            let new = Check { command: &x.command, result: &x.result, outcome: x.outcome, instead: instead.as_ref(), files };
+            e.parts.b.read(|v| e.parts.work.may_add_evidence(v, &called.caller, &id, &new))?;
         }
         let files = stored(&e, &sent)?;
         let made = e.parts.work.add_evidence_with(&called.caller, &id, &x.command, &x.result, x.outcome, &files, instead.as_ref())?;

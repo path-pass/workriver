@@ -61,7 +61,8 @@ model and its text. This replaces `--note` and `--handoff-file` of
 - `task evidence` needs one of `--passed` and `--failed`; the argument parser refuses it without.
 - `--amend` corrects a task that is delivered: what is given takes the place of what was there
   (files are added), the rest stays. `--add-findings` adds after those there are, decided or not.
-  `--instead` names the check this one replaces. The teamlead gets one new message for each correction, with the whole note
+  `--instead` names the check this one replaces. Findings are their reviewer's to change, and a blind task is corrected
+  by its own agent alone (T10). The teamlead gets one new message for each correction, with the whole note
   and what is delivered now; `task show` says `Amended:` with the time. The same correction again writes nothing.
 - `--findings FILE` (`-`: standard input) is a JSON list of `{severity, problem, impact, where,
   suggestion?, external?, attachments?}`: `where` a list of file paths, `suggestion` a `decision`

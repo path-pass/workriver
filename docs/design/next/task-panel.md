@@ -535,10 +535,16 @@ teamlead: what is given replaces what was there, the rest stays.
 
 - **The note**: a new message to the teamlead; `delivery_message_id` names the newest. The earlier message stays in the
   thread with its text, its files and what it counted then. Files given are added to those it had.
+- **Who**: the note and the checks, its agent or its teamlead; **findings, their reviewer alone**, so that what a read of a
+  review gives as found is always its agent's; **a blind task, its own agent alone**, whatever part.
+- **The same again** is compared whole: a finding's or a check's text and all its files, their number, order, names and content.
+  Only the note's files are added to.
+- **What was replaced has no files any more**: a file is read by what its owner is now (a check replaced, a finding
+  replaced, an addition to such a finding); an earlier delivery message keeps its own.
 - **A check**: `task evidence TASK --instead EVIDENCE …`; `evidence.replaced_by?`. The panel shows those not
   replaced.
 - **Findings**: `--findings` replaces them while none is decided (the old rows get the state `replaced`, shown
-  nowhere; the new list is numbered from 1, as a first one); after that `--add-findings`, by the agent that delivered,
+  nowhere; the new list is numbered from 1, as a first one); after that `--add-findings`,
   numbered after them. Neither changes a decision, the reviewed commit, or what a finding led to.
 - **Every correction is one message**, with the note as it stands, the counts of then and what was corrected.
   The same correction again writes nothing.
@@ -547,9 +553,18 @@ teamlead: what is given replaces what was there, the rest stays.
 
 | Present | Here | Why |
 |---|---|---|
-| Any agent may amend a task; only added findings are its agent's | Its agent, or its teamlead | Row T10, as for a check or an addition |
+| Any agent may amend a task; only added findings are its agent's | The note and the checks: its agent, or its teamlead. Findings, replaced or added: their reviewer. A blind task: its own agent | Row T10; nobody's text is read as a reviewer's, and none reaches a blind one |
 | Added findings are told in one line, "added 2 findings to …"; a note or a check corrected tells nobody but for a result being discussed | Every correction: the whole note again, with the counts | One message says all that is delivered now; the earlier one is not looked for |
 | A check is replaced among the evidence of an amendment | `task evidence --instead` | A check is a command of its own here |
+
+- **What the user has at a finding that is replaced is never taken away** (page.md 10): the row stays, "Replaced by a corrected
+  list", with the note and the addition as they were written, read-only, to copy or discard; also in a panel opened later,
+  and when the new list is empty. A decision in its three seconds is not sent, and never goes to the finding that took
+  its number: "Accept · Not sent: the finding was replaced". What came of an act that was on its way is said there. A row with
+  nothing of the user's goes.
+- **While a finding is unfolded nothing comes above it or goes**: new findings, a list's replacement and, of a tests task, the
+  note and files above the findings wait behind "2 new findings · The delivery note changed" beside "Output", in a line that
+  is there. Shown when pressed, when the last one is folded, or when the user is led to one of them.
 
 - **A review that read the earlier text says so.** A review's row gets `read_delivery?`, the delivery message of the reviewed task
   when the review started. When it is no longer that task's, the panel and `task show` say "it read an earlier

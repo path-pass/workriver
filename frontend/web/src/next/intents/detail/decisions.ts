@@ -9,12 +9,13 @@ import type { FindingState } from '../../api/wire'
 import type { Local } from '../../attachments/bytes'
 import { written } from '../../chat/compose'
 import { HOLD_MS } from './answers'
+import type { Finding } from './types'
 
 export const DECISIONS = { accept: 'accepted', revise: 'revised', reject: 'rejected', defer: 'deferred' } as const satisfies Record<string, FindingState>
 export type Decision = keyof typeof DECISIONS
 
-/** `at`: when the finding was decided as it stood, so the read that has this decision is known. */
-export interface Made { decision: Decision | 'drop'; note: string; /** The intent of a task dropped. */ intent?: string; at?: string; step: 'pending' | 'sending' | 'recorded' | 'failed'; error?: unknown }
+/** `replaced`: never sent, for its finding was replaced in those seconds. `at`: when the finding was decided as it stood, so the read that has this decision is known. */
+export interface Made { decision: Decision | 'drop'; note: string; /** The intent of a task dropped. */ intent?: string; at?: string; step: 'pending' | 'sending' | 'recorded' | 'failed' | 'replaced'; error?: unknown }
 
 /** What the user writes to add to a task or a finding. */
 export interface Adding { text: string; files: Local[] }
@@ -22,7 +23,11 @@ export interface Adding { text: string; files: Local[] }
 /** An addition from its press on. While it is `sending` its draft does not change; `note`: the addition's id, when the answer has it. */
 export type Sending = { step: 'sending' } | { step: 'recorded'; note?: string } | { step: 'failed'; error: unknown }
 
+/** A finding as its review's panel last read it, and when that review's delivery was last corrected then. */
+export interface Drawn { task: string; amended?: string; f: Finding }
+
 export interface Decisions {
+  drawn: Map<string, Drawn>
   notes: Map<string, string>
   adds: Map<string, Adding>
   adding: Record<string, Sending>
@@ -31,6 +36,8 @@ export interface Decisions {
   /** The task is no longer needed; its note is why. */
   drop(task: string, intent: string): void
   undo(id: string): void
+  /** Its finding was replaced: a decision in its seconds is not sent, and stays to be seen. */
+  retire(finding: string): void
   add(on: 'task' | 'finding', id: string): void
   /** What was written to add to it goes, with what came of it; not while it is on its way. */
   discard(id: string): void
@@ -41,8 +48,19 @@ export const DecisionsContext = createContext<Decisions | null>(null)
 /** Whether a failure says that nothing was written. */
 export const refused = (e: unknown) => (e instanceof Refused && e.status < 500) || e instanceof SignedOut || e instanceof SessionMoved
 
+/**
+ * Whether something of the user's is at the finding `id` that they were not told the end of: a
+ * text, a decision or an addition on its way or not taken, an addition that no read has shown.
+ */
+export function touched({ drawn, notes, adds, adding, made }: Decisions, id: string): boolean {
+  const add = adds.get(id), sent = adding[id], m = made[id]
+  return !!written(notes.get(id)) || !!(add && (written(add.text) || add.files.length)) || (m !== undefined && m.step !== 'recorded')
+    || (sent !== undefined && (sent.step !== 'recorded' || (sent.note !== undefined && !drawn.get(id)?.f.notes?.some(n => n.id === sent.note))))
+}
+
 export function useDecisions(): Decisions {
   const [made, setMade] = useState<Decisions['made']>({})
+  const [drawn] = useState(() => new Map<string, Drawn>())
   const [notes] = useState(() => new Map<string, string>())
   const [adds] = useState(() => new Map<string, Adding>())
   const [adding, setAdding] = useState<Decisions['adding']>({})
@@ -87,6 +105,13 @@ export function useDecisions(): Decisions {
         held.current.delete(id)
         setMade(all => { const { [id]: _gone, ...rest } = all; return rest })
       },
+      retire(id: string) {
+        const timer = held.current.get(id)
+        if (!timer) return
+        clearTimeout(timer)
+        held.current.delete(id)
+        setMade(all => ({ ...all, [id]: { ...all[id], step: 'replaced' } }))
+      },
       add(on: 'task' | 'finding', id: string) {
         const draft = adds.get(id)
         if (!draft || sending.current.has(id)) return
@@ -115,5 +140,5 @@ export function useDecisions(): Decisions {
       },
     }
   }, [notes, adds])
-  return useMemo(() => ({ notes, adds, adding, made, ...acts }), [notes, adds, adding, made, acts])
+  return useMemo(() => ({ drawn, notes, adds, adding, made, ...acts }), [drawn, notes, adds, adding, made, acts])
 }

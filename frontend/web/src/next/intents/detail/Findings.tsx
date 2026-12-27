@@ -1,11 +1,12 @@
 // A review's findings and their decisions. Copied from the present page's work/Findings.tsx and
 // cut to what the new record holds.
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/ui/primitives/button'
 import { DraftInput } from '@/ui/DraftField'
 import { ExternalChip } from '@/content/Chips'
 import { visible } from '@/content/visible'
 import type { Finding, Task, Unit } from './types'
+import type { Attachment } from '../../api/wire'
 import { contentLang, useT } from '@/i18n'
 import { Who } from '@/agents/Mark'
 import { Icon, Mark } from '@/ui/Icon'
@@ -20,29 +21,33 @@ import { useLedTo } from '../../app/route'
 import { written } from '../../chat/compose'
 import { NotHere, Refs } from '../../chat/refs'
 import { useIntentText } from '../text'
-import { DECISIONS, DecisionsContext, refused, type Decision, type Made } from './decisions'
+import { useKept } from '../../lib/kept'
+import { DECISIONS, DecisionsContext, refused, touched, type Decision, type Made } from './decisions'
 import { Add } from './Add'
 import { DraftText } from './drafts'
+import { Left, Room, Why } from './late'
 
-/** The user's decision on a finding: a note, and the buttons, the suggested one marked. */
+/** The user's decision on a finding: a note, and the buttons, the suggested one marked. Of one that was replaced: the note as it was, to copy or discard. */
 function Decide({ f, at }: { f: Finding; at?: string }) {
   const { t } = useIntentText()
-  const { notes, decide } = useContext(DecisionsContext)!
+  const { notes, made, decide, undo } = useContext(DecisionsContext)!
+  const gone = f.state === 'replaced'
   const read = () => notes.get(f.id) ?? ''
   const [, refresh] = useState(0)
   const hasNote = !!written(read())
   return (
     <div className="mt-2 flex flex-col gap-1.5" data-decide="">
-      <DraftText read={read} save={note => { notes.set(f.id, note); if (!!written(note) !== hasNote) refresh(n => n + 1) }}>
-        {(note, onText) => <DraftInput value={note} onChange={e => onText(e.target.value)} placeholder={t('decide.note')} aria-label={t('decide.note')} className="h-7 text-xs md:text-xs" />}
+      <DraftText read={read} save={note => { if (gone) return; notes.set(f.id, note); if (!!written(note) !== hasNote) refresh(n => n + 1) }}>
+        {(note, onText) => <DraftInput readOnly={gone} value={note} onChange={e => onText(e.target.value)} placeholder={t('decide.note')} aria-label={t('decide.note')} className="h-7 text-xs md:text-xs" />}
       </DraftText>
-      <div role="group" aria-label={t('decide.label', { id: visible(f.name) })} className="flex flex-wrap gap-1.5">
+      <Room className="gap-1.5" instead={gone && <><Why late="replaced" />{(hasNote || made[f.id]) && <Left text={read()} discard={() => { notes.delete(f.id); undo(f.id); refresh(n => n + 1) }} />}</>}>
+      <div role="group" aria-label={t('decide.label', { id: visible(f.name) })} className="contents">
         {(['accept', 'revise', 'reject', 'defer'] as const).map(d => {
           const suggested = f.recommendation?.decision === d
           // Revise is fixing it the user's way: the note says how, so it needs one.
           const needsNote = d === 'revise' && !hasNote
           return (
-            <Button key={d} type="button" size="xs" variant={suggested ? 'default' : 'outline'} className="rounded-sm" disabled={needsNote} aria-describedby={needsNote ? `revise-${f.id}` : undefined} onClick={() => decide(f.id, d, at)}>
+            <Button key={d} type="button" size="xs" variant={suggested ? 'default' : 'outline'} className="rounded-sm" disabled={needsNote || gone} aria-describedby={needsNote ? `revise-${f.id}` : undefined} onClick={() => decide(f.id, d, at)}>
               {suggested && <Icon name="agent" className="size-3" />}
               {t(`decide.${d}`)}
               {suggested && <span className="sr-only">{t('decide.suggested')}</span>}
@@ -50,6 +55,7 @@ function Decide({ f, at }: { f: Finding; at?: string }) {
           )
         })}
       </div>
+      </Room>
       {!hasNote && <p id={`revise-${f.id}`} className="text-xs text-ink-2">{t('decide.reviseNeedsNote')}</p>}
     </div>
   )
@@ -66,7 +72,7 @@ function Yours({ f, now }: { f: Finding; now: Finding }) {
   const { t } = useIntentText()
   const { made, undo } = useContext(DecisionsContext)!
   const m = made[f.id]
-  if (m && m.step !== 'failed' && (m.step !== 'recorded' || !shows(now, m)))
+  if (m && m.step !== 'failed' && m.step !== 'replaced' && (m.step !== 'recorded' || !shows(now, m)))
     return (
       <div className="mt-2 flex flex-wrap items-center gap-x-1.5 text-xs" aria-live="polite" data-decision={m.step}>
         <span>{t(`decide.${m.decision as Decision}`)} ·</span>
@@ -76,10 +82,11 @@ function Yours({ f, now }: { f: Finding; now: Finding }) {
     )
   // The teamlead's decision stands until the user makes another: theirs overrides it.
   const over = f.decidedBy === 'agent' && ['accepted', 'revised', 'rejected', 'deferred'].includes(f.state)
-  if (f.state !== 'open' && !over) return null
+  if (f.state !== 'open' && f.state !== 'replaced' && !over) return null
   return (
     <div className="mt-2">
       {m?.step === 'failed' && <div data-decision="failed">{refused(m.error) ? <RefusalLine error={m.error} /> : <p role="alert">{t('decide.lost')}</p>}</div>}
+      {m?.step === 'replaced' && <p data-decision="replaced" role="status">{t(`decide.${m.decision as Decision}`)} · {t('deliver.replaced')}</p>}
       {over && <span className="text-ink-2">{t('finding.override')}</span>}
       <Decide f={f} at={now.decidedAt} />
     </div>
@@ -128,9 +135,11 @@ function Field({ name, text }: { name: string; text: string }) {
 
 /**
  * One finding of the picked review: a line to scan, its details behind the chevron. `picked`: the
- * address names it; it is unfolded then. `lead`: the teamlead, who decides an open one.
+ * address names it; it is unfolded then. `lead`: the teamlead, who decides an open one. `gone`: it
+ * was replaced, and is drawn as it was last read. `onOpen`: told when it is unfolded or folded.
  */
-function FindingRow({ unit, f, picked, lead, onSelect, onPick }: { unit: Unit; f: Finding; picked: boolean; lead?: string; onSelect: () => void; onPick: (id: string) => void }) {
+function FindingRow({ unit, n, f: read, gone, picked, lead, onOpen, onSelect, onPick }: { unit: Unit; n: Task; f: Finding; gone: boolean; picked: boolean; lead?: string; onOpen: (id: string, open: boolean) => void; onSelect: () => void; onPick: (id: string) => void }) {
+  const f: Finding = gone ? { ...read, state: 'replaced' } : read
   const { t } = useIntentText()
   const row = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(picked)
@@ -139,7 +148,10 @@ function FindingRow({ unit, f, picked, lead, onSelect, onPick }: { unit: Unit; f
   // the buttons under them. It waits behind a line that says so, in a place that was there. The
   // user's own decision made here is drawn at once: its form goes with it.
   const [seen, setSeen] = useState<{ f: Finding; mine?: Made }>({ f })
-  const mine = useContext(DecisionsContext)?.made[f.id]
+  const drafts = useContext(DecisionsContext)
+  const mine = drafts?.made[f.id]
+  useLayoutEffect(() => { if (!gone) drafts?.drawn.set(read.id, { task: n.id, amended: n.amended, f: read }) })
+  useLayoutEffect(() => { onOpen(read.id, open); return () => onOpen(read.id, false) }, [onOpen, read.id, open])
   const unfold = (to: boolean) => {
     if (to && !open) setSeen({ f, mine: seen.mine })
     setOpen(to)
@@ -153,8 +165,8 @@ function FindingRow({ unit, f, picked, lead, onSelect, onPick }: { unit: Unit; f
   }
   const had = seen.f
   const came = (f.notes ?? []).filter(n => !had.notes?.some(x => x.id === n.id)).map(n => n.id)
-  const changed = f.decidedAt !== had.decidedAt || f.state !== had.state
-  const drawn: Finding = { ...f, notes: f.notes?.filter(n => !came.includes(n.id)), state: had.state, note: had.note, decidedBy: had.decidedBy, decider: had.decider, decidedAt: had.decidedAt, decidedBefore: had.decidedBefore }
+  const changed = !gone && (f.decidedAt !== had.decidedAt || f.state !== had.state)
+  const drawn: Finding = { ...f, notes: f.notes?.filter(n => !came.includes(n.id)), state: gone ? 'replaced' : had.state, note: had.note, decidedBy: had.decidedBy, decider: had.decider, decidedAt: had.decidedAt, decidedBefore: had.decidedBefore }
   if (picked !== was) {
     setWas(picked)
     unfold(picked)
@@ -165,7 +177,7 @@ function FindingRow({ unit, f, picked, lead, onSelect, onPick }: { unit: Unit; f
   // Arriving from the work a finding caused, the finding may sit below the fold of the list.
   useEffect(() => { if (picked) row.current?.scrollIntoView({ block: 'nearest' }) }, [picked, led])
   const quiet = f.state !== 'open' && f.state !== 'accepted' && f.state !== 'revised'
-  const suggest = (f: Finding) => f.state === 'open' && f.recommendation ? t('finding.suggests', { decision: t(`finding.decision.${f.recommendation.decision}`) }) : ''
+  const suggest = (f: Finding) => (f.state === 'open' || f.state === 'replaced') && f.recommendation ? t('finding.suggests', { decision: t(`finding.decision.${f.recommendation.decision}`) }) : ''
   const suggests = suggest(f), suggested = suggest(drawn)
   // Its count takes room from the text, which may wrap: it too is of what is drawn.
   const added = (open ? drawn : f).notes?.length ?? 0
@@ -188,7 +200,7 @@ function FindingRow({ unit, f, picked, lead, onSelect, onPick }: { unit: Unit; f
         <div className="flex h-7 w-1/2 flex-none items-center gap-1 overflow-x-auto text-xs whitespace-nowrap text-ink-2 [scrollbar-width:none] @max-[640px]/found:w-full @max-[640px]/found:pl-5" data-became="">
           <ExternalChip ext={f.external} />
           {suggests && <span className="max-[700px]:hidden">{suggests} ·</span>}
-          {f.state === 'open' ? !unit.yours && (lead === undefined ? <Icon name="agent" className="size-3.5" /> : <Who name={lead} />) : f.decidedBy !== 'user' && f.state !== 'scheduled' && f.state !== 'done' && (f.decider === undefined ? <Icon name="agent" className="size-3.5" /> : <Tip text={f.decider}><span role="img" tabIndex={0} aria-label={visible(f.decider)} className="inline-flex flex-none rounded-sm" data-decider=""><Icon name="agent" className="size-3.5" /></span></Tip>)}
+          {f.state === 'open' ? !unit.yours && (lead === undefined ? <Icon name="agent" className="size-3.5" /> : <Who name={lead} />) : f.decidedBy !== 'user' && f.state !== 'scheduled' && f.state !== 'done' && !gone && (f.decider === undefined ? <Icon name="agent" className="size-3.5" /> : <Tip text={f.decider}><span role="img" tabIndex={0} aria-label={visible(f.decider)} className="inline-flex flex-none rounded-sm" data-decider=""><Icon name="agent" className="size-3.5" /></span></Tip>)}
           {(f.state === 'deferred' || f.state === 'scheduled') && <Icon name="later" className="size-3.5" />}
           {/* Revised: the note specifies the fix, and the pencil marks the decision. */}
           {f.state === 'revised' && <Mark name="pen" label={t('finding.revised')} />}
@@ -223,28 +235,83 @@ function FindingRow({ unit, f, picked, lead, onSelect, onPick }: { unit: Unit; f
         </div>
         <Decided f={drawn} />
         <Yours f={drawn} now={f} />
-        <div className="mt-2"><Add on="finding" id={f.id} onAdded={setOwn} /></div>
+        <div className="mt-2 min-h-6">
+          {/* Taken, and then no read showed it: its finding was gone. */}
+          {gone && drafts?.adding[f.id]?.step === 'recorded' ? <div className="flex h-6 items-center gap-2" role="status" data-added-before="">{t('finding.addedBefore')}<Left text="" discard={() => drafts.discard(f.id)} /></div>
+            : <Add on="finding" id={f.id} late={gone ? 'replaced' : undefined} onAdded={setOwn} />}
+        </div>
       </CollapsibleContent>
     </Collapsible>
   )
 }
 
-/** What a review found: grouped by severity. */
-export function Findings({ unit, n, finding, lead, onPick }: { unit: Unit; n: Task; finding?: string; lead?: string; onPick: (task: string, finding?: string) => void }) {
+/** What stands above the findings of a tests task: its delivery's note and files. */
+interface Above { note?: string; whole?: string; files?: Attachment[] }
+const same = (a: Above, b: Above) => a.note === b.note && a.whole === b.whole && (a.files ?? []).map(f => f.id).join() === (b.files ?? []).map(f => f.id).join()
+
+/**
+ * The findings of `n` to draw, and what of its output is above them. While one is unfolded, the
+ * user may be about to press in it: nothing comes above it or goes from there but behind a line
+ * (`came`) that shows it, as an addition to a task does (page.md 10). With none unfolded all is as
+ * it is read. One that was replaced stays, wherever it was, while something of the user's is at it.
+ */
+export function useFindings(n: Task, picked?: string) {
+  const { t } = useIntentText()
+  const decisions = useContext(DecisionsContext)
+  const read = findingsOf(n)
+  const ids = new Set(read.map(f => f.id))
+  const left = decisions ? [...decisions.drawn.values()].filter(d => d.task === n.id && !ids.has(d.f.id) && touched(decisions, d.f.id)).map(d => d.f) : []
+  const rows = [...left, ...read]
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
+  const [onOpen] = useState(() => (id: string, is: boolean) => setOpen(all => {
+    if (all.has(id) === is) return all
+    const next = new Set(all)
+    if (is) next.add(id)
+    else next.delete(id)
+    return next
+  }))
+  const holds = open.size > 0
+  const list = rows.map(f => f.id).join()
+  const [opening, setOpening] = useState(list)
+  if (!holds && opening !== list) setOpening(list)
+  const kept = useKept(rows, f => f.id, opening)
+  const now: Above = { note: n.output.note, whole: n.output.whole, files: n.output.files }
+  const [above, setAbove] = useState(now)
+  const tests = n.its.kind === 'tests'
+  const other = !same(above, now)
+  const again = () => { kept.again(); setAbove(now) }
+  // Led to one that is held: that is the user's own act.
+  if ((other && !(holds && tests)) || (picked !== undefined && kept.came.includes(picked))) again()
+  const drawn = kept.shown.map(({ row }) => ({ f: row, gone: !ids.has(row.id) }))
+  const moves = kept.came.length + kept.left.length > 0
+  const said = [moves && (drawn.some(r => r.gone) ? t('finding.listReplaced') : t('finding.came', { count: kept.came.length })), other && tests && t('finding.noteChanged')].filter(Boolean)
+  return {
+    rows: drawn,
+    above,
+    onOpen,
+    came: said.length > 0 && <button type="button" className="min-w-0 truncate font-normal underline underline-offset-2" onClick={again} data-came="findings">{said.join(' · ')}</button>,
+  }
+}
+
+/** What a review found: grouped by severity. `none`: what is said with none to draw. */
+export function Findings({ unit, n, shown: { rows, onOpen }, none, finding, lead, onPick }: { unit: Unit; n: Task; shown: Pick<ReturnType<typeof useFindings>, 'rows' | 'onOpen'>; none?: ReactNode; finding?: string; lead?: string; onPick: (task: string, finding?: string) => void }) {
   const { num } = useT()
-  const found = findingsOf(n)
   return (
-    <div className="@container/found -my-1 py-1">
+    <>
+    <div className={cn('@container/found', rows.length > 0 && '-my-1 py-1')}>
       {SEVERITIES.map(s => {
-        const list = found.filter(f => f.severity === s)
+        const list = rows.filter(r => r.f.severity === s)
         return list.length > 0 && (
           <section key={s} className="fgroup">
-            <h4 className="flex items-baseline gap-1.5 text-xs"><b className="font-mono">{s}</b><span className="text-ink-2">{num(list.length)}</span></h4>
-            {list.map(f => (
+            <h4 className="flex items-baseline gap-1.5 text-xs"><b className="font-mono">{s}</b><span className="text-ink-2">{num(list.filter(r => !r.gone).length)}</span></h4>
+            {list.map(({ f, gone }) => (
               <FindingRow
                 key={f.id}
                 unit={unit}
+                n={n}
                 f={f}
+                gone={gone}
+                onOpen={onOpen}
                 lead={lead}
                 picked={f.id === finding}
                 onSelect={() => onPick(n.id, f.id === finding ? undefined : f.id)}
@@ -255,5 +322,7 @@ export function Findings({ unit, n, finding, lead, onPick }: { unit: Unit; n: Ta
         )
       })}
     </div>
+    {rows.length === 0 && none}
+    </>
   )
 }

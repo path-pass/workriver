@@ -17,7 +17,7 @@ import { useLive } from '../../api/useLive'
 import { FailedRead } from '../../app/frames'
 import { Files } from '../../attachments/Files'
 import { Chip, NotHere, Refs, RefsContext } from '../../chat/refs'
-import { FindingNotes, Findings } from './Findings'
+import { FindingNotes, Findings, useFindings } from './Findings'
 import { GateOutput } from './GateForm'
 import { Prose } from './Prose'
 import { Add, DropTask } from './Add'
@@ -199,6 +199,7 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
   const [foot] = useState(!late.add || !late.drop || !!drafts?.adds.has(n.id) || !!drafts?.notes.has(n.id))
   const { came, again, own } = useKept([...n.input.notes, ...causes.flatMap(c => c.f.notes ?? [])], x => x.id)
   const several = causes.length > 1
+  const found = useFindings(n, finding)
   const caused = causes.length > 0 && (
     <div className="mt-2" data-cause="">
       <h4 className="text-xs text-ink-2">{t('finding.causes')}</h4>
@@ -220,19 +221,19 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
     </div>
   )
   // The delivery's, under its note.
-  const files = <Files list={n.output.files ?? []} />
+  const files = <Files list={found.above.files ?? []} />
   let head: ReactNode, input: ReactNode, output: ReactNode
   if (n.kind === 'review') {
     const of = n.input.of
     head = <><Icon name={glyph(n)} /><Title kind={finderLabel(t, n)} agent={n.agent} state={t(`state.${n.state}`)} /></>
     input = <>{of && <div className="mb-1"><Slot text={t('io.changesOf', { label: SLOT })}>{chip(of)}</Slot>{n.input.sha && <span className="font-mono text-xs text-ink-2"> · {visible(n.input.sha.slice(0, 8))}</span>}</div>}<Prose text={n.input.text || n.title} /><Added n={n} came={came} always={several} again={again} />{caused}</>
-    const note = n.output.note && <div className="mt-2"><Delivered note={n.output.note} whole={n.output.whole} />{files}</div>
+    const note = found.above.note && <div className="mt-2"><Delivered note={found.above.note} whole={found.above.whole} />{files}</div>
     // Tests report first; what they found is after it.
     const tests = n.its.kind === 'tests'
     output = <>
       {tests && note}
-      {findingsOf(n).length > 0 ? <Findings unit={unit} n={n} finding={finding} lead={unit.lead} onPick={onPick} />
-        : n.state !== 'dropped' && quiet(t(n.state === 'todo' ? 'io.notStarted' : n.state === 'running' ? 'io.noFindingsYet' : 'io.noFindings'))}
+      <Findings unit={unit} n={n} shown={found} finding={finding} lead={unit.lead} onPick={onPick}
+        none={n.state !== 'dropped' && quiet(t(n.state === 'todo' ? 'io.notStarted' : n.state === 'running' ? 'io.noFindingsYet' : 'io.noFindings'))} />
       {!tests && note}
       <Checks n={n} />
     </>
@@ -304,9 +305,11 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
       <div className={cn('grid text-sm wrap-anywhere', n.kind === 'review' ? '@min-[560px]/task:grid-cols-[1fr_2fr]' : '@min-[560px]/task:grid-cols-2')}>
         <div className="min-w-0 p-3" data-io="input"><h3 className="mb-1.5 text-xs font-semibold text-ink-2">{t('io.input')}</h3>{input}</div>
         <div className="min-w-0 border-t border-line p-3 @min-[560px]/task:border-t-0 @min-[560px]/task:border-l" data-io="output">
-          <h3 className="mb-1.5 flex items-baseline gap-2 text-xs font-semibold text-ink-2">
+          <h3 className="mb-1.5 flex items-baseline gap-2 text-xs font-semibold whitespace-nowrap text-ink-2">
             {t('io.output')}
-            {n.amended && <span className="font-normal">{t('io.amended', { when: when(Date.parse(n.amended)) })}</span>}
+            {n.amended && <span className="min-w-0 truncate font-normal">{t('io.amended', { when: when(Date.parse(n.amended)) })}</span>}
+            {/* In a line that is there whatever comes: what it says moves nothing. */}
+            {found.came}
           </h3>
           {output}
         </div>

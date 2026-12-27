@@ -30,7 +30,7 @@ export function Left({ text, discard }: { text: string; discard: () => void }) {
   const { t } = useIntentText()
   return (
     <span className="ml-auto flex flex-none items-center gap-2">
-      <CopyButton text={text} label={t('task.copyText')} />
+      {text && <CopyButton text={text} label={t('task.copyText')} />}
       <Button type="button" variant="ghost" size="xs" className="rounded-sm" onClick={discard}>{t('task.discard')}</Button>
     </span>
   )

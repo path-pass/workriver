@@ -1,5 +1,5 @@
 // A review's findings, mounted: the reason of a decision, what became of each, where it led.
-import { act, type ReactNode } from 'react'
+import { act, type ComponentProps, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
@@ -12,10 +12,10 @@ import { RefsContext } from '../../chat/refs'
 import type { Finding, Task, Unit } from './types'
 import { HOLD_MS } from './answers'
 import { DecisionsContext, useDecisions } from './decisions'
-import { Findings } from './Findings'
+import { Findings, useFindings } from './Findings'
 
-const sent = vi.hoisted(() => ({ calls: [] as unknown[], fails: undefined as unknown, added: [] as unknown[] }))
-vi.mock('../../api/conversation', () => ({ addToFinding: async (...a: unknown[]) => { sent.added.push(a); return { note_made: 'n9' } }, decideFinding: async (...a: unknown[]) => { sent.calls.push(a); if (sent.fails !== undefined) throw sent.fails } }))
+const sent = vi.hoisted(() => ({ calls: [] as unknown[], fails: undefined as unknown, added: [] as unknown[], waits: undefined as Promise<void> | undefined }))
+vi.mock('../../api/conversation', () => ({ addToFinding: async (...a: unknown[]) => { sent.added.push(a); await sent.waits; return { note_made: 'n9' } }, decideFinding: async (...a: unknown[]) => { sent.calls.push(a); await sent.waits; if (sent.fails !== undefined) throw sent.fails } }))
 
 declare global { var IS_REACT_ACT_ENVIRONMENT: boolean }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -41,10 +41,14 @@ afterEach(() => { act(() => root.unmount()); host.remove() })
 const show = (n: Task, { others = [] as Task[], lead = 'lead-14' as string | null, picked = undefined as string | undefined, names = undefined as Names | undefined, read = true, yours = undefined as Unit['yours'] } = {}) => act(() => root.render(
   <TooltipProvider>
     <RefsContext.Provider value={{ project: 'p', names, agents: undefined }}>
-      <Held><Findings unit={{ id: 'u1', project: 'p', tasks: [n, ...others], read, yours, late: {} } satisfies Unit} n={n} finding={picked} lead={lead ?? undefined} onPick={onPick} /></Held>
+      <Held><Drawn key={n.id} unit={{ id: 'u1', project: 'p', tasks: [n, ...others], read, yours, late: {} } satisfies Unit} n={n} finding={picked} lead={lead ?? undefined} onPick={onPick} /></Held>
     </RefsContext.Provider>
   </TooltipProvider>,
 ))
+const Drawn = (p: Omit<ComponentProps<typeof Findings>, 'shown'>) => {
+  const found = useFindings(p.n, p.finding)
+  return <>{found.came}<div data-above="">{found.above.note}{found.above.files?.map(f => f.name)}</div><Findings {...p} shown={found} none="none left" /></>
+}
 const Held = ({ children }: { children: ReactNode }) => <DecisionsContext.Provider value={useDecisions()}>{children}</DecisionsContext.Provider>
 const button = (name: string) => [...host.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') ?? b.textContent) === name)!
 const click = (e: Element) => act(() => (e as HTMLElement).click())
@@ -433,5 +437,123 @@ describe('the user decides', () => {
     expect(note()).toBeNull()
     open()
     expect([note()!.value, note('f2')!.value]).toEqual(['Check the token expiry too', ''])
+  })
+})
+
+describe('a list corrected while the panel is open', () => {
+  const later = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  beforeEach(() => { vi.useFakeTimers(); sent.calls.splice(0); sent.added.splice(0); sent.fails = undefined })
+  afterEach(() => vi.useRealTimers())
+  const type = (e: Element, text: string) => act(() => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), 'value')!.set!.call(e, text)
+    e.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const drawn = () => [...host.querySelectorAll('[data-finding]')].map(r => r.getAttribute('data-finding'))
+  const came = () => host.querySelector<HTMLElement>('[data-came="findings"]')
+  const next = (...f: Finding[]) => show({ ...review(...f), amended: '2026-12-20T11:00:00Z' })
+  const lists: [string, Finding[]][] = [['another list', [finding({ id: 'g1' })]], ['an empty one', []]]
+  const text = () => row().querySelector<HTMLInputElement>('[data-decide] input')!
+
+  it.each(lists)('to %s: what is written stays, read-only, until it is discarded; nothing takes its place', async (_, list) => {
+    show(review(finding({ recommendation: { decision: 'defer', reason: 'One line fixes it' } })))
+    click(button('Details of P2-1'))
+    type(text(), 'Use a set')
+    click(button('Add to this finding…'))
+    const added = row().querySelector('textarea')!
+    type(added, 'And revoked ones')
+    next(...list)
+    expect(drawn()).toEqual(['f1'])
+    expect(became().textContent).toBe('Suggests defer ·Replaced by a corrected list')
+    // Every line over the form is still there.
+    expect(row().textContent).toContain('Suggests defer: One line fixes it')
+    expect([text().value, text().readOnly, added.value, added.readOnly]).toEqual(['Use a set', true, 'And revoked ones', true])
+    expect([...row().querySelectorAll('[data-late="replaced"]')].map(e => e.textContent)).toEqual(Array(2).fill('The finding was replaced: this cannot be sent'))
+    expect([button('Accept').disabled, button('Revise').disabled, button('Add').disabled]).toEqual([true, true, true])
+    expect(host.textContent).not.toContain('none left')
+    expect(came()?.textContent).toBe(list.length ? 'The findings were replaced' : undefined)
+    // Folded, the new list is there, and the text still is.
+    click(button('Details of P2-1'))
+    expect([drawn(), came()]).toEqual([['f1', ...list.map(f => f.id)], null])
+    click(button('Details of P2-1'))
+    expect(text().value).toBe('Use a set')
+    const discard = () => [...row().querySelectorAll('button')].filter(b => b.textContent === 'Discard')
+    click(discard()[0])
+    expect(row().querySelector('textarea')!.value).toBe('And revoked ones')
+    click(discard()[0])
+    click(button('Details of P2-1'))
+    expect(drawn()).toEqual(list.map(f => f.id))
+    expect(host.textContent!.includes('none left')).toBe(list.length === 0)
+  })
+
+  it('a panel opened after it has the text too; a finding with nothing of the user goes', () => {
+    show(review(finding(), finding({ id: 'f2', name: 'P2-2' })))
+    click(button('Details of P2-1'))
+    type(text(), 'Use a set')
+    show(task('3'))
+    next(finding({ id: 'g1' }))
+    expect(drawn()).toEqual(['f1', 'g1'])
+  })
+
+  it.each([
+    ['a decision on its way, refused', 'refused'],
+    ['an addition on its way, recorded', 'recorded'],
+    ['an addition on its way, refused', 'lost'],
+  ])('%s: what came of it is said', async (_, how) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    let end!: () => void
+    const wait = new Promise<void>((ok, no) => { end = () => how === 'recorded' ? ok() : no(new Refused(404, { code: 'x', message: 'It is not here', params: {} } as never)) })
+    sent.waits = wait
+    show(review(finding()))
+    click(button('Details of P2-1'))
+    if (how === 'refused') { click(button('Accept')); await later(HOLD_MS) } else {
+      click(button('Add to this finding…'))
+      type(row().querySelector('textarea')!, 'And revoked ones')
+      await act(async () => button('Add').click())
+    }
+    next(finding({ id: 'g1' }))
+    click(button('Details of P2-1'))
+    expect(drawn()).toEqual(['f1', 'g1'])
+    await act(async () => end())
+    click(button('Details of P2-1'))
+    expect(row().textContent).toContain(how === 'recorded' ? 'Your addition was recorded before the finding was replaced' : 'It is not here')
+    if (how === 'lost') expect(row().querySelector('textarea')!.value).toBe('And revoked ones')
+    click([...row().querySelectorAll('button')].filter(b => b.textContent === 'Discard').pop()!)
+    click(button('Details of P2-1'))
+    expect(drawn()).toEqual(['g1'])
+    sent.waits = undefined
+  })
+
+  it('what is added comes above no unfolded finding, unless it is led to; with none unfolded, at once', () => {
+    const p2 = finding(), p1 = finding({ id: 'g1', name: 'P1-1', severity: 'P1' }), p3 = finding({ id: 'g3', name: 'P3-1', severity: 'P3' })
+    show(review(p2))
+    click(button('Details of P2-1'))
+    show(review(p1, p2))
+    expect([drawn(), came()!.textContent]).toEqual([['f1'], '1 new finding'])
+    show(review(p1, p2, p3))
+    expect([drawn(), came()!.textContent]).toEqual([['f1'], '2 new findings'])
+    click(came()!)
+    expect([drawn(), came()]).toEqual([['g1', 'f1', 'g3'], null])
+    const p4 = finding({ id: 'g4', name: 'P1-2', severity: 'P1' })
+    show(review(p1, p4, p2, p3), { picked: 'g4' })
+    expect([drawn(), came()]).toEqual([['g1', 'g4', 'f1', 'g3'], null])
+    show(review(p1, p4, p2, p3))
+    click(button('Details of P2-1'))
+    show(review(p1, p2, p3))
+    expect([drawn(), came()]).toEqual([['g1', 'f1', 'g3'], null])
+  })
+
+  it('a tests task\'s note and files, above its findings, wait too', () => {
+    const tests = (note: string, files: string[]) => { const t = review(finding()); return { ...t, its: { kind: 'tests' } as Task['its'], output: { ...t.output, note, files: files.map(name => ({ id: name, name, mime: 'text/plain', size: 1 })) } } }
+    const above = () => host.querySelector('[data-above]')!.textContent
+    show(tests('ran', []))
+    show(tests('ran two', []))
+    expect(above()).toBe('ran two')
+    click(button('Details of P2-1'))
+    for (const [note, files] of [['ran three', []], ['ran two', ['a.log']]] as const) {
+      show(tests(note, [...files]))
+      expect([above(), came()!.textContent]).toEqual(['ran two', 'The delivery note changed'])
+    }
+    click(came()!)
+    expect([above(), came()]).toEqual(['ran twoa.log', null])
   })
 })
