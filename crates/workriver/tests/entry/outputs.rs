@@ -78,7 +78,8 @@ fn listed_and_shown() {
     }
     // Records that do not agree are a fault, never an answer with a part left out.
     let db = workriver::store::rusqlite::Connection::open(fx.data.join("workriver.sqlite")).unwrap();
-    for (n,sql,back) in [(1,"option='gone'","option='now'"),(2,"task_id='another'","task_id=?1")] {
+    let another = format!("task_id='{}'",TaskId::new());
+    for (n,sql,back) in [(1,"option='gone'","option='now'"),(2,another.as_str(),"task_id=?1")] {
         let gate = gates[n-1].as_str();
         let set = |to: &str, of: &str| db.execute(&format!("UPDATE gate_answer SET {to} WHERE message_id=?2 AND ?1=?1"),[of,id(n)]).unwrap();
         assert_eq!((set(sql,gate),get(s.port,&format!("/api/outputs/{}",id(n)),&user).status),(1,500),"{sql}");
