@@ -391,6 +391,29 @@ pub struct TaskDetail {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub output: Option<OutputVersion>,
+    /// The versions the teamlead gave it, by document, then version; absent when there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<GivenOutput>>")]
+    pub given: Vec<GivenOutput>,
+}
+
+/// A version the teamlead gave a task: what for, which it is, and the newest version of its
+/// document when that is another. A blind worker is given the id and what for alone.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts", optional_fields)]
+pub struct GivenOutput {
+    pub id: String,
+    pub used: work::Use,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<OutputVersion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub newer: Option<OutputVersion>,
+}
+
+impl From<&work::Given> for GivenOutput {
+    fn from(g: &work::Given) -> GivenOutput {
+        GivenOutput { id: g.id.to_string(), used: g.used, output: g.output.as_ref().map(Into::into), newer: g.newer.as_ref().map(Into::into) }
+    }
 }
 
 /// What a task delivered, or the user answered to a gate, as a numbered document (R26): `d1 v1`.
@@ -512,6 +535,7 @@ impl From<&work::TaskDetail> for TaskDetail {
             delivery_long: d.delivery_long.then_some(true),
             delivery_files: Vec::new(),
             output: d.output.as_ref().map(OutputVersion::from),
+            given: d.given.iter().map(GivenOutput::from).collect(),
             evidence: d.evidence.iter().map(Evidence::from).collect(),
             findings: d.findings.iter().map(Finding::from).collect(),
             notes: d.notes.iter().map(Note::from).collect(),

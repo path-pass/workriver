@@ -24,7 +24,7 @@ use super::wire::work::{Finding, Line, TaskDetail, Team};
 use super::wire::{id, word};
 use crate::access::Error;
 use crate::agents::CloseAccepted;
-use crate::ids::{AgentId, EvidenceId, FindingId, IntentId, LineId, MergeRequestId, NoteId, RepositoryId, TaskId};
+use crate::ids::{AgentId, EvidenceId, FindingId, IntentId, LineId, MessageId, MergeRequestId, NoteId, RepositoryId, TaskId};
 use crate::merges::{self, Way};
 use crate::views;
 use crate::work::{GateOption, self, Delivery, DeliveryFiles, FindingState, Kind, Level, LineEdit, NewFinding, NewLine, NewTask, NewWorker, NoteOn, Outcome, TaskEdit};
@@ -79,6 +79,10 @@ fn task_id(s: &str) -> Result<TaskId, Refusal> {
 
 fn agent_id(s: &str) -> Result<AgentId, Refusal> {
     id(s, AgentId::parse, "agent id")
+}
+
+fn output_ids(all: &[String]) -> Result<Vec<MessageId>, Refusal> {
+    all.iter().map(|o| id(o, MessageId::parse, "output id")).collect()
 }
 
 fn finding_id(s: &str) -> Result<FindingId, Refusal> {
@@ -366,6 +370,10 @@ pub(super) struct TaskIn {
     after: Vec<String>,
     #[serde(default)]
     reviews: Option<String>,
+    /// The outputs it works from.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    inputs: Vec<String>,
     /// A design: the design it is a new version of.
     #[serde(default)]
     revises: Option<String>,
@@ -396,6 +404,7 @@ async fn add_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<St
         blind: x.blind,
         after: x.after.iter().map(|t| task_id(t)).collect::<Result<_, _>>()?,
         reviews: x.reviews.as_deref().map(task_id).transpose()?,
+        inputs: output_ids(&x.inputs)?,
         revises: x.revises.as_deref().map(task_id).transpose()?,
         causes: x.causes.iter().chain(&x.cause).map(|f| finding_id(f)).collect::<Result<_, _>>()?,
         options: x.options,
@@ -415,13 +424,15 @@ pub(super) struct TaskEditIn {
     text: Option<String>,
     /// The whole list a gate offers; empty: none any more.
     options: Option<Vec<GateOption>>,
+    /// All the outputs it works from; empty: none any more.
+    inputs: Option<Vec<String>>,
 }
 
 /// T5 `task edit`.
 async fn edit_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<TaskNow>> {
     let id = task_id(&id)?;
     let x: TaskEditIn = body(&b)?;
-    let edit = TaskEdit { title: x.title, text: x.text, options: x.options };
+    let edit = TaskEdit { title: x.title, text: x.text, options: x.options, inputs: x.inputs.as_deref().map(output_ids).transpose()? };
     blocking(move || {
         e.parts.work.edit_task(&called.caller, &id, &edit)?;
         task_now(&e, &called, &id, TaskMore::default())

@@ -134,7 +134,7 @@ impl Gen {
                 let tasks = mx.b.read(|v| m("tasks", work::tasks(mx.b, v, &tl, &l.intent.id)))?;
                 let findings = mx.b.read(|v| m("findings", work::findings_in(mx.b, v, std::slice::from_ref(&l.intent.id), &[FindingState::Accepted, FindingState::Rejected])))?;
                 let (Some(t), Some(f)) = (tasks.iter().find(|t| t.task.state == TaskState::Doing), findings.first()) else { continue };
-                let new = |title: &str, text: &str| NewTask { kind: Kind::Implement, subkind: None, title: title.into(), text: text.into(), line: None, blind: false, after: Vec::new(), reviews: None, revises: None, causes: Vec::new(), options: Vec::new() };
+                let new = |title: &str, text: &str| NewTask { kind: Kind::Implement, subkind: None, title: title.into(), text: text.into(), line: None, blind: false, after: Vec::new(), reviews: None, inputs: Vec::new(), revises: None, causes: Vec::new(), options: Vec::new() };
                 let one = m("task add", mx.work().add_task(&tl, &l.intent.id, &new("Cache the parsed settings", "Read the settings once and keep them.")))?;
                 let two = m("task add", mx.work().add_task(&tl, &l.intent.id, &new("Export the list as CSV", "A button that saves the list as CSV.")))?;
                 tick();
@@ -164,7 +164,7 @@ impl Gen {
                 }
                 let ask = |title: &str, text: &str, options: [(&str, &str); 3]| -> anyhow::Result<TaskId> {
                     let options = options.map(|(id, label)| work::GateOption { id: id.into(), label: label.into(), needs_note: id == "hold" }).into();
-                    let new = NewTask { kind: Kind::Gate, subkind: Some("decide".into()), title: title.into(), text: text.into(), line: None, blind: false, after: Vec::new(), reviews: None, revises: None, causes: Vec::new(), options };
+                    let new = NewTask { kind: Kind::Gate, subkind: Some("decide".into()), title: title.into(), text: text.into(), line: None, blind: false, after: Vec::new(), reviews: None, inputs: Vec::new(), revises: None, causes: Vec::new(), options };
                     let gate = m("gate add", mx.work().add_task(&tl, &l.intent.id, &new))?;
                     super::ran("gate waits", mx.work().make_gates_wait(&mx.me))?;
                     Ok(gate)

@@ -16,7 +16,7 @@ import { Files } from '../../attachments/Files'
 import { Chip, NotHere, Refs } from '../../chat/refs'
 import { FindingNotes, Findings } from './Findings'
 import { GateOutput } from './GateForm'
-import { OutputLink } from './Output'
+import { Given, OutputLink } from './Output'
 import { Prose } from './Prose'
 import { Add, DropTask } from './Add'
 import { DecisionsContext } from './decisions'
@@ -216,11 +216,12 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
       ))}
     </div>
   )
+  const given = <Given list={n.input.given.filter(g => g.used === 'input')} title={t('task.given')} none={n.input.given.length === 0 ? t('task.givenNone') : undefined} />
   let head: ReactNode, input: ReactNode, output: ReactNode
   if (n.kind === 'review') {
     const of = n.input.of
     head = <><Icon name={glyph(n)} /><Title kind={finderLabel(t, n)} agent={n.agent} state={t(`state.${n.state}`)} /></>
-    input = <>{of && <div className="mb-1"><Slot text={t('io.changesOf', { label: SLOT })}>{chip(of)}</Slot>{n.input.sha && <span className="font-mono text-xs text-ink-2"> · {visible(n.input.sha.slice(0, 8))}</span>}</div>}<Prose text={n.input.text || n.title} /><Added n={n} came={came} always={several} again={again} />{caused}</>
+    input = <>{of && <div className="mb-1"><Slot text={t('io.changesOf', { label: SLOT })}>{chip(of)}</Slot>{n.input.sha && <span className="font-mono text-xs text-ink-2"> · {visible(n.input.sha.slice(0, 8))}</span>}</div>}<Given list={n.input.given.filter(g => g.used === 'review')} title={t('io.reads')} /><Prose text={n.input.text || n.title} /><Added n={n} came={came} always={several} again={again} />{given}{caused}</>
     const note = n.output.note && <div className="mt-2"><Delivered out={n.output} /></div>
     // Tests report first; what they found is after it.
     const tests = n.its.kind === 'tests'
@@ -257,6 +258,7 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
     input = <>
       <Prose text={n.input.text || n.title} />
       <Added n={n} came={came} always={several} again={again} />
+      {given}
       {caused}
     </>
     output = <>

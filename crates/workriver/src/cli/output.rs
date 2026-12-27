@@ -12,16 +12,16 @@ pub enum Command {
 }
 
 #[derive(Deserialize)]
-struct Output { id: String, doc: i64, version: i64, title: String, task: String, gate: bool }
+pub(super) struct Output { id: String, doc: i64, pub(super) version: i64, title: String, task: String, gate: bool }
 
 #[derive(Deserialize)]
 struct Answer { result: String, picked: Option<String>, option: Option<String> }
 
 #[derive(Deserialize)]
-struct Whole { output: Output, answer: Option<Answer>, text: Option<String>, files: Vec<File> }
+struct Whole { output: Option<Output>, answer: Option<Answer>, text: Option<String>, files: Vec<File>, withheld: Option<usize> }
 
 impl Output {
-    fn line(self, quote: fn(String) -> String) -> String {
+    pub(super) fn line(self, quote: fn(String) -> String) -> String {
         let title = quote(self.title);
         let of = if self.gate { format!("the user's answer to gate {} {title}",self.task) } else { format!("{title} from task {}",self.task) };
         format!("d{} v{} {of}: output {}",self.doc,self.version,self.id)
@@ -38,8 +38,9 @@ impl Command {
             }
             Self::Show { output } => {
                 let o: Whole = get(&format!("/api/outputs/{output}"))?;
-                let mut out = o.output.line(quoted);
+                let mut out = o.output.map_or(format!("output {output}"),|o| o.line(quoted));
                 files(&mut out,&o.files);
+                if let Some(n) = o.withheld { out += &format!("\nFiles: {n}, not given to you"); }
                 if let Some(a) = o.answer {
                     out += &format!("\nThe user answered: {}",a.result);
                     if a.picked.as_deref() == Some(OTHER) { out += "\nOption: Other, none of those offered"; }

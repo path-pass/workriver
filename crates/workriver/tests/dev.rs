@@ -854,7 +854,7 @@ const NOT_RECORDS: &[&str] = &["agent_position", "meta", "token"];
 /// its rows here (a whole table, or a filter on a table that existed) and its new columns;
 /// the pinned digests never change.
 // The inputs' tables (A2), attachments (A5b) and page accounts and sessions.
-const LATER_TABLES: &[&str] = &["todo", "approval", "approval_answer", "gate_answer", "sweep", "attachment", "account", "session", "manager_move", "task_cause", "task_output"];
+const LATER_TABLES: &[&str] = &["todo", "approval", "approval_answer", "gate_answer", "sweep", "attachment", "account", "session", "manager_move", "task_cause", "task_output", "task_input"];
 const LATER_COLUMNS: &[(&str, &str)] = &[
     ("intent", "size"),
     // The command table bound at the first machine opening (machines.md 3.3).
@@ -1175,7 +1175,9 @@ const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     // that sentence again gives the previous digest (9f85be01…).
     // They now also say how a check that passed or failed is recorded; with the sentence as it
     // was the digest is the one before (e20e8877…).
-    ("store/message", "400 8a4659032582ac9af829a516ef555efa122fe395dba912be5358ffcfb449276d"),
+    // They now say to start the task first, then to read it and the input it names; with the
+    // words as they were the digest is the one before (8a465903…).
+    ("store/message", "400 777df0dc4e5da049fb6ea381c0da07bab524c34d2643fb2103e75324907a5e20"),
     ("store/note", "0 0bb5e864c14bf4ffc6f9ffb1bb1a3c672732fb22ac12c0954709b72b698befd6"),
     ("store/project", "2 e295245d16c85166723c800cb3ec844adf29fda1ea7a09eef28fcf666e648ef0"),
     ("store/reminder", "0 dc290a8e49d711500b631084284873d9854e05e3083d0ae09cb34eec1c0ca6ff"),

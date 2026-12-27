@@ -646,6 +646,32 @@ describe('its output', () => {
     }
   })
 
+  it('the versions a task was given are links, what a review is of apart, with a newer one beside; with none it says so', async () => {
+    const [one, two] = [version(1, 2), version(2, 3)]
+    const newer = { ...version(1, 4), id: 'o9', version: 3 }
+    const given = [{ id: one.id, used: 'review', output: one }, { id: two.id, used: 'input', output: two, newer }]
+    const said = () => [...input().querySelectorAll('[data-given]')].map(e => e.textContent)
+    await draw(whole())
+    for (const kind of ['implement', 'review', 'design', 'tests'] as const) {
+      await again(whole({ kind, given } as unknown as Partial<TaskDetail>))
+      expect(said()).toEqual([...(kind === 'review' || kind === 'tests' ? ['What it reviewsd1 v1 task 2'] : []), 'Outputs it was givend2 v1 task 3 · v3 exists'])
+      await again(whole({ kind }))
+      expect(said()).toEqual(['Given no output: the text alone.'])
+    }
+    await again(whole({ kind: 'review', given: given.slice(0, 1) } as unknown as Partial<TaskDetail>))
+    expect(said()).toEqual(['What it reviewsd1 v1 task 2'])
+    await again(whole({ kind: 'implement', given } as unknown as Partial<TaskDetail>))
+    const [its, latest] = [...input().querySelectorAll('[data-given] [data-output]')]
+    got.asked = []
+    for (const [e, title] of [[its!, 'd2 v1 task 3'], [latest!, 'd1 v3 task 4']] as const) {
+      await press(e)
+      expect(shown()!.querySelector('[data-slot="dialog-title"]')!.textContent).toBe(title)
+      await press(shown()!.querySelector('[data-slot="dialog-close"]') ?? shown()!.querySelector('button')!)
+      await settle()
+    }
+    expect(got.asked).toEqual([two.id, 'o9'])
+  })
+
   it('one that cannot be read says so in the window it opened, and is read again there', async () => {
     got.output = new Refused(500, { code: 'x', message: 'broken' } as never)
     await draw(whole({ kind: 'gate', state: 'waiting', agent: null, asks: [{ task: ID(2), title: 'task 2', output: version(1, 2) }] } as unknown as Partial<TaskDetail>))

@@ -38,8 +38,8 @@ pub(crate) mod store;
 pub use designs::{Earlier, History};
 pub use posts::{ChatPosts, RecordKind};
 pub use options::{GateOption, OTHER};
-pub use outputs::{numbered, output, outputs};
-pub use store::{Copied, Counted, Decider, Dropped, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Output, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};
+pub use outputs::{Given, numbered, output, outputs};
+pub use store::{Copied, Counted, Decider, Dropped, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Output, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Use, Verdict, WaitingGate};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::SystemTime;
@@ -424,8 +424,10 @@ pub struct NewTask {
     pub blind: bool,
     /// The tasks it comes after.
     pub after: Vec<TaskId>,
-    /// A review: the task it reviews.
+    /// A review: the task whose code it reviews, or, by its id, the output it reads.
     pub reviews: Option<TaskId>,
+    /// The outputs it works from; of a gate, what it asks the user about.
+    pub inputs: Vec<MessageId>,
     /// A design: the design it is a new version of. One that answers a finding of a design's
     /// review revises that design without it.
     pub revises: Option<TaskId>,
@@ -442,6 +444,8 @@ pub struct TaskEdit {
     pub text: Option<String>,
     /// The whole list a gate offers; empty: none any more.
     pub options: Option<Vec<GateOption>>,
+    /// All the outputs it works from; empty: none any more.
+    pub inputs: Option<Vec<MessageId>>,
 }
 
 /// A finding as a review delivers it.
@@ -976,9 +980,19 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if new.reviews.is_some() && new.kind != Kind::Review {
                 return Err(Error::Invalid(format!("{row}: only a review reviews a task").into()));
             }
+            let (mut reviews, mut reads) = (None, None);
             if let Some(t) = &new.reviews {
-                of_intent("the reviewed task", &found("task", t, self.b.task(O, view, t)?)?.intent)?;
+                if let Some(task) = self.b.task(O, view, t)? {
+                    of_intent("the reviewed task", &task.intent)?;
+                    reviews = Some(t.clone());
+                } else {
+                    let output = MessageId::parse(t.as_str()).ok().map(|o| self.b.output(O, view, &o)).transpose()?.flatten();
+                    let output = found("task or output", t, output)?;
+                    of_intent("the reviewed output", &output.intent)?;
+                    reads = Some(output.id);
+                }
             }
+            self.may_give(view, row, intent, &new.inputs)?;
             if let Some(t) = &new.revises {
                 let revised = found("task", t, self.b.task(O, view, t)?)?;
                 of_intent("the revised design", &revised.intent)?;
@@ -1029,7 +1043,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 agent: None,
                 blind: new.blind,
                 thread_root,
-                reviews: new.reviews.clone(),
+                reviews,
                 reviewed_sha: None,
                 revises: new.revises.clone(),
                 asks: Vec::new(),
@@ -1052,6 +1066,11 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             for a in &after {
                 self.b.put_dep(O, unit, &id, a)?;
             }
+            // The subject first: named as an input as well, it stays the subject.
+            if let Some(output) = reads {
+                self.b.give(O, unit, &id, Use::Review, &[output])?;
+            }
+            self.b.give(O, unit, &id, Use::Input, &new.inputs)?;
             if !task.options.is_empty() {
                 self.may_offer(B::view(unit), row, &task)?;
             }
@@ -1116,7 +1135,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         Ok(task_target(intent, task))
     }
 
-    /// T5 `task edit`: its title, text or options, until it is started or, a gate, waits: from then it is
+    /// T5 `task edit`: its title, text, options or inputs, until it is started or, a gate, waits: from then it is
     /// added to (T10); the team working.
     pub fn edit_task(&self, c: &Caller<'_, B>, id: &TaskId, edit: &TaskEdit) -> Result<(), Error> {
         self.task_unit(c, id, Action::TaskWrite, Self::plain, |unit, _, row, intent, mut task| {
@@ -1137,6 +1156,10 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             self.b.update_task(O, unit, &task)?;
             if edit.options.is_some() {
                 self.may_offer(B::view(unit), row, &task)?;
+            }
+            if let Some(inputs) = &edit.inputs {
+                self.may_give(B::view(unit), row, &intent.id, inputs)?;
+                self.b.give(O, unit, id, Use::Input, inputs)?;
             }
             Ok(())
         })
@@ -1296,7 +1319,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// T9 `task deliver --note`: its agent; the team working; `doing`; a note, written in the
     /// task's thread to the teamlead, and a record card per finding there. A review and tests
     /// deliver their findings (possibly none) and the commit they looked at, which a review
-    /// must name. What the agent was started with and what its harness reported it ran are
+    /// must name unless its subject is an output. What the agent was started with and what its harness reported it ran are
     /// copied to the task. Returns the findings.
     pub fn deliver(&self, c: &Caller<'_, B>, id: &TaskId, d: &Delivery) -> Result<Vec<FindingId>, Error>
     where
@@ -1315,7 +1338,10 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         if !d.findings.is_empty() && !task.kind.finds() {
             return Err(Error::Invalid(format!("{row}: findings belong to a review or tests task; record a review task and deliver them there").into()));
         }
-        if task.kind == Kind::Review {
+        let reads = task.kind == Kind::Review && d.reviewed_sha.is_none() && self.b.given_to(O, view, std::slice::from_ref(&task.id))?.iter().any(|(.., used)| *used == Use::Review);
+        if reads {
+            // What it looked at is that version, which has no commit.
+        } else if task.kind == Kind::Review {
             require_commit("the reviewed commit", d.reviewed_sha.as_deref().unwrap_or(""))?;
         } else if let Some(sha) = &d.reviewed_sha {
             if task.kind != Kind::Tests {
@@ -2218,6 +2244,8 @@ pub struct TaskDetail {
     pub delivery_long: bool,
     /// What it handed in, or the user answered; not said to a blind worker.
     pub output: Option<Output>,
+    /// The versions the teamlead gave it, by document, then version.
+    pub given: Vec<Given>,
     pub evidence: Vec<Evidence>,
     pub findings: Vec<Finding>,
     pub notes: Vec<Note>,
@@ -2319,6 +2347,7 @@ fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn
     let messages: Vec<MessageId> = tasks.iter().filter_map(|t| t.delivery.clone()).collect();
     let texts = if messages.is_empty() || blind { Vec::new() } else { others.texts(view, &chat::scope(p)?, &messages)? };
     let mut outputs: HashMap<TaskId, Output> = if blind { HashMap::new() } else { b.outputs_of(O, view, &ids)?.into_iter().map(|o| (o.task.clone(), o)).collect() };
+    let mut given = outputs::given(b, view, &ids, blind)?;
     let mut deps = by_task(deps, |(task, _, _)| Some(task));
     let mut evidence = by_task(evidence, |e| Some(&e.task));
     let mut findings = by_task(findings, |f| Some(&f.task));
@@ -2348,7 +2377,8 @@ fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn
         if output.is_none() && !blind && (task.delivery.is_some() || task.answer.is_some()) {
             return Err(Fault::new(FaultKind::Broken, format!("task {} handed something in and has no output", task.id)).into());
         }
-        out.push(TaskDetail { task, after, delivery_note, delivery_long, output, evidence, findings, notes, additions, predecessor_dropped });
+        let given = given.remove(&task.id).unwrap_or_default();
+        out.push(TaskDetail { task, after, delivery_note, delivery_long, output, given, evidence, findings, notes, additions, predecessor_dropped });
     }
     Ok(out)
 }

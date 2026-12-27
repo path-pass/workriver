@@ -87,8 +87,8 @@ fn listed_and_shown() {
     }
 }
 
-/// Each reader reads within the conversations it reads; a blind worker reads neither, and is told
-/// the same of what is there, of its own delivery and of nothing.
+/// Each reader reads within the conversations it reads; a blind worker is refused every list, and
+/// what its task was not given is not there for it, its own delivery and nothing at all alike.
 #[test]
 fn read_by_role() {
     let (fx,s,user) = served_up();
@@ -107,16 +107,84 @@ fn read_by_role() {
     let id = deliver(&t,&fx.teamlead,json!({}));
     let (list,show) = (format!("/api/intents/{}/outputs",fx.team.intent),format!("/api/outputs/{id}"));
     for (who,token,status) in [("the user",&user,200),("its manager",&fx.manager,200),("its teamlead",&fx.teamlead,200),("a worker of it",&fx.worker,200),
-        ("another intent's worker",&fx.other_worker,403),("another intent's teamlead",&fx.other_teamlead,403),("a blind worker",&fx.blind,403)] {
+        ("another intent's worker",&fx.other_worker,403),("another intent's teamlead",&fx.other_teamlead,403),] {
         assert_eq!([get(s.port,&list,token).status,get(s.port,&show,token).status],[status;2],"{who}");
     }
     assert_eq!(ok(get(s.port,&show,&fx.worker))["text"],"secret words");
     // Nothing of what there is: the refusals of what is there and of what is not are one.
     let nowhere = IntentId::new();
-    let refused = |path: String| { let r = get(s.port,&path,&fx.blind); assert_eq!(r.status,403,"{path}"); r.body };
-    let lists = [list.clone(),format!("{list}?task={t}"),format!("{list}?task={nowhere}"),format!("/api/intents/{nowhere}/outputs")].map(refused);
-    let shows = [show.clone(),format!("/api/outputs/{own}"),format!("/api/outputs/{nowhere}")].map(refused);
+    let refused = |status: u16, path: String| { let r = get(s.port,&path,&fx.blind); assert_eq!(r.status,status,"{path}"); r.body };
+    let lists = [list.clone(),format!("{list}?task={t}"),format!("{list}?task={nowhere}"),format!("/api/intents/{nowhere}/outputs")].map(|p| refused(403,p));
+    let shows = [id.as_str(),own.as_str(),nowhere.as_str()].map(|o| refused(404,format!("/api/outputs/{o}")).replace(o,"ID"));
     assert!(lists.iter().all(|b| *b == lists[0]) && shows.iter().all(|b| *b == shows[0]),"{lists:?} {shows:?}");
     let its = ok(get(s.port,&format!("/api/tasks/{}",fx.blind_task),&fx.blind));
     assert!(its["task"].get("output").is_none(),"{its}");
+}
+
+/// What a task is given is named with it, read by its reader, and replaced by an edit; a blind
+/// worker has the ids alone and, once it started, the words of those.
+#[test]
+fn what_a_task_is_given() {
+    let (mut fx,s,user) = served_up();
+    super::roles::resume(&mut fx,&s,&user,true);
+    let port = machine_port(&fx,&s);
+    let i = fx.team.intent.as_str();
+    let lead = |args: &[&str], code| run(&mut agent(port,&fx.teamlead,args),code);
+    let add = |more: &[&str]| made(&lead(&[&["task","add",i,"--title","build it","--text","x"],more].concat(),0),"task ");
+    let dir = tempfile::tempdir().unwrap();
+    let shot = dir.path().join("v7-shot.png");
+    std::fs::write(&shot,"a shot").unwrap();
+    let hand = |title: &str, text: &str| {
+        let t = made(&lead(&["task","add",i,"--kind","design","--title",title,"--text","x"],0),"task ");
+        lead(&["task","start",&t],0);
+        lead(&["task","deliver",&t,"--text",text,"--attach",shot.to_str().unwrap()],0);
+        let id = ok(get(s.port,&format!("/api/tasks/{t}"),&user))["task"]["output"]["id"].as_str().unwrap().to_owned();
+        (t,id)
+    };
+    let ((t1,one),(t2,two)) = (hand("sign \"in\"","in the store"),hand("steps","two steps"));
+    let shown = |t: &str| lead(&["task","show",t],0);
+    let list = format!("\nEvery output of the intent: workriver output list {i}\n");
+    let line = |what: &str, n: i64, title: &str, t: &str, id: &str| format!("\n{what}: d{n} v1 {title} from task {t}: output {id}");
+    let (first,second) = (|what| line(what,1,"\"sign \\\"in\\\"\"",&t1,&one),|what| line(what,2,"\"steps\"",&t2,&two));
+
+    let plain = add(&["--kind","implement"]);
+    assert!(shown(&plain).contains("\nInput: the text alone\n") && shown(&plain).ends_with(&list),"{}",shown(&plain));
+    let t = add(&["--kind","implement","--input",&two,"--input",&one]);
+    assert!(shown(&t).contains(&format!("{}{}\n",first("Input"),second("Input"))) && !shown(&t).contains("text alone"),"{}",shown(&t));
+    lead(&["task","edit",&t,"--title","again"],0);
+    assert!(shown(&t).contains(&second("Input")));
+    lead(&["task","edit",&t,"--input",&two],0);
+    assert!(shown(&t).contains(&second("Input")) && !shown(&t).contains(&first("Input")));
+    assert!(lead(&["task","edit",&t,"--no-input","--input",&two],2).contains("--no-input"));
+    lead(&["task","edit",&t,"--no-input"],0);
+    assert!(shown(&t).contains("\nInput: the text alone\n"));
+    assert!(lead(&["task","edit",&t,"--input",&t1],1).contains(&format!("output {t1}")));
+    assert!(lead(&["task","add",i,"--title","x","--text","y","--kind","design","--reviews",&one],1).contains("only a review reviews"));
+
+    let review = add(&["--kind","review","--reviews",&one,"--input",&two]);
+    assert!(shown(&review).contains(&format!("{}{}\n",first("Reviews"),second("Input"))),"{}",shown(&review));
+    lead(&["task","edit",&review,"--no-input"],0);
+    assert!(shown(&review).contains(&first("Reviews")) && !shown(&review).contains("\nInput: "),"{}",shown(&review));
+    lead(&["task","start",&review],0);
+    lead(&["task","deliver",&review,"--text","it holds"],0);
+
+    // The blind reviewer's task, which reviews code, given one of them and then the other.
+    let b = fx.blind_task.as_str();
+    let blind = |args: &[&str], code| run(&mut agent(port,&fx.blind,args),code);
+    lead(&["task","edit",b,"--input",&one],0);
+    lead(&["task","edit",b,"--input",&two],0);
+    let db = workriver::store::rusqlite::Connection::open(fx.data.join("workriver.sqlite")).unwrap();
+    db.execute("UPDATE task_output SET doc=2, version=2 WHERE message_id=?1",[&one]).unwrap();
+    assert!(shown(b).contains(&format!("{} (v2 exists)\n",second("Input"))),"{}",shown(b));
+    let page = ok(get(s.port,&format!("/api/tasks/{b}"),&user));
+    assert_eq!((&page["task"]["given"][0]["output"]["id"],&page["task"]["given"][0]["newer"]["id"]),(&json!(two),&json!(one)));
+    assert_eq!(ok(get(s.port,&format!("/api/tasks/{b}"),&fx.blind))["task"]["given"],json!([{"id":two,"used":"input"}]));
+    blind(&["output","show",&two],1);
+    blind(&["task","start",b],0);
+    let seen = blind(&["task","show",b],0);
+    assert!(seen.contains(&format!("\nInput: output {two}\n")) && ["d2","v2","steps","output list",&one,&t2].iter().all(|w| !seen.contains(w)),"{seen}");
+    assert_eq!(blind(&["output","show",&two],0),format!("output {two}\nFiles: 1, not given to you\n  | two steps\n"));
+    for other in [&one,&t2] { assert!(blind(&["output","show",other],1).contains(&format!("output {other}"))); }
+    let whole = ok(get(s.port,&format!("/api/outputs/{two}"),&fx.blind));
+    assert_eq!(whole,json!({"text":"two steps","files":[],"withheld":1}));
 }

@@ -817,7 +817,7 @@ impl Gen {
             let w = &workers[k % workers.len()];
             let reviewer = &workers[(k + 1) % workers.len()];
             let mx = &self.machines[x];
-            let new = NewTask { kind: Kind::Implement, subkind: None, title: words::title(&mut self.r), text: words::sentence(&mut self.r, 30), line: line.clone(), blind: false, after: Vec::new(), reviews: None, revises: None, causes: causes.as_mut().map(std::mem::take).unwrap_or_default(), options: Vec::new() };
+            let new = NewTask { kind: Kind::Implement, subkind: None, title: words::title(&mut self.r), text: words::sentence(&mut self.r, 30), line: line.clone(), blind: false, after: Vec::new(), reviews: None, inputs: Vec::new(), revises: None, causes: causes.as_mut().map(std::mem::take).unwrap_or_default(), options: Vec::new() };
             let task = m("task add", mx.work().add_task(&tl.c, intent, &new))?;
             m("assign", mx.work().assign(&tl.c, &task, &w.a.id))?;
             if k >= open_from {
@@ -825,7 +825,7 @@ impl Gen {
                 if k < open_from + 2 {
                     m("task start", mx.work().start_task(&w.c, &task))?;
                 }
-                let next = NewTask { kind: Kind::Implement, subkind: None, title: words::title(&mut self.r), text: words::sentence(&mut self.r, 12), line, blind: false, after: vec![task], reviews: None, revises: None, causes: Vec::new(), options: Vec::new() };
+                let next = NewTask { kind: Kind::Implement, subkind: None, title: words::title(&mut self.r), text: words::sentence(&mut self.r, 12), line, blind: false, after: vec![task], reviews: None, inputs: Vec::new(), revises: None, causes: Vec::new(), options: Vec::new() };
                 m("follow-up add", self.machines[x].work().add_task(&tl.c, intent, &next))?;
                 continue;
             }
@@ -838,7 +838,7 @@ impl Gen {
             // Its review.
             let kinds = Kind::Review.subkinds();
             let blind = k % 10 == 0 && plan.end != End::Live;
-            let new = NewTask { kind: Kind::Review, subkind: Some(kinds[k % kinds.len()].into()), title: format!("Review: {}", words::title(&mut self.r)), text: words::sentence(&mut self.r, 12), line, blind, after: vec![task.clone()], reviews: Some(task.clone()), revises: None, causes: Vec::new(), options: Vec::new() };
+            let new = NewTask { kind: Kind::Review, subkind: Some(kinds[k % kinds.len()].into()), title: format!("Review: {}", words::title(&mut self.r)), text: words::sentence(&mut self.r, 12), line, blind, after: vec![task.clone()], reviews: Some(task.clone()), inputs: Vec::new(), revises: None, causes: Vec::new(), options: Vec::new() };
             let review = m("review add", mx.work().add_task(&tl.c, intent, &new))?;
             let made_for;
             let reviewer = if blind {
@@ -873,7 +873,7 @@ impl Gen {
         }
         // An odd task: a design, tests or research, in turn.
         if plan.tasks % 2 == 1 || plan.tasks == 1 {
-            let new = NewTask { kind: [Kind::Design, Kind::Tests, Kind::Research][self.odd % 3], subkind: None, title: words::title(&mut self.r), text: words::sentence(&mut self.r, 20), line: None, blind: false, after: Vec::new(), reviews: None, revises: None, causes: Vec::new(), options: Vec::new() };
+            let new = NewTask { kind: [Kind::Design, Kind::Tests, Kind::Research][self.odd % 3], subkind: None, title: words::title(&mut self.r), text: words::sentence(&mut self.r, 20), line: None, blind: false, after: Vec::new(), reviews: None, inputs: Vec::new(), revises: None, causes: Vec::new(), options: Vec::new() };
             self.odd += 1;
             let mx = &self.machines[x];
             let research = m("research add", mx.work().add_task(&tl.c, intent, &new))?;
@@ -886,7 +886,7 @@ impl Gen {
         }
         if plan.gate {
             let mx = &self.machines[x];
-            let new = NewTask { kind: Kind::Gate, subkind: Some("test".into()), title: "Try the build on a real device".into(), text: "Run `/usr/local/bin/app --check` and say what it prints.".into(), line: None, blind: false, after: Vec::new(), reviews: None, revises: None, causes: Vec::new(), options: Vec::new() };
+            let new = NewTask { kind: Kind::Gate, subkind: Some("test".into()), title: "Try the build on a real device".into(), text: "Run `/usr/local/bin/app --check` and say what it prints.".into(), line: None, blind: false, after: Vec::new(), reviews: None, inputs: Vec::new(), revises: None, causes: Vec::new(), options: Vec::new() };
             let gate = m("gate add", mx.work().add_task(&tl.c, intent, &new))?;
             ran("gate waits", mx.work().make_gates_wait(&mx.me))?;
             let _ = gate;

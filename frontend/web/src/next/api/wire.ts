@@ -524,6 +524,12 @@ export type GateProgress = "confirmed" | "not_accepted";
 
 export type GateResult = "done" | "problem" | "answered";
 
+/**
+ * A version the teamlead gave a task: what for, which it is, and the newest version of its
+ * document when that is another. A blind worker is given the id and what for alone.
+ */
+export type GivenOutput = { id: string, used: Use, output?: OutputVersion, newer?: OutputVersion, };
+
 export type HandoffIn = { handoff: string, };
 
 /**
@@ -901,7 +907,15 @@ export type OutputItem = { file: string, seq: number, generation: number, turn: 
 /**
  * One output whole. `text`: a delivery's, or what the user wrote with an answer, if anything.
  */
-export type OutputOne = { output: OutputVersion, answer?: OutputAnswer, text?: string, files: Array<Attachment>, names?: Names, };
+export type OutputOne = { 
+/**
+ * Absent for a blind worker.
+ */
+output?: OutputVersion, answer?: OutputAnswer, text?: string, files: Array<Attachment>, 
+/**
+ * How many files a blind worker is not given.
+ */
+withheld?: number, names?: Names, };
 
 /**
  * A page of an agent's output (R13): its rows, where it was read up to forward, the
@@ -1332,7 +1346,11 @@ asks?: Array<Earlier>, delivery_long?: boolean,
  * Its delivery, or the user's answer to it, as a numbered output; absent before it and for a
  * blind worker.
  */
-output?: OutputVersion, id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, 
+output?: OutputVersion, 
+/**
+ * The versions the teamlead gave it, by document, then version; absent when there is none.
+ */
+given?: Array<GivenOutput>, id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, 
 /**
  * A review's or a gate's own kind.
  */
@@ -1360,7 +1378,11 @@ export type TaskEditIn = { title?: string | null, text?: string | null,
 /**
  * The whole list a gate offers; empty: none any more.
  */
-options?: Array<GateOption> | null, };
+options?: Array<GateOption> | null, 
+/**
+ * All the outputs it works from; empty: none any more.
+ */
+inputs?: Array<string> | null, };
 
 /**
  * On the wire, its text (wire.md 2 item 3).
@@ -1372,6 +1394,10 @@ export type TaskIn = { kind: string,
  * A gate's or a review's own kind.
  */
 subkind?: string | null, title: string, text: string, line?: string | null, blind?: boolean, after?: Array<string>, reviews?: string | null, 
+/**
+ * The outputs it works from.
+ */
+inputs?: Array<string>, 
 /**
  * A design: the design it is a new version of.
  */
@@ -1507,6 +1533,11 @@ export type TogetherOut = { items: Array<string>, sent: boolean, };
  * A new session's token.
  */
 export type Token = { token: string, };
+
+/**
+ * What a task is given a version for: to work from, or as what it reviews.
+ */
+export type Use = "input" | "review";
 
 export type VersionError = "not_found" | "not_executable" | "failed" | "timeout" | "too_long" | "no_version";
 

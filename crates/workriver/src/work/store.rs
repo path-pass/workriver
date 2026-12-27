@@ -448,12 +448,22 @@ pub enum Outcome {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Output {
     pub id: MessageId,
+    pub intent: IntentId,
     pub doc: i64,
     pub version: i64,
     pub title: String,
     pub task: TaskId,
     pub task_no: i64,
     pub gate: bool,
+}
+
+/// What a task is given a version for: to work from, or as what it reviews.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
+pub enum Use {
+    Input,
+    Review,
 }
 
 /// A check run on a task's work: the command, what came of it and its result in words.
@@ -642,6 +652,12 @@ pub trait Port: Backend {
     /// An intent's, by document, then version.
     fn outputs(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<Output>, Fault>;
     fn outputs_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<Output>, Fault>;
+    /// Every version of the documents the outputs `ids` are of, by document, then version.
+    fn versions_of(&self, own: Own, view: &Self::View<'_>, ids: &[MessageId]) -> Result<Vec<Output>, Fault>;
+    /// What `task` is given for `used`: these versions, and no other any more.
+    fn give(&self, own: Own, unit: &mut Self::Unit<'_>, task: &TaskId, used: Use, outputs: &[MessageId]) -> Result<(), Fault>;
+    /// The versions each of `tasks` is given: (task, output, what for).
+    fn given_to(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<(TaskId, MessageId, Use)>, Fault>;
 
     fn insert_evidence(&self, own: Own, unit: &mut Self::Unit<'_>, evidence: &Evidence) -> Result<(), Fault>;
     fn evidence(&self, own: Own, view: &Self::View<'_>, id: &EvidenceId) -> Result<Option<Evidence>, Fault>;

@@ -10,7 +10,7 @@ use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
 use crate::store::{NOW, Sqlite, Table, Unit, View, broken, fault, id, json, one};
 use workriver_unit::{Fault, FaultKind};
 
-use crate::work::store::{Copied, Decider, Dropped, Evidence, Finding, FindingState, GateResult, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Outcome, Output, Own, Port, By, Task, TaskState, Team, TeamState, Times, WaitingGate};
+use crate::work::store::{Copied, Decider, Dropped, Evidence, Finding, FindingState, GateResult, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Outcome, Output, Own, Port, By, Task, TaskState, Team, TeamState, Times, Use, WaitingGate};
 use crate::ids::{AgentId, EvidenceId, FindingId, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
 use crate::projects::{Model, Size};
 
@@ -94,6 +94,8 @@ const TASK_DEP: Table = Table { name: "task_dep", columns: &["task_id", "after_i
 /// What a task answers, in the order it was given.
 const TASK_CAUSE: Table = Table { name: "task_cause", columns: &["task_id", "no", "finding_id"], key: &["task_id", "no"] };
 const OUTPUT: Table = Table { name: "task_output", columns: &["message_id", "created_at", "intent_id", "doc", "version", "title", "task_id"], key: &["message_id"] };
+/// The versions the teamlead gave a task. One taken away ends, and its row is there again when it is given again.
+const INPUT: Table = Table { name: "task_input", columns: &["task_id", "output_id", "created_at", "use", "ended_at"], key: &["task_id", "output_id"] };
 const EVIDENCE: Table = Table { name: "evidence", columns: &["id", "created_at", "task_id", "agent_id", "command", "result", "outcome"], key: &["id"] };
 const FINDING: Table = Table {
     name: "finding",
@@ -103,7 +105,7 @@ const FINDING: Table = Table {
 const NOTE: Table = Table { name: "note", columns: &["id", "created_at", "intent_id", "task_id", "finding_id", "agent_id", "text"], key: &["id"] };
 
 /// The tables `work` registers at schema version 1.
-pub const V1: &[Table] = &[INTENT, TEAM, LINE, TASK, TASK_DEP, TASK_CAUSE, OUTPUT, EVIDENCE, FINDING, NOTE];
+pub const V1: &[Table] = &[INTENT, TEAM, LINE, TASK, TASK_DEP, TASK_CAUSE, OUTPUT, INPUT, EVIDENCE, FINDING, NOTE];
 
 /// Schema version 1 of `work`'s tables.
 pub fn v1(conn: &Connection) -> SqlResult<()> {
@@ -157,6 +159,10 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             doc INTEGER NOT NULL, version INTEGER NOT NULL, title TEXT NOT NULL, task_id TEXT NOT NULL,
             UNIQUE (intent_id, doc, version));
          CREATE INDEX task_output_task ON task_output(task_id);
+         CREATE TABLE task_input(
+            task_id TEXT NOT NULL, output_id TEXT NOT NULL, created_at TEXT NOT NULL, use TEXT NOT NULL, ended_at TEXT,
+            PRIMARY KEY (task_id, output_id));
+         CREATE INDEX task_input_output ON task_input(output_id);
          CREATE TABLE evidence(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL,
             task_id TEXT NOT NULL, agent_id TEXT NOT NULL, command TEXT NOT NULL, result TEXT NOT NULL, outcome TEXT);
@@ -207,6 +213,7 @@ const TASK_STATES: &[(TaskState, &str)] = &[
 ];
 const RESULTS: &[(GateResult, &str)] = &[(GateResult::Done, "done"), (GateResult::Problem, "problem"), (GateResult::Answered, "answered")];
 const OUTCOMES: &[(Outcome, &str)] = &[(Outcome::Passed, "passed"), (Outcome::Failed, "failed")];
+const USES: &[(Use, &str)] = &[(Use::Input, "input"), (Use::Review, "review")];
 const LEVELS: &[(Level, &str)] = &[(Level::P1, "P1"), (Level::P2, "P2"), (Level::P3, "P3")];
 const DECIDERS: &[(Decider, &str)] = &[(Decider::Teamlead, "teamlead"), (Decider::User, "user")];
 const FINDING_STATES: &[(FindingState, &str)] = &[(FindingState::Open, "open"), (FindingState::Accepted, "accepted"), (FindingState::Rejected, "rejected"), (FindingState::Deferred, "deferred"), (FindingState::Revised, "revised"), (FindingState::Scheduled, "scheduled"), (FindingState::Done, "done"), (FindingState::Dropped, "dropped")];
@@ -554,24 +561,26 @@ fn finding(r: FindingRow) -> Result<Finding, Fault> {
     })
 }
 
-type OutputRow = (String, i64, i64, String, String, i64, String);
+type OutputRow = (String, String, i64, i64, String, String, i64, String);
 
 /// Outputs with their task's number and kind, where `$cond`.
 macro_rules! outputs_where {
     ($cond:literal) => {
-        concat!("SELECT o.message_id, o.doc, o.version, o.title, o.task_id, t.no, t.kind FROM task_output o JOIN task t ON t.id = o.task_id WHERE ", $cond)
+        concat!("SELECT o.message_id, o.intent_id, o.doc, o.version, o.title, o.task_id, t.no, t.kind FROM task_output o JOIN task t ON t.id = o.task_id WHERE ", $cond)
     };
 }
 const OUTPUTS: &str = outputs_where!("o.intent_id = ?1 ORDER BY o.doc, o.version");
 const OUTPUTS_OF: &str = outputs_where!("o.task_id IN (SELECT value FROM json_each(?1))");
+const VERSIONS_OF: &str = outputs_where!("(o.intent_id, o.doc) IN (SELECT k.intent_id, k.doc FROM task_output k WHERE k.message_id IN (SELECT value FROM json_each(?1))) ORDER BY o.doc, o.version");
+const GIVEN_TO: &str = "SELECT task_id, output_id, use FROM task_input WHERE task_id IN (SELECT value FROM json_each(?1)) AND ended_at IS NULL";
 
 fn output_row(r: &Row<'_>) -> SqlResult<OutputRow> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
 }
 
-fn output((message, doc, version, title, task, task_no, kind): OutputRow) -> Result<Output, Fault> {
+fn output((message, intent, doc, version, title, task, task_no, kind): OutputRow) -> Result<Output, Fault> {
     const T: &str = "task_output";
-    Ok(Output { id: id(T, &message, MessageId::parse)?, doc, version, title, task: id(T, &task, TaskId::parse)?, task_no, gate: from_text("task", "a kind", KINDS, &kind)? == Kind::Gate })
+    Ok(Output { id: id(T, &message, MessageId::parse)?, intent: id(T, &intent, IntentId::parse)?, doc, version, title, task: id(T, &task, TaskId::parse)?, task_no, gate: from_text("task", "a kind", KINDS, &kind)? == Kind::Gate })
 }
 
 type EvidenceRow = (String, String, String, String, String, Option<String>);
@@ -1173,6 +1182,25 @@ impl Port for Sqlite {
         all(view, OUTPUTS_OF, [json(tasks)], output_row, output)
     }
 
+    fn versions_of(&self, _: Own, view: &View<'_>, ids: &[MessageId]) -> Result<Vec<Output>, Fault> {
+        all(view, VERSIONS_OF, [json(ids)], output_row, output)
+    }
+
+    fn give(&self, _: Own, unit: &mut Unit<'_>, task: &TaskId, used: Use, outputs: &[MessageId]) -> Result<(), Fault> {
+        let ended = format!("UPDATE task_input SET ended_at = {NOW} WHERE task_id = ?1 AND use = ?2 AND ended_at IS NULL AND output_id NOT IN (SELECT value FROM json_each(?3))");
+        unit.conn().execute(&ended, params![task.as_str(), text(USES, used), json(outputs)]).map_err(fault)?;
+        let given = format!("INSERT INTO task_input(task_id, output_id, created_at, use) SELECT ?1, value, {NOW}, ?2 FROM json_each(?3) WHERE true
+                             ON CONFLICT(task_id, output_id) DO UPDATE SET ended_at = NULL");
+        unit.conn().execute(&given, params![task.as_str(), text(USES, used), json(outputs)]).map_err(fault)?;
+        Ok(())
+    }
+
+    fn given_to(&self, _: Own, view: &View<'_>, tasks: &[TaskId]) -> Result<Vec<(TaskId, MessageId, Use)>, Fault> {
+        const T: &str = "task_input";
+        let row = |r: &Row<'_>| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?));
+        all(view, GIVEN_TO, [json(tasks)], row, |(task, output, used)| Ok((id(T, &task, TaskId::parse)?, id(T, &output, MessageId::parse)?, from_text(T, "a use", USES, &used)?)))
+    }
+
     fn insert_evidence(&self, _: Own, unit: &mut Unit<'_>, e: &Evidence) -> Result<(), Fault> {
         unit.conn()
             .execute(
@@ -1369,6 +1397,8 @@ mod tests {
             ("unchecked_in", UNCHECKED_IN, vec![&"i"], false),
             ("outputs", OUTPUTS, vec![&"i"], true),
             ("outputs_of", OUTPUTS_OF, vec![&one], false),
+            ("versions_of", VERSIONS_OF, vec![&one], false),
+            ("given_to", GIVEN_TO, vec![&one], false),
             ("causes_in", CAUSES_IN, vec![&"i"], false),
             ("caused_by", CAUSED_BY, vec![&one], false),
             ("findings_of", FINDINGS_OF, vec![&one], false),

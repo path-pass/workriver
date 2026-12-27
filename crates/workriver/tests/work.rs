@@ -8,7 +8,7 @@ mod node;
 use node::world::*;
 use node::*;
 use workriver::access::{Caller, Error, Role};
-use workriver::ids::{AgentId, FindingId, Fresh, InputId, IntentId, TaskId};
+use workriver::ids::{AgentId, FindingId, Fresh, InputId, IntentId, MessageId, TaskId};
 use workriver::projects::{self, Here, NewProject};
 use workriver::work::{self, *};
 use workriver_unit::Backend;
@@ -3086,4 +3086,235 @@ fn a_number_that_is_gone_is_a_fault_of_the_reads_that_need_it_alone() {
     }
     // One that handed in nothing has none, and that is no fault.
     assert!(task_of(&w, &d.t.tl, &next).unwrap().output.is_none());
+}
+
+// --- the versions a task is given ---
+
+impl Designing<'_> {
+    /// The number of what `task` handed in, which its message has.
+    fn output(&self, task: &TaskId) -> MessageId {
+        task_of(self.w, &self.w.user, task).unwrap().output.unwrap().id
+    }
+    /// A delivered task's output.
+    fn handed(&self, kind: Kind) -> MessageId {
+        let t = self.plain(kind, &[]);
+        self.done(&t);
+        self.output(&t)
+    }
+    fn given(&self, c: &Calling, task: &TaskId) -> Vec<(MessageId, Use)> {
+        task_of(self.w, c, task).unwrap().given.into_iter().map(|g| (g.id, g.used)).collect()
+    }
+}
+
+fn inputs(ids: &[&MessageId]) -> Vec<MessageId> {
+    ids.iter().map(|i| (*i).clone()).collect()
+}
+
+/// Only what was handed in within the task's own intent is given to it, whatever kind of task
+/// handed it in and whatever kind it is given to; a refusal writes nothing.
+#[test]
+fn a_task_is_given_what_its_own_intent_handed_in_and_nothing_else() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let other = Designing { w: &w, t: w.team("two") };
+    let open = d.plain(Kind::Design, &[]);
+    let gate = d.plain(Kind::Gate, &[]);
+    d.answer(&gate, Verdict::Done(None));
+    let named = MessageId::parse(open.as_str()).unwrap();
+    let root = task_of(&w, &d.t.tl, &open).unwrap().task.thread_root;
+    let (own, elsewhere) = (d.handed(Kind::Design), other.handed(Kind::Design));
+    let table: [(&str, MessageId, Option<&str>); 8] = [
+        ("a design", own.clone(), None),
+        ("code", d.handed(Kind::Implement), None),
+        ("a review", d.handed(Kind::Review), None),
+        ("the user's answer", d.output(&gate), None),
+        ("of another intent", elsewhere, Some("is of another intent")),
+        ("a task that is not delivered", named, Some("output")),
+        ("a message that is no output", root, Some("output")),
+        ("nothing", message_id(), Some("output")),
+    ];
+    for (what, id, refused) in table {
+        for kind in [Kind::Implement, Kind::Design, Kind::Research, Kind::Tests, Kind::Review, Kind::Gate] {
+            let count = || w.n.b.read(|v| work::tasks(w.n.b, v, &d.t.tl, &d.t.intent)).unwrap().len();
+            let before = count();
+            let made = w.work().add_task(&d.t.tl, &d.t.intent, &NewTask { inputs: inputs(&[&id]), ..new_task(kind, "next") });
+            let edited = d.add(kind, &[], NewTask { inputs: inputs(&[&own]), ..new_task(kind, "edited") });
+            let edit = w.work().edit_task(&d.t.tl, &edited, &TaskEdit { title: Some("renamed".into()), inputs: Some(inputs(&[&id])), ..TaskEdit::default() });
+            let title = task_of(&w, &d.t.tl, &edited).unwrap().task.title;
+            match refused {
+                None => {
+                    assert_eq!(d.given(&d.t.tl, &made.unwrap()), [(id.clone(), Use::Input)], "{what} for {kind:?}");
+                    edit.unwrap();
+                    assert_eq!(d.given(&d.t.tl, &edited), [(id.clone(), Use::Input)], "{what} for {kind:?}");
+                }
+                Some(says) => {
+                    for r in [made.map(|_| ()), edit] {
+                        assert!(matches!(&r, Err(Error::Invalid(why) | Error::Missing(why)) if why.to_string().contains(says)), "{what} for {kind:?}: {r:?}");
+                    }
+                    assert_eq!((count(), title.as_str()), (before + 1, "edited"), "{what} for {kind:?}");
+                    assert_eq!(d.given(&d.t.tl, &edited), [(own.clone(), Use::Input)]);
+                }
+            }
+        }
+    }
+}
+
+/// What a task is given is replaced as a whole until it is started, or a gate waits; never after.
+#[test]
+fn what_a_task_is_given_is_replaced_until_it_is_started() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let (a, b, c) = (d.handed(Kind::Design), d.handed(Kind::Research), d.handed(Kind::Design));
+    let edit = |t: &TaskId, ids: Option<&[&MessageId]>| w.work().edit_task(&d.t.tl, t, &TaskEdit { inputs: ids.map(inputs), ..TaskEdit::default() });
+    let has = |t: &TaskId| d.given(&d.t.tl, t).into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+    // Twice the same is once; the order is the documents'.
+    let t = d.add(Kind::Implement, &[], NewTask { inputs: inputs(&[&b, &a, &b]), ..new_task(Kind::Implement, "x") });
+    assert_eq!(has(&t), [a.clone(), b.clone()]);
+    for (ids, want) in [(&[&c, &b][..], &[&b, &c][..]), (&[&a], &[&a]), (&[], &[]), (&[&b, &a], &[&a, &b])] {
+        edit(&t, Some(ids)).unwrap();
+        assert_eq!(has(&t), inputs(want));
+        edit(&t, None).unwrap();
+        assert_eq!(has(&t), inputs(want), "an edit of nothing leaves them");
+    }
+    let reach = |state: TaskState| {
+        let gate = matches!(state, TaskState::Waiting | TaskState::Answered);
+        let kind = if gate { Kind::Gate } else { Kind::Implement };
+        let t = d.add(kind, &[], NewTask { inputs: inputs(&[&a]), ..new_task(kind, "x") });
+        match state {
+            TaskState::Doing => w.work().start_task(&d.t.tl, &t).unwrap(),
+            TaskState::Delivered => _ = d.done(&t),
+            TaskState::Dropped => w.work().drop_task(&d.t.tl, &t, "no").unwrap(),
+            TaskState::Waiting => w.pass(),
+            TaskState::Answered => _ = d.answer(&t, Verdict::Done(None)),
+            TaskState::Todo => {}
+        }
+        t
+    };
+    for state in [TaskState::Doing, TaskState::Delivered, TaskState::Dropped, TaskState::Waiting, TaskState::Answered] {
+        let t = reach(state);
+        assert_eq!(task_of(&w, &d.t.tl, &t).unwrap().task.state, state);
+        for ids in [&[&b][..], &[]] {
+            invalid(edit(&t, Some(ids)), "what it asks is not rewritten any more");
+        }
+        assert_eq!(has(&t), [a.clone()], "{state:?}");
+    }
+}
+
+/// A review's subject is a task, for its code, or an output. Only one whose subject is an output
+/// names no commit; an input beside it changes nothing.
+#[test]
+fn a_review_of_a_document_names_no_commit_and_any_other_does() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let (code, design) = (d.plain(Kind::Implement, &[]), d.plain(Kind::Design, &[]));
+    d.done(&code);
+    d.done(&design);
+    let (doc, more) = (d.output(&design), d.handed(Kind::Research));
+    let as_task = |id: &MessageId| TaskId::parse(id.as_str()).unwrap();
+    let table: [(&str, Option<TaskId>, Vec<MessageId>, bool); 7] = [
+        ("nothing named", None, vec![], true),
+        ("an input alone", None, inputs(&[&doc]), true),
+        ("a task", Some(code.clone()), vec![], true),
+        ("a task that handed in a document", Some(design.clone()), vec![], true),
+        ("a task and an input", Some(code.clone()), inputs(&[&doc]), true),
+        ("a document", Some(as_task(&doc)), vec![], false),
+        ("a document, and inputs, itself among them", Some(as_task(&doc)), inputs(&[&more, &doc]), false),
+    ];
+    for (what, reviews, given, commit) in table {
+        let named = given.iter().filter(|i| commit || **i != doc).map(|i| (i.clone(), Use::Input));
+        let mut want: Vec<_> = named.chain((!commit).then(|| (doc.clone(), Use::Review))).collect();
+        want.sort();
+        let t = d.add(Kind::Review, &[], NewTask { reviews: reviews.clone(), inputs: given, ..new_task(Kind::Review, what) });
+        let mut has = d.given(&d.t.tl, &t);
+        has.sort();
+        assert_eq!((has, task_of(&w, &d.t.tl, &t).unwrap().task.reviews), (want, reviews.filter(|_| commit)), "{what}");
+        w.work().start_task(&d.t.tl, &t).unwrap();
+        let deliver = |on: Option<String>| w.work().deliver(&d.t.tl, &t, &Delivery { findings: vec![finding(Level::P2, "x")], reviewed_sha: on, ..note("read") }).map(|_| ());
+        invalid(deliver(Some("HEAD".into())), "the reviewed commit must be a full id");
+        if commit {
+            invalid(deliver(None), "the reviewed commit is empty");
+            deliver(Some(sha("a"))).unwrap();
+        } else {
+            deliver(None).unwrap();
+        }
+    }
+    // An edit of the inputs leaves the subject; what is neither, and what is elsewhere, is refused.
+    let t = d.add(Kind::Review, &[], NewTask { reviews: Some(as_task(&doc)), ..new_task(Kind::Review, "r") });
+    for (ids, more) in [(inputs(&[&doc, &more]), Some((more.clone(), Use::Input))), (vec![], None)] {
+        w.work().edit_task(&d.t.tl, &t, &TaskEdit { inputs: Some(ids), ..TaskEdit::default() }).unwrap();
+        assert_eq!(d.given(&d.t.tl, &t), [(doc.clone(), Use::Review)].into_iter().chain(more).collect::<Vec<_>>());
+    }
+    let other = Designing { w: &w, t: w.team("two") };
+    let of = |id: TaskId| w.work().add_task(&d.t.tl, &d.t.intent, &NewTask { reviews: Some(id), ..new_task(Kind::Review, "r") });
+    assert!(matches!(of(TaskId::new()), Err(Error::Missing(why)) if why.to_string().contains("task or output")));
+    invalid(of(as_task(&other.handed(Kind::Design))), "the reviewed output is of another intent");
+    invalid(of(other.plain(Kind::Implement, &[])), "the reviewed task is of another intent");
+}
+
+/// What a task was given stays the version it was given; that a newer one is there is said, the
+/// newest, of its own document alone. A number that is gone is a fault.
+#[test]
+fn a_newer_version_is_said_and_takes_no_place() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let [first, second, third, aside] = [(); 4].map(|()| d.handed(Kind::Design));
+    // Another intent's document of the same number has versions of its own.
+    let other = Designing { w: &w, t: w.team("two") };
+    let [foreign, _] = [(); 2].map(|()| other.handed(Kind::Design));
+    w.n.raw().execute("UPDATE task_output SET doc = 1, version = 9 WHERE intent_id = ?1 AND doc = 2", [other.t.intent.as_str()]).unwrap();
+    let t = d.add(Kind::Implement, &[], NewTask { inputs: inputs(&[&first, &aside]), ..new_task(Kind::Implement, "x") });
+    let foreign = other.add(Kind::Implement, &[], NewTask { inputs: inputs(&[&foreign]), ..new_task(Kind::Implement, "x") });
+    let version = |n: i64, of: &MessageId| w.n.raw().execute("UPDATE task_output SET doc = 1, version = ?1 WHERE message_id = ?2", workriver::store::rusqlite::params![n, of.as_str()]).unwrap();
+    let seen = |c: &Calling, t: &TaskId| task_of(&w, c, t).unwrap().given.into_iter().map(|g| (g.id, g.newer.map(|n| (n.id, n.version)))).collect::<Vec<_>>();
+    assert_eq!(seen(&d.t.tl, &t), [(first.clone(), None), (aside.clone(), None)]);
+    for (n, id) in [(2, &second), (3, &third)] {
+        version(n, id);
+        assert_eq!(seen(&d.t.tl, &t), [(first.clone(), Some((id.clone(), n))), (aside.clone(), None)]);
+    }
+    assert_eq!(seen(&other.t.tl, &foreign)[0].1.as_ref().map(|(_, n)| *n), Some(9));
+    let newest = d.add(Kind::Implement, &[], NewTask { inputs: inputs(&[&third]), ..new_task(Kind::Implement, "x") });
+    assert_eq!(seen(&d.t.tl, &newest), [(third, None)]);
+    w.n.raw().execute("DELETE FROM task_output WHERE message_id = ?1", [aside.as_str()]).unwrap();
+    assert!(matches!(task_of(&w, &d.t.tl, &t), Err(Error::Fault(f)) if f.kind == workriver_unit::FaultKind::Broken));
+}
+
+/// A blind worker reads what its task was given, once that is started and for good; before it, and
+/// anything else ever, is not there. Its task names the ids and nothing of them.
+#[test]
+fn a_blind_worker_reads_what_its_task_was_given_and_nothing_else() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let gate = d.plain(Kind::Gate, &[]);
+    d.answer(&gate, Verdict::Done(None));
+    let (doc, input, taken, other) = (d.handed(Kind::Design), d.output(&gate), d.handed(Kind::Design), d.handed(Kind::Design));
+    let blind = d.add(Kind::Review, &[], NewTask { blind: true, reviews: Some(TaskId::parse(doc.as_str()).unwrap()), inputs: inputs(&[&taken]), ..new_task(Kind::Review, "blind") });
+    let (_, c) = w.blind_worker(&d.t, &blind, &model("claude", None));
+    w.work().edit_task(&d.t.tl, &blind, &TaskEdit { inputs: Some(inputs(&[&input])), ..TaskEdit::default() }).unwrap();
+    // A newer version of what it was given, which it is not told of.
+    w.n.raw().execute("UPDATE task_output SET doc = (SELECT doc FROM task_output WHERE message_id = ?1), version = 2 WHERE message_id = ?2", [doc.as_str(), other.as_str()]).unwrap();
+    let read = |id: &MessageId| w.n.b.read(|v| work::output(w.n.b, v, &c, id)).map(|(o, _)| o.id);
+    let there = |state: &str, open: bool| {
+        for id in [&doc, &input] {
+            match read(id) {
+                Ok(got) => assert!(open && got == *id, "{state}"),
+                Err(e) => assert!(!open && matches!(&e, Error::Missing(_)), "{state}: {e:?}"),
+            }
+        }
+        let own = task_of(&w, &d.t.tl, &blind).unwrap().output.map(|o| o.id);
+        for id in [&taken, &other, &message_id()].into_iter().chain(&own) {
+            assert!(matches!(read(id), Err(Error::Missing(why)) if why.to_string() == format!("output {id}")), "{state}");
+        }
+        let seen = task_of(&w, &c, &blind).unwrap();
+        assert!(seen.output.is_none() && seen.given.iter().all(|g| g.output.is_none() && g.newer.is_none()), "{state}");
+        let mut ids: Vec<_> = seen.given.into_iter().map(|g| (g.id, g.used)).collect();
+        let mut want = vec![(doc.clone(), Use::Review), (input.clone(), Use::Input)];
+        ids.sort();
+        want.sort();
+        assert_eq!(ids, want, "{state}");
+    };
+    there("todo", false);
+    w.work().start_task(&c, &blind).unwrap();
+    there("doing", true);
+    w.work().deliver(&c, &blind, &note("read")).unwrap();
+    there("delivered", true);
 }
