@@ -96,7 +96,6 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
       predecessorDropped: t.predecessor_dropped || undefined,
       choice: t.options && choiceOf(t.options),
       given: t.given ?? [],
-      asks: t.asks?.map(e => ({ task: e.task, title: e.title, version: e.output })),
     },
     output: {
       findings: t.findings.map(f => findingOf(f, a)),

@@ -327,9 +327,7 @@ line whose branch is `spike/…` is a spike. No column says either.
 | `agent_id?` | An agent of the intent's team; empty for a gate. A blind task's: set once, to the worker made for it (`agent.blind_task_id` is this task), and kept after close or drop |
 | `blind` INTEGER | Set when the task is made and fixed thereafter. It decides which form of `task assign` the task takes ([permissions.md](permissions.md) T6, T6a) |
 | `thread_root` | The system message posted when the task was made; its thread is the task's thread |
-| `reviews?`, `reviewed_sha?` | A review: which task, and the full id of the reviewed commit (40 or 64 lowercase hex digits). `tests` may name the commit they ran on in the same column |
-| `revises?` | A design: the design it was said to be a new version of (`--revises`). One that answers a finding of a design's review revises that design with this empty. Nothing else says a revision: no edge does |
-| `asks?` | A `decide` gate: the designs and research it asks the user about, a JSON list of task ids, written once with `state = waiting` (X17): the newest delivered form of each. The answer stays with them, whatever is delivered later. Empty when it asks about none, and for any other task |
+| `reviews?`, `reviewed_sha?` | A review of code: which task, and the full id of the reviewed commit (40 or 64 lowercase hex digits). `reviews` is empty for a review of an output (`task_input`, use `review`), which needs no commit, and for one that names neither, which does. `tests` may name the commit they ran on in the same column |
 | `asked_harness?`, `asked_model?`, `ran_model?` | Copied from its agent at delivery: what it was started with, and what the harness reported it ran (empty when not reported) |
 | `delivery_message_id?` | Set by `task deliver` only |
 | `counted?` | What the delivery counted, written in its unit: the checks recorded by then (`passed`, `failed`, `not_said`) and its findings (`p1`, `p2`, `p3`), a JSON object. The teamlead's notice, given again or not, and the page's line of the delivery read it; what is recorded later changes none of it, and no id or clock says what came before. A task is delivered once |
@@ -359,6 +357,14 @@ the unit that writes the message and never changed: `doc` is one above the inten
 `version`) is unique. The number is only shown: a request names the id. A delivery or an accepted answer
 without its row is a broken record, and a read that needs it fails; never "no output". The text stays in `message`; a gate's
 answer is read in its parts from `gate_answer` ([permissions.md](permissions.md) R27).
+
+**`task_input`** — key: `task_id`, `output_id`; `use`: `input` (what the task works from; of a gate, what it
+asks the user about) or `review` (what a review reads), `ended_at?`. **The versions a task is given are the
+ones the teamlead names**, and nothing else says any: not `task_dep`, a review, a finding or a kind of task.
+Each is an output of the task's own intent. A task's inputs are replaced as a whole while it is `todo` and never
+after: the row of one that is given no more is ended, not deleted (section 1), and is not read; given again, it is as
+new. An output that is what a review reads stays that when it is named as an input too. That a newer version of
+its document is there is read from `task_output` and only shown: nothing takes its place.
 
 **`evidence`** — `task_id`, `agent_id` (who added it: a blind worker reads only its own),
 `command`, `result`, `outcome?` (`passed` or `failed`, by the word of the agent that ran it; empty when

@@ -219,11 +219,10 @@ thread's head; a task's panel; `@` completion): `id`, `intent`, `no`, `line`, `k
 `agent`, `blind`, `after`, and `untested?`, there for an implement task delivered with no check
 run. Everything else is `GET /api/tasks/{id}`'s, whose `TaskDetail`
 is `TaskRow` flattened with the rest (text, thread root, delivery note, evidence,
-findings, notes, a gate's answers, who made it and when, the design it `revises?`, `earlier?`: what was designed and
-found before it, `asks?`: what a `decide` gate that waits or is answered asks about, from its row, empty when it is no
-delivered design; `output?`: the number and title of what it handed in, or of the answer a gate accepted, also on each of `earlier?` and
-`asks?`; none of the three ever for a blind worker). An output whole is `GET /api/outputs/{id}`'s `OutputOne`: that number, and `text?`, `files` and
-`names?`, of a gate's answer `answer?` too (`result`, `picked?`, and `option?`, the words of the option picked), never the message the teamlead got.
+findings, notes, a gate's answers, who made it and when; `output?`: the number and title of what it handed in, or of the answer a gate accepted, never for a
+blind worker; `given?`: each version the teamlead gave it, `id` and `used` (`input` or `review`), with its `output` and, when
+its document has a newer one, that as `newer`; the two ids alone for a blind worker). An output whole is `GET /api/outputs/{id}`'s `OutputOne`: that number, and `text?`, `files` and
+`names?` (for a blind worker the words alone and `withheld?`, how many files it is not given), of a gate's answer `answer?` too (`result`, `picked?`, and `option?`, the words of the option picked), never the message the teamlead got.
 `names?` is the page's alone: no agent is sent it. The list, `GET /api/intents/{id}/outputs`, is whole, never in pages; the CLI reads 5 MiB of an
 answer at most.
 

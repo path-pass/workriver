@@ -4,12 +4,12 @@
 use super::*;
 
 /// A delivery, or an answer a gate accepted, has its number since the unit that wrote it.
-pub(super) fn unnumbered(message: &MessageId) -> Fault {
+fn unnumbered(message: &MessageId) -> Fault {
     Fault::new(FaultKind::Broken, format!("message {message} handed something in and has no number"))
 }
 
 /// The number of `message`, a delivery or an accepted answer, as an agent it is given to is told it.
-pub fn numbered<B: WorkStore>(b: &B, view: &B::View<'_>, message: &MessageId) -> Result<String, Fault> {
+pub(super) fn numbered<B: WorkStore>(b: &B, view: &B::View<'_>, message: &MessageId) -> Result<String, Fault> {
     let o = b.output(O, view, message)?.ok_or_else(|| unnumbered(message))?;
     Ok(format!("Output d{} v{}.", o.doc, o.version))
 }
@@ -45,6 +45,47 @@ pub(super) fn given<B: WorkStore>(b: &B, view: &B::View<'_>, tasks: &[TaskId], b
         all.sort_by_key(|g| g.output.as_ref().map(|o| (o.doc, o.version)));
     }
     Ok(out)
+}
+
+/// What the gate `id` asks the user about: what it was given.
+pub(super) fn asked<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId) -> Result<Vec<Given>, Fault> {
+    Ok(given(b, view, std::slice::from_ref(id), false)?.remove(id).unwrap_or_default())
+}
+
+/// What the message of a gate's answer says: what was answered, by numbers and by the option's id,
+/// never by a title or an option's words, which an agent wrote.
+pub(super) fn answered(gate: &Task, asked: &[Given], verdict: &Verdict) -> String {
+    let id = &gate.id;
+    let which = asked.iter().filter_map(|g| g.output.as_ref()).map(|o| format!("d{} v{}", o.doc, o.version)).collect::<Vec<_>>().join(", ");
+    let about = if which.is_empty() { String::new() } else { format!(", which asked about {which}") };
+    let its = if which.is_empty() { format!("gate {id}") } else { format!("{which} in gate {id}") };
+    let comma = if which.is_empty() { "" } else { "," };
+    let done = verdict.result() == GateResult::Done;
+    match verdict.picked() {
+        Some(options::OTHER) => format!("The user answered gate {id}{about}{comma} with none of its options: Other (`other`), with a note saying what to do instead."),
+        Some(option) => format!("The user answered gate {id}{about}{comma} with option `{option}`; its words: `workriver task show {id}`."),
+        None if gate.subkind.as_deref() != Some(kinds::DECIDE) => format!("The user answered the gate{about}: {}.", if done { "done" } else { "problem" }),
+        None if done => format!("The user confirmed {its}."),
+        None => format!("The user did not confirm {its}."),
+    }
+}
+
+/// What the teamlead is told with the answer `message` of the gate `id`: its number, and the
+/// command that adds a task working from it and from what the gate asked about.
+pub fn answered_with<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId, message: &MessageId) -> Result<String, Fault> {
+    let intent = b.task(O, view, id)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {message} answers the gate {id}, which is not here")))?.intent;
+    let asked = asked(b, view, id)?;
+    let inputs: String = asked.iter().map(|g| &g.id).chain([message]).map(|o| format!(" --input {o}")).collect();
+    Ok(format!(
+        "{} Next, if you decide that work follows: `workriver task add {intent} --kind KIND --after {id}{inputs} --title OUTCOME --file JOB`. Nothing follows from the answer by itself.",
+        numbered(b, view, message)?
+    ))
+}
+
+/// Whether a gate that is not answered asks about something `agent` handed in: until it is, the
+/// user may discuss it with the agent.
+pub fn awaited<B: WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault> {
+    b.asked_about(O, view, agent)
 }
 
 impl<B: WorkStore> Work<'_, B> {

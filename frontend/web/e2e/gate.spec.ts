@@ -227,21 +227,22 @@ test('a gate shows the design it asked about, not the one delivered while it wai
     await expect.poll(async () => (await find(title))?.state).toBe(state)
     return (await find(title))!.id
   }
-  const design = async (title: string, note: string, more: object = {}) => {
-    const id = await add(title, 'todo', { kind: 'design', ...more })
+  const design = async (title: string, note: string) => {
+    const id = await add(title, 'todo', { kind: 'design' })
     await call(`/api/tasks/${id}/start`, {})
     await call(`/api/tasks/${id}/deliver`, { note, findings: [] })
     await expect.poll(async () => (await find(title))?.state).toBe('delivered')
     return id
   }
   const first = await design('Where tokens live', 'Tokens go to the keychain.')
-  const gate = await add('Confirm it', 'waiting', { kind: 'gate', subkind: 'decide', after: [first] })
-  await design('Where they live now', 'Tokens go to a file.', { revises: first })
+  const { task } = await d.api.get<{ task: { output: { id: string } } }>(`/api/tasks/${first}`)
+  const gate = await add('Confirm it', 'waiting', { kind: 'gate', subkind: 'decide', after: [first], inputs: [task.output.id] })
+  await design('Where they live now', 'Tokens go to a file.')
   await page.setViewportSize({ width: 1440, height: 900 })
   await signIn(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${project}/i/${intent}?task=${gate}`)
   const panel = page.locator(`[data-task-panel="${gate}"]`)
-  const asks = panel.locator('[data-asks]')
+  const asks = panel.locator('[data-given]')
   await expect(asks).toContainText('Where tokens live')
   // A link to the text it asked about, read in its window; opened or not, it can be answered.
   const read = async (shut: () => Promise<void>) => {
@@ -258,7 +259,7 @@ test('a gate shows the design it asked about, not the one delivered while it wai
   await panel.getByRole('button', { name: 'Submit' }).click()
   await expect(panel.locator('[data-answer="confirmed"]')).toBeVisible({ timeout: 15_000 })
   await read(() => page.locator('[data-viewer]').getByRole('button', { name: 'Close' }).click())
-  await expect(panel).not.toContainText('Tokens go to a file.')
+  await expect(panel).not.toContainText('Where they live now')
 })
 
 // Under its input (a narrow panel) and beside it: what is pressed stays where it was.

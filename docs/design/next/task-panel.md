@@ -254,9 +254,7 @@ list above, so nothing of `choices/` came along: what the user sees and picks is
 The page makes the shape its component reads (`content/choice/`) from the list. **No new right**: T5 makes and edits
 the options, W26 is the pick. A label is an agent's text: the page draws it as text, `task show` quotes it, and no
 message carries it; the teamlead's names the gate, what it asked about, the option's id (or Other), the note, and that
-nothing follows from the answer by itself. **With a design**: a gate that asks about one, directly or through its reviews,
-offers no options, refused when the gate is made and when its options are edited, and what comes before a gate is not edited; after research
-it may, and what it asked about is told together with the pick. A card carries the words of the option picked and
+nothing follows from the answer by itself. A card carries the words of the option picked and
 not the list.
 
 **A text that must say something** (a note that is required, a label, a title, a delivery's note, a finding's words, the
@@ -500,8 +498,7 @@ A single cause is read whole as `cause_finding`, several as `cause_findings`: a 
 Reads keep `cause`, `cause_finding` and `fix_task` for a command line of an earlier build, which knows of one: the one
 when there is one; of several, a sentence in its place that it must be updated, and no finding. This build's reads them
 from an earlier service, and names a single cause as that one takes it.
-**A design** whose findings are about different designs is refused without `--revises`: it revises one, and which
-is never the order of `--cause`. Under a task, each finding that caused it has its own files and additions below it;
+Under a task, each finding that caused it has its own files and additions below it;
 with several, what is added while the panel is open is held at any width.
 
 ### 2.12 Who, when, why: columns on the rows
@@ -566,27 +563,24 @@ teamlead: what is given replaces what was there, the rest stays.
 - **Read**: `GET /api/lines/{id}/diff` has the commits and their paths; the panel reads the page of it that names no
   patches. Work not committed is not shown: the user's answer of 2026-12-12 (machines.md, Q1).
 
-### 2.15 A design, a research, and the gate that asks about them
+### 2.15 What a task works from, and the gate that asks about it
 
-**PRESENT**, by the present walk over the tasks an intent's tasks follow and the causes, none of which needs a
-template or a unit:
+The user, 2026-12-28: «task的input不是teamlead指定的吗»; «放什么task是teamlead决定的 不是Workriver强制的».
 
-- **Which design a gate asks about**: the newest delivered designs and research a `decide` gate follows, directly or
-  through reviews, as they are when it begins to wait; one unfinished or dropped then is not asked about, and
-  gets no answer later. A design stands in another's place when it answers a finding of that one's review, or was
-  made with `--revises` it; never because of what it comes after.
-- **The gate says so**: on the panel, under its text, the design's name, a link to it and one to its text, as they were when it
-  began to wait, waiting and answered alike; "this asks about no delivered design" when there was none. Its own
-  `task show` has them apart ("What this gate asks the user about"), from the row and never from the graph of today;
-  what else came before it, a revision delivered later included, is under "not what this gate asks about". The message to the teamlead:
-  "The user confirmed the design `i14#4` in gate `i14#6`", or "did not confirm", and what to do next, with the
-  commands. The design's own panel: "confirmed in `i14#6`", "not confirmed yet", "being revised in `i14#7`".
-- **A later task sees them**: `task show` ends with "Designed and found before": each design and research before it, its
-  note, files, gate, and whether it was confirmed. Not to a blind worker. A revision is shown the design it was
-  said to revise, whatever other revision of that one is delivered.
-- **The agent is kept until the gate is answered**: while any gate not answered asks about a design or research it delivered, no reminder
+- **The teamlead names the versions a task works from**: `task add --input OUTPUT…`, replaced as a whole by `task edit
+  --input` or emptied by `--no-input`, until the task starts or, a gate, waits. Any output of the intent, of any kind of task,
+  the user's answers too, whatever became of it. `--after` is order and says nothing of what is read.
+- **Nothing is worked out**: no earlier design is listed, no version takes another's place, and nothing is refused
+  because a version is not the newest, a review found something or the user said no. That a newer version is there is shown.
+- **A review names its subject**: `--reviews` a task, for its code, by commit; or an output, a document, which needs no commit.
+- **A gate asks about its inputs**, of any number and kind. The panel, its history, `task show` and the message to
+  the teamlead read the same rows: "The user confirmed d1 v2 in gate ID", or "did not confirm"; of a pick, "which asked about
+  d1 v2". With the message comes the command that adds a task after the gate with the same inputs and the answer's own id. A
+  gate with none is a plain question.
+- **The agent is kept until the gate is answered**: while any gate not answered asks about something it handed in, no reminder
   says to close it. The discussion itself is an @ in its thread (item 2).
-- A gate that asks about a design offers no options: refused, as now.
+- **A blind worker** reads the words of the versions its task was given once it has started it, and is told of nothing else:
+  no number, title, version or author, nor that there is a list.
 - **The first task named in `--after` is the main one**, as now (`task_dep.main`): the flow draws the others dashed.
 - **A gate put before a task**: `task add --kind gate --blocks TASK`, by the agent stuck on that task, or its teamlead. The task
   follows the gate from then on. The teamlead is told who is stuck and on what; the user's answer goes to the
@@ -804,7 +798,7 @@ lines count as new in section 9, and as known.
 
 | | |
 |---|---|
-| Nearly as code | `graph.rs` (which design a gate asks about, what stands in its place): walks over a list of tasks, about 75 lines; `progress` and `ready_since` of a unit; the texts of the messages about a decision and a batch; git's patch ids (`workriver-scan`) |
+| Nearly as code | `progress` and `ready_since` of a unit; the texts of the messages about a decision and a batch; git's patch ids (`workriver-scan`) |
 | **The present rule, written again** | The four decisions and who may make them; put off, together, dropped; a drop with its reason; additions; a corrected delivery; options and what may follow them; kinds and which may have findings; a gate put before a task |
 | **To be thought out for the new model** | Files on a record and who may read them; the user's rows of the permissions beside the teamlead's; a commit read through the mirror; the lines' shared files; what the right column folds |
 
@@ -813,7 +807,7 @@ lines count as new in section 9, and as known.
 | | |
 |---|---|
 | **As they are**, on the carried component | `Added.test`, `TaskDetail.test`, `GateForm.test`, `Close.test`: about 510 lines, trimmed by what is cut |
-| **As cases**: the same inputs and outcomes against the new store | `work/tests.rs` (a drop, additions, corrections, a review of an earlier delivery, put off, findings that grow, a choice gate, a gate put before a task, designs and their revisions), the service's tests of the same acts, a unit's progress |
+| **As cases**: the same inputs and outcomes against the new store | `work/tests.rs` (a drop, additions, corrections, a review of an earlier delivery, put off, findings that grow, a choice gate, a gate put before a task), the service's tests of the same acts, a unit's progress |
 | **Not** | Replay of events, templates, workspaces and seats, terminals, a unit's machine |
 
 **A step is done when its carried cases pass**; a case left out is named with the item of the list that takes it out.
@@ -897,8 +891,7 @@ every value of the present enums has one.** Three states and no fourth:
 | Undo within three seconds; copy the message that is sent | step 3 |  |
 | Options to pick, "Other", some asking for a note | step 11 | same; the record's form differs (2.5) |
 | Nothing is put after a question until it is answered | step 11 | same |
-| Which design it asks about; "you confirmed the design …" to the teamlead, with what comes next | step 13 |  |
-| No options on a gate that confirms a design | step 11 | same |
+| Which versions it asks about; "you confirmed the design …" to the teamlead, with what comes next | step 13 |  |
 | Put before a task that is stuck; the answer goes to the agent that waits | step 13 |  |
 | A list of what the template did, left out, did not do | item (4) |  |
 | "Problem" as itemised findings | item (6) |  |
@@ -956,7 +949,7 @@ every value of the present enums has one.** Three states and no fourth:
 | Start, deliver, add a check | same |  |
 | Drop a task, with a reason, which is kept | step 10 | the same columns |
 | Read its task: what is asked, additions, causes, checks, findings | same | what a step brings back is printed by that step |
-| See the designs and research before it | step 13 |  |
+| See the versions it was given | step 13 |  |
 | The agent of a design is kept until its gate is answered | step 13 |  |
 | The teamlead is told of a delivery: findings by level, checks passed and failed | step 6 |  |
 | Fill a template's steps | item (4) |  |
@@ -1106,14 +1099,14 @@ Read in `main` (`workriver-core/src/work/`, `conversations/questions.rs`,
 | Findings are delivered by a review or a `tests` task only | **Carried over**: `tests` may have findings and needs no commit. A line's open findings and a merge request's list count them |
 | A cause is a finding of a review or of tests; never of implement, design, research | **Follows** from the row above |
 | Options only on a `decide` gate; nothing is added after it until it is answered | **Carried over** (2.5) |
-| A choice is refused on a gate that confirms a design | **Carried over** (2.15) |
+| A choice is refused on a gate that confirms a design | **Not carried**: a gate that asks about any version may offer options (2.15) |
 | A design's and a research's delivery needs a note | **Holds already**: every delivery does |
 | "No tests were run" is said of delivered `implement` work without a check, not of a design or research | **Carried over** (2.3) |
-| Which design a `decide` gate asks about, through the reviews between; which revision stands in a design's place | **Carried over** (2.15) |
-| After a `decide` gate the message says "confirmed the design" and what to do next | **Carried over** (2.15) |
+| Which design a `decide` gate asks about, through the reviews between; which revision stands in a design's place | **Not carried**: the teamlead names the versions (2.15) |
+| After a `decide` gate the message says "confirmed the design" and what to do next | **Carried over** (2.15), by the numbers of what it asked about |
 | The agent of a design or research is kept until its gate is answered | **Carried over** (2.15) |
 | A design or research is discussed with its agent, in a box of its own, until its gate is answered | **Item (2)**: an @ in the task's thread |
-| A later task is shown the notes of the designs and research before it | **Carried over** (2.15) |
+| A later task is shown the notes of the designs and research before it | **Not carried**: it is given what the teamlead names (2.15) |
 | `--blind` also for `tests`, `design` and `research` | **Carried over** (2.15) |
 | A gate may stand before a task as its blocker (`--blocks`) | **Carried over** (2.15) |
 | A research unit takes no implement and no tests | **No unit of that kind**: every line has a branch (the user, 2026-12-10; 2.16), so there is nothing to refuse them on |
@@ -1131,9 +1124,9 @@ line, beside the branch: measured with `i1234#567` and an agent's mark, the firs
 
 | Present | Here | Why |
 |---|---|---|
-| A finding of the user's at a refused gate says which design is revised | `task add --kind design --revises DESIGN`, by the teamlead | A gate's answer has a note and no findings (the user, section 1, item (6)), and an edge does not say it: a gate can ask about two designs of which one changes. A finding of a design's review says it still, as there |
-| A finding of a review that is about several designs revises them all | The design the review names (`--reviews`) | The same: one revision, one design |
-| What a gate asks about is read again at each look | Written on the gate when it begins to wait | An answer is of what the user was shown; a design delivered later has no answer |
+| What was designed and found before a task is listed with it | The versions the teamlead gave it, and the command that lists the rest | The user: what a task works from is the teamlead's to say (2.15) |
+| A revision takes the design's place wherever that is shown; a finding or a gate says which design is revised | Nothing takes another's place: a newer version is shown beside the one that was given | The same |
+| What a gate asks about is worked out from the tasks before it, at each look | The versions it was given, fixed once it waits | An answer is of what the user was shown |
 | `task add` without a kind is `implement`, without a text its title is the text; `--after` is needed once a unit has a task, unless a cause names one | Kind, title and text are said; `--after` may be left out | Already so before the kinds. A kind left out would silently make work that changes code; a task that follows nothing is common in an intent with several lines |
 | A question's options are an A2UI surface with its write rule | A list of `{id, label, needs_note}` (2.5) | Nothing else here draws A2UI, and what is shown and picked is the same |
 | Research may deliver a file and no note | Every delivery has a note | The next worker is shown the note; the new version's deliveries have no files yet, and an agent cannot open one |
@@ -1253,8 +1246,7 @@ spec; this file is removed by whichever lands last.**
   running; `intent.findings` set by the user alone; several causes; put off, together, done, dropped.
 - Rust, corrected deliveries: each part replaced and the others kept; findings replaced while open, refused
   after a decision, added; a review started before and after the correction.
-- Rust, the design's gate: the present cases (`graph.rs`), on an intent's tasks across two lines; a revision
-  in its design's place; the message confirmed and not; the reminder held until the answer; `--blocks` by the agent
+- Rust, what a task is given (2.15): who may name what and until when; the message of each answer; the reminder held until the answer; `--blocks` by the agent
   stuck, refused to another.
 - Rust, commits: the trailer of another intent's task passed over; a link and its later one; a rebase with the same patch; one lost.
 - Rust, the line: the present cases of `progress`; `purpose`; the branch before; a file two open lines change; the user's end.

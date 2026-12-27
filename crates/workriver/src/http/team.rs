@@ -374,9 +374,6 @@ pub(super) struct TaskIn {
     #[serde(default)]
     #[ts(optional = nullable)]
     inputs: Vec<String>,
-    /// A design: the design it is a new version of.
-    #[serde(default)]
-    revises: Option<String>,
     /// The findings it answers.
     #[serde(default)]
     #[ts(optional = nullable)]
@@ -405,7 +402,6 @@ async fn add_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<St
         after: x.after.iter().map(|t| task_id(t)).collect::<Result<_, _>>()?,
         reviews: x.reviews.as_deref().map(task_id).transpose()?,
         inputs: output_ids(&x.inputs)?,
-        revises: x.revises.as_deref().map(task_id).transpose()?,
         causes: x.causes.iter().chain(&x.cause).map(|f| finding_id(f)).collect::<Result<_, _>>()?,
         options: x.options,
     };

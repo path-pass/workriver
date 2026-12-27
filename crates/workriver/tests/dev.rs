@@ -886,7 +886,7 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     ("merge_request", "project_id"),
     // What a task's kind says more, who made it, when it was started and delivered (data.md, `task`).
     ("task", "subkind"), ("task", "made_by"), ("task", "started_at"), ("task", "delivered_at"),
-    ("task", "revises"), ("task", "asks"), ("task", "counted"),
+    ("task", "counted"),
     // What came of a check (data.md, `evidence`).
     ("evidence", "outcome"),
     // What a finding says besides its text, and the finding a note was added to (data.md 6).
@@ -1229,7 +1229,6 @@ fn a_kind_added_to_the_generator_moves_no_earlier_row() {
         ("tests", None, 1),
     ]);
     assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM task WHERE made_by = '' OR (state = 'delivered') != (delivered_at IS NOT NULL) OR (state IN ('doing', 'delivered') AND started_at IS NULL)"), 0);
-    assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM task WHERE revises IS NOT NULL OR asks IS NOT NULL"), 0, "the sample revises no design and decides none");
     assert!(one::<i64>(&c, "SELECT COUNT(*) FROM evidence WHERE outcome = 'failed'") > 0, "a check that failed is there to be drawn");
     // The to-dos are there beside them, with their drafts and cards.
     assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM todo"), 9);

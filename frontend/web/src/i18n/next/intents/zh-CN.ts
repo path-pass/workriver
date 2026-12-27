@@ -87,7 +87,6 @@ const zh: OneForm<typeof en> = {
   },
   gate: {
     asks: '所问的内容',
-    asksNone: '这一步没有问到任何已交付的设计。',
     deploy: '手动部署',
     test: '手动试用',
     decide: '确认方案',

@@ -230,8 +230,7 @@ impl<B: AgentsStore + InputsStore + WorkStore> Things<B> for AgentThings<'_, B> 
 
     fn said_with(&self, view: &B::View<'_>, message: &MessageId, record: &workriver_chat::RecordRef) -> Result<Option<String>, Fault> {
         match work::RecordKind::of(&record.kind) {
-            Some(work::RecordKind::Delivered) => {}
-            Some(work::RecordKind::GateAnswered) => return work::numbered(self.b, view, message).map(Some),
+            Some(work::RecordKind::Delivered | work::RecordKind::GateAnswered) => {}
             Some(work::RecordKind::FindingNoted) => {
                 let finding = FindingId::parse(&record.id).map_err(|_| Fault::new(FaultKind::Broken, format!("message {message} names no finding")))?;
                 return work::noted_with(self.b, view, &finding);
@@ -239,6 +238,9 @@ impl<B: AgentsStore + InputsStore + WorkStore> Things<B> for AgentThings<'_, B> 
             _ => return Ok(None),
         }
         let task = TaskId::parse(&record.id).map_err(|_| Fault::new(FaultKind::Broken, format!("message {message} names no task")))?;
+        if work::RecordKind::of(&record.kind) == Some(work::RecordKind::GateAnswered) {
+            return work::answered_with(self.b, view, &task, message).map(Some);
+        }
         work::delivered_with(self.b, view, &task, message)
     }
 
@@ -1771,7 +1773,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             }
             // A teamlead whose team is not working is reminded of nothing.
             RoleScope::Teamlead(_) => {}
-            // Kept while the user may still discuss what it designed or found.
+            // Kept while the user may still discuss what it handed in.
             RoleScope::Worker(_) if work::awaited(self.b, view, &a.id)? => {}
             RoleScope::Worker(_) => {
                 out.push(Due { subject: a.id.to_string(), kind: ReminderKind::Free, wait: FIRST_REMINDER, place: Place::main(channel), to: Recipient::Teamlead });

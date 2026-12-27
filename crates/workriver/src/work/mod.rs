@@ -28,17 +28,15 @@
 //! [`ChatPosts`] is `Posts` over the chat crate. OPEN: `agents`, `inputs` and `sync`
 //! implement `Others` where `node` puts the backend together; until then the tests stand in.
 
-mod designs;
 mod kinds;
 mod options;
 mod outputs;
 mod posts;
 pub(crate) mod store;
 
-pub use designs::{Earlier, History};
 pub use posts::{ChatPosts, RecordKind};
 pub use options::{GateOption, OTHER};
-pub use outputs::{Given, numbered, output, outputs};
+pub use outputs::{Given, answered_with, awaited, output, outputs};
 pub use store::{Copied, Counted, Decider, Dropped, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Output, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Use, Verdict, WaitingGate};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -428,9 +426,6 @@ pub struct NewTask {
     pub reviews: Option<TaskId>,
     /// The outputs it works from; of a gate, what it asks the user about.
     pub inputs: Vec<MessageId>,
-    /// A design: the design it is a new version of. One that answers a finding of a design's
-    /// review revises that design without it.
-    pub revises: Option<TaskId>,
     /// The accepted findings it answers, of any reviews of the intent.
     pub causes: Vec<FindingId>,
     /// A `decide` gate: what the user picks from; empty: none.
@@ -993,19 +988,11 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 }
             }
             self.may_give(view, row, intent, &new.inputs)?;
-            if let Some(t) = &new.revises {
-                let revised = found("task", t, self.b.task(O, view, t)?)?;
-                of_intent("the revised design", &revised.intent)?;
-                if new.kind != Kind::Design || revised.kind != Kind::Design {
-                    return Err(Error::Invalid(format!("{row}: only a design revises a task, and only a design").into()));
-                }
-            }
             for t in &new.after {
                 let before = found("task", t, self.b.task(O, view, t)?)?;
                 of_intent("a task it comes after", &before.intent)?;
             }
             let mut causes: Vec<FindingId> = Vec::new();
-            let mut designs: Vec<TaskId> = Vec::new();
             for f in &new.causes {
                 let finding = found("finding", f, self.b.finding(O, view, f)?)?;
                 of_intent("the finding", &found("task", &finding.task, self.b.task(O, view, &finding.task)?)?.intent)?;
@@ -1015,13 +1002,6 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 if !causes.contains(f) {
                     causes.push(f.clone());
                 }
-                if new.kind == Kind::Design && new.revises.is_none() {
-                    designs.extend(self.design_found_in(view, &finding.task)?.filter(|d| !designs.contains(d)));
-                }
-            }
-            if designs.len() > 1 {
-                let of: Vec<_> = designs.iter().map(ToString::to_string).collect();
-                return Err(Error::Invalid(format!("{row}: its findings are about different designs ({}); a design revises one: name it with --revises", of.join(", ")).into()));
             }
             let id = TaskId::new();
             let no = next(self.b.last_task_no(O, view, intent)?, "the intent's task number")?;
@@ -1045,8 +1025,6 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 thread_root,
                 reviews,
                 reviewed_sha: None,
-                revises: new.revises.clone(),
-                asks: Vec::new(),
                 options: new.options.clone(),
                 causes,
                 asked: None,
@@ -1074,9 +1052,10 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if !task.options.is_empty() {
                 self.may_offer(B::view(unit), row, &task)?;
             }
-            if !after.is_empty() || task.reviews.is_some() {
-                if let Some(open) = designs::Graph::read(self.b, B::view(unit), &task.intent)?.open_question(&id) {
-                    return Err(Error::Invalid(format!("{row}: task {open} asks the user to choose; add what follows once it is answered").into()));
+            // What follows a question depends on the pick.
+            for before in after.iter().chain(&task.reviews) {
+                if let Some(t) = self.b.task(O, B::view(unit), before)?.filter(|t| !t.options.is_empty() && matches!(t.state, TaskState::Todo | TaskState::Waiting)) {
+                    return Err(Error::Invalid(format!("{row}: task {} asks the user to choose; add what follows once it is answered", t.no).into()));
                 }
             }
             Ok(id)
@@ -1084,9 +1063,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     }
 
     /// What T5 asks of a task whose options were given, once it is written: that it is a `decide`
-    /// gate, whose list may be emptied; else a good list, on a gate that asks about no design (a pick
-    /// is no go, so it confirms none) and that nothing
-    /// follows yet (what does depends on the pick).
+    /// gate, whose list may be emptied; else a good list, on a gate that nothing follows yet, put
+    /// after it or reviewing it (what does depends on the pick).
     fn may_offer(&self, view: &B::View<'_>, row: &Row, task: &Task) -> Result<(), Error> {
         let refuse = |why: String| Err(Error::Invalid(format!("{row}: {why}").into()));
         if task.kind != Kind::Gate || task.subkind.as_deref() != Some(kinds::DECIDE) {
@@ -1095,10 +1073,16 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         if task.options.is_empty() {
             return Ok(());
         }
-        if let Some(why) = options::wrong(&task.options).or(designs::Graph::read(self.b, view, &task.intent)?.no_question(&task.id)) {
+        if let Some(why) = options::wrong(&task.options) {
             return refuse(why);
         }
-        Ok(())
+        let mut open = self.b.tasks(O, view, &task.intent)?;
+        open.retain(|t| t.state != TaskState::Dropped);
+        let after = self.b.deps_of(O, view, &open.iter().map(|t| t.id.clone()).collect::<Vec<_>>())?;
+        match open.iter().find(|t| t.reviews.as_ref() == Some(&task.id) || after.iter().any(|(of, before, _)| *of == t.id && *before == task.id)) {
+            Some(t) => refuse(format!("task {} follows it already; what follows a question is added once it is answered", t.no)),
+            None => Ok(()),
+        }
     }
 
     /// A task of this machine's team, its intent, and the row that allows `action` on
@@ -1508,16 +1492,6 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         })
     }
 
-    /// The design the review `task` is of, through the reviews of reviews; none when it is of other work.
-    fn design_found_in(&self, view: &B::View<'_>, task: &TaskId) -> Result<Option<TaskId>, Error> {
-        let mut at = found("task", task, self.b.task(O, view, task)?)?;
-        while at.kind == Kind::Review {
-            let Some(of) = &at.reviews else { return Ok(None) };
-            at = found("task", of, self.b.task(O, view, of)?)?;
-        }
-        Ok((at.kind == Kind::Design).then_some(at.id))
-    }
-
     /// The task a note is written on, and its finding when it is on one.
     fn note_place<'n>(&self, view: &B::View<'_>, on: &NoteOn<'n>) -> Result<(TaskId, Option<&'n FindingId>), Error> {
         Ok(match on {
@@ -1775,20 +1749,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         task.picked = verdict.picked().map(str::to_string);
         task.answer = Some(answer.clone());
         self.b.update_task(O, unit, &task)?;
-        let said = if task.subkind.as_deref() == Some(kinds::DECIDE) {
-            let mut designs = Vec::new();
-            for asked in &task.asks {
-                if self.b.task(O, B::view(unit), asked)?.is_some_and(|t| t.kind == Kind::Design) {
-                    designs.push(asked.clone());
-                }
-            }
-            match verdict.picked() {
-                Some(option) => chosen(&task, option),
-                None => decided(&task, &designs, verdict.result() == GateResult::Done),
-            }
-        } else {
-            format!("The user answered the gate: {}.", if verdict.result() == GateResult::Done { "done" } else { "problem" })
-        };
+        let said = outputs::answered(&task, &outputs::asked(self.b, B::view(unit), id)?, verdict);
         let text = verdict.note().map_or(said.clone(), |note| format!("{said}\n\n{note}"));
         let message = self.posts.gate_answered(unit, &system()?, &thread(&intent, &task), id, &text)?;
         self.b.insert_output(O, unit, &message, &task)?;
@@ -1912,7 +1873,7 @@ impl<B: WorkStore> Work<'_, B> {
 
     /// X17, make a gate wait: a `todo` gate whose intent is delegated to this machine and
     /// whose team is `working`, every task it comes after delivered (a gate: answered), all checked in the unit
-    /// that writes. Sets it `waiting` with what it asks about and posts its card in its thread. A gate with a
+    /// that writes. Sets it `waiting` and posts its card in its thread. A gate with a
     /// dropped predecessor is left as it is: the read shows that. Safe to run again.
     fn make_gate_wait(&self, me: &MachineId, id: &TaskId) -> Result<(), Error> where B: ProjectsStore {
         self.b.write(|unit| {
@@ -1928,9 +1889,6 @@ impl<B: WorkStore> Work<'_, B> {
             }
             if self.b.deps_of(O, view, std::slice::from_ref(id))?.iter().any(|(_, _, state)| !matches!(state, Some(TaskState::Delivered | TaskState::Answered))) {
                 return Ok(());
-            }
-            if task.subkind.as_deref() == Some(kinds::DECIDE) {
-                task.asks = designs::Graph::read(self.b, view, &task.intent)?.asks(id);
             }
             let sys = system()?;
             task.card = Some(self.posts.gate_waits(unit, &sys, &thread(&intent, &task), id)?);
@@ -2289,7 +2247,7 @@ fn counted(checks: &[Evidence], findings: &[NewFinding]) -> Counted {
 /// the delivery counted, so a message given again says the same.
 pub fn delivered_with<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId, message: &MessageId) -> Result<Option<String>, Fault> {
     let Some(task) = b.task(O, view, id)? else { return Ok(None) };
-    let mut said: Vec<String> = vec![numbered(b, view, message)?];
+    let mut said: Vec<String> = vec![outputs::numbered(b, view, message)?];
     let Some(n) = task.counted else { return Ok(said.pop()) };
     if n.passed + n.failed + n.not_said > 0 {
         let more = if n.not_said > 0 { format!(", {} not said", n.not_said) } else { String::new() };
@@ -2431,78 +2389,6 @@ pub fn show_task<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others
     let p = c.principal(view)?;
     let task = readable(b, view, &p, id)?;
     Ok(details(b, view, others, &p, vec![task])?.remove(0))
-}
-
-/// What the message of a `decide` gate's answer says, and what to do next: of a design only when
-/// the gate asks about one; any other question (merge, deploy, the goal) is confirmed or not as
-/// what it is.
-fn decided(gate: &Task, designs: &[TaskId], done: bool) -> String {
-    let (id, intent) = (&gate.id, &gate.intent);
-    let which = designs.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
-    let (one, each) = match designs {
-        [one] => (one.to_string(), ""),
-        _ => ("DESIGN".to_string(), " (one for each of them that changes)"),
-    };
-    match (designs.is_empty(), done) {
-        (false, true) => format!(
-            "The user confirmed the design {which} in gate {id}.\nNext: hand out the implementation accordingly, after this gate: `workriver task add {intent} --kind implement --after {id} --title OUTCOME --file JOB`, citing the user's decision in the task's text."
-        ),
-        (false, false) => format!(
-            "The user did not confirm the design {which} in gate {id}: revise the design.\nNext: a revised design task after this gate: `workriver task add {intent} --kind design --revises {one} --after {id} --title OUTCOME --file JOB`{each}, its architecture review if the design sets the shape of the work, and a new decide gate after that; the implementation comes after the new gate, not after this one."
-        ),
-        (true, true) => format!("The user confirmed gate {id}.\nNext: do what it asked about, as the user decided."),
-        (true, false) => format!("The user did not confirm gate {id}.\nNext: the work behind it waits until what the user says is dealt with."),
-    }
-}
-
-/// What the message of a pick says: the option by its id, never by the words an agent wrote; what
-/// the gate asked about; and that nothing starts from it.
-fn chosen(gate: &Task, option: &str) -> String {
-    let id = &gate.id;
-    let about = if gate.asks.is_empty() { String::new() } else { format!(", which asked about {},", gate.asks.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")) };
-    let (which, what) = if option == options::OTHER {
-        ("with none of its options: Other (`other`), with a note saying what to do instead.".to_string(), "what the note says")
-    } else {
-        (format!("with option `{option}`; its words: `workriver task show {id}`."), "what that option says")
-    };
-    format!("The user answered gate {id}{about} {which}\nNext: do {what}, within the question; add its task with `--after {id}`. Nothing follows from the answer by itself.")
-}
-
-/// What was designed and found before a task that [`show_task`] gave to `c`, each with its note.
-/// Nothing for a blind worker: it is told of no other task.
-pub fn earlier<B: WorkStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, c: &Caller<'_, B>, t: &TaskDetail) -> Result<History, Error> {
-    let p = c.principal(view)?;
-    // One that follows nothing has nothing before it; a gate says that it asks about nothing.
-    if p.blind().is_some() || (t.task.kind != Kind::Gate && t.after.is_empty() && t.task.reviews.is_none() && t.task.revises.is_none() && t.task.causes.is_empty()) {
-        return Ok(History::default());
-    }
-    let mut out = designs::Graph::read(b, view, &t.task.intent)?.history(&t.task.id);
-    let messages: Vec<MessageId> = out.earlier.iter().chain(out.asks.iter().flatten()).filter_map(|e| e.delivery.clone()).collect();
-    if !messages.is_empty() {
-        let mut texts: HashMap<_, _> = others.texts(view, &chat::scope(&p)?, &messages)?.into_iter().collect();
-        let tasks: Vec<TaskId> = out.earlier.iter().chain(out.asks.iter().flatten()).map(|e| e.task.clone()).collect();
-        let outputs: HashMap<MessageId, Output> = b.outputs_of(O, view, &tasks)?.into_iter().map(|o| (o.id.clone(), o)).collect();
-        for e in out.earlier.iter_mut().chain(out.asks.iter_mut().flatten()) {
-            e.output = e.delivery.as_ref().map(|m| outputs.get(m).cloned().ok_or_else(|| outputs::unnumbered(m))).transpose()?;
-            e.note = e.delivery.as_ref().and_then(|m| texts.remove(m));
-        }
-    }
-    Ok(out)
-}
-
-/// Whether a design or research `agent` delivered waits for the gate that asks the user about
-/// it: until it is answered the user may discuss it with the agent.
-pub fn awaited<B: WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault> {
-    let mut results: HashMap<IntentId, Vec<TaskId>> = HashMap::new();
-    for t in b.results_by(O, view, agent)? {
-        results.entry(t.intent).or_default().push(t.id);
-    }
-    for (intent, results) in results {
-        if designs::Graph::read(b, view, &intent)?.awaited(&results) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 /// The tasks each finding of `t` led to, by number, for a reader [`show_task`] gave it to: they

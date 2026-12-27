@@ -192,7 +192,7 @@ fn reply_scope() {
     let verdict = work::Verdict::Problem("missing\nheader".into());
     workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, verdict, Ok(&[])).unwrap().receipt.unwrap();
     let (notice, prompt) = hand_over(&k, lead).unwrap();
-    assert_eq!(prompt, format!("[workriver] from workriver · message {notice} · about task {gate} · reply: --intent {intent} --thread {root}\n[workriver] Output d1 v1.\n\nThe user answered the gate: problem.\n\nmissing\nheader"));
+    assert_eq!(prompt, format!("[workriver] from workriver · message {notice} · about task {gate} · reply: --intent {intent} --thread {root}\n[workriver] Output d1 v1. Next, if you decide that work follows: `workriver task add {intent} --kind KIND --after {gate} --input {notice} --title OUTCOME --file JOB`. Nothing follows from the answer by itself.\n\nThe user answered the gate: problem.\n\nmissing\nheader"));
 }
 
 /// With a delivery the teamlead is told what came of its checks, by workriver, above the note:
@@ -283,7 +283,7 @@ fn an_addition_to_a_finding_is_handed_over_with_the_findings_name() {
     assert!(to_fixer.ends_with(&format!("\n{name}\n\nSomething was added to the finding that caused your task {fix}. Your work must meet it too: run `workriver task show {fix} --full`.")), "{to_fixer}");
 }
 
-const ASSIGNMENT: &str = "Assigned to you.\nUse the task id above for T. Run `workriver task show T --full`, then `workriver task start T` if todo. Record each check you run with `workriver task evidence T --command CHECK --result RESULT --passed` (or `--failed`). After the work, run `workriver task deliver T --file SUMMARY` (add `--reviewed SHA` for a review). See `workriver guide task`.";
+const ASSIGNMENT: &str = "Assigned to you.\nUse the task id above for T. Run `workriver task start T` if todo, then `workriver task show T --full`, and read each input it names with `workriver output show ID`. Record each check you run with `workriver task evidence T --command CHECK --result RESULT --passed` (or `--failed`). After the work, run `workriver task deliver T --file SUMMARY` (add `--reviewed SHA` for a review of code). See `workriver guide task`.";
 
 #[test]
 fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_chat_md_says() {

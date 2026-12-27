@@ -166,7 +166,18 @@ fn what_a_task_is_given() {
     lead(&["task","edit",&review,"--no-input"],0);
     assert!(shown(&review).contains(&first("Reviews")) && !shown(&review).contains("\nInput: "),"{}",shown(&review));
     lead(&["task","start",&review],0);
+    assert!(shown(&review).ends_with(&format!("\nDeliver: workriver task deliver {review} --file SUMMARY --findings FILE{list}")),"{}",shown(&review));
     lead(&["task","deliver",&review,"--text","it holds"],0);
+
+    // A gate asks about what it is given, before it waits, while it does and once it is answered.
+    let gate = add(&["--kind","gate","--gate","decide","--after",&t2,"--input",&one]);
+    let asks = |state: &str| { let text = shown(&gate); assert!(text.contains(&first("Input")) && !text.contains(&two) && text.contains(state),"{text}"); };
+    asks(" todo ");
+    task_until(&s,&user,&gate,"the gate waits",|t| t["state"]=="waiting");
+    asks(" waiting ");
+    assert!(lead(&["task","edit",&gate,"--input",&two],1).contains("not rewritten any more"));
+    ok(post(s.port,&format!("/api/tasks/{gate}/answer"),&user,&json!({"result":"done"})));
+    asks(" answered ");
 
     // The blind reviewer's task, which reviews code, given one of them and then the other.
     let b = fx.blind_task.as_str();
@@ -182,7 +193,8 @@ fn what_a_task_is_given() {
     blind(&["output","show",&two],1);
     blind(&["task","start",b],0);
     let seen = blind(&["task","show",b],0);
-    assert!(seen.contains(&format!("\nInput: output {two}\n")) && ["d2","v2","steps","output list",&one,&t2].iter().all(|w| !seen.contains(w)),"{seen}");
+    assert!(seen.contains(&format!("\nDeliver: workriver task deliver {b} --file SUMMARY --reviewed SHA --findings FILE")),"{seen}");
+    assert!(seen.contains(&format!("\nInput: output {two}\n")) && ["d2 v","v2","steps","output list",&one,&t2].iter().all(|w| !seen.contains(w)),"{seen}");
     assert_eq!(blind(&["output","show",&two],0),format!("output {two}\nFiles: 1, not given to you\n  | two steps\n"));
     for other in [&one,&t2] { assert!(blind(&["output","show",other],1).contains(&format!("output {other}"))); }
     let whole = ok(get(s.port,&format!("/api/outputs/{two}"),&fx.blind));

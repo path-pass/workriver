@@ -79,8 +79,6 @@ const TASK: Table = Table {
         "made_by",
         "started_at",
         "delivered_at",
-        "revises",
-        "asks",
         "counted",
         "dropped_by",
         "dropped_at",
@@ -140,7 +138,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             text TEXT NOT NULL, state TEXT NOT NULL, agent_id TEXT, blind INTEGER NOT NULL, thread_root TEXT NOT NULL,
             reviews TEXT, reviewed_sha TEXT, asked_harness TEXT, asked_model TEXT, ran_model TEXT,
             delivery_message_id TEXT, result TEXT, answer_id TEXT, card_message_id TEXT,
-            subkind TEXT, made_by TEXT NOT NULL, started_at TEXT, delivered_at TEXT, revises TEXT, asks TEXT, counted TEXT,
+            subkind TEXT, made_by TEXT NOT NULL, started_at TEXT, delivered_at TEXT, counted TEXT,
             dropped_by TEXT, dropped_at TEXT, dropped_why TEXT, options TEXT, picked TEXT);
          CREATE INDEX task_intent ON task(intent_id, no, id);
          CREATE INDEX task_agent ON task(agent_id, blind, state);
@@ -370,7 +368,7 @@ fn line(r: LineRow) -> Result<Line, Fault> {
 const TASK_COLUMNS: &str = "id, intent_id, no, line_id, kind, title, text, state, agent_id, blind, thread_root, reviews, reviewed_sha, \
                             (SELECT json_group_array(finding_id) FROM (SELECT finding_id FROM task_cause c WHERE c.task_id = task.id ORDER BY c.no)), \
                             asked_harness, asked_model, ran_model, delivery_message_id, result, answer_id, card_message_id, \
-                            subkind, made_by, created_at, started_at, delivered_at, revises, asks, counted, dropped_by, dropped_at, dropped_why, options, picked";
+                            subkind, made_by, created_at, started_at, delivered_at, counted, dropped_by, dropped_at, dropped_why, options, picked";
 
 struct TaskRow {
     id: String,
@@ -397,8 +395,6 @@ struct TaskRow {
     subkind: Option<String>,
     made_by: String,
     times: Times,
-    revises: Option<String>,
-    asks: Option<String>,
     counted: Option<String>,
     dropped: (Option<String>, Option<String>, Option<String>),
     options: Option<String>,
@@ -431,12 +427,10 @@ fn task_row(r: &Row<'_>) -> SqlResult<TaskRow> {
         subkind: r.get(21)?,
         made_by: r.get(22)?,
         times: Times { made: r.get(23)?, started: r.get(24)?, delivered: r.get(25)? },
-        revises: r.get(26)?,
-        asks: r.get(27)?,
-        counted: r.get(28)?,
-        dropped: (r.get(29)?, r.get(30)?, r.get(31)?),
-        options: r.get(32)?,
-        picked: r.get(33)?,
+        counted: r.get(26)?,
+        dropped: (r.get(27)?, r.get(28)?, r.get(29)?),
+        options: r.get(30)?,
+        picked: r.get(31)?,
     })
 }
 
@@ -471,11 +465,6 @@ fn task(r: TaskRow) -> Result<Task, Fault> {
         subkind: r.subkind,
         made_by: Some(by_of(T, &r.made_by)?),
         times: r.times,
-        revises: opt(T, r.revises, TaskId::parse)?,
-        asks: match r.asks {
-            Some(list) => serde_json::from_str::<Vec<String>>(&list).map_err(|_| broken(T, "what a gate asks about"))?.iter().map(|t| id(T, t, TaskId::parse)).collect::<Result<_, _>>()?,
-            None => Vec::new(),
-        },
         counted: r.counted.map(|c| of_json(T, "what a delivery counted", &c)).transpose()?,
         options: r.options.map(|o| of_json(T, "what a gate offers", &o)).transpose()?.unwrap_or_default(),
         picked: r.picked,
@@ -491,7 +480,6 @@ fn task(r: TaskRow) -> Result<Task, Fault> {
 const FINDING_BY_ID: &str = "SELECT id, task_id, no, level, text, state, decided_note, impact, places, suggestion, external, decided_by, decided_at, decided_before,
     (SELECT count(*) FROM finding f WHERE f.task_id = finding.task_id AND f.level = finding.level AND f.no <= finding.no) FROM finding WHERE id = ?1";
 const UNCHECKED_IN: &str = "SELECT id FROM task WHERE intent_id = ?1 AND kind = 'implement' AND state = 'delivered' AND NOT EXISTS (SELECT 1 FROM evidence e WHERE e.task_id = task.id)";
-const CAUSES_IN: &str = "SELECT t.id, f.task_id FROM task t JOIN task_cause c ON c.task_id = t.id JOIN finding f ON f.id = c.finding_id WHERE t.intent_id = ?1 ORDER BY t.no, t.id, c.no";
 const CAUSED_BY: &str = "SELECT c.finding_id, t.id FROM task_cause c JOIN task t ON t.id = c.task_id WHERE c.finding_id IN (SELECT value FROM json_each(?1)) ORDER BY c.finding_id, t.no, t.id";
 
 struct FindingRow {
@@ -572,6 +560,8 @@ macro_rules! outputs_where {
 const OUTPUTS: &str = outputs_where!("o.intent_id = ?1 ORDER BY o.doc, o.version");
 const OUTPUTS_OF: &str = outputs_where!("o.task_id IN (SELECT value FROM json_each(?1))");
 const VERSIONS_OF: &str = outputs_where!("(o.intent_id, o.doc) IN (SELECT k.intent_id, k.doc FROM task_output k WHERE k.message_id IN (SELECT value FROM json_each(?1))) ORDER BY o.doc, o.version");
+const ASKED_ABOUT: &str = "SELECT EXISTS (SELECT 1 FROM task t JOIN task_output o ON o.task_id = t.id JOIN task_input i ON i.output_id = o.message_id AND i.ended_at IS NULL
+     JOIN task g ON g.id = i.task_id WHERE t.agent_id = ?1 AND t.blind IN (0, 1) AND g.kind = 'gate' AND g.state IN ('todo', 'waiting'))";
 const GIVEN_TO: &str = "SELECT task_id, output_id, use FROM task_input WHERE task_id IN (SELECT value FROM json_each(?1)) AND ended_at IS NULL";
 
 fn output_row(r: &Row<'_>) -> SqlResult<OutputRow> {
@@ -656,13 +646,13 @@ const COPIED_LINES: &str = "SELECT l.id, l.intent_id, l.no, l.title, l.repositor
 const TASKS: &str = "SELECT id, intent_id, no, line_id, kind, title, text, state, agent_id, blind, thread_root, reviews, reviewed_sha,
             (SELECT json_group_array(finding_id) FROM (SELECT finding_id FROM task_cause c WHERE c.task_id = task.id ORDER BY c.no)),
             asked_harness, asked_model, ran_model, delivery_message_id, result, answer_id, card_message_id,
-            subkind, made_by, created_at, started_at, delivered_at, revises, asks, counted, dropped_by, dropped_at, dropped_why, options, picked
+            subkind, made_by, created_at, started_at, delivered_at, counted, dropped_by, dropped_at, dropped_why, options, picked
      FROM task WHERE intent_id = ?1 ORDER BY no, id";
 
 /// The delivered reviews of (line, commit) pairs, and the tests that named the commit they ran on.
 const REVIEWS_OF: &str = "SELECT t.id, t.intent_id, t.no, t.line_id, t.kind, t.title, t.text, t.state, t.agent_id, t.blind, t.thread_root, t.reviews,
             t.reviewed_sha, (SELECT json_group_array(finding_id) FROM (SELECT finding_id FROM task_cause c WHERE c.task_id = t.id ORDER BY c.no)), t.asked_harness, t.asked_model, t.ran_model, t.delivery_message_id, t.result, t.answer_id, t.card_message_id,
-            t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.revises, t.asks, t.counted, t.dropped_by, t.dropped_at, t.dropped_why, t.options, t.picked
+            t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.counted, t.dropped_by, t.dropped_at, t.dropped_why, t.options, t.picked
      FROM json_each(?1) j JOIN task t ON t.line_id = json_extract(j.value, '$[0]') AND t.reviewed_sha = json_extract(j.value, '$[1]')
      WHERE t.kind IN ('review', 'tests') AND t.state = 'delivered' ORDER BY t.no, t.id";
 
@@ -674,7 +664,7 @@ const FINDING_COUNTS: &str = "SELECT t.line_id, f.state, EXISTS (SELECT 1 FROM t
 /// The implementation tasks of the lines of the list `?1`.
 const IMPLEMENTATIONS_OF: &str = "SELECT t.id, t.intent_id, t.no, t.line_id, t.kind, t.title, t.text, t.state, t.agent_id, t.blind, t.thread_root, t.reviews,
             t.reviewed_sha, (SELECT json_group_array(finding_id) FROM (SELECT finding_id FROM task_cause c WHERE c.task_id = t.id ORDER BY c.no)), t.asked_harness, t.asked_model, t.ran_model, t.delivery_message_id, t.result, t.answer_id, t.card_message_id,
-            t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.revises, t.asks, t.counted, t.dropped_by, t.dropped_at, t.dropped_why, t.options, t.picked
+            t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.counted, t.dropped_by, t.dropped_at, t.dropped_why, t.options, t.picked
      FROM json_each(?1) j JOIN task t ON t.line_id = j.value WHERE t.kind = 'implement' ORDER BY t.line_id, t.no, t.id";
 
 /// The findings in one of the states `?2` of the tasks of the intents `?1`.
@@ -688,7 +678,7 @@ fn findings_in_sql() -> String {
 /// of the list `?1`.
 const WAITING_GATES: &str = "SELECT t.id, t.intent_id, t.no, t.line_id, t.kind, t.title, t.text, t.state, t.agent_id, t.blind, t.thread_root, t.reviews,
             t.reviewed_sha, (SELECT json_group_array(finding_id) FROM (SELECT finding_id FROM task_cause c WHERE c.task_id = t.id ORDER BY c.no)), t.asked_harness, t.asked_model, t.ran_model, t.delivery_message_id, t.result, t.answer_id, t.card_message_id,
-            t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.revises, t.asks, t.counted, t.dropped_by, t.dropped_at, t.dropped_why, t.options, t.picked, t.updated_at
+            t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.counted, t.dropped_by, t.dropped_at, t.dropped_why, t.options, t.picked, t.updated_at
      FROM task t INDEXED BY task_gate_waiting JOIN intent i ON i.id = t.intent_id
      WHERE t.kind = 'gate' AND t.state = 'waiting' AND i.state IN ('draft', 'delegated')
        AND i.project_id IN (SELECT value FROM json_each(?1)) ORDER BY t.updated_at, t.id";
@@ -736,7 +726,7 @@ fn task_by_no_sql() -> String {
 }
 
 fn gate_row(r: &Row<'_>) -> SqlResult<(TaskRow, String)> {
-    Ok((task_row(r)?, r.get(34)?))
+    Ok((task_row(r)?, r.get(32)?))
 }
 
 /// A gate waiting and its card: the card is kept in the unit that makes it wait, so one
@@ -968,8 +958,8 @@ impl Port for Sqlite {
                 &format!(
                     "INSERT INTO task(id, created_at, updated_at, intent_id, no, line_id, kind, title, text, state, agent_id, blind,
                                       thread_root, reviews, reviewed_sha, asked_harness, asked_model, ran_model,
-                                      delivery_message_id, result, answer_id, card_message_id, subkind, made_by, revises, options)
-                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)"
+                                      delivery_message_id, result, answer_id, card_message_id, subkind, made_by, options)
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)"
                 ),
                 params![
                     t.id.as_str(),
@@ -994,7 +984,6 @@ impl Port for Sqlite {
                     t.card.as_ref().map(|x| x.as_str()),
                     t.subkind,
                     t.made_by.as_ref().map(by_text),
-                    t.revises.as_ref().map(|x| x.as_str()),
                     (!t.options.is_empty()).then(|| as_json(&t.options))
                 ],
             )
@@ -1012,7 +1001,7 @@ impl Port for Sqlite {
                 &format!(
                     "UPDATE task SET updated_at = {NOW}, line_id = ?2, title = ?3, text = ?4, state = ?5, agent_id = ?6,
                             reviews = ?7, reviewed_sha = ?8, asked_harness = ?9, asked_model = ?10, ran_model = ?11,
-                            delivery_message_id = ?12, result = ?13, answer_id = ?14, card_message_id = ?15, asks = ?16, counted = ?17, options = ?18, picked = ?19,
+                            delivery_message_id = ?12, result = ?13, answer_id = ?14, card_message_id = ?15, counted = ?16, options = ?17, picked = ?18,
                             started_at = CASE WHEN ?5 = 'doing' THEN coalesce(started_at, {NOW}) ELSE started_at END,
                             delivered_at = CASE WHEN ?5 = 'delivered' THEN coalesce(delivered_at, {NOW}) ELSE delivered_at END
                      WHERE id = ?1"
@@ -1033,7 +1022,6 @@ impl Port for Sqlite {
                     t.result.map(|r| text(RESULTS, r)),
                     t.answer.as_ref().map(|x| x.as_str()),
                     t.card.as_ref().map(|x| x.as_str()),
-                    (!t.asks.is_empty()).then(|| json(&t.asks)),
                     t.counted.as_ref().map(|c| serde_json::json!(c).to_string()),
                     (!t.options.is_empty()).then(|| as_json(&t.options)),
                     t.picked
@@ -1080,16 +1068,12 @@ impl Port for Sqlite {
         all(view, &format!("SELECT {TASK_COLUMNS} FROM task WHERE agent_id = ?1 AND blind IN (0, 1) AND state IN ('todo', 'doing') ORDER BY no, id"), [agent.as_str()], task_row, task)
     }
 
-    fn results_by(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault> {
-        all(view, &format!("SELECT {TASK_COLUMNS} FROM task WHERE agent_id = ?1 AND blind IN (0, 1) AND state = 'delivered' AND kind IN ('design', 'research') ORDER BY no, id"), [agent.as_str()], task_row, task)
+    fn asked_about(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<bool, Fault> {
+        view.conn().query_row(ASKED_ABOUT, [agent.as_str()], |r| r.get(0)).map_err(fault)
     }
 
     fn unchecked_in(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<TaskId>, Fault> {
         all(view, UNCHECKED_IN, [intent.as_str()], |r| r.get::<_, String>(0), |t| id("task", &t, TaskId::parse))
-    }
-
-    fn causes_in(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<(TaskId, TaskId)>, Fault> {
-        all(view, CAUSES_IN, [intent.as_str()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)), |(t, f)| Ok((id("task", &t, TaskId::parse)?, id("finding", &f, TaskId::parse)?)))
     }
 
     fn held_in(&self, _: Own, view: &View<'_>, intents: &[IntentId]) -> Result<Vec<Task>, Fault> {
@@ -1399,7 +1383,7 @@ mod tests {
             ("outputs_of", OUTPUTS_OF, vec![&one], false),
             ("versions_of", VERSIONS_OF, vec![&one], false),
             ("given_to", GIVEN_TO, vec![&one], false),
-            ("causes_in", CAUSES_IN, vec![&"i"], false),
+            ("asked_about", ASKED_ABOUT, vec![&"a"], false),
             ("caused_by", CAUSED_BY, vec![&one], false),
             ("findings_of", FINDINGS_OF, vec![&one], false),
             ("findings_in", &findings_in, vec![&one, &one], false),
