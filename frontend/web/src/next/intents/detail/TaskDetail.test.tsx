@@ -18,7 +18,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 const gate: Task = {
   id: '2', kind: 'gate', its: { kind: 'gate', subkind: 'test' }, state: 'waiting', name: 'i14#2', title: 'Try it', agent: null, after: [],
-  input: { text: 'Read the plan, then try it', causes: [], notes: [] },
+  input: { text: 'Read the plan, then try it', causes: [], notes: [], given: [] },
   output: { evidence: [] },
 }
 const unit = (g: Task): Unit => ({ id: 'u1', project: 'p', tasks: [g], read: true, late: {} })
@@ -38,7 +38,7 @@ const show = (u: Unit) => act(() => root.render(<LiveContext.Provider value={liv
 describe('a task’s trace', () => {
   const work: Task = {
     id: '1', kind: 'implement', its: { kind: 'implement' }, state: 'done', name: 'i14#1', title: 'Do it', agent: 'impl', after: [],
-    input: { text: 'Do it', causes: [], notes: [] }, output: { evidence: [] },
+    input: { text: 'Do it', causes: [], notes: [], given: [] }, output: { evidence: [] },
   }
   const label = '[aria-label="Its agent: harness and model"]'
   const trace = () => host.querySelector(label)?.textContent

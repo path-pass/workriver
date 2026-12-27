@@ -1746,8 +1746,10 @@ fn the_agent_of_a_design_is_not_free_until_its_gate_is_answered() {
     let team = &t.crew.team;
     let xc = w.n.agent_caller(&t.crew.x, None);
     let design = w.delivered(team, workriver::work::Kind::Design, None, &x, &xc, None);
-    let gate = w.work().add_task(&team.tl, &team.intent, &workriver::work::NewTask { after: vec![design], subkind: Some("decide".into()), ..node::world::new_task(workriver::work::Kind::Gate, "confirm") }).unwrap();
+    let output: String = w.n.raw().query_row("SELECT delivery_message_id FROM task WHERE id = ?1", [design.as_str()], |r| r.get(0)).unwrap();
+    let gate = w.work().add_task(&team.tl, &team.intent, &workriver::work::NewTask { inputs: vec![workriver::ids::MessageId::parse(&output).unwrap()], subkind: Some("decide".into()), ..node::world::new_task(workriver::work::Kind::Gate, "confirm") }).unwrap();
     t.handle(Event::Changed);
+    assert_eq!(gate_state(w, &gate), workriver::work::TaskState::Waiting, "X17 in the pass");
     idle_for(&t, &x, agents::FIRST_REMINDER + PAST);
     pass_reminding(&t);
     assert_eq!(reminded(&t), vec![], "the user is asked about its design");

@@ -56,7 +56,7 @@ const ofRow = (t: TaskRow, a: Around): Task => ({
   agent: t.agent === null ? null : agentName(t.agent, a),
   blind: t.blind || undefined,
   after: t.after,
-  input: { text: '', causes: [], notes: [] },
+  input: { text: '', causes: [], notes: [], given: [] },
   output: { evidence: [] },
 })
 
@@ -95,7 +95,7 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
       sha: t.reviewed_sha ?? undefined,
       predecessorDropped: t.predecessor_dropped || undefined,
       choice: t.options && choiceOf(t.options),
-      asks: t.asks?.map(e => ({ task: e.task, title: e.title, version: e.output })),
+      given: t.given ?? [],
     },
     output: {
       findings: t.findings.map(f => findingOf(f, a)),
@@ -111,7 +111,7 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
   for (const { review: id } of n.input.causes) {
     let review = others.find(x => x.id === id)
     // Before the intent's tasks are read, the review is known by its id alone.
-    if (!review) others.push((review = { ...n, id, kind: 'review', its: { kind: 'review' }, title: '', input: { text: '', causes: [], notes: [] } }))
+    if (!review) others.push((review = { ...n, id, kind: 'review', its: { kind: 'review' }, title: '', input: { text: '', causes: [], notes: [], given: [] } }))
     review.output = { evidence: [], findings: caused.filter(c => c.task === id).map(c => findingOf(c, a)) }
   }
   const lead = [...(a.agents?.values() ?? [])].find(x => x.role === 'teamlead' && x.intent === t.intent && x.state !== 'closed')

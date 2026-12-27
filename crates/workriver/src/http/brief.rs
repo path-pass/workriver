@@ -357,14 +357,6 @@ struct AssignedTask {
 
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
-struct BriefDependency {
-    task: TaskId, after: TaskId, message: String,
-    #[serde(flatten)]
-    body: BriefBody,
-}
-
-#[derive(Serialize, TS)]
-#[ts(export_to = "wire.ts")]
 struct ThreadMessage { task: TaskId, message: BriefMessage }
 
 #[derive(Serialize, TS)]
@@ -375,9 +367,6 @@ pub(super) struct WorkerBrief {
     #[ts(optional)]
     project: Option<String>,
     tasks: BriefList<AssignedTask>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    dependencies: Option<BriefList<BriefDependency>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     waiting: Option<BriefList<BriefMessage>>,
@@ -395,11 +384,6 @@ impl WorkerBrief {
             agent: identity(&w.agent), intent:w.intent.to_string(), project:w.project.map(|id| id.to_string()),
             tasks:list(w.tasks,|t| AssignedTask { id:t.id, title:Short::new(&t.title), kind:t.kind,
                 state:t.state, thread:t.thread_root.to_string(), body:body(&t.text) }),
-            dependencies:w.dependencies.map(|rows| BriefList {
-                items:rows.into_iter().map(|(task,after,m)| BriefDependency {
-                    task,after,message:m.id.to_string(),body:body(&m.text)
-                }).collect(), more:w.more_dependencies,
-            }),
             waiting:w.waiting.map(|rows| BriefList { items:rows.into_iter().map(message).collect(),more:w.more_waiting }),
             recent,
         }

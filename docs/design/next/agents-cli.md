@@ -67,8 +67,8 @@ model and its text. This replaces `--note` and `--handoff-file` of
   and its name (`P2-1`), prints each field, then the files, what was added, by whom and when, and the decision; of a task a finding caused, that finding
   whole. It lists the files of the delivery, of each check, note and finding by size, type and quoted name, as `chat show` a message's; an agent cannot open
   one yet, and the options' help and the guide `task` say so.
-- A review requires `--reviewed` with the full commit id (40 or 64 lowercase hex
-  digits). `tests` may name the commit they ran on with it; `task show` then says "Tests ran on
+- A review of code, and one that names no subject, requires `--reviewed` with the full commit id
+  (40 or 64 lowercase hex digits); a review of an output takes none. `tests` may name the commit they ran on with it; `task show` then says "Tests ran on
   commit", not "Reviewed commit". No other task takes it.
 - The `task` recipe gives the findings by a here-document: a finding quotes code, and a backtick
   in a shell argument would run.
@@ -126,7 +126,7 @@ and delegated intents. This R4 read gives no counts from the user's sidebar.
 | `line add INTENT --title T [--repository R --branch B --base BASE] [--worktree W]`, `line edit LINE [--title T] [--branch B] [--base BASE] [--worktree W]` | `POST /api/intents/{id}/lines`, `/api/lines/{id}/edit` | T2 |
 | `line close LINE TEXT` (the handoff), `line drop LINE` | `POST /api/lines/{id}/close`, `/drop` | T3 |
 | `line reopen LINE` | `POST /api/lines/{id}/reopen` | T4 |
-| `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide] --title T TEXT [--line L] [--after TASK]… [--reviews TASK] [--revises DESIGN] [--blind] [--cause FINDING]… [--option ID=LABEL]… [--require-note ID]…` (options: a decide gate's, task-panel.md 2.5), `task edit TASK [--title T] [TEXT] [--option … \| --no-options]` (while it is todo; after that, task note) | `POST /api/intents/{id}/tasks`, `/api/tasks/{id}/edit` | T5 |
+| `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide] --title T TEXT [--line L] [--after TASK]… [--reviews TASK\|OUTPUT] [--input OUTPUT]… [--blind] [--cause FINDING]… [--option ID=LABEL]… [--require-note ID]…` (options: a decide gate's, task-panel.md 2.5), `task edit TASK [--title T] [TEXT] [--input OUTPUT … \| --no-input] [--option … \| --no-options]` (while it is todo; after that, task note) | `POST /api/intents/{id}/tasks`, `/api/tasks/{id}/edit` | T5 |
 | `task assign TASK AGENT` | `POST /api/tasks/{id}/assign` | T6 |
 | `task assign TASK --new NAME --harness H [--model M] [--dir D]` | `POST /api/tasks/{id}/assign-new` | T6a |
 | `task drop TASK --reason WHY`, or TEXT for it (without why, refused) | `POST /api/tasks/{id}/drop` | T7 |
@@ -186,12 +186,11 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
    option picked, said to be the teamlead's, and the user's own words. `task show` names a task's
    output: `Output: dN vN, workriver output show ID`. The title is the task's; an agent cannot give one of its own yet.
    `output list` is whole, never in pages: one over 5 MiB is refused as any answer is (the table below); `--task` asks for one task's.
-   Only `task show` lists the tasks it comes after, and what was **designed and found before it**:
-   each delivered design and research on the way to it, by whom, whether the user confirmed the
-   design and in which gate, which design it revises or is revised in, its note and its files. A
-   delivered revision stands in the place of what it revises. Never for a blind worker.
-   A `decide` gate that waits or is answered lists apart, first, what it asks the user about, as
-   it was delivered when the gate began to wait, or says that it is no delivered design.
+   Only `task show` lists the tasks it comes after, and **what it was given**, a line each:
+   `Input: dN vN "TITLE" from task ID: output ID`, `Reviews:` for what a review reads, with `(vN exists)` when its
+   document has a newer version, or `Input: the text alone`. These are the versions the teamlead named and no
+   others: what else was handed in is under the last line's command, `output list`. Of a gate they are what it asks
+   the user about. A task that is `doing` says how it is delivered. A blind worker is given each as `Input: output ID`, and no list.
    The gate result is `answered done`
    or `answered problem`, without the user's receipt.
 4. **A paged read prints 20** (`chat read`, `agent read`; `--limit` up to 200), oldest
@@ -410,7 +409,7 @@ the head and the body.
   The events `assigned`, `delivered`, `gate` and `gate_answered` all name their
   task as `about task ID`. The assignment opens with `Assigned to you.` and gives
   the commands to read and start that task, record the evidence of each check and
-  deliver it, including the commit for a review. `finding_noted` names its finding, as
+  deliver it, including the commit for a review of code. `finding_noted` names its finding, as
   `about finding ID`; `task_noted` and `task_dropped` name their task.
   The stored kind and the page's card stay as they were.
   In `about merge_result ID`, the id is the merge request's.
@@ -566,7 +565,7 @@ Your notes (last 5): task ID
 |---|---|
 | Manager | Who, the project's model settings, its repositories (id, source, machine), each intent under way (id, state as the page shows it, machine, cut off or not), those intents' merge requests with results, open to-dos, waiting gates and pending approvals, machines with harnesses and quota, waiting for you, the project channel's last 10 |
 | Teamlead | The skeleton above |
-| Worker | Who; its tasks `todo` and `doing`, each with its text; the delivery notes of the tasks each comes after; the last 10 messages across their threads; waiting for you |
+| Worker | Who; its tasks `todo` and `doing`, each with its text; the last 10 messages across their threads; waiting for you |
 | Blind worker | Who, with `You are a blind worker: you see this task and its thread only.`; its task's text; its thread; nothing else, before its delivery and after (R18) |
 
 ## 7. The guides in the binary

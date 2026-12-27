@@ -76,6 +76,7 @@ const en = {
     input: 'Input',
     output: 'Output',
     changesOf: 'Changes from {{label}}',
+    reads: 'What it reviews',
     notStarted: 'Not started yet.',
     notDelivered: 'Not delivered yet.',
     notWaiting: 'Not waiting for you yet.',
@@ -88,7 +89,6 @@ const en = {
   },
   gate: {
     asks: 'What this asks about',
-    asksNone: 'This asks about no delivered design.',
     deploy: 'Manual deploy',
     test: 'Manual test',
     decide: 'Confirm design',
@@ -109,6 +109,7 @@ const en = {
     },
   },
   output: {
+    newer: 'v{{version}} exists',
     answer: 'Your answer to gate #{{no}}: {{title}}',
     picked: 'Option picked',
     option: 'Option picked (the teamlead’s words)',
@@ -147,6 +148,8 @@ const en = {
     you: 'you',
     after: 'after',
     addedList: 'Added to what it asks',
+    given: 'Outputs it was given',
+    givenNone: 'Given no output: the text alone.',
     add: 'Add to what it asks…',
     addConfirm: 'Add',
     addLost: 'No answer came back: it may be recorded. If it is not shown above, add it again.',

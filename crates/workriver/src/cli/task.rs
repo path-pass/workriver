@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use crate::work::{External, GateOption, OTHER, Suggestion};
-use super::{chat::{files, File}, client, quoted};
+use super::{chat::{files, File}, client, output::Output, quoted};
 use super::{client::Failure, records::*};
 
 pub(super) const ATTACH_HELP: &str = "Attach a file: the user opens it on the page; an agent sees only its name, type and size, so say in words what it shows";
@@ -68,13 +68,15 @@ pub enum Command {
         #[arg(long)] line: Option<String>,
         #[arg(long)] after: Vec<String>,
         #[arg(long)] blind: bool,
-        #[arg(long)] reviews: Option<String>,
-        #[arg(long,help="The design a new design is a new version of")] revises: Option<String>,
+        #[arg(long,value_name="ID",help="What a review looks at: a task, for its code, or an output, for that version of a document")] reviews: Option<String>,
+        #[arg(long,value_name="OUTPUT",help="An output it works from; of a gate, what it asks the user about; repeat for several (`output list`)")] input: Vec<String>,
         #[arg(long,help="A finding it answers; repeat for several")] cause: Vec<String>,
         #[command(flatten)] choice: Choice,
     },
     Edit { task: Id, #[arg(long)] title: Option<String>, #[command(flatten)] body: Text, #[command(flatten)] choice: Choice,
-        #[arg(long,conflicts_with="option",help="The gate offers no options any more")] no_options: bool },
+        #[arg(long,conflicts_with="option",help="The gate offers no options any more")] no_options: bool,
+        #[arg(long,value_name="OUTPUT",help="The outputs it works from, in place of all it had; repeat for several")] input: Vec<String>,
+        #[arg(long,conflicts_with="input",help="It works from no output any more")] no_input: bool },
     Assign {
         task: Id,
         #[arg(required_unless_present="new",conflicts_with="new")] agent: Option<Id>,
@@ -118,7 +120,7 @@ impl Choice {
 #[derive(Deserialize)]
 struct Row {
     id: String, state: String, kind: String, subkind: Option<String>, title: String,
-    agent: Option<String>, line: Option<String>, blind: bool,
+    agent: Option<String>, line: Option<String>, blind: bool, #[serde(default)] intent: Option<String>,
 }
 
 impl Row {
@@ -141,10 +143,11 @@ impl Command {
                 Ok(rows.items.into_iter().filter(|r| state.as_ref().is_none_or(|s| *s == r.state))
                     .map(|r|r.line(None,false)).collect::<Vec<_>>().join("\n"))
             }
-            Self::Edit { task,title,body,choice,no_options } => {
+            Self::Edit { task,title,body,choice,no_options,input,no_input } => {
                 let options = choice.read("--no-options takes the options away, and with neither they stay as they are")?;
                 let mut request = json!({"title":title,"text":body.optional()?});
                 if no_options || !options.is_empty() { request["options"] = json!(options); }
+                if no_input || !input.is_empty() { request["inputs"] = json!(input); }
                 post(&format!("/api/tasks/{task}/edit"),request)?;
                 Ok(format!("task {task} edited"))
             }
@@ -194,15 +197,16 @@ impl Command {
                 let id = post_with(&route,json!({"text":body.any_to(&route)?}),&attach)?;
                 Ok(format!("task {task} note {}",string(&id)?))
             }
-            Self::Add { intent, kind, reviewer, gate, title, body, line, after, blind, reviews, revises, cause, choice } => {
+            Self::Add { intent, kind, reviewer, gate, title, body, line, after, blind, reviews, input, cause, choice } => {
                 for (name,given,of) in [("--reviewer",&reviewer,"review"),("--gate",&gate,"gate")] {
                     if given.is_some() && kind != of { return Err((2,format!("{name} is for --kind {of}"))) }
                 }
                 let (name,given) = caused_by(&cause);
                 let options = choice.read("to ask may I, give no --option")?;
                 let mut request = json!({"kind":kind,"subkind":reviewer.or(gate),"title":title,"text":body.read()?,
-                    "line":line,"after":after,"blind":blind,"reviews":reviews,"revises":revises,name:given});
+                    "line":line,"after":after,"blind":blind,"reviews":reviews,name:given});
                 if !options.is_empty() { request["options"] = json!(options); }
+                if !input.is_empty() { request["inputs"] = json!(input); }
                 let id = post(&format!("/api/intents/{intent}/tasks"),request)?;
                 Ok(format!("task {} todo",string(&id)?))
             }
@@ -224,18 +228,32 @@ fn or_one<T>(all: Vec<T>, one: Option<T>) -> Vec<T> {
 #[derive(Deserialize)]
 struct Detail {
     #[serde(flatten)] row: Row, dropped: Option<Dropped>, output: Option<Handed>,
+    #[serde(default)] given: Vec<GivenOutput>,
     text: String, thread_root: String, made_by: Option<String>, made_at: String,
     started_at: Option<String>, delivered_at: Option<String>, after: Vec<String>, predecessor_dropped: bool,
     // `cause`, `cause_finding` and a finding's `fix_task`: what a service of an earlier build says instead.
-    #[serde(default)] causes: Vec<String>, cause: Option<String>, cause_finding: Option<Finding>, reviews: Option<String>, revises: Option<String>, reviewed_sha: Option<String>,
+    #[serde(default)] causes: Vec<String>, cause: Option<String>, cause_finding: Option<Finding>, reviews: Option<String>, reviewed_sha: Option<String>,
     delivery: Option<String>, delivery_note: Option<String>, #[serde(default)] delivery_files: Vec<File>, #[serde(default)] delivery_long: bool, result: Option<String>,
     #[serde(default)] options: Vec<GateOption>, picked: Option<String>,
     asked: Option<Model>, ran_model: Option<String>,
-    evidence: Vec<Evidence>, findings: Vec<Finding>, #[serde(default)] cause_findings: Vec<Finding>, notes: Vec<Note>, #[serde(default)] earlier: Vec<Earlier>, asks: Option<Vec<Earlier>>,
+    evidence: Vec<Evidence>, findings: Vec<Finding>, #[serde(default)] cause_findings: Vec<Finding>, notes: Vec<Note>,
 }
 /// Its delivery's number, or that of the user's answer.
 #[derive(Deserialize)]
 struct Handed { id: String, doc: i64, version: i64 }
+/// A version the teamlead gave it; the id and what for alone, for a blind worker.
+#[derive(Deserialize)]
+struct GivenOutput { id: String, used: String, output: Option<Output>, newer: Option<Output> }
+
+impl GivenOutput {
+    fn line(self) -> String {
+        let what = if self.used == "review" { "Reviews" } else { "Input" };
+        let which = self.output.map_or(format!("output {}",self.id),|o| o.line(quoted));
+        let newer = self.newer.map(|n| format!(" (v{} exists)",n.version)).unwrap_or_default();
+        format!("\n{what}: {which}{newer}")
+    }
+}
+
 #[derive(Deserialize)]
 struct Dropped { by: String, at: String, why: String }
 #[derive(Deserialize)]
@@ -248,38 +266,6 @@ struct Finding {
     #[serde(default)] impact: String, #[serde(default)] places: Vec<String>, suggestion: Option<Suggestion>, external: Option<External>,
     decided_note: Option<String>, #[serde(default)] leads_to: Vec<String>, fix_task: Option<String>, #[serde(default)] files: Vec<File>, #[serde(default)] notes: Vec<Note>,
 }
-#[derive(Deserialize)]
-struct Earlier {
-    task: String, kind: String, title: String, by: Option<String>, delivery: Option<String>,
-    note: Option<String>, note_long: bool, files: Vec<EarlierFile>, gate: Option<String>, confirmed: Option<bool>,
-    under_review: bool, revises: bool, revised_in: Option<String>, in_place_of: Option<String>,
-}
-#[derive(Deserialize)]
-struct EarlierFile { id: String, name: String }
-
-impl Earlier {
-    /// One line of whose it is and where its gate stands, its note and its files.
-    fn show(self, out: &mut String) {
-        *out += &format!("\n{} {} {}",self.kind,self.task,quoted(self.title));
-        if self.under_review { *out += ", the design under review"; } else if self.revises { *out += ", the design you revise"; }
-        if let Some(t) = self.in_place_of { *out += &format!(", revises {t}"); }
-        if let Some(a) = self.by { *out += &format!(", {} by {a}",if self.kind == "research" { "found" } else { "designed" }); }
-        if let Some(g) = self.gate {
-            *out += &match self.confirmed {
-                Some(true) => format!(", confirmed by the user in {g}"),
-                Some(false) => format!(", not confirmed by the user in {g}"),
-                None => format!(", not confirmed yet (gate {g})"),
-            };
-        }
-        if let Some(t) = self.revised_in { *out += &format!(", being revised in {t}"); }
-        match self.note.filter(|n| !n.is_empty()) {
-            Some(n) => preview(out,&n,self.note_long,self.delivery.map(|m| format!("chat show {m}")).as_deref()),
-            None => *out += "\n(no note)",
-        }
-        for f in self.files { *out += &format!("\nFile: {} {}",f.id,quoted(f.name)); }
-    }
-}
-
 #[derive(Deserialize)]
 struct Note { id: String, by: String, #[serde(default)] at: Option<String>, text: String, #[serde(default)] files: Vec<File> }
 
@@ -321,6 +307,10 @@ impl Detail {
     fn show(self, full: bool) -> String {
         let cmd = format!("task show {}",self.row.id);
         let tests = self.row.kind == "tests";
+        // A blind worker is not told who made it, nor of any list.
+        let (doing, id) = (self.row.state == "doing", self.row.id.clone());
+        let (review, document) = (self.row.kind == "review", self.given.iter().any(|g| g.used == "review"));
+        let list = self.made_by.as_ref().and(self.row.intent.clone());
         let mut out = self.row.line(self.result,true);
         out += &format!("\nThread: {}\nMade: {}",self.thread_root,self.made_at);
         if let Some(by) = self.made_by { out += &format!(" by {by}"); }
@@ -329,7 +319,8 @@ impl Detail {
         for t in self.after { out += &format!("\nAfter task {t}"); }
         if self.predecessor_dropped { out += "\nPredecessor dropped"; }
         if let Some(t) = self.reviews { out += &format!("\nReviews task {t}"); }
-        if let Some(t) = self.revises { out += &format!("\nRevises task {t}"); }
+        if self.given.is_empty() { out += "\nInput: the text alone"; }
+        for g in self.given { out += &g.line(); }
         for f in or_one(self.causes,self.cause) { out += &format!("\nCause: finding {f}"); }
         if let Some(s) = self.reviewed_sha { out += &format!("\n{}: {}",if tests { "Tests ran on commit" } else { "Reviewed commit" },quoted(s)); }
         if let Some(m) = self.asked {
@@ -372,16 +363,11 @@ impl Detail {
             files(&mut out,&n.files);
         }
         for f in self.findings { f.show(&mut out,&mut budget,"Findings"); }
-        let gate = self.asks.is_some();
-        if let Some(asks) = self.asks {
-            out += if asks.is_empty() { "\nThis gate asks about no delivered design." } else { "\nWhat this gate asks the user about:" };
-            for e in asks { e.show(&mut out); }
+        if doing {
+            let code = review && !document;
+            out += &format!("\nDeliver: workriver task deliver {id} --file SUMMARY{}{}",if code { " --reviewed SHA" } else { "" },if review { " --findings FILE" } else { "" });
         }
-        if !self.earlier.is_empty() {
-            out += if gate { "\nDesigned and found before this task, not what this gate asks about:" }
-                else { "\nDesigned and found before this task (each design says whether the user confirmed it):" };
-            for e in self.earlier { e.show(&mut out); }
-        }
+        if let Some(i) = list { out += &format!("\nEvery output of the intent: workriver output list {i}"); }
         budget.finish(&mut out,&cmd);
         out
     }
@@ -403,7 +389,7 @@ mod tests {
         let finding = |id: &str| json!({"id":id,"name":"P2-1","level":"p2","state":"accepted","text":"it is slow","impact":"a wait","places":["a.rs"],"decided_note":"real","fix_task":"t2"});
         let earlier = json!({"id":"t1","state":"todo","kind":"implement","title":"fix","agent":null,"line":null,"blind":false,
             "text":"fix it","thread_root":"m1","made_at":"2026-01-01T00:00:00Z","after":[],"predecessor_dropped":false,
-            "cause":"f1","cause_finding":finding("f1"),"reviews":null,"revises":null,"reviewed_sha":null,"delivery":null,"delivery_note":null,"result":null,
+            "cause":"f1","cause_finding":finding("f1"),"reviews":null,"reviewed_sha":null,"delivery":null,"delivery_note":null,"result":null,
             "asked":null,"ran_model":null,"evidence":[],"findings":[finding("f2")],"notes":[]});
         let text = serde_json::from_value::<Detail>(earlier).unwrap().show(true);
         for part in ["

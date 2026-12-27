@@ -350,23 +350,15 @@ describe('its input', () => {
     }
   })
 
-  it('a gate shows the design it asks about, the way to it and a link to its text, waiting and once answered; about none, it says so', async () => {
-    const asks = [{ task: ID(2), kind: 'design', title: 'task 2', note: 'Tokens in the keychain', note_long: false, delivery: 'm2', output: version(1, 2), files: [], under_review: false, revises: false }]
-    // One delivered since is in the read and is not drawn as what it asks about.
-    const earlier = [{ ...asks[0]!, task: ID(3), title: 'task 3', note: 'Tokens in a file', in_place_of: ID(2) }]
-    const gate = { kind: 'gate', agent: null, asks, earlier } as unknown as Partial<TaskDetail>
-    await draw(whole({ ...gate, state: 'waiting' }))
-    for (const state of ['waiting', 'answered'] as const) {
+  it('a gate shows what it asks about, each a link to its text, waiting and once answered; about none, it says nothing of it', async () => {
+    const gate = { kind: 'gate', agent: null, given: [{ id: 'o1', used: 'input', output: version(1, 2) }, { id: 'o2', used: 'input', output: version(2, 3) }] } as unknown as Partial<TaskDetail>
+    await draw(whole({ ...gate, state: 'todo' }))
+    for (const state of ['todo', 'waiting', 'answered'] as const) {
       await again(whole({ ...gate, state }))
-      expect(input().querySelector('[data-asks]')!.textContent).toBe('What this asks abouti14#2 task 2d1 v1 task 2')
-      expect(host.textContent).not.toContain('Tokens in a file')
+      expect(input().querySelector('[data-given]')!.textContent).toBe('What this asks aboutd1 v1 task 2d2 v1 task 3')
+      await again(whole({ ...gate, state, given: undefined }))
+      expect(input().querySelector('[data-given]')).toBeNull()
     }
-    await press(input().querySelector('[data-asks] [data-chip="task"]')!)
-    expect(got.went.pop()).toMatchObject({ task: ID(2) })
-    await again(whole({ ...gate, state: 'waiting', asks: [] }))
-    expect(input().querySelector('[data-asks]')!.textContent).toBe('This asks about no delivered design.')
-    await again(whole({ ...gate, state: 'todo', asks: undefined }))
-    expect(input().querySelector('[data-asks]')).toBeNull()
   })
 
   it('a gate that never comes to wait, a task before it dropped, says why, and invites no answer', async () => {
@@ -646,9 +638,35 @@ describe('its output', () => {
     }
   })
 
+  it('the versions a task was given are links, what a review is of apart, with a newer one beside; with none it says so', async () => {
+    const [one, two] = [version(1, 2), version(2, 3)]
+    const newer = { ...version(1, 4), id: 'o9', version: 3 }
+    const given = [{ id: one.id, used: 'review', output: one }, { id: two.id, used: 'input', output: two, newer }]
+    const said = () => [...input().querySelectorAll('[data-given]')].map(e => e.textContent)
+    await draw(whole())
+    for (const kind of ['implement', 'review', 'design', 'tests'] as const) {
+      await again(whole({ kind, given } as unknown as Partial<TaskDetail>))
+      expect(said()).toEqual([...(kind === 'review' || kind === 'tests' ? ['What it reviewsd1 v1 task 2'] : []), 'Outputs it was givend2 v1 task 3 · v3 exists'])
+      await again(whole({ kind }))
+      expect(said()).toEqual(['Given no output: the text alone.'])
+    }
+    await again(whole({ kind: 'review', given: given.slice(0, 1) } as unknown as Partial<TaskDetail>))
+    expect(said()).toEqual(['What it reviewsd1 v1 task 2'])
+    await again(whole({ kind: 'implement', given } as unknown as Partial<TaskDetail>))
+    const [its, latest] = [...input().querySelectorAll('[data-given] [data-output]')]
+    got.asked = []
+    for (const [e, title] of [[its!, 'd2 v1 task 3'], [latest!, 'd1 v3 task 4']] as const) {
+      await press(e)
+      expect(shown()!.querySelector('[data-slot="dialog-title"]')!.textContent).toBe(title)
+      await press(shown()!.querySelector('[data-slot="dialog-close"]') ?? shown()!.querySelector('button')!)
+      await settle()
+    }
+    expect(got.asked).toEqual([two.id, 'o9'])
+  })
+
   it('one that cannot be read says so in the window it opened, and is read again there', async () => {
     got.output = new Refused(500, { code: 'x', message: 'broken' } as never)
-    await draw(whole({ kind: 'gate', state: 'waiting', agent: null, asks: [{ task: ID(2), title: 'task 2', output: version(1, 2) }] } as unknown as Partial<TaskDetail>))
+    await draw(whole({ kind: 'gate', state: 'waiting', agent: null, given: [{ id: 'o1', used: 'input', output: version(1, 2) }] } as unknown as Partial<TaskDetail>))
     // Not opened, or not read, it keeps nobody from answering.
     const submit = () => [...output().querySelectorAll('button')].find(b => b.textContent === 'Submit')!
     expect(submit().disabled).toBe(false)

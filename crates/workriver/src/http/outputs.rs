@@ -37,12 +37,17 @@ async fn list(State(e): State<Arc<Entry>>, called: Called, Path(intent): Path<St
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts", optional_fields)]
 pub(super) struct OutputOne {
-    output: OutputVersion,
+    /// Absent for a blind worker.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output: Option<OutputVersion>,
     #[serde(skip_serializing_if = "Option::is_none")]
     answer: Option<OutputAnswer>,
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<String>,
     files: Vec<Attachment>,
+    /// How many files a blind worker is not given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    withheld: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     names: Option<Names>,
 }
@@ -53,7 +58,7 @@ async fn one(State(e): State<Arc<Entry>>, called: Called, Path(output): Path<Str
         let b = e.parts.b;
         let o = b.read(|v| views::outputs::one(b, v, e.parts.chat, &called.caller, &output))?;
         let answer = o.answer.map(|(result, picked, option)| OutputAnswer { result, picked, option });
-        Ok(axum::Json(OutputOne { output: (&o.output).into(), answer, text: o.text, files: o.files.iter().map(Attachment::from).collect(), names: o.names.as_ref().map(Names::from) }))
+        Ok(axum::Json(OutputOne { output: o.output.as_ref().map(Into::into), answer, text: o.text, files: o.files.iter().map(Attachment::from).collect(), withheld: Some(o.withheld).filter(|n| *n > 0), names: o.names.as_ref().map(Names::from) }))
     })
     .await
 }

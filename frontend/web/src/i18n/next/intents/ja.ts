@@ -74,6 +74,7 @@ const ja: OneForm<typeof en> = {
     input: '入力',
     output: '出力',
     changesOf: '{{label}} による変更',
+    reads: 'レビューの対象',
     notStarted: 'まだ開始していません。',
     notDelivered: 'まだ納品されていません。',
     notWaiting: 'まだあなたの番ではありません。',
@@ -86,7 +87,6 @@ const ja: OneForm<typeof en> = {
   },
   gate: {
     asks: '確認の対象',
-    asksNone: '提出済みの設計は対象になっていません。',
     deploy: '手動デプロイ',
     test: '手動テスト',
     decide: '設計の確認',
@@ -107,6 +107,7 @@ const ja: OneForm<typeof en> = {
     },
   },
   output: {
+    newer: 'v{{version}} があります',
     answer: 'ゲート #{{no}} へのあなたの回答：{{title}}',
     picked: '選んだ項目',
     option: '選んだ項目（文言は teamlead が書いたもの）',
@@ -145,6 +146,8 @@ const ja: OneForm<typeof en> = {
     you: 'あなた',
     after: '先行タスク：',
     addedList: '追加された要件',
+    given: '指定された入力',
+    givenNone: '指定された成果物はありません。説明だけです。',
     add: '要件に追加…',
     addConfirm: '追加',
     addLost: '返答がありませんでした。記録されている可能性があります。上に表示されていなければ、もう一度追加してください。',

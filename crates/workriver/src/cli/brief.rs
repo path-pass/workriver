@@ -176,13 +176,11 @@ struct Body { text:String, cut:bool }
 #[derive(Deserialize)]
 struct Assigned { id:String, title:String, state:String, kind:String, thread:String, #[serde(flatten)] body:Body }
 #[derive(Deserialize)]
-struct Dependency { task:String, after:String, message:String, #[serde(flatten)] body:Body }
-#[derive(Deserialize)]
 struct Thread { task:String, message:Message }
 #[derive(Deserialize)]
 struct Worker {
     agent:Agent, intent:String, project:Option<String>, tasks:Rows<Assigned>,
-    dependencies:Option<Rows<Dependency>>, waiting:Option<Rows<Message>>, recent:Vec<Thread>,
+    waiting:Option<Rows<Message>>, recent:Vec<Thread>,
 }
 
 impl Body {
@@ -211,9 +209,6 @@ fn worker(b: Worker,text: &mut String) -> Result<(),client::Failure> {
         let full = format!("workriver task show {} --full",t.id);
         t.body.write(format!("task {} {} {} {} Thread {}",t.id,t.state,t.kind,short(t.title),t.thread),Some(&full))
     }).collect());
-    if let Some(deps) = b.dependencies {
-        section("Delivery",deps.lines(|d| d.body.write(format!("task {} After task {} message {}",d.task,d.after,d.message),Some(&format!("workriver chat show {}",d.message)))).collect());
-    }
     if let Some(waiting) = b.waiting { section("Waiting for you",waiting.lines(message).collect()); }
     section("Thread",b.recent.into_iter().map(|r| format!("task {} {}",r.task,message(r.message))).collect());
     Ok(())

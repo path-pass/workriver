@@ -306,11 +306,6 @@ pub struct Task {
     /// A review: the task it reviews, and the commit it reviewed (given at delivery).
     pub reviews: Option<TaskId>,
     pub reviewed_sha: Option<String>,
-    /// A design: the design it was said to revise.
-    pub revises: Option<TaskId>,
-    /// A `decide` gate that waits or waited: the designs and research it asks the user about,
-    /// as they were when it began to.
-    pub asks: Vec<TaskId>,
     /// A `decide` gate that asks which: what the user picks from; empty: none.
     pub options: Vec<GateOption>,
     /// The finding that led to it.
@@ -448,12 +443,22 @@ pub enum Outcome {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Output {
     pub id: MessageId,
+    pub intent: IntentId,
     pub doc: i64,
     pub version: i64,
     pub title: String,
     pub task: TaskId,
     pub task_no: i64,
     pub gate: bool,
+}
+
+/// What a task is given a version for: to work from, or as what it reviews.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
+pub enum Use {
+    Input,
+    Review,
 }
 
 /// A check run on a task's work: the command, what came of it and its result in words.
@@ -610,12 +615,10 @@ pub trait Port: Backend {
     /// Needs: read in a unit, none of them changes state before it commits (a gate waits).
     fn deps_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<(TaskId, TaskId, Option<TaskState>)>, Fault>;
 
-    /// The tasks of an intent that answer a finding, each with the task the finding is of.
-    fn causes_in(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<(TaskId, TaskId)>, Fault>;
     /// The implement tasks of an intent delivered with no check run.
     fn unchecked_in(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<TaskId>, Fault>;
-    /// The designs and research `agent` delivered, by number.
-    fn results_by(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault>;
+    /// Whether a gate not yet answered was given something `agent` handed in.
+    fn asked_about(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<bool, Fault>;
 
     fn insert_finding(&self, own: Own, unit: &mut Self::Unit<'_>, finding: &Finding) -> Result<(), Fault>;
     /// Writes a decision: the state, whose, now, its note, and the state it changed, if one.
@@ -642,6 +645,12 @@ pub trait Port: Backend {
     /// An intent's, by document, then version.
     fn outputs(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<Output>, Fault>;
     fn outputs_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<Output>, Fault>;
+    /// Every version of the documents the outputs `ids` are of, by document, then version.
+    fn versions_of(&self, own: Own, view: &Self::View<'_>, ids: &[MessageId]) -> Result<Vec<Output>, Fault>;
+    /// What `task` is given for `used`: these versions, and no other any more.
+    fn give(&self, own: Own, unit: &mut Self::Unit<'_>, task: &TaskId, used: Use, outputs: &[MessageId]) -> Result<(), Fault>;
+    /// The versions each of `tasks` is given: (task, output, what for).
+    fn given_to(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<(TaskId, MessageId, Use)>, Fault>;
 
     fn insert_evidence(&self, own: Own, unit: &mut Self::Unit<'_>, evidence: &Evidence) -> Result<(), Fault>;
     fn evidence(&self, own: Own, view: &Self::View<'_>, id: &EvidenceId) -> Result<Option<Evidence>, Fault>;

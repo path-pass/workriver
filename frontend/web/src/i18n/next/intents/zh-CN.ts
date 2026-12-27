@@ -74,6 +74,7 @@ const zh: OneForm<typeof en> = {
     input: '输入',
     output: '输出',
     changesOf: '{{label}} 的改动',
+    reads: '审的是',
     notStarted: '还没有开始。',
     notDelivered: '还没有交付。',
     notWaiting: '还没轮到你。',
@@ -86,7 +87,6 @@ const zh: OneForm<typeof en> = {
   },
   gate: {
     asks: '所问的内容',
-    asksNone: '这一步没有问到任何已交付的设计。',
     deploy: '手动部署',
     test: '手动试用',
     decide: '确认方案',
@@ -107,6 +107,7 @@ const zh: OneForm<typeof en> = {
     },
   },
   output: {
+    newer: '已有 v{{version}}',
     answer: '你对关卡 #{{no}} 的答复：{{title}}',
     picked: '所选项',
     option: '所选项（文字由 teamlead 写）',
@@ -145,6 +146,8 @@ const zh: OneForm<typeof en> = {
     you: '你',
     after: '排在它之前：',
     addedList: '补充的要求',
+    given: '指定的输入',
+    givenNone: '没有指定产出，只有说明。',
     add: '补充要求…',
     addConfirm: '补充',
     addLost: '没有收到回复：可能已经记录。如果上面没有显示，请再补充一次。',

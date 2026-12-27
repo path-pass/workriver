@@ -4,8 +4,8 @@ use clap::Subcommand;
 
 const GUIDES: [(&str, usize, usize); 9] = [
     ("manager", 240, 0), ("teamlead", 240, 0), ("worker", 240, 0),
-    ("chat", 250, 4), ("task", 300, 8), ("manager-work", 400, 6),
-    ("plan", 450, 12), ("review", 300, 7), ("merge", 350, 5),
+    ("chat", 250, 4), ("task", 300, 9), ("manager-work", 400, 6),
+    ("plan", 450, 13), ("review", 300, 7), ("merge", 350, 5),
 ];
 
 fn tree() -> clap::Command {
@@ -80,7 +80,7 @@ fn parse(line: &str) -> Result<(),String> {
     let tasks = &["task","reviews","after"][..];
     let messages = &["message","thread","before"][..];
     let ids = [
-        ("T",tasks), ("REVIEW",tasks), ("M",messages), ("ROOT",messages),
+        ("T",tasks), ("REVIEW",tasks), ("M",messages), ("ROOT",messages), ("O",&["output","input","reviews"]),
         ("I",&["intent"]), ("P",&["project"]), ("L",&["line"]), ("A",&["agent"]),
         ("R",&["repository"]), ("D",&["todo"]), ("F",&["finding","cause"]),
         ("Q",&["request"]), ("MACHINE",&["machine"]),
@@ -154,6 +154,8 @@ fn check(text: &str, limit: usize, examples: usize) -> Result<usize,String> {
                 match code {
                     "workriver kept N" => parse("workriver kept 1")?,
                     "workriver chat post" => parse("workriver chat post --intent \"$I\" --to human --file -")?,
+                    "output list" => parse("workriver output list \"$I\"")?,
+                    "task show" => parse("workriver task show \"$T\"")?,
                     "review"|"merge" => parse(&format!("workriver guide {code}"))?,
                     "--to"|"reply:" => (),
                     _ => parse(code)?,
@@ -246,7 +248,7 @@ fn teamlead_is_guided_to_delegate_implementation() {
 #[test]
 fn the_users_gate_follows_the_review() {
     let plan = run(&mut cli(&["guide","plan"]),0);
-    let gate = plan.lines().find(|line| line.contains("--kind gate")).unwrap();
+    let gate = plan.lines().find(|line| line.contains("--gate test")).unwrap();
     assert!(gate.contains(r#"--after "$REVIEW""#),"{gate}");
     let review = run(&mut cli(&["guide","review"]),0);
     assert!(review.contains("For the user's check of a change, make a gate after the review."));
@@ -282,6 +284,7 @@ fn guide_id_arguments() {
         r#"workriver merge request "$Q" --branch "$B" --sha "$SHA""#,
         r#"workriver intent delegate "$I" --machine "$M""#,
         r#"workriver task add "$I" --kind implement --title "$TITLE" --file "$JOB" --after "$T" --after "$A""#,
+        r#"workriver task add "$I" --kind implement --title "$TITLE" --file "$JOB" --input "$T""#,
     ];
     for cmd in wrong {
         assert!(parse(cmd).unwrap_err().starts_with("wrong id for "),"{cmd}");
@@ -290,8 +293,8 @@ fn guide_id_arguments() {
 
 #[test]
 fn guide_prose_options() {
-    assert!(check("Use --after for a dependency.",20,0).is_ok());
-    assert!(check("Use --afterwards for a dependency.",20,0).is_err());
+    assert!(check("Use --after for order only.",20,0).is_ok());
+    assert!(check("Use --afterwards for order only.",20,0).is_err());
     assert!(check("Start a worker, then run workriver task hand --out.",20,0).is_err());
 }
 

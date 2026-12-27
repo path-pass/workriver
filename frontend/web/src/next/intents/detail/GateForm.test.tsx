@@ -27,7 +27,7 @@ vi.mock('../../api/calls', () => ({ taskWhole: () => { svc.reads++; return svc.r
 vi.mock('../../app/route', () => ({ go: () => {}, goToTask: () => {} }))
 const posts = () => svc.sent as Sent[]
 
-const gateOf = (o: Partial<Task> = {}, answers: Answer[] = []): Task => ({ id: 'g1', kind: 'gate', its: { kind: 'gate', subkind: 'test' }, state: 'waiting', name: 'i14#8', title: 'Try it', agent: null, after: [], input: { text: 'Open it', causes: [], notes: [] }, output: { evidence: [], answers }, ...o })
+const gateOf = (o: Partial<Task> = {}, answers: Answer[] = []): Task => ({ id: 'g1', kind: 'gate', its: { kind: 'gate', subkind: 'test' }, state: 'waiting', name: 'i14#8', title: 'Try it', agent: null, after: [], input: { text: 'Open it', causes: [], notes: [], given: [] }, output: { evidence: [], answers }, ...o })
 const gate = gateOf()
 const unit: Unit = { id: 'i1', project: 'p', tasks: [gate], read: true, late: {} }
 const accepted = (id = 'a1') => ({ answer: { id, progress: 'confirmed' }, task: {} })
@@ -424,7 +424,7 @@ describe('an answer no reply came back for', () => {
 })
 
 const choice = { surface: { version: '1.0', createSurface: { components: [{}, { component: 'ChoicePicker', options: [{ value: 'short', label: 'Short' }, { value: 'long', label: 'Long' }] }] } }, needs_note: ['long'] }
-const question = (o: Partial<Task> = {}, answers: Answer[] = []) => gateOf({ its: { kind: 'gate', subkind: 'decide', choice: true }, input: { text: '', causes: [], notes: [], choice }, ...o }, answers)
+const question = (o: Partial<Task> = {}, answers: Answer[] = []) => gateOf({ its: { kind: 'gate', subkind: 'decide', choice: true }, input: { text: '', causes: [], notes: [], given: [], choice }, ...o }, answers)
 
 describe('a gate with options', () => {
   const pick = (value: string) => act(async () => el.querySelector<HTMLButtonElement>(`[data-slot=radio-group-item][value="${value}"]`)!.click())

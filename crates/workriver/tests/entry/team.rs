@@ -356,44 +356,6 @@ fn a_task_of_each_kind_from_the_command_line() {
     assert!(text.contains("\nStarted: ") && text.contains("\nDelivered: ") && text.contains(" P2-1 open"),"{text}");
 }
 
-#[test]
-fn a_task_shows_what_was_designed_before_it_and_whether_the_user_confirmed_it() {
-    let (fx,s,user) = served_up();
-    let port = machine_port(&fx,&s);
-    let i = fx.team.intent.as_str();
-    let call = |args:&[&str]| run(&mut agent(port,&fx.teamlead,args),0);
-    let add = |title:&str,more:&[&str]| made(&call(&[&["task","add",i,"--title",title,"--text","read"],more].concat()),"task ");
-    let research = add("Compare stores",&["--kind","research"]);
-    let design = add("Where tokens live",&["--kind","design","--after",&research]);
-    for (t,note) in [(&research,"Three compared."),(&design,"In the store.\nThe page holds none.")] {
-        call(&["task","start",t]);
-        call(&["task","deliver",t,"--text",note]);
-    }
-    let gate = add("Confirm",&["--kind","gate","--gate","decide","--after",&design]);
-    let build = add("Build",&["--kind","implement","--after",&gate]);
-    let lead = &fx.team.lead.id;
-    let text = call(&["task","show",&build]);
-    assert!(text.contains(&format!("\nDesigned and found before this task (each design says whether the user confirmed it):\nresearch {research} \"Compare stores\", found by {lead}\n  | Three compared.\ndesign {design} \"Where tokens live\", designed by {lead}, not confirmed yet (gate {gate})\n  | In the store.\n  | The page holds none.")),"{text}");
-    let review = add("Read it",&["--kind","review","--reviewer","architecture-review","--reviews",&design]);
-    assert!(call(&["task","show",&review]).contains(&format!("design {design} \"Where tokens live\", the design under review, designed by")),"the design it reads");
-    assert!(!call(&["task","show",&research]).contains("before this task"));
-    let revised = add("Where they live now",&["--kind","design","--revises",&design,"--after",&gate]);
-    let text = call(&["task","show",&revised]);
-    assert!(text.contains(&format!("\nRevises task {design}")) && text.contains(&format!("design {design} \"Where tokens live\", the design you revise")),"{text}");
-    assert!(run(&mut agent(port,&fx.teamlead,&["task","add",i,"--title","x","--text","y","--kind","design","--revises",&research]),1).contains("only a design revises a task, and only a design"));
-
-    // The gate's own: what it asks about, apart from a design delivered since; nothing, said.
-    task_until(&s,&user,&gate,"the gate waits",|t| t["state"]=="waiting");
-    call(&["task","start",&revised]);
-    call(&["task","deliver",&revised,"--text","In the keychain."]);
-    let text = call(&["task","show",&gate]);
-    assert!(text.contains(&format!("\nWhat this gate asks the user about:\ndesign {design} \"Where tokens live\", designed by {lead}, not confirmed yet (gate {gate}), being revised in {revised}\n  | In the store.\n  | The page holds none.\nDesigned and found before this task, not what this gate asks about:\nresearch {research} ")),"{text}");
-    assert!(text.contains(&format!("\ndesign {revised} \"Where they live now\", revises {design}, designed by {lead}\n  | In the keychain.")),"{text}");
-    let none = add("Go",&["--kind","gate","--gate","decide"]);
-    task_until(&s,&user,&none,"the second gate waits",|t| t["state"]=="waiting");
-    assert!(call(&["task","show",&none]).contains("\nThis gate asks about no delivered design."));
-}
-
 /// What a command line of the build before the six kinds decodes, as it was then: every field it
 /// names has to be there, and a field it does not name is passed over.
 #[allow(dead_code)]
@@ -438,7 +400,7 @@ fn an_earlier_command_line_reads_the_new_kinds() {
     let add = |more:&[&str]| made(&run(&mut agent(port,&fx.teamlead,&[&["task","add",i,"--title","one","--text","read"],more].concat()),0),"task ");
     let design = add(&["--kind","design"]);
     let made = [
-        (add(&["--kind","design","--revises",&design]),"design"), (add(&["--kind","tests","--blind"]),"tests"), (add(&["--kind","research"]),"research"),
+        (add(&["--kind","design","--after",&design]),"design"), (add(&["--kind","tests","--blind"]),"tests"), (add(&["--kind","research"]),"research"),
         (add(&["--kind","review","--reviewer","security-review"]),"review"), (add(&["--kind","gate","--gate","decide","--after",&design]),"gate"), (design,"design"),
     ];
     let read = |path:&str| ok(get(s.port,path,&fx.teamlead));
@@ -570,10 +532,11 @@ fn a_gate_with_options_from_the_command_line() {
     let got = ok(answer(&user,json!({"result":"answered","option":"hold","text":"after lunch"})));
     assert_eq!((got["answer"]["result"].clone(),got["answer"]["option"].clone(),got["answer"]["text"].clone()),(json!("answered"),json!("hold"),json!("after lunch")));
     assert_eq!((whole()["result"].clone(),whole()["picked"].clone(),whole()["answers"][0]["option"].clone()),(json!("answered"),json!("hold"),json!("hold")));
-    // The page copies the message as it was recorded.
+    // The page copies the message as the teamlead was given it.
     let message: String = store(&fx).query_row("SELECT text FROM message WHERE id = (SELECT message_id FROM gate_answer WHERE task_id = ?1)",[&t],|r| r.get(0)).unwrap();
     assert!(message.contains(&t) && message.ends_with("\n\nafter lunch"),"{message}");
-    assert_eq!(whole()["answers"][0]["told"],json!(message));
+    let told = whole()["answers"][0]["told"].as_str().unwrap().to_owned();
+    assert!(told.starts_with("[workriver] from workriver · message ") && told.contains(&format!(" --after {t} --input ")) && told.ends_with(&format!("\n\n{message}")),"{told}");
     assert!(ok(get(s.port,&path,&fx.manager))["task"].get("answers").is_none(),"the user's alone");
     assert!(shown(&t).contains("\nChose: hold \"Not yet\""),"{}",shown(&t));
 }

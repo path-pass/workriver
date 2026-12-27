@@ -133,8 +133,6 @@ export type BriefApproval = { id: ApprovalId, agent: string, };
 
 export type BriefBody = { text: string, cut: boolean, };
 
-export type BriefDependency = { task: TaskId, after: TaskId, message: string, text: string, cut: boolean, };
-
 export type BriefFinding = { id: string, task: TaskId, level: FindingLevel, body: BriefBody, };
 
 export type BriefGate = { id: TaskId, intent: string, title: Short, };
@@ -291,31 +289,6 @@ export type Dropped = {
  * `user` or an agent's id.
  */
 by: string, at: string, why: string, };
-
-/**
- * A design or research delivered before a task (task-panel.md 2.15).
- */
-export type Earlier = { task: TaskId, kind: TaskKind, title: string, 
-/**
- * The agent that delivered it.
- */
-by?: string, delivery?: string, note?: string, 
-/**
- * The note is longer than the beginning given.
- */
-note_long: boolean, output?: OutputVersion, files: Array<Attachment>, 
-/**
- * The gate that asks the user about a design, and whether the user confirmed it.
- */
-gate?: TaskId, confirmed?: boolean, 
-/**
- * The task that is read reviews it, or revises it.
- */
-under_review: boolean, revises: boolean, revised_in?: TaskId, 
-/**
- * The design it revises itself.
- */
-in_place_of?: TaskId, };
 
 export type Evidence = { id: EvidenceId, task: TaskId, by: string, command: string, result: string, outcome: Outcome | null, 
 /**
@@ -477,7 +450,7 @@ text: string | null, at: string, progress: GateProgress, reason: ReceiptCode | n
  */
 files?: Array<Attachment>, said?: Said, 
 /**
- * That message's text, whole, in the same read.
+ * That message as the teamlead was given it, whole, in the same read.
  */
 told?: string, };
 
@@ -523,6 +496,12 @@ needs_note?: boolean, };
 export type GateProgress = "confirmed" | "not_accepted";
 
 export type GateResult = "done" | "problem" | "answered";
+
+/**
+ * A version the teamlead gave a task: what for, which it is, and the newest version of its
+ * document when that is another. A blind worker is given the id and what for alone.
+ */
+export type GivenOutput = { id: string, used: Use, output?: OutputVersion, newer?: OutputVersion, };
 
 export type HandoffIn = { handoff: string, };
 
@@ -901,7 +880,15 @@ export type OutputItem = { file: string, seq: number, generation: number, turn: 
 /**
  * One output whole. `text`: a delivery's, or what the user wrote with an answer, if anything.
  */
-export type OutputOne = { output: OutputVersion, answer?: OutputAnswer, text?: string, files: Array<Attachment>, names?: Names, };
+export type OutputOne = { 
+/**
+ * Absent for a blind worker.
+ */
+output?: OutputVersion, answer?: OutputAnswer, text?: string, files: Array<Attachment>, 
+/**
+ * How many files a blind worker is not given.
+ */
+withheld?: number, names?: Names, };
 
 /**
  * A page of an agent's output (R13): its rows, where it was read up to forward, the
@@ -1288,11 +1275,7 @@ dropped?: Dropped, started_at?: string,
 /**
  * When it was first delivered.
  */
-delivered_at?: string, reviews: TaskId | null, reviewed_sha: string | null, 
-/**
- * The design it was said to revise.
- */
-revises?: TaskId, causes: Array<FindingId>, 
+delivered_at?: string, reviews: TaskId | null, reviewed_sha: string | null, causes: Array<FindingId>, 
 /**
  * The findings that caused it, whole, when they are several: in the task's own read, for a reader of their
  * reviews. One alone is `cause_finding`: each is sent once, whatever its size.
@@ -1317,22 +1300,16 @@ delivery_files?: Array<Attachment>, evidence: Array<Evidence>, findings: Array<F
 /**
  * A gate's answers, each with its receipt, when they are its part (R24).
  */
-answers?: Array<GateAnswer>, 
-/**
- * What was designed and found before it, in the task's own read; absent when there is none.
- */
-earlier?: Array<Earlier>, 
-/**
- * Of a `decide` gate that waits or is answered, in its own read: what it asks the user
- * about, as written when it began to wait; empty: no delivered design. `earlier` is then
- * what it does not ask about.
- */
-asks?: Array<Earlier>, delivery_long?: boolean, 
+answers?: Array<GateAnswer>, delivery_long?: boolean, 
 /**
  * Its delivery, or the user's answer to it, as a numbered output; absent before it and for a
  * blind worker.
  */
-output?: OutputVersion, id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, 
+output?: OutputVersion, 
+/**
+ * The versions the teamlead gave it, by document, then version; absent when there is none.
+ */
+given?: Array<GivenOutput>, id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, 
 /**
  * A review's or a gate's own kind.
  */
@@ -1360,7 +1337,11 @@ export type TaskEditIn = { title?: string | null, text?: string | null,
 /**
  * The whole list a gate offers; empty: none any more.
  */
-options?: Array<GateOption> | null, };
+options?: Array<GateOption> | null, 
+/**
+ * All the outputs it works from; empty: none any more.
+ */
+inputs?: Array<string> | null, };
 
 /**
  * On the wire, its text (wire.md 2 item 3).
@@ -1373,9 +1354,9 @@ export type TaskIn = { kind: string,
  */
 subkind?: string | null, title: string, text: string, line?: string | null, blind?: boolean, after?: Array<string>, reviews?: string | null, 
 /**
- * A design: the design it is a new version of.
+ * The outputs it works from.
  */
-revises?: string | null, 
+inputs?: Array<string>, 
 /**
  * The findings it answers.
  */
@@ -1508,6 +1489,11 @@ export type TogetherOut = { items: Array<string>, sent: boolean, };
  */
 export type Token = { token: string, };
 
+/**
+ * What a task is given a version for: to work from, or as what it reviews.
+ */
+export type Use = "input" | "review";
+
 export type VersionError = "not_found" | "not_executable" | "failed" | "timeout" | "too_long" | "no_version";
 
 /**
@@ -1530,6 +1516,6 @@ export type WholeFile = { line: LineId, from: string, to: string, file: FilePatc
  */
 export type Word = "not_delivered" | "not_delivered_ended" | "in_progress" | "took_effect" | "did_not_take_effect" | "cannot_be_confirmed" | "taken_back";
 
-export type WorkerBrief = { agent: BriefAgent, intent: string, project?: string, tasks: BriefList<AssignedTask>, dependencies?: BriefList<BriefDependency>, waiting?: BriefList<BriefMessage>, recent: Array<ThreadMessage>, };
+export type WorkerBrief = { agent: BriefAgent, intent: string, project?: string, tasks: BriefList<AssignedTask>, waiting?: BriefList<BriefMessage>, recent: Array<ThreadMessage>, };
 
 export type WorkerIn = { name: string, harness: string, model?: string | null, dir?: string | null, };

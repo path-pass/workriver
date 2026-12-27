@@ -23,7 +23,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true
 const finding = (o: Partial<Finding> = {}): Finding => ({ id: 'f1', name: 'P2-1', severity: 'P2', problem: 'Expired tokens still work', impact: 'Anyone gets in', evidence: ['auth.rs:41', 'session.rs'], state: 'open', leadsTo: [], ...o })
 const task = (id: string, o: Partial<Task> = {}): Task => ({
   id, kind: 'implement', its: { kind: 'implement' }, state: 'done', name: `i14#${id}`, title: `task ${id}`, agent: null, after: [],
-  input: { text: '', causes: [], notes: [] }, output: { evidence: [] }, ...o,
+  input: { text: '', causes: [], notes: [], given: [] }, output: { evidence: [] }, ...o,
 })
 const review = (...findings: Finding[]) => task('2', { kind: 'review', its: { kind: 'review', subkind: 'code-review' }, title: 'Review tokens', output: { findings, evidence: [] } })
 

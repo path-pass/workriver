@@ -5,7 +5,7 @@ import { OTHER } from '@/content/choice/surface'
 import { visible } from '@/content/visible'
 import { contentLang, useT } from '@/i18n'
 import * as calls from '../../api/calls'
-import type { OutputOne, OutputVersion } from '../../api/wire'
+import type { GivenOutput, OutputOne, OutputVersion } from '../../api/wire'
 import { FailedRead } from '../../app/frames'
 import { Files, useRead } from '../../attachments/Files'
 import { useFilesText } from '../../attachments/text'
@@ -14,7 +14,8 @@ import { RefsContext } from '../../chat/refs'
 import { useIntentText } from '../text'
 import { Prose } from './Prose'
 
-export function OutputLink({ o }: { o: OutputVersion }) {
+/** `label`: what the link says in place of the number and the title, which its window has. */
+export function OutputLink({ o, label }: { o: OutputVersion; label?: string }) {
   const { t } = useIntentText()
   const [open, setOpen] = useState(false)
   const title = o.gate ? t('output.answer', { no: o.task_no, title: visible(o.title) }) : visible(o.title)
@@ -24,10 +25,27 @@ export function OutputLink({ o }: { o: OutputVersion }) {
   return (
     <>
       <button type="button" className="text-left text-sm underline underline-offset-2" onClick={e => (e.currentTarget.focus(), setOpen(true))} data-output={o.id}>
-        {shown}
+        {label ?? shown}
       </button>
       {open && <Window title={`${name} ${title}`} shown={shown} onClose={() => setOpen(false)}><Whole key={o.id} id={o.id} /></Window>}
     </>
+  )
+}
+
+/** The versions the teamlead gave a task, each a link, and beside one its document's newest when that is another. */
+export function Given({ list, title, none }: { list: GivenOutput[]; title: string; none?: string }) {
+  const { t } = useIntentText()
+  if (list.length === 0) return none ? <p className="mt-2 text-xs text-ink-2" data-given="">{none}</p> : null
+  return (
+    <div className="mt-2" data-given="">
+      <h4 className="text-xs text-ink-2">{title}</h4>
+      {list.map(g => g.output && (
+        <div key={g.id} className="mt-1">
+          <OutputLink o={g.output} />
+          {g.newer && <> · <OutputLink o={g.newer} label={t('output.newer', { version: g.newer.version })} /></>}
+        </div>
+      ))}
+    </div>
   )
 }
 

@@ -77,7 +77,7 @@ fn brief_by_role() {
 }
 
 #[test]
-fn worker_dependencies() {
+fn a_worker_s_tasks_and_their_threads() {
     let mut pairs = Vec::new();
     let (mut fx,s,user) = serve_fx(Fx::with(|w,t,worker| {
         for name in ["alpha","beta"] {
@@ -110,14 +110,9 @@ fn worker_dependencies() {
     }
     assert_eq!(b["tasks"]["items"].as_array().unwrap().len(),2);
     check(&b,&text,&[],&["do gamma"]);
-    for (idx,(id,before,name)) in pairs.iter().enumerate() {
-        let d = &b["dependencies"]["items"][idx];
-        assert_eq!(d["task"],id.as_str());
-        assert_eq!(d["after"],before.as_str());
-        let msg = format!("delivery {name}");
-        assert!(d.to_string().contains(&msg));
-        assert!(text.contains(&format!("After task {before}")));
-        check(&b,&text,&[&format!("do {name}"), &msg],&[fx.implement.as_str(),"the line's handoff"]);
+    // What a task comes after is order alone: its delivery is not in the brief.
+    for (_,before,name) in &pairs {
+        check(&b,&text,&[&format!("do {name}")],&[before.as_str(),&format!("delivery {name}"),fx.implement.as_str(),"the line's handoff"]);
     }
 }
 
@@ -157,7 +152,7 @@ fn blind_stays_blind() {
         assert!(run(&mut super::agent(machine_port(&fx,&s),&blind,&["task","show",t.as_str(),"--full"]),0).contains("終"));
         check(&b,&text,&[t.as_str(),"blind review","my thread"],
             &[other.as_str(),"hidden delivery","hidden evidence","other thread",fx.w.project.as_str()]);
-        for k in ["dependencies","waiting","project","evidence","findings"] { assert!(b.get(k).is_none(),"{k}"); }
+        for k in ["waiting","project","evidence","findings"] { assert!(b.get(k).is_none(),"{k}"); }
     }
 }
 
@@ -216,16 +211,8 @@ fn brief_max() {
     let exact = large();
     let over = format!("{exact}終");
     let (mut fx,s,user) = serve_fx(Fx::with(|w,t,worker| {
-        let mut deps = vec![];
         for n in 0..31 {
-            let before = w.task(t,Kind::Implement,None);
-            w.work().start_task(&t.tl,&before).unwrap();
-            w.work().deliver(&t.tl,&before,&note(if n == 0 { &exact } else { &over })).unwrap();
-            deps.push(before);
-        }
-        for n in 0..31 {
-            let after = match n { 0 => deps[..20].to_vec(), 1 => deps[20..].to_vec(), _ => vec![] };
-            let id = w.work().add_task(&t.tl,&t.intent,&NewTask { after,
+            let id = w.work().add_task(&t.tl,&t.intent,&NewTask {
                 text: if n == 0 { exact.clone() } else { over.clone() },
                 ..new_task(Kind::Research,&format!("mine-{n}"))
             }).unwrap();
@@ -235,31 +222,20 @@ fn brief_max() {
     }));
     resume(&mut fx,&s,&user,false);
     let (b,text) = both(&fx,&s,&fx.worker);
-    for group in ["tasks","dependencies"] {
-        let rows = b[group]["items"].as_array().unwrap();
-        assert_eq!(rows.len(),30);
-        assert_eq!(b[group]["more"],1);
-        for (n,r) in rows.iter().enumerate() {
-            assert!(r["text"] == exact,"{group} {n}: boundary character lost");
-            assert_eq!(r["cut"],n>0);
-            assert!(r.to_string().len() <= 16384+2048);
-        }
+    let rows = b["tasks"]["items"].as_array().unwrap();
+    assert_eq!(rows.len(),30);
+    assert_eq!(b["tasks"]["more"],1);
+    for (n,r) in rows.iter().enumerate() {
+        assert!(r["text"] == exact,"{n}: boundary character lost");
+        assert_eq!(r["cut"],n>0);
+        assert!(r.to_string().len() <= 16384+2048);
     }
     assert_eq!(b["tasks"]["items"][29]["id"],ids[29].as_str());
     assert_eq!(b["recent"].as_array().unwrap().len(),10);
-    assert_eq!(text.matches("start\n  | \"").count(),60);
+    assert_eq!(text.matches("start\n  | \"").count(),30);
     check(&b,&text,&[ids[0].as_str(),ids[29].as_str()],&["終","mine-30"]);
-    assert_eq!(text.lines().filter(|line| line.trim()=="1 more").count(),2);
+    assert_eq!(text.lines().filter(|line| line.trim()=="1 more").count(),1);
     assert!(!text.contains('\u{1b}'));
-    let deps = b["dependencies"]["items"].as_array().unwrap();
-    for row in &deps[1..] {
-        let m = row["message"].as_str().unwrap();
-        assert!(text.contains(&format!("[cut: workriver chat show {m}]")));
-    }
-    let m = deps[29]["message"].as_str().unwrap();
-    let full = run(&mut agent(machine_port(&fx,&s),&fx.worker,&["chat","show",m]),0);
-    assert!(full.contains("界終"));
-    assert_eq!(get(s.port,&format!("/api/messages/{m}"),&fx.blind).status,403);
 }
 
 #[test]
