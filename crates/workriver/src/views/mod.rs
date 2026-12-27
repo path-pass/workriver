@@ -12,6 +12,7 @@ pub mod diff;
 pub mod halted;
 pub mod names;
 pub mod needs;
+pub mod outputs;
 pub mod put_off;
 pub mod said;
 

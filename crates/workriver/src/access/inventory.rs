@@ -96,6 +96,8 @@ pub enum Action {
     ReadTodos,
     ReadChanges,
     ReadReceipt,
+    ListOutputs,
+    ShowOutput,
     // Section 7.1: sidecar notices.
     SidecarHello,
     SidecarState,
@@ -187,6 +189,8 @@ impl Action {
             ReadTodos => "read to-dos",
             ReadChanges => "read the change stream",
             ReadReceipt => "read a receipt",
+            ListOutputs => "list outputs",
+            ShowOutput => "show an output",
             SidecarHello => "sidecar hello",
             SidecarState => "sidecar state",
             SidecarPendingAdded => "sidecar pending added",
@@ -495,6 +499,8 @@ const TEAMLEAD: &[(Who, &[Scope])] = &[(Teamlead, INTENT)];
 const TEAMLEAD_WORKERS: &[(Who, &[Scope])] = &[(Teamlead, &[S::WorkerOfIntent])];
 /// R4-R7, R9: the user; a manager in its project; a teamlead or a worker in its intent.
 const INTENT_READ: &[(Who, &[Scope])] = &[(User, ANY), (Manager, PROJECT), (Teamlead, INTENT), (Worker, INTENT)];
+/// R26, R27: chat.md section 5, and no blind worker.
+const OUTPUT_READ: &[(Who, &[Scope])] = &[(User, ANY), (Manager, READS), (Teamlead, READS), (Worker, READS)];
 /// R14, R16: chat.md section 5.
 const CHAT_READ: &[(Who, &[Scope])] = &[(User, ANY), (Manager, READS), (Teamlead, READS), (Worker, READS), (BlindWorker, READS)];
 
@@ -604,6 +610,8 @@ static INVENTORY: &[Row] = &[
     row("R21", Read, &[A::ReadTodos], USER_MANAGER),
     row("R22", Read, &[A::ReadChanges], USER),
     row("R24", Read, &[A::ReadReceipt], USER),
+    row("R26", Read, &[A::ListOutputs], OUTPUT_READ),
+    row("R27", Read, &[A::ShowOutput], OUTPUT_READ),
     // Section 7.1: sidecar notices.
     row("S1", Section::Sidecar, &[A::SidecarHello], SIDECAR),
     row("S2", Section::Sidecar, &[A::SidecarState], SIDECAR),

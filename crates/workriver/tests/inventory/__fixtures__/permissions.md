@@ -112,6 +112,8 @@ A read resolves its target in one read snapshot and returns only the columns nam
 | R21 | To-dos | The project's `open` `todo` rows in rank order, in pages; its `archived` rows, newest first, in pages, and their count (decision 135); one `todo` row in any state | user; manager | its project |
 | R22 | The change stream | What changed, for the page | user | — (agents: refused) |
 | R24 | What became of an input | The input row and its delivery (a gate answer, a sweep: its receipt), as the five words; for a waiting message its place in the line and how long it has waited; for an agent, that it is held at an unconfirmed message and how many wait behind it | user | — |
+| R26 | The outputs of an intent, or of one of its tasks (`output list`) | Of each delivery and each accepted gate answer: its number and version (`d1 v1`), its title, its task, its id | user; manager; teamlead; worker | chat.md section 5 (**blind worker: refused**, the same whatever is there: the refusal names no output and does not say whether one exists) |
+| R27 | One output whole (`output show`) | A delivery: its text. A gate's answer in its parts: the result, the words of the option picked (the teamlead's), the user's words; never the message that tells the teamlead what to do next. Its files' rows | user; manager; teamlead; worker | chat.md section 5 (**blind worker: refused**, the same whatever is there: the refusal names no output and does not say whether one exists) |
 
 An agent has no read of "its pending messages": it is prompted; it does not poll.
 

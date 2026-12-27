@@ -82,6 +82,8 @@ model and its text. This replaces `--note` and `--handoff-file` of
 | Command | Route | Row |
 |---|---|---|
 | `intent show INTENT [--full]` | `GET /api/intents/{id}`: the intent, its team, its lines, its merge requests with results | R4, R5, R6, R9 |
+| `output list INTENT [--task TASK]` | `GET /api/intents/{id}/outputs`, with `task=` | R26 |
+| `output show OUTPUT` | `GET /api/outputs/{id}` | R27 |
 | `agent show AGENT` | `GET /api/agents/{id}`: the row, and what its last close left (the route's own part) | R12; R19's part |
 | `agent list --project P [--intent I] [--closed]` | `GET /api/agents` | R12; R19's part |
 
@@ -170,14 +172,19 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
    show` and `chat show` theirs. Past 16 KiB in all it is cut, and `--full` prints all
    of it, the findings too (`chat show` is always whole). **A message inside another
    read** (a delivery note, a handoff, a message in `chat read`) prints its first 12
-   lines, then `[cut: workriver chat show ID]`. The manager chose to carry the chat's
-   `long` flag as `delivery_long` in the task detail only when true. Even a shorter
-   beginning then names the message to read. No cut names the command it is in.
+   lines, then `[cut: workriver chat show ID]`. A delivery note over 1,200 characters or 12 lines
+   comes as that beginning, with `delivery_long` in the task detail only then: one bound for this
+   and for the page. No cut names the command it is in.
 3. **A list the route answers whole is printed whole**, one line a row, with no row count limit:
    `task list` (`--state` narrows it), `agent list`, `todo list`, `intent list`.
    The manager chose the same order and quoting for a row as in the brief. Each
    line fits in 2 KiB. A quoted value fits in 256 bytes including escapes, quotes and
    `[cut]` when shortened. A task reads `task ID STATE KIND [blind] [line L] [agent A] "TITLE"`.
+   An output reads `dN vN "TITLE" from task ID: output ID`, a gate's answer
+   `dN vN the user's answer to gate ID "TITLE": output ID`, by document, then version. `output show`
+   prints that line, the files, then a delivery's whole text; of an answer its result, the words of the
+   option picked, said to be the teamlead's, and the user's own words. `task show` names a task's
+   output: `Output: dN vN, workriver output show ID`.
    Only `task show` lists the tasks it comes after, and what was **designed and found before it**:
    each delivered design and research on the way to it, by whom, whether the user confirmed the
    design and in which gate, which design it revises or is revised in, its note and its files. A
@@ -407,10 +414,10 @@ the head and the body.
   The stored kind and the page's card stay as they were.
   In `about merge_result ID`, the id is the merge request's.
 - **With a delivery the teamlead is told what came of it**: one line of workriver's own under the
-  head, above the blank line, `[workriver] Evidence: 2 passed, 1 failed. Findings: P1 1, P3 2.` A
+  head, above the blank line, `[workriver] Output d3 v1. Evidence: 2 passed, 1 failed. Findings: P1 1, P3 2.` A
   check whose outcome was not said is counted as `1 not said`; an implementation, a
   review or tests delivered with no check is `No checks run.`, with its findings after it; a design
-  and research hand in a note, not checks, and with nothing to say there is no line. The counts
+  and research hand in a note, not checks: with nothing to say of either there is the number alone, as with a gate's answer. The counts
   are written with the delivery (`task.counted`), so a message given again says the same. A note that
   writes such a line is under the blank line, as all of an agent's text. Only the prompt has
   it: the head in a brief and in `chat read` does not. With an addition to a finding the line is

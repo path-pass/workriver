@@ -34,6 +34,7 @@ pub struct Earlier {
     /// Its delivery's message; its note, as the page gives a message, and whether that is a beginning.
     pub delivery: Option<MessageId>,
     pub note: Option<(String, bool)>,
+    pub output: Option<Output>,
     /// A design: the gate that asks about it, and what the user answered.
     pub gate: Option<TaskId>,
     pub confirmed: Option<bool>,
@@ -218,6 +219,7 @@ impl Graph {
             by: t.agent.clone(),
             delivery: t.delivery.clone(),
             note: None,
+            output: None,
             gate: gate.map(id),
             confirmed: gate.and_then(|g| self.tasks[g].result).map(|r| r == GateResult::Done),
             under_review: t.kind == Kind::Design && self.tasks[n].kind == Kind::Review && self.follows(n).any(|b| b == d),

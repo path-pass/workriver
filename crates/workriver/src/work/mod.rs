@@ -31,13 +31,15 @@
 mod designs;
 mod kinds;
 mod options;
+mod outputs;
 mod posts;
 pub(crate) mod store;
 
 pub use designs::{Earlier, History};
 pub use posts::{ChatPosts, RecordKind};
 pub use options::{GateOption, OTHER};
-pub use store::{Copied, Counted, Decider, Dropped, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};
+pub use outputs::{numbered, output, outputs};
+pub use store::{Copied, Counted, Decider, Dropped, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Output, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::SystemTime;
@@ -1375,6 +1377,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let a = self.others.agent(view, &agent)?.ok_or_else(|| broken(format!("the agent {agent} of task {id} is not here")))?;
             let place = thread(&intent, &task);
             let message = self.posts.delivered(unit, by.poster()?, &place, id, &d.note)?;
+            self.b.insert_output(O, unit, &message, &task)?;
             files::attach(self.b, unit, &Owner::Message(message.clone()), &files.note)?;
             let mut ids = Vec::new();
             let mut places: HashMap<Level, i64> = HashMap::new();
@@ -1761,7 +1764,9 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             format!("The user answered the gate: {}.", if verdict.result() == GateResult::Done { "done" } else { "problem" })
         };
         let text = verdict.note().map_or(said.clone(), |note| format!("{said}\n\n{note}"));
-        Ok(Ok(self.posts.gate_answered(unit, &system()?, &thread(&intent, &task), id, &text)?))
+        let message = self.posts.gate_answered(unit, &system()?, &thread(&intent, &task), id, &text)?;
+        self.b.insert_output(O, unit, &message, &task)?;
+        Ok(Ok(message))
     }
 
 }
@@ -2211,6 +2216,8 @@ pub struct TaskDetail {
     /// The delivery note's text, when it is here.
     pub delivery_note: Option<String>,
     pub delivery_long: bool,
+    /// What it handed in, or the user answered; not said to a blind worker.
+    pub output: Option<Output>,
     pub evidence: Vec<Evidence>,
     pub findings: Vec<Finding>,
     pub notes: Vec<Note>,
@@ -2250,12 +2257,12 @@ fn counted(checks: &[Evidence], findings: &[NewFinding]) -> Counted {
     n
 }
 
-/// What the teamlead is told with the delivery of task `id`, before its note: what the
-/// delivery counted, so a message given again says the same.
-pub fn delivered_with<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId) -> Result<Option<String>, Fault> {
+/// What the teamlead is told with the delivery of task `id`, before its note: its number and what
+/// the delivery counted, so a message given again says the same.
+pub fn delivered_with<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId, message: &MessageId) -> Result<Option<String>, Fault> {
     let Some(task) = b.task(O, view, id)? else { return Ok(None) };
-    let Some(n) = task.counted else { return Ok(None) };
-    let mut said = Vec::new();
+    let mut said: Vec<String> = numbered(b, view, message)?.into_iter().collect();
+    let Some(n) = task.counted else { return Ok(said.pop()) };
     if n.passed + n.failed + n.not_said > 0 {
         let more = if n.not_said > 0 { format!(", {} not said", n.not_said) } else { String::new() };
         said.push(format!("Evidence: {} passed, {} failed{more}.", n.passed, n.failed));
@@ -2311,6 +2318,7 @@ fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn
     let (additions, notes): (Vec<Note>, Vec<Note>) = b.notes_of(O, view, &ids)?.into_iter().filter(|n| note_seen(p, n)).partition(|n| n.finding.is_some());
     let messages: Vec<MessageId> = tasks.iter().filter_map(|t| t.delivery.clone()).collect();
     let texts = if messages.is_empty() || blind { Vec::new() } else { others.texts(view, &chat::scope(p)?, &messages)? };
+    let mut outputs: HashMap<TaskId, Output> = if blind { HashMap::new() } else { b.outputs_of(O, view, &ids)?.into_iter().map(|o| (o.task.clone(), o)).collect() };
     let mut deps = by_task(deps, |(task, _, _)| Some(task));
     let mut evidence = by_task(evidence, |e| Some(&e.task));
     let mut findings = by_task(findings, |f| Some(&f.task));
@@ -2336,7 +2344,8 @@ fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn
             task.counted = None;
             task.made_by = None;
         }
-        out.push(TaskDetail { task, after, delivery_note, delivery_long, evidence, findings, notes, additions, predecessor_dropped });
+        let output = outputs.remove(&task.id);
+        out.push(TaskDetail { task, after, delivery_note, delivery_long, output, evidence, findings, notes, additions, predecessor_dropped });
     }
     Ok(out)
 }
@@ -2438,7 +2447,9 @@ pub fn earlier<B: WorkStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, 
     let messages: Vec<MessageId> = out.earlier.iter().chain(out.asks.iter().flatten()).filter_map(|e| e.delivery.clone()).collect();
     if !messages.is_empty() {
         let mut texts: HashMap<_, _> = others.texts(view, &chat::scope(&p)?, &messages)?.into_iter().collect();
+        let mut outputs: HashMap<MessageId, Output> = b.outputs(O, view, &t.task.intent)?.into_iter().map(|o| (o.id.clone(), o)).collect();
         for e in out.earlier.iter_mut().chain(out.asks.iter_mut().flatten()) {
+            e.output = e.delivery.as_ref().and_then(|m| outputs.remove(m));
             e.note = e.delivery.as_ref().and_then(|m| texts.remove(m));
         }
     }
