@@ -244,15 +244,20 @@ test('a gate shows the design it asked about, not the one delivered while it wai
   const asks = panel.locator('[data-asks]')
   await expect(asks).toContainText('Where tokens live')
   // A link to the text it asked about, read in its window; opened or not, it can be answered.
-  const read = async () => {
+  const read = async (shut: () => Promise<void>) => {
     await asks.getByRole('button', { name: /^d\d+ v1 Where tokens live$/ }).click()
     await expect(page.locator('[data-viewer]')).toContainText('Tokens go to the keychain.')
-    await page.locator('[data-viewer]').getByRole('button', { name: 'Close' }).click()
+    await shut()
+    await expect(page.locator('[data-viewer]')).toHaveCount(0)
+    // Back on what opened it, however it was closed.
+    await expect(asks.getByRole('button', { name: /^d\d+ v1 Where tokens live$/ })).toBeFocused()
   }
   await expect(asks).not.toContainText('Tokens go to the keychain.')
+  await read(() => page.keyboard.press('Escape'))
+  await read(() => page.mouse.click(4, 4))
   await panel.getByRole('button', { name: 'Submit' }).click()
   await expect(panel.locator('[data-answer="confirmed"]')).toBeVisible({ timeout: 15_000 })
-  await read()
+  await read(() => page.locator('[data-viewer]').getByRole('button', { name: 'Close' }).click())
   await expect(panel).not.toContainText('Tokens go to a file.')
 })
 

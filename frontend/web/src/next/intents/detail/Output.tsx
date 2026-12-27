@@ -7,7 +7,6 @@ import { contentLang, useT } from '@/i18n'
 import * as calls from '../../api/calls'
 import type { OutputOne, OutputVersion } from '../../api/wire'
 import { FailedRead } from '../../app/frames'
-import { ShowWork } from '../../app/showConversation'
 import { Files, useRead } from '../../attachments/Files'
 import { useFilesText } from '../../attachments/text'
 import { Window } from '../../attachments/Viewer'
@@ -18,21 +17,16 @@ import { Prose } from './Prose'
 export function OutputLink({ o }: { o: OutputVersion }) {
   const { t } = useIntentText()
   const [open, setOpen] = useState(false)
-  const show = useContext(ShowWork)
-  const close = () => setOpen(false)
   const title = o.gate ? t('output.answer', { no: o.task_no, title: visible(o.title) }) : visible(o.title)
   const name = `d${o.doc} v${o.version}`
+  // A space of the code's font is wide: a narrow one between the number and the version.
+  const shown = <><span className="font-mono [word-spacing:-0.3em]">{name}</span> <span lang={contentLang(title)}>{title}</span></>
   return (
     <>
-      <button type="button" className="text-left text-sm underline underline-offset-2" onClick={() => setOpen(true)} data-output={o.id}>
-        <span className="font-mono">{name}</span> <span lang={contentLang(title)}>{title}</span>
+      <button type="button" className="text-left text-sm underline underline-offset-2" onClick={e => (e.currentTarget.focus(), setOpen(true))} data-output={o.id}>
+        {shown}
       </button>
-      {open && (
-        <Window title={`${name} ${title}`} onClose={close}>
-          {/* What a chip in it leads to is under the window. */}
-          <ShowWork.Provider value={() => (close(), show())}><Whole key={o.id} id={o.id} /></ShowWork.Provider>
-        </Window>
-      )}
+      {open && <Window title={`${name} ${title}`} shown={shown} onClose={() => setOpen(false)}><Whole key={o.id} id={o.id} /></Window>}
     </>
   )
 }

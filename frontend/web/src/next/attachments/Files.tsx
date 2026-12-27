@@ -26,7 +26,8 @@ export function Files({ list, onRemove, fixed = false }: { list: Attachment[]; o
     download(a).catch(setFailed)
   }
   return (
-    <div data-files="">
+    // Safari gives a pressed button no focus; the viewer gives it back to what had it.
+    <div data-files="" onClickCapture={e => (e.target as Element).closest('button')?.focus()}>
       {files.length > 0 && (
         <div className="mt-1 flex flex-wrap gap-1">
           {files.map(a => (

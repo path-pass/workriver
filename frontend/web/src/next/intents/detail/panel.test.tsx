@@ -607,6 +607,45 @@ describe('its output', () => {
     expect(shown()).toBeNull()
   })
 
+  // A press gives no focus in every browser: the link is given it, and has it back.
+  const close: [string, () => void][] = [
+    ['its button', () => shown()!.querySelector<HTMLElement>('[data-slot="dialog-close"], button[aria-label="Close"]')!.click()],
+    ['Escape', () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))],
+  ]
+  it.each(close)('closed by %s, the window gives the focus back to the link that opened it', async (_, shut) => {
+    got.output = { output: version(3), text: 'x', files: [] }
+    await draw(whole({ state: 'delivered', delivery: 'm5', delivery_note: 'x', output: version(3) }))
+    await press(link())
+    await settle()
+    expect(shown()!.contains(document.activeElement)).toBe(true)
+    act(shut)
+    await settle()
+    expect(shown()).toBeNull()
+    expect(document.activeElement).toBe(link())
+  })
+
+  it('left for what a chip in it leads to, the window gives the focus to nothing', async () => {
+    got.output = { output: version(3), text: ID(2), files: [], names: { [ID(2)]: { kind: 'task', name: 'i14#2', title: 'task 2', project: 'p', intent: 'i1', earlier: false } } }
+    await draw(whole({ state: 'delivered', delivery: 'm5', delivery_note: 'x', output: version(3) }))
+    await press(link())
+    await settle()
+    await press(shown()!.querySelector('[data-chip="task"]')!)
+    await settle()
+    expect(shown()).toBeNull()
+    expect(document.activeElement).not.toBe(link())
+  })
+
+  it('the number alone is in the font of code, on the link and on the window', async () => {
+    got.output = { output: version(3), text: 'x', files: [] }
+    await draw(whole({ state: 'delivered', delivery: 'm5', delivery_note: 'x', output: version(3) }))
+    await press(link())
+    for (const e of [link(), shown()!.querySelector('[data-slot="dialog-title"]')!]) {
+      expect(e.textContent).toBe('d3 v1 task 1')
+      expect(e.className).not.toContain('font-mono')
+      expect([...e.querySelectorAll('.font-mono')].map(x => x.textContent)).toEqual(['d3 v1'])
+    }
+  })
+
   it('one that cannot be read says so in the window it opened, and is read again there', async () => {
     got.output = new Refused(500, { code: 'x', message: 'broken' } as never)
     await draw(whole({ kind: 'gate', state: 'waiting', agent: null, asks: [{ task: ID(2), title: 'task 2', output: version(1, 2) }] } as unknown as Partial<TaskDetail>))
