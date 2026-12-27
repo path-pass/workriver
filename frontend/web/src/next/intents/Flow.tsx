@@ -22,6 +22,7 @@ import { useWidth } from '../app/Columns'
 import { FailedRead, Placeholder } from '../app/frames'
 import { Icon, Mark } from '@/ui/Icon'
 import { Button } from '@/ui/primitives/button'
+import { Popover, PopoverContent, PopoverTrigger } from '@/ui/primitives/popover'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Tip } from '@/ui/Tip'
 import { perfMark } from '../app/perf'
@@ -48,7 +49,10 @@ export function Flow({ address, parts }: { address: IntentAddress; parts: Intent
   return (
     // What stands over the graph can be long: the column scrolls then, and the graph and the panel keep their least.
     <div className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto" data-flow="">
-      <Goal goal={parts.intent.goal} note={parts.intent.brief} />
+      <div className="flex flex-none items-start gap-2 border-b border-line px-5 py-2 text-xs text-ink-2">
+        <Goal goal={parts.intent.goal} note={parts.intent.brief} />
+        <Legend />
+      </div>
       {parts.team?.handoff && <Handoff key={parts.team.handoff} project={address.project} message={parts.team.handoff} of="team" />}
       <LineKey project={address.project} lines={lines} requests={parts.merge_requests ?? []} picked={pickedLine} pick={l => setPickedLine(p => (p === l ? null : l))} />
       <Tasks address={address} intentNo={parts.intent.no} intent={parts.intent} team={parts.team?.state} lines={lines} pickedLine={pickedLine} />
@@ -72,7 +76,7 @@ function Goal({ goal, note }: { goal: string; note: string | null }) {
     return () => ro?.disconnect()
   }, [goal, note, open])
   return (
-    <div className="flex flex-none items-start gap-2 border-b border-line px-5 py-2 text-xs text-ink-2" data-goal="">
+    <div className="flex min-w-0 flex-1 items-start gap-2" data-goal="">
       <div ref={box} className={cn('min-w-0 flex-1 whitespace-pre-line', !open && 'line-clamp-2')}>
         <b className="font-semibold text-ink">{t('goal')}</b>{' '}
         <span lang={contentLang(goal)}>{visible(goal)}</span>
@@ -90,6 +94,19 @@ function Goal({ goal, note }: { goal: string; note: string | null }) {
         </button>
       )}
     </div>
+  )
+}
+
+/** What the graph's lines mean, opened by the user's press in the goal's row: it never lies over the graph. */
+function Legend() {
+  const { t } = useIntentText()
+  return (
+    <Popover>
+      <PopoverTrigger className="flex-none text-ink-2 underline decoration-dotted underline-offset-[3px] hover:text-ink" data-legend="">{t('graph.key')}</PopoverTrigger>
+      <PopoverContent side="left" align="start" alignOffset={-6} className="w-auto max-w-(--radix-popover-content-available-width) flex-row flex-wrap gap-x-4 gap-y-1 px-2.5 py-1.5 text-xs whitespace-nowrap text-ink-2" aria-label={t('graph.key')}>
+        {(['main', 'also', 'flowing', 'flowed'] as const).map(k => <span key={k} className="edge-key"><i className={k} />{t(`graph.lines.${k}`)}</span>)}
+      </PopoverContent>
+    </Popover>
   )
 }
 
@@ -157,7 +174,7 @@ function Graph({ address, intentNo, lines, tasks, agents, pickedLine }: { addres
   const byAgent = useMemo(() => new Map((agents ?? []).map(a => [a.id, a])), [agents])
   const picked = address.task ?? null
   const aria = useMemo(() => flowAria(t), [t])
-  const edgeWords = useMemo(() => ({ role: t('graph.aria.edge'), label: (a: TaskRow, b: TaskRow) => t('graph.aria.edgeLabel', { before: taskName(intentNo, a), after: taskName(intentNo, b) }) }), [t, intentNo])
+  const edgeWords = useMemo(() => ({ role: t('graph.aria.edge'), label: (a: TaskRow, b: TaskRow, main: boolean) => t(main ? 'graph.aria.edgeMain' : 'graph.aria.edgeAlso', { before: taskName(intentNo, a), after: taskName(intentNo, b) }) }), [t, intentNo])
   const { nodes, edges } = useMemo(
     () => drawingOf(picture, tasks, { intentNo, branchOf: l => branches.get(l) ?? null, agents: byAgent, picked, pickedLine, nodeRole: t('graph.aria.node') }, edgeWords, caches.current),
     [picture, tasks, intentNo, branches, byAgent, picked, pickedLine, t, edgeWords],
