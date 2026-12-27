@@ -37,7 +37,7 @@ pub(crate) mod store;
 pub use designs::{Earlier, History};
 pub use posts::{ChatPosts, RecordKind};
 pub use options::{GateOption, OTHER};
-pub use store::{Asked, Copied, Counted, Decider, Dropped, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Handed, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};
+pub use store::{Asked, Copied, Counted, Decider, Dep, Dropped, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Handed, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Verdict, WaitingGate};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::SystemTime;
@@ -1075,11 +1075,12 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 dropped: None,
             };
             self.b.insert_task(O, unit, &task)?;
+            let main = new.after.first();
             let mut after = new.after.clone();
             after.sort();
             after.dedup();
             for a in &after {
-                self.b.put_dep(O, unit, &id, a)?;
+                self.b.put_dep(O, unit, &id, a, Some(a) == main)?;
             }
             if !task.options.is_empty() {
                 self.may_offer(B::view(unit), row, &task)?;
@@ -2147,7 +2148,7 @@ impl<B: WorkStore> Work<'_, B> {
             if !here || !projects::active(self.b, view, me)? || self.b.team(O, view, &intent.id, me)?.is_none_or(|t| t.state != TeamState::Working) {
                 return Ok(());
             }
-            if self.b.deps_of(O, view, std::slice::from_ref(id))?.iter().any(|(_, _, state)| !matches!(state, Some(TaskState::Delivered | TaskState::Answered))) {
+            if self.b.deps_of(O, view, std::slice::from_ref(id))?.iter().any(|d| !matches!(d.state, Some(TaskState::Delivered | TaskState::Answered))) {
                 return Ok(());
             }
             if task.subkind.as_deref() == Some(kinds::DECIDE) {
@@ -2483,8 +2484,9 @@ pub fn is_spike(branch: &str) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskDetail {
     pub task: Task,
-    /// The tasks it comes after.
+    /// The tasks it comes after, the main one first.
     pub after: Vec<TaskId>,
+    pub main: Option<TaskId>,
     /// The delivery note's text, when it is here.
     pub delivery_note: Option<String>,
     pub delivery_long: bool,
@@ -2503,6 +2505,7 @@ pub struct TaskDetail {
 pub struct TaskRow {
     pub task: Task,
     pub after: Vec<TaskId>,
+    pub main: Option<TaskId>,
     /// An implement task delivered with no check run; not said to a blind worker.
     pub untested: bool,
 }
@@ -2580,6 +2583,12 @@ fn by_task<T>(rows: Vec<T>, task: impl Fn(&T) -> Option<&TaskId>) -> HashMap<Tas
     groups
 }
 
+/// What a task comes after, and which of them is the main one.
+fn after_of(deps: Vec<Dep>) -> (Vec<TaskId>, Option<TaskId>) {
+    let main = deps.iter().find(|d| d.main).map(|d| d.after.clone());
+    (deps.into_iter().map(|d| d.after).collect(), main)
+}
+
 /// The details of tasks: one read per kind of child for them all, of the children the
 /// reader may see alone: a blind worker's evidence is its own,
 /// its notes all, its findings those of a task whose findings it may read, and of what was
@@ -2594,7 +2603,7 @@ fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn
     let (additions, notes): (Vec<Note>, Vec<Note>) = b.notes_of(O, view, &ids)?.into_iter().filter(|n| note_seen(p, n)).partition(|n| n.finding.is_some());
     let messages: Vec<MessageId> = tasks.iter().filter_map(|t| t.delivery.clone()).collect();
     let texts = if messages.is_empty() || blind { Vec::new() } else { others.texts(view, &chat::scope(p)?, &messages)? };
-    let mut deps = by_task(deps, |(task, _, _)| Some(task));
+    let mut deps = by_task(deps, |d| Some(&d.task));
     let mut evidence = by_task(evidence, |e| Some(&e.task));
     let mut findings = by_task(findings, |f| Some(&f.task));
     let mut notes = by_task(notes, |n| n.task.as_ref());
@@ -2603,8 +2612,8 @@ fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn
     let mut out = Vec::new();
     for mut task in tasks {
         let mine = deps.remove(&task.id).unwrap_or_default();
-        let predecessor_dropped = task.kind == Kind::Gate && mine.iter().any(|(_, _, s)| *s == Some(TaskState::Dropped));
-        let after = mine.into_iter().map(|(_, id, _)| id).collect();
+        let predecessor_dropped = task.kind == Kind::Gate && mine.iter().any(|d| d.state == Some(TaskState::Dropped));
+        let (after, main) = after_of(mine);
         let evidence = evidence.remove(&task.id).unwrap_or_default();
         let findings = findings.remove(&task.id).unwrap_or_default();
         let notes = notes.remove(&task.id).unwrap_or_default();
@@ -2620,7 +2629,7 @@ fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn
             task.read = None;
             task.made_by = None;
         }
-        out.push(TaskDetail { task, after, delivery_note, delivery_long, evidence, findings, notes, additions, predecessor_dropped });
+        out.push(TaskDetail { task, after, main, delivery_note, delivery_long, evidence, findings, notes, additions, predecessor_dropped });
     }
     Ok(out)
 }
@@ -2640,7 +2649,7 @@ pub fn tasks<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller
     let blind = p.blind().is_some();
     let unchecked: HashSet<TaskId> = if blind { HashSet::new() } else { b.unchecked_in(O, view, intent)?.into_iter().collect() };
     let ids: Vec<TaskId> = rows.iter().map(|t| t.id.clone()).collect();
-    let mut deps = by_task(b.deps_of(O, view, &ids)?, |(task, _, _)| Some(task));
+    let mut deps = by_task(b.deps_of(O, view, &ids)?, |d| Some(&d.task));
     Ok(rows
         .into_iter()
         .map(|mut task| {
@@ -2653,8 +2662,8 @@ pub fn tasks<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller
                 task.read = None;
                 task.made_by = None;
             }
-            let after = deps.remove(&task.id).unwrap_or_default().into_iter().map(|(_, id, _)| id).collect();
-            TaskRow { untested: unchecked.contains(&task.id), task, after }
+            let (after, main) = after_of(deps.remove(&task.id).unwrap_or_default());
+            TaskRow { untested: unchecked.contains(&task.id), task, after, main }
         })
         .collect())
 }
@@ -2715,8 +2724,8 @@ fn chosen(gate: &Task, option: &str) -> String {
 /// Nothing for a blind worker: it is told of no other task.
 pub fn earlier<B: WorkStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, c: &Caller<'_, B>, t: &TaskDetail) -> Result<History, Error> {
     let p = c.principal(view)?;
-    // One that follows nothing has nothing before it; a gate says that it asks about nothing.
-    if p.blind().is_some() || (t.task.kind != Kind::Gate && t.after.is_empty() && t.task.reviews.is_none() && t.task.revises.is_none() && t.task.causes.is_empty()) {
+    // One that follows nothing has nothing before it; a gate says that it asks about nothing, a design how it stands itself.
+    if p.blind().is_some() || (!matches!(t.task.kind, Kind::Gate | Kind::Design) && t.after.is_empty() && t.task.reviews.is_none() && t.task.revises.is_none() && t.task.causes.is_empty()) {
         return Ok(History::default());
     }
     let mut out = designs::Graph::read(b, view, &t.task.intent)?.history(&t.task.id);
@@ -3064,9 +3073,9 @@ pub(crate) fn held_in<B: WorkStore>(b: &B, view: &B::View<'_>, intents: &[Intent
 /// waits on the user, and the gate says so.
 pub(crate) fn not_on_a_gate<B: WorkStore>(b: &B, view: &B::View<'_>, held: Vec<Task>) -> Result<Vec<Task>, Fault> {
     let deps = b.deps_of(O, view, &held.iter().map(|t| t.id.clone()).collect::<Vec<_>>())?;
-    let waiting: Vec<TaskId> = deps.iter().filter(|(_, _, s)| *s == Some(TaskState::Waiting)).map(|(_, after, _)| after.clone()).collect();
+    let waiting: Vec<TaskId> = deps.iter().filter(|d| d.state == Some(TaskState::Waiting)).map(|d| d.after.clone()).collect();
     let gates: BTreeSet<TaskId> = b.tasks_in(O, view, &waiting)?.into_iter().filter(|t| t.kind == Kind::Gate).map(|t| t.id).collect();
-    let on_gate: BTreeSet<&TaskId> = deps.iter().filter(|(_, after, _)| gates.contains(after)).map(|(t, _, _)| t).collect();
+    let on_gate: BTreeSet<&TaskId> = deps.iter().filter(|d| gates.contains(&d.after)).map(|d| &d.task).collect();
     Ok(held.into_iter().filter(|t| !on_gate.contains(&t.id)).collect())
 }
 
@@ -3092,7 +3101,7 @@ pub(crate) fn delegated_in<B: WorkStore>(b: &B, view: &B::View<'_>, projects: &B
 /// task it delivered is not of its task.
 pub fn waits_on_gate<B: WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault> {
     let held: Vec<TaskId> = b.held_by(O, view, agent)?.into_iter().map(|t| t.id).collect();
-    for (_, after, state) in b.deps_of(O, view, &held)? {
+    for Dep { after, state, .. } in b.deps_of(O, view, &held)? {
         if state == Some(TaskState::Waiting) && b.task(O, view, &after)?.is_some_and(|t| t.kind == Kind::Gate) {
             return Ok(true);
         }

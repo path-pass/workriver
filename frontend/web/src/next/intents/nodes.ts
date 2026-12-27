@@ -91,8 +91,8 @@ export type EdgeCache = Map<string, Edge>
 export interface EdgeWords {
   /** "dependency" */
   role: string
-  /** "i14#3 comes after i14#1" */
-  label: (before: TaskRow, after: TaskRow) => string
+  /** "i14#3 comes after i14#1"; `also`: that is not its main one. */
+  label: (before: TaskRow, after: TaskRow, also: boolean) => string
 }
 
 /** The edges of the picture's shape between placed nodes, each the one of `cache` when unchanged. */
@@ -104,8 +104,9 @@ export function edgesOf(shape: Shape, byId: ReadonlyMap<string, TaskRow>, pos: P
     if (!pos.has(a) || !pos.has(b) || !ta || !tb) continue
     const id = `${a}>${b}`
     const dim = pickedLine !== null && !(ta.line === pickedLine && tb.line === pickedLine)
-    const className = `flow-edge ${edgeLook(look(ta.state), look(tb.state))}${dim ? ' dim' : ''}`
-    const ariaLabel = words.label(ta, tb)
+    const also = tb.main !== undefined && tb.main !== a
+    const className = `flow-edge ${edgeLook(look(ta.state), look(tb.state))}${also ? ' also' : ''}${dim ? ' dim' : ''}`
+    const ariaLabel = words.label(ta, tb, also)
     seen.add(id)
     const had = cache.get(id)
     if (had && had.className === className && had.ariaLabel === ariaLabel && had.domAttributes?.['aria-roledescription'] === words.role) {

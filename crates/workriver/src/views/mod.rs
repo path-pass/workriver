@@ -444,12 +444,14 @@ pub struct TaskParts {
     pub asks: Option<Vec<(work::Earlier, Vec<Attachment>)>>,
     /// A review started on a delivery that was amended since.
     pub read_earlier: bool,
+    /// How a delivered design stands: the gate that asks about it, the revision of it.
+    pub own: Option<work::Earlier>,
 }
 
 pub fn task(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, id: &TaskId) -> Result<TaskParts, Error> {
     let detail = work::show_task(b, view, others, c, id)?;
     let answers = if detail.task.kind == work::Kind::Gate { part(inputs::gate_answers(b, view, c, id))? } else { None };
-    Ok(TaskParts { detail, answers, causes: Vec::new(), cause_notes: Vec::new(), led_to: None, told: BTreeMap::new(), files: BTreeMap::new(), earlier: Vec::new(), asks: None, read_earlier: false })
+    Ok(TaskParts { detail, answers, causes: Vec::new(), cause_notes: Vec::new(), led_to: None, told: BTreeMap::new(), files: BTreeMap::new(), earlier: Vec::new(), asks: None, read_earlier: false, own: None })
 }
 
 /// The task's own read (`tasks/{id}`): [`task`] with the finding that caused it, and the names
@@ -470,6 +472,7 @@ pub fn task_alone(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>
     parts.earlier = with(history.earlier);
     parts.asks = history.asks.map(with);
     parts.read_earlier = history.read_earlier;
+    parts.own = history.own;
     let d = &parts.detail;
     let notes = || d.notes.iter().chain(&d.additions).chain(&parts.cause_notes);
     let owners: Vec<Owner> = d.task.delivery.iter().cloned().map(Owner::Message)

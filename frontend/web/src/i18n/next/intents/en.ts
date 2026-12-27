@@ -95,6 +95,14 @@ const en = {
     evidence: 'Where',
     sep: ', ',
   },
+  standing: {
+    confirmed: 'Confirmed in {{gate}}',
+    refused: 'Not confirmed in {{gate}}',
+    open: 'Not confirmed yet: {{gate}} asks about it',
+    notAsked: 'Not confirmed yet: no gate asks about it',
+    revising: 'Being revised in {{design}}',
+    revised: 'Revised in {{design}}',
+  },
   gate: {
     asks: 'What this asks about',
     asksNone: 'This asks about no delivered design.',
@@ -188,10 +196,13 @@ const en = {
     failed: 'The graph could not be laid out.',
     timedOut: 'The graph was not laid out within {{s}} s.',
     retry: 'Try again',
+    key: 'Legend',
+    lines: { flowed: 'Flowed', flowing: 'Flowing now', also: 'Secondary input' },
     aria: {
       node: 'task',
       edge: 'dependency',
       edgeLabel: '{{after}} comes after {{before}}',
+      edgeAlso: '{{after}} comes after {{before}} as a secondary input',
       nodeHelp: 'Enter or Space picks the task and shows it under the graph. The graph is read only: its tasks cannot be moved, joined or removed here.',
       edgeHelp: 'A dependency: the lower task comes after the upper one.',
       moved: 'Tasks are not moved on this graph.',

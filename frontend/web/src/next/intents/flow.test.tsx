@@ -83,7 +83,7 @@ let drawn: FlowNode[] = []
 let lines: Edge[] = []
 let layout: LayoutState = { kind: 'waiting' }
 
-const edgeWords = { role: 'dependency', label: (a: TaskRow, b: TaskRow) => `${taskName(14, b)} after ${taskName(14, a)}` }
+const edgeWords = { role: 'dependency', label: (a: TaskRow, b: TaskRow, also: boolean) => `${taskName(14, b)} ${also ? 'also ' : ''}after ${taskName(14, a)}` }
 
 /** The flow's graph as Graph draws it, without React Flow: the picture's nodes and edges, the layout's line beside. */
 function Probe({ tasks, pickedLine = null }: { tasks: TaskRow[]; pickedLine?: string | null }) {
@@ -202,6 +202,21 @@ describe('the picture and the layout beside it (page.md 5.1)', () => {
     await fake.answer()
     expect(lines.map(e => e.id)).toEqual(['t2>t1'])
     expect(drawn[0]!.position.y, 't1 is below t2 now').toBeGreaterThan(drawn[1]!.position.y)
+  })
+
+  it.each([
+    ['todo', 'none'], ['doing', 'flowing'], ['delivered', 'flowed'],
+  ] as const)('of what a %s task comes after, all but the main one are secondary, in look and in words', async (state, look) => {
+    const fake = new Fake()
+    const from = state === 'delivered' ? 'delivered' : 'todo'
+    const rows = (main?: string) => [task(1, { state: from }), task(2, { state: from }), task(3, { state, after: ['t2', 't1'], main })]
+    draw(fake, rows('t2'))
+    await fake.answer()
+    const seen = () => Object.fromEntries(lines.map(e => [e.id, [e.className, e.ariaLabel]]))
+    expect(seen()).toEqual({ 't1>t3': [`flow-edge ${look} also`, 'i14#3 also after i14#1'], 't2>t3': [`flow-edge ${look}`, 'i14#3 after i14#2'] })
+    // Of a service that does not say which: none is called secondary.
+    draw(fake, rows())
+    expect(lines.map(e => e.className)).toEqual([`flow-edge ${look}`, `flow-edge ${look}`])
   })
 
   it('a_failed_layout_after_a_picture_shows_beside_it_and_the_retry_recovers', async () => {

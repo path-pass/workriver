@@ -263,6 +263,48 @@ test(`at ${width} px a gate shows the design it asked about, not what is deliver
   await expect(asks).toContainText('Tokens go to the keychain.')
   await expect(mark).toBeVisible()
   await expect(panel).not.toContainText(/Tokens go to (a file|the sky)/)
+  // The design itself says where it was confirmed, that it was amended since, and what revised it.
+  await page.goto(`${new URL(page.url()).origin}/p/${project}/i/${intent}?task=${first}`)
+  if (width < 960) await page.locator('[data-width="narrow"] > nav button').nth(1).click()
+  const stands = page.locator(`[data-task-panel="${first}"] [data-standing]`)
+  await expect(stands).toHaveAttribute('data-standing', 'confirmed')
+  await expect(stands).toContainText(/Confirmed in .*Confirm it.*amended since/)
+  await expect(stands.locator('[data-revised]')).toContainText(/Revised in .*Where they live now/)
+  // once: one layout. What it says is not cut.
+  expect(await stands.locator('> div').evaluateAll(ls => ls.every(l => l.scrollWidth <= l.clientWidth))).toBe(true)
+  if (process.env.WORKRIVER_LOOK) await page.screenshot({ path: `${process.env.WORKRIVER_LOOK}/standing-${width}.png` })
+})
+
+test('the lines of the flow: into work under way they move, a secondary one is dashed, and with less motion asked for both are still', async ({ page, d }) => {
+  const { project, intent } = await idleTeamlead(d)
+  await workersStopped(d, { project, id: intent })
+  const find = async (title: string) => (await d.api.get<{ items: { id: string; title: string; state: string }[] }>(`/api/intents/${intent}/tasks`)).items.find(t => t.title === title)
+  const call = async (path: string, body: object) => expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST ${path} ${JSON.stringify(body)}` })).status).toBe(200)
+  const add = async (title: string, after: string[]) => {
+    await call(`/api/intents/${intent}/tasks`, { title, text: 'as said', kind: 'research', after })
+    await expect.poll(async () => (await find(title))?.state).toBe('todo')
+    return (await find(title))!.id
+  }
+  const [one, two] = [await add('Compare stores', []), await add('Compare prices', [])]
+  const both = await add('Weigh them', [two, one])
+  await call(`/api/tasks/${both}/start`, {})
+  await expect.poll(async () => (await find('Weigh them'))?.state).toBe('doing')
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${project}/i/${intent}?task=${both}`)
+  const drawn = (from: string) => page.locator(`.react-flow__edge[data-id="${from}>${both}"] path.react-flow__edge-path`)
+  await expect(drawn(two)).toHaveCSS('stroke-dasharray', /^2(px)?, 6(px)?$/)
+  await expect(drawn(one)).toHaveCSS('stroke-dasharray', /^4(px)?, 4(px)?$/)
+  for (const from of [one, two]) await expect(drawn(from)).toHaveCSS('animation-name', 'flow-on')
+  // Folded until asked for, and as this browser left it after that.
+  const key = page.locator('[data-edge-key]')
+  await expect(key).toHaveText('Legend')
+  await key.getByRole('button').click()
+  await expect(key.locator('span')).toHaveText(['Flowed', 'Flowing now', 'Secondary input'])
+  await page.reload()
+  await expect(key.locator('span')).toHaveCount(3)
+  if (process.env.WORKRIVER_LOOK) await page.screenshot({ path: `${process.env.WORKRIVER_LOOK}/lines.png` })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  for (const from of [one, two]) await expect(drawn(from)).toHaveCSS('animation-name', 'none')
 })
 
 // The note is longer than a read of the gate gives: what is past its beginning has its own read.

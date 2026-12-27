@@ -8,10 +8,11 @@
 // `flow:drawn` when the graph is first drawn from it.
 import { memo, StrictMode, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, type AriaLabelConfig, type NodeProps } from '@xyflow/react'
+import { Handle, MiniMap, Panel, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, type AriaLabelConfig, type NodeProps } from '@xyflow/react'
 import { visible } from '@/content/visible'
 import { Who } from '@/agents/Mark'
 import { contentLang } from '@/i18n'
+import { remember } from '@/lib/storage'
 import { useResize } from '@/lib/useResize'
 import { cn } from '@/lib/utils'
 import * as calls from '../api/calls'
@@ -24,6 +25,7 @@ import { Icon, Mark } from '@/ui/Icon'
 import { Button } from '@/ui/primitives/button'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Tip } from '@/ui/Tip'
+import { keptText } from '../app/kept'
 import { perfMark } from '../app/perf'
 import { go } from '../app/route'
 import { branchTail, H, shapeOf, taskName, W, type Positions } from './graph'
@@ -157,7 +159,7 @@ function Graph({ address, intentNo, lines, tasks, agents, pickedLine }: { addres
   const byAgent = useMemo(() => new Map((agents ?? []).map(a => [a.id, a])), [agents])
   const picked = address.task ?? null
   const aria = useMemo(() => flowAria(t), [t])
-  const edgeWords = useMemo(() => ({ role: t('graph.aria.edge'), label: (a: TaskRow, b: TaskRow) => t('graph.aria.edgeLabel', { before: taskName(intentNo, a), after: taskName(intentNo, b) }) }), [t, intentNo])
+  const edgeWords = useMemo(() => ({ role: t('graph.aria.edge'), label: (a: TaskRow, b: TaskRow, also: boolean) => t(also ? 'graph.aria.edgeAlso' : 'graph.aria.edgeLabel', { before: taskName(intentNo, a), after: taskName(intentNo, b) }) }), [t, intentNo])
   const { nodes, edges } = useMemo(
     () => drawingOf(picture, tasks, { intentNo, branchOf: l => branches.get(l) ?? null, agents: byAgent, picked, pickedLine, nodeRole: t('graph.aria.node') }, edgeWords, caches.current),
     [picture, tasks, intentNo, branches, byAgent, picked, pickedLine, t, edgeWords],
@@ -188,6 +190,7 @@ function Graph({ address, intentNo, lines, tasks, agents, pickedLine }: { addres
             ariaLabelConfig={aria}
             onNodeClick={(_, n) => go({ kind: 'intent', project: address.project, intent: address.intent, view: 'flow', task: n.id })}
           >
+            <Panel position="bottom-left"><EdgeKey /></Panel>
             <MiniMap pannable nodeClassName={n => `mini-${(n.data as FlowNode['data']).look}`} />
             <Center id={picked} pos={picked ? picture.pos.get(picked) : undefined} />
           </ReactFlow>
@@ -224,6 +227,20 @@ function Canvas({ count, children }: { count: number; children: ReactNode }) {
     })
   }, [])
   return <div ref={host} className="flow-graph relative min-h-0 flex-1" aria-label={t('graph.label')} data-graph="" data-nodes={count} />
+}
+
+const KEY_OPEN = 'workriver.next.edge-key-open'
+
+/** What the lines mean: one word over the graph's corner until it is opened, as this browser remembers. */
+function EdgeKey() {
+  const { t } = useIntentText()
+  const [open, setOpen] = useState(() => keptText(KEY_OPEN) === '1')
+  return (
+    <div className="edge-key" data-edge-key="">
+      <button type="button" aria-expanded={open} onClick={() => { setOpen(!open); remember(KEY_OPEN, open ? '0' : '1') }}>{t('graph.key')}</button>
+      {open && (['flowed', 'flowing', 'also'] as const).map(k => <span key={k}><i className={k} />{t(`graph.lines.${k}`)}</span>)}
+    </div>
+  )
 }
 
 /** The viewport that shows the picture's top left corner with a margin. */

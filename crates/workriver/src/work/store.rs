@@ -285,6 +285,16 @@ pub struct Handed {
     pub begun: Option<String>,
 }
 
+/// What a task comes after, with that one's state when it is here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dep {
+    pub task: TaskId,
+    pub after: TaskId,
+    pub state: Option<TaskState>,
+    /// The main one: the first that was named when the task was made.
+    pub main: bool,
+}
+
 /// A design or research a gate asks about: the task, and which of its deliveries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asked {
@@ -614,12 +624,11 @@ pub trait Port: Backend {
     fn all_intents(&self, own: Own, view: &Self::View<'_>, project: &ProjectId) -> Result<Vec<Intent>, Fault>;
     /// The delegated intents of these projects, by number then id.
     fn delegated_in(&self, own: Own, view: &Self::View<'_>, projects: &[ProjectId]) -> Result<Vec<Intent>, Fault>;
-    /// Records that `task` comes after `after`.
-    fn put_dep(&self, own: Own, unit: &mut Self::Unit<'_>, task: &TaskId, after: &TaskId) -> Result<(), Fault>;
-    /// What each of `tasks` comes after, with that task's state when it is here: (task,
-    /// after, its state).
+    /// Records that `task` comes after `after`, and whether that is its main one.
+    fn put_dep(&self, own: Own, unit: &mut Self::Unit<'_>, task: &TaskId, after: &TaskId, main: bool) -> Result<(), Fault>;
+    /// What each of `tasks` comes after, the main one first.
     /// Needs: read in a unit, none of them changes state before it commits (a gate waits).
-    fn deps_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<(TaskId, TaskId, Option<TaskState>)>, Fault>;
+    fn deps_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<Dep>, Fault>;
 
     /// The tasks of an intent that answer a finding, each with the task the finding is of.
     fn causes_in(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<(TaskId, TaskId)>, Fault>;

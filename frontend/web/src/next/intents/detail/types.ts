@@ -157,6 +157,8 @@ export interface Task {
     /** A gate that asks or has asked: the designs and research it asks about, as they were delivered when it began to wait; `amended`: one was amended after that. */
     asks?: { task: string; title: string; note?: string; whole?: string; amended?: boolean }[];
   };
+  /** A delivered design: whether the user confirmed it, in which gate, and what revises it. */
+  standing?: { gate?: string; confirmed?: boolean; amended?: boolean; revisedIn?: string };
   output: {
     /** Of a review: what was found. */
     findings?: Finding[];

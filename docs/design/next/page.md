@@ -534,6 +534,11 @@ everywhere (section 3.4).
   for an agent among the intent's live agents (the agents read, R12); a task whose agent is
   closed shows none. "只看 feat/pdf-fonts 的节点" on the counts line comes with the counts
   (P2b); until then the picked entry is marked in the key, and the folded key says it.
+- **The lines say what flows** (as the present page): out of finished work a solid line in the water's colour; into work
+  under way amber dots moving forward, the graph's one looping motion, still with "reduce motion" set; else neutral.
+  Of what a task comes after, all but the main one (the first named in `--after`, `main` on its row) are dashed,
+  and a screen reader hears "as a secondary input". "Legend" in the graph's bottom left corner opens what the three
+  look like: folded until opened, then as this browser remembers. It takes no height from the graph.
 - **The implementer's choice, adopted by the manager on 2026-12-14 after the review.**
   React Flow has its own React root so measuring its nodes cannot flush the channel's
   first display or register a sibling's size observers during the same resize delivery.

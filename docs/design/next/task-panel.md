@@ -622,14 +622,17 @@ template or a unit:
   `task show` has them apart ("What this gate asks the user about"), from the row and never from the graph of today;
   what else came before it, a revision delivered later included, is under "not what this gate asks about". The message to the teamlead:
   "The user confirmed the design `i14#4` in gate `i14#6`", or "did not confirm", and what to do next, with the
-  commands. The design's own panel: "confirmed in `i14#6`", "not confirmed yet", "being revised in `i14#7`".
+  commands. The design's own panel, once it is delivered (`standing`; new, the present page says it nowhere): "Confirmed in
+  `i14#6`", "Not confirmed in", "Not confirmed yet: `i14#6` asks about it" or "no gate asks about it", "amended since", "Being
+  revised in `i14#7`", "Revised in" once that is delivered. In two lines that are there from the delivery on, so that
+  nothing under them moves. Not to a blind worker.
 - **A later task sees them**: `task show` ends with "Designed and found before": each design and research before it, its
   note, files, gate, and whether it was confirmed. Not to a blind worker. A revision is shown the design it was
   said to revise, whatever other revision of that one is delivered.
 - **The agent is kept until the gate is answered**: while any gate not answered asks about a design or research it delivered, no reminder
   says to close it. The discussion itself is an @ in its thread (item 2).
 - A gate that asks about a design offers no options: refused, as now.
-- **The first task named in `--after` is the main one**, as now (`task_dep.main`): the flow draws the others dashed.
+- **The first task named in `--after` is the main one**, as now (`task_dep.main`): the flow draws the others dashed (page.md 5.1).
 - **A gate put before a task**: `task add --kind gate --blocks TASK`, by the agent stuck on that task, or its teamlead. The task
   follows the gate from then on. The teamlead is told who is stuck and on what; the user's answer goes to the
   agent that waits, if it runs, else to the teamlead. Whoever put it may drop it. Never to an agent on a blind task.
@@ -1180,6 +1183,7 @@ line, beside the branch: measured with `i1234#567` and an agent's mark, the firs
 | A question's options are an A2UI surface with its write rule | A list of `{id, label, needs_note}` (2.5) | Nothing else here draws A2UI, and what is shown and picked is the same |
 | Research may deliver a file and no note | Every delivery has a note | The next worker is shown the note; the new version's deliveries have no files yet, and an agent cannot open one |
 | T9 says a wrong finding first, and has words of its own for a design's and a research's empty note | The empty note first, in one sentence for all kinds | Only which of several errors is said first; everything is checked before anything is written |
+| The flow's legend is a line under the graph, with the nodes' colours too | A word in the graph's corner that opens, with the lines only | The graph shares its height with the panel (page.md 5.1a), and every node says its state and kind itself |
 | A gate after an answered gate waits | **The same** (X17 took only delivered predecessors until this was compared) | A gate that never asks stops the work behind it and says nothing |
 
 **A review of a design** (`architecture-review`, as the present template has it) still has to name

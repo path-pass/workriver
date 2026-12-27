@@ -58,6 +58,8 @@ pub struct History {
     pub earlier: Vec<Earlier>,
     /// A review started on a delivery that was amended since.
     pub read_earlier: bool,
+    /// A delivered design: itself, as a task after it is told of it.
+    pub own: Option<Earlier>,
 }
 
 impl Graph {
@@ -65,7 +67,7 @@ impl Graph {
         let tasks = b.tasks(O, view, intent)?;
         let at: HashMap<TaskId, usize> = tasks.iter().enumerate().map(|(i, t)| (t.id.clone(), i)).collect();
         let mut after = vec![Vec::new(); tasks.len()];
-        for (task, before, _) in b.deps_of(O, view, &tasks.iter().map(|t| t.id.clone()).collect::<Vec<_>>())? {
+        for Dep { task, after: before, .. } in b.deps_of(O, view, &tasks.iter().map(|t| t.id.clone()).collect::<Vec<_>>())? {
             if let (Some(t), Some(b)) = (at.get(&task), at.get(&before)) {
                 after[*t].push(*b);
             }
@@ -251,8 +253,10 @@ impl Graph {
         let asks = self.written(n);
         let asked = |d: &usize| asks.as_ref().is_some_and(|a| a.contains(d));
         let shown: BTreeSet<usize> = found.map(|k| stands[k]).filter(|k| self.delivered(*k) && !asked(k)).collect();
-        let earlier = shown.into_iter().map(|d| self.told(n, d, gates.get(&d).copied().filter(|_| self.tasks[d].kind == Kind::Design))).collect();
-        History { asks: asks.map(|a| a.into_iter().map(|d| self.told(n, d, Some(n))).collect()), earlier, read_earlier: self.read_earlier(n) }
+        let gate = |d: usize| gates.get(&d).copied().filter(|_| self.tasks[d].kind == Kind::Design);
+        let earlier = shown.into_iter().map(|d| self.told(n, d, gate(d))).collect();
+        let own = (self.tasks[n].kind == Kind::Design && self.delivered(n)).then(|| self.told(n, n, gate(n)));
+        History { asks: asks.map(|a| a.into_iter().map(|d| self.told(n, d, Some(n))).collect()), earlier, read_earlier: self.read_earlier(n), own }
     }
 
     /// Whether the review `r` started on a delivery that no longer stands.

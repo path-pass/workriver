@@ -256,8 +256,12 @@ pub struct TaskRow {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub choice: bool,
-    /// The tasks it comes after.
+    /// The tasks it comes after, the main one first.
     pub after: Vec<TaskId>,
+    /// The main one of them: the first that was named when the task was made.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub main: Option<TaskId>,
     /// In an intent's list: an implement task delivered with no check run.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
@@ -265,7 +269,7 @@ pub struct TaskRow {
 }
 
 impl TaskRow {
-    fn of(t: &work::Task, after: &[TaskId]) -> TaskRow {
+    fn of(t: &work::Task, after: &[TaskId], main: Option<&TaskId>) -> TaskRow {
         TaskRow {
             id: t.id.clone(),
             intent: t.intent.to_string(),
@@ -279,6 +283,7 @@ impl TaskRow {
             blind: t.blind,
             choice: !t.options.is_empty(),
             after: after.to_vec(),
+            main: main.cloned(),
             untested: false,
         }
     }
@@ -286,7 +291,7 @@ impl TaskRow {
 
 impl From<&work::TaskRow> for TaskRow {
     fn from(r: &work::TaskRow) -> TaskRow {
-        TaskRow { untested: r.untested, ..TaskRow::of(&r.task, &r.after) }
+        TaskRow { untested: r.untested, ..TaskRow::of(&r.task, &r.after, r.main.as_ref()) }
     }
 }
 
@@ -390,6 +395,10 @@ pub struct TaskDetail {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub read_earlier: Option<bool>,
+    /// Of a delivered design, in its own read; none for a blind worker.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub standing: Option<Standing>,
 }
 
 /// A design or research delivered before a task (task-panel.md 2.15).
@@ -449,11 +458,36 @@ impl Earlier {
     }
 }
 
+/// How a delivered design stands: the latest gate that asks the user about it and what was
+/// answered, as a later task is told of it, and the design at work on a newer version of it.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Standing {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub gate: Option<TaskId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub confirmed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub amended_since: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub revised_in: Option<TaskId>,
+}
+
+impl From<&work::Earlier> for Standing {
+    fn from(e: &work::Earlier) -> Standing {
+        Standing { gate: e.gate.clone(), confirmed: e.confirmed, amended_since: e.amended_since.then_some(true), revised_in: e.revised_in.clone() }
+    }
+}
+
 impl From<&work::TaskDetail> for TaskDetail {
     fn from(d: &work::TaskDetail) -> TaskDetail {
         let t = &d.task;
         TaskDetail {
-            row: TaskRow::of(t, &d.after),
+            row: TaskRow::of(t, &d.after, d.main.as_ref()),
             text: t.text.clone(),
             thread_root: t.thread_root.to_string(),
             made_by: t.made_by.as_ref().map(by),
@@ -486,6 +520,7 @@ impl From<&work::TaskDetail> for TaskDetail {
             earlier: Vec::new(),
             asks: None,
             read_earlier: None,
+            standing: None,
         }
     }
 }
@@ -511,6 +546,7 @@ impl From<&TaskParts> for TaskDetail {
             earlier: t.earlier.iter().map(|(e, files)| Earlier::of(e, files)).collect(),
             asks: t.asks.as_ref().map(|a| a.iter().map(|(e, files)| Earlier::of(e, files)).collect()),
             read_earlier: t.read_earlier.then_some(true),
+            standing: t.own.as_ref().map(Standing::from),
             findings: t.detail.findings.iter().map(|f| { let to = led_to(f); Finding { fix_task: to.as_deref().and_then(one_of), leads_to: to, ..finding(f) } }).collect(),
             ..TaskDetail::from(&t.detail)
         }

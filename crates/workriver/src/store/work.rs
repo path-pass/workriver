@@ -10,7 +10,7 @@ use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
 use crate::store::{NOW, Sqlite, Table, Unit, View, broken, fault, id, json, one};
 use workriver_unit::{Fault, FaultKind};
 
-use crate::work::store::{Asked, Copied, Decider, Dropped, Evidence, Finding, FindingState, GateResult, Handed, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Outcome, Own, Port, By, Task, TaskState, Team, TeamState, Times, WaitingGate};
+use crate::work::store::{Asked, Copied, Decider, Dep, Dropped, Evidence, Finding, FindingState, GateResult, Handed, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Outcome, Own, Port, By, Task, TaskState, Team, TeamState, Times, WaitingGate};
 use crate::ids::{AgentId, EvidenceId, FindingId, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
 use crate::projects::{Model, Size};
 
@@ -91,7 +91,7 @@ const TASK: Table = Table {
     ],
     key: &["id"],
 };
-const TASK_DEP: Table = Table { name: "task_dep", columns: &["task_id", "after_id", "created_at"], key: &["task_id", "after_id"] };
+const TASK_DEP: Table = Table { name: "task_dep", columns: &["task_id", "after_id", "main", "created_at"], key: &["task_id", "after_id"] };
 /// What a task answers, in the order it was given.
 const TASK_CAUSE: Table = Table { name: "task_cause", columns: &["task_id", "no", "finding_id"], key: &["task_id", "no"] };
 /// What each message that delivered a task, or corrected its delivery, says beside its words.
@@ -148,7 +148,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE INDEX task_reviewed ON task(line_id, reviewed_sha, state);
          CREATE INDEX task_gate_waiting ON task(updated_at, id) WHERE kind = 'gate' AND state = 'waiting';
          CREATE TABLE task_dep(
-            task_id TEXT NOT NULL, after_id TEXT NOT NULL, created_at TEXT NOT NULL,
+            task_id TEXT NOT NULL, after_id TEXT NOT NULL, main INTEGER NOT NULL, created_at TEXT NOT NULL,
             PRIMARY KEY (task_id, after_id));
          CREATE TABLE task_cause(
             task_id TEXT NOT NULL, no INTEGER NOT NULL, finding_id TEXT NOT NULL,
@@ -1080,9 +1080,9 @@ impl Port for Sqlite {
         all(view, &delegated_in_sql(), [json(projects)], intent_row, intent)
     }
 
-    fn put_dep(&self, _: Own, unit: &mut Unit<'_>, task: &TaskId, after: &TaskId) -> Result<(), Fault> {
+    fn put_dep(&self, _: Own, unit: &mut Unit<'_>, task: &TaskId, after: &TaskId, main: bool) -> Result<(), Fault> {
         unit.conn()
-            .execute(&format!("INSERT INTO task_dep(task_id, after_id, created_at) VALUES (?1, ?2, {NOW})"), params![task.as_str(), after.as_str()])
+            .execute(&format!("INSERT INTO task_dep(task_id, after_id, main, created_at) VALUES (?1, ?2, ?3, {NOW})"), params![task.as_str(), after.as_str(), main])
             .map_err(fault)?;
         Ok(())
     }
@@ -1267,16 +1267,16 @@ impl Port for Sqlite {
         all(view, IMPLEMENTATIONS_OF, [json(lines)], task_row, task)
     }
 
-    fn deps_of(&self, _: Own, view: &View<'_>, tasks: &[TaskId]) -> Result<Vec<(TaskId, TaskId, Option<TaskState>)>, Fault> {
+    fn deps_of(&self, _: Own, view: &View<'_>, tasks: &[TaskId]) -> Result<Vec<Dep>, Fault> {
         all(
             view,
-            "SELECT d.task_id, d.after_id, a.state FROM json_each(?1) j JOIN task_dep d ON d.task_id = j.value LEFT JOIN task a ON a.id = d.after_id
-             ORDER BY d.task_id, d.after_id",
+            "SELECT d.task_id, d.after_id, a.state, d.main FROM json_each(?1) j JOIN task_dep d ON d.task_id = j.value LEFT JOIN task a ON a.id = d.after_id
+             ORDER BY d.task_id, d.main DESC, d.after_id",
             [json(tasks)],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?)),
-            |(t, a, s)| {
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, bool>(3)?)),
+            |(t, a, s, main)| {
                 let state = s.map(|s| from_text("task", "a state", TASK_STATES, &s)).transpose()?;
-                Ok((id("task_dep", &t, TaskId::parse)?, id("task_dep", &a, TaskId::parse)?, state))
+                Ok(Dep { task: id("task_dep", &t, TaskId::parse)?, after: id("task_dep", &a, TaskId::parse)?, state, main })
             },
         )
     }

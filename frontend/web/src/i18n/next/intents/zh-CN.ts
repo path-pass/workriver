@@ -92,6 +92,14 @@ const zh: OneForm<typeof en> = {
     evidence: '出处',
     sep: '、',
   },
+  standing: {
+    confirmed: '已在 {{gate}} 确认',
+    refused: '在 {{gate}} 未获确认',
+    open: '还没确认：由 {{gate}} 来问',
+    notAsked: '还没确认：没有关卡问到它',
+    revising: '正在 {{design}} 修订',
+    revised: '已在 {{design}} 修订',
+  },
   gate: {
     asks: '所问的内容',
     asksNone: '这一步没有问到任何已交付的设计。',
@@ -184,10 +192,13 @@ const zh: OneForm<typeof en> = {
     failed: '图没能排布出来。',
     timedOut: '{{s}} 秒内没能排布出图。',
     retry: '重试',
+    key: '图例',
+    lines: { flowed: '已经流过', flowing: '正在流', also: '另一个输入' },
     aria: {
       node: '任务',
       edge: '依赖',
       edgeLabel: '{{after}} 在 {{before}} 之后',
+      edgeAlso: '{{after}} 在 {{before}} 之后，是另一个输入',
       nodeHelp: '按 Enter 或空格选中这个任务，并在图的下方显示它。图是只读的：不能在这里移动、连接或删除任务。',
       edgeHelp: '一条依赖：下面的任务在上面的任务之后。',
       moved: '这张图上的任务不能移动。',

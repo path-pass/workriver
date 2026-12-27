@@ -100,6 +100,7 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
       choice: t.options && choiceOf(t.options),
       asks: t.asks?.map(e => ({ task: e.task, title: e.title, note: e.note, whole: e.note_long || e.note === undefined ? e.delivery : undefined, amended: e.amended_since })),
     },
+    standing: t.standing && { gate: t.standing.gate, confirmed: t.standing.confirmed, amended: t.standing.amended_since, revisedIn: t.standing.revised_in },
     output: {
       findings: t.findings.map(f => findingOf(f, a)),
       answers: t.answers?.map(answerOf),

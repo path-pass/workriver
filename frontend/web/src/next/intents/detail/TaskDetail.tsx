@@ -307,6 +307,20 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
     </>
     output = <>
       {n.state === 'todo' ? quiet(t('io.notStarted')) : n.state === 'running' && quiet(t('io.notDelivered'))}
+      {n.standing && (
+        // Two lines that are there from the delivery on: an answer or a revision that comes moves nothing under them.
+        <div className="h-10 text-xs leading-5 whitespace-nowrap text-ink-2" data-standing={n.standing.confirmed === undefined ? 'open' : n.standing.confirmed ? 'confirmed' : 'refused'}>
+          <div className="flex h-5 items-center gap-1 overflow-hidden">
+            {n.standing.gate === undefined ? t('standing.notAsked') : <Slot text={t(n.standing.confirmed === undefined ? 'standing.open' : n.standing.confirmed ? 'standing.confirmed' : 'standing.refused', { gate: SLOT })}>{chip(n.standing.gate)}</Slot>}
+            {n.standing.amended && <span>· {t('gate.amendedSince')}</span>}
+          </div>
+          {n.standing.revisedIn !== undefined && (
+            <div className="flex h-5 items-center gap-1 overflow-hidden" data-revised="">
+              <Slot text={t(byId(n.standing.revisedIn)?.state === 'done' ? 'standing.revised' : 'standing.revising', { design: SLOT })}>{chip(n.standing.revisedIn)}</Slot>
+            </div>
+          )}
+        </div>
+      )}
       {n.output.note && <div className="mt-1"><Delivered note={n.output.note} whole={n.output.whole} />{files}</div>}
       <Checks n={n} />
     </>

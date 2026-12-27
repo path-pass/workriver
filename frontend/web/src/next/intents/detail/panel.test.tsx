@@ -508,6 +508,23 @@ describe('its output', () => {
     expect(output().textContent).toBe(`Output${said}`)
   })
 
+  it.each([
+    [{}, 'open', 'Not confirmed yet: no gate asks about it'],
+    [{ gate: ID(2) }, 'open', 'Not confirmed yet: i14#2 asks about it'],
+    [{ gate: ID(2), confirmed: true }, 'confirmed', 'Confirmed in i14#2'],
+    [{ gate: ID(2), confirmed: true, amended_since: true }, 'confirmed', 'Confirmed in i14#2· amended since'],
+    [{ gate: ID(2), confirmed: false, revised_in: ID(3) }, 'refused', /^Not confirmed in i14#2.*(Being revised|Revised) in i14#3/],
+  ] as [TaskDetail['standing'], string, string | RegExp][])('a delivered design says how it stands: %o', async (standing, state, said) => {
+    await draw(whole({ kind: 'design', state: 'delivered', delivery_note: 'In the keychain', standing }))
+    const line = output().querySelector('[data-standing]')!
+    expect(line.getAttribute('data-standing')).toBe(state)
+    const text = line.textContent!.replace(/ task \d+/g, '')
+    if (typeof said === 'string') expect(text).toBe(said)
+    else expect(text).toMatch(said)
+    // Its two lines are there whatever they say: nothing under them moves.
+    expect(line.className).toContain('h-10')
+  })
+
   it('of a gate that waits: the form, and its checks under it; once answered, the answer with its files, and no form', async () => {
     const answers = [{ id: 'a1', task: ID(1), result: 'problem', text: `blank, see ${ID(2)}`, at: '2026-11-21T10:00:00Z', progress: 'confirmed', reason: null, word: 'took_effect', files: [{ id: 'f1', name: 'log.txt', mime: 'text/plain', size: 1024 }], said: null }] as unknown as TaskDetail['answers']
     await draw(whole({ kind: 'gate', state: 'waiting', agent: null, evidence: [{ id: 'e1', task: ID(1), by: 'w', command: 'cargo test', result: '12 passed', outcome: 'passed' }] }))

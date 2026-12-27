@@ -92,6 +92,14 @@ const ja: OneForm<typeof en> = {
     evidence: '場所',
     sep: '、',
   },
+  standing: {
+    confirmed: '{{gate}} で確認済み',
+    refused: '{{gate}} で確認されませんでした',
+    open: '未確認：{{gate}} が確認を求めます',
+    notAsked: '未確認：確認を求めるゲートはありません',
+    revising: '{{design}} で改訂中',
+    revised: '{{design}} で改訂済み',
+  },
   gate: {
     asks: '確認の対象',
     asksNone: '提出済みの設計は対象になっていません。',
@@ -184,10 +192,13 @@ const ja: OneForm<typeof en> = {
     failed: 'グラフをレイアウトできませんでした。',
     timedOut: '{{s}} 秒以内にグラフをレイアウトできませんでした。',
     retry: '再試行',
+    key: '凡例',
+    lines: { flowed: '受け渡し済み', flowing: '受け渡し中', also: '副次的な入力' },
     aria: {
       node: 'タスク',
       edge: '依存関係',
       edgeLabel: '{{after}} は {{before}} の後',
+      edgeAlso: '{{after}} は副次的な入力として {{before}} の後です',
       nodeHelp: 'Enter または Space でタスクを選び、グラフの下に表示します。グラフは読み取り専用で、ここではタスクを移動・接続・削除できません。',
       edgeHelp: '依存関係：下のタスクは上のタスクの後に行います。',
       moved: 'このグラフではタスクは移動しません。',

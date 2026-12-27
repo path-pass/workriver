@@ -1198,6 +1198,12 @@ export type Source = { "kind": "remote", url: string, } | { "kind": "local", pat
 
 export type SourceIn = { "kind": "remote", url: string, } | { "kind": "local", path: string, machine: string, };
 
+/**
+ * How a delivered design stands: the latest gate that asks the user about it and what was
+ * answered, as a later task is told of it, and the design at work on a newer version of it.
+ */
+export type Standing = { gate?: TaskId, confirmed?: boolean, amended_since?: boolean, revised_in?: TaskId, };
+
 export type StopIn = { generation: number, turn: number, };
 
 /**
@@ -1319,7 +1325,11 @@ asks?: Array<Earlier>, delivery_long?: boolean,
 /**
  * Of a review, in its own read: it started on a delivery that was amended since; else absent.
  */
-read_earlier?: boolean, id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, 
+read_earlier?: boolean, 
+/**
+ * Of a delivered design, in its own read; none for a blind worker.
+ */
+standing?: Standing, id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, 
 /**
  * A review's or a gate's own kind.
  */
@@ -1329,9 +1339,13 @@ subkind?: string, title: string, state: TaskState, agent: string | null, blind: 
  */
 choice?: boolean, 
 /**
- * The tasks it comes after.
+ * The tasks it comes after, the main one first.
  */
 after: Array<TaskId>, 
+/**
+ * The main one of them: the first that was named when the task was made.
+ */
+main?: TaskId, 
 /**
  * In an intent's list: an implement task delivered with no check run.
  */
@@ -1406,9 +1420,13 @@ subkind?: string, title: string, state: TaskState, agent: string | null, blind: 
  */
 choice?: boolean, 
 /**
- * The tasks it comes after.
+ * The tasks it comes after, the main one first.
  */
 after: Array<TaskId>, 
+/**
+ * The main one of them: the first that was named when the task was made.
+ */
+main?: TaskId, 
 /**
  * In an intent's list: an implement task delivered with no check run.
  */

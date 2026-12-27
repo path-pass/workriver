@@ -2665,6 +2665,53 @@ fn designs_their_gates_and_their_revisions() {
     assert_eq!((d.before(&build), d.before(&last)), (vec![older.clone(), third.clone()], vec![older, third]));
 }
 
+/// A design's own read says how it stands: the latest gate that asks about it, the user's answer,
+/// that it was amended since, and what revises it. Not before its delivery, of no other kind.
+#[test]
+fn a_delivered_design_says_how_it_stands_itself() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let design = d.plain(Kind::Design, &[]);
+    let own = |id: &TaskId| d.history(&d.t.tl, id).own.map(|e| (e.gate, e.confirmed, e.amended_since, e.revised_in));
+    assert_eq!(own(&design), None, "not delivered");
+    d.done(&design);
+    assert_eq!(own(&design), Some((None, None, false, None)), "it follows nothing, and still says so");
+    let gate = d.plain(Kind::Gate, &[&design]);
+    assert_eq!(own(&design), Some((Some(gate.clone()), None, false, None)));
+    w.pass();
+    w.work().amend(&d.t.tl, &design, &work::Amendment { note: Some("another".into()), ..Default::default() }, &Default::default()).unwrap();
+    assert_eq!(own(&design), Some((Some(gate.clone()), None, true, None)));
+    d.answer(&gate, Verdict::Problem("no".into()));
+    let next = d.revising(&design, &[&gate]);
+    let refused = Some((Some(gate.clone()), Some(false), true, Some(next.clone())));
+    assert_eq!(own(&design), refused);
+    d.done(&next);
+    assert_eq!(own(&design), refused, "a delivered revision is still named");
+    let again = d.plain(Kind::Gate, &[&next]);
+    d.answer(&again, Verdict::Done(None));
+    assert_eq!(own(&next), Some((Some(again), Some(true), false, None)));
+    let look = d.plain(Kind::Research, &[&next]);
+    d.done(&look);
+    assert_eq!((own(&look), own(&gate)), (None, None));
+}
+
+/// The first task named in `--after` is the main one, whatever its id or number, in the list and
+/// in the task's own read; one that follows nothing has none.
+#[test]
+fn the_first_task_named_is_the_main_one() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let (a, b, c) = (d.plain(Kind::Research, &[]), d.plain(Kind::Research, &[]), d.plain(Kind::Research, &[]));
+    for named in [[&a, &b, &c], [&c, &a, &b], [&b, &c, &a]] {
+        let t = d.plain(Kind::Implement, &named);
+        let one = task_of(&w, &d.t.tl, &t).unwrap();
+        let row = w.n.b.read(|v| work::tasks(w.n.b, v, &d.t.tl, &d.t.intent)).unwrap().into_iter().find(|r| r.task.id == t).unwrap();
+        assert_eq!((one.main.as_ref(), row.main.as_ref()), (Some(named[0]), Some(named[0])));
+        assert_eq!((&one.after[0], &row.after[0], one.after.len()), (named[0], named[0], 3));
+    }
+    assert_eq!(task_of(&w, &d.t.tl, &a).unwrap().main, None);
+}
+
 /// An edge says no revision: a design after the gate at which two were not confirmed takes the
 /// place of the one it was said to revise, and of neither when nothing was said. The message
 /// names both, and that each needs its own.
@@ -3102,6 +3149,13 @@ fn a_blind_worker_is_not_told_of_the_designs_before_its_task() {
     let (_, c) = w.blind_worker(&d.t, &blind, &model("claude", None));
     assert_eq!(d.only(&blind).task, design, "its teamlead is");
     assert!(d.earlier(&c, &blind).is_empty());
+    // Nor, of a design of its own, of the gate that asks about it.
+    let own = d.add(Kind::Design, &[], NewTask { blind: true, ..new_task(Kind::Design, "blind") });
+    let (_, c) = w.blind_worker(&d.t, &own, &model("claude", None));
+    d.plain(Kind::Gate, &[&own]);
+    w.work().start_task(&c, &own).unwrap();
+    w.work().deliver(&c, &own, &Delivery { note: "so".into(), findings: vec![], reviewed_sha: None }).unwrap();
+    assert!(d.history(&d.t.tl, &own).own.unwrap().gate.is_some() && d.history(&c, &own).own.is_none());
 }
 
 /// An intent's list says which implement tasks were delivered with no check run; of no other
