@@ -195,6 +195,34 @@ fn reply_scope() {
     assert_eq!(prompt, format!("[workriver] from workriver · message {notice} · about task {gate} · reply: --intent {intent} --thread {root}\n[workriver] Output d1 v1. Next, if you decide that work follows: `workriver task add {intent} --kind KIND --after {gate} --input {notice} --title OUTCOME --file JOB`. Nothing follows from the answer by itself.\n\nThe user answered the gate: problem.\n\nmissing\nheader"));
 }
 
+/// "Copy message" copies what the teamlead was given, whole: the next command in it too, with
+/// what the gate asked about and the answer's own id. The answer read as an output has no such line.
+#[test]
+fn the_message_the_page_copies_is_the_one_the_teamlead_was_given() {
+    let k = keeper();
+    let w = &k.w;
+    let t = w.team("copies");
+    let (worker, wc) = w.worker(&t, &model("codex", None));
+    let design = task(w, &w.delivered(&t, Kind::Design, None, &worker.id, &wc, None)).delivery.unwrap();
+    let option = |id: &str| work::GateOption { id: id.into(), label: id.into(), needs_note: false };
+    for (options, verdict) in [
+        (vec![], work::Verdict::Done(None)),
+        (vec![], work::Verdict::Problem("no".into())),
+        (vec![option("now"), option("later")], work::Verdict::Answered { option: "now".into(), note: Some("today".into()) }),
+    ] {
+        let gate = w.work().add_task(&t.tl, &t.intent, &NewTask { inputs: vec![design.clone()], subkind: Some("decide".into()), options, ..new_task(Kind::Gate, "confirm") }).unwrap();
+        w.pass();
+        let _ = handed(&k, &t.lead.id);
+        workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, verdict, Ok(&[])).unwrap().receipt.unwrap();
+        let (answer, prompt) = hand_over(&k, &t.lead.id).unwrap();
+        assert!(prompt.contains(&format!(" --after {gate} --input {design} --input {answer} --title OUTCOME ")), "{prompt}");
+        let (parts, _) = w.n.b.read(|v| workriver::views::task_alone(w.n.b, v, w.n.others, w.n.chat, &w.user, &gate)).unwrap();
+        assert_eq!(parts.told[&answer].2.as_deref(), Some(prompt.as_str()));
+        let output = w.n.b.read(|v| workriver::views::outputs::one(w.n.b, v, w.n.chat, &w.user, &answer)).unwrap();
+        assert!(output.text.is_none_or(|text| !text.contains("workriver task add")));
+    }
+}
+
 /// With a delivery the teamlead is told what came of its checks, by workriver, above the note:
 /// a note that writes the same line is under the blank line. The counts are written with the
 /// delivery: what is recorded later changes nothing of them when the message is given again, and

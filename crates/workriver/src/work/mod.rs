@@ -1303,7 +1303,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// T9 `task deliver --note`: its agent; the team working; `doing`; a note, written in the
     /// task's thread to the teamlead, and a record card per finding there. A review and tests
     /// deliver their findings (possibly none) and the commit they looked at, which a review
-    /// must name unless its subject is an output. What the agent was started with and what its harness reported it ran are
+    /// must name, but one whose subject is an output never does. What the agent was started with and what its harness reported it ran are
     /// copied to the task. Returns the findings.
     pub fn deliver(&self, c: &Caller<'_, B>, id: &TaskId, d: &Delivery) -> Result<Vec<FindingId>, Error>
     where
@@ -1322,14 +1322,13 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         if !d.findings.is_empty() && !task.kind.finds() {
             return Err(Error::Invalid(format!("{row}: findings belong to a review or tests task; record a review task and deliver them there").into()));
         }
-        let reads = task.kind == Kind::Review && d.reviewed_sha.is_none() && self.b.given_to(O, view, std::slice::from_ref(&task.id))?.iter().any(|(.., used)| *used == Use::Review);
-        if reads {
-            // What it looked at is that version, which has no commit.
-        } else if task.kind == Kind::Review {
+        // What a review of an output looked at is that version, which has no commit.
+        let reads = task.kind == Kind::Review && self.b.given_to(O, view, std::slice::from_ref(&task.id))?.iter().any(|(.., used)| *used == Use::Review);
+        if task.kind == Kind::Review && !reads {
             require_commit("the reviewed commit", d.reviewed_sha.as_deref().unwrap_or(""))?;
         } else if let Some(sha) = &d.reviewed_sha {
             if task.kind != Kind::Tests {
-                return Err(Error::Invalid(format!("{row}: only a review or tests task names a commit it looked at").into()));
+                return Err(Error::Invalid(format!("{row}: only a review of code or a tests task names a commit it looked at").into()));
             }
             require_commit("the commit the tests ran on", sha)?;
         }

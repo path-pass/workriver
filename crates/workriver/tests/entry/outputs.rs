@@ -170,9 +170,13 @@ fn what_a_task_is_given() {
     lead(&["task","deliver",&review,"--text","it holds"],0);
 
     // A gate asks about what it is given, before it waits, while it does and once it is answered.
-    let gate = add(&["--kind","gate","--gate","decide","--after",&t2,"--input",&one]);
+    // Held by a task not delivered yet: the daemon makes it wait as soon as it can.
+    let before = add(&["--kind","research"]);
+    let gate = add(&["--kind","gate","--gate","decide","--after",&before,"--input",&one]);
     let asks = |state: &str| { let text = shown(&gate); assert!(text.contains(&first("Input")) && !text.contains(&two) && text.contains(state),"{text}"); };
     asks(" todo ");
+    lead(&["task","start",&before],0);
+    lead(&["task","deliver",&before,"--text","looked"],0);
     task_until(&s,&user,&gate,"the gate waits",|t| t["state"]=="waiting");
     asks(" waiting ");
     assert!(lead(&["task","edit",&gate,"--input",&two],1).contains("not rewritten any more"));
@@ -191,7 +195,21 @@ fn what_a_task_is_given() {
     assert_eq!((&page["task"]["given"][0]["output"]["id"],&page["task"]["given"][0]["newer"]["id"]),(&json!(two),&json!(one)));
     assert_eq!(ok(get(s.port,&format!("/api/tasks/{b}"),&fx.blind))["task"]["given"],json!([{"id":two,"used":"input"}]));
     blind(&["output","show",&two],1);
+    // Two picks of the same words under other ids, which the teamlead made, and Other.
+    let picked = |option: &str, pick: &str| {
+        let t = add(&["--kind","gate","--gate","decide","--option",option,"--option","hold=Not yet"]);
+        task_until(&s,&user,&t,"the gate waits",|t| t["state"]=="waiting");
+        ok(post(s.port,&format!("/api/tasks/{t}/answer"),&user,&json!({"result":"answered","option":pick,"text":"today"})));
+        ok(get(s.port,&format!("/api/tasks/{t}"),&user))["task"]["output"]["id"].as_str().unwrap().to_owned()
+    };
+    let answers = [picked("d3-v2=Take it","d3-v2"),picked("plain=Take it","plain"),picked("d3-v2=Take it","other")];
+    lead(&["task","edit",b,"--input",&two,"--input",&answers[0],"--input",&answers[1],"--input",&answers[2]],0);
     blind(&["task","start",b],0);
+    let raw = |id: &str| get(s.port,&format!("/api/outputs/{id}"),&fx.blind).body;
+    assert_eq!(raw(&answers[0]),raw(&answers[1]),"the id of an option is not told");
+    assert_eq!(serde_json::from_str::<Value>(&raw(&answers[0])).unwrap()["answer"],json!({"result":"answered","option":"Take it"}));
+    assert_eq!(serde_json::from_str::<Value>(&raw(&answers[2])).unwrap()["answer"],json!({"result":"answered","picked":"other"}));
+    assert_eq!(ok(get(s.port,&format!("/api/outputs/{}",answers[0]),&user))["answer"]["picked"],json!("d3-v2"));
     let seen = blind(&["task","show",b],0);
     assert!(seen.contains(&format!("\nDeliver: workriver task deliver {b} --file SUMMARY --reviewed SHA --findings FILE")),"{seen}");
     assert!(seen.contains(&format!("\nInput: output {two}\n")) && ["d2 v","v2","steps","output list",&one,&t2].iter().all(|w| !seen.contains(w)),"{seen}");

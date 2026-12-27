@@ -522,7 +522,7 @@ fn t9_tests_deliver_findings_and_need_no_commit_and_a_design_has_neither() {
     for kind in [Kind::Implement, Kind::Design, Kind::Research] {
         let id = started(kind);
         invalid(w.work().deliver(&t.tl, &id, &found()), "findings belong to a review or tests task; record a review task and deliver them there");
-        invalid(w.work().deliver(&t.tl, &id, &Delivery { reviewed_sha: Some(sha("a")), ..note("done") }), "only a review or tests task names a commit");
+        invalid(w.work().deliver(&t.tl, &id, &Delivery { reviewed_sha: Some(sha("a")), ..note("done") }), "only a review of code or a tests task names a commit");
         invalid(w.work().deliver(&t.tl, &id, &note(" ")), "delivery note is empty");
         w.work().deliver(&t.tl, &id, &note("done")).unwrap();
     }
@@ -2754,6 +2754,24 @@ fn inputs(ids: &[&MessageId]) -> Vec<MessageId> {
     ids.iter().map(|i| (*i).clone()).collect()
 }
 
+/// 100 different outputs at the most, asked when a task is made and when it is edited, before any
+/// is looked up; one named again counts once.
+#[test]
+fn a_task_is_given_a_hundred_outputs_at_the_most() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let own = d.handed(Kind::Design);
+    let made = |inputs: Vec<MessageId>| w.work().add_task(&d.t.tl, &d.t.intent, &NewTask { inputs, ..new_task(Kind::Implement, "next") });
+    let t = made(vec![own.clone(); 101]).unwrap();
+    let edited = |inputs: Vec<MessageId>| w.work().edit_task(&d.t.tl, &t, &TaskEdit { inputs: Some(inputs), ..TaskEdit::default() });
+    let several = |n: usize| (0..n).map(|_| message_id()).collect::<Vec<_>>();
+    let over = "a task is given at most 100 outputs, not 101";
+    invalid(made(several(101)), over);
+    invalid(edited(several(101)).map(|_| ()), over);
+    assert!(matches!(made(several(100)), Err(Error::Missing(_))) && matches!(edited(several(100)), Err(Error::Missing(_))), "as many are looked up");
+    assert_eq!(d.given(&d.t.tl, &t), [(own, Use::Input)]);
+}
+
 /// Only what was handed in within the task's own intent is given to it, whatever kind of task
 /// handed it in and whatever kind it is given to; a refusal writes nothing.
 #[test]
@@ -2874,11 +2892,13 @@ fn a_review_of_a_document_names_no_commit_and_any_other_does() {
         assert_eq!((has, task_of(&w, &d.t.tl, &t).unwrap().task.reviews), (want, reviews.filter(|_| commit)), "{what}");
         w.work().start_task(&d.t.tl, &t).unwrap();
         let deliver = |on: Option<String>| w.work().deliver(&d.t.tl, &t, &Delivery { findings: vec![finding(Level::P2, "x")], reviewed_sha: on, ..note("read") }).map(|_| ());
-        invalid(deliver(Some("HEAD".into())), "the reviewed commit must be a full id");
         if commit {
+            invalid(deliver(Some("HEAD".into())), "the reviewed commit must be a full id");
             invalid(deliver(None), "the reviewed commit is empty");
             deliver(Some(sha("a"))).unwrap();
         } else {
+            // Named, it would count as a review of that commit where the branch is merged.
+            invalid(deliver(Some(sha("a"))), "only a review of code or a tests task names a commit it looked at");
             deliver(None).unwrap();
         }
     }

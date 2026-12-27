@@ -532,10 +532,11 @@ fn a_gate_with_options_from_the_command_line() {
     let got = ok(answer(&user,json!({"result":"answered","option":"hold","text":"after lunch"})));
     assert_eq!((got["answer"]["result"].clone(),got["answer"]["option"].clone(),got["answer"]["text"].clone()),(json!("answered"),json!("hold"),json!("after lunch")));
     assert_eq!((whole()["result"].clone(),whole()["picked"].clone(),whole()["answers"][0]["option"].clone()),(json!("answered"),json!("hold"),json!("hold")));
-    // The page copies the message as it was recorded.
+    // The page copies the message as the teamlead was given it.
     let message: String = store(&fx).query_row("SELECT text FROM message WHERE id = (SELECT message_id FROM gate_answer WHERE task_id = ?1)",[&t],|r| r.get(0)).unwrap();
     assert!(message.contains(&t) && message.ends_with("\n\nafter lunch"),"{message}");
-    assert_eq!(whole()["answers"][0]["told"],json!(message));
+    let told = whole()["answers"][0]["told"].as_str().unwrap().to_owned();
+    assert!(told.starts_with("[workriver] from workriver · message ") && told.contains(&format!(" --after {t} --input ")) && told.ends_with(&format!("\n\n{message}")),"{told}");
     assert!(ok(get(s.port,&path,&fx.manager))["task"].get("answers").is_none(),"the user's alone");
     assert!(shown(&t).contains("\nChose: hold \"Not yet\""),"{}",shown(&t));
 }

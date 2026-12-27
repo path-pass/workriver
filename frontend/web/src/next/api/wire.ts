@@ -450,7 +450,7 @@ text: string | null, at: string, progress: GateProgress, reason: ReceiptCode | n
  */
 files?: Array<Attachment>, said?: Said, 
 /**
- * That message's text, whole, in the same read.
+ * That message as the teamlead was given it, whole, in the same read.
  */
 told?: string, };
 

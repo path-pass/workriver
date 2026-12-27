@@ -67,8 +67,8 @@ model and its text. This replaces `--note` and `--handoff-file` of
   and its name (`P2-1`), prints each field, then the files, what was added, by whom and when, and the decision; of a task a finding caused, that finding
   whole. It lists the files of the delivery, of each check, note and finding by size, type and quoted name, as `chat show` a message's; an agent cannot open
   one yet, and the options' help and the guide `task` say so.
-- A review requires `--reviewed` with the full commit id (40 or 64 lowercase hex
-  digits). `tests` may name the commit they ran on with it; `task show` then says "Tests ran on
+- A review of code, and one that names no subject, requires `--reviewed` with the full commit id
+  (40 or 64 lowercase hex digits); a review of an output takes none. `tests` may name the commit they ran on with it; `task show` then says "Tests ran on
   commit", not "Reviewed commit". No other task takes it.
 - The `task` recipe gives the findings by a here-document: a finding quotes code, and a backtick
   in a shell argument would run.
@@ -409,7 +409,7 @@ the head and the body.
   The events `assigned`, `delivered`, `gate` and `gate_answered` all name their
   task as `about task ID`. The assignment opens with `Assigned to you.` and gives
   the commands to read and start that task, record the evidence of each check and
-  deliver it, including the commit for a review. `finding_noted` names its finding, as
+  deliver it, including the commit for a review of code. `finding_noted` names its finding, as
   `about finding ID`; `task_noted` and `task_dropped` name their task.
   The stored kind and the page's card stay as they were.
   In `about merge_result ID`, the id is the merge request's.

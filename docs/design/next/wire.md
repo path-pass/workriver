@@ -222,7 +222,7 @@ is `TaskRow` flattened with the rest (text, thread root, delivery note, evidence
 findings, notes, a gate's answers, who made it and when; `output?`: the number and title of what it handed in, or of the answer a gate accepted, never for a
 blind worker; `given?`: each version the teamlead gave it, `id` and `used` (`input` or `review`), with its `output` and, when
 its document has a newer one, that as `newer`; the two ids alone for a blind worker). An output whole is `GET /api/outputs/{id}`'s `OutputOne`: that number, and `text?`, `files` and
-`names?` (for a blind worker the words alone and `withheld?`, how many files it is not given), of a gate's answer `answer?` too (`result`, `picked?`, and `option?`, the words of the option picked), never the message the teamlead got.
+`names?` (for a blind worker the words alone and `withheld?`, how many files it is not given), of a gate's answer `answer?` too (`result`, `picked?`, never for a blind worker but `other`, and `option?`, the words of the option picked), never the message the teamlead got.
 `names?` is the page's alone: no agent is sent it. The list, `GET /api/intents/{id}/outputs`, is whole, never in pages; the CLI reads 5 MiB of an
 answer at most.
 

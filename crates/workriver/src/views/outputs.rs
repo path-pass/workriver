@@ -18,7 +18,8 @@ use crate::inputs;
 pub struct Whole {
     pub output: Option<Output>,
     /// Of an answer: its result, the option picked and that option's words, which the teamlead
-    /// wrote (none of `other`).
+    /// wrote (none of `other`). The teamlead made the option's id too: a blind worker is given
+    /// the words alone, and `other` as that.
     pub answer: Option<(GateResult, Option<String>, Option<String>)>,
     /// The delivery's text; of an answer the user's words alone, never the message that tells the
     /// teamlead what to do next.
@@ -45,7 +46,8 @@ pub fn one(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqli
             let picked = task.options.iter().find(|o| o.id == p).map(|o| o.label.clone());
             picked.ok_or_else(|| Fault::new(FaultKind::Broken, format!("the answer to gate {} picked {p:?}, none of its options", task.id)))
         }).transpose()?;
-        (Some((v.result(), v.picked().map(str::to_string), words)), v.note().map(str::to_string))
+        let picked = v.picked().filter(|p| !blind || *p == work::OTHER).map(str::to_string);
+        (Some((v.result(), picked, words)), v.note().map(str::to_string))
     } else {
         (None, Some(message.text))
     };

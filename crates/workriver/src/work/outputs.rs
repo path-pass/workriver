@@ -14,6 +14,9 @@ pub(super) fn numbered<B: WorkStore>(b: &B, view: &B::View<'_>, message: &Messag
     Ok(format!("Output d{} v{}.", o.doc, o.version))
 }
 
+/// The most outputs one task is given: every read of the task names each.
+const MOST_INPUTS: usize = 100;
+
 /// A version the teamlead gave a task.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Given {
@@ -89,8 +92,12 @@ pub fn awaited<B: WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Resu
 }
 
 impl<B: WorkStore> Work<'_, B> {
-    /// T5: only what was handed in within the task's own intent is given to it.
+    /// T5: only what was handed in within the task's own intent is given to it, [`MOST_INPUTS`] at the most.
     pub(super) fn may_give(&self, view: &B::View<'_>, row: &Row, intent: &IntentId, outputs: &[MessageId]) -> Result<(), Error> {
+        let different = outputs.iter().collect::<HashSet<_>>().len();
+        if different > MOST_INPUTS {
+            return Err(Error::Invalid(format!("{row}: a task is given at most {MOST_INPUTS} outputs, not {different}").into()));
+        }
         for id in outputs {
             if found("output", id, self.b.output(O, view, id)?)?.intent != *intent {
                 return Err(Error::Invalid(format!("{row}: output {id} is of another intent").into()));
