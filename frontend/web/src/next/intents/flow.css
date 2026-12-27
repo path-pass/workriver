@@ -45,15 +45,15 @@
 .fnode[data-mark="dim"] { opacity: .35; }
 
 /* A border's grey is too faint for a dashed line: this one is over 3:1 on the canvas in both themes. */
-.flow-edge, .edge-key { --neutral: color-mix(in oklch, var(--ink-2), var(--line-2)); }
-.flow-edge path { fill: none; stroke: var(--neutral); stroke-width: 1.5; }
+:root { --flow-line: color-mix(in oklch, var(--ink-2), var(--line-2)); }
+.flow-edge path { fill: none; stroke: var(--flow-line); stroke-width: 1.5; }
 .flow-edge.flowed path { stroke: var(--water); }
 .flow-edge.flowing path { stroke: var(--amber); stroke-width: 3; }
 /* Not the main one of what a task comes after. Dashes say that alone; what flows is thicker. */
 .flow-edge.also path { stroke-dasharray: 5 4; }
 /* The lines in the legend. */
 .edge-key { display: flex; align-items: center; gap: 6px; }
-.edge-key i { width: 22px; border-top: 1.5px solid var(--neutral); }
+.edge-key i { width: 22px; border-top: 1.5px solid var(--flow-line); }
 .edge-key i.also { border-top-style: dashed; }
 .edge-key i.flowing { border-top: 3px solid var(--amber); }
 .edge-key i.flowed { border-color: var(--water); }

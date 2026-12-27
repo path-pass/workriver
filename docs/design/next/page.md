@@ -537,8 +537,9 @@ everywhere (section 3.4).
 - **The lines.** Solid is the main prerequisite, the first of the row's `after`; dashed is any other. That is all a dash
   says. The state of the work a line leads into is its colour and weight, as in the present page: under way, amber
   and twice as thick; finished, the water's colour; else neutral. Nothing on a line moves (21.4). A screen reader hears whether
-  the prerequisite is the main one. "Legend", beside the goal, opens what the lines mean, in one line over the goal and never
-  over the graph; Esc or a press elsewhere closes it. Closed at first, and nothing remembers it.
+  the prerequisite is the main one. "Legend", beside the goal, opens what the lines mean, over the goal: on a wide
+  page in one line, clear of the graph; on a narrow one it wraps and may cover the graph's upper edge until it is
+  closed. Esc or a press elsewhere closes it. Closed at first, and nothing remembers it.
 - **The implementer's choice, adopted by the manager on 2026-12-14 after the review.**
   React Flow has its own React root so measuring its nodes cannot flush the channel's
   first display or register a sibling's size observers during the same resize delivery.

@@ -97,7 +97,7 @@ function Goal({ goal, note }: { goal: string; note: string | null }) {
   )
 }
 
-/** What the graph's lines mean, opened by the user's press in the goal's row: it never lies over the graph. */
+/** What the graph's lines mean, opened by the user's press, over the goal's row; it wraps on a narrow page. */
 function Legend() {
   const { t } = useIntentText()
   return (
