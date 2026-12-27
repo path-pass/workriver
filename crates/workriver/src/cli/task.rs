@@ -223,7 +223,7 @@ fn or_one<T>(all: Vec<T>, one: Option<T>) -> Vec<T> {
 
 #[derive(Deserialize)]
 struct Detail {
-    #[serde(flatten)] row: Row, dropped: Option<Dropped>,
+    #[serde(flatten)] row: Row, dropped: Option<Dropped>, output: Option<Handed>,
     text: String, thread_root: String, made_by: Option<String>, made_at: String,
     started_at: Option<String>, delivered_at: Option<String>, after: Vec<String>, predecessor_dropped: bool,
     // `cause`, `cause_finding` and a finding's `fix_task`: what a service of an earlier build says instead.
@@ -233,6 +233,9 @@ struct Detail {
     asked: Option<Model>, ran_model: Option<String>,
     evidence: Vec<Evidence>, findings: Vec<Finding>, #[serde(default)] cause_findings: Vec<Finding>, notes: Vec<Note>, #[serde(default)] earlier: Vec<Earlier>, asks: Option<Vec<Earlier>>,
 }
+/// Its delivery's number, or that of the user's answer.
+#[derive(Deserialize)]
+struct Handed { id: String, doc: i64, version: i64 }
 #[derive(Deserialize)]
 struct Dropped { by: String, at: String, why: String }
 #[derive(Deserialize)]
@@ -350,6 +353,7 @@ impl Detail {
             out += &format!("\nChose: {p} {label}");
         }
         for f in or_one(self.cause_findings,self.cause_finding) { f.show(&mut out,&mut budget,"A finding that caused it"); }
+        if let Some(o) = self.output { out += &format!("\nOutput: d{} v{}, workriver output show {}",o.doc,o.version,o.id); }
         if let Some(m) = self.delivery {
             out += &format!("\nDelivery: {m}");
             if let Some(note) = self.delivery_note { preview(&mut out,&note,self.delivery_long,Some(&format!("chat show {m}"))); }

@@ -20,6 +20,7 @@ mod inputs;
 mod intents;
 mod names;
 mod needs;
+mod outputs;
 mod projects;
 mod put_off;
 pub(crate) mod session;
@@ -207,7 +208,7 @@ fn operations() -> impl Iterator<Item = Operation> {
 }
 
 fn base_queries() -> impl Iterator<Item = Operation> {
-    intents::reads().into_iter().chain(projects::reads()).chain(todos::reads()).chain(agents::reads()).chain(chat::reads())
+    intents::reads().into_iter().chain(projects::reads()).chain(todos::reads()).chain(agents::reads()).chain(chat::reads()).chain(outputs::reads())
 }
 
 // Only the data service can answer the brief, directly or through a machine.

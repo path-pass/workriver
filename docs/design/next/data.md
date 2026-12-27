@@ -351,6 +351,15 @@ the moment it waits (T5).
 **`task_cause`** — key: `task_id`, `no`; `finding_id`. The findings a task answers, of one review or of
 several, in the order given.
 
+**`task_output`** — key: `message_id`, the message that has its text, which is the output's id; `intent_id`,
+`doc`, `version`, `title`, `task_id`. **Everything a task hands in is a numbered document**: each delivery,
+and each answer of the user a gate accepted, whatever the task's kind; shown as `d1 v1`. The row is written in
+the unit that writes the message and never changed: `doc` is one above the intent's highest, `version` is 1,
+`title` the task's title as it then was: nobody gives an output one of its own yet. A refused delivery or answer takes no number. (`intent_id`, `doc`,
+`version`) is unique. The number is only shown: a request names the id. A delivery or an accepted answer
+without its row is a broken record, and a read that needs it fails; never "no output". The text stays in `message`; a gate's
+answer is read in its parts from `gate_answer` ([permissions.md](permissions.md) R27).
+
 **`evidence`** — `task_id`, `agent_id` (who added it: a blind worker reads only its own),
 `command`, `result`, `outcome?` (`passed` or `failed`, by the word of the agent that ran it; empty when
 its command line did not say: never made up, and nothing is concluded from it), `commit?`. **`commit` is the head of the task's line when the task was

@@ -106,6 +106,13 @@ const ja: OneForm<typeof en> = {
       no_target: '受け付けられませんでした：見つかりません',
     },
   },
+  output: {
+    answer: 'ゲート #{{no}} へのあなたの回答：{{title}}',
+    picked: '選んだ項目',
+    option: '選んだ項目（文言は teamlead が書いたもの）',
+    words: 'あなたの言葉',
+    noWords: 'ほかには何も書いていません。',
+  },
   attach: {
     add: 'ファイルを追加',
     hint: 'または貼り付け／ドロップ',

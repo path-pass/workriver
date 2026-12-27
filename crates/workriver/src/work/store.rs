@@ -443,6 +443,19 @@ pub enum Outcome {
     Failed,
 }
 
+/// A version of a document an intent's work handed in, `d1 v1`: a delivery, or the user's answer
+/// to a gate (`gate`). `id`: the message that has it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Output {
+    pub id: MessageId,
+    pub doc: i64,
+    pub version: i64,
+    pub title: String,
+    pub task: TaskId,
+    pub task_no: i64,
+    pub gate: bool,
+}
+
 /// A check run on a task's work: the command, what came of it and its result in words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Evidence {
@@ -621,6 +634,14 @@ pub trait Port: Backend {
     /// The findings of each of `lines`' reviews, counted by state and by whether a delivered
     /// task has the finding as its cause: (line, state, handled, how many).
     fn finding_counts(&self, own: Own, view: &Self::View<'_>, lines: &[LineId]) -> Result<Vec<(LineId, FindingState, bool, i64)>, Fault>;
+
+    /// Numbers `message`, which `task` hands in: version 1 of the next document of its intent, with
+    /// the task's title. Never written again.
+    fn insert_output(&self, own: Own, unit: &mut Self::Unit<'_>, message: &MessageId, task: &Task) -> Result<(), Fault>;
+    fn output(&self, own: Own, view: &Self::View<'_>, id: &MessageId) -> Result<Option<Output>, Fault>;
+    /// An intent's, by document, then version.
+    fn outputs(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<Output>, Fault>;
+    fn outputs_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<Output>, Fault>;
 
     fn insert_evidence(&self, own: Own, unit: &mut Self::Unit<'_>, evidence: &Evidence) -> Result<(), Fault>;
     fn evidence(&self, own: Own, view: &Self::View<'_>, id: &EvidenceId) -> Result<Option<Evidence>, Fault>;

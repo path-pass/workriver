@@ -1,5 +1,5 @@
 // The work of an intent as a task's panel draws it, whatever the service's rows call things: shapes.ts makes it.
-import type { Attachment, External, GateResult, ReceiptCode, Said, Suggestion } from '../../api/wire'
+import type { Attachment, External, GateResult, OutputVersion, ReceiptCode, Said, Suggestion } from '../../api/wire'
 import type { Choice } from '@/content/choice/surface'
 import type { Kinded } from '../kinds'
 
@@ -150,16 +150,17 @@ export interface Task {
     /** A gate that offers options: a question. */
     choice?: Choice;
     /** A gate that asks or has asked: the designs and research it asks about, as they were delivered when it began to wait. */
-    asks?: { task: string; title: string; note?: string; whole?: string }[];
+    asks?: { task: string; title: string; version?: OutputVersion }[];
   };
   output: {
     /** Of a review: what was found. */
     findings?: Finding[];
     /** Of a gate: every answer written, oldest first. */
     answers?: Answer[];
-    /** The delivery note, or its beginning with the message (`whole`) that has it all. */
+    /** The delivery note, or the beginning of a `long` one, and its number; of a gate, the number of the answer accepted. */
     note?: string;
-    whole?: string;
+    long?: boolean;
+    version?: OutputVersion;
     /** The delivery's. */
     files?: Attachment[];
     /** The commands run to check the work, and what came of them. */

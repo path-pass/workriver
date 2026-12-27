@@ -6,6 +6,7 @@ mod chat;
 pub(crate) mod client;
 mod guide;
 mod manager;
+mod output;
 mod records;
 mod task;
 mod plan;
@@ -49,6 +50,8 @@ pub enum Command {
     #[command(subcommand)]
     Task(task::Command),
     #[command(subcommand)]
+    Output(output::Command),
+    #[command(subcommand)]
     Line(plan::Line),
     #[command(subcommand)]
     Agent(agent::Command),
@@ -76,6 +79,7 @@ impl Command {
             Self::Intent(Intent::Manager(command)) => command.run(&mut out),
             Self::Intent(Intent::Team(command)) => records::print(command.run()?, &mut out),
             Self::Task(command) => records::print(command.run()?, &mut out),
+            Self::Output(command) => records::print(command.run()?, &mut out),
             Self::Line(command) => records::print(command.run()?, &mut out),
             Self::Agent(command) => records::print(command.run()?, &mut out),
             Self::Finding(command) => records::print(command.run()?, &mut out),

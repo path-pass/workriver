@@ -1,5 +1,6 @@
 //! The product CLI as a child process, against the machine that launched these agents.
 mod team;
+mod outputs;
 mod plan;
 mod finish;
 mod guides;

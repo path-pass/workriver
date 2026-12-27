@@ -303,7 +303,7 @@ by?: string, delivery?: string, note?: string,
 /**
  * The note is longer than the beginning given.
  */
-note_long: boolean, files: Array<Attachment>, 
+note_long: boolean, output?: OutputVersion, files: Array<Attachment>, 
 /**
  * The gate that asks the user about a design, and whether the user confirmed it.
  */
@@ -882,6 +882,12 @@ export type Outcome = "passed" | "failed";
 export type Output = OutputPage | OutputRow;
 
 /**
+ * An answer apart from the user's words: `option` is the words of the option picked, which the
+ * teamlead wrote; none of `other`.
+ */
+export type OutputAnswer = { result: GateResult, picked?: string, option?: string, };
+
+/**
  * An agent's output file and its size.
  */
 export type OutputFile = { agent: string, size: number, };
@@ -891,6 +897,11 @@ export type OutputFile = { agent: string, size: number, };
  * page.md 5.3), larger than a page alone (its sizes), or unreadable (its place alone).
  */
 export type OutputItem = { file: string, seq: number, generation: number, turn: number, kind: string, at: string, body: unknown, raw?: string, } | { file: string, seq: number, generation: number, turn: number, kind: string, at: string, large: LargeSizes, } | { file: string, generation?: number, seq: number, unreadable: boolean, };
+
+/**
+ * One output whole. `text`: a delivery's, or what the user wrote with an answer, if anything.
+ */
+export type OutputOne = { output: OutputVersion, answer?: OutputAnswer, text?: string, files: Array<Attachment>, names?: Names, };
 
 /**
  * A page of an agent's output (R13): its rows, where it was read up to forward, the
@@ -908,6 +919,19 @@ file_changed?: boolean, stopped?: string, };
  * One row of the output with its frame.
  */
 export type OutputRow = { item: OutputItem, };
+
+/**
+ * What a task delivered, or the user answered to a gate, as a numbered document (R26): `d1 v1`.
+ */
+export type OutputVersion = { id: string, doc: number, version: number, 
+/**
+ * The task's title when it was handed in.
+ */
+title: string, task: TaskId, task_no: number, 
+/**
+ * The user's answer to a gate.
+ */
+gate: boolean, };
 
 /**
  * A page of a paged read: `next`, a position, absent at the end (rule 4).
@@ -1303,7 +1327,12 @@ earlier?: Array<Earlier>,
  * about, as written when it began to wait; empty: no delivered design. `earlier` is then
  * what it does not ask about.
  */
-asks?: Array<Earlier>, delivery_long?: boolean, id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, 
+asks?: Array<Earlier>, delivery_long?: boolean, 
+/**
+ * Its delivery, or the user's answer to it, as a numbered output; absent before it and for a
+ * blind worker.
+ */
+output?: OutputVersion, id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, 
 /**
  * A review's or a gate's own kind.
  */

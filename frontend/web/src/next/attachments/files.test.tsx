@@ -156,6 +156,21 @@ describe("a message's files", () => {
   })
 })
 
+it.each(['shot.png', 'notes.md'])('the viewer closed, the focus is back on what opened it, whatever was gone to since, and its title is the name in the font of code: %s', async name => {
+  await draw()
+  const a = LIST.find(x => x.name === name)!
+  const opener = host.querySelector<HTMLElement>(`[data-file="${a.id}"]`)!
+  await act(async () => opener.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+  const viewer = () => document.querySelector('[data-viewer]')
+  const title = viewer()!.querySelector('[data-slot="dialog-title"]')!
+  expect([title.textContent, title.className.includes('font-mono')]).toEqual([name, true])
+  await act(async () => viewer()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
+  await act(async () => viewer()!.querySelector<HTMLElement>('button[aria-label="Close"], [data-slot="dialog-close"]')!.click())
+  await act(() => new Promise(r => setTimeout(r, 0)))
+  expect(viewer()).toBeNull()
+  expect(document.activeElement).toBe(opener)
+})
+
 it('the new page makes a URL of stored bytes in one file alone, and writes no markup of its own', () => {
   // What the rule stands on: every `blob:` URL is made by bytes.ts, whose tests say what each one
   // is (a picture's for <img>, a download's of application/octet-stream); no HTML is written as

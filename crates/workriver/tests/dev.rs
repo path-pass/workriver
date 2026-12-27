@@ -854,7 +854,7 @@ const NOT_RECORDS: &[&str] = &["agent_position", "meta", "token"];
 /// its rows here (a whole table, or a filter on a table that existed) and its new columns;
 /// the pinned digests never change.
 // The inputs' tables (A2), attachments (A5b) and page accounts and sessions.
-const LATER_TABLES: &[&str] = &["todo", "approval", "approval_answer", "gate_answer", "sweep", "attachment", "account", "session", "manager_move", "task_cause"];
+const LATER_TABLES: &[&str] = &["todo", "approval", "approval_answer", "gate_answer", "sweep", "attachment", "account", "session", "manager_move", "task_cause", "task_output"];
 const LATER_COLUMNS: &[(&str, &str)] = &[
     ("intent", "size"),
     // The command table bound at the first machine opening (machines.md 3.3).

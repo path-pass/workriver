@@ -108,6 +108,13 @@ const en = {
       no_target: 'not accepted: it is not there',
     },
   },
+  output: {
+    answer: 'Your answer to gate #{{no}}: {{title}}',
+    picked: 'Option picked',
+    option: 'Option picked (the teamlead’s words)',
+    words: 'Your words',
+    noWords: 'You wrote nothing with it.',
+  },
   attach: {
     add: 'Add files',
     hint: 'or paste / drop them',

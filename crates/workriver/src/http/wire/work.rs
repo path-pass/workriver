@@ -386,6 +386,44 @@ pub struct TaskDetail {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub delivery_long: Option<bool>,
+    /// Its delivery, or the user's answer to it, as a numbered output; absent before it and for a
+    /// blind worker.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub output: Option<OutputVersion>,
+}
+
+/// What a task delivered, or the user answered to a gate, as a numbered document (R26): `d1 v1`.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct OutputVersion {
+    pub id: String,
+    pub doc: i64,
+    pub version: i64,
+    /// The task's title when it was handed in.
+    pub title: String,
+    pub task: TaskId,
+    pub task_no: i64,
+    /// The user's answer to a gate.
+    pub gate: bool,
+}
+
+impl From<&work::Output> for OutputVersion {
+    fn from(o: &work::Output) -> OutputVersion {
+        OutputVersion { id: o.id.to_string(), doc: o.doc, version: o.version, title: o.title.clone(), task: o.task.clone(), task_no: o.task_no, gate: o.gate }
+    }
+}
+
+/// An answer apart from the user's words: `option` is the words of the option picked, which the
+/// teamlead wrote; none of `other`.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts", optional_fields)]
+pub struct OutputAnswer {
+    pub result: GateResult,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picked: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub option: Option<String>,
 }
 
 /// A design or research delivered before a task (task-panel.md 2.15).
@@ -404,6 +442,8 @@ pub struct Earlier {
     pub note: Option<String>,
     /// The note is longer than the beginning given.
     pub note_long: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<OutputVersion>,
     pub files: Vec<Attachment>,
     /// The gate that asks the user about a design, and whether the user confirmed it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -430,6 +470,7 @@ impl Earlier {
             delivery: e.delivery.as_ref().map(ToString::to_string),
             note: e.note.as_ref().map(|(text, _)| text.clone()),
             note_long: e.note.as_ref().is_some_and(|(_, long)| *long),
+            output: e.output.as_ref().map(OutputVersion::from),
             files: files.iter().map(Attachment::from).collect(),
             gate: e.gate.clone(),
             confirmed: e.confirmed,
@@ -470,6 +511,7 @@ impl From<&work::TaskDetail> for TaskDetail {
             delivery_note: d.delivery_note.clone(),
             delivery_long: d.delivery_long.then_some(true),
             delivery_files: Vec::new(),
+            output: d.output.as_ref().map(OutputVersion::from),
             evidence: d.evidence.iter().map(Evidence::from).collect(),
             findings: d.findings.iter().map(Finding::from).collect(),
             notes: d.notes.iter().map(Note::from).collect(),

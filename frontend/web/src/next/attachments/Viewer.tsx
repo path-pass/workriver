@@ -2,16 +2,18 @@
 // one at a time, with previous / next (← →) and "download". A picture is drawn in `<img>`
 // (Files.tsx `Picture`); a text kind as text the page renders (Markdown through the shared
 // renderer, which draws no HTML); nothing else is opened (bytes.ts).
-import { useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useContext, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, Download } from 'lucide-react'
 import { visible } from '@/content/visible'
 import { contentLang } from '@/i18n'
 import { isField } from '@/lib/isField'
+import { cn } from '@/lib/utils'
 import { Button } from '@/ui/primitives/button'
 import { Dialog, DialogContent, DialogTitle } from '@/ui/primitives/dialog'
 import { Tip } from '@/ui/Tip'
 import { RefusalLine } from '../app/frames'
 import { MarkdownView } from '../app/MarkdownView'
+import { ShowWork } from '../app/showConversation'
 import type { Attachment } from '../api/wire'
 import { CAP, download, kindOf, text, type Kind } from './bytes'
 import { Picture, size, useRead } from './Files'
@@ -43,18 +45,12 @@ export function Viewer({ list, at, onAt, onClose }: { list: Attachment[]; at: nu
     </Tip>
   )
   return (
-    <Dialog open onOpenChange={o => !o && onClose()}>
-      <DialogContent
-        closeLabel={t('close')}
-        aria-describedby={undefined}
-        onKeyDown={onKeyDown}
-        className="inset-4 flex w-auto max-w-none translate-x-0 translate-y-0 flex-col gap-2 p-3 shadow-xl sm:max-w-none max-[860px]:inset-0 max-[860px]:rounded-none"
-        data-viewer=""
-      >
-        <div className="flex min-w-0 flex-wrap items-center gap-1 pr-8">
-          <DialogTitle className="min-w-0 flex-1 truncate font-mono text-sm" title={visible(a.name)} lang={contentLang(a.name)}>
-            {visible(a.name)}
-          </DialogTitle>
+    <Window
+      title={visible(a.name)}
+      onKeyDown={onKeyDown}
+      onClose={onClose}
+      tools={
+        <>
           {many && (
             <>
               {tool(t('prev'), <ChevronLeft aria-hidden />, () => go(at - 1))}
@@ -66,10 +62,43 @@ export function Viewer({ list, at, onAt, onClose }: { list: Attachment[]; at: nu
             setFailed(undefined)
             download(a).catch(setFailed)
           })}
+        </>
+      }
+      under={failed !== undefined && <RefusalLine error={failed} />}
+    >
+      {kind === 'image' ? <Whole key={a.id} a={a} /> : <TextBody key={a.id} a={a} kind={kind} />}
+    </Window>
+  )
+}
+
+/**
+ * The window something is read in: its title (`shown`: as it is drawn, when it is no file's name),
+ * what can be done with it, and its body, which scrolls. Closed, the focus is back where it was;
+ * left by a chip in it, whose place is under it, it is not taken from there.
+ */
+export function Window({ title, shown, tools, under, onKeyDown, onClose, children }: { title: string; shown?: ReactNode; tools?: ReactNode; under?: ReactNode; onKeyDown?: (e: KeyboardEvent) => void; onClose: () => void; children: ReactNode }) {
+  const { t } = useFilesText()
+  const show = useContext(ShowWork)
+  const from = useRef(document.activeElement as HTMLElement | null)
+  return (
+    <Dialog open onOpenChange={o => !o && onClose()}>
+      <DialogContent
+        closeLabel={t('close')}
+        aria-describedby={undefined}
+        onKeyDown={onKeyDown}
+        onCloseAutoFocus={e => (e.preventDefault(), from.current?.focus())}
+        className="inset-4 flex w-auto max-w-none translate-x-0 translate-y-0 flex-col gap-2 p-3 shadow-xl sm:max-w-none max-[860px]:inset-0 max-[860px]:rounded-none"
+        data-viewer=""
+      >
+        <div className="flex min-w-0 flex-wrap items-center gap-1 pr-8">
+          <DialogTitle className={cn('min-w-0 flex-1 truncate text-sm', !shown && 'font-mono')} title={title} lang={contentLang(title)}>
+            {shown ?? title}
+          </DialogTitle>
+          {tools}
         </div>
-        {failed !== undefined && <RefusalLine error={failed} />}
-        <div tabIndex={0} aria-label={visible(a.name)} className="min-h-0 flex-1 overflow-auto overscroll-contain rounded-md outline-none focus-visible:ring-2 focus-visible:ring-you">
-          {kind === 'image' ? <Whole key={a.id} a={a} /> : <TextBody key={a.id} a={a} kind={kind} />}
+        {under}
+        <div tabIndex={0} aria-label={title} className="min-h-0 flex-1 overflow-auto overscroll-contain rounded-md outline-none focus-visible:ring-2 focus-visible:ring-you">
+          <ShowWork.Provider value={() => (from.current = null, onClose(), show())}>{children}</ShowWork.Provider>
         </div>
       </DialogContent>
     </Dialog>

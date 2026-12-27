@@ -12,13 +12,11 @@ import { Slot, SLOT } from '@/content/Chips'
 import { CopyButton } from '@/ui/CopyButton'
 import { Icon } from '@/ui/Icon'
 import { Tip } from '@/ui/Tip'
-import * as calls from '../../api/calls'
-import { useLive } from '../../api/useLive'
-import { FailedRead } from '../../app/frames'
 import { Files } from '../../attachments/Files'
-import { Chip, NotHere, Refs, RefsContext } from '../../chat/refs'
+import { Chip, NotHere, Refs } from '../../chat/refs'
 import { FindingNotes, Findings } from './Findings'
 import { GateOutput } from './GateForm'
+import { OutputLink } from './Output'
 import { Prose } from './Prose'
 import { Add, DropTask } from './Add'
 import { DecisionsContext } from './decisions'
@@ -96,15 +94,14 @@ export function Added({ n, came, always = false, again }: { n: Task; came: strin
   )
 }
 
-/** The delivery note, whole: a long one's message is read (its beginning until then, and when that fails). */
-function Delivered({ note, whole }: { note: string; whole?: string }) {
-  const read = useLive(whole === undefined ? null : `delivery:${whole}`, [], () => calls.message(whole!))
-  const lookup = useContext(RefsContext)!
+/** What was handed in: its number and title, a link to all of it, and under that a short one's text. */
+function Delivered({ out: { note, long, version, files } }: { out: Task['output'] }) {
   return (
-    <RefsContext.Provider value={read.data?.names ? { ...lookup, names: { ...lookup.names, ...read.data.names } } : lookup}>
-      <Prose text={read.data?.message.text ?? note} fold={false} />
-      {read.error !== undefined && <FailedRead error={read.error} retry={read.retry} />}
-    </RefsContext.Provider>
+    <>
+      {version && <OutputLink o={version} />}
+      {!(long && version) && <Prose text={note!} fold={false} />}
+      <Files list={files ?? []} />
+    </>
   )
 }
 
@@ -219,14 +216,12 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
       ))}
     </div>
   )
-  // The delivery's, under its note.
-  const files = <Files list={n.output.files ?? []} />
   let head: ReactNode, input: ReactNode, output: ReactNode
   if (n.kind === 'review') {
     const of = n.input.of
     head = <><Icon name={glyph(n)} /><Title kind={finderLabel(t, n)} agent={n.agent} state={t(`state.${n.state}`)} /></>
     input = <>{of && <div className="mb-1"><Slot text={t('io.changesOf', { label: SLOT })}>{chip(of)}</Slot>{n.input.sha && <span className="font-mono text-xs text-ink-2"> · {visible(n.input.sha.slice(0, 8))}</span>}</div>}<Prose text={n.input.text || n.title} /><Added n={n} came={came} always={several} again={again} />{caused}</>
-    const note = n.output.note && <div className="mt-2"><Delivered note={n.output.note} whole={n.output.whole} />{files}</div>
+    const note = n.output.note && <div className="mt-2"><Delivered out={n.output} /></div>
     // Tests report first; what they found is after it.
     const tests = n.its.kind === 'tests'
     output = <>
@@ -249,7 +244,7 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
           {n.input.asks.map(e => (
             <div key={e.task} className="mt-1 flex flex-col gap-1">
               <div>{byId(e.task) ? chip(e.task) : visible(e.title)}</div>
-              {e.note && <Delivered note={e.note} whole={e.whole} />}
+              {e.version && <div><OutputLink o={e.version} /></div>}
             </div>
           ))}
         </div>
@@ -266,7 +261,7 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
     </>
     output = <>
       {n.state === 'todo' ? quiet(t('io.notStarted')) : n.state === 'running' && quiet(t('io.notDelivered'))}
-      {n.output.note && <div className="mt-1"><Delivered note={n.output.note} whole={n.output.whole} />{files}</div>}
+      {n.output.note && <div className="mt-1"><Delivered out={n.output} /></div>}
       <Checks n={n} />
     </>
   }

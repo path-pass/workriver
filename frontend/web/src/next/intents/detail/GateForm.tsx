@@ -21,6 +21,7 @@ import { useIntentText } from '../text'
 import { AnswersContext, gateMessage } from './answers'
 import { DeliveryLine } from './DeliveryLine'
 import { DraftText, useGateDraft, type GateDraft } from './drafts'
+import { OutputLink } from './Output'
 import { Prose } from './Prose'
 import { Left, Room, Why } from './late'
 import type { Answer, Late, Task, Unit } from './types'
@@ -158,6 +159,7 @@ function Given({ unit, gate, a }: { unit: Unit; gate: Task; a: Answer }) {
         <span className={a.refused ? 'text-ink' : a.result === 'problem' ? 'font-semibold text-del' : 'font-semibold text-add'}>{t(`gate.${a.result}`)}</span> · {when(Date.parse(a.at))}
         {a.refused && <> · {t(`gate.refused.${a.refused}`)}</>}
       </div>
+      {a.id !== undefined && !a.refused && gate.output.version && <div><OutputLink o={gate.output.version} /></div>}
       {a.picked !== undefined && <Chose choice={choice} value={a.picked} />}
       {a.note && <div><Prose text={a.note} /></div>}
       <Files list={a.files} />

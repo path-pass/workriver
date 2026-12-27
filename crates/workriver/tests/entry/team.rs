@@ -158,7 +158,7 @@ fn task_round_trip() {
     assert_eq!(call(&deliver),format!("task {t} delivered\n"));
     assert_eq!(count(&fx),7);
     let row = detail();
-    assert_eq!(row["delivery_note"],delivery);
+    assert_eq!((row["delivery_note"].as_str(),&row["delivery_long"]),(delivery.strip_suffix("\nsent 13"),&json!(true)));
     let m = row["delivery"].as_str().unwrap();
     for token in [&fx.teamlead,&fx.manager] {
         let show = run(&mut agent(port,token,&["task","show",&t]),0);
@@ -307,16 +307,19 @@ fn delivery_beginning() {
     let (fx,s,user) = served_up();
     let port = machine_port(&fx,&s);
     let call = |args: &[&str]| run(&mut agent(port,&fx.teamlead,args),0);
-    for size in [1200,4100] {
+    let lines = |n: usize| vec!["l"; n].join("\n");
+    // Up to 1,200 characters, whatever their bytes, and 12 lines it is short, and whole.
+    for (text,short) in [("a".repeat(1200),None),("文".repeat(1200),None),(lines(12),None),
+        ("a".repeat(1201),Some("a".repeat(1200))),("a".repeat(4100),Some("a".repeat(1200))),(lines(13),Some(lines(12)))] {
         let t = made(&call(&["task","add",fx.team.intent.as_str(),"--kind","implement","--title","size","--text","check"]),"task ");
         call(&["task","start",&t]);
-        call(&["task","deliver",&t,"--text",&"a".repeat(size)]);
+        call(&["task","deliver",&t,"--text",&text]);
         let row = task_row(&s,&user,&t);
-        assert_eq!(row["delivery_note"],"a".repeat(1200));
+        assert_eq!(row["delivery_note"],*short.as_ref().unwrap_or(&text));
         let m = row["delivery"].as_str().unwrap();
         let show = call(&["task","show",&t,"--full"]);
-        assert_eq!(show.contains(&format!("[cut: workriver chat show {m}]")),size>1200);
-        assert_eq!(row.get("delivery_long"),(size>1200).then_some(&Value::Bool(true)));
+        assert_eq!(show.contains(&format!("[cut: workriver chat show {m}]")),short.is_some());
+        assert_eq!(row.get("delivery_long"),short.map(|_| &Value::Bool(true)));
     }
 }
 

@@ -568,8 +568,13 @@ the present page's panel: the same order, words and marks, on what the new recor
   it looks at and the commit; what was **added to what it asks**, oldest first, each with who
   and when, never merged into the text, a long one folded; the finding that caused it, whole,
   by its name; a press opens its review with that finding unfolded.
-- **Output**: the delivery note whole (a long one's message is read for the rest, its
-  beginning shown until then and when that fails, with "try again"); each check run, ✓ or ✗ (with "Passed" or "Failed"
+- **Output**: what was handed in, by its number and title, which is the task's ("d1 v1 Sign-in design"; the number alone in the font of code), a link, whatever the task's kind; a short
+  note (1,200 characters and 12 lines at most, chat.md 4's beginning) stands under it, a long one is only the link. **The link
+  opens a window**, the attachments' viewer's own (7.1), which reads the output whole (`GET /api/outputs/{id}`) with its files; one that cannot be
+  read says so there, with "try again". Closed (its button, Escape, a press outside), it gives the focus back to the link; left by a chip in it, it
+  does not; the attachments' viewer does the same. An answer to a gate is "d2 v1 Your answer to gate #6: …", on that gate, and comes in its
+  parts: the result, the option picked, said to be in the teamlead's words, and the user's own words, or that there are none; never what the
+  teamlead was told to do next. Then each check run, ✓ or ✗ (with "Passed" or "Failed"
   for a screen reader), its command and its result as they were given; one whose agent did not say has neither mark; **their files** (pictures small,
   others as chips) under the note, at the end of the check's line, in the unfolded finding and under a finding that caused the
   task, and nowhere in the conversation. A
@@ -578,7 +583,8 @@ the present page's panel: the same order, words and marks, on what the new recor
   "Nothing yet." or "No problems found.". Tests' start with their note, then what they found. A gate's before its
   turn says that it does not wait for the user yet; then it is as below.
 - **A gate that confirms a design shows the design**: under its text, each design and research it asks about by
-  name, a link, with its delivery note, as written on the gate when it began to wait (`asks`; task-panel.md 2.15);
+  name, a link to it, and by its number, the link to its text, as written on the gate when it began to wait (`asks`; task-panel.md 2.15);
+  the answer never waits for that to be opened or read;
   one delivered later is not drawn there. With none: "This asks about no delivered design."
 - **A gate is answered here and nowhere else** (W26; the user, 2026-12-26), in the present page's
   form: "Done", picked at first, and "Problem"; a note, which "Problem" needs (files alone do not
@@ -975,8 +981,8 @@ the message's own place are how it shows.
 - **Every text of a row is the harness's and is drawn as text, never as markup** (the
   manager's decision C): an agent's `message` and `delta` text is Markdown, drawn by the page's
   one renderer (`content/Markdown.tsx`, with the conversation's links, images and text rules)
-  as written: raw HTML shown as its text and no diagram drawn are its only two differences
-  (`asWritten`); no chip; no image fetched (a link to its address, named by its alt text);
+  as written: no diagram drawn is its only difference (`asWritten`; raw HTML is shown as code
+  everywhere); no chip; no image fetched (a link to its address, named by its alt text);
   links by the one rule of this page's renderings (`webLinks`: a message, an output, a
   Markdown file in the viewer): an `http:` or `https:` address with a host opens apart
   (`noopener`); any other (another scheme, `mailto:` and a bare e-mail address too, a path of
@@ -2008,6 +2014,8 @@ not designs of this file.
 | `GET /api/chat?place=&before=&limit=` | R14 | A page back from the newest or from a `pos` (chat.md 4 `read`); each message with author, recipient, a long text's beginning, attachments' rows, its record's fields, **its delivery's state as section 9's words, the reason, the agent it is delivered to, its place in the line and the time it has waited (cannot be confirmed: since it was begun), the take-back request**, **the names of the ids in the page's texts, in the texts its cards draw from their records (a gate's text), of the agents who wrote its messages and of the intents whose conversations hold them** (a list over several places, "needs you", has no conversation to name them by): one map, for every reference and every bare full id found in them, every agent author and every intent place, to its kind, its page name (`i14`, `i14#5`, an agent's name), title and attempt, or "not here" (section 3.4), and **the reply count of each root** | 50, clamped 1..200 | `read` exists; reply counts: **requirement** (19, item 1); the ids' names: **requirement** (19, item 8) |
 | `GET /api/chat?place=&around=<message id>` | R14 | A page around a message, with the `pos` to go on older and newer; for the jump and `#m-…` | 50 | **Requirement** (19, item 1) |
 | `GET /api/chat?place=&after=<pos>` | R14 | A page forward after a `pos`: catching up after a hidden tab, scrolling down after a jump | 50 | **Requirement** (19, item 1) |
+| `GET /api/intents/{id}/outputs[?task=]` | R26 | The intent's outputs, or one task's: number, title, task; no text | Whole | `work`. The CLI's; the page takes a task's from its task |
+| `GET /api/outputs/{id}` | R27 | One output whole: its text and files, a gate's answer in its parts | — | An output is never changed |
 | `GET /api/messages/{id}` | R14 | One message whole (`full`) | — | Exists |
 | `GET /api/messages?ids=` | R14 | Beginnings (`beginnings`) | 200 ids | Exists |
 | `GET /api/unread?place=&after=` | R15 (which), R14 (each row) | The user's unread messages in a place, a project, or with neither every place of the open projects (decided by the user 2026-12-09: an archived project's are not listed) (rows, not counts), for "needs you" and for 7.1's read rule, in 21.2 rule 4's order | 50 | **Requirement** (19, item 1); chat has `unread` as counts only |

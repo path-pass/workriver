@@ -106,6 +106,13 @@ const zh: OneForm<typeof en> = {
       no_target: '未被接受：它不在',
     },
   },
+  output: {
+    answer: '你对关卡 #{{no}} 的答复：{{title}}',
+    picked: '所选项',
+    option: '所选项（文字由 teamlead 写）',
+    words: '你的原话',
+    noWords: '你没有另外写什么。',
+  },
   attach: {
     add: '添加文件',
     hint: '也可以粘贴或拖进来',

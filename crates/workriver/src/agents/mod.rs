@@ -174,7 +174,8 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + DeliveryStore + Ch
         let mut out = Vec::new();
         for batch in messages.chunks(workriver_chat::MOST_PER_PAGE as usize) {
             match self.chat.beginnings(view, scope, batch) {
-                Ok(got) => out.extend(got.into_iter().map(|m| (m.id, (m.text, m.long)))),
+                // Short is what its beginning has whole: one bound for the page and `task show`.
+                Ok(got) => out.extend(got.into_iter().map(|m| { let cut = workriver_chat::beginning(&m.text); let long = m.long || cut != m.text; (m.id, (cut, long)) })),
                 Err(workriver_chat::Error::Refused(r)) => return Err(Fault::new(FaultKind::Refused, r.to_string())),
                 Err(workriver_chat::Error::Fault(f)) => return Err(f),
             }
@@ -230,6 +231,7 @@ impl<B: AgentsStore + InputsStore + WorkStore> Things<B> for AgentThings<'_, B> 
     fn said_with(&self, view: &B::View<'_>, message: &MessageId, record: &workriver_chat::RecordRef) -> Result<Option<String>, Fault> {
         match work::RecordKind::of(&record.kind) {
             Some(work::RecordKind::Delivered) => {}
+            Some(work::RecordKind::GateAnswered) => return work::numbered(self.b, view, message).map(Some),
             Some(work::RecordKind::FindingNoted) => {
                 let finding = FindingId::parse(&record.id).map_err(|_| Fault::new(FaultKind::Broken, format!("message {message} names no finding")))?;
                 return work::noted_with(self.b, view, &finding);
@@ -237,7 +239,7 @@ impl<B: AgentsStore + InputsStore + WorkStore> Things<B> for AgentThings<'_, B> 
             _ => return Ok(None),
         }
         let task = TaskId::parse(&record.id).map_err(|_| Fault::new(FaultKind::Broken, format!("message {message} names no task")))?;
-        work::delivered_with(self.b, view, &task)
+        work::delivered_with(self.b, view, &task, message)
     }
 
     fn place_for(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Place, Fault> {

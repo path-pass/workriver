@@ -2992,3 +2992,98 @@ fn a_pick_is_told_by_its_id_with_what_the_gate_asked_about() {
     let gate = d.add(Kind::Gate, &[], NewTask { options: two_options(), ..new_task(Kind::Gate, "which way?") });
     assert_eq!(d.answer(&gate, Verdict::Problem("the question is wrong".into())), format!("The user did not confirm gate {gate}.\nNext: the work behind it waits until what the user says is dealt with.\n\nthe question is wrong"));
 }
+
+// --- the numbers of what is handed in ---
+
+/// Every delivery and every accepted answer, of any kind of task and whatever it says, is a
+/// document of its own in its intent: numbered in the order handed in, with the task's title as
+/// it then was. What is refused takes no number, and no other intent's numbers count.
+#[test]
+fn whatever_a_task_of_any_kind_hands_in_is_numbered_and_what_is_refused_is_not() {
+    let w = World::new();
+    let (t, other) = (w.team("one"), w.team("two"));
+    let d = Designing { w: &w, t };
+    let list = |intent: &IntentId, of: Option<&TaskId>| w.n.b.read(|v| work::outputs(w.n.b, v, &w.user, intent, of));
+    let mut want = Vec::new();
+    // Made in one order, handed in in another.
+    let made: Vec<TaskId> = [Kind::Implement, Kind::Design, Kind::Research, Kind::Tests, Kind::Review].map(|k| d.plain(k, &[])).into();
+    for id in made.iter().rev() {
+        w.work().start_task(&d.t.tl, id).unwrap();
+        invalid(w.work().deliver(&d.t.tl, id, &note(" ")), "delivery note is empty");
+        let review = task_of(&w, &d.t.tl, id).unwrap().task.kind == Kind::Review;
+        w.work().deliver(&d.t.tl, id, &Delivery { reviewed_sha: review.then(|| sha("a")), ..note("done") }).unwrap();
+        invalid(w.work().deliver(&d.t.tl, id, &note("again")), "not doing");
+        want.push(id.clone());
+    }
+    let picked = |option: &str, note: Option<&str>| Verdict::Answered { option: option.into(), note: note.map(Into::into) };
+    for (subkind, options, verdict) in [
+        ("decide", vec![], Verdict::Done(None)), ("deploy", vec![], Verdict::Done(Some("live".into()))), ("test", vec![], Verdict::Problem("it breaks".into())),
+        ("decide", two_options(), picked("merge", None)), ("decide", two_options(), picked(OTHER, Some("neither"))),
+    ] {
+        let gate = w.work().add_task(&d.t.tl, &d.t.intent, &NewTask { subkind: Some(subkind.into()), options, ..new_task(Kind::Gate, &format!("{subkind}?")) }).unwrap();
+        let answer = |v: &Verdict| w.n.b.write(|u| w.work().answer_gate(u, &gate, v, &InputId::new())).unwrap();
+        assert!(answer(&verdict).is_err(), "it does not wait yet");
+        w.pass();
+        answer(&verdict).unwrap();
+        assert!(answer(&verdict).is_err(), "answered already");
+        want.push(gate);
+    }
+    let late = w.task(&other, Kind::Implement, None);
+    w.work().start_task(&other.tl, &late).unwrap();
+    w.work().deliver(&other.tl, &late, &note("done")).unwrap();
+    // Renamed since: a version keeps the title it was handed in with.
+    w.n.raw().execute("UPDATE task SET title = 'renamed'", []).unwrap();
+
+    let got = list(&d.t.intent, None).unwrap();
+    assert_eq!(got.iter().map(|o| (o.task.clone(), o.doc, o.version)).collect::<Vec<_>>(), want.iter().cloned().zip(1..).map(|(t, n)| (t, n, 1)).collect::<Vec<_>>());
+    assert_eq!(got.iter().map(|o| o.title.as_str()).collect::<Vec<_>>(), ["Review", "Tests", "Research", "Design", "Implement", "decide?", "deploy?", "test?", "decide?", "decide?"]);
+    assert_eq!(got.iter().map(|o| o.gate).collect::<Vec<_>>(), [[false; 5], [true; 5]].concat());
+    // Each is the message that has it, and the one its task shows.
+    let messages: Vec<_> = w.n.posted("delivered").into_iter().chain(w.n.posted("gate_answered")).map(|m| m.id).collect();
+    for o in &got {
+        assert!(messages.contains(&o.id));
+        assert_eq!(task_of(&w, &w.user, &o.task).unwrap().output.as_ref(), Some(o));
+        assert_eq!(list(&d.t.intent, Some(&o.task)).unwrap(), std::slice::from_ref(o));
+    }
+    assert_eq!(list(&other.intent, None).unwrap().iter().map(|o| (o.task.clone(), o.doc)).collect::<Vec<_>>(), [(late.clone(), 1)]);
+    invalid(list(&d.t.intent, Some(&late)), "another intent");
+}
+
+/// What was handed in always has its number. A record of it that is gone is a fault, never
+/// "no output"; only the tasks a read is about are read.
+#[test]
+fn a_number_that_is_gone_is_a_fault_of_the_reads_that_need_it_alone() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let [design, gate, build, aside] = [d.plain(Kind::Design, &[]), d.plain(Kind::Gate, &[]), d.plain(Kind::Implement, &[]), d.plain(Kind::Implement, &[])];
+    let next = d.plain(Kind::Implement, &[&design]);
+    for id in [&design, &build, &aside] {
+        d.done(id);
+    }
+    w.pass();
+    d.answer(&gate, Verdict::Done(None));
+    let told = |id: &TaskId| w.n.b.read(|v| {
+        let o = work::outputs(w.n.b, v, &w.user, &d.t.intent, Some(id)).unwrap();
+        Ok::<_, Error>(o.first().map(|o| o.id.clone()))
+    }).unwrap().unwrap();
+    let messages = [&design, &gate].map(told);
+    // Unreadable, and of a task no other read here is about.
+    w.n.raw().execute("UPDATE task_output SET message_id = 'x' WHERE task_id = ?1", [aside.as_str()]).unwrap();
+    let before = |id: &TaskId| w.n.b.read(|v| {
+        let t = work::show_task(w.n.b, v, w.n.others, &d.t.tl, id)?;
+        work::earlier(w.n.b, v, w.n.others, &d.t.tl, &t)
+    });
+    assert!(before(&next).unwrap().earlier[0].output.is_some());
+
+    w.n.raw().execute("DELETE FROM task_output WHERE task_id <> ?1", [aside.as_str()]).unwrap();
+    let gone = |r: Result<(), Error>, what: &str| assert!(matches!(&r, Err(Error::Fault(f)) if f.kind == workriver_unit::FaultKind::Broken), "{what}: {r:?}");
+    gone(before(&next).map(|_| ()), "what was before a task");
+    for id in [&design, &gate, &build] {
+        gone(task_of(&w, &d.t.tl, id).map(|_| ()), "a task");
+    }
+    for m in &messages {
+        gone(w.n.b.read(|v| work::numbered(w.n.b, v, m)).map(|_| ()).map_err(Error::Fault), "a message");
+    }
+    // One that handed in nothing has none, and that is no fault.
+    assert!(task_of(&w, &d.t.tl, &next).unwrap().output.is_none());
+}

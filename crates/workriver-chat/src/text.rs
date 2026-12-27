@@ -38,7 +38,7 @@ fn hides(c: char) -> bool {
 
 /// The beginning a list shows of a long text: its first 1,200 characters, and of those at
 /// most the first 12 lines. Every character counts, a NUL too.
-pub(crate) fn beginning(text: &str) -> String {
+pub fn beginning(text: &str) -> String {
     let chars = text.char_indices().nth(BEGINNING_CHARS).map_or(text, |(end, _)| &text[..end]);
     match chars.match_indices('\n').nth(BEGINNING_LINES - 1) {
         Some((end, _)) => chars[..end].to_string(),
