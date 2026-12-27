@@ -245,7 +245,7 @@ test('a gate shows the design it asked about, not the one delivered while it wai
   await expect(asks).toContainText('Where tokens live')
   // A link to the text it asked about, read in its window; opened or not, it can be answered.
   const read = async () => {
-    await asks.getByRole('button', { name: 'd1 v1 Where tokens live' }).click()
+    await asks.getByRole('button', { name: /^d\d+ v1 Where tokens live$/ }).click()
     await expect(page.locator('[data-viewer]')).toContainText('Tokens go to the keychain.')
     await page.locator('[data-viewer]').getByRole('button', { name: 'Close' }).click()
   }

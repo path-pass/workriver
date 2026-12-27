@@ -352,7 +352,9 @@ for its texts and files together, with files or without, in the command line as 
 | The template's step and its done / left out / not done | Not there | Item (4) |
 | "Problem" opens itemised findings; "Run" beside a command | The note; copy only | Item (6) |
 | "Also reached <folders>, beyond #6", in Output and on the node | Not there | Item (6) |
-| A delivery's long note is cut, with "Show more" | Whole | The user's answer of 2026-12-13 (section 1) |
+| A delivery's long note is cut, with "Show more" | Its number and title, a link to all of it; a short one's text (1,200 characters, 12 lines) is there too | The user confirmed it on 2026-12-28, in place of the whole text of 2026-12-13 (section 1) |
+| `task show` prints a delivery up to 4,096 bytes | Up to 1,200 characters and 12 lines, then the command that prints the rest | One bound for the page and the agents; an agent runs one more command for a longer one |
+| A delivery and a gate's answer have no number | Each has one in its intent, `d1 v1`, listed and read by `output list` and `output show`; the teamlead is told it | What is built on can be named exactly |
 | "Accepted" is not shown beside the chip | "Accepted by the teamlead · Leads to", the task's state in words | The user, section 1 (6) |
 | A violet head on every panel | Only on a waiting gate | page.md section 2: violet marks where the user is to act («这两个颜色都不需要», 2026-12-02; «先按你推荐吧 反正ui好改», 2026-12-03). Asked again on 2026-12-26 («为什么特意用不一样的颜色»), violet always or only while it waits, with the rule recommended: «行», read as keeping the rule, and the user was told so |
 | The head has no title | Number, title, branch, predecessors on the second line; ✕ | Added: the graph above can be scrolled away |
@@ -573,7 +575,7 @@ template or a unit:
   through reviews, as they are when it begins to wait; one unfinished or dropped then is not asked about, and
   gets no answer later. A design stands in another's place when it answers a finding of that one's review, or was
   made with `--revises` it; never because of what it comes after.
-- **The gate says so**: on the panel, under its text, the design's name, a link and its note, as they were when it
+- **The gate says so**: on the panel, under its text, the design's name, a link to it and one to its text, as they were when it
   began to wait, waiting and answered alike; "this asks about no delivered design" when there was none. Its own
   `task show` has them apart ("What this gate asks the user about"), from the row and never from the graph of today;
   what else came before it, a revision delivered later included, is under "not what this gate asks about". The message to the teamlead:

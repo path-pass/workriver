@@ -221,7 +221,9 @@ run. Everything else is `GET /api/tasks/{id}`'s, whose `TaskDetail`
 is `TaskRow` flattened with the rest (text, thread root, delivery note, evidence,
 findings, notes, a gate's answers, who made it and when, the design it `revises?`, `earlier?`: what was designed and
 found before it, `asks?`: what a `decide` gate that waits or is answered asks about, from its row, empty when it is no
-delivered design; neither ever for a blind worker).
+delivered design; `output?`: the number and title of what it handed in, or of the answer a gate accepted, also on each of `earlier?` and
+`asks?`; none of the three ever for a blind worker). An output whole is `GET /api/outputs/{id}`'s `OutputOne`: that number, and `text?`, `files` and
+`names?`, of a gate's answer `answer?` too (`result`, `picked?`, and `option?`, the words of the option picked), never the message the teamlead got.
 
 `work::tasks` reads the task rows, their `after` (`deps_of`) and which have no check
 (`unchecked_in`) and nothing else: today's
