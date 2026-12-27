@@ -1323,6 +1323,9 @@ spec; this file is removed by whichever lands last.**
   such check.
 - An agent cannot open any file yet (2.4, 2.6).
 - The texts of one task have no limit together: about five near 1 MiB each pass the 5 MiB `task show` reads (2.6).
+- Some of what Markdown takes is not shown, as in the present version: a definition or footnote nothing refers to, a link's
+  or an image's title, a row's cells past the table's head, the words after a code block's language. A gate counts such a
+  text as shown whole.
 - Files are never removed (data.md 1), and records that carry them will be many: a delivery with
   screenshots is some MiB for good. No limit in all is proposed; the count is to be looked at.
 - The line of a waiting request follows the task its agent is doing **now**. A request raised in

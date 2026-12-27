@@ -27,6 +27,11 @@ export function useConnection(): Connection {
   return useSyncExternalStore(live.subscribe, () => live.connection)
 }
 
+/** No answer to a part of a read: what is shown is `got`, and the read is owed as after any without an answer. */
+export class Partly extends Unreachable {
+  constructor(readonly got: unknown) { super('a part of the read had no answer') }
+}
+
 export interface LiveRead<T> {
   /** What the last read gave, for this key; undefined before the first. */
   data: T | undefined
@@ -65,7 +70,8 @@ export function useLive<T>(key: string | null, kinds: readonly Kind[], read: (li
           if (e instanceof Stopped) throw e
           if (!alive || e instanceof SignedOut) return
           // Offline, what was shown stays; a refusal replaces it with its frame.
-          setState(s => (s.key === key && s.data !== undefined && e instanceof Unreachable ? s : { key, error: e }))
+          if (e instanceof Partly) setState({ key, data: e.got as T })
+          else setState(s => (s.key === key && s.data !== undefined && e instanceof Unreachable ? s : { key, error: e }))
           if (e instanceof Unreachable) throw e
         }
       },

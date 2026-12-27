@@ -590,14 +590,12 @@ the present page's panel: the same order, words and marks, on what the new recor
     keyboard, with why beside it; "Problem" can always be sent. A long note is in a place of one
     height that scrolls, at whose foot stands "Reading the whole text…", or that it could not be read, with
     "Try again": nothing moves when the rest comes. This is computed from what is on the page now, never remembered: a
-    text that a later read refuses is not whole there any more, and the next yes waits for it again. A press already made
+    text that a later read refuses is not whole there any more, whatever became of the others in that read, and the next yes
+    waits for it again; one with no answer keeps its words and is read again. A press already made
     stands: the delivery it is about does not change.
-  - **No word an agent wrote is left out of what a person reads** (`content/Markdown.tsx`, so every message, delivery,
-    finding, addition, reason, answer and Markdown file, on the present page too). Raw HTML is shown as its text and never
-    becomes markup. What Markdown reads and does not draw is shown as written: a definition or a footnote nothing refers
-    to, or a second one of its name; a link's or an image's title; a row's cells past the table's head; the words after a
-    code block's language. Not shown as text, by their own rules: where a link the page does not open leads (its words are),
-    a code block's language, and what a drawn diagram's code says beside its picture.
+  - **Raw HTML is shown as it was written, as code** (`content/Markdown.tsx`, so in every message, delivery, finding,
+    addition, reason, answer and Markdown file, on the present page too): inline, or a block where it was one. Nothing in
+    it becomes an element, a link or a chip. What else Markdown does not draw: task-panel.md 10.
 - **A gate is answered here and nowhere else** (W26; the user, 2026-12-26), in the present page's
   form: "Done", picked at first, and "Problem"; a note, which "Problem" needs (files alone do not
   say what failed, nor does a note with nothing left of it once chat has removed what hides text,
