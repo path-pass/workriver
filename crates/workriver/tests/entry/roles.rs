@@ -247,7 +247,7 @@ fn brief_edges() {
             w.work().start_task(&t.tl,&id).unwrap();
             w.work().add_note(&t.tl,&id,&format!("private-{n}")).unwrap();
             let findings = (0..if n==0 { 32 } else { 1 }).map(|j| finding(Level::P2,&format!("issue-{n}-{j}\n{}",large()))).collect();
-            w.work().deliver(&t.tl,&id,&Delivery {note:"reported".into(),findings,reviewed_sha:Some(sha("sha"))}).unwrap();
+            w.work().deliver(&t.tl,&id,&Delivery {outputs: vec!["reported".into()],findings,reviewed_sha:Some(sha("sha"))}).unwrap();
             ids.push(id);
         }
     }));

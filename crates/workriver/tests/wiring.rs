@@ -264,7 +264,7 @@ fn a_delivery_says_what_came_of_its_checks() {
         assert_eq!(body, "[workriver] Evidence: 9 passed, 0 failed.");
         // First its number, the next of its intent's.
         let output = w.n.b.read(|v| work::outputs(w.n.b, v, &w.user, &t.intent, Some(&task))).unwrap().remove(0);
-        let said = head.split_once('\n').unwrap().1.strip_prefix(&format!("[workriver] Output d{} v1.", output.doc)).unwrap();
+        let said = head.split_once('\n').unwrap().1.strip_prefix(&format!("[workriver] Output d{} v1 (new document).", output.doc)).unwrap();
         said.strip_prefix(' ').map(str::to_string)
     };
     use work::Level::{P1, P3};
@@ -311,7 +311,7 @@ fn an_addition_to_a_finding_is_handed_over_with_the_findings_name() {
     assert!(to_fixer.ends_with(&format!("\n{name}\n\nSomething was added to the finding that caused your task {fix}. Your work must meet it too: run `workriver task show {fix} --full`.")), "{to_fixer}");
 }
 
-const ASSIGNMENT: &str = "Assigned to you.\nUse the task id above for T. Run `workriver task start T` if todo, then `workriver task show T --full`, and read each input it names with `workriver output show ID`. Record each check you run with `workriver task evidence T --command CHECK --result RESULT --passed` (or `--failed`). After the work, run `workriver task deliver T --file SUMMARY` (add `--reviewed SHA` for a review of code). See `workriver guide task`.";
+const ASSIGNMENT: &str = "Assigned to you.\nUse the task id above for T. Run `workriver task start T` if todo, then `workriver task show T --full`, and read each input it names with `workriver output show ID`. Record each check you run with `workriver task evidence T --command CHECK --result RESULT --passed` (or `--failed`). After the work, deliver as the end of `task show` says. See `workriver guide task`.";
 
 #[test]
 fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_chat_md_says() {
@@ -352,7 +352,7 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     assert_eq!((card(w, &m).0, card(w, &m).1), ("assigned", review.as_str()));
     let _ = w.work().start_task(&rc, &review).unwrap();
     let findings = vec![finding(Level::P2, "a finding")];
-    let finding = w.work().deliver(&rc, &review, &Delivery { note: "reviewed".into(), findings, reviewed_sha: Some(sha("aaa111")) }).unwrap().remove(0);
+    let finding = w.work().deliver(&rc, &review, &Delivery { outputs: vec!["reviewed".into()], findings, reviewed_sha: Some(sha("aaa111")) }).unwrap().remove(0);
     // After it delivers it is still a blind worker: its scope is its thread.
     assert!(matches!(&scope_of(w, &reviewer.id).read, chat::Places::Thread { root, .. } if *root == task(w, &review).thread_root));
 
@@ -427,10 +427,10 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     let to_lead = handed(&k, &lead);
     let got: Vec<_> = to_lead.iter().map(|(m, _)| m.clone()).collect();
     assert_eq!(got, vec![main[0].id.clone(), turn.id.clone(), implement_thread[1].id.clone(), review_thread[1].id.clone()]);
-    assert_eq!(to_lead[2].1, format!("[workriver] from agent {0} (worker) · message {1} · about task {implement} · reply: --intent {intent} --thread {2} --to agent:{0}\n[workriver] Output d1 v1. No checks run.\n\nbuilt", worker.id, implement_thread[1].id, t_impl.thread_root));
+    assert_eq!(to_lead[2].1, format!("[workriver] from agent {0} (worker) · message {1} · about task {implement} · reply: --intent {intent} --thread {2} --to agent:{0}\n[workriver] Output d1 v1 (new document). No checks run.\n\nbuilt", worker.id, implement_thread[1].id, t_impl.thread_root));
     assert!(to_lead[1].1.starts_with(&format!("[workriver] from agent {} (manager)", w.manager.id)), "{}", to_lead[1].1);
     // Of a review, how many findings of each level, above its note.
-    assert!(to_lead[3].1.ends_with("\n[workriver] Output d2 v1. No checks run. Findings: P2 1.\n\nreviewed"), "{}", to_lead[3].1);
+    assert!(to_lead[3].1.ends_with("\n[workriver] Output d2 v1 (new document). No checks run. Findings: P2 1.\n\nreviewed"), "{}", to_lead[3].1);
     // The worker: its assignment, from the teamlead.
     let to_worker = handed(&k, &worker.id);
     assert_eq!(to_worker.iter().map(|(m, _)| m.clone()).collect::<Vec<_>>(), vec![implement_thread[0].id.clone()]);

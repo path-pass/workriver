@@ -450,15 +450,26 @@ pub struct Output {
     pub task: TaskId,
     pub task_no: i64,
     pub gate: bool,
+    /// The version of the same document it was made from; none: it is a new document.
+    pub base: Option<Base>,
 }
 
-/// What a task is given a version for: to work from, or as what it reviews.
+/// The version of its document an output was made from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Base {
+    pub id: MessageId,
+    pub version: i64,
+    pub title: String,
+}
+
+/// What a task is given a version for: to work from, as what it reviews, or to make its next version.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = "wire.ts")]
 pub enum Use {
     Input,
     Review,
+    Revise,
 }
 
 /// A check run on a task's work: the command, what came of it and its result in words.
@@ -638,16 +649,18 @@ pub trait Port: Backend {
     /// task has the finding as its cause: (line, state, handled, how many).
     fn finding_counts(&self, own: Own, view: &Self::View<'_>, lines: &[LineId]) -> Result<Vec<(LineId, FindingState, bool, i64)>, Fault>;
 
-    /// Numbers `message`, which `task` hands in: version 1 of the next document of its intent, with
-    /// the task's title. Never written again.
-    fn insert_output(&self, own: Own, unit: &mut Self::Unit<'_>, message: &MessageId, task: &Task) -> Result<(), Fault>;
+    /// Numbers `message`, which `task` hands in: the next version of the document of `base`, or with
+    /// none version 1 of the next document of its intent. Never written again.
+    fn insert_output(&self, own: Own, unit: &mut Self::Unit<'_>, message: &MessageId, task: &Task, title: &str, base: Option<&Output>) -> Result<(), Fault>;
     fn output(&self, own: Own, view: &Self::View<'_>, id: &MessageId) -> Result<Option<Output>, Fault>;
     /// An intent's, by document, then version.
     fn outputs(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<Output>, Fault>;
+    /// Those of each of `tasks`, by document, then version.
     fn outputs_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<Output>, Fault>;
     /// Every version of the documents the outputs `ids` are of, by document, then version.
     fn versions_of(&self, own: Own, view: &Self::View<'_>, ids: &[MessageId]) -> Result<Vec<Output>, Fault>;
-    /// What `task` is given for `used`: these versions, and no other any more.
+    /// What `task` is given for `used`: these versions, and no other any more. One it has for another
+    /// use stays that when it is named as an input.
     fn give(&self, own: Own, unit: &mut Self::Unit<'_>, task: &TaskId, used: Use, outputs: &[MessageId]) -> Result<(), Fault>;
     /// The versions each of `tasks` is given: (task, output, what for).
     fn given_to(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<(TaskId, MessageId, Use)>, Fault>;

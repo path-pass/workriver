@@ -36,8 +36,8 @@ pub(crate) mod store;
 
 pub use posts::{ChatPosts, RecordKind};
 pub use options::{GateOption, OTHER};
-pub use outputs::{Given, answered_with, awaited, output, outputs};
-pub use store::{Copied, Counted, Decider, Dropped, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Output, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Use, Verdict, WaitingGate};
+pub use outputs::{Given, Handed, answered_with, awaited, output, outputs};
+pub use store::{Copied, Counted, Decider, Dropped, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Output, Base, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Use, Verdict, WaitingGate};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::SystemTime;
@@ -191,8 +191,10 @@ pub trait Posts<B: Backend>: Send + Sync {
     fn task_made(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, task: &TaskId) -> Result<MessageId, Error>;
     /// "Assigned to you", in the task's thread, to `agent` (chat.md 6).
     fn assigned(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, agent: &AgentRef) -> Result<MessageId, Error>;
-    /// A delivery note, in the task's thread, to the teamlead.
-    fn delivered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, note: &str) -> Result<MessageId, Error>;
+    /// What a delivery hands in, in the task's thread, to the teamlead.
+    fn delivered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, text: &str) -> Result<MessageId, Error>;
+    /// Another text of the same delivery, there. No recipient: the teamlead is told of it with the first.
+    fn delivered_too(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, text: &str) -> Result<MessageId, Error>;
     /// The record card of one finding of a review's delivery, in its thread. No recipient.
     fn finding(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, finding: &Finding) -> Result<MessageId, Error>;
     /// What a finding's reviewer added to it, in the review's thread, to the teamlead.
@@ -426,6 +428,8 @@ pub struct NewTask {
     pub reviews: Option<TaskId>,
     /// The outputs it works from; of a gate, what it asks the user about.
     pub inputs: Vec<MessageId>,
+    /// The versions it is to change, each of another document; it works from them too.
+    pub revises: Vec<MessageId>,
     /// The accepted findings it answers, of any reviews of the intent.
     pub causes: Vec<FindingId>,
     /// A `decide` gate: what the user picks from; empty: none.
@@ -441,6 +445,8 @@ pub struct TaskEdit {
     pub options: Option<Vec<GateOption>>,
     /// All the outputs it works from; empty: none any more.
     pub inputs: Option<Vec<MessageId>>,
+    /// All the versions it is to change; empty: none any more.
+    pub revises: Option<Vec<MessageId>>,
 }
 
 /// A finding as a review delivers it.
@@ -462,11 +468,27 @@ impl NewFinding {
     }
 }
 
-/// What `task deliver` carries: its note; the findings of a review or of tests (possibly
+/// One text a delivery hands in: the next version of the document of `of`, or with none a new document.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Written {
+    pub text: String,
+    pub of: Option<MessageId>,
+    /// None: that of `of`, or the task's.
+    pub title: Option<String>,
+}
+
+impl<T: Into<String>> From<T> for Written {
+    /// A new document titled as its task.
+    fn from(text: T) -> Written {
+        Written { text: text.into(), ..Written::default() }
+    }
+}
+
+/// What `task deliver` carries: its texts, the first of which the teamlead is sent; the findings of a review or of tests (possibly
 /// none); the commit it looked at, which a review must name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Delivery {
-    pub note: String,
+    pub outputs: Vec<Written>,
     pub findings: Vec<NewFinding>,
     pub reviewed_sha: Option<String>,
 }
@@ -482,15 +504,16 @@ impl Delivery {
             suggestion: f.suggestion.as_ref().map(|s| Suggestion { reason: clean(&s.reason), ..s.clone() }),
             ..f.clone()
         });
-        Delivery { note: clean(&self.note), findings: findings.collect(), reviewed_sha: self.reviewed_sha.clone() }
+        let outputs = self.outputs.iter().map(|o| Written { text: clean(&o.text), of: o.of.clone(), title: o.title.as_deref().map(clean) });
+        Delivery { outputs: outputs.collect(), findings: findings.collect(), reviewed_sha: self.reviewed_sha.clone() }
     }
 }
 
-/// The files given with a delivery, by the record each belongs to: the note's, and each
-/// finding's by its place in the delivery (none there: no files).
+/// The files given with a delivery, by the record each belongs to: each text's, and each
+/// finding's, by its place in the delivery (none there: no files).
 #[derive(Clone, Debug, Default)]
 pub struct DeliveryFiles {
-    pub note: Vec<Posted>,
+    pub outputs: Vec<Vec<Posted>>,
     pub findings: Vec<Vec<Posted>>,
 }
 
@@ -987,7 +1010,6 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                     reads = Some(output.id);
                 }
             }
-            self.may_give(view, row, intent, &new.inputs)?;
             for t in &new.after {
                 let before = found("task", t, self.b.task(O, view, t)?)?;
                 of_intent("a task it comes after", &before.intent)?;
@@ -1044,11 +1066,10 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             for a in &after {
                 self.b.put_dep(O, unit, &id, a)?;
             }
-            // The subject first: named as an input as well, it stays the subject.
             if let Some(output) = reads {
                 self.b.give(O, unit, &id, Use::Review, &[output])?;
             }
-            self.b.give(O, unit, &id, Use::Input, &new.inputs)?;
+            self.give(unit, row, &task, Some(&new.inputs), Some(&new.revises))?;
             if !task.options.is_empty() {
                 self.may_offer(B::view(unit), row, &task)?;
             }
@@ -1119,7 +1140,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         Ok(task_target(intent, task))
     }
 
-    /// T5 `task edit`: its title, text, options or inputs, until it is started or, a gate, waits: from then it is
+    /// T5 `task edit`: its title, text, options, inputs or what it is to change, until it is started or, a gate, waits: from then it is
     /// added to (T10); the team working.
     pub fn edit_task(&self, c: &Caller<'_, B>, id: &TaskId, edit: &TaskEdit) -> Result<(), Error> {
         self.task_unit(c, id, Action::TaskWrite, Self::plain, |unit, _, row, intent, mut task| {
@@ -1141,11 +1162,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if edit.options.is_some() {
                 self.may_offer(B::view(unit), row, &task)?;
             }
-            if let Some(inputs) = &edit.inputs {
-                self.may_give(B::view(unit), row, &intent.id, inputs)?;
-                self.b.give(O, unit, id, Use::Input, inputs)?;
-            }
-            Ok(())
+            self.give(unit, row, &task, edit.inputs.as_deref(), edit.revises.as_deref())
         })
     }
 
@@ -1300,8 +1317,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         })
     }
 
-    /// T9 `task deliver --note`: its agent; the team working; `doing`; a note, written in the
-    /// task's thread to the teamlead, and a record card per finding there. A review and tests
+    /// T9 `task deliver`: its agent; the team working; `doing`; its texts, each a message in the
+    /// task's thread and an output, the first to the teamlead, and a record card per finding there. A review and tests
     /// deliver their findings (possibly none) and the commit they looked at, which a review
     /// must name, but one whose subject is an output never does. What the agent was started with and what its harness reported it ran are
     /// copied to the task. Returns the findings.
@@ -1318,12 +1335,13 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         if task.state != TaskState::Doing {
             return Err(Error::Invalid(format!("{row}: task {} is {:?}, not doing", task.no, task.state).into()));
         }
-        nonempty("the delivery note", &d.note)?;
+        let given = self.b.given_to(O, view, std::slice::from_ref(&task.id))?;
+        outputs::may_hand_in(row, &d.outputs, &given)?;
         if !d.findings.is_empty() && !task.kind.finds() {
             return Err(Error::Invalid(format!("{row}: findings belong to a review or tests task; record a review task and deliver them there").into()));
         }
         // What a review of an output looked at is that version, which has no commit.
-        let reads = task.kind == Kind::Review && self.b.given_to(O, view, std::slice::from_ref(&task.id))?.iter().any(|(.., used)| *used == Use::Review);
+        let reads = task.kind == Kind::Review && given.iter().any(|(.., used)| *used == Use::Review);
         if task.kind == Kind::Review && !reads {
             require_commit("the reviewed commit", d.reviewed_sha.as_deref().unwrap_or(""))?;
         } else if let Some(sha) = &d.reviewed_sha {
@@ -1378,16 +1396,14 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         let d = &d.cleaned();
         self.task_unit(c, id, Action::TaskDeliver, Self::plain, |unit, by, row, intent, mut task| {
             let view = B::view(unit);
-            if !files.note.is_empty() || files.findings.iter().any(|f| !f.is_empty()) {
+            if files.outputs.iter().chain(&files.findings).any(|f| !f.is_empty()) {
                 may_attach(&c.principal(view)?, &intent, &task)?;
             }
             self.deliverable(view, row, &intent, &task, d)?;
             let agent = task.agent.clone().ok_or_else(|| broken(format!("task {id} is doing with no agent")))?;
             let a = self.others.agent(view, &agent)?.ok_or_else(|| broken(format!("the agent {agent} of task {id} is not here")))?;
             let place = thread(&intent, &task);
-            let message = self.posts.delivered(unit, by.poster()?, &place, id, &d.note)?;
-            self.b.insert_output(O, unit, &message, &task)?;
-            files::attach(self.b, unit, &Owner::Message(message.clone()), &files.note)?;
+            let message = self.hand_in(unit, by.poster()?, &place, &task, d, files)?;
             let mut ids = Vec::new();
             let mut places: HashMap<Level, i64> = HashMap::new();
             for (n, f) in d.findings.iter().enumerate() {
@@ -1751,7 +1767,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         let said = outputs::answered(&task, &outputs::asked(self.b, B::view(unit), id)?, verdict);
         let text = verdict.note().map_or(said.clone(), |note| format!("{said}\n\n{note}"));
         let message = self.posts.gate_answered(unit, &system()?, &thread(&intent, &task), id, &text)?;
-        self.b.insert_output(O, unit, &message, &task)?;
+        self.b.insert_output(O, unit, &message, &task, &task.title, None)?;
         Ok(Ok(message))
     }
 
@@ -2201,6 +2217,8 @@ pub struct TaskDetail {
     pub delivery_long: bool,
     /// What it handed in, or the user answered; not said to a blind worker.
     pub output: Option<Output>,
+    /// What it handed in with that, by document.
+    pub more: Vec<Handed>,
     /// The versions the teamlead gave it, by document, then version.
     pub given: Vec<Given>,
     pub evidence: Vec<Evidence>,
@@ -2242,11 +2260,11 @@ fn counted(checks: &[Evidence], findings: &[NewFinding]) -> Counted {
     n
 }
 
-/// What the teamlead is told with the delivery of task `id`, before its note: its number and what
-/// the delivery counted, so a message given again says the same.
+/// What the teamlead is told with the delivery of task `id`, before its text: the numbers of what it
+/// hands in and what the delivery counted, so a message given again says the same.
 pub fn delivered_with<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId, message: &MessageId) -> Result<Option<String>, Fault> {
     let Some(task) = b.task(O, view, id)? else { return Ok(None) };
-    let mut said: Vec<String> = vec![outputs::numbered(b, view, message)?];
+    let mut said: Vec<String> = vec![outputs::handed_in(b, view, id, message)?];
     let Some(n) = task.counted else { return Ok(said.pop()) };
     if n.passed + n.failed + n.not_said > 0 {
         let more = if n.not_said > 0 { format!(", {} not said", n.not_said) } else { String::new() };
@@ -2301,9 +2319,10 @@ fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn
     let findings = if seen.is_empty() { Vec::new() } else { b.findings_of(O, view, &seen)? };
     let evidence = b.evidence_of(O, view, &ids, only_by(p).as_ref())?;
     let (additions, notes): (Vec<Note>, Vec<Note>) = b.notes_of(O, view, &ids)?.into_iter().filter(|n| note_seen(p, n)).partition(|n| n.finding.is_some());
-    let messages: Vec<MessageId> = tasks.iter().filter_map(|t| t.delivery.clone()).collect();
-    let texts = if messages.is_empty() || blind { Vec::new() } else { others.texts(view, &chat::scope(p)?, &messages)? };
-    let mut outputs: HashMap<TaskId, Output> = if blind { HashMap::new() } else { b.outputs_of(O, view, &ids)?.into_iter().map(|o| (o.task.clone(), o)).collect() };
+    let outputs = if blind { Vec::new() } else { b.outputs_of(O, view, &ids)? };
+    let messages: Vec<MessageId> = outputs.iter().filter(|o| !o.gate).map(|o| o.id.clone()).collect();
+    let texts = if messages.is_empty() { Vec::new() } else { others.texts(view, &chat::scope(p)?, &messages)? };
+    let mut outputs = by_task(outputs, |o| Some(&o.task));
     let mut given = outputs::given(b, view, &ids, blind)?;
     let mut deps = by_task(deps, |(task, _, _)| Some(task));
     let mut evidence = by_task(evidence, |e| Some(&e.task));
@@ -2330,12 +2349,20 @@ fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn
             task.counted = None;
             task.made_by = None;
         }
-        let output = outputs.remove(&task.id);
+        let (mut output, mut more) = (None, Vec::new());
+        for o in outputs.remove(&task.id).unwrap_or_default() {
+            if o.gate || task.delivery.as_ref() == Some(&o.id) {
+                output = Some(o);
+            } else {
+                let (text, long) = texts.get(&o.id).cloned().unzip();
+                more.push(Handed { output: o, text, long: long.unwrap_or_default() });
+            }
+        }
         if output.is_none() && !blind && (task.delivery.is_some() || task.answer.is_some()) {
             return Err(Fault::new(FaultKind::Broken, format!("task {} handed something in and has no output", task.id)).into());
         }
         let given = given.remove(&task.id).unwrap_or_default();
-        out.push(TaskDetail { task, after, delivery_note, delivery_long, output, given, evidence, findings, notes, additions, predecessor_dropped });
+        out.push(TaskDetail { task, after, delivery_note, delivery_long, output, more, given, evidence, findings, notes, additions, predecessor_dropped });
     }
     Ok(out)
 }

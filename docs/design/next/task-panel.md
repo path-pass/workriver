@@ -294,7 +294,7 @@ other right is made, and no route: `GET /api/attachments/{id}` as it is.
 
 | Command | |
 |---|---|
-| `task deliver TASK TEXT … [--attach PATH]…` | The delivery's. A finding's are named in its own entry (2.9) |
+| `task deliver TASK TEXT … [--attach PATH]…` | The delivery's. A finding's are named in its own entry (2.9), as those of each of several texts in its own (2.15) |
 | `task evidence TASK … [--attach PATH]…` | |
 | `task note TASK [TEXT] [--attach PATH]…`, `finding note` (2.9): a text, files or both, as the present command | |
 
@@ -555,7 +555,15 @@ The user, 2026-12-28: «task的input不是teamlead指定的吗»; «放什么tas
 
 - **The teamlead names the versions a task works from**: `task add --input OUTPUT…`, replaced as a whole by `task edit
   --input` or emptied by `--no-input`, until the task starts or, a gate, waits. Any output of the intent, of any kind of task,
-  the user's answers too, whatever became of it; at most 100 different ones. `--after` is order and says nothing of what is read.
+  the user's answers too, whatever became of it; at most 100 different ones, with what it is to change. `--after` is order and says nothing of what is read.
+- **A changed document is its next version**: the teamlead names the version to change, `task add --revises OUTPUT…`, one of
+  each document, replaced or emptied (`--no-revises`) as inputs are; the task reads it as an input. Its agent marks each text it
+  hands in as the next version of one of them (`task deliver --of`) or leaves it a new document. «teamlead创建task的时候会指定input，会指定output吗»: only
+  what to change, never what will come out. Two tasks may change one version: both are taken, v2 and v3, each "based on d1 v1";
+  who changes what when is the teamlead's to arrange. The user's answer has no next version.
+- **One delivery may hand in several documents** (`--outputs`), each a message of its own, numbered in their order; the first goes to the
+  teamlead and says what came with it.
+- **A title only shows**: «#3的设计者会不会自己给文档改个名字 导致版本出问题»: no; which document a text is comes from the id alone.
 - **Nothing is worked out**: no earlier design is listed, no version takes another's place, and nothing is refused
   because a version is not the newest, a review found something or the user said no. That a newer version is there is shown.
 - **A review names its subject**: `--reviews` a task, for its code, by commit; or an output, a document, which needs no commit.
@@ -1087,6 +1095,7 @@ Read in `main` (`workriver-core/src/work/`, `conversations/questions.rs`,
 | Options only on a `decide` gate; nothing is added after it until it is answered | **Carried over** (2.5) |
 | A choice is refused on a gate that confirms a design | **Not carried**: a gate that asks about any version may offer options (2.15) |
 | A design's and a research's delivery needs a note | **Holds already**: every delivery does |
+| A document handed in under the wrong number is put right | **Not carried** (the user: «先不做»): the teamlead adds a task that changes the right document, and the text is handed in again |
 | "No tests were run" is said of delivered `implement` work without a check, not of a design or research | **Carried over** (2.3) |
 | Which design a `decide` gate asks about, through the reviews between; which revision stands in a design's place | **Not carried**: the teamlead names the versions (2.15) |
 | After a `decide` gate the message says "confirmed the design" and what to do next | **Carried over** (2.15), by the numbers of what it asked about |

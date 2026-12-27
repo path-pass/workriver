@@ -437,7 +437,7 @@ fn a_review_whose_findings_are_the_users_to_decide_is_one_row_and_counted_once()
         w.work().assign(&t.tl, &id, &x.id).unwrap();
         w.work().start_task(&xc, &id).unwrap();
         let findings = levels.iter().map(|(l, s)| workriver::work::NewFinding { suggestion: s.then(|| Suggestion { decision: Suggested::Accept, reason: "real".into() }), ..node::world::finding(*l, "x") }).collect();
-        let ids = w.work().deliver(&xc, &id, &Delivery { note: "n".into(), findings, reviewed_sha: Some("a".repeat(40)) }).unwrap();
+        let ids = w.work().deliver(&xc, &id, &Delivery { outputs: vec!["n".into()], findings, reviewed_sha: Some("a".repeat(40)) }).unwrap();
         (id, ids)
     };
     let rows = || w.n.b.read(|v| {
@@ -523,7 +523,7 @@ fn a_teamlead_recorded_as_closed_leaves_its_findings_to_the_user_wherever_it_ran
         let review = w.task(&t, Kind::Review, None);
         w.work().assign(&t.tl, &review, &x.id).unwrap();
         w.work().start_task(&xc, &review).unwrap();
-        w.work().deliver(&xc, &review, &Delivery { note: "n".into(), findings: vec![node::world::finding(Level::P2, "x")], reviewed_sha: Some("a".repeat(40)) }).unwrap();
+        w.work().deliver(&xc, &review, &Delivery { outputs: vec!["n".into()], findings: vec![node::world::finding(Level::P2, "x")], reviewed_sha: Some("a".repeat(40)) }).unwrap();
         w.n.set_life(&x.id, "closed", false);
         if team == "finished" {
             let _ = w.work().finish_team(&t.tl, &t.intent, "handed off").unwrap();

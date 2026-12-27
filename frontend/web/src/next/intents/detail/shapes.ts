@@ -104,6 +104,7 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
       files: t.delivery_files,
       long: t.delivery_long,
       version: t.output,
+      more: t.more,
       evidence: t.evidence.map(e => ({ command: e.command, result: e.outcome ?? undefined, summary: e.result, files: e.files })),
     },
   }

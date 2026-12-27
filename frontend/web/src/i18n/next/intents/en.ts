@@ -110,6 +110,7 @@ const en = {
   },
   output: {
     newer: 'v{{version}} exists',
+    base: 'based on d{{doc}} v{{version}}',
     answer: 'Your answer to gate #{{no}}: {{title}}',
     picked: 'Option picked',
     option: 'Option picked (the teamlead’s words)',

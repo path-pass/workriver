@@ -63,12 +63,18 @@ pub(super) fn read(path: &Path) -> Result<String,Failure> {
     super::chat::read(path,BODY_MOST,too_large)
 }
 
-/// The file of `--findings` is read up to this, far over the [`BODY_MOST`] of what is sent of it:
-/// white space, escapes and the paths of its files stay here.
-const FINDINGS_FILE_MOST: usize = 16 << 20;
+/// The list of `--findings` or `--outputs` is read up to this, far over the [`BODY_MOST`] of what is sent
+/// of it: white space, escapes and the paths of its files stay here.
+const LIST_FILE_MOST: usize = 16 << 20;
 
-pub(super) fn read_findings(path: &Path) -> Result<String,Failure> {
-    super::chat::read(path,FINDINGS_FILE_MOST,|| (2,format!("the file of --findings holds at most {} MiB",FINDINGS_FILE_MOST >> 20)))
+pub(super) fn read_list(path: &Path) -> Result<String,Failure> {
+    super::chat::read(path,LIST_FILE_MOST,|| (2,format!("the file of --findings or --outputs holds at most {} MiB",LIST_FILE_MOST >> 20)))
+}
+
+/// Standard input (`-`) can be read once.
+pub(super) fn once<'a>(files: impl Iterator<Item = &'a Path>) -> Result<(),Failure> {
+    if files.filter(|f| *f == Path::new("-")).count() > 1 { return Err((2,"use standard input only once".into())) }
+    Ok(())
 }
 
 /// A text of a request to `route`.
@@ -124,10 +130,7 @@ impl Text {
     }
 
     pub(super) fn check_stdin(&self, files: &[PathBuf]) -> Result<(),Failure> {
-        if files.iter().chain(&self.file).filter(|f| f.as_path()==Path::new("-")).count() > 1 {
-            return Err((2,"use standard input only once".into()))
-        }
-        Ok(())
+        once(files.iter().chain(&self.file).map(PathBuf::as_path))
     }
 }
 

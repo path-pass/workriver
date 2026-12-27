@@ -12,7 +12,11 @@ pub enum Command {
 }
 
 #[derive(Deserialize)]
-pub(super) struct Output { id: String, doc: i64, pub(super) version: i64, title: String, task: String, gate: bool }
+pub(super) struct Output { pub(super) id: String, doc: i64, pub(super) version: i64, title: String, task: String, gate: bool, base: Option<Base> }
+
+/// The version of the same document it was made from.
+#[derive(Deserialize)]
+struct Base { version: i64 }
 
 #[derive(Deserialize)]
 struct Answer { result: String, picked: Option<String>, option: Option<String> }
@@ -22,9 +26,21 @@ struct Whole { output: Option<Output>, answer: Option<Answer>, text: Option<Stri
 
 impl Output {
     pub(super) fn line(self, quote: fn(String) -> String) -> String {
-        let title = quote(self.title);
+        let (base, title) = (self.based_on(), quote(self.title));
         let of = if self.gate { format!("the user's answer to gate {} {title}",self.task) } else { format!("{title} from task {}",self.task) };
-        format!("d{} v{} {of}: output {}",self.doc,self.version,self.id)
+        format!("d{} v{} {of}{base}: output {}",self.doc,self.version,self.id)
+    }
+
+    /// Its number and its id, as one may be named to change.
+    pub(super) fn named(&self) -> String { format!("d{} v{} ({})",self.doc,self.version,self.id) }
+
+    /// What a task hands in, and how to read it whole.
+    pub(super) fn handed_in(&self) -> String {
+        format!("\nOutput: d{} v{}{}, workriver output show {}",self.doc,self.version,self.based_on(),self.id)
+    }
+
+    fn based_on(&self) -> String {
+        self.base.as_ref().map(|b| format!(", based on d{} v{}",self.doc,b.version)).unwrap_or_default()
     }
 }
 

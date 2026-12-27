@@ -350,20 +350,23 @@ the moment it waits (T5).
 several, in the order given.
 
 **`task_output`** — key: `message_id`, the message that has its text, which is the output's id; `intent_id`,
-`doc`, `version`, `title`, `task_id`. **Everything a task hands in is a numbered document**: each delivery,
+`doc`, `version`, `title`, `task_id`, `base_id?`. **Everything a task hands in is a numbered document**: each text of a delivery,
 and each answer of the user a gate accepted, whatever the task's kind; shown as `d1 v1`. The row is written in
-the unit that writes the message and never changed: `doc` is one above the intent's highest, `version` is 1,
-`title` the task's title as it then was: nobody gives an output one of its own yet. A refused delivery or answer takes no number. (`intent_id`, `doc`,
+the unit that writes the message and never changed. A new document: `doc` is one above the intent's highest, `version` is 1.
+The next version of one: `base_id` is the version it was made from, `doc` that one's, `version` one above the document's
+highest, so two made from v1 are v2 and v3, and both say v1. An answer is always a new document and never a base. `title` is what its author
+gave, else its base's, else the task's as it then was; it is only shown. A refused delivery or answer takes no number. (`intent_id`, `doc`,
 `version`) is unique. The number is only shown: a request names the id. A delivery or an accepted answer
 without its row is a broken record, and a read that needs it fails; never "no output". The text stays in `message`; a gate's
 answer is read in its parts from `gate_answer` ([permissions.md](permissions.md) R27).
 
 **`task_input`** — key: `task_id`, `output_id`; `use`: `input` (what the task works from; of a gate, what it
-asks the user about) or `review` (what a review reads), `ended_at?`. **The versions a task is given are the
+asks the user about), `review` (what a review reads) or `revise` (what the task is to make the next version of, and reads as an input), `ended_at?`. **The versions a task is given are the
 ones the teamlead names**, and nothing else says any: not `task_dep`, a review, a finding or a kind of task.
 Each is an output of the task's own intent. A task's inputs are replaced as a whole while it is `todo` and never
 after: the row of one that is given no more is ended, not deleted (section 1), and is not read; given again, it is as
-new. An output that is what a review reads stays that when it is named as an input too. That a newer version of
+new. An output that is what a review reads, or what the task is to change, stays that when it is named as an input too. A task
+changes one version of a document at the most, and never what it reviews. That a newer version of
 its document is there is read from `task_output` and only shown: nothing takes its place.
 
 **`evidence`** — `task_id`, `agent_id` (who added it: a blind worker reads only its own),

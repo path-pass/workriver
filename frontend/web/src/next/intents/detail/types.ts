@@ -1,5 +1,5 @@
 // The work of an intent as a task's panel draws it, whatever the service's rows call things: shapes.ts makes it.
-import type { Attachment, External, GateResult, GivenOutput, OutputVersion, ReceiptCode, Said, Suggestion } from '../../api/wire'
+import type { Attachment, External, GateResult, GivenOutput, HandedIn, OutputVersion, ReceiptCode, Said, Suggestion } from '../../api/wire'
 import type { Choice } from '@/content/choice/surface'
 import type { Kinded } from '../kinds'
 
@@ -161,6 +161,8 @@ export interface Task {
     note?: string;
     long?: boolean;
     version?: OutputVersion;
+    /** What was handed in with it. */
+    more?: HandedIn[];
     /** The delivery's. */
     files?: Attachment[];
     /** The commands run to check the work, and what came of them. */

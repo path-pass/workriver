@@ -1,5 +1,5 @@
 //! The task and the parts its reader may see.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use crate::work::{External, GateOption, OTHER, Suggestion};
@@ -21,6 +21,40 @@ struct Found {
     suggestion: Option<Suggestion>,
     external: Option<External>,
     #[serde(default)] attachments: Vec<PathBuf>,
+}
+
+const OUTPUTS_HELP: &str = r#"Several texts in one delivery, a JSON file (-: standard input), in the order they are numbered: [{"file": "design.md", "of": "ID1", "title": "..."}, {"file": "steps.md", "new": "TITLE", "attachments": ["PATH"]}]. of: the output it is the next version of, one the task was given to change; title may then be left out. new: a new document, and its title"#;
+
+/// One entry of `--outputs`: the next version of `of`, or a new document titled `new`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    file: PathBuf,
+    of: Option<String>,
+    new: Option<String>,
+    title: Option<String>,
+    #[serde(default)] attachments: Vec<PathBuf>,
+}
+
+/// The entries of `--outputs`; standard input is read once, by it or by one of its files.
+fn entries(path: &Path, findings: Option<&PathBuf>) -> Result<Vec<Entry>,Failure> {
+    let list: Vec<Value> = serde_json::from_str(&read_list(path)?).map_err(|e| (2,format!("--outputs is a JSON list: {e}")))?;
+    let list = list.into_iter().zip(1..).map(|(one,n)| {
+        let bad = |why: String| (2,format!("output {n} of the list: {why}"));
+        let e: Entry = serde_json::from_value(one).map_err(|e| bad(e.to_string()))?;
+        if e.of.is_some() == e.new.is_some() { return Err(bad("it says of, the output it is the next version of, or new, the title of a new document".into())) }
+        if e.new.is_some() && e.title.is_some() { return Err(bad("the title of a new document is what new says".into())) }
+        Ok(e)
+    }).collect::<Result<Vec<_>,_>>()?;
+    if list.is_empty() { return Err((2,"--outputs names at least one text".into())) }
+    once(list.iter().map(|e| e.file.as_path()).chain(findings.map(PathBuf::as_path)).chain([path]))?;
+    Ok(list)
+}
+
+/// What a task that is not delivered will do to a document, as a fact: nothing is refused for it.
+fn changes(given: &[GivenOutput]) -> String {
+    let named: Vec<String> = given.iter().filter(|g| g.used == "revise").map(|g| g.output.as_ref().map_or(format!("output {}",g.id),Output::named)).collect();
+    if named.is_empty() { "No document to change is named: what it delivers will be a new document.".into() } else { format!("Will change {}.",named.join(", ")) }
 }
 
 /// The findings of `raw` as the service takes them, their files after those of `attach`.
@@ -45,10 +79,13 @@ pub enum Command {
     },
     Show { task: Id, #[arg(long)] full: bool },
     Start { task: Id },
-    #[command(group(clap::ArgGroup::new("body").required(true).args(["text","file"])))]
+    #[command(group(clap::ArgGroup::new("body").required(true).args(["text","file","outputs"])))]
     Deliver {
         task: Id,
         #[command(flatten)] body: Text,
+        #[arg(long,value_name="OUTPUT",conflicts_with="outputs",help="The output it is the next version of, one the task was given to change; without it, a new document")] of: Option<Id>,
+        #[arg(long,conflicts_with="outputs",help="Its title; else that of --of, or the task's")] title: Option<String>,
+        #[arg(long,value_name="PATH",conflicts_with="attach",help=OUTPUTS_HELP)] outputs: Option<PathBuf>,
         #[arg(long)] reviewed: Option<String>,
         #[arg(long,value_name="PATH",help=FINDINGS_HELP)] findings: Option<PathBuf>,
         #[arg(long,value_name="PATH",help=ATTACH_HELP)] attach: Vec<PathBuf>,
@@ -70,13 +107,16 @@ pub enum Command {
         #[arg(long)] blind: bool,
         #[arg(long,value_name="ID",help="What a review looks at: a task, for its code, or an output, for that version of a document")] reviews: Option<String>,
         #[arg(long,value_name="OUTPUT",help="An output it works from; of a gate, what it asks the user about; repeat for several (`output list`)")] input: Vec<String>,
+        #[arg(long,value_name="OUTPUT",help="An output it is to make the next version of, and reads as an input; repeat for several documents")] revises: Vec<String>,
         #[arg(long,help="A finding it answers; repeat for several")] cause: Vec<String>,
         #[command(flatten)] choice: Choice,
     },
     Edit { task: Id, #[arg(long)] title: Option<String>, #[command(flatten)] body: Text, #[command(flatten)] choice: Choice,
         #[arg(long,conflicts_with="option",help="The gate offers no options any more")] no_options: bool,
         #[arg(long,value_name="OUTPUT",help="The outputs it works from, in place of all it had; repeat for several")] input: Vec<String>,
-        #[arg(long,conflicts_with="input",help="It works from no output any more")] no_input: bool },
+        #[arg(long,conflicts_with="input",help="It works from no output any more")] no_input: bool,
+        #[arg(long,value_name="OUTPUT",help="The outputs it is to make the next version of, in place of all it had; repeat for several documents")] revises: Vec<String>,
+        #[arg(long,conflicts_with="revises",help="It changes no document any more")] no_revises: bool },
     Assign {
         task: Id,
         #[arg(required_unless_present="new",conflicts_with="new")] agent: Option<Id>,
@@ -143,11 +183,12 @@ impl Command {
                 Ok(rows.items.into_iter().filter(|r| state.as_ref().is_none_or(|s| *s == r.state))
                     .map(|r|r.line(None,false)).collect::<Vec<_>>().join("\n"))
             }
-            Self::Edit { task,title,body,choice,no_options,input,no_input } => {
+            Self::Edit { task,title,body,choice,no_options,input,no_input,revises,no_revises } => {
                 let options = choice.read("--no-options takes the options away, and with neither they stay as they are")?;
                 let mut request = json!({"title":title,"text":body.optional()?});
                 if no_options || !options.is_empty() { request["options"] = json!(options); }
                 if no_input || !input.is_empty() { request["inputs"] = json!(input); }
+                if no_revises || !revises.is_empty() { request["revises"] = json!(revises); }
                 post(&format!("/api/tasks/{task}/edit"),request)?;
                 Ok(format!("task {task} edited"))
             }
@@ -168,20 +209,33 @@ impl Command {
                 Ok(format!("task {task} dropped"))
             }
             Self::Show { task, full } => {
-                #[derive(Deserialize)]
-                struct One { task: Detail }
                 Ok(get::<One>(&format!("/api/tasks/{task}"))?.task.show(full))
             }
             Self::Start { task } => {
                 post(&format!("/api/tasks/{task}/start"),json!({}))?;
                 Ok(format!("task {task} doing"))
             }
-            Self::Deliver { task, body, reviewed, findings, mut attach } => {
+            Self::Deliver { task, body, of, title, outputs, reviewed, findings, mut attach } => {
                 body.check_stdin(findings.as_slice())?;
                 let route = format!("/api/tasks/{task}/deliver");
-                let mut request = json!({"note":body.read_to(&route)?,"reviewed_sha":reviewed});
-                if !attach.is_empty() { request["files"] = json!((0..attach.len()).collect::<Vec<_>>()); }
-                if let Some(path) = findings { request["findings"] = json!(found(&read_findings(&path)?,&mut attach)?); }
+                let mut request = json!({"reviewed_sha":reviewed});
+                if let Some(path) = outputs {
+                    let mut all = entries(&path,findings.as_ref())?.into_iter().map(|e| {
+                        let files: Vec<_> = (attach.len()..attach.len()+e.attachments.len()).collect();
+                        attach.extend(e.attachments);
+                        Ok(json!({"text":read_for(&route,&e.file)?,"of":e.of,"title":e.new.or(e.title),"files":files}))
+                    }).collect::<Result<Vec<_>,Failure>>()?.into_iter();
+                    // The first is sent as a delivery of one text is.
+                    let mut first = all.next().expect("an entry at least");
+                    for (to,from) in [("note","text"),("of","of"),("title","title"),("files","files")] { request[to] = first[from].take(); }
+                    if all.len() > 0 { request["more"] = json!(all.collect::<Vec<_>>()); }
+                } else {
+                    request["note"] = json!(body.read_to(&route)?);
+                    if let Some(of) = of { request["of"] = json!(of.to_string()); }
+                    if let Some(title) = title { request["title"] = json!(title); }
+                    if !attach.is_empty() { request["files"] = json!((0..attach.len()).collect::<Vec<_>>()); }
+                }
+                if let Some(path) = findings { request["findings"] = json!(found(&read_list(&path)?,&mut attach)?); }
                 let ids = post_with(&route,request,&attach)?;
                 let ids: Vec<_> = ids.as_array().ok_or_else(client::failed)?.iter().map(string).collect::<Result<_,_>>()?;
                 let mut line = format!("task {task} delivered");
@@ -197,7 +251,7 @@ impl Command {
                 let id = post_with(&route,json!({"text":body.any_to(&route)?}),&attach)?;
                 Ok(format!("task {task} note {}",string(&id)?))
             }
-            Self::Add { intent, kind, reviewer, gate, title, body, line, after, blind, reviews, input, cause, choice } => {
+            Self::Add { intent, kind, reviewer, gate, title, body, line, after, blind, reviews, input, revises, cause, choice } => {
                 for (name,given,of) in [("--reviewer",&reviewer,"review"),("--gate",&gate,"gate")] {
                     if given.is_some() && kind != of { return Err((2,format!("{name} is for --kind {of}"))) }
                 }
@@ -207,8 +261,16 @@ impl Command {
                     "line":line,"after":after,"blind":blind,"reviews":reviews,name:given});
                 if !options.is_empty() { request["options"] = json!(options); }
                 if !input.is_empty() { request["inputs"] = json!(input); }
+                if !revises.is_empty() { request["revises"] = json!(revises); }
+                let gate = request["kind"] == "gate";
                 let id = post(&format!("/api/intents/{intent}/tasks"),request)?;
-                Ok(format!("task {} todo",string(&id)?))
+                let made = format!("task {} todo",string(&id)?);
+                if gate { return Ok(made) }
+                // The numbers are the service's; the task is made whether or not they can be read now.
+                let given = if revises.is_empty() { Vec::new() } else {
+                    get::<One>(&format!("/api/tasks/{}",string(&id)?)).map_or_else(|_| revises.into_iter().map(|id| GivenOutput { id,used:"revise".into(),output:None,newer:None }).collect(),|o| o.task.given)
+                };
+                Ok(format!("{made}\n{}",changes(&given)))
             }
         }
     }
@@ -226,8 +288,11 @@ fn or_one<T>(all: Vec<T>, one: Option<T>) -> Vec<T> {
 }
 
 #[derive(Deserialize)]
+struct One { task: Detail }
+
+#[derive(Deserialize)]
 struct Detail {
-    #[serde(flatten)] row: Row, dropped: Option<Dropped>, output: Option<Handed>,
+    #[serde(flatten)] row: Row, dropped: Option<Dropped>, output: Option<Output>, #[serde(default)] more: Vec<Handed>,
     #[serde(default)] given: Vec<GivenOutput>,
     text: String, thread_root: String, made_by: Option<String>, made_at: String,
     started_at: Option<String>, delivered_at: Option<String>, after: Vec<String>, predecessor_dropped: bool,
@@ -238,9 +303,9 @@ struct Detail {
     asked: Option<Model>, ran_model: Option<String>,
     evidence: Vec<Evidence>, findings: Vec<Finding>, #[serde(default)] cause_findings: Vec<Finding>, notes: Vec<Note>,
 }
-/// Its delivery's number, or that of the user's answer.
+/// What it handed in beside its first text.
 #[derive(Deserialize)]
-struct Handed { id: String, doc: i64, version: i64 }
+struct Handed { output: Output, text: Option<String>, long: bool, files: Vec<File> }
 /// A version the teamlead gave it; the id and what for alone, for a blind worker.
 #[derive(Deserialize)]
 struct GivenOutput { id: String, used: String, output: Option<Output>, newer: Option<Output> }
@@ -310,6 +375,7 @@ impl Detail {
         // A blind worker is not told who made it, nor of any list.
         let (doing, id) = (self.row.state == "doing", self.row.id.clone());
         let (review, document) = (self.row.kind == "review", self.given.iter().any(|g| g.used == "review"));
+        let change = (matches!(self.row.state.as_str(),"todo"|"doing") && self.row.kind != "gate").then(|| changes(&self.given));
         let list = self.made_by.as_ref().and(self.row.intent.clone());
         let mut out = self.row.line(self.result,true);
         out += &format!("\nThread: {}\nMade: {}",self.thread_root,self.made_at);
@@ -319,7 +385,9 @@ impl Detail {
         for t in self.after { out += &format!("\nAfter task {t}"); }
         if self.predecessor_dropped { out += "\nPredecessor dropped"; }
         if let Some(t) = self.reviews { out += &format!("\nReviews task {t}"); }
+        if let Some(c) = change { out += &format!("\n{c}"); }
         if self.given.is_empty() { out += "\nInput: the text alone"; }
+        let revises: Vec<String> = self.given.iter().filter(|g| g.used == "revise").map(|g| g.id.clone()).collect();
         for g in self.given { out += &g.line(); }
         for f in or_one(self.causes,self.cause) { out += &format!("\nCause: finding {f}"); }
         if let Some(s) = self.reviewed_sha { out += &format!("\n{}: {}",if tests { "Tests ran on commit" } else { "Reviewed commit" },quoted(s)); }
@@ -344,11 +412,16 @@ impl Detail {
             out += &format!("\nChose: {p} {label}");
         }
         for f in or_one(self.cause_findings,self.cause_finding) { f.show(&mut out,&mut budget,"A finding that caused it"); }
-        if let Some(o) = self.output { out += &format!("\nOutput: d{} v{}, workriver output show {}",o.doc,o.version,o.id); }
+        if let Some(o) = self.output { out += &o.handed_in(); }
         if let Some(m) = self.delivery {
             out += &format!("\nDelivery: {m}");
             if let Some(note) = self.delivery_note { preview(&mut out,&note,self.delivery_long,Some(&format!("chat show {m}"))); }
             files(&mut out,&self.delivery_files);
+        }
+        for h in self.more {
+            out += &h.output.handed_in();
+            if let Some(text) = h.text { preview(&mut out,&text,h.long,Some(&format!("output show {}",h.output.id))); }
+            files(&mut out,&h.files);
         }
         for e in self.evidence {
             out += &format!("\nEvidence: {} by {}",e.id,e.by);
@@ -365,7 +438,8 @@ impl Detail {
         for f in self.findings { f.show(&mut out,&mut budget,"Findings"); }
         if doing {
             let code = review && !document;
-            out += &format!("\nDeliver: workriver task deliver {id} --file SUMMARY{}{}",if code { " --reviewed SHA" } else { "" },if review { " --findings FILE" } else { "" });
+            let texts = match &revises[..] { [] => "--file SUMMARY".into(), [one] => format!("--file DOCUMENT --of {one}"), _ => "--outputs LIST (task deliver --help)".to_string() };
+            out += &format!("\nDeliver: workriver task deliver {id} {texts}{}{}",if code { " --reviewed SHA" } else { "" },if review { " --findings FILE" } else { "" });
         }
         if let Some(i) = list { out += &format!("\nEvery output of the intent: workriver output list {i}"); }
         budget.finish(&mut out,&cmd);

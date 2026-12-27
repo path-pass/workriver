@@ -31,7 +31,7 @@ pub fn new_intent(title: &str) -> NewIntent {
 
 pub fn new_task(kind: Kind, title: &str) -> NewTask {
     let subkind = (kind == Kind::Gate).then(|| "test".to_string());
-    NewTask { kind, subkind, title: title.into(), text: format!("do {title}"), line: None, blind: false, after: Vec::new(), reviews: None, inputs: Vec::new(), causes: Vec::new(), options: Vec::new() }
+    NewTask { kind, subkind, title: title.into(), text: format!("do {title}"), line: None, blind: false, after: Vec::new(), reviews: None, inputs: Vec::new(), revises: Vec::new(), causes: Vec::new(), options: Vec::new() }
 }
 
 /// `--findings` as a review writes it: each a level and a problem, with what else it needs.
@@ -45,7 +45,7 @@ pub fn finding(level: work::Level, text: &str) -> work::NewFinding {
 }
 
 pub fn note(text: &str) -> Delivery {
-    Delivery { note: text.into(), ..Delivery::default() }
+    Delivery { outputs: vec![text.into()], ..Delivery::default() }
 }
 
 pub struct World {
@@ -207,7 +207,7 @@ impl World {
         let task = self.task(t, kind, line);
         let _ = self.work().assign(&t.tl, &task, agent).unwrap();
         let _ = self.work().start_task(by, &task).unwrap();
-        let _ = self.work().deliver(by, &task, &Delivery { note: "done".into(), findings: Vec::new(), reviewed_sha: sha.map(str::to_string) }).unwrap();
+        let _ = self.work().deliver(by, &task, &Delivery { outputs: vec!["done".into()], findings: Vec::new(), reviewed_sha: sha.map(str::to_string) }).unwrap();
         task
     }
 }

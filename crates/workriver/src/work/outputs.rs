@@ -14,8 +14,63 @@ pub(super) fn numbered<B: WorkStore>(b: &B, view: &B::View<'_>, message: &Messag
     Ok(format!("Output d{} v{}.", o.doc, o.version))
 }
 
-/// The most outputs one task is given: every read of the task names each.
-const MOST_INPUTS: usize = 100;
+/// The most outputs one task is given, and the most it hands in: every read of the task names each.
+const MOST: usize = 100;
+
+/// What a task handed in beside the text the teamlead was sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Handed {
+    pub output: Output,
+    /// Its beginning, when the message is here; `long`: there is more of it.
+    pub text: Option<String>,
+    pub long: bool,
+}
+
+/// What the teamlead is told of all that `task` handed in, sent with `message`, its first text: by
+/// numbers and ids, never by a title, which an agent wrote.
+pub(super) fn handed_in<B: WorkStore>(b: &B, view: &B::View<'_>, task: &TaskId, message: &MessageId) -> Result<String, Fault> {
+    let all = b.outputs_of(O, view, std::slice::from_ref(task))?;
+    let which = |o: &Output| match &o.base {
+        Some(base) => format!("d{} v{} (based on d{} v{})", o.doc, o.version, o.doc, base.version),
+        None => format!("d{} v{} (new document)", o.doc, o.version),
+    };
+    let first = all.iter().find(|o| o.id == *message).ok_or_else(|| unnumbered(message))?;
+    let mut said = format!("Output {}.", which(first));
+    let more: Vec<String> = all.iter().filter(|o| o.id != *message).map(|o| format!("{}: output {}", which(o), o.id)).collect();
+    if !more.is_empty() {
+        said += &format!(" Handed in with it: {}.", more.join("; "));
+    }
+    for g in given(b, view, std::slice::from_ref(task), false)?.remove(task).unwrap_or_default() {
+        if let Some(o) = g.output.filter(|_| g.used == Use::Revise && all.iter().all(|o| o.base.as_ref().is_none_or(|b| b.id != g.id))) {
+            said += &format!(" The task was to change d{} v{}; no new version of it was handed in.", o.doc, o.version);
+        }
+    }
+    Ok(said)
+}
+
+/// T9: a delivery's texts each say something, and each is a new document or the one new version of
+/// one that the teamlead named to change (`given`).
+pub(super) fn may_hand_in(row: &Row, outputs: &[Written], given: &[(TaskId, MessageId, Use)]) -> Result<(), Error> {
+    let refuse = |why: String| Err(Error::Invalid(format!("{row}: {why}").into()));
+    if outputs.is_empty() || outputs.len() > MOST {
+        return refuse(format!("a delivery hands in 1 to {MOST} texts, not {}", outputs.len()));
+    }
+    let mut changed = HashSet::new();
+    for (n, o) in (1..).zip(outputs) {
+        let its = |what: &str| if outputs.len() == 1 { what.to_string() } else { format!("{what} of output {n} of the list") };
+        nonempty(&its("the delivery note"), &o.text)?;
+        if let Some(title) = &o.title {
+            nonempty(&its("the title"), title)?;
+        }
+        match &o.of {
+            Some(of) if !given.iter().any(|(_, id, used)| id == of && *used == Use::Revise) => return refuse(format!("output {of} is not one the teamlead named for this task to change; without it the text is a new document")),
+            Some(of) if !changed.insert(of) => return refuse(format!("output {of} has two new versions in the list; a delivery hands in one")),
+            None if o.title.is_none() && outputs.len() > 1 => return refuse(format!("output {n} of the list is a new document and needs a title")),
+            _ => {}
+        }
+    }
+    Ok(())
+}
 
 /// A version the teamlead gave a task.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,18 +147,66 @@ pub fn awaited<B: WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Resu
 }
 
 impl<B: WorkStore> Work<'_, B> {
-    /// T5: only what was handed in within the task's own intent is given to it, [`MOST_INPUTS`] at the most.
-    pub(super) fn may_give(&self, view: &B::View<'_>, row: &Row, intent: &IntentId, outputs: &[MessageId]) -> Result<(), Error> {
-        let different = outputs.iter().collect::<HashSet<_>>().len();
-        if different > MOST_INPUTS {
-            return Err(Error::Invalid(format!("{row}: a task is given at most {MOST_INPUTS} outputs, not {different}").into()));
+    /// T5: gives `task` what it works from and what it is to change, each in place of all it had of
+    /// that, or as it was with none: only what was handed in within its own intent, [`MOST`] at the
+    /// most; to change, one version of a document, and nothing the user answered.
+    pub(super) fn give(&self, unit: &mut B::Unit<'_>, row: &Row, task: &Task, inputs: Option<&[MessageId]>, revises: Option<&[MessageId]>) -> Result<(), Error> {
+        if inputs.is_none() && revises.is_none() {
+            return Ok(());
         }
-        for id in outputs {
-            if found("output", id, self.b.output(O, view, id)?)?.intent != *intent {
-                return Err(Error::Invalid(format!("{row}: output {id} is of another intent").into()));
+        let refuse = |why: String| Err(Error::Invalid(format!("{row}: {why}").into()));
+        let view = B::view(unit);
+        let had = self.b.given_to(O, view, std::slice::from_ref(&task.id))?;
+        let of = |used: Use| had.iter().filter(|(.., u)| *u == used).map(|(_, id, _)| id.clone()).collect::<Vec<_>>();
+        let inputs = inputs.map_or_else(|| of(Use::Input), <[_]>::to_vec);
+        let revises = revises.map_or_else(|| of(Use::Revise), <[_]>::to_vec);
+        let different: BTreeSet<&MessageId> = inputs.iter().chain(&revises).collect();
+        if different.len() > MOST {
+            return refuse(format!("a task is given at most {MOST} outputs, not {}", different.len()));
+        }
+        if task.kind == Kind::Gate && !revises.is_empty() {
+            return refuse("a gate changes no document: name what it asks about with --input".into());
+        }
+        let mut docs = HashSet::new();
+        for id in different {
+            let o = found("output", id, self.b.output(O, view, id)?)?;
+            if o.intent != task.intent {
+                return refuse(format!("output {id} is of another intent"));
+            }
+            if !revises.contains(id) {
+                continue;
+            }
+            if o.gate {
+                return refuse(format!("output {id} is the user's answer, which has no new version"));
+            }
+            if of(Use::Review).contains(id) {
+                return refuse(format!("output {id} is what the task reviews; another task changes it"));
+            }
+            if !docs.insert(o.doc) {
+                return refuse(format!("two versions of d{} are named to change; name the one to start from", o.doc));
             }
         }
-        Ok(())
+        self.b.give(O, unit, &task.id, Use::Revise, &revises)?;
+        Ok(self.b.give(O, unit, &task.id, Use::Input, &inputs)?)
+    }
+
+    /// Posts and numbers each text of `d`, in its order; answers the message the teamlead is sent.
+    pub(super) fn hand_in(&self, unit: &mut B::Unit<'_>, by: &Poster, place: &Place, task: &Task, d: &Delivery, files: &DeliveryFiles) -> Result<MessageId, Error>
+    where
+        B: FilesStore,
+    {
+        let mut first = None;
+        for (n, o) in d.outputs.iter().enumerate() {
+            let base = o.of.as_ref().map(|of| found("output", of, self.b.output(O, B::view(unit), of)?)).transpose()?;
+            let title = o.title.as_ref().or(base.as_ref().map(|b| &b.title)).unwrap_or(&task.title);
+            let message = if first.is_none() { self.posts.delivered(unit, by, place, &task.id, &o.text)? } else { self.posts.delivered_too(unit, by, place, &task.id, &o.text)? };
+            self.b.insert_output(O, unit, &message, task, title, base.as_ref())?;
+            if let Some(its) = files.outputs.get(n) {
+                files::attach(self.b, unit, &Owner::Message(message.clone()), its)?;
+            }
+            first.get_or_insert(message);
+        }
+        first.ok_or_else(|| broken(format!("the delivery of task {} hands in nothing", task.id)))
     }
 }
 

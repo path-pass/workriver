@@ -251,10 +251,18 @@ export type DelegateIn = { machine: string, lead?: ModelIn | null, brief?: strin
 
 export type DeliverIn = { note: string, 
 /**
- * The note's files, by their place among the files sent. Each file sent is named once,
- * here or by a finding.
+ * The output the note is the next version of; none: a new document.
  */
-files?: Array<number>, findings?: Array<FindingIn>, reviewed_sha?: string | null, };
+of?: string | null, title?: string | null, 
+/**
+ * The note's files, by their place among the files sent. Each file sent is named once,
+ * here, by another text or by a finding.
+ */
+files?: Array<number>, 
+/**
+ * What is handed in after the note, each as the note is.
+ */
+more?: Array<WrittenIn>, findings?: Array<FindingIn>, reviewed_sha?: string | null, };
 
 /**
  * A delivered input: its thing's id and its delivery's state.
@@ -502,6 +510,11 @@ export type GateResult = "done" | "problem" | "answered";
  * document when that is another. A blind worker is given the id and what for alone.
  */
 export type GivenOutput = { id: string, used: Use, output?: OutputVersion, newer?: OutputVersion, };
+
+/**
+ * An output a task handed in beside its first, with the beginning of its text (`long`: it has more).
+ */
+export type HandedIn = { output: OutputVersion, text?: string, long: boolean, files: Array<Attachment>, };
 
 export type HandoffIn = { handoff: string, };
 
@@ -866,6 +879,8 @@ export type Output = OutputPage | OutputRow;
  */
 export type OutputAnswer = { result: GateResult, picked?: string, option?: string, };
 
+export type OutputBase = { id: string, version: number, title: string, };
+
 /**
  * An agent's output file and its size.
  */
@@ -910,15 +925,15 @@ export type OutputRow = { item: OutputItem, };
 /**
  * What a task delivered, or the user answered to a gate, as a numbered document (R26): `d1 v1`.
  */
-export type OutputVersion = { id: string, doc: number, version: number, 
-/**
- * The task's title when it was handed in.
- */
-title: string, task: TaskId, task_no: number, 
+export type OutputVersion = { id: string, doc: number, version: number, title: string, task: TaskId, task_no: number, 
 /**
  * The user's answer to a gate.
  */
-gate: boolean, };
+gate: boolean, 
+/**
+ * The version of the same document it was made from; absent of a new document.
+ */
+base?: OutputBase, };
 
 /**
  * A page of a paged read: `next`, a position, absent at the end (rule 4).
@@ -1307,6 +1322,10 @@ answers?: Array<GateAnswer>, delivery_long?: boolean,
  */
 output?: OutputVersion, 
 /**
+ * What it handed in with that, by document; absent when there is none.
+ */
+more?: Array<HandedIn>, 
+/**
  * The versions the teamlead gave it, by document, then version; absent when there is none.
  */
 given?: Array<GivenOutput>, id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, 
@@ -1341,7 +1360,11 @@ options?: Array<GateOption> | null,
 /**
  * All the outputs it works from; empty: none any more.
  */
-inputs?: Array<string> | null, };
+inputs?: Array<string> | null, 
+/**
+ * All the outputs it is to make the next version of; empty: none any more.
+ */
+revises?: Array<string> | null, };
 
 /**
  * On the wire, its text (wire.md 2 item 3).
@@ -1357,6 +1380,10 @@ subkind?: string | null, title: string, text: string, line?: string | null, blin
  * The outputs it works from.
  */
 inputs?: Array<string>, 
+/**
+ * The outputs it is to make the next version of.
+ */
+revises?: Array<string>, 
 /**
  * The findings it answers.
  */
@@ -1490,9 +1517,9 @@ export type TogetherOut = { items: Array<string>, sent: boolean, };
 export type Token = { token: string, };
 
 /**
- * What a task is given a version for: to work from, or as what it reviews.
+ * What a task is given a version for: to work from, as what it reviews, or to make its next version.
  */
-export type Use = "input" | "review";
+export type Use = "input" | "review" | "revise";
 
 export type VersionError = "not_found" | "not_executable" | "failed" | "timeout" | "too_long" | "no_version";
 
@@ -1519,3 +1546,5 @@ export type Word = "not_delivered" | "not_delivered_ended" | "in_progress" | "to
 export type WorkerBrief = { agent: BriefAgent, intent: string, project?: string, tasks: BriefList<AssignedTask>, waiting?: BriefList<BriefMessage>, recent: Array<ThreadMessage>, };
 
 export type WorkerIn = { name: string, harness: string, model?: string | null, dir?: string | null, };
+
+export type WrittenIn = { text: string, of?: string | null, title?: string | null, files?: Array<number>, };

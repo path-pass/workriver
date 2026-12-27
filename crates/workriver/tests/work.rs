@@ -642,7 +642,7 @@ fn t9_a_review_delivers_its_findings_and_commit_and_t11_decides_them() {
     let _ = w.work().start_task(&rc, &review).unwrap();
     invalid(w.work().deliver(&rc, &review, &note("looked")), "reviewed commit is empty");
     let d = Delivery {
-        note: "three findings".into(),
+        outputs: vec!["three findings".into()],
         findings: vec![finding(Level::P1, "a"), finding(Level::P2, "b"), finding(Level::P3, "c")],
         reviewed_sha: Some(sha("abc123")),
     };
@@ -1899,7 +1899,7 @@ fn the_posts_the_text_requires_are_made_with_their_records() {
     let assigned = w.n.posted("assigned");
     assert_eq!((assigned.len(), assigned[0].recipient.as_deref(), assigned[0].record.as_deref()), (1, Some(reviewer.id.as_str()), Some(review.as_str())));
     let _ = w.work().start_task(&rc, &review).unwrap();
-    let found = w.work().deliver(&rc, &review, &Delivery { note: "one".into(), findings: vec![finding(Level::P2, "x")], reviewed_sha: Some(sha("c")) }).unwrap();
+    let found = w.work().deliver(&rc, &review, &Delivery { outputs: vec!["one".into()], findings: vec![finding(Level::P2, "x")], reviewed_sha: Some(sha("c")) }).unwrap();
     let (delivered, cards) = (w.n.posted("delivered"), w.n.posted("finding"));
     assert_eq!((delivered.len(), delivered[0].author.as_str()), (1, reviewer.id.as_str()));
     assert_eq!((cards.len(), cards[0].recipient.as_deref(), cards[0].record.as_deref()), (1, None, Some(found[0].as_str())));
@@ -1930,7 +1930,7 @@ fn r8_returns_the_causing_findings_id_to_a_blind_reviewer() {
     let review = w.task(&t, Kind::Review, None);
     let _ = w.work().assign(&t.tl, &review, &reviewer.id).unwrap();
     let _ = w.work().start_task(&rc, &review).unwrap();
-    let f = w.work().deliver(&rc, &review, &Delivery { note: "n".into(), findings: vec![finding(Level::P2, "x")], reviewed_sha: Some(sha("c1")) }).unwrap();
+    let f = w.work().deliver(&rc, &review, &Delivery { outputs: vec!["n".into()], findings: vec![finding(Level::P2, "x")], reviewed_sha: Some(sha("c1")) }).unwrap();
     w.work().decide(&t.tl, &f[0], FindingState::Accepted, Some("right")).unwrap();
     let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, causes: vec![f[0].clone()], ..new_task(Kind::Review, "b") }).unwrap();
     let (_, oc) = w.blind_worker(&t, &blind, &model("codex", None));
@@ -2356,7 +2356,7 @@ impl Designing<'_> {
         let review = task_of(self.w, &self.t.tl, id).unwrap().task.kind == Kind::Review;
         self.w.work().start_task(&self.t.tl, id).unwrap();
         let findings = if review { vec![finding(Level::P2, "x")] } else { vec![] };
-        self.w.work().deliver(&self.t.tl, id, &Delivery { note: format!("note of {id}"), findings, reviewed_sha: review.then(|| sha("a")) }).unwrap()
+        self.w.work().deliver(&self.t.tl, id, &Delivery { outputs: vec![format!("note of {id}").into()], findings, reviewed_sha: review.then(|| sha("a")) }).unwrap()
     }
     /// The user's answer to a gate, and what the teamlead is told.
     fn answer(&self, gate: &TaskId, v: Verdict) -> String {
@@ -2635,7 +2635,7 @@ fn a_required_text_is_one_that_shows_something() {
     let (x, xc) = w.worker(&d.t, &model("codex", None));
     let _ = w.work().assign(&d.t.tl, &review, &x.id).unwrap();
     w.work().start_task(&xc, &review).unwrap();
-    let deliver = |note: &str, f: NewFinding| w.work().deliver(&xc, &review, &Delivery { note: note.into(), findings: vec![f], reviewed_sha: Some(sha("a1")) });
+    let deliver = |note: &str, f: NewFinding| w.work().deliver(&xc, &review, &Delivery { outputs: vec![note.into()], findings: vec![f], reviewed_sha: Some(sha("a1")) });
     invalid(deliver(no, finding(Level::P2, "a")).map(|_| ()), "the delivery note is empty");
     invalid(deliver("seen", NewFinding { impact: no.into(), ..finding(Level::P2, "a") }).map(|_| ()), "impact");
     let f = deliver("seen", finding(Level::P2, "a")).unwrap().remove(0);
@@ -2981,4 +2981,174 @@ fn a_blind_worker_reads_what_its_task_was_given_and_nothing_else() {
     there("doing", true);
     w.work().deliver(&c, &blind, &note("read")).unwrap();
     there("delivered", true);
+}
+
+// --- new versions, and several documents in one delivery ---
+
+impl Designing<'_> {
+    fn started(&self, kind: Kind, revises: &[&MessageId]) -> TaskId {
+        let t = self.add(kind, &[], NewTask { revises: inputs(revises), ..new_task(kind, "change it") });
+        self.w.work().start_task(&self.t.tl, &t).unwrap();
+        t
+    }
+    fn hand_in(&self, task: &TaskId, outputs: Vec<Written>) -> Result<(), Error> {
+        self.w.work().deliver(&self.t.tl, task, &Delivery { outputs, ..Delivery::default() }).map(|_| ())
+    }
+    /// (document, version, the version it was made from, title) of each output of the intent.
+    fn numbers(&self) -> Vec<(i64, i64, Option<i64>, String)> {
+        let all = self.w.n.b.read(|v| work::outputs(self.w.n.b, v, &self.t.tl, &self.t.intent, None)).unwrap();
+        all.into_iter().map(|o| (o.doc, o.version, o.base.map(|b| b.version), o.title)).collect()
+    }
+    fn told(&self, task: &TaskId) -> String {
+        let message = task_of(self.w, &self.w.user, task).unwrap().task.delivery.unwrap();
+        self.w.n.b.read(|v| work::delivered_with(self.w.n.b, v, task, &message)).unwrap().unwrap()
+    }
+}
+
+fn written(text: &str, of: Option<&MessageId>, title: Option<&str>) -> Written {
+    Written { text: text.into(), of: of.cloned(), title: title.map(str::to_string) }
+}
+
+/// Two tasks that change the same version each make the next one, and both say what they were made
+/// from; a delivery made again makes none, and one task's version is what another then changes.
+#[test]
+fn a_changed_document_is_its_next_version_whoever_else_changes_it() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let other = Designing { w: &w, t: w.team("two") };
+    other.handed(Kind::Design);
+    let (one, aside) = (d.handed(Kind::Design), d.handed(Kind::Design));
+    let (a, b) = (d.started(Kind::Design, &[&one]), d.started(Kind::Implement, &[&one]));
+    d.hand_in(&a, vec![written("a's", Some(&one), None)]).unwrap();
+    invalid(d.hand_in(&a, vec![written("a's", Some(&one), None)]), "not doing");
+    d.hand_in(&b, vec![written("b's", Some(&one), Some("a new name"))]).unwrap();
+    let c = d.started(Kind::Design, &[&d.output(&b)]);
+    d.hand_in(&c, vec![written("c's", Some(&d.output(&b)), None)]).unwrap();
+    let design = "Design".to_string();
+    let v = |version, base, title: &str| (1, version, base, title.to_string());
+    assert_eq!(d.numbers(), [v(1, None, "Design"), v(2, Some(1), "Design"), v(3, Some(1), "a new name"), v(4, Some(3), "a new name"), (2, 1, None, design.clone())]);
+    assert_eq!(other.numbers(), [(1, 1, None, design)]);
+    assert_eq!([&a, &b].map(|t| d.told(t)), ["Output d1 v2 (based on d1 v1).", "Output d1 v3 (based on d1 v1). No checks run."]);
+    // Its base is a record: gone, the version made from it is not read as a new document.
+    w.n.raw().execute("DELETE FROM task_output WHERE message_id = ?1", [d.output(&b).as_str()]).unwrap();
+    assert!(matches!(task_of(&w, &d.t.tl, &c), Err(Error::Fault(f)) if f.kind == workriver_unit::FaultKind::Broken));
+    assert!(task_of(&w, &d.t.tl, &d.plain(Kind::Design, &[])).is_ok() && w.n.b.read(|v| work::output(w.n.b, v, &d.t.tl, &aside)).is_ok());
+}
+
+/// What a task is to change is one version each of documents its intent's agents wrote; it counts
+/// with its inputs, is one of them when named as both, and is replaced or taken away until the start.
+#[test]
+fn a_task_is_named_what_to_change_until_it_starts() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let other = Designing { w: &w, t: w.team("two") };
+    let gate = d.plain(Kind::Gate, &[]);
+    d.answer(&gate, Verdict::Done(None));
+    let (one, two, answer, foreign) = (d.handed(Kind::Design), d.handed(Kind::Research), d.output(&gate), other.handed(Kind::Design));
+    let next = d.started(Kind::Design, &[&one]);
+    d.hand_in(&next, vec![written("v2", Some(&one), None)]).unwrap();
+    let later = d.output(&next);
+    let t = d.add(Kind::Design, &[], NewTask { inputs: inputs(&[&one, &two]), revises: inputs(&[&one, &one]), ..new_task(Kind::Design, "x") });
+    let has = || d.given(&d.t.tl, &t);
+    assert_eq!(has(), [(one.clone(), Use::Revise), (two.clone(), Use::Input)]);
+    let edit = |id: &TaskId, inputs: Option<Vec<MessageId>>, revises: Option<Vec<MessageId>>| w.work().edit_task(&d.t.tl, id, &TaskEdit { inputs, revises, ..TaskEdit::default() });
+    let none = || Some(Vec::new());
+    let table: [(Option<Vec<MessageId>>, Option<Vec<MessageId>>, Vec<(MessageId, Use)>); 8] = [
+        (none(), None, vec![(one.clone(), Use::Revise)]),
+        (Some(inputs(&[&two])), None, vec![(one.clone(), Use::Revise), (two.clone(), Use::Input)]),
+        (Some(inputs(&[&two, &one])), None, vec![(one.clone(), Use::Revise), (two.clone(), Use::Input)]),
+        (None, Some(inputs(&[&later])), vec![(later.clone(), Use::Revise), (two.clone(), Use::Input)]),
+        (None, Some(inputs(&[&two])), vec![(two.clone(), Use::Revise)]),
+        (Some(inputs(&[&two])), none(), vec![(two.clone(), Use::Input)]),
+        (Some(inputs(&[&two])), Some(inputs(&[&two])), vec![(two.clone(), Use::Revise)]),
+        (none(), none(), vec![]),
+    ];
+    for (n, (inputs, revises, want)) in table.into_iter().enumerate() {
+        edit(&t, inputs, revises).unwrap();
+        assert_eq!(has(), want, "edit {n}");
+    }
+    // Refused the same when it is made and when it is edited, and then as it was.
+    edit(&t, Some(inputs(&[&one])), Some(inputs(&[&two]))).unwrap();
+    let before = has();
+    let many = (0..99).map(|_| message_id()).collect::<Vec<_>>();
+    for (kind, given, revises, says) in [
+        (Kind::Design, vec![], vec![one.clone(), later.clone()], "two versions of d2 are named to change"),
+        (Kind::Design, vec![], vec![answer.clone()], "the user's answer, which has no new version"),
+        (Kind::Design, vec![], vec![foreign], "is of another intent"),
+        (Kind::Design, many, vec![one.clone(), two.clone()], "at most 100 outputs, not 101"),
+        (Kind::Gate, vec![one.clone()], vec![one.clone()], "a gate changes no document"),
+    ] {
+        let count = || w.n.b.read(|v| work::tasks(w.n.b, v, &d.t.tl, &d.t.intent)).unwrap().len();
+        let edited = if kind == Kind::Gate { d.plain(kind, &[]) } else { t.clone() };
+        let made = count();
+        invalid(w.work().add_task(&d.t.tl, &d.t.intent, &NewTask { inputs: given.clone(), revises: revises.clone(), ..new_task(kind, "x") }).map(|_| ()), says);
+        invalid(edit(&edited, Some(given), Some(revises)), says);
+        assert_eq!((count(), has()), (made, before.clone()), "{says}");
+    }
+    let review = |revises: &[&MessageId]| w.work().add_task(&d.t.tl, &d.t.intent, &NewTask { reviews: Some(TaskId::parse(one.as_str()).unwrap()), revises: inputs(revises), ..new_task(Kind::Review, "r") });
+    invalid(review(&[&one]).map(|_| ()), "is what the task reviews");
+    let r = review(&[&two]).unwrap();
+    invalid(edit(&r, None, Some(inputs(&[&one]))), "is what the task reviews");
+    assert_eq!(d.given(&d.t.tl, &r), [(one.clone(), Use::Review), (two, Use::Revise)]);
+    w.work().start_task(&d.t.tl, &t).unwrap();
+    invalid(edit(&t, None, none()), "not rewritten any more");
+}
+
+/// One delivery hands in several documents, numbered in its order: each a message of its thread,
+/// the first alone to the teamlead, who is told of all and of what was not changed.
+#[test]
+fn a_delivery_hands_in_several_documents() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let (one, two, three) = (d.handed(Kind::Design), d.handed(Kind::Design), d.handed(Kind::Design));
+    let t = d.started(Kind::Design, &[&one, &two]);
+    let refused = [
+        (vec![], "1 to 100 texts, not 0"),
+        (vec![written("x", None, Some("t")); 101], "1 to 100 texts, not 101"),
+        (vec![written("x", Some(&three), None)], "is not one the teamlead named for this task to change"),
+        (vec![written("x", Some(&one), None), written("y", Some(&one), None)], "has two new versions in the list"),
+        (vec![written("x", Some(&one), None), written("y", None, None)], "output 2 of the list is a new document and needs a title"),
+        (vec![written("x", Some(&one), None), written(" ", Some(&two), None)], "the delivery note of output 2 of the list is empty"),
+        (vec![written("x", Some(&one), None), written("y", None, Some("\u{200B} "))], "the title of output 2 of the list is empty"),
+        (vec![written("x", None, Some(""))], "the title is empty"),
+    ];
+    let (messages, numbers) = (w.n.posted("delivered").len(), d.numbers());
+    for (outputs, says) in refused {
+        invalid(d.hand_in(&t, outputs), says);
+    }
+    assert_eq!((w.n.posted("delivered").len(), d.numbers()), (messages, numbers), "a refusal writes nothing");
+    d.hand_in(&t, vec![written("the steps", None, Some("St\u{200B}eps")), written("the next", Some(&one), None), written("why", None, Some("Why"))]).unwrap();
+    let new = |doc, title: &str| (doc, 1, None, title.to_string());
+    assert_eq!(d.numbers(), [new(1, "Design"), (1, 2, Some(1), "Design".into()), new(2, "Design"), new(3, "Design"), new(4, "Steps"), new(5, "Why")]);
+    let seen = task_of(&w, &d.t.tl, &t).unwrap();
+    assert_eq!((seen.output.as_ref().map(|o| o.doc), seen.delivery_note.as_deref()), (Some(4), Some("the steps")));
+    assert_eq!(seen.more.iter().map(|h| (h.output.doc, h.text.as_deref(), h.long)).collect::<Vec<_>>(), [(1, Some("the next"), false), (5, Some("why"), false)]);
+    let posted = w.n.posted("delivered").split_off(messages);
+    assert_eq!(posted.iter().map(|m| (m.text.as_str(), m.recipient.is_some())).collect::<Vec<_>>(), [("the steps", true), ("the next", false), ("why", false)]);
+    assert!(posted.iter().all(|m| m.root.as_ref() == Some(&seen.task.thread_root)));
+    let ids: Vec<_> = seen.more.iter().map(|h| h.output.id.clone()).collect();
+    assert_eq!(d.told(&t), format!("Output d4 v1 (new document). Handed in with it: d1 v2 (based on d1 v1): output {}; d5 v1 (new document): output {}. The task was to change d2 v1; no new version of it was handed in.", ids[0], ids[1]));
+    // Nothing was to be changed: a new document is no news of what was not done.
+    let plain = d.handed(Kind::Design);
+    assert_eq!(d.numbers().last().unwrap().0, 6);
+    assert_eq!(d.told(&w.n.b.read(|v| work::output(w.n.b, v, &d.t.tl, &plain)).unwrap().0.task), "Output d6 v1 (new document).");
+}
+
+/// A blind worker changes what it was given by its id, and is told no more of it; one that reads a
+/// version is not told what it was made from, nor what was handed in with it.
+#[test]
+fn a_blind_worker_changes_a_document_and_is_told_nothing_of_it() {
+    let w = World::new();
+    let d = Designing { w: &w, t: w.team("one") };
+    let (one, other) = (d.handed(Kind::Design), d.handed(Kind::Design));
+    let blind = d.add(Kind::Design, &[], NewTask { blind: true, revises: inputs(&[&one]), ..new_task(Kind::Design, "blind") });
+    let (_, c) = w.blind_worker(&d.t, &blind, &model("claude", None));
+    w.work().start_task(&c, &blind).unwrap();
+    let deliver = |of: &MessageId| w.work().deliver(&c, &blind, &Delivery { outputs: vec![written("mine", Some(of), None), written("and", None, Some("and"))], ..Delivery::default() });
+    let refusal = |id: &MessageId| deliver(id).unwrap_err().to_string().replace(id.as_str(), "ID");
+    assert_eq!(refusal(&other), refusal(&message_id()), "one that is there and one that is not");
+    deliver(&one).unwrap();
+    let seen = task_of(&w, &c, &blind).unwrap();
+    assert!(seen.output.is_none() && seen.more.is_empty() && seen.given.iter().all(|g| g.output.is_none() && g.newer.is_none()));
+    assert_eq!(d.numbers()[1], (1, 2, Some(1), "Design".into()));
 }

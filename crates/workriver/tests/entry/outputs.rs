@@ -2,6 +2,7 @@
 //! blind worker is told.
 use super::*;
 use super::team::made;
+use workriver::http::answer::TEXTS_TOO_LARGE;
 
 /// Two gates that offer options and one that offers none, waiting, besides the entry's own.
 fn with_gates() -> (Fx, Serve, String, Vec<TaskId>) {
@@ -217,4 +218,123 @@ fn what_a_task_is_given() {
     for other in [&one,&t2] { assert!(blind(&["output","show",other],1).contains(&format!("output {other}"))); }
     let whole = ok(get(s.port,&format!("/api/outputs/{two}"),&fx.blind));
     assert_eq!(whole,json!({"text":"two steps","files":[],"withheld":1}));
+}
+
+/// A design from its first version to the code, by the commands themselves: reviewed, changed,
+/// asked about and given on. Each place says what it is to change or hands in, as a fact.
+#[test]
+fn a_design_is_changed_and_its_next_version_is_what_follows_names() {
+    let (fx,s,user) = served_up();
+    let port = machine_port(&fx,&s);
+    let i = fx.team.intent.as_str();
+    let lead = |args: &[&str], code| run(&mut agent(port,&fx.teamlead,args),code);
+    let add = |more: &[&str]| lead(&[&["task","add",i,"--title","sign in","--text","x"],more].concat(),0);
+    let shown = |t: &str| lead(&["task","show",t],0);
+    let listed = |t: &str| lead(&["output","list",i,"--task",t],0);
+    let ids = |t: &str| listed(t).lines().map(|l| l.rsplit(' ').next().unwrap().to_owned()).collect::<Vec<_>>();
+    let none = "No document to change is named: what it delivers will be a new document.";
+    let receipt = add(&["--kind","design"]);
+    let t1 = made(&receipt,"task ");
+    assert_eq!(receipt,format!("task {t1} todo\n{none}\n"));
+    assert!(shown(&t1).contains(&format!("\n{none}\nInput: the text alone\n")));
+    lead(&["task","start",&t1],0);
+    assert!(shown(&t1).contains(&format!("\nDeliver: workriver task deliver {t1} --file SUMMARY\n")));
+    lead(&["task","deliver",&t1,"--text","keep the token in a file"],0);
+    assert!(!shown(&t1).contains(none),"said until it is delivered");
+    let one = ids(&t1).remove(0);
+
+    let review = made(&add(&["--kind","review","--reviews",&one]),"task ");
+    lead(&["task","start",&review],0);
+    lead(&["task","deliver",&review,"--text","not in a file"],0);
+
+    let receipt = add(&["--kind","design","--revises",&one]);
+    let t2 = made(&receipt,"task ");
+    let will = format!("Will change d1 v1 ({one}).");
+    assert_eq!(receipt,format!("task {t2} todo\n{will}\n"));
+    let line = format!("d1 v1 \"sign in\" from task {t1}: output {one}");
+    assert!(shown(&t2).contains(&format!("\n{will}\nInput: {line}\n")),"{}",shown(&t2));
+    lead(&["task","edit",&t2,"--no-revises"],0);
+    assert!(shown(&t2).contains(none));
+    lead(&["task","edit",&t2,"--revises",&one],0);
+    assert!(lead(&["task","edit",&t2,"--revises",&one,"--no-revises"],2).contains("--no-revises"));
+    lead(&["task","start",&t2],0);
+    assert!(shown(&t2).contains(&format!("\nDeliver: workriver task deliver {t2} --file DOCUMENT --of {one}\n")),"{}",shown(&t2));
+    assert!(lead(&["task","deliver",&t2,"--text","x","--of",&ids(&review)[0]],1).contains("is not one the teamlead named"));
+    lead(&["task","deliver",&t2,"--text","keep the token in the keychain","--of",&one],0);
+    assert!(lead(&["task","deliver",&t2,"--text","again","--of",&one],1).contains("not doing"));
+    assert_eq!(ids(&t2).len(),1,"the delivery made again made no version");
+    let two = ids(&t2).remove(0);
+    assert_eq!(listed(&t2),format!("d1 v2 \"sign in\" from task {t2}, based on d1 v1: output {two}\n"));
+    assert!(lead(&["output","show",&two],0).starts_with(&listed(&t2)));
+    assert!(shown(&t2).contains(&format!("\nOutput: d1 v2, based on d1 v1, workriver output show {two}\n")));
+    assert!(shown(&review).contains(&format!("\nReviews: {line} (v2 exists)\n")));
+
+    let receipt = add(&["--kind","gate","--gate","decide","--input",&two]);
+    let gate = made(&receipt,"task ");
+    assert_eq!(receipt,format!("task {gate} todo\n"));
+    task_until(&s,&user,&gate,"the gate waits",|t| t["state"]=="waiting");
+    let page = ok(post(s.port,&format!("/api/tasks/{gate}/answer"),&user,&json!({"result":"done"})));
+    assert_eq!(page["answer"]["result"],"done","{page}");
+    let answer = ids(&gate).remove(0);
+    let build = made(&add(&["--kind","implement","--after",&gate,"--input",&two,"--input",&answer]),"task ");
+    assert!(shown(&build).contains(&format!("\nInput: {}",listed(&t2))) && !shown(&build).contains("exists"),"{}",shown(&build));
+    let given = &ok(get(s.port,&format!("/api/tasks/{build}"),&user))["task"]["given"][0];
+    assert_eq!((&given["output"]["base"],given.get("newer")),(&json!({"id":one,"version":1,"title":"sign in"}),None));
+}
+
+/// Several documents by one command: numbered in the list's order, each with its own files.
+#[test]
+fn several_documents_by_one_command() {
+    let (fx,s,user) = served_up();
+    let port = machine_port(&fx,&s);
+    let i = fx.team.intent.as_str();
+    let lead = |args: &[&str], code| run(&mut agent(port,&fx.teamlead,args),code);
+    let task = |more: &[&str]| { let t = made(&lead(&[&["task","add",i,"--kind","design","--title","sign in","--text","x"],more].concat(),0),"task "); lead(&["task","start",&t],0); t };
+    let handed = |t: &str| ok(get(s.port,&format!("/api/intents/{i}/outputs?task={t}"),&user))["items"].as_array().unwrap().clone();
+    let hand = |text: &str| { let t = task(&[]); lead(&["task","deliver",&t,"--text",text],0); handed(&t)[0]["id"].as_str().unwrap().to_owned() };
+    let (one,two) = (hand("one"),hand("two"));
+    let t = task(&["--revises",&one,"--revises",&two]);
+    assert!(lead(&["task","show",&t],0).contains(&format!("\nWill change d1 v1 ({one}), d2 v1 ({two}).\n")));
+    assert!(lead(&["task","show",&t],0).contains(&format!("\nDeliver: workriver task deliver {t} --outputs LIST (task deliver --help)\n")));
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str, text: &str| { let p = dir.path().join(name); std::fs::write(&p,text).unwrap(); p.to_str().unwrap().to_owned() };
+    let long = "l\n".repeat(20);
+    let (a,b,shot,list) = (path("a.md","the steps"),path("b.md",&long),path("shot.png","a shot"),dir.path().join("list.json"));
+    let list = list.to_str().unwrap();
+    let deliver = |all: Value, more: &[&str], code| { std::fs::write(list,all.to_string()).unwrap(); lead(&[&["task","deliver",&t,"--outputs",list],more].concat(),code) };
+    for (all,says) in [
+        (json!([]),"names at least one text"),
+        (json!({"file":a}),"--outputs is a JSON list"),
+        (json!([{"file":a,"new":"x"},{"file":a}]),"output 2 of the list: it says of"),
+        (json!([{"file":a,"new":"x","of":one}]),"output 1 of the list: it says of"),
+        (json!([{"file":a,"new":"x","title":"y"}]),"the title of a new document is what new says"),
+        (json!([{"file":a,"new":"x","as":"y"}]),"output 1 of the list: unknown field"),
+        (json!([{"file":"-","new":"x"},{"file":"-","new":"y"}]),"use standard input only once"),
+        (json!([{"file":dir.path().join("none"),"new":"x"}]),"cannot read"),
+    ] {
+        let said = deliver(all,&[],2);
+        assert!(said.contains(says),"{said}");
+    }
+    for (more,says) in [(["--of",&one],"--of"),(["--title","x"],"--title"),(["--attach",&shot],"--attach"),(["--text","x"],"--text")] {
+        assert!(deliver(json!([{"file":a,"new":"x"}]),&more,2).contains(says),"{says}");
+    }
+    let big = path("big.md",&"x".repeat(600 << 10));
+    assert_eq!(deliver(json!([{"file":big,"new":"x"},{"file":big,"new":"y"}]),&[],2),format!("{TEXTS_TOO_LARGE}\n"),"all of one command together");
+    assert!(handed(&t).is_empty());
+    let both = json!([{"file":a,"new":"Steps","attachments":[shot]},{"file":b,"of":two,"title":"sign in again","attachments":[b,shot]}]);
+    deliver(both.clone(),&[],0);
+    let got = handed(&t);
+    // The same delivery again is refused and makes no other version of anything.
+    assert!(deliver(both,&[],1).contains("not doing"));
+    assert_eq!(handed(&t),got);
+    let (second,first) = (got[0]["id"].as_str().unwrap(),got[1]["id"].as_str().unwrap());
+    assert_eq!(got.iter().map(|o| (o["doc"].as_i64().unwrap(),o["version"].as_i64().unwrap(),o["title"].as_str().unwrap())).collect::<Vec<_>>(),[(2,2,"sign in again"),(3,1,"Steps")]);
+    let row = task_row(&s,&user,&t);
+    assert_eq!((&row["output"]["id"],&row["delivery_note"],row["delivery_files"].as_array().unwrap().len()),(&json!(first),&json!("the steps"),1));
+    assert_eq!((row["more"].as_array().unwrap().len(),&row["more"][0]["long"],row["more"][0]["files"].as_array().unwrap().len()),(1,&json!(true),2));
+    let shown = lead(&["task","show",&t],0);
+    assert!(shown.contains(&format!("\nOutput: d3 v1, workriver output show {first}\n")),"{shown}");
+    assert!(shown.contains(&format!("\nOutput: d2 v2, based on d2 v1, workriver output show {second}\n  | l\n")) && shown.contains(&format!("[cut: workriver output show {second}]\nFiles:\n")),"{shown}");
+    assert!(lead(&["output","show",second],0).contains("\"b.md\"\n"));
 }

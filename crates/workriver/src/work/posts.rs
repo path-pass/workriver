@@ -120,12 +120,16 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Posts<B> for ChatPosts<'_, B> {
         let text = "Assigned to you.\nUse the task id above for T. Run `workriver task start T` if todo, \
                     then `workriver task show T --full`, and read each input it names with `workriver output show ID`. Record each check you run with \
                     `workriver task evidence T --command CHECK --result RESULT --passed` (or `--failed`). After the work, \
-                    run `workriver task deliver T --file SUMMARY` (add `--reviewed SHA` for a review of code). See `workriver guide task`.";
+                    deliver as the end of `task show` says. See `workriver guide task`.";
         self.post(unit, by, Recipient::Agent(agent.id.clone()), Post { place: thread, agent: Some(agent), text, kind: RecordKind::Assigned, id: task.to_string() })
     }
 
-    fn delivered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, note: &str) -> Result<MessageId, Error> {
-        self.post(unit, by, Recipient::Teamlead, Post { place: thread, agent: None, text: note, kind: RecordKind::Delivered, id: task.to_string() })
+    fn delivered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, text: &str) -> Result<MessageId, Error> {
+        self.post(unit, by, Recipient::Teamlead, Post { place: thread, agent: None, text, kind: RecordKind::Delivered, id: task.to_string() })
+    }
+
+    fn delivered_too(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, text: &str) -> Result<MessageId, Error> {
+        self.card(unit, by, Post { place: thread, agent: None, text, kind: RecordKind::Delivered, id: task.to_string() })
     }
 
     fn finding(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, _: &TaskId, finding: &Finding) -> Result<MessageId, Error> {

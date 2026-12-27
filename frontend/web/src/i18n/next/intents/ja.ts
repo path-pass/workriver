@@ -108,6 +108,7 @@ const ja: OneForm<typeof en> = {
   },
   output: {
     newer: 'v{{version}} があります',
+    base: 'd{{doc}} v{{version}} をもとに作成',
     answer: 'ゲート #{{no}} へのあなたの回答：{{title}}',
     picked: '選んだ項目',
     option: '選んだ項目（文言は teamlead が書いたもの）',
