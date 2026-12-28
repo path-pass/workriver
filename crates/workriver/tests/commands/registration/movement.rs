@@ -116,7 +116,7 @@ impl Rig {
     fn pass(&self, machine: &str) {
         let here = projects::Here { me: mid(machine) };
         let ag = agents::Agents { here: &here, ..self._open.parts().agents };
-        for (_, result) in ag.recover().unwrap() {
+        for (_, result) in ag.recover().unwrap().0 {
             result.unwrap();
         }
         for (_, result) in ag.start_managers().unwrap() {

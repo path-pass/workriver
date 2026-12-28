@@ -457,8 +457,9 @@ fn answered<B: InputsStore>(b: &B, view: &B::View<'_>, thing: &ThingId) -> Resul
 }
 
 /// X16, in the caller's unit: `agent`'s requests of its starts up to `through` that are still
-/// pending are `gone`. Called in the unit that moves the agent to a new start and in the one
-/// that accounts for a start's close: no request of a start that is over stays pending.
+/// pending are `gone`. Called in the unit that moves the agent to a new start, in the one that
+/// accounts for a start's close, and in the one that records that a manager or a teamlead ended
+/// by itself.
 pub fn gone<B: InputsStore>(b: &B, unit: &mut B::Unit<'_>, agent: &AgentId, through: u32) -> Result<(), Fault> {
     for a in b.pending_of(O, B::view(unit), agent)?.into_iter().filter(|a| a.generation <= through) {
         b.settle(O, unit, &a.id, Settled::Gone)?;

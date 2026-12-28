@@ -7,6 +7,7 @@ use super::{MachineParts, View, machines, needs};
 use crate::access::{self, Action, Caller, Error, Target, Who, Why, authorize};
 use crate::agents::{self, Agent};
 use crate::delivery;
+use crate::files;
 use crate::ids::{AgentId, MessageId, IntentId, ProjectId};
 use crate::inputs::Approval;
 use crate::merges::{self, MergeView};
@@ -29,7 +30,8 @@ pub struct Manager {
     pub messages: Messages,
 }
 
-pub type Post = (Message, String);
+/// A message, its head and how many files it has.
+pub type Post = (Message, String, usize);
 pub struct Messages {
     pub waiting: Vec<Post>,
     pub more_waiting: usize,
@@ -53,7 +55,7 @@ pub struct Lead {
     pub harnesses: Vec<agents::Harness>,
     pub lines: Vec<work::Line>,
     pub tasks: Vec<Task>,
-    pub previews: HashMap<MessageId, Message>,
+    pub previews: HashMap<MessageId, (Message, usize)>,
     pub findings: Vec<work::Finding>,
     pub gates: Vec<Task>,
     pub approvals: Vec<Approval>,
@@ -111,7 +113,8 @@ pub fn read(b: &Sqlite, v: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite
             let gates = tasks.iter().filter(|t| t.state == work::TaskState::Waiting).cloned().collect();
             let ids: Vec<_> = lines.iter().take(ROWS).filter_map(|l| l.handoff.clone())
                 .chain(tasks.iter().take(ROWS).filter_map(|t| t.delivery.clone())).collect();
-            let previews: HashMap<_,_> = chat.beginnings(v,&scope,&ids)?.into_iter().map(|m| (m.id.clone(),m)).collect();
+            let files = files::of_messages(b,v,&ids)?;
+            let previews: HashMap<_,_> = chat.beginnings(v,&scope,&ids)?.into_iter().map(|m| { let n = files.get(&m.id).map_or(0,Vec::len); (m.id.clone(),(m,n)) }).collect();
             if previews.len() != ids.len() { return Err(missing().into()) }
             let merges = merges::of_intent(b,v,c,i)?;
             let mut agents = agents::list_agents(b,v,c,id,Some(i),false)?;
@@ -181,7 +184,8 @@ fn messages(b: &Sqlite, v: &View<'_>, chat: &Chat<Sqlite>, me: &AgentId, blind: 
     let waiting = chat.beginnings(v,scope,&ids)?;
     if waiting.len() != ids.len() { return Err(missing().into()) }
     let head = super::heads(b, v, waiting.iter().chain(&recent), blind)?;
-    let with_head = |m: Message| head.of(&m).map(|h| (m,h));
+    let files = files::of_messages(b, v, &waiting.iter().chain(&recent).map(|m| m.id.clone()).collect::<Vec<_>>())?;
+    let with_head = |m: Message| head.of(&m).map(|h| { let n = files.get(&m.id).map_or(0, Vec::len); (m,h,n) });
     let waiting = waiting.into_iter().map(with_head).collect::<Result<_, _>>()?;
     let recent = recent.into_iter().map(with_head).collect::<Result<_, _>>()?;
     Ok(Messages { waiting, more_waiting, recent })

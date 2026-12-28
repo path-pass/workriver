@@ -15,6 +15,7 @@ import { local, type Local } from '../../attachments/bytes'
 import { Files } from '../../attachments/Files'
 import type { GateResult } from '../../api/wire'
 import { clean, tooMuch } from '../../chat/compose'
+import { RefsContext } from '../../chat/refs'
 import { SaidLine } from '../../chat/StateLine'
 import { TooMuch } from '../../chat/TooMuch'
 import { useIntentText } from '../text'
@@ -24,6 +25,7 @@ import { DraftText, useGateDraft, type GateDraft } from './drafts'
 import { OutputLink } from './Output'
 import { Prose } from './Prose'
 import { Left, Room, Why } from './late'
+import { agentName } from './shapes'
 import type { Answer, Late, Task, Unit } from './types'
 
 /** A form's handlers that take pasted and dropped files. */
@@ -149,6 +151,9 @@ export function GateForm({ intent, gate, answers, late }: { intent: string; gate
 /** One answer: its result, when, its note, its files, and what became of it. */
 function Given({ unit, gate, a }: { unit: Unit; gate: Task; a: Answer }) {
   const { t, when } = useIntentText()
+  const { agents, names } = useContext(RefsContext)!
+  // The agent that waits for it, of a gate put before its task; else the teamlead.
+  const to = a.said && (agents?.get(a.said.agent)?.role === 'teamlead' ? t('gate.toLead') : t('gate.toAgent', { name: agentName(a.said.agent, { agents, names }) }))
   // Before a gate waits its options can still change: such a pick is said by its id, never by the words that id has now.
   // Other is no option's: its word is the page's own, also of a gate that has no list any more.
   const choice = a.picked === OTHER ? gate.input.choice ?? { surface: {} } : a.refused === 'not_waiting' ? undefined : gate.input.choice
@@ -165,7 +170,7 @@ function Given({ unit, gate, a }: { unit: Unit; gate: Task; a: Answer }) {
       {a.id === undefined ? <DeliveryLine id={gate.id} message />
         : !a.refused && (
           <div className="flex flex-wrap items-center gap-x-2 text-xs text-ink-2">
-            {a.said && <><span>{t('gate.toLead')}</span><SaidLine m={{ id: a.id, project: unit.project, place: { channel: { kind: 'intent', id: unit.id }, root: null } }} s={a.said} quiet={false} /></>}
+            {a.said && <><span>{to}</span><SaidLine m={{ id: a.id, project: unit.project, place: { channel: { kind: 'intent', id: unit.id }, root: null } }} s={a.said} quiet={false} /></>}
             <CopyButton text={a.told ?? gateMessage(a)} label={t('deliver.copy')} />
           </div>
         )}

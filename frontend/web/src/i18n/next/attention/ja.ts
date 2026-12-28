@@ -6,7 +6,7 @@ const ja: OneForm<typeof en> = {
   fresh_other: '新着 {{count}} 件',
   groups: {
     blocking: 'ブロック中',
-    seats: 'teamlead',
+    seats: 'manager と teamlead',
     machines: 'マシン',
     decisions: '判断待ち',
     messages: 'メッセージ',
@@ -14,6 +14,8 @@ const ja: OneForm<typeof en> = {
   stopped: '{{task}}：{{agent}} が {{ago}}前に納品せずに止まりました',
   stoppedGone: '{{task}}：{{agent}} はもういません',
   leadGone: '{{intent}}：teamlead が動いていません',
+  leadKeepsStopping: '{{intent}}：teamlead が {{tries}} 回続けて停止し、自動では起動しません',
+  managerKeepsStopping: '{{project}}：manager が {{tries}} 回続けて停止し、自動では起動しません',
   suggested_other: 'エージェントの提案あり {{count, number}} 件',
   // A message marked read here, kept in its place until the list is opened again.
   settled: 'もう待っていません',
@@ -31,6 +33,7 @@ const ja: OneForm<typeof en> = {
     approval: '{{agent}} があなたに尋ねています',
     stopped: '{{agent}} が納品せずに止まりました',
     lead: 'teamlead が動いていません',
+    manager: 'manager が動いていません',
     findings: '指摘があなたの判断を待っています',
     message: 'あなた宛てのメッセージ',
     cutOff: 'マシンが切断されています',

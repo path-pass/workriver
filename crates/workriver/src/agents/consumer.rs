@@ -109,7 +109,7 @@ pub struct Handled {
     /// The pass could not read its rows, or a reaction of its own failed: one more "rows
     /// changed" after a pause, coalesced with any already waiting.
     pub pass_again: bool,
-    /// When the next idle reminder is due (X14), if one is.
+    /// When the next idle reminder (X14) or start again of a role (X10) is due, if one is.
     pub remind_at: Option<SystemTime>,
     /// What failed in this handling (logged, and left for the next event).
     pub failures: Vec<String>,
@@ -778,7 +778,13 @@ impl Consumer {
                     report(name, ag.close_for_stopped(&ids), out);
                 }
                 CloseFinishedTeamlead => report(name, ag.close_finished_teamleads(&ids), out),
-                RecoverAgent => report(name, ag.recover(), out),
+                RecoverAgent => {
+                    let r = ag.recover().map(|(each, next)| {
+                        out.remind_at = out.remind_at.into_iter().chain(next).min();
+                        each
+                    });
+                    report(name, r, out);
+                }
                 StartStopManagers => {
                     report(name, ag.start_managers(), out);
                     report(name, ag.stop_managers(), out);
@@ -1175,10 +1181,12 @@ fn at<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + C
 }
 
 /// The one record of a generation's death (runtime.md 12.2, 12.4) on its row: `stopped`.
+/// Whatever ended it, one that was up for long ends the count of those that ended soon.
 fn stopped(a: &mut Agent) {
     if a.state != AgentState::Stopped {
         a.state = AgentState::Stopped;
         a.state_since = crate::ids::now();
+        if a.was_steady() { a.short_runs = 0 }
     }
 }
 
@@ -1239,9 +1247,10 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                     self.settle_launch(unit, a, Err(why))?;
                 } else if running(&a) || a.state == S::Starting {
                     stopped(&mut a);
-                    self.b.update_agent(O, unit, &a)?;
-                    if !owed {
-                        self.tell_stopped(unit, &a, "its harness exited")?;
+                    if owed {
+                        self.b.update_agent(O, unit, &a)?;
+                    } else {
+                        self.ended(unit, a, "its harness exited", reason.as_deref())?;
                     }
                 }
             }
@@ -1366,7 +1375,13 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                 a.start_error = Some(why.clone());
                 access::end(self.b, unit, &a.id, End::LaunchFailed(a.generation))?;
                 self.b.update_agent(O, unit, &a)?;
-                self.tell(unit, &a, &format!("Agent {} could not start.", a.id))?;
+                if a.short_runs < MOST_SHORT_RUNS {
+                    self.tell(unit, &a, &format!("Agent {} could not start.{}", a.id, self.not_given(B::view(unit), &a)?))?;
+                } else {
+                    let text = format!("Agent {} stopped soon after its start {MOST_SHORT_RUNS} times in a row and is not started again.", a.id);
+                    // The user has a row of the manager in "needs you", and no message beside it.
+                    if a.role() == Role::Manager { self.note(unit, &a, &text)? } else { self.tell(unit, &a, &text)? }
+                }
             }
         }
         match &a.scope {
@@ -1519,9 +1534,27 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                 return Ok(());
             }
         }
-        self.b.update_agent(O, unit, &a)?;
-        if closed.owed() { return Ok(()) }
-        self.tell_stopped(unit, &a, "its process is gone")
+        if restarted { a.up_since = None }
+        if closed.owed() { return Ok(self.b.update_agent(O, unit, &a)?) }
+        self.ended(unit, a, "its process is gone", None)
+    }
+
+    /// `a`, just `stopped` with no close owed, in the caller's unit. One that ended by itself
+    /// and that X10 starts again is told of to nobody: its end is counted when it came soon
+    /// after its start, and at the last of [`MOST_SHORT_RUNS`] in a row its start has failed,
+    /// with the last `reason`, and the user starts it. Its requests are gone at once (X16):
+    /// nobody could take an answer. Any other is told of.
+    fn ended(&self, unit: &mut B::Unit<'_>, mut a: Agent, said: &'static str, reason: Option<&str>) -> Result<(), Error> {
+        if a.up_since.is_none() || self.recovers(B::view(unit), &a)?.is_none() {
+            self.b.update_agent(O, unit, &a)?;
+            return self.tell_stopped(unit, &a, said);
+        }
+        inputs::gone(self.b, unit, &a.id, a.generation)?;
+        if !a.was_steady() { a.short_runs += 1 }
+        if a.short_runs < MOST_SHORT_RUNS {
+            return Ok(self.b.update_agent(O, unit, &a)?);
+        }
+        self.settle_launch(unit, a, Err(reason.unwrap_or(said).to_string()))
     }
 
     /// Only stop notices are skipped while their recipient's close is accounted for
@@ -1534,10 +1567,22 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             Recipient::Manager => role_row(self.b, view, &a.project, None)?.accounted(),
             _ => false,
         };
+        let left = self.not_given(view, a)?;
         if closed {
-            return Ok(());
+            // The next start's brief shows every worker's state, and nothing of an answer.
+            return if left.is_empty() { Ok(()) } else { self.post(unit, &place, to, left.trim_start(), a) };
         }
-        self.post(unit, &place, to, &format!("Agent {} stopped: {why}.", a.id), a)
+        self.post(unit, &place, to, &format!("Agent {} stopped: {why}.{left}", a.id), a)
+    }
+
+    /// The user's answers that wait in the queue of a worker that ended, in words for its teamlead.
+    fn not_given(&self, view: &B::View<'_>, a: &Agent) -> Result<String, Error> {
+        if a.role() != Role::Worker {
+            return Ok(String::new());
+        }
+        let sent = delivery::waiting(self.b, view, &a.id)?.into_iter().filter(|t| t.row.kind == delivery::Kind::Message);
+        let sent = sent.map(|t| MessageId::parse(t.row.thing.as_str()).map_err(|_| broken(format!("the message delivery {} names no message", t.row.thing)))).collect::<Result<Vec<_>, _>>()?;
+        Ok(work::not_given(self.b, view, &sent)?)
     }
 
     /// Observed "not known" (12.2): a running row of that generation becomes `lost`.
@@ -1575,6 +1620,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         access::end(self.b, unit, &a.id, End::Closed)?;
         let left = outcome.into_iter().flat_map(|o| o.alive.iter().chain(&o.unverifiable)).map(|p| p.pid.to_string()).collect::<Vec<_>>();
         let text = if left.is_empty() { format!("Agent {} was closed.", a.id) } else { format!("Agent {} was closed; still there: {}.", a.id, left.join(", ")) };
+        let text = text + &self.not_given(B::view(unit), &a)?;
         self.tell(unit, &a, &text)?;
         self.team_closed(unit, &a)
     }
@@ -1661,7 +1707,7 @@ fn s2(a: &mut Agent, state: Live, turn: u32, model: Option<&str>) -> bool {
     // A harness can first report its model during a turn, with no state change.
     if let Some(model) = model && a.runs_model.as_deref() != Some(model) {
         a.runs_model = Some(model.to_owned());
-    } else if (a.state, a.turn, a.ended_turn) == (to, turn, ended) {
+    } else if a.up_since.is_some() && (a.state, a.turn, a.ended_turn) == (to, turn, ended) {
         return false;
     }
     if a.state != to {
@@ -1670,5 +1716,6 @@ fn s2(a: &mut Agent, state: Live, turn: u32, model: Option<&str>) -> bool {
     a.state = to;
     a.turn = turn;
     a.ended_turn = ended;
+    a.up_since.get_or_insert_with(crate::ids::now);
     true
 }

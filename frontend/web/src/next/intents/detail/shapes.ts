@@ -31,7 +31,7 @@ export function lateOf(state: TaskDetail['state'], { intent, team }: Pick<Around
 }
 
 /** An agent's name, also of one that is closed and in no list; else its id's first characters. */
-const agentName = (id: string, { agents, names }: Around): string => {
+export const agentName = (id: string, { agents, names }: Pick<Around, 'agents' | 'names'>): string => {
   const n = names?.[id]
   return agents?.get(id)?.name ?? (n?.kind === 'agent' ? n.name : id.slice(0, 8))
 }
