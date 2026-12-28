@@ -174,7 +174,7 @@ impl<'e> Run<'e> {
                 if a["state"] == "idle" && a["generation"].as_u64().unwrap_or(0) >= 1 && !a["runs_version"].is_null() {
                     return a.clone();
                 }
-                if let Some(err) = a["start_error"].as_str() {
+                if let Some(err) = crate::path_verdict::reason(&a["start_error"]) {
                     crate::broken(format!("the manager did not start: {err}"));
                 }
             }

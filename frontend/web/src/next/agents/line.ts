@@ -171,9 +171,15 @@ export function listed(agents: Agent[]): Agent[] {
   return [...agents].sort((x, y) => rank(x) - rank(y) || x.name.localeCompare(y.name) || x.id.localeCompare(y.id))
 }
 
-/** An order's words (section 9): its reason's where it ended with one, else its word, by its kind where it took effect (a stop "stop sent", a close "closed"). A stop with no result yet is "stopping…", unless it is `unheard`: its agent cannot be reached now. */
-export function orderWords(o: Order, unheard = false): { reason: string | null; word: string } {
-  const stopping = o.kind === 'stop' && !unheard && (o.word === 'not_delivered' || o.word === 'in_progress')
+/** Whether the start an order was for still runs, as far as is known, and can be reached: only then is a stop with no result under way. Its record may stay without one for good (delivery.md 8). */
+function runs(a: Agent, o: Order): boolean {
+  const rows: Agent['situation']['row'][] = ['working', 'blocked', 'idle', 'closing']
+  return a.generation === o.generation && a.cut_off_ms === undefined && rows.includes(a.situation.row)
+}
+
+/** An order's words (section 9): its reason's where it ended with one, else its word, by its kind where it took effect (a stop "stop sent", a close "closed"). A stop with no result yet is "stopping…" while its agent `runs`. */
+export function orderWords(a: Agent, o: Order): { reason: string | null; word: string } {
+  const stopping = o.kind === 'stop' && runs(a, o) && (o.word === 'not_delivered' || o.word === 'in_progress')
   const word = stopping ? 'order.stopping' : o.word === 'took_effect' ? `order.${o.kind === 'stop' ? 'stopped' : 'closed'}.took_effect` : `order.word.${o.word}`
   const ended = o.word === 'not_delivered_ended' || o.word === 'did_not_take_effect'
   return { reason: ended && o.reason ? `order.reason.${o.reason}` : null, word }

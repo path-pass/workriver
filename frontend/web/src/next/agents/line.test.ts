@@ -12,6 +12,7 @@ const agent = (situation: Situation, more: Partial<Agent> = {}): Agent => ({
   start_again: false, state: 'idle', state_since_ms: 1000, unusable_reason: null, unusable_since_ms: null, started_by: { kind: 'user' }, start_error: null,
   runs_model: null, runs_version: null, closed_generation: null, blind: null, situation, ...more,
 })
+const working = agent({ row: 'working' })
 const nameOf = (id: string) => (id === 'lead' ? 'teamlead-1' : id)
 const order = (kind: Order['kind'], word: Order['word'], more: Partial<Order> = {}): Order => ({ id: `${kind}-1`, kind, generation: 2, turn: 7, state: 'waiting', reason: null, word, ...more })
 
@@ -146,25 +147,40 @@ describe('beside and under the line', () => {
     expect(waitingCount(agent({ row: 'idle' })), 'not the reader’s part: nothing').toBe(0)
   })
   it("an order's words: by its kind where it took effect, its reason where it ended with one", () => {
-    expect(orderWords(order('stop', 'took_effect'))).toEqual({ reason: null, word: 'order.stopped.took_effect' })
-    expect(orderWords(order('close', 'took_effect'))).toEqual({ reason: null, word: 'order.closed.took_effect' })
-    expect(orderWords(order('stop', 'not_delivered_ended', { reason: 'turn_ended' }))).toEqual({ reason: 'order.reason.turn_ended', word: 'order.word.not_delivered_ended' })
-    expect(orderWords(order('close', 'in_progress'))).toEqual({ reason: null, word: 'order.word.in_progress' })
+    expect(orderWords(working, order('stop', 'took_effect'))).toEqual({ reason: null, word: 'order.stopped.took_effect' })
+    expect(orderWords(working, order('close', 'took_effect'))).toEqual({ reason: null, word: 'order.closed.took_effect' })
+    expect(orderWords(working, order('stop', 'not_delivered_ended', { reason: 'turn_ended' }))).toEqual({ reason: 'order.reason.turn_ended', word: 'order.word.not_delivered_ended' })
+    expect(orderWords(working, order('close', 'in_progress'))).toEqual({ reason: null, word: 'order.word.in_progress' })
   })
   it.each([
-    // Asked for, its result not known: it is on its way, which is no failure.
-    ['stop', 'not_delivered', false, 'order.stopping'],
-    ['stop', 'in_progress', false, 'order.stopping'],
-    // It cannot get there now: that is said, beside why.
-    ['stop', 'not_delivered', true, 'order.word.not_delivered'],
-    ['stop', 'took_effect', false, 'order.stopped.took_effect'],
-    ['stop', 'not_delivered_ended', false, 'order.word.not_delivered_ended'],
-    ['stop', 'did_not_take_effect', false, 'order.word.did_not_take_effect'],
-    ['stop', 'cannot_be_confirmed', false, 'order.word.cannot_be_confirmed'],
-    ['close', 'not_delivered', false, 'order.word.not_delivered'],
-    ['close', 'in_progress', false, 'order.word.in_progress'],
-  ] as const)('a %s that is %s, its agent out of reach: %s, reads %s', (kind, word, unheard, key) => {
-    expect(orderWords(order(kind, word), unheard)).toEqual({ reason: null, word: key })
+    ['stop', 'took_effect', 'order.stopped.took_effect'],
+    ['stop', 'not_delivered_ended', 'order.word.not_delivered_ended'],
+    ['stop', 'did_not_take_effect', 'order.word.did_not_take_effect'],
+    ['stop', 'cannot_be_confirmed', 'order.word.cannot_be_confirmed'],
+    ['close', 'not_delivered', 'order.word.not_delivered'],
+    ['close', 'in_progress', 'order.word.in_progress'],
+  ] as const)('a %s that is %s, its agent at work, reads %s', (kind, word, key) => {
+    expect(orderWords(working, order(kind, word))).toEqual({ reason: null, word: key })
+  })
+  // A stop with no result yet, by what its agent is now: delivery.md 8 lets its record stay so for good.
+  it.each<[string, Agent, boolean]>([
+    ['at work', working, true],
+    ['blocked', agent({ row: 'blocked' }), true],
+    ['idle: its turn has just ended', agent({ row: 'idle' }), true],
+    ['closing', agent({ row: 'closing' }), true],
+    ['stopped before the stop reached it', agent({ row: 'stopped' }, { state: 'stopped' }), false],
+    ['closed', agent({ row: 'closed', by: { kind: 'user' } }, { state: 'closed' }), false],
+    ['closed, its processes still running', agent({ row: 'closed_running', running: 1 }, { state: 'closed' }), false],
+    ['on a machine that was removed', agent({ row: 'machine_removed' }, { state: 'closed' }), false],
+    ['lost after the stop had begun', agent({ row: 'lost' }, { state: 'lost' }), false],
+    ['gone, its harness still running', agent({ row: 'harness_runs' }, { state: 'lost' }), false],
+    ['not answering', agent({ row: 'unanswered' }), false],
+    ['with a close not answered', agent({ row: 'close_unanswered' }), false],
+    ['at work on a machine cut off', agent({ row: 'working' }, { cut_off_ms: 1 }), false],
+    ['started again since', agent({ row: 'working' }, { generation: 3 }), false],
+  ])('a stop with no result, its agent %s: stopping…, or what its record says', (_, a, stopping) => {
+    for (const word of ['not_delivered', 'in_progress'] as const)
+      expect(orderWords(a, order('stop', word)), word).toEqual({ reason: null, word: stopping ? 'order.stopping' : `order.word.${word}` })
   })
   it('the role, a blind worker apart; the teamlead first, then the workers by name', () => {
     expect(roleKey(agent({ row: 'idle' }))).toBe('role.worker')
