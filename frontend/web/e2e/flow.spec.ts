@@ -1138,7 +1138,7 @@ test('a line is solid from the main prerequisite and dashed from any other, what
   await expect(page.locator('.react-flow').getByRole('button', { name: 'Legend' })).toHaveCount(0)
   await expect(lines).toHaveCount(0)
   await legend.click()
-  await expect(lines).toHaveText(['Main prerequisite', 'Another prerequisite', 'Flowing now', 'Flowed'])
+  await expect(lines).toHaveText(['Main prerequisite', 'Another prerequisite', 'Flowing now', 'Waiting for you', 'Flowed'])
   await expect.poll(async () => {
     const [box, graph] = [await page.getByRole('dialog', { name: 'Legend' }).boundingBox(), await page.locator('.react-flow').boundingBox()]
     return box!.y + box!.height <= graph!.y
@@ -1147,10 +1147,26 @@ test('a line is solid from the main prerequisite and dashed from any other, what
   await expect(lines).toHaveCount(0)
   await expect(page.locator(`[data-task-panel="${three}"]`)).toBeVisible()
   await legend.click()
-  await expect(lines).toHaveCount(4)
+  await expect(lines).toHaveCount(5)
   await page.locator(`[data-task-panel="${three}"]`).click({ position: { x: 5, y: 5 } })
   await expect(lines).toHaveCount(0)
   await page.reload()
   await expect(legend).toBeVisible()
   await expect(lines).toHaveCount(0)
+  // A gate put before the task under way: dashed and as thick as what flows, in the violet of "needs you", as the legend has it.
+  await call(`/api/intents/${intent}/tasks`, { title: 'Sign in', text: 'as said', kind: 'gate', subkind: 'test', blocks: three })
+  await expect.poll(async () => (await find('Sign in'))?.state).toBe('waiting')
+  const gate = (await find('Sign in'))!.id
+  await drawn(gate, three, dashes, '3px', /, not its main prerequisite$/)
+  await drawn(two, three, 'none', '3px', /, its main prerequisite$/)
+  await expect(page.locator(`.fnode[data-task="${three}"]`)).toContainText('waiting for you')
+  const violet = await page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement('i'))
+    probe.style.color = 'var(--you)'
+    const is = getComputedStyle(probe).color
+    probe.remove()
+    return is
+  })
+  await expect(edge(gate, three).locator('path.react-flow__edge-path')).toHaveCSS('stroke', violet)
+  await expect(edge(two, three).locator('path.react-flow__edge-path')).not.toHaveCSS('stroke', violet)
 })

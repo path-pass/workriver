@@ -36,7 +36,7 @@ pub(crate) mod store;
 
 pub use posts::{ChatPosts, RecordKind};
 pub use options::{GateOption, OTHER};
-pub use outputs::{Given, Handed, answered_with, awaited, output, outputs};
+pub use outputs::{Given, Handed, answered_with, awaited, not_given, output, outputs};
 pub use store::{Copied, Counted, Decider, Dropped, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Output, Base, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Use, Verdict, WaitingGate};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -1199,6 +1199,9 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if let Some(text) = &edit.text {
                 task.text = text.clone();
             }
+            if task.blocks.is_some() && (edit.options.as_ref().is_some_and(|o| !o.is_empty()) || edit.inputs.as_ref().is_some_and(|i| !i.is_empty())) {
+                return Err(Error::Invalid(format!("{row}: a gate put before a task has no options and no input: a question with either is a gate of its own").into()));
+            }
             if let Some(options) = &edit.options {
                 task.options = options.clone();
             }
@@ -1284,7 +1287,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let user = by.by() == By::Human;
             // The same again, after an answer that did not arrive.
             if user && task.dropped.as_ref().is_some_and(|d| d.by == By::Human && d.why == why) {
-                return Ok(self.b.gates_left(O, B::view(unit), id)?);
+                return Ok(gates_left(self.b, B::view(unit), id)?);
             }
             delegated(row, &intent)?;
             self.working(B::view(unit), row, &intent)?;
@@ -1300,10 +1303,12 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 self.tell_of_release(unit, &by, &intent, &task, &held, &at, why)?;
                 return Ok(Vec::new());
             }
-            let left = self.b.gates_left(O, B::view(unit), id)?;
+            let left = gates_left(self.b, B::view(unit), id)?;
             let said = format!("{} dropped this task at {at}. It is no longer needed", if user { "The user" } else { "The teamlead" });
             let stop = "stop working on it and do not deliver it; keep what you committed.";
-            let plan = format!("Plan again what comes after it, a gate above all: it does not come to wait after a dropped task.{}", still_asked(&left));
+            // A blind worker reads all of its thread: that a gate waits is told where it does not read.
+            let still = if task.blind { String::new() } else { still_asked(&left) };
+            let plan = format!("Plan again what comes after it, a gate above all: it does not come to wait after a dropped task.{still}");
             self.tell_of_task(unit, &by, &intent, &task, RecordKind::TaskDropped, |to| match to {
                 Hears::Agent => Some(format!("{said}: {stop}\n\n{why}")),
                 Hears::Both => Some(format!("{said}: {stop} {plan}\n\n{why}")),
@@ -1311,6 +1316,10 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 Hears::Lead(Its::Closed) => Some(format!("{said}; its agent is closed and is not told. {plan}\n\n{why}")),
                 Hears::Lead(Its::None) => Some(format!("{said}. {plan}\n\n{why}")),
             })?;
+            if task.blind && user && !left.is_empty() {
+                let text = format!("The user dropped the blind task {id}.{}", still_asked(&left));
+                self.posts.task_told(unit, &system()?, &channel(&intent), id, RecordKind::TaskDropped, None, &text)?;
+            }
             Ok(left)
         })
     }
@@ -1328,7 +1337,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         let said = format!("{who} dropped gate {} at {at}: task {} does not wait for it any more.", gate.id, held.id);
         let place = thread(intent, gate);
         if let Some(a) = self.waiting(B::view(unit), intent, held)?.filter(|a| Some(&a.agent.id) != by.agent.as_ref()) {
-            self.posts.task_told(unit, poster, &place, &gate.id, RecordKind::TaskDropped, Some(&a.agent), &format!("{said} Go on with it.\n\n{why}"))?;
+            self.posts.task_told(unit, poster, &place, &gate.id, RecordKind::TaskDropped, Some(&a.agent), &format!("{said} {}\n\n{why}", go_on(&held.id)))?;
         }
         if by.who != Who::Teamlead {
             self.posts.task_told(unit, poster, &place, &gate.id, RecordKind::TaskDropped, None, &format!("{said}\n\n{why}"))?;
@@ -1499,7 +1508,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             // What the user picked to be done, and this work answers, is done.
             let done: Vec<FindingId> = task.causes.iter().filter_map(|f| self.b.finding(O, B::view(unit), f).transpose()).collect::<Result<Vec<_>, _>>()?.into_iter().filter(|f| f.state == FindingState::Scheduled).map(|f| f.id).collect();
             self.b.move_findings(O, unit, &done, FindingState::Done)?;
-            task.counted = Some(counted(&self.b.evidence_of(O, B::view(unit), std::slice::from_ref(id), None)?, &d.findings));
+            let gates = gates_left(self.b, B::view(unit), id)?.iter().map(ToString::to_string).collect();
+            task.counted = Some(Counted { gates, ..counted(&self.b.evidence_of(O, B::view(unit), std::slice::from_ref(id), None)?, &d.findings) });
             task.reviewed_sha = d.reviewed_sha.clone();
             task.asked = a.asked;
             task.ran_model = a.runs_model;
@@ -2349,8 +2359,7 @@ fn counted(checks: &[Evidence], findings: &[NewFinding]) -> Counted {
 pub fn delivered_with<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId, message: &MessageId) -> Result<Option<String>, Fault> {
     let Some(task) = b.task(O, view, id)? else { return Ok(None) };
     let mut said: Vec<String> = vec![outputs::handed_in(b, view, id, message)?];
-    let left = still_asked(&b.gates_left(O, view, id)?);
-    let Some(n) = task.counted else { return Ok(said.pop().map(|s| s + &left)) };
+    let Some(n) = task.counted else { return Ok(said.pop()) };
     if n.passed + n.failed + n.not_said > 0 {
         let more = if n.not_said > 0 { format!(", {} not said", n.not_said) } else { String::new() };
         said.push(format!("Evidence: {} passed, {} failed{more}.", n.passed, n.failed));
@@ -2362,7 +2371,7 @@ pub fn delivered_with<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId, mess
     if !per.is_empty() {
         said.push(format!("Findings: {}.", per.join(", ")));
     }
-    Ok(Some(said.join(" ") + &left))
+    Ok(Some(said.join(" ") + &still_asked(&n.gates)))
 }
 
 /// The one writer whose evidence a reader is limited to, if any (R8: a blind worker reads
@@ -2830,8 +2839,21 @@ pub(crate) fn not_on_a_gate<B: WorkStore>(b: &B, view: &B::View<'_>, held: Vec<T
 
 /// What the teamlead is told of the gates put before a task that ended first: they stay until
 /// someone drops them.
-fn still_asked(gates: &[TaskId]) -> String {
+fn still_asked(gates: &[impl std::fmt::Display]) -> String {
     gates.iter().map(|g| format!(" Gate {g}, put before it, still asks the user, and an answer comes to you; if it is not needed any more: `workriver task drop {g} --reason WHY`.")).collect()
+}
+
+/// The gates put before `task` that are not over, in the order they were made.
+fn gates_left<B: WorkStore>(b: &B, view: &B::View<'_>, task: &TaskId) -> Result<Vec<TaskId>, Fault> {
+    let mut gates = gates_before(b, view, std::slice::from_ref(task))?;
+    gates.sort_by_key(|g| g.no);
+    Ok(gates.into_iter().map(|g| g.id).collect())
+}
+
+/// What an agent is told of a gate that is over, put before its task `held`. The message may wait
+/// in its queue while the task goes to another or ends, so it looks first.
+fn go_on(held: &TaskId) -> String {
+    format!("Look first with `workriver task show {held}`: if it is not yours any more or is over, stop and tell your teamlead; else go on with it.")
 }
 
 /// When the last gate before a task `agent` holds ended: until then it waited on the user.

@@ -504,7 +504,8 @@ close accounted for), `tell_stopped` in `agents/consumer.rs` skips the notice wh
 would be written.
 Nothing is kept to send later. At its next start the role's brief lists each of its agents
 with its present state, so it learns what is so and not what happened one notice at a
-time. A message of the user or of an agent to a closed role still waits for it (decision
+time. What the brief does not show is kept: the user's answer to a gate that the stopped agent was
+not given ([task-panel.md](task-panel.md) 2.15) is told, without the stop. A message of the user or of an agent to a closed role still waits for it (decision
 171). The test: a teamlead closed while thirty workers stop gets none of those notices,
 and its brief shows all thirty stopped.
 

@@ -90,7 +90,7 @@ export interface Answer {
   files: Attachment[];
   /** Why it did not take effect. */
   refused?: ReceiptCode;
-  /** What became of the message that tells the teamlead. */
+  /** What became of the message that gives it to the teamlead, or to the agent that waits for it. */
   said?: Said;
   /** That message, whole. */
   told?: string;

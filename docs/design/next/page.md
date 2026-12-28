@@ -534,7 +534,7 @@ everywhere (section 3.4).
   for an agent among the intent's live agents (the agents read, R12); a task whose agent is
   closed shows none. "只看 feat/pdf-fonts 的节点" on the counts line comes with the counts
   (P2b); until then the picked entry is marked in the key, and the folded key says it.
-- **The lines.** Solid is the main prerequisite, the first of the row's `after`; dashed is any other. That is all a dash
+- **The lines.** Solid is the main prerequisite, the first of the row's `after`, but never a gate put before the task (the gate's `blocks`); dashed is any other. That is all a dash
   says. The state of the work a line leads into is its colour and weight, as in the present page: under way, amber
   and twice as thick; finished, the water's colour; else neutral. **From a gate that waits for the user to a task under
   way** it is violet, for that work waits for the user; the task's node says so in the same colour ("waiting for you") and

@@ -99,6 +99,7 @@ const zh: OneForm<typeof en> = {
     needNote: '有问题时要在备注里说清哪里不对。',
     submit: '提交',
     toLead: '给 teamlead 的消息：',
+    toAgent: '给 {{name}} 的消息：',
     refused: {
       already_answered: '未被接受：已由另一个回答作答',
       not_waiting: '未被接受：已不在等待',

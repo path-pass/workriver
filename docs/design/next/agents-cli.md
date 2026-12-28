@@ -428,7 +428,7 @@ the head and the body.
   check whose outcome was not said is counted as `1 not said`; an implementation, a
   review or tests delivered with no check is `No checks run.`, with its findings after it; a design
   and research hand in a note, not checks: with nothing to say of either there is the number alone, as with a gate's answer. A gate put before the task that is not over is named after them. The answer
-  to such a gate, sent to the agent that waits, says to go on, or to tell the teamlead why not. The counts
+  to such a gate, sent to the agent that waits, says to look first whether the task is still its own, then to go on, or to tell the teamlead why not. The counts and those gates
   are written with the delivery (`task.counted`), so a message given again says the same. A note that
   writes such a line is under the blank line, as all of an agent's text. Only the prompt has
   it: the head in a brief and in `chat read` does not. With an addition to a finding the line is
@@ -603,9 +603,9 @@ machine to fetch it.
 |---|---|---|---|
 | `manager`, `teamlead`, `worker` | That role | Its start guide, the same file (5.3) | 240 |
 | `chat` | All | Places and threads; `--to` and who each word reaches; a here-document; `--attach`; file names, types and sizes in `chat show` | 250 |
-| `task` | Worker, teamlead | Show, start, evidence, a note, deliver; a review's findings by `--findings` and the commit reviewed; adding to a finding; a blind review | 300 |
+| `task` | Worker, teamlead | Show, start, evidence, a note, deliver; a review's findings by `--findings` and the commit reviewed; adding to a finding; a blind review | 360 |
 | `manager-work` | Manager | A to-do to an intent, and an intent added only for work on no to-do; the brief of an intent; delegate (the teamlead is prompted by the notice; a post `--to teamlead` adds what the brief does not say); answering a merge request (wait, or merge now); supersede and split; done, after the notice that the team is closed | 400 |
-| `plan` | Teamlead | Lines and the four branch prefixes; where the base and the worktrees are; tasks, their kinds and what each is for, `--after`, gates; starting, assigning, stopping, closing and resuming workers; an idle worker costs memory | 400 |
+| `plan` | Teamlead | Lines and the four branch prefixes; where the base and the worktrees are; tasks, their kinds and what each is for, `--after`, gates; starting, assigning, stopping, closing and resuming workers; an idle worker costs memory | 480 |
 | `review` | Teamlead | A review task; a blind review and its worker; deciding findings, adding to one; a fix task with `--cause`; reading the delivered review with `task show --full` and making a gate for a user check | 300 |
 | `merge` | Teamlead | Close a line with its handoff; request; on "merge now": fetch, merge that commit, push, `merge done`; a failed push; `team finish`, its six conditions, the pending card | 350 |
 

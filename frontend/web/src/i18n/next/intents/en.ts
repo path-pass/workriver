@@ -101,6 +101,7 @@ const en = {
     needNote: 'A problem needs a note saying what is wrong.',
     submit: 'Submit',
     toLead: 'To the teamlead:',
+    toAgent: 'To {{name}}:',
     refused: {
       already_answered: 'not accepted: answered by another answer',
       not_waiting: 'not accepted: it no longer waits',
