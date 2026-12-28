@@ -43,7 +43,7 @@ export function useSaid({ agent: a, machines, intentNo, tasks, nameOf, acted }: 
   const stuck = useStuck(h?.since ?? null)
   const say = (w: Words) => visible(t(w.key as never, timed(w.values, lang)))
   const ordered = (o: Order) => {
-    const w = orderWords(o)
+    const w = orderWords(o, unreached(a, o))
     return t((w.reason && hasText('agents', w.reason) ? w.reason : w.word) as never)
   }
   const order = (o: Order) => `${t(`order.${o.kind}` as never, { turn: o.turn ?? '' })} ${ordered(o)}`

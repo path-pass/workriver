@@ -900,8 +900,9 @@ the message's own place are how it shows.
   settles the close: "closed".
 - **Stop turn** asks nothing. It names the turn the line showed (start number and turn). It
   is a delivery (order number 200): it goes before any waiting message, while that
-  turn runs and the harness has named it (decision 137: until then it shows "not
-  delivered", waiting, and the agent's line says what it is held at). A stop whose turn had already ended: "not delivered: that turn has ended".
+  turn runs and the harness has named it (decision 137: until then it
+  waits, and the agent's line says what it is held at). With no result yet, waiting or in progress, it
+  reads "stopping…"; "not delivered" only while its agent cannot be reached, and when it ended so. A stop whose turn had already ended: "not delivered: that turn has ended".
   A stop reads "stop sent" when its interrupt was written or its turn has ended: the words say what the record holds; whether the turn ended is the agent's own state, on its line. After the stop the agent takes the next waiting thing by
   the ordinary rule (decision 110): if the user wrote meanwhile, that message comes next;
   if not, what waited goes on. The stop asks nothing. **Its hint** (the user, 2026-12-02,
@@ -1778,7 +1779,7 @@ does not change this. The quiet form (7.1) stays in the second ink.
 |---|---|
 | Message | "took effect" |
 | Approval answer | "answered: <option>"; a `question`: "answered" and its answers. Nothing of what came of it (sidecar.md 5.5) |
-| Stop (the user's) | "stop sent" |
+| Stop (the user's) | "stop sent"; before any result, with its agent in reach, "stopping…" |
 | Close (the user's) | "closed"; "closed; N processes are still running" when its outcome left some (5.3 row 5) |
 | Gate answer | "answered: done" / "answered: problem" |
 | Sweep | Per process: "ended" / "still running" / "could not be checked: not signalled" |

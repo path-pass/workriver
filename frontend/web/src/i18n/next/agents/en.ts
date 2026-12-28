@@ -67,6 +67,7 @@ const en = {
   order: {
     stop: 'your stop of turn {{turn}}:',
     close: 'your close:',
+    stopping: 'stopping…',
     stopped: { took_effect: 'stop sent' },
     closed: { took_effect: 'closed' },
     word: {

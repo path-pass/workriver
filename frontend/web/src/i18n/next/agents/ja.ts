@@ -65,6 +65,7 @@ const ja: OneForm<typeof en> = {
   order: {
     stop: 'ターン {{turn}} の停止：',
     close: 'あなたの終了：',
+    stopping: '停止しています…',
     stopped: { took_effect: '停止を送りました' },
     closed: { took_effect: '終了しました' },
     word: {

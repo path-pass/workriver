@@ -171,9 +171,10 @@ export function listed(agents: Agent[]): Agent[] {
   return [...agents].sort((x, y) => rank(x) - rank(y) || x.name.localeCompare(y.name) || x.id.localeCompare(y.id))
 }
 
-/** An order's words (section 9): its reason's where it ended with one, else its word, by its kind where it took effect (a stop "stop sent", a close "closed"). */
-export function orderWords(o: Order): { reason: string | null; word: string } {
-  const word = o.word === 'took_effect' ? `order.${o.kind === 'stop' ? 'stopped' : 'closed'}.took_effect` : `order.word.${o.word}`
+/** An order's words (section 9): its reason's where it ended with one, else its word, by its kind where it took effect (a stop "stop sent", a close "closed"). A stop with no result yet is "stopping…", unless it is `unheard`: its agent cannot be reached now. */
+export function orderWords(o: Order, unheard = false): { reason: string | null; word: string } {
+  const stopping = o.kind === 'stop' && !unheard && (o.word === 'not_delivered' || o.word === 'in_progress')
+  const word = stopping ? 'order.stopping' : o.word === 'took_effect' ? `order.${o.kind === 'stop' ? 'stopped' : 'closed'}.took_effect` : `order.word.${o.word}`
   const ended = o.word === 'not_delivered_ended' || o.word === 'did_not_take_effect'
   return { reason: ended && o.reason ? `order.reason.${o.reason}` : null, word }
 }

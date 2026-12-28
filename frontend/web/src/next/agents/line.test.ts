@@ -151,6 +151,21 @@ describe('beside and under the line', () => {
     expect(orderWords(order('stop', 'not_delivered_ended', { reason: 'turn_ended' }))).toEqual({ reason: 'order.reason.turn_ended', word: 'order.word.not_delivered_ended' })
     expect(orderWords(order('close', 'in_progress'))).toEqual({ reason: null, word: 'order.word.in_progress' })
   })
+  it.each([
+    // Asked for, its result not known: it is on its way, which is no failure.
+    ['stop', 'not_delivered', false, 'order.stopping'],
+    ['stop', 'in_progress', false, 'order.stopping'],
+    // It cannot get there now: that is said, beside why.
+    ['stop', 'not_delivered', true, 'order.word.not_delivered'],
+    ['stop', 'took_effect', false, 'order.stopped.took_effect'],
+    ['stop', 'not_delivered_ended', false, 'order.word.not_delivered_ended'],
+    ['stop', 'did_not_take_effect', false, 'order.word.did_not_take_effect'],
+    ['stop', 'cannot_be_confirmed', false, 'order.word.cannot_be_confirmed'],
+    ['close', 'not_delivered', false, 'order.word.not_delivered'],
+    ['close', 'in_progress', false, 'order.word.in_progress'],
+  ] as const)('a %s that is %s, its agent out of reach: %s, reads %s', (kind, word, unheard, key) => {
+    expect(orderWords(order(kind, word), unheard)).toEqual({ reason: null, word: key })
+  })
   it('the role, a blind worker apart; the teamlead first, then the workers by name', () => {
     expect(roleKey(agent({ row: 'idle' }))).toBe('role.worker')
     expect(roleKey(agent({ row: 'idle' }, { blind: 't9' }))).toBe('role.blind')

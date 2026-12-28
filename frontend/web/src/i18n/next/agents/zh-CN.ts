@@ -65,6 +65,7 @@ const zhCN: OneForm<typeof en> = {
   order: {
     stop: '你停止第 {{turn}} 轮：',
     close: '你的关闭：',
+    stopping: '正在停止…',
     stopped: { took_effect: '已发出停止' },
     closed: { took_effect: '已关闭' },
     word: {
