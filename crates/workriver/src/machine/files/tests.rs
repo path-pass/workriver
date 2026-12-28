@@ -18,6 +18,23 @@ fn announced(sha256: &str, mime: &str, size: usize) -> Vec<u8> {
 
 fn whole(bytes: &[u8]) -> Vec<u8> { [announced(&sha(bytes), "image/png", bytes.len()), bytes.to_vec()].concat() }
 
+/// The request, read whole: Linux resets a connection closed with some of it unread, and the
+/// answer is lost with it.
+async fn asked(s: &mut tokio::net::UnixStream) -> Vec<u8> {
+    let mut asked = Vec::new();
+    while !asked.ends_with(b"\r\n\r\n") { asked.push(s.read_u8().await.unwrap()); }
+    asked
+}
+
+fn came(got: Result<PathBuf, Failed>) -> PathBuf {
+    match got {
+        Ok(path) => path,
+        Err(Failed::Answer(a)) => panic!("refused: {}", a.status()),
+        Err(Failed::Cut(e)) => panic!("cut: {e:?}"),
+        Err(Failed::Kept(e)) => panic!("not kept: {e:?}"),
+    }
+}
+
 impl Rig {
     fn new() -> Self { Self { dir: tempfile::tempdir().unwrap(), agent: AgentId::new() } }
 
@@ -40,9 +57,7 @@ impl Rig {
                 let (mut s, _) = listener.accept().await.unwrap();
                 let answer = answer.clone();
                 tokio::spawn(async move {
-                    let mut asked = Vec::new();
-                    while !asked.ends_with(b"\r\n\r\n") { asked.push(s.read_u8().await.unwrap()); }
-                    assert!(asked.starts_with(b"GET /api/v1/read/api/outputs/x/files/1 HTTP/1.1\r\n"));
+                    assert!(asked(&mut s).await.starts_with(b"GET /api/v1/read/api/outputs/x/files/1 HTTP/1.1\r\n"));
                     // One that has the copy already hangs up before the end.
                     let _ = s.write_all(&answer).await;
                 });
@@ -194,6 +209,7 @@ async fn a_file_is_written_as_it_comes() {
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();
     let serve = async {
         let (mut s, _) = listener.accept().await.unwrap();
+        asked(&mut s).await;
         s.write_all(&announced(&sha(&bytes), "image/png", bytes.len())).await.unwrap();
         s.write_all(&bytes[..1 << 19]).await.unwrap();
         let half = || r.left().iter().any(|n| n.starts_with(".tmp") && fs::metadata(r.files().join(n)).unwrap().len() == 1 << 19);
@@ -204,19 +220,27 @@ async fn a_file_is_written_as_it_comes() {
     };
     let (uri, token) = (Uri::from_static("/x"), Secret::sample());
     let (_, got) = tokio::join!(serve, fetch(&socket, r.dir.path(), &r.agent, &uri, &token));
-    assert_eq!(fs::read(got.ok().unwrap()).unwrap(), bytes);
+    assert_eq!(fs::read(came(got)).unwrap(), bytes);
     assert_eq!(r.left().len(), 1);
 }
 
 /// The most memory this process has held, in bytes.
+#[cfg(target_os = "linux")]
+fn most_held() -> u64 {
+    // Not getrusage's: that one counts what the process that started this one held.
+    let status = fs::read_to_string("/proc/self/status").unwrap();
+    let most = status.lines().find_map(|l| l.strip_prefix("VmHWM:")).unwrap();
+    most.trim().trim_end_matches(" kB").parse::<u64>().unwrap() * 1024
+}
+
+#[cfg(target_os = "macos")]
 fn most_held() -> u64 {
     // SAFETY: a zeroed rusage is one, and getrusage only fills it.
-    let most = unsafe {
+    unsafe {
         let mut u: libc::rusage = std::mem::zeroed();
         assert_eq!(libc::getrusage(libc::RUSAGE_SELF, &mut u), 0);
         u.ru_maxrss as u64
-    };
-    if cfg!(target_os = "macos") { most } else { most * 1024 }
+    }
 }
 
 /// The largest file, fetched and then found again, in a process of its own: its size is not
@@ -246,11 +270,12 @@ fn a_large_file_is_not_held_in_memory() {
         for time in ["fetched", "found again"] {
             let serve = async {
                 let (mut s, _) = listener.accept().await.unwrap();
+                asked(&mut s).await;
                 s.write_all(&head).await.unwrap();
                 for _ in 0..PARTS { if s.write_all(&PART).await.is_err() { break } }
             };
             let (_, got) = tokio::join!(serve, fetch(&socket, r.dir.path(), &r.agent, &uri, &token));
-            assert_eq!(fs::metadata(got.ok().unwrap()).unwrap().len() as usize, PARTS * PART.len());
+            assert_eq!(fs::metadata(came(got)).unwrap().len() as usize, PARTS * PART.len());
             let grew = most_held() - before;
             assert!(grew < 8 << 20, "{time}: {grew} bytes more");
         }
