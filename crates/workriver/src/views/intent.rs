@@ -176,7 +176,7 @@ mod tests {
             name: "teamlead".into(), start: None, runs_model: None, runs_version: None, session: None, generation: 1,
             turn: 1, ended_turn: None, state: AgentState::Idle, state_since: UNIX_EPOCH, unusable_reason: None,
             unusable_since: None, closed_generation: None, close_outcome: None, start_error: None,
-            harness_error: None, launch_try: None, blind: None,
+            harness_error: None, launch_try: None, blind: None, up_since: None, short_runs: 0,
         };
         (i, t, a, Closes::default())
     }

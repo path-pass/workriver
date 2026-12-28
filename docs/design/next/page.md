@@ -377,8 +377,9 @@ it, none is an exception:
 
 - A number drawn in the needs-you style means only **how many things wait for the user in
   this scope**: gates waiting, approvals pending, tasks their agent stopped on, intents whose
-  teamlead does not run, reviews with findings the user is to decide, unread messages that @ the user (the
-  six of 7.2's eight kinds that belong to a project; the two of a machine are said by the
+  teamlead does not run, a manager that is not started again (on its project's number alone), reviews with
+  findings the user is to decide, unread messages that @ the user (the
+  seven of 7.2's nine kinds that belong to a project; the two of a machine are said by the
   footer's "机器"). An intent whose only thing that waits is its teamlead keeps the word that
   says why ("Stuck", "Teamlead closed by you") beside its number. It is on a project's row (the project and all its intents), an
   intent's row (the intent, its channel and its threads), beside "← 所有项目" ("其他项目",
@@ -1476,20 +1477,21 @@ message to you in this place as read".
 ### 7.2 Needs you (where: decision 128)
 
 **A list of links** (the user, 2026-12-26: «这个还和现行版一样 做成跳转到task节点的链接»), as the
-present version's: **eight kinds, and only these** (README 5.2; decision 125;
+present version's: **nine kinds, and only these** (README 5.2; decision 125;
 [services.md](services.md) U24, U26, 6.3): an approval pending, a worker that stopped without
-delivering, a gate waiting, an intent whose teamlead is not running, a machine cut off, a
-sign-in expired, a review with findings the user is to decide, an unread message that @s the user. "Needs you" says "do something"; a system
+delivering, a gate waiting, an intent whose teamlead is not running, a manager that is not started again,
+a machine cut off, a sign-in expired, a review with findings the user is to decide, an unread message that @s the user. "Needs you" says "do something"; a system
 message says "know it". **Its label carries no number** (the user, 2026-12-02): the
 numbers are on the left's rows (section 4). **Five groups, in this order**: blocking (approvals,
-stopped workers, gates), teamleads, machines (cut off, sign-in), decisions (reviews), messages. A group's head has its
+stopped workers, gates), managers and teamleads, machines (cut off, sign-in), decisions (reviews), messages. A group's head has its
 name and the number of what waits in it, and folds it; an empty group is not drawn. Every row
 says its project; what only blocks work is drawn as the present list draws it.
 
 | Kind | A row | Read from | A click |
 |---|---|---|---|
 | A worker that stopped | "i14#5: worker-2 stopped 3h ago without delivering", the task's title. A worker that holds a task and is idle, once its teamlead was told (the second reminder), or whose process has been gone for a minute. Not one that waits on a request or a gate, or whose harness cannot be used, nor one on a machine cut off: those are other rows | The agents and the reminders sent (`views/halted.rs`) | The flow, the task's node picked, its panel |
-| A teamlead not running | "i14: its teamlead is not running", why, the intent's title. An intent under way whose teamlead was closed, failed to start, lost its machine, or has been gone for a minute (until then it may be started again) | The same read | The intent's agents (5.3) |
+| A teamlead not running | "i14: its teamlead is not running", why, the intent's title. An intent under way whose teamlead was closed, failed to start, lost its machine, or has been gone for a minute (until then it may be started again). **One that stopped soon after its start five times in a row** ([runtime.md](runtime.md) section 7) is a row at once: "i14: its teamlead stopped 5 times in a row and is not started again", and the last reason | The same read | The intent's agents (5.3) |
+| A manager not started again | "Harbor: its manager stopped 5 times in a row and is not started again", the last reason. Only such a one, on a machine that is here; it leaves when the user starts it again | The same read | The project's manager (6.1): its line with the reason and "start again", and its output |
 | A gate | A gate `waiting`: its name and title, its line, since when; no answer on it | `task` (the waiting-gate index) | The flow, its node picked, its panel, where it is answered (5.1a); the right column stays on "needs you" |
 | An approval | An approval `pending` of any kind (command, file, permissions, question, denied): the agent, the task's name, since when; a denied card leaves by itself when the sidecar settles it at its limit ("not approved in time") | `approval` (the pending index) | Its thread at the card |
 | Findings to decide | A review of an intent under way with `open` findings that are the user's to decide: the user said so for the intent, or its teamlead does not run (as the row above has it, after its minute; also when the team finished and its teamlead is gone, which is no row above: nothing is left to start; **one recorded as closed is gone, whatever its team's state and wherever its machine is**). Its name and title, whether it was blind, how many are open of each level, how many come with a suggestion, since when; one row a review, however many findings | `finding` by the intents under way | The review's panel, the first of the highest level unfolded, where it is decided; the right column stays on "needs you" |
@@ -1520,8 +1522,8 @@ says its project; what only blocks work is drawn as the present list draws it.
   Both measured versions took a replacement login in place against a fixture
   ([sidecar.md](sidecar.md) 5B.4). Quota keeps the message of [chat.md](chat.md)
   section 7. A separate quota row awaits the user.
-- **Nothing else is a row.** What only the user can resolve and is none of the eight is
-  shown where its object is, by section 3.2: a manager stopped after a failed launch, on
+- **Nothing else is a row.** What only the user can resolve and is none of the nine is
+  shown where its object is, by section 3.2: a manager whose launch failed before it was up, on
   its project's line on the left and on its own line; an agent whose close cannot complete
   or that left processes, in orange on its line (5.3); leftover processes, on the
   machine's card (6.2), read only when asked (sidecar.md 6.3).

@@ -18,6 +18,7 @@ import { TONE } from '../app/roles'
 import { ShowWork } from '../app/showConversation'
 import { AskHead } from '../chat/cards/Approval'
 import { useChatText } from '../chat/text'
+import { useAgentsText } from '../agents/text'
 import { kindIcon, kindName } from '../intents/kinds'
 import { useIntentText } from '../intents/text'
 import { useMinute } from '../lib/clock'
@@ -73,6 +74,7 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, act: ReturnT
   const chat = useChatText()
   const intents = useIntentText()
   const projects = useProjectsText()
+  const agents = useAgentsText()
   const work = useContext(ShowWork)
   const project = (id: string) => titles[id] ?? id
   const middle = () => {
@@ -117,8 +119,18 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, act: ReturnT
       const word = visible(projects.t(`intent.${said.key}`, said.values))
       return {
         kind: 'seat', icon: 'manager',
-        title: t('leadGone', { intent: `i${l.no}` }),
+        title: l.tries === null ? t('leadGone', { intent: `i${l.no}` }) : t('leadKeepsStopping', { intent: `i${l.no}`, tries: num(l.tries) }),
         meta: <><span className={`truncate ${TONE[said.tone]}`} title={word}>{word}</span><Place project={project(l.project)} thing={l.title} /></>,
+        open: middle,
+      }
+    }
+    case 'manager': {
+      const m = r.manager
+      const word = visible(agents.t('row.stoppedWhy', { why: m.reason }))
+      return {
+        kind: 'seat', icon: 'manager',
+        title: t('managerKeepsStopping', { project: visible(project(m.project)), tries: num(m.tries) }),
+        meta: <span className={`truncate ${TONE.hold}`} title={word}>{word}</span>,
         open: middle,
       }
     }

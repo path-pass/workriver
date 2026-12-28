@@ -6,7 +6,7 @@ const zhCN: OneForm<typeof en> = {
   fresh_other: '新到 {{count}} 条',
   groups: {
     blocking: '卡住了',
-    seats: 'teamlead',
+    seats: 'manager 和 teamlead',
     machines: '机器',
     decisions: '待决定',
     messages: '消息',
@@ -14,6 +14,8 @@ const zhCN: OneForm<typeof en> = {
   stopped: '{{task}}：{{agent}} {{ago}}前停下了，没有交付',
   stoppedGone: '{{task}}：{{agent}} 已不在了',
   leadGone: '{{intent}}：teamlead 没有在运行',
+  leadKeepsStopping: '{{intent}}：teamlead 连续 {{tries}} 次停止，不再自动启动',
+  managerKeepsStopping: '{{project}}：manager 连续 {{tries}} 次停止，不再自动启动',
   suggested_other: '{{count, number}} 条有 agent 建议',
   // A message marked read here, kept in its place until the list is opened again.
   settled: '已不再等待',
@@ -31,6 +33,7 @@ const zhCN: OneForm<typeof en> = {
     approval: '{{agent}} 在问你',
     stopped: '{{agent}} 停下了，没有交付',
     lead: '有 teamlead 没在运行',
+    manager: '有 manager 没在运行',
     findings: '有发现等你决定',
     message: '有给你的消息',
     cutOff: '有机器断线了',
