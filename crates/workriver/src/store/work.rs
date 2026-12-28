@@ -10,7 +10,7 @@ use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
 use crate::store::{NOW, Sqlite, Table, Unit, View, broken, fault, id, json, one};
 use workriver_unit::{Fault, FaultKind};
 
-use crate::work::store::{Copied, Decider, Dropped, Evidence, Finding, FindingState, GateResult, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Outcome, Output, Own, Port, By, Task, TaskState, Team, TeamState, Times, Use, WaitingGate};
+use crate::work::store::{Copied, Decider, Dropped, Evidence, Finding, FindingState, GateResult, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Outcome, Output, Base, Own, Port, By, Task, TaskState, Team, TeamState, Times, Use, WaitingGate};
 use crate::ids::{AgentId, EvidenceId, FindingId, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
 use crate::projects::{Model, Size};
 
@@ -91,7 +91,7 @@ const TASK: Table = Table {
 const TASK_DEP: Table = Table { name: "task_dep", columns: &["task_id", "after_id", "main", "created_at"], key: &["task_id", "after_id"] };
 /// What a task answers, in the order it was given.
 const TASK_CAUSE: Table = Table { name: "task_cause", columns: &["task_id", "no", "finding_id"], key: &["task_id", "no"] };
-const OUTPUT: Table = Table { name: "task_output", columns: &["message_id", "created_at", "intent_id", "doc", "version", "title", "task_id"], key: &["message_id"] };
+const OUTPUT: Table = Table { name: "task_output", columns: &["message_id", "created_at", "intent_id", "doc", "version", "title", "task_id", "base_id"], key: &["message_id"] };
 /// The versions the teamlead gave a task. One taken away ends, and its row is there again when it is given again.
 const INPUT: Table = Table { name: "task_input", columns: &["task_id", "output_id", "created_at", "use", "ended_at"], key: &["task_id", "output_id"] };
 const EVIDENCE: Table = Table { name: "evidence", columns: &["id", "created_at", "task_id", "agent_id", "command", "result", "outcome"], key: &["id"] };
@@ -154,7 +154,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE INDEX task_cause_finding ON task_cause(finding_id, task_id);
          CREATE TABLE task_output(
             message_id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, intent_id TEXT NOT NULL,
-            doc INTEGER NOT NULL, version INTEGER NOT NULL, title TEXT NOT NULL, task_id TEXT NOT NULL,
+            doc INTEGER NOT NULL, version INTEGER NOT NULL, title TEXT NOT NULL, task_id TEXT NOT NULL, base_id TEXT,
             UNIQUE (intent_id, doc, version));
          CREATE INDEX task_output_task ON task_output(task_id);
          CREATE TABLE task_input(
@@ -211,7 +211,7 @@ const TASK_STATES: &[(TaskState, &str)] = &[
 ];
 const RESULTS: &[(GateResult, &str)] = &[(GateResult::Done, "done"), (GateResult::Problem, "problem"), (GateResult::Answered, "answered")];
 const OUTCOMES: &[(Outcome, &str)] = &[(Outcome::Passed, "passed"), (Outcome::Failed, "failed")];
-const USES: &[(Use, &str)] = &[(Use::Input, "input"), (Use::Review, "review")];
+const USES: &[(Use, &str)] = &[(Use::Input, "input"), (Use::Review, "review"), (Use::Revise, "revise")];
 const LEVELS: &[(Level, &str)] = &[(Level::P1, "P1"), (Level::P2, "P2"), (Level::P3, "P3")];
 const DECIDERS: &[(Decider, &str)] = &[(Decider::Teamlead, "teamlead"), (Decider::User, "user")];
 const FINDING_STATES: &[(FindingState, &str)] = &[(FindingState::Open, "open"), (FindingState::Accepted, "accepted"), (FindingState::Rejected, "rejected"), (FindingState::Deferred, "deferred"), (FindingState::Revised, "revised"), (FindingState::Scheduled, "scheduled"), (FindingState::Done, "done"), (FindingState::Dropped, "dropped")];
@@ -549,28 +549,33 @@ fn finding(r: FindingRow) -> Result<Finding, Fault> {
     })
 }
 
-type OutputRow = (String, String, i64, i64, String, String, i64, String);
+type OutputRow = (String, String, i64, i64, String, String, i64, String, Option<String>, Option<(i64, String)>);
 
-/// Outputs with their task's number and kind, where `$cond`.
+/// Outputs with their task's number and kind, and the version each was made from, where `$cond`.
 macro_rules! outputs_where {
     ($cond:literal) => {
-        concat!("SELECT o.message_id, o.intent_id, o.doc, o.version, o.title, o.task_id, t.no, t.kind FROM task_output o JOIN task t ON t.id = o.task_id WHERE ", $cond)
+        concat!("SELECT o.message_id, o.intent_id, o.doc, o.version, o.title, o.task_id, t.no, t.kind, o.base_id, k.version, k.title
+                 FROM task_output o JOIN task t ON t.id = o.task_id LEFT JOIN task_output k ON k.message_id = o.base_id WHERE ", $cond)
     };
 }
 const OUTPUTS: &str = outputs_where!("o.intent_id = ?1 ORDER BY o.doc, o.version");
-const OUTPUTS_OF: &str = outputs_where!("o.task_id IN (SELECT value FROM json_each(?1))");
-const VERSIONS_OF: &str = outputs_where!("(o.intent_id, o.doc) IN (SELECT k.intent_id, k.doc FROM task_output k WHERE k.message_id IN (SELECT value FROM json_each(?1))) ORDER BY o.doc, o.version");
+const OUTPUTS_OF: &str = outputs_where!("o.task_id IN (SELECT value FROM json_each(?1)) ORDER BY o.doc, o.version");
+const VERSIONS_OF: &str = outputs_where!("(o.intent_id, o.doc) IN (SELECT n.intent_id, n.doc FROM task_output n WHERE n.message_id IN (SELECT value FROM json_each(?1))) ORDER BY o.doc, o.version");
 const ASKED_ABOUT: &str = "SELECT EXISTS (SELECT 1 FROM task t JOIN task_output o ON o.task_id = t.id JOIN task_input i ON i.output_id = o.message_id AND i.ended_at IS NULL
      JOIN task g ON g.id = i.task_id WHERE t.agent_id = ?1 AND t.blind IN (0, 1) AND g.kind = 'gate' AND g.state IN ('todo', 'waiting'))";
 const GIVEN_TO: &str = "SELECT task_id, output_id, use FROM task_input WHERE task_id IN (SELECT value FROM json_each(?1)) AND ended_at IS NULL";
 
 fn output_row(r: &Row<'_>) -> SqlResult<OutputRow> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get::<_, Option<i64>>(9)?.zip(r.get(10)?)))
 }
 
-fn output((message, intent, doc, version, title, task, task_no, kind): OutputRow) -> Result<Output, Fault> {
+fn output((message, intent, doc, version, title, task, task_no, kind, base, of): OutputRow) -> Result<Output, Fault> {
     const T: &str = "task_output";
-    Ok(Output { id: id(T, &message, MessageId::parse)?, intent: id(T, &intent, IntentId::parse)?, doc, version, title, task: id(T, &task, TaskId::parse)?, task_no, gate: from_text("task", "a kind", KINDS, &kind)? == Kind::Gate })
+    let base = base.map(|b| -> Result<_, Fault> {
+        let (version, title) = of.ok_or_else(|| super::broken(T, &format!("a base, {b},")))?;
+        Ok(Base { id: id(T, &b, MessageId::parse)?, version, title })
+    }).transpose()?;
+    Ok(Output { id: id(T, &message, MessageId::parse)?, intent: id(T, &intent, IntentId::parse)?, doc, version, title, task: id(T, &task, TaskId::parse)?, task_no, gate: from_text("task", "a kind", KINDS, &kind)? == Kind::Gate, base })
 }
 
 type EvidenceRow = (String, String, String, String, String, Option<String>);
@@ -1148,10 +1153,11 @@ impl Port for Sqlite {
         first(view, FINDING_BY_ID, [id.as_str()], finding_row, finding)
     }
 
-    fn insert_output(&self, _: Own, unit: &mut Unit<'_>, message: &MessageId, task: &Task) -> Result<(), Fault> {
-        let sql = format!("INSERT INTO task_output(message_id, created_at, intent_id, doc, version, title, task_id)
-                           SELECT ?1, {NOW}, ?2, COALESCE(MAX(doc), 0) + 1, 1, ?3, ?4 FROM task_output WHERE intent_id = ?2");
-        one(unit.conn().execute(&sql, params![message.as_str(), task.intent.as_str(), task.title, task.id.as_str()]).map_err(fault)?, "task_output")
+    fn insert_output(&self, _: Own, unit: &mut Unit<'_>, message: &MessageId, task: &Task, title: &str, base: Option<&Output>) -> Result<(), Fault> {
+        let sql = format!("INSERT INTO task_output(message_id, created_at, intent_id, doc, version, title, task_id, base_id)
+                           VALUES (?1, {NOW}, ?2, COALESCE(?5, (SELECT COALESCE(MAX(doc), 0) + 1 FROM task_output WHERE intent_id = ?2)),
+                                   (SELECT COALESCE(MAX(version), 0) + 1 FROM task_output WHERE intent_id = ?2 AND doc = ?5), ?3, ?4, ?6)");
+        one(unit.conn().execute(&sql, params![message.as_str(), task.intent.as_str(), title, task.id.as_str(), base.map(|b| b.doc), base.map(|b| b.id.as_str())]).map_err(fault)?, "task_output")
     }
 
     fn output(&self, _: Own, view: &View<'_>, id: &MessageId) -> Result<Option<Output>, Fault> {
@@ -1174,7 +1180,8 @@ impl Port for Sqlite {
         let ended = format!("UPDATE task_input SET ended_at = {NOW} WHERE task_id = ?1 AND use = ?2 AND ended_at IS NULL AND output_id NOT IN (SELECT value FROM json_each(?3))");
         unit.conn().execute(&ended, params![task.as_str(), text(USES, used), json(outputs)]).map_err(fault)?;
         let given = format!("INSERT INTO task_input(task_id, output_id, created_at, use) SELECT ?1, value, {NOW}, ?2 FROM json_each(?3) WHERE true
-                             ON CONFLICT(task_id, output_id) DO UPDATE SET ended_at = NULL");
+                             ON CONFLICT(task_id, output_id) DO UPDATE SET ended_at = NULL,
+                                 use = CASE WHEN ended_at IS NULL AND excluded.use = 'input' THEN use ELSE excluded.use END");
         unit.conn().execute(&given, params![task.as_str(), text(USES, used), json(outputs)]).map_err(fault)?;
         Ok(())
     }

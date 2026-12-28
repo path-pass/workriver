@@ -108,6 +108,7 @@ const zh: OneForm<typeof en> = {
   },
   output: {
     newer: '已有 v{{version}}',
+    base: '基于 d{{doc}} v{{version}}',
     answer: '你对关卡 #{{no}} 的答复：{{title}}',
     picked: '所选项',
     option: '所选项（文字由 teamlead 写）',

@@ -664,6 +664,31 @@ describe('its output', () => {
     expect(got.asked).toEqual([two.id, 'o9'])
   })
 
+  it.each(['implement', 'design', 'research', 'review', 'tests'] as const)('of %s: each document of one delivery has its line and what it was made from, a short one its text, a long one only its link', async kind => {
+    const base = { id: 'o0', version: 1, title: 'the first' }
+    const more = [
+      { output: { ...version(1), version: 2, base }, text: 'the beginning', long: true, files: [] },
+      { output: version(5), text: 'Why so.', long: false, files: [{ id: 'f1', name: 'flow.txt', size: 6, mime: 'text/plain' }] },
+    ] as unknown as TaskDetail['more']
+    await draw(whole({ kind, state: 'delivered', delivery: 'm5', delivery_note: 'All of it.', output: version(3), more }))
+    const lines = () => [...output().querySelectorAll('[data-handed]')]
+    expect(lines().map(e => e.textContent!.replace(/flow\.txt.*/, 'flow.txt'))).toEqual(['d3 v1 task 1All of it.', 'd1 v2 task 1 · based on d1 v1', 'd5 v1 task 1Why so.flow.txt'])
+    got.output = { output: { ...version(1), id: 'o0' }, text: 'as it was', files: [] }
+    await press(lines()[1]!.querySelectorAll('[data-output]')[1]!)
+    await settle()
+    expect(got.asked).toEqual(['o0'])
+    expect(shown()!.querySelector('[data-slot="dialog-title"]')!.textContent).toBe('d1 v1 the first')
+    // One alone, made from another.
+    await again(whole({ kind, state: 'delivered', delivery: 'm5', delivery_note: 'x', output: { ...version(1), version: 2, base } }))
+    expect(lines().map(e => e.textContent)).toEqual(['d1 v2 task 1 · based on d1 v1x'])
+  })
+
+  it('what a task is to change is read as what it was given', async () => {
+    const given = [{ id: 'o1', used: 'revise', output: version(1, 2), newer: { ...version(1, 4), id: 'o9', version: 2 } }]
+    await draw(whole({ kind: 'design', given } as unknown as Partial<TaskDetail>))
+    expect(input().querySelector('[data-given]')!.textContent).toBe('Outputs it was givend1 v1 task 2 · v2 exists')
+  })
+
   it('one that cannot be read says so in the window it opened, and is read again there', async () => {
     got.output = new Refused(500, { code: 'x', message: 'broken' } as never)
     await draw(whole({ kind: 'gate', state: 'waiting', agent: null, given: [{ id: 'o1', used: 'input', output: version(1, 2) }] } as unknown as Partial<TaskDetail>))

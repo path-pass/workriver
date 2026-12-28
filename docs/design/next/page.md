@@ -574,8 +574,8 @@ the present page's panel: the same order, words and marks, on what the new recor
   it looks at and the commit; what was **added to what it asks**, oldest first, each with who
   and when, never merged into the text, a long one folded; the finding that caused it, whole,
   by its name; a press opens its review with that finding unfolded.
-- **Output**: what was handed in, by its number and title, which is the task's ("d1 v1 Sign-in design"; the number alone in the font of code), a link, whatever the task's kind; a short
-  note (1,200 characters and 12 lines at most, chat.md 4's beginning) stands under it, a long one is only the link. **The link
+- **Output**: what was handed in, by its number and title ("d1 v1 Sign-in design"; the number alone in the font of code), a link, whatever the task's kind; a short
+  note (1,200 characters and 12 lines at most, chat.md 4's beginning) stands under it, a long one is only the link. Beside a new version of a document, "based on d1 v1", a link to that. Several handed in at once: each so, one under the other. **The link
   opens a window**, the attachments' viewer's own (7.1), which reads the output whole (`GET /api/outputs/{id}`) with its files; one that cannot be
   read says so there, with "try again". Closed (its button, Escape, a press outside), it gives the focus back to the link; left by a chip in it, it
   does not; the attachments' viewer does the same. An answer to a gate is "d2 v1 Your answer to gate #6: …", on that gate, and comes in its
@@ -588,7 +588,7 @@ the present page's panel: the same order, words and marks, on what the new recor
   findings**, then the note, then the checks; before there are any it says "Not started yet.",
   "Nothing yet." or "No problems found.". Tests' start with their note, then what they found. A gate's before its
   turn says that it does not wait for the user yet; then it is as below.
-- **What a task was given** is under its text, a link each, by its number and title, to its text; beside one whose document
+- **What a task was given** is under its text, what it is to change with the rest, a link each, by its number and title, to its text; beside one whose document
   has a newer version, "v2 exists", a link to that; what a review reads apart, above its text. With none: "Given no output: the text alone."
 - **A gate shows what it asks about**: the versions it was given (task-panel.md 2.15), before it waits, while it does
   and once it is answered; the answer never waits for one to be opened or read. With none it is a plain question, and nothing is said of it.
@@ -1256,7 +1256,8 @@ conversation stays the one that was open.
   默认收起来»; workriver's own to agents since 2026-12-24). Only the recipient and the author
   decide: a message to `agent:<id>`, `manager` or `teamlead` that the user did not write, be
   it an agent's, a card or workriver's. What the user writes, what is to the user and what has
-  no recipient is always shown. The switch in the conversation title remembers one choice in
+  no recipient is always shown, but for one: of a delivery of several texts only the card to the
+  teamlead is drawn, the others only where the address names one. The switch in the conversation title remembers one choice in
   this browser across project and intent channels and their threads.
   **A run of folded messages is one quiet line in its place**, "3 folded" ("3+ folded" at an end
   of what is read while more remains there); a press shows that run, there, and leaves the

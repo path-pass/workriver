@@ -117,7 +117,7 @@ said it, with the sender's role **taken from workriver's records, never from wha
 sender claims**. It gives the message's id and, for a notice, the record it is about.
 It gives the place (the channel and, if any, the thread's root) and the recipient a reply
 goes to ([agents-cli.md](agents-cli.md) 5.2). A blank line follows, then the text as it
-is, line breaks kept. With a delivery, a line of workriver's own with its counts is under the
+is, line breaks kept. With a delivery, a line of workriver's own with the numbers of what it hands in and its counts is under the
 head, above the blank line. Chat builds the form (`Message::form`, of the message section 4's `given` reads). The caller supplies
 the sender's role and the recipient's blind binding from the records. A blind reviewer
 gets only its task thread and its teamlead as a reply address. The manager chose this
@@ -432,7 +432,7 @@ only from a credential.
 | The root: the task as made | The system, in the transaction that makes the task | System message in the intent channel | None; when the task has an agent, a reply "assigned to you" goes to it |
 | The teamlead to the worker | Teamlead | Text, @worker | The worker |
 | The worker's questions and reports | Worker | Text, @teamlead | The teamlead |
-| Delivery | `task deliver` | System message: the delivery note | The teamlead |
+| Delivery | `task deliver` | System message: the delivery note; one for each other text it hands in | The teamlead; the others nobody (the first says what came with it), and the page draws no card of them |
 | Findings | The review's delivery, one each | Record cards: system messages with no recipient | Nobody (the delivery's message prompts the teamlead once) |
 | An addition to a finding | `finding note` | By its reviewer: a system message of its text, in the review's thread. To whoever works on a task it caused: a fixed sentence naming that task, in the task's thread | The teamlead; that task's agent |
 | A gate waiting / answered | The system | Waiting: a record card. Answered: a notice | Waiting: nobody. Answered: the teamlead |

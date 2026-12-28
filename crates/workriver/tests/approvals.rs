@@ -410,7 +410,7 @@ fn w27_an_answer_to_a_request_that_ended_is_request_ended_and_its_notice_is_wher
     started(&t, "h1");
     let _ = ask(&t, 7);
     t.line(&x, json!({"t": "resolved", "req": 7}));
-    let _ = w.work().deliver(&xc, &task, &workriver::work::Delivery { note: "done".into(), findings: Vec::new(), reviewed_sha: None }).unwrap();
+    let _ = w.work().deliver(&xc, &task, &workriver::work::Delivery { outputs: vec!["done".into()], findings: Vec::new(), reviewed_sha: None }).unwrap();
     t.run();
     let id = approval_id(&t);
     let thing = inputs::answer_approval(t.k.w.n.b, &t.k.w.n.user_caller(), &id, workriver::delivery::Answer::Option("accept".into())).unwrap();

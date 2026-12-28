@@ -16,7 +16,7 @@ import { Files } from '../../attachments/Files'
 import { Chip, NotHere, Refs } from '../../chat/refs'
 import { FindingNotes, Findings } from './Findings'
 import { GateOutput } from './GateForm'
-import { Given, OutputLink } from './Output'
+import { Given, Numbered } from './Output'
 import { Prose } from './Prose'
 import { Add, DropTask } from './Add'
 import { DecisionsContext } from './decisions'
@@ -94,15 +94,15 @@ export function Added({ n, came, always = false, again }: { n: Task; came: strin
   )
 }
 
-/** What was handed in: its number and title, a link to all of it, and under that a short one's text. */
-function Delivered({ out: { note, long, version, files } }: { out: Task['output'] }) {
-  return (
-    <>
-      {version && <OutputLink o={version} />}
-      {!(long && version) && <Prose text={note!} fold={false} />}
-      <Files list={files ?? []} />
-    </>
-  )
+/** What was handed in, each: its number and title, a link to all of it, and under that a short one's text. */
+function Delivered({ out: { note, long, version, files, more = [] } }: { out: Task['output'] }) {
+  return [{ output: version, text: note, long, files }, ...more].map(o => (
+    <div key={o.output?.id ?? ''} className="mt-2 first:mt-0" data-handed="">
+      {o.output && <Numbered o={o.output} />}
+      {o.text && !(o.long && o.output) && <Prose text={o.text} fold={false} />}
+      <Files list={o.files ?? []} />
+    </div>
+  ))
 }
 
 /**
@@ -216,7 +216,7 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
       ))}
     </div>
   )
-  const given = <Given list={n.input.given.filter(g => g.used === 'input')} title={t('task.given')} none={n.input.given.length === 0 ? t('task.givenNone') : undefined} />
+  const given = <Given list={n.input.given.filter(g => g.used !== 'review')} title={t('task.given')} none={n.input.given.length === 0 ? t('task.givenNone') : undefined} />
   let head: ReactNode, input: ReactNode, output: ReactNode
   if (n.kind === 'review') {
     const of = n.input.of

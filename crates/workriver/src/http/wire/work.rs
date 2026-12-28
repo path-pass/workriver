@@ -377,6 +377,10 @@ pub struct TaskDetail {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub output: Option<OutputVersion>,
+    /// What it handed in with that, by document; absent when there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<HandedIn>>")]
+    pub more: Vec<HandedIn>,
     /// The versions the teamlead gave it, by document, then version; absent when there is none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<GivenOutput>>")]
@@ -409,17 +413,46 @@ pub struct OutputVersion {
     pub id: String,
     pub doc: i64,
     pub version: i64,
-    /// The task's title when it was handed in.
     pub title: String,
     pub task: TaskId,
     pub task_no: i64,
     /// The user's answer to a gate.
     pub gate: bool,
+    /// The version of the same document it was made from; absent of a new document.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub base: Option<OutputBase>,
+}
+
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct OutputBase {
+    pub id: String,
+    pub version: i64,
+    pub title: String,
+}
+
+/// An output a task handed in beside its first, with the beginning of its text (`long`: it has more).
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct HandedIn {
+    pub output: OutputVersion,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub text: Option<String>,
+    pub long: bool,
+    pub files: Vec<Attachment>,
+}
+
+impl From<&work::Handed> for HandedIn {
+    fn from(h: &work::Handed) -> HandedIn {
+        HandedIn { output: (&h.output).into(), text: h.text.clone(), long: h.long, files: Vec::new() }
+    }
 }
 
 impl From<&work::Output> for OutputVersion {
     fn from(o: &work::Output) -> OutputVersion {
-        OutputVersion { id: o.id.to_string(), doc: o.doc, version: o.version, title: o.title.clone(), task: o.task.clone(), task_no: o.task_no, gate: o.gate }
+        OutputVersion { id: o.id.to_string(), doc: o.doc, version: o.version, title: o.title.clone(), task: o.task.clone(), task_no: o.task_no, gate: o.gate, base: o.base.as_ref().map(|b| OutputBase { id: b.id.to_string(), version: b.version, title: b.title.clone() }) }
     }
 }
 
@@ -464,6 +497,7 @@ impl From<&work::TaskDetail> for TaskDetail {
             delivery_long: d.delivery_long.then_some(true),
             delivery_files: Vec::new(),
             output: d.output.as_ref().map(OutputVersion::from),
+            more: d.more.iter().map(HandedIn::from).collect(),
             given: d.given.iter().map(GivenOutput::from).collect(),
             evidence: d.evidence.iter().map(Evidence::from).collect(),
             findings: d.findings.iter().map(Finding::from).collect(),
@@ -487,6 +521,7 @@ impl From<&TaskParts> for TaskDetail {
         let finding = |f: &work::Finding| Finding { files: files(Owner::Finding(f.id.clone())), notes: added(f), ..Finding::from(f) };
         TaskDetail {
             delivery_files: t.detail.task.delivery.clone().map(|m| files(Owner::Message(m))).unwrap_or_default(),
+            more: t.detail.more.iter().map(|h| HandedIn { files: files(Owner::Message(h.output.id.clone())), ..HandedIn::from(h) }).collect(),
             evidence: t.detail.evidence.iter().map(|e| Evidence { files: files(Owner::Evidence(e.id.clone())), ..Evidence::from(e) }).collect(),
             answers: t.answers.as_ref().map(|a| a.iter().map(answer).collect()),
             notes: t.detail.notes.iter().map(note).collect(),

@@ -1179,7 +1179,9 @@ const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     // was the digest is the one before (e20e8877…).
     // They now say to start the task first, then to read it and the input it names; with the
     // words as they were the digest is the one before (8a465903…).
-    ("store/message", "400 777df0dc4e5da049fb6ea381c0da07bab524c34d2643fb2103e75324907a5e20"),
+    // They now say to deliver as the end of `task show` says; with the command as it was the digest
+    // is the one before (777df0dc…).
+    ("store/message", "400 4cfb120be680535c744938ea76d600f9cbfa9dd3f9bf6f445345081d6e0c5b25"),
     ("store/note", "0 0bb5e864c14bf4ffc6f9ffb1bb1a3c672732fb22ac12c0954709b72b698befd6"),
     ("store/project", "2 e295245d16c85166723c800cb3ec844adf29fda1ea7a09eef28fcf666e648ef0"),
     ("store/reminder", "0 dc290a8e49d711500b631084284873d9854e05e3083d0ae09cb34eec1c0ca6ff"),

@@ -233,7 +233,7 @@ fn tests_run_on_a_requests_commit_are_told_from_its_reviews() {
         let _ = w.work().assign(&t.tl, &task, &agent.id).unwrap();
         let _ = w.work().start_task(by, &task).unwrap();
         let findings = (0..found).map(|_| finding(workriver::work::Level::P2, "x")).collect();
-        w.work().deliver(by, &task, &Delivery { note: "one".into(), findings, reviewed_sha: on.map(sha) }).unwrap();
+        w.work().deliver(by, &task, &Delivery { outputs: vec!["one".into()], findings, reviewed_sha: on.map(sha) }).unwrap();
         if on.is_some() {
             listed.push((task, kind));
         }
@@ -269,7 +269,7 @@ fn a_request_shows_its_reviews_findings_and_models_and_is_never_refused_for_them
     let _ = w.work().start_task(&rc, &review).unwrap();
     let found = w
         .work()
-        .deliver(&rc, &review, &Delivery { note: "one".into(), findings: vec![finding(workriver::work::Level::P2, "x")], reviewed_sha: Some(sha("c1")) })
+        .deliver(&rc, &review, &Delivery { outputs: vec!["one".into()], findings: vec![finding(workriver::work::Level::P2, "x")], reviewed_sha: Some(sha("c1")) })
         .unwrap();
     w.delivered(&t, Kind::Review, Some(&other), &reviewer.id, &rc, Some(&sha("c1")));
     let v = shows(shown(&w, &w.mc, &id));
@@ -301,7 +301,7 @@ fn an_accepted_finding_is_handled_when_any_of_its_fixes_is_delivered() {
     let _ = w.work().start_task(&rc, &review).unwrap();
     let f = w
         .work()
-        .deliver(&rc, &review, &Delivery { note: "n".into(), findings: vec![finding(workriver::work::Level::P2, "x")], reviewed_sha: Some(sha("c1")) })
+        .deliver(&rc, &review, &Delivery { outputs: vec!["n".into()], findings: vec![finding(workriver::work::Level::P2, "x")], reviewed_sha: Some(sha("c1")) })
         .unwrap();
     w.work().decide(&t.tl, &f[0], workriver::work::FindingState::Accepted, Some("right")).unwrap();
     let first = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone()], line: Some(line.clone()), ..new_task(Kind::Implement, "fix") }).unwrap();

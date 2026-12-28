@@ -15,7 +15,7 @@ import { useIntentText } from '../text'
 import { Prose } from './Prose'
 
 /** `label`: what the link says in place of the number and the title, which its window has. */
-export function OutputLink({ o, label }: { o: OutputVersion; label?: string }) {
+export function OutputLink({ o, label }: { o: Omit<OutputVersion, 'task' | 'base'>; label?: string }) {
   const { t } = useIntentText()
   const [open, setOpen] = useState(false)
   const title = o.gate ? t('output.answer', { no: o.task_no, title: visible(o.title) }) : visible(o.title)
@@ -29,6 +29,17 @@ export function OutputLink({ o, label }: { o: OutputVersion; label?: string }) {
       </button>
       {open && <Window title={`${name} ${title}`} shown={shown} onClose={() => setOpen(false)}><Whole key={o.id} id={o.id} /></Window>}
     </>
+  )
+}
+
+/** An output's link, and beside it one to the version it was made from. */
+export function Numbered({ o }: { o: OutputVersion }) {
+  const { t } = useIntentText()
+  return (
+    <div>
+      <OutputLink o={o} />
+      {o.base && <> · <OutputLink o={{ ...o, ...o.base }} label={t('output.base', { doc: o.doc, version: o.base.version })} /></>}
+    </div>
   )
 }
 

@@ -50,7 +50,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
 | `task show TASK [--full]` | `GET /api/tasks/{id}` | R7; R8 |
 | `task list INTENT [--state todo\|doing\|waiting\|answered\|delivered\|dropped]` | `GET /api/intents/{id}/tasks` | R7; R8 |
 | `task start TASK` | `POST /api/tasks/{id}/start` | T8 |
-| `task deliver TASK TEXT [--findings FILE] [--reviewed SHA] [--attach PATH]…` | `POST /api/tasks/{id}/deliver` | T9; files T20 |
+| `task deliver TASK (TEXT [--of OUTPUT] [--title T] [--attach PATH]… \| --outputs FILE) [--findings FILE] [--reviewed SHA]` | `POST /api/tasks/{id}/deliver` | T9; files T20 |
 | `task evidence TASK --command C --result R --passed\|--failed [--attach PATH]…` | `POST /api/tasks/{id}/evidence` | T10; files T20 |
 | `task note TASK [TEXT] [--attach PATH]…` (a text, files or both; neither, or a blank text alone: "a requirement needs its text", naming --text and --attach) | `POST /api/tasks/{id}/notes` | T10; files T20 |
 | `finding note FINDING [TEXT] [--attach PATH]…` (the same; "a note needs its text") | `POST /api/findings/{id}/notes` | T10; files T20 |
@@ -126,7 +126,7 @@ and delegated intents. This R4 read gives no counts from the user's sidebar.
 | `line add INTENT --title T [--repository R --branch B --base BASE] [--worktree W]`, `line edit LINE [--title T] [--branch B] [--base BASE] [--worktree W]` | `POST /api/intents/{id}/lines`, `/api/lines/{id}/edit` | T2 |
 | `line close LINE TEXT` (the handoff), `line drop LINE` | `POST /api/lines/{id}/close`, `/drop` | T3 |
 | `line reopen LINE` | `POST /api/lines/{id}/reopen` | T4 |
-| `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide] --title T TEXT [--line L] [--after TASK]… [--reviews TASK\|OUTPUT] [--input OUTPUT]… [--blind] [--cause FINDING]… [--option ID=LABEL]… [--require-note ID]…` (options: a decide gate's, task-panel.md 2.5), `task edit TASK [--title T] [TEXT] [--input OUTPUT … \| --no-input] [--option … \| --no-options]` (while it is todo; after that, task note) | `POST /api/intents/{id}/tasks`, `/api/tasks/{id}/edit` | T5 |
+| `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide] --title T TEXT [--line L] [--after TASK]… [--reviews TASK\|OUTPUT] [--input OUTPUT]… [--revises OUTPUT]… [--blind] [--cause FINDING]… [--option ID=LABEL]… [--require-note ID]…` (options: a decide gate's, task-panel.md 2.5), `task edit TASK [--title T] [TEXT] [--input OUTPUT … \| --no-input] [--revises OUTPUT … \| --no-revises] [--option … \| --no-options]` (while it is todo; after that, task note) | `POST /api/intents/{id}/tasks`, `/api/tasks/{id}/edit` | T5 |
 | `task assign TASK AGENT` | `POST /api/tasks/{id}/assign` | T6 |
 | `task assign TASK --new NAME --harness H [--model M] [--dir D]` | `POST /api/tasks/{id}/assign-new` | T6a |
 | `task drop TASK --reason WHY`, or TEXT for it (without why, refused) | `POST /api/tasks/{id}/drop` | T7 |
@@ -181,10 +181,16 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
    line fits in 2 KiB. A quoted value fits in 256 bytes including escapes, quotes and
    `[cut]` when shortened. A task reads `task ID STATE KIND [blind] [line L] [agent A] "TITLE"`.
    An output reads `dN vN "TITLE" from task ID: output ID`, a gate's answer
-   `dN vN the user's answer to gate ID "TITLE": output ID`, by document, then version. `output show`
+   `dN vN the user's answer to gate ID "TITLE": output ID`, by document, then version; one made from another says `, based on dN vN` before its id. `output show`
    prints that line, the files, then a delivery's whole text; of an answer its result, the words of the
    option picked, said to be the teamlead's, and the user's own words. `task show` names a task's
-   output: `Output: dN vN, workriver output show ID`. The title is the task's; an agent cannot give one of its own yet.
+   output: `Output: dN vN[, based on dN vN], workriver output show ID`, and each other text of the same delivery so, with its beginning.
+   **A title** is the task's, of a new version its base's, or what `--title` says. `--outputs` takes several texts, a JSON list
+   (`-`: standard input): `{file, of, title?, attachments?}` for the next version of `of`, `{file, new, attachments?}` for a new document titled `new`; numbered in its order,
+   all or none, all of it in one command's 1 MiB; a key twice in an entry is refused. `--of` and `of` take only what the task was given with `--revises`.
+   **What a task will do to a document is said as a fact, and nothing is refused for it**: `Will change dN vN (ID).`, or `No document to change is named: what it
+   delivers will be a new document.`, by `task add` (not of a gate) and by `task show` until it is delivered; the message of the delivery says
+   `Output dN vN (based on dN vN)` or `(new document)`, what was handed in with it, and which document it was to change and did not.
    `output list` is whole, never in pages: one over 5 MiB is refused as any answer is (the table below); `--task` asks for one task's.
    Only `task show` lists the tasks it comes after, and **what it was given**, a line each:
    `Input: dN vN "TITLE" from task ID: output ID`, `Reviews:` for what a review reads, with `(vN exists)` when its
@@ -234,7 +240,7 @@ are exercised at the client until the first write command in slice 3.
 | A text file the caller cannot read | `cannot read PATH: ERROR` | 2 |
 | A team command over its route’s body budget, measured as encoded | `a body holds at most 1048576 bytes` | 2 |
 | A post, a delivery, evidence or a note over the request budget, its texts and files together, measured as encoded | `the whole post must fit in 32 MiB` | 2 |
-| A delivery, evidence or a note whose texts together, measured as encoded, pass 1 MiB, with files or without | `the texts of one command must fit in 1 MiB; put what is longer into a file with --attach` | 2; the service refuses the same |
+| A delivery, evidence or a note whose texts together, measured as encoded, pass 1 MiB, with files or without | `the texts of one command must fit in 1 MiB; put what is longer into a file with --attach, in a list of outputs with its attachments`; of a list, `output N of the list: ` before it, and nothing after that one is read | 2; the service refuses the same |
 | A local error writing the answer, except a broken pipe | `cannot write to standard output: ERROR` with the operating system's reason | 5 |
 | A write whose exchange failed after connection, even if the machine may have saved it | `result unknown. Check workriver kept before sending another command.` | 5 |
 

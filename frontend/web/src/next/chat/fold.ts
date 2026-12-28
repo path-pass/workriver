@@ -54,6 +54,8 @@ export function fold(pages: readonly Page[], end: boolean, f: Folding): { rows: 
     for (const m of p.items) {
       const root = m.id === f.root
       if (m.id !== f.at && root && f.headed && m.record?.kind === 'task') continue
+      // Of a delivery of several texts, the card to the teamlead alone; the others have no recipient.
+      if (m.id !== f.at && m.record?.kind === 'delivered' && m.recipient === null) continue
       // With replies that are shown, a root keeps its place: it is the way to them.
       if (!f.all && betweenAgents(m) && !root && m.id !== f.at && !f.opened.has(m.id) && !m.replies_shown) {
         run.push(m.id)

@@ -82,7 +82,11 @@ fn agent_id(s: &str) -> Result<AgentId, Refusal> {
 }
 
 fn output_ids(all: &[String]) -> Result<Vec<MessageId>, Refusal> {
-    all.iter().map(|o| id(o, MessageId::parse, "output id")).collect()
+    all.iter().map(|o| output_id(o)).collect()
+}
+
+fn output_id(s: &str) -> Result<MessageId, Refusal> {
+    id(s, MessageId::parse, "output id")
 }
 
 fn finding_id(s: &str) -> Result<FindingId, Refusal> {
@@ -374,6 +378,10 @@ pub(super) struct TaskIn {
     #[serde(default)]
     #[ts(optional = nullable)]
     inputs: Vec<String>,
+    /// The outputs it is to make the next version of.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    revises: Vec<String>,
     /// The findings it answers.
     #[serde(default)]
     #[ts(optional = nullable)]
@@ -402,6 +410,7 @@ async fn add_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<St
         after: x.after.iter().map(|t| task_id(t)).collect::<Result<_, _>>()?,
         reviews: x.reviews.as_deref().map(task_id).transpose()?,
         inputs: output_ids(&x.inputs)?,
+        revises: output_ids(&x.revises)?,
         causes: x.causes.iter().chain(&x.cause).map(|f| finding_id(f)).collect::<Result<_, _>>()?,
         options: x.options,
     };
@@ -422,13 +431,15 @@ pub(super) struct TaskEditIn {
     options: Option<Vec<GateOption>>,
     /// All the outputs it works from; empty: none any more.
     inputs: Option<Vec<String>>,
+    /// All the outputs it is to make the next version of; empty: none any more.
+    revises: Option<Vec<String>>,
 }
 
 /// T5 `task edit`.
 async fn edit_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<TaskNow>> {
     let id = task_id(&id)?;
     let x: TaskEditIn = body(&b)?;
-    let edit = TaskEdit { title: x.title, text: x.text, options: x.options, inputs: x.inputs.as_deref().map(output_ids).transpose()? };
+    let edit = TaskEdit { title: x.title, text: x.text, options: x.options, inputs: x.inputs.as_deref().map(output_ids).transpose()?, revises: x.revises.as_deref().map(output_ids).transpose()? };
     blocking(move || {
         e.parts.work.edit_task(&called.caller, &id, &edit)?;
         task_now(&e, &called, &id, TaskMore::default())
@@ -540,13 +551,36 @@ pub(super) struct FindingIn {
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export_to = "wire.ts", optional_fields = nullable)]
-pub(super) struct DeliverIn {
-    note: String,
-    /// The note's files, by their place among the files sent. Each file sent is named once,
-    /// here or by a finding.
+pub(super) struct WrittenIn {
+    text: String,
+    #[serde(default)]
+    of: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
     #[serde(default)]
     #[ts(optional = nullable)]
     files: Vec<usize>,
+}
+
+#[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
+pub(super) struct DeliverIn {
+    note: String,
+    /// The output the note is the next version of; none: a new document.
+    #[serde(default)]
+    of: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    /// The note's files, by their place among the files sent. Each file sent is named once,
+    /// here, by another text or by a finding.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    files: Vec<usize>,
+    /// What is handed in after the note, each as the note is.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    more: Vec<WrittenIn>,
     #[serde(default)]
     #[ts(optional = nullable)]
     findings: Vec<FindingIn>,
@@ -558,21 +592,24 @@ pub(super) struct DeliverIn {
 async fn deliver(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, request: Request) -> Answer<Receipt<TaskNow>> {
     let id = task_id(&id)?;
     let (x, sent) = sent::<DeliverIn>(request, "deliver").await?;
+    let all: Vec<WrittenIn> = std::iter::once(WrittenIn { text: x.note, of: x.of, title: x.title, files: x.files }).chain(x.more).collect();
+    let of_outputs: Vec<Vec<usize>> = all.iter().map(|o| o.files.clone()).collect();
     let of_findings: Vec<Vec<usize>> = x.findings.iter().map(|f| f.files.clone()).collect();
-    let mut named: Vec<usize> = x.files.iter().chain(of_findings.iter().flatten()).copied().collect();
+    let mut named: Vec<usize> = of_outputs.iter().chain(&of_findings).flatten().copied().collect();
     named.sort_unstable();
     if !named.into_iter().eq(0..sent.len()) {
-        return Err(Refusal::invalid("http.files_named_once", "each file sent is named once, by the note or by one finding, by its place from 0"));
+        return Err(Refusal::invalid("http.files_named_once", "each file sent is named once, by one text or by one finding, by its place from 0"));
     }
     let findings = x.findings.into_iter().map(|f| Ok(NewFinding { level: one_of(&f.level, &[Level::P1, Level::P2, Level::P3], "finding level")?, text: f.text, impact: f.impact, places: f.places, suggestion: f.suggestion, external: f.external })).collect::<Result<_, Refusal>>()?;
-    let d = Delivery { note: x.note, findings, reviewed_sha: x.reviewed_sha };
+    let outputs = all.into_iter().map(|o| Ok(work::Written { text: o.text, of: o.of.as_deref().map(output_id).transpose()?, title: o.title })).collect::<Result<_, Refusal>>()?;
+    let d = Delivery { outputs, findings, reviewed_sha: x.reviewed_sha };
     blocking(move || {
         if !sent.is_empty() {
             e.parts.b.read(|v| e.parts.work.may_deliver(v, &called.caller, &id, &d))?;
         }
         let all = stored(&e, &sent)?;
-        let of = |places: &[usize]| places.iter().map(|&n| all[n].clone()).collect();
-        let files = DeliveryFiles { note: of(&x.files), findings: of_findings.iter().map(|f| of(f)).collect() };
+        let of = |lists: &[Vec<usize>]| lists.iter().map(|l| l.iter().map(|&n| all[n].clone()).collect()).collect();
+        let files = DeliveryFiles { outputs: of(&of_outputs), findings: of(&of_findings) };
         let found = e.parts.work.deliver_with(&called.caller, &id, &d, &files)?;
         task_now(&e, &called, &id, TaskMore { findings_made: Some(found), ..TaskMore::default() })
     })

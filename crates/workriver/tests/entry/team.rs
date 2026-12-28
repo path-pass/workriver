@@ -107,7 +107,7 @@ fn task_files() {
     let deliver = ["task","deliver",&other,"--file",&note,"--findings",&list];
     assert_eq!(lead(&deliver,2),format!("{TEXTS_TOO_LARGE}\n"));
     std::fs::write(&list," ".repeat((16 << 20) + 1)).unwrap();
-    assert_eq!(lead(&deliver,2),"the file of --findings holds at most 16 MiB\n");
+    assert_eq!(lead(&deliver,2),"the file of --findings or --outputs holds at most 16 MiB\n");
     // What is taken at that limit is read back, by the command line, the brief and the page.
     // (The note is read by its beginning, a finding whole.)
     std::fs::write(&note,"n").unwrap();

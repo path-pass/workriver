@@ -1571,7 +1571,7 @@ fn an_intents_tasks_come_whole_with_every_nested_list() {
         let _ = w.work().assign(&team.tl, &r, &worker.id).unwrap();
         let _ = w.work().start_task(wc, &r).unwrap();
         let findings = (0..51).map(|n| finding(Level::P3, &format!("finding {n}"))).collect();
-        let _ = w.work().deliver(wc, &r, &Delivery { note: "found".into(), findings, reviewed_sha: Some(sha("abc")) }).unwrap();
+        let _ = w.work().deliver(wc, &r, &Delivery { outputs: vec!["found".into()], findings, reviewed_sha: Some(sha("abc")) }).unwrap();
         for _ in 0..500 {
             w.task(team, Kind::Implement, None);
         }
@@ -4463,7 +4463,7 @@ fn a_task_s_card_names_its_event_and_a_finding_s_card_carries_the_finding() {
     let review = w.task(&team, Kind::Review, None);
     let _ = w.work().assign(&team.tl, &review, &worker.id).unwrap();
     let _ = w.work().start_task(&worker_caller, &review).unwrap();
-    let _ = w.work().deliver(&worker_caller, &review, &Delivery { note: "seen".into(), findings: vec![finding(Level::P1, "it breaks")], reviewed_sha: Some(sha("a1")) }).unwrap();
+    let _ = w.work().deliver(&worker_caller, &review, &Delivery { outputs: vec!["seen".into()], findings: vec![finding(Level::P1, "it breaks")], reviewed_sha: Some(sha("a1")) }).unwrap();
     let gate = w.task(&team, Kind::Gate, None);
     w.pass();
     let _ = workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Done(None), Ok(&[])).unwrap();
@@ -4555,7 +4555,7 @@ fn a_page_carries_reads_and_holds_each_record_once() {
     // A finding: long, noted many times.
     w.work().start_task(&wc, &task).unwrap();
     let long = workriver::work::NewFinding { text: "found ".repeat(LONG / 6), ..finding(Level::P1, "x") };
-    let f = w.work().deliver(&wc, &task, &Delivery { note: "seen".into(), findings: vec![long], reviewed_sha: Some(sha("a1")) }).unwrap();
+    let f = w.work().deliver(&wc, &task, &Delivery { outputs: vec!["seen".into()], findings: vec![long], reviewed_sha: Some(sha("a1")) }).unwrap();
     for k in 0..25 {
         w.work().add_note_with(&w.user, &workriver::work::NoteOn::Finding(&f[0]), &format!("and {k}"), &[]).unwrap();
     }
@@ -4575,7 +4575,7 @@ fn a_page_carries_reads_and_holds_each_record_once() {
     let _ = w.work().assign(&team.tl, &review, &second.id).unwrap();
     w.work().start_task(&sc, &review).unwrap();
     let found = (0..25).map(|k| finding(Level::P2, &format!("{k}"))).collect();
-    let made = w.work().deliver(&sc, &review, &Delivery { note: "seen".into(), findings: found, reviewed_sha: Some(sha("a1")) }).unwrap();
+    let made = w.work().deliver(&sc, &review, &Delivery { outputs: vec!["seen".into()], findings: found, reviewed_sha: Some(sha("a1")) }).unwrap();
     let root = w.n.b.read(|v| views::task(w.n.b, v, w.n.others, &w.user, &review)).unwrap().detail.task.thread_root;
     let thread = workriver_chat::Place::thread(workriver_chat::Channel::Intent(team.intent.clone()), root);
     let got = page(&thread, 1, "FROM task WHERE id = ?1");

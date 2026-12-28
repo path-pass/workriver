@@ -447,7 +447,7 @@ when you ask. Typing into an agent's terminal is acting as you, so:
   inert), drawn left to right in the order written as a terminal draws them (a browser would
   reorder them by the Unicode bidi algorithm, so a command could read one way and run
   another), with every invisible or reordering character (Unicode's Default_Ignorable_Code_Point,
-  which holds every Bidi_Control one) shown as its code point, `⟨U+202E⟩`, never dropped.
+  which holds every Bidi_Control one) and U+2028 and U+2029, which break a line, shown as its code point, `⟨U+202E⟩`, never dropped.
   ANSI only inside the terminal view, which is read-only (no key reaches the terminal, it is
   never resized), writes no clipboard and opens no link (an OSC 8 link does nothing).
   Screen text never goes into a message to an agent.
