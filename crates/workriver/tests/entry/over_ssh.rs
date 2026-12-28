@@ -53,7 +53,7 @@ impl Ssh {
             UserKnownHostsFile {}\nGlobalKnownHostsFile /dev/null\n{more}", at("user"), at("known"))).unwrap();
         fs::create_dir(ssh.at("bin")).unwrap();
         // `effective`: what ssh makes of our arguments over the user's settings.
-        fs::write(ssh.at("bin/ssh"), format!("#!/bin/sh\ncase \"$*\" in *' -V') exec /usr/bin/ssh -F '{config}' \"$@\";; esac\n/usr/bin/ssh -G -F '{config}' \"$@\" > '{}' 2>/dev/null\n\
+        fs::write(ssh.at("bin/ssh"), format!("#!/bin/sh\n/usr/bin/ssh -G -F '{config}' \"$@\" > '{}' 2>/dev/null\n\
             echo $$ >> '{}'\nexec /usr/bin/ssh -F '{config}' \"$@\"\n", at("effective"), at("started"), config = at("config"))).unwrap();
         fs::set_permissions(ssh.at("bin/ssh"), fs::Permissions::from_mode(0o700)).unwrap();
         ssh.knows(true);
@@ -443,7 +443,7 @@ fn over_ssh_the_users_own_settings_neither_stop_it_nor_widen_it() {
         CheckHostIP yes\nUpdateHostKeys yes\nForwardAgent yes\nForwardX11 yes\nGSSAPIDelegateCredentials yes\nAddKeysToAgent yes\nPermitLocalCommand yes\n\
         ForkAfterAuthentication yes\nExitOnForwardFailure yes\nStreamLocalBindUnlink yes\nStreamLocalBindMask 0111\nTunnel yes\n\
         ConnectTimeout 99\nServerAliveInterval 99\nServerAliveCountMax 99\nLogLevel QUIET\n";
-    let (mut ssh, fx) = Ssh::new(&format!("IgnoreUnknown NoHostAuthenticationForProxyCommand\n{fixed}LocalForward 127.0.0.1:{} 127.0.0.1:1\nLocalForward {} 127.0.0.1:1\n\
+    let (mut ssh, fx) = Ssh::new(&format!("IgnoreUnknown NoHostAuthenticationForProxyCommand,OfAnotherSsh\nOfAnotherSsh yes\n{fixed}LocalForward 127.0.0.1:{} 127.0.0.1:1\nLocalForward {} 127.0.0.1:1\n\
         ControlMaster auto\nControlPath {}\nControlPersist 60\nClearAllForwardings yes\nLocalCommand touch '{}'\n", taken.local_addr().unwrap().port(), at("file"), at("shared/connection"), at("ran")));
     let (_fx, s, _) = serve_fx(fx);
     // Without the one that drops their own forwards here; that ours stands shows what we made of it.
@@ -461,7 +461,7 @@ fn over_ssh_the_users_own_settings_neither_stop_it_nor_widen_it() {
         assert!(of(&theirs).is_some() && of(&ours).is_some(), "{key} is a name ssh knows");
         assert_ne!(of(&ours), of(&theirs), "{key}");
     }
-    assert_eq!(ssh.started().len(), 1, "it stayed the first time");
+    assert_eq!(ssh.started().len(), 1, "one call, and it stayed");
     assert_eq!(fs::metadata(ssh.remote.data.join("link.sock")).unwrap().permissions().mode() & 0o777, 0o600);
     assert_eq!(fs::read_dir(at("shared")).unwrap().count(), 0, "no shared connection was made");
     assert_eq!(fs::read_to_string(at("file")).unwrap(), "the user's");
@@ -513,7 +513,7 @@ fn over_ssh_a_forward_that_cannot_be_made_is_said_and_made_later() {
     let place = ssh.remote.data.join("link.sock");
     fs::write(&place, "the user's").unwrap();
     let script = ssh.read("bin/ssh");
-    fs::write(ssh.at("bin/ssh"), format!("#!/bin/sh\ncase \"$*\" in *' -V') exit 1;; esac\necho $$ >> '{}'\nprintf '%s\\a' {} \"$1\" >&2\nprintf '\\n\\n' >&2\nexec sleep 100\n", ssh.at("started").display(), "x".repeat(5000))).unwrap();
+    fs::write(ssh.at("bin/ssh"), format!("#!/bin/sh\necho $$ >> '{}'\nprintf '%s\\a' {} \"$1\" >&2\nprintf '\\n\\n' >&2\nexec sleep 100\n", ssh.at("started").display(), "x".repeat(5000))).unwrap();
     ssh.start();
     until("it is said", || ssh.read("machine.log").contains(&format!("cannot open the machine link error={} is no socket", place.display())));
     assert_eq!((fs::read_to_string(&place).unwrap().as_str(), ssh.started().len()), ("the user's", 0));

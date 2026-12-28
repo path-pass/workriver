@@ -20,20 +20,18 @@ pub(crate) const SOCKET: &str = "link.sock";
 
 /// Whatever the user's settings say (the table of machines.md 3.2): ask nothing, take no host key
 /// not known, write no file of theirs, lend nothing, run nothing, stay in our hands, and give up
-/// on a line that is dead. A forward of their own that cannot be made does not end ours.
-const OPTIONS: &str = "BatchMode=yes StrictHostKeyChecking=yes VerifyHostKeyDNS=no NoHostAuthenticationForLocalhost=no \
-    CheckHostIP=no UpdateHostKeys=no ForwardAgent=no ForwardX11=no GSSAPIDelegateCredentials=no AddKeysToAgent=no \
-    PermitLocalCommand=no ClearAllForwardings=no ExitOnForwardFailure=no StreamLocalBindUnlink=no StreamLocalBindMask=0177 \
-    Tunnel=no ConnectTimeout=10 ServerAliveInterval=10 ServerAliveCountMax=3 LogLevel=INFO";
+/// on a line that is dead. A forward of their own that cannot be made does not end ours. The first
+/// lets an older ssh pass over those it does not have; naming them there would undo the user's own.
+const OPTIONS: &str = "IgnoreUnknown=* BatchMode=yes StrictHostKeyChecking=yes VerifyHostKeyDNS=no \
+    NoHostAuthenticationForLocalhost=no NoHostAuthenticationForProxyCommand=no CheckHostIP=no UpdateHostKeys=no \
+    ForwardAgent=no ForwardX11=no GSSAPIDelegateCredentials=no AddKeysToAgent=no PermitLocalCommand=no \
+    ForkAfterAuthentication=no ClearAllForwardings=no ExitOnForwardFailure=no StreamLocalBindUnlink=no \
+    StreamLocalBindMask=0177 Tunnel=no ConnectTimeout=10 ServerAliveInterval=10 ServerAliveCountMax=3 LogLevel=INFO";
 
 /// Ends ssh once its input closes, so that it does not outlive this service however that ends:
-/// asked, and two seconds later made to. An older ssh ends at an option it does not know: the two
-/// newest are asked for first. The words are ssh's alone: a shell that tells of what it ended
-/// tells nobody.
+/// asked, and two seconds later made to. The words are ssh's alone: a shell that tells of what it
+/// ended tells nobody.
 const TIED: &str = r#"exec 3<&0
-for o in ForkAfterAuthentication NoHostAuthenticationForProxyCommand; do
-  ssh -o $o=no -V </dev/null 2>/dev/null && set -- -o $o=no "$@"
-done
 ssh "$@" </dev/null 3<&- & ssh=$!
 (read -r end <&3; kill $ssh; sleep 2; kill -KILL $ssh) 2>/dev/null & tie=$!
 wait $ssh 2>/dev/null; code=$?; kill $tie 2>/dev/null; exit $code"#;

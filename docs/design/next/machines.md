@@ -215,10 +215,12 @@ the forward:
 | `LocalForward`, `RemoteForward`, `DynamicForward` | **Stated limit**: ssh has no way to drop these and keep ours. While the machine service runs, its ssh holds those ports, and the user's own ssh to that name finds them taken |
 | `RemoteCommand`, `RequestTTY`, `SendEnv`, `SetEnv`, escape characters | Nothing without a session (`-N`) |
 
-OpenSSH ends at an option it does not know. `ForkAfterAuthentication` and
-`NoHostAuthenticationForProxyCommand` are new, so ssh is first asked whether it knows each
-(`ssh -o … -V`, which connects nowhere); one that does not cannot be told it by the user's
-configuration either.
+OpenSSH ends at an option it does not know, and `ForkAfterAuthentication` and
+`NoHostAuthenticationForProxyCommand` are new. So `IgnoreUnknown=*` comes before all others: an
+ssh without them passes over them, and has nothing there to prevent. It is `*` because the
+command line's `IgnoreUnknown` replaces the user's own, and names of ours alone would make ssh
+end at what theirs lets pass. The cost: this ssh says nothing of an option that is misspelt in
+the user's configuration.
 
 ### 3.3 How the machine is known, and the two checks (C2)
 
