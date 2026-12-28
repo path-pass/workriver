@@ -5717,7 +5717,7 @@ fn v8() {
             match case {
                 "swept_late" | "spawn_held" => {
                     let r = c.until("the spawn asked", End::Released, || spawned(&c));
-                    assert!(r.as_ref().is_err_and(|e| workriver::work::Cause::of(e) == workriver::work::Cause::TooLate), "{case}: no child: {r:?}");
+                    assert!(r.as_ref().is_err_and(|e| e.contains("too_late")), "{case}: no child: {r:?}");
                     c.expired_by(&x, 2, expiry.unwrap());
                 }
                 _ => {
