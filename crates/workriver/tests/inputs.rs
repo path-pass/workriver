@@ -918,7 +918,7 @@ fn w26_a_gate_takes_a_pick_when_it_offers_options_and_else_done() {
         let right = if offers { pick("merge", None) } else { Verdict::Done(None) };
         match of {
             "answered" => _ = answer_gate(w, &w.user, &gate, right.clone()).unwrap(),
-            "dropped" => w.work().drop_task(&c.t.tl, &gate, "no").unwrap(),
+            "dropped" => _ = w.work().drop_task(&c.t.tl, &gate, "no").unwrap(),
             // Not waiting yet.
             _ => assert_eq!(w.n.raw().execute("UPDATE task SET state = 'todo' WHERE id = ?1", [gate.as_str()]).unwrap(), 1),
         }

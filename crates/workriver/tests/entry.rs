@@ -2870,7 +2870,11 @@ fn t2_to_t7_a_teamleads_lines_and_tasks_through_http() {
     let path = format!("/api/tasks/{t1}/drop");
     let why = json!({"reason": "superseded"});
     // The other intent's teamlead too: T7 is of its own intent's tasks.
-    refused_but(&fx, &s, &user, &path, &why, &["the teamlead", "the user", "the other intent's teamlead"], "W38,T7");
+    // A worker drops only a gate it put before a task.
+    refused_but(&fx, &s, &user, &path, &why, &["the teamlead", "the user", "the other intent's teamlead", "the worker", "the other intent's worker"], "W38,T7,T7a");
+    for worker in [&fx.worker, &fx.other_worker] {
+        assert_eq!(post(s.port, &path, worker, &why).json()["refused"]["params"]["row"], json!("T7a"));
+    }
     assert_eq!(post(s.port, &path, &fx.other_teamlead, &why).status, 403);
     // A command line of an earlier build sends no reason.
     refused_in_state(post(s.port, &path, tl, &json!({})), "dropping a task needs a reason: `workriver task drop TASK --reason WHY`");

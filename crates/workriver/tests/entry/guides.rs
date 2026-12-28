@@ -4,8 +4,8 @@ use clap::Subcommand;
 
 const GUIDES: [(&str, usize, usize); 9] = [
     ("manager", 240, 0), ("teamlead", 240, 0), ("worker", 240, 0),
-    ("chat", 250, 4), ("task", 300, 9), ("manager-work", 400, 6),
-    ("plan", 450, 13), ("review", 300, 7), ("merge", 350, 5),
+    ("chat", 250, 4), ("task", 360, 10), ("manager-work", 400, 6),
+    ("plan", 480, 13), ("review", 300, 7), ("merge", 350, 5),
 ];
 
 fn tree() -> clap::Command {
@@ -77,7 +77,7 @@ fn parse(line: &str) -> Result<(),String> {
     if !line.starts_with("workriver ") { return Err(line.into()) }
     // Clap checks id syntax. Distinct values also let us check which record each
     // argument names, including repeated options such as --after.
-    let tasks = &["task","reviews","after"][..];
+    let tasks = &["task","reviews","after","blocks"][..];
     let messages = &["message","thread","before"][..];
     let ids = [
         ("T",tasks), ("REVIEW",tasks), ("M",messages), ("ROOT",messages), ("O",&["output","input","reviews"]),

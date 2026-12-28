@@ -466,10 +466,10 @@ pub fn task_alone(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>
     let told: Vec<MessageId> = parts.answers.iter().flatten().filter_map(|a| a.receipt.as_ref().ok().cloned()).collect();
     if !told.is_empty() {
         let (mut files, mut said) = (files::of_messages(b, view, &told)?, deliveries(b, view, c, told.iter().map(|m| (m, false, false)))?);
-        // As the teamlead was given it (`delivery`): the same line of workriver's own, the same form.
+        // As who it went to was given it (`delivery`): the same line of workriver's own, the same form.
         let mut texts = HashMap::new();
         for m in chat.whole(view, &access_chat::scope(&c.principal(view)?)?, &told)? {
-            let text = m.form(None, false, Some(&work::answered_with(b, view, id, &m.id)?));
+            let text = m.form(None, false, Some(&work::answered_with(b, view, id, &m.id, matches!(m.recipient, Some(workriver_chat::Recipient::Agent(_))))?));
             texts.insert(m.id, text);
         }
         parts.told = told.into_iter().map(|m| { let of = (files.remove(&m).unwrap_or_default(), said.remove(m.as_str()), texts.remove(&m)); (m, of) }).collect();

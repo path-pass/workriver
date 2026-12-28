@@ -85,6 +85,7 @@ const TASK: Table = Table {
         "dropped_why",
         "options",
         "picked",
+        "blocks",
     ],
     key: &["id"],
 };
@@ -139,7 +140,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             reviews TEXT, reviewed_sha TEXT, asked_harness TEXT, asked_model TEXT, ran_model TEXT,
             delivery_message_id TEXT, result TEXT, answer_id TEXT, card_message_id TEXT,
             subkind TEXT, made_by TEXT NOT NULL, started_at TEXT, delivered_at TEXT, counted TEXT,
-            dropped_by TEXT, dropped_at TEXT, dropped_why TEXT, options TEXT, picked TEXT);
+            dropped_by TEXT, dropped_at TEXT, dropped_why TEXT, options TEXT, picked TEXT, blocks TEXT);
          CREATE INDEX task_intent ON task(intent_id, no, id);
          CREATE INDEX task_agent ON task(agent_id, blind, state);
          CREATE INDEX task_line ON task(line_id, kind, no, id);
@@ -368,7 +369,7 @@ fn line(r: LineRow) -> Result<Line, Fault> {
 const TASK_COLUMNS: &str = "id, intent_id, no, line_id, kind, title, text, state, agent_id, blind, thread_root, reviews, reviewed_sha, \
                             (SELECT json_group_array(finding_id) FROM (SELECT finding_id FROM task_cause c WHERE c.task_id = task.id ORDER BY c.no)), \
                             asked_harness, asked_model, ran_model, delivery_message_id, result, answer_id, card_message_id, \
-                            subkind, made_by, created_at, started_at, delivered_at, counted, dropped_by, dropped_at, dropped_why, options, picked";
+                            subkind, made_by, created_at, started_at, delivered_at, counted, dropped_by, dropped_at, dropped_why, options, picked, blocks";
 
 struct TaskRow {
     id: String,
@@ -399,6 +400,7 @@ struct TaskRow {
     dropped: (Option<String>, Option<String>, Option<String>),
     options: Option<String>,
     picked: Option<String>,
+    blocks: Option<String>,
 }
 
 fn task_row(r: &Row<'_>) -> SqlResult<TaskRow> {
@@ -431,6 +433,7 @@ fn task_row(r: &Row<'_>) -> SqlResult<TaskRow> {
         dropped: (r.get(27)?, r.get(28)?, r.get(29)?),
         options: r.get(30)?,
         picked: r.get(31)?,
+        blocks: r.get(32)?,
     })
 }
 
@@ -468,6 +471,7 @@ fn task(r: TaskRow) -> Result<Task, Fault> {
         counted: r.counted.map(|c| of_json(T, "what a delivery counted", &c)).transpose()?,
         options: r.options.map(|o| of_json(T, "what a gate offers", &o)).transpose()?.unwrap_or_default(),
         picked: r.picked,
+        blocks: opt(T, r.blocks, TaskId::parse)?,
         dropped: match r.dropped {
             (Some(by), Some(at), Some(why)) => Some(Dropped { by: by_of(T, &by)?, at, why }),
             _ => None,
@@ -651,13 +655,13 @@ const COPIED_LINES: &str = "SELECT l.id, l.intent_id, l.no, l.title, l.repositor
 const TASKS: &str = "SELECT id, intent_id, no, line_id, kind, title, text, state, agent_id, blind, thread_root, reviews, reviewed_sha,
             (SELECT json_group_array(finding_id) FROM (SELECT finding_id FROM task_cause c WHERE c.task_id = task.id ORDER BY c.no)),
             asked_harness, asked_model, ran_model, delivery_message_id, result, answer_id, card_message_id,
-            subkind, made_by, created_at, started_at, delivered_at, counted, dropped_by, dropped_at, dropped_why, options, picked
+            subkind, made_by, created_at, started_at, delivered_at, counted, dropped_by, dropped_at, dropped_why, options, picked, blocks
      FROM task WHERE intent_id = ?1 ORDER BY no, id";
 
 /// The delivered reviews of (line, commit) pairs, and the tests that named the commit they ran on.
 const REVIEWS_OF: &str = "SELECT t.id, t.intent_id, t.no, t.line_id, t.kind, t.title, t.text, t.state, t.agent_id, t.blind, t.thread_root, t.reviews,
             t.reviewed_sha, (SELECT json_group_array(finding_id) FROM (SELECT finding_id FROM task_cause c WHERE c.task_id = t.id ORDER BY c.no)), t.asked_harness, t.asked_model, t.ran_model, t.delivery_message_id, t.result, t.answer_id, t.card_message_id,
-            t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.counted, t.dropped_by, t.dropped_at, t.dropped_why, t.options, t.picked
+            t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.counted, t.dropped_by, t.dropped_at, t.dropped_why, t.options, t.picked, t.blocks
      FROM json_each(?1) j JOIN task t ON t.line_id = json_extract(j.value, '$[0]') AND t.reviewed_sha = json_extract(j.value, '$[1]')
      WHERE t.kind IN ('review', 'tests') AND t.state = 'delivered' ORDER BY t.no, t.id";
 
@@ -669,7 +673,7 @@ const FINDING_COUNTS: &str = "SELECT t.line_id, f.state, EXISTS (SELECT 1 FROM t
 /// The implementation tasks of the lines of the list `?1`.
 const IMPLEMENTATIONS_OF: &str = "SELECT t.id, t.intent_id, t.no, t.line_id, t.kind, t.title, t.text, t.state, t.agent_id, t.blind, t.thread_root, t.reviews,
             t.reviewed_sha, (SELECT json_group_array(finding_id) FROM (SELECT finding_id FROM task_cause c WHERE c.task_id = t.id ORDER BY c.no)), t.asked_harness, t.asked_model, t.ran_model, t.delivery_message_id, t.result, t.answer_id, t.card_message_id,
-            t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.counted, t.dropped_by, t.dropped_at, t.dropped_why, t.options, t.picked
+            t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.counted, t.dropped_by, t.dropped_at, t.dropped_why, t.options, t.picked, t.blocks
      FROM json_each(?1) j JOIN task t ON t.line_id = j.value WHERE t.kind = 'implement' ORDER BY t.line_id, t.no, t.id";
 
 /// The findings in one of the states `?2` of the tasks of the intents `?1`.
@@ -683,7 +687,7 @@ fn findings_in_sql() -> String {
 /// of the list `?1`.
 const WAITING_GATES: &str = "SELECT t.id, t.intent_id, t.no, t.line_id, t.kind, t.title, t.text, t.state, t.agent_id, t.blind, t.thread_root, t.reviews,
             t.reviewed_sha, (SELECT json_group_array(finding_id) FROM (SELECT finding_id FROM task_cause c WHERE c.task_id = t.id ORDER BY c.no)), t.asked_harness, t.asked_model, t.ran_model, t.delivery_message_id, t.result, t.answer_id, t.card_message_id,
-            t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.counted, t.dropped_by, t.dropped_at, t.dropped_why, t.options, t.picked, t.updated_at
+            t.subkind, t.made_by, t.created_at, t.started_at, t.delivered_at, t.counted, t.dropped_by, t.dropped_at, t.dropped_why, t.options, t.picked, t.blocks, t.updated_at
      FROM task t INDEXED BY task_gate_waiting JOIN intent i ON i.id = t.intent_id
      WHERE t.kind = 'gate' AND t.state = 'waiting' AND i.state IN ('draft', 'delegated')
        AND i.project_id IN (SELECT value FROM json_each(?1)) ORDER BY t.updated_at, t.id";
@@ -720,6 +724,14 @@ fn delegated_in_sql() -> String {
     format!("SELECT {INTENT_COLUMNS} FROM intent WHERE project_id IN (SELECT value FROM json_each(?1)) AND state = 'delegated' ORDER BY no, id")
 }
 
+/// The gates put before a task that were not over when it ended; one over since was written later.
+const GATES_LEFT: &str = "SELECT g.id FROM task t JOIN task_dep d ON d.task_id = t.id JOIN task g ON g.id = d.after_id AND g.blocks = t.id
+     WHERE t.id = ?1 AND (g.state IN ('todo', 'waiting') OR g.updated_at > coalesce(t.delivered_at, t.dropped_at)) ORDER BY g.no";
+
+/// When the last gate before a task the agent holds ended.
+const GATE_ENDED: &str = "SELECT max(g.updated_at) FROM task t JOIN task_dep d ON d.task_id = t.id JOIN task g ON g.id = d.after_id
+     WHERE t.agent_id = ?1 AND t.blind IN (0, 1) AND t.state IN ('todo', 'doing') AND g.kind = 'gate' AND g.state IN ('answered', 'dropped')";
+
 /// The tasks of a list of ids.
 fn tasks_in_sql() -> String {
     format!("SELECT {TASK_COLUMNS} FROM task WHERE id IN (SELECT value FROM json_each(?1))")
@@ -731,7 +743,7 @@ fn task_by_no_sql() -> String {
 }
 
 fn gate_row(r: &Row<'_>) -> SqlResult<(TaskRow, String)> {
-    Ok((task_row(r)?, r.get(32)?))
+    Ok((task_row(r)?, r.get(33)?))
 }
 
 /// A gate waiting and its card: the card is kept in the unit that makes it wait, so one
@@ -963,8 +975,8 @@ impl Port for Sqlite {
                 &format!(
                     "INSERT INTO task(id, created_at, updated_at, intent_id, no, line_id, kind, title, text, state, agent_id, blind,
                                       thread_root, reviews, reviewed_sha, asked_harness, asked_model, ran_model,
-                                      delivery_message_id, result, answer_id, card_message_id, subkind, made_by, options)
-                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)"
+                                      delivery_message_id, result, answer_id, card_message_id, subkind, made_by, options, blocks)
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)"
                 ),
                 params![
                     t.id.as_str(),
@@ -989,7 +1001,8 @@ impl Port for Sqlite {
                     t.card.as_ref().map(|x| x.as_str()),
                     t.subkind,
                     t.made_by.as_ref().map(by_text),
-                    (!t.options.is_empty()).then(|| as_json(&t.options))
+                    (!t.options.is_empty()).then(|| as_json(&t.options)),
+                    t.blocks.as_ref().map(|x| x.as_str())
                 ],
             )
             .map_err(fault)?;
@@ -1075,6 +1088,17 @@ impl Port for Sqlite {
 
     fn asked_about(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<bool, Fault> {
         view.conn().query_row(ASKED_ABOUT, [agent.as_str()], |r| r.get(0)).map_err(fault)
+    }
+
+    fn gate_ended(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Option<SystemTime>, Fault> {
+        let at: Option<String> = view.conn().query_row(GATE_ENDED, [agent.as_str()], |r| r.get(0)).map_err(fault)?;
+        at.map(|t| humantime::parse_rfc3339(&t).map_err(|_| broken("task", "a time"))).transpose()
+    }
+
+    fn gates_left(&self, _: Own, view: &View<'_>, task: &TaskId) -> Result<Vec<TaskId>, Fault> {
+        let mut st = view.conn().prepare_cached(GATES_LEFT).map_err(fault)?;
+        let ids = st.query_map([task.as_str()], |r| r.get::<_, String>(0)).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
+        ids.iter().map(|g| id("task", g, TaskId::parse)).collect()
     }
 
     fn unchecked_in(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<TaskId>, Fault> {

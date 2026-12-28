@@ -288,6 +288,10 @@ on a running task is waiting for something. Thresholds: **10 minutes**, then **3
   `state_since` to the clearing: its idle period counts from then, both thresholds and
   the `reminder` row's `idle_since` with it (no reminder was sent while the fact stood).
   One cleared while not `idle` gets its deadline when it next becomes idle, as any agent.
+- **The time it waited on a gate is not idle time.** Both thresholds count from the later of
+  `state_since` and the end (answered or dropped) of the last gate its tasks come after; the
+  `reminder` row's `idle_since` stays `state_since`. Otherwise an answer that comes after an
+  hour would bring both reminders at once.
 - **The present "merge" reminder is dropped.** It tells the manager that a unit has been
   ready to merge for 24 hours with no merge seen, or looks squash-merged, and asks it to
   record that. That is the merge workflow and its bookkeeping, not a resource. In the new

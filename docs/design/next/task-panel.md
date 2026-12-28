@@ -579,6 +579,17 @@ The user, 2026-12-28: «task的input不是teamlead指定的吗»; «放什么tas
 - **A gate put before a task**: `task add --kind gate --blocks TASK`, by the agent stuck on that task, or its teamlead. The task
   follows the gate from then on. The teamlead is told who is stuck and on what; the user's answer goes to the
   agent that waits, if it runs, else to the teamlead. Whoever put it may drop it. Never to an agent on a blind task.
+  - Which task it was put before is a column of the gate's row (`task.blocks`), written when it is made and never changed.
+    A gate that a task merely comes after has none, and its answer goes to the teamlead as ever.
+  - It has nothing before it and takes the task's line, so it waits for the user in the next pass, whatever became of what the
+    task comes after. It is never the task's main prerequisite. It offers no options, and no gate is put before a gate.
+  - It stops nothing: the task may go on, and be delivered. Several may stand before one task, each answered by itself.
+  - **The answer** goes to the task's agent while the task is `todo` or `doing`; a stopped or closed agent does not count as
+    there, and the teamlead's own task is the teamlead's. It is one message: the teamlead is told of the gate when it is put, and
+    where to read the answer, and is sent none of its own. The answer is a numbered output, and is not written as an input of the task.
+  - The teamlead and the user may drop it too. The agent that waits and the teamlead are told, but not the one who did it.
+  - **The task ends first** (delivered, dropped): the gate stays, for what it asks may still be wanted. The teamlead is told with
+    the delivery, or with the drop (its own: in what the command prints), and decides; an answer then goes to the teamlead.
 - **Blind** also for `tests`, `design` and `research`: T6 and T6a, which make a blind review's worker, take those kinds too.
 
 ### 2.16 The line

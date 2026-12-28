@@ -10,7 +10,7 @@ import type { Edge } from '@xyflow/react'
 import '@/i18n'
 import '@/i18n/next'
 import type { TaskRow } from '../api/wire'
-import { shapeKey, shapeOf, taskName, type Shape } from './graph'
+import { look, shapeKey, shapeOf, taskName, type Shape } from './graph'
 import { lay, type Placed } from './layout'
 import { Live } from '../api/live'
 import { LiveContext } from '../api/useLive'
@@ -117,6 +117,35 @@ describe('a node says its kind (page.md 5.1)', () => {
     // A check run since: that node alone is drawn again.
     draw(fake, [task(1, { kind: 'review', subkind: 'security-review' }), task(2, { kind: 'design' }), task(3, { state: 'delivered' })])
     expect([drawn[1] === before[1], drawn[2] === before[2], drawn[2]!.data.untested]).toEqual([true, false, false])
+  })
+})
+
+describe('work that waits for the user (page.md 5.1)', () => {
+  it.each([
+    ['doing', 'gate', 'waiting', true], ['todo', 'gate', 'waiting', false], ['delivered', 'gate', 'waiting', false], ['dropped', 'gate', 'waiting', false],
+    ['doing', 'gate', 'todo', false], ['doing', 'gate', 'answered', false], ['doing', 'gate', 'dropped', false], ['doing', 'implement', 'doing', false],
+  ] as const)('a %s task after a %s that is %s says so: %s', async (state, kind, before, waits) => {
+    const fake = new Fake()
+    draw(fake, [task(1, { state: 'delivered' }), task(2, { kind, state: before }), task(3, { state, after: ['t1', 't2'] })])
+    await fake.answer()
+    expect(drawn.map(n => n.data.waits)).toEqual([false, false, waits])
+    // Its own colour stays its state's; the line from the gate alone is another, and as dashed as ever.
+    expect(drawn[2]!.data.look).toBe(look(state))
+    const own = state === 'doing' ? 'flowing' : state === 'delivered' ? 'flowed' : 'none'
+    expect(lines.map(e => e.className)).toEqual([`flow-edge ${own}`, `flow-edge ${waits ? 'waits' : own} also`])
+  })
+
+  it('until the last of its gates is over, and only its node is drawn again', async () => {
+    const fake = new Fake()
+    const at = (a: TaskRow['state'], b: TaskRow['state']) => [task(1, { kind: 'gate', state: a }), task(2, { kind: 'gate', state: b }), task(3, { state: 'doing', after: ['t1', 't2'] }), task(4)]
+    draw(fake, at('waiting', 'waiting'))
+    await fake.answer()
+    const other = drawn[3]
+    draw(fake, at('answered', 'waiting'))
+    expect(drawn[2]!.data.waits).toBe(true)
+    draw(fake, at('answered', 'dropped'))
+    expect(drawn[2]!.data.waits).toBe(false)
+    expect(drawn[3]).toBe(other)
   })
 })
 

@@ -321,6 +321,9 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
     call("T6", lead, "tasks/{}/assign", &task, json!({"agent":worker}));
     call("T8", &a, "tasks/{}/start", &task, json!({}));
     r.one("SELECT count(*) FROM task WHERE id=?1 AND title='edited' AND agent_id=?2 AND state='doing'", &[&task, &worker]);
+    let held = id(call("T5a", &a, "intents/{}/tasks", intent, json!({"kind":"gate","subkind":"test","title":"sign in","text":"sign in","blocks":task})));
+    r.one("SELECT count(*) FROM task WHERE id=?1 AND blocks=?2 AND made_by=?3", &[&held, &task, &worker]);
+    assert_eq!(call("T7a", &a, "tasks/{}/drop", &held, json!({"reason":"found another way"})), json!([]));
     let e = id(call("T10", &a, "tasks/{}/evidence", &task, json!({"command":"test","result":"pass"})));
     r.one("SELECT count(*) FROM evidence WHERE id=?1 AND agent_id=?2 AND task_id=?3", &[&e, &worker, &task]);
     assert_eq!(call("T9", &a, "tasks/{}/deliver", &task, json!({"note":"made"})), json!([]));

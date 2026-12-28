@@ -115,6 +115,9 @@ pub enum Command {
         #[arg(long,value_name="OUTPUT",help="An output it works from; of a gate, what it asks the user about; repeat for several (`output list`)")] input: Vec<String>,
         #[arg(long,value_name="OUTPUT",help="An output it is to make the next version of, and reads as an input; repeat for several documents")] revises: Vec<String>,
         #[arg(long,help="A finding it answers; repeat for several")] cause: Vec<String>,
+        /// A gate only the user can answer, put before a task to do or under way that cannot go on without it:
+        /// by the agent on that task or the teamlead. The user is asked at once; the answer is sent to that agent.
+        #[arg(long,value_name="TASK",conflicts_with_all=["line","after","blind","reviews","input","revises","cause","option","require_note"])] blocks: Option<Id>,
         #[command(flatten)] choice: Choice,
     },
     Edit { task: Id, #[arg(long)] title: Option<String>, #[command(flatten)] body: Text, #[command(flatten)] choice: Choice,
@@ -211,8 +214,13 @@ impl Command {
             }
             Self::Drop { task, reason, body } => {
                 let route = format!("/api/tasks/{task}/drop");
-                post(&route,json!({"reason":match reason { Some(why) => why, None => body.read_to(&route)? }}))?;
-                Ok(format!("task {task} dropped"))
+                let left = post(&route,json!({"reason":match reason { Some(why) => why, None => body.read_to(&route)? }}))?;
+                let mut line = format!("task {task} dropped");
+                for g in left.as_array().into_iter().flatten() {
+                    let g = string(g)?;
+                    line += &format!("\nGate {g}, put before it, still asks the user. If it is not needed any more: workriver task drop {g} --reason WHY");
+                }
+                Ok(line)
             }
             Self::Show { task, full } => {
                 Ok(get::<One>(&format!("/api/tasks/{task}"))?.task.show(full))
@@ -262,7 +270,7 @@ impl Command {
                 let id = post_with(&route,json!({"text":body.any_to(&route)?}),&attach)?;
                 Ok(format!("task {task} note {}",string(&id)?))
             }
-            Self::Add { intent, kind, reviewer, gate, title, body, line, after, blind, reviews, input, revises, cause, choice } => {
+            Self::Add { intent, kind, reviewer, gate, title, body, line, after, blind, reviews, input, revises, cause, blocks, choice } => {
                 for (name,given,of) in [("--reviewer",&reviewer,"review"),("--gate",&gate,"gate")] {
                     if given.is_some() && kind != of { return Err((2,format!("{name} is for --kind {of}"))) }
                 }
@@ -271,6 +279,7 @@ impl Command {
                 let mut request = json!({"kind":kind,"subkind":reviewer.or(gate),"title":title,"text":body.read()?,
                     "line":line,"after":after,"blind":blind,"reviews":reviews,name:given});
                 if !options.is_empty() { request["options"] = json!(options); }
+                if let Some(held) = blocks { request["blocks"] = json!(held.to_string()); }
                 if !input.is_empty() { request["inputs"] = json!(input); }
                 if !revises.is_empty() { request["revises"] = json!(revises); }
                 let gate = request["kind"] == "gate";
@@ -306,7 +315,7 @@ struct Detail {
     #[serde(flatten)] row: Row, dropped: Option<Dropped>, output: Option<Output>, #[serde(default)] more: Vec<Handed>,
     #[serde(default)] given: Vec<GivenOutput>,
     text: String, thread_root: String, made_by: Option<String>, made_at: String,
-    started_at: Option<String>, delivered_at: Option<String>, after: Vec<String>, predecessor_dropped: bool,
+    started_at: Option<String>, delivered_at: Option<String>, after: Vec<String>, blocks: Option<String>, #[serde(default)] waits_for: Vec<String>, predecessor_dropped: bool,
     // `cause`, `cause_finding` and a finding's `fix_task`: what a service of an earlier build says instead.
     #[serde(default)] causes: Vec<String>, cause: Option<String>, cause_finding: Option<Finding>, reviews: Option<String>, reviewed_sha: Option<String>,
     delivery: Option<String>, delivery_note: Option<String>, #[serde(default)] delivery_files: Vec<File>, #[serde(default)] delivery_long: bool, result: Option<String>,
@@ -394,6 +403,8 @@ impl Detail {
         if let Some(at) = self.started_at { out += &format!("\nStarted: {at}"); }
         if let Some(at) = self.delivered_at { out += &format!("\nDelivered: {at}"); }
         for t in self.after { out += &format!("\nAfter task {t}"); }
+        if let Some(t) = self.blocks { out += &format!("\nPut before task {t}"); }
+        for g in self.waits_for { out += &format!("\nWaits for the user: gate {g}"); }
         if self.predecessor_dropped { out += "\nPredecessor dropped"; }
         if let Some(t) = self.reviews { out += &format!("\nReviews task {t}"); }
         if let Some(c) = change { out += &format!("\n{c}"); }

@@ -308,6 +308,9 @@ pub struct Task {
     pub reviewed_sha: Option<String>,
     /// A `decide` gate that asks which: what the user picks from; empty: none.
     pub options: Vec<GateOption>,
+    /// A gate put before a task under way or to do: that task. Written with the row, never changed;
+    /// none for any other.
+    pub blocks: Option<TaskId>,
     /// The finding that led to it.
     pub causes: Vec<FindingId>,
     /// Copied from its agent at delivery: what it was started with.
@@ -625,6 +628,14 @@ pub trait Port: Backend {
     /// after, its state), its main one first.
     /// Needs: read in a unit, none of them changes state before it commits (a gate waits).
     fn deps_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<(TaskId, TaskId, Option<TaskState>)>, Fault>;
+
+    /// When the last gate that a task `agent` holds (`todo` or `doing`) comes after ended, answered or
+    /// dropped: nothing writes a gate's row after that.
+    fn gate_ended(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Option<SystemTime>, Fault>;
+
+    /// The gates put before a task that were not over when it was delivered or dropped, in the order
+    /// they were made: the same each time it is read.
+    fn gates_left(&self, own: Own, view: &Self::View<'_>, task: &TaskId) -> Result<Vec<TaskId>, Fault>;
 
     /// The implement tasks of an intent delivered with no check run.
     fn unchecked_in(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<TaskId>, Fault>;

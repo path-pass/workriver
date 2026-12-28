@@ -3,7 +3,7 @@
 // object is new, so a task's change redraws its node and nothing else.
 import { Position, type Edge, type Node, type NodeHandle } from '@xyflow/react'
 import type { Agent, TaskRow } from '../api/wire'
-import { H, W, factsKey, lineMark, look, taskName, type Look, type NodeFacts, type Positions, type Shape } from './graph'
+import { H, W, asksUser, factsKey, lineMark, look, taskName, type Look, type NodeFacts, type Positions, type Shape } from './graph'
 import type { Picture } from './laid'
 
 export type TaskNodeData = NodeFacts & { task: string }
@@ -22,7 +22,8 @@ export interface Around {
   nodeRole: string
 }
 
-export function factsOf(t: TaskRow, a: Around): NodeFacts {
+/** `asking`: the ids of the gates that wait for the user. */
+export function factsOf(t: TaskRow, a: Around, asking: ReadonlySet<string>): NodeFacts {
   const agent = t.agent ? a.agents.get(t.agent) : undefined
   return {
     name: taskName(a.intentNo, t),
@@ -32,6 +33,7 @@ export function factsOf(t: TaskRow, a: Around): NodeFacts {
     choice: t.choice,
     untested: t.untested === true,
     look: look(t.state),
+    waits: t.state === 'doing' && t.after.some(x => asking.has(x)),
     branch: t.line ? a.branchOf(t.line) : null,
     agent: agent ? { name: agent.name, working: agent.state === 'working' } : null,
     blind: t.blind,
@@ -58,10 +60,11 @@ export type NodeCache = Map<string, { key: string; node: FlowNode; task: TaskRow
 export function nodesOf(tasks: readonly TaskRow[], pos: Positions, a: Around, cache: NodeCache): FlowNode[] {
   const out: FlowNode[] = []
   const seen = new Set<string>()
+  const asking = new Set(tasks.filter(asksUser).map(t => t.id))
   for (const t of tasks) {
     const p = pos.get(t.id)
     if (!p) continue // a new task: drawn once the worker placed it
-    const facts = factsOf(t, a)
+    const facts = factsOf(t, a, asking)
     const key = `${p.x},${p.y}|${factsKey(facts)}|${a.nodeRole}`
     seen.add(t.id)
     const had = cache.get(t.id)
@@ -78,8 +81,8 @@ export function nodesOf(tasks: readonly TaskRow[], pos: Positions, a: Around, ca
   return out
 }
 
-/** How an edge is drawn, by the work it leads into: flowed (done), flowing (under way), or neither. */
-const edgeLook = (to: Look) => (to === 'doing' ? 'flowing' : to === 'done' ? 'flowed' : 'none')
+/** How an edge is drawn, by the work it leads into: flowed (done), flowing (under way; `waits`: it waits for the user there), or neither. */
+const edgeLook = (from: TaskRow, to: Look) => (to === 'doing' ? (asksUser(from) ? 'waits' : 'flowing') : to === 'done' ? 'flowed' : 'none')
 
 export type EdgeCache = Map<string, Edge>
 
@@ -101,7 +104,7 @@ export function edgesOf(shape: Shape, byId: ReadonlyMap<string, TaskRow>, pos: P
     const id = `${a}>${b}`
     const dim = pickedLine !== null && !(ta.line === pickedLine && tb.line === pickedLine)
     const main = tb.after[0] === a
-    const className = `flow-edge ${edgeLook(look(tb.state))}${main ? '' : ' also'}${dim ? ' dim' : ''}`
+    const className = `flow-edge ${edgeLook(ta, look(tb.state))}${main ? '' : ' also'}${dim ? ' dim' : ''}`
     const ariaLabel = words.label(ta, tb, main)
     seen.add(id)
     const had = cache.get(id)
