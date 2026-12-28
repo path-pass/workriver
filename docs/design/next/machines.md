@@ -781,8 +781,10 @@ git --git-dir=<data>/pushes/<repository id>.git push --porcelain --no-verify \
   changes nothing.** `arrived` names no commit: it says only that the mirror moved (C1), and the
   read takes the ref. **The machine says it of each push that arrived**, and else once for each
   list: a look that found no branch yet said it too, so the first code of the line would go by
-  unsaid. A failure is said once for each list until its reason is another. The data service keeps
-  the latest per line in memory, for the bound
+  unsaid. **A clone that is not made yet is as a branch that is not**: a line is recorded before
+  its agent clones. A clone whose code was copied before and is away, and a path the user
+  registered that is not there, are failures. A failure is said once for each list until its
+  reason is another. The data service keeps the latest per line in memory, for the bound
   connection, and tells the page that code changed (a notice of the kind `code`) at each `arrived` and at each
   failure that is another than the last, which it also logs, with the machine, the repository, the
   line and the reason. So it does for a mirror it could not make, or not read for a list: tried

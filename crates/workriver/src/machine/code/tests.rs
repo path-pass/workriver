@@ -567,6 +567,49 @@ fn a_repository_with_a_remote_is_where_this_machine_has_its_clone() {
     assert_eq!(r.holds(L1), Some(head));
 }
 
+/// The usual order: a line is recorded, and its agent clones the repository afterwards. There can
+/// be a mirror already, with what another machine pushed.
+#[test]
+fn a_clone_that_is_not_made_yet_is_as_a_branch_that_is_not_and_its_code_arrives_after() {
+    let mut r = Rig::new();
+    let clone = r.dir.path().join("data/repos").join(r.project.as_str()).join("app");
+    for mirror in [false, true] {
+        if mirror { r.make() }
+        r.give(vec![Listed { path: None, ..r.listed(&[(L1, of("feat/x")), (L2, of("feat/x"))]) }]);
+        r.looks();
+        assert_eq!(r.said(), [arrived(L1), arrived(L2)].map(|said| (r.lists.get(), said)), "a mirror: {mirror}");
+    }
+    repository(&clone);
+    let head = commit(&clone, "one");
+    r.code.turn_ended();
+    r.looks();
+    assert_eq!(r.said(), [(2, arrived(L1)), (2, arrived(L2))]);
+    assert_eq!([L1, L2].map(|line| r.holds(line)), [Some(head.clone()), Some(head)]);
+}
+
+#[test]
+fn a_repository_that_is_not_where_it_was_is_a_failure() {
+    let mut r = Rig::new();
+    r.make();
+    let clone = r.dir.path().join("data/repos").join(r.project.as_str()).join("app");
+    repository(&clone);
+    let cloned = |r: &Rig| Listed { path: None, ..r.listed(&[(L1, of("feat/x"))]) };
+    r.give(vec![cloned(&r)]);
+    r.looks();
+    assert_eq!(r.said(), [(1, arrived(L1))]);
+    std::fs::rename(&clone, r.dir.path().join("away")).unwrap();
+    r.code.turn_ended();
+    r.looks();
+    assert!(matches!(&r.said()[..], [(1, Outcome::Failed { .. })]), "its code was copied from there");
+    r.give(vec![cloned(&r)]);
+    r.looks();
+    assert!(matches!(&r.said()[..], [(2, Outcome::Failed { .. })]), "also by the next list");
+    // One the user registered, of which nothing was copied yet.
+    r.give(vec![r.listed_at(&RepositoryId::new(), &r.dir.path().join("nowhere"), &[(L2, of("feat/x"))])]);
+    r.looks();
+    assert!(matches!(&r.said()[..], [(3, Outcome::Failed { .. })]), "a path the user registered");
+}
+
 #[test]
 fn a_repository_whose_words_would_lead_elsewhere_is_left_out() {
     let r = Rig::new();

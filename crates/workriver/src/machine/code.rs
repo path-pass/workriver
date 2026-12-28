@@ -111,6 +111,8 @@ struct Job {
     repository: String,
     place: PathBuf,
     clone: bool,
+    /// The place is a clone, and none of its lines was copied yet: it may still have to be made.
+    new: bool,
     mirror: PathBuf,
     format: Option<Format>,
     root: Option<PathBuf>,
@@ -365,7 +367,7 @@ impl Code {
         let mut lines: Vec<_> = r.lines.iter().filter(|(_, l)| l.last.is_none() || !matches!(l.said, Some(Outcome::Arrived { .. }))).collect();
         lines.sort_by_key(|(_, l)| (l.pushed, l.at));
         Ok(Job {
-            link: *link, repository: id, place: r.place.clone(), clone: r.clone, mirror: r.mirror.clone(), format: r.format, root: root.clone(),
+            link: *link, repository: id, place: r.place.clone(), clone: r.clone, new: r.clone && !r.holds, mirror: r.mirror.clone(), format: r.format, root: root.clone(),
             lines: lines.into_iter().map(|(id, l)| Asked { line: id.clone(), of: l.of.clone(), ended: l.ended.clone(), last: l.last.clone() }).collect(),
         })
     }
@@ -383,7 +385,10 @@ impl Code {
     fn work(&self, job: &Job, now: &dyn Fn() -> Instant) -> Option<Instant> {
         if job.lines.is_empty() { return None }
         let of: Vec<_> = job.lines.iter().map(|l| l.of.clone()).collect();
-        match self.checked(job).and_then(|(own, mirror)| Ok((own, mirror, mirror::look(&job.place, &of)?))) {
+        // With no clone yet there is no branch yet, and nothing failed. (No format is asked for then.)
+        let none = || Look { format: Format::Sha1, lines: vec![Seen::NoBranch; of.len()] };
+        let look = || if job.new && !job.place.exists() { Ok(none()) } else { mirror::look(&job.place, &of) };
+        match self.checked(job).and_then(|(own, mirror)| Ok((own, mirror, look()?))) {
             Ok((own, mirror, look)) => self.answer(job, &own, &mirror, look, now),
             Err(why) => {
                 for l in &job.lines { self.say(job, l, None, Outcome::Failed { line: l.line.clone(), reason: why.clone() }) }
