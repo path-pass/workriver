@@ -82,8 +82,9 @@ impl Machine {
         listener.set_nonblocking(true)?;
         sidecars.set_port(listener.local_addr()?.port());
         let sidecars = Box::leak(Box::new(sidecars));
+        let far = ssh.as_ref().map(Ssh::far).transpose()?;
         Ok(Arc::new(Self {
-            output: Default::default(), load: Arc::default(), code: Arc::new(code::Code::new(data.clone())), data,
+            output: Default::default(), load: Arc::default(), code: Arc::new(code::Code::new(data.clone(), far)), data,
             commands: Mutex::new(command::Commands::new(last)),
             id, socket, ssh, removed: watch::channel(false).0, link: watch::channel(None).0, queue, sidecars,
             #[cfg(feature = "stand-in")]

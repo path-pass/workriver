@@ -213,7 +213,7 @@ the forward:
 | Host name, port, user, addresses, keys, certificates, agent, tokens, the ways to sign in, algorithms, `known_hosts` files and `KnownHostsCommand`, `RefuseConnection` | The connection itself, and whom they trust |
 | `ProxyJump`, `ProxyCommand`, `Match exec` | They are how the machine is reached, and are commands of the user's. What such a command leaves running is its own |
 | `LocalForward`, `RemoteForward`, `DynamicForward` | **Stated limit**: ssh has no way to drop these and keep ours. While the machine service runs, its ssh holds those ports, and the user's own ssh to that name finds them taken |
-| `RemoteCommand`, `RequestTTY`, `SendEnv`, `SetEnv`, escape characters | Nothing without a session (`-N`) |
+| `RemoteCommand`, `RequestTTY`, `SendEnv`, `SetEnv`, escape characters | Nothing without a session (`-N`). A push has one, and fixes those that would break it (5.4) |
 
 OpenSSH ends at an option it does not know, and `ForkAfterAuthentication` and
 `NoHostAuthenticationForProxyCommand` are new. So `IgnoreUnknown=*` comes before all others: an
@@ -736,7 +736,10 @@ Turned down:
   and the one before stays. The mirrors are pushed to only in the directory this machine's own
   `workriver.json` gives, read again at every link: the list's path must be in it, and the path git
   gets is made here of that directory and the repository's id. While the file cannot be read
-  nothing is copied on that link, and the reason is told for each line. A clone of workriver's own (`repos/`) is used
+  nothing is copied on that link, and the reason is told for each line. **A machine that joined over
+  ssh** has no such directory: it pushes to the path of the list, which must be absolute and end in
+  the repository's id. Git quotes it for the shell over there; one that begins with `/~`, or holds
+  a quote, `\`, `!` or a control character, is refused, and the reason told for each line. A clone of workriver's own (`repos/`) is used
   only while its directories and its `.git` are directories and no links. **That a local path is one
   the user registered is checked by the data service alone**: the machine keeps no list of them.
 
@@ -807,9 +810,19 @@ git --git-dir=<data>/pushes/<repository id>.git push --porcelain --no-verify \
   also ends an ended line; the page says "no code has arrived yet" (5.6).
 - A branch or a base is an agent's text: it is never given to a shell, never placed where
   git reads an option, and never becomes a name over there.
-- `<mirror>` is the path the list gave. **Only a path of this computer is built** (git's file
-  transport and no other); from another machine it will be that path at the always-on machine's
-  ssh address (`ssh://…`), which the machine has from its own configuration (5.4).
+- `<mirror>` is the path the list gave; from a machine that joined over ssh, that path at the
+  user's name for the always-on machine (`<name>:<path>`, 3.2). **Two transports are built**, a path
+  of this computer and ssh; each push allows its own alone (`protocol.allow=never` and the one).
+- **Over ssh nothing but git's words says what became of a push.** On one computer a refusal is
+  followed by a look at the mirror and its ref; from another there is no such read, and none is
+  guessed: the push is of unknown outcome, the line waits, and the data service is asked for its list
+  again, which says what the mirror holds. What git there says itself is taken: the ref is stale, or
+  locked, or there is no mirror.
+- **Its reason over ssh is the line before git's last words**, which are always the same ("Could not
+  read from remote repository", "the remote end hung up unexpectedly"): that line is ssh's own
+  ("Permission denied (publickey).", "Host key verification failed.") or the last one from over there
+  (no `git-receive-pack`, a login shell that prints). The first line is not it: a banner or a notice
+  can stand before. Cut and cleaned as every reason.
 - `--no-verify`, no remote, no upstream: as decided. The working repository gains nothing
   and loses nothing.
 - **What comes of it is an observation** (S3), sent up the WebSocket and written nowhere: the
@@ -825,11 +838,24 @@ git --git-dir=<data>/pushes/<repository id>.git push --porcelain --no-verify \
 
 **Git's own, as git makes it: `git push` over the user's ssh, a connection per push.**
 That is the way with no mechanism of ours, and the default until measured. The push's
-ssh is given the same `BatchMode` and `ServerAlive` options as the link's child (through
-`GIT_SSH_COMMAND`), so a connection that died without closing ends the push after 30 s. A push
+ssh is given the options of 3.2's table (through `GIT_SSH_COMMAND`; they are written once), so a
+connection that died without closing ends the push after 30 s. A push
 therefore cannot hang and hold the one look of its repository. **The end of the link
 does not end a push**: the push has its own connection and its own probe, and a first
 push of a large repository that is healthy is not thrown away because the link went.
+
+What a push's ssh has otherwise than the link's: no `-N` and no `-L`, and
+
+| Fixed for a push | What the user's own would do |
+|---|---|
+| `ClearAllForwardings=yes` | Take the ports of their forwards once more, for as long as the push runs |
+| `RemoteCommand=none`; `SessionType=default` | Run another command than git's, or none |
+| `RequestTTY=no`; `StdinNull=no` | Change or close what git sends |
+
+**It ends with the service and with the machine's removal**, as the link's ssh does: git and what
+it starts are one process group, and a small shell in it holds the reading end of a pipe of the
+service's. When that closes, however the service ended, the group is asked to end and killed 2 s
+later. What was not pushed is found again by the next look.
 
 Sharing the link's ssh connection with the push (`ControlMaster`) is added only if
 section 11 finds that a connection per push costs too much (item 3) or that each new
@@ -1405,7 +1431,7 @@ the user's ssh is: no key, no host, no configuration, no sign-in of theirs.**
 | **L4** A second machine | `machine add` and `remove`; an intent delegated to another machine runs there; W2a and its warning; load and `raw`, the removal of the local filter on work reads, refusal on the card; `heard_at` and everything of "cut off" and "not connected yet" on the page; the 2 minutes | A third directory as the second machine. "Cut off" is that machine service stopped, or its connection closed by the test. The page's e2e against the two. Check that a machine cannot be picked before it connects or after a cut. Check the reminder for work assigned before the cut. Check `heard_at` at creation, connection, disconnect and restart (7.1), including during a pause |
 | **L5** The mirror | The list of lines; the look and its three askers; the base resolved on the machine; the push; the observation; the page's read from the mirror and its line of 5.6 | Real git, local paths. A commit, an amend, a rebase, a merge into the base; a base that is behind its upstream (A5a's case, the same `from` as before L5); a line with no base; a branch not made yet; a branch and a base named to look like an option; a push stopped in the middle; a shallow clone; two machines pushing lines of one repository; a hook in the account's git configuration that must not run; a mirror removed while the link stays up and no line has a new commit: the page's read of the code makes it and has the list sent again, and every line is there at the next read, with no push having failed and no new opening; an observation of a line of another machine's list changes nothing; git taken off the `PATH`: the service starts, the code view says why, everything else works. **The place (5.8)**: with the line, every mirror is made in the place and nothing under the data directory; with a place that is not there at the start, the service starts, a message is delivered and a task recorded, a push answers `why`, the page's read answers the line, and the place still is not there afterwards (nothing made it); the place then made: the reported failure makes the mirror, the next look pushes, the code is read; a place taken away while mirrors are in it and put back: the read fails with the line, then reads again with no push |
 | **L6** A message's files | Section 6, its first step | On one computer and on a second machine: a message's file fetched and found again, the user's, an agent's and a gate's answer's; who may not read it; a hash that differs; a file cut in its middle, then asked again; a machine that cannot keep it; a message with a file sent during a cut, in its place before the next, its file fetched after |
-| **L7** ssh, and running it (steps 8 and 9) | The ssh child and its restarts; the push over `ssh://`; L1's settings extended with the join's three values (the two places wait until after the cutover: the user, 2026-12-28); the release's systemd units | **An `sshd` of the test's own**: run by the test's account on a high port of the loopback, with a host key, a user key and a configuration made in the test's temporary directory. It shows, on one computer and in CI: the forward of a socket file to a socket file, `ExitOnForwardFailure`, `StreamLocalBindUnlink`, the path limit, `git push` over `ssh://` with `git-receive-pack` on the login's `PATH`, a push ended with the link, and, with the `sshd` process stopped by STOP, a network that answers nothing |
+| **L7** ssh, and running it (steps 8 and 9) | The ssh child and its restarts; the push over ssh; L1's settings extended with the join's three values (the two places wait until after the cutover: the user, 2026-12-28); the release's systemd units | **An `sshd` of the test's own**: run by the test's account on a high port of the loopback, with a host key, a user key and a configuration made in the test's temporary directory. It shows, on one computer and in CI: the forward of a socket file to a socket file, `ExitOnForwardFailure`, `StreamLocalBindUnlink`, the path limit, `git push` over ssh with `git-receive-pack` on the login's `PATH`, a push that outlasts the link and ends with the service, and, with the `sshd` process stopped by STOP, a network that answers nothing |
 | **L8** The acceptance | Nothing | Section 12.2 and the cuts of 12.1 not cut in L1 |
 
 **Running the process tests.** Run `cargo test -p workriver --test process`
@@ -1631,7 +1657,7 @@ and above; no line was counted, and L1's is the least sure.
 | 3 | L4 | L2 and L3 | No: a third data directory | 2,000, the page's part about half |
 | 4 | L5 | L4. **The probe's line 2 yes** (git on the always-on machine's ssh login), before it is accepted on real machines. Item 9 if `fsckObjects` is wanted | No: local paths | 1,800 |
 | 4 | L6 | L4 | No | About 280 with its tests (its first step alone) |
-| 5 | L7 | L5 (the push over `ssh://`). Item 1's first half and item 2's method are shown by its own `sshd` | No | 1,200 |
+| 5 | L7 | L5 (the push over ssh). Item 1's first half and item 2's method are shown by its own `sshd` | No | 1,200 |
 | 6 | L8 | L7 | **Yes: three instances, and one command on the user's own machine** | No product code; the scripts of the acceptance, about 300 |
 
 The plan the user accepted as a whole on 2026-12-16 («先这样») allowed

@@ -48,14 +48,20 @@ impl Ssh {
         }
         let at = |name: &str| ssh.at(name).display().to_string();
         fs::write(ssh.at("sshd_config"), format!("Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nAuthorizedKeysFile {}\nPidFile none\n\
-            StrictModes no\nUsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitUserRC no\n", at("host"), at("authorized"))).unwrap();
+            StrictModes no\nUsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitUserRC no\n\
+            SetEnv HOME={far} ZDOTDIR={far} PATH={far}:/usr/bin:/bin\n", at("host"), at("authorized"), far = at("far"))).unwrap();
+        // A session there has nothing of who runs the tests, and its git waits while `hold` is there.
+        fs::create_dir(ssh.at("far")).unwrap();
+        let git = Command::new("/bin/sh").args(["-c", "command -v git"]).output().unwrap();
+        fs::write(ssh.at("far/git-receive-pack"), format!("#!/bin/sh\nif [ -e '{hold}' ]; then echo >> '{}'; while [ -e '{hold}' ]; do sleep 0.05; done; fi\n\
+            exec '{}' receive-pack \"$@\"\n", at("held"), String::from_utf8(git.stdout).unwrap().trim(), hold = at("hold"))).unwrap();
         fs::write(ssh.at("config"), format!("Host {NAME}\nHostName 127.0.0.1\nPort {port}\nIdentityFile {}\nIdentitiesOnly yes\nIdentityAgent none\n\
             UserKnownHostsFile {}\nGlobalKnownHostsFile /dev/null\n{more}", at("user"), at("known"))).unwrap();
         fs::create_dir(ssh.at("bin")).unwrap();
-        // `effective`: what ssh makes of our arguments over the user's settings.
-        fs::write(ssh.at("bin/ssh"), format!("#!/bin/sh\n/usr/bin/ssh -G -F '{config}' \"$@\" > '{}' 2>/dev/null\n\
-            echo $$ >> '{}'\nexec /usr/bin/ssh -F '{config}' \"$@\"\n", at("effective"), at("started"), config = at("config"))).unwrap();
-        fs::set_permissions(ssh.at("bin/ssh"), fs::Permissions::from_mode(0o700)).unwrap();
+        // `effective`: what ssh makes of our arguments over the user's settings. A push's has files of its own.
+        fs::write(ssh.at("bin/ssh"), format!("#!/bin/sh\n[ \"$1\" = -N ] || of=-push\n/usr/bin/ssh -G -F '{config}' \"$@\" > '{}'$of 2>/dev/null\n\
+            echo $$ >> '{}'$of\nexec /usr/bin/ssh -F '{config}' \"$@\"\n", at("effective"), at("started"), config = at("config"))).unwrap();
+        for name in ["bin/ssh", "far/git-receive-pack"] { fs::set_permissions(ssh.at(name), fs::Permissions::from_mode(0o700)).unwrap() }
         ssh.knows(true);
         ssh.lets_in(true);
         ssh.up();
@@ -141,10 +147,10 @@ impl Ssh {
         }
     }
 
-    /// Our ssh and what was started with it: the forward's path is on its command line.
+    /// Our ssh, a push's too, and what was started with it, by the paths on their command lines.
     fn left(&self) -> Vec<String> {
-        let mark = self.remote.data.join("link.sock").display().to_string();
-        processes().into_iter().map(|p| p.2).filter(|command| command.contains(&mark)).collect()
+        let marks = [self.remote.data.join("link.sock"), self.remote.data.join("pushes"), self.at("config")].map(|p| p.display().to_string());
+        processes().into_iter().map(|p| p.2).filter(|command| marks.iter().any(|m| command.contains(m))).collect()
     }
 }
 
@@ -469,6 +475,146 @@ fn over_ssh_the_users_own_settings_neither_stop_it_nor_widen_it() {
     assert_eq!(ssh.read("known"), known);
     ssh.remote.cut();
     ssh.gone();
+}
+
+/// An intent on the machine that joined, whose repository is cloned there, and what the data service has of it.
+struct Code { intent: String, port: u16, token: String, repository: String, clone: PathBuf, copy: PathBuf }
+
+impl Code {
+    fn new(ssh: &Ssh, fx: &Fx, s: &Serve, user: &str) -> Self {
+        let (intent, lead) = delegate(s, user, fx.w.project.as_str());
+        let project = projects::project_dir(&ssh.remote.data, &fx.w.project);
+        let (port, token) = ssh.remote.launch(s, user, &lead, &project);
+        let clone = project.join("app");
+        fs::create_dir_all(&clone).unwrap();
+        git(&clone, &["init", "-q", "-b", "main"]);
+        commit(&clone, "a.txt", "one", "first");
+        git(&clone, &["checkout", "-qb", "feat/x"]);
+        let repository = fx.w.remote.to_string();
+        let copy = s.data.join(format!("mirror/{repository}.git"));
+        Self { intent, port, token, repository, clone, copy }
+    }
+
+    /// The change of the list has every line looked at.
+    fn line(&self) -> String {
+        made(&run(&mut agent(self.port, &self.token, &["line", "add", &self.intent, "--title", "work", "--repository", &self.repository, "--branch", "feat/x", "--base", "main"]), 0), "line ")
+    }
+
+    fn commit(&self, text: &str) -> String { commit(&self.clone, "a.txt", text, text) }
+
+    fn has(&self, line: &str) -> Option<String> {
+        use workriver_scan::mirror::{Holds, pair};
+        match pair(&self.copy, line) { Ok(Holds::Pair(held)) => Some(held.pair.head), _ => None }
+    }
+}
+
+#[test]
+fn over_ssh_a_lines_code_arrives_whatever_the_users_settings_say() {
+    let taken = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let own = workriver_sidecar::testing::output_dir();
+    let fixed = "BatchMode no\nStrictHostKeyChecking no\nForwardAgent yes\nPermitLocalCommand yes\nForkAfterAuthentication yes\nExitOnForwardFailure yes\n\
+        RequestTTY force\nSessionType none\nStdinNull yes\nRemoteCommand echo theirs\n";
+    let (mut ssh, fx) = Ssh::new(&format!("{fixed}LocalForward 127.0.0.1:{} 127.0.0.1:1\nControlMaster auto\nControlPath {}\nControlPersist 60\n",
+        taken.local_addr().unwrap().port(), own.path().join("connection").display()));
+    let (fx, s, user) = serve_fx(fx);
+    ssh.join(&s);
+    ssh.start();
+    bound(&s);
+    let code = Code::new(&ssh, &fx, &s, &user);
+    let first = code.commit("two");
+    let one = code.line();
+    // There was no copy: the data service made it.
+    until("the code arrives", || code.has(&one).as_ref() == Some(&first));
+    let second = code.commit("three");
+    let two = code.line();
+    until("the new commit arrives", || [&one, &two].iter().all(|l| code.has(l).as_ref() == Some(&second)));
+    let ours = ssh.read("effective-push");
+    for (key, value) in [("batchmode", "yes"), ("stricthostkeychecking", "true"), ("forwardagent", "no"), ("permitlocalcommand", "no"), ("forkafterauthentication", "no"),
+        ("requesttty", "false"), ("sessiontype", "default"), ("stdinnull", "no"), ("clearallforwardings", "yes")] {
+        assert!(ours.lines().any(|l| l == format!("{key} {value}")), "{key}: {ours}");
+    }
+    assert!(!ours.contains("localforward ") && !ours.contains("remotecommand echo"), "{ours}");
+    assert_eq!(fs::read_dir(own.path()).unwrap().count(), 0, "no shared connection was made");
+    assert_eq!(ssh.started().len(), 1, "a push is no try of the link");
+    ssh.remote.cut();
+    ssh.gone();
+}
+
+#[test]
+fn over_ssh_why_a_push_ended_is_said_by_this_systems_ssh_and_git() {
+    use workriver_scan::mirror::{Definition, Far, Format, Pushed, Reason, Seen, look, make};
+    let (ssh, _fx) = Ssh::new("");
+    let (place, id) = (ssh.at("place"), workriver::ids::RepositoryId::new());
+    fs::create_dir(&place).unwrap();
+    git(&place, &["init", "-q", "-b", "main"]);
+    commit(&place, "a.txt", "one", "first");
+    make(&ssh.at(""), id.as_str(), Format::Sha1).unwrap();
+    let Seen::Pair(pair) = look(&place, &[Definition { branch: "main".into(), base: None }]).unwrap().lines.remove(0) else { panic!("no branch") };
+    let far = Far::new(NAME.into(), format!("'{}' -o BatchMode=yes", ssh.at("bin/ssh").display())).unwrap();
+    let push = |mirror: &str| far.push(&ssh.at("own.git"), &place, &ssh.at(mirror), LineId::new().as_str(), &pair, None, Duration::from_secs(60));
+    let (there, said) = (format!("{id}.git"), |end| match end { Pushed::Unknown(Reason::Other { detail }) => detail, other => panic!("{other:?}") });
+    assert!(matches!(push(&there), Pushed::Done { .. }), "the control");
+    assert_eq!(push("none.git"), Pushed::Failed(Reason::NoMirror));
+    fs::write(ssh.at("far/git-receive-pack"), "#!/bin/sh\necho 'not on this computer' >&2; exit 127\n").unwrap();
+    assert_eq!(said(push(&there)), "not on this computer");
+    ssh.lets_in(false);
+    assert!(said(push(&there)).contains("Permission denied"));
+    ssh.knows(false);
+    assert_eq!(said(push(&there)), "Host key verification failed.");
+}
+
+#[test]
+fn over_ssh_a_push_outlasts_a_cut_and_not_the_service_nor_the_machines_removal() {
+    let (mut ssh, fx) = Ssh::new("");
+    let (fx, mut s, user) = serve_fx(fx);
+    ssh.join(&s);
+    ssh.start();
+    bound(&s);
+    let code = Code::new(&ssh, &fx, &s, &user);
+    // One more push came to the other side and waits there.
+    let held = |ssh: &Ssh, before: usize| until("a push is under way", || ssh.read("held").lines().count() > before);
+    fs::write(ssh.at("hold"), "").unwrap();
+    let (first, one) = (code.commit("two"), code.line());
+    held(&ssh, 0);
+    // As long as it takes, commands are answered and output arrives.
+    let output = workriver::store::rusqlite::Connection::open(s.data.join("output.sqlite")).unwrap();
+    let rows = || output.query_row("SELECT count(*) FROM output", [], |r| r.get::<_, i64>(0)).unwrap();
+    let before = rows();
+    made(&run(&mut agent(code.port, &code.token, &["task", "add", &code.intent, "--kind", "research", "--title", "t", "--text", "search"]), 0), "task ");
+    to_lead(&s, &user, &code.intent, "go on");
+    until("output arrives", || rows() > before);
+    assert_eq!(code.has(&one), None);
+    // Cut off, and it arrives.
+    drop(s);
+    fs::remove_file(ssh.at("hold")).unwrap();
+    until("the push under way ends", || code.has(&one).as_ref() == Some(&first));
+    s = Serve::with_log(&fx.data, &[], None).unwrap();
+    let user = session(&s);
+    bound(&s);
+    fs::write(ssh.at("hold"), "").unwrap();
+    let (second, two) = (code.commit("three"), code.line());
+    held(&ssh, 1);
+    let again = |ssh: &mut Ssh, end| {
+        let before = ssh.read("held").lines().count();
+        signal(ssh.remote.child.as_ref().unwrap().id(), end);
+        ssh.remote.child.take().unwrap().wait().unwrap();
+        ssh.gone();
+        ssh.start();
+        held(ssh, before);
+    };
+    for end in [libc::SIGKILL, libc::SIGTERM] {
+        assert!(ssh.serving().len() > 3, "the control: the link's and the push's");
+        again(&mut ssh, end);
+        assert_eq!(code.has(&two), None);
+    }
+    fs::remove_file(ssh.at("hold")).unwrap();
+    until("what was not pushed arrives after all", || code.has(&two).as_ref() == Some(&second));
+    fs::write(ssh.at("hold"), "").unwrap();
+    code.commit("four");
+    again(&mut ssh, libc::SIGTERM);
+    ok(post(s.port, &format!("/api/machines/{B}/remove"), &user, &json!({})));
+    ssh.gone();
+    assert!(ssh.remote.child.as_mut().unwrap().try_wait().unwrap().is_none(), "what was kept here can still be read");
 }
 
 /// About a minute: ssh finds by itself that nothing answers.
