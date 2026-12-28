@@ -659,7 +659,7 @@ fn removal_fails_the_second_teams_waiting_start() {
     let team = &row["team"];
     assert_eq!(team["machine"],B);
     assert_eq!(team["state"],"failed");
-    assert_eq!(team["fail_reason"],"its machine was removed");
+    assert_eq!(team["fail_reason"],json!({"kind":"machine_removed"}));
     assert_eq!(team["tried"],store(&fx).query_row("SELECT start_try FROM intent WHERE id=?1",[&i],|r|r.get::<_,i64>(0)).unwrap());
     let id = team["lead"].as_str().unwrap();
     let lead = agent_row(&s,&user,id);

@@ -49,4 +49,15 @@ describe('the waiting list', () => {
     expect(host.querySelectorAll('[data-act="takeBack"]')).toHaveLength(1)
     expect(row('m4').querySelector('[data-take-back]')).toBeNull()
   })
+  it("says workriver's notice of an agent by its kind, the agent by its name", async () => {
+    svc.items = [item('m1', null, { sender: 'workriver', first_line: 'the English of it', notice: { agent: 'a9', event: { kind: 'stopped', why: { kind: 'process_gone' } } } })]
+    await act(async () =>
+      root.render(
+        <LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}>
+          <Waiting agent={agent} open onOpen={() => {}} nameOf={x => (x === 'a9' ? 'worker-2' : x)} onMessage={() => {}} />
+        </LiveContext.Provider>,
+      ),
+    )
+    expect(host.querySelector('li')!.textContent).toContain('Agent worker-2 stopped: its process is gone.')
+  })
 })

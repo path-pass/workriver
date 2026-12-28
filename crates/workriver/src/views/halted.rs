@@ -45,7 +45,7 @@ pub struct Leadless {
 /// it no more, and why the last time.
 pub struct ManagerStopped {
     pub project: ProjectId,
-    pub reason: String,
+    pub reason: work::Cause,
     pub tries: u32,
     pub since: SystemTime,
 }
@@ -137,7 +137,7 @@ pub fn halted(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>, asking: &
     for a in agents::managers_of(b, view, &open.iter().cloned().collect::<Vec<_>>())? {
         if !a.machine.as_ref().is_some_and(|m| machines.contains(m)) { continue }
         if let (Some(tries), Some(reason)) = (a.not_started_again(), a.start_error) {
-            managers.push(ManagerStopped { project: a.project, reason, tries, since: a.state_since });
+            managers.push(ManagerStopped { project: a.project, reason: work::Cause::of(&reason), tries, since: a.state_since });
         }
     }
     managers.sort_by_key(|m| m.since);

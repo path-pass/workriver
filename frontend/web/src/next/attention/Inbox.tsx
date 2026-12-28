@@ -18,7 +18,7 @@ import { TONE } from '../app/roles'
 import { ShowWork } from '../app/showConversation'
 import { AskHead } from '../chat/cards/Approval'
 import { useChatText } from '../chat/text'
-import { useAgentsText } from '../agents/text'
+import { useAgentsText, useCause, useNotice } from '../agents/text'
 import { kindIcon, kindName } from '../intents/kinds'
 import { useIntentText } from '../intents/text'
 import { useMinute } from '../lib/clock'
@@ -75,6 +75,8 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, act: ReturnT
   const intents = useIntentText()
   const projects = useProjectsText()
   const agents = useAgentsText()
+  const cause = useCause()
+  const notice = useNotice()
   const work = useContext(ShowWork)
   const project = (id: string) => titles[id] ?? id
   const middle = () => {
@@ -115,7 +117,7 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, act: ReturnT
     }
     case 'lead': {
       const l = r.lead
-      const said = words(l.shown, lang)
+      const said = words(l.shown, lang, cause)
       const word = visible(projects.t(`intent.${said.key}`, said.values))
       return {
         kind: 'seat', icon: 'manager',
@@ -126,7 +128,7 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, act: ReturnT
     }
     case 'manager': {
       const m = r.manager
-      const word = visible(agents.t('row.stoppedWhy', { why: m.reason }))
+      const word = visible(agents.t('row.stoppedWhy', { why: cause(m.reason) }))
       return {
         kind: 'seat', icon: 'manager',
         title: t('managerKeepsStopping', { project: visible(project(m.project)), tries: num(m.tries) }),
@@ -167,7 +169,7 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, act: ReturnT
     }
     case 'message': {
       const m = r.message
-      const first = m.text.split('\n')[0]!
+      const first = m.record?.notice ? notice(m.record.notice, id => nameOf(names, id)) : m.text.split('\n')[0]!
       const c = m.place.channel
       return {
         kind: 'message', icon: 'talk',

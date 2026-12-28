@@ -9,8 +9,8 @@ import { TONE } from '../app/roles'
 import type { Agent, Machine, Order, TaskRow } from '../api/wire'
 import { useMinute } from '../lib/clock'
 import type { Acted } from './acted'
-import { cutOff, held, line, orderWords, outcome, STUCK_AFTER_MS, timed, unreached, unusable, waitingCount, type NameOf, type Words } from './line'
-import { useAgentsText, useSince } from './text'
+import { cutOff, held, line, orderWords, outcome, STUCK_AFTER_MS, unreached, unusable, waitingCount, written, type NameOf, type Words } from './line'
+import { useAgentsText, useCause, useSince } from './text'
 
 /** What the words of an agent are made of. */
 export interface About {
@@ -35,15 +35,16 @@ const QUIET = 'text-ink-2'
 export function useSaid({ agent: a, machines, intentNo, tasks, nameOf, acted }: About) {
   const { t, lang } = useAgentsText()
   const since = useSince()
+  const cause = useCause()
   const refusal = useRefusalWords()
   const l = line(a, nameOf, machines)
   const h = held(a)
   // "held … for 6 min" is counted on the page: the one clock, only while it is drawn.
   useMinute(h !== null)
   const stuck = useStuck(h?.since ?? null)
-  const say = (w: Words) => visible(t(w.key as never, timed(w.values, lang)))
+  const say = (w: Words) => visible(t(w.key as never, written(w.values, lang, cause)))
   const ordered = (o: Order) => {
-    const w = orderWords(o)
+    const w = orderWords(a, o)
     return t((w.reason && hasText('agents', w.reason) ? w.reason : w.word) as never)
   }
   const order = (o: Order) => `${t(`order.${o.kind}` as never, { turn: o.turn ?? '' })} ${ordered(o)}`

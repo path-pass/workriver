@@ -44,6 +44,7 @@ order number, and gives the form it is given to the agent in.
 | `kind` | `text` / `system` |
 | `text` | Markdown |
 | `record_kind?`, `record_id?` | A system message's record (section 7) |
+| `said?` | Beside a notice of an agent (stopped, started again, could not start, not started again, out of quota, closed): what its `text` says as a kind and values (`AgentNotice` in `agents/notice.rs`, JSON), for the page to say in the reader's language. Only the service writes it: it is part of the record, which no post of an agent or the user can give. A row from before it, or a kind this build does not know, is shown by its `text`. The agents and the CLI read `text`, which is English |
 | `recipient?` | **At most one**: `human`, `agent:<id>`, `manager`, `teamlead`; or none |
 | `pos` INTEGER | Its place in its channel, given when it is written; one message per channel and `pos` (section 3.1) |
 | `order_no?` INTEGER | The order number of a message that has an agent or a role as its recipient: 1000 when the author is the user or the system, 2000 a manager, 3000 a teamlead, 4000 a worker ([delivery.md](delivery.md) section 5). **A post computes it from the scope's `who`, once; nobody passes it and nothing changes it** |

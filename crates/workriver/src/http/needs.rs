@@ -110,7 +110,7 @@ pub(super) struct LeadNeed {
 #[ts(export_to = "wire.ts")]
 pub(super) struct ManagerNeed {
     project: String,
-    reason: String,
+    reason: crate::work::Cause,
     tries: u32,
     #[ts(type = "number")]
     since_ms: u64,

@@ -75,7 +75,7 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Notices<B> for ChatNotices<'_, B>
                     Author::Agent(id) => Sender::Agent(id),
                 };
                 if matches!(a.recipient, Recipient::Agent(_)) && sender == Sender::System {
-                    left = not_given(self.b, view, &[m.clone()])?;
+                    left = not_given(self.b, view, &[m.clone()])?.iter().map(|x| format!(" {x}")).collect();
                 }
                 (sender, found(&m)?)
             }
