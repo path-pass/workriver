@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dropFrom, windowOf } from './window'
+import { windowOf } from './window'
 
 describe('what the list keeps and reads, by one distance (page.md 7.1)', () => {
   it('keeps empty pages at the edges it is reading through, and one drawn page below the zone', () => {
@@ -36,23 +36,6 @@ describe('what the list keeps and reads, by one distance (page.md 7.1)', () => {
     // At the newest the page below the zone is kept too, and nothing is read on.
     expect(windowOf([50, 50, 50, 50], 200, { first: 60, last: 90 }, true)).toEqual({ from: 1, to: 2, older: false, onward: false })
     expect(windowOf([50, 50, 50], 150, { first: 60, last: 110 }, true)).toEqual({ from: 1, to: 2, older: false, onward: false })
-  })
-
-  it('holds one page back above where less is left below the view than what goes is high, but at the very bottom', () => {
-    // Four pages, where each starts and where the last ends; pages 0 and 1 are to go, 5000 px.
-    const tops = [-6000, -2000, -1000, 3000, 7000]
-    expect(dropFrom(tops, 2, 3, 2000)).toBe(2)
-    expect(dropFrom(tops, 2, 3, 2001)).toBe(1)
-    expect(dropFrom(tops, 2, 3, 6999)).toBe(1)
-    expect(dropFrom(tops, 2, 3, 7000)).toBe(2)
-    expect(dropFrom(tops, 0, 3, 6000)).toBe(0)
-  })
-
-  it('counts below the view only the pages that stay: a long way back up drops at both ends', () => {
-    // Pages 9000, 3600, 3600 and 3600 px high, the view 600 at 10000; the last page goes too.
-    const tops = [-10000, -1000, 2600, 6200, 9800]
-    expect(dropFrom(tops, 1, 2, 600)).toBe(0)
-    expect(dropFrom(tops, 1, 3, 600)).toBe(1)
   })
 
   it('a row past the pages held (the user’s own, not written yet) is the last page’s', () => {
@@ -134,47 +117,5 @@ describe('the list at rest asks nothing more (u239 architecture review, P1-1)', 
       const r = settle(h, 400, view, { pages: [50, 50], anchor: 330 + (seed % 60), at: seed % 50 })
       once(r.asked)
     }
-  })
-})
-
-// A reader going down 40 px at a time, a page of 50 read at once where one is asked for.
-describe('the way down to the newest', () => {
-  function down(height: (page: number) => number, total: number) {
-    const view = 600
-    let pages = [0]
-    let y = 0 // the view's top, from the first page's start
-    let most = 0
-    let moved = 0
-    const top = (k: number) => pages.slice(0, k).reduce((a, p) => a + 50 * height(p), 0)
-    for (;;) {
-      const tops = [...pages, 0].map((_, k) => top(k) - y)
-      const end = tops.at(-1)!
-      const row = (at: number) => {
-        const k = tops.findIndex((t, k) => at >= t && at < (tops[k + 1] ?? t))
-        return k < 0 ? (at < 0 ? -1 : 50 * pages.length) : 50 * k + Math.floor((at - tops[k]!) / height(pages[k]!))
-      }
-      const newest = pages.at(-1) === total - 1
-      const w = windowOf(pages.map(() => 50), 50 * pages.length, { first: row(-view), last: row(2 * view - 1) }, newest)
-      const from = dropFrom(tops, w.from, w.to, view)
-      const gone = top(from)
-      const below = tops[w.to + 1]! - view
-      if (gone > below && below >= 1) moved++ // where WebKit moves the view; this reader stays on their row
-      y -= gone
-      pages = pages.slice(from, w.to + 1)
-      if (w.onward && pages.at(-1)! < total - 1) pages.push(pages.at(-1)! + 1)
-      most = Math.max(most, pages.length)
-      if (newest && end <= view) return { most, moved }
-      y += Math.min(40, Math.max(0, top(pages.length) - view - y))
-    }
-  }
-
-  it('never holds more than one page over the bound, whatever the pages are high', () => {
-    for (const first of [72, 180, 1000]) expect(down(p => (p === 0 ? first : 72), 40).most, `first rows of ${first}`).toBeLessThanOrEqual(4)
-    expect(down(p => 20 + ((p * 7919) % 400), 60).most).toBeLessThanOrEqual(5)
-  })
-
-  it('leaves the view where it is on pages of about one height', () => {
-    for (const h of [24, 72, 110]) expect(down(() => h, 20).moved, `rows of ${h}`).toBe(0)
-    expect(down(p => 72 + ((p * 7) % 30), 40).moved).toBe(0)
   })
 })

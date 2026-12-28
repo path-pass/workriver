@@ -1295,11 +1295,8 @@ conversation stays the one that was open.
   the zone meets that last page: going down, the page below is then mostly in before a page
   above is dropped (WebKit, where a drop above shortens the range below the view, clamps the
   view to its end instead of keeping its rows; the manager's decision of 2026-12-13, a page over
-  the bound meanwhile). It is only asked for early: nothing waits for it. Where it has not come,
-  or the newest is near, less can be left below the view than the pages above are high: then one
-  page above stays until there is room, or until the reader is at the very bottom, where the clamp moves
-  nothing. Only one, so the rows held are bounded whatever a page is high: where pages differ so much in
-  height that a second would have to wait, it goes, and WebKit may move the view. So a page read at an end lies partly in the zone when it
+  the bound meanwhile). It is only asked for early: nothing waits for it, and a page above
+  may be dropped before it has come. So a page read at an end lies partly in the zone when it
   comes, or is the page held below it, and is kept, and a page is dropped only when it lies
   wholly outside the zone and is not that page, where nothing reads it again: whatever a page's size (a message
   that came is a page of one row; 50 one-line rows can be shorter than the view), the list
@@ -1329,8 +1326,10 @@ conversation stays the one that was open.
   `ui/primitives/message-scroller.tsx`; the user's decision of 2026-12-13): it opens at the
   bottom, follows new messages while the reader is at the bottom, keeps the reader's row
   when a page comes above, and puts a message jumped to at the view's middle. Rows dropped
-  above are kept in place by the browser's own scroll anchoring. Nothing of the page's
-  writes the scroller's place or corrects it. **The bar is an ordinary product's** (the
+  above are kept in place by the browser's own scroll anchoring. The page writes the
+  scroller's place in one case only: right after it dropped a page above, before the paint,
+  where the row at the view's top is over 1 px off. WebKit moves the view where the list
+  below it is shorter than what went, and now and then keeps no row at all. **The bar is an ordinary product's** (the
   user's): on opening the newest is in view; when a page comes above, the row read stays in
   view (a small shift or flicker is accepted); a jump ends with its message in view; a place
   that is off and cured by scrolling by hand is not a defect.

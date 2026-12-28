@@ -1019,9 +1019,13 @@ test('a_far_page_dropped_moves_nothing_in_view', async ({ page, d }) => {
   }).toPass()
 })
 
-// Where less is left to scroll below the view than a dropped page was high, WebKit moves the view: a
-// page below that comes only once the reader is at the end of what is held, and the way to the newest.
-test('a_reader_going_down_to_the_newest_keeps_their_rows_while_each_page_below_comes_late', async ({ page, d }) => {
+/** The browser keeps no row in place by itself, as WebKit now and then does: only the page does. */
+const keepsNoRows = (page: Page) => page.addStyleTag({ content: '[data-scroller] { overflow-anchor: none !important }' })
+
+// A page below comes only once the reader is at the end of what is held: less is left below the view
+// than a page dropped above is high.
+for (const anchored of [true, false])
+test(`a_reader_going_down_to_the_newest_keeps_their_rows_while_each_page_below_comes_late${anchored ? '' : '_where_the_browser_keeps_none'}`, async ({ page, d }) => {
   test.setTimeout(120_000)
   const harbor = await project(d, 'harbor')
   const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
@@ -1040,6 +1044,7 @@ test('a_reader_going_down_to_the_newest_keeps_their_rows_while_each_page_below_c
   })
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}#m-${messages[100]!.id}`)
   await expect(page.locator(`[data-message="${messages[100]!.id}"]`)).toBeInViewport()
+  if (!anchored) await keepsNoRows(page)
   await settled(page)
   // The row at the view's middle is noted before each step, 40 px down or a page's coming; a page
   // dropped meanwhile has ten frames more to settle; then that row is still in view.
@@ -1416,6 +1421,57 @@ test('a_jump_lands_on_a_message_the_list_holds_and_on_one_it_does_not', async ({
   await jumpInside(page, far)
 })
 
+test('a_reader_at_the_bottom_still_follows_once_a_page_above_was_dropped', async ({ page, d }) => {
+  test.setTimeout(120_000)
+  const harbor = await project(d, 'harbor')
+  const place = `project:${harbor.id}`
+  const root = await say(d, place, 'Made-up root of a thread that grows')
+  const reply = async (text: string) => (await d.api.post<{ message: { id: string } }>('/api/chat/post', { place, root, text })).body.message.id
+  const early = await reply('Made-up early reply')
+  for (let k = 1; k <= 130; k++) await reply(`Made-up reply ${k}`)
+  await signedIn(page, d)
+  const { origin } = new URL(page.url())
+  await page.goto(`${origin}/p/${harbor.id}?thread=${root}`)
+  await expect(list(page).locator('[data-message]').last()).toBeInViewport()
+  await settled(page)
+  await keepsNoRows(page)
+  // The replies come one at a time under a reader at the bottom, until the first page has gone above.
+  const first = await list(page).getAttribute('data-first')
+  await expect(async () => {
+    const id = await reply('Made-up reply at the bottom')
+    await expect(page.locator(`[data-message="${id}"]`)).toBeInViewport()
+    expect(await list(page).getAttribute('data-first')).not.toBe(first)
+  }).toPass({ intervals: [0], timeout: 60_000 })
+  for (let k = 0; k < 3; k++) {
+    const id = await reply('Made-up reply after the drop')
+    await expect(page.locator(`[data-message="${id}"]`)).toBeInViewport()
+  }
+  // From an early reply down to the newest: the page puts the reader's row back on the way. That
+  // is not taken for the reader going up: at the bottom the next reply is followed.
+  await page.goto('about:blank')
+  await page.goto(`${origin}/p/${harbor.id}?thread=${root}#m-${early}`)
+  await expect(page.locator(`[data-message="${early}"]`)).toBeInViewport()
+  await settled(page)
+  await keepsNoRows(page)
+  // once: how often the position was written up, by the page alone, on the way down.
+  const back = await list(page).locator('[data-scroller]').evaluate(async s => {
+    const list = s.closest<HTMLElement>('[data-conversation-list]')!
+    s.dispatchEvent(new WheelEvent('wheel', { deltaY: 1, bubbles: true }))
+    let back = 0
+    while (list.dataset.end !== '' || s.scrollHeight - s.clientHeight - s.scrollTop >= 1) {
+      const was = (s.scrollTop += 40)
+      await new Promise(ok => requestAnimationFrame(ok))
+      if (s.scrollTop < was - 100) back++
+    }
+    return back
+  })
+  expect(back).toBeGreaterThan(0)
+  for (let k = 0; k < 3; k++) {
+    const id = await reply('Made-up reply once down again')
+    await expect(page.locator(`[data-message="${id}"]`)).toBeInViewport()
+  }
+})
+
 /** A thread of 70 replies, its last ones cards that name an agent; its address. */
 async function threadNamingAgents(d: Daemon) {
   const harbor = await project(d, 'harbor')
@@ -1463,7 +1519,9 @@ test('a_thread_drawn_before_its_names_are_read_would_change_height_so_it_waits_f
   await expect(list(page).locator('[data-message]').last()).toBeInViewport()
   await expect(list(page).getByText('manager', { exact: true }).last()).toBeVisible()
   await settled(page)
+  // once: what the page recorded since it was opened.
   const had = await page.evaluate(() => (window as unknown as { had: Record<string, number[]> }).had)
+  // once: a card the settled list shows.
   const card = await list(page).locator('[data-row]').filter({ hasText: 'did not get through to manager' }).last().getAttribute('data-row')
   expect(Object.keys(had)).toEqual(expect.arrayContaining(['title line', 'view', card]))
   expect(Object.entries(had).filter(([, h]) => h.length > 1), 'what changed its height once drawn').toEqual([])

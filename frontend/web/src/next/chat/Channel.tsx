@@ -10,6 +10,7 @@
 // `chat:bottom` when it is first put at the bottom, `chat:at` when the message jumped to is
 // drawn, `chat:older` when an older page is drawn above.
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import * as calls from '../api/calls'
 import type { Reader } from '../api/live'
 import { useLive, useLiveContext } from '../api/useLive'
@@ -27,7 +28,7 @@ import { Seen } from './seen'
 import { pendingId, sentSince, usePending, type Outbox } from './outbox'
 import { RefsContext, type Lookup } from './refs'
 import { Reads } from './reads'
-import { dropFrom, pageOf, windowOf, type Zone } from './window'
+import { pageOf, windowOf, type Zone } from './window'
 import { useChatText } from './text'
 
 /**
@@ -263,16 +264,20 @@ function Rows({ held, rows: items, sizes, at, reads, heard, toNewest, unfold }: 
     const drawn = rowsOf(box.current!)
     const w = windowOf(sizes, drawn.length, m.zone, held.end)
     const kept = [w.from, w.to, ...guarded(box.current!).map(page)]
+    const from = Math.min(...kept)
     const to = Math.max(...kept)
-    let row = 0
-    const tops = sizes.map(n => drawn[Math.min((row += n) - n, drawn.length - 1)]!.getBoundingClientRect().top)
-    tops.push(drawn.at(-1)!.getBoundingClientRect().bottom)
-    const from = dropFrom(tops, Math.min(...kept), to, scroller.current!.getBoundingClientRect().bottom)
     // The pages at the ends are asked for of the list drawn, before what is kept changes it;
     // asked only: what is kept changes now, whether or not they have come.
     if (w.older) void r.older(held)
     if (w.onward && !held.end) void r.onward(held)
-    r.keep(held, from, to)
+    const top = drawn[m.first]
+    if (from === 0 || !top) return r.keep(held, from, to)
+    // A page goes above. WebKit does not always keep the rows in place then, so the row at the
+    // view's top is put back where it was; in one step, so that no scrolling comes between.
+    const y = top.getBoundingClientRect().top
+    flushSync(() => r.keep(held, from, to))
+    const off = top.getBoundingClientRect().top - y
+    if (top.isConnected && Math.abs(off) > 1) scroller.current!.scrollTop += off
   }
   const look = useCallback(() => {
     if (scroller.current && box.current) ask.current(meetsOf(scroller.current, box.current))
