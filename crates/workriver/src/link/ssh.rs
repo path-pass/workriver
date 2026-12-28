@@ -125,18 +125,19 @@ impl Ssh {
         let mut running = self.running.lock().await;
         if running.as_mut().is_none_or(|r| !matches!(r.shell.try_wait(), Ok(None))) { *running = Some(self.start()?) }
         let shell = &mut running.as_mut().expect("it was started").shell;
-        // Its mode is set here: an ssh before 10.6 lets the user's StreamLocalBindMask win over ours.
         let listens = async {
-            while !std::fs::symlink_metadata(&self.here).is_ok_and(|m| m.file_type().is_socket())
-                || std::fs::set_permissions(&self.here, std::fs::Permissions::from_mode(0o600)).is_err() { time::sleep(Duration::from_millis(50)).await }
+            while !std::fs::symlink_metadata(&self.here).is_ok_and(|m| m.file_type().is_socket()) { time::sleep(Duration::from_millis(50)).await }
         };
-        let why = tokio::select! {
+        let listens = tokio::select! {
             biased;
-            status = shell.wait() => format!("ssh ended: {}", status?),
-            listens = time::timeout(SILENCE, listens) => match listens {
-                Ok(()) => return Ok(()),
-                Err(_) => format!("ssh made no connection within {} seconds", SILENCE.as_secs()),
-            },
+            status = shell.wait() => Err(format!("ssh ended: {}", status?)),
+            listens = time::timeout(SILENCE, listens) => listens.map_err(|_| format!("ssh made no connection within {} seconds", SILENCE.as_secs())),
+        };
+        let Err(why) = listens else {
+            // An ssh before 10.6 lets the user's StreamLocalBindMask win over the command line's.
+            let private = std::fs::set_permissions(&self.here, std::fs::Permissions::from_mode(0o600));
+            if private.is_err() { running.take().expect("it was started").end().await; }
+            return private.with_context(|| format!("{} cannot be given mode 0600", self.here.display()));
         };
         let said = running.take().expect("it was started").end().await;
         anyhow::bail!(said.unwrap_or(why))
