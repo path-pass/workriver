@@ -51,6 +51,7 @@ pub mod sidecars;
 pub(crate) mod store;
 mod consumer;
 mod daemon;
+mod notice;
 pub mod seam;
 
 use std::path::Path;
@@ -59,6 +60,7 @@ use std::time::{Duration, SystemTime};
 pub use consumer::{Consumer, Handled, PASS_AGAIN};
 #[cfg(feature = "stand-in")]
 pub use daemon::MOST_PAUSE;
+pub use notice::{AgentEvent, AgentNotice};
 pub use daemon::{Daemon, Handle, Queue, SHARE, Timings};
 pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, DirSeen, Entry, Event, Fail, Found, Killed, Launch, Local, ListedAs, Listed, ListedForm, Listing, MachineOrder, Observed, Process, ProcessOutcome, Report, Runtime, Seen, SeenBy, SweepTarget, Swept, Unknown};
 pub use store::{Agent, AgentState, By, Harness, HarnessError, Position, Reminder, ReminderKind, RoleScope, Stage, Start};
@@ -316,6 +318,11 @@ pub fn card<B: AgentsStore + WorkStore + ChatStore>(b: &B, chat: &Chat<B>, unit:
     let record = crate::work::RecordKind::Approval.record(approval);
     let by = access_chat::scope(&Principal::workriver())?;
     Ok(chat.post_quiet(unit, &by, place, text, workriver_chat::Quiet::Nobody, Some(record), None)?)
+}
+
+/// The record of a notice's agent, with the notice.
+fn noticed(n: &AgentNotice) -> workriver_chat::RecordRef {
+    workriver_chat::RecordRef { said: Some(n.stored()), ..crate::work::RecordKind::Agent.record(&n.agent) }
 }
 
 fn notice_place<B: WorkStore>(b: &B, view: &B::View<'_>, a: &Agent) -> Result<Place, Fault> {
@@ -1520,8 +1527,8 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                     claimed.launch_try = Some(project.start_try);
                 }
                 self.b.update_agent(O, unit, &claimed)?;
-                let text = format!("Agent {} stopped and is being started again (generation {}).", claimed.id, claimed.generation);
-                if by_itself { self.note(unit, &claimed, &text)? } else { self.tell(unit, &claimed, &text)? }
+                let what = AgentEvent::StartedAgain { generation: claimed.generation };
+                if by_itself { self.note(unit, &claimed, what)? } else { self.tell(unit, &claimed, what, Vec::new())? }
                 Ok::<_, Error>(None)
             })
         };
@@ -1682,17 +1689,23 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// channel, to its teamlead (a teamlead's: to the manager, in the same place); a
     /// manager's, in the project's channel to the user. In the caller's unit, which writes the
     /// record, with the message's delivery row.
-    fn tell(&self, unit: &mut B::Unit<'_>, a: &Agent, text: &str) -> Result<(), Error> {
+    fn tell(&self, unit: &mut B::Unit<'_>, a: &Agent, event: AgentEvent, answers: Vec<work::NotGiven>) -> Result<(), Error> {
         let (place, to) = place_for(self.b, B::view(unit), a)?;
-        self.post(unit, &place, to, text, a)
+        self.say(unit, &place, to, &AgentNotice { agent: a.id.to_string(), event: Some(event), answers })
+    }
+
+    /// `notice` in `place` to `to`: its text, and its kind and values beside it.
+    fn say(&self, unit: &mut B::Unit<'_>, place: &Place, to: Recipient, notice: &AgentNotice) -> Result<(), Error> {
+        post(self.b, self.chat, unit, place, to, &notice.to_string(), noticed(notice)).map(drop)
     }
 
     /// The same to nobody: what happened is on record where the agent is, not unread for the
     /// user and given to no agent.
-    fn note(&self, unit: &mut B::Unit<'_>, a: &Agent, text: &str) -> Result<(), Error> {
+    fn note(&self, unit: &mut B::Unit<'_>, a: &Agent, event: AgentEvent) -> Result<(), Error> {
         let (place, _) = place_for(self.b, B::view(unit), a)?;
+        let notice = AgentNotice { agent: a.id.to_string(), event: Some(event), answers: Vec::new() };
         let by = access_chat::scope(&Principal::workriver())?;
-        self.chat.post_quiet(unit, &by, place, text, workriver_chat::Quiet::Nobody, Some(crate::work::RecordKind::Agent.record(&a.id)), None)?;
+        self.chat.post_quiet(unit, &by, place, &notice.to_string(), workriver_chat::Quiet::Nobody, Some(noticed(&notice)), None)?;
         Ok(())
     }
 

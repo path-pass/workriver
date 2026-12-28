@@ -15,7 +15,7 @@ import { useLive } from '../../api/useLive'
 import { FailedRead, Placeholder, RefusalLine } from '../../app/frames'
 import { useMinute } from '../../lib/clock'
 import { waitingCount, type NameOf } from '../line'
-import { useAgentsText, useSince } from '../text'
+import { useAgentsText, useNotice, useSince } from '../text'
 
 export function Waiting({ agent, open, onOpen, nameOf, onMessage }: { agent: Agent; open: boolean; onOpen: (open: boolean) => void; nameOf: NameOf; onMessage: (m: string) => void }) {
   const { t } = useAgentsText()
@@ -51,7 +51,8 @@ function Row({ w, nameOf, onMessage }: { w: WaitingItem; nameOf: NameOf; onMessa
   const since = useSince()
   const act = useAct()
   const who = w.sender === 'human' ? t('wait.you') : w.sender === 'workriver' ? t('wait.workriver') : nameOf(w.sender)
-  const text = w.first_line ?? ''
+  const notice = useNotice()
+  const text = w.notice ? notice(w.notice, nameOf) : (w.first_line ?? '')
   return (
     <li className="flex flex-col text-xs" data-wait={w.kind} data-wait-of={w.id} data-state={w.state}>
       <span className="flex items-baseline gap-2">

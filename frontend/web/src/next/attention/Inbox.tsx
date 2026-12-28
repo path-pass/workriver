@@ -18,7 +18,7 @@ import { TONE } from '../app/roles'
 import { ShowWork } from '../app/showConversation'
 import { AskHead } from '../chat/cards/Approval'
 import { useChatText } from '../chat/text'
-import { useAgentsText, useCause } from '../agents/text'
+import { useAgentsText, useCause, useNotice } from '../agents/text'
 import { kindIcon, kindName } from '../intents/kinds'
 import { useIntentText } from '../intents/text'
 import { useMinute } from '../lib/clock'
@@ -76,6 +76,7 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, act: ReturnT
   const projects = useProjectsText()
   const agents = useAgentsText()
   const cause = useCause()
+  const notice = useNotice()
   const work = useContext(ShowWork)
   const project = (id: string) => titles[id] ?? id
   const middle = () => {
@@ -168,7 +169,7 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, act: ReturnT
     }
     case 'message': {
       const m = r.message
-      const first = m.text.split('\n')[0]!
+      const first = m.record?.notice ? notice(m.record.notice, id => nameOf(names, id)) : m.text.split('\n')[0]!
       const c = m.place.channel
       return {
         kind: 'message', icon: 'talk',

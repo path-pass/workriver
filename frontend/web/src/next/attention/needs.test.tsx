@@ -157,6 +157,13 @@ describe('the groups and their rows (7.2)', () => {
     expect(group('blocking')!.querySelector('h3')!.textContent).toBe(`Blocking ${1 + asks().gates.length}`)
   })
 
+  it("workriver's notice of an agent is said by its kind and values, the agent by its name", async () => {
+    const n = waits()
+    const m = { ...n.messages[0]!, author: { kind: 'system' as const }, record: { kind: 'agent' as const, id: 'a9', notice: { agent: 'a9', event: { kind: 'stopped' as const, why: { kind: 'process_gone' as const } } } } }
+    await draw({ ...n, messages: [m], names: { ...n.names, a9: { kind: 'agent', name: 'manager' } as never } })
+    expect(rows('message')[0]!.querySelector('.title')!.textContent).toBe('Agent manager stopped: its process is gone.')
+  })
+
   it('nothing waits: it says so', async () => {
     await draw({ gates: [], approvals: [], messages: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], cut_off: [], project_titles: {}, names: {} })
     expect(host.textContent).toBe('Nothing needs you.')

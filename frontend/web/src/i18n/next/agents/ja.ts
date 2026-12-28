@@ -62,6 +62,16 @@ const ja: OneForm<typeof en> = {
   stuckWhole: '止まっているかもしれません：ターンを停止するか終了してください',
   waiting_other: '{{count}} 件待機中',
   leftovers_other: '前回の実行の {{count}} 個のプロセスがまだ動いています',
+  notice: {
+    stopped: '{{agent}} が停止しました：{{why}}。',
+    started_again: '{{agent}} が停止したため、再起動しています（{{generation}} 回目の起動）。',
+    did_not_start: '{{agent}} を起動できませんでした。',
+    keeps_stopping: '{{agent}} は起動直後の停止が {{times}} 回続いたため、自動では再起動しません。',
+    out_of_quota: '{{agent}} は今使えません：harness の利用枠を使い切りました。',
+    closed: '{{agent}} を閉じました。',
+    closed_left: '{{agent}} を閉じました。まだ動いているプロセス：{{left}}。',
+    answer: '{{gate}} へのあなたの回答（{{task}} の前に置かれたもの）が、agent に届いていない可能性があります。',
+  },
   cause: {
     harness_exited: 'ハーネスが終了しました',
     process_gone: 'プロセスがなくなりました',

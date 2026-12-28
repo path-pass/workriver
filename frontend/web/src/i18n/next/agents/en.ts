@@ -65,6 +65,16 @@ const en = {
   leftovers_one: '{{count}} process of its previous run is still running',
   leftovers_other: '{{count}} processes of its previous run are still running',
   // Why it stopped or did not start.
+  notice: {
+    stopped: 'Agent {{agent}} stopped: {{why}}.',
+    started_again: 'Agent {{agent}} stopped and is being started again (start number {{generation}}).',
+    did_not_start: 'Agent {{agent}} could not start.',
+    keeps_stopping: 'Agent {{agent}} stopped soon after its start {{times}} times in a row and is not started again.',
+    out_of_quota: 'Agent {{agent}} cannot be used now: its harness is out of quota.',
+    closed: 'Agent {{agent}} was closed.',
+    closed_left: 'Agent {{agent}} was closed; still running: {{left}}.',
+    answer: 'Your answer to {{gate}}, put before {{task}}, may not have reached its agent.',
+  },
   cause: {
     harness_exited: 'its harness exited',
     process_gone: 'its process is gone',
