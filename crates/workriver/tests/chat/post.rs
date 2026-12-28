@@ -73,7 +73,7 @@ fn a_tasks_thread_is_under_its_announcing_message_written_in_the_same_unit() {
     assert_eq!(n.tasks(), vec![("t1".to_string(), root.to_string())]);
     let m = n.full(&root);
     assert_eq!((m.kind, m.author, m.recipient), (Kind::System, Author::System, None));
-    assert_eq!(m.record, Some(RecordRef { kind: "task".into(), id: "t1".into() }));
+    assert_eq!(m.record, Some(RecordRef { kind: "task".into(), id: "t1".into(), said: None }));
     assert_eq!(m.pos, 1, "its pos given in the same unit");
     let q = n.post(&worker(), in_thread(&root), "a question", to_lead()).unwrap();
     assert_eq!(n.full(&q).place, in_thread(&root));

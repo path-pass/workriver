@@ -363,10 +363,11 @@ fn missing_program_keeps_registration() {
 }
 
 fn assert_start_error(row: &Value, code: &str, why: &str) {
-    let reason = row["start_error"].as_str().unwrap();
-    for word in [row["name"].as_str().unwrap(), A, "codex", why] {
-        assert!(reason.contains(word), "{word} missing in {reason}");
-    }
+    let reason = &row["start_error"];
+    assert_eq!((&reason["agent"], &reason["harness"]), (&row["name"], &json!("codex")));
+    assert_eq!(reason["kind"], format!("harness_{code}"));
+    let said = serde_json::from_value::<workriver::work::Cause>(reason.clone()).unwrap().to_string();
+    assert!(said.contains(why), "{said}");
     assert_eq!(row["harness_error"], code);
 }
 

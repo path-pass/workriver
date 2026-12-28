@@ -22,7 +22,7 @@ use workriver_chat::store::{ChannelKey, ChatChanged, Cut, MentionFrom, MentionPl
 const MESSAGE: Table = Table {
     name: "message",
     columns: &[
-        "id", "created_at", "project_id", "intent_id", "thread_root", "author", "kind", "text", "record_kind", "record_id", "recipient", "void_at", "order_no", "pos", "draft",
+        "id", "created_at", "project_id", "intent_id", "thread_root", "author", "kind", "text", "record_kind", "record_id", "recipient", "void_at", "order_no", "pos", "draft", "said",
     ],
     key: &["id"],
 };
@@ -55,7 +55,7 @@ pub fn v1(c: &Connection) -> rusqlite::Result<()> {
              author TEXT NOT NULL,
              kind TEXT NOT NULL, text TEXT NOT NULL, record_kind TEXT, record_id TEXT,
              recipient TEXT, void_at TEXT,
-             order_no INTEGER, pos INTEGER NOT NULL, draft TEXT);
+             order_no INTEGER, pos INTEGER NOT NULL, draft TEXT, said TEXT);
          CREATE INDEX message_place ON message(project_id, intent_id, thread_root, pos);
          CREATE INDEX message_unread ON message(project_id, intent_id, thread_root, pos) WHERE recipient = 'human';
          CREATE INDEX message_shown ON message(project_id, intent_id, thread_root, author, recipient) WHERE thread_root IS NOT NULL AND (author = 'human' OR recipient IS NULL OR recipient = 'human');
@@ -121,7 +121,7 @@ fn recipient_of(code: &str) -> Result<Recipient, Fault> {
 const COLUMNS: &str = "m.id, m.project_id, m.intent_id, m.thread_root, m.author, m.kind,
      CASE WHEN length(CAST(m.text AS BLOB)) > ?2 THEN substr(CAST(m.text AS BLOB), 1, ?1) ELSE CAST(m.text AS BLOB) END,
      length(CAST(m.text AS BLOB)) > ?2, m.record_kind, m.record_id, m.recipient, m.void_at,
-     m.created_at, m.pos, m.order_no, m.draft";
+     m.created_at, m.pos, m.order_no, m.draft, m.said";
 
 /// The values of a message row before its codes are checked.
 struct Raw {
@@ -144,7 +144,7 @@ struct Raw {
 
 fn message_row(r: &Row<'_>) -> rusqlite::Result<Raw> {
     let record = match (r.get::<_, Option<String>>(8)?, r.get::<_, Option<String>>(9)?) {
-        (Some(kind), Some(id)) => Some(RecordRef { kind, id }),
+        (Some(kind), Some(id)) => Some(RecordRef { kind, id, said: r.get(16)? }),
         _ => None,
     };
     Ok(Raw {
@@ -284,9 +284,9 @@ impl Port for Sqlite {
         let at = now(conn)?;
         conn.prepare_cached(
             "INSERT INTO message(id, created_at, project_id, intent_id, thread_root, author,
-                                 kind, text, record_kind, record_id, recipient, void_at, order_no, pos, draft)
+                                 kind, text, record_kind, record_id, recipient, void_at, order_no, pos, draft, said)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL, ?12,
-                     (SELECT coalesce(max(pos), 0) + 1 FROM message INDEXED BY message_pos WHERE project_id = ?3 AND ifnull(intent_id, '') = ifnull(?4, '')), ?13)",
+                     (SELECT coalesce(max(pos), 0) + 1 FROM message INDEXED BY message_pos WHERE project_id = ?3 AND ifnull(intent_id, '') = ifnull(?4, '')), ?13, ?14)",
         )
         .and_then(|mut st| {
             st.execute(params![
@@ -303,6 +303,7 @@ impl Port for Sqlite {
                 m.recipient.map(Recipient::code),
                 m.order_no,
                 m.draft,
+                m.record.and_then(|r| r.said.as_deref()),
             ])
         })
         .map_err(fault)?;

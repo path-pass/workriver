@@ -7,9 +7,11 @@
 // lease refuses a push made from an older state.
 use std::collections::HashMap;
 use std::ffi::OsString;
+use std::io::{PipeReader, PipeWriter};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -138,8 +140,8 @@ const LINES: &str = "refs/workriver/lines/";
 const PAIR_MOST: usize = 8 << 10;
 /// The most of git's own words that is passed on, in characters.
 const DETAIL_MOST: usize = 200;
-/// The receiving side, kept from its account's configuration by the command itself.
-const RECEIVE: &str = "env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git-receive-pack";
+/// The receiving side, kept from its account's configuration by the command itself, in English.
+const RECEIVE: &str = "env LC_ALL=C GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git-receive-pack";
 
 /// A mirror's settings, besides what `git init` writes. No earlier pair is ever forgotten, so a
 /// commit that was rewritten stays readable; a shallow clone's push is taken; no hook file is run
@@ -282,20 +284,52 @@ fn base_ids(ask: &dyn Fn(&[&str], &[i32]) -> Result<Output, Reason>, absent: &dy
     Ok([id].into_iter().chain(upstream).collect())
 }
 
+/// The mirrors of a data service on another computer, over ssh. **Name, command and a push's path
+/// are the caller's to check**: shells read them, here and there.
+pub struct Far {
+    name: String,
+    ssh: String,
+    /// No push outlives its writing end.
+    tie: (PipeReader, Mutex<Option<PipeWriter>>),
+}
+
+impl Far {
+    pub fn new(name: String, ssh: String) -> std::io::Result<Far> {
+        let (read, write) = std::io::pipe()?;
+        Ok(Far { name, ssh, tie: (read, Mutex::new(Some(write))) })
+    }
+
+    /// Ends the pushes under way, as the end of this process does.
+    pub fn end(&self) {
+        self.tie.1.lock().unwrap().take();
+    }
+
+    /// [`push`] to `mirror` over there, where the ref cannot be asked: a refusal is `Unknown`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push(&self, own: &Path, place: &Path, mirror: &Path, line: &str, pair: &Pair, expected: Option<&str>, limit: Duration) -> Pushed {
+        send(Some(self), own, place, mirror, line, pair, expected, limit)
+    }
+}
+
 /// Pushes `pair` of the repository at `place` as line `line`'s into `mirror`, if the line's ref
 /// there is `expected` now (none: the line has no ref yet). `own` is where a git directory of
 /// workriver's own for this repository is, or is made ([`kept`]). **It is kept between pushes**:
 /// with a new one git sends the whole history again. The directory it is in is there. The push
 /// itself is ended after `limit`. One push at a time per `own`.
 pub fn push(own: &Path, place: &Path, mirror: &Path, line: &str, pair: &Pair, expected: Option<&str>, limit: Duration) -> Pushed {
+    send(None, own, place, mirror, line, pair, expected, limit)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn send(far: Option<&Far>, own: &Path, place: &Path, mirror: &Path, line: &str, pair: &Pair, expected: Option<&str>, limit: Duration) -> Pushed {
     let ready = || -> Result<(String, PathBuf, PathBuf), Reason> {
         named(line)?;
         let (format, objects, common, cut) = borrowed(place)?;
         // Whatever the paths look like.
-        if same(mirror, &common) {
+        if far.is_none() && same(mirror, &common) {
             return Err(other("the repository and its copy are one"));
         }
-        if format_of(mirror)? != format {
+        if far.is_none() && format_of(mirror)? != format {
             return Err(Reason::OtherFormat);
         }
         if ![Some(pair.head.as_str()), pair.base.as_deref(), expected].into_iter().flatten().all(|id| is_id(id, format)) {
@@ -314,13 +348,22 @@ pub fn push(own: &Path, place: &Path, mirror: &Path, line: &str, pair: &Pair, ex
         Err(why) => return Pushed::Failed(why),
     };
     // The ref goes from the expected value to the new one or not at all: git compares it before
-    // it sends and again under the ref's lock. Only a path is pushed to, by git's own transport.
+    // it sends and again under the ref's lock. Only the one transport is allowed.
     let name = format!("{LINES}{line}");
     let lease = format!("--force-with-lease={name}:{}", expected.unwrap_or_default());
     let receive = format!("--receive-pack={RECEIVE}");
-    let mut cmd = git(&own, &["-c", "protocol.allow=never", "-c", "protocol.file.allow=always", "push", "--porcelain", "--no-verify", &lease, &receive, "--"]);
-    cmd.arg(mirror).arg(format!("{id}:{name}")).env("GIT_ALTERNATE_OBJECT_DIRECTORIES", quoted(&objects));
-    let out = match run(cmd, b"", limit, &[1, 128]) {
+    let by = if far.is_some() { "protocol.ssh.allow=always" } else { "protocol.file.allow=always" };
+    let mut cmd = git(&own, &["-c", "protocol.allow=never", "-c", by, "push", "--porcelain", "--no-verify", &lease, &receive, "--"]);
+    let mut to = far.map_or_else(OsString::new, |far| format!("{}:", far.name).into());
+    to.push(mirror);
+    cmd.arg(to).arg(format!("{id}:{name}"));
+    if far.is_some() { cmd = runner::tied(&cmd) }
+    runner::isolate(cmd.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", quoted(&objects)).envs(far.map(|far| ("GIT_SSH_COMMAND", &far.ssh))));
+    let ran = match far {
+        None => runner::run_within(cmd, b"", limit),
+        Some(far) => far.tie.0.try_clone().and_then(|tie| runner::run_tied(cmd, tie, limit)),
+    };
+    let out = match ended(ran, &[1, 128]) {
         Ok(out) => out,
         Err(Reason::NoGit) => return Pushed::Failed(Reason::NoGit),
         Err(why) => return Pushed::Unknown(why),
@@ -337,12 +380,21 @@ pub fn push(own: &Path, place: &Path, mirror: &Path, line: &str, pair: &Pair, ex
         Some(("!", "[rejected] (stale info)")) => Pushed::Stale,
         // The receiver refused it. Git's words for a ref that moved meanwhile differ from one
         // version to the next, and one spelling is also a fault's; so the ref itself is asked.
-        Some(("!", summary)) if summary.starts_with("[remote rejected]") => match value(mirror, line) {
-            Ok(now) if now.as_deref() == Some(id.as_str()) => Pushed::Done { id },
-            Ok(now) if now.as_deref() != expected => Pushed::Stale,
+        Some(("!", summary)) if summary.starts_with("[remote rejected]") => match far.is_none().then(|| value(mirror, line)) {
+            Some(Ok(now)) if now.as_deref() == Some(id.as_str()) => Pushed::Done { id },
+            Some(Ok(now)) if now.as_deref() != expected => Pushed::Stale,
             _ if String::from_utf8_lossy(&out.stderr).contains(".lock': File exists") => Pushed::Failed(Reason::Locked),
+            // Git 2.52 says no more of a lock than this, and the same of a new line that another made first.
+            asked if summary.ends_with("(reference already exists)") && (expected.is_some() || matches!(asked, Some(Ok(_)))) => Pushed::Failed(Reason::Locked),
             _ if is_partial(&objects) && summary.contains("unpacker error") => Pushed::Failed(Reason::Partial),
-            _ => Pushed::Failed(Reason::Refused { detail: clean(summary.trim_start_matches("[remote rejected]").trim().trim_start_matches('(').trim_end_matches(')')) }),
+            asked => {
+                let why = Reason::Refused { detail: clean(summary.trim_start_matches("[remote rejected]").trim().trim_start_matches('(').trim_end_matches(')')) };
+                if asked.is_some() { Pushed::Failed(why) } else { Pushed::Unknown(why) }
+            }
+        },
+        _ if far.is_some() => match why_it_went(&out.stderr) {
+            why if why.ends_with("' does not appear to be a git repository") => Pushed::Failed(Reason::NoMirror),
+            why => Pushed::Unknown(other(&why)),
         },
         _ => match format_of(mirror) {
             Err(why @ (Reason::NoMirror | Reason::NoRoot | Reason::NotOurs)) => Pushed::Failed(why),
@@ -659,7 +711,11 @@ fn git(dir: &Path, args: &[&str]) -> Command {
 /// the repository's own is read, on either side of a push** ([`runner::isolate`]).
 fn run(mut cmd: Command, input: &[u8], limit: Duration, ok: &[i32]) -> Result<Output, Reason> {
     runner::isolate(&mut cmd);
-    let out = match runner::run_within(cmd, input, limit) {
+    ended(runner::run_within(cmd, input, limit), ok)
+}
+
+fn ended(run: std::io::Result<Option<Output>>, ok: &[i32]) -> Result<Output, Reason> {
+    let out = match run {
         Ok(Some(out)) => out,
         Ok(None) => return Err(Reason::TimedOut),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Reason::NoGit),
@@ -692,6 +748,15 @@ fn format_named(name: &[u8]) -> Result<Format, Reason> {
 
 fn text(out: &[u8]) -> String {
     String::from_utf8_lossy(out).trim().to_string()
+}
+
+/// Why a push over ssh ended: the line before git's own last words, which say only that the other
+/// side went, is ssh's or the other side's. Else as [`first_words`].
+fn why_it_went(err: &[u8]) -> String {
+    let said = text(err);
+    let lines: Vec<_> = said.lines().filter(|l| !l.trim().is_empty()).collect();
+    let went = lines.iter().position(|l| ["fatal: Could not read from remote repository.", "fatal: the remote end hung up unexpectedly"].contains(l));
+    went.and_then(|at| lines.get(at.checked_sub(1)?)).map_or_else(|| first_words(err), |l| l.to_string())
 }
 
 /// The line that says what went wrong: git's first `fatal:` or `error:`, or its first.

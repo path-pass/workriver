@@ -329,7 +329,7 @@ the intents are the list under it.
   (W14, draft or delegated), supersede (W15, draft or delegated), split (W16, delegated),
   mark done (W17). Each is offered only in the state its row allows (section 10); a
   refused one shows the refusal's words in the dialog. Where the state itself calls for
-  one (start failed, teamlead closed, stuck with the teamlead stopped, finished with the
+  one (start failed, teamlead closed, stopped, finished with the
   manager), that action is also a button on the row's state line.
 - **Delegation (W12)** lists every machine except a removed one. Unlike the plan's
   list of eligible machines alone, an unavailable choice is greyed with one reason,
@@ -377,10 +377,11 @@ it, none is an exception:
 
 - A number drawn in the needs-you style means only **how many things wait for the user in
   this scope**: gates waiting, approvals pending, tasks their agent stopped on, intents whose
-  teamlead does not run, reviews with findings the user is to decide, unread messages that @ the user (the
-  six of 7.2's eight kinds that belong to a project; the two of a machine are said by the
+  teamlead does not run, a manager that is not started again (on its project's number alone), reviews with
+  findings the user is to decide, unread messages that @ the user (the
+  seven of 7.2's nine kinds that belong to a project; the two of a machine are said by the
   footer's "机器"). An intent whose only thing that waits is its teamlead keeps the word that
-  says why ("Stuck", "Teamlead closed by you") beside its number. It is on a project's row (the project and all its intents), an
+  says why ("Stopped", "Stuck", "Teamlead closed by you") beside its number. It is on a project's row (the project and all its intents), an
   intent's row (the intent, its channel and its threads), beside "← 所有项目" ("其他项目",
   all other projects), and on the narrow bar's "projects" (all projects; the user, 2026-12-02).
   Nowhere else: not on the right column's "needs you" label, and no breakdown on hover.
@@ -820,7 +821,7 @@ so its output stays open.
 | 8 | `lost`, no binding for 45 s while its lock is held | "its sidecar does not answer" | orange | close |
 | 9 | `lost`, the sidecar gone and its harness still running | "its sidecar is gone; its harness process is still running" | orange | close |
 | 10 | `lost` | "not heard from since 14:02" | orange | close |
-| 11 | `stopped` | "stopped: <why>" (`start_error`, or the harness's end). For a stopped manager show a failed start on the machine where it was claimed. After a move away, Close still applies, without a sweep on either machine. For `harness_error` name the agent, machine (by name, falling back to its id) and harness, distinguishing "has not been added" from "was not found or cannot be run" in the page's language | neutral | a manager: "start again" (W6). A teamlead: "start again" (W13) **only while its team is neither `finished` nor `stopped`** (as row 6). A worker: no button; "its teamlead can resume or replace it". close |
+| 11 | `stopped` | "stopped: <why>" (`start_error`, or the harness's end). workriver's own reasons are said in the page's language, by their kind and values ([data.md](data.md) 6.1); what the program itself said is its own words after "the program reported:"; the system's own errors, and a record from before the kinds, stand as they were written. The intent's row and "needs you" say a reason the same way. For a stopped manager show a failed start on the machine where it was claimed. After a move away, Close still applies, without a sweep on either machine. For `harness_error` name the agent, machine (by name, falling back to its id) and harness, distinguishing "has not been added" from "was not found or cannot be run" in the page's language | neutral | a manager: "start again" (W6). A teamlead: "start again" (W13) **only while its team is neither `finished` nor `stopped`** (as row 6). A worker: no button; "its teamlead can resume or replace it". close |
 | 12 | Its harness cannot be used, the quota used up: `unusable_reason` `quota` (a fact on the row beside its state, not a state: [runtime.md](runtime.md) section 6) | The state's own words, and beside them "waiting for quota, since 14:02", as 12a: "idle since 14:05; waiting for quota, since 14:02". While a turn runs (the sidecar's try of a waiting message, [delivery.md](delivery.md) section 5) the state is `working` as for any turn, with the fact still beside it | neutral | close |
 | 12a | Its harness cannot be used, the sign-in expired: `idle`, with `unusable_reason` `sign_in` (the state word is `idle`, and the fact is shown beside it) | "idle since 14:05; its sign-in expired, since 14:02"; while a try's turn runs, as row 12 | violet | close |
 | 13 | `blocked` | "waiting for you" (an approval or question is open) | violet | stop turn; close |
@@ -907,8 +908,9 @@ the message's own place are how it shows.
   settles the close: "closed".
 - **Stop turn** asks nothing. It names the turn the line showed (start number and turn). It
   is a delivery (order number 200): it goes before any waiting message, while that
-  turn runs and the harness has named it (decision 137: until then it shows "not
-  delivered", waiting, and the agent's line says what it is held at). A stop whose turn had already ended: "not delivered: that turn has ended".
+  turn runs and the harness has named it (decision 137: until then it
+  waits, and the agent's line says what it is held at). With no result yet, waiting or in progress, it
+  reads "stopping…" while its agent runs and can be reached. Once the agent has stopped, closed, been lost or been started again, or its machine is cut off or removed, the stop may never have a result: it reads "not delivered" or "in progress", as its record has it. A stop whose turn had already ended: "not delivered: that turn has ended".
   A stop reads "stop sent" when its interrupt was written or its turn has ended: the words say what the record holds; whether the turn ended is the agent's own state, on its line. After the stop the agent takes the next waiting thing by
   the ordinary rule (decision 110): if the user wrote meanwhile, that message comes next;
   if not, what waited goes on. The stop asks nothing. **Its hint** (the user, 2026-12-02,
@@ -1147,9 +1149,13 @@ Reached from "machines" at the bottom of the left column. The whole middle's wid
 
 - **On top**: "+ machine" (W7, name). Before adding, explain the trust in both
   directions. The account running workriver there has access to all the user's
-  workriver data and the service here can run programs there. Show the name,
-  machine id and data service socket path after adding. Copy the last two
-  together as JSON here and from the card menu. The data service makes its own
+  workriver data and the service here can run programs there. Show the name
+  and the command that joins it after adding, and copy the command here and from the
+  card menu ([services.md](services.md) section 10; the user, 2026-12-28: 「可以」). It
+  holds the machine id and the data service's socket path as JSON in single quotes, a
+  quote in it written `\u0027`, and `always-on` where the user puts their own ssh name.
+  This machine's own card copies the two values alone. Removing says that the machine can
+  still sign in over ssh until its key is removed. The data service makes its own
   machine's row at first start.
 - **One card per machine**: name, machine service version when known, and
   connection. Before the first connection show "not connected yet" and when
@@ -1480,20 +1486,21 @@ message to you in this place as read".
 ### 7.2 Needs you (where: decision 128)
 
 **A list of links** (the user, 2026-12-26: «这个还和现行版一样 做成跳转到task节点的链接»), as the
-present version's: **eight kinds, and only these** (README 5.2; decision 125;
+present version's: **nine kinds, and only these** (README 5.2; decision 125;
 [services.md](services.md) U24, U26, 6.3): an approval pending, a worker that stopped without
-delivering, a gate waiting, an intent whose teamlead is not running, a machine cut off, a
-sign-in expired, a review with findings the user is to decide, an unread message that @s the user. "Needs you" says "do something"; a system
+delivering, a gate waiting, an intent whose teamlead is not running, a manager that is not started again,
+a machine cut off, a sign-in expired, a review with findings the user is to decide, an unread message that @s the user. "Needs you" says "do something"; a system
 message says "know it". **Its label carries no number** (the user, 2026-12-02): the
 numbers are on the left's rows (section 4). **Five groups, in this order**: blocking (approvals,
-stopped workers, gates), teamleads, machines (cut off, sign-in), decisions (reviews), messages. A group's head has its
+stopped workers, gates), managers and teamleads, machines (cut off, sign-in), decisions (reviews), messages. A group's head has its
 name and the number of what waits in it, and folds it; an empty group is not drawn. Every row
 says its project; what only blocks work is drawn as the present list draws it.
 
 | Kind | A row | Read from | A click |
 |---|---|---|---|
 | A worker that stopped | "i14#5: worker-2 stopped 3h ago without delivering", the task's title. A worker that holds a task and is idle, once its teamlead was told (the second reminder), or whose process has been gone for a minute. Not one that waits on a request or a gate, or whose harness cannot be used, nor one on a machine cut off: those are other rows | The agents and the reminders sent (`views/halted.rs`) | The flow, the task's node picked, its panel |
-| A teamlead not running | "i14: its teamlead is not running", why, the intent's title. An intent under way whose teamlead was closed, failed to start, lost its machine, or has been gone for a minute (until then it may be started again) | The same read | The intent's agents (5.3) |
+| A teamlead not running | "i14: its teamlead is not running", why, the intent's title. An intent under way whose teamlead was closed, failed to start, lost its machine, or has been gone for a minute (until then it may be started again). **One that stopped soon after its start five times in a row** ([runtime.md](runtime.md) section 7) is a row at once: "i14: its teamlead stopped 5 times in a row and is not started again", and the last reason | The same read | The intent's agents (5.3) |
+| A manager not started again | "Harbor: its manager stopped 5 times in a row and is not started again", the last reason. Only such a one, on a machine that is here; it leaves when the user starts it again | The same read | The project's manager (6.1): its line with the reason and "start again", and its output |
 | A gate | A gate `waiting`: its name and title, its line, since when; no answer on it | `task` (the waiting-gate index) | The flow, its node picked, its panel, where it is answered (5.1a); the right column stays on "needs you" |
 | An approval | An approval `pending` of any kind (command, file, permissions, question, denied): the agent, the task's name, since when; a denied card leaves by itself when the sidecar settles it at its limit ("not approved in time") | `approval` (the pending index) | Its thread at the card |
 | Findings to decide | A review of an intent under way with `open` findings that are the user's to decide: the user said so for the intent, or its teamlead does not run (as the row above has it, after its minute; also when the team finished and its teamlead is gone, which is no row above: nothing is left to start; **one recorded as closed is gone, whatever its team's state and wherever its machine is**). Its name and title, whether it was blind, how many are open of each level, how many come with a suggestion, since when; one row a review, however many findings | `finding` by the intents under way | The review's panel, the first of the highest level unfolded, where it is decided; the right column stays on "needs you" |
@@ -1524,8 +1531,8 @@ says its project; what only blocks work is drawn as the present list draws it.
   Both measured versions took a replacement login in place against a fixture
   ([sidecar.md](sidecar.md) 5B.4). Quota keeps the message of [chat.md](chat.md)
   section 7. A separate quota row awaits the user.
-- **Nothing else is a row.** What only the user can resolve and is none of the eight is
-  shown where its object is, by section 3.2: a manager stopped after a failed launch, on
+- **Nothing else is a row.** What only the user can resolve and is none of the nine is
+  shown where its object is, by section 3.2: a manager whose launch failed before it was up, on
   its project's line on the left and on its own line; an agent whose close cannot complete
   or that left processes, in orange on its line (5.3); leftover processes, on the
   machine's card (6.2), read only when asked (sidecar.md 6.3).
@@ -1609,7 +1616,7 @@ through is read when it is seen, as any message to the user (7.1); "mark read" i
 | An addition to a finding | "An addition to P2-1 · see the finding", in the same way |
 | A line's handoff, the team's handoff | The handoff text, its beginning, "show all". It is to the manager, so folded; its text is in the flow too (5.1) |
 | A merge request, its result | One line with a link to the project's merges (section 6.1) |
-| An agent stopped, closed, restarted, waiting for quota | One line; a link to the agent |
+| An agent stopped, closed, restarted, waiting for quota | One line, in the page's language by its kind and values ([chat.md](chat.md) section 2, `said`); one from before the kinds as it was written; a link to the agent. The same words on its row of "needs you" and of an agent's waiting list, there with the agent's name |
 | A reminder | One line, to whom |
 | An intent abandoned or superseded | One line, a link to the successor |
 | A to-do started (decision 134), in the project channel | One line: who started it, the to-do's title, and the new intent's chip ("mgr 开始了待办《…》→ i16 …"), which opens the draft; no recipient, so no state line and not under "needs you" |
@@ -1784,8 +1791,8 @@ does not change this. The quiet form (7.1) stays in the second ink.
 | Kind | Took effect |
 |---|---|
 | Message | "took effect" |
-| Approval answer | "answered: <option>"; a `question`: "answered" and its answers. Nothing of what came of it (sidecar.md 5.5) |
-| Stop (the user's) | "stop sent" |
+| Approval answer | "answered: <option>"; a `question`: "answered" and its answers. While it waits with its agent in reach, "on its way…". Nothing of what came of it (sidecar.md 5.5) |
+| Stop (the user's) | "stop sent"; before any result, while its agent runs and can be reached, "stopping…" |
 | Close (the user's) | "closed"; "closed; N processes are still running" when its outcome left some (5.3 row 5) |
 | Gate answer | "answered: done" / "answered: problem" |
 | Sweep | Per process: "ended" / "still running" / "could not be checked: not signalled" |
@@ -2487,7 +2494,7 @@ reader goes on, one request in flight, **until an answer says it reached the end
 | A conversation around a message | **The message is in its page, wherever it is**, with the `pos` to go on older and newer. Unreadable or elsewhere: "not here" |
 | Catching up (a tab shown again, a connection back, a gap) | Forward from the last `pos` held, page after page, until no `newer`. A notice during it makes one more read after it (14.3) |
 | The unread rows | By conversation (a channel, then a thread), and by `pos` inside one: **oldest first inside a conversation**. Section 7.2's "oldest first" holds for gates and approvals, and for messages inside a conversation (decided by the user 2026-12-09: one list over every place, by conversation) |
-| An agent's output | A tagged position for this agent and direction, with file, generation and `seq` (skipped frames included). At the end it also records which writes the reader has seen. Earlier starts can still receive rows. A catch-up split across pages fixes its upper bound until the last page ([data.md](data.md) 6.2) |
+| An agent's output | A tagged position for this agent and direction, with file, generation and `seq` (skipped frames included). At the end it also records which writes the reader has seen. Earlier starts can still receive rows. A catch-up split across pages fixes its upper bound until the last page ([data.md](data.md) 6.1) |
 | The change stream | It has no position, so **every connection is a new subscription**: the service registers it, then sends its first event; the page, on every first event (the first connection and each one after a loss alike), reads every open view again. A change committed while no connection was open is then read, whatever followed it |
 
 **Conventions** (A1 builds them; every later slice uses them):

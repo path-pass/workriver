@@ -2000,7 +2000,7 @@ fn x1_failed_start() {
     assert_eq!([&first["shown"]["word"], &last["shown"]["word"]], ["start_failed", "stuck"]);
     assert_eq!(last["shown"]["lead"], "stopped");
     for (line, agent) in [(first, failed), (last, stopped)] {
-        assert_eq!(line["shown"]["reason"], agent.start_error.unwrap());
+        assert_eq!(line["shown"]["reason"], json!(workriver::work::Cause::of(&agent.start_error.unwrap())));
         assert!(line["acts"].as_array().unwrap().contains(&json!("start_again")));
     }
 }
@@ -5717,7 +5717,7 @@ fn v8() {
             match case {
                 "swept_late" | "spawn_held" => {
                     let r = c.until("the spawn asked", End::Released, || spawned(&c));
-                    assert!(r.as_ref().is_err_and(|e| e.contains("past its deadline")), "{case}: no child: {r:?}");
+                    assert!(r.as_ref().is_err_and(|e| e.contains("too_late")), "{case}: no child: {r:?}");
                     c.expired_by(&x, 2, expiry.unwrap());
                 }
                 _ => {

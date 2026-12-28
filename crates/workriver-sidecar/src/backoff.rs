@@ -1,6 +1,7 @@
 //! The one retry rule of a connection or a loop that fails again and again (sidecar.md 3.1,
 //! runtime.md 12.7, services.md 5): the sidecar's reconnect, the data service's consumer
-//! begun again after a panic, and the machine service's reconnect.
+//! begun again after a panic, the machine service's reconnect, and the start again of a manager
+//! or a teamlead that ended by itself (runtime.md 7).
 
 use std::time::Duration;
 

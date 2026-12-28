@@ -254,8 +254,8 @@ impl Driver<'_> {
         let path = format!("/api/intents/{id}");
         let mut r = self.api.try_read(&path)?;
         r["set_aside"] = json!(set_aside);
-        if let Some(reason) = r["team"]["fail_reason"].as_str() {
-            return Err(format!("INVALID team: {reason}"));
+        if let Some(why) = crate::path_verdict::reason(&r["team"]["fail_reason"]) {
+            return Err(format!("INVALID team: {why}"));
         }
         let mut tasks = vec![];
         for t in self.list(&format!("{path}/tasks"))? {

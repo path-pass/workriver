@@ -115,17 +115,17 @@ test('fix search, delegated from the page, is done in the second machine’s dir
   await page.getByRole('button', { name: 'Sign in' }).click()
   await left.getByRole('button', { name: 'Machines' }).click()
 
-  // The second machine: its settings are the ones its card copies.
+  // The second machine: its settings are in the command the page gives. Without ssh here: both run on one computer.
   await page.locator('[data-add-machine]').click()
   await page.getByRole('dialog').getByLabel('Name').fill('second')
   await page.getByRole('dialog').getByRole('button', { name: 'Add' }).click()
   await expect(page.locator('[data-made]')).toBeVisible()
   // once: the machine's id, for what follows.
   const id = (await page.locator('[data-made]').getAttribute('data-made'))!
-  await page.locator('[data-made]').getByRole('button', { name: 'Copy machine ID and socket path' }).click()
+  await page.locator('[data-made]').getByRole('button', { name: 'Copy the command that joins it' }).click()
   let text = ''
   await expect.poll(async () => (text = await page.evaluate(() => (window as unknown as { copied?: string }).copied ?? ''))).toContain(id)
-  const copied = JSON.parse(text)
+  const copied = JSON.parse(/ --join '([^']*)'$/.exec(text)![1])
   // once: the text that passed above.
   expect(copied.machine_id).toBe(id)
   c.settings('b', { ...copied, machine_name: 'second', page_port: 0 })

@@ -2,6 +2,7 @@
 pub mod client;
 pub(crate) mod harnesses;
 pub mod server;
+pub(crate) mod ssh;
 pub mod wire;
 
 #[cfg(feature = "stand-in")]

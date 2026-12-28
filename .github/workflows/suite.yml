@@ -103,6 +103,12 @@ jobs:
         name: cargo check -p workriver --lib
         if: ${{ !cancelled() }}
         run: cargo check -p workriver --lib 2>&1 | tee logs/cargo-check-lib.log
+      # The tests of a machine that joins over ssh start an sshd of their own (tests/entry/over_ssh.rs).
+      # macOS has one, and so far the Linux image too.
+      - id: sshd
+        name: sshd for the tests
+        if: ${{ !cancelled() }}
+        run: test -x /usr/sbin/sshd || { sudo apt-get update && sudo apt-get install -y --no-install-recommends openssh-server; }
       - id: test
         name: cargo test --workspace --no-fail-fast
         if: ${{ !cancelled() }}

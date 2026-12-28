@@ -227,7 +227,7 @@ process of the same account" ([runtime.md](runtime.md) 4.1).
   out for 30 s. Each service reads while a write waits and writes while a read
   waits for room in the consumer's queue. The reader's wait for room does not
   count as silence from its peer. The machine service tries
-  again from 1 s, doubling to 30 s, and never gives up. The one retry rule: at each failure the wait doubles up to its bound, and starts again from the first only if what failed had lived longer than the bound (`workriver-sidecar`'s `backoff`).
+  again from 1 s, doubling to 30 s, and never gives up. The one retry rule: at each failure the wait doubles up to its bound, and starts again from the first only if what failed had lived longer than the bound (`workriver-sidecar`'s `backoff`). A manager or a teamlead that ends by itself is started again by the same waits, with a longer time to have lived ([runtime.md](runtime.md) section 7).
 
 Nothing above is a second mechanism for "not twice": a request sent again is answered as
 the first was (section 5).
@@ -831,17 +831,32 @@ output of every agent of every machine.
   machine service's, as built: a second machine service on that directory says so and
   exits. The data service's "only one" is a lock of its own in the place where the
   database is.
-- **Directories (L7).** One data directory is the default for everything. Two places can be
-  set on their own: where the database is, and where repositories and their worktrees
-  are. L1 accepts only the four fields above.
-- **Registering another machine (L4).** The user can copy `machine_id` and
-  `socket` together as JSON, using the socket path as configured. These are
-  two settings, not a credential or a complete configuration file. Nothing
-  starts on the other machine when the user registers it.
-- **Joining another computer** (machines.md 4). L7 extends the same reader.
-  The machine service there needs its id from the page, the socket path and
-  the always-on machine's ssh address. The name and port stay on the always-on
-  machine.
+- **Directories (after the cutover).** One data directory is the default for everything. Two
+  places will be set on their own: where the database is, and where repositories and their
+  worktrees are. The user put this off until after the cutover (2026-12-28).
+- **Registering another machine (L4).** The user copies the command that joins it, with
+  `machine_id` and `socket` as JSON in it, using the socket path as configured. These are
+  two settings, not a credential. Nothing starts on the other machine when the user
+  registers it.
+- **Joining another computer** (machines.md 3.2, 4; the user, 2026-12-28: 「可以」).
+  `workriver init --data DIR --ssh NAME --join JSON` writes the file there: `machine_id` and
+  `socket` from the page's JSON, which has these two fields and no other, and `ssh`, the name
+  the user gives ssh for the always-on machine.
+
+  ```json
+  {
+    "machine_id": "01939f5a-0000-7000-8000-00000000c0df",
+    "socket": "/home/me/workriver-data/api.sock",
+    "ssh": "always-on"
+  }
+  ```
+
+  The key `ssh` makes it a joined machine's file. Any other field is refused by its name, and
+  `serve` refuses the file and names the command to run. The file can also be written by hand.
+  `init` asks nothing, so that an installer can run it: exit 0 when the file is written, and
+  when it already says the same (`already joined`); exit 1, with nothing changed, when it says
+  something else or a value is refused; exit 2 for wrong arguments. `next:` gives the command
+  that starts `machine`, which prints `connected to NAME` at its first connection.
 - **The always-on machine's own row.** The data service reads its machine's id from the
   configuration file, the same value the machine service beside it reads, and at its
   first start makes that row. So "the always-on machine", the default of a manager's

@@ -1,8 +1,8 @@
 //! "Needs you" (page.md 7.2, 14.1): `GET /api/needs?limit=`, the user's alone (R1). Gates
 //! waiting, approvals pending (R10, without their answers: the row draws none) and sign-ins
 //! expired come whole,
-//! oldest first, as do the tasks an agent stopped on and the intents whose teamlead does not
-//! run; the unread messages to the user come
+//! oldest first, as do the tasks an agent stopped on, the intents whose teamlead does not
+//! run and the projects whose manager is not started again; the unread messages to the user come
 //! as the first page of the `unread` list over every place, by conversation and then `pos`
 //! (21.2 rule 4), with `next` to go on by `GET /api/unread?after=`. The machines cut off with
 //! work waiting come whole, the longest first.
@@ -98,6 +98,20 @@ pub(super) struct LeadNeed {
     title: String,
     project: String,
     shown: views::intent::Shown,
+    /// How many times in a row it stopped soon after its start, when it is not started again.
+    tries: Option<u32>,
+    #[ts(type = "number")]
+    since_ms: u64,
+}
+
+/// A project whose manager stopped soon after its start so many times in a row that it is not
+/// started again, and why the last time.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct ManagerNeed {
+    project: String,
+    reason: crate::work::Cause,
+    tries: u32,
     #[ts(type = "number")]
     since_ms: u64,
 }
@@ -131,6 +145,7 @@ pub(super) struct Needs {
     approvals: Vec<ApprovalNeed>,
     stopped: Vec<StoppedNeed>,
     leads: Vec<LeadNeed>,
+    managers: Vec<ManagerNeed>,
     findings: Vec<FindingsNeed>,
     messages: MessagePage,
     sign_in: Vec<MachineSignIn>,
@@ -191,7 +206,13 @@ async fn needs(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) ->
             .halted
             .leadless
             .iter()
-            .map(|l| LeadNeed { intent: l.intent.id.to_string(), no: l.intent.no, title: l.intent.title.clone(), project: l.intent.project.to_string(), shown: l.shown.clone(), since_ms: wire::ms(&l.since) })
+            .map(|l| LeadNeed { intent: l.intent.id.to_string(), no: l.intent.no, title: l.intent.title.clone(), project: l.intent.project.to_string(), shown: l.shown.clone(), tries: l.tries, since_ms: wire::ms(&l.since) })
+            .collect();
+        let managers = got
+            .halted
+            .managers
+            .iter()
+            .map(|m| ManagerNeed { project: m.project.to_string(), reason: m.reason.clone(), tries: m.tries, since_ms: wire::ms(&m.since) })
             .collect();
         let findings = got
             .findings
@@ -199,7 +220,7 @@ async fn needs(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) ->
             .map(|r| FindingsNeed { task: r.task.id.clone(), name: r.name.clone(), title: r.task.title.clone(), blind: r.task.blind, intent: r.task.intent.to_string(), project: r.project.to_string(), open: r.open, suggested: r.suggested, finding: r.finding.clone(), since: r.since.clone() })
             .collect();
         let next = got.next.map(|n| wire::position("unread", "all", json!(n.to_text())));
-        Ok(axum::Json(Needs { project_titles: got.project_titles, gates, approvals, stopped, leads, findings, messages: MessagePage::of(&got.messages, next), sign_in: got.sign_in.iter().map(MachineSignIn::from).collect(), cut_off: got.cut_off.iter().map(MachineCutOff::from).collect() }))
+        Ok(axum::Json(Needs { project_titles: got.project_titles, gates, approvals, stopped, leads, managers, findings, messages: MessagePage::of(&got.messages, next), sign_in: got.sign_in.iter().map(MachineSignIn::from).collect(), cut_off: got.cut_off.iter().map(MachineCutOff::from).collect() }))
     })
     .await
 }

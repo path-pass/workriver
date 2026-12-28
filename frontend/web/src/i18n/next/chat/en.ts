@@ -46,6 +46,7 @@ const en = {
   replies_one: '{{count}} reply',
   replies_other: '{{count}} replies',
   // Section 9's words, by the delivery's word.
+  answerWaits: 'on its way…',
   word: {
     not_delivered: 'not delivered',
     not_delivered_ended: 'not delivered',

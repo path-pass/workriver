@@ -9,7 +9,7 @@ use workriver_chat as wc;
 
 use super::inputs::Approval;
 use super::ms;
-use crate::agents::AgentState;
+use crate::agents::{AgentNotice, AgentState};
 use crate::delivery::Kind as DeliveryKind;
 use crate::ids::{AttachmentId, FindingId, TaskId, TodoId};
 use crate::views::said::{self, TakeBack, Word};
@@ -72,6 +72,10 @@ pub struct Record {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub failed: Option<Failed>,
+    /// What the text says of an agent, by its kind; none on a record from before the kinds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub notice: Option<AgentNotice>,
 }
 
 /// The records that the cards of a list show, by id: each once, however many messages name it.
@@ -249,6 +253,7 @@ impl From<&MessageParts> for Message {
             kind,
             id: r.id.clone(),
             failed: p.failed.as_ref().map(|f| Failed { said: (&f.said).into(), card: f.card.as_ref().map(ToString::to_string) }),
+            notice: r.said.as_deref().and_then(AgentNotice::of),
         });
         Message {
             id: m.id.to_string(),

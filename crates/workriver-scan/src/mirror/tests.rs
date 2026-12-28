@@ -1301,7 +1301,7 @@ fn a_pipe_that_cannot_be_read_ends_the_run() {
         }
     }
     let sleep = format!("sleep 49.{}", std::process::id());
-    let got = runner::run_through(shell(&format!("{sleep} & {sleep}")), b"", Duration::from_secs(20), 1000, |_| Box::new(Bad));
+    let got = runner::run_through(shell(&format!("{sleep} & {sleep}")), b"", None, Duration::from_secs(20), 1000, |_| Box::new(Bad));
     assert_eq!(got.unwrap_err().to_string(), "no more");
     assert!(running(&sleep).is_empty());
     assert!(running("(sh)").iter().all(|l| !l.contains(&sleep)));
@@ -1453,4 +1453,110 @@ fn a_making_that_goes_on_failing_leaves_a_few_and_says_what_is_in_the_way() {
     std::fs::remove_dir_all(left(1)).unwrap();
     make().unwrap();
     assert!(at.join("config").exists() && !left(1).exists());
+}
+
+// ---- Over ssh. The ssh is a script that runs here what it is asked to run there; the real one is
+// in the product's own tests.
+
+/// What stands for ssh: its arguments are a line of `asked`. It runs what is in `hold-ssh` instead,
+/// twice at once, or says what is in `says` and fails. **It is never looked for on PATH**, where the
+/// one of whoever runs this is too: its directory has the character that parts a PATH.
+fn stands_in(dir: &Path) {
+    let d = dir.display();
+    std::fs::create_dir(dir.join("in: its own")).unwrap();
+    script(&dir.join("in: its own/ssh"), &format!("#!/bin/sh\necho \"$*\" >> '{d}/asked'\n[ ! -e '{d}/hold-ssh' ] || {{ mv '{d}/hold-ssh' '{d}/held'; $(cat '{d}/held') & $(cat '{d}/held'); }}\n\
+        [ ! -e '{d}/says' ] || {{ cat '{d}/says' >&2; exit 255; }}\nfor last; do :; done\nexec sh -c \"$last\"\n"));
+}
+
+const NAME: &str = "workriver-test.invalid";
+
+fn far(dir: &Path) -> Far {
+    Far::new(NAME.into(), format!("'{}' -o 'IgnoreUnknown=*'", dir.join("in: its own/ssh").display())).unwrap()
+}
+
+fn over(far: &Far, rig: &Rig, line: &str, pair: &Pair, expected: Option<&str>) -> Pushed {
+    far.push(&rig.path("own"), &rig.place, &rig.mirror, line, pair, expected, PUSH_LIMIT)
+}
+
+#[test]
+fn over_ssh_a_pair_arrives_and_what_the_ref_is_is_never_guessed() {
+    alone("over_ssh_a_pair_arrives_and_what_the_ref_is_is_never_guessed", &[("GIT_SSH_COMMAND", "false"), ("GIT_SSH_VARIANT", "plink")], stands_in, |dir| {
+        let (rig, far) = (Rig::new(), far(dir));
+        let first = seen(&rig.place, &def("work", "main"));
+        let id = done(over(&far, &rig, L1, &first, None));
+        assert_eq!(held(&rig.mirror, L1), Held { id: id.clone(), pair: first.clone() });
+        let asked = std::fs::read_to_string(dir.join("asked")).unwrap();
+        assert!(asked.starts_with(&format!("-o IgnoreUnknown=* {NAME} {RECEIVE} '")), "{asked}");
+        // The mirror moved on: another's push.
+        commit(&rig.place, "a.txt", "three");
+        let next = seen(&rig.place, &def("work", "main"));
+        assert_eq!(over(&far, &rig, L1, &next, None), Pushed::Stale);
+        // Refused there, for a reason git names and for one it does not.
+        let lock = rig.mirror.join(format!("{LINES}{L1}.lock"));
+        write(&lock, "");
+        assert_eq!(over(&far, &rig, L1, &next, Some(&id)), Pushed::Failed(Reason::Locked));
+        std::fs::remove_file(&lock).unwrap();
+        let lines = rig.mirror.join(LINES);
+        std::fs::set_permissions(&lines, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let got = over(&far, &rig, L1, &next, Some(&id));
+        std::fs::set_permissions(&lines, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(matches!(&got, Pushed::Unknown(Reason::Refused { detail }) if !detail.contains('/')), "{got:?}");
+        // No copy there, a repository of another kind, and an ssh that gets nowhere.
+        std::fs::rename(&rig.mirror, rig.path("away")).unwrap();
+        assert_eq!(over(&far, &rig, L1, &next, Some(&id)), Pushed::Failed(Reason::NoMirror));
+        std::fs::rename(rig.path("away"), &rig.mirror).unwrap();
+        let other = Rig::of("sha256");
+        let theirs = seen(&other.place, &def("work", "main"));
+        let got = far.push(&other.path("own"), &other.place, &rig.mirror, L1, &theirs, None, PUSH_LIMIT);
+        println!("another format: {got:?}");
+        assert!(matches!(got, Pushed::Unknown(Reason::Other { .. })), "{got:?}");
+        write(&dir.join("says"), "Welcome.\r\nNo ED25519 host key is known for it.\r\nHost key verification failed.\r\n");
+        assert_eq!(over(&far, &rig, L1, &next, Some(&id)), Pushed::Unknown(other_words("Host key verification failed.")));
+        std::fs::remove_file(dir.join("says")).unwrap();
+        assert_eq!(held(&rig.mirror, L1).id, id);
+        done(over(&far, &rig, L1, &next, Some(&id)));
+    });
+}
+
+fn other_words(words: &str) -> Reason { Reason::Other { detail: words.into() } }
+
+#[test]
+fn why_a_push_over_ssh_ended_is_the_line_before_gits_own() {
+    let went = "\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n";
+    for (said, why) in [
+        (format!("Welcome.\nuser@box: Permission denied (publickey).{went}"), "user@box: Permission denied (publickey)."),
+        (format!("env: git-receive-pack: No such file or directory\n{went}"), "env: git-receive-pack: No such file or directory"),
+        ("fatal: protocol error: bad line length character: Welc\nfatal: the remote end hung up unexpectedly\n".into(), "fatal: protocol error: bad line length character: Welc"),
+        // Nothing before it, and none of the two.
+        (went.into(), "fatal: Could not read from remote repository."),
+        ("warning: a\nerror: b\nfatal: c\n".into(), "error: b"),
+        (String::new(), "git ended without a word"),
+    ] {
+        assert_eq!(why_it_went(said.as_bytes()), why);
+    }
+}
+
+#[test]
+fn over_ssh_a_push_ends_with_all_it_started_once_it_is_told() {
+    alone("over_ssh_a_push_ends_with_all_it_started_once_it_is_told", &[], stands_in, |dir| {
+        let (rig, far) = (Rig::new(), far(dir));
+        let of = seen(&rig.place, &def("work", "main"));
+        let sleep = format!("sleep 46.{}", std::process::id());
+        write(&dir.join("hold-ssh"), &sleep);
+        let started = Instant::now();
+        std::thread::scope(|s| {
+            let push = s.spawn(|| over(&far, &rig, L1, &of, None));
+            until("ssh runs", || dir.join("held").exists() && running(&sleep).len() == 2);
+            far.end();
+            assert!(matches!(push.join().unwrap(), Pushed::Unknown(_)));
+        });
+        until("no process is left", || running(&sleep).is_empty() && running(rig.tmp.path().file_name().unwrap().to_str().unwrap()).is_empty());
+        assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
+        // Nor does one that begins later stay.
+        write(&dir.join("hold-ssh"), &sleep);
+        assert!(matches!(over(&far, &rig, L1, &of, None), Pushed::Unknown(_)));
+        until("no process is left", || running(&sleep).is_empty());
+        assert!(started.elapsed() < Duration::from_secs(30), "{:?}", started.elapsed());
+        assert_eq!(pair(&rig.mirror, L1), Ok(Holds::Nothing));
+    });
 }

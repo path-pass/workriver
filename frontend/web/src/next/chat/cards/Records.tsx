@@ -11,6 +11,7 @@ import { go, goToTask } from '../../app/route'
 import { ShowWork } from '../../app/showConversation'
 import type { Message } from '../../api/messages'
 import type { RecordKind, Said, TaskCard } from '../../api/wire'
+import { useNotice } from '../../agents/text'
 import { kindName } from '../../intents/kinds'
 import { useIntentText } from '../../intents/text'
 import { MessageText } from '../Message'
@@ -60,6 +61,7 @@ function Link({ to, work = true, children }: { to: Address | (() => void); work?
 
 export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
   const { t } = useChatText()
+  const notice = useNotice()
   const r = m.record
   switch (kind) {
     case 'task':
@@ -118,7 +120,7 @@ export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
     case 'agent':
       return (
         <>
-          <MessageText m={m} />
+          <MessageText m={r.notice ? { ...m, text: notice(r.notice), long: false } : m} />
           <Link to={agentAddress(m, r.id)}>{t('card.openAgent')}</Link>
         </>
       )

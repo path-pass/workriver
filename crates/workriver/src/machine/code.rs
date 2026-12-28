@@ -6,13 +6,13 @@ use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc;
-use workriver_scan::mirror::{self, Definition, Format, Held, Holds, Look, Pair, Pushed, Reason, Seen};
+use workriver_scan::mirror::{self, Definition, Far, Format, Held, Holds, Look, Pair, Pushed, Reason, Seen};
 use workriver_sidecar::backoff::Backoff;
 use workriver_sidecar::dir::{Policy, private};
 
 use crate::code::{AGAIN_AFTER, Answer, LIST_MOST, List, Listed, Outcome};
 use crate::ids::{LineId, ProjectId, RepositoryId};
-use crate::link::wire::Up;
+use crate::link::{ssh, wire::Up};
 use crate::projects;
 
 /// How many repositories are looked at and pushed from at once.
@@ -34,6 +34,8 @@ pub(crate) struct Code {
     state: Mutex<State>,
     ready: Condvar,
     push: Box<Push>,
+    /// The mirrors are on another computer.
+    far: Option<Far>,
 }
 
 #[derive(Default)]
@@ -209,14 +211,18 @@ enum Next {
 }
 
 impl Code {
-    pub fn new(data: PathBuf) -> Self {
-        Self { data, state: Mutex::default(), ready: Condvar::new(), push: Box::new(mirror::push) }
+    pub fn new(data: PathBuf, far: Option<Far>) -> Self {
+        Self { data, state: Mutex::default(), ready: Condvar::new(), push: Box::new(mirror::push), far }
     }
 
     /// A link opened. Nothing is looked at before its list. **The settings are read again**: the
     /// data service of the link has read them at its start.
     pub fn linked(&self, up: mpsc::WeakSender<Up>) {
-        let set = crate::settings::read(&self.data).map(|s| s.mirrors.unwrap_or_else(|| self.data.join("mirror")));
+        // A machine that joined over ssh has no copy on its own disk.
+        let set = crate::settings::file(&self.data).map(|file| match file {
+            crate::settings::File::Own(s) => s.mirrors,
+            crate::settings::File::Joined(_) => None,
+        }.unwrap_or_else(|| self.data.join("mirror")));
         if let Err(why) = &set { tracing::error!(%why, "this machine's settings cannot be read: no code is copied before the next link") }
         let mut state = self.state.lock().unwrap();
         (state.up, state.list) = (Some(up), 0);
@@ -226,7 +232,13 @@ impl Code {
         state.link += 1;
     }
 
-    /// The link was cut, or the machine removed: a push that runs may end, and none begins
+    /// A push to another computer does not go on, as it does after a cut.
+    pub fn removed(&self) {
+        self.cut();
+        if let Some(far) = &self.far { far.end() }
+    }
+
+    /// The link was cut: a push that runs may end, and none begins
     /// before the list of another link. What waits goes on waiting.
     pub fn cut(&self) {
         let mut state = self.state.lock().unwrap();
@@ -291,12 +303,18 @@ impl Code {
 
     /// Before a repository is read or pushed: its clone and its mirror are where this service
     /// has them, whatever stands on the way there now. Where the pushes are made from, and the
-    /// mirror, **by a path made here** of this machine's own directory and the repository's id.
+    /// mirror, **by a path made here** of this machine's own directory and the repository's id. On
+    /// another computer the mirror is where the list says: nothing here knows better.
     fn checked(&self, job: &Job) -> Result<(PathBuf, PathBuf), Reason> {
         let no = |detail: &str| Err(Reason::Other { detail: detail.into() });
         let above = job.mirror.parent().expect("it is absolute and has a name");
-        let Some(root) = &job.root else { return no("this machine's settings could not be read") };
-        if above != root && !mirror::same(above, root) { return Err(Reason::NoRoot) }
+        let root = match (&self.far, &job.root) {
+            (Some(_), _) if !ssh::takes(&job.mirror.to_string_lossy()) => return no("the path of the copies on the always-on machine cannot go over ssh"),
+            (Some(_), _) => above,
+            (None, None) => return no("this machine's settings could not be read"),
+            (None, Some(root)) if above != root && !mirror::same(above, root) => return Err(Reason::NoRoot),
+            (None, Some(root)) => root,
+        };
         if job.clone {
             // Each a directory of its own: a link, or a file that names another git directory,
             // leads to a checkout that is not this repository's.
@@ -410,7 +428,11 @@ impl Code {
                 Next::Nothing => {}
                 Next::Say(told) => send(told),
                 Next::Push { expected, limit, by } => {
-                    let end = (self.push)(own, &job.place, mirror, &l.line, &pair, expected.as_deref(), limit);
+                    let (place, expected) = (&job.place, expected.as_deref());
+                    let end = match &self.far {
+                        None => (self.push)(own, place, mirror, &l.line, &pair, expected, limit),
+                        Some(far) => far.push(own, place, mirror, &l.line, &pair, expected, limit),
+                    };
                     self.pushed(job, l, pair, by, end, now(), &mut wake);
                 }
             }
@@ -439,6 +461,9 @@ impl Code {
         if job.format.is_none() {
             if std::mem::replace(named, true) { return Next::Nothing }
             return Next::Say(state.answer(Outcome::NoMirror { repository: job.repository.clone(), format }));
+        }
+        if self.far.is_some() && job.format != Some(format) {
+            return Next::Say(state.tell(job, asked, None, Outcome::Failed { line: asked.line.clone(), reason: Reason::OtherFormat }));
         }
         if let Some(pause) = r.pause.iter().chain(&l.pause).filter(|p| p.until > now).max_by_key(|p| p.until) {
             sooner(wake, pause.until);

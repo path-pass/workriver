@@ -20,7 +20,7 @@ struct One { agent: Row }
 struct Row {
     id: String, role: String, state: String, generation: u32, turn: u32,
     intent: Option<String>, machine: Option<String>, name: String, harness: Option<String>,
-    model: Option<String>, runs_model: Option<String>, blind: Option<String>, start_error: Option<String>,
+    model: Option<String>, runs_model: Option<String>, blind: Option<String>, start_error: Option<crate::work::Cause>,
     close_outcome: Option<crate::agents::CloseOutcome>, leftovers: Option<usize>,
 }
 
@@ -38,7 +38,7 @@ impl Row {
         if let Some(m) = self.runs_model { out += &format!("\nRan model: {}",quoted(m)); }
         if let Some(error) = self.start_error {
             out += "\nStart error:";
-            brief::body(&mut out,&error);
+            brief::body(&mut out,&error.to_string());
         }
         if let Some(n) = self.leftovers { out += &format!("\nLeftovers: {n}"); }
         if let Some(c) = self.close_outcome {

@@ -118,7 +118,7 @@ export const fixedTest = test.extend({ seeded: { profile: 'small', options: { ed
 
 /** Generation one can already say idle in the seed, before the daemon recovers it. */
 function restarted(a: Agent) {
-  if (a.start_error !== null) throw new Error(a.start_error)
+  if (a.start_error !== null) throw new Error(JSON.stringify(a.start_error))
   return a.generation > 1
 }
 
