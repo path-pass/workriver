@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { windowOf } from './window'
+import { dropFrom, windowOf } from './window'
 
 describe('what the list keeps and reads, by one distance (page.md 7.1)', () => {
   it('keeps empty pages at the edges it is reading through, and one drawn page below the zone', () => {
@@ -36,6 +36,15 @@ describe('what the list keeps and reads, by one distance (page.md 7.1)', () => {
     // At the newest the page below the zone is kept too, and nothing is read on.
     expect(windowOf([50, 50, 50, 50], 200, { first: 60, last: 90 }, true)).toEqual({ from: 1, to: 2, older: false, onward: false })
     expect(windowOf([50, 50, 50], 150, { first: 60, last: 110 }, true)).toEqual({ from: 1, to: 2, older: false, onward: false })
+  })
+
+  it('drops above only as much as is left to scroll below the view, or at the very bottom', () => {
+    const tops = [-9000, -5000, -2000, 0]
+    expect(dropFrom(tops, 2, 7000)).toBe(2)
+    expect(dropFrom(tops, 2, 6999)).toBe(1)
+    expect(dropFrom(tops, 2, 3999)).toBe(0)
+    expect(dropFrom(tops, 2, 0)).toBe(2)
+    expect(dropFrom(tops, 0, 10)).toBe(0)
   })
 
   it('a row past the pages held (the user’s own, not written yet) is the last page’s', () => {

@@ -174,10 +174,10 @@ jobs:
   macos:
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event.action != 'edited' || github.event.changes.base) && !github.event.pull_request.draft
     runs-on: &macos-machine macos-26 # arm64, 3 CPUs, 7 GB
-    # Measured in two jobs: about 45 to 55 minutes for a pull request, 60 on `next`. The limit
-    # leaves room for any two steps that hang to their own limits, or for the first run without a
-    # cache; all the steps' limits together are 140 minutes.
-    timeout-minutes: &macos-limit 120
+    # Measured: about 45 to 65 minutes for a pull request, about 90 on `next`. The limit leaves
+    # room there for any two steps that hang to their own limits, or for the first run without a
+    # cache; all the steps' limits together are 155 minutes.
+    timeout-minutes: &macos-limit 135
     outputs: &macos-outputs
       began: ${{ steps.began.outputs.began }}
     steps: &macos-steps
@@ -260,13 +260,13 @@ jobs:
         run: WORKRIVER_PRODUCT="$GITHUB_WORKSPACE/.local/product/workriver" pnpm exec playwright test -c case/case.config.ts 2>&1 | tee ../../logs/product-path.log
       # Run also when a Rust test failed: one red does not hide the other.
       # Two workers fill the three CPUs: three took as long (25 minutes each). Both browsers take
-      # 35 minutes, half of it Chromium, the engine Linux runs: a pull request has WebKit alone
+      # 45 to 55 minutes, half of it Chromium, the engine Linux runs: a pull request has WebKit alone
       # here (and both on the product's path, above), `next` both.
       - id: pages
         name: playwright test (webkit; on next chromium too)
         if: ${{ !cancelled() && steps.daemon.outcome == 'success' && steps.browsers.outcome == 'success' }}
         working-directory: frontend/web
-        timeout-minutes: 45
+        timeout-minutes: 60
         env:
           WORKRIVER_E2E_SYSTEM: macos
           PLAYWRIGHT_BLOB_OUTPUT_NAME: macos.zip

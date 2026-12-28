@@ -27,7 +27,7 @@ import { Seen } from './seen'
 import { pendingId, sentSince, usePending, type Outbox } from './outbox'
 import { RefsContext, type Lookup } from './refs'
 import { Reads } from './reads'
-import { pageOf, windowOf, type Zone } from './window'
+import { dropFrom, pageOf, windowOf, type Zone } from './window'
 import { useChatText } from './text'
 
 /**
@@ -260,9 +260,13 @@ function Rows({ held, rows: items, sizes, at, reads, heard, toNewest, unfold }: 
     // The pages of the zone's rows are kept, the others dropped, and a page is read at an end the
     // zone reaches past (window.ts). The ends of a selection keep their pages too, and those
     // between them and the zone, until it is collapsed; the reads go on.
-    const w = windowOf(sizes, rowsOf(box.current!).length, m.zone, held.end)
+    const drawn = rowsOf(box.current!)
+    const w = windowOf(sizes, drawn.length, m.zone, held.end)
     const kept = [w.from, w.to, ...guarded(box.current!).map(page)]
-    const from = Math.min(...kept)
+    const s = scroller.current!
+    let row = 0
+    const tops = sizes.map(n => drawn[Math.min((row += n) - n, drawn.length - 1)]!.getBoundingClientRect().top)
+    const from = dropFrom(tops, Math.min(...kept), s.scrollHeight - s.clientHeight - s.scrollTop)
     const to = Math.max(...kept)
     // The pages at the ends are asked for of the list drawn, before what is kept changes it;
     // asked only: what is kept changes now, whether or not they have come.

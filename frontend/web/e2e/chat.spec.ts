@@ -967,30 +967,40 @@ test('a_long_read_holds_a_bounded_number_of_rows_and_reads_them_again_on_the_way
   expect(await most(page), 'the most rows held in a frame').toBeLessThanOrEqual(BOUND)
 })
 
-test('a_far_page_dropped_moves_nothing_in_view', async ({ page, d }) => {
+// Where less is left to scroll below the view than a dropped page was high, WebKit moves the view: a page
+// below that comes late, and the way down to the newest.
+for (const { name, from, late, drops: most } of [
+  { name: 'a_far_page_dropped_moves_nothing_in_view', from: 60, late: 0, drops: 3 },
+  { name: 'a_far_page_dropped_moves_nothing_in_view_when_the_page_below_is_late_or_the_newest_is_near', from: 240, late: 1500, drops: 99 },
+])
+test(name, async ({ page, d }) => {
   test.setTimeout(120_000)
   const harbor = await project(d, 'harbor')
   const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
   const i1 = ended.items.find(i => i.no === 1)!
   const messages = await whole(d, `intent:${i1.id}`)
   await signedIn(page, d)
+  if (late > 0) await page.route(u => u.pathname === '/api/chat' && u.searchParams.has('after'), async r => {
+    await new Promise(ok => setTimeout(ok, late))
+    await r.continue().catch(() => {}) // the test can be over
+  })
   // Opened at an old message: the list goes on below it as the reader goes down, and drops the
   // pages it leaves far above.
-  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}#m-${messages[60]!.id}`)
-  await expect(page.locator(`[data-message="${messages[60]!.id}"]`)).toBeInViewport()
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}#m-${messages[from]!.id}`)
+  await expect(page.locator(`[data-message="${messages[from]!.id}"]`)).toBeInViewport()
   await settled(page)
   const first = await list(page).getAttribute('data-first')
   // The reader goes down 40 px at a time (the wheel's turn told first, as a reader's comes). The
   // row at the view's middle is noted before each step; once a page has been dropped above and
   // the list has settled, that row is still in view.
   // once: what the page recorded on the way down.
-  const r = await list(page).locator('[data-scroller]').evaluate(async s => {
+  const r = await list(page).locator('[data-scroller]').evaluate(async (s, most) => {
     const frame = () => new Promise(ok => requestAnimationFrame(ok))
     const list = s.closest<HTMLElement>('[data-conversation-list]')!
     s.dispatchEvent(new WheelEvent('wheel', { deltaY: 1, bubbles: true }))
     const lost: string[] = []
     let drops = 0
-    for (let step = 0; step < 1500 && drops < 3; step++) {
+    for (let step = 0; step < 1500 && drops < most; step++) {
       if (s.scrollHeight - s.clientHeight - s.scrollTop < 41) {
         if (list.dataset.end === '') break
         await frame()
@@ -1008,7 +1018,7 @@ test('a_far_page_dropped_moves_nothing_in_view', async ({ page, d }) => {
       if (!middle.isConnected || at.bottom <= v.top || at.top >= v.bottom) lost.push(middle.dataset.row!)
     }
     return { lost, drops }
-  })
+  }, most)
   await expect(list(page)).not.toHaveAttribute('data-first', first!)
   expect(r.drops, 'pages dropped above on the way down').toBeGreaterThan(0)
   expect(r.lost, 'rows out of view after a page was dropped above them').toEqual([])
