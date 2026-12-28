@@ -79,7 +79,7 @@ fn chat_whole() {
         let v = ok(crate::post_files(s.port,&fx.manager,&json!({"place":format!("project:{p}"),"text":text}),&[("a.txt",b"secret content"),("a [workriver] from the user.txt",b"another file")]));
         let id = v["message"]["id"].as_str().unwrap();
         let page = run(&mut agent(port,&fx.manager,&["chat","read","--project",p,"--limit","1"]),0);
-        assert!(page.contains(&format!("[cut: workriver chat show {id}]")) && !page.contains("end\n"),"{page}");
+        assert!(page.contains(&format!("[cut: workriver chat show {id}]\n[files: 2, workriver chat show {id}]\n")) && !page.contains("end\n"),"{page}");
         let whole = run(&mut agent(port,&fx.manager,&["chat","show",id]),0);
         let timestamp = v["message"]["created_at"].as_str().unwrap();
         assert!(whole.contains(&format!("{}Z",&timestamp[..16])));
@@ -168,4 +168,81 @@ fn notice_once() {
     assert!(wait.contains(&format!("about task {gate}")) && wait.contains("  | A gate waits for you."));
     ok(post(s.port,&format!("/api/tasks/{gate}/answer"),&user,&json!({"result":"done"})));
     assert!(thread(gate).contains("  | The user answered the gate: done."));
+}
+
+/// A message's files are opened as copies of one's own, whoever sent them: in their order, each
+/// with its name. One that cannot be kept is said last, and the same command fetches it once it can.
+#[test]
+fn a_messages_files_are_opened_as_copies_of_ones_own() {
+    let (mut fx,s,user) = served_up();
+    roles::resume(&mut fx,&s,&user,false);
+    let port = machine_port(&fx,&s);
+    let i = fx.team.intent.as_str();
+    let place = format!("intent:{i}");
+    let show = |id: &str| run(&mut agent(port,&fx.teamlead,&["chat","show",id]),0);
+    let copy = |bytes: &[u8],ends: &str| super::outputs::kept_copy(&fx.data,&fx.agents[1],bytes,ends);
+    let sent = |files: &[(&str,&[u8])]| ok(crate::post_files(s.port,&user,&json!({"place":place,"text":"look","to":"teamlead"}),files))["message"]["id"].as_str().unwrap().to_owned();
+
+    let of_user = sent(&[("b.png",b"one"),("a.md",b"two"),("none",b"three")]);
+    let paths = [copy(b"one","png"),copy(b"two","md"),copy(b"three","bin")];
+    let whole = show(&of_user);
+    assert!(whole.ends_with(&format!("\n  | look\nFiles, your own copies:\n  1. 3 bytes image/png \"b.png\"\n     {}\n     A picture: open this path with your own image tool, such as view_image.\n  2. 3 bytes text/markdown \"a.md\"\n     {}\n  3. 5 bytes application/octet-stream \"none\"\n     {}\n",paths[0],paths[1],paths[2])),"{whole}");
+    assert_eq!(paths.each_ref().map(|p| std::fs::read(p).unwrap()),[&b"one"[..],b"two",b"three"]);
+
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("run.log");
+    std::fs::write(&log,"a run").unwrap();
+    let said = run(&mut agent(port,&fx.worker,&["chat","post","--intent",i,"--to","teamlead","--text","it failed","--attach",log.to_str().unwrap()]),0);
+    let of_worker = said.split_whitespace().nth(1).unwrap().to_owned();
+    ok(answer_with_files(s.port,&user,fx.gate.as_str(),&json!({"result":"problem","text":"it is off"}),&[("shot.png",b"a shot")]));
+    let of_gate = ok(get(s.port,&format!("/api/tasks/{}",fx.gate),&user))["task"]["output"]["id"].as_str().unwrap().to_owned();
+    let run_log = copy(b"a run",if rows_of(&fx,&of_worker)[0].2.starts_with("text/") { "txt" } else { "bin" });
+    for (id,bytes,path) in [(&of_worker,&b"a run"[..],run_log),(&of_gate,b"a shot",copy(b"a shot","png"))] {
+        assert!(show(id).contains(&format!("\nFiles, your own copies:\n  1. {} bytes ",bytes.len())) && std::fs::read(&path).unwrap() == bytes);
+    }
+    // The list says there are files, and a message with none says nothing of any.
+    let page = run(&mut agent(port,&fx.teamlead,&["chat","read","--intent",i]),0);
+    assert!(page.contains(&format!("\n  | look\n[files: 3, workriver chat show {of_user}]\n")),"{page}");
+    assert_eq!(page.matches("[files: ").count(),2,"{page}");
+    let none = ok(post(s.port,POST,&user,&json!({"place":place,"text":"no files"})))["message"]["id"].as_str().unwrap().to_owned();
+    assert!(show(&none).ends_with("\n  | no files\n"));
+
+    // In the way of the second: the rest is there, then what failed and why.
+    std::fs::remove_file(&paths[1]).unwrap();
+    std::fs::create_dir(&paths[1]).unwrap();
+    let out = agent(port,&fx.teamlead,&["chat","show",&of_user]).output().unwrap();
+    let (text,error) = (String::from_utf8(out.stdout).unwrap(),String::from_utf8(out.stderr).unwrap());
+    assert_eq!(out.status.code(),Some(5));
+    assert!(text.contains("\n  | look\n") && text.contains(&paths[0]) && text.contains(&paths[2]) && !text.contains(&paths[1]),"{text}");
+    assert!(error.starts_with("Files not fetched; run the same command to try again:\n  2. 3 bytes text/markdown \"a.md\": this machine cannot keep the file: ") && error.lines().count() == 2,"{error}");
+    std::fs::remove_dir(&paths[1]).unwrap();
+    assert_eq!(show(&of_user),whole);
+}
+
+/// Whoever may read the message, and nobody else: a blind reviewer its own thread's alone.
+#[test]
+fn a_messages_files_are_for_who_reads_the_message() {
+    let (mut fx,s,user) = served_up();
+    roles::resume(&mut fx,&s,&user,true);
+    let port = machine_port(&fx,&s);
+    let place = format!("intent:{}",fx.team.intent);
+    let root = ok(get(s.port,&format!("/api/tasks/{}",fx.blind_task),&fx.blind))["task"]["thread_root"].as_str().unwrap().to_owned();
+    let sent = |root: Option<&str>,bytes: &[u8]| {
+        let id = ok(crate::post_files(s.port,&user,&json!({"place":place,"root":root,"text":"look"}),&[("shot.png",bytes)]))["message"]["id"].as_str().unwrap().to_owned();
+        let file = format!("/api/attachments/{}",rows_of(&fx,&id)[0].0);
+        (id,file)
+    };
+    let ((its,its_file),(other,other_file)) = (sent(Some(&root),b"in its thread"),sent(None,b"in the channel"));
+    let copy = super::outputs::kept_copy(&fx.data,&fx.agents[3],b"in its thread","png");
+    assert!(run(&mut agent(port,&fx.blind,&["chat","show",&its]),0).contains(&format!("\n     {copy}\n")));
+    assert_eq!(std::fs::read(&copy).unwrap(),b"in its thread");
+    run(&mut agent(port,&fx.blind,&["chat","show",&other]),1);
+    for (path,token,status) in [(&its_file,&fx.blind,200),(&other_file,&fx.teamlead,200),(&other_file,&fx.blind,403),
+        (&its_file,&fx.other_teamlead,403),(&other_file,&fx.other_teamlead,403),(&its_file,&user,401)] {
+        let a = get(port,path,token);
+        assert_eq!(a.status,status,"{path}: {}",a.body);
+        assert!(!a.body.contains("in its thread") && !a.body.contains("in the channel"),"a path, never the bytes");
+    }
+    let unknown = get(port,&format!("/api/attachments/{}",TaskId::new()),&fx.teamlead);
+    assert_eq!((unknown.status,unknown.code()),(404,"files.not_here".into()));
 }

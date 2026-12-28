@@ -46,7 +46,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
 | `kept [N]` | `GET /api/kept` or `GET /api/kept/{seq}` on the machine | R25 |
 | `chat post PLACE --to R TEXT [--attach PATH]…` | `POST /api/chat/post` | W23, T18, T19; files W32, T20 |
 | `chat read PLACE [--before MESSAGE] [--limit N]` | `GET /api/chat`, with `older_than=` for the message id | R14 |
-| `chat show MESSAGE` | `GET /api/messages/{id}` | R14 |
+| `chat show MESSAGE` | `GET /api/messages/{id}`, then `GET /api/attachments/{id}` for each of its files | R14; files R16 |
 | `task show TASK [--full]` | `GET /api/tasks/{id}` | R7; R8 |
 | `task list INTENT [--state todo\|doing\|waiting\|answered\|delivered\|dropped]` | `GET /api/intents/{id}/tasks` | R7; R8 |
 | `task start TASK` | `POST /api/tasks/{id}/start` | T8 |
@@ -65,7 +65,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
   `attachments` paths. A list that cannot be read is not sent; an entry without a problem, an
   impact or a place is refused by its number, and nothing is delivered. `task show` names each finding by its id
   and its name (`P2-1`), prints each field, then the files, what was added, by whom and when, and the decision; of a task a finding caused, that finding
-  whole. It lists the files of the delivery, of each check, note and finding by size, type and quoted name, as `chat show` a message's; which of them an agent
+  whole. It lists the files of the delivery, of each check, note and finding by size, type and quoted name; which of them an agent
   can open is task-panel.md 2.4's, and the options' help and the guide `task` say so.
 - A review of code, and one that names no subject, requires `--reviewed` with the full commit id
   (40 or 64 lowercase hex digits); a review of an output takes none. `tests` may name the commit they ran on with it; `task show` then says "Tests ran on
@@ -150,7 +150,6 @@ and delegated intents. This R4 read gives no counts from the user's sidebar.
 |---|---|
 | R2, R2a, R3 (a project and its model settings, its repositories, machines and harnesses) | Standing facts: the brief prints them for the role that needs them (rule 5) |
 | R10 (an approval's summary) | Only the user answers an approval. The brief lists the pending ones |
-| R16 (an attachment's bytes) | The files of an output are read under R27, by `output show`. Fetching a message's files for its recipient and giving their paths in the prompt is planned for L6 (`machines.md` section 6). The command line writes no file: the machine service does |
 | R17 (a code diff), R19 as a list, R20 (load) | An agent reads code with git. A teamlead cannot sweep (W30 is the user's), and `agent show` prints what one agent's close left. No decision of a manager reads the load |
 
 **To be corrected in the other files** (unit D1): chat.md section 7 and
@@ -211,7 +210,9 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
    (a name, a title, a file's name) is in quotes, line breaks and control characters
    removed. So a body cannot draw a head line of `chat read` or a section of the brief.
 6. An id is printed in full, once per record. A time is UTC, to the minute.
-7. `chat show` lists a message's files: size, type, name (quoted). The manager chose the
+7. `chat show` prints a message's files as `output show` an output's: size, type, name (quoted), and
+   the path of the agent's own copy (`machines.md` section 6). A message with files in `chat read`
+   ends with `[files: N, workriver chat show ID]`. The manager chose the
    fields of `agent read` from the recorded forms. Each row starts with
    `SEQ TIME generation G turn N KIND`, followed by the phase, how it ended, state,
    tool, level and request number when present. Show the text, title, plain text
@@ -593,13 +594,12 @@ it made: an agent follows an example line by line.
 If the user wants to check a candidate before merge, the manager puts that in the
 brief and the teamlead makes a gate for the user. When there is a review, the gate
 comes after it. Asking the user to run a command also takes a gate (page.md 21.9).
-Questions can still go in a thread. The path of a delivered file waits for the
-machine to fetch it.
+Questions can still go in a thread.
 
 | Name | For | Holds | Words at most |
 |---|---|---|---|
 | `manager`, `teamlead`, `worker` | That role | Its start guide, the same file (5.3) | 240 |
-| `chat` | All | Places and threads; `--to` and who each word reaches; a here-document; `--attach`; file names, types and sizes in `chat show` | 250 |
+| `chat` | All | Places and threads; `--to` and who each word reaches; a here-document; `--attach`; one's own copies of a message's files by `chat show` | 250 |
 | `task` | Worker, teamlead | Show, start, evidence, a note, deliver; a review's findings by `--findings` and the commit reviewed; adding to a finding; a blind review | 300 |
 | `manager-work` | Manager | A to-do to an intent, and an intent added only for work on no to-do; the brief of an intent; delegate (the teamlead is prompted by the notice; a post `--to teamlead` adds what the brief does not say); answering a merge request (wait, or merge now); supersede and split; done, after the notice that the team is closed | 400 |
 | `plan` | Teamlead | Lines and the four branch prefixes; where the base and the worktrees are; tasks, their kinds and what each is for, `--after`, gates; starting, assigning, stopping, closing and resuming workers; an idle worker costs memory | 400 |

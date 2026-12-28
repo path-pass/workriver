@@ -9,7 +9,7 @@ use crate::{access::Secret, machine::{Machine, command::Unkept, files::{self, Fa
 pub(super) fn agent(m: Arc<Machine>) -> Router {
     let reads = super::queries().fold(Router::new(), |r,(path,_)| r.route(path,get(query)));
     super::operations().fold(reads, |r,(path,_)| r.route(path,post(keep)))
-        .route(super::outputs::FILE,get(file))
+        .route(super::outputs::FILE,get(file)).route(super::files::FILE,get(file))
         .route_layer(axum::middleware::map_request_with_state(m.clone(),still_here))
         .route("/api/kept",get(numbers))
         .route("/api/kept/{seq}",get(kept))

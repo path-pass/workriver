@@ -222,9 +222,9 @@ that message's files.**
 | Files on the answer itself, by 2.6 | Only the user reads a gate's answers (R24), and the teamlead has to see the pictures; and the machine fetches a **message's** files for its agent (machines.md section 6), never a row's |
 
 **What an agent opens**: the files of a delivery and of a gate's answer, with `workriver output
-show` (machines.md section 6). Of a check's, a finding's, a note's or another message's file it
-sees the name, type and size; the paths of a message's files come with the files' step of the
-multi-machine work. Until then what an agent must act on in those has to be in the words.
+show`, and any message's, with `workriver chat show` (machines.md section 6). Of a check's, a
+finding's or a note's file it sees the name, type and size: what an agent must act on in those has
+to be in the words.
 
 ### 2.5 A gate that offers options
 

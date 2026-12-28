@@ -31,7 +31,7 @@ fn inventory_complete() {
 
     let expected = [
         ("brief", "R18"), ("guide", ""), ("kept", "R25"),
-        ("chat post", "W23 T18 T19 W32 T20"), ("chat read", "R14"), ("chat show", "R14"),
+        ("chat post", "W23 T18 T19 W32 T20"), ("chat read", "R14"), ("chat show", "R14 R16"),
         ("output list", "R26"), ("output show", "R27"),
         ("task show", "R7 R8"), ("task list", "R7 R8"), ("task start", "T8"),
         ("task deliver", "T9 T20"), ("task evidence", "T10 T20"), ("task note", "T10 T20"),
@@ -84,7 +84,7 @@ fn inventory_complete() {
         assert!(!reason.trim_end_matches('|').trim().is_empty(), "{line}");
         exempt.extend(row_ids(subjects));
     }
-    assert_eq!(exempt, BTreeSet::from(["R2","R2a","R3","R10","R16","R17","R19","R20"]));
+    assert_eq!(exempt, BTreeSet::from(["R2","R2a","R3","R10","R17","R19","R20"]));
     covered.extend(exempt);
     let documented: BTreeSet<_> = permissions.lines().filter_map(|line| {
         let mut cells = line.strip_prefix("| ")?.split(" | ");

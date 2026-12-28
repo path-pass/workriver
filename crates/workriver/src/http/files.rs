@@ -18,8 +18,11 @@ use crate::files;
 use crate::views;
 use crate::ids::AttachmentId;
 
+/// The page reads the bytes here, and an agent's own machine, which keeps its copy.
+pub(super) const FILE: &str = "/api/attachments/{id}";
+
 pub(super) fn routes() -> Router<Arc<Entry>> {
-    Router::new().route("/api/attachments/{id}", get(attachment))
+    Router::new().route(FILE, get(attachment))
 }
 
 /// `GET /api/attachments/{id}` (R16): the bytes, when the caller may read the record it
@@ -29,7 +32,7 @@ pub(super) fn routes() -> Router<Arc<Entry>> {
 /// asking (`no-cache`): the page reads a picture again each time it is drawn, and a right that
 /// ended ends the bytes too. The tag is the bytes' hash; a read naming it is answered with no
 /// body, and only after the right was checked as for the bytes.
-async fn attachment(State(e): State<Arc<Entry>>, called: Called, Path(a): Path<String>, asked: HeaderMap) -> Result<Response, Refusal> {
+pub(super) async fn attachment(State(e): State<Arc<Entry>>, called: Called, Path(a): Path<String>, asked: HeaderMap) -> Result<Response, Refusal> {
     let a = id(&a, AttachmentId::parse, "attachment id")?;
     blocking(move || {
         let p = &e.parts;

@@ -224,7 +224,8 @@ fn reads(paths: impl Iterator<Item = Operation>) -> Router<Arc<Entry>> {
 struct AgentRead;
 
 pub(crate) fn agent_reads(entry: Arc<Entry>) -> Router {
-    guarded(reads(queries()).route(outputs::FILE, axum::routing::get(outputs::file)).layer(axum::Extension(AgentRead)), entry)
+    let files = reads(queries()).route(outputs::FILE, axum::routing::get(outputs::file)).route(files::FILE, axum::routing::get(files::attachment));
+    guarded(files.layer(axum::Extension(AgentRead)), entry)
 }
 
 fn writes() -> Router<Arc<Entry>> {
