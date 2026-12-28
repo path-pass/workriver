@@ -120,7 +120,6 @@ const en = {
   attach: {
     add: 'Add files',
     hint: 'or paste / drop them',
-    unopened: 'The teamlead sees a file’s name, type and size, and cannot open it yet: write what it must know in the note.',
   },
   deliver: {
     pending: 'Not sent yet',

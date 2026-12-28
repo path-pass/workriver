@@ -8,6 +8,7 @@ use super::{chat::{files, File}, client, output::Output, quoted};
 use super::{client::Failure, records::*};
 
 pub(super) const ATTACH_HELP: &str = "Attach a file: the user opens it on the page; an agent sees only its name, type and size, so say in words what it shows";
+const DELIVER_HELP: &str = "Attach a file to the text: the user opens it on the page, an agent by `workriver output show`";
 
 const FINDINGS_HELP: &str = r#"A review's or tests' findings, a JSON file (-: standard input): [{"severity": "P1|P2|P3", "problem": "...", "impact": "what happens if it is left", "where": ["path/to/file:12"], "suggestion": {"decision": "accept|reject|defer", "reason": "..."}, "external": {"system": "jira", "key": "ABC-12", "url": "..."}, "attachments": ["PATH"]}]. The last three may be left out"#;
 
@@ -93,7 +94,7 @@ pub enum Command {
         #[arg(long,value_name="PATH",conflicts_with="attach",help=OUTPUTS_HELP)] outputs: Option<PathBuf>,
         #[arg(long)] reviewed: Option<String>,
         #[arg(long,value_name="PATH",help=FINDINGS_HELP)] findings: Option<PathBuf>,
-        #[arg(long,value_name="PATH",help=ATTACH_HELP)] attach: Vec<PathBuf>,
+        #[arg(long,value_name="PATH",help=DELIVER_HELP)] attach: Vec<PathBuf>,
     },
     #[command(group(clap::ArgGroup::new("outcome").required(true).args(["passed","failed"])))]
     Evidence { task: Id, #[arg(long)] command: String, #[arg(long)] result: String, #[arg(long)] passed: bool, #[arg(long)] failed: bool,

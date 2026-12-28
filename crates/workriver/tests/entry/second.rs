@@ -152,7 +152,9 @@ fn delegate_to_second() {
     let worker = |args:&[&str]| run(&mut agent(pb,&author,args),0);
     worker(&["task","start",&task]);
     worker(&["task","evidence",&task,"--command","check","--result","found","--passed"]);
-    worker(&["task","deliver",&task,"--text","done"]);
+    let shot = project.join("shot.png");
+    fs::write(&shot,"seen on b").unwrap();
+    worker(&["task","deliver",&task,"--text","done","--attach",shot.to_str().unwrap()]);
     assert_eq!(task_row(&s,&user,&task)["evidence"][0]["result"],"found");
     let review = made(&lead(&["task","add",&i,"--line",&l,"--kind","review","--reviews",&task,"--blind","--title","Check","--text","Read"]),"task ");
     let dir = project.join("review");
@@ -161,7 +163,20 @@ fn delegate_to_second() {
     let (port,reader) = remote.launch(&s,&user,&b,&dir);
     assert_eq!(port,pb);
     let inspect = |args:&[&str]| run(&mut agent(pb,&reader,args),0);
+    // The bytes are at the data service; each reader has its copy on the machine it runs on.
+    let output = task_row(&s,&user,&task)["output"]["id"].as_str().unwrap().to_owned();
+    lead(&["task","edit",&review,"--input",&output]);
+    let on_b = |who:&str| super::outputs::kept_copy(&remote.data,&who,b"seen on b","png");
+    assert!(run(&mut agent(pb,&reader,&["output","show",&output]),1).contains("missing"));
     inspect(&["task","start",&review]);
+    for (who,token,name) in [(&id,&token,"shot.png"),(&b,&reader,"attachment 1")] {
+        let shown = run(&mut agent(pb,token,&["output","show",&output]),0);
+        assert!(shown.contains(&format!("\n  1. 9 bytes image/png \"{name}\"\n     {}\n",on_b(who))),"{shown}");
+        assert_eq!(fs::read(on_b(who)).unwrap(),b"seen on b");
+        assert!(!s.data.join("agents").join(who).exists());
+    }
+    let shown = manager(&["output","show",&output]);
+    assert!(shown.contains(&super::outputs::kept_copy(&s.data,&fx.agents[0],b"seen on b","png")),"{shown}");
     inspect(&["task","deliver",&review,"--reviewed",&sha("abc"),"--text","checked"]);
     lead(&["line","close",&l,"--text","ready"]);
     let q = made(&lead(&["merge","request",&l,"--branch","feat/search","--sha",&sha("abc")]),"merge request ");

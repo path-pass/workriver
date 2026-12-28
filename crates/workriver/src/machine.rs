@@ -16,6 +16,7 @@ use crate::node::DataDir;
 mod output;
 pub(crate) mod code;
 pub(crate) mod command;
+pub(crate) mod files;
 
 pub struct Machine {
     output: output::Output,

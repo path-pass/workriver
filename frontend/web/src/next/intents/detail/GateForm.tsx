@@ -111,7 +111,6 @@ export function GateForm({ intent, gate, answers, late }: { intent: string; gate
         <span className="text-xs text-ink-2">{t('attach.hint')}</span>
       </div>
       <Files list={files} onRemove={a => setFiles(current().files.filter(x => x.id !== a.id))} fixed={late !== undefined} />
-      {files.length > 0 && <p className="text-xs text-ink-2">{t('attach.unopened')}</p>}
       {over && <TooMuch over={over} />}
     </>
   )

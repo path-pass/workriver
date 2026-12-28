@@ -39,11 +39,16 @@ async fn attachment(State(e): State<Arc<Entry>>, called: Called, Path(a): Path<S
         if holds(&asked, &tag) {
             return Ok((StatusCode::NOT_MODIFIED, kept).into_response());
         }
-        let bytes = files::bytes(&files::dir(p.data), &row)?;
-        let mime = HeaderValue::from_str(&row.mime).map_err(|_| Refusal::from(workriver_unit::Fault::new(workriver_unit::FaultKind::Broken, format!("attachment {a}: its type {:?} is no header", row.mime))))?;
-        Ok(([(header::CONTENT_TYPE, mime), (header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox"))], kept, bytes).into_response())
+        Ok((kept, whole(p.data, &row)?).into_response())
     })
     .await
+}
+
+/// The bytes of `row` with its type.
+pub(super) fn whole(data: &std::path::Path, row: &files::Attachment) -> Result<Response, Refusal> {
+    let bytes = files::bytes(&files::dir(data), row)?;
+    let mime = HeaderValue::from_str(&row.mime).map_err(|_| Refusal::from(workriver_unit::Fault::new(workriver_unit::FaultKind::Broken, format!("attachment {}: its type {:?} is no header", row.id, row.mime))))?;
+    Ok(([(header::CONTENT_TYPE, mime), (header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox"))], bytes).into_response())
 }
 
 /// Whether the reader's `If-None-Match` is `tag`, as it was given (or weak: `W/` before it). The

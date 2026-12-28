@@ -221,10 +221,10 @@ that message's files.**
 | A second message, the user's own, with the note and the files | Two messages and two deliveries to the teamlead for one act, and the same column to tie them |
 | Files on the answer itself, by 2.6 | Only the user reads a gate's answers (R24), and the teamlead has to see the pictures; and the machine fetches a **message's** files for its agent (machines.md section 6), never a row's |
 
-**A limit to tell the user**: an agent cannot open any message's file yet. It sees each file's
-name, type and size (`workriver chat show`); the paths of the files come with the files' step of
-the multi-machine work (machines.md section 6). Until then a picture is for the record and for
-people, and what the teamlead must act on has to be in the words.
+**What an agent opens**: the files of a delivery and of a gate's answer, with `workriver output
+show` (machines.md section 6). Of a check's, a finding's, a note's or another message's file it
+sees the name, type and size; the paths of a message's files come with the files' step of the
+multi-machine work. Until then what an agent must act on in those has to be in the words.
 
 ### 2.5 A gate that offers options
 

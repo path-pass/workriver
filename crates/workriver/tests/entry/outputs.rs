@@ -54,8 +54,10 @@ fn listed_and_shown() {
     assert_eq!(lead(&["output","list",i,"--task",gates[0].as_str()],0),format!("{}\n",lines[1]));
 
     let shown = lead(&["output","show",id(0)],0);
-    assert!(shown.starts_with(&format!("{}\nFiles:\n  6 bytes image/png \"shot.png\"\n  | first\n",lines[0])),"{shown}");
-    assert!(shown.ends_with("  | last\n") && shown.lines().count() == 4000+5,"whole");
+    let copy = kept_copy(&fx.data,&fx.agents[1],b"a shot","png");
+    assert!(shown.starts_with(&format!("{}\n  | first\n",lines[0])),"{shown}");
+    assert!(shown.ends_with(&format!("  | last\nFiles, your own copies:\n  1. 6 bytes image/png \"shot.png\"\n     {copy}\n     A picture: open this path with your own image tool, such as view_image.\n")),"{shown}");
+    assert_eq!((shown.lines().count(),std::fs::read(&copy).unwrap().as_slice()),(4000+7,&b"a shot"[..]),"whole");
     for (n,(gate,_,says)) in answers.iter().enumerate() {
         let shown = lead(&["output","show",id(n+1)],0);
         assert_eq!(shown,format!("{}\nThe user answered: {says}\n",lines[n+1]));
@@ -214,10 +216,25 @@ fn what_a_task_is_given() {
     let seen = blind(&["task","show",b],0);
     assert!(seen.contains(&format!("\nDeliver: workriver task deliver {b} --file SUMMARY --reviewed SHA --findings FILE")),"{seen}");
     assert!(seen.contains(&format!("\nInput: output {two}\n")) && ["d2 v","v2","steps","output list",&one,&t2].iter().all(|w| !seen.contains(w)),"{seen}");
-    assert_eq!(blind(&["output","show",&two],0),format!("output {two}\nFiles: 1, not given to you\n  | two steps\n"));
+    let copy = kept_copy(&fx.data,&fx.agents[3],b"a shot","png");
+    assert_eq!(blind(&["output","show",&two],0),format!("output {two}\n  | two steps\nFiles, your own copies:\n  1. 6 bytes image/png \"attachment 1\"\n     {copy}\n     A picture: open this path with your own image tool, such as view_image.\n"));
     for other in [&one,&t2] { assert!(blind(&["output","show",other],1).contains(&format!("output {other}"))); }
     let whole = ok(get(s.port,&format!("/api/outputs/{two}"),&fx.blind));
-    assert_eq!(whole,json!({"text":"two steps","files":[],"withheld":1}));
+    assert_eq!(whole,json!({"text":"two steps","files":[{"name":"attachment 1","mime":"image/png","size":6}]}));
+    // Its file by the version alone, and only of a version it was given: every other is not there.
+    let its = |id: &str, n: &str| { let a = get(port,&format!("/api/outputs/{id}/files/{n}"),&fx.blind); (a.status,a.body) };
+    assert_eq!(its(&two,"1"),(200,json!({"path":copy}).to_string()));
+    let nowhere = TaskId::new();
+    let refused = [&one,&t2,nowhere.as_str()].map(|o| { let (status,body) = its(o,"1"); (status,body.replace(o,"ID")) });
+    assert!(refused.iter().all(|r| r.0 == 404 && *r == refused[0]),"{refused:?}");
+    for n in ["0","2","x","-1","99999999999999999999999"] { assert_eq!(its(&two,n).0,404,"{n}"); }
+    for (_,body) in refused.iter().cloned().chain([its(&two,"2")]) { assert!(!body.contains("v7-shot") && !body.contains("attachment"),"{body}"); }
+    let row = db.query_row("SELECT id FROM attachment WHERE owner_id=?1",[&two],|r| r.get::<_,String>(0)).unwrap();
+    assert_eq!(get(s.port,&format!("/api/attachments/{row}"),&fx.blind).status,403,"R16 is as it was");
+    // Taken from it, a copy it has does not answer.
+    db.execute("DELETE FROM task_input WHERE task_id=?1 AND output_id=?2",[b,&two]).unwrap();
+    assert!(blind(&["output","show",&two],1).contains(&format!("output {two}")));
+    assert_eq!(its(&two,"1").0,404);
 }
 
 /// A design from its first version to the code, by the commands themselves: reviewed, changed,
@@ -359,4 +376,53 @@ fn several_documents_by_one_command() {
     assert!(shown.contains(&format!("\nOutput: d3 v1, workriver output show {first}\n")),"{shown}");
     assert!(shown.contains(&format!("\nOutput: d2 v2, based on d2 v1, workriver output show {second}\n  | l\n")) && shown.contains(&format!("[cut: workriver output show {second}]\nFiles:\n")),"{shown}");
     assert!(lead(&["output","show",second],0).contains("\"b.md\"\n"));
+}
+
+/// Where the machine whose data is `data` keeps the copy of `bytes` that is `agent`'s own.
+pub(super) fn kept_copy(data: &Path, agent: &impl ToString, bytes: &[u8], ends: &str) -> String {
+    use sha2::Digest;
+    let sha: String = sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+    data.canonicalize().unwrap().join("agents").join(agent.to_string()).join("files").join(format!("{sha}.{ends}")).to_str().unwrap().to_owned()
+}
+
+/// The user's pictures with an answer, several at once, each reader its own copies; one that
+/// cannot be fetched is said last, and the same command fetches it once it can.
+#[test]
+fn files_are_opened_as_copies_of_ones_own() {
+    let (mut fx,s,user) = served_up();
+    super::roles::resume(&mut fx,&s,&user,false);
+    let port = machine_port(&fx,&s);
+    let files: [(&str,&[u8]);3] = [("../a b.PNG",b"one"),("notes.md",b"two"),("none",b"three")];
+    ok(answer_with_files(s.port,&user,fx.gate.as_str(),&json!({"result":"problem","text":"look"}),&files));
+    let id = ok(get(s.port,&format!("/api/tasks/{}",fx.gate),&user))["task"]["output"]["id"].as_str().unwrap().to_owned();
+    let of = |agent: &AgentId| [("one","png"),("two","md"),("three","bin")].map(|(b,e)| kept_copy(&fx.data,agent,b.as_bytes(),e));
+    let (lead,worker) = (of(&fx.agents[1]),of(&fx.agents[2]));
+    for (token,paths) in [(&fx.teamlead,&lead),(&fx.worker,&worker)] {
+        let shown = run(&mut agent(port,token,&["output","show",&id]),0);
+        assert!(shown.contains("\n  | look\nFiles, your own copies:\n  1. "),"{shown}");
+        assert_eq!(shown.matches("A picture:").count(),1);
+        for (path,(_,bytes)) in paths.iter().zip(files) { assert!(shown.contains(&format!("\n     {path}\n"))); assert_eq!(std::fs::read(path).unwrap(),bytes); }
+    }
+    // One's own copy changed is another's and the user's no less; its next reading is whole again.
+    std::fs::write(&lead[0],"ONE").unwrap();
+    let show = || agent(port,&fx.teamlead,&["output","show",&id]);
+    run(&mut agent(port,&fx.worker,&["output","show",&id]),0);
+    assert_eq!(std::fs::read(&worker[0]).unwrap(),b"one");
+    run(&mut show(),0);
+    assert_eq!(std::fs::read(&lead[0]).unwrap(),b"one");
+    // In the way of the second: the rest first, then what failed and why, and a failure's exit.
+    std::fs::remove_file(&lead[1]).unwrap();
+    std::fs::create_dir(&lead[1]).unwrap();
+    let out = show().output().unwrap();
+    let (text,error) = (String::from_utf8(out.stdout).unwrap(),String::from_utf8(out.stderr).unwrap());
+    assert_eq!(out.status.code(),Some(5));
+    assert!(text.contains("  | look\n") && text.contains(&lead[0]) && text.contains(&lead[2]) && !text.contains(&lead[1]),"{text}");
+    assert!(error.starts_with("Files not fetched; run the same command to try again:\n  2. 3 bytes text/markdown \"notes.md\": this machine cannot keep the file: ") && error.lines().count() == 2,"{error}");
+    std::fs::remove_dir(&lead[1]).unwrap();
+    assert!(run(&mut show(),0).contains(&lead[1]));
+    // Another intent's agent, though it knows the id; and the page's listener has no such route.
+    let path = format!("/api/outputs/{id}/files/1");
+    assert_eq!(get(port,&path,&fx.other_teamlead).status,403);
+    assert_eq!(get(port,&path,&user).status,401);
+    assert!(!get(s.port,&path,&fx.teamlead).body.contains("one"));
 }

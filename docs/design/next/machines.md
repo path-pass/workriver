@@ -869,7 +869,32 @@ next look finds anyway).
 
 ## 6. A message's files
 
-**(decided 2026-12-10)** in its direction; the form below is **(proposed)**.
+**(decided 2026-12-10)** in its direction; the form below is **(proposed)**, but for this part.
+
+**Built: the files of an output, when an agent asks for them.** `workriver output show ID` prints
+the text, then asks its machine service for each file, by the output and its place there, from 1:
+`GET /api/outputs/{id}/files/{n}`. No other name of a file is taken, and R14 and R16 are as they
+were. One path on one computer and on several:
+
+- The machine service finds the agent by its token and asks the data service with that token, as
+  for any read (3.3). The data service checks each time that the agent may read that output (R27)
+  and answers with the type, the size and, as the `ETag`, the SHA-256. An output that is not
+  there or that a blind worker was not given, and a place with no file, are "missing".
+- The copy is kept as in "Where it is kept" below, the directory 700 and the file 600, each part
+  of the way a directory of this account and never a link. The ending comes from the machine's
+  own short table of types: another text is `.txt`, anything else `.bin`.
+- A copy that is here is looked for only after that check. It is used when it is a regular file
+  of that mode, size and hash with no second name; anything else at its name is replaced. The
+  original at the data service is never handed to an agent, on the same computer either.
+- Otherwise the whole answer is read (a post's files are 32 MiB at most), its size and hash are
+  checked, it is written under a temporary name and renamed. An answer cut short, another hash
+  or a full disk leaves no path.
+- The command gets the path, never the bytes. It opens it once, prints the text and the copies,
+  then what failed, and ends with a failure's exit. The same command again is the retry.
+
+**Not built**: everything below about a message's delivery (`files` in its `what`, the sidecar's
+asking, the order of messages, the minute's retry), the files of checks, findings and notes, and
+cleaning.
 
 | | |
 |---|---|

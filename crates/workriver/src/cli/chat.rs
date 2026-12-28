@@ -180,12 +180,18 @@ struct Message {
     id: String, head: String, text: String, long: bool, created_at: String, attachments: Vec<File>,
 }
 #[derive(serde::Deserialize)]
-pub(super) struct File { size: u64, mime: String, name: String }
+pub(super) struct File { size: u64, pub(super) mime: String, name: String }
 
 /// A record's files, each by its size, its type and its quoted name; nothing when it has none.
 pub(super) fn files(text: &mut String, files: &[File]) {
     if !files.is_empty() { *text += "\nFiles:"; }
-    for f in files { *text += &format!("\n  {} bytes {} {}", f.size, f.mime, super::quoted(f.name.clone())); }
+    for f in files { *text += &format!("\n  {}", f.line()); }
+}
+
+impl File {
+    pub(super) fn line(&self) -> String {
+        format!("{} bytes {} {}", self.size, self.mime, super::quoted(self.name.clone()))
+    }
 }
 
 impl Message {
