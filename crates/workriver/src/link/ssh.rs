@@ -1,7 +1,7 @@
 //! The ssh that brings the data service's socket file to a machine that joined (machines.md 3.2).
 //! It is the system's program with the user's own settings, keys and known hosts.
 use std::io::{ErrorKind, Write};
-use std::os::unix::fs::FileTypeExt;
+use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,7 +28,7 @@ const OPTIONS: &str = "IgnoreUnknown=* BatchMode=yes StrictHostKeyChecking=yes V
     NoHostAuthenticationForLocalhost=no NoHostAuthenticationForProxyCommand=no CheckHostIP=no UpdateHostKeys=no \
     ForwardAgent=no ForwardX11=no GSSAPIDelegateCredentials=no AddKeysToAgent=no PermitLocalCommand=no \
     ForkAfterAuthentication=no ExitOnForwardFailure=no StreamLocalBindUnlink=no \
-    StreamLocalBindMask=0177 Tunnel=no ConnectTimeout=10 ServerAliveInterval=10 ServerAliveCountMax=3 LogLevel=INFO";
+    Tunnel=no ConnectTimeout=10 ServerAliveInterval=10 ServerAliveCountMax=3 LogLevel=INFO";
 const LINK: &str = "ClearAllForwardings=no";
 /// A push is git's command over there and its bytes, and nothing else (machines.md 5.4).
 const PUSH: &str = "ClearAllForwardings=yes RequestTTY=no RemoteCommand=none SessionType=default StdinNull=no";
@@ -125,8 +125,10 @@ impl Ssh {
         let mut running = self.running.lock().await;
         if running.as_mut().is_none_or(|r| !matches!(r.shell.try_wait(), Ok(None))) { *running = Some(self.start()?) }
         let shell = &mut running.as_mut().expect("it was started").shell;
+        // Its mode is set here: an ssh before 10.6 lets the user's StreamLocalBindMask win over ours.
         let listens = async {
-            while !std::fs::symlink_metadata(&self.here).is_ok_and(|m| m.file_type().is_socket()) { time::sleep(Duration::from_millis(50)).await }
+            while !std::fs::symlink_metadata(&self.here).is_ok_and(|m| m.file_type().is_socket())
+                || std::fs::set_permissions(&self.here, std::fs::Permissions::from_mode(0o600)).is_err() { time::sleep(Duration::from_millis(50)).await }
         };
         let why = tokio::select! {
             biased;
