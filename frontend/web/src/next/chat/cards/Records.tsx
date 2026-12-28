@@ -14,7 +14,7 @@ import type { RecordKind, Said, TaskCard } from '../../api/wire'
 import { kindName } from '../../intents/kinds'
 import { useIntentText } from '../../intents/text'
 import { MessageText } from '../Message'
-import { NotHere, RefsContext } from '../refs'
+import { NotHere, RefsContext, Unnamed } from '../refs'
 import { SaidLine } from '../StateLine'
 import { useChatText } from '../text'
 import { CardPlace, type Carded } from './Card'
@@ -33,11 +33,11 @@ export function useTaskName(task: { no: number }): string {
   return `${intentNo ?? ''}#${task.no}`
 }
 
-/** An agent by its name in this conversation, or "not here". */
+/** An agent by its name in this conversation, or `Unnamed`. */
 export function AgentName({ id }: { id: string }) {
   const lookup = useContext(RefsContext)!
   const a = lookup.agents?.get(id)
-  return a ? <b className="font-mono font-[600] text-ink">{visible(a.name)}</b> : <NotHere id={id} />
+  return a ? <b className="font-mono font-[600] text-ink">{visible(a.name)}</b> : <Unnamed id={id} />
 }
 
 function Head({ children }: { children: ReactNode }) {

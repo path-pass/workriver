@@ -47,9 +47,9 @@ export interface ChannelOf {
 /**
  * The list of `of`, opened around `at` when the address names a message; a thread's `head` above
  * it. What the user sent from here and the list does not show written yet (`outbox`) is drawn
- * at its bottom once the list reaches the newest.
+ * at its bottom once the list reaches the newest. Read at once, drawn once `named` (Talk).
  */
-export function Channel({ of, at, head, agents, outbox, opened }: { of: ChannelOf; at?: string; head?: ReactNode; agents: Agents; outbox: Outbox; opened: Opened }) {
+export function Channel({ of, at, head, agents, named, outbox, opened }: { of: ChannelOf; at?: string; head?: ReactNode; agents: Agents; named: boolean; outbox: Outbox; opened: Opened }) {
   const live = useLiveContext()
   const [shown, setShown] = useState<{ held?: Held; error?: unknown; made?: number; heard?: boolean }>({})
   const reads = useRef<Reads | null>(null)
@@ -125,8 +125,8 @@ export function Channel({ of, at, head, agents, outbox, opened }: { of: ChannelO
   }, [read, pending, all, unfolded, at, of.root, headed])
   const byDraft = useMemo(() => ({ outbox, get: (draft: string) => pending.find(p => p.draft === draft) }), [outbox, pending])
   const lookup = useMemo<Lookup>(() => ({ project: of.project, names: read?.names, agents: agents.byId }), [of.project, read?.names, agents.byId])
-  if (read === undefined || drawn === undefined) {
-    if (error === undefined) return <Placeholder />
+  if (read === undefined || drawn === undefined || !named) {
+    if (error === undefined || read !== undefined) return <Placeholder />
     return isNotHere(error) ? <NotHere /> : <FailedRead error={error} retry={() => reader.current?.poke()} />
   }
   // A list read anew (from the newest, after a position was refused) is drawn anew.

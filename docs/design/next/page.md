@@ -1338,6 +1338,12 @@ conversation stays the one that was open.
   (chat.md section 1). The page reads an intent's list once the intent read says it has a
   machine, with the list's placeholder (section 11) until that read answers; a draft's
   conversation says it starts once delegated, and reads nothing.
+- **The list is drawn with its names**: the title line's read and the agents' go out with the
+  list's own, and the list's placeholder stays until both have answered, or two seconds: a name
+  or a title that came later would change a row's height or the view's under a reader at the
+  newest. A refused read is an answer: the list is drawn under "could not read" and "try again".
+  Until the agents are read an agent is its id's first eight characters; "not here" is said only
+  of one the read did not hold.
 - **A message**: the author's mark and name (an agent: name and role; the user: "you"; the
   system: no mark, a quieter line), its time, its recipient as a chip ("→ teamlead", "→
   you"), its text as Markdown with its references drawn as chips (a task: `i14#5` and its

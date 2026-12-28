@@ -2,7 +2,7 @@
 // a second choice on top, with no number on its label. The title line says whose conversation
 // it is; under it, the channel's list (chat/). "Needs you" is over every project
 // (attention/Needs.tsx), so it is reached with nothing picked too.
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { remember } from '@/lib/storage'
 import { Switch } from '@/ui/primitives/switch'
 import { keptText } from './kept'
@@ -26,6 +26,9 @@ import { Needs } from '../attention/Needs'
 
 // The name it was first kept under: the choice made then stands.
 const BETWEEN_AGENTS = 'workriver.next.agent-notices'
+
+/** How long a conversation waits for the names it draws, in ms: a read that does not answer has no end of its own. */
+const NAMES_WAIT = 2000
 
 /** The place whose conversation the right column shows: a project's channel, an intent's. */
 export interface Conversation {
@@ -142,6 +145,7 @@ function Picked({ address, conversation, message }: { address: Address; conversa
             conversation={conversation}
             intentNo={d?.kind === 'intent' ? `i${d.intent.no}` : undefined}
             open={d?.kind !== 'intent' || d.intent.state === 'delegated'}
+            titled={d !== undefined || live.error !== undefined}
             message={message}
           />
         </ShowBetweenAgents>
@@ -164,11 +168,18 @@ function Picked({ address, conversation, message }: { address: Address; conversa
  * The channel's list, or one of its threads in its place, each with its box (none in an ended
  * intent's channel: it is read only). What is not written yet is the page's (outbox.ts).
  */
-function Shown({ address, conversation, intentNo, open, message }: { address: Address; conversation: Conversation; intentNo?: string; open: boolean; message?: string }) {
+function Shown({ address, conversation, intentNo, open, titled, message }: { address: Address; conversation: Conversation; intentNo?: string; open: boolean; titled: boolean; message?: string }) {
   const agents = useAgents(conversation.project, conversation.intent)
   const outboxes = useOutboxes()
+  // Names that came after the list was drawn would change its height under a reader at its end.
+  const [waited, setWaited] = useState(false)
+  useEffect(() => {
+    const t = setTimeout(() => setWaited(true), NAMES_WAIT)
+    return () => clearTimeout(t)
+  }, [])
+  const named = waited || (titled && (agents.byId !== undefined || agents.error !== undefined))
   if (address.kind !== 'project' && address.kind !== 'intent') return null
-  const talk: Talk = { agents, outboxes, open }
+  const talk: Talk = { agents, outboxes, open, named }
   const task = address.kind === 'intent' ? address.task : undefined
   // Back from a thread the middle keeps its task: only the right column changes.
   const channel: Address = { ...address, thread: undefined, message: undefined, ...(task !== undefined && { talk: 'channel' }) }

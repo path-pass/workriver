@@ -1,7 +1,7 @@
 // The long channel (page.md 21.7, P2a): a jump lands on its message wherever it is in the
 // conversation, and a tab hidden while more than three pages came catches up to the newest
 // when shown again (rule 4: page after page, until a page has no `newer`).
-import type { Page, Request } from '@playwright/test'
+import type { Page, Request, Route } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
 import { atFirstMeasured, expect, fixedTest, managersRestarted, settled, test, visibility } from './fixtures'
 
@@ -1415,6 +1415,72 @@ test('a_jump_lands_on_a_message_the_list_holds_and_on_one_it_does_not', async ({
   await expect(page.locator(`[data-message="${far}"]`)).toHaveCount(0)
   await jumpInside(page, far)
 })
+
+/** A thread of 70 replies, its last ones cards that name an agent; its address. */
+async function threadNamingAgents(d: Daemon) {
+  const harbor = await project(d, 'harbor')
+  const place = `project:${harbor.id}`
+  const root = await say(d, place, 'Made-up root of a thread whose cards name an agent')
+  for (let k = 1; k <= 70; k++) expect((await d.api.post('/api/chat/post', { place, root, text: `Made-up reply ${k}` })).status).toBe(200)
+  // The service's own words on a delivery name who it was for.
+  const q = new URLSearchParams({ place, root, limit: '20' })
+  await expect.poll(async () => (await d.api.get<ChatPage>(`/api/chat?${q}`)).messages.filter(m => m.author.kind === 'system').length, { timeout: 30_000 }).toBeGreaterThan(3)
+  return { harbor, address: `/p/${harbor.id}?thread=${root}` }
+}
+const agentsRead = (u: URL) => u.pathname === '/api/agents'
+
+test('a_thread_drawn_before_its_names_are_read_would_change_height_so_it_waits_for_them', async ({ page, d }) => {
+  test.setTimeout(120_000)
+  const { harbor, address } = await threadNamingAgents(d)
+  await signedIn(page, d)
+  const late = (ms: number) => async (r: Route) => {
+    await new Promise(ok => setTimeout(ok, ms))
+    await r.continue().catch(() => {}) // the test can be over
+  }
+  await page.route(agentsRead, late(1000))
+  await page.route(u => u.pathname === `/api/projects/${harbor.id}`, late(1300))
+  // Each frame from the first with rows: every height the title line, the view and each row had.
+  await page.addInitScript(() => {
+    const had: Record<string, number[]> = {}
+    Object.assign(window, { had })
+    const note = (k: string, e: Element) => {
+      const h = Math.round(e.getBoundingClientRect().height * 100) / 100
+      if (!(had[k] ??= []).includes(h)) had[k].push(h)
+    }
+    const frame = () => {
+      const rows = document.querySelectorAll('[data-conversation-list] [data-row]')
+      if (rows.length > 0) {
+        note('title line', document.querySelector('[data-conversation-title]')!)
+        note('view', document.querySelector('[data-conversation-list] [data-scroller]')!)
+        for (const r of rows) note((r as HTMLElement).dataset.row!, r)
+      }
+      requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  })
+  await page.goto(`${new URL(page.url()).origin}${address}`)
+  await expect(page.locator('[data-conversation-title] b')).toBeVisible()
+  await expect(list(page).locator('[data-message]').last()).toBeInViewport()
+  await expect(list(page).getByText('manager', { exact: true }).last()).toBeVisible()
+  await settled(page)
+  const had = await page.evaluate(() => (window as unknown as { had: Record<string, number[]> }).had)
+  const card = await list(page).locator('[data-row]').filter({ hasText: 'did not get through to manager' }).last().getAttribute('data-row')
+  expect(Object.keys(had)).toEqual(expect.arrayContaining(['title line', 'view', card]))
+  expect(Object.entries(had).filter(([, h]) => h.length > 1), 'what changed its height once drawn').toEqual([])
+  await expect(list(page).locator('[data-message]').last()).toBeInViewport()
+})
+
+for (const how of ['does not answer', 'is refused'])
+  test(`a_conversation_is_drawn_and_calls_no_agent_missing_when_the_read_of_its_agents ${how}`, async ({ page, d }) => {
+    test.setTimeout(60_000)
+    const { address } = await threadNamingAgents(d)
+    await signedIn(page, d)
+    await page.route(agentsRead, r => (how === 'is refused' ? r.fulfill({ status: 500, json: {} }) : undefined))
+    await page.goto(`${new URL(page.url()).origin}${address}`)
+    await expect(list(page).locator('[data-message]').last()).toBeInViewport({ timeout: 15_000 })
+    await expect(list(page).locator('[data-chip="not_here"]')).toHaveCount(0, { timeout: 5_000 })
+    await expect(list(page).locator('[data-chip="not_read"]').last()).toBeVisible({ timeout: 5_000 })
+  })
 
 test('a_thread_opens_at_its_newest_follows_it_keeps_a_reader_who_went_up_and_lands_on_a_jump', async ({ page, d }) => {
   test.setTimeout(120_000)
