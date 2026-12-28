@@ -50,7 +50,8 @@ export function SaidLine({ m, s, quiet }: { m: About; s: Said; quiet: boolean })
   const since = s.since === null ? undefined : Date.parse(s.since)
   const parts: string[] = []
   if (s.reason !== null) parts.push(known(s.reason) ? t(`reason.${s.reason}`) : t('reason.other', { word: t(`word.${s.word}`), reason: s.reason }))
-  else parts.push(t(`word.${s.word}`))
+  // An answer has no place in line to say that it only waits its turn.
+  else parts.push(t(s.kind === 'answer' && s.word === 'not_delivered' && appearance === 'waiting' ? 'answerWaits' : `word.${s.word}`))
   if (s.word === 'in_progress' && since !== undefined) parts.push(waited(since))
   if (s.beside) parts.push(beside(s.beside))
   if (s.word === 'not_delivered' && s.beside?.kind === 'place' && since !== undefined) parts.push(waited(since))

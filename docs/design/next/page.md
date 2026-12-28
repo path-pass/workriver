@@ -1778,7 +1778,7 @@ does not change this. The quiet form (7.1) stays in the second ink.
 | Kind | Took effect |
 |---|---|
 | Message | "took effect" |
-| Approval answer | "answered: <option>"; a `question`: "answered" and its answers. Nothing of what came of it (sidecar.md 5.5) |
+| Approval answer | "answered: <option>"; a `question`: "answered" and its answers. While it waits with its agent in reach, "on its way…". Nothing of what came of it (sidecar.md 5.5) |
 | Stop (the user's) | "stop sent"; before any result, with its agent in reach, "stopping…" |
 | Close (the user's) | "closed"; "closed; N processes are still running" when its outcome left some (5.3 row 5) |
 | Gate answer | "answered: done" / "answered: problem" |

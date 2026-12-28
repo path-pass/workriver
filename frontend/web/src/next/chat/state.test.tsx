@@ -50,6 +50,10 @@ describe("section 9's words, row by row", () => {
   })
 
   it("not delivered: the agent's state first when it is not running, then that its harness cannot be used", () => {
+    // An answer has no place in line: with its agent in reach it is on its way, which is no failure.
+    const answer = (beside: Said['beside']) => line(message(user, { kind: 'answer', word: 'not_delivered', beside }))!.text
+    expect(answer(null)).toBe('on its way…')
+    expect(answer({ kind: 'agent', state: 'stopped', started: true })).toBe('not delivered · stopped')
     expect(line(message(user, { word: 'not_delivered', beside: { kind: 'agent', state: 'stopped', started: true } }))!.text).toBe('not delivered · stopped')
     expect(line(message(user, { word: 'not_delivered', beside: { kind: 'agent', state: 'closed', started: true } }))!.text).toBe('not delivered · the agent is closed')
     // A role never started: its start number 0, no state word.
