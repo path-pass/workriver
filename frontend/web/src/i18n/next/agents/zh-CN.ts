@@ -71,7 +71,7 @@ const zhCN: OneForm<typeof en> = {
     harness_not_added: '{{machine}} 上还没添加 {{harness}}',
     harness_cannot_run: '在 {{machine}} 上找不到 {{harness}} 或无法执行',
     machine_older: '请更新 {{machine}} 上的 workriver：它比数据服务那边的旧',
-    machine_newer: '请更新数据服务那边的 workriver：{{machine}} 上的更新',
+    machine_newer: '请更新数据服务那边的 workriver：{{machine}} 上的版本比它新',
     machine_removed: '它所在的机器已移除',
     reported: '程序报告：{{text}}',
   },
