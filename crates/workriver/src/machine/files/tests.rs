@@ -117,8 +117,8 @@ async fn a_copy_is_used_again_only_while_it_is_the_file() {
         ("as long, changed", &|| fs::write(&path, b"THE PICTURE").unwrap()),
         ("longer", &|| fs::write(&path, b"the picture and more").unwrap()),
         ("open to others", &|| fs::set_permissions(&path, Permissions::from_mode(0o644)).unwrap()),
-        ("a link to the same bytes", &|| { gone(); fs::write(&other, BYTES).unwrap(); symlink(&other, &path).unwrap() }),
-        ("a second name of the same bytes", &|| { gone(); fs::set_permissions(&other, Permissions::from_mode(0o600)).unwrap(); fs::hard_link(&other, &path).unwrap() }),
+        ("a link to the same bytes", &|| { gone(); fs::write(&other, BYTES).unwrap(); fs::set_permissions(&other, Permissions::from_mode(0o600)).unwrap(); symlink(&other, &path).unwrap() }),
+        ("a second name of the same bytes", &|| { gone(); fs::hard_link(&other, &path).unwrap() }),
         ("a pipe", &|| {
             gone();
             let c = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
