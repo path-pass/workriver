@@ -78,12 +78,8 @@ export function nodesOf(tasks: readonly TaskRow[], pos: Positions, a: Around, ca
   return out
 }
 
-/** How an edge is drawn: flowed (out of done work), flowing (into work under way), or neither. */
-function edgeLook(from: Look | undefined, to: Look | undefined): 'flowed' | 'flowing' | 'none' {
-  if (to === 'doing') return 'flowing'
-  if (from === 'done') return 'flowed'
-  return 'none'
-}
+/** How an edge is drawn, by the work it leads into: flowed (done), flowing (under way), or neither. */
+const edgeLook = (to: Look) => (to === 'doing' ? 'flowing' : to === 'done' ? 'flowed' : 'none')
 
 export type EdgeCache = Map<string, Edge>
 
@@ -91,8 +87,8 @@ export type EdgeCache = Map<string, Edge>
 export interface EdgeWords {
   /** "dependency" */
   role: string
-  /** "i14#3 comes after i14#1" */
-  label: (before: TaskRow, after: TaskRow) => string
+  /** "i14#3 comes after i14#1"; `main`: that is its main prerequisite. */
+  label: (before: TaskRow, after: TaskRow, main: boolean) => string
 }
 
 /** The edges of the picture's shape between placed nodes, each the one of `cache` when unchanged. */
@@ -104,8 +100,9 @@ export function edgesOf(shape: Shape, byId: ReadonlyMap<string, TaskRow>, pos: P
     if (!pos.has(a) || !pos.has(b) || !ta || !tb) continue
     const id = `${a}>${b}`
     const dim = pickedLine !== null && !(ta.line === pickedLine && tb.line === pickedLine)
-    const className = `flow-edge ${edgeLook(look(ta.state), look(tb.state))}${dim ? ' dim' : ''}`
-    const ariaLabel = words.label(ta, tb)
+    const main = tb.after[0] === a
+    const className = `flow-edge ${edgeLook(look(tb.state))}${main ? '' : ' also'}${dim ? ' dim' : ''}`
+    const ariaLabel = words.label(ta, tb, main)
     seen.add(id)
     const had = cache.get(id)
     if (had && had.className === className && had.ariaLabel === ariaLabel && had.domAttributes?.['aria-roledescription'] === words.role) {

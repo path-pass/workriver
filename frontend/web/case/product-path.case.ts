@@ -42,7 +42,7 @@ async function themed(page: Page) {
   const names = new Map(
     await page.evaluate(() => {
       const probe = document.body.appendChild(document.createElement('i'))
-      const all = ['--line-2', '--surface', '--water', '--water-bg', '--you', '--you-bg'].map(name => {
+      const all = ['--line-2', '--flow-line', '--surface', '--water', '--water-bg', '--you', '--you-bg'].map(name => {
         probe.style.color = `var(${name}, transparent)`
         return [getComputedStyle(probe).color, name] as const
       })
@@ -293,9 +293,9 @@ test('the product path', async ({ page, beside, c }) => {
     c.release('L1')
     await expect(task('i1#1')).toContainText('Add the second line')
     await expect(task('i1#2')).toContainText('Read notes.txt')
-    // The worker may have delivered by now: the gate then waits already, and the edge is in water.
+    // The worker may have delivered by now: the gate then waits already. The edge takes the gate's state: not done, neutral.
     await expect(async () => expect([GATE.notStarted, GATE.waiting]).toContainEqual(await drawn(task('i1#2')))).toPass()
-    await expect.poll(() => lineOf(middle.getByLabel('i1#2 comes after i1#1'))).toMatch(/^--(line-2|water)$/)
+    await expect.poll(() => lineOf(middle.getByLabel('i1#2 comes after i1#1'))).toBe('--flow-line')
     await expect(middle.locator('[data-line]')).toContainText(/feat\/second-line\s*notes\s*open/)
     await expect(message('Implement: Add the second line')).toContainText(/i1#1.*assigned to w-impl/)
   })
