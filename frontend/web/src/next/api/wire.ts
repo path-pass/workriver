@@ -151,7 +151,7 @@ export type BriefMember = { state: AgentState, id: string, name: Short, generati
 
 export type BriefMerge = { id: MergeRequestId, intent: string, repository: RepositoryId, line: LineId, branch: Short, head_sha: Short, state: MergeRequestState, result: BriefResult | null, };
 
-export type BriefMessage = { id: string, head: Head, text: Short, cut: boolean, };
+export type BriefMessage = { id: string, head: Head, text: Short, cut: boolean, files: number, };
 
 export type BriefModel = { harness: Short, model: Short | null, };
 
@@ -161,7 +161,7 @@ export type BriefOutcome = { "merged": { sha: Short, how: MergeHow, } } | { "fai
 
 export type BriefPaths = { id: RepositoryId, name: Short, base: Short | null, worktrees: Short | null, };
 
-export type BriefPreview = { id: string, text: Short, cut: boolean, };
+export type BriefPreview = { id: string, text: Short, cut: boolean, files: number, };
 
 export type BriefProject = { id: string, title: Short, manager: BriefModel, lead: BriefModel, };
 

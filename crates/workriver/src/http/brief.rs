@@ -226,10 +226,10 @@ mod short {
 #[ts(type = "string", export_to = "wire.ts")]
 struct Head(String);
 
-fn message((m, head): brief::Post) -> BriefMessage {
+fn message((m, head, files): brief::Post) -> BriefMessage {
     BriefMessage {
         id: m.id.to_string(), head: Head(head),
-        preview: BriefText::of(&m),
+        preview: BriefText::of(&m, files),
     }
 }
 
@@ -328,7 +328,7 @@ fn a_full_reply_head_is_never_cut() {
     let role = Some(chat::Role::Teamlead);
     assert_eq!(m.form(role, false, None), format!("{want}\n\nbody"));
     let head = m.head(role, false);
-    let row = serde_json::to_value(message((m, head))).unwrap();
+    let row = serde_json::to_value(message((m, head, 0))).unwrap();
     assert_eq!(row["head"], want);
 }
 
@@ -375,10 +375,10 @@ pub(super) struct WorkerBrief {
 
 impl WorkerBrief {
     fn new(w: brief::Worker) -> Self {
-        let recent = w.recent.into_iter().map(|(m,head)| {
+        let recent = w.recent.into_iter().map(|(m,head,files)| {
             let root = m.place.root.as_ref().unwrap_or(&m.id);
             let task = w.tasks.iter().find(|t| t.thread_root == *root).expect("one of the threads read").id.clone();
-            ThreadMessage { task, message:message((m,head)) }
+            ThreadMessage { task, message:message((m,head,files)) }
         }).collect();
         Self {
             agent: identity(&w.agent), intent:w.intent.to_string(), project:w.project.map(|id| id.to_string()),
@@ -396,12 +396,12 @@ struct BriefPaths { id: RepositoryId, name: Short, base: Option<Short>, worktree
 
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
-struct BriefText { text: Short, cut: bool }
+struct BriefText { text: Short, cut: bool, files: usize }
 
 impl BriefText {
-    fn of(m: &chat::Message) -> Self {
+    fn of(m: &chat::Message, files: usize) -> Self {
         let (text,cut) = Short::text(&m.text,m.long);
-        Self { text, cut }
+        Self { text, cut, files }
     }
 }
 
@@ -459,8 +459,8 @@ impl LeadBrief {
                 worktrees:places.as_ref().map(|p| path(&p.worktrees)) }
         });
         let preview = |id: chat::MessageId| {
-            let m = &l.previews[&id];
-            BriefPreview { id:id.to_string(), preview:BriefText::of(m) }
+            let (m,files) = &l.previews[&id];
+            BriefPreview { id:id.to_string(), preview:BriefText::of(m,*files) }
         };
         let mut tail: Vec<_> = l.findings.iter().skip(brief::ROWS).map(|f| f.task.clone()).collect();
         tail.dedup(); // Findings of a task are consecutive.

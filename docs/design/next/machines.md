@@ -880,8 +880,9 @@ ask the agent's machine service for each of its files:
 | `workriver output show ID` | `GET /api/outputs/{id}/files/{n}`: the output and the file's place there, from 1 | R27: who may read that output |
 | `workriver chat show MESSAGE` | `GET /api/attachments/{id}`: the file's id, which the message's read gives | R16: who may read the message; a blind worker, its own thread's |
 
-Whoever sent the message, the user, another agent or a gate's answer, it is the same. One path on
-one computer and on several:
+Whoever sent the message, the user, another agent or a gate's answer, it is the same. The prompt says
+how many files a message has and names the command, and so do `chat read` and the brief beside such
+a message ([agents-cli.md](agents-cli.md) 5.2). One path on one computer and on several:
 
 - The machine service finds the agent by its token and asks the data service with that token, as
   for any read (3.3); a sidecar's token reads nothing. The data service checks the right each time
@@ -1234,6 +1235,7 @@ meet, the thing is built once, in the slice named here:
 | `views/diff.rs`, `http/diff.rs` | **Unchanged until L5**: until then the diff is read at the repository's place on the data service's own computer, as built, and a line of another machine is `diff.elsewhere`. In L5 the place is the mirror and the branch and the base are the two refs; the paging and the snapshot stay | L5 |
 | `workriver-scan`, `merge_base` | Its step "the base or its upstream, whichever the branch forked from; `HEAD` with no base" is run by the machine service at the look (5.3). The data service's read meets the `base` ref, which has no upstream | L5 |
 | `http/agent.rs`, `http/mod.rs`, `cli/chat.rs` | R16's route for an agent's machine, which answers with the path of the copy; `chat show` prints the copies | L6 |
+| `delivery/`, `views/brief.rs` | How many files a message has, in the prompt and in the brief | L6 |
 | `store/database.rs`, `store/machine.rs`, the output file's open | `fullfsync` and `checkpoint_fullfsync` on macOS; `synchronous = FULL` named for the main file (3.3) | L1 for the two existing files, L2 for output |
 | `agents/consumer.rs`, the `hello` | A file whose `head` is below the position is refused with its reason (7.3) | L1 |
 
@@ -1591,7 +1593,7 @@ and above; no line was counted, and L1's is the least sure.
 | 2 | L3 | L2. See 3.3 for how a command is identified on replay. Its real-model acceptance (item 10's case with the sentence in the guide and the real command line) is run when the command line's own unit merges after it (section 10): a real Codex and a model, one computer. Item 11 for what is said of Claude's sandbox | No | 1,800, of which the stop of 7.3 about 300 |
 | 3 | L4 | L2 and L3 | No: a third data directory | 2,000, the page's part about half |
 | 4 | L5 | L4. **The probe's line 2 yes** (git on the always-on machine's ssh login), before it is accepted on real machines. Item 9 if `fsckObjects` is wanted | No: local paths | 1,800 |
-| 4 | L6 | L4 | No | About 200 (its first step alone) |
+| 4 | L6 | L4 | No | About 280 with its tests (its first step alone) |
 | 5 | L7 | L5 (the push over `ssh://`). Item 1's first half and item 2's method are shown by its own `sshd` | No | 1,200 |
 | 6 | L8 | L7 | **Yes: three instances, and one command on the user's own machine** | No product code; the scripts of the acceptance, about 300 |
 

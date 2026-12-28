@@ -71,6 +71,7 @@ use workriver_unit::{Backend, Fault, FaultKind};
 use crate::access::chat::{self as access_chat, Channel, Place, PlaceFacts, Recipient, Scope};
 use crate::delivery::{self, Deliveries, DeliveryStore, New, Order, Origin, Sender, Things};
 use crate::access::{self, AccessStore, Action, AgentRef, AgentRow, BlindTask, Caller, Each, End, Error, Principal, Role, Target, Who, authorize};
+use crate::files::{self, FilesStore};
 use crate::ids::{AgentId, ApprovalId, FindingId, Fresh, IntentId, MachineId, MessageId, ProjectId, TaskId, ThingId};
 use crate::inputs::{self, InputsStore};
 use crate::projects::{self, Here, Model, Project, ProjectState, ProjectsStore};
@@ -219,7 +220,7 @@ pub struct AgentThings<'a, B: Backend> {
     pub b: &'a B,
 }
 
-impl<B: AgentsStore + InputsStore + WorkStore> Things<B> for AgentThings<'_, B> {
+impl<B: AgentsStore + InputsStore + WorkStore + FilesStore> Things<B> for AgentThings<'_, B> {
     fn answer(&self, view: &B::View<'_>, thing: &ThingId) -> Result<delivery::Answer, Fault> {
         inputs::answer_of(self.b, view, thing)
     }
@@ -242,6 +243,10 @@ impl<B: AgentsStore + InputsStore + WorkStore> Things<B> for AgentThings<'_, B> 
             return work::answered_with(self.b, view, &task, message, matches!(to, Recipient::Agent(_))).map(Some);
         }
         work::delivered_with(self.b, view, &task, message)
+    }
+
+    fn files(&self, view: &B::View<'_>, message: &MessageId) -> Result<usize, Fault> {
+        Ok(files::of_messages(self.b, view, std::slice::from_ref(message))?.values().map(Vec::len).sum())
     }
 
     fn place_for(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Place, Fault> {

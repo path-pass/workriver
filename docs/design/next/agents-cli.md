@@ -414,8 +414,9 @@ the head and the body.
   message read. The page gets no `head` field. The command prints the head,
   the UTC time to the minute and the quoted message. A page gives up to 12
   lines per message, less if the service already cut it. The CLI names
-  `workriver chat show ID` at the cut. Only that command adds the size,
-  type and quoted name of each file. Neither command takes file contents.
+  `workriver chat show ID` at the cut, and beside a message with files their
+  number. Only that command gives each file: its size, type and quoted name, and
+  the path of the agent's own copy. Neither command prints file contents.
 - Only a notice has `about <kind> ID`, from its `record_kind` and `record_id`.
   The events `assigned`, `delivered`, `gate` and `gate_answered` all name their
   task as `about task ID`. The assignment opens with `Assigned to you.` and gives
@@ -434,7 +435,10 @@ the head and the body.
   writes such a line is under the blank line, as all of an agent's text. Only the prompt has
   it: the head in a brief and in `chat read` does not. With an addition to a finding the line is
   `[workriver] Added to finding P2-1 of task ID.`
-- After the text, slice L6 adds the paths of the message's files. Nothing else is added.
+- A message with files says so on that line of workriver's own, after what it says of the record:
+  ``[workriver] Files: 2. `workriver chat show ID` gives you your own copies.`` It has their number and
+  no name, which is another's text, and stands above the blank line, so that no text can pass for it.
+  Nothing is added after the text.
 
 **Every system message is a fixed sentence with no text an agent wrote** (the user,
 2026-12-13; unit R4): its record is named by the head's `about`, never quoted. An
@@ -504,7 +508,9 @@ The content follows [runtime.md](runtime.md) section 7's table, with these detai
   section 10, item 16). The `waiting` list holds only the caller's unfinished message
   deliveries. The brief shows these messages and the channel's last 10 posts,
   **each as its head and first line only**. A shortened preview names
-  `[cut: workriver chat show ID]`, as does a cut predecessor delivery.
+  `[cut: workriver chat show ID]`, as does a cut predecessor delivery. Any message shown so
+  that has files, a task's delivery and a handoff too, ends with `[files: N, workriver chat show ID]`:
+  after a new start the brief is all the agent has of it.
 - A repository is printed with its id; a teamlead's brief names the harnesses registered
   on its machine. Each harness row labels the name to use for `--harness`, the machine
   id and, when known, the version. The manager also sees the project's model settings.

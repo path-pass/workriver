@@ -65,6 +65,10 @@ impl Things<Sqlite> for Armed {
         self.things.said_with(view, message, to, record)
     }
 
+    fn files(&self, view: &View<'_>, message: &MessageId) -> Result<usize, Fault> {
+        self.things.files(view, message)
+    }
+
     fn place_for(&self, view: &View<'_>, agent: &AgentId) -> Result<Place, Fault> {
         self.panics.hit();
         self.fails.hit()?;

@@ -191,6 +191,11 @@ pub(super) fn files(text: &mut String, files: &[File]) {
     for f in files { *text += &format!("\n  {}", f.line()); }
 }
 
+/// Beside a message printed in part: how many files it has, and how to get them.
+pub(super) fn has_files(text: &mut String, n: usize, message: &str) {
+    if n > 0 { *text += &format!("\n[files: {n}, workriver chat show {message}]"); }
+}
+
 #[derive(serde::Deserialize)]
 struct Copy { path: String }
 
@@ -235,9 +240,7 @@ impl Message {
         if !full && (self.long || end.is_some()) {
             *text += &format!("\n[cut: workriver chat show {}]",self.id);
         }
-        if !full && !self.attachments.is_empty() {
-            *text += &format!("\n[files: {}, workriver chat show {}]",self.attachments.len(),self.id);
-        }
+        if !full { has_files(text,self.attachments.len(),&self.id); }
         text.push('\n');
         Ok(())
     }

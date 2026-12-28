@@ -435,7 +435,7 @@ impl Drop for Link {
     }
 }
 
-fn until(what:&str,mut fact:impl FnMut()->bool) {
+pub(super) fn until(what:&str,mut fact:impl FnMut()->bool) {
     let by = Instant::now()+workriver::link::SILENCE;
     while !fact() {
         assert!(Instant::now()<by,"{what}");
@@ -771,10 +771,11 @@ fn a_messages_file_reaches_the_second_machine() {
     let (late,plain) = (sent("first, with a file",b"late"),to_lead(&s,&user,&i,"second, without"));
     drop(block);
     for m in [&late,&plain] { taken_by(&fx,m,&id,1); }
-    let db = workriver::store::rusqlite::Connection::open(remote.data.join("agents").join(&id).join("output.sqlite")).unwrap();
-    let given: Vec<String> = db.prepare("SELECT body FROM event WHERE kind='prompt' ORDER BY seq").unwrap().query_map([],|r| r.get(0)).unwrap().map(Result::unwrap).collect();
+    let given = super::messages::prompts(&remote.data,&id);
     let at = |m: &str| given.iter().position(|p| p.contains(m)).unwrap();
     assert!(at(&late) < at(&plain),"{given:?}");
+    assert!(given[at(&late)].contains(&format!("\n[workriver] Files: 1. `workriver chat show {late}` gives you your own copies.\n\nfirst, with a file")),"{given:?}");
+    assert!(!given[at(&plain)].contains("Files: "),"{given:?}");
     run(&mut show(&late),0);
     assert_eq!(fs::read(copy(b"late")).unwrap(),b"late");
 }
