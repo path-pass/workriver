@@ -1020,7 +1020,8 @@ order to start name it.
   derived there from that machine's data directory and the project (section 7), never kept
   from a start on another machine. It sets `turn` to 0, empties `runs_model`, `runs_version`, `start_error`,
   `unusable_reason` and `unusable_since` (they are what that start's harness said), ends the earlier start's
-  tokens for new requests (section 4.1), and keeps `session` for the launch to request.
+  tokens for new requests (section 4.1), and keeps `session` for the launch to request, unless
+  the start is of another harness than the one before: that one opens a new session.
   The sidecar tries to resume it unless it is fresh ([sidecar.md](sidecar.md) 5.1). The
   record of the last close (`closed_generation`, `close_outcome`) stays in the row until
   the next close is accounted for; it is that start's and says nothing of the new one.

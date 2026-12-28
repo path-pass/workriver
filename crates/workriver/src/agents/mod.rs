@@ -480,13 +480,18 @@ fn new_worker(machine: &MachineId, project: &ProjectId, intent: &IntentId, name:
 /// Claims a new generation of `a` in the caller's unit (runtime.md 12.4): only when the
 /// present one is known dead with no close owed, or closed with its close accounted for; the
 /// row `starting` at turn 0, what the earlier generation's harness said emptied, its session
-/// kept for the resume, and the earlier generations' tokens ended. The spawn is X25's.
+/// kept for the resume unless `a` now names another harness, and the earlier generations' tokens
+/// ended. The spawn is X25's.
 fn new_generation<B: AgentsStore + InputsStore + AccessStore + DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, mut a: Agent) -> Result<Agent, Error> {
     if !may_claim(b, B::view(unit), &a)? {
         return Err(Error::Fault(Fault::new(FaultKind::Refused, format!("agent {} generation {} may still run: no new generation beside it", a.id, a.generation))));
     }
     // X16: the requests of the start it leaves are gone with it.
     inputs::gone(b, unit, &a.id, a.generation)?;
+    let harness = |a: &Agent| a.start.as_ref().map(|s| s.harness.clone());
+    if b.agent(O, B::view(unit), &a.id)?.is_some_and(|before| harness(&before) != harness(&a)) {
+        a.session = None;
+    }
     a.generation = after(a.generation, "the agent's generation")?;
     a.turn = 0;
     a.ended_turn = None;

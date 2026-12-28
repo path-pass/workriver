@@ -2088,6 +2088,40 @@ fn each_end_and_each_start_keeps_the_count_or_ends_it() {
     }
 }
 
+/// A start by another harness than the one before opens a new session, whichever way it is
+/// claimed; one that differs only in its model resumes.
+#[test]
+fn a_start_resumes_only_a_session_of_its_own_harness() {
+    for manager in [false, true] {
+        for closed in [false, true] {
+            for (harness, resumes) in [("claude", false), ("codex", true)] {
+                let case = format!("manager: {manager}, closed: {closed}, then {harness}");
+                let t = up_with_its_waits_held();
+                let w = &t.k.w;
+                let a = if manager { w.manager.id.clone() } else { lead_of(&t) };
+                let set = |sql: &str| w.n.raw().execute(sql, []).unwrap();
+                set("UPDATE agent SET launch_try = 0, harness = 'codex' WHERE role <> 'worker'");
+                comes_up(&t, &a);
+                set("UPDATE agent SET session = 's1' WHERE role <> 'worker'");
+                if closed {
+                    t.ag().close(&w.user, &a, 1).unwrap();
+                    t.run();
+                } else {
+                    ends_after(&t, &a, Duration::ZERO, Ends::Exits);
+                }
+                set(&format!("UPDATE project SET manager_harness = '{harness}', manager_model = 'another'"));
+                set(&format!("UPDATE intent SET lead_harness = '{harness}', lead_model = 'another'"));
+                start_again(&t, manager).unwrap();
+                t.run();
+                let launch = t.m.last_launch.lock().unwrap().clone().unwrap();
+                assert_eq!((&launch.agent, launch.generation, launch.harness.as_str(), launch.model.as_deref()), (&a, 2, harness, Some("another")), "{case}");
+                assert_eq!(launch.resume.as_deref(), resumes.then_some("s1"), "{case}");
+                t.no_failures();
+            }
+        }
+    }
+}
+
 /// What a role that ended had asked the user is nobody's to answer: gone at once, from the
 /// list and the number. What was sent to it stays for its next start.
 #[test]
