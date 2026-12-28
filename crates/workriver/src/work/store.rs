@@ -261,8 +261,8 @@ pub struct Times {
     pub delivered: Option<String>,
 }
 
-/// The checks recorded when a task was delivered, by what came of them, and the delivery's
-/// findings, by level. What is recorded later changes none of it.
+/// The checks recorded when a task was delivered, by what came of them, the delivery's
+/// findings, by level, and the gates put before the task that were not over. What is recorded later changes none of it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
 #[ts(export_to = "wire.ts")]
 pub struct Counted {
@@ -272,6 +272,10 @@ pub struct Counted {
     pub p1: u32,
     pub p2: u32,
     pub p3: u32,
+    /// Told to the teamlead with the delivery, and shown nowhere else.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(skip)]
+    pub gates: Vec<String>,
 }
 
 /// A task that is no longer needed: who said so, when, and why.
@@ -632,10 +636,6 @@ pub trait Port: Backend {
     /// When the last gate that a task `agent` holds (`todo` or `doing`) comes after ended, answered or
     /// dropped: nothing writes a gate's row after that.
     fn gate_ended(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Option<SystemTime>, Fault>;
-
-    /// The gates put before a task that were not over when it was delivered or dropped, in the order
-    /// they were made: the same each time it is read.
-    fn gates_left(&self, own: Own, view: &Self::View<'_>, task: &TaskId) -> Result<Vec<TaskId>, Fault>;
 
     /// The implement tasks of an intent delivered with no check run.
     fn unchecked_in(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<TaskId>, Fault>;

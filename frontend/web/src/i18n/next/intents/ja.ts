@@ -99,6 +99,7 @@ const ja: OneForm<typeof en> = {
     needNote: '「問題あり」には、何が問題かをメモに書いてください。',
     submit: '送信',
     toLead: 'teamlead へのメッセージ：',
+    toAgent: '{{name}} へのメッセージ：',
     refused: {
       already_answered: '受け付けられませんでした：別の回答で回答済み',
       not_waiting: '受け付けられませんでした：もう待っていません',

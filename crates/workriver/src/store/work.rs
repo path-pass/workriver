@@ -724,10 +724,6 @@ fn delegated_in_sql() -> String {
     format!("SELECT {INTENT_COLUMNS} FROM intent WHERE project_id IN (SELECT value FROM json_each(?1)) AND state = 'delegated' ORDER BY no, id")
 }
 
-/// The gates put before a task that were not over when it ended; one over since was written later.
-const GATES_LEFT: &str = "SELECT g.id FROM task t JOIN task_dep d ON d.task_id = t.id JOIN task g ON g.id = d.after_id AND g.blocks = t.id
-     WHERE t.id = ?1 AND (g.state IN ('todo', 'waiting') OR g.updated_at > coalesce(t.delivered_at, t.dropped_at)) ORDER BY g.no";
-
 /// When the last gate before a task the agent holds ended.
 const GATE_ENDED: &str = "SELECT max(g.updated_at) FROM task t JOIN task_dep d ON d.task_id = t.id JOIN task g ON g.id = d.after_id
      WHERE t.agent_id = ?1 AND t.blind IN (0, 1) AND t.state IN ('todo', 'doing') AND g.kind = 'gate' AND g.state IN ('answered', 'dropped')";
@@ -1093,12 +1089,6 @@ impl Port for Sqlite {
     fn gate_ended(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Option<SystemTime>, Fault> {
         let at: Option<String> = view.conn().query_row(GATE_ENDED, [agent.as_str()], |r| r.get(0)).map_err(fault)?;
         at.map(|t| humantime::parse_rfc3339(&t).map_err(|_| broken("task", "a time"))).transpose()
-    }
-
-    fn gates_left(&self, _: Own, view: &View<'_>, task: &TaskId) -> Result<Vec<TaskId>, Fault> {
-        let mut st = view.conn().prepare_cached(GATES_LEFT).map_err(fault)?;
-        let ids = st.query_map([task.as_str()], |r| r.get::<_, String>(0)).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
-        ids.iter().map(|g| id("task", g, TaskId::parse)).collect()
     }
 
     fn unchecked_in(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<TaskId>, Fault> {

@@ -135,7 +135,7 @@ pub fn answered_with<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId, messa
     let gate = b.task(O, view, id)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {message} answers the gate {id}, which is not here")))?;
     let number = numbered(b, view, message)?;
     if let (Some(held), true) = (&gate.blocks, to_agent) {
-        return Ok(format!("{number} The gate was put before your task {held}: go on with it. If you cannot, tell your teamlead why."));
+        return Ok(format!("{number} The gate was put before task {held}. {} If you cannot, tell your teamlead why.", super::go_on(held)));
     }
     let intent = gate.intent;
     let held = gate.blocks.map(|t| format!(" The gate was put before task {t}, whose agent was not sent this answer: pass on what it needs.")).unwrap_or_default();
@@ -144,6 +144,19 @@ pub fn answered_with<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId, messa
     Ok(format!(
         "{number}{held} Next, if you decide that work follows: `workriver task add {intent} --kind KIND --after {id}{inputs} --title OUTCOME --file JOB`. Nothing follows from the answer by itself."
     ))
+}
+
+/// What the teamlead is told of the messages `sent` to an agent that it was not given, or not surely:
+/// those that answer a gate put before its task, each with the command that reads it. Empty: none does.
+pub fn not_given<B: WorkStore>(b: &B, view: &B::View<'_>, sent: &[MessageId]) -> Result<String, Fault> {
+    let mut said = String::new();
+    for m in sent {
+        let Some(o) = b.output(O, view, m)? else { continue };
+        let gate = b.task(O, view, &o.task)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {m} answers the gate {}, which is not here", o.task)))?;
+        let Some(held) = gate.blocks else { continue };
+        said += &format!(" The user's answer to gate {}, put before task {held}, may not have reached its agent: read it with `workriver output show {m}` and see to what it asks.", gate.id);
+    }
+    Ok(said)
 }
 
 /// Whether a gate that is not answered asks about something `agent` handed in: until it is, the

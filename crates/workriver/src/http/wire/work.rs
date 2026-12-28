@@ -258,6 +258,10 @@ pub struct TaskRow {
     pub choice: bool,
     /// The tasks it comes after, the main one first.
     pub after: Vec<TaskId>,
+    /// A gate put before a task: that task, of which it is not the main one; absent for a blind worker.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub blocks: Option<TaskId>,
     /// In an intent's list: an implement task delivered with no check run.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
@@ -279,6 +283,7 @@ impl TaskRow {
             blind: t.blind,
             choice: !t.options.is_empty(),
             after: after.to_vec(),
+            blocks: t.blocks.clone(),
             untested: false,
         }
     }
@@ -364,10 +369,6 @@ pub struct TaskDetail {
     pub findings: Vec<Finding>,
     pub notes: Vec<Note>,
     pub predecessor_dropped: bool,
-    /// A gate put before a task: that task; absent for a blind worker.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub blocks: Option<TaskId>,
     /// The gates put before it that are not over: it waits on the user; absent when there is none, and for a blind worker.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<TaskId>>")]
@@ -511,7 +512,6 @@ impl From<&work::TaskDetail> for TaskDetail {
             findings: d.findings.iter().map(Finding::from).collect(),
             notes: d.notes.iter().map(Note::from).collect(),
             predecessor_dropped: d.predecessor_dropped,
-            blocks: t.blocks.clone(),
             waits_for: d.waits_for.clone(),
             answers: None,
         }

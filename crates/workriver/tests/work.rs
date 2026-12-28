@@ -3353,7 +3353,7 @@ fn the_answer_goes_to_the_agent_that_waits_or_else_to_the_teamlead() {
             assert_eq!(told.len(), 1);
             let with = w.n.b.read(|v| work::answered_with(w.n.b, v, &gate, &answer.id, to_agent)).unwrap();
             assert!(with.starts_with("Output d"), "{with}");
-            assert_eq!((with.contains("go on with it"), with.contains("workriver task add")), (to_agent, !to_agent), "{case}: {with}");
+            assert_eq!((with.contains("else go on with it"), with.contains("workriver task add")), (to_agent, !to_agent), "{case}: {with}");
             assert_eq!(with.contains("whose agent was not sent this answer"), !to_agent && case != "only after", "{case}: {with}");
         }
     }
@@ -3432,5 +3432,116 @@ fn a_task_that_ends_first_leaves_its_gate_to_the_teamlead() {
         h.answer(&gate, Verdict::Done(None));
         assert_eq!(h.who("gate_answered"), ["teamlead"], "{how}");
         assert_eq!((how == "delivered").then(said), first, "given again, it says the same");
+    }
+}
+
+/// An answer, and the news that a gate was dropped, may wait in the queue of an agent at work while
+/// its task goes to another or ends: both say to look first whose the task is, whatever came of it.
+#[test]
+fn what_an_agent_is_told_of_its_gate_says_to_look_first_whether_the_task_is_still_its() {
+    for then in ["reassigned", "dropped", "delivered"] {
+        let h = held();
+        let (w, t) = (&h.w, &h.t);
+        let (answered, dropped) = (h.put(&h.wc), h.put(&h.wc));
+        w.pass();
+        h.answer(&answered, Verdict::Done(None));
+        w.work().drop_task(&t.tl, &dropped, "not needed").unwrap();
+        let queued = h.sent("task_dropped");
+        match then {
+            "reassigned" => w.work().assign(&t.tl, &h.task, &w.worker(t, &model("codex", None)).0.id).unwrap(),
+            "dropped" => drop(w.work().drop_task(&t.tl, &h.task, "x").unwrap()),
+            _ => drop(w.work().deliver(&h.wc, &h.task, &note("done")).unwrap()),
+        }
+        let answer = h.of(&answered).output.unwrap().id;
+        let with = w.n.b.read(|v| work::answered_with(w.n.b, v, &answered, &answer, true)).unwrap();
+        assert_eq!(queued[0].0, "agent", "{then}");
+        for text in [&with, &queued[0].1] {
+            let look = text.find(&format!("`workriver task show {}`", h.task)).unwrap_or_else(|| panic!("{then}: {text}"));
+            assert!(look < text.find("go on with it").unwrap(), "{then}: {text}");
+            assert!(text.contains("if it is not yours any more or is over, stop and tell your teamlead"), "{then}: {text}");
+        }
+    }
+}
+
+/// A blind worker reads the whole thread of its review, also what is sent to others there: nothing in
+/// it says that a gate before the review waits for the user, however the review ended.
+#[test]
+fn the_thread_of_a_blind_task_says_nothing_of_a_gate_before_it() {
+    for how in ["held", "dropped by the user", "dropped by the teamlead", "delivered"] {
+        let h = held();
+        let (w, t) = (&h.w, &h.t);
+        let review = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, reviews: None, ..new_task(Kind::Review, "blind") }).unwrap();
+        let (_, bc) = w.blind_worker(t, &review, &model("claude", None));
+        let gate = w.work().add_task(&t.tl, &t.intent, &before(&review)).unwrap();
+        w.pass();
+        match how {
+            "dropped by the user" => drop(w.work().drop_task(&w.user, &review, "x").unwrap()),
+            "dropped by the teamlead" => drop(w.work().drop_task(&t.tl, &review, "x").unwrap()),
+            "delivered" => {
+                w.work().start_task(&bc, &review).unwrap();
+                w.work().deliver(&bc, &review, &Delivery { reviewed_sha: Some("a".repeat(40)), ..note("nothing found") }).unwrap();
+            }
+            _ => {}
+        }
+        let root = task_of(w, &w.user, &review).unwrap().task.thread_root;
+        let thread: Vec<String> = w
+            .n
+            .b
+            .read(|v| {
+                let scope = workriver::access::chat::scope(&bc.principal(v).unwrap()).unwrap();
+                let place = workriver_chat::Place::thread(workriver_chat::Channel::Intent(t.intent.clone()), root.clone());
+                Ok::<_, workriver_unit::Fault>(w.n.chat.read(v, &scope, place, None, 50).unwrap().messages.into_iter().map(|m| m.text).collect())
+            })
+            .unwrap();
+        assert!(!thread.is_empty(), "{how}: it reads its thread");
+        assert!(thread.iter().all(|m| !m.contains(gate.as_str()) && !m.contains("still asks")), "{how}: {thread:?}");
+        // The teamlead is told all the same, in the intent's channel.
+        let told: Vec<_> = w.n.posted("task_dropped").into_iter().filter(|m| m.text.contains(gate.as_str())).map(|m| (m.recipient.unwrap(), m.root)).collect();
+        assert_eq!(told, if how == "dropped by the user" { vec![("teamlead".to_string(), None)] } else { vec![] }, "{how}");
+    }
+}
+
+/// Which gates were left when a task was delivered is written with the delivery: a gate that ended
+/// in the same millisecond, before or after, is told as it was.
+#[test]
+fn the_gates_left_at_a_delivery_do_not_hang_on_the_clock() {
+    let h = held();
+    let w = &h.w;
+    let (over, left) = (h.put(&h.wc), h.put(&h.wc));
+    w.pass();
+    h.answer(&over, Verdict::Done(None));
+    w.work().deliver(&h.wc, &h.task, &note("done")).unwrap();
+    let message = h.of(&h.task).task.delivery.unwrap();
+    let said = || w.n.b.read(|v| work::delivered_with(w.n.b, v, &h.task, &message)).unwrap().unwrap();
+    let first = said();
+    assert!(first.contains(left.as_str()) && !first.contains(over.as_str()), "{first}");
+    h.answer(&left, Verdict::Done(None));
+    w.n.raw().execute("UPDATE task SET updated_at = (SELECT delivered_at FROM task WHERE id = ?1) WHERE blocks = ?1", [h.task.as_str()]).unwrap();
+    assert_eq!(said(), first);
+}
+
+/// What a gate put before a task may not have when it is made it is not given later: before it
+/// waits, and also when the task it was put before is over.
+#[test]
+fn a_gate_put_before_a_task_is_edited_to_no_options_and_no_inputs() {
+    for over in [false, true] {
+        let h = held();
+        let (w, t) = (&h.w, &h.t);
+        let gate = w.work().add_task(&t.tl, &t.intent, &NewTask { subkind: Some("decide".into()), ..before(&h.task) }).unwrap();
+        let done = w.task(t, Kind::Implement, None);
+        w.work().assign(&t.tl, &done, &h.worker.id).unwrap();
+        w.work().start_task(&h.wc, &done).unwrap();
+        w.work().deliver(&h.wc, &done, &note("text")).unwrap();
+        let output = h.of(&done).task.delivery.unwrap();
+        if over {
+            w.work().drop_task(&t.tl, &h.task, "x").unwrap();
+        }
+        let edit = |e: TaskEdit| w.work().edit_task(&t.tl, &gate, &e);
+        invalid(edit(TaskEdit { options: Some(two_options()), ..TaskEdit::default() }), "no options and no input");
+        invalid(edit(TaskEdit { inputs: Some(vec![output]), ..TaskEdit::default() }), "no options and no input");
+        let d = h.of(&gate);
+        assert_eq!((d.task.state, d.task.options.len(), d.given.len()), (TaskState::Todo, 0, 0), "over: {over}");
+        edit(TaskEdit { title: Some("sign in".into()), options: Some(vec![]), inputs: Some(vec![]), ..TaskEdit::default() }).unwrap();
+        assert_eq!(h.of(&gate).task.title, "sign in");
     }
 }

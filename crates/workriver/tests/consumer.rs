@@ -4114,3 +4114,140 @@ fn a_refusal_for_its_protocol_is_recorded_during_a_pause() {
         assert!(a.start_error.as_deref().is_some_and(|w| w.contains("Update workriver on here")), "starting: {starting}: {:?}", a.start_error);
     }
 }
+
+/// The user's answer to a gate put before a task goes to the agent on it, in its queue while it is at
+/// work. If that agent stops or is closed before it was given, or takes it and ends with nothing sure,
+/// the teamlead is told of the answer and how to read it; if it is given it, of nothing.
+#[test]
+fn an_answer_its_agent_was_not_given_is_told_to_the_teamlead() {
+    use workriver::work::{Kind, Verdict};
+    let cases = ["given", "stopped", "closed", "stopped, then closed", "delivered, then closed", "closed, then given to another", "stopped, the teamlead closed", "closed, the teamlead closed", "not sure"];
+    for case in cases {
+        let t = up();
+        let x = t.x();
+        let w = &t.k.w;
+        let team = &t.crew.team;
+        let lead = team.lead.id.clone();
+        let xc = w.n.agent_caller(&t.crew.x, None);
+        let task = w.task(team, Kind::Implement, None);
+        w.work().assign(&team.tl, &task, &x).unwrap();
+        w.work().start_task(&xc, &task).unwrap();
+        t.run();
+        let gate = w.work().add_task(&xc, &team.intent, &workriver::work::NewTask { blocks: Some(task.clone()), ..node::world::new_task(Kind::Gate, "sign in") }).unwrap();
+        w.pass();
+        if case.contains("the teamlead closed") {
+            t.sidecar(&lead, 1);
+            t.run();
+            t.ag().close(&w.user, &lead, 1).unwrap();
+            t.run();
+            assert!(t.agent(&lead).accounted());
+        }
+        // The turn "assigned to you" began goes on, so what comes now waits.
+        if case == "not sure" || case == "given" {
+            t.turn_done(&x, "h1");
+        } else {
+            started(&t, "h1");
+        }
+        workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, Verdict::Problem("no account".into()), Ok(&[])).unwrap();
+        t.run();
+        let answer = w.n.posted("gate_answered").pop().unwrap();
+        assert_eq!(answer.recipient.as_deref(), Some(x.as_str()), "{case}");
+        let row = thing(&answer.id);
+        assert_eq!(t.state(&row).0, if case == "not sure" || case == "given" { State::Begun } else { State::Waiting }, "{case}");
+        let stop = || {
+            let conn = t.consumer.borrow().bound(&x).unwrap().0;
+            t.handle(Event::Frame { conn, frame: ToDaemon::Stopped { seq: 100, reason: None } });
+            assert_eq!(t.agent(&x).state, AgentState::Stopped);
+        };
+        let close = || {
+            t.ag().close(&w.user, &x, 1).unwrap();
+            t.run();
+            assert!(t.agent(&x).accounted(), "{case}");
+        };
+        match case {
+            "given" => {
+                started(&t, "h2");
+                t.line(&x, json!({"t": "output", "turn": "h2", "text": "ok"}));
+                t.line(&x, json!({"t": "ended", "turn": "h2", "how": "completed"}));
+                assert_eq!(t.state(&row).0, State::Effect);
+            }
+            "not sure" => {
+                let conn = t.consumer.borrow().bound(&x).unwrap().0;
+                t.handle(Event::Frame { conn, frame: ended(t.row(&row).action(), p::EntryResult::Unknown, None, Some(2)) });
+            }
+            "stopped" | "stopped, the teamlead closed" => stop(),
+            "stopped, then closed" => {
+                stop();
+                t.kill(&x);
+                close();
+            }
+            "delivered, then closed" => {
+                w.work().deliver(&xc, &task, &node::world::note("done")).unwrap();
+                close();
+            }
+            "closed, then given to another" => {
+                close();
+                w.work().assign(&team.tl, &task, &t.crew.y.id).unwrap();
+            }
+            _ => close(),
+        }
+        t.run();
+        t.no_failures();
+        let command = format!("`workriver output show {}`", answer.id);
+        let told: Vec<_> = w.n.messages().into_iter().filter(|m| m.recipient.as_deref() == Some("teamlead") && m.text.contains(&command)).collect();
+        let times = match case {
+            "given" => 0,
+            "stopped, then closed" => 2,
+            _ => 1,
+        };
+        assert_eq!(told.len(), times, "{case}: {told:?}");
+        assert!(told.iter().all(|m| m.text.contains(gate.as_str()) && m.text.contains(task.as_str())), "{case}: {told:?}");
+        if case.contains("the teamlead closed") {
+            // The user's decision stands: a closed teamlead is told of no stop. The answer waits for its next start.
+            assert_eq!(told[0].text.contains("stopped"), false, "{case}: {told:?}");
+            let kept = thing(&told[0].id);
+            assert_eq!(t.state(&kept).0, State::Waiting);
+            w.work().start_team_again(&w.user, &team.intent).unwrap();
+            t.run();
+            // What waited longer for it comes first.
+            for n in 0..4 {
+                if t.state(&kept).0 == State::Waiting {
+                    t.turn_done(&lead, &format!("again{n}"));
+                }
+            }
+            assert_eq!((t.agent(&lead).generation, t.state(&kept).0), (2, State::Begun), "{case}");
+        }
+    }
+}
+
+/// An agent that stopped with an answer in its queue is given it when it starts again.
+#[test]
+fn an_answer_waits_for_an_agent_that_starts_again() {
+    use workriver::work::{Kind, Verdict};
+    let t = up();
+    let x = t.x();
+    let w = &t.k.w;
+    let team = &t.crew.team;
+    let xc = w.n.agent_caller(&t.crew.x, None);
+    let task = w.task(team, Kind::Implement, None);
+    w.work().assign(&team.tl, &task, &x).unwrap();
+    t.run();
+    let gate = w.work().add_task(&xc, &team.intent, &workriver::work::NewTask { blocks: Some(task), ..node::world::new_task(Kind::Gate, "sign in") }).unwrap();
+    w.pass();
+    started(&t, "h1");
+    workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, Verdict::Done(None), Ok(&[])).unwrap();
+    t.run();
+    let row = thing(&w.n.posted("gate_answered").pop().unwrap().id);
+    t.kill(&x);
+    t.run();
+    assert_eq!((t.agent(&x).state, t.state(&row).0), (AgentState::Stopped, State::Waiting));
+    // A new generation is claimed, as the teamlead's start of it would, and comes up.
+    w.n.raw().execute("UPDATE agent SET generation = 2, state = 'starting' WHERE id = ?1", [x.as_str()]).unwrap();
+    t.tell(Event::Changed);
+    t.run();
+    if t.state(&row).0 == State::Waiting {
+        t.turn_done(&x, "restart");
+    }
+    assert_eq!(t.state(&row).0, State::Begun, "given to the new start");
+    t.no_failures();
+}

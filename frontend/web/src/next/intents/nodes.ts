@@ -103,7 +103,8 @@ export function edgesOf(shape: Shape, byId: ReadonlyMap<string, TaskRow>, pos: P
     if (!pos.has(a) || !pos.has(b) || !ta || !tb) continue
     const id = `${a}>${b}`
     const dim = pickedLine !== null && !(ta.line === pickedLine && tb.line === pickedLine)
-    const main = tb.after[0] === a
+    // A gate put before a task is not its main one, though it may be its only one.
+    const main = tb.after[0] === a && ta.blocks !== b
     const className = `flow-edge ${edgeLook(ta, look(tb.state))}${main ? '' : ' also'}${dim ? ' dim' : ''}`
     const ariaLabel = words.label(ta, tb, main)
     seen.add(id)

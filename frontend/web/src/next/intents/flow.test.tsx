@@ -135,6 +135,13 @@ describe('work that waits for the user (page.md 5.1)', () => {
     expect(lines.map(e => e.className)).toEqual([`flow-edge ${own}`, `flow-edge ${waits ? 'waits' : own} also`])
   })
 
+  it('a gate put before a task is never its main prerequisite, not even its only one', async () => {
+    const fake = new Fake()
+    draw(fake, [task(1, { kind: 'gate', state: 'waiting', blocks: 't2' }), task(2, { state: 'doing', after: ['t1'] }), task(3, { state: 'doing', after: ['t1'] })])
+    await fake.answer()
+    expect(lines.map(e => [e.id, e.className, e.ariaLabel])).toEqual([['t1>t2', 'flow-edge waits also', 'i14#2 after i14#1'], ['t1>t3', 'flow-edge waits', 'i14#3 after i14#1 (main)']])
+  })
+
   it('until the last of its gates is over, and only its node is drawn again', async () => {
     const fake = new Fake()
     const at = (a: TaskRow['state'], b: TaskRow['state']) => [task(1, { kind: 'gate', state: a }), task(2, { kind: 'gate', state: b }), task(3, { state: 'doing', after: ['t1', 't2'] }), task(4)]

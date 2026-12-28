@@ -235,8 +235,8 @@ export type Commit = { hash: string, subject: string, author: string, date: stri
 task: string | null, };
 
 /**
- * The checks recorded when a task was delivered, by what came of them, and the delivery's
- * findings, by level. What is recorded later changes none of it.
+ * The checks recorded when a task was delivered, by what came of them, the delivery's
+ * findings, by level, and the gates put before the task that were not over. What is recorded later changes none of it.
  */
 export type Counted = { passed: number, failed: number, not_said: number, p1: number, p2: number, p3: number, };
 
@@ -1309,10 +1309,6 @@ options?: Array<GateOption>, picked?: string, delivery_note: string | null,
  */
 delivery_files?: Array<Attachment>, evidence: Array<Evidence>, findings: Array<Finding>, notes: Array<Note>, predecessor_dropped: boolean, 
 /**
- * A gate put before a task: that task; absent for a blind worker.
- */
-blocks?: TaskId, 
-/**
  * The gates put before it that are not over: it waits on the user; absent when there is none, and for a blind worker.
  */
 waits_for?: Array<TaskId>, 
@@ -1345,6 +1341,10 @@ choice?: boolean,
  * The tasks it comes after, the main one first.
  */
 after: Array<TaskId>, 
+/**
+ * A gate put before a task: that task, of which it is not the main one; absent for a blind worker.
+ */
+blocks?: TaskId, 
 /**
  * In an intent's list: an implement task delivered with no check run.
  */
@@ -1438,6 +1438,10 @@ choice?: boolean,
  * The tasks it comes after, the main one first.
  */
 after: Array<TaskId>, 
+/**
+ * A gate put before a task: that task, of which it is not the main one; absent for a blind worker.
+ */
+blocks?: TaskId, 
 /**
  * In an intent's list: an implement task delivered with no check run.
  */
