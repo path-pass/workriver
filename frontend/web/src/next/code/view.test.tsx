@@ -8,7 +8,7 @@ import { VirtuosoMockContext } from 'react-virtuoso'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '@/i18n'
 import '@/i18n/next'
-import { Refused } from '../api/client'
+import { Refused, Unreachable } from '../api/client'
 import { Live } from '../api/live'
 import type { CodeCopy, IntentOne, Line, LineCode, LineDiff } from '../api/wire'
 import { LiveContext } from '../api/useLive'
@@ -315,8 +315,8 @@ describe('a reading', () => {
 
 describe('a notice of code', () => {
   // The page reads at most once per 0.2 s.
-  const told = async () => {
-    await act(async () => live.notice({ kinds: ['code'] }))
+  const told = async (tell = () => live.notice({ kinds: ['code'] })) => {
+    await act(async () => tell())
     await act(async () => new Promise(r => setTimeout(r, 250)))
   }
   const notArrived = () => Promise.reject(new Refused(422, { kind: 'invalid', code: 'diff.not_arrived', params: { line: 'l2' }, message: 'no code yet' }))
@@ -343,6 +343,25 @@ describe('a notice of code', () => {
     await settle()
     await settle()
     expect(svc.reads.length).toBe(2)
+    await told()
+    expect(svc.reads.length).toBe(3)
+  })
+
+  it('the connection lost as the first code is read: it is read again once it is back, and no more', async () => {
+    holding({ state: 'none' })
+    svc.answer = notArrived
+    await show([line('l2', {})])
+    await settle()
+    holding({ state: 'held', pair: 'p1', current: true })
+    svc.answer = () => Promise.reject(new Unreachable('/api/lines/l2/diff'))
+    await told()
+    await settle()
+    expect(svc.reads.length).toBe(2)
+    svc.answer = answering({ first: WHOLE })
+    await told(() => live.first())
+    await settle()
+    expect([svc.codes.length, svc.reads.length]).toEqual([3, 3])
+    expect($$('[data-diff-file]').length).toBe(WHOLE.files.items.length)
     await told()
     expect(svc.reads.length).toBe(3)
   })

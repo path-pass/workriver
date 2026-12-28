@@ -17,7 +17,7 @@ import { recall, remember } from '@/lib/storage'
 import { visible } from '@/content/visible'
 import { Button } from '@/ui/primitives/button'
 import * as calls from '../api/calls'
-import { Refused } from '../api/client'
+import { Refused, Unreachable } from '../api/client'
 import type { Commit, IntentOne, Line } from '../api/wire'
 import { useLive } from '../api/useLive'
 import type { Address } from '../app/address'
@@ -59,8 +59,9 @@ function LineCode({ line, lines, names, pick }: { line: Line; lines: Line[]; nam
   const state = useReading(line.id, commit, asked)
   const r = state.reading
   // Read once for each answer that there is code: a copy lost since would have it read for ever.
+  // A read that got no answer waits as well: the stream's return asks what there is again.
   const { data: there } = useLive(`code:${line.id}`, ['code'], () => calls.lineCode(line.id))
-  const waits = state.error instanceof Refused && state.error.refusal.code === 'diff.not_arrived'
+  const waits = state.error instanceof Unreachable || (state.error instanceof Refused && state.error.refusal.code === 'diff.not_arrived')
   const used = useRef<typeof there>(undefined)
   useEffect(() => {
     if (!waits || there?.copy.state !== 'held' || used.current === there) return

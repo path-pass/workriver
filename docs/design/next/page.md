@@ -764,7 +764,8 @@ The present code view, reused for a line:
   head known without git, is the user's open choice.) **Where no code had arrived
   (`diff.not_arrived`) it comes by itself**: what there is of the line's code
   (`GET /api/lines/{id}/code`) is read when the line is shown and again on a notice of `code`,
-  and once it says that there is code the diff is read, once for each such answer.
+  and once it says that there is code the diff is read, once for each such answer; a read of
+  the diff that got no answer is made again in the same way, when the stream is back.
 - **Picked lines** (a press on a line's numbers, a drag over the numbers, Shift and a press
   to extend from where the pick began; a pick stays in one file; dragging over the code
   selects its text as a page does), framed with the ink mark (section 4). By the keyboard
