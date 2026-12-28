@@ -532,7 +532,7 @@ What the page shows for an intent is the first of these that holds:
 | Waiting to start | Delegated; no `team` row yet, or `starting` |
 | **Needs you** | The three of its five kinds that are an intent's ([services.md](services.md) 6.3, U26: the other two, a machine cut off and a sign-in expired, are a machine's): a gate `waiting`, an approval `pending`, an unread message that @s the user. (Something the user sent that did not get through is told by a system message that @s the user, so it is the third kind and no kind of its own: decision 125, [delivery.md](delivery.md) section 9) |
 | Teamlead closed | The teamlead is `closed` while the team is `working`: by whom, and "start again" (the user's alone when the user closed it). Its workers go on |
-| Stuck | The teamlead is `stopped` or `lost` while the team is `working`; with the reason when its last start failed (`team.fail_reason`), and "start again" only for `stopped` |
+| Stopped, Stuck | The teamlead is `stopped`, or `lost`, while the team is `working`; with the reason when its last start failed (`team.fail_reason`), and "start again" only for `stopped` |
 | Waiting for quota | The teamlead's `unusable_reason` is `quota` |
 | Finished, with the manager | `team.finished`, the intent still `delegated` |
 | Under way | `team.working` |

@@ -5,12 +5,12 @@
 // any row: what waits for it, the user's stops and closes, its previous run's leftovers.
 // Words are keys of the `next.agents` dictionary; a time value is milliseconds, written out
 // where it is drawn.
-import type { Agent, Machine, Order, TaskRow } from '../api/wire'
+import type { Agent, Cause, Machine, Order, TaskRow } from '../api/wire'
 import type { Tone } from '../projects/words'
 
 export interface Words {
   key: string
-  values?: Record<string, string | number>
+  values?: Record<string, string | number | Cause>
 }
 
 /** A time on a line: the hour today, else the day. */
@@ -20,10 +20,10 @@ export function shortTime(ms: number, lang: string, now = Date.now()): string {
   return new Intl.DateTimeFormat(lang, today ? { timeStyle: 'short' } : { dateStyle: 'medium' }).format(d)
 }
 
-/** Words' values with a time value written out: `since` (milliseconds) by `shortTime`. */
-export function timed(values: Words['values'], lang: string): Words['values'] {
+/** Words' values written out: `since` (milliseconds) by `shortTime`, a reason by `cause` (text.ts). */
+export function written(values: Words['values'], lang: string, cause: (c: Cause) => string): Record<string, string | number> | undefined {
   if (!values) return undefined
-  return typeof values.since === 'number' ? { ...values, since: shortTime(values.since, lang) } : values
+  return Object.fromEntries(Object.entries(values).map(([k, v]) => [k, typeof v === 'object' ? cause(v) : k === 'since' && typeof v === 'number' ? shortTime(v, lang) : v]))
 }
 
 /** The user's actions on a line: stop the turn, close, start again, end processes (rows 1 to 3 and 5). */

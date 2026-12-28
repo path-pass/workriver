@@ -41,7 +41,7 @@ describe("5.3's table: the row the service decided, in words, colour and the use
     const manager = { start_again: true, role: 'manager' as const, intent: null }
     expect(line(agent({ row: 'closed', by: { kind: 'user' } }, manager), nameOf).acts).toEqual(['startAgain'])
     expect(line(agent({ row: 'closed', by: null }, { ...manager, generation: 0 }), nameOf).acts).toEqual(['startAgain'])
-    expect(line(agent({ row: 'stopped' }, { ...manager, state: 'stopped', start_error: 'no such harness' }), nameOf).acts).toEqual(['startAgain', 'close'])
+    expect(line(agent({ row: 'stopped' }, { ...manager, state: 'stopped', start_error: { kind: 'too_late' } }), nameOf).acts).toEqual(['startAgain', 'close'])
     expect(line(agent({ row: 'idle' }, manager), nameOf).acts).toEqual(['close'])
   })
   it('row 6: closed by you, by its teamlead, by workriver; start number 0 says no state', () => {
@@ -76,7 +76,7 @@ describe("5.3's table: the row the service decided, in words, colour and the use
       expect(cutOff(agent({ row }, { cut_off_ms: 7 }))).toEqual({ key: 'beside.cutOff', values: { since: 7 }, tone: 'hold' })
   })
   it('beside a start that stopped on another machine, the cut names its own', () => {
-    const moved = agent({ row: 'stopped' }, { role: 'manager', machine: 'new', stopped_on: 'desk', state: 'stopped', start_error: 'no', cut_off_ms: 7 })
+    const moved = agent({ row: 'stopped' }, { role: 'manager', machine: 'new', stopped_on: 'desk', state: 'stopped', start_error: { kind: 'process_gone' }, cut_off_ms: 7 })
     const machines = [{ id: 'new', name: 'mini' }] as Machine[]
     expect(cutOff(moved, machines)).toEqual({ key: 'beside.cutOffNamed', values: { machine: 'mini', since: 7 }, tone: 'hold' })
     expect(cutOff({ ...moved, stopped_on: undefined }, machines)).toEqual({ key: 'beside.cutOff', values: { since: 7 }, tone: 'hold' })
@@ -100,8 +100,8 @@ describe("5.3's table: the row the service decided, in words, colour and the use
   })
 
   it('row 11: stopped with why; a teamlead starts again (as row 6) and closes; a worker closes and its teamlead can resume it', () => {
-    const lead = line(agent({ row: 'stopped' }, { role: 'teamlead', start_again: true, start_error: 'no binary' }), nameOf)
-    expect([lead.says, lead.tone, lead.acts, lead.note]).toEqual([{ key: 'row.stoppedWhy', values: { why: 'no binary' } }, 'neutral', ['startAgain', 'close'], null])
+    const lead = line(agent({ row: 'stopped' }, { role: 'teamlead', start_again: true, start_error: { kind: 'process_gone' } }), nameOf)
+    expect([lead.says, lead.tone, lead.acts, lead.note]).toEqual([{ key: 'row.stoppedWhy', values: { why: { kind: 'process_gone' } } }, 'neutral', ['startAgain', 'close'], null])
     expect(line(agent({ row: 'stopped' }, { role: 'teamlead' }), nameOf).acts).toEqual(['close'])
     const worker = line(agent({ row: 'stopped' }), nameOf)
     expect([worker.says?.key, worker.acts, worker.note]).toEqual(['row.stopped', ['close'], { key: 'note.leadCanResume' }])

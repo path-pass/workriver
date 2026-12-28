@@ -26,7 +26,7 @@ export async function agentsScene(page: Page, d: Daemon) {
   })
   let rows: Agent[] = []
   let reading = 0
-  const witness = () => made({ name: 'zz-witness', state: 'stopped', situation: { row: 'stopped' }, start_error: `reading ${reading}.` })
+  const witness = () => made({ name: 'zz-witness', state: 'stopped', situation: { row: 'stopped' }, start_error: { kind: 'text', text: `reading ${reading}.` } })
   await page.route('**/api/agents?*', r =>
     rewrite(r, body => {
       const q = new URL(r.request().url()).searchParams

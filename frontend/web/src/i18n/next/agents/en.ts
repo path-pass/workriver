@@ -64,6 +64,20 @@ const en = {
   waiting_other: '{{count}} waiting',
   leftovers_one: '{{count}} process of its previous run is still running',
   leftovers_other: '{{count}} processes of its previous run are still running',
+  // Why it stopped or did not start.
+  cause: {
+    harness_exited: 'its harness exited',
+    process_gone: 'its process is gone',
+    harness_not_up: 'its harness did not come up',
+    sidecar_exited: 'its sidecar exited before its harness came up',
+    too_late: 'its sidecar was not started in time',
+    harness_not_added: '{{harness}} has not been added on {{machine}}',
+    harness_cannot_run: '{{harness}} was not found on {{machine}} or cannot be run',
+    machine_older: 'update workriver on {{machine}}: it is older than where the data service runs',
+    machine_newer: 'update workriver where the data service runs: {{machine}} has a newer one',
+    machine_removed: 'its machine was removed',
+    reported: 'the program reported: {{text}}',
+  },
   order: {
     stop: 'your stop of turn {{turn}}:',
     close: 'your close:',

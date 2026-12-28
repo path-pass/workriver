@@ -273,21 +273,21 @@ describe('the groups and their rows (7.2)', () => {
 
   it('an intent whose teamlead does not run: the left column’s word for why, and it leads to its agents', async () => {
     const lead = { intent: 'i14', no: 14, title: 'Limits', project: 'p', shown: { word: 'teamlead_closed' as const, by: { kind: 'user' as const } }, tries: null, since_ms: 1 }
-    await draw({ ...none(), leads: [lead, { ...lead, intent: 'i15', no: 15, shown: { word: 'start_failed', reason: 'no worktree' }, since_ms: 2 }] })
+    await draw({ ...none(), leads: [lead, { ...lead, intent: 'i15', no: 15, shown: { word: 'start_failed', reason: { kind: 'harness_not_added', agent: 'lead', machine: 'Studio', harness: 'codex' } }, since_ms: 2 }] })
     expect(group('seats')!.querySelector('h3')!.textContent).toBe('Managers and teamleads 2')
     expect(rows('lead').map(r => head(r).querySelector('.title')!.textContent)).toEqual(['i14: its teamlead is not running', 'i15: its teamlead is not running'])
-    expect(rows('lead').map(r => head(r).querySelector('.meta')!.textContent)).toEqual(['Teamlead closed by youp / Limits', 'Start failed: no worktreep / Limits'])
+    expect(rows('lead').map(r => head(r).querySelector('.meta')!.textContent)).toEqual(['Teamlead closed by youp / Limits', 'Start failed: codex has not been added on Studiop / Limits'])
     await act(async () => head(rows('lead')[0]!).click())
     expect(moved).toEqual([{ kind: 'intent', project: 'p', intent: 'i14', view: 'agents', right: 'needs' }])
   })
 
   it('a teamlead and a manager that are not started again: how many times each stopped, why at the last, and where each is', async () => {
-    const lead = { intent: 'i14', no: 14, title: 'Limits', project: 'p', shown: { word: 'stuck' as const, lead: 'stopped' as const, reason: 'exited' }, tries: 5, since_ms: 2 }
-    await draw({ ...none(), project_titles: { p: 'Harbor' }, leads: [lead], managers: [{ project: 'p', reason: 'no sign-in', tries: 5, since_ms: 1 }] })
+    const lead = { intent: 'i14', no: 14, title: 'Limits', project: 'p', shown: { word: 'stuck' as const, lead: 'stopped' as const, reason: { kind: 'reported' as const, text: 'exited' } }, tries: 5, since_ms: 2 }
+    await draw({ ...none(), project_titles: { p: 'Harbor' }, leads: [lead], managers: [{ project: 'p', reason: { kind: 'process_gone' }, tries: 5, since_ms: 1 }] })
     expect(group('seats')!.querySelector('h3')!.textContent).toBe('Managers and teamleads 2')
     const [m, l] = [rows('manager')[0]!, rows('lead')[0]!]
     expect([m, l].map(r => head(r).querySelector('.title')!.textContent)).toEqual(['Harbor: its manager stopped 5 times in a row and is not started again', 'i14: its teamlead stopped 5 times in a row and is not started again'])
-    expect([m, l].map(r => head(r).querySelector('.meta')!.textContent)).toEqual(['stopped: no sign-in', 'Stuck: exitedHarbor / Limits'])
+    expect([m, l].map(r => head(r).querySelector('.meta')!.textContent)).toEqual(['stopped: its process is gone', 'Stopped: the program reported: exitedHarbor / Limits'])
     await act(async () => head(m).click())
     expect(moved).toEqual([{ kind: 'project', project: 'p', view: 'manager', right: 'needs' }])
   })

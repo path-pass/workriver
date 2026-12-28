@@ -12,6 +12,7 @@ use super::ms;
 use crate::access;
 use crate::agents::{self, AgentState, By, CloseOutcome, Listed, ListedForm};
 use crate::delivery::{self, Kind as DeliveryKind, State as DeliveryState};
+use crate::work::Cause;
 use crate::views::agent::{FileRefusal, Situation, WaitingRow};
 use crate::views::said::{self, TakeBack, Word};
 use crate::views::{AgentParts, machine};
@@ -63,7 +64,7 @@ pub struct AgentRow {
     /// None for a role's row never started (data.md 6.1).
     pub started_by: Option<By>,
     pub closed_generation: Option<u32>,
-    pub start_error: Option<String>,
+    pub start_error: Option<Cause>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub harness_error: Option<agents::HarnessError>,
@@ -91,7 +92,7 @@ impl From<&agents::Agent> for AgentRow {
             unusable_since_ms: a.unusable_since.as_ref().map(ms),
             started_by: a.start.as_ref().map(|s| s.started_by.clone()),
             closed_generation: a.closed_generation,
-            start_error: a.start_error.clone(),
+            start_error: a.start_error.as_deref().map(Cause::of),
             harness_error: a.harness_error,
             blind: a.blind.as_ref().map(ToString::to_string),
         }

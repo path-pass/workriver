@@ -329,7 +329,7 @@ the intents are the list under it.
   (W14, draft or delegated), supersede (W15, draft or delegated), split (W16, delegated),
   mark done (W17). Each is offered only in the state its row allows (section 10); a
   refused one shows the refusal's words in the dialog. Where the state itself calls for
-  one (start failed, teamlead closed, stuck with the teamlead stopped, finished with the
+  one (start failed, teamlead closed, stopped, finished with the
   manager), that action is also a button on the row's state line.
 - **Delegation (W12)** lists every machine except a removed one. Unlike the plan's
   list of eligible machines alone, an unavailable choice is greyed with one reason,
@@ -381,7 +381,7 @@ it, none is an exception:
   findings the user is to decide, unread messages that @ the user (the
   seven of 7.2's nine kinds that belong to a project; the two of a machine are said by the
   footer's "机器"). An intent whose only thing that waits is its teamlead keeps the word that
-  says why ("Stuck", "Teamlead closed by you") beside its number. It is on a project's row (the project and all its intents), an
+  says why ("Stopped", "Stuck", "Teamlead closed by you") beside its number. It is on a project's row (the project and all its intents), an
   intent's row (the intent, its channel and its threads), beside "← 所有项目" ("其他项目",
   all other projects), and on the narrow bar's "projects" (all projects; the user, 2026-12-02).
   Nowhere else: not on the right column's "needs you" label, and no breakdown on hover.
@@ -817,7 +817,7 @@ so its output stays open.
 | 8 | `lost`, no binding for 45 s while its lock is held | "its sidecar does not answer" | orange | close |
 | 9 | `lost`, the sidecar gone and its harness still running | "its sidecar is gone; its harness process is still running" | orange | close |
 | 10 | `lost` | "not heard from since 14:02" | orange | close |
-| 11 | `stopped` | "stopped: <why>" (`start_error`, or the harness's end). For a stopped manager show a failed start on the machine where it was claimed. After a move away, Close still applies, without a sweep on either machine. For `harness_error` name the agent, machine (by name, falling back to its id) and harness, distinguishing "has not been added" from "was not found or cannot be run" in the page's language | neutral | a manager: "start again" (W6). A teamlead: "start again" (W13) **only while its team is neither `finished` nor `stopped`** (as row 6). A worker: no button; "its teamlead can resume or replace it". close |
+| 11 | `stopped` | "stopped: <why>" (`start_error`, or the harness's end). workriver's own reasons are said in the page's language, by their kind and values ([data.md](data.md) 6.2); what the program itself said is its own words after "the program reported:"; the system's own errors, and a record from before the kinds, stand as they were written. The intent's row and "needs you" say a reason the same way. For a stopped manager show a failed start on the machine where it was claimed. After a move away, Close still applies, without a sweep on either machine. For `harness_error` name the agent, machine (by name, falling back to its id) and harness, distinguishing "has not been added" from "was not found or cannot be run" in the page's language | neutral | a manager: "start again" (W6). A teamlead: "start again" (W13) **only while its team is neither `finished` nor `stopped`** (as row 6). A worker: no button; "its teamlead can resume or replace it". close |
 | 12 | Its harness cannot be used, the quota used up: `unusable_reason` `quota` (a fact on the row beside its state, not a state: [runtime.md](runtime.md) section 6) | The state's own words, and beside them "waiting for quota, since 14:02", as 12a: "idle since 14:05; waiting for quota, since 14:02". While a turn runs (the sidecar's try of a waiting message, [delivery.md](delivery.md) section 5) the state is `working` as for any turn, with the fact still beside it | neutral | close |
 | 12a | Its harness cannot be used, the sign-in expired: `idle`, with `unusable_reason` `sign_in` (the state word is `idle`, and the fact is shown beside it) | "idle since 14:05; its sign-in expired, since 14:02"; while a try's turn runs, as row 12 | violet | close |
 | 13 | `blocked` | "waiting for you" (an approval or question is open) | violet | stop turn; close |

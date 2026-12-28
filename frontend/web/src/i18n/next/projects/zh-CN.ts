@@ -42,6 +42,8 @@ const zhCN: OneForm<typeof en> = {
     closedBy: '{{who}} 已关闭 teamlead',
     teamleadMachineRemoved: 'teamlead 已关闭：所在机器已移除',
     startMachineRemoved: '启动失败：所在机器已移除',
+    stopped: '已停止',
+    stoppedWhy: '已停止：{{reason}}',
     stuck: '卡住了',
     stuckWhy: '卡住了：{{reason}}',
     waiting_for_quota: '从 {{since}} 起等待额度',

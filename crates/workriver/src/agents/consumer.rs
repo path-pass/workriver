@@ -37,6 +37,7 @@ use std::time::{Duration, Instant, SystemTime};
 use workriver_sidecar::protocol::{FromDaemon, Hello, Live, PROTOCOL};
 
 use super::*;
+use crate::work::Cause;
 
 /// The connection bound for an agent, and its generation.
 #[derive(Clone, Debug)]
@@ -921,7 +922,7 @@ impl Consumer {
                 // predecessor's launches at M1. This one died on this start.
                 if self.unsure.contains(&(id.clone(), g)) {
                     self.entry(id).failed_launch.get_or_insert(FailedLaunch {
-                        generation: g, why: Fail::Failed("the sidecar exited before its harness came up".into()),
+                        generation: g, why: Fail::Failed(Cause::SidecarExited.stored()),
                     });
                 }
                 if self.entry(id).failed_launch.as_ref().is_some_and(|f| f.generation == g) {
@@ -1079,7 +1080,7 @@ impl Consumer {
                     Err(why)
                 } else {
                     self.entry(id).child = None;
-                    self.entry(id).failed_launch = Some(FailedLaunch { generation: g, why: Fail::Failed("the launch deadline passed before its sidecar was started".into()) });
+                    self.entry(id).failed_launch = Some(FailedLaunch { generation: g, why: Fail::Failed(Cause::TooLate.stored()) });
                     self.fail_launch(ag, id)?;
                     return self.observe(ag, id, now, out);
                 }
@@ -1151,7 +1152,7 @@ impl Consumer {
             && a.state == AgentState::Starting
             && !ag.closes_now(&a)?.closed()
         {
-            let why = error.unwrap_or_else(|| "the sidecar exited before its harness came up".to_string());
+            let why = error.unwrap_or_else(|| Cause::SidecarExited.stored());
             self.entry(id).failed_launch = Some(FailedLaunch { generation, why: Fail::Failed(why) });
         }
         self.observe(ag, id, now, out)
@@ -1178,6 +1179,11 @@ pub const PASS_AGAIN: Duration = Duration::from_secs(1);
 /// another file (that one's start; sidecar.md 3.5).
 fn at<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore>(ag: &Agents<'_, B>, view: &B::View<'_>, id: &AgentId, generation: u32, file: &str) -> Result<u64, Fault> {
     Ok(ag.b.position(O, view, id)?.map_or(0, |p| p.in_file(generation, file)))
+}
+
+/// What a harness said of its end; else what is seen of it.
+fn cause(said: Option<&str>, seen: Cause) -> Cause {
+    said.map_or(seen, |text| Cause::Reported { text: text.to_string() })
 }
 
 /// The one record of a generation's death (runtime.md 12.2, 12.4) on its row: `stopped`.
@@ -1243,14 +1249,13 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             ToDaemon::Stopped { reason, .. } => {
                 let Some((mut a, owed)) = self.live(unit, agent, generation)? else { return Ok(()) };
                 if a.state == S::Starting && !owed {
-                    let why = reason.clone().unwrap_or_else(|| "the harness did not come up".to_string());
-                    self.settle_launch(unit, a, Err(why))?;
+                    self.settle_launch(unit, a, Err(cause(reason.as_deref(), Cause::HarnessNotUp).stored()))?;
                 } else if running(&a) || a.state == S::Starting {
                     stopped(&mut a);
                     if owed {
                         self.b.update_agent(O, unit, &a)?;
                     } else {
-                        self.ended(unit, a, "its harness exited", reason.as_deref())?;
+                        self.ended(unit, a, Cause::HarnessExited, reason.as_deref())?;
                     }
                 }
             }
@@ -1407,11 +1412,20 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             Fail::Failed(text) => text.clone(),
             Fail::Harness(error) => {
                 a.harness_error = Some(*error);
-                let harness = &a.start.as_ref().expect("a starting row has its start").harness;
-                format!("Cannot start {} on {}. {harness} {why}.", a.name, a.on()?)
+                let harness = a.start.as_ref().expect("a starting row has its start").harness.clone();
+                let (agent, machine) = (a.name.clone(), self.machine_name(B::view(unit), &a)?);
+                match error {
+                    HarnessError::NotAdded => Cause::HarnessNotAdded { agent, machine, harness },
+                    HarnessError::CannotRun => Cause::HarnessCannotRun { agent, machine, harness },
+                }.stored()
             }
         };
         self.settle_launch(unit, a, Err(reason))
+    }
+
+    fn machine_name(&self, view: &B::View<'_>, a: &Agent) -> Result<String, Error> {
+        let on = a.on()?;
+        Ok(projects::machine(self.b, view, on)?.ok_or_else(|| broken(format!("no machine {on}")))?.name)
     }
 
     /// A `hello` of another protocol came from this start (sidecar.md 3.2). Its machine and the
@@ -1425,13 +1439,8 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             if a.generation != generation {
                 return Ok(());
             }
-            let on = a.on()?;
-            let name = projects::machine(self.b, B::view(unit), on)?.ok_or_else(|| broken(format!("no machine {on}")))?.name;
-            let why = if protocol < PROTOCOL {
-                format!("Update workriver on {name}: it is older than where the data service runs.")
-            } else {
-                format!("Update workriver where the data service runs: {name} has a newer one.")
-            };
+            let machine = self.machine_name(B::view(unit), &a)?;
+            let why = if protocol < PROTOCOL { Cause::MachineOlder { machine } } else { Cause::MachineNewer { machine } }.stored();
             if running(&a) {
                 a.start_error = Some(why);
                 return Ok(self.b.update_agent(O, unit, &a)?);
@@ -1536,7 +1545,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         }
         if restarted { a.up_since = None }
         if closed.owed() { return Ok(self.b.update_agent(O, unit, &a)?) }
-        self.ended(unit, a, "its process is gone", None)
+        self.ended(unit, a, Cause::ProcessGone, None)
     }
 
     /// `a`, just `stopped` with no close owed, in the caller's unit. One that ended by itself
@@ -1544,22 +1553,22 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// after its start, and at the last of [`MOST_SHORT_RUNS`] in a row its start has failed,
     /// with the last `reason`, and the user starts it. Its requests are gone at once (X16):
     /// nobody could take an answer. Any other is told of.
-    fn ended(&self, unit: &mut B::Unit<'_>, mut a: Agent, said: &'static str, reason: Option<&str>) -> Result<(), Error> {
+    fn ended(&self, unit: &mut B::Unit<'_>, mut a: Agent, said: Cause, reason: Option<&str>) -> Result<(), Error> {
         if a.up_since.is_none() || self.recovers(B::view(unit), &a)?.is_none() {
             self.b.update_agent(O, unit, &a)?;
-            return self.tell_stopped(unit, &a, said);
+            return self.tell_stopped(unit, &a, &said);
         }
         inputs::gone(self.b, unit, &a.id, a.generation)?;
         if !a.was_steady() { a.short_runs += 1 }
         if a.short_runs < MOST_SHORT_RUNS {
             return Ok(self.b.update_agent(O, unit, &a)?);
         }
-        self.settle_launch(unit, a, Err(reason.unwrap_or(said).to_string()))
+        self.settle_launch(unit, a, Err(cause(reason, said).stored()))
     }
 
     /// Only stop notices are skipped while their recipient's close is accounted for
     /// (chat.md 7). The next start can read the current state of every worker.
-    fn tell_stopped(&self, unit: &mut B::Unit<'_>, a: &Agent, why: &'static str) -> Result<(), Error> {
+    fn tell_stopped(&self, unit: &mut B::Unit<'_>, a: &Agent, why: &Cause) -> Result<(), Error> {
         let view = B::view(unit);
         let (place, to) = place_for(self.b, view, a)?;
         let closed = match to {

@@ -27,7 +27,7 @@ unusable_reason: string | null, unusable_since_ms: number | null,
 /**
  * None for a role's row never started (data.md 6.1).
  */
-started_by: By | null, closed_generation: number | null, start_error: string | null, harness_error?: HarnessError, blind: string | null, };
+started_by: By | null, closed_generation: number | null, start_error: Cause | null, harness_error?: HarnessError, blind: string | null, };
 
 /**
  * An agent after a write (R12, with R19's part as the caller may read it).
@@ -182,6 +182,8 @@ export type BriefTodo = { id: TodoId, title: Short, };
 export type By = { "kind": "user" } | { "kind": "agent", agent: string, } | { "kind": "workriver" };
 
 export type Candidate = { harness: string, path: string | null, version: string | null, reason: VersionError | null, };
+
+export type Cause = { "kind": "harness_exited" } | { "kind": "process_gone" } | { "kind": "harness_not_up" } | { "kind": "sidecar_exited" } | { "kind": "too_late" } | { "kind": "harness_not_added", agent: string, machine: string, harness: string, } | { "kind": "harness_cannot_run", agent: string, machine: string, harness: string, } | { "kind": "machine_older", machine: string, } | { "kind": "machine_newer", machine: string, } | { "kind": "machine_removed" } | { "kind": "reported", text: string, } | { "kind": "text", text: string, };
 
 /**
  * A channel: a project's or an intent's.
@@ -732,7 +734,7 @@ export type ManagerBrief = { agent: BriefAgent, project: BriefProject, repositor
  * A project whose manager stopped soon after its start so many times in a row that it is not
  * started again, and why the last time.
  */
-export type ManagerNeed = { project: string, reason: string, tries: number, since_ms: number, };
+export type ManagerNeed = { project: string, reason: Cause, tries: number, since_ms: number, };
 
 export type MarkIn = { place: string, root?: string | null, upto: number, };
 
@@ -1170,7 +1172,7 @@ export type SettledHow = "answered" | "withdrawn" | "gone";
 
 export type Short = string;
 
-export type Shown = { "word": "abandoned" } | { "word": "done" } | { "word": "draft" } | { "word": "cut_off", since_ms: number, } | { "word": "close_in_progress" } | { "word": "start_failed", reason: string, } | { "word": "waiting_to_start" } | { "word": "needs_you" } | { "word": "teamlead_closed", by: By, } | { "word": "machine_removed", started: boolean, } | { "word": "stuck", lead: AgentState, reason: string | null, } | { "word": "waiting_for_quota", since_ms: number, } | { "word": "finished" } | { "word": "under_way" };
+export type Shown = { "word": "abandoned" } | { "word": "done" } | { "word": "draft" } | { "word": "cut_off", since_ms: number, } | { "word": "close_in_progress" } | { "word": "start_failed", reason: Cause, } | { "word": "waiting_to_start" } | { "word": "needs_you" } | { "word": "teamlead_closed", by: By, } | { "word": "machine_removed", started: boolean, } | { "word": "stuck", lead: AgentState, reason: Cause | null, } | { "word": "waiting_for_quota", since_ms: number, } | { "word": "finished" } | { "word": "under_way" };
 
 /**
  * What a request shows (page.md 6.1): its line's implementation tasks and reviews, and the
@@ -1465,7 +1467,7 @@ export type TaskState = "todo" | "doing" | "delivered" | "dropped" | "waiting" |
 /**
  * A team, with `lead`, its intent's teamlead: the role's row, read by its role.
  */
-export type Team = { id: string, intent: string, machine: string, state: TeamState, lead: string, tried: number, fail_reason: string | null, handoff: string | null, };
+export type Team = { id: string, intent: string, machine: string, state: TeamState, lead: string, tried: number, fail_reason: Cause | null, handoff: string | null, };
 
 /**
  * A team after a write (R5): null when the intent has none.

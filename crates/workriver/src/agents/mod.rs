@@ -786,7 +786,7 @@ pub fn remove_machine<B: AgentsStore + InputsStore + AccessStore + WorkStore + P
             let view = B::view(unit);
             let mut a = b.agent(O, view, &agent)?.ok_or_else(|| broken(format!("agent {agent} is not here")))?;
             if a.state == AgentState::Starting {
-                a.start_error = Some(work::MACHINE_REMOVED.into());
+                a.start_error = Some(work::Cause::MachineRemoved.stored());
             }
             if a.state != AgentState::Closed {
                 a.state = AgentState::Closed;
@@ -803,7 +803,7 @@ pub fn remove_machine<B: AgentsStore + InputsStore + AccessStore + WorkStore + P
             let p = projects::project(b, B::view(unit), &a.project)?.ok_or_else(|| broken(format!("project {} is not here", a.project)))?;
             if a.launch_try < Some(p.start_try) {
                 a.launch_try = Some(p.start_try);
-                a.start_error = Some(work::MACHINE_REMOVED.into());
+                a.start_error = Some(work::Cause::MachineRemoved.stored());
                 b.update_agent(O, unit, &a)?;
             }
         }
