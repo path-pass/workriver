@@ -1,4 +1,5 @@
 //! Init writes the settings once. Both services read them (services.md 10).
+//! A machine that joined over ssh has three of its own (machines.md 4).
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
@@ -6,6 +7,7 @@ use anyhow::{Context, ensure};
 use serde_json::Value;
 
 use crate::ids::MachineId;
+use crate::link::ssh;
 
 pub const FILE: &str = "workriver.json";
 pub const PAGE_PORT: u16 = 47820;
@@ -13,20 +15,43 @@ pub(crate) const INIT_HINT: &str = "run `workriver init --data DIR --name NAME` 
 const MAX_BYTES: u64 = 64 * 1024;
 
 /// Single quotes also prevent history expansion in an interactive shell.
-pub fn serve_command(dir: &Path) -> String {
-    format!("workriver serve --data '{}'", dir.to_string_lossy().replace('\'', "'\\''"))
+pub fn command(role: &str, dir: &Path) -> String {
+    format!("workriver {role} --data '{}'", dir.to_string_lossy().replace('\'', "'\\''"))
 }
 
 /// The socket keeps the spelling serve will compare. Only the checked
 /// directory is used to publish the file.
 pub fn init(given: &Path, name: &str, page_port: u16) -> anyhow::Result<PathBuf> {
     let socket = given.join("api.sock");
-    let bytes = serde_json::to_vec_pretty(&serde_json::json!({
+    let (file, new) = publish(given, &serde_json::json!({
         "machine_id": workriver_unit::new_id(),
         "machine_name": name,
         "socket": socket.to_str().context("socket must be a UTF-8 path")?,
         "page_port": page_port,
     }))?;
+    let role = if matches!(self::file(given), Ok(File::Joined(_))) { "machine" } else { "serve" };
+    ensure!(new, "{} exists: start `workriver {role} --data DIR`", file.display());
+    Ok(file)
+}
+
+/// Joins the workriver whose page gave `page`, by the name the user gives ssh for its machine.
+/// The file, and whether it was written now: an installer may run this again.
+pub fn join(given: &Path, ssh: &str, page: &str) -> anyhow::Result<(PathBuf, bool)> {
+    let page: Page = object(page.as_bytes()).context("--join takes the JSON object the page gives")?;
+    let value = serde_json::json!({"machine_id": page.machine_id, "socket": page.socket, "ssh": ssh});
+    let real = given.parent().and_then(|p| p.canonicalize().ok()).zip(given.file_name()).map(|(p, name)| p.join(name));
+    ssh::check_forward(&real.as_deref().unwrap_or(given).join(ssh::SOCKET))?;
+    let (file, new) = publish(given, &value)?;
+    if !new {
+        let same = matches!((self::file(given), parse(&serde_json::to_vec(&value)?)?), (Ok(File::Joined(old)), File::Joined(new)) if old == new);
+        ensure!(same, "{} exists and says something else: nothing was changed. Correct it by hand, or remove it and run this again", file.display());
+    }
+    Ok((file, new))
+}
+
+/// The one writer of the file. False when there is one: it is never replaced.
+fn publish(given: &Path, value: &Value) -> anyhow::Result<(PathBuf, bool)> {
+    let bytes = serde_json::to_vec_pretty(value)?;
     ensure!(bytes.len() as u64 <= MAX_BYTES, "{FILE} exceeds the limit of {MAX_BYTES} bytes");
     parse(&bytes)?;
     let data = crate::node::checked_data_dir(given, true)?;
@@ -35,13 +60,25 @@ pub fn init(given: &Path, name: &str, page_port: u16) -> anyhow::Result<PathBuf>
     tmp.write_all(&bytes).with_context(|| file.display().to_string())?;
     tmp.as_file().sync_all()?;
     if let Err(e) = tmp.persist_noclobber(&file) {
-        if e.error.kind() == ErrorKind::AlreadyExists {
-            anyhow::bail!("{} exists: start `workriver serve --data DIR`", file.display());
-        }
+        if e.error.kind() == ErrorKind::AlreadyExists { return Ok((file, false)) }
         return Err(e.error).with_context(|| file.display().to_string());
     }
     std::fs::File::open(data.path())?.sync_all()?;
-    Ok(file)
+    Ok((file, true))
+}
+
+pub enum File {
+    Own(Settings),
+    Joined(Joined),
+}
+
+/// A machine that joined: the always-on machine has everything else (machines.md 4).
+#[derive(PartialEq)]
+pub struct Joined {
+    pub machine_id: MachineId,
+    /// On the always-on machine.
+    pub socket: PathBuf,
+    pub ssh: ssh::Name,
 }
 
 pub struct Settings {
@@ -67,12 +104,28 @@ struct Fields {
     mirrors: Option<Value>,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct JoinedFields {
+    machine_id: Value,
+    socket: Value,
+    ssh: Value,
+}
+
+/// The two settings the page gives.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Page {
+    machine_id: Value,
+    socket: Value,
+}
+
 /// A field that may be left out, and is refused as `null`.
 fn given<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
     serde::Deserialize::deserialize(d).map(Some)
 }
 
-pub fn read(data: &Path) -> anyhow::Result<Settings> {
+pub fn file(data: &Path) -> anyhow::Result<File> {
     let file = data.join(FILE);
     let bytes = workriver_sidecar::launch::read_file(&file, MAX_BYTES, true, || Ok(()))
         .map_err(|why| anyhow::anyhow!("{} {why}", file.display()))?
@@ -80,22 +133,41 @@ pub fn read(data: &Path) -> anyhow::Result<Settings> {
     parse(&bytes).with_context(|| file.display().to_string())
 }
 
-fn parse(bytes: &[u8]) -> anyhow::Result<Settings> {
-    // serde also accepts a struct as a positional array.
+pub fn read(data: &Path) -> anyhow::Result<Settings> {
+    match file(data)? {
+        File::Own(settings) => Ok(settings),
+        File::Joined(j) => anyhow::bail!("{}: this machine joined `{}`, and the data service runs there: start with `{}`",
+            data.join(FILE).display(), j.ssh, command("machine", data)),
+    }
+}
+
+/// serde also accepts a struct as a positional array.
+fn object<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> anyhow::Result<T> {
     ensure!(bytes.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{'), "expected a JSON object");
-    let f: Fields = serde_json::from_slice(bytes)?;
-    let machine_id = f.machine_id.as_str().and_then(|s| MachineId::parse(s).ok())
-        .context("machine_id must be a lower-case UUID")?;
+    Ok(serde_json::from_slice(bytes)?)
+}
+
+fn parse(bytes: &[u8]) -> anyhow::Result<File> {
+    let id = |v: Value| v.as_str().and_then(|s| MachineId::parse(s).ok()).context("machine_id must be a lower-case UUID");
+    let socket = |v: Value| v.as_str().map(PathBuf::from).filter(|p| p.is_absolute()).context("socket must be an absolute path");
+    // Its ssh name says which of the two files it is.
+    if object::<serde_json::Map<String, Value>>(bytes)?.contains_key("ssh") {
+        let f: JoinedFields = object(bytes)?;
+        let joined = Joined { machine_id: id(f.machine_id)?, socket: socket(f.socket)?, ssh: ssh::Name::parse(f.ssh.as_str().unwrap_or_default())? };
+        ssh::check_forward(&joined.socket).context("socket")?;
+        return Ok(File::Joined(joined));
+    }
+    let f: Fields = object(bytes)?;
+    let machine_id = id(f.machine_id)?;
     let machine_name = f.machine_name.as_str().filter(|s| !s.trim().is_empty())
         .context("machine_name must be a nonempty string")?.to_owned();
-    let socket = f.socket.as_str().map(PathBuf::from).filter(|p| p.is_absolute())
-        .context("socket must be an absolute path")?;
+    let socket = socket(f.socket)?;
     crate::link::check_path(&socket).context("socket")?;
     let page_port = f.page_port.as_u64().and_then(|n| u16::try_from(n).ok())
         .context("page_port must be an integer from 0 to 65535")?;
     let mirrors = f.mirrors.map(|v| v.as_str().map(PathBuf::from).filter(|p| p.is_absolute())
         .context("mirrors must be an absolute path")).transpose()?;
-    Ok(Settings { machine_id, machine_name, socket, page_port, mirrors })
+    Ok(File::Own(Settings { machine_id, machine_name, socket, page_port, mirrors }))
 }
 
 pub fn for_serve(data: &Path, socket_dir: &Path) -> anyhow::Result<Settings> {
@@ -104,7 +176,7 @@ pub fn for_serve(data: &Path, socket_dir: &Path) -> anyhow::Result<Settings> {
     if settings.socket != socket {
         let dir = settings.socket.parent().context("socket has no parent directory")?;
         anyhow::bail!("{} was written by init for socket {}: start with `{}`",
-            data.join(FILE).display(), settings.socket.display(), serve_command(dir));
+            data.join(FILE).display(), settings.socket.display(), command("serve", dir));
     }
     Ok(settings)
 }
@@ -129,7 +201,7 @@ mod tests {
             assert!(super::parse(wrong.as_bytes()).is_err(), "{wrong}");
         }
         // Not looked for: a disk that is away stops neither service (machines.md 5.8).
-        let mirrors = |line: &str| super::parse(format!("{{{valid}{line}}}").as_bytes()).unwrap().mirrors;
+        let mirrors = |line: &str| match super::parse(format!("{{{valid}{line}}}").as_bytes()) { Ok(super::File::Own(s)) => s.mirrors, _ => panic!("{line}") };
         assert_eq!(mirrors(""), None);
         assert_eq!(mirrors(r#","mirrors":"/Volumes/away/copies""#), Some("/Volumes/away/copies".into()));
     }

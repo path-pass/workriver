@@ -23,10 +23,16 @@ enum Command {
     Init {
         #[arg(long, value_name = "DIR")]
         data: PathBuf,
-        #[arg(long)]
-        name: String,
+        #[arg(long, required_unless_present = "join")]
+        name: Option<String>,
         #[arg(long, default_value_t = settings::PAGE_PORT)]
         page_port: u16,
+        /// To join another machine's workriver: the name you give ssh for that machine.
+        #[arg(long, value_name = "NAME", requires = "join", conflicts_with_all = ["name", "page_port"])]
+        ssh: Option<String>,
+        /// To join: the JSON object that workriver's page gives for this machine.
+        #[arg(long, value_name = "JSON", requires = "ssh")]
+        join: Option<String>,
     },
     /// Run the data and page service.
     Serve {
@@ -61,10 +67,14 @@ fn main() {
 
 fn run(command: Command) -> anyhow::Result<()> {
     match command {
-        Command::Init { data, name, page_port } => {
+        Command::Init { data, name, page_port, ssh, join } => {
             let given = std::path::absolute(data)?;
-            let file = settings::init(&given, &name, page_port)?;
-            println!("{}\nnext: {}", file.display(), settings::serve_command(&given));
+            let (file, new, role) = match (ssh, join) {
+                (Some(ssh), Some(join)) => settings::join(&given, &ssh, &join).map(|(file, new)| (file, new, "machine"))?,
+                _ => (settings::init(&given, &name.unwrap_or_default(), page_port)?, true, "serve"),
+            };
+            let before = if new { "" } else { "already joined: " };
+            println!("{before}{}\nnext: {}", file.display(), settings::command(role, &given));
             Ok(())
         }
         Command::Account(account) => account.run(),

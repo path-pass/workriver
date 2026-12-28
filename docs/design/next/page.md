@@ -1145,9 +1145,13 @@ Reached from "machines" at the bottom of the left column. The whole middle's wid
 
 - **On top**: "+ machine" (W7, name). Before adding, explain the trust in both
   directions. The account running workriver there has access to all the user's
-  workriver data and the service here can run programs there. Show the name,
-  machine id and data service socket path after adding. Copy the last two
-  together as JSON here and from the card menu. The data service makes its own
+  workriver data and the service here can run programs there. Show the name
+  and the command that joins it after adding, and copy the command here and from the
+  card menu ([services.md](services.md) section 10; the user, 2026-12-28: 「可以」). It
+  holds the machine id and the data service's socket path as JSON in single quotes, a
+  quote in it written `\u0027`, and `always-on` where the user puts their own ssh name.
+  This machine's own card copies the two values alone. Removing says that the machine can
+  still sign in over ssh until its key is removed. The data service makes its own
   machine's row at first start.
 - **One card per machine**: name, machine service version when known, and
   connection. Before the first connection show "not connected yet" and when

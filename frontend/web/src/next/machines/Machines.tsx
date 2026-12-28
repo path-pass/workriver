@@ -1,7 +1,7 @@
 // The machines (page.md 6.2), the whole middle's width: "+ machine" on top (W7), then one card per
 // machine (R3), one open, the others folded; the open one is the address's (`/machines/<id>`),
 // this machine's when the address names none. Opening another folds the one open.
-// The user can copy the two settings together on a card or just after registration.
+// The user copies the command that joins a machine on its card or just after registration.
 // The page keeps its cards while it is open (lib/kept.ts), and a card its height whatever is read
 // of its machine: only the user's own act moves what is under it.
 import { hasText } from '@/i18n/next'
@@ -41,7 +41,7 @@ export function Machines({ open }: { open?: string }) {
   const [made, setMade] = useState<{ id: string; name: string } | null>(null)
   if (live.error !== undefined && live.data === undefined) return <FailedRead error={live.error} retry={live.retry} />
   if (live.data === undefined) return <Placeholder />
-  const { this: here, socket } = live.data
+  const { this: here, socket, items } = live.data
   // The address's card is open; with none named, this machine's.
   const picked = open ?? here
   return (
@@ -63,13 +63,13 @@ export function Machines({ open }: { open?: string }) {
             />
           </div>
         </div>
-        {made && (
+        {/* An id that was removed joins no more. */}
+        {made && items.find(m => m.id === made.id)?.state !== 'removed' && (
           <div role="status" className="flex flex-col gap-1 rounded-md border border-line bg-surface p-3 text-sm" data-made={made.id}>
             <p>{t('made', { name: visible(made.name) })}</p>
-            <p className="break-all font-mono text-xs">{made.id}</p>
-            <p className="break-all font-mono text-xs">{visible(socket)}</p>
-            <Join id={made.id} socket={socket} />
             <p className="text-xs text-ink-2">{t('madeHint')}</p>
+            <code className="break-all font-mono text-xs">{visible(joinCommand(made.id, socket))}</code>
+            <Join id={made.id} socket={socket} />
           </div>
         )}
         <ul ref={list} tabIndex={-1} aria-label={t('list')} className="flex flex-col gap-2 outline-none">
@@ -92,9 +92,15 @@ export function Machines({ open }: { open?: string }) {
   )
 }
 
-function Join({ id, socket }: { id: string; socket: string }) {
+const reached = (id: string, socket: string) => JSON.stringify({ machine_id: id, socket })
+
+/** What the user runs on another machine to join it, with their own ssh name in place of `always-on` (machines.md 4). */
+export const joinCommand = (id: string, socket: string) =>
+  `workriver init --data ~/workriver-data --ssh always-on --join '${reached(id, socket).replaceAll("'", '\\u0027')}'`
+
+function Join({ id, socket, here = false }: { id: string; socket: string; here?: boolean }) {
   const { t } = useMachinesText()
-  return <CopyButton className="w-fit max-w-full whitespace-normal" text={JSON.stringify({ machine_id: id, socket })} label={t('copyId')} />
+  return <CopyButton className="w-fit max-w-full whitespace-normal" text={here ? reached(id, socket) : joinCommand(id, socket)} label={t(here ? 'copyId' : 'copyJoin')} />
 }
 
 /** What a machine's card says of its connection, whole, in the order read: its refusals, the newest first, then the connection. */
@@ -154,21 +160,26 @@ function MachineCard({ machine: m, here, open, socket }: { socket: string; machi
               {m.state === 'removed' && <span className="flex-none text-xs text-ink-2">{t('removed')}</span>}
             </button>
           </Tip>
-          <ActionMenu
-            align="end"
-            className="w-64"
-            trigger={
-              <button type="button" aria-label={t('menu', { name: visible(m.name) })} className="flex h-6 w-6 flex-none items-center justify-center rounded-[5px] text-ink-2 hover:bg-sunken hover:text-ink">
-                <Ellipsis aria-hidden size={14} />
-              </button>
-            }
-            items={
-              <>
-                <Join id={m.id} socket={socket} />
-                {!here && m.state === 'active' && <ActionItem onAct={() => setRemoving(true)}>{t('remove')}</ActionItem>}
-              </>
-            }
-          />
+          {/* Its place stays when the machine is removed, and its menu too while it is open. */}
+          <div className="w-6 flex-none">
+            <ActionMenu
+              align="end"
+              className="w-64"
+              trigger={
+                <button type="button" aria-label={t('menu', { name: visible(m.name) })} className="flex h-6 w-6 items-center justify-center rounded-[5px] text-ink-2 hover:bg-sunken hover:text-ink">
+                  <Ellipsis aria-hidden size={14} />
+                </button>
+              }
+              items={
+                m.state === 'removed' ? null : (
+                  <>
+                    <Join id={m.id} socket={socket} here={here} />
+                    {!here && <ActionItem onAct={() => setRemoving(true)}>{t('remove')}</ActionItem>}
+                  </>
+                )
+              }
+            />
+          </div>
         </div>
         <div className="mt-0.5 flex h-4 items-baseline gap-2 text-xs">
           <p className={cn('min-w-0 flex-1 truncate', first!.tone)}>{first!.text}</p>
@@ -184,7 +195,7 @@ function MachineCard({ machine: m, here, open, socket }: { socket: string; machi
   )
 }
 
-/** W7: a machine registered under its name; the page makes its id and shows it, to be written into that machine's configuration. */
+/** W7: a machine registered under its name; the page makes its id and shows the command that joins it. */
 function AddMachine({ onClose, onMade }: { onClose: () => void; onMade: (m: { id: string; name: string }) => void }) {
   const { t } = useMachinesText()
   const [name, setName] = useState('')

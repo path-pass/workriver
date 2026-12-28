@@ -214,7 +214,11 @@ impl Code {
     /// A link opened. Nothing is looked at before its list. **The settings are read again**: the
     /// data service of the link has read them at its start.
     pub fn linked(&self, up: mpsc::WeakSender<Up>) {
-        let set = crate::settings::read(&self.data).map(|s| s.mirrors.unwrap_or_else(|| self.data.join("mirror")));
+        // A machine that joined over ssh has no copy on its own disk.
+        let set = crate::settings::file(&self.data).map(|file| match file {
+            crate::settings::File::Own(s) => s.mirrors,
+            crate::settings::File::Joined(_) => None,
+        }.unwrap_or_else(|| self.data.join("mirror")));
         if let Err(why) = &set { tracing::error!(%why, "this machine's settings cannot be read: no code is copied before the next link") }
         let mut state = self.state.lock().unwrap();
         (state.up, state.list) = (Some(up), 0);
