@@ -1199,9 +1199,30 @@ fn a_machine_without_git_says_so() {
         assert_eq!(pair(&mirror, L1), Err(Reason::NoGit));
         assert_eq!(make(&dir, "other", Format::Sha1), Err(Reason::NoGit));
         assert_eq!(push(&dir.join("own"), &place, &mirror, L1, &Pair { head: id, base: None, of: def("main", "main") }, None), Pushed::Failed(Reason::NoGit));
+        assert_eq!(crate::git_version(Duration::from_secs(20)).unwrap(), None);
         return;
     }
     alone(NAME, &[], setup, |_| unreachable!());
+}
+
+/// Apple's `git` without its developer tools is there, and only fails.
+#[test]
+fn which_git_there_is_is_asked_of_it_and_a_name_alone_is_none() {
+    const NAME: &str = "which_git_there_is_is_asked_of_it_and_a_name_alone_is_none";
+    alone(NAME, &[], |_| (), |dir| {
+        let long = Duration::from_secs(20);
+        let is = |says: &str| script(&dir.join("bin/git"), &format!("#!/bin/sh\n{says}\n"));
+        is("[ \"$*\" = --version ] && echo 'git version 2.54.0 (Apple Git-157)'");
+        assert_eq!(crate::git_version(long).unwrap().as_deref(), Some("2.54.0"));
+        is("echo 'xcrun: error: invalid active developer path' >&2; exit 1");
+        assert_eq!(crate::git_version(long).unwrap(), None);
+        is("echo 'something else'");
+        assert!(crate::git_version(long).is_err());
+        is("sleep 600");
+        let started = Instant::now();
+        assert_eq!(crate::git_version(Duration::from_millis(300)).unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(20));
+    });
 }
 
 #[test]

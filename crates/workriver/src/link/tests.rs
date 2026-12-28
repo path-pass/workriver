@@ -1143,7 +1143,7 @@ fn read_the_right_machine_limits_the_encoded_snapshot_even_with_escaping() {
     let mut snapshot = wire::Processes {
         request: new_id(),
         result: Ok(Answer::Processes(Seen { boot: "boot".into(), procs: vec![], dirs: vec![],
-            incomplete: vec!["字\n".into()], owners: vec![None] })),
+            incomplete: vec!["字\n".into()], owners: vec![None], git: None })),
     };
     let fill = FRAME - serde_json::to_vec(&snapshot).unwrap().len();
     let Ok(Answer::Processes(seen)) = &mut snapshot.result else { unreachable!() };

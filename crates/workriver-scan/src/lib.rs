@@ -6,6 +6,7 @@ pub mod mirror;
 mod runner;
 
 pub use history::*;
+pub use runner::git_version;
 use runner::*;
 
 #[derive(Debug, thiserror::Error)]

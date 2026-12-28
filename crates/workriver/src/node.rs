@@ -394,6 +394,7 @@ impl Opened {
             #[cfg(feature = "stand-in")]
             Service::Local(rt) => { server.spawn(crate::http::serve(listener, entry, rt, rx)); }
             Service::Data(link) => {
+                server.spawn_blocking(|| crate::code::Git::say_if_missing("the code of the lines is not copied here and not shown"));
                 server.spawn(link.clone().keep_lists(mirrors));
                 link.commands.set(crate::http::commands(entry.clone())).unwrap();
                 link.reads.set(crate::http::agent_reads(entry.clone())).unwrap();

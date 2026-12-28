@@ -142,6 +142,60 @@ fn a_line_is_read_from_its_copy_whatever_machine_it_is_on() {
     assert_eq!(read(&s, &user, &there, "diff").status, 200, "what was copied stays");
 }
 
+fn card(s: &Serve, token: &str) -> Value {
+    let a = get(s.port, &format!("/api/machines/{}/processes", node::A), token);
+    let log = s.log();
+    let why: Vec<&str> = log.lines().filter(|line| line.contains("WARN")).collect();
+    assert_eq!(a.status, 200, "{}\n{why:#?}", a.body);
+    a.json()
+}
+
+#[test]
+fn the_users_card_says_which_git_there_is_and_what_the_copies_take() {
+    let (fx, s, user) = served();
+    copied(&fx, &repo(&fx).dir);
+    let c = card(&s, &user);
+    let version = String::from_utf8(Command::new("git").arg("--version").output().unwrap().stdout).unwrap();
+    assert_eq!(c["git"], json!({"state": "found", "version": version.split_whitespace().nth(2).unwrap()}));
+    assert_eq!(c["copies"]["state"], "measured", "{c}");
+    assert!(c["copies"]["bytes"].as_u64().unwrap() > 0, "{c}");
+    let theirs = card(&s, &fx.teamlead);
+    assert!(theirs.get("git").is_none() && theirs.get("copies").is_none(), "{theirs}");
+}
+
+/// Each service says it once, as it starts. A git that does not answer costs the card nothing
+/// but its version.
+#[test]
+fn a_missing_git_is_said_at_the_start_and_a_silent_one_leaves_the_card_whole() {
+    let fx = Fx::new();
+    let bin = TempDir::new().unwrap();
+    let is = |says: &str| {
+        let new = bin.path().join("new");
+        std::fs::write(&new, format!("#!/bin/sh\n{says}\n")).unwrap();
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::rename(new, bin.path().join("git")).unwrap();
+    };
+    is("exit 1");
+    let path = format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap());
+    let s = Serve::with(&fx.data, &[("PATH", &path)]).unwrap();
+    // A card read while agents start may be told to try again.
+    let (_fx, s, user) = settled_fx(fx, s);
+    let said = || s.log().lines().filter(|line| line.contains("git was not found")).count();
+    let until = Instant::now() + Duration::from_secs(60);
+    while said() < 2 {
+        assert!(Instant::now() < until, "{}", s.log());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(card(&s, &user)["git"], json!({"state": "missing"}));
+    is("exec sleep 40");
+    for _ in 0..2 {
+        let c = card(&s, &user);
+        assert!(c.get("git").is_none() && c["items"].is_array() && c["files"].is_array(), "{c}");
+        assert_eq!(c["copies"]["state"], "measured", "{c}");
+    }
+    assert_eq!(said(), 2, "{}", s.log());
+}
+
 /// Before anything arrived, with no copy of the repository and with one that has nothing of
 /// the line.
 #[test]

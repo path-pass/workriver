@@ -226,6 +226,11 @@ alive: Array<Process>,
 unverifiable: Array<Process>, incomplete: Array<string>, };
 
 /**
+ * What the copies take on their disk.
+ */
+export type CodeCopies = { "state": "measured", bytes: number, } | { "state": "unfinished" } | { "state": "unreadable" };
+
+/**
  * What the data service's copy has of a line.
  */
 export type CodeCopy = { "state": "none" } | { "state": "held", pair: string, current: boolean, } | { "state": "unreadable", reason?: CodeReason, };
@@ -526,6 +531,11 @@ export type GateProgress = "confirmed" | "not_accepted";
 export type GateResult = "done" | "problem" | "answered";
 
 /**
+ * The git on the `PATH` of a machine's service.
+ */
+export type Git = { "state": "found", version: string, } | { "state": "missing" };
+
+/**
  * A version the teamlead gave a task: what for, which it is, and the newest version of its
  * document when that is another. A blind worker is given the id and what for alone.
  */
@@ -744,7 +754,15 @@ export type MachineNow = { machine: Machine, };
  * A machine's processes, its agents' output files and their total, the names of the agents
  * they are of, and (the user's) its sweeps.
  */
-export type MachineProcesses = { incomplete_by_agent?: { [key in string]: Array<string> }, files: Array<OutputFile>, total: number, names: { [key in string]: string }, sweeps?: Array<Sweep>, items: Array<Listed>, complete: boolean, incomplete?: Array<string>, };
+export type MachineProcesses = { incomplete_by_agent?: { [key in string]: Array<string> }, files: Array<OutputFile>, total: number, names: { [key in string]: string }, sweeps?: Array<Sweep>, 
+/**
+ * Absent when it is not known: an older machine, or a git that did not answer.
+ */
+git?: Git, 
+/**
+ * Of the always-on machine alone, where the copies of the code are.
+ */
+copies?: CodeCopies, items: Array<Listed>, complete: boolean, incomplete?: Array<string>, };
 
 export type MachineRefusal = { at_ms: number, reason: Refused, };
 

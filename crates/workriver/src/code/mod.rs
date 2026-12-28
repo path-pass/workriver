@@ -15,6 +15,9 @@ use crate::ids::{LineId, MachineId, ProjectId, RepositoryId};
 use crate::projects::{self, ProjectsStore, RepositoryState, Source};
 use crate::work::{self, LineState, WorkStore};
 
+mod card;
+pub use card::{CARD_WITHIN, Git, Taken};
+
 /// How long a line that ended is still listed when no look has succeeded since: its last
 /// commits can be on a machine that was away (machines.md 5.2).
 pub const KEPT_FOR: Duration = Duration::from_secs(24 * 60 * 60);
@@ -95,15 +98,16 @@ pub trait Mirrors: Send + Sync {
 pub struct Disk {
     root: PathBuf,
     own: bool,
+    card: card::Asked<Taken>,
 }
 
 impl Disk {
     /// The service's own place, in its data directory. It is made when it is first used, and used
     /// only while it is a directory of this account that only it may enter, and no link.
-    pub fn own(root: PathBuf) -> Self { Self { root, own: true } }
+    pub fn own(root: PathBuf) -> Self { Self { root, own: true, card: card::Asked::new() } }
 
     /// One the user named: used as it is, also through a link, and never made.
-    pub fn named(root: PathBuf) -> Self { Self { root, own: false } }
+    pub fn named(root: PathBuf) -> Self { Self { root, own: false, card: card::Asked::new() } }
 
     /// Where the copy of `repository` is, for one read of it.
     pub fn copy(&self, repository: &RepositoryId) -> Result<PathBuf, Reason> {
@@ -221,3 +225,6 @@ impl Rows {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

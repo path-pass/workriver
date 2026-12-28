@@ -850,6 +850,18 @@ and every rewritten commit. A push has no bound on its size, and the mirrors sha
 disk with the database unless the line of 5.8 names another place (section 8, a full disk). The machine's card shows the mirrors'
 size beside the output files' (page.md 6.2) **(decided 2026-12-12, Q6)**.
 
+**The size is measured when the user's card of the always-on machine is read, and by nothing
+else**: when it opens, when its connection comes or goes, and by "read again". No timer, no
+push and no list of the machines measures it, and it is not kept. The data service walks the
+mirrors' directory, the one 5.8 names when there is one, on a thread of its own, one walk at a
+time, and follows no link in it. What it says is what the files take on the disk, as `du`
+counts it, with the mirrors of repositories that were removed. The card waits 2 s
+for it **[two-way]**: past that it says "not measured in time", never 0, and the walk goes on
+for up to 30 s, so that reading again finds the disk's directory in memory. Measured on an Apple
+laptop with a year of made-up data (12 mirrors of 6,700 loose objects, the most git leaves
+before it packs them, and 3,500 lines: 91,000 files, 359 MB): 0.19 s on its own disk, 0.6 s on
+a disk image, and 1.7 to 2.0 s for the first walk after that image was attached.
+
 ### 5.8 The place of the copies **(decided 2026-12-12; the form is proposed)**
 
 The user keeps the copies of the code on another disk than the database's, an external
@@ -1124,7 +1136,7 @@ Each line is what the rules give. "No change" means the file named settles it.
 | **Two data services, two databases** | A machine reaches the one its configuration names. At the other its id is unknown and it is refused, "not a machine here". The always-on machine's own id is the one id both can hold (services.md section 10): its machine service then meets a table that is not its own and is refused by 3.3 | permissions.md M1; 3.3 |
 | A machine and the data service of different versions | They work together through the API (U13). A sidecar's frame of another protocol number is refused at `hello` | services.md 4.1; sidecar.md 3.2 |
 | A machine is removed while cut off | Nothing is given to it when it is back: its opening is answered 410 and it stops trying; its kept rows stay as they are | services.md 6.5, 7 |
-| git is missing on the always-on machine (not on the data service's `PATH`) | Everything but the code view goes on. The data service says so at its start (its log) and on the always-on machine's card; a read of the code fails with that reason | Section 4 |
+| git is missing on the always-on machine (not on the data service's `PATH`) | Everything but the code view goes on. The data service says so at its start (its log) and on the always-on machine's card; a read of the code fails with that reason. Every machine's service does the same for its own git: once in its log as it starts, and on its card, which asks git each time it is read. A `git` that only fails, as Apple's does without its developer tools, is missing too | Section 4 |
 | git is there, and `git-receive-pack` is not on the `PATH` of the always-on machine's ssh login | **Only pushes from other machines fail**, each with ssh's or git's own reason (`why`): "newer code has not arrived: " and it. The data service cannot see that `PATH` and reports nothing of its own; the mirrors that are there are read as before, and a push by path on the always-on machine itself is not touched. The probe's line 2 finds it beforehand | Section 4; section 11 item 1 |
 | A machine cut off after delegation, before the team starts | Under "needs you" after 2 minutes | 7.1 |
 | An agent's file went back in time | Its binding is refused at `hello`, with the reason beside the agent | 7.3 |

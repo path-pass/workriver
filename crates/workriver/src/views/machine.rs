@@ -36,7 +36,7 @@ pub fn of_agent(ag: &Agents<'_, Sqlite>, c: &Caller<'_, Sqlite>, id: &AgentId) -
     let Some(machine) = a.machine.as_ref() else {
         return Ok(Shown { entries: vec![], complete: true, incomplete: (who == Who::User).then(Vec::new) })
     };
-    let (mut all, _) = ag.on_machine(machine, false)?;
+    let (mut all, ..) = ag.on_machine(machine, false)?;
     let entries = all.entries.into_iter().filter(|l| &l.entry.agent == id).collect();
     let mut incomplete = all.incomplete_by_agent.remove(id).unwrap_or_default();
     incomplete.extend(all.incomplete.iter().filter(|(owner, _)| owner.as_ref() == Some(id)).map(|(_, why)| why.clone()));
@@ -56,6 +56,11 @@ pub struct MachineProcesses {
     /// The name of each agent the listing and the files show, from the rows this read reads
     /// (page.md 6.2: whose processes are picked).
     pub names: Vec<(AgentId, String)>,
+    /// The user's alone, as what the copies take is: of the machine, not of an agent.
+    pub git: Option<crate::code::Git>,
+    /// The machine is the one the data service is on, where the copies of the code are, and the
+    /// reader is the user.
+    pub shows_copies: bool,
 }
 
 pub fn of_machine(ag: &Agents<'_, Sqlite>, c: &Caller<'_, Sqlite>, machine: &MachineId) -> Result<MachineProcesses, Error> {
@@ -67,7 +72,7 @@ pub fn of_machine(ag: &Agents<'_, Sqlite>, c: &Caller<'_, Sqlite>, machine: &Mac
         authorize(&p, Action::ReadLeftovers, &p.agent().cloned().map_or_else(Target::none, Target::agent))?;
         Ok::<_, Error>(())
     })?;
-    let (all, files) = ag.on_machine(machine, true)?;
+    let (all, files, git) = ag.on_machine(machine, true)?;
     b.read(|v| {
         let p = c.principal(v)?;
         let user = p.who() == Who::User;
@@ -106,7 +111,7 @@ pub fn of_machine(ag: &Agents<'_, Sqlite>, c: &Caller<'_, Sqlite>, machine: &Mac
         listed.dedup();
         let names = listed.into_iter().filter_map(|a| rows.get(a).map(|r| (a.clone(), r.name.clone()))).collect();
         let listing = Shown { entries, complete, incomplete: user.then(|| all.incomplete.iter().map(|(_, why)| why.clone()).collect()) };
-        Ok(MachineProcesses { listing, incomplete_by_agent, files: shown, total, sweeps, names })
+        Ok(MachineProcesses { listing, incomplete_by_agent, files: shown, total, sweeps, names, git: git.clone().filter(|_| user), shows_copies: user && machine == ag.me() })
     })
 }
 

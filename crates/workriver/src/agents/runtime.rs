@@ -325,6 +325,10 @@ pub struct Seen {
     /// One owner per line of `incomplete`, unknown for all if the lengths differ.
     #[serde(default)]
     pub owners: Vec<Option<AgentId>>,
+    /// The machine's git, for its card alone ([`super::reads::Ask::Card`]). None: not asked, not
+    /// known, or an older machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git: Option<crate::code::Git>,
 }
 
 /// What a sweep did to one process (inputs.md 1.2).

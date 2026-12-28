@@ -47,12 +47,26 @@ pub(crate) fn too_old(err: &str) -> Option<String> {
     if !err.lines().next().is_some_and(|line| line.eq_ignore_ascii_case("unknown option: --no-lazy-fetch")) {
         return None;
     }
+    git_version(Duration::from_secs(5)).ok()?
+}
+
+/// The version of the git that every read and push of this process runs, asked of it now. None:
+/// there is none. A program of that name that only fails is none either: Apple's is there without
+/// its developer tools. An error: it is not known, for one after `limit`.
+pub fn git_version(limit: Duration) -> std::io::Result<Option<String>> {
+    use std::io::{Error, ErrorKind};
     let mut version = Command::new("git");
     version.arg("--version");
     isolate(&mut version);
-    let out = run_within(version, b"", Duration::from_secs(5)).ok()??;
-    let version = std::str::from_utf8(&out.stdout).ok().filter(|_| out.status.success())?;
-    Some(version.strip_prefix("git version ")?.split_whitespace().next()?.into())
+    let out = match run_within(version, b"", limit) {
+        Ok(out) => out.ok_or(ErrorKind::TimedOut)?,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if out.status.code().is_some_and(|code| code != 0) { return Ok(None) }
+    let said = String::from_utf8_lossy(&out.stdout);
+    let found = said.strip_prefix("git version ").and_then(|v| v.split_whitespace().next());
+    found.map(|v| Some(v.into())).ok_or_else(|| Error::other("git did not say its version"))
 }
 
 /// Keeps `cmd`, a git, from every setting but its repository's own: the account's and the

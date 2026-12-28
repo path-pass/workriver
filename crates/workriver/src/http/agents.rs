@@ -200,12 +200,14 @@ async fn processes(State(e): State<Arc<Entry>>, called: Called, Path(agent): Pat
 
 /// `GET /api/machines/{id}/processes` (R19): its agents' processes and leftovers, its output
 /// files' sizes and their total (R13, per agent), its sweeps not final (R24), and the name of
-/// each agent it lists.
+/// each agent it lists; for the user, its git and, of the always-on machine, what the copies of
+/// the code take, measured by this read and by nothing else.
 async fn machine_processes(State(e): State<Arc<Entry>>, called: Called, Path(machine): Path<String>) -> Answer<MachineProcesses> {
     let machine = id(&machine, MachineId::parse, "machine id")?;
     blocking(move || {
         let m = views::machine::of_machine(&e.parts.agents, &called.caller, &machine)?;
-        Ok(axum::Json(MachineProcesses::from(&m)))
+        let copies = m.shows_copies.then(|| e.mirrors.taken());
+        Ok(axum::Json(MachineProcesses { copies, ..MachineProcesses::from(&m) }))
     })
     .await
 }
