@@ -438,7 +438,8 @@ impl Drop for Link {
 }
 
 pub(super) fn until(what:&str,mut fact:impl FnMut()->bool) {
-    let by = Instant::now()+workriver::link::SILENCE;
+    // SILENCE is also the longest wait between two tries of the link.
+    let by = Instant::now()+workriver::link::SILENCE+Duration::from_secs(15);
     while !fact() {
         assert!(Instant::now()<by,"{what}");
         std::thread::sleep(Duration::from_millis(50));
