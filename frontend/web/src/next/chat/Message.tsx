@@ -21,7 +21,7 @@ import { useMinute } from '../lib/clock'
 import { pendingId, type Outbox, type Pending } from './outbox'
 import type { Seen } from './seen'
 import { Card, type Carded } from './cards/Card'
-import { CHAT_MARKDOWN, NotHere, RefsContext, type Lookup } from './refs'
+import { CHAT_MARKDOWN, RefsContext, Unnamed, type Lookup } from './refs'
 import { useOpened } from './opened'
 import { StateLine } from './StateLine'
 import { useChatText } from './text'
@@ -136,10 +136,10 @@ function Head({ m }: { m: Message }) {
   )
 }
 
-/** An agent as the author: its mark, its name and its role; an agent the reader cannot see named, "not here". */
+/** An agent as the author: its mark, its name and its role; an agent the reader cannot see named, `Unnamed`. */
 function AgentName({ id, agent }: { id: string; agent: Agent | undefined }) {
   const { t } = useChatText()
-  if (agent === undefined) return <NotHere id={id} />
+  if (agent === undefined) return <Unnamed id={id} />
   return (
     <span className="inline-flex items-baseline gap-1">
       <Who name={agent.name} />

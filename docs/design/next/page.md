@@ -1326,8 +1326,10 @@ conversation stays the one that was open.
   `ui/primitives/message-scroller.tsx`; the user's decision of 2026-12-13): it opens at the
   bottom, follows new messages while the reader is at the bottom, keeps the reader's row
   when a page comes above, and puts a message jumped to at the view's middle. Rows dropped
-  above are kept in place by the browser's own scroll anchoring. Nothing of the page's
-  writes the scroller's place or corrects it. **The bar is an ordinary product's** (the
+  above are kept in place by the browser's own scroll anchoring. The page writes the
+  scroller's place in one case only (the user's decision of 2026-12-28): right after it
+  dropped a page above, before the paint, where the row at the view's top is over 1 px off. WebKit moves the view where the list
+  below it is shorter than what went, and now and then keeps no row at all. **The bar is an ordinary product's** (the
   user's): on opening the newest is in view; when a page comes above, the row read stays in
   view (a small shift or flicker is accepted); a jump ends with its message in view; a place
   that is off and cured by scrolling by hand is not a defect.
@@ -1335,6 +1337,13 @@ conversation stays the one that was open.
   (chat.md section 1). The page reads an intent's list once the intent read says it has a
   machine, with the list's placeholder (section 11) until that read answers; a draft's
   conversation says it starts once delegated, and reads nothing.
+- **The list is drawn with its names**: the agents' read goes out with the list's own, and the
+  list's placeholder stays until both have answered, or two seconds: a name that came later would
+  change a row's height under a reader at the newest. A conversation opened again has them and
+  waits for nothing. The title is not waited for: its line has its height from the start, with the
+  project's title once the page has read it anywhere. A refused read is an answer: the list is
+  drawn under "could not read" and "try again". Until the agents are read an agent is its id's
+  first eight characters; "not here" is said only of one the read did not hold.
 - **A message**: the author's mark and name (an agent: name and role; the user: "you"; the
   system: no mark, a quieter line), its time, its recipient as a chip ("→ teamlead", "→
   you"), its text as Markdown with its references drawn as chips (a task: `i14#5` and its

@@ -118,6 +118,11 @@ export function NotHere({ id }: { id: string }) {
   )
 }
 
+/** An agent the page has no name for: "not here" once the agents are read, its id alone before. */
+export function Unnamed({ id }: { id: string }) {
+  return useLookup().agents === undefined ? <span className="font-mono" data-chip="not_read">{id.slice(0, 8)}</span> : <NotHere id={id} />
+}
+
 /** An id as its chip. */
 export function Chip({ id, n }: { id: string; n: Name }) {
   const { t } = useChatText()

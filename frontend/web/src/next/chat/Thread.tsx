@@ -29,6 +29,8 @@ export interface Talk {
   outboxes: Outboxes
   /** False for an ended intent's channel: it is read only. */
   open: boolean
+  /** Whether the names it draws are read, or waited for no longer: the list is drawn from then on. */
+  named: boolean
 }
 
 /** A conversation's list and, when it takes messages, its input box under it. */
@@ -40,7 +42,7 @@ export function Conversation({ of, at, head, talk, intentNo, task }: { of: Chann
   const opened = useMemo(() => new Opened(), [of.project, of.intent, of.root])
   return (
     <CardPlace.Provider value={{ intentNo }}>
-      <Channel key={`${of.root ?? ''}/${at ?? ''}`} of={of} at={at} head={head} agents={talk.agents} outbox={outbox} opened={opened} />
+      <Channel key={`${of.root ?? ''}/${at ?? ''}`} of={of} at={at} head={head} agents={talk.agents} named={talk.named} outbox={outbox} opened={opened} />
       {talk.open && <Composer key={of.root ?? ''} place={{ ...of, intentNo, task }} agents={talk.agents} outbox={outbox} />}
     </CardPlace.Provider>
   )

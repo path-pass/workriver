@@ -9,13 +9,11 @@
 // outside the zone and is not that page, where nothing reads it again; whatever the size of a
 // page, from one message that came to fifty read back.
 //
-// Why the page below the zone: a page dropped above moves the rows up, and WebKit, where that
-// shortens the scroll range below the view, clamps the view to its end instead of keeping its
-// rows in place; with a page held below the zone the range stays long enough for the browser to
-// keep them (the manager's decision, a page over the bound while the reader goes down). And a list
-// at the newest does not drop its newest page as soon as it leaves the zone, to read it again.
-// The early read is only asked for: nothing waits for it, and a page above may be dropped
-// before it has come.
+// Why the page below the zone: a list at the newest does not drop its newest page as soon as it
+// leaves the zone, to read it again, and the reader going down meets the next page already drawn
+// (the manager's decision, a page over the bound meanwhile). The early read is only asked for:
+// nothing waits for it, and a page above may be dropped before it has come. The reader's row is
+// kept where a page above is dropped by the list (Channel.tsx).
 
 /** The rows that meet the zone; -1 and the number of rows where it reaches past the list's ends. */
 export interface Zone {

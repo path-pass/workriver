@@ -10,6 +10,7 @@
 // `chat:bottom` when it is first put at the bottom, `chat:at` when the message jumped to is
 // drawn, `chat:older` when an older page is drawn above.
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import * as calls from '../api/calls'
 import type { Reader } from '../api/live'
 import { useLive, useLiveContext } from '../api/useLive'
@@ -47,9 +48,9 @@ export interface ChannelOf {
 /**
  * The list of `of`, opened around `at` when the address names a message; a thread's `head` above
  * it. What the user sent from here and the list does not show written yet (`outbox`) is drawn
- * at its bottom once the list reaches the newest.
+ * at its bottom once the list reaches the newest. Read at once, drawn once `named` (Talk).
  */
-export function Channel({ of, at, head, agents, outbox, opened }: { of: ChannelOf; at?: string; head?: ReactNode; agents: Agents; outbox: Outbox; opened: Opened }) {
+export function Channel({ of, at, head, agents, named, outbox, opened }: { of: ChannelOf; at?: string; head?: ReactNode; agents: Agents; named: boolean; outbox: Outbox; opened: Opened }) {
   const live = useLiveContext()
   const [shown, setShown] = useState<{ held?: Held; error?: unknown; made?: number; heard?: boolean }>({})
   const reads = useRef<Reads | null>(null)
@@ -125,8 +126,8 @@ export function Channel({ of, at, head, agents, outbox, opened }: { of: ChannelO
   }, [read, pending, all, unfolded, at, of.root, headed])
   const byDraft = useMemo(() => ({ outbox, get: (draft: string) => pending.find(p => p.draft === draft) }), [outbox, pending])
   const lookup = useMemo<Lookup>(() => ({ project: of.project, names: read?.names, agents: agents.byId }), [of.project, read?.names, agents.byId])
-  if (read === undefined || drawn === undefined) {
-    if (error === undefined) return <Placeholder />
+  if (read === undefined || drawn === undefined || !named) {
+    if (error === undefined || read !== undefined) return <Placeholder />
     return isNotHere(error) ? <NotHere /> : <FailedRead error={error} retry={() => reader.current?.poke()} />
   }
   // A list read anew (from the newest, after a position was refused) is drawn anew.
@@ -260,7 +261,8 @@ function Rows({ held, rows: items, sizes, at, reads, heard, toNewest, unfold }: 
     // The pages of the zone's rows are kept, the others dropped, and a page is read at an end the
     // zone reaches past (window.ts). The ends of a selection keep their pages too, and those
     // between them and the zone, until it is collapsed; the reads go on.
-    const w = windowOf(sizes, rowsOf(box.current!).length, m.zone, held.end)
+    const drawn = rowsOf(box.current!)
+    const w = windowOf(sizes, drawn.length, m.zone, held.end)
     const kept = [w.from, w.to, ...guarded(box.current!).map(page)]
     const from = Math.min(...kept)
     const to = Math.max(...kept)
@@ -268,7 +270,14 @@ function Rows({ held, rows: items, sizes, at, reads, heard, toNewest, unfold }: 
     // asked only: what is kept changes now, whether or not they have come.
     if (w.older) void r.older(held)
     if (w.onward && !held.end) void r.onward(held)
-    r.keep(held, from, to)
+    const top = drawn[m.first]
+    if (from === 0 || !top) return r.keep(held, from, to)
+    // A page goes above. WebKit does not always keep the rows in place then, so the row at the
+    // view's top is put back where it was; in one step, so that no scrolling comes between.
+    const y = top.getBoundingClientRect().top
+    flushSync(() => r.keep(held, from, to))
+    const off = top.getBoundingClientRect().top - y
+    if (top.isConnected && Math.abs(off) > 1) scroller.current!.scrollTop += off
   }
   const look = useCallback(() => {
     if (scroller.current && box.current) ask.current(meetsOf(scroller.current, box.current))
@@ -295,10 +304,18 @@ function Rows({ held, rows: items, sizes, at, reads, heard, toNewest, unfold }: 
     queueMicrotask(look)
   }, [held, items, look])
   useLayoutEffect(() => {
-    const sized = new ResizeObserver(look)
+    // In the next frame: a page dropped in the observer's own call would change the size it tells of.
+    let next = 0
+    const sized = new ResizeObserver(() => {
+      cancelAnimationFrame(next)
+      next = requestAnimationFrame(look)
+    })
     sized.observe(scroller.current!)
     sized.observe(box.current!)
-    return () => sized.disconnect()
+    return () => {
+      sized.disconnect()
+      cancelAnimationFrame(next)
+    }
   }, [look])
   useLayoutEffect(() => {
     const was = given.current

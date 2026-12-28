@@ -209,7 +209,9 @@ fn password_requires_a_tty() {
     for exe in BUILDS {
         let mut pipe = command(exe, &s.data, "case").stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
-        pipe.stdin.take().unwrap().write_all(line.repeat(2).as_bytes()).unwrap();
+        // The command can refuse and end before it is written to.
+        let sent = pipe.stdin.take().unwrap().write_all(line.repeat(2).as_bytes());
+        assert!(sent.as_ref().err().is_none_or(|e| e.kind() == std::io::ErrorKind::BrokenPipe), "{sent:?}");
         let out = pipe.wait_with_output().unwrap();
         assert_private(&out);
         assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("terminal"));
