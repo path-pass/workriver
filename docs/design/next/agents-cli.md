@@ -126,10 +126,11 @@ and delegated intents. This R4 read gives no counts from the user's sidebar.
 | `line add INTENT --title T [--repository R --branch B --base BASE] [--worktree W]`, `line edit LINE [--title T] [--branch B] [--base BASE] [--worktree W]` | `POST /api/intents/{id}/lines`, `/api/lines/{id}/edit` | T2 |
 | `line close LINE TEXT` (the handoff), `line drop LINE` | `POST /api/lines/{id}/close`, `/drop` | T3 |
 | `line reopen LINE` | `POST /api/lines/{id}/reopen` | T4 |
-| `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide] --title T TEXT [--line L] [--after TASK]… [--reviews TASK\|OUTPUT] [--input OUTPUT]… [--revises OUTPUT]… [--blind] [--cause FINDING]… [--option ID=LABEL]… [--require-note ID]…` (options: a decide gate's, task-panel.md 2.5), `task edit TASK [--title T] [TEXT] [--input OUTPUT … \| --no-input] [--revises OUTPUT … \| --no-revises] [--option … \| --no-options]` (while it is todo; after that, task note) | `POST /api/intents/{id}/tasks`, `/api/tasks/{id}/edit` | T5 |
+| `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide] --title T TEXT [--line L] [--after TASK]… [--reviews TASK\|OUTPUT] [--input OUTPUT]… [--revises OUTPUT]… [--blind] [--cause FINDING]… [--option ID=LABEL]… [--require-note ID]… [--blocks TASK]` (options: a decide gate's, task-panel.md 2.5; blocks: the task a gate is put before, 2.15, with none of the options from line to require-note) | `POST /api/intents/{id}/tasks` | T5, T5a |
+| `task edit TASK [--title T] [TEXT] [--input OUTPUT … \| --no-input] [--revises OUTPUT … \| --no-revises] [--option … \| --no-options]` (while it is todo; after that, task note) | `POST /api/tasks/{id}/edit` | T5 |
 | `task assign TASK AGENT` | `POST /api/tasks/{id}/assign` | T6 |
 | `task assign TASK --new NAME --harness H [--model M] [--dir D]` | `POST /api/tasks/{id}/assign-new` | T6a |
-| `task drop TASK --reason WHY`, or TEXT for it (without why, refused) | `POST /api/tasks/{id}/drop` | T7 |
+| `task drop TASK --reason WHY`, or TEXT for it (without why, refused) | `POST /api/tasks/{id}/drop` | T7, T7a |
 | `finding decide FINDING accept\|reject\|defer\|revise TEXT` (the reason), once, while the intent's findings are the teamlead's | `POST /api/findings/{id}/decide` | T11 |
 | `merge request LINE --branch B --sha S` | `POST /api/lines/{id}/merge-requests` | T12 |
 | `merge withdraw REQUEST` | `POST /api/merge-requests/{id}/withdraw` | T13 |
@@ -200,7 +201,8 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
    others: what else was handed in is under the last line's command, `output list`. Of a gate they are what it asks
    the user about. A task that is `doing` says how it is delivered. A blind worker is given each as `Input: output ID`, and no list.
    The gate result is `answered done`
-   or `answered problem`, without the user's receipt.
+   or `answered problem`, without the user's receipt. Of a gate put before a task `Put before task ID`, and of that
+   task `Waits for the user: gate ID` for each that is not over; a blind worker is told neither.
 4. **A paged read prints 20** (`chat read`, `agent read`; `--limit` up to 200), oldest
    first. When older ones remain, `chat read` ends with `older: workriver chat read PLACE
    --before ID` (the oldest id printed); no count, the route gives none. `agent read` has
@@ -418,14 +420,15 @@ the head and the body.
   task as `about task ID`. The assignment opens with `Assigned to you.` and gives
   the commands to read and start that task, record the evidence of each check and
   deliver it, including the commit for a review of code. `finding_noted` names its finding, as
-  `about finding ID`; `task_noted` and `task_dropped` name their task.
+  `about finding ID`; `task_noted` and `task_dropped` name their task, `task_held` the gate put before one.
   The stored kind and the page's card stay as they were.
   In `about merge_result ID`, the id is the merge request's.
 - **With a delivery the teamlead is told what came of it**: one line of workriver's own under the
   head, above the blank line, `[workriver] Output d3 v1. Evidence: 2 passed, 1 failed. Findings: P1 1, P3 2.` A
   check whose outcome was not said is counted as `1 not said`; an implementation, a
   review or tests delivered with no check is `No checks run.`, with its findings after it; a design
-  and research hand in a note, not checks: with nothing to say of either there is the number alone, as with a gate's answer. The counts
+  and research hand in a note, not checks: with nothing to say of either there is the number alone, as with a gate's answer. A gate put before the task that is not over is named after them. The answer
+  to such a gate, sent to the agent that waits, says to go on, or to tell the teamlead why not. The counts
   are written with the delivery (`task.counted`), so a message given again says the same. A note that
   writes such a line is under the blank line, as all of an agent's text. Only the prompt has
   it: the head in a brief and in `chat read` does not. With an addition to a finding the line is

@@ -228,7 +228,7 @@ impl<B: AgentsStore + InputsStore + WorkStore> Things<B> for AgentThings<'_, B> 
         inputs::card_of(self.b, view, thing)
     }
 
-    fn said_with(&self, view: &B::View<'_>, message: &MessageId, record: &workriver_chat::RecordRef) -> Result<Option<String>, Fault> {
+    fn said_with(&self, view: &B::View<'_>, message: &MessageId, to: &Recipient, record: &workriver_chat::RecordRef) -> Result<Option<String>, Fault> {
         match work::RecordKind::of(&record.kind) {
             Some(work::RecordKind::Delivered | work::RecordKind::GateAnswered) => {}
             Some(work::RecordKind::FindingNoted) => {
@@ -239,7 +239,7 @@ impl<B: AgentsStore + InputsStore + WorkStore> Things<B> for AgentThings<'_, B> 
         }
         let task = TaskId::parse(&record.id).map_err(|_| Fault::new(FaultKind::Broken, format!("message {message} names no task")))?;
         if work::RecordKind::of(&record.kind) == Some(work::RecordKind::GateAnswered) {
-            return work::answered_with(self.b, view, &task, message).map(Some);
+            return work::answered_with(self.b, view, &task, message, matches!(to, Recipient::Agent(_))).map(Some);
         }
         work::delivered_with(self.b, view, &task, message)
     }
@@ -1704,7 +1704,9 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         let idle = self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &[AgentState::Idle])?))?;
         let mut out = Reminding::default();
         for a in idle {
-            let plan = match self.b.read(|view| self.plan(view, &a)) {
+            // The time it waited on the user for a gate is not idle time.
+            let since = |view: &B::View<'_>, a: &Agent| Ok::<_, Error>(work::gate_ended(self.b, view, &a.id)?.map_or(a.state_since, |end| end.max(a.state_since)));
+            let (plan, from) = match self.b.read(|view| Ok::<_, Error>((self.plan(view, &a)?, since(view, &a)?))) {
                 Ok(p) => p,
                 Err(e) => {
                     out.each.push((a.id.clone(), Err(e)));
@@ -1712,7 +1714,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                 }
             };
             for d in plan {
-                let due = a.state_since + d.wait;
+                let due = from + d.wait;
                 if due > now {
                     out.next = Some(out.next.map_or(due, |n| n.min(due)));
                     continue;
@@ -1725,7 +1727,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                         return Ok(false);
                     }
                     // Everything the plan looked at, again in this unit.
-                    if !self.plan(view, &row)?.iter().any(|n| n.subject == d.subject && n.kind == d.kind) {
+                    if since(view, &row)? != from || !self.plan(view, &row)?.iter().any(|n| n.subject == d.subject && n.kind == d.kind) {
                         return Ok(false);
                     }
                     self.b.put_reminder(O, unit, &reminder)?;

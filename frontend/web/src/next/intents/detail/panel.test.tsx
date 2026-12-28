@@ -217,6 +217,24 @@ describe('who made it, and its times', () => {
   })
 })
 
+describe('a gate it waits on', () => {
+  const gate = (n: number, state: TaskRow['state']) => ({ ...rows[0]!, id: ID(n), no: n, kind: 'gate', state, after: [] }) as TaskRow
+  const says = () => host.querySelector('[data-waits]')!.textContent
+
+  it('is named beside since when its agent is idle would be, and opens its panel', async () => {
+    const list = [...rows.filter(r => ![ID(7), ID(8), ID(9)].includes(r.id)), gate(7, 'waiting'), gate(8, 'waiting'), gate(9, 'answered')]
+    await draw(whole({ after: [ID(7), ID(8), ID(9)] }), { list, agent: worker({ state: 'idle' }) })
+    expect(says()).toBe('waiting for you: i14#7i14#8')
+    await press(host.querySelectorAll('[data-waits] button')[1]!)
+    expect(got.went.pop()).toMatchObject({ kind: 'intent', intent: 'i1', task: ID(8) })
+  })
+
+  it('says nothing of one that is over', async () => {
+    await draw(whole({ after: [ID(7)] }), { list: [...rows, gate(7, 'answered')] })
+    expect(says()).toBe('')
+  })
+})
+
 describe('a request its agent waits on', () => {
   // `task`, what its agent does now, is always this one: what decides is where the card is.
   const need = (card: string, agent = 'w') => ({ approval: { id: `a-${card}`, card, kind: 'command', summary: 'rm' }, agent, agent_name: 'worker-3', task: { id: ID(1), name: 'x' }, intent: 'i1', project: 'p', since: '' })

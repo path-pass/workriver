@@ -16,6 +16,7 @@ import { useAgents } from '../../chat/agents'
 import { AskHead } from '../../chat/cards/Approval'
 import { RefsContext, type Lookup } from '../../chat/refs'
 import { useEscape } from '../../lib/escape'
+import { asksUser, taskName } from '../graph'
 import { useIntentText } from '../text'
 import { AnswersContext } from './answers'
 import { useEnded } from './ended'
@@ -65,7 +66,7 @@ export function TaskPanel({ address, task, intentNo, decider, intent, team, line
       <Detail
         key={t.id}
         {...unitOf(t, { project: address.project, intentNo, rows, lines, agents, names, decider, intent, team })}
-        waits={t.state === 'doing' && <Waits t={t} idle={agent?.state === 'idle' ? when(agent.state_since_ms) : undefined} open={card => go({ ...address, thread: undefined, talk: undefined, right: undefined, message: card })} />}
+        waits={t.state === 'doing' && <Waits t={t} gates={t.after.flatMap(id => (rows ?? []).filter(r => r.id === id && asksUser(r)))} name={r => taskName(intentNo, r)} pick={task => go({ kind: 'intent', project: address.project, intent: address.intent, task })} idle={agent?.state === 'idle' ? when(agent.state_since_ms) : undefined} open={card => go({ ...address, thread: undefined, talk: undefined, right: undefined, message: card })} />}
         link={new URL(format({ kind: 'intent', project: address.project, intent: address.intent, task }), window.location.href).href}
         finding={address.finding}
         // A finding of this review folded or unfolded is no new place, and its conversation stays.
@@ -80,10 +81,10 @@ export function TaskPanel({ address, task, intentNo, decider, intent, team, line
 /**
  * The request its agent waits on, from "needs you"'s own read: one its agent asked in this task's
  * thread, by where its card is. Not by the task "needs you" names, which is what the agent does
- * now: a request asked for another task, or in a channel, is not this one's. Without one, since
- * when its agent is `idle` on it.
+ * now: a request asked for another task, or in a channel, is not this one's. Without one, the
+ * `gates` it comes after that wait for the user; without either, since when its agent is `idle` on it.
  */
-function Waits({ t, idle, open }: { t: TaskDetail; idle?: string; open: (card: string) => void }) {
+function Waits({ t, gates, name, pick, idle, open }: { t: TaskDetail; gates: TaskRow[]; name: (r: TaskRow) => string; pick: (task: string) => void; idle?: string; open: (card: string) => void }) {
   const { t: text } = useIntentText()
   const show = useContext(ShowConversation)
   const asked = (useContext(SharedNeeds)?.data?.approvals ?? []).filter(x => x.agent === t.agent)
@@ -91,6 +92,12 @@ function Waits({ t, idle, open }: { t: TaskDetail; idle?: string; open: (card: s
   const read = useLive(cards.length > 0 ? `cards:${cards.join()}` : null, [], () => Promise.all(cards.map(c => calls.message(c))))
   const at = read.data?.findIndex(m => m.message.place.root === t.thread_root) ?? -1
   const a = asked[at]
+  if (!a && gates.length > 0)
+    return (
+      <span className="flex min-w-0 items-baseline gap-1.5 overflow-x-auto text-you-ink">
+        {text('task.waits')} {gates.map(g => <button key={g.id} type="button" className="font-mono underline underline-offset-2" onClick={() => pick(g.id)}>{name(g)}</button>)}
+      </span>
+    )
   if (!a) return idle === undefined ? null : <span className="min-w-0 truncate text-ink-2">{text('task.idle', { since: idle })}</span>
   return (
     <span className="flex min-w-0 items-center gap-1 text-you-ink">

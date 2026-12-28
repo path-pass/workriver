@@ -104,7 +104,7 @@ function Legend() {
     <Popover>
       <PopoverTrigger className="flex-none text-ink-2 underline decoration-dotted underline-offset-[3px] hover:text-ink" data-legend="">{t('graph.key')}</PopoverTrigger>
       <PopoverContent side="left" align="start" alignOffset={-6} className="w-auto max-w-(--radix-popover-content-available-width) flex-row flex-wrap gap-x-4 gap-y-1 px-2.5 py-1.5 text-xs whitespace-nowrap text-ink-2" aria-label={t('graph.key')}>
-        {(['main', 'also', 'flowing', 'flowed'] as const).map(k => <span key={k} className="edge-key"><i className={k} />{t(`graph.lines.${k}`)}</span>)}
+        {(['main', 'also', 'flowing', 'waits', 'flowed'] as const).map(k => <span key={k} className="edge-key"><i className={k} />{t(`graph.lines.${k}`)}</span>)}
       </PopoverContent>
     </Popover>
   )
@@ -346,10 +346,11 @@ function TaskNode({ data }: NodeProps<FlowNode>) {
         <span className="tt" lang={contentLang(data.title)}>
           {visible(data.title)}
         </span>
-        {(data.branch || data.blind) && (
+        {(data.branch || data.blind || data.waits) && (
           <span className="foot">
             {data.branch && <span className="br">{visible(branchTail(data.branch))}</span>}
             {data.blind && <span className="bl">{t('graph.blind')}</span>}
+            {data.waits && <span className="wu">{t('graph.waits')}</span>}
           </span>
         )}
         {/* Work handed in with no check run: information, not a call to act. */}

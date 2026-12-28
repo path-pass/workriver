@@ -61,8 +61,8 @@ impl Things<Sqlite> for Armed {
         self.things.card(view, thing)
     }
 
-    fn said_with(&self, view: &View<'_>, message: &MessageId, record: &workriver_chat::RecordRef) -> Result<Option<String>, Fault> {
-        self.things.said_with(view, message, record)
+    fn said_with(&self, view: &View<'_>, message: &MessageId, to: &workriver_chat::Recipient, record: &workriver_chat::RecordRef) -> Result<Option<String>, Fault> {
+        self.things.said_with(view, message, to, record)
     }
 
     fn place_for(&self, view: &View<'_>, agent: &AgentId) -> Result<Place, Fault> {

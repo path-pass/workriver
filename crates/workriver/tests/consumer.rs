@@ -1715,7 +1715,47 @@ fn an_agent_whose_task_comes_after_a_waiting_gate_is_reminded_only_once_the_gate
     assert_eq!(reminded(&t).len(), 0, "waiting on the user");
     workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Done(None), Ok(&[])).unwrap();
     pass_reminding(&t);
+    assert_eq!(reminded(&t).len(), 0, "it waited on the user until now");
+    ended_for(&t, &gate, agents::FIRST_REMINDER + PAST);
+    pass_reminding(&t);
     assert_eq!(reminded(&t), vec![(after.to_string(), "task".into(), 1)]);
+}
+
+/// The time an agent waited on the user is not idle time: the user answers a gate, or drops it, long
+/// after the agent went idle, and nothing is due then; both reminders count from the gate's end.
+#[test]
+fn a_gate_that_ends_late_brings_no_reminder_at_once() {
+    for dropped in [false, true] {
+        let t = up();
+        let x = t.x();
+        let w = &t.k.w;
+        let team = &t.crew.team;
+        let gate = w.task(team, workriver::work::Kind::Gate, None);
+        let after = w.work().add_task(&team.tl, &team.intent, &workriver::work::NewTask { after: vec![gate.clone()], ..node::world::new_task(workriver::work::Kind::Implement, "after the gate") }).unwrap();
+        w.work().assign(&team.tl, &after, &x).unwrap();
+        idle_for(&t, &x, agents::SECOND_REMINDER * 2);
+        pass_reminding(&t);
+        assert_eq!(gate_state(w, &gate), workriver::work::TaskState::Waiting, "X17 in the same pass");
+        if dropped {
+            w.work().drop_task(&w.user, &gate, "not needed").unwrap();
+        } else {
+            workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Done(None), Ok(&[])).unwrap();
+        }
+        let next = pass_reminding(&t);
+        assert_eq!(reminded(&t), vec![], "dropped: {dropped}");
+        let next = next.expect("a reminder to come");
+        let left = next.duration_since(std::time::SystemTime::now()).unwrap();
+        assert!(left <= agents::FIRST_REMINDER && left > agents::FIRST_REMINDER - std::time::Duration::from_secs(60), "{left:?}");
+        ended_for(&t, &gate, agents::FIRST_REMINDER + PAST);
+        pass_reminding(&t);
+        assert_eq!(reminded(&t), vec![(after.to_string(), "task".into(), 1)], "dropped: {dropped}");
+    }
+}
+
+/// `gate` ended `d` ago by now.
+fn ended_for(t: &T, gate: &workriver::ids::TaskId, d: std::time::Duration) {
+    let at = humantime::format_rfc3339_micros(std::time::SystemTime::now() - d).to_string();
+    t.k.w.n.raw().execute("UPDATE task SET updated_at = ?1 WHERE id = ?2", [at.as_str(), gate.as_str()]).unwrap();
 }
 
 /// A gate after a task the agent delivered is not of its task: the agent is reminded.

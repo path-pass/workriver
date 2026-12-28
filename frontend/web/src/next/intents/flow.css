@@ -20,6 +20,8 @@
 .fnode .kd[data-short] { flex: none; }
 .fnode .foot { display: flex; align-items: center; gap: 4px; }
 .fnode .bl { flex: none; margin-left: auto; line-height: 12px; color: var(--ink-2); font-size: 10px; }
+.fnode .wu { flex: none; margin-left: auto; padding: 0 4px; border-radius: 6px; line-height: 12px; background: var(--you-bg); color: var(--you-ink); font-size: 10px; }
+.fnode .bl + .wu { margin-left: 0; }
 .fnode .tt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; color: var(--ink); }
 .fnode .br { min-width: 0; overflow: hidden; color: var(--ink-2); font: 10px var(--font-mono); white-space: nowrap; text-overflow: ellipsis; }
 .fnode[data-look="done"] { border-color: var(--water); background: var(--water-bg); }
@@ -49,6 +51,7 @@
 .flow-edge path { fill: none; stroke: var(--flow-line); stroke-width: 1.5; }
 .flow-edge.flowed path { stroke: var(--water); }
 .flow-edge.flowing path { stroke: var(--amber); stroke-width: 3; }
+.flow-edge.waits path { stroke: var(--you); stroke-width: 3; }
 /* Not the main one of what a task comes after. Dashes say that alone; what flows is thicker. */
 .flow-edge.also path { stroke-dasharray: 5 4; }
 /* The lines in the legend. */
@@ -56,5 +59,6 @@
 .edge-key i { width: 22px; border-top: 1.5px solid var(--flow-line); }
 .edge-key i.also { border-top-style: dashed; }
 .edge-key i.flowing { border-top: 3px solid var(--amber); }
+.edge-key i.waits { border-top: 3px solid var(--you); }
 .edge-key i.flowed { border-color: var(--water); }
 .flow-edge.dim { opacity: .35; }

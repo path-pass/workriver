@@ -1052,7 +1052,7 @@ export type Record = { kind: RecordKind, id: string, failed?: Failed, };
  * task, so the page draws the card without reading who sent it to whom; each carries the
  * task (R7).
  */
-export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "task_noted" | "task_dropped" | "finding_noted" | "finding_decided" | "line" | "team" | "intent" | "todo" | "merge_request" | "merge_result" | "agent" | "approval" | "delivery_failed";
+export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "task_noted" | "task_dropped" | "task_held" | "finding_noted" | "finding_decided" | "line" | "team" | "intent" | "todo" | "merge_request" | "merge_result" | "agent" | "approval" | "delivery_failed";
 
 /**
  * The records that the cards of a list show, by id: each once, however many messages name it.
@@ -1309,6 +1309,14 @@ options?: Array<GateOption>, picked?: string, delivery_note: string | null,
  */
 delivery_files?: Array<Attachment>, evidence: Array<Evidence>, findings: Array<Finding>, notes: Array<Note>, predecessor_dropped: boolean, 
 /**
+ * A gate put before a task: that task; absent for a blind worker.
+ */
+blocks?: TaskId, 
+/**
+ * The gates put before it that are not over: it waits on the user; absent when there is none, and for a blind worker.
+ */
+waits_for?: Array<TaskId>, 
+/**
  * A gate's answers, each with its receipt, when they are its part (R24).
  */
 answers?: Array<GateAnswer>, delivery_long?: boolean, 
@@ -1387,7 +1395,11 @@ causes?: Array<string>,
 /**
  * A `decide` gate: what the user picks from.
  */
-options?: Array<GateOption>, };
+options?: Array<GateOption>, 
+/**
+ * A gate: the task it is put before.
+ */
+blocks?: string | null, };
 
 export type TaskKind = "implement" | "review" | "tests" | "gate" | "design" | "research";
 

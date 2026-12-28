@@ -128,15 +128,21 @@ pub(super) fn answered(gate: &Task, asked: &[Given], verdict: &Verdict) -> Strin
     }
 }
 
-/// What the teamlead is told with the answer `message` of the gate `id`: its number, and the
+/// What who is given the answer `message` of the gate `id` is told with it: its number, and what is
+/// next. `to_agent`: the one whose task the gate was put before goes on; else the teamlead, with the
 /// command that adds a task working from it and from what the gate asked about.
-pub fn answered_with<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId, message: &MessageId) -> Result<String, Fault> {
-    let intent = b.task(O, view, id)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {message} answers the gate {id}, which is not here")))?.intent;
+pub fn answered_with<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId, message: &MessageId, to_agent: bool) -> Result<String, Fault> {
+    let gate = b.task(O, view, id)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {message} answers the gate {id}, which is not here")))?;
+    let number = numbered(b, view, message)?;
+    if let (Some(held), true) = (&gate.blocks, to_agent) {
+        return Ok(format!("{number} The gate was put before your task {held}: go on with it. If you cannot, tell your teamlead why."));
+    }
+    let intent = gate.intent;
+    let held = gate.blocks.map(|t| format!(" The gate was put before task {t}, whose agent was not sent this answer: pass on what it needs.")).unwrap_or_default();
     let asked = asked(b, view, id)?;
     let inputs: String = asked.iter().map(|g| &g.id).chain([message]).map(|o| format!(" --input {o}")).collect();
     Ok(format!(
-        "{} Next, if you decide that work follows: `workriver task add {intent} --kind KIND --after {id}{inputs} --title OUTCOME --file JOB`. Nothing follows from the answer by itself.",
-        numbered(b, view, message)?
+        "{number}{held} Next, if you decide that work follows: `workriver task add {intent} --kind KIND --after {id}{inputs} --title OUTCOME --file JOB`. Nothing follows from the answer by itself."
     ))
 }
 

@@ -536,7 +536,9 @@ everywhere (section 3.4).
   (P2b); until then the picked entry is marked in the key, and the folded key says it.
 - **The lines.** Solid is the main prerequisite, the first of the row's `after`; dashed is any other. That is all a dash
   says. The state of the work a line leads into is its colour and weight, as in the present page: under way, amber
-  and twice as thick; finished, the water's colour; else neutral. Nothing on a line moves (21.4). A screen reader hears whether
+  and twice as thick; finished, the water's colour; else neutral. **From a gate that waits for the user to a task under
+  way** it is violet, for that work waits for the user; the task's node says so in the same colour ("waiting for you") and
+  keeps the colour of its own state. A task not started yet has neither. Nothing on a line moves (21.4). A screen reader hears whether
   the prerequisite is the main one. "Legend", beside the goal, opens what the lines mean, over the goal: on a wide
   page in one line, clear of the graph; on a narrow one it wraps and may cover the graph's upper edge until it is
   closed. Esc or a press elsewhere closes it. Closed at first, and nothing remembers it.
@@ -565,7 +567,8 @@ the present page's panel: the same order, words and marks, on what the new recor
   delivered; and while it is under way, **the request its agent waits on**: "worker-3 asks to run a command · open the card",
   read from "needs you"'s own read and only for a request **of this task**: its agent's, with
   its card in this task's thread (an agent is blocked as a whole, and may wait on another
-  task's); without one, since when its agent is idle on it. A task that was under way when it
+  task's); without one, **the gates it waits on** ("waiting for you: i14#8", each opens that
+  gate's panel): what it comes after that waits for the user; without either, since when its agent is idle on it. A task that was under way when it
   was opened keeps that line's place, and the height of its facts, when it ends. The first row
   is one line: a long agent's name is cut, whole on hover and on focus, never the controls.
   Only a gate that waits for the user has the violet ground and frame. When the panel is low
