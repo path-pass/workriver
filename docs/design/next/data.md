@@ -121,8 +121,9 @@ a unit of work ([code.md](code.md) section 4.5), never through the connection.
    - With all eight in use a read waits for one as long as for a lock, 5 s, and then fails as
      unavailable. A file that cannot be opened is reported by a read after that time too; the
      service's start opens the file itself first and reports it at once.
-   - On stop they are closed before the write connection, so that this is the last one and
-     folds the log into the file. A later read fails with `Closed`.
+   - On stop they are closed before the write connection. With no read in use, this is then the
+     last one and folds the log into the file; else the log stays beside it, and the next
+     opening folds it in. A later read fails with `Closed`.
    - **The files are not replaced or removed while a service runs**: a kept connection would
      go on reading the old one. Nothing does so today, and this version has no restore
      ([services.md](services.md) U19); one would stop the service first.
