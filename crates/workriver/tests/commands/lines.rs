@@ -845,12 +845,40 @@ fn the_page_is_told_of_a_mirror_that_cannot_be_made() {
     r.lists(&mirrors, later());
     list(&mut peer);
     r.server.woken();
-    say(&mut peer, 1, no_mirror(&w.remote, Format::Sha1));
-    r.until("the mirror is asked for", || r.server.woken());
-    mirrors.0.lock().unwrap().away = true;
     assert!(!notices.try_iter().any(|kind| kind == "code"));
-    r.lists(&mirrors, later());
-    assert_eq!((r.said(A, &line), notices.try_iter().any(|kind| kind == "code")), (Some(Err(Reason::NoRoot)), true));
+    // It asks at each look, and is told no each time: only another reason is news.
+    for (away, unreadable, reason, news) in [(true, None, Reason::NoRoot, 1), (true, None, Reason::NoRoot, 0), (false, Some(Reason::NotOurs), Reason::NotOurs, 1)] {
+        say(&mut peer, 1, no_mirror(&w.remote, Format::Sha1));
+        r.until("the mirror is asked for", || r.server.woken());
+        {
+            let mut disk = mirrors.0.lock().unwrap();
+            (disk.away, disk.unreadable) = (away, unreadable);
+        }
+        r.lists(&mirrors, later());
+        assert_eq!((r.said(A, &line), notices.try_iter().filter(|kind| *kind == "code").count()), (Some(Err(reason)), news));
+    }
+}
+
+/// A repository whose copy cannot be read is in no list, so its machine says nothing of it: the
+/// list itself is what tells, also an empty one, and each time it is tried again.
+#[test]
+fn the_page_is_told_of_a_mirror_that_cannot_be_read_for_a_list() {
+    let r = Rig::new();
+    let (t, w) = (r.w.team("t"), &r.w);
+    let (line, second) = (w.line(&t, Some(&w.remote)), w.line(&t, Some(&w.remote)));
+    let (tx, notices) = std::sync::mpsc::channel();
+    r._open.handle().on_notice(Box::new(move |kind| { let _ = tx.send(kind); }));
+    let mirrors = Fake::with(&w.remote);
+    let mut peer = r.takes(A);
+    let mut now = later();
+    for (reason, news) in [(Reason::TimedOut, 1), (Reason::TimedOut, 0), (Reason::BadConfig, 1)] {
+        mirrors.0.lock().unwrap().unreadable = Some(reason.clone());
+        assert_eq!(r.lists(&mirrors, now), Some(AGAIN_AFTER));
+        let said = [&line, &second].map(|line| r.said(A, line));
+        assert_eq!((said, notices.try_iter().filter(|kind| *kind == "code").count()), ([Some(Err(reason.clone())), Some(Err(reason))], news));
+        now += AGAIN_AFTER;
+    }
+    assert!(list(&mut peer).repositories.is_empty());
 }
 
 /// A read finds a mirror missing. One that the list said was there is lost, and the list is

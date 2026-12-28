@@ -785,7 +785,8 @@ git --git-dir=<data>/pushes/<repository id>.git push --porcelain --no-verify \
   the latest per line in memory, for the bound
   connection, and tells the page that code changed (a notice of the kind `code`) at each `arrived` and at each
   failure that is another than the last, which it also logs, with the machine, the repository, the
-  line and the reason. So it does for a mirror it could not make. After a
+  line and the reason. So it does for a mirror it could not make, or not read for a list: tried
+  again and failing alike, neither is told a second time. After a
   restart of either service the opening's look states it again.
 
 ### 5.4 By which connection

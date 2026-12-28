@@ -91,7 +91,16 @@ impl Default for Given {
     }
 }
 
+/// Why a line of a repository is not copied.
+type Failure = (LineId, RepositoryId, Reason);
+
 impl Given {
+    /// Keeps `failures`: those that are news, for their line had none or another reason.
+    fn fail(&mut self, mut failures: Vec<Failure>) -> Vec<Failure> {
+        failures.retain(|(line, _, reason)| self.said.insert(line.clone(), Err(reason.clone())) != Some(Err(reason.clone())));
+        failures
+    }
+
     /// A line of the list as it was sent.
     fn of(&self, line: &str) -> Option<&Sent> {
         self.index.get(line).filter(|sent| !sent.left_out)
@@ -116,6 +125,16 @@ impl Server {
     /// What is known of a line's code is not what it was.
     fn code_changed(&self) {
         if let Some((_, queue)) = self.data.get() { queue.notice("code") }
+    }
+
+    /// Logs and tells what [`Given::fail`] found to be news, after the lock. A repository's lines
+    /// that fail alike are one line of the log.
+    fn failed(&self, machine: &MachineId, news: &[Failure]) {
+        for alike in news.chunk_by(|a, b| (&a.1, &a.2) == (&b.1, &b.2)) {
+            let (line, repository, reason) = &alike[0];
+            tracing::warn!(%machine, %repository, %line, lines = alike.len(), ?reason, "the code of lines could not be copied");
+        }
+        if !news.is_empty() { self.code_changed() }
     }
 
     /// Whether a pass was asked for since the last time this was.
@@ -265,10 +284,7 @@ impl Server {
             });
             match listed {
                 Ok(listed) => list.repositories.push(listed),
-                Err(reason) => {
-                    tracing::warn!(repository = %r.repository, ?reason, "the lines of a repository cannot be listed");
-                    unread.insert(r.repository.clone(), reason);
-                }
+                Err(reason) => { unread.insert(r.repository.clone(), reason); }
             }
         }
         // All that takes a walk over the lines is made here, not under the lock all links share.
@@ -283,37 +299,37 @@ impl Server {
             if reason.is_none() { repositories.insert(r.repository.to_string(), r.repository.clone()); }
             for l in &r.lines {
                 index.insert(l.line.to_string(), Sent { repository: r.repository.clone(), row: l.clone(), mirrored, left_out: reason.is_some() });
-                if let Some(reason) = reason { failures.push((l.line.clone(), Err(reason.clone()))) }
+                if let Some(reason) = reason { failures.push((l.line.clone(), r.repository.clone(), reason.clone())) }
                 if back { recovered.push(l.line.clone()) }
             }
         }
         // `before`: the list it replaced, dropped after the lock.
-        let (put_off, _before) = self.given(id, opening, |b| {
+        let (put_off, news, _before) = self.given(id, opening, |b| {
             let g = &mut b.given;
             // What was read may be from before the push that answer is about.
-            if g.refreshes != refreshes { return (true, None) }
+            if g.refreshes != refreshes { return (true, vec![], None) }
             if same {
                 g.retry = retry;
-                g.said.extend(failures);
-                return (false, None);
+                return (false, g.fail(failures), None);
             }
             // The link is not ended for a list, as it is for an order.
             let Ok(place_in_queue) = b.down.try_reserve() else {
                 g.again = true;
-                return (true, None);
+                return (true, vec![], None);
             };
             for line in &recovered { g.said.remove(line); }
             // A success was said of the end it names, not of a later one.
             g.said.retain(|line, said| index.get(line.as_str()).is_some_and(|now| {
                 said.is_err() || g.index.get(line.as_str()).is_some_and(|before| before.row.end() == now.row.end())
             }));
-            g.said.extend(failures);
+            let news = g.fail(failures);
             let before = (g.rows.replace(rows), std::mem::replace(&mut g.index, index), std::mem::replace(&mut g.repositories, repositories));
             (g.number, g.left_out, g.retry, g.again) = (number, left_out, retry, false);
             g.stale.clear();
             place_in_queue.send((Down::Lines(list), Some(place)));
-            (false, Some(before))
-        }).unwrap_or((false, None));
+            (false, news, Some(before))
+        }).unwrap_or_default();
+        self.failed(id, &news);
         let put_off = put_off.then_some(PACE);
         Ok(over.into_iter().chain(look_again).chain(retry.map(left)).chain(put_off).min())
     }
@@ -351,14 +367,12 @@ impl Server {
                 },
                 Err(reason) => (Some(reason), false),
             };
-            self.given(id, opening, |b| {
+            let failures = reason.map(|reason| lines.into_iter().map(|line| (line, repository.clone(), reason.clone())).collect()).unwrap_or_default();
+            let news = self.given(id, opening, |b| {
                 b.given.again |= again;
-                if let Some(reason) = &reason { b.given.said.extend(lines.into_iter().map(|line| (line, Err(reason.clone())))) }
+                b.given.fail(failures)
             });
-            if let Some(reason) = reason {
-                tracing::warn!(machine = %id, %repository, ?reason, "a copy of the code could not be made");
-                self.code_changed();
-            }
+            self.failed(id, &news.unwrap_or_default());
         }
     }
 
@@ -392,7 +406,7 @@ impl Binding<'_> {
             result => result,
         };
         // For after the lock. Each arrival is news, for it names no commit, and each new failure.
-        let (mut arrived, mut failed) = (false, None);
+        let (mut arrived, mut failed) = (false, Vec::new());
         self.current(|b| {
             if b.end.is_none() || !b.opening.lines { return }
             let g = &mut b.given;
@@ -420,8 +434,7 @@ impl Binding<'_> {
                 }
                 Said::Failed { line, reason } => {
                     let Some((line, repository)) = g.of(&line).map(|sent| (sent.row.line.clone(), sent.repository.clone())) else { return };
-                    let was = g.said.insert(line.clone(), Err(reason.clone()));
-                    failed = (was != Some(Err(reason.clone()))).then_some((line, repository, reason));
+                    failed = g.fail(vec![(line, repository, reason)]);
                     false
                 }
                 Said::Stale { line } => {
@@ -445,8 +458,8 @@ impl Binding<'_> {
             };
             if news { self.server.lines.wake.notify_one() }
         });
-        if arrived || failed.is_some() { self.server.code_changed() }
-        if let Some((line, repository, reason)) = failed { tracing::warn!(machine = %self.id, %repository, %line, ?reason, "a machine could not copy a line's code"); }
+        if arrived { self.server.code_changed() }
+        self.server.failed(&self.id, &failed);
         Ok(())
     }
 }

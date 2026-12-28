@@ -83,27 +83,41 @@ fn a_page_that_waits_for_code_is_told_when_it_arrives() {
 }
 
 /// Nothing fails when a copy goes away, for nothing is pushed with no new commit: a read finds
-/// it, once, and the machine brings the same code again.
+/// it, once, and the machine brings the same code again. The line is the only one there is: with
+/// another that has just ended, the list is sent again for that one, and the read is not needed.
 #[test]
 fn a_copy_that_went_away_is_brought_again_after_one_read() {
-    let (fx, s, user, line) = with_a_line(false, |_| ());
+    let made = std::cell::RefCell::new(None);
+    let fx = Fx::with(|w, team, _| {
+        assert_eq!(w.n.raw().execute("UPDATE line SET ended_at = '2020-01-01T00:00:00.000Z' WHERE state = 'closed'", []).unwrap(), 2);
+        *made.borrow_mut() = Some(w.line(team, Some(&w.remote)));
+    });
+    let line = made.into_inner().unwrap();
     let r = repo_not_copied(&fx);
-    ok(post(s.port, &format!("/api/lines/{}/edit", line.as_str()), &fx.teamlead, &json!({"base": "main"})));
+    let (fx, s, user) = serve_fx(fx);
     let there = || workriver_scan::mirror::pair(&the_copy(&fx), line.as_str());
     let held = code_until(&s, &user, &line, |c| c["copy"]["state"] == "held");
     let was = there().unwrap();
-    std::fs::remove_dir_all(the_copy(&fx)).unwrap();
-    let mut told = Stream::open(s.port, &user).ok().unwrap();
-    assert_eq!(told.next().0, "stream");
-    assert_eq!(read(&s, &user, &line, "diff").code(), "diff.not_arrived");
-    // Looked for on the disk: another read would be a second one.
-    let until = Instant::now() + Duration::from_secs(60);
-    while there().ok().as_ref() != Some(&was) {
-        assert!(Instant::now() < until, "{:?}\n{}", there(), s.log());
-        std::thread::sleep(Duration::from_millis(50));
+    for what in ["diff", "code"] {
+        // The machine's last answer is heard, and a list that was still due is given.
+        std::thread::sleep(3 * workriver::code::PACE);
+        std::fs::remove_dir_all(the_copy(&fx)).unwrap();
+        let mut told = Stream::open(s.port, &user).ok().unwrap();
+        assert_eq!(told.next().0, "stream");
+        let a = read(&s, &user, &line, what);
+        match what {
+            "diff" => assert_eq!(a.code(), "diff.not_arrived"),
+            _ => assert_eq!(ok(a)["copy"], json!({"state": "none"})),
+        }
+        // Looked for on the disk: another read would be a second one.
+        let until = Instant::now() + Duration::from_secs(60);
+        while there().ok().as_ref() != Some(&was) {
+            assert!(Instant::now() < until, "{:?}\n{}", there(), s.log());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let d = diff_once_told(&s, &user, &line, &mut told);
+        assert_eq!((&d["to"], &d["pair"]), (&json!(r.c2), &held["copy"]["pair"]));
     }
-    let d = diff_once_told(&s, &user, &line, &mut told);
-    assert_eq!((&d["to"], &d["pair"]), (&json!(r.c2), &held["copy"]["pair"]));
 }
 
 /// Neither machine has the repository any more, and one of them never connected: both lines'
