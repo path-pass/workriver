@@ -441,10 +441,10 @@ fn over_ssh_the_users_own_settings_neither_stop_it_nor_widen_it() {
     // As far from ours as each can be.
     let fixed = "BatchMode no\nStrictHostKeyChecking no\nVerifyHostKeyDNS yes\nNoHostAuthenticationForLocalhost yes\nNoHostAuthenticationForProxyCommand yes\n\
         CheckHostIP yes\nUpdateHostKeys yes\nForwardAgent yes\nForwardX11 yes\nGSSAPIDelegateCredentials yes\nAddKeysToAgent yes\nPermitLocalCommand yes\n\
-        ForkAfterAuthentication yes\nExitOnForwardFailure yes\nStreamLocalBindUnlink yes\nStreamLocalBindMask 0111\nTunnel yes\n\
+        ForkAfterAuthentication yes\nExitOnForwardFailure yes\nStreamLocalBindUnlink yes\nTunnel yes\n\
         ConnectTimeout 99\nServerAliveInterval 99\nServerAliveCountMax 99\nLogLevel QUIET\n";
     let (mut ssh, fx) = Ssh::new(&format!("IgnoreUnknown NoHostAuthenticationForProxyCommand,OfAnotherSsh\nOfAnotherSsh yes\n{fixed}LocalForward 127.0.0.1:{} 127.0.0.1:1\nLocalForward {} 127.0.0.1:1\n\
-        ControlMaster auto\nControlPath {}\nControlPersist 60\nClearAllForwardings yes\nLocalCommand touch '{}'\n", taken.local_addr().unwrap().port(), at("file"), at("shared/connection"), at("ran")));
+        ControlMaster auto\nControlPath {}\nControlPersist 60\nClearAllForwardings yes\nStreamLocalBindMask 0777\nLocalCommand touch '{}'\n", taken.local_addr().unwrap().port(), at("file"), at("shared/connection"), at("ran")));
     let (_fx, s, _) = serve_fx(fx);
     // Without the one that drops their own forwards here; that ours stands shows what we made of it.
     let theirs = Command::new("/usr/bin/ssh").args(["-G", "-N", "-o", "ClearAllForwardings=no", "-F"]).arg(ssh.at("config")).arg(NAME).output().unwrap();
