@@ -158,8 +158,8 @@ impl State {
         self.repository(job)?.lines.get_mut(&asked.line).filter(|l| (&l.of, &l.ended) == (&asked.of, &asked.ended))
     }
 
-    /// Of a line, by the newest list, once for each and then when it changes. `seen` is what was
-    /// found of it, for one that ended and whose code arrived.
+    /// Of a line, by the newest list, once for each, then when it changes and after each push that
+    /// arrived. `seen` is what was found of it, for one that ended and whose code arrived.
     fn tell(&mut self, job: &Job, asked: &Asked, seen: Option<Seen>, outcome: Outcome) -> Told {
         let l = self.line(job, asked)?;
         if l.ended.is_some() && matches!(outcome, Outcome::Arrived { .. }) { l.last = seen.or(l.last.take()) }
@@ -466,7 +466,8 @@ impl Code {
         };
         let (outcome, lost) = match end {
             Pushed::Done { id } => {
-                (l.pause, r.pause, r.met) = (None, None, None);
+                // The words are the same for each arrival, and each is news.
+                (l.pause, l.said, r.pause, r.met) = (None, None, None, None);
                 r.holds = true;
                 // Not what was found for another end, or before a cut.
                 if same_link && l.ended.is_some() && (&l.of, &l.ended) == (&asked.of, &asked.ended) { l.last = Some(Seen::Pair(pair.clone())) }

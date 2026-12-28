@@ -780,7 +780,9 @@ git --git-dir=<data>/pushes/<repository id>.git push --porcelain --no-verify \
   answers of 5.2. Git's own words in a reason are another machine's text: cut to a fixed length
   and shown as text. **An observation of a line that is not in the list given to that machine
   changes nothing.** `arrived` names no commit: it says only that the mirror moved (C1), and the
-  read takes the ref. The data service keeps
+  read takes the ref. **The machine says it of each push that arrived**, and else once for each
+  list: a look that found no branch yet said it too, so the first code of the line would go by
+  unsaid. A failure is said once for each list until its reason is another. The data service keeps
   the latest per line in memory, for the bound
   connection, and tells the page that code changed (a notice of the kind `code`) at each `arrived` and at each
   failure that is another than the last, which it also logs, with the machine, the repository, the

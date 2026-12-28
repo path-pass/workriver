@@ -232,16 +232,17 @@ fn a_list_a_turns_end_and_five_minutes_each_ask_for_one_look() {
     r.code.turn_ended();
     assert_eq!(r.looks(), 1);
     assert_eq!(r.holds(L1), Some(second));
-    assert_eq!(r.said(), [], "said once for each list");
+    assert_eq!(r.said(), [(1, arrived(L1))], "each push that arrives is told of");
 
     let third = commit(&r.place(), "three");
     r.after(AGAIN_AFTER - SECOND);
     assert_eq!(r.looks(), 0);
     r.after(SECOND);
     assert_eq!(r.looks(), 1);
-    assert_eq!(r.holds(L1), Some(third));
+    assert_eq!((r.holds(L1), r.said()), (Some(third), vec![(1, arrived(L1))]));
     r.after(AGAIN_AFTER);
     assert_eq!((r.looks(), r.pushed()), (1, 3), "what the copy has is not pushed");
+    assert_eq!(r.said(), [], "nor told of again");
 }
 
 #[test]
@@ -508,6 +509,27 @@ fn a_branch_that_is_not_there_is_no_failure_and_needs_no_mirror() {
     r.list(&[(L1, of("gone"))]);
     r.looks();
     assert_eq!((r.said(), r.pushed()), (vec![(1, arrived(L1))], 0));
+}
+
+/// The usual order: a line is recorded, and its agent makes the branch afterwards. The look that
+/// found no branch succeeded too, and said the same words.
+#[test]
+fn code_that_arrives_after_a_look_found_no_branch_is_told_of_and_so_is_each_newer_commit() {
+    let mut r = Rig::new();
+    r.make();
+    r.list(&[(L1, of("later"))]);
+    r.looks();
+    assert_eq!((r.said(), r.holds(L1)), (vec![(1, arrived(L1))], None));
+    for n in ["one", "two"] {
+        let head = commit(&r.place(), n);
+        sh(&r.place(), &["branch", "-f", "later", "feat/x"]);
+        r.code.turn_ended();
+        r.looks();
+        assert_eq!((r.said(), r.holds(L1)), (vec![(1, arrived(L1))], Some(head)), "{n}");
+        r.code.turn_ended();
+        r.looks();
+        assert_eq!(r.said(), [], "{n}");
+    }
 }
 
 #[test]
