@@ -1,0 +1,260 @@
+//! A line's code is read from the data service's copy of its repository and from nowhere else
+//! (machines.md 5), wherever the line's team is; and what is known of that copy (`/code`).
+use super::*;
+
+/// [`served`] with one more line in the shared repository: open, of the first team, or of an
+/// intent on machine B, which never connected.
+fn with_a_line(on_b: bool, setting: impl FnOnce(&Fx)) -> (Fx, Serve, String, LineId) {
+    let made = std::cell::RefCell::new(None);
+    let fx = Fx::with(|w, team, _| {
+        let away = on_b.then(|| w.team("away"));
+        *made.borrow_mut() = Some(w.line(away.as_ref().unwrap_or(team), Some(&w.remote)));
+        if let Some(away) = away {
+            w.n.raw().execute("UPDATE intent SET machine_id = ?1 WHERE id = ?2", workriver::store::rusqlite::params![node::B, away.intent.as_str()]).unwrap();
+        }
+    });
+    setting(&fx);
+    let (fx, s, user) = serve_fx(fx);
+    (fx, s, user, made.into_inner().unwrap())
+}
+
+fn read(s: &Serve, token: &str, line: &LineId, what: &str) -> Answer {
+    get(s.port, &format!("/api/lines/{}/{what}", line.as_str()), token)
+}
+
+fn code(s: &Serve, token: &str, line: &LineId) -> Value {
+    ok(read(s, token, line, "code"))
+}
+
+fn refusal(a: &Answer) -> (u16, String) {
+    (a.status, a.code())
+}
+
+/// Reads until `is`: what the machine does takes its time.
+fn code_until(s: &Serve, user: &str, line: &LineId, is: impl Fn(&Value) -> bool) -> Value {
+    let until = Instant::now() + Duration::from_secs(60);
+    loop {
+        let c = code(s, user, line);
+        if is(&c) { return c }
+        assert!(Instant::now() < until, "{c}\n{}", s.log());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Ends the machine service, so that nothing but the test writes to a copy.
+fn cut(s: &mut Serve, user: &str, line: &LineId) {
+    let child = s.pair.machine.as_mut().unwrap();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    code_until(s, user, line, |c| c["machine"]["link"]["state"] == "cut_off");
+}
+
+fn the_copy(fx: &Fx) -> PathBuf {
+    copies(fx).join(format!("{}.git", fx.w.remote.as_str()))
+}
+
+/// Neither machine has the repository any more, and one of them never connected: both lines'
+/// code is read, by all three routes, as it was copied.
+#[test]
+fn a_line_is_read_from_its_copy_whatever_machine_it_is_on() {
+    let (fx, s, user, there) = with_a_line(true, |_| ());
+    let r = repo(&fx);
+    let pairs = [&fx.line, &there].map(|line| copied_of(&fx, &copies(&fx), &r.dir, line));
+    std::fs::remove_dir_all(&r.dir).unwrap();
+    for (line, pair) in [&fx.line, &there].into_iter().zip(pairs) {
+        let d = ok(read(&s, &user, line, "diff"));
+        assert_eq!((&d["from"], &d["to"], &d["pair"]), (&json!(r.fork), &json!(r.c2), &json!(pair)));
+        assert_eq!((paths(&d["files"]), hashes(&d)), (vec!["a.txt".into(), "b.txt".into()], vec![r.c2.clone(), r.c1.clone()]));
+        let w = ok(read(&s, &user, line, &format!("whole?reading={}&path=a.txt", d["reading"].as_str().unwrap())));
+        assert!(patch(&w["file"]).ends_with("@@ -1 +1,2 @@\n 1\n+2\n"), "{w}");
+        assert_eq!(code(&s, &user, line)["copy"], json!({"state": "held", "pair": pair, "current": true}));
+    }
+    assert_eq!(code(&s, &user, &there)["machine"], json!({"id": node::B, "name": "b", "link": {"state": "never_connected"}}));
+    ok(post(s.port, &format!("/api/machines/{}/remove", node::B), &user, &json!({})));
+    assert_eq!(code(&s, &user, &there)["machine"]["link"], json!({"state": "removed"}));
+    assert_eq!(read(&s, &user, &there, "diff").status, 200, "what was copied stays");
+}
+
+/// Before anything arrived, with no copy of the repository and with one that has nothing of
+/// the line.
+#[test]
+fn a_line_with_no_code_yet_says_so() {
+    let (fx, mut s, user) = served();
+    cut(&mut s, &user, &fx.line);
+    let none = |what: &str| {
+        let a = read(&s, &user, &fx.line, "diff");
+        assert_eq!(refusal(&a), (422, "diff.not_arrived".into()), "{what}: {}", a.body);
+        let c = code(&s, &user, &fx.line);
+        assert_eq!((&c["line"], &c["copy"], c.get("failed")), (&json!(fx.line.as_str()), &json!({"state": "none"}), None), "{what}");
+        assert!(c["machine"]["link"]["since_ms"].as_u64().unwrap() > 0, "{c}");
+    };
+    none("no copy");
+    let _ = std::fs::create_dir(copies(&fx));
+    std::fs::set_permissions(copies(&fx), std::fs::Permissions::from_mode(0o700)).unwrap();
+    workriver_scan::mirror::make(&copies(&fx), fx.w.remote.as_str(), workriver_scan::mirror::Format::Sha1).unwrap();
+    none("nothing of the line");
+}
+
+/// Three ways a copy is there and gives no pair of commits: its line's ref is another commit,
+/// its place is of another make, and the directory the user named is away. None is read as
+/// code, and none is "not arrived".
+#[test]
+fn a_copy_that_does_not_read_as_one_is_never_code() {
+    let (fx, mut s, user) = served();
+    let r = repo(&fx);
+    cut(&mut s, &user, &fx.line);
+    let unreadable = |s: &Serve, user: &str, line: &LineId, copy: Value| {
+        let a = read(s, user, line, "diff");
+        assert_eq!(refusal(&a), (422, "diff.unreadable".into()), "{}", a.body);
+        for said in [fx.data.to_str().unwrap(), "mirror", "fatal", "git "] {
+            assert!(!a.body.contains(said), "{said:?} in {}", a.body);
+        }
+        assert_eq!(code(s, user, line)["copy"], copy);
+    };
+    git(&the_copy(&fx), &["update-ref", &format!("refs/workriver/lines/{}", fx.line.as_str()), &r.c2]);
+    unreadable(&s, &user, &fx.line, json!({"state": "unreadable"}));
+    git(&the_copy(&fx), &["config", "core.bare", "false"]);
+    unreadable(&s, &user, &fx.line, json!({"state": "unreadable", "reason": {"kind": "not_ours"}}));
+    drop(s);
+
+    let named = fx._dir.path().join("named");
+    let (away, s, user, line) = with_a_line(false, |fx| {
+        configure(&fx.data, &json!({"machine_id": A, "machine_name": "here", "socket": fx.data.join("api.sock"), "page_port": 0, "mirrors": named}));
+    });
+    unreadable(&s, &user, &line, json!({"state": "unreadable", "reason": {"kind": "no_root"}}));
+    assert!(!named.exists(), "a place the user named is never made");
+    let dir = away._dir.path().join("app");
+    std::fs::create_dir(&dir).unwrap();
+    std::process::Command::new("cp").arg("-R").arg(r.dir.join(".")).arg(&dir).status().unwrap();
+    std::fs::create_dir(&named).unwrap();
+    copied_of(&away, &named, &dir, &line);
+    assert_eq!(ok(read(&s, &user, &line, "diff"))["to"], json!(r.c2), "back by itself");
+}
+
+/// A branch that shares nothing with its base is copied and has no change to show.
+#[test]
+fn a_line_that_never_meets_its_base_says_so() {
+    let (fx, s, user) = served();
+    let dir = fx._dir.path().join("app");
+    std::fs::create_dir(&dir).unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    commit(&dir, "a.txt", "1\n", "the base");
+    git(&dir, &["switch", "-q", "--orphan", "feat/x"]);
+    commit(&dir, "b.txt", "1\n", "another beginning");
+    git(&dir, &["switch", "-q", "main"]);
+    copied(&fx, &dir);
+    let a = read(&s, &user, &fx.line, "diff");
+    assert_eq!(refusal(&a), (422, "diff.no_base".into()), "{}", a.body);
+    assert_eq!(code(&s, &user, &fx.line)["copy"]["state"], "held");
+}
+
+/// What the machine last said is told while its link stands, git's own words to the user alone;
+/// code of the line as it was defined before is said to be that.
+#[test]
+fn what_the_machine_said_and_an_older_definition_are_told() {
+    let (fx, mut s, user, line) = with_a_line(false, |_| ());
+    let edit = |to: Value| ok(post(s.port, &format!("/api/lines/{}/edit", line.as_str()), &fx.teamlead, &to));
+    // Its place is a folder that is no repository.
+    let place = projects::project_dir(&fx.data, &fx.w.project).join("app");
+    std::fs::create_dir_all(&place).unwrap();
+    edit(json!({"base": "main"}));
+    let c = code_until(&s, &user, &line, |c| c["failed"]["kind"] == "other");
+    assert!(!c["failed"]["detail"].as_str().unwrap().is_empty(), "{c}");
+    let theirs = code(&s, &fx.teamlead, &line);
+    assert_eq!((&theirs["failed"], &theirs["machine"]), (&json!({"kind": "other"}), &c["machine"]));
+
+    std::fs::remove_dir(&place).unwrap();
+    repo(&fx);
+    edit(json!({"base": "nope"}));
+    let c = code_until(&s, &user, &line, |c| c["failed"]["kind"] == "no_base");
+    assert_eq!((&c["failed"], &c["machine"]["link"]), (&json!({"kind": "no_base"}), &json!({"state": "connected"})));
+    edit(json!({"base": "main"}));
+    let c = code_until(&s, &user, &line, |c| c["copy"]["state"] == "held");
+    assert_eq!((&c["copy"]["current"], c.get("failed")), (&json!(true), None), "{c}");
+
+    edit(json!({"branch": "feat/later"}));
+    let old = code(&s, &user, &line);
+    assert_eq!((&old["copy"]["pair"], &old["copy"]["current"]), (&c["copy"]["pair"], &json!(false)));
+    assert_eq!(ok(read(&s, &user, &line, "diff"))["pair"], c["copy"]["pair"], "it is still shown");
+
+    edit(json!({"base": "nope", "branch": "feat/x"}));
+    code_until(&s, &user, &line, |c| c["failed"]["kind"] == "no_base");
+    cut(&mut s, &user, &line);
+    assert_eq!(code(&s, &user, &line).get("failed"), None, "it was of the link that is gone");
+}
+
+/// R17 is asked before the copy, the machine or anything of the line's code is looked at:
+/// whatever they are, the answer is the same to the byte, and says nothing of them.
+#[test]
+fn who_may_not_read_code_is_told_the_same_whatever_there_is() {
+    let (fx, mut s, user) = served();
+    let r = repo(&fx);
+    cut(&mut s, &user, &fx.line);
+    let first = ok(read(&s, &user, &fx.line, "diff"));
+    let reads = ["diff".to_string(), format!("diff?commit={}", r.c1), format!("whole?reading={}&path=a.txt", first["reading"].as_str().unwrap()), "code".into()];
+    for token in [&user, &fx.teamlead, &fx.worker] {
+        for what in &reads { assert_eq!(read(&s, token, &fx.line, what).status, 200, "{what}") }
+    }
+    let refused = |what: &str| {
+        [&fx.manager, &fx.blind, &fx.other_worker, &fx.other_teamlead].map(|token| reads.each_ref().map(|path| {
+            let a = read(&s, token, &fx.line, path);
+            assert_eq!((a.status, &a.json()["refused"]["params"]["row"]), (403, &json!("R17")), "{what}, {path}: {}", a.body);
+            for said in ["feat/x", "a.txt", "mirror", "cut_off", &r.c1, &r.c2, first["pair"].as_str().unwrap(), fx.data.to_str().unwrap()] {
+                assert!(!a.body.contains(said), "{what}, {path}: {said:?} in {}", a.body);
+            }
+            a.body
+        }))
+    };
+    let held = refused("a copy");
+    git(&the_copy(&fx), &["update-ref", &format!("refs/workriver/lines/{}", fx.line.as_str()), &r.c2]);
+    assert_eq!(refused("no pair"), held);
+    std::fs::remove_dir_all(the_copy(&fx)).unwrap();
+    assert_eq!(refused("no copy"), held);
+    std::fs::remove_dir(copies(&fx)).unwrap();
+    std::fs::write(copies(&fx), "").unwrap();
+    assert_eq!(read(&s, &user, &fx.line, "diff").code(), "diff.unreadable");
+    assert_eq!(refused("no directory"), held);
+}
+
+/// A commit whose parents a shallow clone left behind reads to git as one with none: its own
+/// change would be every file there is. It is not listed, and asked for by itself it is
+/// refused; the line's whole change is what a full clone's is.
+#[test]
+fn a_commit_at_the_cut_of_a_shallow_clone_is_not_shown_by_itself() {
+    let (fx, mut s, user) = served();
+    cut(&mut s, &user, &fx.line);
+    let dir = fx._dir.path().join("full");
+    std::fs::create_dir(&dir).unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    commit(&dir, "a.txt", "1\n", "the beginning");
+    git(&dir, &["switch", "-q", "-c", "feat/x"]);
+    let [left, edge, after] = ["s0", "s1", "s2"].map(|n| commit(&dir, &format!("{n}.txt"), n, n));
+    git(&dir, &["switch", "-q", "main"]);
+    commit(&dir, "m.txt", "m\n", "the base moves on");
+    git(&dir, &["switch", "-q", "feat/x"]);
+    git(&dir, &["merge", "-q", "--no-ff", "-m", "the base comes in", "main"]);
+    let merge = git(&dir, &["rev-parse", "HEAD"]);
+    let head = commit(&dir, "x.txt", "x\n", "the last");
+    git(&dir, &["switch", "-q", "main"]);
+    copied(&fx, &dir);
+    let full = ok(read(&s, &user, &fx.line, "diff"));
+    assert_eq!((hashes(&full), &full["more_commits"]), ([&head, &merge, &after, &edge, &left].map(String::clone).to_vec(), &json!(false)));
+    let of_edge = ok(read(&s, &user, &fx.line, &format!("diff?commit={edge}")));
+    assert_eq!(paths(&of_edge["files"]), ["s1.txt"]);
+
+    std::fs::remove_dir_all(the_copy(&fx)).unwrap();
+    let url = format!("file://{}", dir.display());
+    git(fx._dir.path(), &["clone", "-q", "--depth=4", "--no-single-branch", &url, "cut"]);
+    let shallow = fx._dir.path().join("cut");
+    git(&shallow, &["branch", "-q", "feat/x", "origin/feat/x"]);
+    assert_eq!(git(&shallow, &["rev-parse", "--is-shallow-repository"]), "true");
+    copied(&fx, &shallow);
+    let d = ok(read(&s, &user, &fx.line, "diff"));
+    assert_eq!((&d["from"], &d["to"], &d["paths"], &d["files"]), (&full["from"], &full["to"], &full["paths"], &full["files"]));
+    assert_eq!((hashes(&d), &d["more_commits"]), (vec![head, merge, after.clone()], &json!(true)));
+    assert_eq!(paths(&ok(read(&s, &user, &fx.line, &format!("diff?commit={after}")))["files"]), ["s2.txt"]);
+    for what in [format!("diff?commit={edge}"), format!("whole?commit={edge}&reading={}&path=s1.txt", of_edge["reading"].as_str().unwrap())] {
+        assert_eq!(refusal(&read(&s, &user, &fx.line, &what)), (422, "diff.at_the_cut".into()), "{what}");
+    }
+    assert_eq!(refusal(&read(&s, &user, &fx.line, &format!("diff?commit={left}"))), (404, "diff.not_in_line".into()));
+}

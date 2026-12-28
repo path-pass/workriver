@@ -65,14 +65,15 @@ fn calls_of<T>(dir: &Path, n: u8, read: impl FnOnce() -> T) -> (T, Vec<String>) 
     (got, calls)
 }
 
-/// The code view's plain first page (`views/diff.rs`, `line`) is nine gits: the branch
-/// resolved, where it meets its base (its upstream looked for, both resolved, their merge
-/// base), what changed, the sizes and the patch, the newest commits. Each has the fixed
-/// words and never asks; a patch is plumbing's, with no external diff and no textconv, and
+/// The code view's plain first page (`views/diff.rs`, `line`) is eight gits in a copy: the pair
+/// (its ref and the copy's settings side by side, its kind, its text), what changed, the sizes
+/// and the patch, the newest commits. A page after it starts with what changed. Each has the
+/// fixed words and never asks; a patch is plumbing's, with no external diff and no textconv, and
 /// its attributes are its commit's. Counted by the test's own git ([`own_git`]).
 #[test]
-fn a_code_views_first_page_is_nine_gits_with_the_fixed_words() {
-    in_child_with_own_git("a_code_views_first_page_is_nine_gits_with_the_fixed_words", |root| {
+fn a_code_views_first_page_is_eight_gits_with_the_fixed_words() {
+    in_child_with_own_git("a_code_views_first_page_is_eight_gits_with_the_fixed_words", |root| {
+        use mirror::{Definition, Format, Held, Holds, Pushed, Seen};
         let repo = root.join("repo");
         std::fs::create_dir(&repo).unwrap();
         sh(&repo, &["init", "-q", "-b", "main"]);
@@ -82,23 +83,31 @@ fn a_code_views_first_page_is_nine_gits_with_the_fixed_words() {
         sh(&repo, &["switch", "-q", "-c", "f"]);
         write(&repo, "a.txt", "one\ntwo\n");
         sh(&repo, &["commit", "-q", "-am", "two"]);
+        mirror::make(root, "copy", Format::Sha1).unwrap();
+        let copy = root.join("copy.git");
+        let look = mirror::look(&repo, &[Definition { branch: "f".into(), base: Some("main".into()) }]).unwrap();
+        let [Seen::Pair(seen)] = &look.lines[..] else { panic!("{look:?}") };
+        let sent = mirror::push(&root.join("own"), &repo, &copy, "line", seen, None, mirror::PUSH_LIMIT);
+        assert!(matches!(sent, Pushed::Done { .. }), "{sent:?}");
 
         let ((page, commits, to), calls) = calls_of(root, 0, || {
-            let to = resolve(&repo, "f").unwrap();
-            let from = merge_base(&repo, "main", &to).unwrap().unwrap();
-            let entries = changed(&repo, &from, &to).unwrap();
-            let page = patches(&repo, Diffed::Range { from: &from, to: &to }, &entries, 0, 50, 4 << 20).unwrap();
-            (page, newest(&repo, &from, &to, 11).unwrap(), to)
+            let Holds::Pair(Held { pair, id }) = mirror::pair(&copy, "line").unwrap() else { panic!() };
+            let (from, to) = (pair.base.unwrap(), pair.head);
+            let entries = changed(&copy, &from, &to).unwrap();
+            let page = patches(&copy, Diffed::Range { from: &from, to: &to }, &entries, 0, 50, 4 << 20).unwrap();
+            let commits = newest(&copy, &from, &to, 11).unwrap();
+            assert_eq!(mirror::cuts(&copy, &id), Ok(vec![]));
+            (page, commits, to)
         });
         assert_eq!((page.len(), page[0].add, commits.len()), (1, 1, 1));
-        assert_eq!(calls.len(), 9, "{calls:#?}");
+        assert_eq!(calls.len(), 8, "{calls:#?}");
         for call in calls {
             let words: Vec<_> = call.split_whitespace().collect();
             assert!(words.contains(&"prompt=0") && words.contains(&"--no-lazy-fetch") && words.contains(&"--no-optional-locks") && words.contains(&"--no-replace-objects"), "{call}");
             for setting in ["core.fsmonitor=false", "log.showsignature=false"] {
                 assert!(words.windows(2).any(|w| w[0] == "-c" && w[1].eq_ignore_ascii_case(setting)), "{call}");
             }
-            assert!(!words.contains(&"config") && !words.contains(&"log") && !words.contains(&"show"), "plumbing only: {call}");
+            assert!(!words.contains(&"log") && !words.contains(&"show"), "plumbing only: {call}");
             if words.contains(&"-p") {
                 assert!(words.contains(&"diff-tree") && words.contains(&"--no-ext-diff") && words.contains(&"--no-textconv") && words.contains(&format!("--attr-source={to}").as_str()), "{call}");
             }

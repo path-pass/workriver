@@ -533,6 +533,7 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("GET", format!("/api/attachments/{}", workriver::ids::AttachmentId::new())),
         ("GET", format!("/api/lines/{line}/diff")),
         ("GET", format!("/api/lines/{line}/whole")),
+        ("GET", format!("/api/lines/{line}/code")),
         ("POST", format!("/api/intents/{i}/finish")),
         ("POST", format!("/api/intents/{i}/lines")),
         ("POST", format!("/api/lines/{line}/edit")),
@@ -2152,31 +2153,42 @@ fn repo(fx: &Fx) -> Repo {
     Repo { dir, fork, c1, c2, on_main }
 }
 
+/// Where the copies of the code are, unless the user names another place.
+fn copies(fx: &Fx) -> PathBuf {
+    fx.data.join("mirror")
+}
+
 /// What the line's machine does at a look (machines.md 5.2), whole when this returns: the first
 /// team's line, as it is now in the repository at `dir`, is in the data service's copy, which is
 /// made when it is not there. The machine can be at it in the same moment and pushes the same.
 fn copied(fx: &Fx, dir: &Path) {
+    copied_of(fx, &copies(fx), dir, &fx.line);
+}
+
+/// [`copied`] of any line on `feat/x` with no base, into the copy under `root`: its pair's id.
+fn copied_of(fx: &Fx, root: &Path, dir: &Path, line: &LineId) -> String {
     use std::os::unix::fs::DirBuilderExt;
     use workriver_scan::mirror::{self, Definition, Holds, Seen};
-    let (root, pushes) = (fx.data.join("mirror"), fx._dir.path().join("pushes"));
-    for made in [&root, &pushes] {
+    let pushes = fx._dir.path().join("pushes");
+    for made in [root, &pushes] {
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(made).unwrap();
     }
     let id = fx.w.remote.as_str();
     let copy = root.join(format!("{id}.git"));
+    let own = pushes.join(dir.file_name().unwrap());
     let of = [Definition { branch: "feat/x".into(), base: None }];
     let until = Instant::now() + Duration::from_secs(60);
     loop {
         let look = mirror::look(dir, &of).unwrap();
         let [Seen::Pair(pair)] = &look.lines[..] else { panic!("{look:?}") };
-        let made = mirror::make(&root, id, look.format);
-        let held = mirror::pair(&copy, fx.line.as_str());
-        let expected = match &held {
-            Ok(Holds::Pair(held)) if held.pair == *pair => return,
-            Ok(Holds::Pair(held)) => Some(held.id.as_str()),
+        let made = mirror::make(root, id, look.format);
+        let held = mirror::pair(&copy, line.as_str());
+        let expected = match held {
+            Ok(Holds::Pair(held)) if held.pair == *pair => return held.id,
+            Ok(Holds::Pair(ref held)) => Some(held.id.as_str()),
             _ => None,
         };
-        let end = mirror::push(&pushes.join("app.git"), dir, &copy, fx.line.as_str(), pair, expected, mirror::PUSH_LIMIT);
+        let end = mirror::push(&own, dir, &copy, line.as_str(), pair, expected, mirror::PUSH_LIMIT);
         assert!(Instant::now() < until, "made {made:?}, held {held:?}, pushed {end:?}");
     }
 }
@@ -2290,6 +2302,8 @@ fn the_diff_pages_by_file_in_one_snapshot() {
     assert_eq!(paths(&first["files"]), vec!["a.txt"]);
     assert_eq!(first["paths"], json!([{"path": "a.txt", "status": "M"}, {"path": "b.txt", "status": "A"}]), "the first page lists every file, its texts by pages");
     let next = first["files"]["next"].as_str().unwrap().to_string();
+    let newest = || ok(get(s.port, &format!("/api/lines/{}/code", fx.line.as_str()), &user))["copy"]["pair"].clone();
+    assert_eq!(first["pair"], newest());
     git(&r.dir, &["switch", "-q", "feat/x"]);
     let c3 = commit(&r.dir, "b.txt", "b2\n", "c3: b again");
     git(&r.dir, &["switch", "-q", "main"]);
@@ -2299,11 +2313,12 @@ fn the_diff_pages_by_file_in_one_snapshot() {
     assert_eq!(paths(&second["files"]), vec!["b.txt"]);
     assert!(patch(&second["files"]["items"][0]).ends_with("@@ -0,0 +1 @@\n+b\n"), "the first page's b.txt: {second}");
     assert_eq!(second["files"].get("next"), None, "the end");
-    for listed in ["commits", "more_commits", "paths", "more_paths"] {
+    for listed in ["pair", "commits", "more_commits", "paths", "more_paths"] {
         assert_eq!(second.get(listed), None, "a page after the first lists no {listed}: {second}");
     }
     let fresh = ok(get(s.port, &path, &user));
     assert_eq!((fresh["to"].clone(), hashes(&fresh).len()), (json!(c3), 3));
+    assert!(fresh["pair"] == newest() && fresh["pair"] != first["pair"], "newer code has another name: {fresh}");
     let a = get(s.port, &format!("{path}?limit=1&after={next}&commit={}", r.c1), &user);
     assert_eq!((a.status, a.code().as_str()), (422, "position.invalid"));
 }
@@ -2474,27 +2489,6 @@ fn every_kind_of_change_through_the_route() {
     }
     let kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap_or_default()).unwrap_or(Value::Null);
     assert_eq!(kept, got, "the page's fixture is not the route's answer: run this test with UPDATE_FIXTURES=1 and look at the change");
-}
-
-/// P11 on one machine: a line's code is read on its team's machine, at its repository's
-/// place there. A line of an intent delegated to another machine is not read here; where the
-/// place holds no repository (yet), git's words say why.
-#[test]
-fn code_that_is_not_here_is_not_read() {
-    let made = std::cell::RefCell::new(None);
-    let (fx, s, user) = serve_fx(Fx::with(|w, _, _| {
-        let away = w.team("away");
-        let line = w.line(&away, Some(&w.remote));
-        w.n.raw().execute("UPDATE intent SET machine_id = ?1 WHERE id = ?2", workriver::store::rusqlite::params![node::mid(node::B).as_str(), away.intent.as_str()]).unwrap();
-        *made.borrow_mut() = Some(line);
-    }));
-    repo(&fx);
-    let line = made.into_inner().unwrap();
-    let a = get(s.port, &format!("/api/lines/{}/diff", line.as_str()), &user);
-    assert_eq!((a.status, a.code().as_str()), (422, "diff.elsewhere"), "{}", a.body);
-    std::fs::remove_dir_all(projects::project_dir(&fx.data, &fx.w.project).join("app")).unwrap();
-    let a = get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user);
-    assert_eq!((a.status, a.code().as_str()), (422, "diff.unreadable"), "{}", a.body);
 }
 
 /// `n` files of `size` bytes each, named `name-<k>.txt`, committed at once on the branch
@@ -2686,13 +2680,14 @@ fn any_path_pages_to_the_end() {
     assert!(seen.contains(&deep));
 }
 
-/// A repository's place is read and nothing above it: a place whose .git is gone inside a
-/// folder that is a repository with the line's branch is not that repository.
+/// A copy's place is read and nothing above it: a folder that is no copy, inside one that is a
+/// repository with the line's branch, is not that repository.
 #[test]
 fn nothing_above_the_place_is_read() {
     let (fx, s, user) = served();
-    let above = projects::project_dir(&fx.data, &fx.w.project);
-    std::fs::create_dir_all(above.join("app")).unwrap();
+    let above = copies(&fx);
+    std::fs::create_dir_all(above.join(format!("{}.git", fx.w.remote.as_str()))).unwrap();
+    std::fs::set_permissions(&above, std::fs::Permissions::from_mode(0o700)).unwrap();
     git(&above, &["init", "-q", "-b", "main"]);
     commit(&above, "secret.txt", "not the line's\n", "another repository");
     git(&above, &["switch", "-q", "-c", "feat/x"]);
@@ -2753,19 +2748,6 @@ exit 1
         assert_eq!(why["params"], json!({"found": version, "required": "2.45"}));
         let message = why["message"].as_str().unwrap();
         assert!(message.contains(version) && message.contains("2.45"), "{message}");
-    }
-}
-
-/// An answer never carries this machine's paths or git's own words: what git could not read
-/// is said in the service's words; git's go to the log.
-#[test]
-fn an_unreadable_answer_names_no_path_and_no_git_words() {
-    let (fx, s, user) = served();
-    let a = get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user);
-    assert_eq!((a.status, a.code().as_str()), (422, "diff.unreadable"), "{}", a.body);
-    let data = fx.data.to_string_lossy().into_owned();
-    for said in [data.as_str(), fx.data.canonicalize().unwrap().to_string_lossy().as_ref(), "fatal", "git ", "repos/"] {
-        assert!(!a.body.contains(said), "{said:?} in {}", a.body);
     }
 }
 
@@ -6083,3 +6065,5 @@ mod command_inventory;
 
 #[path = "entry/registration.rs"]
 mod registration;
+#[path = "entry/copies.rs"]
+mod copies;

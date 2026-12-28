@@ -18,6 +18,16 @@ pub enum Error {
     Io(#[from] std::io::Error),
 }
 
+/// A copy that could not be read, for what reads it like any repository.
+impl From<mirror::Reason> for Error {
+    fn from(why: mirror::Reason) -> Error {
+        match why {
+            mirror::Reason::GitTooOld { found, .. } => Error::GitTooOld { found, required: runner::REQUIRED },
+            why => Error::Git(format!("{why:?}")),
+        }
+    }
+}
+
 pub type Result<T> = std::result::Result<T, Error>;
 
 #[cfg(test)]

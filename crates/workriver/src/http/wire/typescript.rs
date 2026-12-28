@@ -42,6 +42,7 @@ fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
     MessageItems::export_all(cfg)?;
     Resolution::export_all(cfg)?;
     LineDiff::export_all(cfg)?;
+    LineCode::export_all(cfg)?;
     WholeFile::export_all(cfg)?;
     i::SweepNow::export_all(cfg)?;
     i::InputOne::export_all(cfg)?;

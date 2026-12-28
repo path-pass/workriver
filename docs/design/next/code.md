@@ -210,7 +210,7 @@ door; the review checks it (section 5 row 17). The first use: the
 | `workriver-unit` | Chat's port and the binary's store must name the same unit of work, and the chat crate cannot depend on the binary | None | `Backend` with its `Unit` and `View`, `Fault` and the reason `Why` a writer can give (section 4.5); and the ids two crates name, one type each: `MachineId`, `AgentId`, `MessageId`, `ProjectId`, `IntentId` (parsed, never a bare string, so the chat crate and the binary need no conversion between them). No row, no query | Every owner's port and logic; the store |
 | `workriver-chat` | The user's decision: its own module, nobody touches its tables; it must not know tasks, agents or the page | Its records: `message`, `chat_read` | [chat.md](chat.md) section 4, generic over the backend | The page service, the entry for agents' commands, `work`, `merges`, `inputs`, `delivery` |
 | `workriver-sidecar` | Another process with one protocol; it must not know the data service's files | The instance directory, the agent's file and its SQL, the harness child | The protocol's types; the `host` entry; a read-only reader of an agent's file | The binary's `host` entry; the machine service |
-| `workriver-scan` | It exists and is independent | None | As today | The page's code view, through the machine that holds the checkout ([services.md](services.md) 6.4) |
+| `workriver-scan` | It exists and is independent | None | As today | The page's code view, in the data service's copy; a machine's looks and pushes ([machines.md](machines.md) section 5) |
 
 `workriver-unit` depends on nothing. `workriver-chat` depends on `workriver-unit`.
 `workriver-sidecar` and `workriver-scan` depend on none of ours. The binary depends on all

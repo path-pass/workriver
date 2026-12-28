@@ -45,7 +45,7 @@ impl Rig {
         let server = open.link().clone();
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
         let _listener = open.listen(&rt).unwrap();
-        let entry = Arc::new(http::Entry::new(open.parts(), Arc::default()));
+        let entry = Arc::new(http::Entry::new(open.parts(), Arc::default(), Arc::new(crate::code::Disk::named(Default::default()))));
         server.commands.set(http::commands(entry.clone())).unwrap();
         server.reads.set(http::agent_reads(entry.clone())).unwrap();
         let table = new_id();

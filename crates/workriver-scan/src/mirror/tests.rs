@@ -320,7 +320,7 @@ fn a_directory_that_is_not_as_we_made_it_is_not_used() {
         assert_eq!(rig.push(L1, &of, None), Pushed::Failed(Reason::NotOurs), "{what}");
         assert_eq!(format_of(&rig.mirror), Err(Reason::NotOurs), "{what}");
         assert_eq!(make(rig.mirror.parent().unwrap(), REPO, Format::Sha1), Err(Reason::NotOurs), "{what}");
-        assert_eq!((pair(&rig.mirror, L1), pairs(&rig.mirror), cuts(&rig.mirror)), (Err(Reason::NotOurs), Err(Reason::NotOurs), Err(Reason::NotOurs)), "{what}");
+        assert_eq!((pair(&rig.mirror, L1), pairs(&rig.mirror)), (Err(Reason::NotOurs), Err(Reason::NotOurs)), "{what}");
         assert_eq!(files(), before, "{what}: nothing is written there");
         for name in [".git", "commondir", "config.worktree", "objects/info/alternates"] {
             let _ = std::fs::remove_dir_all(at(name)).or_else(|_| std::fs::remove_file(at(name)));
@@ -897,11 +897,11 @@ fn a_shallow_clone_and_a_full_one_in_either_order() {
         if full_first {
             rig.sent(L1);
             done(send_cut());
-            assert_eq!(cuts(&rig.mirror), Ok(vec![]), "the mirror had it all");
+            assert_eq!(cuts(&rig.mirror, &held(&rig.mirror, L2).id), Ok(vec![]), "the mirror had it all");
         } else {
             done(send_cut());
             rig.sent(L1);
-            let mut named = cuts(&rig.mirror).unwrap();
+            let mut named = cuts(&rig.mirror, &held(&rig.mirror, L1).id).unwrap();
             named.sort();
             assert!(!named.is_empty() && named.iter().all(|c| edge.contains(c.as_str())), "{named:?} of {edge}");
         }
@@ -965,7 +965,7 @@ fn the_file_that_says_where_a_clone_is_cut_is_read_with_care() {
     done(send("own"));
     // The mirror's own.
     write(&rig.mirror.join("shallow"), "junk\n");
-    assert_eq!(cuts(&rig.mirror), Err(Reason::BadCut));
+    assert_eq!(cuts(&rig.mirror, &of.head), Err(Reason::BadCut));
 }
 
 #[test]
@@ -1150,7 +1150,7 @@ fn nothing_the_account_or_the_place_names_is_started() {
         assert_eq!(done(push(&rig.path("fresh"), &rig.place, &rig.mirror, L2, &of, None)), id);
         assert_eq!(held(&rig.mirror, L2).pair, of);
         assert_eq!(pairs(&rig.mirror).unwrap().len(), 2);
-        assert_eq!(cuts(&rig.mirror), Ok(vec![]));
+        assert_eq!(cuts(&rig.mirror, &id), Ok(vec![]));
         assert_eq!(log(), "");
 
         // The receiving command keeps the account out by itself, as it must over ssh, where

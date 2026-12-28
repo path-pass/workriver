@@ -54,15 +54,17 @@ pub struct Entry {
     pub changes: Arc<changes::Changes>,
     /// Only the stand-in samples here. A linked machine has its own sampler.
     pub load: Arc<crate::metrics::Load>,
+    /// Where the code of the lines is read.
+    pub mirrors: Arc<crate::code::Disk>,
 }
 
 impl Entry {
     /// The entry over what `node` put together, made once per daemon; the change stream is
     /// fed by the owners' `watch` from here on.
-    pub fn new(parts: Parts, load: Arc<crate::metrics::Load>) -> Entry {
+    pub fn new(parts: Parts, load: Arc<crate::metrics::Load>, mirrors: Arc<crate::code::Disk>) -> Entry {
         let changes = Arc::new(changes::Changes::default());
         changes.connect(&parts);
-        Entry { parts, changes, load }
+        Entry { parts, changes, load, mirrors }
     }
 }
 

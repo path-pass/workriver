@@ -363,9 +363,11 @@ pub fn pairs(mirror: &Path) -> Result<Vec<(String, Holds)>, Reason> {
 }
 
 /// The commits at which the history in `mirror` was cut (a shallow clone's push). Git reads such
-/// a commit as one with no parent, so its own change cannot be told.
-pub fn cuts(mirror: &Path) -> Result<Vec<String>, Reason> {
-    let format = format_of(mirror)?;
+/// a commit as one with no parent, so its own change cannot be told. No git is run: `id` is of a
+/// commit that was read in the mirror before, which is when this can be told of it (a push writes
+/// where it is cut before anything reaches its commits).
+pub fn cuts(mirror: &Path, id: &str) -> Result<Vec<String>, Reason> {
+    let format = if id.len() == 40 { Format::Sha1 } else { Format::Sha256 };
     Ok(cut_at(&mirror.join("shallow"), format)?.unwrap_or_default().lines().map(str::to_string).collect())
 }
 

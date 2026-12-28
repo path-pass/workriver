@@ -226,6 +226,26 @@ alive: Array<Process>,
 unverifiable: Array<Process>, incomplete: Array<string>, };
 
 /**
+ * What the data service's copy has of a line.
+ */
+export type CodeCopy = { "state": "none" } | { "state": "held", pair: string, current: boolean, } | { "state": "unreadable", reason?: CodeReason, };
+
+/**
+ * The machine a line's code comes from.
+ */
+export type CodeMachine = { id: string, name: string, link: MachineLink, };
+
+/**
+ * Why code was not copied, or a copy not read: the kind as `workriver_scan::mirror::Reason`
+ * has it, and what it has beside.
+ */
+export type CodeReason = { kind: string, found?: string, required?: string, 
+/**
+ * Git's own words, and so another machine's text: the user's alone.
+ */
+detail?: string, };
+
+/**
  * A commit as it is named, without its content.
  */
 export type Commit = { hash: string, subject: string, author: string, date: string, 
@@ -621,6 +641,20 @@ export type LeadNeed = { intent: string, no: number, title: string, project: str
 export type Line = { id: LineId, intent: string, no: number, title: string, repository: string | null, branch: string | null, base: string | null, worktree: string | null, state: LineState, handoff: string | null, };
 
 /**
+ * What there is of a line's code (R17): the copy it is read from, what the line's machine last
+ * failed at, and where that machine is.
+ */
+export type LineCode = { line: LineId, copy: CodeCopy, 
+/**
+ * Said on the connection the machine has now; one that is not connected says nothing.
+ */
+failed?: CodeReason, 
+/**
+ * None: the line's intent is on no machine.
+ */
+machine: CodeMachine | null, };
+
+/**
  * A line's diff (R17): its two commits, where this reading is, a page of its files; on the
  * first page of the line's own diff, its commits and every path it changed.
  */
@@ -628,7 +662,11 @@ export type LineDiff = { line: LineId, from: string, to: string,
 /**
  * Where this reading is, for a file read whole in it: its two commits.
  */
-reading: string, files: Page<FilePatch>, commits?: Array<Commit>, more_commits?: boolean, paths?: Array<PathChanged>, more_paths?: number, 
+reading: string, files: Page<FilePatch>, 
+/**
+ * The pair of commits read, by the id [`CodeCopy::Held`] has: another id there is newer code.
+ */
+pair?: string, commits?: Array<Commit>, more_commits?: boolean, paths?: Array<PathChanged>, more_paths?: number, 
 /**
  * The one commit read, when one was named.
  */
@@ -689,6 +727,11 @@ unanswered?: Array<Sweep>, };
 export type MachineCutOff = { machine: string, name: string, since_ms: number, agents: number, };
 
 export type MachineIn = { id: string, name: string, };
+
+/**
+ * Whether new code can come from a machine now.
+ */
+export type MachineLink = { "state": "connected" } | { "state": "too_old" } | { "state": "cut_off", since_ms: number, } | { "state": "never_connected" } | { "state": "removed" };
 
 /**
  * The machine as it is now (R3: that one row, with its harness rows), after a write, or that

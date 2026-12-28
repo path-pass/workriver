@@ -105,6 +105,11 @@ impl Disk {
     /// One the user named: used as it is, also through a link, and never made.
     pub fn named(root: PathBuf) -> Self { Self { root, own: false } }
 
+    /// Where the copy of `repository` is, for one read of it.
+    pub fn copy(&self, repository: &RepositoryId) -> Result<PathBuf, Reason> {
+        self.checked().map(|()| self.path(repository))
+    }
+
     /// Before each use: what is there can have changed since the last.
     fn checked(&self) -> Result<(), Reason> {
         if !self.own { return Ok(()) }

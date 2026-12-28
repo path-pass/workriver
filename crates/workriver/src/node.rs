@@ -77,7 +77,7 @@ pub struct Opened {
     /// Keep the configured spelling for api.sock, including its path length.
     socket_dir: PathBuf,
     /// Where the copies of the code are, for the data service.
-    mirrors: crate::code::Disk,
+    mirrors: Arc<crate::code::Disk>,
     writers: Writers,
     parts: Parts,
     handle: Handle,
@@ -267,13 +267,9 @@ impl Node {
             data: data.to_owned(), port: port.unwrap_or(file.page_port), me: file.machine_id,
             timings: Timings::default(),
         };
-        // Neither is looked at here (machines.md 5.8).
-        let mirrors = match file.mirrors {
-            Some(named) => crate::code::Disk::named(named),
-            None => crate::code::Disk::own(data.join("mirror")),
-        };
-        let open = Self::assemble(s, socket_dir.to_owned(), lock, db, output, |_, _, db| Service::Data(Arc::new(Server::new(db))))?;
-        Ok(Opened { mirrors, ..open })
+        let mut open = Self::assemble(s, socket_dir.to_owned(), lock, db, output, |_, _, db| Service::Data(Arc::new(Server::new(db))))?;
+        if let Some(named) = file.mirrors { open.mirrors = Arc::new(crate::code::Disk::named(named)) }
+        Ok(open)
     }
 
     fn store(data: &DataDir) -> anyhow::Result<Arc<Sqlite>> {
@@ -323,7 +319,9 @@ impl Node {
             #[cfg(feature = "stand-in")]
             Service::Local(_) => {}
         }
-        Ok(Opened { mirrors: crate::code::Disk::named(PathBuf::new()), socket_dir, writers, parts, handle, service, listener, timings: s.timings, lock })
+        // Not looked at here (machines.md 5.8).
+        let mirrors = Arc::new(crate::code::Disk::own(data.join("mirror")));
+        Ok(Opened { mirrors, socket_dir, writers, parts, handle, service, listener, timings: s.timings, lock })
     }
 
 }
@@ -380,7 +378,7 @@ impl Opened {
         if matches!(&service, Service::Local(_)) {
             server.spawn(crate::metrics::sample(Arc::clone(&load)));
         }
-        let entry = Arc::new(crate::http::Entry::new(parts, load));
+        let entry = Arc::new(crate::http::Entry::new(parts, load, mirrors.clone()));
         entry.changes.on_consumer(&handle);
         server.spawn(Arc::clone(&entry.changes).tell_falls_due(parts.b));
         #[cfg(feature = "stand-in")]
@@ -396,7 +394,7 @@ impl Opened {
             #[cfg(feature = "stand-in")]
             Service::Local(rt) => { server.spawn(crate::http::serve(listener, entry, rt, rx)); }
             Service::Data(link) => {
-                server.spawn(link.clone().keep_lists(Arc::new(mirrors)));
+                server.spawn(link.clone().keep_lists(mirrors));
                 link.commands.set(crate::http::commands(entry.clone())).unwrap();
                 link.reads.set(crate::http::agent_reads(entry.clone())).unwrap();
                 let app = crate::http::data_router(entry, link);
