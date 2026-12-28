@@ -10,8 +10,8 @@ import { visible } from '@/content/visible'
 import { cn } from '@/lib/utils'
 import { contentLang } from '@/i18n'
 import { ActionItem, ActionMenu } from '@/ui/ActionMenu'
-import { line as agentLine } from '../agents/line'
-import { useAgentsText } from '../agents/text'
+import { line as agentLine, written } from '../agents/line'
+import { useAgentsText, useCause } from '../agents/text'
 import { useAct } from '../api/act'
 import * as calls from '../api/calls'
 import type { IntentLine, Machine, Size } from '../api/wire'
@@ -54,7 +54,7 @@ export interface RowProps {
 
 export function IntentRow({ intent, machine, machines, picked, draggable = false, dragOver = false, onDragStart, onDragEnd, onDrop, move, note }: RowProps) {
   const { t, lang } = useProjectsText()
-  const said = words(intent.shown, lang)
+  const said = words(intent.shown, lang, useCause())
   const state = visible(t(`intent.${said.key}`, said.values))
   const name = `i${intent.no}`
   const cut = useCutOff()(machine)
@@ -136,10 +136,11 @@ export function SizeMark({ size }: { size: Size | null }) {
  * action, one at a time.
  */
 function PickedLines({ intent, machines, button, line }: { line: (action?: ReactNode) => ReactNode; button?: Act; intent: IntentLine; machines: Machine[] }) {
-  const { t } = useProjectsText()
+  const { t, lang } = useProjectsText()
   const live = useLive(`picked:${intent.id}`, ['work', 'agents'], life => pickedIntent(intent.id, life))
   const [act, setAct] = useState<Act | null>(null)
   const { t: say } = useAgentsText()
+  const cause = useCause()
   const again = useAct()
   const failed = live.error !== undefined && live.data === undefined
   const lead = live.data
@@ -159,7 +160,7 @@ function PickedLines({ intent, machines, button, line }: { line: (action?: React
         </button>
       ))}
       {/* Where "start again" would be: why its machine's removal rules it out, and the way out. */}
-      {note && <p className="text-xs text-rail-ink-2" data-note="">{visible(say(note.key as never, note.values))}</p>}
+      {note && <p className="text-xs text-rail-ink-2" data-note="">{visible(say(note.key as never, written(note.values, lang, cause)))}</p>}
       <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-rail-ink-2">
         {lead && (
           <button

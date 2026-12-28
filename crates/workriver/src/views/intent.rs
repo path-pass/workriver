@@ -5,7 +5,7 @@ use crate::access::{Action, Error, Principal, Target, authorize};
 use crate::{agents, projects, work};
 use crate::ids::MachineId;
 use crate::agents::{Agent, AgentState, By, Closes};
-use crate::work::{Intent, IntentState, Team, TeamState};
+use crate::work::{Intent, IntentState, Team, TeamState, Cause};
 use std::time::SystemTime;
 use workriver_unit::{Fault, FaultKind};
 
@@ -19,13 +19,13 @@ pub enum Shown {
     /// Its machine is cut off, since when it was last heard.
     CutOff { #[ts(type = "number")] since_ms: u64 },
     CloseInProgress,
-    StartFailed { reason: String },
+    StartFailed { reason: Cause },
     WaitingToStart,
     NeedsYou,
     TeamleadClosed { by: By },
     /// Its machine was removed: the teamlead had `started` and is closed, or its start failed.
     MachineRemoved { started: bool },
-    Stuck { lead: AgentState, reason: Option<String> },
+    Stuck { lead: AgentState, reason: Option<Cause> },
     WaitingForQuota { #[ts(type = "number")] since_ms: u64 },
     Finished,
     UnderWay,
@@ -49,10 +49,11 @@ pub fn shown(intent: &Intent, team: Option<&Team>, lead: Option<(&Agent, &Closes
         return Ok(CloseInProgress);
     }
     let Some(team) = team else { return Ok(WaitingToStart) };
+    let reason = team.fail_reason.as_deref().map(Cause::of);
     match team.state {
         TeamState::Stopped => return Err(broken("a stopped team on a delegated intent")),
-        TeamState::Failed if team.fail_reason.as_deref() == Some(work::MACHINE_REMOVED) => return Ok(MachineRemoved { started: false }),
-        TeamState::Failed => return Ok(StartFailed { reason: team.fail_reason.clone().ok_or_else(|| broken("no start failure reason"))? }),
+        TeamState::Failed if reason == Some(Cause::MachineRemoved) => return Ok(MachineRemoved { started: false }),
+        TeamState::Failed => return Ok(StartFailed { reason: reason.ok_or_else(|| broken("no start failure reason"))? }),
         TeamState::Starting => return Ok(WaitingToStart),
         TeamState::Working | TeamState::Finished => {}
     }
@@ -63,7 +64,7 @@ pub fn shown(intent: &Intent, team: Option<&Team>, lead: Option<(&Agent, &Closes
         match a.state {
             AgentState::Closed if a.machine_removed() => return Ok(MachineRemoved { started: true }),
             AgentState::Closed => return Ok(TeamleadClosed { by: closes.by() }),
-            lead @ (AgentState::Lost | AgentState::Stopped) => return Ok(Stuck { lead, reason: team.fail_reason.clone() }),
+            lead @ (AgentState::Lost | AgentState::Stopped) => return Ok(Stuck { lead, reason }),
             _ => {}
         }
     }
@@ -228,7 +229,7 @@ mod tests {
         let (i, mut t, a, c) = working();
         t.state = TeamState::Failed;
         t.fail_reason = Some("bad start".into());
-        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1, None).unwrap(), Shown::StartFailed { reason: "bad start".into() });
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1, None).unwrap(), Shown::StartFailed { reason: Cause::Text { text: "bad start".into() } });
     }
 
     #[test]
@@ -260,7 +261,7 @@ mod tests {
         let (i, mut t, mut a, c) = working();
         a.state = AgentState::Stopped;
         t.fail_reason = Some("retry".into());
-        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0, None).unwrap(), Shown::Stuck { lead: AgentState::Stopped, reason: Some("retry".into()) });
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0, None).unwrap(), Shown::Stuck { lead: AgentState::Stopped, reason: Some(Cause::Text { text: "retry".into() }) });
     }
 
     #[test]

@@ -226,6 +226,22 @@ fn only_idle_members_with_no_deliveries_end_a_model_step() {
     assert!(settled(&[json!({"state":"stopped","start_error":"launch failed"})]).is_err());
 }
 
+#[test]
+fn a_failed_start_ends_the_wait_with_its_reason() {
+    // As the service gives it: a kind and its values.
+    let why = json!({"kind":"harness_cannot_run","agent":"manager","machine":"here","harness":"codex"});
+    let list = |a: Value| json!({"items":[{"role":"worker","intent":"i","start_error":why.clone()}, a]});
+    let manager = |state: &str, why: Value| list(json!({"role":"manager","intent":null,"state":state,"generation":1,"runs_version":"1","start_error":why}));
+    let e = up(&manager("stopped", why.clone()), "manager").unwrap_err();
+    assert!(e.starts_with("INVALID manager: ") && e.contains("harness_cannot_run") && e.contains("codex"), "{e}");
+    assert_eq!(up(&manager("starting", Value::Null), "manager"), Ok(None));
+    assert_eq!(up(&manager("idle", Value::Null), "manager").unwrap().unwrap()["state"], "idle");
+    let team = |why: Value| json!({"state":"failed","fail_reason":why});
+    assert!(reason(&team(why.clone())["fail_reason"]).unwrap().contains("harness_cannot_run"));
+    assert_eq!(reason(&team(Value::Null)["fail_reason"]), None);
+    assert_eq!(reason(&json!({})["fail_reason"]), None);
+}
+
 // The shape of a real run: the manager started a to-do, which made intent "i1", added "i2"
 // for the same work, and abandoned "i2" before it was ever delegated. Every intent has a
 // teamlead row from its making; i2's was never started.

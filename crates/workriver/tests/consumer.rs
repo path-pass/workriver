@@ -18,6 +18,7 @@ use workriver::access::Role;
 use workriver::agents::{self, AgentState, Event};
 use workriver::delivery::{self, Order, State, reason};
 use workriver::ids::{AgentId, ThingId};
+use workriver::work::Cause;
 use workriver_chat::{Recipient, Who};
 use workriver_sidecar::core::Input;
 use workriver_sidecar::protocol::{self as p, ToDaemon};
@@ -854,6 +855,7 @@ fn a_hello_that_states_the_harness_unusable_keeps_the_fact_beside_the_state_and_
     let a = t.agent(&x);
     assert_eq!((a.state, a.unusable_reason.as_deref(), a.unusable_since), (AgentState::Idle, Some("quota"), Some(since)), "a restart keeps the fact, not moved");
     assert_eq!(posted(&t), 1, "nor posts twice");
+    assert_eq!(kinds_of(&t, &x), [json!({"agent": x.as_str(), "event": {"kind": "out_of_quota"}})]);
 }
 
 #[test]
@@ -1317,8 +1319,9 @@ fn a_failed_launch_may_be_claimed_again_at_once() {
     t.k.w.n.raw().execute("UPDATE agent SET state = 'starting' WHERE id = ?1", [x.as_str()]).unwrap();
     t.handle(Event::Frame { conn, frame: ToDaemon::Stopped { seq: 100, reason: Some("no harness\nfrom a path".into()) } });
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
-    assert_eq!(t.agent(&x).start_error.as_deref(), Some("no harness\nfrom a path"));
+    assert_eq!(t.agent(&x).start_error.as_deref().map(Cause::of), Some(Cause::Reported { text: "no harness\nfrom a path".into() }));
     assert_eq!(t.k.w.n.posted("agent")[0].text, format!("Agent {x} could not start."));
+    assert_eq!(kinds_of(&t, &x), [json!({"agent": x.as_str(), "event": {"kind": "did_not_start"}})]);
     assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), 2);
 }
 
@@ -1863,9 +1866,16 @@ fn said_of(t: &T, a: &AgentId) -> Vec<(Option<String>, String)> {
     t.k.w.n.posted("agent").into_iter().filter(|m| m.text.contains(a.as_str())).map(|m| (m.recipient, m.text)).collect()
 }
 
+/// The kinds and values beside those sentences, for the page (a reminder has none).
+fn kinds_of(t: &T, a: &AgentId) -> Vec<serde_json::Value> {
+    let c = t.k.w.n.raw();
+    let mut st = c.prepare("SELECT said FROM message WHERE record_kind = 'agent' AND record_id = ?1 AND said IS NOT NULL ORDER BY created_at, pos").unwrap();
+    st.query_map([a.as_str()], |r| r.get::<_, String>(0)).unwrap().map(|s| serde_json::from_str(&s.unwrap()).unwrap()).collect()
+}
+
 /// "Needs you"'s rows of the manager (true) and the teamlead that are not started again: how
 /// many times each ended, and why at the last; and the project's number.
-fn not_started_again(t: &T) -> (Vec<(bool, u32, String)>, u32) {
+fn not_started_again(t: &T) -> (Vec<(bool, u32, Cause)>, u32) {
     use workriver::views::{intent::Shown, needs};
     let w = &t.k.w;
     w.n.b
@@ -1922,13 +1932,16 @@ fn a_role_that_keeps_ending_soon_is_started_again_after_a_growing_wait_and_not_a
         let row = t.agent(&a);
         assert_eq!((row.generation, row.state), (5, AgentState::Stopped), "{case}: not started again");
         let why = match how {
-            Ends::Exits => "exited",
-            Ends::Killed => "its process is gone",
+            Ends::Exits => Cause::Reported { text: "exited".into() },
+            Ends::Killed => Cause::ProcessGone,
         };
-        assert_eq!(row.start_error.as_deref(), Some(why), "{case}: a failed start, with the last reason");
-        assert_eq!(rows, [(manager, 5, why.to_string())], "{case}");
+        assert_eq!(row.start_error.as_deref().map(Cause::of).as_ref(), Some(&why), "{case}: a failed start, with the last reason");
+        assert_eq!(rows, [(manager, 5, why)], "{case}");
         let to = (!manager).then(|| "manager".to_string());
         assert_eq!(said_of(&t, &a).split_off(4), [(to, format!("Agent {a} stopped soon after its start 5 times in a row and is not started again."))], "{case}: said once");
+        let kinds = kinds_of(&t, &a);
+        assert_eq!(kinds[0], json!({"agent": a.as_str(), "event": {"kind": "started_again", "generation": 2}}), "{case}");
+        assert_eq!(kinds[4..], [json!({"agent": a.as_str(), "event": {"kind": "keeps_stopping", "times": 5}})], "{case}");
         t.no_failures();
     }
 }
@@ -2288,6 +2301,7 @@ fn each_way_a_start_ends_and_what_follows() {
     let row = t.agent(&t.x());
     assert_eq!((row.generation, row.state, row.short_runs), (1, AgentState::Stopped, 0));
     assert_eq!(said_of(&t, &t.x()), [(Some("teamlead".into()), format!("Agent {} stopped: its harness exited.", t.x()))]);
+    assert_eq!(kinds_of(&t, &t.x()), [json!({"agent": t.x().as_str(), "event": {"kind": "stopped", "why": {"kind": "harness_exited"}}})]);
 }
 
 // ---- delivery.md R2, R6 and R8 through the consumer ------------------------------------------
@@ -4559,7 +4573,7 @@ fn a_hello_of_another_protocol_fails_the_start_and_says_what_to_update() {
         }
         let a = t.agent(&x);
         assert_eq!(a.state, AgentState::Stopped);
-        assert!(a.start_error.as_deref().is_some_and(|w| w.contains(update)), "{:?}", a.start_error);
+        assert!(a.start_error.as_deref().is_some_and(|w| Cause::of(w).to_string().contains(update)), "{:?}", a.start_error);
         assert_eq!((t.position(&x), a.session), (before, None), "nothing of the hello is recorded");
         assert_eq!(t.consumer.borrow().bound(&x), None);
         assert_eq!(t.state(&m).0, State::Waiting);
@@ -4577,7 +4591,7 @@ fn a_running_agent_refused_for_its_protocol_keeps_the_reason() {
     t.kill(&x);
     let a = t.agent(&x);
     assert_eq!(a.state, AgentState::Stopped);
-    assert!(a.start_error.as_deref().is_some_and(|w| w.contains("Update workriver on here")), "{:?}", a.start_error);
+    assert_eq!(a.start_error.as_deref().map(Cause::of), Some(Cause::MachineOlder { machine: "here".into() }));
 }
 
 /// The same while another machine's word has paused work: what a sidecar's connection shows is
@@ -4603,7 +4617,7 @@ fn a_refusal_for_its_protocol_is_recorded_during_a_pause() {
         t.no_failures();
         let a = t.agent(&x);
         assert_eq!(a.state == AgentState::Stopped, starting);
-        assert!(a.start_error.as_deref().is_some_and(|w| w.contains("Update workriver on here")), "starting: {starting}: {:?}", a.start_error);
+        assert_eq!(a.start_error.as_deref().map(Cause::of), Some(Cause::MachineOlder { machine: "here".into() }), "starting: {starting}");
     }
 }
 

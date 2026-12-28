@@ -1,5 +1,5 @@
 // Presentation of the state the service chose (page.md 4).
-import type { Intent, IntentAct, Shown } from '../api/wire'
+import type { Cause, Intent, IntentAct, Shown } from '../api/wire'
 import type en from '@/i18n/next/projects/en'
 import { shortTime } from '../agents/line'
 
@@ -13,7 +13,7 @@ interface Said {
   button?: Act
 }
 
-export function words(s: Shown, lang: string): Said {
+export function words(s: Shown, lang: string, cause: (c: Cause) => string): Said {
   switch (s.word) {
     case 'abandoned':
     case 'draft':
@@ -27,7 +27,7 @@ export function words(s: Shown, lang: string): Said {
     case 'close_in_progress':
       return { key: s.word, tone: 'amber' }
     case 'start_failed':
-      return { key: s.word, values: { reason: s.reason }, tone: 'hold', button: 'start_again' }
+      return { key: s.word, values: { reason: cause(s.reason) }, tone: 'hold', button: 'start_again' }
     case 'needs_you':
       return { key: s.word, tone: 'you' }
     case 'teamlead_closed':
@@ -38,12 +38,11 @@ export function words(s: Shown, lang: string): Said {
       }
     case 'machine_removed':
       return { key: s.started ? 'teamleadMachineRemoved' : 'startMachineRemoved', tone: s.started ? 'neutral' : 'hold' }
-    case 'stuck':
-      return {
-        key: s.reason === null ? 'stuck' : 'stuckWhy',
-        values: s.reason === null ? undefined : { reason: s.reason },
-        tone: 'hold', button: s.lead === 'stopped' ? 'start_again' : undefined,
-      }
+    case 'stuck': {
+      const values = s.reason === null ? undefined : { reason: cause(s.reason) }
+      if (s.lead === 'stopped') return { key: values ? 'stoppedWhy' : 'stopped', values, tone: 'hold', button: 'start_again' }
+      return { key: values ? 'stuckWhy' : 'stuck', values, tone: 'hold' }
+    }
     case 'waiting_for_quota':
       return { key: s.word, values: { since: shortTime(s.since_ms, lang) }, tone: 'hold' }
     case 'finished':

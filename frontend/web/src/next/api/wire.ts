@@ -27,7 +27,19 @@ unusable_reason: string | null, unusable_since_ms: number | null,
 /**
  * None for a role's row never started (data.md 6.1).
  */
-started_by: By | null, closed_generation: number | null, start_error: string | null, harness_error?: HarnessError, blind: string | null, };
+started_by: By | null, closed_generation: number | null, start_error: Cause | null, harness_error?: HarnessError, blind: string | null, };
+
+export type AgentEvent = { "kind": "stopped", why: Cause, } | { "kind": "started_again", generation: number, } | { "kind": "did_not_start" } | { "kind": "keeps_stopping", times: number, } | { "kind": "out_of_quota" } | { "kind": "closed", left: Array<number>, };
+
+export type AgentNotice = { agent: string, 
+/**
+ * What happened to it; none when only `answers` are told.
+ */
+event?: AgentEvent, 
+/**
+ * The user's answers that waited for it.
+ */
+answers?: Array<NotGiven>, };
 
 /**
  * An agent after a write (R12, with R19's part as the caller may read it).
@@ -182,6 +194,8 @@ export type BriefTodo = { id: TodoId, title: Short, };
 export type By = { "kind": "user" } | { "kind": "agent", agent: string, } | { "kind": "workriver" };
 
 export type Candidate = { harness: string, path: string | null, version: string | null, reason: VersionError | null, };
+
+export type Cause = { "kind": "harness_exited" } | { "kind": "process_gone" } | { "kind": "harness_not_up" } | { "kind": "sidecar_exited" } | { "kind": "too_late" } | { "kind": "harness_not_added", agent: string, machine: string, harness: string, } | { "kind": "harness_cannot_run", agent: string, machine: string, harness: string, } | { "kind": "machine_older", machine: string, } | { "kind": "machine_newer", machine: string, } | { "kind": "machine_removed" } | { "kind": "reported", text: string, } | { "kind": "text", text: string, };
 
 /**
  * A channel: a project's or an intent's.
@@ -732,7 +746,7 @@ export type ManagerBrief = { agent: BriefAgent, project: BriefProject, repositor
  * A project whose manager stopped soon after its start so many times in a row that it is not
  * started again, and why the last time.
  */
-export type ManagerNeed = { project: string, reason: string, tries: number, since_ms: number, };
+export type ManagerNeed = { project: string, reason: Cause, tries: number, since_ms: number, };
 
 export type MarkIn = { place: string, root?: string | null, upto: number, };
 
@@ -832,6 +846,11 @@ export type Names = { [key in string]: Name };
  * expired sign-ins, the machines cut off with work waiting.
  */
 export type Needs = { project_titles: { [key in string]: string }, gates: Array<GateNeed>, approvals: Array<ApprovalNeed>, stopped: Array<StoppedNeed>, leads: Array<LeadNeed>, managers: Array<ManagerNeed>, findings: Array<FindingsNeed>, messages: MessagePage, sign_in: Array<MachineSignIn>, cut_off: Array<MachineCutOff>, };
+
+/**
+ * The user's answer (`message`) to `gate`, put before `task`, that its agent was not given, or not surely.
+ */
+export type NotGiven = { message: string, gate: string, task: string, };
 
 export type Note = { id: NoteId, intent: string, task: TaskId | null, 
 /**
@@ -1054,7 +1073,11 @@ export type ReceiptCode = "no_target" | "intent_abandoned" | "already_answered" 
  * A message's record (a card): its kind and id. What the card draws of it is in the list's
  * `Records`, under that id, and absent there when the record's own row refuses the caller.
  */
-export type Record = { kind: RecordKind, id: string, failed?: Failed, };
+export type Record = { kind: RecordKind, id: string, failed?: Failed, 
+/**
+ * What the text says of an agent, by its kind; none on a record from before the kinds.
+ */
+notice?: AgentNotice, };
 
 /**
  * The kind of record a card shows (page.md 8), as the chat crate stores it and the wire
@@ -1170,7 +1193,7 @@ export type SettledHow = "answered" | "withdrawn" | "gone";
 
 export type Short = string;
 
-export type Shown = { "word": "abandoned" } | { "word": "done" } | { "word": "draft" } | { "word": "cut_off", since_ms: number, } | { "word": "close_in_progress" } | { "word": "start_failed", reason: string, } | { "word": "waiting_to_start" } | { "word": "needs_you" } | { "word": "teamlead_closed", by: By, } | { "word": "machine_removed", started: boolean, } | { "word": "stuck", lead: AgentState, reason: string | null, } | { "word": "waiting_for_quota", since_ms: number, } | { "word": "finished" } | { "word": "under_way" };
+export type Shown = { "word": "abandoned" } | { "word": "done" } | { "word": "draft" } | { "word": "cut_off", since_ms: number, } | { "word": "close_in_progress" } | { "word": "start_failed", reason: Cause, } | { "word": "waiting_to_start" } | { "word": "needs_you" } | { "word": "teamlead_closed", by: By, } | { "word": "machine_removed", started: boolean, } | { "word": "stuck", lead: AgentState, reason: Cause | null, } | { "word": "waiting_for_quota", since_ms: number, } | { "word": "finished" } | { "word": "under_way" };
 
 /**
  * What a request shows (page.md 6.1): its line's implementation tasks and reviews, and the
@@ -1465,7 +1488,7 @@ export type TaskState = "todo" | "doing" | "delivered" | "dropped" | "waiting" |
 /**
  * A team, with `lead`, its intent's teamlead: the role's row, read by its role.
  */
-export type Team = { id: string, intent: string, machine: string, state: TeamState, lead: string, tried: number, fail_reason: string | null, handoff: string | null, };
+export type Team = { id: string, intent: string, machine: string, state: TeamState, lead: string, tried: number, fail_reason: Cause | null, handoff: string | null, };
 
 /**
  * A team after a write (R5): null when the intent has none.
@@ -1548,7 +1571,11 @@ export type VersionError = "not_found" | "not_executable" | "failed" | "timeout"
 /**
  * A message, an answer, a stop or a close that waits for an agent (R24's list).
  */
-export type WaitingItem = { id: string, kind: DeliveryKind, sender: string, state: DeliveryState, message: string | null, first_line: string | null, generation: number | null, turn: number | null, created_at: string, begun_at: string | null, take_back: TakeBack | null, };
+export type WaitingItem = { id: string, kind: DeliveryKind, sender: string, state: DeliveryState, message: string | null, first_line: string | null, 
+/**
+ * In place of `first_line`: workriver's notice of an agent, by its kind.
+ */
+notice?: AgentNotice, generation: number | null, turn: number | null, created_at: string, begun_at: string | null, take_back: TakeBack | null, };
 
 /**
  * What waits for an agent: the message it holds, and how many wait behind it.

@@ -1798,7 +1798,7 @@ pub fn other_protocol() {
     for (a, update) in agents.iter().zip([format!("Update workriver on {name}"), "Update workriver where the data service runs".into(), "Update workriver where the data service runs".into()]) {
         let row = c.agent(&a.id);
         assert_eq!(row.state, AgentState::Stopped);
-        assert!(row.start_error.as_deref().is_some_and(|w| w.contains(&update)), "{:?}", row.start_error);
+        assert!(row.start_error.as_deref().is_some_and(|w| workriver::work::Cause::of(w).to_string().contains(&update)), "{:?}", row.start_error);
         assert_eq!(c.count(&format!("SELECT count(*) FROM agent_position WHERE agent_id = '{}'", a.id)), 0);
     }
     assert_eq!(c.agent(&agents[3].id).state, AgentState::Starting, "its harness is not up yet");
@@ -1924,7 +1924,7 @@ fn confirmation(run: &mut Run, root: &Path, port: u16, point: &str, cut: Option<
         } else {
             assert_eq!(result["result"], "NoChild");
             assert_eq!(result["not_started"], true);
-            (ActionId(format!("end:{manager}/2")), "end:done", "the launch deadline passed before its sidecar was started".into())
+            (ActionId(format!("end:{manager}/2")), "end:done", workriver::work::Cause::TooLate.stored())
         }
     };
     let check = || {

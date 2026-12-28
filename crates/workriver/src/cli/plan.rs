@@ -20,7 +20,7 @@ struct Record {
 }
 #[derive(Deserialize)]
 struct Team {
-    id: String, state: String, lead: String, handoff: Option<String>, fail_reason: Option<String>,
+    id: String, state: String, lead: String, handoff: Option<String>, fail_reason: Option<crate::work::Cause>,
 }
 #[derive(Deserialize)]
 struct Row {
@@ -54,7 +54,7 @@ impl Intent {
         if let Some(t) = d.team {
             out += &format!("\nteam {} {} lead {}",t.id,t.state,t.lead);
             if let Some(m) = t.handoff { out += &format!(" handoff {m}"); }
-            if let Some(reason) = t.fail_reason { budget.body(&mut out,&reason); }
+            if let Some(reason) = t.fail_reason { budget.body(&mut out,&reason.to_string()); }
         }
         budget.finish(&mut out,&format!("intent show {intent}"));
         for l in d.lines.into_iter().flatten() {

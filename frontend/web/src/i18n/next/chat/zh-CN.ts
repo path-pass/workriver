@@ -42,6 +42,7 @@ const zhCN: OneForm<typeof en> = {
   showAll: '显示全部',
   reply: '在线程里回复',
   replies_other: '{{count}} 条回复',
+  answerWaits: '正在送达…',
   word: {
     not_delivered: '未送达',
     not_delivered_ended: '未送达',

@@ -87,7 +87,7 @@ test("W6: start the manager again; the service's refusal is shown in place", asy
     u => /^\/api\/projects\/[^/]+$/.test(u.pathname),
     r =>
       rewrite(r, body => {
-        Object.assign(body.manager, { state: 'stopped', start_again: true, start_error: 'made up', situation: { row: 'stopped' } })
+        Object.assign(body.manager, { state: 'stopped', start_again: true, start_error: { kind: 'text', text: 'made up' }, situation: { row: 'stopped' } })
       }),
   )
   // Once the daemon starts a new generation, the service refuses another start.

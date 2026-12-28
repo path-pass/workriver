@@ -3,7 +3,7 @@ use super::*;
 use crate::{store::rusqlite::types::Value as Cell};
 use node::world::Team;
 
-const REMOVED: &str = "its machine was removed";
+const REMOVED: &str = r#"{"kind":"machine_removed"}"#;
 
 impl Rig {
     pub(super) fn ask_page(&self, method: &str, path: &str) -> (u16, Value) { self.ask_with(method, path, "{}") }

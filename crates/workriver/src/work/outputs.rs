@@ -146,15 +146,30 @@ pub fn answered_with<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId, messa
     ))
 }
 
+/// The user's answer (`message`) to `gate`, put before `task`, that its agent was not given, or not surely.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[ts(export_to = "wire.ts")]
+pub struct NotGiven {
+    pub message: String,
+    pub gate: String,
+    pub task: String,
+}
+
+impl std::fmt::Display for NotGiven {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "The user's answer to gate {}, put before task {}, may not have reached its agent: read it with `workriver output show {}` and see to what it asks.", self.gate, self.task, self.message)
+    }
+}
+
 /// What the teamlead is told of the messages `sent` to an agent that it was not given, or not surely:
-/// those that answer a gate put before its task, each with the command that reads it. Empty: none does.
-pub fn not_given<B: WorkStore>(b: &B, view: &B::View<'_>, sent: &[MessageId]) -> Result<String, Fault> {
-    let mut said = String::new();
+/// those that answer a gate put before its task.
+pub fn not_given<B: WorkStore>(b: &B, view: &B::View<'_>, sent: &[MessageId]) -> Result<Vec<NotGiven>, Fault> {
+    let mut said = Vec::new();
     for m in sent {
         let Some(o) = b.output(O, view, m)? else { continue };
         let gate = b.task(O, view, &o.task)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {m} answers the gate {}, which is not here", o.task)))?;
         let Some(held) = gate.blocks else { continue };
-        said += &format!(" The user's answer to gate {}, put before task {held}, may not have reached its agent: read it with `workriver output show {m}` and see to what it asks.", gate.id);
+        said.push(NotGiven { message: m.to_string(), gate: gate.id.to_string(), task: held.to_string() });
     }
     Ok(said)
 }

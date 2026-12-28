@@ -213,6 +213,8 @@ impl Quiet {
 pub struct RecordRef {
     pub kind: String,
     pub id: String,
+    /// What the text says of it as a kind and values, for the page: the service's own, kept as given.
+    pub said: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

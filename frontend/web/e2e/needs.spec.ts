@@ -132,7 +132,7 @@ for (const width of [1440, 900])
         if (at === undefined) return
         body.stopped = [{ task: at.task, name: at.name, title: at.title, intent: at.intent, project: at.project, agent: 'w', agent_name: 'worker-2', gone: false, since_ms }]
         body.leads = [{ intent: at.intent, no: 7, title: 'Rate limits', project: at.project, shown: { word: 'stuck', lead: 'stopped', reason: null }, tries: null, since_ms }]
-        body.managers = [{ project: at.project, reason: 'its harness exited', tries: 5, since_ms }]
+        body.managers = [{ project: at.project, reason: { kind: 'harness_exited' }, tries: 5, since_ms }]
         body.cut_off = [{ machine, name: 'studio', since_ms, agents: 2 }]
       }),
     )
@@ -152,6 +152,7 @@ for (const width of [1440, 900])
     }
     const panel = page.locator(`[data-task-panel="${gate.task}"]`)
     await list()
+    await expect(page.locator('[data-row="manager"]').first()).toContainText('its harness exited')
     if (width === 1440) await page.screenshot({ path: test.info().outputPath('needs.png') })
     await lead('gate', gate.task)
     await expect(panel).toBeVisible()
