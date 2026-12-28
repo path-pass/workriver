@@ -1964,7 +1964,7 @@ pub(crate) fn machine_removed<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, machi
 
 /// X1: whether `machine` has yet to take the start asked of it for an intent delegated there:
 /// no team, or one that has not taken the latest request.
-fn start_due<B: WorkStore>(b: &B, view: &B::View<'_>, machine: &MachineId, id: &IntentId) -> Result<bool, Fault> {
+pub(crate) fn start_due<B: WorkStore>(b: &B, view: &B::View<'_>, machine: &MachineId, id: &IntentId) -> Result<bool, Fault> {
     let Some(intent) = b.intent(O, view, id)? else { return Ok(false) };
     Ok(match b.team(O, view, id, machine)? {
         None => true,

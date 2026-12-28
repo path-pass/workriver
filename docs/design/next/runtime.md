@@ -377,8 +377,25 @@ is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
     that.
   - **After the fifth such end in a row it is not started again**: its start has failed,
     with the last reason, exactly as a launch that fails (X11), so its line, its intent's
-    word and "start again" are those of a failed start. The user's start again counts from
-    the first. "Needs you" has a row of it at once ([page.md](page.md) 7.2).
+    word and "start again" are those of a failed start. "Needs you" has a row of it at once
+    ([page.md](page.md) 7.2).
+  - **Two things end the count**: a start that was up for 10 minutes, whatever ended it, and
+    the user's start again. What each writer of the row makes of it:
+
+    | What happens | The count |
+    |---|---|
+    | A start ends after 10 minutes up: by itself, by its machine service's restart, or while X10 may not start it (its project archived, its team finished). The time it was lost counts as up | 0, in the unit that records its end |
+    | It ends by itself before that, and X10 is to start it again | One more |
+    | It ends before that in any other way | Kept |
+    | X10 claims its new start, its wait over; also on the machine the user moved a manager to | Kept |
+    | X1 or X12 claims it: the user's start again, a first start, a start after a close | 0 |
+    | A worker's new start (T17, or its machine service's restart) | 0: a worker's is never counted |
+
+    A role that waits and that the user asked to start is X1's (a teamlead) or X12's (a
+    manager), with the settings it has then; X10 leaves it alone, so the request is never
+    taken by a claim that keeps the count.
+  - What the ended start had asked the user is `gone` in the unit that records its end (X16),
+    also while it waits: nobody could take the answer. Messages to it stay for its next start.
   - The count and the time it was up are the agent's row's (`short_runs`, `up_since`:
     [data.md](data.md) 6.2), so a restart of the data service starts neither over.
   - A start again is recorded where the agent is by a system message with no recipient, so

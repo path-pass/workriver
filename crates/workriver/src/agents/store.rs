@@ -179,6 +179,11 @@ impl Agent {
         self.closed_generation == Some(self.generation)
     }
 
+    /// Its harness had been up for [`super::STEADY`] when it stopped.
+    pub(super) fn was_steady(&self) -> bool {
+        self.up_since.and_then(|up| self.state_since.duration_since(up).ok()).is_some_and(|lived| lived >= super::STEADY)
+    }
+
     /// How many times in a row it stopped soon after its start, when X10 starts it no more.
     pub fn not_started_again(&self) -> Option<u32> {
         (self.state == AgentState::Stopped && self.short_runs >= super::MOST_SHORT_RUNS).then_some(self.short_runs)
@@ -263,6 +268,8 @@ pub trait Port: Backend {
     fn agents_of(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<Agent>, Fault>;
     /// The agents of these ids, those that are here, in no order.
     fn agents_in(&self, own: Own, view: &Self::View<'_>, ids: &[AgentId]) -> Result<Vec<Agent>, Fault>;
+    /// The manager rows of these projects.
+    fn managers_of(&self, own: Own, view: &Self::View<'_>, projects: &[ProjectId]) -> Result<Vec<Agent>, Fault>;
     /// The teamlead rows of these intents.
     fn teamleads_of(&self, own: Own, view: &Self::View<'_>, intents: &[IntentId]) -> Result<Vec<Agent>, Fault>;
     /// Whether any agent in the intent, even a closed one, holds the name.

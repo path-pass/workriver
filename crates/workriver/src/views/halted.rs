@@ -134,10 +134,10 @@ pub fn halted(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>, asking: &
     leadless.sort_by_key(|l| l.since);
 
     let mut managers = Vec::new();
-    for project in open {
-        let Some(a) = agents::role(b, view, project, None)?.filter(|a| a.machine.as_ref().is_some_and(|m| machines.contains(m))) else { continue };
+    for a in agents::managers_of(b, view, &open.iter().cloned().collect::<Vec<_>>())? {
+        if !a.machine.as_ref().is_some_and(|m| machines.contains(m)) { continue }
         if let (Some(tries), Some(reason)) = (a.not_started_again(), a.start_error) {
-            managers.push(ManagerStopped { project: project.clone(), reason, tries, since: a.state_since });
+            managers.push(ManagerStopped { project: a.project, reason, tries, since: a.state_since });
         }
     }
     managers.sort_by_key(|m| m.since);

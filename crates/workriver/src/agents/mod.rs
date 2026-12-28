@@ -1078,6 +1078,11 @@ pub(crate) fn escalated<B: AgentsStore>(b: &B, view: &B::View<'_>, tasks: &[(Tas
     b.escalated(O, view, tasks)
 }
 
+/// The managers of these projects, read together.
+pub(crate) fn managers_of<B: AgentsStore>(b: &B, view: &B::View<'_>, projects: &[ProjectId]) -> Result<Vec<Agent>, Fault> {
+    b.managers_of(O, view, projects)
+}
+
 /// The current starts and closes of a sidebar's teamleads, read together.
 pub(crate) fn teamleads_of<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, ids: &[IntentId]) -> Result<Vec<(Agent, Closes)>, Fault> {
     let leads = b.teamleads_of(O, view, ids)?;
@@ -1461,11 +1466,21 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         Ok(projects::project(self.b, view, &a.project)?.filter(|p| p.state == ProjectState::Open))
     }
 
+    /// The user asked for a start of `a` that no claim has taken up. X1 makes it for a teamlead
+    /// and X12 for a manager, never X10: so X10's claim alone keeps the count of [`Agent::short_runs`].
+    fn asked(&self, view: &B::View<'_>, a: &Agent, project: &Project) -> Result<bool, Error> {
+        Ok(match a.intent() {
+            Some(i) => work::start_due(self.b, view, a.on()?, i)?,
+            None => a.launch_try.is_some_and(|t| project.start_try > t),
+        })
+    }
+
     /// X10: recovers each manager or teamlead of this machine (its row's `machine_id`) whose
     /// process died (`stopped`, never `lost`) and that [`Agents::recovers`] names: a new
     /// generation, to be spawned by X25, working where this machine's data puts it. One that
-    /// ended by itself waits first ([`wait_before_start`]), unless the user asked for its start
-    /// since. For each, whether it was recovered; and when the first of those that wait is due.
+    /// ended by itself waits first ([`wait_before_start`]); one the user asked to start is left
+    /// to that request ([`Agents::asked`]). For each, whether it was recovered; and when the
+    /// first of those that wait is due.
     #[deny(dead_code)]
     pub(crate) fn recover(&self) -> Result<(Each<AgentId>, Option<SystemTime>), Error> {
         let dead = self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &[AgentState::Stopped])?))?;
@@ -1477,11 +1492,10 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                     return Ok(None);
                 }
                 let Some(project) = self.recovers(view, &a)? else { return Ok(None) };
-                let asked = a.launch_try.is_some_and(|t| project.start_try > t);
-                let by_itself = a.up_since.is_some();
-                let short_runs = if asked { 0 } else { a.short_runs };
+                if self.asked(view, &a, &project)? { return Ok(None) }
+                let (by_itself, short_runs) = (a.up_since.is_some(), a.short_runs);
                 let due = a.state_since + wait_before_start(short_runs);
-                if by_itself && !asked && due > crate::ids::now() {
+                if by_itself && due > crate::ids::now() {
                     return Ok(Some(due));
                 }
                 let start = a.start.clone().expect("a stopped row was started: only a row at generation 0 has no start (checked at its read)");
@@ -1512,8 +1526,8 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// of its present start, and no request newer than it: [`automatic`]): a new
     /// generation of the row made with the project, working where this machine's data puts
     /// it, when it was never started or is closed with its close accounted for, or of one whose
-    /// launch failed once `project start-again` raised the try past that launch's. One that
-    /// runs, starts, is lost, owes a close or died is left to itself and to X10.
+    /// launch failed or that died, once `project start-again` raised the try past that launch's.
+    /// One that runs, starts, is lost, owes a close or died is left to itself and to X10.
     #[deny(dead_code)]
     pub(crate) fn start_managers(&self) -> Result<Each<ProjectId>, Error> {
         let me = self.me();
@@ -1529,7 +1543,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                     return Ok(None);
                 }
                 let c = closes(self.b, view, &m)?;
-                if !claimable(&m, &c) || !automatic(&m, &c, &pr) || (m.state == AgentState::Stopped && m.start_error.is_none()) {
+                if !claimable(&m, &c) || !automatic(&m, &c, &pr) || (m.state == AgentState::Stopped && m.start_error.is_none() && !self.asked(view, &m, &pr)?) {
                     return Ok(None);
                 }
                 let start = self.manager_start(view, &m, &pr)?;
@@ -1838,5 +1852,25 @@ fn reminder_text(kind: ReminderKind, a: &Agent) -> String {
         ReminderKind::Lead(Stage::First) => "Your team is working and you have been idle for 10 minutes. If you are waiting for something, say what.".into(),
         ReminderKind::Lead(Stage::Second) => format!("Teamlead {} has been idle for 30 minutes while its team is working.", a.id),
         ReminderKind::Free => format!("Worker {} has been idle for 10 minutes with no task. Close it if it is not needed: idle agents hold memory.", a.id),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The bound itself, by the two times on the row: no clock is read.
+    #[test]
+    fn a_start_was_steady_from_ten_minutes_up_to_its_end() {
+        let up = std::time::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let ended = |up_since, lived| {
+            let start = Start { harness: "codex".into(), model: None, dir: "/".into(), started_by: By::Workriver };
+            let a = new_worker(&MachineId::parse("0193a000-0000-7000-8000-00000000000a").unwrap(), &ProjectId::new(), &IntentId::new(), "a", start);
+            Agent { up_since, state_since: up + lived, ..a }.was_steady()
+        };
+        let short = Duration::from_millis(1);
+        assert_eq!([STEADY - short, STEADY, STEADY + short].map(|lived| ended(Some(up), lived)), [false, true, true]);
+        assert!(!ended(None, STEADY), "never up");
+        assert!(!ended(Some(up + short), Duration::ZERO), "a clock set back");
     }
 }

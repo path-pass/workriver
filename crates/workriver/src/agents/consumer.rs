@@ -1181,10 +1181,12 @@ fn at<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + C
 }
 
 /// The one record of a generation's death (runtime.md 12.2, 12.4) on its row: `stopped`.
+/// Whatever ended it, one that was up for long ends the count of those that ended soon.
 fn stopped(a: &mut Agent) {
     if a.state != AgentState::Stopped {
         a.state = AgentState::Stopped;
         a.state_since = crate::ids::now();
+        if a.was_steady() { a.short_runs = 0 }
     }
 }
 
@@ -1540,18 +1542,15 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// `a`, just `stopped` with no close owed, in the caller's unit. One that ended by itself
     /// and that X10 starts again is told of to nobody: its end is counted when it came soon
     /// after its start, and at the last of [`MOST_SHORT_RUNS`] in a row its start has failed,
-    /// with the last `reason`, and the user starts it. Any other is told of.
+    /// with the last `reason`, and the user starts it. Its requests are gone at once (X16):
+    /// nobody could take an answer. Any other is told of.
     fn ended(&self, unit: &mut B::Unit<'_>, mut a: Agent, said: &'static str, reason: Option<&str>) -> Result<(), Error> {
-        let Some(up) = a.up_since.filter(|_| a.role() != Role::Worker) else {
-            self.b.update_agent(O, unit, &a)?;
-            return self.tell_stopped(unit, &a, said);
-        };
-        if self.recovers(B::view(unit), &a)?.is_none() {
+        if a.up_since.is_none() || self.recovers(B::view(unit), &a)?.is_none() {
             self.b.update_agent(O, unit, &a)?;
             return self.tell_stopped(unit, &a, said);
         }
-        let steady = crate::ids::now().duration_since(up).is_ok_and(|lived| lived >= STEADY);
-        a.short_runs = if steady { 0 } else { a.short_runs + 1 };
+        inputs::gone(self.b, unit, &a.id, a.generation)?;
+        if !a.was_steady() { a.short_runs += 1 }
         if a.short_runs < MOST_SHORT_RUNS {
             return Ok(self.b.update_agent(O, unit, &a)?);
         }
