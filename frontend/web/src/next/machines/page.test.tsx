@@ -2,6 +2,7 @@
 // direction control shown, not obeyed: security.md "Shown as text"); each agent of the
 // processes by its name; the output files warned of by the service's total; another machine's
 // refusal in its own words with "try again".
+import { execFileSync } from 'node:child_process'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -14,7 +15,7 @@ import { Refused } from '../api/client'
 import type { Harness, Listed, Load, Machine, MachineProcesses } from '../api/wire'
 import { LiveContext } from '../api/useLive'
 import { bytes } from './Load'
-import { Machines } from './Machines'
+import { joinCommand, Machines } from './Machines'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -509,10 +510,11 @@ it("asks before removing with the machine's name as text, saying only what happe
   expect(dialog.textContent).toContain('far ⟨U+202E⟩away')
   expect(dialog.textContent).toContain('marked closed and pending starts will fail. Processes may keep running there.')
   expect(dialog.textContent).toContain('No files will be deleted.')
+  expect(dialog.textContent).toContain('It can still sign in over ssh until you remove its key on the always-on machine.')
   expect(document.body.textContent).not.toContain(RLO)
 })
 
-it('two_machine_open shows the trust warning and copies only the joining data', async () => {
+it('two_machine_open shows the trust warning and copies the one command that joins', async () => {
   await show()
   await act(async () => host.querySelector<HTMLButtonElement>('[data-add-machine]')!.click())
   expect(document.querySelector('[role="dialog"]')!.textContent).toContain('access all your workriver data')
@@ -530,10 +532,32 @@ it('two_machine_open shows the trust warning and copies only the joining data', 
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
   try {
     await act(async () => made.querySelector('button')!.click())
-    expect(JSON.parse(writeText.mock.calls[0][0])).toEqual({ machine_id: made.dataset.made, socket: '/case/data/api.sock' })
+    const command = writeText.mock.calls[0][0]
+    expect(command).toBe(`workriver init --data ~/workriver-data --ssh always-on --join '{"machine_id":"${made.dataset.made}","socket":"/case/data/api.sock"}'`)
+    expect(made.querySelector('code')!.textContent).toBe(command)
+    // Another machine's card gives it too; this machine's own gives what it is reached by.
+    for (const [id, copied] of [['far', joinCommand('far', '/case/data/api.sock')], ['here', '{"machine_id":"here","socket":"/case/data/api.sock"}']]) {
+      await act(async () => card(id!).querySelector<HTMLButtonElement>('button[aria-haspopup]')!.click())
+      await act(async () => document.querySelector<HTMLButtonElement>('[role="dialog"] button')!.click())
+      expect(writeText.mock.lastCall![0]).toBe(copied)
+      // Closed, a menu gives the focus back a little later, which would close the next one.
+      const menu = card(id!).querySelector<HTMLButtonElement>('button[aria-haspopup]')!
+      await act(async () => {
+        menu.click()
+        await vi.waitFor(() => expect(document.activeElement).toBe(menu))
+      })
+    }
   } finally {
     vi.unstubAllGlobals()
   }
+})
+
+it('the command that joins is one word of a shell for each thing it says, whatever the path', () => {
+  const socket = `/it's "$HOME" \`x\` \\n!/api.sock`
+  const said = execFileSync('/bin/sh', ['-c', `workriver() { printf '%s\\0' "$@"; }; ${joinCommand('far', socket)}`], { env: { HOME: '/home/me' }, encoding: 'utf8' })
+  const words = said.split('\0').slice(0, -1)
+  expect(words.slice(0, -1)).toEqual(['init', '--data', '/home/me/workriver-data', '--ssh', 'always-on', '--join'])
+  expect(JSON.parse(words.at(-1)!)).toEqual({ machine_id: 'far', socket })
 })
 
 it('checks only the chosen program, draws its version as text and invalidates the result on edit', async () => {
