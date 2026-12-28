@@ -1296,9 +1296,10 @@ conversation stays the one that was open.
   above is dropped (WebKit, where a drop above shortens the range below the view, clamps the
   view to its end instead of keeping its rows; the manager's decision of 2026-12-13, a page over
   the bound meanwhile). It is only asked for early: nothing waits for it. Where it has not come,
-  or the newest is near, less can be left below the view than the pages above are high: then only
-  as many go as there is room for, and the others stay until there is, or until the reader is at the very bottom,
-  where the clamp moves nothing. So a page read at an end lies partly in the zone when it
+  or the newest is near, less can be left below the view than the pages above are high: then one
+  page above stays until there is room, or until the reader is at the very bottom, where the clamp moves
+  nothing. Only one, so the rows held are bounded whatever a page is high: where pages differ so much in
+  height that a second would have to wait, it goes, and WebKit may move the view. So a page read at an end lies partly in the zone when it
   comes, or is the page held below it, and is kept, and a page is dropped only when it lies
   wholly outside the zone and is not that page, where nothing reads it again: whatever a page's size (a message
   that came is a page of one row; 50 one-line rows can be shorter than the view), the list

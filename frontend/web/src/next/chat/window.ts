@@ -15,7 +15,7 @@
 // keep them (the manager's decision, a page over the bound while the reader goes down). And a list
 // at the newest does not drop its newest page as soon as it leaves the zone, to read it again.
 // The early read is only asked for: nothing waits for it. Where it has not come, or the newest is
-// near, too little can be left below the view: the pages above stay until there is enough (`dropFrom`).
+// near, too little can be left below the view: one page above stays until there is enough (`dropFrom`).
 
 /** The rows that meet the zone; -1 and the number of rows where it reaches past the list's ends. */
 export interface Zone {
@@ -59,11 +59,12 @@ export function windowOf(pages: readonly number[], rows: number, zone: Zone, rea
 }
 
 /**
- * The first page to keep, `from` or one above it, where the pages above `from` are to go: no more go
- * than is left to scroll `below` the view, in px, or WebKit moves the view. At the very bottom it
- * moves nothing. `tops`: where each page starts.
+ * The first page to keep where `from` to `to` are the pages to keep: `from`, or the one above it where
+ * less would be left below the view than what goes is high, for WebKit then moves the view. At the very
+ * bottom it moves nothing. Only one is held back, so the rows held are bounded whatever a page is high.
+ * `tops`: where each page starts, and where the last ends.
  */
-export function dropFrom(tops: readonly number[], from: number, below: number): number {
-  if (below >= 1) while (from > 0 && tops[from]! - tops[0]! > below) from--
-  return from
+export function dropFrom(tops: readonly number[], from: number, to: number, viewBottom: number): number {
+  const below = tops[to + 1]! - viewBottom
+  return from > 0 && below >= 1 && tops[from]! - tops[0]! > below ? from - 1 : from
 }

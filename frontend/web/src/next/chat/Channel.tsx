@@ -263,11 +263,11 @@ function Rows({ held, rows: items, sizes, at, reads, heard, toNewest, unfold }: 
     const drawn = rowsOf(box.current!)
     const w = windowOf(sizes, drawn.length, m.zone, held.end)
     const kept = [w.from, w.to, ...guarded(box.current!).map(page)]
-    const s = scroller.current!
+    const to = Math.max(...kept)
     let row = 0
     const tops = sizes.map(n => drawn[Math.min((row += n) - n, drawn.length - 1)]!.getBoundingClientRect().top)
-    const from = dropFrom(tops, Math.min(...kept), s.scrollHeight - s.clientHeight - s.scrollTop)
-    const to = Math.max(...kept)
+    tops.push(drawn.at(-1)!.getBoundingClientRect().bottom)
+    const from = dropFrom(tops, Math.min(...kept), to, scroller.current!.getBoundingClientRect().bottom)
     // The pages at the ends are asked for of the list drawn, before what is kept changes it;
     // asked only: what is kept changes now, whether or not they have come.
     if (w.older) void r.older(held)
