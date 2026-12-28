@@ -304,10 +304,18 @@ function Rows({ held, rows: items, sizes, at, reads, heard, toNewest, unfold }: 
     queueMicrotask(look)
   }, [held, items, look])
   useLayoutEffect(() => {
-    const sized = new ResizeObserver(look)
+    // In the next frame: a page dropped in the observer's own call would change the size it tells of.
+    let next = 0
+    const sized = new ResizeObserver(() => {
+      cancelAnimationFrame(next)
+      next = requestAnimationFrame(look)
+    })
     sized.observe(scroller.current!)
     sized.observe(box.current!)
-    return () => sized.disconnect()
+    return () => {
+      sized.disconnect()
+      cancelAnimationFrame(next)
+    }
   }, [look])
   useLayoutEffect(() => {
     const was = given.current

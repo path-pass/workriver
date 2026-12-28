@@ -2,7 +2,7 @@
 // a second choice on top, with no number on its label. The title line says whose conversation
 // it is; under it, the channel's list (chat/). "Needs you" is over every project
 // (attention/Needs.tsx), so it is reached with nothing picked too.
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { remember } from '@/lib/storage'
 import { Switch } from '@/ui/primitives/switch'
 import { keptText } from './kept'
@@ -21,6 +21,7 @@ import { useAppText } from './text'
 import { useAgents } from '../chat/agents'
 import { RowContext } from '../chat/Message'
 import { useOutboxes } from '../chat/outbox'
+import { SharedProjects } from '../projects/shared'
 import { Conversation as Talking, TaskThread, Thread, type Back, type Talk } from '../chat/Thread'
 import { Needs } from '../attention/Needs'
 
@@ -89,6 +90,10 @@ function Picked({ address, conversation, message }: { address: Address; conversa
     async () => (conversation.intent ? { kind: 'intent' as const, intent: (await calls.intent(conversation.intent)).intent } : { kind: 'project' as const, project: (await calls.project(conversation.project)).project }),
   )
   const d = live.data
+  // A project's title is the page's own once read; its line has its height from the start, so a title
+  // that comes later moves nothing under it.
+  const known = useContext(SharedProjects)?.data?.items.find(p => p.id === conversation.project)?.title
+  const projectTitle = (d?.kind === 'project' ? d.project.title : known) ?? '\u00a0'
   // An intent of another project than the address names is not here, as in the middle.
   const notHere = (live.error !== undefined && isNotHere(live.error)) || (d?.kind === 'intent' && d.intent.project !== conversation.project)
   const channel = conversation.intent === undefined || (d?.kind === 'intent' && d.intent.machine !== null && !notHere)
@@ -101,10 +106,10 @@ function Picked({ address, conversation, message }: { address: Address; conversa
           <FailedRead error={live.error} retry={live.retry} />
         ) : (
           <>
-            {d?.kind === 'project' && (
+            {conversation.intent === undefined && (
               <>
-                <b className="text-ink" lang={contentLang(d.project.title)}>
-                  {visible(d.project.title)}
+                <b className="text-ink" lang={contentLang(projectTitle)}>
+                  {visible(projectTitle)}
                 </b>{' '}
                 · {t('projectChannel')}
               </>
@@ -145,7 +150,6 @@ function Picked({ address, conversation, message }: { address: Address; conversa
             conversation={conversation}
             intentNo={d?.kind === 'intent' ? `i${d.intent.no}` : undefined}
             open={d?.kind !== 'intent' || d.intent.state === 'delegated'}
-            titled={d !== undefined || live.error !== undefined}
             message={message}
           />
         </ShowBetweenAgents>
@@ -168,7 +172,7 @@ function Picked({ address, conversation, message }: { address: Address; conversa
  * The channel's list, or one of its threads in its place, each with its box (none in an ended
  * intent's channel: it is read only). What is not written yet is the page's (outbox.ts).
  */
-function Shown({ address, conversation, intentNo, open, titled, message }: { address: Address; conversation: Conversation; intentNo?: string; open: boolean; titled: boolean; message?: string }) {
+function Shown({ address, conversation, intentNo, open, message }: { address: Address; conversation: Conversation; intentNo?: string; open: boolean; message?: string }) {
   const agents = useAgents(conversation.project, conversation.intent)
   const outboxes = useOutboxes()
   // Names that came after the list was drawn would change its height under a reader at its end.
@@ -177,7 +181,7 @@ function Shown({ address, conversation, intentNo, open, titled, message }: { add
     const t = setTimeout(() => setWaited(true), NAMES_WAIT)
     return () => clearTimeout(t)
   }, [])
-  const named = waited || (titled && (agents.byId !== undefined || agents.error !== undefined))
+  const named = waited || agents.byId !== undefined || agents.error !== undefined
   if (address.kind !== 'project' && address.kind !== 'intent') return null
   const talk: Talk = { agents, outboxes, open, named }
   const task = address.kind === 'intent' ? address.task : undefined

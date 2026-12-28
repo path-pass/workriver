@@ -1,7 +1,7 @@
 // The long channel (page.md 21.7, P2a): a jump lands on its message wherever it is in the
 // conversation, and a tab hidden while more than three pages came catches up to the newest
 // when shown again (rule 4: page after page, until a page has no `newer`).
-import type { Page, Request, Route } from '@playwright/test'
+import type { Page, Request } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
 import { atFirstMeasured, expect, fixedTest, managersRestarted, settled, test, visibility } from './fixtures'
 
@@ -1472,6 +1472,64 @@ test('a_reader_at_the_bottom_still_follows_once_a_page_above_was_dropped', async
   }
 })
 
+test('a_row_that_grows_and_so_drops_a_page_reports_no_error_and_moves_nothing', async ({ page, d }) => {
+  test.setTimeout(120_000)
+  const harbor = await project(d, 'harbor')
+  const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
+  const i1 = ended.items.find(i => i.no === 1)!
+  const messages = await whole(d, `intent:${i1.id}`)
+  await signedIn(page, d)
+  await page.addInitScript(() => {
+    const errors: string[] = []
+    Object.assign(window, { errors })
+    window.addEventListener('error', e => errors.push(e.message))
+  })
+  const { origin } = new URL(page.url())
+  // Down 40 px at a time from an old message, until a page is dropped above; or, told the last row of
+  // that page, until it is within 40 px of being dropped, and then the row after it grows by 60.
+  const down = async (before?: string) => {
+    await page.goto('about:blank')
+    await page.goto(`${origin}/p/${harbor.id}/i/${i1.id}#m-${messages[60]!.id}`)
+    await expect(page.locator(`[data-message="${messages[60]!.id}"]`)).toBeInViewport()
+    await settled(page)
+    return await list(page).locator('[data-scroller]').evaluate(async (s, before) => {
+      const frame = () => new Promise(ok => requestAnimationFrame(ok))
+      const rows = () => [...s.querySelectorAll<HTMLElement>('[data-row]')]
+      const list = s.closest<HTMLElement>('[data-conversation-list]')!
+      const { first } = list.dataset
+      s.dispatchEvent(new WheelEvent('wheel', { deltaY: 1, bubbles: true }))
+      const v = s.getBoundingClientRect()
+      for (;;) {
+        const had = rows()
+        if (before !== undefined) {
+          const k = had.findIndex(r => r.dataset.row === before)
+          const left = had[k]!.getBoundingClientRect().bottom - (v.top - s.clientHeight)
+          if (left > 0 && left <= 40 && list.dataset.end !== '') {
+            // The page below is in, or the page above would stay for another reason than its place.
+            const middle = document.elementFromPoint(v.left + v.width / 2, v.top + v.height / 2)!.closest<HTMLElement>('[data-row]')!
+            const at = middle.getBoundingClientRect().top
+            had[k + 1]!.style.paddingBottom = '60px'
+            for (let f = 0; f < 20; f++) await frame()
+            return { before, dropped: list.dataset.first !== first, moved: Math.abs(middle.getBoundingClientRect().top - at) }
+          }
+        }
+        s.scrollTop += 40
+        for (let f = 0; f < 2; f++) await frame()
+        const now = rows()
+        if (list.dataset.first !== first) return { before: had[had.indexOf(now[0]!) - 1]?.dataset.row, dropped: true, moved: 0 }
+      }
+    }, before)
+  }
+  const { before } = await down()
+  const r = await down(before!)
+  // once: what the page recorded on the way down.
+  expect(r.dropped, 'the row that grew dropped the page above').toBe(true)
+  // once: the same.
+  expect(r.moved).toBeLessThan(2)
+  // once: every error since the page was opened.
+  expect(await page.evaluate(() => (window as unknown as { errors: string[] }).errors)).toEqual([])
+})
+
 /** A thread of 70 replies, its last ones cards that name an agent; its address. */
 async function threadNamingAgents(d: Daemon) {
   const harbor = await project(d, 'harbor')
@@ -1485,16 +1543,42 @@ async function threadNamingAgents(d: Daemon) {
 }
 const agentsRead = (u: URL) => u.pathname === '/api/agents'
 
-test('a_thread_drawn_before_its_names_are_read_would_change_height_so_it_waits_for_them', async ({ page, d }) => {
+/** The reads `of` wait until they are let go; how many wait. */
+async function held(page: Page, of: (u: URL) => boolean) {
+  let waiting: (() => void)[] = []
+  let open = false
+  await page.route(of, async r => {
+    if (!open) await new Promise<void>(ok => waiting.push(ok))
+    await r.continue().catch(() => {}) // the test can be over
+  })
+  return {
+    waiting: () => waiting.length,
+    letGo: () => {
+      open = true
+      waiting.forEach(ok => ok())
+      waiting = []
+    },
+  }
+}
+
+/** The list waits two seconds at most for its names: here until `giveUp`, whatever the machine's speed. */
+async function patient(page: Page) {
+  await page.addInitScript(() => {
+    const later: (() => void)[] = []
+    const set = window.setTimeout
+    window.setTimeout = ((f: () => void, ms?: number, ...a: unknown[]) => (ms === 2000 ? -later.push(f) : set(f, ms, ...a))) as typeof set
+    Object.assign(window, { giveUp: () => later.splice(0).forEach(f => f()) })
+  })
+  return { giveUp: () => page.evaluate(() => (window as unknown as { giveUp: () => void }).giveUp()) }
+}
+
+test('a_thread_is_drawn_once_its_agents_are_read_and_nothing_in_it_changes_height_after', async ({ page, d }) => {
   test.setTimeout(120_000)
   const { harbor, address } = await threadNamingAgents(d)
   await signedIn(page, d)
-  const late = (ms: number) => async (r: Route) => {
-    await new Promise(ok => setTimeout(ok, ms))
-    await r.continue().catch(() => {}) // the test can be over
-  }
-  await page.route(agentsRead, late(1000))
-  await page.route(u => u.pathname === `/api/projects/${harbor.id}`, late(1300))
+  await patient(page)
+  const agents = await held(page, agentsRead)
+  const title = await held(page, u => u.pathname === `/api/projects/${harbor.id}` || u.pathname === '/api/projects')
   // Each frame from the first with rows: every height the title line, the view and each row had.
   await page.addInitScript(() => {
     const had: Record<string, number[]> = {}
@@ -1514,10 +1598,20 @@ test('a_thread_drawn_before_its_names_are_read_would_change_height_so_it_waits_f
     }
     requestAnimationFrame(frame)
   })
+  // The messages have come, the agents have not: nothing is drawn.
+  const messages = page.waitForResponse(r => new URL(r.url()).pathname === '/api/chat')
   await page.goto(`${new URL(page.url()).origin}${address}`)
-  await expect(page.locator('[data-conversation-title] b')).toBeVisible()
+  await (await messages).finished()
+  await expect.poll(agents.waiting).toBeGreaterThan(0)
+  await settled(page)
+  await expect(list(page)).toHaveCount(0)
+  // The agents come: it is drawn, without its title, which comes last.
+  agents.letGo()
   await expect(list(page).locator('[data-message]').last()).toBeInViewport()
   await expect(list(page).getByText('manager', { exact: true }).last()).toBeVisible()
+  await expect(page.locator('[data-conversation-title] b')).not.toContainText(/\S/)
+  title.letGo()
+  await expect(page.locator('[data-conversation-title] b')).toContainText(/\S/)
   await settled(page)
   // once: what the page recorded since it was opened.
   const had = await page.evaluate(() => (window as unknown as { had: Record<string, number[]> }).had)
@@ -1533,12 +1627,41 @@ for (const how of ['does not answer', 'is refused'])
     test.setTimeout(60_000)
     const { address } = await threadNamingAgents(d)
     await signedIn(page, d)
-    await page.route(agentsRead, r => (how === 'is refused' ? r.fulfill({ status: 500, json: {} }) : undefined))
+    const { giveUp } = await patient(page)
+    if (how === 'is refused') await page.route(agentsRead, r => r.fulfill({ status: 500, json: {} }))
+    else await held(page, agentsRead)
+    const messages = page.waitForResponse(r => new URL(r.url()).pathname === '/api/chat')
     await page.goto(`${new URL(page.url()).origin}${address}`)
+    await (await messages).finished()
+    if (how === 'does not answer') {
+      await settled(page)
+      await expect(list(page)).toHaveCount(0)
+      await giveUp()
+    }
     await expect(list(page).locator('[data-message]').last()).toBeInViewport({ timeout: 15_000 })
     await expect(list(page).locator('[data-chip="not_here"]')).toHaveCount(0, { timeout: 5_000 })
     await expect(list(page).locator('[data-chip="not_read"]').last()).toBeVisible({ timeout: 5_000 })
   })
+
+test('a_conversation_opened_again_waits_for_nothing_it_has_read', async ({ page, d }) => {
+  const { harbor, address } = await threadNamingAgents(d)
+  await signedIn(page, d)
+  await patient(page)
+  await page.goto(`${new URL(page.url()).origin}${address}`)
+  const newest = list(page).locator('[data-message]').last()
+  await expect(newest).toBeInViewport()
+  const title = page.locator('[data-conversation-title] b')
+  await expect(title).toContainText(/\S/)
+  const named = (await title.textContent())!
+  // To "needs you" and back: its title is asked for again and does not come.
+  const again = await held(page, u => u.pathname === `/api/projects/${harbor.id}`)
+  await page.getByRole('tab', { name: 'Needs you' }).click()
+  await expect(list(page)).toHaveCount(0)
+  await page.getByRole('tab', { name: 'Conversation' }).click()
+  await expect.poll(again.waiting).toBeGreaterThan(0)
+  await expect(newest).toBeInViewport()
+  await expect(title).toHaveText(named)
+})
 
 test('a_thread_opens_at_its_newest_follows_it_keeps_a_reader_who_went_up_and_lands_on_a_jump', async ({ page, d }) => {
   test.setTimeout(120_000)
