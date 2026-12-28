@@ -540,6 +540,49 @@ fn over_ssh_a_lines_code_arrives_whatever_the_users_settings_say() {
     ssh.gone();
 }
 
+/// A copy that went away is brought again after one read. And over ssh each push that fails has
+/// the list given anew, by which the same is said again: the page is told of it once.
+#[test]
+fn over_ssh_a_lost_copy_is_brought_again_and_a_push_that_goes_on_failing_is_told_once() {
+    let (mut ssh, fx) = Ssh::new("");
+    // For a line that has just ended the list is given again without any read.
+    fx.w.n.raw().execute("UPDATE line SET ended_at = '2020-01-01T00:00:00.000Z' WHERE state = 'closed'", []).unwrap();
+    let (fx, s, user) = serve_fx(fx);
+    ssh.join(&s);
+    ssh.start();
+    bound(&s);
+    let code = Code::new(&ssh, &fx, &s, &user);
+    let (head, line) = (code.commit("two"), code.line());
+    let read = |what: &str| get(s.port, &format!("/api/lines/{line}/{what}"), &user);
+    // Then the machine's last answer is heard, and a list that was still due is given.
+    let arrives = || {
+        until("the code arrives", || code.has(&line).as_ref() == Some(&head));
+        std::thread::sleep(3 * workriver::code::PACE);
+    };
+    arrives();
+    fs::remove_dir_all(&code.copy).unwrap();
+    assert_eq!(read("diff").code(), "diff.not_arrived");
+    arrives();
+    assert_eq!(ok(read("diff"))["to"], json!(head));
+
+    let mut told = Stream::open(s.port, &user).ok().unwrap();
+    assert_eq!(told.next().0, "stream");
+    let pushes = || ssh.read("started-push").lines().count();
+    let before = pushes();
+    ssh.lets_in(false);
+    code.commit("three");
+    to_lead(&s, &user, &code.intent, "go on");
+    let mut news = 0;
+    // As the third begins, all that the first two brought was said.
+    until("three pushes began", || {
+        while let Some((_, notice)) = told.try_next() { news += usize::from(notice["kinds"].as_array().unwrap().contains(&json!("code"))) }
+        pushes() == before + 3
+    });
+    assert_eq!(news, 1, "{}", s.log());
+    let now = ok(read("code"));
+    assert!(now["failed"]["detail"].as_str().unwrap().contains("Permission denied"), "{now}");
+}
+
 #[test]
 fn over_ssh_why_a_push_ended_is_said_by_this_systems_ssh_and_git() {
     use workriver_scan::mirror::{Definition, Far, Format, Pushed, Reason, Seen, look, make};
