@@ -41,7 +41,7 @@ export function Machines({ open }: { open?: string }) {
   const [made, setMade] = useState<{ id: string; name: string } | null>(null)
   if (live.error !== undefined && live.data === undefined) return <FailedRead error={live.error} retry={live.retry} />
   if (live.data === undefined) return <Placeholder />
-  const { this: here, socket } = live.data
+  const { this: here, socket, items } = live.data
   // The address's card is open; with none named, this machine's.
   const picked = open ?? here
   return (
@@ -63,7 +63,8 @@ export function Machines({ open }: { open?: string }) {
             />
           </div>
         </div>
-        {made && (
+        {/* An id that was removed joins no more. */}
+        {made && items.find(m => m.id === made.id)?.state !== 'removed' && (
           <div role="status" className="flex flex-col gap-1 rounded-md border border-line bg-surface p-3 text-sm" data-made={made.id}>
             <p>{t('made', { name: visible(made.name) })}</p>
             <p className="text-xs text-ink-2">{t('madeHint')}</p>
@@ -159,7 +160,7 @@ function MachineCard({ machine: m, here, open, socket }: { socket: string; machi
               {m.state === 'removed' && <span className="flex-none text-xs text-ink-2">{t('removed')}</span>}
             </button>
           </Tip>
-          <ActionMenu
+          {m.state === 'active' && <ActionMenu
             align="end"
             className="w-64"
             trigger={
@@ -170,10 +171,10 @@ function MachineCard({ machine: m, here, open, socket }: { socket: string; machi
             items={
               <>
                 <Join id={m.id} socket={socket} here={here} />
-                {!here && m.state === 'active' && <ActionItem onAct={() => setRemoving(true)}>{t('remove')}</ActionItem>}
+                {!here && <ActionItem onAct={() => setRemoving(true)}>{t('remove')}</ActionItem>}
               </>
             }
-          />
+          />}
         </div>
         <div className="mt-0.5 flex h-4 items-baseline gap-2 text-xs">
           <p className={cn('min-w-0 flex-1 truncate', first!.tone)}>{first!.text}</p>

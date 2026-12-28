@@ -178,16 +178,46 @@ asked.
 |---|---|
 | The program | The system's `ssh`, found on `PATH`, with the user's own configuration, keys and host keys. workriver holds no key and accepts no unknown host key |
 | Its name | What the user calls the always-on machine in their own ssh configuration; port, key and jump hosts stay there. Letters, digits and `. _ - @`, no part of it beginning with `-`, and `--` before it: never an option, never a word of a shell |
-| Its arguments **[two-way]** (the plan the user agreed to on 2026-12-28, 「可以」) | `-N`, `-S none`, the one `-L`, `BatchMode=yes`, `StrictHostKeyChecking=yes`, `ForwardAgent=no`, `ConnectTimeout=10`, `ExitOnForwardFailure=no`, `StreamLocalBindUnlink=yes`, `ServerAliveInterval=10`, `ServerAliveCountMax=3`. They win over the user's configuration: a host key not seen before is never taken and their agent is never lent. `-S none`: with a connection the user shares (`ControlMaster`), ours would hand the forward to it and end. The user tried `-S none` against the real always-on machine: it connects and asks nothing. `ExitOnForwardFailure=no`: a `LocalForward` of the user's own that is taken does not end ours; that ours is there is seen by its socket file |
-| How long it lives | No longer than the machine service, however that ends: a small shell holds the service's end of a pipe and ends ssh when it closes. A machine that was removed ends it, and starts none again |
-| What it says | Each different line once per outage in the machine service's log, without control characters. The last one is the reason of "cannot open the machine link" |
+| Its arguments **[two-way]** (the plan the user agreed to on 2026-12-28, 「可以」; its review the same day) | `-N`, the one `-L`, and every option of the first table below. They win over the user's configuration. `ExitOnForwardFailure=no`: a `LocalForward` of the user's own that is taken does not end ours; that ours is there is seen by its socket file |
+| Its socket file, `<data>/link.sock` | A socket left there by an ssh that was killed is removed before the next one starts. Anything else there stays: no ssh is started, and the reason names the path |
+| How long it lives | No longer than the machine service, however that ends: a small shell, in a process group of its own, holds the service's end of a pipe. When it closes, ssh is asked to end, and killed if it is still there after 2 s. A machine that was removed ends it, and starts none again |
+| What it says | Its last line, at most 500 bytes and without control characters, is the reason of "cannot open the machine link" in the machine service's log. A reason is written again only when it changed or after a connection |
 | When it exits | That is the event "the link is gone". **One loop only**, the link's (after 1 s, doubling to 30 s, without end; services.md 4.1): each try first looks whether ssh runs, starts it if not, waits until its socket file is there (30 s at most, else ssh is ended), then opens the WebSocket. No wait of ssh's own and no watch for a computer that woke: at most 30 s are lost to it (2026-12-28) |
 | When it runs and every connection through it is closed at once | The commonest case: the data service is starting again and its socket file is not there yet. **The child is left as it is**; the WebSocket is tried again on the same schedule |
-| When it runs and nothing answers | The WebSocket's own ping finds it: lost after 30 s of silence (services.md 4.1) |
+| When it runs and nothing answers | The WebSocket's own ping finds it: lost after 30 s of silence (services.md 4.1). If the next opening has no answer for 30 s either, not even a refusal, ssh itself may hang: it is ended and the next try starts another |
 | An authentication that expired | The child exits and the next one cannot authenticate (`BatchMode` asks nobody). The machine is cut off; after 2 minutes the page says so (services.md section 9, U24). Whether a connection already open outlives the expiry is section 11 item 1 |
 
 The two timers are not two mechanisms for one thing: ssh's finds a network that died
 under a living ssh; the WebSocket's finds a data service that hangs.
+
+**The user's ssh configuration, option by option** (`man ssh_config` of OpenSSH 10.6, gone
+through on 2026-12-28). An option is fixed when it could keep ssh after the service, run a
+command here, write or remove a file, lend a credential, take a host key not known, or undo
+the forward:
+
+| Fixed | What it could do otherwise |
+|---|---|
+| `-S none`; `ForkAfterAuthentication=no` | Go to the background: a shared connection (`ControlMaster`, `ControlPersist`) or ssh itself stays when the service has ended. With `ControlMaster` ours would also hand the forward over and end |
+| `BatchMode=yes`; `AddKeysToAgent=no` | Ask, where nobody is; put a key into the user's agent |
+| `StrictHostKeyChecking=yes`; `VerifyHostKeyDNS=no`; `NoHostAuthenticationForLocalhost=no`; `NoHostAuthenticationForProxyCommand=no` | Take a host key that `known_hosts` does not have |
+| `CheckHostIP=no`; `UpdateHostKeys=no` | Write `known_hosts`, also under `StrictHostKeyChecking=yes`. The host's key is checked by its name all the same |
+| `ForwardAgent=no`; `ForwardX11=no`; `GSSAPIDelegateCredentials=no` | Lend the agent, the display or a ticket |
+| `PermitLocalCommand=no` | Run `LocalCommand` at every connection |
+| `StreamLocalBindUnlink=no`; `StreamLocalBindMask=0177` | Remove what is at the path of any socket forward, the user's own too; make our socket file open to other accounts |
+| `ClearAllForwardings=no`; `ExitOnForwardFailure=no`; `Tunnel=no` | Drop our forward; end for a forward of the user's that is taken; make a network device |
+| `ConnectTimeout=10`; `ServerAliveInterval=10`; `ServerAliveCountMax=3`; `LogLevel=INFO` | Wait for ever on a dead line; give no reason |
+
+| Left to the user | Why |
+|---|---|
+| Host name, port, user, addresses, keys, certificates, agent, tokens, the ways to sign in, algorithms, `known_hosts` files and `KnownHostsCommand`, `RefuseConnection` | The connection itself, and whom they trust |
+| `ProxyJump`, `ProxyCommand`, `Match exec` | They are how the machine is reached, and are commands of the user's. What such a command leaves running is its own |
+| `LocalForward`, `RemoteForward`, `DynamicForward` | **Stated limit**: ssh has no way to drop these and keep ours. While the machine service runs, its ssh holds those ports, and the user's own ssh to that name finds them taken |
+| `RemoteCommand`, `RequestTTY`, `SendEnv`, `SetEnv`, escape characters | Nothing without a session (`-N`) |
+
+OpenSSH ends at an option it does not know. `ForkAfterAuthentication` and
+`NoHostAuthenticationForProxyCommand` are new, so ssh is first asked whether it knows each
+(`ssh -o … -V`, which connects nowhere); one that does not cannot be told it by the user's
+configuration either.
 
 ### 3.3 How the machine is known, and the two checks (C2)
 

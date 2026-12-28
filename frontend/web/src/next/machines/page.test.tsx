@@ -552,6 +552,25 @@ it('two_machine_open shows the trust warning and copies the one command that joi
   }
 })
 
+it('a machine that was removed gives no command to join with, on its card or where it was added', async () => {
+  await show()
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-add-machine]')!.click())
+  const input = document.querySelector<HTMLInputElement>('[role="dialog"] input')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'mine')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => document.querySelector<HTMLFormElement>('[role="dialog"] form')!.requestSubmit())
+  const id = host.querySelector<HTMLElement>('[data-made]')!.dataset.made!
+  const menu = () => card(id).querySelector('button[aria-haspopup]')
+  svc.more = [{ ...far, id, name: 'mine' }]
+  await show()
+  expect([host.querySelector('[data-made]'), menu()]).not.toContain(null)
+  svc.more = [{ ...far, id, name: 'mine', state: 'removed' }]
+  await show()
+  expect([host.querySelector('[data-made]'), menu()]).toEqual([null, null])
+})
+
 it('the command that joins is one word of a shell for each thing it says, whatever the path', () => {
   const socket = `/it's "$HOME" \`x\` \\n!/api.sock`
   const said = execFileSync('/bin/sh', ['-c', `workriver() { printf '%s\\0' "$@"; }; ${joinCommand('far', socket)}`], { env: { HOME: '/home/me' }, encoding: 'utf8' })

@@ -1,15 +1,18 @@
 //! A machine that reaches the data service over ssh (machines.md 3.2, 4), through an `sshd` of
 //! the test's own: a high port of the loopback, with keys and settings made in a directory of the
-//! test. The `ssh` first on the machine service's PATH is a script that names those settings, so
-//! that nothing here reads or writes the `~/.ssh` of who runs the test.
+//! test. The `ssh` first on the machine service's PATH is a script that names those settings; the
+//! next one only fails. So nothing here reads or writes the `~/.ssh` of who runs the test, and
+//! the name it asks for is one that no settings of theirs have.
 use super::*;
 use std::os::unix::process::CommandExt;
 
-const NAME: &str = "always-on";
+const NAME: &str = "workriver-test.invalid";
 /// The product's executable: what the user runs to join.
 const PRODUCT: &str = env!("CARGO_BIN_EXE_workriver");
 
+/// The machine that joins, and its way there. It has the machine service, to end it first.
 struct Ssh {
+    remote: Remote,
     dir: TempDir,
     port: u16,
     sshd: Option<std::process::Child>,
@@ -32,12 +35,13 @@ fn processes() -> Vec<(u32, u32, String)> {
 
 impl Ssh {
     /// `more`: lines of the user's own settings for the always-on machine.
-    fn new(more: &str) -> Self {
+    fn new(more: &str) -> (Self, Fx) {
+        let (remote, fx) = Remote::new();
         let dir = workriver_sidecar::testing::output_dir();
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         node::reserve(listener);
-        let mut ssh = Self { dir, port, sshd: None };
+        let mut ssh = Self { remote, dir, port, sshd: None };
         for key in ["host", "user"] {
             let made = Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-C", key, "-f"]).arg(ssh.at(key)).output().unwrap();
             assert!(made.status.success(), "{made:?}");
@@ -49,13 +53,13 @@ impl Ssh {
             UserKnownHostsFile {}\nGlobalKnownHostsFile /dev/null\n{more}", at("user"), at("known"))).unwrap();
         fs::create_dir(ssh.at("bin")).unwrap();
         // `effective`: what ssh makes of our arguments over the user's settings.
-        fs::write(ssh.at("bin/ssh"), format!("#!/bin/sh\n/usr/bin/ssh -G -F '{config}' \"$@\" > '{}' 2>/dev/null\n\
+        fs::write(ssh.at("bin/ssh"), format!("#!/bin/sh\ncase \"$*\" in *' -V') exec /usr/bin/ssh -F '{config}' \"$@\";; esac\n/usr/bin/ssh -G -F '{config}' \"$@\" > '{}' 2>/dev/null\n\
             echo $$ >> '{}'\nexec /usr/bin/ssh -F '{config}' \"$@\"\n", at("effective"), at("started"), config = at("config"))).unwrap();
         fs::set_permissions(ssh.at("bin/ssh"), fs::Permissions::from_mode(0o700)).unwrap();
         ssh.knows(true);
         ssh.lets_in(true);
         ssh.up();
-        ssh
+        (ssh, fx)
     }
 
     fn at(&self, name: &str) -> PathBuf { self.dir.path().join(name) }
@@ -101,28 +105,53 @@ impl Ssh {
     fn started(&self) -> Vec<u32> { self.read("started").lines().map(|l| l.parse().unwrap()).collect() }
 
     /// The user's one command on the machine that joins.
-    fn join(&self, remote: &Remote, s: &Serve) {
-        fs::remove_file(remote.data.join("workriver.json")).unwrap();
-        let out = init(&remote.data, NAME, &from_page(&s.data)).output().unwrap();
+    fn join(&self, s: &Serve) {
+        fs::remove_file(self.remote.data.join("workriver.json")).unwrap();
+        let out = init(&self.remote.data, NAME, &from_page(&s.data)).output().unwrap();
         assert_eq!(out.status.code(), Some(0), "{out:?}");
     }
 
-    fn start(&self, remote: &mut Remote) {
+    /// Where the machine service looks for ssh.
+    fn path(&self) -> String {
+        format!("{}:{}/tests/entry/__fixtures__/no-ssh:{}", self.at("bin").display(), env!("CARGO_MANIFEST_DIR"), std::env::var("PATH").unwrap())
+    }
+
+    fn start(&mut self) {
         let to = |name| fs::OpenOptions::new().create(true).append(true).open(self.at(name)).unwrap();
-        let path = format!("{}:{}", self.at("bin").display(), std::env::var("PATH").unwrap());
-        let mut machine = Command::new(&remote.exe);
-        machine.args(["machine", "--data"]).arg(&remote.data)
-            .env("SHELL", node::login_shell(&remote.data, "")).env("PATH", path).env("RUST_LOG", "warn").env("NO_COLOR", "1")
+        let mut machine = Command::new(&self.remote.exe);
+        machine.args(["machine", "--data"]).arg(&self.remote.data)
+            .env("SHELL", node::login_shell(&self.remote.data, "")).env("PATH", self.path()).env("RUST_LOG", "warn").env("NO_COLOR", "1")
             .stdout(to("machine.out")).stderr(to("machine.log")).process_group(0);
         // As in a terminal, also when these tests run in the background of a script.
         // SAFETY: signal is async-signal-safe.
         unsafe { machine.pre_exec(|| { libc::signal(libc::SIGINT, libc::SIG_DFL); Ok(()) }); }
-        remote.child = Some(machine.spawn().unwrap());
+        self.remote.child = Some(machine.spawn().unwrap());
+    }
+
+    fn gone(&self) {
+        until("no ssh is left here", || self.left().is_empty());
+        until("no connection is left there", || self.serving().len() == 1);
+    }
+
+    fn ends_the_first(&self) {
+        let by = Instant::now() + Duration::from_secs(90);
+        while processes().iter().any(|p| p.0 == self.started()[0]) {
+            assert!(Instant::now() < by, "the first ssh is still there");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    /// Our ssh and what was started with it: the forward's path is on its command line.
+    fn left(&self) -> Vec<String> {
+        let mark = self.remote.data.join("link.sock").display().to_string();
+        processes().into_iter().map(|p| p.2).filter(|command| command.contains(&mark)).collect()
     }
 }
 
 impl Drop for Ssh {
     fn drop(&mut self) {
+        // While the machine service lives it can start ssh again: it goes before the script does.
+        self.remote.cut();
         if std::thread::panicking() { eprintln!("machine:\n{}\nsshd:\n{}", self.read("machine.log"), self.read("sshd.log")) }
         self.down();
     }
@@ -138,12 +167,6 @@ fn init(data: &Path, ssh: &str, join: &str) -> Command {
 
 fn bound(s: &Serve) {
     assert_eq!(s.stdout.recv_timeout(Duration::from_secs(90)).unwrap(), format!("bound {B}"));
-}
-
-/// Our ssh and what was started with it: the forward's path is on its command line.
-fn left(remote: &Remote) -> Vec<String> {
-    let mark = remote.data.join("link.sock").display().to_string();
-    processes().into_iter().map(|p| p.2).filter(|command| command.contains(&mark)).collect()
 }
 
 fn offline(s: &Serve, user: &str) {
@@ -262,18 +285,32 @@ fn a_file_with_an_ssh_name_is_only_of_a_machine_that_joined() {
 
 // --- the connection ---
 
+/// Before all others: what would reach the ssh of who runs the tests does not.
+#[test]
+fn over_ssh_a_test_without_its_own_ssh_reaches_none() {
+    let (mut ssh, fx) = Ssh::new("");
+    let (_fx, s, _) = serve_fx(fx);
+    ssh.remote.exe = PRODUCT.into();
+    ssh.join(&s);
+    fs::remove_file(ssh.at("bin/ssh")).unwrap();
+    // Asked first, so that nothing is started if it is not so.
+    let next = Command::new("/bin/sh").args(["-c", "command -v ssh"]).env("PATH", ssh.path()).output().unwrap();
+    assert_eq!(String::from_utf8(next.stdout).unwrap(), concat!(env!("CARGO_MANIFEST_DIR"), "/tests/entry/__fixtures__/no-ssh/ssh\n"));
+    ssh.start();
+    until("it fails", || ssh.read("machine.log").contains("cannot open the machine link error=no ssh of the test's own"));
+}
+
 #[test]
 fn over_ssh_a_machine_works_and_comes_back_by_itself_with_what_it_kept() {
-    let (mut remote, fx) = Remote::new();
+    let (mut ssh, fx) = Ssh::new("");
     let (fx, s, user) = serve_fx(fx);
-    let mut ssh = Ssh::new("");
-    ssh.join(&remote, &s);
-    ssh.start(&mut remote);
+    ssh.join(&s);
+    ssh.start();
     bound(&s);
     until("the terminal says so", || ssh.read("machine.out") == format!("connected to {NAME}\n"));
-    assert_eq!(fs::metadata(remote.data.join("link.sock")).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(fs::metadata(ssh.remote.data.join("link.sock")).unwrap().permissions().mode() & 0o777, 0o600);
     let (i, id) = delegate(&s, &user, fx.w.project.as_str());
-    let (pb, token) = remote.launch(&s, &user, &id, &projects::project_dir(&remote.data, &fx.w.project));
+    let (pb, token) = ssh.remote.launch(&s, &user, &id, &projects::project_dir(&ssh.remote.data, &fx.w.project));
     let add = |title: &str, code| run(&mut agent(pb, &token, &["task", "add", &i, "--kind", "research", "--title", title, "--text", "search"]), code);
     made(&add("title 1", 0), "task ");
     let output = workriver::store::rusqlite::Connection::open(s.data.join("output.sqlite")).unwrap();
@@ -284,7 +321,7 @@ fn over_ssh_a_machine_works_and_comes_back_by_itself_with_what_it_kept() {
     signal(first[0], libc::SIGKILL);
     bound(&s);
     assert_eq!(ssh.started().len(), 2);
-    assert_eq!(left(&remote).iter().filter(|c| c.starts_with("/usr/bin/ssh")).count(), 1, "{:?}", left(&remote));
+    assert_eq!(ssh.left().iter().filter(|c| c.starts_with("/usr/bin/ssh")).count(), 1, "{:?}", ssh.left());
 
     // The network is away for a while.
     ssh.down();
@@ -292,7 +329,7 @@ fn over_ssh_a_machine_works_and_comes_back_by_itself_with_what_it_kept() {
     for n in 2..=4 { assert!(add(&format!("title {n}"), 4).contains(&format!("number {n}"))) }
     ssh.up();
     bound(&s);
-    let db = workriver::store::rusqlite::Connection::open(remote.data.join("agents/machine.sqlite")).unwrap();
+    let db = workriver::store::rusqlite::Connection::open(ssh.remote.data.join("agents/machine.sqlite")).unwrap();
     until("the kept commands", || db.query_row("SELECT count(*) FROM command WHERE outcome IS NOT NULL", [], |r| r.get::<_, i64>(0)).unwrap() == 4);
     let mut tasks = store(&fx).prepare("SELECT title FROM task WHERE intent_id=?1 ORDER BY rowid").unwrap()
         .query_map([&i], |r| r.get::<_, String>(0)).unwrap().map(Result::unwrap).collect::<Vec<_>>();
@@ -304,22 +341,22 @@ fn over_ssh_a_machine_works_and_comes_back_by_itself_with_what_it_kept() {
 
 #[test]
 fn over_ssh_a_data_service_that_starts_again_keeps_the_ssh() {
-    let (mut remote, fx) = Remote::new();
+    let (mut ssh, fx) = Ssh::new("");
     let (fx, mut s, user) = serve_fx(fx);
-    let ssh = Ssh::new("");
-    ssh.join(&remote, &s);
-    ssh.start(&mut remote);
+    ssh.join(&s);
+    ssh.start();
     bound(&s);
     let (i, id) = delegate(&s, &user, fx.w.project.as_str());
-    let (pb, token) = remote.launch(&s, &user, &id, &projects::project_dir(&remote.data, &fx.w.project));
+    let (pb, token) = ssh.remote.launch(&s, &user, &id, &projects::project_dir(&ssh.remote.data, &fx.w.project));
     let before = ssh.started();
     s.pair.child.kill().unwrap();
     s.pair.child.wait().unwrap();
     // It tries in vain, more than once, with its ssh as it is.
-    until("two tries", || ssh.read("machine.log").matches("cannot open the machine link").count() >= 2);
+    until("a try", || ssh.read("machine.log").contains("cannot open the machine link"));
+    std::thread::sleep(3 * workriver::link::RETRY_FIRST);
     assert!(run(&mut agent(pb, &token, &["task", "add", &i, "--kind", "research", "--title", "while down", "--text", "search"]), 4).contains("number 1"));
     s.pair.child = Serve::command(&fx.data).stdout(std::process::Stdio::null()).spawn().unwrap();
-    let db = workriver::store::rusqlite::Connection::open(remote.data.join("agents/machine.sqlite")).unwrap();
+    let db = workriver::store::rusqlite::Connection::open(ssh.remote.data.join("agents/machine.sqlite")).unwrap();
     until("the kept command", || db.query_row("SELECT outcome IS NOT NULL FROM command WHERE seq=1", [], |r| r.get::<_, bool>(0)).unwrap());
     assert_eq!(ssh.started(), before);
     assert!(processes().iter().any(|p| p.0 == before[0]), "the same ssh runs");
@@ -327,134 +364,169 @@ fn over_ssh_a_data_service_that_starts_again_keeps_the_ssh() {
 
 #[test]
 fn over_ssh_nothing_stays_connected_when_the_service_ends_or_the_machine_is_removed() {
-    let (mut remote, fx) = Remote::new();
+    let (mut ssh, fx) = Ssh::new("ForkAfterAuthentication yes\n");
     let (_fx, s, user) = serve_fx(fx);
-    let ssh = Ssh::new("");
-    ssh.join(&remote, &s);
-    let gone = |remote: &Remote| {
-        until("no ssh is left here", || left(remote).is_empty());
-        until("no connection is left there", || ssh.serving().len() == 1);
-    };
-    // The last is Ctrl-C: the terminal sends it to all that run in it.
-    for (end, all) in [(libc::SIGKILL, false), (libc::SIGTERM, false), (libc::SIGINT, true)] {
-        ssh.start(&mut remote);
+    ssh.join(&s);
+    // The third is Ctrl-C: the terminal sends it to all that run in it. In the last, ssh hears no TERM.
+    for (end, all, deaf) in [(libc::SIGKILL, false, false), (libc::SIGTERM, false, false), (libc::SIGINT, true, false), (libc::SIGKILL, false, true)] {
+        ssh.start();
         bound(&s);
-        assert!(!left(&remote).is_empty() && ssh.serving().len() > 1, "the control");
-        let pid = remote.child.as_ref().unwrap().id() as i32;
+        assert!(!ssh.left().is_empty() && ssh.serving().len() > 1, "the control");
+        if deaf { signal(*ssh.started().last().unwrap(), libc::SIGSTOP) }
+        let pid = ssh.remote.child.as_ref().unwrap().id() as i32;
         // SAFETY: the child of this test, or the group it leads.
         unsafe { libc::kill(if all { -pid } else { pid }, end); }
-        remote.child.take().unwrap().wait().unwrap();
-        gone(&remote);
+        ssh.remote.child.take().unwrap().wait().unwrap();
+        ssh.gone();
     }
     // Ended before ssh is let in.
     let count = ssh.started().len();
     for pid in ssh.serving() { signal(pid, libc::SIGSTOP) }
-    ssh.start(&mut remote);
-    until("ssh begins", || ssh.started().len() > count && left(&remote).iter().any(|c| c.starts_with("/usr/bin/ssh")));
-    remote.cut();
-    until("no ssh is left here", || left(&remote).is_empty());
+    ssh.start();
+    until("ssh begins", || ssh.started().len() > count && ssh.left().iter().any(|c| c.starts_with("/usr/bin/ssh")));
+    ssh.remote.cut();
+    until("no ssh is left here", || ssh.left().is_empty());
     for pid in ssh.serving() { signal(pid, libc::SIGCONT) }
 
-    ssh.start(&mut remote);
+    ssh.start();
     bound(&s);
     let count = ssh.started().len();
     ok(post(s.port, &format!("/api/machines/{B}/remove"), &user, &json!({})));
-    gone(&remote);
-    assert!(remote.child.as_mut().unwrap().try_wait().unwrap().is_none(), "what was kept here can still be read");
+    ssh.gone();
+    assert!(ssh.remote.child.as_mut().unwrap().try_wait().unwrap().is_none(), "what was kept here can still be read");
     // Longer than its first wait before another try.
     std::thread::sleep(3 * workriver::link::RETRY_FIRST);
     assert_eq!(ssh.started().len(), count);
-    assert!(left(&remote).is_empty());
+    assert!(ssh.left().is_empty());
 }
 
 #[test]
-fn over_ssh_a_host_not_seen_before_and_a_key_not_let_in_are_said_in_sshs_words() {
-    let (mut remote, fx) = Remote::new();
-    let (_fx, s, user) = serve_fx(fx);
-    remote.exe = PRODUCT.into();
+fn over_ssh_a_host_not_seen_before_and_a_key_not_let_in_are_said_once_in_sshs_words() {
     // The user's own settings would take the host's key.
-    let ssh = Ssh::new("StrictHostKeyChecking accept-new\n");
-    ssh.join(&remote, &s);
+    let (mut ssh, fx) = Ssh::new("StrictHostKeyChecking accept-new\n");
+    let (_fx, s, user) = serve_fx(fx);
+    ssh.remote.exe = PRODUCT.into();
+    ssh.join(&s);
     ssh.knows(false);
     ssh.lets_in(false);
-    ssh.start(&mut remote);
-    let log = || ssh.read("machine.log");
-    until("the host is refused", || log().contains("cannot open the machine link error=Host key verification failed."));
-    assert!(log().contains("host key is known for"), "the line before the last is said too");
+    ssh.start();
+    let said = |ssh: &Ssh, why: &str| ssh.read("machine.log").lines().filter(|l| l.contains("cannot open the machine link error=") && l.contains(why)).count();
+    let host = "Host key verification failed.";
+    let key = "Permission denied (publickey)";
+    until("the host is refused, and again", || ssh.started().len() >= 3);
+    assert_eq!(said(&ssh, host), 1);
     assert_eq!(ssh.read("known"), "", "no key was taken");
     ssh.knows(true);
-    until("the key is refused", || log().contains("Permission denied (publickey)"));
+    until("the key is refused", || said(&ssh, key) == 1);
     assert!(ok(get(s.port, "/api/machines", &user))["items"].as_array().unwrap().iter().any(|m| m["id"] == B && m["ever_connected"] == false));
-    // Several tries, and each line of ssh's own once.
-    until("it goes on trying", || log().matches("cannot open the machine link").count() >= 4);
-    assert_eq!(log().lines().filter(|l| l.contains("ssh says: Host key verification failed.")).count(), 1);
-    assert_eq!(ssh.read("machine.out"), "");
+    let count = ssh.started().len();
+    until("it goes on trying", || ssh.started().len() > count);
+    assert_eq!((said(&ssh, host), said(&ssh, key), ssh.read("machine.out").as_str()), (1, 1, ""));
     ssh.lets_in(true);
     bound(&s);
     until("the terminal says so", || ssh.read("machine.out") == format!("connected to {NAME}\n"));
+    // After a connection the same reason is news.
+    ssh.lets_in(false);
+    signal(*ssh.started().last().unwrap(), libc::SIGKILL);
+    until("the key is refused again", || said(&ssh, key) == 2);
 }
 
 #[test]
 fn over_ssh_the_users_own_settings_neither_stop_it_nor_widen_it() {
-    let (mut remote, fx) = Remote::new();
-    let (_fx, s, _) = serve_fx(fx);
     let taken = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let shared = workriver_sidecar::testing::output_dir();
-    let ssh = Ssh::new(&format!("LocalForward 127.0.0.1:{} 127.0.0.1:1\nExitOnForwardFailure yes\nControlMaster auto\nControlPath {}\nControlPersist 60\n\
-        ForwardAgent yes\nBatchMode no\nStrictHostKeyChecking no\nServerAliveInterval 0\n", taken.local_addr().unwrap().port(), shared.path().join("shared").display()));
-    ssh.join(&remote, &s);
-    ssh.start(&mut remote);
+    let own = workriver_sidecar::testing::output_dir();
+    let at = |name: &str| own.path().join(name).display().to_string();
+    fs::create_dir(at("shared")).unwrap();
+    fs::write(at("file"), "the user's").unwrap();
+    // As far from ours as each can be.
+    let fixed = "BatchMode no\nStrictHostKeyChecking no\nVerifyHostKeyDNS yes\nNoHostAuthenticationForLocalhost yes\nNoHostAuthenticationForProxyCommand yes\n\
+        CheckHostIP yes\nUpdateHostKeys yes\nForwardAgent yes\nForwardX11 yes\nGSSAPIDelegateCredentials yes\nAddKeysToAgent yes\nPermitLocalCommand yes\n\
+        ForkAfterAuthentication yes\nExitOnForwardFailure yes\nStreamLocalBindUnlink yes\nStreamLocalBindMask 0111\nTunnel yes\n\
+        ConnectTimeout 99\nServerAliveInterval 99\nServerAliveCountMax 99\nLogLevel QUIET\n";
+    let (mut ssh, fx) = Ssh::new(&format!("IgnoreUnknown NoHostAuthenticationForProxyCommand\n{fixed}LocalForward 127.0.0.1:{} 127.0.0.1:1\nLocalForward {} 127.0.0.1:1\n\
+        ControlMaster auto\nControlPath {}\nControlPersist 60\nClearAllForwardings yes\nLocalCommand touch '{}'\n", taken.local_addr().unwrap().port(), at("file"), at("shared/connection"), at("ran")));
+    let (_fx, s, _) = serve_fx(fx);
+    // Without the one that drops their own forwards here; that ours stands shows what we made of it.
+    let theirs = Command::new("/usr/bin/ssh").args(["-G", "-N", "-o", "ClearAllForwardings=no", "-F"]).arg(ssh.at("config")).arg(NAME).output().unwrap();
+    let theirs = String::from_utf8(theirs.stdout).unwrap();
+    let known = ssh.read("known");
+    ssh.join(&s);
+    ssh.start();
     bound(&s);
-    assert_eq!(ssh.started().len(), 1, "it stayed the first time");
-    assert_eq!(fs::read_dir(shared.path()).unwrap().count(), 0, "no shared connection was made");
-    let effective = ssh.read("effective");
-    for line in ["batchmode yes", "forwardagent no", "stricthostkeychecking true", "exitonforwardfailure no", "connecttimeout 10", "serveraliveinterval 10", "serveralivecountmax 3"] {
-        assert!(effective.lines().any(|l| l == line), "{line}: {effective}");
+    let ours = ssh.read("effective");
+    for key in fixed.lines().map(|l| l.split_once(' ').unwrap().0) {
+        let of = |all: &str| all.lines().find(|l| l.split(' ').next().unwrap() == key.to_lowercase()).map(str::to_owned);
+        // An ssh that does not know this one cannot be told it by the user either.
+        if key == "NoHostAuthenticationForProxyCommand" && of(&theirs).is_none() { continue }
+        assert!(of(&theirs).is_some() && of(&ours).is_some(), "{key} is a name ssh knows");
+        assert_ne!(of(&ours), of(&theirs), "{key}");
     }
+    assert_eq!(ssh.started().len(), 1, "it stayed the first time");
+    assert_eq!(fs::metadata(ssh.remote.data.join("link.sock")).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(fs::read_dir(at("shared")).unwrap().count(), 0, "no shared connection was made");
+    assert_eq!(fs::read_to_string(at("file")).unwrap(), "the user's");
+    assert!(!own.path().join("ran").exists(), "no command of theirs ran");
+    assert_eq!(ssh.read("known"), known);
+    ssh.remote.cut();
+    ssh.gone();
 }
 
 /// About a minute: ssh finds by itself that nothing answers.
 #[test]
 fn over_ssh_a_network_that_answers_nothing_ends_and_comes_back() {
-    let (mut remote, fx) = Remote::new();
+    let (mut ssh, fx) = Ssh::new("");
     let (_fx, s, user) = serve_fx(fx);
-    let ssh = Ssh::new("");
-    ssh.join(&remote, &s);
-    ssh.start(&mut remote);
+    ssh.join(&s);
+    ssh.start();
     bound(&s);
-    let first = ssh.started()[0];
     let frozen = ssh.serving();
     for pid in &frozen { signal(*pid, libc::SIGSTOP) }
-    let by = Instant::now() + Duration::from_secs(60);
-    while processes().iter().any(|p| p.0 == first) {
-        assert!(Instant::now() < by, "ssh holds on to a dead connection");
-        std::thread::sleep(Duration::from_millis(200));
-    }
+    ssh.ends_the_first();
     offline(&s, &user);
     for pid in &frozen { signal(*pid, libc::SIGCONT) }
     bound(&s);
     assert!(ssh.started().len() > 1);
 }
 
-/// Half a minute: ssh runs on without the forward (`ExitOnForwardFailure=no`), and is not kept so.
+/// About a minute: the link is silent, then its next opening, and only then is ssh to blame.
+#[test]
+fn over_ssh_an_ssh_that_hangs_here_is_ended_and_another_started() {
+    let (mut ssh, fx) = Ssh::new("");
+    let (_fx, s, _) = serve_fx(fx);
+    ssh.join(&s);
+    ssh.start();
+    bound(&s);
+    signal(ssh.started()[0], libc::SIGSTOP);
+    ssh.ends_the_first();
+    bound(&s);
+    assert_eq!(ssh.started().len(), 2);
+}
+
+/// Half a minute: an ssh that runs on without the forward is not kept so.
 #[test]
 fn over_ssh_a_forward_that_cannot_be_made_is_said_and_made_later() {
-    let (mut remote, fx) = Remote::new();
+    let (mut ssh, fx) = Ssh::new("");
     let (_fx, s, _) = serve_fx(fx);
-    let ssh = Ssh::new("");
-    remote.exe = PRODUCT.into();
-    ssh.join(&remote, &s);
-    let place = remote.data.join("link.sock");
-    fs::create_dir_all(place.join("in the way")).unwrap();
-    ssh.start(&mut remote);
+    ssh.remote.exe = PRODUCT.into();
+    ssh.join(&s);
+    // What is at the place and is no socket is not ours: it stays, and no ssh is started.
+    let place = ssh.remote.data.join("link.sock");
+    fs::write(&place, "the user's").unwrap();
+    let script = ssh.read("bin/ssh");
+    fs::write(ssh.at("bin/ssh"), format!("#!/bin/sh\ncase \"$*\" in *' -V') exit 1;; esac\necho $$ >> '{}'\nprintf '%s\\a' {} \"$1\" >&2\nprintf '\\n\\n' >&2\nexec sleep 100\n", ssh.at("started").display(), "x".repeat(5000))).unwrap();
+    ssh.start();
+    until("it is said", || ssh.read("machine.log").contains(&format!("cannot open the machine link error={} is no socket", place.display())));
+    assert_eq!((fs::read_to_string(&place).unwrap().as_str(), ssh.started().len()), ("the user's", 0));
+    fs::remove_file(&place).unwrap();
     let by = Instant::now() + Duration::from_secs(60);
-    while !ssh.read("machine.log").contains("cannot open the machine link error=") {
+    while !ssh.read("machine.log").contains("error=xxx") {
         assert!(Instant::now() < by, "nothing is said");
         std::thread::sleep(Duration::from_millis(200));
     }
-    let log = ssh.read("machine.log");
-    assert!(log.contains("cannot bind to path") && log.contains("error=Could not request local forwarding."), "ssh's words: {log}");
-    until("that ssh is ended", || !processes().iter().any(|p| p.0 == ssh.started()[0]));
-    fs::remove_dir_all(&place).unwrap();
+    ssh.ends_the_first();
+    let longest = ssh.read("machine.log").lines().map(str::len).max().unwrap();
+    assert!(longest < 1000 && !ssh.read("machine.log").contains('\u{7}'), "{longest}");
+    fs::write(ssh.at("bin/ssh"), script).unwrap();
+    signal(*ssh.started().last().unwrap(), libc::SIGKILL);
     bound(&s);
 }
