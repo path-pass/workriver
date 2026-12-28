@@ -2932,9 +2932,10 @@ fn stop_during_pass() {
     node.stop();
     let errors = failures.try_recv().expect("the pass ended before stop returned");
     assert!(errors.is_empty(), "{errors:?}");
+    // The store gives no read once it is closed: the file says what was committed.
     for id in gates {
-        let state = w.n.b.read(|v| workriver::work::show_task(w.n.b, v, w.n.others, &w.user, &id)).unwrap().task.state;
-        assert_eq!(state, workriver::work::TaskState::Waiting);
+        let state: String = w.n.raw().query_row("SELECT state FROM task WHERE id=?1", [id.as_str()], |r| r.get(0)).unwrap();
+        assert_eq!(state, "waiting");
     }
     up.rt.unwrap().release_record();
 }

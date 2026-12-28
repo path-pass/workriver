@@ -491,7 +491,8 @@ pub fn data_service(args: &[String]) -> i32 {
             [order.id.as_str()], |row| row.get(0)).unwrap();
         assert_eq!(pids(&serde_json::from_str(&result).unwrap(), "unverifiable"), vec![pid]);
         assert_eq!(fs::read_to_string(root.join("sweep-confirmed")).unwrap(), id.as_str());
-        assert_eq!(c.state(&u.manager), AgentState::Idle);
+        // Told of the lead's message, it may be in a short turn: idle again after it.
+        wait_for_agent(&c, &u.manager, 2, "the manager goes on", End::Input, |state| state == AgentState::Idle);
         assert_eq!(upgrade_status(port, Some(&c.agent_token(&u.manager))), 401);
         let old = Bound::Sidecar { agent: u.manager.clone(), generation: 1 };
         let old = c.b().write(|unit| access::issue(c.b(), unit, &old)).unwrap();
