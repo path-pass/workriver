@@ -2140,6 +2140,13 @@ struct Repo {
 }
 
 fn repo(fx: &Fx) -> Repo {
+    let r = repo_not_copied(fx);
+    copied(fx, &r.dir);
+    r
+}
+
+/// [`repo`], for the line's machine to copy.
+fn repo_not_copied(fx: &Fx) -> Repo {
     let dir = projects::project_dir(&fx.data, &fx.w.project).join("app");
     std::fs::create_dir_all(&dir).unwrap();
     git(&dir, &["init", "-q", "-b", "main"]);
@@ -2149,7 +2156,6 @@ fn repo(fx: &Fx) -> Repo {
     let c2 = commit(&dir, "b.txt", "b\n", "c2: b");
     git(&dir, &["switch", "-q", "main"]);
     let on_main = commit(&dir, "c.txt", "c\n", "main moves on");
-    copied(fx, &dir);
     Repo { dir, fork, c1, c2, on_main }
 }
 

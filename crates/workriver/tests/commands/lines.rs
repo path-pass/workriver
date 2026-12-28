@@ -804,6 +804,106 @@ fn a_request_for_a_line_that_was_done_meanwhile_makes_none() {
     assert_eq!(r.lists(&mirrors, later() + AGAIN_AFTER), None);
 }
 
+/// An arrival names no commit, so each is news; a failure is when it is another.
+#[test]
+fn the_page_is_told_of_each_arrival_and_of_each_new_failure() {
+    let r = Rig::new();
+    let (t, w) = (r.w.team("t"), &r.w);
+    let (line, other) = (w.line(&t, Some(&w.remote)), w.line(&t, Some(&w.remote)));
+    let (tx, notices) = std::sync::mpsc::channel();
+    r._open.handle().on_notice(Box::new(move |kind| { let _ = tx.send(kind); }));
+    let mut peer = r.takes(A);
+    r.lists(&Fake::with(&w.remote), later());
+    list(&mut peer);
+    let mut tells = |words: &[Value], times: usize| {
+        for word in words { say(&mut peer, 1, word.clone()) }
+        // One more: a new failure, of the other line.
+        r.hears(&mut peer, A, &other, 1);
+        for _ in 0..times + 1 {
+            while notices.recv_timeout(crate::link::SILENCE).expect("a notice") != "code" {}
+        }
+        assert!(!notices.try_iter().any(|kind| kind == "code"), "{words:?}");
+    };
+    tells(&[r.arrived(&line)], 1);
+    tells(&[r.arrived(&line), r.arrived(&line)], 2);
+    tells(&[failed(&line, Reason::NoBase), failed(&line, Reason::NoBase)], 1);
+    tells(&[failed(&line, Reason::Locked)], 1);
+    tells(&[stale(&line)], 0);
+    // What came too many could still have been on its way.
+    tells(&[], 0);
+}
+
+#[test]
+fn the_page_is_told_of_a_mirror_that_cannot_be_made() {
+    let r = Rig::new();
+    let (t, w) = (r.w.team("t"), &r.w);
+    let line = w.line(&t, Some(&w.remote));
+    let (tx, notices) = std::sync::mpsc::channel();
+    r._open.handle().on_notice(Box::new(move |kind| { let _ = tx.send(kind); }));
+    let mirrors = Fake::default();
+    let mut peer = r.takes(A);
+    r.lists(&mirrors, later());
+    list(&mut peer);
+    r.server.woken();
+    say(&mut peer, 1, no_mirror(&w.remote, Format::Sha1));
+    r.until("the mirror is asked for", || r.server.woken());
+    mirrors.0.lock().unwrap().away = true;
+    assert!(!notices.try_iter().any(|kind| kind == "code"));
+    r.lists(&mirrors, later());
+    assert_eq!((r.said(A, &line), notices.try_iter().any(|kind| kind == "code")), (Some(Err(Reason::NoRoot)), true));
+}
+
+/// A read finds a mirror missing. One that the list said was there is lost, and the list is
+/// given again, once however often it is read; one that never was is no loss, or a page that
+/// reads at each notice would have the machine answer for ever.
+#[test]
+fn a_mirror_a_read_finds_lost_has_the_list_sent_again_once() {
+    let r = Rig::new();
+    let (t, w) = (r.w.team("t"), &r.w);
+    let line = w.line(&t, Some(&w.remote));
+    let mirrors = Fake::with(&w.remote);
+    let mut peer = r.takes(A);
+    r.lists(&mirrors, later());
+    assert!(list(&mut peer).repositories[0].format.is_some());
+    r.server.mirror_lost(&w.local_here);
+    r.lists(&mirrors, later());
+    mirrors.0.lock().unwrap().mirrors.clear();
+    r.server.woken();
+    for _ in 0..3 { r.server.mirror_lost(&w.remote) }
+    assert!(r.server.woken());
+    r.lists(&mirrors, later());
+    let again = list(&mut peer);
+    assert_eq!((again.number, lines(&again), again.repositories[0].format), (2, sorted(&[&line]), None));
+    r.server.mirror_lost(&w.remote);
+    assert!(!r.server.woken());
+    r.lists(&mirrors, later());
+    w.line(&t, Some(&w.remote));
+    r.lists(&mirrors, later());
+    assert_eq!(list(&mut peer).number, 3, "none was sent between");
+}
+
+/// The lines that ended and are done are in no list: they are copied again too.
+#[test]
+fn a_mirror_a_read_finds_lost_is_so_for_the_lines_that_ended() {
+    let r = Rig::new();
+    let (t, w) = (r.w.team("t"), &r.w);
+    let line = w.line(&t, Some(&w.remote));
+    r.close(&t, &line);
+    let mirrors = Fake::with(&w.remote);
+    let mut peer = r.takes(A);
+    let now = later();
+    r.lists(&mirrors, now);
+    list(&mut peer);
+    say(&mut peer, 1, r.arrived(&line));
+    r.until("it is done", || r.said(A, &line) == Some(Ok(())));
+    r.lists(&mirrors, now + PACE);
+    assert!(list(&mut peer).repositories.is_empty());
+    mirrors.0.lock().unwrap().mirrors.clear();
+    r.server.mirror_lost(&w.remote);
+    r.lists(&mirrors, now + 2 * PACE);
+    assert_eq!(lines(&list(&mut peer)), sorted(&[&line]));
+}
+
 #[test]
 fn a_mirror_lost_right_after_the_last_look_has_the_list_sent_again() {
     let r = Rig::new();

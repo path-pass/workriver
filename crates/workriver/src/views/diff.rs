@@ -26,7 +26,7 @@
 //! anyway: no git call more), so the page's tree is whole from the start up to that bound; a
 //! page read on from a position gives its files alone, and lists no commits.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use workriver_scan::mirror::{self, Definition, Held, Holds, Pair, Reason};
 use workriver_scan::{self as scan, Diffed, FilePatch, Named};
@@ -97,7 +97,7 @@ pub struct Diff {
 /// The line's diff as the caller may read it (R17), from `at` on: the whole line's, or the
 /// one `commit` of it (an id); up to `limit` files (the entry clamps it to
 /// [`FILES_PER_PAGE`]) within [`PAGE_BYTES`].
-pub fn line(b: &Sqlite, c: &Caller<'_, Sqlite>, mirrors: &Disk, id: &LineId, commit: Option<&str>, at: Option<&DiffAt>, limit: u32) -> Result<Diff, Error> {
+pub fn line(b: &Sqlite, c: &Caller<'_, Sqlite>, mirrors: &Copies<'_>, id: &LineId, commit: Option<&str>, at: Option<&DiffAt>, limit: u32) -> Result<Diff, Error> {
     let code = b.read(|v| code(b, v, c, id))?;
     let unreadable = |e: scan::Error| code.unreadable(e);
     let (from, to, pair) = match at {
@@ -114,7 +114,7 @@ pub fn line(b: &Sqlite, c: &Caller<'_, Sqlite>, mirrors: &Disk, id: &LineId, com
             (from, head, Some(name))
         }
     };
-    let repo = &mirrors.copy(&code.repository).map_err(|why| unreadable(why.into()))?;
+    let repo = &mirrors.of(&code).map_err(|why| unreadable(why.into()))?;
     let entries = changed(repo, &code, &from, &to, commit)?;
     let given = at.map_or(0, |p| p.given) as usize;
     // A position past the end of the list it names is not one of its places (rule 4).
@@ -146,9 +146,9 @@ pub fn line(b: &Sqlite, c: &Caller<'_, Sqlite>, mirrors: &Disk, id: &LineId, com
 /// whole file (page.md 5.2), one read per file. R17 as [`line`]; a path that is not one of the
 /// reading's changed files, among the names that are git's bytes as they are, is not read; a
 /// side over the size limit of a text makes it `omitted` (`scan::whole`).
-pub fn whole(b: &Sqlite, c: &Caller<'_, Sqlite>, mirrors: &Disk, id: &LineId, commit: Option<&str>, at: &DiffAt, path: &str) -> Result<FilePatch, Error> {
+pub fn whole(b: &Sqlite, c: &Caller<'_, Sqlite>, mirrors: &Copies<'_>, id: &LineId, commit: Option<&str>, at: &DiffAt, path: &str) -> Result<FilePatch, Error> {
     let code = b.read(|v| code(b, v, c, id))?;
-    let repo = &mirrors.copy(&code.repository).map_err(|why| code.unreadable(why.into()))?;
+    let repo = &mirrors.of(&code).map_err(|why| code.unreadable(why.into()))?;
     let entries = changed(repo, &code, &at.from, &at.to, commit)?;
     // Among the names as they are: a name that is not UTF-8 may read, its bytes replaced, as another's.
     let k = entries.iter().position(|e| e.exact && e.path == path).ok_or_else(|| Error::Missing(Why::new("diff.not_changed", format!("{path:?} is not a changed file of line {id}'s reading")).with("line", id).with("path", &path)))?;
@@ -168,7 +168,7 @@ pub struct Copied {
 }
 
 /// R17 as [`line`]: the same callers, asked before anything else.
-pub fn copied(b: &Sqlite, c: &Caller<'_, Sqlite>, mirrors: &Disk, id: &LineId) -> Result<Copied, Error> {
+pub fn copied(b: &Sqlite, c: &Caller<'_, Sqlite>, mirrors: &Copies<'_>, id: &LineId) -> Result<Copied, Error> {
     let (code, machine, user) = b.read(|v| {
         let code = code(b, v, c, id)?;
         let machine = code.machine.as_ref().map(|m| projects::machine(b, v, m)).transpose()?.flatten();
@@ -233,10 +233,23 @@ struct Code {
     machine: Option<MachineId>,
 }
 
+/// The copies as a read sees them.
+pub struct Copies<'a> {
+    pub disk: &'a Disk,
+    /// Told of a repository whose copy is not there: its machines may have to bring it again.
+    pub missing: &'a dyn Fn(&RepositoryId),
+}
+
+impl Copies<'_> {
+    fn of(&self, code: &Code) -> Result<PathBuf, Reason> {
+        self.disk.copy(&code.repository).inspect_err(|why| if *why == Reason::NoMirror { (self.missing)(&code.repository) })
+    }
+}
+
 impl Code {
     /// What the copy of the repository holds for the line. With no copy, nothing.
-    fn holds(&self, mirrors: &Disk) -> Result<Holds, Reason> {
-        match mirrors.copy(&self.repository).and_then(|copy| mirror::pair(&copy, self.line.as_str())) {
+    fn holds(&self, mirrors: &Copies<'_>) -> Result<Holds, Reason> {
+        match mirrors.of(self).and_then(|copy| mirror::pair(&copy, self.line.as_str())) {
             Err(Reason::NoMirror) => Ok(Holds::Nothing),
             holds => holds,
         }

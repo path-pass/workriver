@@ -2090,14 +2090,15 @@ four, with files or without, is at most 1 MiB (`http.texts_too_large`). A task's
 - **One change stream** (`GET /api/changes`, server-sent events; R22): a notice says what
   kind of record changed; the page then reads; the stream carries no content.
 - **A notice carries only the kind of what changed** ([services.md](services.md) 4.3,
-  U21). The kinds are the eight the stream sends: `work` (intents, teams, lines, tasks with
+  U21). The kinds are the nine the stream sends: `work` (intents, teams, lines, tasks with
   their dependencies, evidence and notes, findings), `merges` (merge requests and their
   results), `agents` (agents, the harnesses found on each machine, reminders, and a look of the agent's
   machine that moves its line, 5.3 rows 1 to 3, 8 and 9, the silence bound's passing among
   them: the consumer asks a look at it), `chat`
   (messages, read positions), `deliveries` (every delivery row: messages, answers, stops,
   closes), `inputs` (approvals, gate answers, sweeps) and `projects` (projects,
-  repositories, machines, to-dos) and `output` (the data service committed a later output position). **A view names every kind of what
+  repositories, machines, to-dos), `output` (the data service committed a later output position)
+  and `code` (code of a line was copied, or could not be: [machines.md](machines.md) 5.3). **A view names every kind of what
   it draws and reads again on a notice of one**: what only grows (a conversation, an output)
   after the last position it has, a conversation its rows drawn by id as well (7.1); a
   bounded list whole. **A view reads at most once per

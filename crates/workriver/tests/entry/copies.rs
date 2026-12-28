@@ -53,6 +53,59 @@ fn the_copy(fx: &Fx) -> PathBuf {
     copies(fx).join(format!("{}.git", fx.w.remote.as_str()))
 }
 
+/// The page has one sentence for most reasons and sends the user to the log: one line of it has
+/// all of `what`.
+fn logged(s: &Serve, what: &[&str]) {
+    let log = s.log();
+    assert!(log.lines().any(|line| what.iter().all(|what| line.contains(what))), "no line has {what:?}:\n{log}");
+}
+
+/// What a page does that has no code to show: it reads again at each notice, and only then.
+fn diff_once_told(s: &Serve, user: &str, line: &LineId, told: &mut Stream) -> Value {
+    let until = Instant::now() + Duration::from_secs(60);
+    loop {
+        told.change_by("code", until);
+        let a = read(s, user, line, "diff");
+        if a.status == 200 { return a.json() }
+        assert_eq!(a.code(), "diff.not_arrived", "{}", a.body);
+    }
+}
+
+#[test]
+fn a_page_that_waits_for_code_is_told_when_it_arrives() {
+    let (fx, s, user, line) = with_a_line(false, |_| ());
+    let mut told = Stream::open(s.port, &user).ok().unwrap();
+    assert_eq!(told.next().0, "stream");
+    assert_eq!(read(&s, &user, &line, "diff").code(), "diff.not_arrived");
+    let r = repo_not_copied(&fx);
+    ok(post(s.port, &format!("/api/lines/{}/edit", line.as_str()), &fx.teamlead, &json!({"base": "main"})));
+    assert_eq!(diff_once_told(&s, &user, &line, &mut told)["to"], json!(r.c2));
+}
+
+/// Nothing fails when a copy goes away, for nothing is pushed with no new commit: a read finds
+/// it, once, and the machine brings the same code again.
+#[test]
+fn a_copy_that_went_away_is_brought_again_after_one_read() {
+    let (fx, s, user, line) = with_a_line(false, |_| ());
+    let r = repo_not_copied(&fx);
+    ok(post(s.port, &format!("/api/lines/{}/edit", line.as_str()), &fx.teamlead, &json!({"base": "main"})));
+    let there = || workriver_scan::mirror::pair(&the_copy(&fx), line.as_str());
+    let held = code_until(&s, &user, &line, |c| c["copy"]["state"] == "held");
+    let was = there().unwrap();
+    std::fs::remove_dir_all(the_copy(&fx)).unwrap();
+    let mut told = Stream::open(s.port, &user).ok().unwrap();
+    assert_eq!(told.next().0, "stream");
+    assert_eq!(read(&s, &user, &line, "diff").code(), "diff.not_arrived");
+    // Looked for on the disk: another read would be a second one.
+    let until = Instant::now() + Duration::from_secs(60);
+    while there().ok().as_ref() != Some(&was) {
+        assert!(Instant::now() < until, "{:?}\n{}", there(), s.log());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let d = diff_once_told(&s, &user, &line, &mut told);
+    assert_eq!((&d["to"], &d["pair"]), (&json!(r.c2), &held["copy"]["pair"]));
+}
+
 /// Neither machine has the repository any more, and one of them never connected: both lines'
 /// code is read, by all three routes, as it was copied.
 #[test]
@@ -115,6 +168,7 @@ fn a_copy_that_does_not_read_as_one_is_never_code() {
     unreadable(&s, &user, &fx.line, json!({"state": "unreadable"}));
     git(&the_copy(&fx), &["config", "core.bare", "false"]);
     unreadable(&s, &user, &fx.line, json!({"state": "unreadable", "reason": {"kind": "not_ours"}}));
+    logged(&s, &["NotOurs", fx.w.remote.as_str(), fx.line.as_str()]);
     drop(s);
 
     let named = fx._dir.path().join("named");
@@ -168,6 +222,7 @@ fn what_the_machine_said_and_an_older_definition_are_told() {
     edit(json!({"base": "nope"}));
     let c = code_until(&s, &user, &line, |c| c["failed"]["kind"] == "no_base");
     assert_eq!((&c["failed"], &c["machine"]["link"]), (&json!({"kind": "no_base"}), &json!({"state": "connected"})));
+    logged(&s, &["NoBase", node::A, fx.w.remote.as_str(), line.as_str()]);
     edit(json!({"base": "main"}));
     let c = code_until(&s, &user, &line, |c| c["copy"]["state"] == "held");
     assert_eq!((&c["copy"]["current"], c.get("failed")), (&json!(true), None), "{c}");

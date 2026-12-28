@@ -101,6 +101,23 @@ impl Given {
 impl Server {
     pub(super) fn wake_lists(&self) { self.lines.wake.notify_one() }
 
+    /// A read found no mirror of `repository`. Only one that was there is lost, and the list that
+    /// says so again brings its code; one that never was is not, or a page that reads at each
+    /// notice would have the machines answer for ever.
+    pub(crate) fn mirror_lost(&self, repository: &RepositoryId) {
+        let mut lost = self.lines.done.lock().unwrap().values().any(|done| done.copied && done.repository == *repository);
+        for b in self.bound.lock().unwrap().values_mut() {
+            let had = b.given.index.values().any(|sent| sent.mirrored && sent.repository == *repository);
+            (b.given.again, lost) = (b.given.again || had, lost || had);
+        }
+        if lost { self.lines.forget(repository); self.wake_lists() }
+    }
+
+    /// What is known of a line's code is not what it was.
+    fn code_changed(&self) {
+        if let Some((_, queue)) = self.data.get() { queue.notice("code") }
+    }
+
     /// Whether a pass was asked for since the last time this was.
     #[cfg(test)]
     pub(crate) fn woken(&self) -> bool {
@@ -336,8 +353,12 @@ impl Server {
             };
             self.given(id, opening, |b| {
                 b.given.again |= again;
-                if let Some(reason) = reason { b.given.said.extend(lines.into_iter().map(|line| (line, Err(reason.clone())))) }
+                if let Some(reason) = &reason { b.given.said.extend(lines.into_iter().map(|line| (line, Err(reason.clone())))) }
             });
+            if let Some(reason) = reason {
+                tracing::warn!(machine = %id, %repository, ?reason, "a copy of the code could not be made");
+                self.code_changed();
+            }
         }
     }
 
@@ -370,6 +391,8 @@ impl Binding<'_> {
             Said::Failed { line, reason } => Said::Failed { line, reason: reason.received() },
             result => result,
         };
+        // For after the lock. Each arrival is news, for it names no commit, and each new failure.
+        let (mut arrived, mut failed) = (false, None);
         self.current(|b| {
             if b.end.is_none() || !b.opening.lines { return }
             let g = &mut b.given;
@@ -387,6 +410,7 @@ impl Binding<'_> {
                     // It was compared with what the mirror no longer holds.
                     if g.stale.contains(&row.line) { return }
                     g.said.insert(row.line.clone(), Ok(()));
+                    arrived = true;
                     // The list said that it ended, so the look has seen its last commits.
                     row.ended.is_some_and(|end| {
                         let id = end.id.clone();
@@ -395,8 +419,9 @@ impl Binding<'_> {
                     })
                 }
                 Said::Failed { line, reason } => {
-                    let Some(line) = g.of(&line).map(|sent| sent.row.line.clone()) else { return };
-                    g.said.insert(line, Err(reason));
+                    let Some((line, repository)) = g.of(&line).map(|sent| (sent.row.line.clone(), sent.repository.clone())) else { return };
+                    let was = g.said.insert(line.clone(), Err(reason.clone()));
+                    failed = (was != Some(Err(reason.clone()))).then_some((line, repository, reason));
                     false
                 }
                 Said::Stale { line } => {
@@ -420,6 +445,8 @@ impl Binding<'_> {
             };
             if news { self.server.lines.wake.notify_one() }
         });
+        if arrived || failed.is_some() { self.server.code_changed() }
+        if let Some((line, repository, reason)) = failed { tracing::warn!(machine = %self.id, %repository, %line, ?reason, "a machine could not copy a line's code"); }
         Ok(())
     }
 }

@@ -630,7 +630,8 @@ again after it makes a mirror** (5.1, 5.8), and that list says of every line tha
 nothing: so a mirror made anew, or a place that came back as another disk, is filled for lines
 with no new commit too. With the link up and no new commit, nothing is pushed and so nothing
 fails: **what then finds a mirror that went away is the read of the code**, which makes it and has
-the list sent again; that read itself answers "no code has arrived yet", and the next one has the
+the list sent again; it does so only for a mirror a list said was there, for one that never was
+is no loss. That read itself answers "no code has arrived yet", and the next one has the
 code.
 
 **When a look is made.** Decision 87: an event wherever one can come, and a deadline
@@ -781,7 +782,9 @@ git --git-dir=<data>/pushes/<repository id>.git push --porcelain --no-verify \
   changes nothing.** `arrived` names no commit: it says only that the mirror moved (C1), and the
   read takes the ref. The data service keeps
   the latest per line in memory, for the bound
-  connection, and tells the page that code changed (a notice of the kind `code`). After a
+  connection, and tells the page that code changed (a notice of the kind `code`) at each `arrived` and at each
+  failure that is another than the last, which it also logs, with the machine, the repository, the
+  line and the reason. So it does for a mirror it could not make. After a
   restart of either service the opening's look states it again.
 
 ### 5.4 By which connection

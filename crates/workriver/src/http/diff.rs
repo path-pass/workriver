@@ -23,7 +23,15 @@ use super::wire::code::{CodeCopy, CodeMachine, CodeReason, Commit, FilePatch, Li
 use super::wire::{self, Page, id};
 use crate::ids::LineId;
 use crate::link::server::Server;
-use crate::views::diff::{self, DiffAt};
+use crate::views::diff::{self, Copies, DiffAt};
+
+/// The machines' links; none where the machine is this service itself.
+type Link = Option<axum::Extension<Arc<Server>>>;
+
+/// Runs `read` on the copies. One it finds missing is told to the machines' links.
+fn on_copies<T>(e: &Entry, link: &Link, read: impl FnOnce(&Copies<'_>) -> T) -> T {
+    read(&Copies { disk: &e.mirrors, missing: &|repository| if let Some(link) = link { link.mirror_lost(repository) } })
+}
 
 pub(super) fn routes() -> Router<Arc<Entry>> {
     Router::new().route("/api/lines/{id}/diff", get(line)).route("/api/lines/{id}/whole", get(whole)).route("/api/lines/{id}/code", get(code))
@@ -56,7 +64,7 @@ fn commit_id(s: &str) -> Result<String, Refusal> {
 }
 
 /// `GET /api/lines/{id}/diff?commit=&after=&limit=` (R17).
-async fn line(State(e): State<Arc<Entry>>, called: Called, Path(line): Path<String>, Query(q): Params) -> Answer<LineDiff> {
+async fn line(State(e): State<Arc<Entry>>, called: Called, link: Link, Path(line): Path<String>, Query(q): Params) -> Answer<LineDiff> {
     let line = id(&line, LineId::parse, "line id")?;
     let commit = q.get("commit").map(|c| commit_id(c)).transpose()?;
     let place = place(&line, commit.as_deref());
@@ -64,7 +72,7 @@ async fn line(State(e): State<Arc<Entry>>, called: Called, Path(line): Path<Stri
     let limit = limit(&q, diff::FILES_PER_PAGE)?;
     blocking(move || {
         let p = &e.parts;
-        let d = diff::line(p.b, &called.caller, &e.mirrors, &line, commit.as_deref(), after.as_ref(), limit)?;
+        let d = on_copies(&e, &link, |copies| diff::line(p.b, &called.caller, copies, &line, commit.as_deref(), after.as_ref(), limit))?;
         let files = Page { items: d.files.iter().map(FilePatch::from).collect(), next: d.next.as_ref().map(|a| wire::position("diff", &place, at(a))) };
         // Where this reading is, for a file read whole in it (`whole`): its two commits.
         let reading = wire::position("diff", &place, at(&DiffAt { from: d.from.clone(), to: d.to.clone(), given: 0 }));
@@ -81,7 +89,7 @@ async fn line(State(e): State<Arc<Entry>>, called: Called, Path(line): Path<Stri
 
 /// `GET /api/lines/{id}/whole?commit=&reading=&path=` (R17): the one changed file `path` of the
 /// reading `reading` names (the first page's), with every line as context.
-async fn whole(State(e): State<Arc<Entry>>, called: Called, Path(line): Path<String>, Query(q): Params) -> Answer<WholeFile> {
+async fn whole(State(e): State<Arc<Entry>>, called: Called, link: Link, Path(line): Path<String>, Query(q): Params) -> Answer<WholeFile> {
     let line = id(&line, LineId::parse, "line id")?;
     let commit = q.get("commit").map(|c| commit_id(c)).transpose()?;
     let place = place(&line, commit.as_deref());
@@ -89,7 +97,7 @@ async fn whole(State(e): State<Arc<Entry>>, called: Called, Path(line): Path<Str
     let path = q.get("path").ok_or_else(|| Refusal::invalid("http.no_path", "name the file: `path=`"))?.clone();
     blocking(move || {
         let p = &e.parts;
-        let f = diff::whole(p.b, &called.caller, &e.mirrors, &line, commit.as_deref(), &reading, &path)?;
+        let f = on_copies(&e, &link, |copies| diff::whole(p.b, &called.caller, copies, &line, commit.as_deref(), &reading, &path))?;
         Ok(axum::Json(WholeFile { line, from: reading.from, to: reading.to, file: (&f).into(), commit }))
     })
     .await
@@ -97,10 +105,10 @@ async fn whole(State(e): State<Arc<Entry>>, called: Called, Path(line): Path<Str
 
 /// `GET /api/lines/{id}/code` (R17): facts alone, and none before the caller may read the code.
 /// Which of them are said, and in what words, is the page's.
-async fn code(State(e): State<Arc<Entry>>, called: Called, Path(line): Path<String>, link: Option<axum::Extension<Arc<Server>>>) -> Answer<LineCode> {
+async fn code(State(e): State<Arc<Entry>>, called: Called, link: Link, Path(line): Path<String>) -> Answer<LineCode> {
     let line = id(&line, LineId::parse, "line id")?;
     blocking(move || {
-        let c = diff::copied(e.parts.b, &called.caller, &e.mirrors, &line)?;
+        let c = on_copies(&e, &link, |copies| diff::copied(e.parts.b, &called.caller, copies, &line))?;
         let reason = |why| CodeReason::of(why, c.user);
         let copy = match c.holds {
             Ok(Holds::Nothing) => CodeCopy::None,
