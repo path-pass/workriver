@@ -55,7 +55,7 @@ describe('the records of messages', () => {
   it('each kind takes from its own table; one the reader may not read has none', () => {
     const all = Object.fromEntries(Object.keys(none).map(table => [table, { x: { id: 'x', table } }])) as unknown as Records
     const wanted = {
-      task: ['task', 'assigned', 'delivered', 'gate', 'gate_answered', 'task_noted', 'task_dropped'],
+      task: ['task', 'assigned', 'delivered', 'gate', 'gate_answered', 'task_noted', 'task_dropped', 'task_held'],
       finding: ['finding', 'finding_noted', 'finding_decided'],
       todo: ['todo'],
       approval: ['approval'],

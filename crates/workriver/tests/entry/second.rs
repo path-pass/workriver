@@ -372,6 +372,8 @@ struct Link {
     bound: Receiver<UnixStream>,
     answers: Receiver<std::sync::mpsc::Sender<()>>,
     gate: std::sync::Arc<std::sync::Mutex<()>>,
+    /// The next file asked for is cut in its middle.
+    cut_file: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Link {
@@ -385,12 +387,14 @@ impl Link {
         let (hold,answers) = channel();
         let gate = std::sync::Arc::new(std::sync::Mutex::new(()));
         let latch = gate.clone();
+        let cut_file = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let cut = cut_file.clone();
         let (stop,stopped) = channel();
         std::thread::spawn(move || {
             for client in listener.incoming() {
                 if stopped.try_recv().is_ok() { break }
                 let Ok(client) = client else { break };
-                let (socket,links,hold,latch) = (socket.clone(),links.clone(),hold.clone(),latch.clone());
+                let (socket,links,hold,latch,cut) = (socket.clone(),links.clone(),hold.clone(),latch.clone(),cut.clone());
                 std::thread::spawn(move || -> std::io::Result<()> {
                     let mut input = BufReader::new(client);
                     let mut line = String::new();
@@ -403,12 +407,14 @@ impl Link {
                         let (send,wait) = channel();
                         if hold.send(send).is_ok() { let _ = wait.recv(); }
                     }
+                    let file = line.starts_with("GET /api/v1/read/api/attachments/");
+                    let most = if file && cut.swap(false,std::sync::atomic::Ordering::SeqCst) { 4096 } else { u64::MAX };
                     let mut data = UnixStream::connect(socket)?;
                     data.write_all(line.as_bytes())?;
                     let mut back = input.get_ref().try_clone()?;
-                    let mut reply = data.try_clone()?;
+                    let reply = data.try_clone()?;
                     std::thread::spawn(move || {
-                        let _ = std::io::copy(&mut reply,&mut back);
+                        let _ = std::io::copy(&mut std::io::Read::take(reply,most),&mut back);
                         let _ = back.shutdown(Shutdown::Both);
                     });
                     let _ = std::io::copy(&mut input,&mut data);
@@ -417,7 +423,7 @@ impl Link {
                 });
             }
         });
-        Self {path,stop,bound,answers,gate}
+        Self {path,stop,bound,answers,gate,cut_file}
     }
 }
 
@@ -429,7 +435,7 @@ impl Drop for Link {
     }
 }
 
-fn until(what:&str,mut fact:impl FnMut()->bool) {
+pub(super) fn until(what:&str,mut fact:impl FnMut()->bool) {
     let by = Instant::now()+workriver::link::SILENCE;
     while !fact() {
         assert!(Instant::now()<by,"{what}");
@@ -725,4 +731,51 @@ fn move_back_real_links() {
     remote.disconnect(&s,&user);
     assert_eq!(get(s.port,&format!("{output}?row={}&file={}&generation=2",rows[1]["seq"],rows[1]["file"].as_str().unwrap()),&user).code(),"machine.cut_off");
     assert!(ok(get(s.port,&output,&user))["items"].as_array().unwrap().contains(&rows[1]));
+}
+
+/// On another machine a message's file is fetched to it, by the same command. One cut in its
+/// middle gives no path, and the same command fetches it. A message with a file sent while the
+/// machine is cut off keeps its place before the next, and its file is there to fetch after.
+#[test]
+fn a_messages_file_reaches_the_second_machine() {
+    let (mut remote,fx) = Remote::new();
+    let (fx,s,user) = serve_fx(fx);
+    let link = Link::new(&remote,&s);
+    remote.connect(&s);
+    let by = workriver::link::SILENCE;
+    let first = link.bound.recv_timeout(by).unwrap();
+    let (i,id) = delegate(&s,&user,fx.w.project.as_str());
+    let dir = projects::project_dir(&remote.data,&fx.w.project);
+    let (port,token) = remote.launch(&s,&user,&id,&dir);
+    let sent = |text: &str,bytes: &[u8]| ok(crate::post_files(s.port,&user,&json!({"place":format!("intent:{i}"),"text":text,"to":"teamlead"}),&[("shot.png",bytes)]))["message"]["id"].as_str().unwrap().to_owned();
+    let show = |m: &str| agent(port,&token,&["chat","show",m]);
+    let copy = |bytes: &[u8]| super::outputs::kept_copy(&remote.data,&id,bytes,"png");
+
+    let picture = vec![7; 1 << 16];
+    let large = sent("a large one",&picture);
+    link.cut_file.store(true,std::sync::atomic::Ordering::SeqCst);
+    let out = show(&large).output().unwrap();
+    let (text,error) = (String::from_utf8(out.stdout).unwrap(),String::from_utf8(out.stderr).unwrap());
+    assert!(out.status.code() == Some(5) && text.ends_with("\n  | a large one\n"),"{text}");
+    assert_eq!(error,"Files not fetched; run the same command to try again:\n  1. 65536 bytes image/png \"shot.png\": the file did not arrive whole\n");
+    let files = remote.data.join("agents").join(&id).join("files");
+    assert_eq!(fs::read_dir(&files).unwrap().count(),0);
+    assert!(run(&mut show(&large),0).contains(&format!("\n     {}\n",copy(&picture))));
+    assert_eq!(fs::read(copy(&picture)).unwrap(),picture);
+    assert!(!s.data.join("agents").join(&id).join("files").exists(),"the copy is where the agent runs");
+    taken_by(&fx,&large,&id,1);
+
+    let block = link.gate.lock().unwrap();
+    first.shutdown(Shutdown::Both).unwrap();
+    until("B is cut off",|| !show(&large).output().unwrap().status.success());
+    let (late,plain) = (sent("first, with a file",b"late"),to_lead(&s,&user,&i,"second, without"));
+    drop(block);
+    for m in [&late,&plain] { taken_by(&fx,m,&id,1); }
+    let given = super::messages::prompts(&remote.data,&id);
+    let at = |m: &str| given.iter().position(|p| p.contains(m)).unwrap();
+    assert!(at(&late) < at(&plain),"{given:?}");
+    assert!(given[at(&late)].contains(&format!("\n[workriver] Files: 1. `workriver chat show {late}` gives you your own copies.\n\nfirst, with a file")),"{given:?}");
+    assert!(!given[at(&plain)].contains("Files: "),"{given:?}");
+    run(&mut show(&late),0);
+    assert_eq!(fs::read(copy(b"late")).unwrap(),b"late");
 }

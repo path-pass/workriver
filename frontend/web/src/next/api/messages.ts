@@ -23,6 +23,7 @@ function recordOf(r: wire.Record, { tasks, findings, todos, approvals }: wire.Re
     case 'gate_answered':
     case 'task_noted':
     case 'task_dropped':
+    case 'task_held':
       return { ...r, task: tasks[r.id] }
     case 'finding':
     case 'finding_noted':

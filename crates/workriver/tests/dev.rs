@@ -897,7 +897,7 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     // Who dropped a task, when and why.
     ("task", "dropped_by"), ("task", "dropped_at"), ("task", "dropped_why"),
     // What a gate offers the user to pick from, what was picked, and the answer that says so.
-    ("task", "options"), ("task", "picked"),
+    ("task", "options"), ("task", "picked"), ("task", "blocks"),
     // Which of what a task comes after is its main one.
     ("task_dep", "main"),
 ];

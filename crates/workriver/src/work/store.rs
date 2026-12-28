@@ -261,8 +261,8 @@ pub struct Times {
     pub delivered: Option<String>,
 }
 
-/// The checks recorded when a task was delivered, by what came of them, and the delivery's
-/// findings, by level. What is recorded later changes none of it.
+/// The checks recorded when a task was delivered, by what came of them, the delivery's
+/// findings, by level, and the gates put before the task that were not over. What is recorded later changes none of it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
 #[ts(export_to = "wire.ts")]
 pub struct Counted {
@@ -272,6 +272,10 @@ pub struct Counted {
     pub p1: u32,
     pub p2: u32,
     pub p3: u32,
+    /// Told to the teamlead with the delivery, and shown nowhere else.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(skip)]
+    pub gates: Vec<String>,
 }
 
 /// A task that is no longer needed: who said so, when, and why.
@@ -308,6 +312,9 @@ pub struct Task {
     pub reviewed_sha: Option<String>,
     /// A `decide` gate that asks which: what the user picks from; empty: none.
     pub options: Vec<GateOption>,
+    /// A gate put before a task under way or to do: that task. Written with the row, never changed;
+    /// none for any other.
+    pub blocks: Option<TaskId>,
     /// The finding that led to it.
     pub causes: Vec<FindingId>,
     /// Copied from its agent at delivery: what it was started with.
@@ -625,6 +632,10 @@ pub trait Port: Backend {
     /// after, its state), its main one first.
     /// Needs: read in a unit, none of them changes state before it commits (a gate waits).
     fn deps_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<(TaskId, TaskId, Option<TaskState>)>, Fault>;
+
+    /// When the last gate that a task `agent` holds (`todo` or `doing`) comes after ended, answered or
+    /// dropped: nothing writes a gate's row after that.
+    fn gate_ended(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Option<SystemTime>, Fault>;
 
     /// The implement tasks of an intent delivered with no check run.
     fn unchecked_in(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<TaskId>, Fault>;
