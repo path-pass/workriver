@@ -1,20 +1,16 @@
 // A line's code for the page's tests and its idle measure: a line of the seed that names a
 // repository and a branch, of an intent on this machine, and a git repository made for it at
 // that repository's place under the run's own data directory (`<data>/repos/<project>/<name>`):
-// the seed names repositories by their remote and clones none. Made with a fixed argument list,
-// no shell; git's user configuration is not read.
+// the seed names repositories by their remote and clones none. **Made before the services start**
+// (daemon.ts, `before`): the line's machine looks at a repository when it is given its lines, and
+// then at a turn's end or minutes later. Made with a fixed argument list, no shell; git's user
+// configuration is not read.
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import type { LineCode } from '../src/next/api/wire'
 import type { Daemon } from './daemon'
-
-interface Raw {
-  id: string
-  repository: string | null
-  branch: string | null
-  base: string | null
-  state: string
-}
 
 export interface CodeLine {
   project: string
@@ -25,20 +21,34 @@ export interface CodeLine {
   dir: string
 }
 
-/** The first open line with a repository and a branch, of an intent on this machine. */
-export async function codeLine(d: Pick<Daemon, 'api'>, data: string): Promise<CodeLine> {
-  const me = (await d.api.get<{ this: string }>('/api/machines')).this
-  const projects = (await d.api.get<{ items: { id: string }[] }>('/api/projects')).items
-  for (const p of projects) {
-    const side = (await d.api.get<{ items: { id: string; machine: string | null }[] }>(`/api/projects/${p.id}/sidebar`)).items
-    const repos = (await d.api.get<{ repositories: { id: string; name: string; source: { kind: string } }[] }>(`/api/projects/${p.id}`)).repositories
-    for (const i of side.filter(x => x.machine === me)) {
-      const lines = (await d.api.get<{ lines?: Raw[] }>(`/api/intents/${i.id}`)).lines ?? []
-      const l = lines.find(x => x.state === 'open' && x.branch !== null && x.base === null && repos.find(r => r.id === x.repository)?.source.kind === 'remote')
-      if (l) return { project: p.id, intent: i.id, line: l.id, branch: l.branch!, dir: join(data, 'repos', p.id, repos.find(r => r.id === l.repository)!.name) }
-    }
+/** The first open line of an intent on this machine, with no base and a repository to clone: the store in `data` is only read, served or not. */
+export function codeLine(data: string): CodeLine {
+  const db = new DatabaseSync(join(data, 'workriver.sqlite'), { readOnly: true })
+  try {
+    const found = db.prepare(`
+      SELECT intent.project_id AS project, intent.id AS intent, line.id AS line, line.branch, repository.name
+      FROM line JOIN intent ON intent.id = line.intent_id JOIN machine ON machine.id = intent.machine_id JOIN repository ON repository.id = line.repository_id
+      WHERE machine.local = 1 AND line.state = 'open' AND line.branch IS NOT NULL AND line.base IS NULL AND repository.source_kind = 'remote'
+        AND NOT EXISTS (SELECT 1 FROM line AS before WHERE before.intent_id = line.intent_id AND before.no < line.no
+          AND before.state = 'open' AND before.repository_id IS NOT NULL AND before.branch IS NOT NULL)
+      ORDER BY intent.project_id, intent.no LIMIT 1`).get() as (Omit<CodeLine, 'dir'> & { name: string }) | undefined
+    if (!found) throw new Error('the seed has no open line with a repository and a branch on this machine')
+    const { name, ...c } = found
+    return { ...c, dir: join(data, 'repos', c.project, name) }
+  } finally {
+    db.close()
   }
-  throw new Error('the seed has no open line with a repository and a branch on this machine')
+}
+
+/** Waits until the line's code is in the data service's copy: its machine looks when it is given its lines, and pushes. */
+export async function copied(d: Pick<Daemon, 'api'>, c: CodeLine) {
+  const until = Date.now() + 30_000
+  for (;;) {
+    const { copy, failed } = await d.api.get<LineCode>(`/api/lines/${c.line}/code`)
+    if (copy.state === 'held') return
+    if (Date.now() > until) throw new Error(`no code was copied: ${JSON.stringify({ copy, failed })}`)
+    await new Promise(ok => setTimeout(ok, 100))
+  }
 }
 
 /** One file of the line's change with `n` lines, one of them `wide` characters long. */
@@ -69,7 +79,8 @@ export const BIG = { lines: 9_400, changed: [10, 9_300], pad: 54 }
  * just under the 512 KiB read whole); one added, one deleted, a binary one changed. Made once:
  * a folder already there is kept as it is.
  */
-export function makeRepository(c: CodeLine) {
+export function makeRepository(data: string) {
+  const c = codeLine(data)
   if (existsSync(c.dir)) return
   mkdirSync(c.dir, { recursive: true })
   const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'someone', GIT_AUTHOR_EMAIL: 's@example.invalid', GIT_COMMITTER_NAME: 'someone', GIT_COMMITTER_EMAIL: 's@example.invalid', GIT_AUTHOR_DATE: '2026-12-01T10:00:00Z', GIT_COMMITTER_DATE: '2026-12-01T10:00:00Z' }

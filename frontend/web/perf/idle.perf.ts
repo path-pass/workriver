@@ -5,7 +5,7 @@
 // (the floor of the method) and a page that runs an animation (that the method sees work).
 import { signIn } from '../e2e/daemon'
 import { expect, test } from '@playwright/test'
-import { codeLine, makeRepository } from '../e2e/code'
+import { codeLine, copied, makeRepository } from '../e2e/code'
 import { idleShare, report, settledPage, target, yearData, yearRequired } from './measure'
 
 test.skip(({ browserName }) => browserName !== 'webkit', 'decision 148 is WebKit’s')
@@ -66,11 +66,11 @@ test('"needs you" left open with the sound and the notification on (its read run
 })
 
 test("the code view left idle (a file alone, shown whole and coloured, lines picked)", async ({ page }) => {
-  const t = await target()
+  const t = await target(undefined, undefined, makeRepository)
   try {
     // A repository made for one line at its place in the run's data (e2e/code.ts); kept for the next run.
-    const c = await codeLine(t.d, t.dir)
-    makeRepository(c)
+    const c = codeLine(t.dir)
+    await copied(t.d, c)
     await signIn(page, t.d)
     await expect(page.locator('[data-level="one"]')).toBeVisible()
     await page.goto(`${new URL(page.url()).origin}/p/${c.project}/i/${c.intent}?view=code`)

@@ -5,12 +5,14 @@
 // into the conversation's box, by the pointer and by the keyboard.
 import type { Page } from '@playwright/test'
 import { signIn, type Daemon } from './daemon'
-import { codeLine, makeRepository, type CodeLine } from './code'
+import { codeLine, copied, makeRepository, type CodeLine } from './code'
 import { expect, settled, test } from './fixtures'
 
+test.use({ seeded: { profile: 'small', options: { before: makeRepository } } })
+
 async function openCode(page: Page, d: Daemon): Promise<{ c: CodeLine; reads: string[]; wholes: string[] }> {
-  const c = await codeLine(d, d.data)
-  makeRepository(c)
+  const c = codeLine(d.data)
+  await copied(d, c)
   const reads: string[] = []
   const wholes: string[] = []
   page.on('request', r => r.url().includes(`/api/lines/${c.line}/diff`) && reads.push(r.url()))
@@ -43,6 +45,21 @@ test('a line is read once when shown and again only on "read again"; its tree, i
   await expect.poll(() => reads.length).toBe(2)
   await settled(page)
   expect(reads).toHaveLength(2)
+})
+
+test.describe('a line whose code has not arrived', () => {
+  test.use({ seeded: { profile: 'small', options: {} } })
+
+  test('shows it by itself once it has', async ({ page, d }) => {
+    const c = codeLine(d.data)
+    await signIn(page, d)
+    await page.goto(`${new URL(page.url()).origin}/p/${c.project}/i/${c.intent}?view=code`)
+    await expect(page.locator(`[data-code="${c.line}"] [data-failed]`)).toBeVisible()
+    makeRepository(d.data)
+    // Its machine is given its lines again, and looks.
+    await d.bounce()
+    await expect(page.locator(`[data-code="${c.line}"] [data-diff-file]`).first()).toBeVisible({ timeout: 30_000 })
+  })
 })
 
 test('a commit picked shows its own change; the tree shows a file alone, "all files" the list back at it', async ({ page, d }) => {
