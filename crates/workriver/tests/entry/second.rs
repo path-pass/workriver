@@ -6,6 +6,8 @@ use std::fs;
 
 #[path = "unreachable.rs"]
 mod unreachable;
+#[path = "over_ssh.rs"]
+mod over_ssh;
 
 struct Remote {
     data: PathBuf,

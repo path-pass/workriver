@@ -172,7 +172,14 @@ impl Client {
 
     pub async fn run(&self, path: &Path, remaining: &[(AgentId, Option<u32>)], machine: Option<&crate::machine::Machine>) -> anyhow::Result<()> {
         super::check_path(path)?;
-        Self::run_with(|| self.open(path, machine.map(|m| m.data.as_path()), remaining), machine).await
+        let ssh = machine.and_then(|m| m.ssh.as_ref());
+        Self::run_with(|| async move {
+            if let Some(ssh) = ssh { ssh.up().await? }
+            let opened = self.open(path, machine.map(|m| m.data.as_path()), remaining).await;
+            // The last try there is: nothing starts ssh again.
+            if let (Some(ssh), Err(e)) = (ssh, &opened) && removed(e) { ssh.end().await }
+            opened
+        }, machine).await
     }
 
     pub(super) async fn run_with<F: Future<Output = anyhow::Result<(Link, Frame, String)>>>(open: impl Fn() -> F,

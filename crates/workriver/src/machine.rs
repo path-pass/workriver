@@ -10,7 +10,8 @@ use crate::agents::{Local, Killed, Event, Handle, MachineOrder, Report, Runtime,
 #[cfg(feature = "stand-in")]
 use crate::agents::ActionId;
 use crate::ids::{AgentId, MachineId};
-use crate::link::{client::Client, wire::{Outcome, Up}};
+use crate::link::{client::Client, ssh::Ssh, wire::{Outcome, Up}};
+use crate::settings::File;
 use crate::node::DataDir;
 
 mod output;
@@ -25,7 +26,9 @@ pub struct Machine {
     commands: Mutex<command::Commands>,
     pub(crate) code: Arc<code::Code>,
     pub(crate) id: MachineId,
+    /// The data service's, or our end of the ssh that brings it here.
     pub(crate) socket: PathBuf,
+    pub(crate) ssh: Option<Ssh>,
     /// The data service said that this machine was removed.
     removed: watch::Sender<bool>,
     pub(crate) link: watch::Sender<Option<mpsc::Sender<Up>>>,
@@ -51,17 +54,23 @@ impl Machine {
     pub fn open_with(data: &DataDir, port: u16, command: Vec<std::ffi::OsString>) -> anyhow::Result<Arc<Self>> {
         let lock = crate::node::machine_lock(data)?;
         let data = data.path();
-        let file = crate::settings::read(data)?;
+        let (id, socket, ssh) = match crate::settings::file(data)? {
+            File::Own(s) => (s.machine_id, s.socket, None),
+            File::Joined(j) => {
+                let ssh = Ssh::new(j.ssh, j.socket, data)?;
+                (j.machine_id, ssh.here.clone(), Some(ssh))
+            }
+        };
         let settings = sidecars::Settings {
             data: data.to_owned(), port, path: crate::node::login_path(),
             tag: sidecars::tag(data).map_err(anyhow::Error::msg)?,
             command, bounds: sidecars::Bounds::default(),
         };
-        Self::new(file.machine_id, file.socket, settings, lock)
+        Self::new(id, socket, ssh, settings, lock)
     }
 
     /// The caller holds the lock and has already recorded its identity.
-    fn new(id: MachineId, socket: PathBuf, settings: sidecars::Settings, lock: std::fs::File) -> anyhow::Result<Arc<Self>> {
+    fn new(id: MachineId, socket: PathBuf, ssh: Option<Ssh>, settings: sidecars::Settings, lock: std::fs::File) -> anyhow::Result<Arc<Self>> {
         crate::link::check_path(&socket)?;
         let queue = Handle::new();
         let port = settings.port;
@@ -76,7 +85,7 @@ impl Machine {
         Ok(Arc::new(Self {
             output: Default::default(), load: Arc::default(), code: Arc::new(code::Code::new(data.clone())), data,
             commands: Mutex::new(command::Commands::new(last)),
-            id, socket, removed: watch::channel(false).0, link: watch::channel(None).0, queue, sidecars,
+            id, socket, ssh, removed: watch::channel(false).0, link: watch::channel(None).0, queue, sidecars,
             #[cfg(feature = "stand-in")]
             checking: Default::default(),
             selections: Default::default(), orders: Default::default(), looks: Mutex::default(), listener, remaining, _lock: lock,
@@ -235,6 +244,7 @@ impl Machine {
     pub(crate) fn connected(&self) -> mpsc::Receiver<Up> {
         #[cfg(feature = "stand-in")]
         self.tap("connected");
+        if let Some(ssh) = &self.ssh { ssh.connected() }
         let (send, receive) = mpsc::channel(1);
         self.code.linked(send.downgrade());
         self.queue.open_link(|| { self.link.send_replace(Some(send)); });
@@ -309,7 +319,7 @@ mod tests {
             path: String::new(), tag: "test".into(), bounds: sidecars::Bounds::default(),
         };
         let lock = crate::node::machine_lock(&data).unwrap();
-        Machine::new(MachineId::parse(&workriver_unit::new_id()).unwrap(), root.path().join("api.sock"), settings, lock).unwrap()
+        Machine::new(MachineId::parse(&workriver_unit::new_id()).unwrap(), root.path().join("api.sock"), None, settings, lock).unwrap()
     }
 
     #[tokio::test]

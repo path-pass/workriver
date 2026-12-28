@@ -104,7 +104,7 @@ command line there has nothing to talk to.
 | Of main | For N5 |
 |---|---|
 | The kept-up ssh child: its options (`BatchMode`, `ExitOnForwardFailure`, `StreamLocalBindUnlink`, `ServerAliveInterval=10`, `ServerAliveCountMax=3`, `StrictHostKeyChecking=yes`), the growing waits, the reconnect at once after the computer slept (`runtime/ssh.rs` on main) | Reused, turned round: the machine opens it (section 3) |
-| A forwarded port changes at every connection, because a dead session can hold a fixed one for many minutes; a user's own `LocalForward` in the ssh configuration breaks the forward | Section 3 forwards a socket file, which has neither problem |
+| A forwarded port changes at every connection, because a dead session can hold a fixed one for many minutes; a user's own `LocalForward` in the ssh configuration breaks the forward | Section 3 forwards a socket file: no port to hold. The user's own `LocalForward` is still made by our `ssh`, and one that cannot be made ended it under `ExitOnForwardFailure=yes`; hence `no` (3.2) |
 | A socket's path is at most 104 bytes on macOS and 108 on Linux | Section 3 checks it at the start |
 | A caller on another machine is known by its word, read back over ssh at every request | Gone: an agent has a token, and its command goes to its own machine's service |
 | Git read over ssh, polled; measured at 45 s a round on three machines | Gone: section 5 |
@@ -167,16 +167,21 @@ asked.
   `<data>/link.sock` to it and connects to the local end. It speaks the same HTTP either
   way (S9).
 - A path longer than the system's limit is refused at the start, with the path and the
-  limit. A path ssh itself makes a socket at is counted with what ssh adds while it makes
-  it (about 17 bytes).
+  limit. ssh adds nothing to the path it makes a socket at (measured 2026-12-28 on OpenSSH
+  10.6; the "about 17 bytes" this file had does not exist). `init` and the start also refuse,
+  at either end of the forward, a path with `:`, `\`, `%`, `$` or a control character: ssh
+  reads those itself in `-L`.
 
 ### 3.2 The ssh child
 
 | | |
 |---|---|
 | The program | The system's `ssh`, found on `PATH`, with the user's own configuration, keys and host keys. workriver holds no key and accepts no unknown host key |
-| Its arguments **[two-way]** | `-N`, the one `-L`, `BatchMode=yes`, `ExitOnForwardFailure=yes`, `StreamLocalBindUnlink=yes`, `ServerAliveInterval=10`, `ServerAliveCountMax=3` |
-| When it exits | That is the event "the link is gone". The machine service starts it again after 1 s, doubling to 30 s, without end (services.md 4.1), and at once when the computer woke from sleep (main's check: the wall clock ran ahead of the steady one) |
+| Its name | What the user calls the always-on machine in their own ssh configuration; port, key and jump hosts stay there. Letters, digits and `. _ - @`, no part of it beginning with `-`, and `--` before it: never an option, never a word of a shell |
+| Its arguments **[two-way]** (the plan the user agreed to on 2026-12-28, 「可以」) | `-N`, `-S none`, the one `-L`, `BatchMode=yes`, `StrictHostKeyChecking=yes`, `ForwardAgent=no`, `ConnectTimeout=10`, `ExitOnForwardFailure=no`, `StreamLocalBindUnlink=yes`, `ServerAliveInterval=10`, `ServerAliveCountMax=3`. They win over the user's configuration: a host key not seen before is never taken and their agent is never lent. `-S none`: with a connection the user shares (`ControlMaster`), ours would hand the forward to it and end. The user tried `-S none` against the real always-on machine: it connects and asks nothing. `ExitOnForwardFailure=no`: a `LocalForward` of the user's own that is taken does not end ours; that ours is there is seen by its socket file |
+| How long it lives | No longer than the machine service, however that ends: a small shell holds the service's end of a pipe and ends ssh when it closes. A machine that was removed ends it, and starts none again |
+| What it says | Each different line once per outage in the machine service's log, without control characters. The last one is the reason of "cannot open the machine link" |
+| When it exits | That is the event "the link is gone". **One loop only**, the link's (after 1 s, doubling to 30 s, without end; services.md 4.1): each try first looks whether ssh runs, starts it if not, waits until its socket file is there (30 s at most, else ssh is ended), then opens the WebSocket. No wait of ssh's own and no watch for a computer that woke: at most 30 s are lost to it (2026-12-28) |
 | When it runs and every connection through it is closed at once | The commonest case: the data service is starting again and its socket file is not there yet. **The child is left as it is**; the WebSocket is tried again on the same schedule |
 | When it runs and nothing answers | The WebSocket's own ping finds it: lost after 30 s of silence (services.md 4.1) |
 | An authentication that expired | The child exits and the next one cannot authenticate (`BatchMode` asks nobody). The machine is cut off; after 2 minutes the page says so (services.md section 9, U24). Whether a connection already open outlives the expiry is section 11 item 1 |
@@ -530,7 +535,7 @@ configuration file, and that is the join (permissions.md W7; services.md section
 
 | | |
 |---|---|
-| The join's values **(decided 2026-12-12, Q3: three lines, no join command)** | Three lines of the machine's configuration file: the always-on machine's ssh address; the path of the data service's socket file there; the machine's id. The page shows the last two ready to copy when the machine is made, and the address is the user's own ssh name for that computer. On the always-on machine and a machine used alone: no address |
+| The join's values **(Q3)** | **Changed 2026-12-28 with the user's agreement (「可以」): one command, pasted.** The page gives `workriver init --data ~/workriver-data --ssh always-on --join '{"machine_id":…,"socket":…}'`; the user puts their own ssh name for the always-on machine in place of `always-on`. It writes a `workriver.json` of three fields (`machine_id`, `socket`, `ssh`), which can still be written by hand; services.md 10 has its rules. On the always-on machine and a machine used alone: no `ssh` |
 | **git on the always-on machine** | **A new requirement.** The mirror (section 5) needs `git` there: on the `PATH` of the data service, and on the `PATH` of a login by ssh that runs a command and no shell (`git-receive-pack`). An instance that ran only the data service and a manager needed none. workriver installs nothing (U17), so it is the user's to install **(decided 2026-12-12, Q3)**. **The data service looks for git at its start and, when it is missing, says so, in its log and on the always-on machine's card, and starts all the same: only the code view stops, with that reason** (5.8's rule: nothing but the code view depends on the copies). The start cannot see the `PATH` of an ssh login, where `git-receive-pack` is the one more often missing: that shows as a push's `why`, and the user's probe finds it before anything is built (section 11 item 1). The ref's log kept for ever (5.1) was measured on git 2.49.0 and 2.54.0; no oldest version that holds it was established. The log adds no version requirement. The card shows the version found (told to the user with Q3) |
 | **Git where code is read** | **Git 2.45 or newer** on each machine where `workriver-scan` reads code. The user decided on 2026-12-14 to require a recent enough Git and say why. A read keeps `--no-lazy-fetch` (Git 2.45) so it never fetches. A patch also uses `--attr-source` (Git 2.41). If Git rejects the first option, the code view says which version the machine has and which it needs ([page.md](page.md) 14.1) |
 | The unit of trust | The account workriver runs under on that computer (U9), and with section 3.1 nothing wider. Joining is the user's act and a grant of everything, in both directions (section 9) |
@@ -1097,8 +1102,8 @@ Each line is what the rules give. "No change" means the file named settles it.
 | Cut in the middle of a file | The temporary file is dropped; the entry stays to do and holds the messages after it. The `give` after the reconnect has the sidecar ask again | Section 6 |
 | A message with a large file, and a later one without | The later one waits behind it | Section 6 |
 | The link's ssh child dies | The link is gone: the rows above, each for what was under way | 3.2 |
-| A network that answers nothing (a gateway that dropped the connection) | ssh's own probe ends the child after 30 s; the WebSocket's ping finds the same | 3.2 |
-| The machine's computer sleeps and wakes | The reconnect is tried at once on waking | 3.2 |
+| A network that answers nothing (a gateway that dropped the connection) | ssh's own probe ends the child after about 40 s (39 s measured, 2026-12-28); the WebSocket's ping finds the same | 3.2 |
+| The machine's computer sleeps and wakes | Nothing looks for it: the link's loop goes on, and tries again within 30 s | 3.2 |
 | The data service restarts | Every machine is cut off for that long; each ssh child stays, and the WebSocket is tried again. A push that was running goes on and ends: it does not pass through the data service. Its report is lost and stated again after the opening. `heard_at` by 7.1 | services.md section 9; 3.2; 7.1 |
 | The always-on machine restarts | The same, and its own agents are a machine that restarted. A push that was running fails and is made again | services.md section 9 |
 | A machine service restarts | services.md 5.3. The list of lines is given again at its opening | No change |
@@ -1209,7 +1214,7 @@ meet, the thing is built once, in the slice named here:
 | An agent's command | **L3 builds the transport**: `cli/client.rs` to this machine's service, the command table, "kept", `workriver kept`, the exit status of a kept command. The command tree, the guides and the guide handed to a start, **with the sentence of 3.5**, are the command line's own unit, which merges **after L3** and takes L3's outcomes as given (recorded, refused, kept as number N) | L3's acceptance with a real model (3.5) is run at that unit's merge: it needs the real command line |
 | The machine in `work`'s reads | **L4**, in the same merge that writes an agent's machine from its intent's; before it the one process would start another machine's team on itself | — |
 | The code view's read | **L5 only**; nothing of the read is touched before | — |
-| The configuration file and this machine's own row | **L1**, by the plan confirmed by the user on 2026-12-14 (services.md 10). **L7** adds the join over ssh and directory settings. L7 extends `workriver init` with the join's values. There is one writer of the file. | Either service can start first. Only the data service makes the local row |
+| The configuration file and this machine's own row | **L1**, by the plan confirmed by the user on 2026-12-14 (services.md 10). **L7** adds the join over ssh: `workriver init --ssh --join`. The settings for two directories wait until after the cutover (the user, 2026-12-28). There is one writer of the file. | Either service can start first. Only the data service makes the local row |
 
 | Where | Change | Slice |
 |---|---|---|
@@ -1363,7 +1368,7 @@ the user's ssh is: no key, no host, no configuration, no sign-in of theirs.**
 | **L4** A second machine | `machine add` and `remove`; an intent delegated to another machine runs there; W2a and its warning; load and `raw`, the removal of the local filter on work reads, refusal on the card; `heard_at` and everything of "cut off" and "not connected yet" on the page; the 2 minutes | A third directory as the second machine. "Cut off" is that machine service stopped, or its connection closed by the test. The page's e2e against the two. Check that a machine cannot be picked before it connects or after a cut. Check the reminder for work assigned before the cut. Check `heard_at` at creation, connection, disconnect and restart (7.1), including during a pause |
 | **L5** The mirror | The list of lines; the look and its three askers; the base resolved on the machine; the push; the observation; the page's read from the mirror and its line of 5.6 | Real git, local paths. A commit, an amend, a rebase, a merge into the base; a base that is behind its upstream (A5a's case, the same `from` as before L5); a line with no base; a branch not made yet; a branch and a base named to look like an option; a push stopped in the middle; a shallow clone; two machines pushing lines of one repository; a hook in the account's git configuration that must not run; a mirror removed while the link stays up and no line has a new commit: the page's read of the code makes it and has the list sent again, and every line is there at the next read, with no push having failed and no new opening; an observation of a line of another machine's list changes nothing; git taken off the `PATH`: the service starts, the code view says why, everything else works. **The place (5.8)**: with the line, every mirror is made in the place and nothing under the data directory; with a place that is not there at the start, the service starts, a message is delivered and a task recorded, a push answers `why`, the page's read answers the line, and the place still is not there afterwards (nothing made it); the place then made: the reported failure makes the mirror, the next look pushes, the code is read; a place taken away while mirrors are in it and put back: the read fails with the line, then reads again with no push |
 | **L6** A message's files | Section 6 | A file fetched once and found again; a hash that differs; the machine service stopped in the middle of a file; **a message with files not here yet, and a later message that waits behind it; a stop and a close that do not wait**; a fetch that fails for a full disk is asked again at the minute, with no new binding, and arrives when there is room, and the cuts of 12.1 not cut in L1 |
-| **L7** ssh, and running it (steps 8 and 9) | The ssh child and its restarts; the push over `ssh://`; L1's settings extended with the join's three values and the two places; the release's systemd units | **An `sshd` of the test's own**: run by the test's account on a high port of the loopback, with a host key, a user key and a configuration made in the test's temporary directory. It shows, on one computer and in CI: the forward of a socket file to a socket file, `ExitOnForwardFailure`, `StreamLocalBindUnlink`, the path limit, `git push` over `ssh://` with `git-receive-pack` on the login's `PATH`, a push ended with the link, and, with the `sshd` process stopped by STOP, a network that answers nothing |
+| **L7** ssh, and running it (steps 8 and 9) | The ssh child and its restarts; the push over `ssh://`; L1's settings extended with the join's three values (the two places wait until after the cutover: the user, 2026-12-28); the release's systemd units | **An `sshd` of the test's own**: run by the test's account on a high port of the loopback, with a host key, a user key and a configuration made in the test's temporary directory. It shows, on one computer and in CI: the forward of a socket file to a socket file, `ExitOnForwardFailure`, `StreamLocalBindUnlink`, the path limit, `git push` over `ssh://` with `git-receive-pack` on the login's `PATH`, a push ended with the link, and, with the `sshd` process stopped by STOP, a network that answers nothing |
 | **L8** The acceptance | Nothing | Section 12.2 and the cuts of 12.1 not cut in L1 |
 
 **Running the process tests.** Run `cargo test -p workriver --test process`
@@ -1708,6 +1713,8 @@ and the service says so at its start if git is missing.
 *Recommended: yes.*
 ***Answered 2026-12-12: yes, three lines, no join command; git on the always-on machine is
 the user's to install.***
+***Changed 2026-12-28 (the user: 「可以」): the page gives one command to paste, `workriver init` with
+`--ssh` and `--join`, which writes the file. The three lines by hand work as before (section 4).***
 *(Changed after the answer, by the review, and told to the user by the manager: where this
 question says "the service says so at its start if git is missing", the design now has
 the service say so and start all the same; only the code view stops, with that reason
