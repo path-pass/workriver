@@ -12,21 +12,26 @@ use anyhow::{Context, ensure};
 use tokio::io::{AsyncReadExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::{task::JoinHandle, time};
+use workriver_scan::mirror::Far;
 
 use super::wire::SILENCE;
 
 /// The end of the forward here, in the data directory.
 pub(crate) const SOCKET: &str = "link.sock";
 
-/// Whatever the user's settings say (the table of machines.md 3.2): ask nothing, take no host key
-/// not known, write no file of theirs, lend nothing, run nothing, stay in our hands, and give up
-/// on a line that is dead. A forward of their own that cannot be made does not end ours. The first
-/// lets an older ssh pass over those it does not have; naming them there would undo the user's own.
+/// Whatever the user's settings say (the table of machines.md 3.2), for the link and for pushes: ask
+/// nothing, take no host key not known, write no file of theirs, lend nothing, run nothing, stay in
+/// our hands, and give up on a line that is dead. A forward of their own that cannot be made does not
+/// end ours. The first lets an older ssh pass over those it does not have; naming them there would
+/// undo the user's own.
 const OPTIONS: &str = "IgnoreUnknown=* BatchMode=yes StrictHostKeyChecking=yes VerifyHostKeyDNS=no \
     NoHostAuthenticationForLocalhost=no NoHostAuthenticationForProxyCommand=no CheckHostIP=no UpdateHostKeys=no \
     ForwardAgent=no ForwardX11=no GSSAPIDelegateCredentials=no AddKeysToAgent=no PermitLocalCommand=no \
-    ForkAfterAuthentication=no ClearAllForwardings=no ExitOnForwardFailure=no StreamLocalBindUnlink=no \
+    ForkAfterAuthentication=no ExitOnForwardFailure=no StreamLocalBindUnlink=no \
     Tunnel=no ConnectTimeout=10 ServerAliveInterval=10 ServerAliveCountMax=3 LogLevel=INFO";
+const LINK: &str = "ClearAllForwardings=no";
+/// A push is git's command over there and its bytes, and nothing else (machines.md 5.4).
+const PUSH: &str = "ClearAllForwardings=yes RequestTTY=no RemoteCommand=none SessionType=default StdinNull=no";
 
 /// Ends ssh once its input closes, so that it does not outlive this service however that ends:
 /// asked, and two seconds later made to. The words are ssh's alone: a shell that tells of what it
@@ -65,6 +70,12 @@ pub(crate) fn check_forward(path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Whether git can give a path to the shell over there: some read these inside quotes, and git
+/// takes `/~` for a home.
+pub(crate) fn takes(path: &str) -> bool { !path.starts_with("/~") && !path.chars().any(|c| c.is_control() || r"'\!".contains(c)) }
+
+fn options(own: &'static str) -> impl Iterator<Item = &'static str> { OPTIONS.split(' ').chain(own.split(' ')) }
+
 struct Running {
     shell: Child,
     /// Closed, it ends ssh.
@@ -101,6 +112,12 @@ impl Ssh {
         Ok(Self { name, there, here, running: Default::default(), greeted: Default::default() })
     }
 
+    /// For git's pushes, each over a connection of its own.
+    pub fn far(&self) -> std::io::Result<Far> {
+        let options: String = options(PUSH).map(|o| format!(" -o '{o}'")).collect();
+        Far::new(self.name.0.clone(), format!("ssh -S none{options}"))
+    }
+
     /// Before each try of the link's one loop: an ssh that runs with its forward is left as it
     /// is, whatever became of the connection through it; else one is started. An error is ssh's
     /// own reason, and no ssh is left then.
@@ -108,18 +125,19 @@ impl Ssh {
         let mut running = self.running.lock().await;
         if running.as_mut().is_none_or(|r| !matches!(r.shell.try_wait(), Ok(None))) { *running = Some(self.start()?) }
         let shell = &mut running.as_mut().expect("it was started").shell;
-        // Its mode is set here: an ssh before 10.6 lets the user's StreamLocalBindMask win over ours.
         let listens = async {
-            while !std::fs::symlink_metadata(&self.here).is_ok_and(|m| m.file_type().is_socket())
-                || std::fs::set_permissions(&self.here, std::fs::Permissions::from_mode(0o600)).is_err() { time::sleep(Duration::from_millis(50)).await }
+            while !std::fs::symlink_metadata(&self.here).is_ok_and(|m| m.file_type().is_socket()) { time::sleep(Duration::from_millis(50)).await }
         };
-        let why = tokio::select! {
+        let listens = tokio::select! {
             biased;
-            status = shell.wait() => format!("ssh ended: {}", status?),
-            listens = time::timeout(SILENCE, listens) => match listens {
-                Ok(()) => return Ok(()),
-                Err(_) => format!("ssh made no connection within {} seconds", SILENCE.as_secs()),
-            },
+            status = shell.wait() => Err(format!("ssh ended: {}", status?)),
+            listens = time::timeout(SILENCE, listens) => listens.map_err(|_| format!("ssh made no connection within {} seconds", SILENCE.as_secs())),
+        };
+        let Err(why) = listens else {
+            // An ssh before 10.6 lets the user's StreamLocalBindMask win over the command line's.
+            let private = std::fs::set_permissions(&self.here, std::fs::Permissions::from_mode(0o600));
+            if private.is_err() { running.take().expect("it was started").end().await; }
+            return private.with_context(|| format!("{} cannot be given mode 0600", self.here.display()));
         };
         let said = running.take().expect("it was started").end().await;
         anyhow::bail!(said.unwrap_or(why))
@@ -147,7 +165,7 @@ impl Ssh {
         forward.push(&self.there);
         // `-S none`: with a connection the user shares, ours would hand the forward over and end.
         let mut shell = Command::new("/bin/sh").args(["-c", TIED, "sh", "-N", "-S", "none"])
-            .args(OPTIONS.split(' ').flat_map(|o| ["-o", o])).arg("-L").arg(forward).args(["--", &self.name.0])
+            .args(options(LINK).flat_map(|o| ["-o", o])).arg("-L").arg(forward).args(["--", &self.name.0])
             .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped())
             // Not the terminal's: a Ctrl-C there ends the service, and its end ends these.
             .process_group(0).spawn().context("ssh cannot be started")?;

@@ -106,7 +106,7 @@ impl Rig {
         let dir = tempfile::tempdir().unwrap();
         let pushes = Pushes::default();
         crate::settings::init(&dir.path().join("data"), "host", 0).unwrap();
-        let mut code = Code::new(dir.path().join("data"));
+        let mut code = Code::new(dir.path().join("data"), None);
         let seen = pushes.clone();
         code.push = Box::new(move |own, place, mirror, line, pair, expected, limit| {
             seen.lock().unwrap().push((line.into(), pair.head.clone()));
@@ -471,12 +471,12 @@ fn a_push_left_by_the_service_before_does_not_undo_the_newer() {
     // It looked, and was slow to push; meanwhile a new service has looked and pushed.
     commit(&old.place(), "one");
     let newer = Arc::new(Mutex::new(None));
-    let (seen, during) = (newer.clone(), Code::new(old.dir.path().join("data")));
+    let (seen, during) = (newer.clone(), Code::new(old.dir.path().join("data"), None));
     let (link, up) = mpsc::channel(64);
     during.linked(link.downgrade());
     during.list(List { number: 1, repositories: vec![old.listed(&lines)] }, SHORT);
     let (place, own) = (old.place(), old.dir.path().join("data/pushes").join(format!("{}.git", old.id)));
-    let mut code = Code::new(old.dir.path().join("data"));
+    let mut code = Code::new(old.dir.path().join("data"), None);
     code.push = Box::new(move |given, at, mirror, line, pair, expected, limit| {
         assert_eq!(given, own);
         *seen.lock().unwrap() = Some(commit(&place, "two"));
@@ -1237,4 +1237,55 @@ fn a_mirrors_name_that_is_a_link_leads_nowhere() {
         assert!(matches!(&r.said()[..], [(_, Outcome::Failed { .. })]), "{path}");
         assert_eq!(mirror::pairs(&outside.join(&name)), Ok(vec![]), "{path}");
     }
+}
+
+/// The data service is on another computer now, and what stands for ssh leaves this file and fails.
+fn elsewhere(r: &mut Rig) -> PathBuf {
+    let (ssh, called) = (r.dir.path().join("ssh"), r.dir.path().join("called"));
+    std::fs::write(&ssh, format!("#!/bin/sh\necho >> '{}'\nexit 255\n", called.display())).unwrap();
+    std::fs::set_permissions(&ssh, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    Arc::get_mut(&mut r.code).unwrap().far = Some(Far::new("workriver-test.invalid".into(), format!("'{}'", ssh.display())).unwrap());
+    called
+}
+
+#[test]
+fn over_ssh_a_repository_of_another_format_than_the_lists_is_not_pushed() {
+    let mut r = Rig::new();
+    let called = elsewhere(&mut r);
+    r.make();
+    let mut listed = r.listed(&[(L1, of("feat/x"))]);
+    listed.format = Some(Format::Sha256);
+    r.give(vec![listed.clone()]);
+    r.looks();
+    assert_eq!(r.said(), [(1, failed(L1, Reason::OtherFormat))]);
+    assert!(!called.exists());
+    // The control: with its own format ssh is started, and what became of it is asked.
+    listed.format = Some(Format::Sha1);
+    r.give(vec![listed]);
+    r.looks();
+    assert!(matches!(&r.said()[..], [(2, Outcome::Failed { .. }), (2, Outcome::Stale { .. })]));
+    assert!(called.exists());
+}
+
+/// The list's own path is where it goes; what a shell over there could read otherwise goes nowhere.
+#[test]
+fn a_path_over_ssh_is_the_lists_and_never_a_word_of_a_shell() {
+    let mut r = Rig::new();
+    let called = elsewhere(&mut r);
+    r.make();
+    let mut listed = r.listed(&[(L1, of("feat/x"))]);
+    listed.mirror = Path::new("/elsewhere/of its own").join(listed.mirror.file_name().unwrap());
+    r.give(vec![listed.clone()]);
+    let job = r.take().unwrap();
+    assert_eq!(r.code.checked(&job).unwrap().1, listed.mirror);
+    r.code.finish(job, None, r.now.get());
+    for root in ["/~me", "/a'; true '", "/a\\", "/a!", "/a\nb"] {
+        let mut bad = listed.clone();
+        bad.mirror = Path::new(root).join(listed.mirror.file_name().unwrap());
+        r.give(vec![bad]);
+        r.looks();
+        let said = r.said();
+        assert!(matches!(&said[..], [(_, Outcome::Failed { reason: Reason::Other { detail }, .. })] if detail.contains("cannot go over ssh")), "{root}: {said:?}");
+    }
+    assert!(!called.exists());
 }
