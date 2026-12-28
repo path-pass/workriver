@@ -113,6 +113,7 @@ const all = (first: Answer, pages: Page[]): AllNeeds => ({
   approvals: first.approvals,
   stopped: first.stopped ?? [],
   leads: first.leads ?? [],
+  managers: first.managers ?? [],
   findings: first.findings ?? [],
   sign_in: first.sign_in,
   cut_off: first.cut_off ?? [],
@@ -157,7 +158,7 @@ describe('the groups and their rows (7.2)', () => {
   })
 
   it('nothing waits: it says so', async () => {
-    await draw({ gates: [], approvals: [], messages: [], stopped: [], leads: [], findings: [], sign_in: [], cut_off: [], project_titles: {}, names: {} })
+    await draw({ gates: [], approvals: [], messages: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], cut_off: [], project_titles: {}, names: {} })
     expect(host.textContent).toBe('Nothing needs you.')
   })
 
@@ -271,13 +272,24 @@ describe('the groups and their rows (7.2)', () => {
   })
 
   it('an intent whose teamlead does not run: the left column’s word for why, and it leads to its agents', async () => {
-    const lead = { intent: 'i14', no: 14, title: 'Limits', project: 'p', shown: { word: 'teamlead_closed' as const, by: { kind: 'user' as const } }, since_ms: 1 }
+    const lead = { intent: 'i14', no: 14, title: 'Limits', project: 'p', shown: { word: 'teamlead_closed' as const, by: { kind: 'user' as const } }, tries: null, since_ms: 1 }
     await draw({ ...none(), leads: [lead, { ...lead, intent: 'i15', no: 15, shown: { word: 'start_failed', reason: 'no worktree' }, since_ms: 2 }] })
-    expect(group('seats')!.querySelector('h3')!.textContent).toBe('Teamleads 2')
+    expect(group('seats')!.querySelector('h3')!.textContent).toBe('Managers and teamleads 2')
     expect(rows('lead').map(r => head(r).querySelector('.title')!.textContent)).toEqual(['i14: its teamlead is not running', 'i15: its teamlead is not running'])
     expect(rows('lead').map(r => head(r).querySelector('.meta')!.textContent)).toEqual(['Teamlead closed by youp / Limits', 'Start failed: no worktreep / Limits'])
     await act(async () => head(rows('lead')[0]!).click())
     expect(moved).toEqual([{ kind: 'intent', project: 'p', intent: 'i14', view: 'agents', right: 'needs' }])
+  })
+
+  it('a teamlead and a manager that are not started again: how many times each stopped, why at the last, and where each is', async () => {
+    const lead = { intent: 'i14', no: 14, title: 'Limits', project: 'p', shown: { word: 'stuck' as const, lead: 'stopped' as const, reason: 'exited' }, tries: 5, since_ms: 2 }
+    await draw({ ...none(), project_titles: { p: 'Harbor' }, leads: [lead], managers: [{ project: 'p', reason: 'no sign-in', tries: 5, since_ms: 1 }] })
+    expect(group('seats')!.querySelector('h3')!.textContent).toBe('Managers and teamleads 2')
+    const [m, l] = [rows('manager')[0]!, rows('lead')[0]!]
+    expect([m, l].map(r => head(r).querySelector('.title')!.textContent)).toEqual(['Harbor: its manager stopped 5 times in a row and is not started again', 'i14: its teamlead stopped 5 times in a row and is not started again'])
+    expect([m, l].map(r => head(r).querySelector('.meta')!.textContent)).toEqual(['stopped: no sign-in', 'Stuck: exitedHarbor / Limits'])
+    await act(async () => head(m).click())
+    expect(moved).toEqual([{ kind: 'project', project: 'p', view: 'manager', right: 'needs' }])
   })
 
   it('a group folds by its heading, and stays so in this browser', async () => {
@@ -352,7 +364,7 @@ describe('a row dealt with stays in its place until the list is opened again (P2
 
 describe('a machine cut off with work waiting for it', () => {
   const cut = { machine: 'far', name: 'desk\u202emini', since_ms: Date.parse('2026-12-10T13:58:00Z'), agents: 2 }
-  const none = { ...waits(), gates: [], approvals: [], messages: [], stopped: [], leads: [], findings: [], sign_in: [], cut_off: [cut] }
+  const none = { ...waits(), gates: [], approvals: [], messages: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], cut_off: [cut] }
 
   it('is one row: its name, since when, how many wait; no control; its head opens its card', async () => {
     await draw(none)
@@ -420,7 +432,7 @@ describe('while open, the list changes only by the reader\'s act: what arrives w
   })
 
   it('nothing waited when it was opened: the line alone, not "nothing needs you"', async () => {
-    const none = { gates: [], approvals: [], messages: [], stopped: [], leads: [], findings: [], sign_in: [], cut_off: [], project_titles: {}, names: {} }
+    const none = { gates: [], approvals: [], messages: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], cut_off: [], project_titles: {}, names: {} }
     await draw(none)
     await draw({ ...none, gates: waits().gates })
     expect(fresh()!.textContent).toBe('1 new')
@@ -430,7 +442,7 @@ describe('while open, the list changes only by the reader\'s act: what arrives w
 
 describe('the one read (21.2 rule 4)', () => {
   it('reads the needs and then every unread page to the end', async () => {
-    svc.needs = { ...f.waits.first, cut_off: [], stopped: [], leads: [], findings: [] }
+    svc.needs = { ...f.waits.first, cut_off: [], stopped: [], leads: [], managers: [], findings: [] }
     svc.pages = [...f.waits.pages]
     let got: LiveRead<AllNeeds> | undefined
     function Reader() {

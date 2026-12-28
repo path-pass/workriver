@@ -228,6 +228,8 @@ mod tests {
             harness_error: None,
             launch_try: None,
             blind: None,
+            up_since: None,
+            short_runs: 0,
         }
     }
 

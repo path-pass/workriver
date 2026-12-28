@@ -109,7 +109,7 @@ pub struct Handled {
     /// The pass could not read its rows, or a reaction of its own failed: one more "rows
     /// changed" after a pause, coalesced with any already waiting.
     pub pass_again: bool,
-    /// When the next idle reminder is due (X14), if one is.
+    /// When the next idle reminder (X14) or start again of a role (X10) is due, if one is.
     pub remind_at: Option<SystemTime>,
     /// What failed in this handling (logged, and left for the next event).
     pub failures: Vec<String>,
@@ -778,7 +778,13 @@ impl Consumer {
                     report(name, ag.close_for_stopped(&ids), out);
                 }
                 CloseFinishedTeamlead => report(name, ag.close_finished_teamleads(&ids), out),
-                RecoverAgent => report(name, ag.recover(), out),
+                RecoverAgent => {
+                    let r = ag.recover().map(|(each, next)| {
+                        out.remind_at = out.remind_at.into_iter().chain(next).min();
+                        each
+                    });
+                    report(name, r, out);
+                }
                 StartStopManagers => {
                     report(name, ag.start_managers(), out);
                     report(name, ag.stop_managers(), out);
@@ -1239,9 +1245,10 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                     self.settle_launch(unit, a, Err(why))?;
                 } else if running(&a) || a.state == S::Starting {
                     stopped(&mut a);
-                    self.b.update_agent(O, unit, &a)?;
-                    if !owed {
-                        self.tell_stopped(unit, &a, "its harness exited")?;
+                    if owed {
+                        self.b.update_agent(O, unit, &a)?;
+                    } else {
+                        self.ended(unit, a, "its harness exited", reason.as_deref())?;
                     }
                 }
             }
@@ -1366,7 +1373,13 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                 a.start_error = Some(why.clone());
                 access::end(self.b, unit, &a.id, End::LaunchFailed(a.generation))?;
                 self.b.update_agent(O, unit, &a)?;
-                self.tell(unit, &a, &format!("Agent {} could not start.", a.id))?;
+                if a.short_runs < MOST_SHORT_RUNS {
+                    self.tell(unit, &a, &format!("Agent {} could not start.", a.id))?;
+                } else {
+                    let text = format!("Agent {} stopped soon after its start {MOST_SHORT_RUNS} times in a row and is not started again.", a.id);
+                    // The user has a row of the manager in "needs you", and no message beside it.
+                    if a.role() == Role::Manager { self.note(unit, &a, &text)? } else { self.tell(unit, &a, &text)? }
+                }
             }
         }
         match &a.scope {
@@ -1519,9 +1532,30 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                 return Ok(());
             }
         }
-        self.b.update_agent(O, unit, &a)?;
-        if closed.owed() { return Ok(()) }
-        self.tell_stopped(unit, &a, "its process is gone")
+        if restarted { a.up_since = None }
+        if closed.owed() { return Ok(self.b.update_agent(O, unit, &a)?) }
+        self.ended(unit, a, "its process is gone", None)
+    }
+
+    /// `a`, just `stopped` with no close owed, in the caller's unit. One that ended by itself
+    /// and that X10 starts again is told of to nobody: its end is counted when it came soon
+    /// after its start, and at the last of [`MOST_SHORT_RUNS`] in a row its start has failed,
+    /// with the last `reason`, and the user starts it. Any other is told of.
+    fn ended(&self, unit: &mut B::Unit<'_>, mut a: Agent, said: &'static str, reason: Option<&str>) -> Result<(), Error> {
+        let Some(up) = a.up_since.filter(|_| a.role() != Role::Worker) else {
+            self.b.update_agent(O, unit, &a)?;
+            return self.tell_stopped(unit, &a, said);
+        };
+        if self.recovers(B::view(unit), &a)?.is_none() {
+            self.b.update_agent(O, unit, &a)?;
+            return self.tell_stopped(unit, &a, said);
+        }
+        let steady = crate::ids::now().duration_since(up).is_ok_and(|lived| lived >= STEADY);
+        a.short_runs = if steady { 0 } else { a.short_runs + 1 };
+        if a.short_runs < MOST_SHORT_RUNS {
+            return Ok(self.b.update_agent(O, unit, &a)?);
+        }
+        self.settle_launch(unit, a, Err(reason.unwrap_or(said).to_string()))
     }
 
     /// Only stop notices are skipped while their recipient's close is accounted for
@@ -1661,7 +1695,7 @@ fn s2(a: &mut Agent, state: Live, turn: u32, model: Option<&str>) -> bool {
     // A harness can first report its model during a turn, with no state change.
     if let Some(model) = model && a.runs_model.as_deref() != Some(model) {
         a.runs_model = Some(model.to_owned());
-    } else if (a.state, a.turn, a.ended_turn) == (to, turn, ended) {
+    } else if a.up_since.is_some() && (a.state, a.turn, a.ended_turn) == (to, turn, ended) {
         return false;
     }
     if a.state != to {
@@ -1670,5 +1704,6 @@ fn s2(a: &mut Agent, state: Live, turn: u32, model: Option<&str>) -> bool {
     a.state = to;
     a.turn = turn;
     a.ended_turn = ended;
+    a.up_since.get_or_insert_with(crate::ids::now);
     true
 }

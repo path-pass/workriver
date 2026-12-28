@@ -222,6 +222,8 @@ mod tests {
             launch_try: None,
             blind: None,
             ended_turn: None,
+            up_since: None,
+            short_runs: 0,
         }
     }
 

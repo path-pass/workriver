@@ -514,6 +514,8 @@ impl Gen {
             harness_error: None,
             launch_try: None,
             blind: blind.cloned(),
+            up_since: None,
+            short_runs: 0,
         };
         mc.put_agent(&a)?;
         let r = agents::reference(&a);
@@ -1212,6 +1214,8 @@ impl Gen {
                 harness_error: None,
                 launch_try: None,
                 blind: None,
+                up_since: None,
+                short_runs: 0,
             };
             a.put_agent(&w)?;
         }

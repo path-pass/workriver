@@ -359,11 +359,36 @@ is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
   5.3); no column says why an agent died. A worker that died by itself is not recovered:
   its teamlead sees it `stopped` and decides whether to resume it or replace it. For a different blind reviewer, the teamlead drops the task and
   makes a new blind review (§11).
+- **One that ends by itself again and again is started again more and more slowly, and
+  then no more** (the user, 2026-12-28). It ended by itself when its harness exited or its
+  process is gone, with no close written; its machine service's restart is not that.
+  - It is started again after a wait: 1 s, doubling to 30 s, the one retry rule
+    ([services.md](services.md) 4.1). The user's start again and a close are not held by
+    the wait: each is taken at once. What is sent to it meanwhile waits, and is given to
+    its next start.
+  - **It ended soon when its harness had been up for less than 10 minutes.** Only one that
+    was up for 10 minutes is counted, and waits, from the first again: Kubernetes'
+    rule for a container ("Once a container has executed for 10 minutes without any
+    problems, the kubelet resets the restart backoff timer for that container",
+    [Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#restart-policy)).
+    A bound as short as the longest wait would let one that ends each time after a minute
+    go on for ever, each start at the price of a turn. The time counts from when the
+    harness was up, not from the order to start it: one slow to start has not lived for
+    that.
+  - **After the fifth such end in a row it is not started again**: its start has failed,
+    with the last reason, exactly as a launch that fails (X11), so its line, its intent's
+    word and "start again" are those of a failed start. The user's start again counts from
+    the first. "Needs you" has a row of it at once ([page.md](page.md) 7.2).
+  - The count and the time it was up are the agent's row's (`short_runs`, `up_since`:
+    [data.md](data.md) 6.2), so a restart of the data service starts neither over.
+  - A start again is recorded where the agent is by a system message with no recipient, so
+    that it can be seen later; nobody is told. That it is not started again is told once, a
+    teamlead's to the manager; a manager's is the user's row alone.
 - **Closed is not recovered.** A close that was written (its delivery row: there is no
   fence; [inputs.md](inputs.md) section 2.4) closes that agent: recovery leaves it alone. A close asked while the agent is starting waits as a delivery (the user's decision 86): it is given when the start binds, and the sidecar closes at once; a start is not called back. **A manager or teamlead the user closed stays closed until the user starts it
   again**, and so does one whose processes the user ended because it did not answer (the
   user's decision 95: its line shows a start button); the manager may not restart a teamlead the user closed. One that died by itself
-  is recovered as before. While a teamlead is closed its intent shows it, and its workers
+  is recovered as above. While a teamlead is closed its intent shows it, and its workers
   may finish and deliver what they hold. A finished or stopped team's agents are not
   started again.
 - Where an agent works ([data.md](data.md) section 6.1 has the layout): each repository of

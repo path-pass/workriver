@@ -616,7 +616,11 @@ export type LeadBrief = { agent: BriefAgent, state: AgentState, project: string,
 /**
  * An intent whose teamlead does not run, and the left column's word for why.
  */
-export type LeadNeed = { intent: string, no: number, title: string, project: string, shown: Shown, since_ms: number, };
+export type LeadNeed = { intent: string, no: number, title: string, project: string, shown: Shown, 
+/**
+ * How many times in a row it stopped soon after its start, when it is not started again.
+ */
+tries: number | null, since_ms: number, };
 
 export type Line = { id: LineId, intent: string, no: number, title: string, repository: string | null, branch: string | null, base: string | null, worktree: string | null, state: LineState, handoff: string | null, };
 
@@ -724,6 +728,12 @@ export type Machines = { items: Array<Machine>, this: string, socket?: string, }
  */
 export type ManagerBrief = { agent: BriefAgent, project: BriefProject, repositories: BriefList<BriefRepository>, intents: BriefList<BriefIntent>, merges: BriefList<BriefMerge>, todos: BriefList<BriefTodo>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, machines: BriefList<BriefMachine>, harnesses: BriefList<BriefHarness>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, };
 
+/**
+ * A project whose manager stopped soon after its start so many times in a row that it is not
+ * started again, and why the last time.
+ */
+export type ManagerNeed = { project: string, reason: string, tries: number, since_ms: number, };
+
 export type MarkIn = { place: string, root?: string | null, upto: number, };
 
 /**
@@ -821,7 +831,7 @@ export type Names = { [key in string]: Name };
  * "Needs you" (R22): the gates, the requests, the unread messages a page at a time, the
  * expired sign-ins, the machines cut off with work waiting.
  */
-export type Needs = { project_titles: { [key in string]: string }, gates: Array<GateNeed>, approvals: Array<ApprovalNeed>, stopped: Array<StoppedNeed>, leads: Array<LeadNeed>, findings: Array<FindingsNeed>, messages: MessagePage, sign_in: Array<MachineSignIn>, cut_off: Array<MachineCutOff>, };
+export type Needs = { project_titles: { [key in string]: string }, gates: Array<GateNeed>, approvals: Array<ApprovalNeed>, stopped: Array<StoppedNeed>, leads: Array<LeadNeed>, managers: Array<ManagerNeed>, findings: Array<FindingsNeed>, messages: MessagePage, sign_in: Array<MachineSignIn>, cut_off: Array<MachineCutOff>, };
 
 export type Note = { id: NoteId, intent: string, task: TaskId | null, 
 /**

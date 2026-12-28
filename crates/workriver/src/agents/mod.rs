@@ -65,6 +65,7 @@ pub use store::{Agent, AgentState, By, Harness, HarnessError, Position, Reminder
 
 use store::{Own, Port};
 use workriver_chat::{Chat, ChatStore};
+use workriver_sidecar::backoff::Backoff;
 use workriver_sidecar::protocol::ToDaemon;
 use workriver_unit::{Backend, Fault, FaultKind};
 
@@ -103,6 +104,23 @@ const O: Own = Own(());
 /// The idle reminders' thresholds (runtime.md 6; two-way).
 pub const FIRST_REMINDER: Duration = Duration::from_secs(10 * 60);
 pub const SECOND_REMINDER: Duration = Duration::from_secs(30 * 60);
+
+/// How long a harness has to have been up for its end not to count as one soon after its
+/// start (X10, runtime.md 7).
+pub const STEADY: Duration = Duration::from_secs(10 * 60);
+/// A manager or a teamlead that ended this many times in a row soon after its start is not
+/// started again: its start failed.
+pub const MOST_SHORT_RUNS: u32 = 5;
+
+/// How long X10 waits before it starts again what has ended so many times in a row soon after
+/// its start: the one retry rule, from 1 s to 30 s.
+fn wait_before_start(short_runs: u32) -> Duration {
+    let mut backoff = Backoff::new(Duration::from_secs(1), Duration::from_secs(30));
+    for _ in 1..short_runs {
+        backoff.after(Duration::ZERO);
+    }
+    backoff.after(Duration::ZERO)
+}
 
 /// How long the consumer waits before it observes again a generation it found "not known"
 /// (runtime.md 12.2; two-way: N2 sets it).
@@ -454,6 +472,8 @@ fn new_worker(machine: &MachineId, project: &ProjectId, intent: &IntentId, name:
         harness_error: None,
         launch_try: None,
         blind: None,
+        up_since: None,
+        short_runs: 0,
     }
 }
 
@@ -478,6 +498,8 @@ fn new_generation<B: AgentsStore + InputsStore + AccessStore + DeliveryStore>(b:
     a.runs_version = None;
     a.unusable_reason = None;
     a.unusable_since = None;
+    a.up_since = None;
+    a.short_runs = 0;
     b.update_agent(O, unit, &a)?;
     access::end(b, unit, &a.id, End::NewGeneration(a.generation))?;
     Ok(a)
@@ -689,6 +711,8 @@ pub fn make_role<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, project: &Projec
         harness_error: None,
         launch_try: None,
         blind: None,
+        up_since: None,
+        short_runs: 0,
     };
     b.insert_agent(O, unit, &a)?;
     Ok(a.id)
@@ -1422,36 +1446,44 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
 
     // --- X10, X12 ---
 
+    /// The project of a `stopped` agent that X10 starts again; none for one it leaves: no
+    /// close is accepted and its last launch did not fail (that one waits for the user's start:
+    /// X1, X12), its project is open, and a teamlead's team is `working`. A worker is not
+    /// recovered: its teamlead decides (T17).
+    fn recovers(&self, view: &B::View<'_>, a: &Agent) -> Result<Option<Project>, Error> {
+        let on = a.on()?;
+        if a.role() == Role::Worker || a.start_error.is_some() || !projects::active(self.b, view, on)? || !may_claim(self.b, view, a)? || closes(self.b, view, a)?.closed() {
+            return Ok(None);
+        }
+        if let Some(i) = a.intent() && !work::team(self.b, view, i, on)?.is_some_and(|t| t.state == TeamState::Working && t.fail_reason.is_none()) {
+            return Ok(None);
+        }
+        Ok(projects::project(self.b, view, &a.project)?.filter(|p| p.state == ProjectState::Open))
+    }
+
     /// X10: recovers each manager or teamlead of this machine (its row's `machine_id`) whose
-    /// process died (`stopped`, never `lost`) and for which no close is accepted: a new
-    /// generation, to be spawned by X25, working where this machine's data puts it. A teamlead
-    /// only while its team is `working` and its last start did not fail (that one is left to
-    /// `intent start-again`); a manager only while its project is open and its last launch did
-    /// not fail (that one waits for `project start-again`: X12). A worker is not recovered: its
-    /// teamlead decides. For each, whether it was recovered.
+    /// process died (`stopped`, never `lost`) and that [`Agents::recovers`] names: a new
+    /// generation, to be spawned by X25, working where this machine's data puts it. One that
+    /// ended by itself waits first ([`wait_before_start`]), unless the user asked for its start
+    /// since. For each, whether it was recovered; and when the first of those that wait is due.
     #[deny(dead_code)]
-    pub(crate) fn recover(&self) -> Result<Each<AgentId>, Error> {
+    pub(crate) fn recover(&self) -> Result<(Each<AgentId>, Option<SystemTime>), Error> {
         let dead = self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &[AgentState::Stopped])?))?;
         let one = |id: &AgentId| {
             self.b.write(|unit| {
                 let view = B::view(unit);
                 let a = self.row(view, id)?;
-                if a.machine.as_ref() != Some(self.me()) || !projects::active(self.b, view, self.me())?
-                    || a.state != AgentState::Stopped || !may_claim(self.b, view, &a)? || closes(self.b, view, &a)?.closed() || a.start_error.is_some() {
-                    return Ok(());
+                if a.machine.as_ref() != Some(self.me()) || a.state != AgentState::Stopped {
+                    return Ok(None);
                 }
-                let Some(project) = projects::project(self.b, view, &a.project)?.filter(|p| p.state == ProjectState::Open) else {
-                    return Ok(());
-                };
-                let launch_try = match &a.scope {
-                    RoleScope::Teamlead(i) => match work::team(self.b, view, i, self.me())? {
-                        Some(t) if t.state == TeamState::Working && t.fail_reason.is_none() => None,
-                        _ => return Ok(()),
-                    },
-                    RoleScope::Manager => Some(project.start_try),
-                    // Its teamlead starts a worker again (T17), never the recovery.
-                    RoleScope::Worker(_) => return Ok(()),
-                };
+                let Some(project) = self.recovers(view, &a)? else { return Ok(None) };
+                let asked = a.launch_try.is_some_and(|t| project.start_try > t);
+                let by_itself = a.up_since.is_some();
+                let short_runs = if asked { 0 } else { a.short_runs };
+                let due = a.state_since + wait_before_start(short_runs);
+                if by_itself && !asked && due > crate::ids::now() {
+                    return Ok(Some(due));
+                }
                 let start = a.start.clone().expect("a stopped row was started: only a row at generation 0 has no start (checked at its read)");
                 let start = match a.scope {
                     RoleScope::Manager if self.b.before_move(O, view, id, a.generation)?.is_some() => self.manager_start(view, &a, &project)?,
@@ -1459,15 +1491,19 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                     _ => start,
                 };
                 let mut claimed = new_generation(self.b, unit, Agent { start: Some(start), ..a })?;
-                if launch_try.is_some() {
-                    claimed.launch_try = launch_try;
-                    self.b.update_agent(O, unit, &claimed)?;
+                claimed.short_runs = short_runs;
+                if claimed.role() == Role::Manager {
+                    claimed.launch_try = Some(project.start_try);
                 }
-                self.tell(unit, &claimed, &format!("Agent {} stopped and is being started again (generation {}).", claimed.id, claimed.generation))?;
-                Ok::<_, Error>(())
+                self.b.update_agent(O, unit, &claimed)?;
+                let text = format!("Agent {} stopped and is being started again (generation {}).", claimed.id, claimed.generation);
+                if by_itself { self.note(unit, &claimed, &text)? } else { self.tell(unit, &claimed, &text)? }
+                Ok::<_, Error>(None)
             })
         };
-        Ok(dead.into_iter().filter(|a| a.role() != Role::Worker).map(|a| (a.id.clone(), one(&a.id))).collect())
+        let mut next = None;
+        let each = dead.into_iter().filter(|a| a.role() != Role::Worker).map(|a| (a.id.clone(), one(&a.id).map(|due| next = next.into_iter().chain(due).min()))).collect();
+        Ok((each, next))
     }
 
     /// X12, the start: each manager whose row names this machine (its `machine_id`, which
@@ -1625,6 +1661,15 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     fn tell(&self, unit: &mut B::Unit<'_>, a: &Agent, text: &str) -> Result<(), Error> {
         let (place, to) = place_for(self.b, B::view(unit), a)?;
         self.post(unit, &place, to, text, a)
+    }
+
+    /// The same to nobody: what happened is on record where the agent is, not unread for the
+    /// user and given to no agent.
+    fn note(&self, unit: &mut B::Unit<'_>, a: &Agent, text: &str) -> Result<(), Error> {
+        let (place, _) = place_for(self.b, B::view(unit), a)?;
+        let by = access_chat::scope(&Principal::workriver())?;
+        self.chat.post_quiet(unit, &by, place, text, workriver_chat::Quiet::Nobody, Some(crate::work::RecordKind::Agent.record(&a.id)), None)?;
+        Ok(())
     }
 
     /// A system message about `a` in `place` to `to`, in the caller's unit; chat writes its

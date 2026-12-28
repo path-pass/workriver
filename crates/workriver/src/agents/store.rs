@@ -125,6 +125,13 @@ pub struct Agent {
     /// `lost`, so a lost connection does not erase what the row knew of its turn. Emptied with
     /// a new generation (data.md 6.2).
     pub ended_turn: Option<u32>,
+    /// Since when the harness of the present generation is up: its first report of a state.
+    /// Kept when it ends by itself, which X10 then waits after; emptied when the restart of
+    /// its machine's service ended it, and with a new generation.
+    pub up_since: Option<SystemTime>,
+    /// How many starts in a row ended by themselves soon after they were up (a manager's or a
+    /// teamlead's: X10). Only X10's claim keeps it.
+    pub short_runs: u32,
 }
 
 /// What a start of an agent is claimed with, written whole by every claim (runtime.md 12.4):
@@ -170,6 +177,11 @@ impl Agent {
     /// machine.
     pub fn accounted(&self) -> bool {
         self.closed_generation == Some(self.generation)
+    }
+
+    /// How many times in a row it stopped soon after its start, when X10 starts it no more.
+    pub fn not_started_again(&self) -> Option<u32> {
+        (self.state == AgentState::Stopped && self.short_runs >= super::MOST_SHORT_RUNS).then_some(self.short_runs)
     }
 
     /// Closed without a sweep outcome. A manager may already have moved
