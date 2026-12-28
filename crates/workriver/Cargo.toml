@@ -13,6 +13,12 @@ workriver-unit = { workspace = true, features = ["serde"] }
 # The store (services.md U6). The update hook notes what each write changed.
 # fallible_uint checks the sidecar's u64 row numbers against SQLite's signed integers.
 rusqlite = { version = "0.43.0", features = ["bundled", "hooks", "fallible_uint"] }
+# The read connections kept from one read to the next (store/read.rs): r2d2 0.8.10 (MIT or
+# Apache-2.0), synchronous as the reads are. It brings scheduled-thread-pool, and three
+# parked threads for each of the two files. Turned down: deadpool-sqlite (async: each read would
+# hop to a thread of its own runtime), r2d2_sqlite (only opens by path, and gives a connection
+# left inside a transaction to the next reader), a pool of our own.
+r2d2 = "0.8.10"
 thiserror.workspace = true
 # Chat (docs/design/next/chat.md): `access` builds its scope and routing, `work` and
 # `merges` post their notices through it.
