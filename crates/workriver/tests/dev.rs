@@ -872,6 +872,9 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     ("agent", "machine_id"),
     // The reason a harness failed to start (data.md 6.1).
     ("agent", "harness_error"),
+    // How long a start was up, and the short ones in a row (runtime.md 7, X10).
+    ("agent", "up_since"),
+    ("agent", "short_runs"),
     // A message's place in its channel, given at the post (services.md 11.3 step 2).
     ("message", "pos"),
     // The page's draft id of the user's post (chat.md 2; page.md P5).
