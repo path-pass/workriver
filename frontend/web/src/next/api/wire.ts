@@ -899,11 +899,7 @@ export type OutputOne = {
 /**
  * Absent for a blind worker.
  */
-output?: OutputVersion, answer?: OutputAnswer, text?: string, files: Array<Attachment>, 
-/**
- * How many files a blind worker is not given.
- */
-withheld?: number, names?: Names, };
+output?: OutputVersion, answer?: OutputAnswer, text?: string, files: Array<Attachment>, names?: Names, };
 
 /**
  * A page of an agent's output (R13): its rows, where it was read up to forward, the

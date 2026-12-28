@@ -79,7 +79,7 @@ impl Command {
             Self::Intent(Intent::Manager(command)) => command.run(&mut out),
             Self::Intent(Intent::Team(command)) => records::print(command.run()?, &mut out),
             Self::Task(command) => records::print(command.run()?, &mut out),
-            Self::Output(command) => records::print(command.run()?, &mut out),
+            Self::Output(command) => command.run(&mut out),
             Self::Line(command) => records::print(command.run()?, &mut out),
             Self::Agent(command) => records::print(command.run()?, &mut out),
             Self::Finding(command) => records::print(command.run()?, &mut out),

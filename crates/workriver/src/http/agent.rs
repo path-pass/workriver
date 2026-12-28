@@ -4,11 +4,12 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json, Router, body::{Body, to_bytes}, extract::{MatchedPath, Path, Request, State},
     http::{Method, StatusCode as S, Uri, header}, routing::{get,post}};
 use serde_json::Value;
-use crate::{access::Secret, machine::{Machine, command::Unkept}, store::machine::Command};
+use crate::{access::Secret, machine::{Machine, command::Unkept, files::{self, Failed}}, store::machine::Command};
 
 pub(super) fn agent(m: Arc<Machine>) -> Router {
     let reads = super::queries().fold(Router::new(), |r,(path,_)| r.route(path,get(query)));
     super::operations().fold(reads, |r,(path,_)| r.route(path,post(keep)))
+        .route(super::outputs::FILE,get(file))
         .route_layer(axum::middleware::map_request_with_state(m.clone(),still_here))
         .route("/api/kept",get(numbers))
         .route("/api/kept/{seq}",get(kept))
@@ -102,5 +103,30 @@ async fn query(State(m): State<Arc<Machine>>, Extension(token): Extension<Secret
         biased;
         _ = link.changed() => Err(S::SERVICE_UNAVAILABLE),
         answer = crate::link::client::query(&m.socket,&uri,&token) => answer.map_err(|_| S::BAD_GATEWAY),
+    }
+}
+
+/// The path of the agent's own copy, never the bytes.
+async fn file(State(m): State<Arc<Machine>>, Extension(token): Extension<Secret>, uri: Uri) -> axum::response::Result<Json<Value>> {
+    let mut link = m.link.subscribe();
+    if link.borrow_and_update().is_none() { return Err(S::SERVICE_UNAVAILABLE.into()) }
+    let agent = m.sidecars.sender(&token, |a,_| a.clone()).ok_or(S::UNAUTHORIZED)?;
+    let got = tokio::select! {
+        biased;
+        _ = link.changed() => Err(Failed::Cut(anyhow::anyhow!("the link ended"))),
+        got = files::fetch(&m.socket,&m.data,&agent,&uri,&token) => got,
+    };
+    let failed = |status, code, why: String| super::answer::Refusal::new(status,"unavailable",code,why).into_response();
+    match got {
+        Ok(path) => Ok(Json(serde_json::json!({"path":path.to_string_lossy()}))),
+        Err(Failed::Answer(answer)) => Err(answer.into()),
+        Err(Failed::Cut(error)) => {
+            tracing::warn!(%error, %agent, "a file did not arrive");
+            Err(failed(S::BAD_GATEWAY,"files.cut","the file did not arrive whole".into()).into())
+        }
+        Err(Failed::Kept(error)) => {
+            tracing::warn!(%error, %agent, "a file cannot be kept");
+            Err(failed(S::SERVICE_UNAVAILABLE,"files.not_kept",format!("this machine cannot keep the file: {error}")).into())
+        }
     }
 }

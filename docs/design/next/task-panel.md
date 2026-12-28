@@ -221,10 +221,10 @@ that message's files.**
 | A second message, the user's own, with the note and the files | Two messages and two deliveries to the teamlead for one act, and the same column to tie them |
 | Files on the answer itself, by 2.6 | Only the user reads a gate's answers (R24), and the teamlead has to see the pictures; and the machine fetches a **message's** files for its agent (machines.md section 6), never a row's |
 
-**A limit to tell the user**: an agent cannot open any message's file yet. It sees each file's
-name, type and size (`workriver chat show`); the paths of the files come with the files' step of
-the multi-machine work (machines.md section 6). Until then a picture is for the record and for
-people, and what the teamlead must act on has to be in the words.
+**What an agent opens**: the files of a delivery and of a gate's answer, with `workriver output
+show` (machines.md section 6). Of a check's, a finding's, a note's or another message's file it
+sees the name, type and size; the paths of a message's files come with the files' step of the
+multi-machine work. Until then what an agent must act on in those has to be in the words.
 
 ### 2.5 A gate that offers options
 
@@ -359,7 +359,7 @@ for its texts and files together, with files or without, in the command line as 
 | An answered gate shows its note only | The result and the time first | Added: stored here |
 | A gate's "Undo" stays while the answer is being sent; pressed then, it takes the page's own row away after the write went out | "Undo" goes when the answer is sent | The page would say undone of an answer that is recorded, and the teamlead told |
 | Submitting a gate's answer drops its note and files; "Undo" gives an empty form | They are kept until the service has accepted the answer; "Undo" gives all of it back | What was written is not lost by taking it back (2.4) |
-| The form's button takes pictures only | "Add files": any kind, as the conversation's input box takes; with files there, a line says the teamlead cannot open one yet | A log or a trace says what a picture cannot (2.4) |
+| The form's button takes pictures only | "Add files": any kind, as the conversation's input box takes; the teamlead opens them with `output show` | A log or a trace says what a picture cannot (2.4) |
 | Nothing but the form's going away keeps a second answer of a gate out | One unsent answer of a gate at a time, held by task | The same in effect; here the page's own record of it holds it, whatever panel is open |
 | Adding to what a task asks is a typed command | "Add to what it asks…" at the panel's foot | The user has no command line in the new version (services.md U7), so the act needs a place on the page |
 
@@ -1046,7 +1046,7 @@ page.md 8"; section 9's last paragraph names `assigned` with the folded ones. wi
 | runtime.md section 6 | The worker of a design whose gate is not answered; a line ready for long |
 | machines.md section 6 | The other owners' files |
 | README.md, code.md | The term "task"; the template library is "after the cutover", as the user put it, not "not in the new model". README 5.3 (the line is the unit), 5.5 (the user decides too), limit 15 ("There is no history of a row") stands: the rows say who, when and why the last time |
-| `guides/` | What changes a task is `task note`, what the user has to know is written to the user: the user does not see what agents write to each other (3.4). `plan.md`: the kinds and when to use each, options and that a pick is no go-ahead, a design's gate, `--blocks`, the four decisions and that the user may change one. `review.md`: the reviewers. `task.md`: `--passed` / `--failed`, `--attach`, the findings' JSON, `--amend`, the `Task:` trailer, "an agent cannot open a file". `merge.md`: "wait for the user to pass the gate" becomes "to answer the gate done" |
+| `guides/` | What changes a task is `task note`, what the user has to know is written to the user: the user does not see what agents write to each other (3.4). `plan.md`: the kinds and when to use each, options and that a pick is no go-ahead, a design's gate, `--blocks`, the four decisions and that the user may change one. `review.md`: the reviewers. `task.md`: `--passed` / `--failed`, `--attach`, the findings' JSON, `--amend`, the `Task:` trailer, which files an agent can open (2.4). `merge.md`: "wait for the user to pass the gate" becomes "to answer the gate done" |
 
 ## 8. The kinds of task
 
@@ -1124,7 +1124,7 @@ line, beside the branch: measured with `i1234#567` and an agent's mark, the firs
 | What a gate asks about is worked out from the tasks before it, at each look | The versions it was given, fixed once it waits | An answer is of what the user was shown |
 | `task add` without a kind is `implement`, without a text its title is the text; `--after` is needed once a unit has a task, unless a cause names one | Kind, title and text are said; `--after` may be left out | Already so before the kinds. A kind left out would silently make work that changes code; a task that follows nothing is common in an intent with several lines |
 | A question's options are an A2UI surface with its write rule | A list of `{id, label, needs_note}` (2.5) | Nothing else here draws A2UI, and what is shown and picked is the same |
-| Research may deliver a file and no note | Every delivery has a note | The next worker is shown the note; the new version's deliveries have no files yet, and an agent cannot open one |
+| Research may deliver a file and no note | Every delivery has a note | The next worker is shown the note |
 | T9 says a wrong finding first, and has words of its own for a design's and a research's empty note | The empty note first, in one sentence for all kinds | Only which of several errors is said first; everything is checked before anything is written |
 | A gate after an answered gate waits | **The same** (X17 took only delivered predecessors until this was compared) | A gate that never asks stops the work behind it and says nothing |
 
@@ -1261,7 +1261,7 @@ spec; this file is removed by whichever lands last.**
 - **A gate passed without having seen an addition stays possible**: one written between the
   read and the press. The answer does not say what the user had seen, and this design adds no
   such check.
-- An agent cannot open any file yet (2.4, 2.6).
+- An agent cannot open the files of a check, a finding, a note or an ordinary message (2.4).
 - The texts of one task have no limit together: about five near 1 MiB each pass the 5 MiB `task show` reads (2.6).
 - Files are never removed (data.md 1), and records that carry them will be many: a delivery with
   screenshots is some MiB for good. No limit in all is proposed; the count is to be looked at.

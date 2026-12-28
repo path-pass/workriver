@@ -118,7 +118,6 @@ const zh: OneForm<typeof en> = {
   attach: {
     add: '添加文件',
     hint: '也可以粘贴或拖进来',
-    unopened: 'teamlead 目前只看得到文件的名字、类型和大小，还打不开：它需要知道的请写在备注里。',
   },
   deliver: {
     pending: '还没送出',

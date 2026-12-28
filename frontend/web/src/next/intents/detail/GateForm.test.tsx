@@ -176,7 +176,6 @@ describe('an unsent gate draft', () => {
     await give('drop', 'dataTransfer', form()!)
     await choose(file('trace.har', 'application/x-har'))
     expect(files().sort()).toEqual(['drop.png', 'paste.png', 'trace.har'])
-    expect(el.textContent).toContain(W.attach.unopened)
     await act(async () => el.querySelector<HTMLButtonElement>('[aria-label="Remove drop.png"]')!.click())
     expect(files().sort()).toEqual(['paste.png', 'trace.har'])
   })

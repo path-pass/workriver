@@ -155,6 +155,7 @@ fn check(text: &str, limit: usize, examples: usize) -> Result<usize,String> {
                     "workriver kept N" => parse("workriver kept 1")?,
                     "workriver chat post" => parse("workriver chat post --intent \"$I\" --to human --file -")?,
                     "output list" => parse("workriver output list \"$I\"")?,
+                    "output show" => parse("workriver output show \"$O\"")?,
                     "task show" => parse("workriver task show \"$T\"")?,
                     "review"|"merge" => parse(&format!("workriver guide {code}"))?,
                     "--to"|"reply:" => (),

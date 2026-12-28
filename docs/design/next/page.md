@@ -596,8 +596,8 @@ the present page's panel: the same order, words and marks, on what the new recor
   form: "Done", picked at first, and "Problem"; a note, which "Problem" needs (files alone do not
   say what failed, nor does a note with nothing left of it once chat has removed what hides text,
   chat.md 3.2); "Add files", and files pasted into the note or dropped on the form, of any kind,
-  each with a ✕, with the limits of a post (14.2); "Submit". With files there, a line says that the
-  teamlead sees a file's name, type and size and cannot open it yet.
+  each with a ✕, with the limits of a post (14.2); "Submit". The teamlead opens the files with
+  `workriver output show`, as its own copies (machines.md section 6).
   - **A gate with options is a question** (the user, 2026-12-26: «关卡给几个选项让你点 需要»), the present page's form: "Answer", picked
     at first, and "Problem"; under "Answer" the options as radio buttons, none picked, the teamlead's words as text, then
     workriver's "Other"; "say why" or "say what to do instead" beside those that need a note; "Answer" off until one is

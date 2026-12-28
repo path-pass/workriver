@@ -223,7 +223,7 @@ findings, notes, a gate's answers, who made it and when; `output?`: the number a
 with that, each its `output`, `text?` (its beginning), `long` and `files`; neither for a
 blind worker; `given?`: each version the teamlead gave it, `id` and `used` (`input`, `review` or `revise`), with its `output` and, when
 its document has a newer one, that as `newer`; the two ids alone for a blind worker). An output whole is `GET /api/outputs/{id}`'s `OutputOne`: that number, and `text?`, `files` and
-`names?` (for a blind worker the words alone and `withheld?`, how many files it is not given), of a gate's answer `answer?` too (`result`, `picked?`, never for a blind worker but `other`, and `option?`, the words of the option picked), never the message the teamlead got.
+`names?` (for a blind worker the words and the files alone, each file named `attachment N` and without its id), of a gate's answer `answer?` too (`result`, `picked?`, never for a blind worker but `other`, and `option?`, the words of the option picked), never the message the teamlead got.
 `names?` is the page's alone: no agent is sent it. The list, `GET /api/intents/{id}/outputs`, is whole, never in pages; the CLI reads 5 MiB of an
 answer at most.
 

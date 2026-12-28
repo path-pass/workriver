@@ -118,7 +118,6 @@ const ja: OneForm<typeof en> = {
   attach: {
     add: 'ファイルを追加',
     hint: 'または貼り付け／ドロップ',
-    unopened: 'teamlead に見えるのはファイル名、種類、サイズだけで、まだ開けません。必要なことはメモに書いてください。',
   },
   deliver: {
     pending: '未送信',

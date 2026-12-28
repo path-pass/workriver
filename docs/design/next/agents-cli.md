@@ -65,8 +65,8 @@ model and its text. This replaces `--note` and `--handoff-file` of
   `attachments` paths. A list that cannot be read is not sent; an entry without a problem, an
   impact or a place is refused by its number, and nothing is delivered. `task show` names each finding by its id
   and its name (`P2-1`), prints each field, then the files, what was added, by whom and when, and the decision; of a task a finding caused, that finding
-  whole. It lists the files of the delivery, of each check, note and finding by size, type and quoted name, as `chat show` a message's; an agent cannot open
-  one yet, and the options' help and the guide `task` say so.
+  whole. It lists the files of the delivery, of each check, note and finding by size, type and quoted name, as `chat show` a message's; which of them an agent
+  can open is task-panel.md 2.4's, and the options' help and the guide `task` say so.
 - A review of code, and one that names no subject, requires `--reviewed` with the full commit id
   (40 or 64 lowercase hex digits); a review of an output takes none. `tests` may name the commit they ran on with it; `task show` then says "Tests ran on
   commit", not "Reviewed commit". No other task takes it.
@@ -83,7 +83,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
 |---|---|---|
 | `intent show INTENT [--full]` | `GET /api/intents/{id}`: the intent, its team, its lines, its merge requests with results | R4, R5, R6, R9 |
 | `output list INTENT [--task TASK]` | `GET /api/intents/{id}/outputs`, with `task=` | R26 |
-| `output show OUTPUT` | `GET /api/outputs/{id}` | R27 |
+| `output show OUTPUT` | `GET /api/outputs/{id}`, then `GET /api/outputs/{id}/files/{n}` for each of its files | R27 |
 | `agent show AGENT` | `GET /api/agents/{id}`: the row, and what its last close left (the route's own part) | R12; R19's part |
 | `agent list --project P [--intent I] [--closed]` | `GET /api/agents` | R12; R19's part |
 
@@ -150,7 +150,7 @@ and delegated intents. This R4 read gives no counts from the user's sidebar.
 |---|---|
 | R2, R2a, R3 (a project and its model settings, its repositories, machines and harnesses) | Standing facts: the brief prints them for the role that needs them (rule 5) |
 | R10 (an approval's summary) | Only the user answers an approval. The brief lists the pending ones |
-| R16 (an attachment's bytes) | Fetching files for the recipient and giving their paths in the prompt is planned for L6 (`machines.md` section 6). The command line writes no file |
+| R16 (an attachment's bytes) | The files of an output are read under R27, by `output show`. Fetching a message's files for its recipient and giving their paths in the prompt is planned for L6 (`machines.md` section 6). The command line writes no file: the machine service does |
 | R17 (a code diff), R19 as a list, R20 (load) | An agent reads code with git. A teamlead cannot sweep (W30 is the user's), and `agent show` prints what one agent's close left. No decision of a manager reads the load |
 
 **To be corrected in the other files** (unit D1): chat.md section 7 and
@@ -182,8 +182,10 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
    `[cut]` when shortened. A task reads `task ID STATE KIND [blind] [line L] [agent A] "TITLE"`.
    An output reads `dN vN "TITLE" from task ID: output ID`, a gate's answer
    `dN vN the user's answer to gate ID "TITLE": output ID`, by document, then version; one made from another says `, based on dN vN` before its id. `output show`
-   prints that line, the files, then a delivery's whole text; of an answer its result, the words of the
-   option picked, said to be the teamlead's, and the user's own words. `task show` names a task's
+   prints that line, then a delivery's whole text; of an answer its result, the words of the
+   option picked, said to be the teamlead's, and the user's own words; then `Files, your own copies:`, each file's
+   number, size, type and quoted name with the path of its copy under it, and under a picture to open it with one's own image
+   tool. What could not be fetched is said last, on standard error (`Files not fetched; run the same command to try again:`), with the exit of its failure, below. `task show` names a task's
    output: `Output: dN vN[, based on dN vN], workriver output show ID`, and each other text of the same delivery so, with its beginning.
    **A title** is the task's, of a new version its base's, or what `--title` says. `--outputs` takes several texts, a JSON list
    (`-`: standard input): `{file, of, title?, attachments?}` for the next version of `of`, `{file, new, attachments?}` for a new document titled `new`; numbered in its order,
