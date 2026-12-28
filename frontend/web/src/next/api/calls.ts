@@ -6,7 +6,7 @@ import { shown, shownOne, shownPage, type ChatPage, type Message, type Needs } f
 import type * as Sent from './wire'
 import type {
   Agent, AgentNow, HarnessAnswer, HarnessRequest, Machine, SignIn, AgentOne, AnswerIn, ApprovalAnswered, CloseIn, DelegateIn, InputOne, Intent, IntentLine, IntentEditIn, IntentIn, IntentNoteIn, IntentNow, IntentOne,
-  IntentRankIn, Items, LineDiff, Listed, Load, MachineIn, MachineNow, MachineProcesses, Machines, ModelIn, OutputOne, OutputPage, OutputRow,
+  IntentRankIn, Items, LineCode, LineDiff, Listed, Load, MachineIn, MachineNow, MachineProcesses, Machines, ModelIn, OutputOne, OutputPage, OutputRow,
   DropIn, PutOffs, TogetherIn, TogetherOut, Processes, ProjectEditIn, ProjectIn, ProjectList, ProjectMerge, ProjectNow, ProjectOne, RepositoryEditIn, RepositoryIn, RepositoryNow, RequestWhole, Resolution, Session, Sidebar, StopIn,
   Sweep, SweepIn, SweepNow, TaskOne, TaskRow, TodoEditIn, TodoIn, TodoNow, TodoRankIn, Todos, WaitingItem, WholeFile,
 } from './wire'
@@ -94,6 +94,9 @@ export const agentProcesses = (agent: string) => http().get<Processes>(`/api/age
 /** A line's diff (R17): its change against its base, or one `commit`'s; on from a page's `after` (`files.next`). */
 export const lineDiff = (line: string, way: { commit?: string; after?: string } = {}) => http().get<LineDiff>(withQuery(`/api/lines/${enc(line)}/diff`, way))
 export const lineWhole = (line: string, way: { commit?: string; reading: string; path: string }) => http().get<WholeFile>(withQuery(`/api/lines/${enc(line)}/whole`, way))
+
+/** What there is of a line's code (R17): its copy, why a newer one did not come, its machine. No git is run on that machine. */
+export const lineCode = (line: string) => http().get<LineCode>(`/api/lines/${enc(line)}/code`)
 
 /** The user's R3 includes the data socket and each machine's expired sign-ins. */
 export const machines = (): Promise<Omit<Machines, 'items'> & { items: UserMachine[]; socket: string }> =>

@@ -1,20 +1,23 @@
 // The middle's "code" of an intent (page.md 5.2): a line picker and a commit picker at the
 // top, the tree of changed files on the left, the diff beside it. The lines are the intent
 // read's (the middle's one read, handed down as to the flow and the agents); a line's code is
-// read when it is shown and on "read again" alone (reading.ts), never on a notice. The line and
-// the commit picked are the view's, not the address's (3.3 names neither).
+// read when it is shown and on "read again" (reading.ts). **A notice never replaces code that is
+// shown**: what there is of the line's code is read again on one, and the code itself only where
+// none had arrived. The line and the commit picked are the view's, not the address's (3.3 names
+// neither).
 //
 // The diff shows every file in one list, or one file alone: a file picked in the tree is shown
 // alone, with its head held above it, "previous file / next file" (J / K, 13's keys of a list)
 // and "all files", which gives the list back at that file. The list is shown first (a small
 // change is read fastest that way); the last choice is kept for the session, in memory only.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, PanelLeft } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { recall, remember } from '@/lib/storage'
 import { visible } from '@/content/visible'
 import { Button } from '@/ui/primitives/button'
 import * as calls from '../api/calls'
+import { Refused } from '../api/client'
 import type { Commit, IntentOne, Line } from '../api/wire'
 import { useLive } from '../api/useLive'
 import type { Address } from '../app/address'
@@ -55,6 +58,15 @@ function LineCode({ line, lines, names, pick }: { line: Line; lines: Line[]; nam
   const [asked, setAsked] = useState(0)
   const state = useReading(line.id, commit, asked)
   const r = state.reading
+  // Read once for each answer that there is code: a copy lost since would have it read for ever.
+  const { data: there } = useLive(`code:${line.id}`, ['code'], () => calls.lineCode(line.id))
+  const waits = state.error instanceof Refused && state.error.refusal.code === 'diff.not_arrived'
+  const used = useRef<typeof there>(undefined)
+  useEffect(() => {
+    if (!waits || there?.copy.state !== 'held' || used.current === there) return
+    used.current = there
+    setAsked(n => n + 1)
+  }, [waits, there])
   const code = useExpand(line.id, commit, r)
   // The line's commits as last listed: kept while another reading of the line is on its way.
   const [commits, setCommits] = useState<{ items: Commit[]; more: boolean } | null>(null)

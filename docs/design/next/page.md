@@ -758,10 +758,13 @@ The present code view, reused for a line:
   picked, added and copied as a hunk's are; a pick may span a hunk and revealed lines, and
   stays on its lines when more is shown. An added or deleted file is whole already: no gap,
   no choice on its head.
-- **Read when shown** (R17), never on a change notice, on the stream's return or by a
-  timer: the bar says when the reading was made ("read 14:02") and "read again" reads it
-  afresh. (A "newer commits" line instead, which would need the line's head known without
-  git, is the user's open choice.)
+- **Read when shown** (R17): what is shown is never replaced on a change notice, on the
+  stream's return or by a timer. The bar says when the reading was made ("read 14:02") and
+  "read again" reads it afresh. (A "newer commits" line instead, which would need the line's
+  head known without git, is the user's open choice.) **Where no code had arrived
+  (`diff.not_arrived`) it comes by itself**: what there is of the line's code
+  (`GET /api/lines/{id}/code`) is read when the line is shown and again on a notice of `code`,
+  and once it says that there is code the diff is read, once for each such answer.
 - **Picked lines** (a press on a line's numbers, a drag over the numbers, Shift and a press
   to extend from where the pick began; a pick stays in one file; dragging over the code
   selects its text as a page does), framed with the ink mark (section 4). By the keyboard

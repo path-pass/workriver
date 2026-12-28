@@ -10,7 +10,7 @@ import '@/i18n'
 import '@/i18n/next'
 import { Refused } from '../api/client'
 import { Live } from '../api/live'
-import type { IntentOne, Line, LineDiff } from '../api/wire'
+import type { CodeCopy, IntentOne, Line, LineCode, LineDiff } from '../api/wire'
 import { LiveContext } from '../api/useLive'
 import { OpenBox, OpenBoxContext } from '../chat/openBox'
 import { C1, EXPANDING, FIRST, ONE, ROUTE, SECOND, WHOLE, WHOLE_FILES } from './__fixtures__/diff'
@@ -23,6 +23,8 @@ const svc = vi.hoisted(() => ({
   answer: (_: { line: string; commit?: string; after?: string }): Promise<unknown> => Promise.resolve(undefined),
   wholes: [] as { line: string; commit?: string; reading: string; path: string }[],
   whole: (_: { path: string }): Promise<unknown> => Promise.resolve(undefined),
+  codes: [] as string[],
+  code: undefined as LineCode | undefined,
 }))
 vi.mock('../api/calls', () => ({
   lineDiff: (line: string, way: { commit?: string; after?: string } = {}) => {
@@ -34,6 +36,10 @@ vi.mock('../api/calls', () => ({
     const asked = { line, ...way }
     svc.wholes.push(asked)
     return svc.whole(asked)
+  },
+  lineCode: (line: string) => {
+    svc.codes.push(line)
+    return Promise.resolve({ ...svc.code })
   },
   project: async () => ({ project: { id: 'p' }, repositories: [{ id: 'r1', name: 'app' }] }),
 }))
@@ -52,8 +58,15 @@ const parts = (lines: Line[]): IntentOne => ({ intent: { id: 'i', no: 14 } as In
 const answering = (pages: { first: LineDiff; second?: LineDiff; commit?: LineDiff }) => (a: { commit?: string; after?: string }) =>
   Promise.resolve(a.commit ? pages.commit : a.after ? pages.second : pages.first)
 
+/** What the service holds of the line's code, from now on. */
+const holding = (copy: CodeCopy) => {
+  svc.code = { line: 'l2', copy, machine: { id: 'm', name: 'desk-mini', link: { state: 'connected' } } }
+}
+
 let root: Root, host: HTMLDivElement, box: OpenBox
 beforeEach(() => {
+  svc.codes = []
+  holding({ state: 'held', pair: 'p1', current: true })
   box = new OpenBox()
   host = document.createElement('div')
   document.body.append(host)
@@ -296,6 +309,51 @@ describe('a reading', () => {
     await act(async () => $<HTMLButtonElement>('[data-failed] button')!.click())
     await settle()
     expect($('[data-failed]')).toBeNull()
+    expect($$('[data-diff-file]').length).toBe(WHOLE.files.items.length)
+  })
+})
+
+describe('a notice of code', () => {
+  // The page reads at most once per 0.2 s.
+  const told = async () => {
+    await act(async () => live.notice({ kinds: ['code'] }))
+    await act(async () => new Promise(r => setTimeout(r, 250)))
+  }
+  const notArrived = () => Promise.reject(new Refused(422, { kind: 'invalid', code: 'diff.not_arrived', params: { line: 'l2' }, message: 'no code yet' }))
+
+  it('no code had come: what there is of it is read at each notice, and the code itself once it has', async () => {
+    holding({ state: 'none' })
+    svc.answer = notArrived
+    await show([line('l2', {})])
+    await settle()
+    expect([svc.codes, svc.reads.length]).toEqual([['l2'], 1])
+    await told()
+    expect([svc.codes.length, svc.reads.length]).toEqual([2, 1])
+    holding({ state: 'held', pair: 'p1', current: true })
+    svc.answer = answering({ first: WHOLE })
+    await told()
+    await settle()
+    expect([svc.codes.length, svc.reads.length]).toEqual([3, 2])
+    expect($$('[data-diff-file]').length).toBe(WHOLE.files.items.length)
+  })
+
+  it('a copy lost again since it was said to be there: the code is read once for each answer, not for ever', async () => {
+    svc.answer = notArrived
+    await show([line('l2', {})])
+    await settle()
+    await settle()
+    expect(svc.reads.length).toBe(2)
+    await told()
+    expect(svc.reads.length).toBe(3)
+  })
+
+  it('code that is shown stays as it is, whatever comes', async () => {
+    svc.answer = answering({ first: WHOLE })
+    await show([line('l2', {})])
+    await settle()
+    holding({ state: 'held', pair: 'p2', current: true })
+    await told()
+    expect([svc.codes.length, svc.reads.length]).toEqual([2, 1])
     expect($$('[data-diff-file]').length).toBe(WHOLE.files.items.length)
   })
 })
