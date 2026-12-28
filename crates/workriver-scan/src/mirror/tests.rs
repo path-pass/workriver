@@ -427,11 +427,9 @@ fn the_ends_are_those_the_code_view_reads() {
     assert_eq!(got.format, Format::Sha1);
     let head = sh(p, &["rev-parse", "late"]);
     assert_eq!(got.lines[0], Seen::Pair(Pair { head: head.clone(), base: Some(ahead.clone()), of: lines[0].clone() }));
-    assert_eq!(crate::merge_base(p, "main", "late").unwrap(), Some(ahead.clone()));
     assert_eq!(got.lines[1], Seen::Pair(Pair { head: sh(p, &["rev-parse", "alone"]), base: None, of: lines[1].clone() }));
-    assert_eq!(crate::merge_base(p, "main", "alone").unwrap(), None);
     assert_eq!(got.lines[2], Seen::Failed(Reason::NoBase));
-    assert_eq!(got.lines[3], Seen::Pair(Pair { head: head.clone(), base: crate::merge_base(p, "HEAD", "late").unwrap(), of: none }));
+    assert_eq!(got.lines[3], Seen::Pair(Pair { head: head.clone(), base: Some(ahead.clone()), of: none }));
     assert_eq!(got.lines[4], Seen::NoBranch);
     assert_eq!(got.lines[5], Seen::Pair(Pair { head, base: Some(ahead), of: lines[5].clone() }));
     // With no shared history, both sides still arrive and are read as such.
@@ -529,7 +527,6 @@ fn a_bases_own_upstream_is_the_one_that_is_asked_for() {
     // Names of the same commit that git gives no upstream to.
     for name in ["heads/main", "refs/heads/main", "main~0", main.as_str()] {
         assert_eq!(base(name), good(name, &main));
-        assert_eq!(crate::merge_base(p, name, "refs/heads/work").unwrap(), Some(main.clone()), "{name}");
     }
 }
 

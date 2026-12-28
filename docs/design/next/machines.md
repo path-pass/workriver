@@ -746,8 +746,7 @@ git --git-dir=<data>/pushes/<repository id>.git push --porcelain --no-verify \
   covers the hook only). So the push runs from a git directory of workriver's own, with
   its own config only (no global or system config), and the place's objects as an
   alternate; the place's config is never parsed for it. What still runs in the place is
-  the look at its refs and `HEAD` (the two commits resolved, `merge_base`, as the diff
-  does today), under the fixed words every git of `workriver-scan` has
+  the look at its refs and `HEAD` (the two commits resolved, and where they meet), under the fixed words every git of `workriver-scan` has
   (`--no-lazy-fetch`, `core.fsmonitor=false`, `log.showSignature=false`,
   `GIT_TERMINAL_PROMPT=0`), and the code view reads committed objects with plumbing only
   (`diff-tree -p` with no external diff, no textconv and the commit's own attributes,
@@ -760,8 +759,8 @@ git --git-dir=<data>/pushes/<repository id>.git push --porcelain --no-verify \
   time bound.
 - **Commits, not names, on the left**, resolved first. `head`: `git rev-parse --verify
   --end-of-options refs/heads/<branch>^{commit}`.
-- **`base` is resolved on the machine exactly as the diff resolves it today** (page.md
-  14.1, A5a; `workriver-scan`'s `merge_base`): where the branch meets the line's base or
+- **`base` is resolved on the machine** (`workriver-scan`'s `mirror::look`; page.md 14.1,
+  A5a): where the branch meets the line's base or
   that base's upstream, whichever it forked from, and against the repository's `HEAD` for
   a line with no base. A bare mirror has no upstream and no `HEAD` to ask, so this step
   cannot be made there; pushing the line's local base as it stands would count the
@@ -1238,7 +1237,7 @@ meet, the thing is built once, in the slice named here:
 | `views/needs.rs`, `http/needs.rs`, `http/projects.rs`, `views/agent.rs`, and the page | Everything of "cut off", which N4 left out by the user's decision | L4 |
 | `views/machine.rs`, `metrics/`, the `raw` read | O6/M9 carries process lists, file sizes, load and originals (3.4). There is no diff order | L1, L4 |
 | `views/diff.rs`, `http/diff.rs` | The place is the mirror, and the two commits are the pair its ref names; the paging and the snapshot stay. No other place is read. `lines/{id}/code` says what the mirror holds and where the line's machine is ([page.md](page.md) 14.1) | L5 |
-| `workriver-scan`, `merge_base` | Its step "the base or its upstream, whichever the branch forked from; `HEAD` with no base" is run by the machine service at the look (5.3). The data service's read meets the `base` ref, which has no upstream | L5 |
+| `workriver-scan` | The step "the base or its upstream, whichever the branch forked from; `HEAD` with no base" is the machine service's, at the look (5.3): `mirror::look`. The read is given the pair's two commits and resolves no name | L5 |
 | `http/agent.rs`, `http/mod.rs`, `cli/chat.rs` | R16's route for an agent's machine, which answers with the path of the copy; `chat show` prints the copies | L6 |
 | `delivery/`, `views/brief.rs` | How many files a message has, in the prompt and in the brief | L6 |
 | `store/database.rs`, `store/machine.rs`, the output file's open | `fullfsync` and `checkpoint_fullfsync` on macOS; `synchronous = FULL` named for the main file (3.3) | L1 for the two existing files, L2 for output |

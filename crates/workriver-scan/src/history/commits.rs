@@ -16,28 +16,6 @@ pub(crate) fn blob_sizes(dir: &Path, specs: &[String]) -> Result<Vec<Option<u64>
     Ok(found)
 }
 
-/// Where two commits meet: their merge base, None when they never do. Each rev is resolved
-/// first (`resolve`): merge-base is given commit ids only.
-fn meet(repo: &Path, revs: &[&str]) -> Result<Option<String>> {
-    let ids = revs.iter().map(|r| resolve(repo, r)).collect::<Result<Vec<_>>>()?;
-    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
-    let out = run(repo, &[&["merge-base", "--end-of-options"][..], &ids].concat(), &[1])?;
-    Ok(Some(String::from_utf8_lossy(&out).trim().to_string()).filter(|h| !h.is_empty()))
-}
-
-/// Where `tip` and its base meet, as `git diff base...tip` takes it: the newest commit of
-/// `tip`'s history that the base has, or its upstream when it has one (a branch made from a
-/// newer `origin/main` than the local `main`). None when they never do.
-pub fn merge_base(repo: &Path, base: &str, tip: &str) -> Result<Option<String>> {
-    let upstream = format!("{base}@{{upstream}}");
-    let mut revs = vec![tip, base];
-    if has_rev(repo, &upstream) {
-        revs.push(&upstream);
-    }
-    // With three, git's merge base of the first and a merge of the other two.
-    meet(repo, &revs)
-}
-
 /// What changed from commit `from` to commit `to` (two ids), by git's entries alone and in
 /// git's order: no text is read. One git call.
 pub fn changed(repo: &Path, from: &str, to: &str) -> Result<Vec<Raw>> {

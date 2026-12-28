@@ -236,7 +236,8 @@ fn look_within(place: &Path, lines: &[Definition], limit: Duration) -> Result<Lo
         };
         let base = of.base.as_deref().unwrap_or("HEAD");
         let found = bases.entry(base).or_insert_with(|| base_ids(&ask, &absent, &refs, base)).clone().and_then(|ids| {
-            // As `merge_base` in history: with the base and its upstream, of the two merged.
+            // As `git diff base...branch` takes it, and with an upstream, of the base and it merged:
+            // a branch made from a newer `origin/main` than the local `main` has none of its commits.
             let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
             let met = ask(&[&["merge-base", "--end-of-options", head][..], &ids].concat(), &[1])?;
             Ok(Pair { head: head.to_string(), base: Some(text(&met.stdout)).filter(|b| !b.is_empty()), of: of.clone() })
