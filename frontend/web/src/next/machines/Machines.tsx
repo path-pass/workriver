@@ -160,21 +160,26 @@ function MachineCard({ machine: m, here, open, socket }: { socket: string; machi
               {m.state === 'removed' && <span className="flex-none text-xs text-ink-2">{t('removed')}</span>}
             </button>
           </Tip>
-          {m.state === 'active' && <ActionMenu
-            align="end"
-            className="w-64"
-            trigger={
-              <button type="button" aria-label={t('menu', { name: visible(m.name) })} className="flex h-6 w-6 flex-none items-center justify-center rounded-[5px] text-ink-2 hover:bg-sunken hover:text-ink">
-                <Ellipsis aria-hidden size={14} />
-              </button>
-            }
-            items={
-              <>
-                <Join id={m.id} socket={socket} here={here} />
-                {!here && <ActionItem onAct={() => setRemoving(true)}>{t('remove')}</ActionItem>}
-              </>
-            }
-          />}
+          {/* Its place stays when the machine is removed, and its menu too while it is open. */}
+          <div className="w-6 flex-none">
+            <ActionMenu
+              align="end"
+              className="w-64"
+              trigger={
+                <button type="button" aria-label={t('menu', { name: visible(m.name) })} className="flex h-6 w-6 items-center justify-center rounded-[5px] text-ink-2 hover:bg-sunken hover:text-ink">
+                  <Ellipsis aria-hidden size={14} />
+                </button>
+              }
+              items={
+                m.state === 'removed' ? null : (
+                  <>
+                    <Join id={m.id} socket={socket} here={here} />
+                    {!here && <ActionItem onAct={() => setRemoving(true)}>{t('remove')}</ActionItem>}
+                  </>
+                )
+              }
+            />
+          </div>
         </div>
         <div className="mt-0.5 flex h-4 items-baseline gap-2 text-xs">
           <p className={cn('min-w-0 flex-1 truncate', first!.tone)}>{first!.text}</p>
