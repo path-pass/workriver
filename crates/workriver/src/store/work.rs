@@ -88,7 +88,7 @@ const TASK: Table = Table {
     ],
     key: &["id"],
 };
-const TASK_DEP: Table = Table { name: "task_dep", columns: &["task_id", "after_id", "created_at"], key: &["task_id", "after_id"] };
+const TASK_DEP: Table = Table { name: "task_dep", columns: &["task_id", "after_id", "main", "created_at"], key: &["task_id", "after_id"] };
 /// What a task answers, in the order it was given.
 const TASK_CAUSE: Table = Table { name: "task_cause", columns: &["task_id", "no", "finding_id"], key: &["task_id", "no"] };
 const OUTPUT: Table = Table { name: "task_output", columns: &["message_id", "created_at", "intent_id", "doc", "version", "title", "task_id", "base_id"], key: &["message_id"] };
@@ -146,7 +146,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE INDEX task_reviewed ON task(line_id, reviewed_sha, state);
          CREATE INDEX task_gate_waiting ON task(updated_at, id) WHERE kind = 'gate' AND state = 'waiting';
          CREATE TABLE task_dep(
-            task_id TEXT NOT NULL, after_id TEXT NOT NULL, created_at TEXT NOT NULL,
+            task_id TEXT NOT NULL, after_id TEXT NOT NULL, main INTEGER NOT NULL, created_at TEXT NOT NULL,
             PRIMARY KEY (task_id, after_id));
          CREATE TABLE task_cause(
             task_id TEXT NOT NULL, no INTEGER NOT NULL, finding_id TEXT NOT NULL,
@@ -1093,9 +1093,9 @@ impl Port for Sqlite {
         all(view, &delegated_in_sql(), [json(projects)], intent_row, intent)
     }
 
-    fn put_dep(&self, _: Own, unit: &mut Unit<'_>, task: &TaskId, after: &TaskId) -> Result<(), Fault> {
+    fn put_dep(&self, _: Own, unit: &mut Unit<'_>, task: &TaskId, after: &TaskId, main: bool) -> Result<(), Fault> {
         unit.conn()
-            .execute(&format!("INSERT INTO task_dep(task_id, after_id, created_at) VALUES (?1, ?2, {NOW})"), params![task.as_str(), after.as_str()])
+            .execute(&format!("INSERT INTO task_dep(task_id, after_id, main, created_at) VALUES (?1, ?2, ?3, {NOW})"), params![task.as_str(), after.as_str(), main])
             .map_err(fault)?;
         Ok(())
     }
@@ -1303,7 +1303,7 @@ impl Port for Sqlite {
         all(
             view,
             "SELECT d.task_id, d.after_id, a.state FROM json_each(?1) j JOIN task_dep d ON d.task_id = j.value LEFT JOIN task a ON a.id = d.after_id
-             ORDER BY d.task_id, d.after_id",
+             ORDER BY d.task_id, d.main DESC, d.after_id",
             [json(tasks)],
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?)),
             |(t, a, s)| {

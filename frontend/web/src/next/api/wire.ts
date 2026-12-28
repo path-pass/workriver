@@ -1334,7 +1334,7 @@ subkind?: string, title: string, state: TaskState, agent: string | null, blind: 
  */
 choice?: boolean, 
 /**
- * The tasks it comes after.
+ * The tasks it comes after, the main one first.
  */
 after: Array<TaskId>, 
 /**
@@ -1423,7 +1423,7 @@ subkind?: string, title: string, state: TaskState, agent: string | null, blind: 
  */
 choice?: boolean, 
 /**
- * The tasks it comes after.
+ * The tasks it comes after, the main one first.
  */
 after: Array<TaskId>, 
 /**

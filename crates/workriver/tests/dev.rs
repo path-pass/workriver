@@ -898,6 +898,8 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     ("task", "dropped_by"), ("task", "dropped_at"), ("task", "dropped_why"),
     // What a gate offers the user to pick from, what was picked, and the answer that says so.
     ("task", "options"), ("task", "picked"),
+    // Which of what a task comes after is its main one.
+    ("task_dep", "main"),
 ];
 /// The columns gone since, empty in every row pinned: (table, column, the one it followed).
 const GONE_COLUMNS: &[(&str, &str, &str)] = &[("task", "cause", "reviewed_sha"), ("finding", "fix_task_id", "decided_note")];

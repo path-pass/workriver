@@ -1101,3 +1101,56 @@ test('the flow probe timestamps the delivered node in the page', async ({ page }
   // once: the mark waited for.
   expect(await mark.jsonValue()).toBeGreaterThanOrEqual(changed)
 })
+
+test('a line is solid from the main prerequisite and dashed from any other, whatever flows; what flows is thicker; the legend opens on a press and never lies over the graph', async ({ page, d }) => {
+  const { project, intent } = await idleTeamlead(d)
+  await workersStopped(d, { project, id: intent })
+  const find = async (title: string) => (await d.api.get<{ items: { id: string; title: string; state: string }[] }>(`/api/intents/${intent}/tasks`)).items.find(t => t.title === title)
+  const call = async (path: string, body: object) => expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST ${path} ${JSON.stringify(body)}` })).status).toBe(200)
+  const add = async (title: string, after: string[]) => {
+    await call(`/api/intents/${intent}/tasks`, { title, text: 'as said', kind: 'research', after })
+    await expect.poll(async () => (await find(title))?.state).toBe('todo')
+    return (await find(title))!.id
+  }
+  const [one, two] = [await add('Compare stores', []), await add('Compare prices', [])]
+  const three = await add('Read the reports', [two, one])
+  const last = await add('Weigh them', [three, one, two])
+  await call(`/api/tasks/${three}/start`, {})
+  await expect.poll(async () => (await find('Read the reports'))?.state).toBe('doing')
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${project}/i/${intent}?task=${three}`)
+  const edge = (from: string, to: string) => page.locator(`.react-flow__edge[data-id="${from}>${to}"]`)
+  const drawn = async (from: string, to: string, dash: string | RegExp, width: string, words: RegExp) => {
+    const path = edge(from, to).locator('path.react-flow__edge-path')
+    await expect(path).toHaveCSS('stroke-dasharray', dash)
+    await expect(path).toHaveCSS('stroke-width', width)
+    await expect(path).toHaveCSS('animation-name', 'none')
+    await expect(edge(from, to)).toHaveAttribute('aria-label', words)
+  }
+  const dashes = /^5(px)?, 4(px)?$/
+  await drawn(two, three, 'none', '3px', /, its main prerequisite$/)
+  await drawn(one, three, dashes, '3px', /, not its main prerequisite$/)
+  await drawn(three, last, 'none', '1.5px', /, its main prerequisite$/)
+  for (const from of [one, two]) await drawn(from, last, dashes, '1.5px', /, not its main prerequisite$/)
+  // Outside the graph, closed at first and after a reload; Esc closes it and not the panel, and so does a press elsewhere.
+  const legend = page.getByRole('button', { name: 'Legend' }), lines = page.locator('.edge-key')
+  await expect(legend).toBeVisible()
+  await expect(page.locator('.react-flow').getByRole('button', { name: 'Legend' })).toHaveCount(0)
+  await expect(lines).toHaveCount(0)
+  await legend.click()
+  await expect(lines).toHaveText(['Main prerequisite', 'Another prerequisite', 'Flowing now', 'Flowed'])
+  await expect.poll(async () => {
+    const [box, graph] = [await page.getByRole('dialog', { name: 'Legend' }).boundingBox(), await page.locator('.react-flow').boundingBox()]
+    return box!.y + box!.height <= graph!.y
+  }).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect(lines).toHaveCount(0)
+  await expect(page.locator(`[data-task-panel="${three}"]`)).toBeVisible()
+  await legend.click()
+  await expect(lines).toHaveCount(4)
+  await page.locator(`[data-task-panel="${three}"]`).click({ position: { x: 5, y: 5 } })
+  await expect(lines).toHaveCount(0)
+  await page.reload()
+  await expect(legend).toBeVisible()
+  await expect(lines).toHaveCount(0)
+})

@@ -1064,7 +1064,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             after.sort();
             after.dedup();
             for a in &after {
-                self.b.put_dep(O, unit, &id, a)?;
+                self.b.put_dep(O, unit, &id, a, Some(a) == new.after.first())?;
             }
             if let Some(output) = reads {
                 self.b.give(O, unit, &id, Use::Review, &[output])?;

@@ -256,7 +256,7 @@ pub struct TaskRow {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub choice: bool,
-    /// The tasks it comes after.
+    /// The tasks it comes after, the main one first.
     pub after: Vec<TaskId>,
     /// In an intent's list: an implement task delivered with no check run.
     #[serde(skip_serializing_if = "std::ops::Not::not")]

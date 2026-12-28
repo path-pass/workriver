@@ -344,7 +344,9 @@ when" is the row's `updated_at`: its becoming `waiting`, unless its title or tex
 edited after (`task edit`); such an edit moves it, a limit accepted, of a row written before an edit was refused from
 the moment it waits (T5).
 
-**`task_dep`** — key: `task_id`, `after_id`.
+**`task_dep`** — key: `task_id`, `after_id`; `main`: the first named in `--after` when the task was made. A row
+added later is not `main` and takes no other's place. A task's `after` is read with that one first, so **the first
+of `after` is the main prerequisite**; an only one is the main one.
 
 **`task_cause`** — key: `task_id`, `no`; `finding_id`. The findings a task answers, of one review or of
 several, in the order given.

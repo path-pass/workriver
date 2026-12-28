@@ -619,10 +619,10 @@ pub trait Port: Backend {
     fn all_intents(&self, own: Own, view: &Self::View<'_>, project: &ProjectId) -> Result<Vec<Intent>, Fault>;
     /// The delegated intents of these projects, by number then id.
     fn delegated_in(&self, own: Own, view: &Self::View<'_>, projects: &[ProjectId]) -> Result<Vec<Intent>, Fault>;
-    /// Records that `task` comes after `after`.
-    fn put_dep(&self, own: Own, unit: &mut Self::Unit<'_>, task: &TaskId, after: &TaskId) -> Result<(), Fault>;
+    /// Records that `task` comes after `after`; `main`: the first named when the task was made. One added later never is.
+    fn put_dep(&self, own: Own, unit: &mut Self::Unit<'_>, task: &TaskId, after: &TaskId, main: bool) -> Result<(), Fault>;
     /// What each of `tasks` comes after, with that task's state when it is here: (task,
-    /// after, its state).
+    /// after, its state), its main one first.
     /// Needs: read in a unit, none of them changes state before it commits (a gate waits).
     fn deps_of(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<(TaskId, TaskId, Option<TaskState>)>, Fault>;
 

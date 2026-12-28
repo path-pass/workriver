@@ -2466,6 +2466,21 @@ fn a_gate_after_an_answered_gate_waits() {
     assert!(d.answer(&second, Verdict::Done(None)).starts_with(&format!("The user confirmed gate {second}.")));
 }
 
+/// The first task named in `--after` is the main one: it comes first in the list and in the task's
+/// own read, whatever its id; the only one is the main one.
+#[test]
+fn the_first_task_named_in_after_comes_first() {
+    let w = World::new();
+    let t = w.team("one");
+    let made = |after: &[&TaskId]| w.work().add_task(&t.tl, &t.intent, &NewTask { after: after.iter().map(|a| (*a).clone()).collect(), ..new_task(Kind::Research, "look") }).unwrap();
+    let (a, b, c) = (made(&[]), made(&[]), made(&[]));
+    for (named, read) in [(vec![&a, &b, &c], vec![&a, &b, &c]), (vec![&c, &b, &a], vec![&c, &a, &b]), (vec![&b, &a, &b], vec![&b, &a]), (vec![&c], vec![&c])] {
+        let id = made(&named);
+        let row = w.n.b.read(|v| work::tasks(w.n.b, v, &t.tl, &t.intent)).unwrap().into_iter().find(|r| r.task.id == id).unwrap();
+        assert_eq!((row.after.iter().collect::<Vec<_>>(), task_of(&w, &t.tl, &id).unwrap().after.iter().collect::<Vec<_>>()), (read.clone(), read));
+    }
+}
+
 /// An intent's list says which implement tasks were delivered with no check run; of no other
 /// kind, and no more once one is recorded.
 #[test]
