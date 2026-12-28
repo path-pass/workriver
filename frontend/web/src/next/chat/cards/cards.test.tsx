@@ -10,7 +10,7 @@ import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Live } from '../../api/live'
 import { LiveContext } from '../../api/useLive'
 import type { Message } from '../../api/messages'
-import type { Agent, RecordKind } from '../../api/wire'
+import type { Agent, AgentNotice, RecordKind } from '../../api/wire'
 import { ShowWork } from '../../app/showConversation'
 import { MessageRow, RowContext } from '../Message'
 import { Opened, OpenedContext } from '../opened'
@@ -40,7 +40,7 @@ const f = fx as unknown as {
 }
 
 const ALL: RecordKind[] = [
-  'task', 'assigned', 'delivered', 'gate', 'gate_answered', 'task_noted', 'task_dropped', 'finding', 'finding_noted', 'finding_decided', 'line', 'team', 'intent', 'todo',
+  'task', 'assigned', 'delivered', 'gate', 'gate_answered', 'task_noted', 'task_dropped', 'task_held', 'finding', 'finding_noted', 'finding_decided', 'line', 'team', 'intent', 'todo',
   'merge_request', 'merge_result', 'agent', 'approval', 'delivery_failed',
 ]
 const every: Message[] = [...Object.values(f.threads).flat(), ...Object.values(f.asks).map(a => a.card), ...f.needs.messages.items, f.todo]
@@ -225,6 +225,15 @@ it("the notice in a fix's thread that its cause was added to leads to the review
   expect(moved.pop()).toEqual({ project: m.project, task: { id: m.record!.finding!.task, intent: m.place.channel.id, root: undefined, finding: m.record!.id } })
 })
 
+it('a gate put before a task: which, what it asks, and the way to its panel', async () => {
+  const m = of(f.threads.waits, 'gate')
+  const task = m.record!.task!
+  await draw({ ...m, record: { ...m.record!, kind: 'task_held' } })
+  expect(card().querySelector('[data-head-line]')!.textContent).toBe(`i1#${task.no}Manual step: ${task.title}· put before this tasksee it`)
+  await click('see it')
+  expect(moved.pop()).toMatchObject({ project: m.project, task: { id: task.id } })
+})
+
 it('something added to a task, and one no longer needed: which, with the way to its panel', async () => {
   for (const [kind, words] of [['task_noted', 'something was added to what it asks'], ['task_dropped', 'no longer needed']] as const) {
     const m = of(f.threads.done, kind)
@@ -269,6 +278,25 @@ it("an intent ended, an agent's event, a to-do started: the service's line, and 
   expect(text()).toContain('started the to-do “share notes”')
   await click('open the intent')
   expect(moved.pop()).toEqual({ kind: 'intent', project: f.todo.project, intent: f.todo.record!.todo!.intent })
+})
+
+it("an agent's event is said by its kind and values, its answers not given beside it; one from before them as it was written", async () => {
+  const a = f.needs.messages.items.find(m => m.record?.kind === 'agent')!
+  const said = async (notice?: Omit<AgentNotice, 'agent'>) => {
+    await draw({ ...a, record: { ...a.record!, notice: notice && { agent: a.record!.id, ...notice } } })
+    return text()
+  }
+  expect(await said({ event: { kind: 'stopped', why: { kind: 'process_gone' } } })).toMatch(/^Agent .* stopped: its process is gone\./)
+  expect(await said({ event: { kind: 'started_again', generation: 3 } })).toContain('is being started again (start number 3)')
+  expect(await said({ event: { kind: 'did_not_start' } })).toContain('could not start')
+  expect(await said({ event: { kind: 'keeps_stopping', times: 5 } })).toContain('5 times in a row')
+  expect(await said({ event: { kind: 'out_of_quota' } })).toContain('out of quota')
+  expect(await said({ event: { kind: 'closed', left: [] } })).toContain('was closed.')
+  expect(await said({ event: { kind: 'closed', left: [41, 42] } })).toContain('was closed; still running: 41, 42.')
+  const both = await said({ event: { kind: 'did_not_start' }, answers: [{ message: 'm1', gate: 'g1', task: 't1' }] })
+  expect(both).toContain('could not start. Your answer to g1, put before t1, may not have reached its agent.')
+  expect(await said({ answers: [{ message: 'm1', gate: 'g1', task: 't1' }] })).toMatch(/^Your answer to g1/)
+  expect(await said()).toContain('stopped: its process is gone')
 })
 
 it('something that did not get through: what it was, to whom, how it ended, and where it is', async () => {

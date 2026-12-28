@@ -32,11 +32,13 @@ mod kinds;
 mod options;
 mod outputs;
 mod posts;
+mod cause;
 pub(crate) mod store;
 
 pub use posts::{ChatPosts, RecordKind};
+pub use cause::Cause;
 pub use options::{GateOption, OTHER};
-pub use outputs::{Given, Handed, answered_with, awaited, output, outputs};
+pub use outputs::{Given, Handed, NotGiven, answered_with, awaited, not_given, output, outputs};
 pub use store::{Copied, Counted, Decider, Dropped, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Output, Base, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Use, Verdict, WaitingGate};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -201,7 +203,7 @@ pub trait Posts<B: Backend>: Send + Sync {
     fn finding_noted(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, finding: &FindingId, text: &str) -> Result<MessageId, Error>;
     /// What the user decided of a finding, in the review's thread (a blind one's: the intent's channel), to the teamlead.
     fn finding_decided(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, finding: &FindingId, text: &str) -> Result<MessageId, Error>;
-    /// What was added to a task, or that it was dropped (`kind`), in its thread, to `agent` or, with none, the teamlead.
+    /// What was added to a task, that it was dropped, or of a gate put before one (`kind`), in `thread`, to `agent` or, with none, the teamlead.
     fn task_told(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, kind: RecordKind, agent: Option<&AgentRef>, text: &str) -> Result<MessageId, Error>;
     /// That the finding which caused `task` was added to, in `task`'s thread, to `agent`.
     fn cause_noted(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, finding: &FindingId, task: &TaskId, agent: &AgentRef) -> Result<MessageId, Error>;
@@ -211,8 +213,8 @@ pub trait Posts<B: Backend>: Send + Sync {
     fn team_finished(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, team: &TeamId, handoff: &str) -> Result<MessageId, Error>;
     /// A waiting gate's card in its thread.
     fn gate_waits(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId) -> Result<MessageId, Error>;
-    /// The user's answer to a gate, in its thread, to the teamlead (W26).
-    fn gate_answered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, text: &str) -> Result<MessageId, Error>;
+    /// The user's answer to a gate, in its thread, to `agent`, whose task it was put before, or, with none, the teamlead (W26).
+    fn gate_answered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, agent: Option<&AgentRef>, text: &str) -> Result<MessageId, Error>;
     /// "This intent is delegated to you.", in the intent's channel, to the teamlead (W12;
     /// agents-cli.md 5.2): a system message, which waits for the teamlead's first start.
     fn delegated(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, intent: &IntentId) -> Result<MessageId, Error>;
@@ -434,6 +436,9 @@ pub struct NewTask {
     pub causes: Vec<FindingId>,
     /// A `decide` gate: what the user picks from; empty: none.
     pub options: Vec<GateOption>,
+    /// A gate: the task it is put before, which comes after it from then on. It has nothing else
+    /// of its own to stand on: it takes that task's line, comes after nothing and waits at once.
+    pub blocks: Option<TaskId>,
 }
 
 /// What `task edit` changes; a field left out stays.
@@ -971,7 +976,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
     // --- tasks (T5-T11) ---
 
-    /// T5 `task add`: the teamlead; the team working. Posts the record card that is the
+    /// T5 `task add`: the teamlead; T5a, a gate put before a task (`blocks`): also that task's agent,
+    /// never a blind one; the team working. Posts the record card that is the
     /// root of the task's thread. Its line, the tasks it comes after and the task it
     /// reviews are of its intent; its kind says what else it may have (`kinds`); a cause is
     /// an accepted finding of its intent, which names this task as its fix when it names none
@@ -981,13 +987,21 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let i = self.intent(view, intent)?;
-            let row = authorize(&p, Action::TaskWrite, &Target::intent(&i.project, intent))?;
+            let held = new.blocks.as_ref().map(|t| found("task", t, self.b.task(O, view, t)?)).transpose()?;
+            let row = match &held {
+                Some(t) => authorize(&p, Action::TaskBlock, &task_target(&i, t))?,
+                None => authorize(&p, Action::TaskWrite, &Target::intent(&i.project, intent))?,
+            };
             require_on_machine(&p, i.target_machine()?, row)?;
             self.working(view, row, &i)?;
             nonempty("the title", &new.title)?;
             let of_intent = |what: &str, of: &IntentId| -> Result<(), Error> {
                 if of != intent { Err(Error::Invalid(format!("{row}: {what} is of another intent").into())) } else { Ok(()) }
             };
+            if let Some(t) = &held {
+                of_intent("the task it is put before", &t.intent)?;
+                may_hold(row, new, t)?;
+            }
             if let Some(l) = &new.line {
                 of_intent("the line", &found("line", l, self.b.line(O, view, l)?)?.intent)?;
             }
@@ -1028,19 +1042,19 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let id = TaskId::new();
             let no = next(self.b.last_task_no(O, view, intent)?, "the intent's task number")?;
             let sys = system()?;
-            let made_by = acting(&p)?.by();
+            let by = acting(&p)?;
             let thread_root = self.posts.task_made(unit, &sys, &channel(&i), &id)?;
             let task = Task {
                 id: id.clone(),
                 intent: intent.clone(),
                 no,
-                line: new.line.clone(),
+                line: held.as_ref().map_or(&new.line, |t| &t.line).clone(),
                 kind: new.kind,
                 subkind,
                 title: new.title.clone(),
                 text: new.text.clone(),
                 state: TaskState::Todo,
-                made_by: Some(made_by),
+                made_by: Some(by.by()),
                 times: Times::default(),
                 agent: None,
                 blind: new.blind,
@@ -1048,6 +1062,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 reviews,
                 reviewed_sha: None,
                 options: new.options.clone(),
+                blocks: new.blocks.clone(),
                 causes,
                 asked: None,
                 ran_model: None,
@@ -1066,6 +1081,10 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             for a in &after {
                 self.b.put_dep(O, unit, &id, a, Some(a) == new.after.first())?;
             }
+            if let Some(t) = &held {
+                self.b.put_dep(O, unit, &t.id, &id, false)?;
+                self.tell_of_hold(unit, &by, &i, t, &task)?;
+            }
             if let Some(output) = reads {
                 self.b.give(O, unit, &id, Use::Review, &[output])?;
             }
@@ -1081,6 +1100,33 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             }
             Ok(id)
         })
+    }
+
+    /// Tells of a gate just put before `held`, in that task's thread: the teamlead when its agent
+    /// did, the agent when the teamlead did.
+    fn tell_of_hold(&self, unit: &mut B::Unit<'_>, by: &Acting, intent: &Intent, held: &Task, gate: &Task) -> Result<(), Error> {
+        let (t, g) = (&held.id, &gate.id);
+        let (to, said) = if by.who == Who::Teamlead {
+            let Some(agent) = self.waiting(B::view(unit), intent, held)? else { return Ok(()) };
+            (Some(agent.agent), format!("I put gate {g} before your task {t}: the user is asked first, and the answer is sent to you. Meanwhile do what does not need it."))
+        } else {
+            (None, format!("I am stuck on task {t} and put gate {g} before it. The user's answer is sent to me, not to you; to read it: `workriver task show {g}`."))
+        };
+        self.posts.task_told(unit, by.poster()?, &thread(intent, held), g, RecordKind::TaskHeld, to.as_ref(), &format!("{said} It asks the user:\n\n{}", gate.title))?;
+        Ok(())
+    }
+
+    /// The agent that hears of a gate put before `held`: the one on that task while it is `todo` or
+    /// `doing`. None: there is none, it is closed, or the task is the teamlead's own. A blind worker is told of no gate.
+    fn waiting(&self, view: &B::View<'_>, intent: &Intent, held: &Task) -> Result<Option<AgentFacts>, Error> {
+        let Some(id) = held.agent.as_ref().filter(|_| !held.blind && matches!(held.state, TaskState::Todo | TaskState::Doing)) else { return Ok(None) };
+        let a = self.others.agent(view, id)?.ok_or_else(|| broken(format!("the agent {id} of task {} is not here", held.id)))?;
+        Ok((!a.closed() && !a.close_owed() && a.agent.id != self.others.teamlead(view, &intent.project, &intent.id)?.agent.id).then_some(a))
+    }
+
+    /// The task a gate was put before.
+    fn held(&self, view: &B::View<'_>, gate: &Task) -> Result<Option<Task>, Error> {
+        gate.blocks.as_ref().map(|t| self.b.task(O, view, t)?.ok_or_else(|| broken(format!("task {t}, which gate {} was put before, is not here", gate.id)))).transpose()
     }
 
     /// What T5 asks of a task whose options were given, once it is written: that it is a `decide`
@@ -1155,6 +1201,9 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if let Some(text) = &edit.text {
                 task.text = text.clone();
             }
+            if task.blocks.is_some() && (edit.options.as_ref().is_some_and(|o| !o.is_empty()) || edit.inputs.as_ref().is_some_and(|i| !i.is_empty())) {
+                return Err(Error::Invalid(format!("{row}: a gate put before a task has no options and no input: a question with either is a gate of its own").into()));
+            }
             if let Some(options) = &edit.options {
                 task.options = options.clone();
             }
@@ -1225,17 +1274,22 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         })
     }
 
-    /// T7 `task drop`: the teamlead; W38: the user; with why; the team working; not delivered (a
+    /// T7 `task drop`: the teamlead; W38: the user; T7a, a gate put before a task: the worker that put it; with why; the team working; not delivered (a
     /// gate: not answered). The teamlead is told of the user's, and its agent of either, which is
     /// not stopped. The findings it answers stay as they are.
-    pub fn drop_task(&self, c: &Caller<'_, B>, id: &TaskId, why: &str) -> Result<(), Error> {
+    pub fn drop_task(&self, c: &Caller<'_, B>, id: &TaskId, why: &str) -> Result<Vec<TaskId>, Error> {
         let why = clean(why);
         let why = why.trim();
-        self.task_unit(c, id, Action::TaskDrop, Self::plain, |unit, by, row, intent, task| {
+        // What a worker may drop is what it put before a task.
+        let target = |_: &B::View<'_>, intent: &Intent, task: &Task| {
+            let maker = task.made_by.as_ref().filter(|_| task.blocks.is_some()).and_then(|by| match by { By::Agent(a) => Some(a.clone()), _ => None });
+            Ok(Target::task(&intent.project, &intent.id, TaskRef { id: task.id.clone(), agent: maker }))
+        };
+        self.task_unit(c, id, Action::TaskDrop, target, |unit, by, row, intent, task| {
             let user = by.by() == By::Human;
             // The same again, after an answer that did not arrive.
             if user && task.dropped.as_ref().is_some_and(|d| d.by == By::Human && d.why == why) {
-                return Ok(());
+                return Ok(gates_left(self.b, B::view(unit), id)?);
             }
             delegated(row, &intent)?;
             self.working(B::view(unit), row, &intent)?;
@@ -1247,17 +1301,50 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             }
             self.b.drop_task(O, unit, id, &by.by(), why)?;
             let at = self.b.task(O, B::view(unit), id)?.and_then(|t| t.dropped).ok_or_else(|| broken(format!("task {id} was dropped and does not say when")))?.at;
+            if let Some(held) = self.held(B::view(unit), &task)? {
+                self.tell_of_release(unit, &by, &intent, &task, &held, &at, why)?;
+                return Ok(Vec::new());
+            }
+            let left = gates_left(self.b, B::view(unit), id)?;
             let said = format!("{} dropped this task at {at}. It is no longer needed", if user { "The user" } else { "The teamlead" });
             let stop = "stop working on it and do not deliver it; keep what you committed.";
-            let plan = "Plan again what comes after it, a gate above all: it does not come to wait after a dropped task.";
+            // A blind worker reads all of its thread: that a gate waits is told where it does not read.
+            let still = if task.blind { String::new() } else { still_asked(&left) };
+            let plan = format!("Plan again what comes after it, a gate above all: it does not come to wait after a dropped task.{still}");
             self.tell_of_task(unit, &by, &intent, &task, RecordKind::TaskDropped, |to| match to {
                 Hears::Agent => Some(format!("{said}: {stop}\n\n{why}")),
                 Hears::Both => Some(format!("{said}: {stop} {plan}\n\n{why}")),
                 Hears::Lead(Its::Told) => Some(format!("{said}; its agent is told to stop. {plan}\n\n{why}")),
                 Hears::Lead(Its::Closed) => Some(format!("{said}; its agent is closed and is not told. {plan}\n\n{why}")),
                 Hears::Lead(Its::None) => Some(format!("{said}. {plan}\n\n{why}")),
-            })
+            })?;
+            if task.blind && user && !left.is_empty() {
+                let text = format!("The user dropped the blind task {id}.{}", still_asked(&left));
+                self.posts.task_told(unit, &system()?, &channel(&intent), id, RecordKind::TaskDropped, None, &text)?;
+            }
+            Ok(left)
         })
+    }
+
+    /// Tells that `gate`, put before `held`, was dropped, in its thread: the agent that waits and the
+    /// teamlead, each unless it did it.
+    fn tell_of_release(&self, unit: &mut B::Unit<'_>, by: &Acting, intent: &Intent, gate: &Task, held: &Task, at: &str, why: &str) -> Result<(), Error> {
+        let system = system()?;
+        let who = match (&by.agent, by.who) {
+            (None, _) => "The user".to_string(),
+            (Some(_), Who::Teamlead) => "The teamlead".to_string(),
+            (Some(a), _) => format!("Agent {a}"),
+        };
+        let poster = if by.agent.is_none() { &system } else { by.poster()? };
+        let said = format!("{who} dropped gate {} at {at}: task {} does not wait for it any more.", gate.id, held.id);
+        let place = thread(intent, gate);
+        if let Some(a) = self.waiting(B::view(unit), intent, held)?.filter(|a| Some(&a.agent.id) != by.agent.as_ref()) {
+            self.posts.task_told(unit, poster, &place, &gate.id, RecordKind::TaskDropped, Some(&a.agent), &format!("{said} {}\n\n{why}", go_on(&held.id)))?;
+        }
+        if by.who != Who::Teamlead {
+            self.posts.task_told(unit, poster, &place, &gate.id, RecordKind::TaskDropped, None, &format!("{said}\n\n{why}"))?;
+        }
+        Ok(())
     }
 
     /// Tells what became of a task's row in its thread, each who hears it once: the teamlead when
@@ -1423,7 +1510,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             // What the user picked to be done, and this work answers, is done.
             let done: Vec<FindingId> = task.causes.iter().filter_map(|f| self.b.finding(O, B::view(unit), f).transpose()).collect::<Result<Vec<_>, _>>()?.into_iter().filter(|f| f.state == FindingState::Scheduled).map(|f| f.id).collect();
             self.b.move_findings(O, unit, &done, FindingState::Done)?;
-            task.counted = Some(counted(&self.b.evidence_of(O, B::view(unit), std::slice::from_ref(id), None)?, &d.findings));
+            let gates = gates_left(self.b, B::view(unit), id)?.iter().map(ToString::to_string).collect();
+            task.counted = Some(Counted { gates, ..counted(&self.b.evidence_of(O, B::view(unit), std::slice::from_ref(id), None)?, &d.findings) });
             task.reviewed_sha = d.reviewed_sha.clone();
             task.asked = a.asked;
             task.ran_model = a.runs_model;
@@ -1748,7 +1836,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
     /// W26's part in `work`, in the unit `inputs` opened to write the answer `answer`: the
     /// gate's rows classified there (inputs.md 1.2). Accepted, the gate `waiting` becomes
-    /// `answered` with its result and the answer, and the message of it goes to the teamlead
+    /// `answered` with its result and the answer, and the message of it goes to the teamlead,
+    /// or to the agent that waits when the gate was put before its task (`waiting`),
     /// in the gate's thread (a system message, order 1000), whose id is returned; nothing is
     /// written otherwise. A
     /// waiting gate's intent is delegated with its team working, or abandoned: X17 makes it
@@ -1766,7 +1855,12 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         self.b.update_task(O, unit, &task)?;
         let said = outputs::answered(&task, &outputs::asked(self.b, B::view(unit), id)?, verdict);
         let text = verdict.note().map_or(said.clone(), |note| format!("{said}\n\n{note}"));
-        let message = self.posts.gate_answered(unit, &system()?, &thread(&intent, &task), id, &text)?;
+        let to = match self.held(B::view(unit), &task)? {
+            // A stopped one would not read it.
+            Some(held) => self.waiting(B::view(unit), &intent, &held)?.filter(|a| a.life != Life::Stopped).map(|a| a.agent),
+            None => None,
+        };
+        let message = self.posts.gate_answered(unit, &system()?, &thread(&intent, &task), id, to.as_ref(), &text)?;
         self.b.insert_output(O, unit, &message, &task, &task.title, None)?;
         Ok(Ok(message))
     }
@@ -1935,16 +2029,13 @@ pub fn launched<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineId, int
     Ok(())
 }
 
-/// Why a start did not happen, or an agent is closed, once its machine was removed (W7).
-pub const MACHINE_REMOVED: &str = "its machine was removed";
-
 /// W7's part, in the unit that removes `machine`: each intent delegated there has its start
 /// requests taken up. A start not made yet ends failed; a team that ended is left as it is.
 pub(crate) fn machine_removed<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, machine: &MachineId) -> Result<(), Error> {
     for id in b.delegated_to(O, B::view(unit), machine)? {
         let view = B::view(unit);
         let intent = found("intent", &id, b.intent(O, view, &id)?)?;
-        let reason = Some(MACHINE_REMOVED.to_string());
+        let reason = Some(Cause::MachineRemoved.stored());
         let Some(mut team) = b.team(O, view, &id, machine)? else {
             let team = Team { id: TeamId::new(), intent: id, machine: machine.clone(), state: TeamState::Failed, tried: intent.start_try, fail_reason: reason, handoff: None };
             b.insert_team(O, unit, &team)?;
@@ -1964,7 +2055,7 @@ pub(crate) fn machine_removed<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, machi
 
 /// X1: whether `machine` has yet to take the start asked of it for an intent delegated there:
 /// no team, or one that has not taken the latest request.
-fn start_due<B: WorkStore>(b: &B, view: &B::View<'_>, machine: &MachineId, id: &IntentId) -> Result<bool, Fault> {
+pub(crate) fn start_due<B: WorkStore>(b: &B, view: &B::View<'_>, machine: &MachineId, id: &IntentId) -> Result<bool, Fault> {
     let Some(intent) = b.intent(O, view, id)? else { return Ok(false) };
     Ok(match b.team(O, view, id, machine)? {
         None => true,
@@ -2212,6 +2303,8 @@ pub struct TaskDetail {
     pub task: Task,
     /// The tasks it comes after.
     pub after: Vec<TaskId>,
+    /// The gates put before it that are not over; not said to a blind worker.
+    pub waits_for: Vec<TaskId>,
     /// The delivery note's text, when it is here.
     pub delivery_note: Option<String>,
     pub delivery_long: bool,
@@ -2277,7 +2370,7 @@ pub fn delivered_with<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId, mess
     if !per.is_empty() {
         said.push(format!("Findings: {}.", per.join(", ")));
     }
-    Ok((!said.is_empty()).then(|| said.join(" ")))
+    Ok(Some(said.join(" ") + &still_asked(&n.gates)))
 }
 
 /// The one writer whose evidence a reader is limited to, if any (R8: a blind worker reads
@@ -2324,6 +2417,7 @@ fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn
     let texts = if messages.is_empty() { Vec::new() } else { others.texts(view, &chat::scope(p)?, &messages)? };
     let mut outputs = by_task(outputs, |o| Some(&o.task));
     let mut given = outputs::given(b, view, &ids, blind)?;
+    let mut held = by_task(if blind { Vec::new() } else { gates_before(b, view, &ids)? }, |t| t.blocks.as_ref());
     let mut deps = by_task(deps, |(task, _, _)| Some(task));
     let mut evidence = by_task(evidence, |e| Some(&e.task));
     let mut findings = by_task(findings, |f| Some(&f.task));
@@ -2348,6 +2442,7 @@ fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn
             task.delivery = None;
             task.counted = None;
             task.made_by = None;
+            task.blocks = None;
         }
         let (mut output, mut more) = (None, Vec::new());
         for o in outputs.remove(&task.id).unwrap_or_default() {
@@ -2362,7 +2457,8 @@ fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn
             return Err(Fault::new(FaultKind::Broken, format!("task {} handed something in and has no output", task.id)).into());
         }
         let given = given.remove(&task.id).unwrap_or_default();
-        out.push(TaskDetail { task, after, delivery_note, delivery_long, output, more, given, evidence, findings, notes, additions, predecessor_dropped });
+        let waits_for = held.remove(&task.id).unwrap_or_default().into_iter().map(|g| g.id).collect();
+        out.push(TaskDetail { task, after, waits_for, delivery_note, delivery_long, output, more, given, evidence, findings, notes, additions, predecessor_dropped });
     }
     Ok(out)
 }
@@ -2393,6 +2489,7 @@ pub fn tasks<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller
                 task.delivery = None;
                 task.counted = None;
                 task.made_by = None;
+                task.blocks = None;
             }
             let after = deps.remove(&task.id).unwrap_or_default().into_iter().map(|(_, id, _)| id).collect();
             TaskRow { untested: unchecked.contains(&task.id), task, after }
@@ -2737,6 +2834,61 @@ pub(crate) fn not_on_a_gate<B: WorkStore>(b: &B, view: &B::View<'_>, held: Vec<T
     let gates: BTreeSet<TaskId> = b.tasks_in(O, view, &waiting)?.into_iter().filter(|t| t.kind == Kind::Gate).map(|t| t.id).collect();
     let on_gate: BTreeSet<&TaskId> = deps.iter().filter(|(_, after, _)| gates.contains(after)).map(|(t, _, _)| t).collect();
     Ok(held.into_iter().filter(|t| !on_gate.contains(&t.id)).collect())
+}
+
+/// What the teamlead is told of the gates put before a task that ended first: they stay until
+/// someone drops them.
+fn still_asked(gates: &[impl std::fmt::Display]) -> String {
+    gates.iter().map(|g| format!(" Gate {g}, put before it, still asks the user, and an answer comes to you; if it is not needed any more: `workriver task drop {g} --reason WHY`.")).collect()
+}
+
+/// The gates put before `task` that are not over, in the order they were made.
+fn gates_left<B: WorkStore>(b: &B, view: &B::View<'_>, task: &TaskId) -> Result<Vec<TaskId>, Fault> {
+    let mut gates = gates_before(b, view, std::slice::from_ref(task))?;
+    gates.sort_by_key(|g| g.no);
+    Ok(gates.into_iter().map(|g| g.id).collect())
+}
+
+/// What an agent is told of a gate that is over, put before its task `held`. The message may wait
+/// in its queue while the task goes to another or ends, so it looks first.
+fn go_on(held: &TaskId) -> String {
+    format!("Look first with `workriver task show {held}`: if it is not yours any more or is over, stop and tell your teamlead; else go on with it.")
+}
+
+/// When the last gate before a task `agent` holds ended: until then it waited on the user.
+pub(crate) fn gate_ended<B: WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<Option<SystemTime>, Fault> {
+    b.gate_ended(O, view, agent)
+}
+
+/// The gates put before `tasks` that are not over: they wait for the user, or do in the next pass.
+fn gates_before<B: WorkStore>(b: &B, view: &B::View<'_>, tasks: &[TaskId]) -> Result<Vec<Task>, Fault> {
+    let after: Vec<TaskId> = b.deps_of(O, view, tasks)?.into_iter().filter(|(.., s)| matches!(s, Some(TaskState::Todo | TaskState::Waiting))).map(|(_, after, _)| after).collect();
+    if after.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(b.tasks_in(O, view, &after)?.into_iter().filter(|t| t.blocks.as_ref().is_some_and(|held| tasks.contains(held))).collect())
+}
+
+/// T5a: a gate put before `held` is a gate, that task is not over and no gate itself, and the gate
+/// has nothing that says where else it stands.
+fn may_hold(row: &Row, new: &NewTask, held: &Task) -> Result<(), Error> {
+    let refuse = |why: String| Err(Error::Invalid(format!("{row}: {why}").into()));
+    if new.kind != Kind::Gate {
+        return refuse("only a gate is put before a task: --kind gate --gate deploy|test|decide".into());
+    }
+    if held.kind == Kind::Gate {
+        return refuse(format!("task {} is a gate; no gate is put before a gate", held.no));
+    }
+    if !matches!(held.state, TaskState::Todo | TaskState::Doing) {
+        return refuse(format!("task {} is {:?}; a gate is put before a task to do or under way", held.no, held.state));
+    }
+    if !new.options.is_empty() {
+        return refuse("a gate put before a task offers no options; for a choice, tell the teamlead, who adds a gate for it".into());
+    }
+    if new.blind || new.line.is_some() || new.reviews.is_some() || !(new.after.is_empty() && new.inputs.is_empty() && new.revises.is_empty() && new.causes.is_empty()) {
+        return refuse("a gate put before a task stands where that task does: give it no line, order, input, review or finding".into());
+    }
+    Ok(())
 }
 
 /// Every intent of a project, also one another took the place of, for a module that authorizes

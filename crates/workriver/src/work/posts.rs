@@ -27,13 +27,15 @@ pub enum RecordKind {
     Delivered,
     /// A gate waits for the user.
     Gate,
-    /// A gate answered, to the teamlead.
+    /// A gate answered, to the teamlead, or to the agent whose task it was put before.
     GateAnswered,
     Finding,
     /// Something was added to what a task asks.
     TaskNoted,
     /// A task that is no longer needed.
     TaskDropped,
+    /// A gate put before a task, in that task's thread; the record is the gate.
+    TaskHeld,
     /// Something was added to a finding.
     FindingNoted,
     /// The user decided a finding, to the teamlead.
@@ -67,12 +69,12 @@ impl RecordKind {
 
     /// The record of this kind with this id, as a message carries it.
     pub fn record(self, id: impl ToString) -> RecordRef {
-        RecordRef { kind: self.code(), id: id.to_string() }
+        RecordRef { kind: self.code(), id: id.to_string(), said: None }
     }
 
     /// One of a task's events, whose card carries the task.
     pub fn is_task(self) -> bool {
-        matches!(self, RecordKind::Task | RecordKind::Assigned | RecordKind::Delivered | RecordKind::Gate | RecordKind::GateAnswered | RecordKind::TaskNoted | RecordKind::TaskDropped)
+        matches!(self, RecordKind::Task | RecordKind::Assigned | RecordKind::Delivered | RecordKind::Gate | RecordKind::GateAnswered | RecordKind::TaskNoted | RecordKind::TaskDropped | RecordKind::TaskHeld)
     }
 }
 
@@ -166,8 +168,8 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Posts<B> for ChatPosts<'_, B> {
         self.card(unit, by, Post { place: thread, agent: None, text: "A gate waits for you.", kind: RecordKind::Gate, id: task.to_string() })
     }
 
-    fn gate_answered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, text: &str) -> Result<MessageId, Error> {
-        self.post(unit, by, Recipient::Teamlead, Post { place: thread, agent: None, text, kind: RecordKind::GateAnswered, id: task.to_string() })
+    fn gate_answered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, agent: Option<&AgentRef>, text: &str) -> Result<MessageId, Error> {
+        self.task_told(unit, by, thread, task, RecordKind::GateAnswered, agent, text)
     }
 
     fn delegated(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, intent: &IntentId) -> Result<MessageId, Error> {

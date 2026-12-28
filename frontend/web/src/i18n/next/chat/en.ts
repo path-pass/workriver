@@ -46,6 +46,7 @@ const en = {
   replies_one: '{{count}} reply',
   replies_other: '{{count}} replies',
   // Section 9's words, by the delivery's word.
+  answerWaits: 'on its way…',
   word: {
     not_delivered: 'not delivered',
     not_delivered_ended: 'not delivered',
@@ -153,6 +154,7 @@ const en = {
       gate_answered: 'a manual step answered',
       task_noted: 'an addition to what a task asks',
       task_dropped: 'a task no longer needed',
+      task_held: 'a manual step put before a task',
       finding: 'a finding',
       finding_noted: 'an addition to a finding',
       finding_decided: 'your decision on a finding',
@@ -168,6 +170,7 @@ const en = {
     },
     task_noted: 'something was added to what it asks',
     task_dropped: 'no longer needed',
+    task_held: 'put before this task',
     notAssigned: 'not assigned',
     assignedTo: 'assigned to',
     deliveredBy: 'delivered by',

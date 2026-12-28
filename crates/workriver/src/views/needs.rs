@@ -4,7 +4,7 @@
 //! The kinds built here: a gate waiting (`work`), an approval pending (`inputs`), an unread
 //! message to the user (chat, A3a), a sign-in expired (`agents`), a machine cut off for two
 //! minutes while work waits for it (`projects`, `agents`), a task its agent stopped on and an
-//! intent whose teamlead does not run ([`halted`]): never stored, worked out at each read; and a
+//! intent whose teamlead does not run, a manager not started again ([`halted`]): never stored, worked out at each read; and a
 //! review whose findings are the user's to decide ([`ToDecide`]).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -354,6 +354,9 @@ pub fn counts(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, S
     for l in halted.leadless {
         counts.add(&l.intent.project, Some(&l.intent.id), 1);
         counts.leadless.insert(l.intent.id);
+    }
+    for m in halted.managers {
+        counts.add(&m.project, None, 1);
     }
     for u in &unread {
         match &u.place.channel {

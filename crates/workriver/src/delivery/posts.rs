@@ -18,7 +18,7 @@ use crate::access::chat::{self, PlaceFacts};
 use crate::access::{self, Facts, Principal};
 use crate::ids::MessageId;
 use crate::projects::ProjectsStore;
-use crate::work::{RecordKind, WorkStore, team_of};
+use crate::work::{RecordKind, WorkStore, not_given, team_of};
 
 /// `delivery`'s notices written through chat, with the agents' rows for routing to an agent
 /// and where an agent is. `node` puts it together.
@@ -64,6 +64,7 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Notices<B> for ChatNotices<'_, B>
             let read = self.chat.place_of(view, &scope, m).map_err(|e| fault(e.into()))?;
             read.ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {m}, where the notice of {} goes, is there and the system may not read it", d.thing)))
         };
+        let mut left = String::new();
         let (sender, place) = match d.kind {
             Kind::Message => {
                 let m = MessageId::parse(d.thing.as_str()).map_err(|_| Fault::new(FaultKind::Broken, format!("the message delivery {} names no message", d.thing)))?;
@@ -73,13 +74,18 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Notices<B> for ChatNotices<'_, B>
                     Author::System => Sender::System,
                     Author::Agent(id) => Sender::Agent(id),
                 };
+                if matches!(a.recipient, Recipient::Agent(_)) && sender == Sender::System {
+                    left = not_given(self.b, view, &[m.clone()])?.iter().map(|x| format!(" {x}")).collect();
+                }
                 (sender, found(&m)?)
             }
             Kind::Answer => (by(d)?, found(&self.things.card(view, &d.thing)?)?),
             Kind::Stop | Kind::Close => (by(d)?, self.things.place_for(view, &d.agent)?),
         };
         let (to, agent) = match &sender {
-            // Nobody is told of what the system sent (section 9).
+            // The user's answer that an agent waits for is its teamlead's to see to.
+            Sender::System if !left.is_empty() => (Recipient::Teamlead, None),
+            // Nobody is told of what else the system sent (section 9).
             Sender::System => return Ok(()),
             Sender::User => (Recipient::Human, None),
             Sender::Agent(a) => (Recipient::Agent(a.clone()), Some(self.facts.agent(view, a)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("agent {a}, the sender of {}, is not there", d.thing)))?.agent)),
@@ -94,7 +100,8 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Notices<B> for ChatNotices<'_, B>
         // Every row routing reads is here: what it refuses is wrong.
         let routed = chat::routing(&scope, &place, Some(&to), &PlaceFacts { team }, agent.as_ref()).map_err(fault)?;
         let record = RecordKind::DeliveryFailed.record(&d.thing);
-        routed.post(self.chat, unit, &scope, place, &text(d), Some(record), None).map(drop).map_err(|e| fault(e.into()))
+        let text = if left.is_empty() { text(d) } else { left.trim_start().to_string() };
+        routed.post(self.chat, unit, &scope, place, &text, Some(record), None).map(drop).map_err(|e| fault(e.into()))
     }
 }
 

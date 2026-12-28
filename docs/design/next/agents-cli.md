@@ -46,7 +46,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
 | `kept [N]` | `GET /api/kept` or `GET /api/kept/{seq}` on the machine | R25 |
 | `chat post PLACE --to R TEXT [--attach PATH]…` | `POST /api/chat/post` | W23, T18, T19; files W32, T20 |
 | `chat read PLACE [--before MESSAGE] [--limit N]` | `GET /api/chat`, with `older_than=` for the message id | R14 |
-| `chat show MESSAGE` | `GET /api/messages/{id}` | R14 |
+| `chat show MESSAGE` | `GET /api/messages/{id}`, then `GET /api/attachments/{id}` for each of its files | R14; files R16 |
 | `task show TASK [--full]` | `GET /api/tasks/{id}` | R7; R8 |
 | `task list INTENT [--state todo\|doing\|waiting\|answered\|delivered\|dropped]` | `GET /api/intents/{id}/tasks` | R7; R8 |
 | `task start TASK` | `POST /api/tasks/{id}/start` | T8 |
@@ -65,7 +65,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
   `attachments` paths. A list that cannot be read is not sent; an entry without a problem, an
   impact or a place is refused by its number, and nothing is delivered. `task show` names each finding by its id
   and its name (`P2-1`), prints each field, then the files, what was added, by whom and when, and the decision; of a task a finding caused, that finding
-  whole. It lists the files of the delivery, of each check, note and finding by size, type and quoted name, as `chat show` a message's; which of them an agent
+  whole. It lists the files of the delivery, of each check, note and finding by size, type and quoted name; which of them an agent
   can open is task-panel.md 2.4's, and the options' help and the guide `task` say so.
 - A review of code, and one that names no subject, requires `--reviewed` with the full commit id
   (40 or 64 lowercase hex digits); a review of an output takes none. `tests` may name the commit they ran on with it; `task show` then says "Tests ran on
@@ -126,10 +126,11 @@ and delegated intents. This R4 read gives no counts from the user's sidebar.
 | `line add INTENT --title T [--repository R --branch B --base BASE] [--worktree W]`, `line edit LINE [--title T] [--branch B] [--base BASE] [--worktree W]` | `POST /api/intents/{id}/lines`, `/api/lines/{id}/edit` | T2 |
 | `line close LINE TEXT` (the handoff), `line drop LINE` | `POST /api/lines/{id}/close`, `/drop` | T3 |
 | `line reopen LINE` | `POST /api/lines/{id}/reopen` | T4 |
-| `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide] --title T TEXT [--line L] [--after TASK]… [--reviews TASK\|OUTPUT] [--input OUTPUT]… [--revises OUTPUT]… [--blind] [--cause FINDING]… [--option ID=LABEL]… [--require-note ID]…` (options: a decide gate's, task-panel.md 2.5), `task edit TASK [--title T] [TEXT] [--input OUTPUT … \| --no-input] [--revises OUTPUT … \| --no-revises] [--option … \| --no-options]` (while it is todo; after that, task note) | `POST /api/intents/{id}/tasks`, `/api/tasks/{id}/edit` | T5 |
+| `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide] --title T TEXT [--line L] [--after TASK]… [--reviews TASK\|OUTPUT] [--input OUTPUT]… [--revises OUTPUT]… [--blind] [--cause FINDING]… [--option ID=LABEL]… [--require-note ID]… [--blocks TASK]` (options: a decide gate's, task-panel.md 2.5; blocks: the task a gate is put before, 2.15, with none of the options from line to require-note) | `POST /api/intents/{id}/tasks` | T5, T5a |
+| `task edit TASK [--title T] [TEXT] [--input OUTPUT … \| --no-input] [--revises OUTPUT … \| --no-revises] [--option … \| --no-options]` (while it is todo; after that, task note) | `POST /api/tasks/{id}/edit` | T5 |
 | `task assign TASK AGENT` | `POST /api/tasks/{id}/assign` | T6 |
 | `task assign TASK --new NAME --harness H [--model M] [--dir D]` | `POST /api/tasks/{id}/assign-new` | T6a |
-| `task drop TASK --reason WHY`, or TEXT for it (without why, refused) | `POST /api/tasks/{id}/drop` | T7 |
+| `task drop TASK --reason WHY`, or TEXT for it (without why, refused) | `POST /api/tasks/{id}/drop` | T7, T7a |
 | `finding decide FINDING accept\|reject\|defer\|revise TEXT` (the reason), once, while the intent's findings are the teamlead's | `POST /api/findings/{id}/decide` | T11 |
 | `merge request LINE --branch B --sha S` | `POST /api/lines/{id}/merge-requests` | T12 |
 | `merge withdraw REQUEST` | `POST /api/merge-requests/{id}/withdraw` | T13 |
@@ -150,7 +151,6 @@ and delegated intents. This R4 read gives no counts from the user's sidebar.
 |---|---|
 | R2, R2a, R3 (a project and its model settings, its repositories, machines and harnesses) | Standing facts: the brief prints them for the role that needs them (rule 5) |
 | R10 (an approval's summary) | Only the user answers an approval. The brief lists the pending ones |
-| R16 (an attachment's bytes) | The files of an output are read under R27, by `output show`. Fetching a message's files for its recipient and giving their paths in the prompt is planned for L6 (`machines.md` section 6). The command line writes no file: the machine service does |
 | R17 (a code diff), R19 as a list, R20 (load) | An agent reads code with git. A teamlead cannot sweep (W30 is the user's), and `agent show` prints what one agent's close left. No decision of a manager reads the load |
 
 **To be corrected in the other files** (unit D1): chat.md section 7 and
@@ -200,7 +200,8 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
    others: what else was handed in is under the last line's command, `output list`. Of a gate they are what it asks
    the user about. A task that is `doing` says how it is delivered. A blind worker is given each as `Input: output ID`, and no list.
    The gate result is `answered done`
-   or `answered problem`, without the user's receipt.
+   or `answered problem`, without the user's receipt. Of a gate put before a task `Put before task ID`, and of that
+   task `Waits for the user: gate ID` for each that is not over; a blind worker is told neither.
 4. **A paged read prints 20** (`chat read`, `agent read`; `--limit` up to 200), oldest
    first. When older ones remain, `chat read` ends with `older: workriver chat read PLACE
    --before ID` (the oldest id printed); no count, the route gives none. `agent read` has
@@ -211,7 +212,9 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
    (a name, a title, a file's name) is in quotes, line breaks and control characters
    removed. So a body cannot draw a head line of `chat read` or a section of the brief.
 6. An id is printed in full, once per record. A time is UTC, to the minute.
-7. `chat show` lists a message's files: size, type, name (quoted). The manager chose the
+7. `chat show` prints a message's files as `output show` an output's: size, type, name (quoted), and
+   the path of the agent's own copy (`machines.md` section 6). A message with files in `chat read`
+   ends with `[files: N, workriver chat show ID]`. The manager chose the
    fields of `agent read` from the recorded forms. Each row starts with
    `SEQ TIME generation G turn N KIND`, followed by the phase, how it ended, state,
    tool, level and request number when present. Show the text, title, plain text
@@ -411,26 +414,31 @@ the head and the body.
   message read. The page gets no `head` field. The command prints the head,
   the UTC time to the minute and the quoted message. A page gives up to 12
   lines per message, less if the service already cut it. The CLI names
-  `workriver chat show ID` at the cut. Only that command adds the size,
-  type and quoted name of each file. Neither command takes file contents.
+  `workriver chat show ID` at the cut, and beside a message with files their
+  number. Only that command gives each file: its size, type and quoted name, and
+  the path of the agent's own copy. Neither command prints file contents.
 - Only a notice has `about <kind> ID`, from its `record_kind` and `record_id`.
   The events `assigned`, `delivered`, `gate` and `gate_answered` all name their
   task as `about task ID`. The assignment opens with `Assigned to you.` and gives
   the commands to read and start that task, record the evidence of each check and
   deliver it, including the commit for a review of code. `finding_noted` names its finding, as
-  `about finding ID`; `task_noted` and `task_dropped` name their task.
+  `about finding ID`; `task_noted` and `task_dropped` name their task, `task_held` the gate put before one.
   The stored kind and the page's card stay as they were.
   In `about merge_result ID`, the id is the merge request's.
 - **With a delivery the teamlead is told what came of it**: one line of workriver's own under the
   head, above the blank line, `[workriver] Output d3 v1. Evidence: 2 passed, 1 failed. Findings: P1 1, P3 2.` A
   check whose outcome was not said is counted as `1 not said`; an implementation, a
   review or tests delivered with no check is `No checks run.`, with its findings after it; a design
-  and research hand in a note, not checks: with nothing to say of either there is the number alone, as with a gate's answer. The counts
+  and research hand in a note, not checks: with nothing to say of either there is the number alone, as with a gate's answer. A gate put before the task that is not over is named after them. The answer
+  to such a gate, sent to the agent that waits, says to look first whether the task is still its own, then to go on, or to tell the teamlead why not. The counts and those gates
   are written with the delivery (`task.counted`), so a message given again says the same. A note that
   writes such a line is under the blank line, as all of an agent's text. Only the prompt has
   it: the head in a brief and in `chat read` does not. With an addition to a finding the line is
   `[workriver] Added to finding P2-1 of task ID.`
-- After the text, slice L6 adds the paths of the message's files. Nothing else is added.
+- A message with files says so on that line of workriver's own, after what it says of the record:
+  ``[workriver] Files: 2. `workriver chat show ID` gives you your own copies.`` It has their number and
+  no name, which is another's text, and stands above the blank line, so that no text can pass for it.
+  Nothing is added after the text.
 
 **Every system message is a fixed sentence with no text an agent wrote** (the user,
 2026-12-13; unit R4): its record is named by the head's `about`, never quoted. An
@@ -500,7 +508,9 @@ The content follows [runtime.md](runtime.md) section 7's table, with these detai
   section 10, item 16). The `waiting` list holds only the caller's unfinished message
   deliveries. The brief shows these messages and the channel's last 10 posts,
   **each as its head and first line only**. A shortened preview names
-  `[cut: workriver chat show ID]`, as does a cut predecessor delivery.
+  `[cut: workriver chat show ID]`, as does a cut predecessor delivery. Any message shown so
+  that has files, a task's delivery and a handoff too, ends with `[files: N, workriver chat show ID]`:
+  after a new start the brief is all the agent has of it.
 - A repository is printed with its id; a teamlead's brief names the harnesses registered
   on its machine. Each harness row labels the name to use for `--harness`, the machine
   id and, when known, the version. The manager also sees the project's model settings.
@@ -593,16 +603,15 @@ it made: an agent follows an example line by line.
 If the user wants to check a candidate before merge, the manager puts that in the
 brief and the teamlead makes a gate for the user. When there is a review, the gate
 comes after it. Asking the user to run a command also takes a gate (page.md 21.9).
-Questions can still go in a thread. The path of a delivered file waits for the
-machine to fetch it.
+Questions can still go in a thread.
 
 | Name | For | Holds | Words at most |
 |---|---|---|---|
 | `manager`, `teamlead`, `worker` | That role | Its start guide, the same file (5.3) | 240 |
-| `chat` | All | Places and threads; `--to` and who each word reaches; a here-document; `--attach`; file names, types and sizes in `chat show` | 250 |
-| `task` | Worker, teamlead | Show, start, evidence, a note, deliver; a review's findings by `--findings` and the commit reviewed; adding to a finding; a blind review | 300 |
+| `chat` | All | Places and threads; `--to` and who each word reaches; a here-document; `--attach`; one's own copies of a message's files by `chat show` | 250 |
+| `task` | Worker, teamlead | Show, start, evidence, a note, deliver; a review's findings by `--findings` and the commit reviewed; adding to a finding; a blind review | 360 |
 | `manager-work` | Manager | A to-do to an intent, and an intent added only for work on no to-do; the brief of an intent; delegate (the teamlead is prompted by the notice; a post `--to teamlead` adds what the brief does not say); answering a merge request (wait, or merge now); supersede and split; done, after the notice that the team is closed | 400 |
-| `plan` | Teamlead | Lines and the four branch prefixes; where the base and the worktrees are; tasks, their kinds and what each is for, `--after`, gates; starting, assigning, stopping, closing and resuming workers; an idle worker costs memory | 400 |
+| `plan` | Teamlead | Lines and the four branch prefixes; where the base and the worktrees are; tasks, their kinds and what each is for, `--after`, gates; starting, assigning, stopping, closing and resuming workers; an idle worker costs memory | 480 |
 | `review` | Teamlead | A review task; a blind review and its worker; deciding findings, adding to one; a fix task with `--cause`; reading the delivered review with `task show --full` and making a gate for a user check | 300 |
 | `merge` | Teamlead | Close a line with its handoff; request; on "merge now": fetch, merge that commit, push, `merge done`; a failed push; `team finish`, its six conditions, the pending card | 350 |
 

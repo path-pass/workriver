@@ -179,7 +179,7 @@ impl Node {
     /// both when `fail`.
     pub fn make_task(&self, id: &str, fail: bool) -> Result<MessageId> {
         self.write(|u| {
-            let root = self.chat.post_quiet(u, &system(), intent_main(), &format!("task {id}"), Quiet::Nobody, Some(RecordRef { kind: "task".into(), id: id.into() }), None)?;
+            let root = self.chat.post_quiet(u, &system(), intent_main(), &format!("task {id}"), Quiet::Nobody, Some(RecordRef { kind: "task".into(), id: id.into(), said: None }), None)?;
             u.conn().execute("INSERT INTO task(id, thread_root) VALUES (?1, ?2)", params![id, root.as_str()]).map_err(fault)?;
             if fail {
                 return Err(Error::Fault(Fault::new(FaultKind::Refused, "the rule refused after both")));

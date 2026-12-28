@@ -42,6 +42,7 @@ const zhCN: OneForm<typeof en> = {
   showAll: '显示全部',
   reply: '在线程里回复',
   replies_other: '{{count}} 条回复',
+  answerWaits: '正在送达…',
   word: {
     not_delivered: '未送达',
     not_delivered_ended: '未送达',
@@ -144,6 +145,7 @@ const zhCN: OneForm<typeof en> = {
       gate_answered: '要你动手的事已回答',
       task_noted: '对任务要求的补充',
       task_dropped: '一个不再需要的任务',
+      task_held: '加在任务前面、要你动手的事',
       finding: '一个发现',
       finding_noted: '对一条发现的补充',
       finding_decided: '你对一条发现的决定',
@@ -159,6 +161,7 @@ const zhCN: OneForm<typeof en> = {
     },
     task_noted: '它的要求有补充',
     task_dropped: '不再需要',
+    task_held: '加在这个任务前面',
     notAssigned: '未指派',
     assignedTo: '指派给',
     deliveredBy: '交付者',

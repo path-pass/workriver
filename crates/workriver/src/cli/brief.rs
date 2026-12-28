@@ -217,7 +217,7 @@ fn worker(b: Worker,text: &mut String) -> Result<(),client::Failure> {
 #[derive(Deserialize)]
 struct Paths { id:String,name:String,base:Option<String>,worktrees:Option<String> }
 #[derive(Deserialize)]
-struct Preview { id:String,text:String,cut:bool }
+struct Preview { id:String,text:String,cut:bool,files:usize }
 
 impl Preview {
     fn write(self, out: &mut String) {
@@ -227,6 +227,7 @@ impl Preview {
         } else {
             body(out, &self.text);
         }
+        super::chat::has_files(out, self.files, &self.id);
     }
 }
 #[derive(Deserialize)]

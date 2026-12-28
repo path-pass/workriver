@@ -11,6 +11,7 @@ import { go, goToTask } from '../../app/route'
 import { ShowWork } from '../../app/showConversation'
 import type { Message } from '../../api/messages'
 import type { RecordKind, Said, TaskCard } from '../../api/wire'
+import { useNotice } from '../../agents/text'
 import { kindName } from '../../intents/kinds'
 import { useIntentText } from '../../intents/text'
 import { MessageText } from '../Message'
@@ -60,6 +61,7 @@ function Link({ to, work = true, children }: { to: Address | (() => void); work?
 
 export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
   const { t } = useChatText()
+  const notice = useNotice()
   const r = m.record
   switch (kind) {
     case 'task':
@@ -69,6 +71,7 @@ export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
     case 'gate_answered':
     case 'task_noted':
     case 'task_dropped':
+    case 'task_held':
       return r.task ? <TaskEvent m={m} kind={kind} task={r.task} /> : <Hidden m={m} />
     case 'finding':
     case 'finding_noted':
@@ -117,7 +120,7 @@ export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
     case 'agent':
       return (
         <>
-          <MessageText m={m} />
+          <MessageText m={r.notice ? { ...m, text: notice(r.notice), long: false } : m} />
           <Link to={agentAddress(m, r.id)}>{t('card.openAgent')}</Link>
         </>
       )
@@ -149,7 +152,7 @@ function agentAddress(m: Message, agent: string): Address {
 }
 
 /** A task's event: made (a thread's root), assigned, delivered, a gate waiting, a gate answered. */
-function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | 'delivered' | 'gate' | 'gate_answered' | 'task_noted' | 'task_dropped'; task: TaskCard }) {
+function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | 'delivered' | 'gate' | 'gate_answered' | 'task_noted' | 'task_dropped' | 'task_held'; task: TaskCard }) {
   const { t } = useChatText()
   const name = useTaskName(task)
   const intents = useIntentText()
@@ -211,6 +214,18 @@ function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | '
         <Head>
           <span className="font-mono text-ink">{name}</span>
           <span>· {outcome}</span>
+          <Link to={open}>{t('card.gate.see')}</Link>
+        </Head>
+      )
+    // The gate: whom its answer goes to is not said here, for it is known only when it is answered.
+    case 'task_held':
+      return (
+        <Head>
+          <span className="font-mono text-ink">{name}</span>
+          <span>
+            {kindName(intents.t, task)}: <span className="text-ink">{title}</span>
+          </span>
+          <span>· {t('card.task_held')}</span>
           <Link to={open}>{t('card.gate.see')}</Link>
         </Head>
       )

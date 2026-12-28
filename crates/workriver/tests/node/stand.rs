@@ -58,6 +58,7 @@ fn post_kind(record: Option<&str>, recipient: Option<&str>, text: &str) -> &'sta
         (Some("finding_decided"), _) => "finding_decided",
         (Some("task_noted"), _) => "task_noted",
         (Some("task_dropped"), _) => "task_dropped",
+        (Some("task_held"), _) => "task_held",
         (Some("line"), _) => "line_closed",
         (Some("team"), _) => "team_finished",
         (Some("intent"), _) => "intent_ended",
@@ -152,6 +153,8 @@ impl Node {
                 harness_error: None,
                 launch_try: None,
                 blind: None,
+                up_since: None,
+                short_runs: 0,
             };
             self.put_row(&row);
         } else {

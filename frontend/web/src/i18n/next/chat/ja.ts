@@ -42,6 +42,7 @@ const ja: OneForm<typeof en> = {
   showAll: 'すべて表示',
   reply: 'スレッドで返信',
   replies_other: '返信 {{count}} 件',
+  answerWaits: '送信中…',
   word: {
     not_delivered: '未配信',
     not_delivered_ended: '未配信',
@@ -144,6 +145,7 @@ const ja: OneForm<typeof en> = {
       gate_answered: '手動ステップへの回答',
       task_noted: 'タスクの要件への追加',
       task_dropped: '不要になったタスク',
+      task_held: 'タスクの前に追加された手動ステップ',
       finding: '指摘',
       finding_noted: '指摘への追記',
       finding_decided: '指摘へのあなたの判断',
@@ -159,6 +161,7 @@ const ja: OneForm<typeof en> = {
     },
     task_noted: '要件に追加がありました',
     task_dropped: '不要になりました',
+    task_held: 'このタスクの前に追加されました',
     notAssigned: '未割り当て',
     assignedTo: '割り当て先',
     deliveredBy: '納品者',

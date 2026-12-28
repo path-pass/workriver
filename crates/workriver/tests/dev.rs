@@ -872,10 +872,15 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     ("agent", "machine_id"),
     // The reason a harness failed to start (data.md 6.1).
     ("agent", "harness_error"),
+    // How long a start was up, and the short ones in a row (runtime.md 7, X10).
+    ("agent", "up_since"),
+    ("agent", "short_runs"),
     // A message's place in its channel, given at the post (services.md 11.3 step 2).
     ("message", "pos"),
     // The page's draft id of the user's post (chat.md 2; page.md P5).
     ("message", "draft"),
+    // The kind and values of a notice beside its text.
+    ("message", "said"),
     // When a line was closed or dropped (data.md 6.1).
     ("line", "ended_at"),
     // Whether its repository's source was changed after its end (data.md 6.1).
@@ -897,7 +902,7 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     // Who dropped a task, when and why.
     ("task", "dropped_by"), ("task", "dropped_at"), ("task", "dropped_why"),
     // What a gate offers the user to pick from, what was picked, and the answer that says so.
-    ("task", "options"), ("task", "picked"),
+    ("task", "options"), ("task", "picked"), ("task", "blocks"),
     // Which of what a task comes after is its main one.
     ("task_dep", "main"),
 ];

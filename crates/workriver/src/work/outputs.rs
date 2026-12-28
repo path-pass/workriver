@@ -128,16 +128,50 @@ pub(super) fn answered(gate: &Task, asked: &[Given], verdict: &Verdict) -> Strin
     }
 }
 
-/// What the teamlead is told with the answer `message` of the gate `id`: its number, and the
+/// What who is given the answer `message` of the gate `id` is told with it: its number, and what is
+/// next. `to_agent`: the one whose task the gate was put before goes on; else the teamlead, with the
 /// command that adds a task working from it and from what the gate asked about.
-pub fn answered_with<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId, message: &MessageId) -> Result<String, Fault> {
-    let intent = b.task(O, view, id)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {message} answers the gate {id}, which is not here")))?.intent;
+pub fn answered_with<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId, message: &MessageId, to_agent: bool) -> Result<String, Fault> {
+    let gate = b.task(O, view, id)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {message} answers the gate {id}, which is not here")))?;
+    let number = numbered(b, view, message)?;
+    if let (Some(held), true) = (&gate.blocks, to_agent) {
+        return Ok(format!("{number} The gate was put before task {held}. {} If you cannot, tell your teamlead why.", super::go_on(held)));
+    }
+    let intent = gate.intent;
+    let held = gate.blocks.map(|t| format!(" The gate was put before task {t}, whose agent was not sent this answer: pass on what it needs.")).unwrap_or_default();
     let asked = asked(b, view, id)?;
     let inputs: String = asked.iter().map(|g| &g.id).chain([message]).map(|o| format!(" --input {o}")).collect();
     Ok(format!(
-        "{} Next, if you decide that work follows: `workriver task add {intent} --kind KIND --after {id}{inputs} --title OUTCOME --file JOB`. Nothing follows from the answer by itself.",
-        numbered(b, view, message)?
+        "{number}{held} Next, if you decide that work follows: `workriver task add {intent} --kind KIND --after {id}{inputs} --title OUTCOME --file JOB`. Nothing follows from the answer by itself."
     ))
+}
+
+/// The user's answer (`message`) to `gate`, put before `task`, that its agent was not given, or not surely.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[ts(export_to = "wire.ts")]
+pub struct NotGiven {
+    pub message: String,
+    pub gate: String,
+    pub task: String,
+}
+
+impl std::fmt::Display for NotGiven {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "The user's answer to gate {}, put before task {}, may not have reached its agent: read it with `workriver output show {}` and see to what it asks.", self.gate, self.task, self.message)
+    }
+}
+
+/// What the teamlead is told of the messages `sent` to an agent that it was not given, or not surely:
+/// those that answer a gate put before its task.
+pub fn not_given<B: WorkStore>(b: &B, view: &B::View<'_>, sent: &[MessageId]) -> Result<Vec<NotGiven>, Fault> {
+    let mut said = Vec::new();
+    for m in sent {
+        let Some(o) = b.output(O, view, m)? else { continue };
+        let gate = b.task(O, view, &o.task)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {m} answers the gate {}, which is not here", o.task)))?;
+        let Some(held) = gate.blocks else { continue };
+        said.push(NotGiven { message: m.to_string(), gate: gate.id.to_string(), task: held.to_string() });
+    }
+    Ok(said)
 }
 
 /// Whether a gate that is not answered asks about something `agent` handed in: until it is, the

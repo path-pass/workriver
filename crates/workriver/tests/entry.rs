@@ -380,7 +380,7 @@ fn settled(s: &Serve, user: &str, id: &AgentId, recorded: u32) -> String {
         if restarted { assert!(row["start_error"].is_null(), "agent {id} failed to restart: {}", row["start_error"]); }
         // M1 stops running managers and teamleads before X10 reclaims
         // them. Only a worker or a failed launch stays stopped then.
-        let ended = state == "closed" || (state == "stopped" && (restarted || row["role"] == "worker" || row["start_error"].is_string()));
+        let ended = state == "closed" || (state == "stopped" && (restarted || row["role"] == "worker" || row["start_error"].is_object()));
         if ended || (restarted && state == "idle" && row["waits"] == json!({"held": null, "waiting": 0})) {
             let c = workriver::store::rusqlite::Connection::open_with_flags(s.data.join("workriver.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
             return c.query_row("SELECT secret FROM token WHERE kind = 'agent' AND agent_id = ?1 AND generation = ?2 AND ended_at IS NULL ORDER BY created_at DESC LIMIT 1", workriver::store::rusqlite::params![id.as_str(), g as i64], |r| r.get(0))
@@ -2870,7 +2870,11 @@ fn t2_to_t7_a_teamleads_lines_and_tasks_through_http() {
     let path = format!("/api/tasks/{t1}/drop");
     let why = json!({"reason": "superseded"});
     // The other intent's teamlead too: T7 is of its own intent's tasks.
-    refused_but(&fx, &s, &user, &path, &why, &["the teamlead", "the user", "the other intent's teamlead"], "W38,T7");
+    // A worker drops only a gate it put before a task.
+    refused_but(&fx, &s, &user, &path, &why, &["the teamlead", "the user", "the other intent's teamlead", "the worker", "the other intent's worker"], "W38,T7,T7a");
+    for worker in [&fx.worker, &fx.other_worker] {
+        assert_eq!(post(s.port, &path, worker, &why).json()["refused"]["params"]["row"], json!("T7a"));
+    }
     assert_eq!(post(s.port, &path, &fx.other_teamlead, &why).status, 403);
     // A command line of an earlier build sends no reason.
     refused_in_state(post(s.port, &path, tl, &json!({})), "dropping a task needs a reason: `workriver task drop TASK --reason WHY`");

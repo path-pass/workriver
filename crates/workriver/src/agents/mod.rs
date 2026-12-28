@@ -51,6 +51,7 @@ pub mod sidecars;
 pub(crate) mod store;
 mod consumer;
 mod daemon;
+mod notice;
 pub mod seam;
 
 use std::path::Path;
@@ -59,18 +60,21 @@ use std::time::{Duration, SystemTime};
 pub use consumer::{Consumer, Handled, PASS_AGAIN};
 #[cfg(feature = "stand-in")]
 pub use daemon::MOST_PAUSE;
+pub use notice::{AgentEvent, AgentNotice};
 pub use daemon::{Daemon, Handle, Queue, SHARE, Timings};
 pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, DirSeen, Entry, Event, Fail, Found, Killed, Launch, Local, ListedAs, Listed, ListedForm, Listing, MachineOrder, Observed, Process, ProcessOutcome, Report, Runtime, Seen, SeenBy, SweepTarget, Swept, Unknown};
 pub use store::{Agent, AgentState, By, Harness, HarnessError, Position, Reminder, ReminderKind, RoleScope, Stage, Start};
 
 use store::{Own, Port};
 use workriver_chat::{Chat, ChatStore};
+use workriver_sidecar::backoff::Backoff;
 use workriver_sidecar::protocol::ToDaemon;
 use workriver_unit::{Backend, Fault, FaultKind};
 
 use crate::access::chat::{self as access_chat, Channel, Place, PlaceFacts, Recipient, Scope};
 use crate::delivery::{self, Deliveries, DeliveryStore, New, Order, Origin, Sender, Things};
 use crate::access::{self, AccessStore, Action, AgentRef, AgentRow, BlindTask, Caller, Each, End, Error, Principal, Role, Target, Who, authorize};
+use crate::files::{self, FilesStore};
 use crate::ids::{AgentId, ApprovalId, FindingId, Fresh, IntentId, MachineId, MessageId, ProjectId, TaskId, ThingId};
 use crate::inputs::{self, InputsStore};
 use crate::projects::{self, Here, Model, Project, ProjectState, ProjectsStore};
@@ -103,6 +107,23 @@ const O: Own = Own(());
 /// The idle reminders' thresholds (runtime.md 6; two-way).
 pub const FIRST_REMINDER: Duration = Duration::from_secs(10 * 60);
 pub const SECOND_REMINDER: Duration = Duration::from_secs(30 * 60);
+
+/// How long a harness has to have been up for its end not to count as one soon after its
+/// start (X10, runtime.md 7).
+pub const STEADY: Duration = Duration::from_secs(10 * 60);
+/// A manager or a teamlead that ended this many times in a row soon after its start is not
+/// started again: its start failed.
+pub const MOST_SHORT_RUNS: u32 = 5;
+
+/// How long X10 waits before it starts again what has ended so many times in a row soon after
+/// its start: the one retry rule, from 1 s to 30 s.
+fn wait_before_start(short_runs: u32) -> Duration {
+    let mut backoff = Backoff::new(Duration::from_secs(1), Duration::from_secs(30));
+    for _ in 1..short_runs {
+        backoff.after(Duration::ZERO);
+    }
+    backoff.after(Duration::ZERO)
+}
 
 /// How long the consumer waits before it observes again a generation it found "not known"
 /// (runtime.md 12.2; two-way: N2 sets it).
@@ -219,7 +240,7 @@ pub struct AgentThings<'a, B: Backend> {
     pub b: &'a B,
 }
 
-impl<B: AgentsStore + InputsStore + WorkStore> Things<B> for AgentThings<'_, B> {
+impl<B: AgentsStore + InputsStore + WorkStore + FilesStore> Things<B> for AgentThings<'_, B> {
     fn answer(&self, view: &B::View<'_>, thing: &ThingId) -> Result<delivery::Answer, Fault> {
         inputs::answer_of(self.b, view, thing)
     }
@@ -228,7 +249,7 @@ impl<B: AgentsStore + InputsStore + WorkStore> Things<B> for AgentThings<'_, B> 
         inputs::card_of(self.b, view, thing)
     }
 
-    fn said_with(&self, view: &B::View<'_>, message: &MessageId, record: &workriver_chat::RecordRef) -> Result<Option<String>, Fault> {
+    fn said_with(&self, view: &B::View<'_>, message: &MessageId, to: &Recipient, record: &workriver_chat::RecordRef) -> Result<Option<String>, Fault> {
         match work::RecordKind::of(&record.kind) {
             Some(work::RecordKind::Delivered | work::RecordKind::GateAnswered) => {}
             Some(work::RecordKind::FindingNoted) => {
@@ -239,9 +260,13 @@ impl<B: AgentsStore + InputsStore + WorkStore> Things<B> for AgentThings<'_, B> 
         }
         let task = TaskId::parse(&record.id).map_err(|_| Fault::new(FaultKind::Broken, format!("message {message} names no task")))?;
         if work::RecordKind::of(&record.kind) == Some(work::RecordKind::GateAnswered) {
-            return work::answered_with(self.b, view, &task, message).map(Some);
+            return work::answered_with(self.b, view, &task, message, matches!(to, Recipient::Agent(_))).map(Some);
         }
         work::delivered_with(self.b, view, &task, message)
+    }
+
+    fn files(&self, view: &B::View<'_>, message: &MessageId) -> Result<usize, Fault> {
+        Ok(files::of_messages(self.b, view, std::slice::from_ref(message))?.values().map(Vec::len).sum())
     }
 
     fn place_for(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Place, Fault> {
@@ -293,6 +318,11 @@ pub fn card<B: AgentsStore + WorkStore + ChatStore>(b: &B, chat: &Chat<B>, unit:
     let record = crate::work::RecordKind::Approval.record(approval);
     let by = access_chat::scope(&Principal::workriver())?;
     Ok(chat.post_quiet(unit, &by, place, text, workriver_chat::Quiet::Nobody, Some(record), None)?)
+}
+
+/// The record of a notice's agent, with the notice.
+fn noticed(n: &AgentNotice) -> workriver_chat::RecordRef {
+    workriver_chat::RecordRef { said: Some(n.stored()), ..crate::work::RecordKind::Agent.record(&n.agent) }
 }
 
 fn notice_place<B: WorkStore>(b: &B, view: &B::View<'_>, a: &Agent) -> Result<Place, Fault> {
@@ -454,19 +484,26 @@ fn new_worker(machine: &MachineId, project: &ProjectId, intent: &IntentId, name:
         harness_error: None,
         launch_try: None,
         blind: None,
+        up_since: None,
+        short_runs: 0,
     }
 }
 
 /// Claims a new generation of `a` in the caller's unit (runtime.md 12.4): only when the
 /// present one is known dead with no close owed, or closed with its close accounted for; the
 /// row `starting` at turn 0, what the earlier generation's harness said emptied, its session
-/// kept for the resume, and the earlier generations' tokens ended. The spawn is X25's.
+/// kept for the resume unless `a` now names another harness, and the earlier generations' tokens
+/// ended. The spawn is X25's.
 fn new_generation<B: AgentsStore + InputsStore + AccessStore + DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, mut a: Agent) -> Result<Agent, Error> {
     if !may_claim(b, B::view(unit), &a)? {
         return Err(Error::Fault(Fault::new(FaultKind::Refused, format!("agent {} generation {} may still run: no new generation beside it", a.id, a.generation))));
     }
     // X16: the requests of the start it leaves are gone with it.
     inputs::gone(b, unit, &a.id, a.generation)?;
+    let harness = |a: &Agent| a.start.as_ref().map(|s| s.harness.clone());
+    if b.agent(O, B::view(unit), &a.id)?.is_some_and(|before| harness(&before) != harness(&a)) {
+        a.session = None;
+    }
     a.generation = after(a.generation, "the agent's generation")?;
     a.turn = 0;
     a.ended_turn = None;
@@ -478,6 +515,8 @@ fn new_generation<B: AgentsStore + InputsStore + AccessStore + DeliveryStore>(b:
     a.runs_version = None;
     a.unusable_reason = None;
     a.unusable_since = None;
+    a.up_since = None;
+    a.short_runs = 0;
     b.update_agent(O, unit, &a)?;
     access::end(b, unit, &a.id, End::NewGeneration(a.generation))?;
     Ok(a)
@@ -689,6 +728,8 @@ pub fn make_role<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, project: &Projec
         harness_error: None,
         launch_try: None,
         blind: None,
+        up_since: None,
+        short_runs: 0,
     };
     b.insert_agent(O, unit, &a)?;
     Ok(a.id)
@@ -752,7 +793,7 @@ pub fn remove_machine<B: AgentsStore + InputsStore + AccessStore + WorkStore + P
             let view = B::view(unit);
             let mut a = b.agent(O, view, &agent)?.ok_or_else(|| broken(format!("agent {agent} is not here")))?;
             if a.state == AgentState::Starting {
-                a.start_error = Some(work::MACHINE_REMOVED.into());
+                a.start_error = Some(work::Cause::MachineRemoved.stored());
             }
             if a.state != AgentState::Closed {
                 a.state = AgentState::Closed;
@@ -769,7 +810,7 @@ pub fn remove_machine<B: AgentsStore + InputsStore + AccessStore + WorkStore + P
             let p = projects::project(b, B::view(unit), &a.project)?.ok_or_else(|| broken(format!("project {} is not here", a.project)))?;
             if a.launch_try < Some(p.start_try) {
                 a.launch_try = Some(p.start_try);
-                a.start_error = Some(work::MACHINE_REMOVED.into());
+                a.start_error = Some(work::Cause::MachineRemoved.stored());
                 b.update_agent(O, unit, &a)?;
             }
         }
@@ -1052,6 +1093,11 @@ fn not_closing<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, agents
 /// Of these tasks, each with when its agent became idle, those X14 told the teamlead of.
 pub(crate) fn escalated<B: AgentsStore>(b: &B, view: &B::View<'_>, tasks: &[(TaskId, SystemTime)]) -> Result<Vec<TaskId>, Fault> {
     b.escalated(O, view, tasks)
+}
+
+/// The managers of these projects, read together.
+pub(crate) fn managers_of<B: AgentsStore>(b: &B, view: &B::View<'_>, projects: &[ProjectId]) -> Result<Vec<Agent>, Fault> {
+    b.managers_of(O, view, projects)
 }
 
 /// The current starts and closes of a sidebar's teamleads, read together.
@@ -1422,36 +1468,53 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
 
     // --- X10, X12 ---
 
+    /// The project of a `stopped` agent that X10 starts again; none for one it leaves: no
+    /// close is accepted and its last launch did not fail (that one waits for the user's start:
+    /// X1, X12), its project is open, and a teamlead's team is `working`. A worker is not
+    /// recovered: its teamlead decides (T17).
+    fn recovers(&self, view: &B::View<'_>, a: &Agent) -> Result<Option<Project>, Error> {
+        let on = a.on()?;
+        if a.role() == Role::Worker || a.start_error.is_some() || !projects::active(self.b, view, on)? || !may_claim(self.b, view, a)? || closes(self.b, view, a)?.closed() {
+            return Ok(None);
+        }
+        if let Some(i) = a.intent() && !work::team(self.b, view, i, on)?.is_some_and(|t| t.state == TeamState::Working && t.fail_reason.is_none()) {
+            return Ok(None);
+        }
+        Ok(projects::project(self.b, view, &a.project)?.filter(|p| p.state == ProjectState::Open))
+    }
+
+    /// The user asked for a start of `a` that no claim has taken up. X1 makes it for a teamlead
+    /// and X12 for a manager, never X10: so X10's claim alone keeps the count of [`Agent::short_runs`].
+    fn asked(&self, view: &B::View<'_>, a: &Agent, project: &Project) -> Result<bool, Error> {
+        Ok(match a.intent() {
+            Some(i) => work::start_due(self.b, view, a.on()?, i)?,
+            None => a.launch_try.is_some_and(|t| project.start_try > t),
+        })
+    }
+
     /// X10: recovers each manager or teamlead of this machine (its row's `machine_id`) whose
-    /// process died (`stopped`, never `lost`) and for which no close is accepted: a new
-    /// generation, to be spawned by X25, working where this machine's data puts it. A teamlead
-    /// only while its team is `working` and its last start did not fail (that one is left to
-    /// `intent start-again`); a manager only while its project is open and its last launch did
-    /// not fail (that one waits for `project start-again`: X12). A worker is not recovered: its
-    /// teamlead decides. For each, whether it was recovered.
+    /// process died (`stopped`, never `lost`) and that [`Agents::recovers`] names: a new
+    /// generation, to be spawned by X25, working where this machine's data puts it. One that
+    /// ended by itself waits first ([`wait_before_start`]); one the user asked to start is left
+    /// to that request ([`Agents::asked`]). For each, whether it was recovered; and when the
+    /// first of those that wait is due.
     #[deny(dead_code)]
-    pub(crate) fn recover(&self) -> Result<Each<AgentId>, Error> {
+    pub(crate) fn recover(&self) -> Result<(Each<AgentId>, Option<SystemTime>), Error> {
         let dead = self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &[AgentState::Stopped])?))?;
         let one = |id: &AgentId| {
             self.b.write(|unit| {
                 let view = B::view(unit);
                 let a = self.row(view, id)?;
-                if a.machine.as_ref() != Some(self.me()) || !projects::active(self.b, view, self.me())?
-                    || a.state != AgentState::Stopped || !may_claim(self.b, view, &a)? || closes(self.b, view, &a)?.closed() || a.start_error.is_some() {
-                    return Ok(());
+                if a.machine.as_ref() != Some(self.me()) || a.state != AgentState::Stopped {
+                    return Ok(None);
                 }
-                let Some(project) = projects::project(self.b, view, &a.project)?.filter(|p| p.state == ProjectState::Open) else {
-                    return Ok(());
-                };
-                let launch_try = match &a.scope {
-                    RoleScope::Teamlead(i) => match work::team(self.b, view, i, self.me())? {
-                        Some(t) if t.state == TeamState::Working && t.fail_reason.is_none() => None,
-                        _ => return Ok(()),
-                    },
-                    RoleScope::Manager => Some(project.start_try),
-                    // Its teamlead starts a worker again (T17), never the recovery.
-                    RoleScope::Worker(_) => return Ok(()),
-                };
+                let Some(project) = self.recovers(view, &a)? else { return Ok(None) };
+                if self.asked(view, &a, &project)? { return Ok(None) }
+                let (by_itself, short_runs) = (a.up_since.is_some(), a.short_runs);
+                let due = a.state_since + wait_before_start(short_runs);
+                if by_itself && due > crate::ids::now() {
+                    return Ok(Some(due));
+                }
                 let start = a.start.clone().expect("a stopped row was started: only a row at generation 0 has no start (checked at its read)");
                 let start = match a.scope {
                     RoleScope::Manager if self.b.before_move(O, view, id, a.generation)?.is_some() => self.manager_start(view, &a, &project)?,
@@ -1459,15 +1522,19 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                     _ => start,
                 };
                 let mut claimed = new_generation(self.b, unit, Agent { start: Some(start), ..a })?;
-                if launch_try.is_some() {
-                    claimed.launch_try = launch_try;
-                    self.b.update_agent(O, unit, &claimed)?;
+                claimed.short_runs = short_runs;
+                if claimed.role() == Role::Manager {
+                    claimed.launch_try = Some(project.start_try);
                 }
-                self.tell(unit, &claimed, &format!("Agent {} stopped and is being started again (generation {}).", claimed.id, claimed.generation))?;
-                Ok::<_, Error>(())
+                self.b.update_agent(O, unit, &claimed)?;
+                let what = AgentEvent::StartedAgain { generation: claimed.generation };
+                if by_itself { self.note(unit, &claimed, what)? } else { self.tell(unit, &claimed, what, Vec::new())? }
+                Ok::<_, Error>(None)
             })
         };
-        Ok(dead.into_iter().filter(|a| a.role() != Role::Worker).map(|a| (a.id.clone(), one(&a.id))).collect())
+        let mut next = None;
+        let each = dead.into_iter().filter(|a| a.role() != Role::Worker).map(|a| (a.id.clone(), one(&a.id).map(|due| next = next.into_iter().chain(due).min()))).collect();
+        Ok((each, next))
     }
 
     /// X12, the start: each manager whose row names this machine (its `machine_id`, which
@@ -1476,8 +1543,8 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// of its present start, and no request newer than it: [`automatic`]): a new
     /// generation of the row made with the project, working where this machine's data puts
     /// it, when it was never started or is closed with its close accounted for, or of one whose
-    /// launch failed once `project start-again` raised the try past that launch's. One that
-    /// runs, starts, is lost, owes a close or died is left to itself and to X10.
+    /// launch failed or that died, once `project start-again` raised the try past that launch's.
+    /// One that runs, starts, is lost, owes a close or died is left to itself and to X10.
     #[deny(dead_code)]
     pub(crate) fn start_managers(&self) -> Result<Each<ProjectId>, Error> {
         let me = self.me();
@@ -1493,7 +1560,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                     return Ok(None);
                 }
                 let c = closes(self.b, view, &m)?;
-                if !claimable(&m, &c) || !automatic(&m, &c, &pr) || (m.state == AgentState::Stopped && m.start_error.is_none()) {
+                if !claimable(&m, &c) || !automatic(&m, &c, &pr) || (m.state == AgentState::Stopped && m.start_error.is_none() && !self.asked(view, &m, &pr)?) {
                     return Ok(None);
                 }
                 let start = self.manager_start(view, &m, &pr)?;
@@ -1622,9 +1689,24 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// channel, to its teamlead (a teamlead's: to the manager, in the same place); a
     /// manager's, in the project's channel to the user. In the caller's unit, which writes the
     /// record, with the message's delivery row.
-    fn tell(&self, unit: &mut B::Unit<'_>, a: &Agent, text: &str) -> Result<(), Error> {
+    fn tell(&self, unit: &mut B::Unit<'_>, a: &Agent, event: AgentEvent, answers: Vec<work::NotGiven>) -> Result<(), Error> {
         let (place, to) = place_for(self.b, B::view(unit), a)?;
-        self.post(unit, &place, to, text, a)
+        self.say(unit, &place, to, &AgentNotice { agent: a.id.to_string(), event: Some(event), answers })
+    }
+
+    /// `notice` in `place` to `to`: its text, and its kind and values beside it.
+    fn say(&self, unit: &mut B::Unit<'_>, place: &Place, to: Recipient, notice: &AgentNotice) -> Result<(), Error> {
+        post(self.b, self.chat, unit, place, to, &notice.to_string(), noticed(notice)).map(drop)
+    }
+
+    /// The same to nobody: what happened is on record where the agent is, not unread for the
+    /// user and given to no agent.
+    fn note(&self, unit: &mut B::Unit<'_>, a: &Agent, event: AgentEvent) -> Result<(), Error> {
+        let (place, _) = place_for(self.b, B::view(unit), a)?;
+        let notice = AgentNotice { agent: a.id.to_string(), event: Some(event), answers: Vec::new() };
+        let by = access_chat::scope(&Principal::workriver())?;
+        self.chat.post_quiet(unit, &by, place, &notice.to_string(), workriver_chat::Quiet::Nobody, Some(noticed(&notice)), None)?;
+        Ok(())
     }
 
     /// A system message about `a` in `place` to `to`, in the caller's unit; chat writes its
@@ -1704,7 +1786,9 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         let idle = self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &[AgentState::Idle])?))?;
         let mut out = Reminding::default();
         for a in idle {
-            let plan = match self.b.read(|view| self.plan(view, &a)) {
+            // The time it waited on the user for a gate is not idle time.
+            let since = |view: &B::View<'_>, a: &Agent| Ok::<_, Error>(work::gate_ended(self.b, view, &a.id)?.map_or(a.state_since, |end| end.max(a.state_since)));
+            let (plan, from) = match self.b.read(|view| Ok::<_, Error>((self.plan(view, &a)?, since(view, &a)?))) {
                 Ok(p) => p,
                 Err(e) => {
                     out.each.push((a.id.clone(), Err(e)));
@@ -1712,7 +1796,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                 }
             };
             for d in plan {
-                let due = a.state_since + d.wait;
+                let due = from + d.wait;
                 if due > now {
                     out.next = Some(out.next.map_or(due, |n| n.min(due)));
                     continue;
@@ -1725,7 +1809,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                         return Ok(false);
                     }
                     // Everything the plan looked at, again in this unit.
-                    if !self.plan(view, &row)?.iter().any(|n| n.subject == d.subject && n.kind == d.kind) {
+                    if since(view, &row)? != from || !self.plan(view, &row)?.iter().any(|n| n.subject == d.subject && n.kind == d.kind) {
                         return Ok(false);
                     }
                     self.b.put_reminder(O, unit, &reminder)?;
@@ -1793,5 +1877,25 @@ fn reminder_text(kind: ReminderKind, a: &Agent) -> String {
         ReminderKind::Lead(Stage::First) => "Your team is working and you have been idle for 10 minutes. If you are waiting for something, say what.".into(),
         ReminderKind::Lead(Stage::Second) => format!("Teamlead {} has been idle for 30 minutes while its team is working.", a.id),
         ReminderKind::Free => format!("Worker {} has been idle for 10 minutes with no task. Close it if it is not needed: idle agents hold memory.", a.id),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The bound itself, by the two times on the row: no clock is read.
+    #[test]
+    fn a_start_was_steady_from_ten_minutes_up_to_its_end() {
+        let up = std::time::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let ended = |up_since, lived| {
+            let start = Start { harness: "codex".into(), model: None, dir: "/".into(), started_by: By::Workriver };
+            let a = new_worker(&MachineId::parse("0193a000-0000-7000-8000-00000000000a").unwrap(), &ProjectId::new(), &IntentId::new(), "a", start);
+            Agent { up_since, state_since: up + lived, ..a }.was_steady()
+        };
+        let short = Duration::from_millis(1);
+        assert_eq!([STEADY - short, STEADY, STEADY + short].map(|lived| ended(Some(up), lived)), [false, true, true]);
+        assert!(!ended(None, STEADY), "never up");
+        assert!(!ended(Some(up + short), Duration::ZERO), "a clock set back");
     }
 }

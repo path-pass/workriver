@@ -1453,13 +1453,14 @@ test('a_reader_at_the_bottom_still_follows_once_a_page_above_was_dropped', async
   await expect(page.locator(`[data-message="${early}"]`)).toBeInViewport()
   await settled(page)
   await keepsNoRows(page)
-  // once: how often the position was written up, by the page alone, on the way down.
+  // once: how often the position was written up, by the page alone, on the way down. In steps
+  // of 40 px that was 660 frames, and in WebKit on a slow CI machine over a minute of the test's two.
   const back = await list(page).locator('[data-scroller]').evaluate(async s => {
     const list = s.closest<HTMLElement>('[data-conversation-list]')!
     s.dispatchEvent(new WheelEvent('wheel', { deltaY: 1, bubbles: true }))
     let back = 0
     while (list.dataset.end !== '' || s.scrollHeight - s.clientHeight - s.scrollTop >= 1) {
-      const was = (s.scrollTop += 40)
+      const was = (s.scrollTop += 200)
       await new Promise(ok => requestAnimationFrame(ok))
       if (s.scrollTop < was - 100) back++
     }

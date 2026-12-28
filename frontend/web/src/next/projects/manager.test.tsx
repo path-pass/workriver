@@ -9,7 +9,7 @@ import '@/i18n'
 import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Live } from '../api/live'
-import type { Agent, Machine } from '../api/wire'
+import type { Agent, Cause, Machine } from '../api/wire'
 import { LiveContext } from '../api/useLive'
 import { Manager } from './Manager'
 import { ManagerLine } from './ManagerLine'
@@ -97,6 +97,24 @@ it('keeps the file refusal on the manager’s line in the rail', async () => {
 })
 
 it.each([
+  ['en', ['stopped: its process is gone', 'stopped: the program reported: exit ⟨U+202E⟩1', 'stopped: update workriver on Studio: it is older than where the data service runs', 'stopped: made before']],
+  ['zh-CN', ['已停止：它的进程已不在', '已停止：程序报告：exit ⟨U+202E⟩1', '已停止：请更新 Studio 上的 workriver：它比数据服务那边的旧', '已停止：made before']],
+  ['ja', ['停止：プロセスがなくなりました', '停止：プログラムの報告：exit ⟨U+202E⟩1', '停止：Studio の workriver を更新してください：データサービス側より古いです', '停止：made before']],
+] as const)('why it stopped is said in the page\'s language, the program\'s own words and an old record\'s as they are (%s)', async (lang, said) => {
+  const previous = i18n.language
+  try {
+    await i18n.changeLanguage(lang)
+    const causes: Cause[] = [{ kind: 'process_gone' }, { kind: 'reported', text: 'exit \u202e1' }, { kind: 'machine_older', machine: 'Studio' }, { kind: 'text', text: 'made before' }]
+    for (const [k, start_error] of causes.entries()) {
+      await draw(<ManagerLine project="p" manager={{ ...manager, state: 'stopped', situation: { row: 'stopped' }, start_error }} />)
+      expect(host.querySelector('[data-manager-line] span.truncate')!.textContent).toBe(said[k])
+    }
+  } finally {
+    await act(async () => void (await i18n.changeLanguage(previous)))
+  }
+})
+
+it.each([
   ['en', 'claude has not been added.', 'claude was not found or cannot be run.'],
   ['zh-CN', '还没添加 claude。', '找不到 claude 或无法执行。'],
   ['ja', 'claude が追加されていません。', 'claude が見つからないか、実行できません。'],
@@ -105,7 +123,7 @@ it.each([
   try {
     await i18n.changeLanguage(lang)
     for (const [code, expected] of [['not_added', absent], ['cannot_run', missing]] as const) {
-      const stopped: Agent = { ...manager, machine: 'north', state: 'stopped', start_again: true, situation: { row: 'stopped' }, harness_error: code, start_error: 'fallback' }
+      const stopped: Agent = { ...manager, machine: 'north', state: 'stopped', start_again: true, situation: { row: 'stopped' }, harness_error: code, start_error: { kind: 'text', text: 'fallback' } }
       await draw(<ManagerLine project="p" manager={stopped} machines={machines} />)
       const words = host.querySelector('[data-manager-line] span.truncate')!.textContent
       expect(words).toContain(expected)

@@ -88,7 +88,7 @@ impl Message {
             let kind = match record.kind.as_str() {
                 "assigned" | "delivered" | "gate" | "gate_answered" => "task",
                 "finding_noted" | "finding_decided" => "finding",
-                "task_noted" | "task_dropped" => "task",
+                "task_noted" | "task_dropped" | "task_held" => "task",
                 other => other,
             };
             about = format!(" · about {kind} {}", record.id);

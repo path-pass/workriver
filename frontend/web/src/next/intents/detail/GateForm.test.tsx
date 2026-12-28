@@ -13,7 +13,7 @@ import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Refused, Unreachable } from '../../api/client'
 import { Live } from '../../api/live'
 import { LiveContext } from '../../api/useLive'
-import type { GateIn } from '../../api/wire'
+import type { Agent, GateIn } from '../../api/wire'
 import { RefsContext } from '../../chat/refs'
 import { AnswersContext, HOLD_MS, useAnswers, type Answers } from './answers'
 import { GateDraftsContext } from './drafts'
@@ -50,6 +50,7 @@ beforeEach(() => {
   svc.read = async () => whole()
   svc.reads = 0
   hidden = false
+  agents = new Map()
   live = new Live({ hidden: () => hidden }, () => 0)
   live.first()
   el = document.createElement('div')
@@ -64,7 +65,9 @@ function Page({ children }: { children: ReactNode }) {
   const answers = (held = useAnswers())
   return <AnswersContext.Provider value={answers}><GateDraftsContext.Provider value={answers.drafts}>{children}</GateDraftsContext.Provider></AnswersContext.Provider>
 }
-const page = (node: ReactNode) => <LiveContext.Provider value={live}><TooltipProvider><RefsContext.Provider value={{ project: 'p', names: {}, agents: new Map() }}><Page>{node}</Page></RefsContext.Provider></TooltipProvider></LiveContext.Provider>
+/** The agents as read; none until a case gives them. */
+let agents: ReadonlyMap<string, Agent> | undefined
+const page = (node: ReactNode) => <LiveContext.Provider value={live}><TooltipProvider><RefsContext.Provider value={{ project: 'p', names: {}, agents }}><Page>{node}</Page></RefsContext.Provider></TooltipProvider></LiveContext.Provider>
 const show = (node: ReactNode) => act(async () => root.render(page(node)))
 const open = (g: Task = gate) => show(<GateOutput key={g.id} unit={unit} gate={g} />)
 const away = () => show(<span>Another task</span>)
@@ -659,6 +662,7 @@ describe('the files of an answer', () => {
 
 describe('a gate that was answered', () => {
   it('lists every answer, oldest first: result, when, note, files, whether it reached the teamlead; a refused one its receipt', async () => {
+    agents = new Map([['t', { id: 't', name: 'lead-1', role: 'teamlead' } as Agent]])
     const said = { kind: 'message', agent: 't', word: 'took_effect', reason: null, beside: null, since: null, take_back: null } as unknown as Answer['said']
     await open(gateOf({ state: 'done' }, [
       { id: 'a1', result: 'problem', note: 'It is blank', at: '2026-11-21T10:00:00Z', files: [{ id: 'f1', name: 'blank.txt', mime: 'text/plain', size: 2048 }], said },
@@ -668,5 +672,16 @@ describe('a gate that was answered', () => {
     expect(first!.textContent).toMatch(/^Problem · .*It is blankblank\.txt2 kB.*To the teamlead:.*took effect.*Copy message/)
     expect(second!.textContent).toMatch(/^Done · .* · not accepted: answered by another answer$/)
     expect(form()).toBeNull()
+  })
+
+  it.each([
+    ['the teamlead', { id: 't', name: 'lead-1', role: 'teamlead' }, 'To the teamlead:'],
+    ['the worker that waited for it', { id: 't', name: 'worker-1', role: 'worker' }, 'To worker-1:'],
+    ['an agent not read: by its id, never as the teamlead', undefined, 'To t:'],
+  ])('says whose the message is that its state is of: %s', async (_, agent, says) => {
+    agents = agent && new Map([['t', agent as Agent]])
+    const said = { kind: 'message', agent: 't', word: 'took_effect', reason: null, beside: null, since: null, take_back: null } as unknown as Answer['said']
+    await open(gateOf({ state: 'done' }, [{ id: 'a1', result: 'done', at: '2026-11-21T10:00:00Z', files: [], said }]))
+    expect(el.querySelector('[data-state]')!.previousElementSibling!.textContent).toBe(says)
   })
 })
