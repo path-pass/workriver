@@ -269,7 +269,8 @@ impl Machine {
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
         let machine = self.clone();
         runtime.spawn(crate::metrics::sample(self.load.clone()));
-        runtime.spawn_blocking(|| crate::code::Git::say_if_missing("the code of this machine's lines is not copied"));
+        // Not the runtime's: its end would wait for a git that does not answer.
+        std::thread::spawn(|| crate::code::Git::say_if_missing("the code of this machine's lines is not copied"));
         let (send, mut orders) = mpsc::channel(256);
         self.orders.set(send).expect("one order worker");
         std::thread::Builder::new().name("machine-orders".into()).spawn(move || {

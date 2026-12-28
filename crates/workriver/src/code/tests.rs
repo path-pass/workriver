@@ -9,24 +9,28 @@ use super::*;
 const LONG: Duration = Duration::from_secs(60);
 
 /// A directory on another disk, which the user named by a link, is measured there; a link in it
-/// leads nowhere.
+/// leads nowhere, and what else the user keeps in it is not a copy.
 #[test]
 fn the_copies_are_measured_where_they_are_and_nothing_else_is() {
     let dir = tempfile::tempdir().unwrap();
     let (far, named, other) = (dir.path().join("far"), dir.path().join("named"), dir.path().join("other"));
-    let objects = far.join("r1.git/objects");
+    let copy = far.join(format!("{}.git", RepositoryId::new()));
+    let objects = copy.join("objects");
     std::fs::create_dir_all(&objects).unwrap();
-    std::fs::create_dir(&other).unwrap();
     std::fs::write(objects.join("pack"), vec![7; 100_000]).unwrap();
-    std::fs::write(far.join("r1.git/HEAD"), "ref: refs/heads/main\n").unwrap();
-    std::fs::write(other.join("large"), vec![7; 3_000_000]).unwrap();
-    symlink(&other, far.join("r1.git/other")).unwrap();
+    std::fs::write(copy.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    for beside in [&other, &far.join("backup"), &far.join("notes.git")] {
+        std::fs::create_dir(beside).unwrap();
+        std::fs::write(beside.join("large"), vec![7; 3_000_000]).unwrap();
+    }
+    std::fs::write(far.join("large"), vec![7; 3_000_000]).unwrap();
+    symlink(&other, copy.join("other")).unwrap();
     symlink(other.join("large"), objects.join("large")).unwrap();
     symlink(&far, objects.join("round")).unwrap();
     symlink(&far, &named).unwrap();
     let on_disk = |path: &Path| path.symlink_metadata().unwrap().blocks() * 512;
-    let all = ["r1.git", "r1.git/HEAD", "r1.git/other", "r1.git/objects", "r1.git/objects/pack", "r1.git/objects/large", "r1.git/objects/round"];
-    let bytes = all.iter().map(|p| on_disk(&far.join(p))).sum();
+    let all = ["", "HEAD", "other", "objects", "objects/pack", "objects/large", "objects/round"];
+    let bytes = all.iter().map(|p| on_disk(&copy.join(p))).sum();
     assert!((100_000..1_000_000).contains(&bytes), "{bytes}");
     assert_eq!(Disk::named(named.clone()).measure(Instant::now() + LONG), Taken::Measured { bytes });
     assert_eq!(Disk::named(named).measure(Instant::now()), Taken::Unfinished);

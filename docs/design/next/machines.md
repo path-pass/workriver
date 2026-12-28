@@ -855,7 +855,8 @@ else**: when it opens, when its connection comes or goes, and by "read again". N
 push and no list of the machines measures it, and it is not kept. The data service walks the
 mirrors' directory, the one 5.8 names when there is one, on a thread of its own, one walk at a
 time, and follows no link in it. What it says is what the files take on the disk, as `du`
-counts it, with the mirrors of repositories that were removed. The card waits 2 s
+counts it, of every `<repository id>.git` there, those of repositories that were removed too;
+what else the user keeps in that directory is not counted. The card waits 2 s
 for it **[two-way]**: past that it says "not measured in time", never 0, and the walk goes on
 for up to 30 s, so that reading again finds the disk's directory in memory. Measured on an Apple
 laptop with a year of made-up data (12 mirrors of 6,700 loose objects, the most git leaves

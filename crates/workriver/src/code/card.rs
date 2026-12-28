@@ -1,6 +1,7 @@
 //! What a machine's card says of the code (machines.md 5.7 and 8): which git its service runs, and
 //! what the copies take where they are. Both are found out as the card is read, by nothing else, and
 //! neither holds it up: a git or a disk may take its time, or never answer.
+use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
@@ -10,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::Disk;
+use crate::ids::RepositoryId;
 
 /// The longest that a card waits for either.
 pub const CARD_WITHIN: Duration = Duration::from_secs(2);
@@ -38,8 +40,10 @@ pub enum Git { Found { version: String }, Missing }
 /// Something found out on a thread of its own, **one at a time**: who asks meanwhile gets what
 /// that one finds and waits no longer than its first asker does. So what never answers holds one
 /// thread, and a card that is read again and again waits for it once.
-pub(super) struct Asked<T>(pub(super) Mutex<Option<(Instant, JoinHandle<()>, Found<T>)>>);
+pub(super) struct Asked<T>(pub(super) Mutex<Option<Asking<T>>>);
 
+/// Since when, the thread, and what it found.
+type Asking<T> = (Instant, JoinHandle<()>, Found<T>);
 type Found<T> = Arc<(Mutex<Option<T>>, Condvar)>;
 
 impl<T: Clone + Send + 'static> Asked<T> {
@@ -107,20 +111,24 @@ impl Disk {
     }
 }
 
-/// What everything in `root` takes on its disk, as `du` counts it; None when `until` came first.
-/// No link in it is followed, and what git takes away meanwhile is not there.
+/// What the copies in `root` take on its disk, as `du` counts it; None when `until` came first.
+/// Whatever has not the name of a copy is the user's. No link is followed in there, and what git
+/// takes away meanwhile is not there.
 fn on_disk(root: &Path, until: Instant) -> std::io::Result<Option<u64>> {
     use std::os::unix::fs::MetadataExt;
     let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+    let copy = |name: &OsStr| name.to_str().and_then(|n| n.strip_suffix(".git")).is_some_and(|id| RepositoryId::parse(id).is_ok());
     let (mut bytes, mut dirs) = (0, vec![root.to_owned()]);
     while let Some(dir) = dirs.pop() {
+        let top = dir == root;
         let entries = match std::fs::read_dir(&dir) {
-            Err(e) if gone(&e) && dir != root => continue,
+            Err(e) if gone(&e) && !top => continue,
             entries => entries?,
         };
         for entry in entries {
             if Instant::now() >= until { return Ok(None) }
             let entry = entry?;
+            if top && !copy(&entry.file_name()) { continue }
             let found = match entry.metadata() {
                 Err(e) if gone(&e) => continue,
                 found => found?,
