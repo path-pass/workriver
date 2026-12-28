@@ -1239,11 +1239,39 @@ fn a_mirrors_name_that_is_a_link_leads_nowhere() {
     }
 }
 
+/// The data service is on another computer now, and what stands for ssh leaves this file and fails.
+fn elsewhere(r: &mut Rig) -> PathBuf {
+    let (ssh, called) = (r.dir.path().join("ssh"), r.dir.path().join("called"));
+    std::fs::write(&ssh, format!("#!/bin/sh\necho >> '{}'\nexit 255\n", called.display())).unwrap();
+    std::fs::set_permissions(&ssh, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    Arc::get_mut(&mut r.code).unwrap().far = Some(Far::new("workriver-test.invalid".into(), format!("'{}'", ssh.display())).unwrap());
+    called
+}
+
+#[test]
+fn over_ssh_a_repository_of_another_format_than_the_lists_is_not_pushed() {
+    let mut r = Rig::new();
+    let called = elsewhere(&mut r);
+    r.make();
+    let mut listed = r.listed(&[(L1, of("feat/x"))]);
+    listed.format = Some(Format::Sha256);
+    r.give(vec![listed.clone()]);
+    r.looks();
+    assert_eq!(r.said(), [(1, failed(L1, Reason::OtherFormat))]);
+    assert!(!called.exists());
+    // The control: with its own format ssh is started, and what became of it is asked.
+    listed.format = Some(Format::Sha1);
+    r.give(vec![listed]);
+    r.looks();
+    assert!(matches!(&r.said()[..], [(2, Outcome::Failed { .. }), (2, Outcome::Stale { .. })]));
+    assert!(called.exists());
+}
+
 /// The list's own path is where it goes; what a shell over there could read otherwise goes nowhere.
 #[test]
 fn a_path_over_ssh_is_the_lists_and_never_a_word_of_a_shell() {
     let mut r = Rig::new();
-    Arc::get_mut(&mut r.code).unwrap().far = Some(Far::new("box".into(), "false".into()).unwrap());
+    let called = elsewhere(&mut r);
     r.make();
     let mut listed = r.listed(&[(L1, of("feat/x"))]);
     listed.mirror = Path::new("/elsewhere/of its own").join(listed.mirror.file_name().unwrap());
@@ -1259,5 +1287,5 @@ fn a_path_over_ssh_is_the_lists_and_never_a_word_of_a_shell() {
         let said = r.said();
         assert!(matches!(&said[..], [(_, Outcome::Failed { reason: Reason::Other { detail }, .. })] if detail.contains("cannot go over ssh")), "{root}: {said:?}");
     }
-    assert_eq!(r.pushed(), 0);
+    assert!(!called.exists());
 }

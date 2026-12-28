@@ -457,6 +457,9 @@ impl Code {
             if std::mem::replace(named, true) { return Next::Nothing }
             return Next::Say(state.answer(Outcome::NoMirror { repository: job.repository.clone(), format }));
         }
+        if self.far.is_some() && job.format != Some(format) {
+            return Next::Say(state.tell(job, asked, None, Outcome::Failed { line: asked.line.clone(), reason: Reason::OtherFormat }));
+        }
         if let Some(pause) = r.pause.iter().chain(&l.pause).filter(|p| p.until > now).max_by_key(|p| p.until) {
             sooner(wake, pause.until);
             let reason = pause.why.clone();

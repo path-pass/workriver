@@ -817,7 +817,8 @@ git --git-dir=<data>/pushes/<repository id>.git push --porcelain --no-verify \
   followed by a look at the mirror and its ref; from another there is no such read, and none is
   guessed: the push is of unknown outcome, the line waits, and the data service is asked for its list
   again, which says what the mirror holds. What git there says itself is taken: the ref is stale, or
-  locked, or there is no mirror.
+  locked, or there is no mirror. The mirror's object format is the list's: a repository of another is
+  not pushed, and the line told so.
 - **Its reason over ssh is the line before git's last words**, which are always the same ("Could not
   read from remote repository", "the remote end hung up unexpectedly"): that line is ssh's own
   ("Permission denied (publickey).", "Host key verification failed.") or the last one from over there
