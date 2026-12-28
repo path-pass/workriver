@@ -383,6 +383,8 @@ fn send(far: Option<&Far>, own: &Path, place: &Path, mirror: &Path, line: &str, 
             Some(Ok(now)) if now.as_deref() == Some(id.as_str()) => Pushed::Done { id },
             Some(Ok(now)) if now.as_deref() != expected => Pushed::Stale,
             _ if String::from_utf8_lossy(&out.stderr).contains(".lock': File exists") => Pushed::Failed(Reason::Locked),
+            // Git 2.52 says no more of a lock than this, and the same of a new line that another made first.
+            asked if summary.ends_with("(reference already exists)") && (expected.is_some() || matches!(asked, Some(Ok(_)))) => Pushed::Failed(Reason::Locked),
             _ if is_partial(&objects) && summary.contains("unpacker error") => Pushed::Failed(Reason::Partial),
             asked => {
                 let why = Reason::Refused { detail: clean(summary.trim_start_matches("[remote rejected]").trim().trim_start_matches('(').trim_end_matches(')')) };
