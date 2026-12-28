@@ -238,8 +238,9 @@ fn what_the_machine_said_and_an_older_definition_are_told() {
     assert_eq!((&c["failed"], &c["machine"]["link"]), (&json!({"kind": "no_base"}), &json!({"state": "connected"})));
     logged(&s, &["NoBase", node::A, fx.w.remote.as_str(), line.as_str()]);
     edit(json!({"base": "main"}));
-    let c = code_until(&s, &user, &line, |c| c["copy"]["state"] == "held");
-    assert_eq!((&c["copy"]["current"], c.get("failed")), (&json!(true), None), "{c}");
+    // The copy has it a moment before the machine says that it arrived.
+    let c = code_until(&s, &user, &line, |c| c["copy"]["state"] == "held" && c.get("failed").is_none());
+    assert_eq!(c["copy"]["current"], true, "{c}");
 
     edit(json!({"branch": "feat/later"}));
     let old = code(&s, &user, &line);
