@@ -13,8 +13,8 @@ use super::error::{Error, Result};
 /// How long any connection waits for a lock before it gives up, and a read for a connection.
 pub(crate) const BUSY: Duration = Duration::from_secs(5);
 
-/// The most read connections of one database: as many as were measured to end the wait of
-/// reads for a connection (data.md section 4). Each holds up to 2 MB of pages.
+/// The most read connections of one database: as many as the trial kept whose measurements
+/// this follows; other numbers were not tried. Each holds up to 2 MB of pages.
 pub const READERS: u32 = 8;
 
 /// Reads of one database, beside its write connection: connections kept from one read to the
