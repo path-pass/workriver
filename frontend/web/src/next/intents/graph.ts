@@ -64,6 +64,9 @@ export function look(state: TaskState): Look {
   }
 }
 
+/** A gate that waits for the user, which a task under way may come after. */
+export const asksUser = (t: Pick<TaskRow, 'kind' | 'state'>) => t.kind === 'gate' && t.state === 'waiting'
+
 /** A branch as a node shows it, cut from the left when long: `…/offline-ui`. */
 export function branchTail(branch: string, max = 22): string {
   if (branch.length <= max) return branch
@@ -82,6 +85,8 @@ export type NodeFacts = {
   /** Delivered work with no check run. */
   untested: boolean
   look: Look
+  /** Under way, and waiting for the user: a gate it comes after waits. */
+  waits: boolean
   branch: string | null
   agent: { name: string; working: boolean } | null
   blind: boolean

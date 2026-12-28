@@ -1,7 +1,7 @@
 //! What an intent's tasks and gates handed in.
 use serde::Deserialize;
 use std::io::Write;
-use super::{brief::body, chat::File, client::Failure, quoted, records::*};
+use super::{brief::body, chat::{File, copies}, client::Failure, quoted, records::*};
 use crate::work::OTHER;
 
 #[derive(clap::Subcommand)]
@@ -24,9 +24,6 @@ struct Answer { result: String, picked: Option<String>, option: Option<String> }
 
 #[derive(Deserialize)]
 struct Whole { output: Option<Output>, answer: Option<Answer>, text: Option<String>, files: Vec<File> }
-
-#[derive(Deserialize)]
-struct Copy { path: String }
 
 impl Output {
     pub(super) fn line(self, quote: fn(String) -> String) -> String {
@@ -70,26 +67,8 @@ impl Command {
                 }
                 if let Some(t) = o.text { body(&mut out,&t); }
                 print(out,to)?;
-                let (mut title, mut lost, mut code) = ("Files, your own copies:\n", String::new(), 0);
-                for (n,f) in (1..).zip(&o.files) {
-                    match copy(&output,n) {
-                        Ok(path) => {
-                            let how = if f.mime.starts_with("image/") { "\n     A picture: open this path with your own image tool, such as view_image." } else { "" };
-                            print(format!("{title}  {n}. {}\n     {path}{how}",f.line()),to)?;
-                            title = "";
-                        }
-                        Err((c,why)) => { lost += &format!("\n  {n}. {}: {why}",f.line()); code = code.max(c); }
-                    }
-                }
-                if lost.is_empty() { Ok(()) } else { Err((code,format!("Files not fetched; run the same command to try again:{lost}"))) }
+                copies((1..).zip(&o.files).map(|(n,f)| (f,format!("/api/outputs/{output}/files/{n}"))),to)
             }
         }
     }
-}
-
-/// The path of file `n` here, once it opens for this command too.
-fn copy(output: &Id, n: usize) -> Result<String,Failure> {
-    let Copy { path } = get(&format!("/api/outputs/{output}/files/{n}"))?;
-    std::fs::File::open(&path).map_err(|e| (5,format!("cannot read {path}: {e}")))?;
-    Ok(path)
 }

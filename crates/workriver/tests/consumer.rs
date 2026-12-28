@@ -13,6 +13,7 @@ use node::daemon::*;
 use node::deliver::thing;
 use node::stand::RESTART;
 use serde_json::json;
+use std::time::{Duration, SystemTime};
 use workriver::access::Role;
 use workriver::agents::{self, AgentState, Event};
 use workriver::delivery::{self, Order, State, reason};
@@ -137,8 +138,7 @@ fn w29_the_user_s_close_of_an_older_start_not_accounted_for_is_over_at_once() {
     lose(&t, &manager);
     t.m.dead.lock().unwrap().insert((manager.clone(), g));
     t.deadline(&manager);
-    t.tell(Event::Changed);
-    t.run();
+    waited(&t, &manager, PAST);
     let raw = t.k.w.n.raw();
     // A start request of the project the newer start has not taken up.
     raw.execute("UPDATE project SET start_try = start_try + 1 WHERE id = ?1", [t.k.w.project.as_str()]).unwrap();
@@ -415,7 +415,7 @@ fn a_failed_read_of_the_pass_s_rows_after_its_reactions_runs_the_pass_again() {
         "CREATE TRIGGER unreadable AFTER UPDATE ON agent WHEN NEW.id = '{m}' AND NEW.generation = 2 BEGIN
             INSERT OR IGNORE INTO agent SELECT 'not an id', created_at, updated_at, project_id, intent_id, 'worker', machine_id, name, harness, model, dir,
                 runs_model, runs_version, session, generation, turn, state, state_since, unusable_reason, unusable_since, started_by,
-                closed_generation, close_outcome, start_error, launch_try, blind_task_id, ended_turn, harness_error FROM agent WHERE id = NEW.id;
+                closed_generation, close_outcome, start_error, launch_try, blind_task_id, ended_turn, harness_error, up_since, short_runs FROM agent WHERE id = NEW.id;
          END"
     ))
     .unwrap();
@@ -556,7 +556,7 @@ fn a_dead_manager_moved_to_another_machine_is_recovered_there_in_that_machines_f
     let t = up();
     let w = &t.k.w;
     let m = w.manager.id.clone();
-    w.n.raw().execute("UPDATE agent SET state = 'stopped' WHERE id = ?1", [m.as_str()]).unwrap();
+    w.n.raw().execute("UPDATE agent SET state = 'stopped', short_runs = 4 WHERE id = ?1", [m.as_str()]).unwrap();
     let there = There::new();
     there.moved(&t, &m);
     t.handle(Event::Changed);
@@ -564,27 +564,27 @@ fn a_dead_manager_moved_to_another_machine_is_recovered_there_in_that_machines_f
     there.pass(&t);
     let row = t.agent(&m);
     assert_eq!((row.generation, row.machine.as_ref()), (2, Some(&there.here.me)));
+    assert_eq!(row.short_runs, 4, "a move is no start of the user's");
     assert_eq!(row.start.unwrap().dir, manager_dir(there.data.path(), &w.project), "derived on the machine that starts it");
 }
 
-/// X1 after X10, by order in time on one store: the user's start again of a working team's
-/// stopped teamlead is accepted (W13); in a pass whose X1 fails for the team (a store fault),
-/// X10's recovery claims the teamlead's next generation in its own unit; X1, in the pass that
-/// comes after, meets the teamlead starting with `start_try` above `tried`. It takes `tried`
-/// up and claims nothing again: one generation for the one request, and the team is off the
-/// start list (a pass again changes nothing).
+/// The user's start again of a working team's stopped teamlead (W13) that X1 has not taken up
+/// when X10 runs, by a store fault here: X10 leaves the teamlead to X1, whose claim in the next
+/// pass is the request's and counts from the first. One generation for the one request, and the
+/// team is off the start list (a pass again changes nothing).
 #[test]
-fn x1_after_x10_claimed_the_teamlead_takes_tried_up_and_claims_nothing_again() {
+fn x10_leaves_a_teamlead_the_user_asked_to_start_to_x1() {
     let t = up();
     let w = &t.k.w;
     let (intent, lead) = (t.crew.team.intent.clone(), t.crew.team.lead.id.clone());
     w.n.set_life(&lead, "stopped", false);
+    w.n.raw().execute("UPDATE agent SET short_runs = 4 WHERE id = ?1", [lead.as_str()]).unwrap();
     assert_eq!(w.work().start_team_again(&w.user, &intent).unwrap(), 1);
     fault_on(&t, "team", "x1_fails", Some("1"));
     t.handle(Event::Changed);
     fault_on(&t, "team", "x1_fails", None);
     assert!(t.failures.borrow_mut().drain(..).any(|f| f.starts_with("start a team: ") && f.contains("a fault the test makes")), "X1 failed for the team");
-    assert_eq!(w.n.teamleads(&intent), vec![(lead.clone(), 2, workriver::work::Life::Starting)], "X10 claims the teamlead's next generation");
+    assert_eq!(w.n.teamleads(&intent), vec![(lead.clone(), 1, workriver::work::Life::Stopped)], "X10 claims nothing");
     let team = |w: &node::world::World| {
         let user = w.n.user_of();
         w.n.b.read(|v| workriver::work::show_team(w.n.b, v, &user, &intent)).unwrap().unwrap()
@@ -593,6 +593,7 @@ fn x1_after_x10_claimed_the_teamlead_takes_tried_up_and_claims_nothing_again() {
     // One pass, its spawn not answered yet: the teamlead stays `starting`.
     t.handle(Event::Changed);
     assert_eq!(w.n.teamleads(&intent), vec![(lead.clone(), 2, workriver::work::Life::Starting)], "one generation for the one request");
+    assert_eq!(t.agent(&lead).short_runs, 0, "counted from the first");
     assert_eq!((team(w).state, team(w).tried), (workriver::work::TeamState::Working, 1), "the request is taken up");
     t.handle(Event::Changed);
     assert_eq!(w.n.teamleads(&intent), vec![(lead, 2, workriver::work::Life::Starting)], "off the start list");
@@ -1501,7 +1502,7 @@ fn lead_closed_thirty() {
 }
 
 #[test]
-fn a_closed_manager_gets_the_recovery_but_not_the_stop_of_its_teamlead() {
+fn a_closed_manager_is_told_nothing_of_a_teamlead_that_stopped_and_is_started_again() {
     let t = up();
     let (manager, _) = manager_closed_to_effect(&t, delivery::Sender::User);
     assert!(t.agent(&manager).accounted());
@@ -1509,12 +1510,10 @@ fn a_closed_manager_gets_the_recovery_but_not_the_stop_of_its_teamlead() {
     t.sidecar(lead, 1);
     t.run();
     t.kill(lead);
-    t.run();
+    waited(&t, lead, PAST);
     t.no_failures();
     assert_eq!(t.agent(lead).generation, 2);
-    let posts: Vec<_> = t.k.w.n.posted("agent").into_iter().filter(|m| m.recipient.as_deref() == Some("manager")).collect();
-    assert_eq!(posts.len(), 1, "{posts:?}");
-    assert_eq!(posts[0].text, format!("Agent {lead} stopped and is being started again (generation 2)."));
+    assert_eq!(said_of(&t, lead), [(None, format!("Agent {lead} stopped and is being started again (generation 2)."))]);
 }
 
 #[test]
@@ -1715,7 +1714,47 @@ fn an_agent_whose_task_comes_after_a_waiting_gate_is_reminded_only_once_the_gate
     assert_eq!(reminded(&t).len(), 0, "waiting on the user");
     workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Done(None), Ok(&[])).unwrap();
     pass_reminding(&t);
+    assert_eq!(reminded(&t).len(), 0, "it waited on the user until now");
+    ended_for(&t, &gate, agents::FIRST_REMINDER + PAST);
+    pass_reminding(&t);
     assert_eq!(reminded(&t), vec![(after.to_string(), "task".into(), 1)]);
+}
+
+/// The time an agent waited on the user is not idle time: the user answers a gate, or drops it, long
+/// after the agent went idle, and nothing is due then; both reminders count from the gate's end.
+#[test]
+fn a_gate_that_ends_late_brings_no_reminder_at_once() {
+    for dropped in [false, true] {
+        let t = up();
+        let x = t.x();
+        let w = &t.k.w;
+        let team = &t.crew.team;
+        let gate = w.task(team, workriver::work::Kind::Gate, None);
+        let after = w.work().add_task(&team.tl, &team.intent, &workriver::work::NewTask { after: vec![gate.clone()], ..node::world::new_task(workriver::work::Kind::Implement, "after the gate") }).unwrap();
+        w.work().assign(&team.tl, &after, &x).unwrap();
+        idle_for(&t, &x, agents::SECOND_REMINDER * 2);
+        pass_reminding(&t);
+        assert_eq!(gate_state(w, &gate), workriver::work::TaskState::Waiting, "X17 in the same pass");
+        if dropped {
+            w.work().drop_task(&w.user, &gate, "not needed").unwrap();
+        } else {
+            workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Done(None), Ok(&[])).unwrap();
+        }
+        let next = pass_reminding(&t);
+        assert_eq!(reminded(&t), vec![], "dropped: {dropped}");
+        let next = next.expect("a reminder to come");
+        let left = next.duration_since(std::time::SystemTime::now()).unwrap();
+        assert!(left <= agents::FIRST_REMINDER && left > agents::FIRST_REMINDER - std::time::Duration::from_secs(60), "{left:?}");
+        ended_for(&t, &gate, agents::FIRST_REMINDER + PAST);
+        pass_reminding(&t);
+        assert_eq!(reminded(&t), vec![(after.to_string(), "task".into(), 1)], "dropped: {dropped}");
+    }
+}
+
+/// `gate` ended `d` ago by now.
+fn ended_for(t: &T, gate: &workriver::ids::TaskId, d: std::time::Duration) {
+    let at = humantime::format_rfc3339_micros(std::time::SystemTime::now() - d).to_string();
+    t.k.w.n.raw().execute("UPDATE task SET updated_at = ?1 WHERE id = ?2", [at.as_str(), gate.as_str()]).unwrap();
 }
 
 /// A gate after a task the agent delivered is not of its task: the agent is reminded.
@@ -1757,6 +1796,498 @@ fn the_agent_of_a_design_is_not_free_until_its_gate_is_answered() {
     idle_for(&t, &x, agents::FIRST_REMINDER + PAST);
     pass_reminding(&t);
     assert_eq!(reminded(&t), vec![(x.to_string(), "free".into(), 1)]);
+}
+
+// ---- X10: a manager or a teamlead that ends by itself is started again (runtime.md 7) ---------
+
+/// How `a` ends by itself: its harness exits, or its sidecar is killed.
+#[derive(Clone, Copy, Debug)]
+enum Ends {
+    Exits,
+    Killed,
+}
+
+/// [`up`], where a wait before a start is over only when the test says so ([`waited`]): each
+/// end is put five minutes ahead as it is written, so that a slow machine ends none (and
+/// before the first idle reminder, which the same pass answers with).
+fn up_with_its_waits_held() -> T {
+    let t = up();
+    t.k.w.n.raw().execute_batch(
+        "CREATE TRIGGER held AFTER UPDATE OF state ON agent WHEN NEW.state = 'stopped' AND OLD.state <> 'stopped' BEGIN
+             UPDATE agent SET state_since = strftime('%Y-%m-%dT%H:%M:%f000Z', 'now', '+5 minutes') WHERE id = NEW.id;
+         END",
+    ).unwrap();
+    t
+}
+
+/// `a`'s present start, not up yet, comes up.
+fn comes_up(t: &T, a: &AgentId) {
+    t.sidecar(a, t.agent(a).generation);
+    t.run();
+    assert!(t.agent(a).state.running(), "it came up");
+}
+
+/// `a` has been up for `lived` by now. A test's time may only be far below [`agents::STEADY`]
+/// or at least that: what a slow machine adds changes neither.
+fn up_for(t: &T, a: &AgentId, lived: Duration) {
+    let up = humantime::format_rfc3339_micros(SystemTime::now() - lived).to_string();
+    t.k.w.n.raw().execute("UPDATE agent SET up_since = ?1 WHERE id = ?2", [up.as_str(), a.as_str()]).unwrap();
+}
+
+/// `a`, up for `lived` by now, ends by itself.
+fn ends_after(t: &T, a: &AgentId, lived: Duration, how: Ends) {
+    up_for(t, a, lived);
+    match how {
+        Ends::Exits => exits(t, a),
+        Ends::Killed => t.kill(a),
+    }
+}
+
+/// `a`'s harness exits; its sidecar says so and exits, which ends its connection.
+fn exits(t: &T, a: &AgentId) {
+    let conn = t.consumer.borrow().bound(a).unwrap().0;
+    t.harness_ends(a);
+    t.tell(Event::Disconnected { conn });
+    t.run();
+}
+
+/// `a`'s wait before its next start is over: a pass.
+fn waited(t: &T, a: &AgentId, wait: Duration) {
+    idle_for(t, a, wait);
+    t.tell(Event::Changed);
+    t.run();
+}
+
+/// The system's messages about an agent: to whom, and what.
+fn said_of(t: &T, a: &AgentId) -> Vec<(Option<String>, String)> {
+    t.k.w.n.posted("agent").into_iter().filter(|m| m.text.contains(a.as_str())).map(|m| (m.recipient, m.text)).collect()
+}
+
+/// "Needs you"'s rows of the manager (true) and the teamlead that are not started again: how
+/// many times each ended, and why at the last; and the project's number.
+fn not_started_again(t: &T) -> (Vec<(bool, u32, String)>, u32) {
+    use workriver::views::{intent::Shown, needs};
+    let w = &t.k.w;
+    w.n.b
+        .read(|v| {
+            let open = needs::open(w.n.b, v, &w.user)?;
+            let counts = needs::counts(w.n.b, v, w.n.chat, &w.user, &open)?;
+            let list = needs::needs(w.n.b, v, w.n.chat, &w.user, 50)?;
+            let leads = list.halted.leadless.iter().map(|l| match &l.shown {
+                Shown::Stuck { reason: Some(why), .. } => (false, l.tries.unwrap(), why.clone()),
+                other => panic!("{other:?}"),
+            });
+            let managers = list.halted.managers.iter().map(|m| (true, m.tries, m.reason.clone()));
+            Ok::<_, workriver::access::Error>((leads.chain(managers).collect(), counts.of_project(&w.project)))
+        })
+        .unwrap()
+}
+
+fn lead_of(t: &T) -> AgentId {
+    t.crew.team.lead.id.clone()
+}
+
+/// A lead whose program ended soon after each start was started again at once, for ever.
+#[test]
+fn a_role_that_keeps_ending_soon_is_started_again_after_a_growing_wait_and_not_after_the_fifth_time() {
+    for (how, manager, lived) in [
+        (Ends::Exits, false, Duration::ZERO),
+        (Ends::Killed, false, Duration::ZERO),
+        (Ends::Exits, true, Duration::ZERO),
+        (Ends::Killed, true, Duration::ZERO),
+        // Longer than the longest wait, and still soon.
+        (Ends::Exits, false, Duration::from_secs(60)),
+        (Ends::Exits, true, Duration::from_secs(60)),
+    ] {
+        let case = format!("{how:?}, manager: {manager}, lived {lived:?}");
+        let t = up_with_its_waits_held();
+        let a = if manager { t.k.w.manager.id.clone() } else { lead_of(&t) };
+        comes_up(&t, &a);
+        for (g, wait) in [(1, 1), (2, 2), (3, 4), (4, 8)] {
+            ends_after(&t, &a, lived, how);
+            let row = t.agent(&a);
+            assert_eq!((row.generation, row.state), (g, AgentState::Stopped), "{case}: not started again at once");
+            let wait = Duration::from_secs(wait);
+            assert_eq!(pass_reminding(&t), Some(row.state_since + wait), "{case}: start {g} waits");
+            assert_eq!(t.agent(&a).generation, g, "{case}: not before its wait is over");
+            waited(&t, &a, wait);
+            assert_eq!(t.agent(&a).generation, g + 1, "{case}");
+            assert_eq!(said_of(&t, &a).split_off(g as usize - 1), [(None, format!("Agent {a} stopped and is being started again (generation {}).", g + 1))], "{case}: recorded, and nobody is told");
+        }
+        assert_eq!(not_started_again(&t), (vec![], 0), "{case}: nothing for the user before that");
+        ends_after(&t, &a, lived, how);
+        let (rows, count) = not_started_again(&t);
+        assert_eq!((rows.len(), count), (1, 1), "{case}: at once in \"needs you\", and once: {rows:?}");
+        waited(&t, &a, Duration::from_secs(3600));
+        let row = t.agent(&a);
+        assert_eq!((row.generation, row.state), (5, AgentState::Stopped), "{case}: not started again");
+        let why = match how {
+            Ends::Exits => "exited",
+            Ends::Killed => "its process is gone",
+        };
+        assert_eq!(row.start_error.as_deref(), Some(why), "{case}: a failed start, with the last reason");
+        assert_eq!(rows, [(manager, 5, why.to_string())], "{case}");
+        let to = (!manager).then(|| "manager".to_string());
+        assert_eq!(said_of(&t, &a).split_off(4), [(to, format!("Agent {a} stopped soon after its start 5 times in a row and is not started again."))], "{case}: said once");
+        t.no_failures();
+    }
+}
+
+/// Ten minutes up end the count: the next end is the first again.
+#[test]
+fn a_role_that_was_up_for_ten_minutes_is_counted_from_the_first_again() {
+    let t = up_with_its_waits_held();
+    let a = lead_of(&t);
+    comes_up(&t, &a);
+    let second = Duration::from_secs(1);
+    for (lived, counted, wait) in [(Duration::ZERO, 1, 1), (Duration::ZERO, 2, 2), (60 * second, 3, 4), (agents::STEADY, 0, 1), (Duration::ZERO, 1, 1)] {
+        ends_after(&t, &a, lived, Ends::Exits);
+        let row = t.agent(&a);
+        assert_eq!((row.short_runs, pass_reminding(&t)), (counted, Some(row.state_since + wait * second)), "after {lived:?}");
+        waited(&t, &a, wait * second);
+    }
+    t.no_failures();
+}
+
+/// The data service begins again while a role waits, and while it is up: the wait and the count
+/// go on where they were.
+#[test]
+fn a_restart_of_the_data_service_starts_neither_the_wait_nor_the_count_over() {
+    let t = up_with_its_waits_held();
+    let a = lead_of(&t);
+    comes_up(&t, &a);
+    for g in 1..=5 {
+        let up = t.agent(&a).up_since;
+        t.restart();
+        assert_eq!(t.agent(&a).up_since, up, "up since then");
+        ends_after(&t, &a, Duration::ZERO, Ends::Exits);
+        t.restart();
+        let row = t.agent(&a);
+        assert_eq!((row.generation, row.short_runs), (g, g), "neither started again nor counted again");
+        waited(&t, &a, Duration::from_secs(30));
+    }
+    assert_eq!((t.agent(&a).generation, t.agent(&a).start_error.is_some()), (5, true));
+    t.no_failures();
+}
+
+/// The user's close while a role waits holds from its write: it is not started again.
+#[test]
+fn the_user_s_close_of_a_role_that_waits_to_be_started_again_holds_at_once() {
+    for manager in [false, true] {
+        let t = up_with_its_waits_held();
+        let a = if manager { t.k.w.manager.id.clone() } else { lead_of(&t) };
+        comes_up(&t, &a);
+        ends_after(&t, &a, Duration::ZERO, Ends::Exits);
+        t.ag().close(&t.k.w.user, &a, 1).unwrap();
+        waited(&t, &a, Duration::from_secs(3600));
+        let row = t.agent(&a);
+        assert_eq!((row.generation, row.state, row.accounted()), (1, AgentState::Closed, true), "manager: {manager}");
+        assert_eq!(closes(&t, &a), [State::Effect]);
+        t.no_failures();
+    }
+}
+
+/// What is sent to a role while it waits is given to its next start.
+#[test]
+fn a_message_to_a_role_that_waits_to_be_started_again_is_given_to_its_next_start() {
+    let t = up_with_its_waits_held();
+    let a = lead_of(&t);
+    comes_up(&t, &a);
+    ends_after(&t, &a, Duration::ZERO, Ends::Exits);
+    let m = thing(&t.send(Who::Human, Recipient::Teamlead, "go on"));
+    t.run();
+    assert_eq!((t.agent(&a).generation, t.state(&m).0), (1, State::Waiting), "it starts nothing");
+    waited(&t, &a, PAST);
+    assert_eq!((t.agent(&a).generation, t.state(&m).0), (2, State::Begun));
+    t.no_failures();
+}
+
+/// The user's start again: at once while the role waits, and after the last time; the count is
+/// from the first again.
+#[test]
+fn the_user_starts_a_role_again_at_once_and_its_ends_are_counted_from_the_first() {
+    for manager in [false, true] {
+        for ended in [2, agents::MOST_SHORT_RUNS] {
+            let case = format!("manager: {manager}, ended {ended} times");
+            let t = up_with_its_waits_held();
+            let w = &t.k.w;
+            let a = if manager { w.manager.id.clone() } else { lead_of(&t) };
+            w.n.raw().execute("UPDATE agent SET launch_try = 0 WHERE role = 'manager'", []).unwrap();
+            comes_up(&t, &a);
+            for g in 1..=ended {
+                ends_after(&t, &a, Duration::ZERO, Ends::Exits);
+                if g < ended {
+                    waited(&t, &a, Duration::from_secs(30));
+                }
+            }
+            assert_eq!((t.agent(&a).generation, t.agent(&a).short_runs), (ended, ended), "{case}");
+            start_again(&t, manager).unwrap();
+            t.run();
+            let row = t.agent(&a);
+            assert_eq!((row.generation, row.short_runs, row.start_error), (ended + 1, 0, None), "{case}");
+            assert!(row.state.running(), "{case}");
+            ends_after(&t, &a, Duration::ZERO, Ends::Exits);
+            assert_eq!(t.agent(&a).short_runs, 1, "{case}");
+            t.no_failures();
+        }
+    }
+}
+
+/// `a`'s machine's service begins again, which ends it.
+fn machine_begins_again(t: &T, a: &AgentId) {
+    t.cut(a);
+    t.ag().previous_start_dead(a, t.agent(a).generation).unwrap();
+    t.run();
+}
+
+fn start_again(t: &T, manager: bool) -> Result<i64, workriver::access::Error> {
+    let w = &t.k.w;
+    if manager {
+        workriver::projects::start_manager_again(w.n.b, &w.user, &w.project, |v| agents::manager_startable(w.n.b, v, &w.project))
+    } else {
+        w.work().start_team_again(&w.user, &t.crew.team.intent)
+    }
+}
+
+/// What each end and each new start makes of a count that is not zero (runtime.md 7): only
+/// having been up for ten minutes and the user's start again end it.
+#[test]
+fn each_end_and_each_start_keeps_the_count_or_ends_it() {
+    const SOON: Duration = Duration::from_secs(60);
+    fn while_archived(t: &T, f: impl FnOnce()) {
+        let set = |state: &str| t.k.w.n.raw().execute("UPDATE project SET state = ?1", [state]).unwrap();
+        set("archived");
+        f();
+        set("open");
+    }
+    type Do = fn(&T, &AgentId, bool);
+    // From four, up: the count once a teamlead and a manager are started again, or none when
+    // they are not. workriver closes the manager of an archived project, so its start is new.
+    let cases: [(&str, Do, [Option<u32>; 2]); 12] = [
+        ("it exits soon", |t, a, _| ends_after(t, a, SOON, Ends::Exits), [None; 2]),
+        ("it exits after ten minutes", |t, a, _| ends_after(t, a, agents::STEADY, Ends::Exits), [Some(0); 2]),
+        ("it is killed after ten minutes", |t, a, _| ends_after(t, a, agents::STEADY, Ends::Killed), [Some(0); 2]),
+        ("its machine's service begins again soon", |t, a, _| {
+            up_for(t, a, SOON);
+            machine_begins_again(t, a);
+        }, [Some(4); 2]),
+        ("its machine's service begins again after ten minutes", |t, a, _| {
+            up_for(t, a, agents::STEADY);
+            machine_begins_again(t, a);
+        }, [Some(0); 2]),
+        ("its machine's service begins again while it starts", |t, a, _| {
+            t.cut(a);
+            t.k.w.n.raw().execute("UPDATE agent SET state = 'starting', up_since = NULL WHERE id = ?1", [a.as_str()]).unwrap();
+            t.ag().previous_start_dead(a, 1).unwrap();
+            t.run();
+        }, [Some(4); 2]),
+        ("its project is archived as it exits soon", |t, a, _| while_archived(t, || ends_after(t, a, SOON, Ends::Exits)), [Some(4), Some(0)]),
+        ("its project is archived as it exits after ten minutes", |t, a, _| while_archived(t, || ends_after(t, a, agents::STEADY, Ends::Exits)), [Some(0); 2]),
+        ("the user asks while it waits", |t, a, manager| {
+            t.k.w.n.raw().execute("UPDATE agent SET short_runs = 3 WHERE id = ?1", [a.as_str()]).unwrap();
+            ends_after(t, a, SOON, Ends::Exits);
+            assert_eq!(t.agent(a).short_runs, 4);
+            start_again(t, manager).unwrap();
+        }, [Some(0); 2]),
+        ("its wait is over before the user asks", |t, a, manager| {
+            t.k.w.n.raw().execute("UPDATE agent SET short_runs = 3 WHERE id = ?1", [a.as_str()]).unwrap();
+            ends_after(t, a, SOON, Ends::Exits);
+            idle_for(t, a, Duration::from_secs(30));
+            t.handle(Event::Changed);
+            assert_eq!(t.agent(a).state, AgentState::Starting);
+            assert!(start_again(t, manager).is_err(), "it starts already");
+        }, [Some(4); 2]),
+        ("the user asks after the fifth time", |t, a, manager| {
+            ends_after(t, a, SOON, Ends::Exits);
+            assert_eq!(t.agent(a).short_runs, 5);
+            start_again(t, manager).unwrap();
+        }, [Some(0); 2]),
+        ("the user closes it and asks", |t, a, manager| {
+            t.ag().close(&t.k.w.user, a, 1).unwrap();
+            t.run();
+            start_again(t, manager).unwrap();
+        }, [Some(0); 2]),
+    ];
+    for manager in [false, true] {
+        for (case, act, counts) in &cases {
+            let count = counts[usize::from(manager)];
+            let case = format!("{case}, manager: {manager}");
+            let t = up_with_its_waits_held();
+            let a = if manager { t.k.w.manager.id.clone() } else { lead_of(&t) };
+            t.k.w.n.raw().execute("UPDATE agent SET launch_try = 0 WHERE role = 'manager'", []).unwrap();
+            comes_up(&t, &a);
+            t.k.w.n.raw().execute("UPDATE agent SET short_runs = 4 WHERE id = ?1", [a.as_str()]).unwrap();
+            act(&t, &a, manager);
+            if t.agent(&a).generation == 1 {
+                waited(&t, &a, Duration::from_secs(30));
+            }
+            let row = t.agent(&a);
+            assert_eq!((row.generation, (row.generation == 2).then_some(row.short_runs)), (1 + u32::from(count.is_some()), count), "{case}");
+            t.no_failures();
+        }
+    }
+}
+
+/// A start by another harness than the one before opens a new session, whichever way it is
+/// claimed; one that differs only in its model resumes.
+#[test]
+fn a_start_resumes_only_a_session_of_its_own_harness() {
+    for manager in [false, true] {
+        for closed in [false, true] {
+            for (harness, resumes) in [("claude", false), ("codex", true)] {
+                let case = format!("manager: {manager}, closed: {closed}, then {harness}");
+                let t = up_with_its_waits_held();
+                let w = &t.k.w;
+                let a = if manager { w.manager.id.clone() } else { lead_of(&t) };
+                let set = |sql: &str| w.n.raw().execute(sql, []).unwrap();
+                set("UPDATE agent SET launch_try = 0, harness = 'codex' WHERE role <> 'worker'");
+                comes_up(&t, &a);
+                set("UPDATE agent SET session = 's1' WHERE role <> 'worker'");
+                if closed {
+                    t.ag().close(&w.user, &a, 1).unwrap();
+                    t.run();
+                } else {
+                    ends_after(&t, &a, Duration::ZERO, Ends::Exits);
+                }
+                set(&format!("UPDATE project SET manager_harness = '{harness}', manager_model = 'another'"));
+                set(&format!("UPDATE intent SET lead_harness = '{harness}', lead_model = 'another'"));
+                start_again(&t, manager).unwrap();
+                t.run();
+                let launch = t.m.last_launch.lock().unwrap().clone().unwrap();
+                assert_eq!((&launch.agent, launch.generation, launch.harness.as_str(), launch.model.as_deref()), (&a, 2, harness, Some("another")), "{case}");
+                assert_eq!(launch.resume.as_deref(), resumes.then_some("s1"), "{case}");
+                t.no_failures();
+            }
+        }
+    }
+}
+
+/// What a role that ended had asked the user is nobody's to answer: gone at once, from the
+/// list and the number. What was sent to it stays for its next start.
+#[test]
+fn a_request_of_a_role_that_ended_is_gone_and_a_message_to_it_waits() {
+    use workriver::views::needs;
+    for manager in [false, true] {
+        for before in [0, agents::MOST_SHORT_RUNS - 1] {
+            let case = format!("manager: {manager}, ended {before} times before");
+            let t = up_with_its_waits_held();
+            let w = &t.k.w;
+            let a = if manager { w.manager.id.clone() } else { lead_of(&t) };
+            w.n.raw().execute("UPDATE agent SET launch_try = 0 WHERE role = 'manager'", []).unwrap();
+            comes_up(&t, &a);
+            w.n.raw().execute("UPDATE agent SET short_runs = ?1 WHERE id = ?2", [&before.to_string(), a.as_str()]).unwrap();
+            let asked = |t: &T| {
+                w.n.b.read(|v| {
+                    let open = needs::open(w.n.b, v, &w.user)?;
+                    let rows = needs::needs(w.n.b, v, w.n.chat, &w.user, 50)?.approvals.len();
+                    Ok::<_, workriver::access::Error>((rows, needs::counts(w.n.b, v, w.n.chat, &w.user, &open)?.of_project(&t.k.w.project)))
+                }).unwrap()
+            };
+            w.n.ask_at(&a, 1, 7);
+            assert_eq!(asked(&t), (1, 1), "{case}");
+            ends_after(&t, &a, Duration::ZERO, Ends::Killed);
+            let m = thing(&t.send(Who::Human, if manager { Recipient::Manager } else { Recipient::Teamlead }, "go on"));
+            t.run();
+            let stopped = u32::from(before > 0);
+            assert_eq!(asked(&t), (0, stopped), "{case}: only that it is not started again");
+            assert_eq!((t.agent(&a).generation, t.state(&m).0), (1, State::Waiting), "{case}");
+            start_again(&t, manager).unwrap();
+            t.run();
+            assert_eq!((t.agent(&a).generation, t.state(&m).0), (2, State::Begun), "{case}");
+            t.no_failures();
+        }
+    }
+}
+
+/// Every way a start of a teamlead or a worker ends, and what follows: whether the end counts,
+/// whether it is started again, after what wait, and who is told that it stopped.
+#[test]
+fn each_way_a_start_ends_and_what_follows() {
+    #[derive(Debug, PartialEq)]
+    enum Then {
+        /// Started again after this many seconds; nobody is told.
+        Waits(u64),
+        /// Started again in the same pass, and told of as before.
+        AtOnce,
+        /// Not started again.
+        Stays(AgentState),
+        /// Not ended at all.
+        Runs,
+    }
+    use Then::*;
+    type Do = fn(&T, &AgentId);
+    let cases: [(&str, Do, u32, Then, bool); 13] = [
+        ("its harness exits", |t, a| exits(t, a), 1, Waits(1), false),
+        ("its harness exits after ten minutes", |t, a| ends_after(t, a, agents::STEADY, Ends::Exits), 0, Waits(1), false),
+        ("its sidecar is killed", |t, a| t.kill(a), 1, Waits(1), false),
+        ("it is lost, then found dead", |t, a| {
+            lose(t, a);
+            t.m.dead.lock().unwrap().insert((a.clone(), 1));
+            t.deadline(a);
+        }, 1, Waits(1), false),
+        ("it is lost, then back", |t, a| {
+            t.cut(a);
+            t.connect(a);
+            t.run();
+        }, 0, Runs, false),
+        ("the data service begins again", |t, _| t.restart(), 0, Runs, false),
+        ("its machine's service began again", machine_begins_again, 0, AtOnce, true),
+        ("the user closes it, or ends it by force", |t, a| {
+            t.ag().close(&t.k.w.user, a, 1).unwrap();
+            t.run();
+        }, 0, Stays(AgentState::Closed), false),
+        ("workriver closes it", |t, a| {
+            close_by(t, a, 1, delivery::Sender::System);
+        }, 0, Stays(AgentState::Closed), false),
+        ("its harness exits while its close waits", |t, a| {
+            t.hold.set(true);
+            t.ag().close(&t.k.w.user, a, 1).unwrap();
+            exits(t, a);
+        }, 0, Stays(AgentState::Closed), false),
+        ("its start had an error", |t, a| {
+            t.k.w.n.raw().execute("UPDATE agent SET start_error = 'update workriver' WHERE id = ?1", [a.as_str()]).unwrap();
+            exits(t, a);
+        }, 0, Stays(AgentState::Stopped), true),
+        ("its team is finished", |t, a| {
+            t.k.w.n.raw().execute("UPDATE team SET state = 'finished'", []).unwrap();
+            exits(t, a);
+        }, 0, Stays(AgentState::Stopped), true),
+        ("its project is archived", |t, a| {
+            t.k.w.n.raw().execute("UPDATE project SET state = 'archived'", []).unwrap();
+            exits(t, a);
+        }, 0, Stays(AgentState::Stopped), true),
+    ];
+    for (case, end, counted, then, told) in cases {
+        let t = up_with_its_waits_held();
+        let a = lead_of(&t);
+        comes_up(&t, &a);
+        let before = t.agent(&a);
+        end(&t, &a);
+        let row = t.agent(&a);
+        assert_eq!(row.short_runs, counted, "{case}");
+        match &then {
+            Waits(s) => assert_eq!((row.generation, pass_reminding(&t)), (1, Some(row.state_since + Duration::from_secs(*s))), "{case}"),
+            AtOnce => assert_eq!(row.generation, 2, "{case}"),
+            Stays(_) => assert_eq!(row.generation, 1, "{case}"),
+            Runs => assert!(row.generation == 1 && row.state.running() && row.up_since == before.up_since, "{case}"),
+        }
+        let stopped = said_of(&t, &a).into_iter().filter(|(to, text)| to.is_some() && text.contains("stopped:")).count();
+        assert_eq!(stopped, usize::from(told), "{case}: {:?}", said_of(&t, &a));
+        waited(&t, &a, Duration::from_secs(30));
+        let row = t.agent(&a);
+        assert_eq!(row.generation, if matches!(then, Stays(_) | Runs) { 1 } else { 2 }, "{case}");
+        if let Stays(state) = then {
+            assert_eq!(row.state, state, "{case}");
+        }
+        t.no_failures();
+    }
+    // A worker is its teamlead's to start, as before: told of, not counted.
+    let t = up_with_its_waits_held();
+    exits(&t, &t.x());
+    waited(&t, &t.x(), Duration::from_secs(30));
+    let row = t.agent(&t.x());
+    assert_eq!((row.generation, row.state, row.short_runs), (1, AgentState::Stopped, 0));
+    assert_eq!(said_of(&t, &t.x()), [(Some("teamlead".into()), format!("Agent {} stopped: its harness exited.", t.x()))]);
 }
 
 // ---- delivery.md R2, R6 and R8 through the consumer ------------------------------------------
@@ -3681,7 +4212,7 @@ fn restart_once_places_for_roles() {
     let team = &t.crew.team;
     let manager = manager_up(&t);
     t.kill(&manager);
-    t.run();
+    waited(&t, &manager, PAST);
     let notices = t.k.w.n.restarts(&manager);
     assert_eq!(notices.len(), 1);
     assert!(notices[0].intent.is_none() && notices[0].root.is_none());
@@ -3691,6 +4222,7 @@ fn restart_once_places_for_roles() {
     t.sidecar(lead, 1);
     t.run();
     t.kill(lead);
+    waited(&t, lead, PAST);
     let notices = t.k.w.n.restarts(lead);
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].intent.as_ref(), Some(&team.intent));
@@ -4073,4 +4605,158 @@ fn a_refusal_for_its_protocol_is_recorded_during_a_pause() {
         assert_eq!(a.state == AgentState::Stopped, starting);
         assert!(a.start_error.as_deref().is_some_and(|w| w.contains("Update workriver on here")), "starting: {starting}: {:?}", a.start_error);
     }
+}
+
+/// The user's answer to a gate put before a task goes to the agent on it, in its queue while it is at
+/// work. If that agent stops or is closed before it was given, or takes it and ends with nothing sure,
+/// the teamlead is told of the answer and how to read it; if it is given it, of nothing.
+#[test]
+fn an_answer_its_agent_was_not_given_is_told_to_the_teamlead() {
+    use workriver::work::{Kind, Verdict};
+    let cases = ["given", "stopped", "closed", "stopped, then closed", "delivered, then closed", "closed, then given to another", "stopped, the teamlead closed", "closed, the teamlead closed", "not sure",
+        "it could not start", "stopped, it had asked the user", "killed, the teamlead not started again"];
+    for case in cases {
+        let t = up();
+        let x = t.x();
+        let w = &t.k.w;
+        let team = &t.crew.team;
+        let lead = team.lead.id.clone();
+        let xc = w.n.agent_caller(&t.crew.x, None);
+        let task = w.task(team, Kind::Implement, None);
+        w.work().assign(&team.tl, &task, &x).unwrap();
+        w.work().start_task(&xc, &task).unwrap();
+        t.run();
+        let gate = w.work().add_task(&xc, &team.intent, &workriver::work::NewTask { blocks: Some(task.clone()), ..node::world::new_task(Kind::Gate, "sign in") }).unwrap();
+        w.pass();
+        if case.contains("the teamlead closed") {
+            t.sidecar(&lead, 1);
+            t.run();
+            t.ag().close(&w.user, &lead, 1).unwrap();
+            t.run();
+            assert!(t.agent(&lead).accounted());
+        }
+        if case.contains("not started again") {
+            comes_up(&t, &lead);
+            w.n.raw().execute("UPDATE agent SET short_runs = 4 WHERE id = ?1", [lead.as_str()]).unwrap();
+            exits(&t, &lead);
+            assert_eq!(t.agent(&lead).not_started_again(), Some(5));
+        }
+        // The turn "assigned to you" began goes on, so what comes now waits.
+        if case == "not sure" || case == "given" {
+            t.turn_done(&x, "h1");
+        } else {
+            started(&t, "h1");
+        }
+        workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, Verdict::Problem("no account".into()), Ok(&[])).unwrap();
+        t.run();
+        let answer = w.n.posted("gate_answered").pop().unwrap();
+        assert_eq!(answer.recipient.as_deref(), Some(x.as_str()), "{case}");
+        let row = thing(&answer.id);
+        assert_eq!(t.state(&row).0, if case == "not sure" || case == "given" { State::Begun } else { State::Waiting }, "{case}");
+        let stop = || {
+            let conn = t.consumer.borrow().bound(&x).unwrap().0;
+            t.handle(Event::Frame { conn, frame: ToDaemon::Stopped { seq: 100, reason: None } });
+            assert_eq!(t.agent(&x).state, AgentState::Stopped);
+        };
+        let close = || {
+            t.ag().close(&w.user, &x, 1).unwrap();
+            t.run();
+            assert!(t.agent(&x).accounted(), "{case}");
+        };
+        match case {
+            "given" => {
+                started(&t, "h2");
+                t.line(&x, json!({"t": "output", "turn": "h2", "text": "ok"}));
+                t.line(&x, json!({"t": "ended", "turn": "h2", "how": "completed"}));
+                assert_eq!(t.state(&row).0, State::Effect);
+            }
+            "not sure" => {
+                let conn = t.consumer.borrow().bound(&x).unwrap().0;
+                t.handle(Event::Frame { conn, frame: ended(t.row(&row).action(), p::EntryResult::Unknown, None, Some(2)) });
+            }
+            "stopped" | "stopped, the teamlead closed" => stop(),
+            "it could not start" => {
+                w.n.raw().execute("UPDATE agent SET state = 'starting', up_since = NULL WHERE id = ?1", [x.as_str()]).unwrap();
+                stop();
+                assert!(t.agent(&x).start_error.is_some());
+            }
+            "stopped, it had asked the user" => {
+                w.n.ask_at(&x, 1, 7);
+                stop();
+            }
+            "killed, the teamlead not started again" => t.kill(&x),
+            "stopped, then closed" => {
+                stop();
+                t.kill(&x);
+                close();
+            }
+            "delivered, then closed" => {
+                w.work().deliver(&xc, &task, &node::world::note("done")).unwrap();
+                close();
+            }
+            "closed, then given to another" => {
+                close();
+                w.work().assign(&team.tl, &task, &t.crew.y.id).unwrap();
+            }
+            _ => close(),
+        }
+        t.run();
+        t.no_failures();
+        let command = format!("`workriver output show {}`", answer.id);
+        let told: Vec<_> = w.n.messages().into_iter().filter(|m| m.recipient.as_deref() == Some("teamlead") && m.text.contains(&command)).collect();
+        let times = match case {
+            "given" => 0,
+            "stopped, then closed" => 2,
+            _ => 1,
+        };
+        assert_eq!(told.len(), times, "{case}: {told:?}");
+        assert!(told.iter().all(|m| m.text.contains(gate.as_str()) && m.text.contains(task.as_str())), "{case}: {told:?}");
+        if case.contains("the teamlead closed") || case.contains("not started again") {
+            // The user's decision stands: a closed teamlead is told of no stop. The answer waits for its next start.
+            assert_eq!(told[0].text.contains("stopped"), case.contains("not started again"), "{case}: {told:?}");
+            let kept = thing(&told[0].id);
+            assert_eq!(t.state(&kept).0, State::Waiting);
+            w.work().start_team_again(&w.user, &team.intent).unwrap();
+            t.run();
+            // What waited longer for it comes first.
+            for n in 0..4 {
+                if t.state(&kept).0 == State::Waiting {
+                    t.turn_done(&lead, &format!("again{n}"));
+                }
+            }
+            assert_eq!((t.agent(&lead).generation, t.state(&kept).0), (2, State::Begun), "{case}");
+        }
+    }
+}
+
+/// An agent that stopped with an answer in its queue is given it when it starts again.
+#[test]
+fn an_answer_waits_for_an_agent_that_starts_again() {
+    use workriver::work::{Kind, Verdict};
+    let t = up();
+    let x = t.x();
+    let w = &t.k.w;
+    let team = &t.crew.team;
+    let xc = w.n.agent_caller(&t.crew.x, None);
+    let task = w.task(team, Kind::Implement, None);
+    w.work().assign(&team.tl, &task, &x).unwrap();
+    t.run();
+    let gate = w.work().add_task(&xc, &team.intent, &workriver::work::NewTask { blocks: Some(task), ..node::world::new_task(Kind::Gate, "sign in") }).unwrap();
+    w.pass();
+    started(&t, "h1");
+    workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, Verdict::Done(None), Ok(&[])).unwrap();
+    t.run();
+    let row = thing(&w.n.posted("gate_answered").pop().unwrap().id);
+    t.kill(&x);
+    t.run();
+    assert_eq!((t.agent(&x).state, t.state(&row).0), (AgentState::Stopped, State::Waiting));
+    // A new generation is claimed, as the teamlead's start of it would, and comes up.
+    w.n.raw().execute("UPDATE agent SET generation = 2, state = 'starting' WHERE id = ?1", [x.as_str()]).unwrap();
+    t.tell(Event::Changed);
+    t.run();
+    if t.state(&row).0 == State::Waiting {
+        t.turn_done(&x, "restart");
+    }
+    assert_eq!(t.state(&row).0, State::Begun, "given to the new start");
+    t.no_failures();
 }

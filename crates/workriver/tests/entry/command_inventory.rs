@@ -31,7 +31,7 @@ fn inventory_complete() {
 
     let expected = [
         ("brief", "R18"), ("guide", ""), ("kept", "R25"),
-        ("chat post", "W23 T18 T19 W32 T20"), ("chat read", "R14"), ("chat show", "R14"),
+        ("chat post", "W23 T18 T19 W32 T20"), ("chat read", "R14"), ("chat show", "R14 R16"),
         ("output list", "R26"), ("output show", "R27"),
         ("task show", "R7 R8"), ("task list", "R7 R8"), ("task start", "T8"),
         ("task deliver", "T9 T20"), ("task evidence", "T10 T20"), ("task note", "T10 T20"),
@@ -44,8 +44,8 @@ fn inventory_complete() {
         ("intent abandon", "W14"), ("intent supersede", "W15"), ("intent split", "W16"),
         ("intent done", "W17"), ("team finish", "T1"),
         ("line add", "T2"), ("line edit", "T2"), ("line close", "T3"), ("line drop", "T3"),
-        ("line reopen", "T4"), ("task add", "T5"), ("task edit", "T5"), ("task assign", "T6"),
-        ("task assign --new", "T6a"), ("task drop", "T7"), ("finding decide", "T11"), ("finding note", "T10 T20"),
+        ("line reopen", "T4"), ("task add", "T5 T5a"), ("task edit", "T5"), ("task assign", "T6"),
+        ("task assign --new", "T6a"), ("task drop", "T7 T7a"), ("finding decide", "T11"), ("finding note", "T10 T20"),
         ("merge request", "T12"), ("merge withdraw", "T13"), ("merge done", "T13a"),
         ("merge failed", "T13a"), ("agent start", "T14"), ("agent stop", "T15"),
         ("agent close", "T16"), ("agent resume", "T17"), ("agent read", "R13"),
@@ -84,7 +84,7 @@ fn inventory_complete() {
         assert!(!reason.trim_end_matches('|').trim().is_empty(), "{line}");
         exempt.extend(row_ids(subjects));
     }
-    assert_eq!(exempt, BTreeSet::from(["R2","R2a","R3","R10","R16","R17","R19","R20"]));
+    assert_eq!(exempt, BTreeSet::from(["R2","R2a","R3","R10","R17","R19","R20"]));
     covered.extend(exempt);
     let documented: BTreeSet<_> = permissions.lines().filter_map(|line| {
         let mut cells = line.strip_prefix("| ")?.split(" | ");

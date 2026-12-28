@@ -77,6 +77,7 @@ The user's later decisions that the files do not hold yet, all **(decided)**:
 | 2026-12-10, «1可以» | Code crosses machines by git only. The working machine's service pushes each line's commits to a repository workriver owns on the always-on machine: by URL, an explicit refspec into a private ref namespace, `--no-verify`, no remote added, no upstream, no hook, the working repository unchanged. The page reads only that repository. Not through the project's own remote. The mirror is a dead end |
 | 2026-12-10, «只做刚才定的轻量，然后按commit推送» | The push is at every commit of a line, so there is no "sync now". How the service learns of a commit was left to this design |
 | 2026-12-10, «agent通过路径拿»; «可以» | An agent is given a message's files as paths on its own machine. Across machines its machine service fetches the bytes from the data service over the connection it already keeps, keeps them under their sha256 and checks them; a machine cut off delivers such a message when it is back |
+| 2026-12-28, «按推荐» | Of that, the first step alone: the agent fetches a message's files with `workriver chat show`. No message waits for the files of one before it, and a post of files alone, with no words, stays refused |
 | 2026-12-10, «选b，换机器的话ui上加一个提醒不就行了？» | A manager whose machine is changed starts there with a new conversation, and the page warns of it where the machine is changed |
 | 2026-12-10, «可以» | The performance work gets a scenario with several projects and, once N5 exists, several machines |
 | 2026-11-30 | No defence that assumes an agent turned malicious; ordinary robustness stays. For N5: what is large is sent and applied in pieces, the link refuses an absurd frame length, peak memory is measured on both sides |
@@ -904,20 +905,29 @@ next look finds anyway).
 
 ## 6. A message's files
 
-**(decided 2026-12-10)** in its direction; the form below is **(proposed)**, but for this part.
+**(decided 2026-12-10)** in its direction; what is built of it was decided 2026-12-28.
 
-**Built: the files of an output, when an agent asks for them.** `workriver output show ID` prints
-the text, then asks its machine service for each file, by the output and its place there, from 1:
-`GET /api/outputs/{id}/files/{n}`. No other name of a file is taken, and R14 and R16 are as they
-were. One path on one computer and on several:
+**An agent asks for a file and gets the path of its own copy.** Two commands print a text, then
+ask the agent's machine service for each of its files:
+
+| Command | Asks | Whose right |
+|---|---|---|
+| `workriver output show ID` | `GET /api/outputs/{id}/files/{n}`: the output and the file's place there, from 1 | R27: who may read that output |
+| `workriver chat show MESSAGE` | `GET /api/attachments/{id}`: the file's id, which the message's read gives | R16: who may read the message; a blind worker, its own thread's |
+
+Whoever sent the message, the user, another agent or a gate's answer, it is the same. The prompt says
+how many files a message has and names the command, and so do `chat read` and the brief beside such
+a message ([agents-cli.md](agents-cli.md) 5.2). One path on one computer and on several:
 
 - The machine service finds the agent by its token and asks the data service with that token, as
-  for any read (3.3). The data service checks each time that the agent may read that output (R27)
-  and answers with the type, the size and, as the `ETag`, the SHA-256. An output that is not
-  there or that a blind worker was not given, and a place with no file, are "missing".
-- The copy is kept as in "Where it is kept" below, the directory 700 and the file 600, each part
+  for any read (3.3); a sidecar's token reads nothing. The data service checks the right each time
+  and answers with the bytes, the type, the size and, as the `ETag`, the SHA-256. An output that is
+  not there or that a blind worker was not given, a place with no file and an id of no file are "missing".
+- The copy is `<data>/agents/<agent id>/files/<sha256>.<extension>` **[two-way]**: per agent, so
+  one agent's fetch gives another nothing. The directory is 700 and the file 600, each part
   of the way a directory of this account and never a link. The ending comes from the machine's
-  own short table of types: another text is `.txt`, anything else `.bin`.
+  own short table of types: another text is `.txt`, anything else `.bin`. **The name a person gave
+  the file is never part of a path**; the command prints it beside the path.
 - A copy that is here is looked for only after that check. It is used when it is a regular file
   of that mode, size and hash with no second name; anything else at its name is replaced. The
   original at the data service is never handed to an agent, on the same computer either.
@@ -925,28 +935,23 @@ were. One path on one computer and on several:
   and renamed once its size and hash are right. A copy that is here is checked part by part too:
   the machine service never holds a whole file. An answer cut short, another hash or a full disk
   leaves no path.
-- The command gets the path, never the bytes. It prints the text first, then each copy as it
-  comes, opened once, then what failed, and ends with a failure's exit. The same command again is
-  the retry.
+- An agent's listener answers with the path, never the bytes. The command prints the text first,
+  then each copy in the files' order as it comes, opened once, then what failed and why, and ends
+  with a failure's exit. The same command again is the retry.
 - **A limit**: that no link stands in the way is checked when the file is fetched. It guards
   against a slip, not against a program of the same system user that puts one there after the check.
 
-**Not built**: everything below about a message's delivery (`files` in its `what`, the sidecar's
-asking, the order of messages, the minute's retry), the files of checks, findings and notes, and
-cleaning.
+**Nothing of a message's delivery changes for its files.** It is given in its place as any
+message, and a machine cut off gets it when it is back; the files are fetched when the agent asks.
 
-| | |
-|---|---|
-| What says a message has files | The delivery's `what`, for a message: `files`, each `{id, sha256, name, size}`. An added field of `give` (delivery.md section 6) |
-| Who asks for them | **The sidecar**, when it makes the entry: one request per file to its machine service's local listener, with its token. The sidecar's connection has no answers ("no frame has an id and none is answered", sidecar.md 3.1), so this is HTTP, as an agent's command is |
-| Who fetches | The machine service: `GET` under `/api/v1/` for that attachment, with the sidecar's token passed on, so the data service authorizes it as that agent reading that message's file (permissions.md R16). The body is streamed to a temporary file, hashed, compared with `sha256`, and renamed into place |
-| Where it is kept | `<data>/agents/<agent id>/files/<sha256>.<extension>` **[two-way]**: per agent, so one agent's fetch gives another nothing; the extension from the data service's own table of types (data.md, `attachment.mime`). **The name a person gave the file is never part of a path**; it is told to the agent in the prompt's text, beside the path. Only the agent sees where a file is stored, so this is told to the user and not asked |
-| **The order of messages is not changed** | **The fetch is part of "free" (delivery.md section 5) for the message R4 takes next.** While that message's files are not here, the agent is not free for a message: no later message passes it, whatever its files. Door 7 stands: the order number, then the written number. A stop, a close and an answer are not messages and are not held (N5 of delivery.md). The page's "place among the agent's waiting messages" stays true |
-| The machine is cut off before the files came | The sidecar's connection is closed with the link (services.md 5.3), so the entry stays to do, and those after it. Nothing new with files arrives during a cut, so decision 174 is not touched. When the link is back the `give` comes again and the sidecar asks again: "a machine cut off delivers such a message when it reconnects, as any message" |
-| A fetch that the data service refuses (the file is not there, or the agent may not read it), or whose bytes do not have the hash | The entry ends `not_done`, `cannot_read`, at once, and its sender is told (delivery.md section 9). Trying again would get the same bytes |
-| A fetch that could not be completed (the link went, the machine's disk is full) | The entry stays to do and holds the messages after it. **The sidecar asks again on the one timer it has, its minute** (delivery.md section 5), and at its next binding; a disk that stays full is section 8's row, and the page's words beside the waiting message say why it waits (the fetch's last failure) |
-| On one computer | The same path |
-| Cleaning | None in this version (decided 2026-12-12, Q6) |
+**Not done (the user, 2026-12-28, «按推荐»: the first step alone)**: the paths in the prompt itself,
+fetched by the sidecar before it begins the message, with the messages after it waiting until its
+files are here. Under that a disk that stays full would keep every later message from the agent. What
+the first step costs: the agent has to run the command, and "took effect" says that the message
+arrived, not that its files were opened. The files of checks, findings and notes have no command
+either.
+
+**Nothing cleans the copies in this version** (decided 2026-12-12, Q6).
 
 ## 7. Across a cut
 
@@ -1154,7 +1159,7 @@ Each line is what the rules give. "No change" means the file named settles it.
 | The data service lost power | With `fullfsync`, no answered commit is lost. | 3.3; 7.3 |
 | The place of the copies is not there (a disk not attached) | Everything but the code view goes on. Pushes fail with git's reason, the code view says "newer code has not arrived: " with it, and a read has no code to show. Back: read at once; pushed at the next look | 5.8 |
 | The always-on machine's disk is full | A unit that cannot commit promises nothing, and the machine sends again (services.md 7). A push is refused by git: the line's `why`. Nothing more is designed | — |
-| A machine's disk is full | A command that cannot be written as a row is answered as failed, not as kept. A file that cannot be written leaves its message to do | S3; section 6 |
+| A machine's disk is full | A command that cannot be written as a row is answered as failed, not as kept. A message's file that cannot be kept is said by the command that asked for it, with the reason; the message was given | S3; section 6 |
 
 ## 9. Security at the machine boundary
 
@@ -1264,8 +1269,8 @@ meet, the thing is built once, in the slice named here:
 | `views/machine.rs`, `metrics/`, the `raw` read | O6/M9 carries process lists, file sizes, load and originals (3.4). There is no diff order | L1, L4 |
 | `views/diff.rs`, `http/diff.rs` | **Unchanged until L5**: until then the diff is read at the repository's place on the data service's own computer, as built, and a line of another machine is `diff.elsewhere`. In L5 the place is the mirror and the branch and the base are the two refs; the paging and the snapshot stay | L5 |
 | `workriver-scan`, `merge_base` | Its step "the base or its upstream, whichever the branch forked from; `HEAD` with no base" is run by the machine service at the look (5.3). The data service's read meets the `base` ref, which has no upstream | L5 |
-| `workriver-sidecar` | A message's `files`; "its files are here" in "free"; the request to the machine service | L6 |
-| `files/` | The route a machine service fetches a file by | L6 |
+| `http/agent.rs`, `http/mod.rs`, `cli/chat.rs` | R16's route for an agent's machine, which answers with the path of the copy; `chat show` prints the copies | L6 |
+| `delivery/`, `views/brief.rs` | How many files a message has, in the prompt and in the brief | L6 |
 | `store/database.rs`, `store/machine.rs`, the output file's open | `fullfsync` and `checkpoint_fullfsync` on macOS; `synchronous = FULL` named for the main file (3.3) | L1 for the two existing files, L2 for output |
 | `agents/consumer.rs`, the `hello` | A file whose `head` is below the position is refused with its reason (7.3) | L1 |
 
@@ -1397,7 +1402,7 @@ the user's ssh is: no key, no host, no configuration, no sign-in of theirs.**
 | **L3** An agent's commands (step 7) | The command table, M6 for all 41 writes, the mark and one decision, and the refusal notice. The machine sends from its table. Both builds use the machine listener. The agent can query it with `workriver kept [N]` | Section 3.3. Check each write and its repeat, a post and its delivery in the same commit as the answer, rollback and panic, a disconnected late copy, a pause, the sender's machine and blind thread, a refusal whose first answer was lost, and a repeated number with a different mark |
 | **L4** A second machine | `machine add` and `remove`; an intent delegated to another machine runs there; W2a and its warning; load and `raw`, the removal of the local filter on work reads, refusal on the card; `heard_at` and everything of "cut off" and "not connected yet" on the page; the 2 minutes | A third directory as the second machine. "Cut off" is that machine service stopped, or its connection closed by the test. The page's e2e against the two. Check that a machine cannot be picked before it connects or after a cut. Check the reminder for work assigned before the cut. Check `heard_at` at creation, connection, disconnect and restart (7.1), including during a pause |
 | **L5** The mirror | The list of lines; the look and its three askers; the base resolved on the machine; the push; the observation; the page's read from the mirror and its line of 5.6 | Real git, local paths. A commit, an amend, a rebase, a merge into the base; a base that is behind its upstream (A5a's case, the same `from` as before L5); a line with no base; a branch not made yet; a branch and a base named to look like an option; a push stopped in the middle; a shallow clone; two machines pushing lines of one repository; a hook in the account's git configuration that must not run; a mirror removed while the link stays up and no line has a new commit: the page's read of the code makes it and has the list sent again, and every line is there at the next read, with no push having failed and no new opening; an observation of a line of another machine's list changes nothing; git taken off the `PATH`: the service starts, the code view says why, everything else works. **The place (5.8)**: with the line, every mirror is made in the place and nothing under the data directory; with a place that is not there at the start, the service starts, a message is delivered and a task recorded, a push answers `why`, the page's read answers the line, and the place still is not there afterwards (nothing made it); the place then made: the reported failure makes the mirror, the next look pushes, the code is read; a place taken away while mirrors are in it and put back: the read fails with the line, then reads again with no push |
-| **L6** A message's files | Section 6 | A file fetched once and found again; a hash that differs; the machine service stopped in the middle of a file; **a message with files not here yet, and a later message that waits behind it; a stop and a close that do not wait**; a fetch that fails for a full disk is asked again at the minute, with no new binding, and arrives when there is room, and the cuts of 12.1 not cut in L1 |
+| **L6** A message's files | Section 6, its first step | On one computer and on a second machine: a message's file fetched and found again, the user's, an agent's and a gate's answer's; who may not read it; a hash that differs; a file cut in its middle, then asked again; a machine that cannot keep it; a message with a file sent during a cut, in its place before the next, its file fetched after |
 | **L7** ssh, and running it (steps 8 and 9) | The ssh child and its restarts; the push over `ssh://`; L1's settings extended with the join's three values (the two places wait until after the cutover: the user, 2026-12-28); the release's systemd units | **An `sshd` of the test's own**: run by the test's account on a high port of the loopback, with a host key, a user key and a configuration made in the test's temporary directory. It shows, on one computer and in CI: the forward of a socket file to a socket file, `ExitOnForwardFailure`, `StreamLocalBindUnlink`, the path limit, `git push` over `ssh://` with `git-receive-pack` on the login's `PATH`, a push ended with the link, and, with the `sshd` process stopped by STOP, a network that answers nothing |
 | **L8** The acceptance | Nothing | Section 12.2 and the cuts of 12.1 not cut in L1 |
 
@@ -1580,8 +1585,7 @@ Linux run through every result, notice and last row still due.
 
 L4 still has to check the output tail after power loss, reuse of row
 numbers, continuity across files and the machine of each start. L5
-brings code from another machine, L6 its attachments and the delivery
-cuts below. L3 keeps files submitted with a command. Deployment over
+brings code from another machine, L6 the files of its messages. L3 keeps files submitted with a command. Deployment over
 ssh belongs to L7 and timing between computers to L8.
 
 **With the agent command line** (sections 3.5 and 10). Check the sandbox
@@ -1598,11 +1602,12 @@ to leave it. The record lists both approval cards and refusals.
   `a_delivery_whose_entry_never_reached_the_file_is_given_to_the_next_start` checks that
   case from outside the transaction. `a_delivery_given_twice_is_one_entry_stated_twice`
   checks a replay after commit.
-- In L6 reconnect the same sidecar with the entry still to do, then take it back.
+- Reconnect the same sidecar with the entry still to do, then take it back. No further cut is
+  planned: L6 leaves delivery as it was (section 6).
   `an_entry_to_do_goes_on_at_the_next_start` covers a new start and
   `a_take_back_of_a_message_to_do_ends_it_taken_back` covers taking back queued work.
-- In L6 cut after committing `begun` and before the first byte. Check recovery
-  with the original sidecar and with its replacement. `begun_is_committed_before_the_first_byte`
+- Cut after committing `begun` and before the first byte, with the original sidecar and with
+  its replacement. No further cut is planned, for the same reason. `begun_is_committed_before_the_first_byte`
   checks the order and `a_new_start_ends_what_the_last_began_unknown` checks replacement.
 - In L8 replace the sidecar while its first close entry is still uncommitted.
   `a_close_waits_while_the_sidecar_is_neither_bound_nor_known_dead` checks the wait.
@@ -1623,7 +1628,7 @@ and above; no line was counted, and L1's is the least sure.
 | 2 | L3 | L2. See 3.3 for how a command is identified on replay. Its real-model acceptance (item 10's case with the sentence in the guide and the real command line) is run when the command line's own unit merges after it (section 10): a real Codex and a model, one computer. Item 11 for what is said of Claude's sandbox | No | 1,800, of which the stop of 7.3 about 300 |
 | 3 | L4 | L2 and L3 | No: a third data directory | 2,000, the page's part about half |
 | 4 | L5 | L4. **The probe's line 2 yes** (git on the always-on machine's ssh login), before it is accepted on real machines. Item 9 if `fsckObjects` is wanted | No: local paths | 1,800 |
-| 4 | L6 | L4 | No | 700 |
+| 4 | L6 | L4 | No | About 280 with its tests (its first step alone) |
 | 5 | L7 | L5 (the push over `ssh://`). Item 1's first half and item 2's method are shown by its own `sshd` | No | 1,200 |
 | 6 | L8 | L7 | **Yes: three instances, and one command on the user's own machine** | No product code; the scripts of the acceptance, about 300 |
 

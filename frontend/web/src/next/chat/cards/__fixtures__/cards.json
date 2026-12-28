@@ -1,5 +1,5 @@
 {
- "_": "Captured from the service's own tests (wire form, http::wire::message and the routes): the cards of a task's events, of a line, a merge, a team, an intent, a to-do, an agent, a notice, and a gate answered twice (the second not accepted), and the seven requests the fake harness raises as the Codex and Claude adapters write them (testing::asks). `task_noted` and `task_dropped` are the assigned one with their kind, author and text, written by hand.",
+ "_": "Captured from the service's own tests (wire form, http::wire::message and the routes): the cards of a task's events, of a line, a merge, a team, an intent, a to-do, an agent, a notice, and a gate answered twice (the second not accepted), and the seven requests the fake harness raises as the Codex and Claude adapters write them (testing::asks). `task_noted` and `task_dropped` are the assigned one with their kind, author and text, written by hand; `task_held` is the waiting gate so.",
  "threads": {
   "done": [
    {
@@ -791,6 +791,46 @@
     },
     "replies": null,
     "text": "A gate waits for you."
+   },
+   {
+    "attachments": [],
+    "author": {
+     "agent": "01a25fe1-7ba0-7465-aa54-e52ff2be0b31",
+     "kind": "agent"
+    },
+    "created_at": "2026-12-10T12:15:42.524Z",
+    "draft": null,
+    "id": "01a25fe1-7bbc-70fd-8cf7-c15ee024ef20",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "intent"
+     },
+     "root": "01a25fe1-7bba-7142-b4aa-f77150e9a355"
+    },
+    "pos": 12,
+    "project": "01a25fe1-7b74-73f6-991f-1cf761a95b7b",
+    "recipient": "teamlead",
+    "record": {
+     "id": "01a25fe1-7bba-7142-b4aa-f770ae5a0f47",
+     "kind": "task_held",
+     "task": {
+      "agent": null,
+      "id": "01a25fe1-7bba-7142-b4aa-f770ae5a0f47",
+      "intent": "01a25fe1-7b8b-7392-8999-d07b6e3ac55c",
+      "kind": "gate",
+      "no": 4,
+      "result": null,
+      "reviewed_sha": null,
+      "state": "waiting",
+      "thread_root": "01a25fe1-7bba-7142-b4aa-f77150e9a355",
+      "title": "a task"
+     }
+    },
+    "replies": null,
+    "text": "I am stuck on task 1 and put gate 2 before it."
    }
   ],
   "second": [

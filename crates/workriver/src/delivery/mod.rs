@@ -60,8 +60,11 @@ pub trait Things<B: Backend>: Send + Sync {
     /// project's.
     fn place_for(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Place, Fault>;
     /// What workriver says with `message`, a notice of `record`, in its own words: of a
-    /// task's delivery its counts. The same each time the message is given.
-    fn said_with(&self, view: &B::View<'_>, message: &MessageId, record: &workriver_chat::RecordRef) -> Result<Option<String>, Fault>;
+    /// task's delivery its counts; of a gate's answer what is next for `to`, who it is given to. The
+    /// same each time the message is given.
+    fn said_with(&self, view: &B::View<'_>, message: &MessageId, to: &Recipient, record: &workriver_chat::RecordRef) -> Result<Option<String>, Fault>;
+    /// How many files `message` has.
+    fn files(&self, view: &B::View<'_>, message: &MessageId) -> Result<usize, Fault>;
 }
 
 /// Section 9: one system message to whoever sent a delivery that ended `not_done` or
@@ -397,8 +400,11 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
                 };
                 let blind = self.facts.agent(view, &d.agent)?.ok_or_else(missing)?.blind.is_some();
                 let message = self.chat.given(view, &m).map_err(chat_fault)?.ok_or_else(missing)?;
-                let said = message.record.as_ref().map(|r| self.things.said_with(view, &m, r)).transpose()?.flatten();
-                let text = message.form(role, blind, said.as_deref());
+                let said = message.record.as_ref().map(|r| self.things.said_with(view, &m, &a.recipient, r)).transpose()?.flatten();
+                // Never a file's name: this line is workriver's own.
+                let files = Some(self.things.files(view, &m)?).filter(|n| *n > 0).map(|n| format!("Files: {n}. `workriver chat show {m}` gives you your own copies."));
+                let said: Vec<_> = said.into_iter().chain(files).collect();
+                let text = message.form(role, blind, (!said.is_empty()).then(|| said.join(" ")).as_deref());
                 (What::Prompt { text }, prompt_id(&d.thing, &a.recipient.code()), a.void)
             }
             Kind::Answer => {

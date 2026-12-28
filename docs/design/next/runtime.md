@@ -288,6 +288,10 @@ on a running task is waiting for something. Thresholds: **10 minutes**, then **3
   `state_since` to the clearing: its idle period counts from then, both thresholds and
   the `reminder` row's `idle_since` with it (no reminder was sent while the fact stood).
   One cleared while not `idle` gets its deadline when it next becomes idle, as any agent.
+- **The time it waited on a gate is not idle time.** Both thresholds count from the later of
+  `state_since` and the end (answered or dropped) of the last gate its tasks come after; the
+  `reminder` row's `idle_since` stays `state_since`. Otherwise an answer that comes after an
+  hour would bring both reminders at once.
 - **The present "merge" reminder is dropped.** It tells the manager that a unit has been
   ready to merge for 24 hours with no merge seen, or looks squash-merged, and asks it to
   record that. That is the merge workflow and its bookkeeping, not a resource. In the new
@@ -359,11 +363,53 @@ is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
   5.3); no column says why an agent died. A worker that died by itself is not recovered:
   its teamlead sees it `stopped` and decides whether to resume it or replace it. For a different blind reviewer, the teamlead drops the task and
   makes a new blind review (§11).
+- **One that ends by itself again and again is started again more and more slowly, and
+  then no more** (the user, 2026-12-28). It ended by itself when its harness exited or its
+  process is gone, with no close written; its machine service's restart is not that.
+  - It is started again after a wait: 1 s, doubling to 30 s, the one retry rule
+    ([services.md](services.md) 4.1). The user's start again and a close are not held by
+    the wait: each is taken at once. What is sent to it meanwhile waits, and is given to
+    its next start.
+  - **It ended soon when its harness had been up for less than 10 minutes.** Only one that
+    was up for 10 minutes is counted, and waits, from the first again: Kubernetes'
+    rule for a container ("Once a container has executed for 10 minutes without any
+    problems, the kubelet resets the restart backoff timer for that container",
+    [Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#restart-policy)).
+    A bound as short as the longest wait would let one that ends each time after a minute
+    go on for ever, each start at the price of a turn. The time counts from when the
+    harness was up, not from the order to start it: one slow to start has not lived for
+    that.
+  - **After the fifth such end in a row it is not started again**: its start has failed,
+    with the last reason, exactly as a launch that fails (X11), so its line, its intent's
+    word and "start again" are those of a failed start. "Needs you" has a row of it at once
+    ([page.md](page.md) 7.2).
+  - **Two things end the count**: a start that was up for 10 minutes, whatever ended it, and
+    the user's start again. What each writer of the row makes of it:
+
+    | What happens | The count |
+    |---|---|
+    | A start ends after 10 minutes up: by itself, by its machine service's restart, or while X10 may not start it (its project archived, its team finished). The time it was lost counts as up | 0, in the unit that records its end |
+    | It ends by itself before that, and X10 is to start it again | One more |
+    | It ends before that in any other way | Kept |
+    | X10 claims its new start, its wait over; also on the machine the user moved a manager to | Kept |
+    | X1 or X12 claims it: the user's start again, a first start, a start after a close | 0 |
+    | A worker's new start (T17, or its machine service's restart) | 0: a worker's is never counted |
+
+    A role that waits and that the user asked to start is X1's (a teamlead) or X12's (a
+    manager), with the settings it has then; X10 leaves it alone, so the request is never
+    taken by a claim that keeps the count.
+  - What the ended start had asked the user is `gone` in the unit that records its end (X16),
+    also while it waits: nobody could take the answer. Messages to it stay for its next start.
+  - The count and the time it was up are the agent's row's (`short_runs`, `up_since`:
+    [data.md](data.md) 6.2), so a restart of the data service starts neither over.
+  - A start again is recorded where the agent is by a system message with no recipient, so
+    that it can be seen later; nobody is told. That it is not started again is told once, a
+    teamlead's to the manager; a manager's is the user's row alone.
 - **Closed is not recovered.** A close that was written (its delivery row: there is no
   fence; [inputs.md](inputs.md) section 2.4) closes that agent: recovery leaves it alone. A close asked while the agent is starting waits as a delivery (the user's decision 86): it is given when the start binds, and the sidecar closes at once; a start is not called back. **A manager or teamlead the user closed stays closed until the user starts it
   again**, and so does one whose processes the user ended because it did not answer (the
   user's decision 95: its line shows a start button); the manager may not restart a teamlead the user closed. One that died by itself
-  is recovered as before. While a teamlead is closed its intent shows it, and its workers
+  is recovered as above. While a teamlead is closed its intent shows it, and its workers
   may finish and deliver what they hold. A finished or stopped team's agents are not
   started again.
 - Where an agent works ([data.md](data.md) section 6.1 has the layout): each repository of
@@ -978,7 +1024,8 @@ order to start name it.
   derived there from that machine's data directory and the project (section 7), never kept
   from a start on another machine. It sets `turn` to 0, empties `runs_model`, `runs_version`, `start_error`,
   `unusable_reason` and `unusable_since` (they are what that start's harness said), ends the earlier start's
-  tokens for new requests (section 4.1), and keeps `session` for the launch to request.
+  tokens for new requests (section 4.1), and keeps `session` for the launch to request, unless
+  the start is of another harness than the one before: that one opens a new session.
   The sidecar tries to resume it unless it is fresh ([sidecar.md](sidecar.md) 5.1). The
   record of the last close (`closed_generation`, `close_outcome`) stays in the row until
   the next close is accounted for; it is that start's and says nothing of the new one.

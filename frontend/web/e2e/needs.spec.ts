@@ -7,12 +7,13 @@ import { expect, managersRestarted, rewrite, test } from './fixtures'
 import { project, signIn, type Daemon } from './daemon'
 
 interface Needs {
-  gates: { task: string; name: string; intent: string }[]
+  gates: { task: string; name: string; intent: string; project: string }[]
   approvals: { approval: { id: string; summary: string } }[]
   messages: { items: { id: string; text: string }[]; next?: string }
   sign_in: unknown[]
   stopped: { task: string; intent: string; project: string; agent: string; gone: boolean }[]
   leads: { intent: string; project: string }[]
+  managers: { project: string }[]
 }
 const needs = (d: Daemon) => d.api.get<Needs>('/api/needs')
 /** Every unread message to the user, over every page. */
@@ -44,8 +45,8 @@ test('the groups count what the service holds, in their order', async ({ page, d
   // service made at the same moment agree.
   const counts = async () => {
     const [now, mine] = await Promise.all([needs(d), unread(d)])
-    const drawn = await Promise.all(['gate', 'approval', 'stopped', 'lead', 'message', 'sign_in'].map(k => rows(page, k).count()))
-    return { service: [now.gates.length, now.approvals.length, now.stopped.length, now.leads.length, mine.length, now.sign_in.length], drawn }
+    const drawn = await Promise.all(['gate', 'approval', 'stopped', 'lead', 'manager', 'message', 'sign_in'].map(k => rows(page, k).count()))
+    return { service: [now.gates.length, now.approvals.length, now.stopped.length, now.leads.length, now.managers.length, mine.length, now.sign_in.length], drawn }
   }
   await expect.poll(async () => {
     const c = await counts()
@@ -130,7 +131,8 @@ for (const width of [1440, 900])
         const at = body.gates.find((x: { task: string }) => x.task === gate.task)
         if (at === undefined) return
         body.stopped = [{ task: at.task, name: at.name, title: at.title, intent: at.intent, project: at.project, agent: 'w', agent_name: 'worker-2', gone: false, since_ms }]
-        body.leads = [{ intent: at.intent, no: 7, title: 'Rate limits', project: at.project, shown: { word: 'stuck', lead: 'stopped', reason: null }, since_ms }]
+        body.leads = [{ intent: at.intent, no: 7, title: 'Rate limits', project: at.project, shown: { word: 'stuck', lead: 'stopped', reason: null }, tries: null, since_ms }]
+        body.managers = [{ project: at.project, reason: 'its harness exited', tries: 5, since_ms }]
         body.cut_off = [{ machine, name: 'studio', since_ms, agents: 2 }]
       }),
     )
@@ -161,6 +163,10 @@ for (const width of [1440, 900])
     await lead('lead')
     await expect(page).toHaveURL(new RegExp(`/i/${gate.intent}\\?view=agents&right=needs$`))
     await expect(page.locator('li[data-agent]').first()).toBeVisible()
+    await list()
+    await lead('manager')
+    await expect(page).toHaveURL(new RegExp(`/p/${gate.project}\\?view=manager&right=needs$`))
+    await expect(page.locator('[data-manager]').first()).toBeVisible()
     await list()
     await lead('cut_off')
     await expect(page).toHaveURL(new RegExp(`/machines/${machine}\\?right=needs$`))

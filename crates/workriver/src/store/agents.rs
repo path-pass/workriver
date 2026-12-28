@@ -18,7 +18,7 @@ const AGENT: Table = Table {
     columns: &[
         "id", "created_at", "updated_at", "project_id", "intent_id", "role", "machine_id", "name", "harness", "model", "dir", "runs_model", "runs_version", "session",
         "generation", "turn", "state", "state_since", "unusable_reason", "unusable_since", "started_by", "closed_generation", "close_outcome", "start_error",
-        "launch_try", "blind_task_id", "ended_turn", "harness_error",
+        "launch_try", "blind_task_id", "ended_turn", "harness_error", "up_since", "short_runs",
     ],
     key: &["id"],
 };
@@ -51,7 +51,8 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             project_id TEXT NOT NULL, intent_id TEXT, role TEXT NOT NULL, machine_id TEXT, name TEXT NOT NULL, harness TEXT, model TEXT,
             dir TEXT, runs_model TEXT, runs_version TEXT, session TEXT, generation INTEGER NOT NULL, turn INTEGER NOT NULL,
             state TEXT NOT NULL, state_since TEXT NOT NULL, unusable_reason TEXT, unusable_since TEXT, started_by TEXT,
-            closed_generation INTEGER, close_outcome TEXT, start_error TEXT, launch_try INTEGER, blind_task_id TEXT, ended_turn INTEGER, harness_error TEXT);
+            closed_generation INTEGER, close_outcome TEXT, start_error TEXT, launch_try INTEGER, blind_task_id TEXT, ended_turn INTEGER, harness_error TEXT,
+            up_since TEXT, short_runs INTEGER NOT NULL DEFAULT 0);
          CREATE INDEX agent_intent ON agent(intent_id, created_at, id);
          CREATE INDEX agent_project ON agent(project_id, created_at, id);
          CREATE INDEX agent_state ON agent(machine_id, state);
@@ -156,12 +157,12 @@ fn by(table: &str, s: &str) -> Result<By, Fault> {
 
 const NAME_TAKEN: &str = "SELECT EXISTS(SELECT 1 FROM agent WHERE intent_id = ?1 AND name = ?2)";
 
-const AGENT_COLUMNS: &str = "id, machine_id, project_id, intent_id, role, name, harness, model, dir, runs_model, runs_version, session, generation, turn, state, state_since, unusable_reason, unusable_since, started_by, closed_generation, close_outcome, start_error, launch_try, blind_task_id, ended_turn, harness_error";
+const AGENT_COLUMNS: &str = "id, machine_id, project_id, intent_id, role, name, harness, model, dir, runs_model, runs_version, session, generation, turn, state, state_since, unusable_reason, unusable_since, started_by, closed_generation, close_outcome, start_error, launch_try, blind_task_id, ended_turn, harness_error, up_since, short_runs";
 
 struct AgentRow(Vec<Value>);
 
 fn agent_row(r: &Row<'_>) -> SqlResult<AgentRow> {
-    (0..26).map(|i| r.get::<_, Value>(i)).collect::<SqlResult<Vec<_>>>().map(AgentRow)
+    (0..28).map(|i| r.get::<_, Value>(i)).collect::<SqlResult<Vec<_>>>().map(AgentRow)
 }
 
 fn text(table: &str, v: &Value) -> Result<String, Fault> {
@@ -258,6 +259,8 @@ fn agent(r: AgentRow) -> Result<Agent, Fault> {
         launch_try: opt_int(T, &v[22])?,
         blind: opt_text(T, &v[23])?.map(|t| id(T, &t, TaskId::parse)).transpose()?,
         ended_turn: opt_int(T, &v[24])?.map(|t| u32_of(T, t)).transpose()?,
+        up_since: opt_text(T, &v[26])?.map(|t| parse_time(T, &t)).transpose()?,
+        short_runs: u32_of(T, int(T, &v[27])?)?,
     })
 }
 
@@ -332,8 +335,8 @@ impl Port for Sqlite {
                 &format!(
                     "INSERT INTO agent(id, created_at, updated_at, project_id, intent_id, role, name, harness, model, dir, runs_model, runs_version, session,
                         generation, turn, state, state_since, unusable_reason, unusable_since, started_by, closed_generation, close_outcome, start_error, launch_try,
-                        blind_task_id, ended_turn, machine_id, harness_error)
-                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)"
+                        blind_task_id, ended_turn, machine_id, harness_error, up_since, short_runs)
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)"
                 ),
                 params![
                     a.id.as_str(),
@@ -362,6 +365,8 @@ impl Port for Sqlite {
                     a.ended_turn,
                     a.machine.as_ref().map(|m| m.as_str()),
                     a.harness_error.map(harness_error),
+                    a.up_since.map(time),
+                    a.short_runs,
                 ],
             )
             .map_err(fault)?;
@@ -376,7 +381,7 @@ impl Port for Sqlite {
                     "UPDATE agent SET updated_at = {NOW}, name = ?2, harness = ?3, model = ?4, dir = ?5, runs_model = ?6, runs_version = ?7, session = ?8,
                         generation = ?9, turn = ?10, state = ?11, state_since = ?12, unusable_reason = ?13, unusable_since = ?14, started_by = ?15,
                         closed_generation = ?16, close_outcome = ?17, start_error = ?18, launch_try = ?19, ended_turn = ?20,
-                        machine_id = coalesce(machine_id, ?21), harness_error = ?22
+                        machine_id = coalesce(machine_id, ?21), harness_error = ?22, up_since = ?23, short_runs = ?24
                      WHERE id = ?1"
                 ),
                 params![
@@ -402,6 +407,8 @@ impl Port for Sqlite {
                     a.ended_turn,
                     a.machine.as_ref().map(|m| m.as_str()),
                     a.harness_error.map(harness_error),
+                    a.up_since.map(time),
+                    a.short_runs,
                 ],
             )
             .map_err(fault)?;
@@ -415,6 +422,10 @@ impl Port for Sqlite {
     fn agents_in(&self, _: Own, view: &View<'_>, ids: &[AgentId]) -> Result<Vec<Agent>, Fault> {
         let list = serde_json::Value::from(ids.iter().map(AgentId::to_string).collect::<Vec<_>>()).to_string();
         agents(view, &format!("SELECT {AGENT_COLUMNS} FROM agent WHERE id IN (SELECT value FROM json_each(?1))"), [list])
+    }
+
+    fn managers_of(&self, _: Own, view: &View<'_>, projects: &[ProjectId]) -> Result<Vec<Agent>, Fault> {
+        agents(view, &format!("SELECT {AGENT_COLUMNS} FROM agent WHERE role = 'manager' AND project_id IN (SELECT value FROM json_each(?1))"), [super::json(projects)])
     }
 
     fn teamleads_of(&self, _: Own, view: &View<'_>, intents: &[IntentId]) -> Result<Vec<Agent>, Fault> {

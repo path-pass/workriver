@@ -222,9 +222,9 @@ that message's files.**
 | Files on the answer itself, by 2.6 | Only the user reads a gate's answers (R24), and the teamlead has to see the pictures; and the machine fetches a **message's** files for its agent (machines.md section 6), never a row's |
 
 **What an agent opens**: the files of a delivery and of a gate's answer, with `workriver output
-show` (machines.md section 6). Of a check's, a finding's, a note's or another message's file it
-sees the name, type and size; the paths of a message's files come with the files' step of the
-multi-machine work. Until then what an agent must act on in those has to be in the words.
+show`, and any message's, with `workriver chat show` (machines.md section 6). Of a check's, a
+finding's or a note's file it sees the name, type and size: what an agent must act on in those has
+to be in the words.
 
 ### 2.5 A gate that offers options
 
@@ -579,6 +579,29 @@ The user, 2026-12-28: «task的input不是teamlead指定的吗»; «放什么tas
 - **A gate put before a task**: `task add --kind gate --blocks TASK`, by the agent stuck on that task, or its teamlead. The task
   follows the gate from then on. The teamlead is told who is stuck and on what; the user's answer goes to the
   agent that waits, if it runs, else to the teamlead. Whoever put it may drop it. Never to an agent on a blind task.
+  - Which task it was put before is a column of the gate's row (`task.blocks`), written when it is made and never changed.
+    A gate that a task merely comes after has none, and its answer goes to the teamlead as ever.
+  - It has nothing before it and takes the task's line, so it waits for the user in the next pass, whatever became of what the
+    task comes after. It is never the task's main prerequisite. It offers no options and has no input, when it is made or
+    edited, and no gate is put before a gate.
+  - It stops nothing: the task may go on, and be delivered. Several may stand before one task, each answered by itself.
+  - **The answer** goes to the task's agent while the task is `todo` or `doing`; a stopped or closed agent does not count as
+    there, and the teamlead's own task is the teamlead's. It is one message: the teamlead is told of the gate when it is put, and
+    where to read the answer, and is sent none of its own. The answer is a numbered output, and is not written as an input of the task.
+    The panel names whose message its state is of.
+  - It may wait in the queue of an agent at work while the task goes to another or ends, so it, and the news that a gate was
+    dropped, say to look first with `task show`: not its own any more, or over, the agent stops and tells the teamlead.
+  - **An answer the agent was not given** is told to the teamlead with the command that reads it: with the notice that the agent
+    stopped, was closed or could not start, while it waits in the queue; in a notice of its own when it was given and
+    failed or is not sure. An agent that starts again is given it all the same; one that takes the task over is not, and the teamlead passes it on.
+    **With the teamlead closed too** the notice waits for the teamlead's next start, whose brief shows who stopped but no answer
+    (chat.md 7: the stop itself is still not told). Until then the user sees "no teamlead" in "needs you", and in the gate's panel
+    that its message was not delivered.
+  - The teamlead and the user may drop it too. The agent that waits and the teamlead are told, but not the one who did it.
+  - **The task ends first** (delivered, dropped): the gate stays, for what it asks may still be wanted. The teamlead is told with
+    the delivery, or with the drop (its own: in what the command prints), and decides; an answer then goes to the teamlead.
+    Which gates were left is written with the delivery (`task.counted`). A blind worker reads all of its task's thread, so of a
+    blind task the user dropped the teamlead is told of the gates in the intent's channel.
 - **Blind** also for `tests`, `design` and `research`: T6 and T6a, which make a blind review's worker, take those kinds too.
 
 ### 2.16 The line

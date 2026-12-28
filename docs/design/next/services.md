@@ -227,7 +227,7 @@ process of the same account" ([runtime.md](runtime.md) 4.1).
   out for 30 s. Each service reads while a write waits and writes while a read
   waits for room in the consumer's queue. The reader's wait for room does not
   count as silence from its peer. The machine service tries
-  again from 1 s, doubling to 30 s, and never gives up. The one retry rule: at each failure the wait doubles up to its bound, and starts again from the first only if what failed had lived longer than the bound (`workriver-sidecar`'s `backoff`).
+  again from 1 s, doubling to 30 s, and never gives up. The one retry rule: at each failure the wait doubles up to its bound, and starts again from the first only if what failed had lived longer than the bound (`workriver-sidecar`'s `backoff`). A manager or a teamlead that ends by itself is started again by the same waits, with a longer time to have lived ([runtime.md](runtime.md) section 7).
 
 Nothing above is a second mechanism for "not twice": a request sent again is answered as
 the first was (section 5).
