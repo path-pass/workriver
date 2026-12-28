@@ -44,12 +44,13 @@ fn in_child_with_own_git(name: &str, body: impl FnOnce(&Path)) {
 
 /// The test's own `git`, first on the PATH of [`in_child_with_own_git`]: while `<dir>/on`
 /// exists, each call counts itself in `<dir>/n`, points `<dir>/include` at `quiet.cfg` on an odd
-/// count and at `armed.cfg` on an even one, and logs `<quiet|armed> prompt=<GIT_TERMINAL_PROMPT>
-/// <its words>` in `<dir>/calls`; then it runs the real git.
+/// count and at `armed.cfg` on an even one (where a test made them: two gits at once cannot both
+/// replace the link), and logs `<quiet|armed> prompt=<GIT_TERMINAL_PROMPT> <its words>` in
+/// `<dir>/calls`; then it runs the real git.
 fn own_git(dir: &Path) {
     use std::os::unix::fs::PermissionsExt;
     let d = dir.display();
-    write(dir, "bin/git", &format!("#!/bin/sh\nd='{d}'\nif [ -e \"$d/on\" ]; then\n  n=$(($(cat \"$d/n\") + 1)); echo $n > \"$d/n\"\n  s=quiet; [ $((n % 2)) = 0 ] && s=armed\n  ln -sfn \"$d/$s.cfg\" \"$d/include\"\n  printf '%s prompt=%s %s\\n' \"$s\" \"$GIT_TERMINAL_PROMPT\" \"$*\" >> \"$d/calls\"\nfi\nPATH=${{PATH#*:}} exec git \"$@\"\n"));
+    write(dir, "bin/git", &format!("#!/bin/sh\nd='{d}'\nif [ -e \"$d/on\" ]; then\n  n=$(($(cat \"$d/n\") + 1)); echo $n > \"$d/n\"\n  s=quiet; [ $((n % 2)) = 0 ] && s=armed\n  [ ! -e \"$d/$s.cfg\" ] || ln -sfn \"$d/$s.cfg\" \"$d/include\"\n  printf '%s prompt=%s %s\\n' \"$s\" \"$GIT_TERMINAL_PROMPT\" \"$*\" >> \"$d/calls\"\nfi\nPATH=${{PATH#*:}} exec git \"$@\"\n"));
     std::fs::set_permissions(dir.join("bin/git"), std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
@@ -85,7 +86,10 @@ fn a_code_views_first_page_is_eight_gits_with_the_fixed_words() {
         sh(&repo, &["commit", "-q", "-am", "two"]);
         mirror::make(root, "copy", Format::Sha1).unwrap();
         let copy = root.join("copy.git");
-        let look = mirror::look(&repo, &[Definition { branch: "f".into(), base: Some("main".into()) }]).unwrap();
+        let (look, calls) = calls_of(root, 0, || mirror::look(&repo, &[Definition { branch: "f".into(), base: Some("main".into()) }]).unwrap());
+        // Where they meet is asked of commits by their ids: a branch may move between two calls.
+        let met: Vec<_> = calls.iter().filter_map(|c| c.split_once(" merge-base --end-of-options ")).collect();
+        assert!(met.len() == 1 && met[0].1.split(' ').all(|id| id.len() == 40 && id.bytes().all(|b| b.is_ascii_hexdigit())), "{calls:#?}");
         let [Seen::Pair(seen)] = &look.lines[..] else { panic!("{look:?}") };
         let sent = mirror::push(&root.join("own"), &repo, &copy, "line", seen, None, mirror::PUSH_LIMIT);
         assert!(matches!(sent, Pushed::Done { .. }), "{sent:?}");
