@@ -2128,7 +2128,8 @@ fn commit(dir: &Path, name: &str, text: &str, message: &str) -> String {
 
 /// The first team's line's repository (`app`, a remote one) at its place in the served data
 /// directory: `main` with a.txt; the line's branch `feat/x` made from it, with two commits
-/// (a.txt changed, b.txt added); then `main` moved on (c.txt), which is not the line's.
+/// (a.txt changed, b.txt added); then `main` moved on (c.txt), which is not the line's. The
+/// line's code is [`copied`]; a test that commits more copies it again.
 struct Repo {
     dir: PathBuf,
     fork: String,
@@ -2147,7 +2148,37 @@ fn repo(fx: &Fx) -> Repo {
     let c2 = commit(&dir, "b.txt", "b\n", "c2: b");
     git(&dir, &["switch", "-q", "main"]);
     let on_main = commit(&dir, "c.txt", "c\n", "main moves on");
+    copied(fx, &dir);
     Repo { dir, fork, c1, c2, on_main }
+}
+
+/// What the line's machine does at a look (machines.md 5.2), whole when this returns: the first
+/// team's line, as it is now in the repository at `dir`, is in the data service's copy, which is
+/// made when it is not there. The machine can be at it in the same moment and pushes the same.
+fn copied(fx: &Fx, dir: &Path) {
+    use std::os::unix::fs::DirBuilderExt;
+    use workriver_scan::mirror::{self, Definition, Holds, Seen};
+    let (root, pushes) = (fx.data.join("mirror"), fx._dir.path().join("pushes"));
+    for made in [&root, &pushes] {
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(made).unwrap();
+    }
+    let id = fx.w.remote.as_str();
+    let copy = root.join(format!("{id}.git"));
+    let of = [Definition { branch: "feat/x".into(), base: None }];
+    let until = Instant::now() + Duration::from_secs(60);
+    loop {
+        let look = mirror::look(dir, &of).unwrap();
+        let [Seen::Pair(pair)] = &look.lines[..] else { panic!("{look:?}") };
+        let made = mirror::make(&root, id, look.format);
+        let held = mirror::pair(&copy, fx.line.as_str());
+        let expected = match &held {
+            Ok(Holds::Pair(held)) if held.pair == *pair => return,
+            Ok(Holds::Pair(held)) => Some(held.id.as_str()),
+            _ => None,
+        };
+        let end = mirror::push(&pushes.join("app.git"), dir, &copy, fx.line.as_str(), pair, expected, mirror::PUSH_LIMIT);
+        assert!(Instant::now() < until, "made {made:?}, held {held:?}, pushed {end:?}");
+    }
 }
 
 fn paths(files: &Value) -> Vec<String> {
@@ -2262,6 +2293,7 @@ fn the_diff_pages_by_file_in_one_snapshot() {
     git(&r.dir, &["switch", "-q", "feat/x"]);
     let c3 = commit(&r.dir, "b.txt", "b2\n", "c3: b again");
     git(&r.dir, &["switch", "-q", "main"]);
+    copied(&fx, &r.dir);
     let second = ok(get(s.port, &format!("{path}?limit=1&after={next}"), &user));
     assert_eq!((second["from"].clone(), second["to"].clone()), (json!(r.fork), json!(r.c2)), "the first page's snapshot");
     assert_eq!(paths(&second["files"]), vec!["b.txt"]);
@@ -2292,6 +2324,7 @@ fn a_file_is_read_whole_in_its_readings_snapshot() {
     git(&r.dir, &["switch", "-q", "feat/x"]);
     commit(&r.dir, "a.txt", "1\n2\n3\n", "c3: a third line");
     git(&r.dir, &["switch", "-q", "main"]);
+    copied(&fx, &r.dir);
     let a = ok(get(s.port, &format!("{whole}?reading={reading}&path=a.txt"), &user));
     assert_eq!((a["from"].clone(), a["to"].clone()), (json!(r.fork), json!(r.c2)), "the reading's snapshot: {a}");
     assert_eq!((a["file"]["path"].clone(), a["file"]["status"].clone(), a["file"]["add"].clone(), a["file"]["del"].clone()), (json!("a.txt"), json!("M"), json!(1), json!(0)));
@@ -2336,6 +2369,7 @@ fn whole_files_through_the_route() {
     git(&dir, &["add", "-A"]);
     git(&dir, &["commit", "-q", "-m", "three lines"]);
     git(&dir, &["switch", "-q", "main"]);
+    copied(&fx, &dir);
     let first = ok(get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user));
     let reading = first["reading"].as_str().unwrap();
     let read = |path: &str| ok(get(s.port, &format!("/api/lines/{}/whole?reading={reading}&path={path}", fx.line.as_str()), &user))["file"].clone();
@@ -2408,6 +2442,7 @@ fn every_kind_of_change_through_the_route() {
     git(&dir, &["update-index", "--cacheinfo", &format!("160000,{},mod.txt", "2".repeat(40))]);
     git(&dir, &["commit", "-q", "-m", "every kind"]);
     git(&dir, &["switch", "-q", "main"]);
+    copied(&fx, &dir);
     let d = ok(get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user));
     let got = json!({"paths": d["paths"], "more_paths": d["more_paths"], "files": d["files"]});
     let items = got["files"]["items"].as_array().unwrap();
@@ -2489,6 +2524,7 @@ fn one_request_reads_a_bounded_amount() {
         git(&r.dir, &["commit", "-q", "--allow-empty", "-m", &format!("empty {k}")]);
     }
     git(&r.dir, &["switch", "-q", "main"]);
+    copied(&fx, &r.dir);
     let path = format!("/api/lines/{}/diff", fx.line.as_str());
     let first = ok(get(s.port, &path, &user));
     let n = first["files"]["items"].as_array().unwrap().len();
@@ -2549,6 +2585,7 @@ fn the_first_page_lists_paths_up_to_a_thousand_rows_of_the_tree() {
     assert!(put.wait().unwrap().success());
     git(&r.dir, &["commit", "-q", "-m", "many"]);
     git(&r.dir, &["switch", "-q", "main"]);
+    copied(&fx, &r.dir);
     let first = ok(get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user));
     let listed = first["paths"].as_array().unwrap();
     assert_eq!((listed.len(), listed.last().unwrap()["path"].clone(), first["more_paths"].clone()), (998, json!("d/e/f.txt"), json!(1)), "z.txt is the one left out");
@@ -2579,6 +2616,7 @@ fn a_file_replaced_by_more_files_than_git_can_be_told_of_is_the_reads_refusal() 
     git(&r.dir, &["commit", "-q", "-m", "a folder of its name"]);
     let hash = git(&r.dir, &["rev-parse", "HEAD"]);
     git(&r.dir, &["switch", "-q", "main"]);
+    copied(&fx, &r.dir);
     let a = get(s.port, &format!("/api/lines/{}/diff?commit={hash}", fx.line.as_str()), &user);
     assert_eq!((a.status, a.code().as_str()), (422, "diff.unreadable"), "{}", a.body);
     assert!(!a.body.contains("diff --git"), "{}", a.body);
@@ -2600,6 +2638,7 @@ fn a_file_read_whole_is_the_one_its_name_is_not_one_that_reads_alike() {
     git(&r.dir, &["add", "--", "a\u{FFFD}.txt"]);
     git(&r.dir, &["commit", "-q", "-m", "a file whose name reads like the other"]);
     git(&r.dir, &["switch", "-q", "main"]);
+    copied(&fx, &r.dir);
     let first = ok(get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user));
     let named: Vec<&str> = first["paths"].as_array().unwrap().iter().map(|p| p["path"].as_str().unwrap()).collect();
     assert_eq!(named.iter().filter(|p| **p == "a\u{FFFD}.txt").count(), 2, "{named:?}");
@@ -2627,6 +2666,7 @@ fn any_path_pages_to_the_end() {
     // Made in the index only: no file system takes the deep path, and main has none of them.
     git(&r.dir, &["commit", "-q", "-m", "paths"]);
     git(&r.dir, &["switch", "-q", "-f", "main"]);
+    copied(&fx, &r.dir);
     let path = format!("/api/lines/{}/diff", fx.line.as_str());
     let mut seen = Vec::new();
     let mut after: Option<String> = None;
@@ -2747,6 +2787,7 @@ fn a_stale_local_base_is_measured_from_its_upstream() {
     git(&dir, &["switch", "-q", "-c", "feat/x", "origin/main"]);
     let mine = commit(&dir, "m.txt", "mine\n", "the line's own");
     git(&dir, &["switch", "-q", "main"]);
+    copied(&fx, &dir);
     let d = ok(get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user));
     assert_eq!(d["from"], json!(upstream));
     assert_eq!(hashes(&d), vec![mine]);
