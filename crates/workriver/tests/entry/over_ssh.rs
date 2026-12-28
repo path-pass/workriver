@@ -588,7 +588,11 @@ fn over_ssh_a_push_outlasts_a_cut_and_not_the_service_nor_the_machines_removal()
     drop(s);
     fs::remove_file(ssh.at("hold")).unwrap();
     until("the push under way ends", || code.has(&one).as_ref() == Some(&first));
+    // Serve waits for its own machine to be the first that is bound.
+    let b = ssh.remote.child.as_ref().unwrap().id();
+    signal(b, libc::SIGSTOP);
     s = Serve::with_log(&fx.data, &[], None).unwrap();
+    signal(b, libc::SIGCONT);
     let user = session(&s);
     bound(&s);
     fs::write(ssh.at("hold"), "").unwrap();
