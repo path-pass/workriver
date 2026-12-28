@@ -10,7 +10,7 @@ use ts_rs::TS;
 use super::inputs::Sweep;
 use super::ms;
 use crate::access;
-use crate::agents::{self, AgentState, By, CloseOutcome, Listed, ListedForm};
+use crate::agents::{self, AgentNotice, AgentState, By, CloseOutcome, Listed, ListedForm};
 use crate::delivery::{self, Kind as DeliveryKind, State as DeliveryState};
 use crate::work::Cause;
 use crate::views::agent::{FileRefusal, Situation, WaitingRow};
@@ -205,6 +205,10 @@ pub struct WaitingItem {
     pub state: DeliveryState,
     pub message: Option<String>,
     pub first_line: Option<String>,
+    /// In place of `first_line`: workriver's notice of an agent, by its kind.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub notice: Option<AgentNotice>,
     pub generation: Option<u32>,
     pub turn: Option<u32>,
     pub created_at: String,
@@ -222,6 +226,7 @@ impl From<&WaitingRow> for WaitingItem {
             state: d.state,
             message: w.message.as_ref().map(ToString::to_string),
             first_line: w.first_line.clone(),
+            notice: w.notice.clone(),
             generation: d.generation,
             turn: d.turn,
             created_at: w.row.created_at.clone(),

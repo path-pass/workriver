@@ -1608,7 +1608,7 @@ through is read when it is seen, as any message to the user (7.1); "mark read" i
 | An addition to a finding | "An addition to P2-1 · see the finding", in the same way |
 | A line's handoff, the team's handoff | The handoff text, its beginning, "show all". It is to the manager, so folded; its text is in the flow too (5.1) |
 | A merge request, its result | One line with a link to the project's merges (section 6.1) |
-| An agent stopped, closed, restarted, waiting for quota | One line; a link to the agent |
+| An agent stopped, closed, restarted, waiting for quota | One line, in the page's language by its kind and values ([chat.md](chat.md) section 2, `said`); one from before the kinds as it was written; a link to the agent. The same words on its row of "needs you" and of an agent's waiting list, there with the agent's name |
 | A reminder | One line, to whom |
 | An intent abandoned or superseded | One line, a link to the successor |
 | A to-do started (decision 134), in the project channel | One line: who started it, the to-do's title, and the new intent's chip ("mgr 开始了待办《…》→ i16 …"), which opens the draft; no recipient, so no state line and not under "needs you" |

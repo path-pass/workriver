@@ -1359,7 +1359,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             let h = self.b.harnesses(O, B::view(unit), a.on()?)?.into_iter().find(|h| a.start.as_ref().map(|s| &s.harness) == Some(&h.harness));
             let h = h.ok_or_else(|| Error::Fault(Fault::new(FaultKind::Broken, format!("agent {} reports its harness {:?} out of quota, and this machine has no row of it", a.id, a.start.as_ref().map(|s| &s.harness)))))?;
             self.b.put_harness(O, unit, &Harness { quota_seen_at: Some(crate::ids::now()), ..h })?;
-            self.tell(unit, a, &format!("Agent {} cannot be used now: its harness is out of quota.", a.id))?;
+            self.tell(unit, a, AgentEvent::OutOfQuota, Vec::new())?;
         }
         Ok(())
     }
@@ -1381,11 +1381,12 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                 access::end(self.b, unit, &a.id, End::LaunchFailed(a.generation))?;
                 self.b.update_agent(O, unit, &a)?;
                 if a.short_runs < MOST_SHORT_RUNS {
-                    self.tell(unit, &a, &format!("Agent {} could not start.{}", a.id, self.not_given(B::view(unit), &a)?))?;
+                    let answers = self.not_given(B::view(unit), &a)?;
+                    self.tell(unit, &a, AgentEvent::DidNotStart, answers)?;
                 } else {
-                    let text = format!("Agent {} stopped soon after its start {MOST_SHORT_RUNS} times in a row and is not started again.", a.id);
+                    let what = AgentEvent::KeepsStopping { times: MOST_SHORT_RUNS };
                     // The user has a row of the manager in "needs you", and no message beside it.
-                    if a.role() == Role::Manager { self.note(unit, &a, &text)? } else { self.tell(unit, &a, &text)? }
+                    if a.role() == Role::Manager { self.note(unit, &a, what)? } else { self.tell(unit, &a, what, Vec::new())? }
                 }
             }
         }
@@ -1576,18 +1577,17 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             Recipient::Manager => role_row(self.b, view, &a.project, None)?.accounted(),
             _ => false,
         };
-        let left = self.not_given(view, a)?;
-        if closed {
-            // The next start's brief shows every worker's state, and nothing of an answer.
-            return if left.is_empty() { Ok(()) } else { self.post(unit, &place, to, left.trim_start(), a) };
-        }
-        self.post(unit, &place, to, &format!("Agent {} stopped: {why}.{left}", a.id), a)
+        let answers = self.not_given(view, a)?;
+        // The next start's brief shows every worker's state, and nothing of an answer.
+        let event = (!closed).then(|| AgentEvent::Stopped { why: why.clone() });
+        if event.is_none() && answers.is_empty() { return Ok(()) }
+        self.say(unit, &place, to, &AgentNotice { agent: a.id.to_string(), event, answers })
     }
 
-    /// The user's answers that wait in the queue of a worker that ended, in words for its teamlead.
-    fn not_given(&self, view: &B::View<'_>, a: &Agent) -> Result<String, Error> {
+    /// The user's answers that wait in the queue of a worker that ended, for its teamlead.
+    fn not_given(&self, view: &B::View<'_>, a: &Agent) -> Result<Vec<work::NotGiven>, Error> {
         if a.role() != Role::Worker {
-            return Ok(String::new());
+            return Ok(Vec::new());
         }
         let sent = delivery::waiting(self.b, view, &a.id)?.into_iter().filter(|t| t.row.kind == delivery::Kind::Message);
         let sent = sent.map(|t| MessageId::parse(t.row.thing.as_str()).map_err(|_| broken(format!("the message delivery {} names no message", t.row.thing)))).collect::<Result<Vec<_>, _>>()?;
@@ -1627,10 +1627,9 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         // X16: the requests of the start that closed are gone with it.
         inputs::gone(self.b, unit, &a.id, generation)?;
         access::end(self.b, unit, &a.id, End::Closed)?;
-        let left = outcome.into_iter().flat_map(|o| o.alive.iter().chain(&o.unverifiable)).map(|p| p.pid.to_string()).collect::<Vec<_>>();
-        let text = if left.is_empty() { format!("Agent {} was closed.", a.id) } else { format!("Agent {} was closed; still there: {}.", a.id, left.join(", ")) };
-        let text = text + &self.not_given(B::view(unit), &a)?;
-        self.tell(unit, &a, &text)?;
+        let left = outcome.into_iter().flat_map(|o| o.alive.iter().chain(&o.unverifiable)).map(|p| p.pid).collect();
+        let answers = self.not_given(B::view(unit), &a)?;
+        self.tell(unit, &a, AgentEvent::Closed { left }, answers)?;
         self.team_closed(unit, &a)
     }
 

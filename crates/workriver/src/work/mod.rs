@@ -38,7 +38,7 @@ pub(crate) mod store;
 pub use posts::{ChatPosts, RecordKind};
 pub use cause::Cause;
 pub use options::{GateOption, OTHER};
-pub use outputs::{Given, Handed, answered_with, awaited, not_given, output, outputs};
+pub use outputs::{Given, Handed, NotGiven, answered_with, awaited, not_given, output, outputs};
 pub use store::{Copied, Counted, Decider, Dropped, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Output, Base, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Use, Verdict, WaitingGate};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};

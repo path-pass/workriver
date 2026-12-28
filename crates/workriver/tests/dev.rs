@@ -876,6 +876,8 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     ("message", "pos"),
     // The page's draft id of the user's post (chat.md 2; page.md P5).
     ("message", "draft"),
+    // The kind and values of a notice beside its text.
+    ("message", "said"),
     // When a line was closed or dropped (data.md 6.1).
     ("line", "ended_at"),
     // Whether its repository's source was changed after its end (data.md 6.1).

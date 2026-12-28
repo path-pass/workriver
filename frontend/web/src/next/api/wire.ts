@@ -29,6 +29,18 @@ unusable_reason: string | null, unusable_since_ms: number | null,
  */
 started_by: By | null, closed_generation: number | null, start_error: Cause | null, harness_error?: HarnessError, blind: string | null, };
 
+export type AgentEvent = { "kind": "stopped", why: Cause, } | { "kind": "started_again", generation: number, } | { "kind": "did_not_start" } | { "kind": "keeps_stopping", times: number, } | { "kind": "out_of_quota" } | { "kind": "closed", left: Array<number>, };
+
+export type AgentNotice = { agent: string, 
+/**
+ * What happened to it; none when only `answers` are told.
+ */
+event?: AgentEvent, 
+/**
+ * The user's answers that waited for it.
+ */
+answers?: Array<NotGiven>, };
+
 /**
  * An agent after a write (R12, with R19's part as the caller may read it).
  */
@@ -835,6 +847,11 @@ export type Names = { [key in string]: Name };
  */
 export type Needs = { project_titles: { [key in string]: string }, gates: Array<GateNeed>, approvals: Array<ApprovalNeed>, stopped: Array<StoppedNeed>, leads: Array<LeadNeed>, managers: Array<ManagerNeed>, findings: Array<FindingsNeed>, messages: MessagePage, sign_in: Array<MachineSignIn>, cut_off: Array<MachineCutOff>, };
 
+/**
+ * The user's answer (`message`) to `gate`, put before `task`, that its agent was not given, or not surely.
+ */
+export type NotGiven = { message: string, gate: string, task: string, };
+
 export type Note = { id: NoteId, intent: string, task: TaskId | null, 
 /**
  * `user` or an agent's id.
@@ -1056,7 +1073,11 @@ export type ReceiptCode = "no_target" | "intent_abandoned" | "already_answered" 
  * A message's record (a card): its kind and id. What the card draws of it is in the list's
  * `Records`, under that id, and absent there when the record's own row refuses the caller.
  */
-export type Record = { kind: RecordKind, id: string, failed?: Failed, };
+export type Record = { kind: RecordKind, id: string, failed?: Failed, 
+/**
+ * What the text says of an agent, by its kind; none on a record from before the kinds.
+ */
+notice?: AgentNotice, };
 
 /**
  * The kind of record a card shows (page.md 8), as the chat crate stores it and the wire
@@ -1550,7 +1571,11 @@ export type VersionError = "not_found" | "not_executable" | "failed" | "timeout"
 /**
  * A message, an answer, a stop or a close that waits for an agent (R24's list).
  */
-export type WaitingItem = { id: string, kind: DeliveryKind, sender: string, state: DeliveryState, message: string | null, first_line: string | null, generation: number | null, turn: number | null, created_at: string, begun_at: string | null, take_back: TakeBack | null, };
+export type WaitingItem = { id: string, kind: DeliveryKind, sender: string, state: DeliveryState, message: string | null, first_line: string | null, 
+/**
+ * In place of `first_line`: workriver's notice of an agent, by its kind.
+ */
+notice?: AgentNotice, generation: number | null, turn: number | null, created_at: string, begun_at: string | null, take_back: TakeBack | null, };
 
 /**
  * What waits for an agent: the message it holds, and how many wait behind it.

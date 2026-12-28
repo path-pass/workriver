@@ -62,6 +62,16 @@ const zhCN: OneForm<typeof en> = {
   stuckWhole: '可能卡住了：停止这一轮或关闭它',
   waiting_other: '{{count}} 条在等',
   leftovers_other: '上次运行的 {{count}} 个进程仍在运行',
+  notice: {
+    stopped: '{{agent}} 已停止：{{why}}。',
+    started_again: '{{agent}} 停止了，正在重新启动（第 {{generation}} 次启动）。',
+    did_not_start: '{{agent}} 没能启动。',
+    keeps_stopping: '{{agent}} 连续 {{times}} 次刚启动就停止，不再自动启动。',
+    out_of_quota: '{{agent}} 现在用不了：它的 harness 额度用完了。',
+    closed: '{{agent}} 已关闭。',
+    closed_left: '{{agent}} 已关闭；仍在运行的进程：{{left}}。',
+    answer: '你对 {{gate}} 的答复（它加在 {{task}} 前面）可能没有送到 agent。',
+  },
   cause: {
     harness_exited: '它的 harness 已退出',
     process_gone: '它的进程已不在',
