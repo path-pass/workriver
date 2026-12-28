@@ -435,7 +435,7 @@ only from a credential.
 | Delivery | `task deliver` | System message: the delivery note; one for each other text it hands in | The teamlead; the others nobody (the first says what came with it), and the page draws no card of them |
 | Findings | The review's delivery, one each | Record cards: system messages with no recipient | Nobody (the delivery's message prompts the teamlead once) |
 | An addition to a finding | `finding note` | By its reviewer: a system message of its text, in the review's thread. To whoever works on a task it caused: a fixed sentence naming that task, in the task's thread | The teamlead; that task's agent |
-| A gate waiting / answered | The system | Waiting: a record card. Answered: a notice | Waiting: nobody. Answered: the teamlead |
+| A gate waiting / answered | The system | Waiting: a record card. Answered: a notice | Waiting: nobody. Answered: the teamlead; of a gate put before a task, the agent that waits ([task-panel.md](task-panel.md) 2.15) |
 | A reminder, a quota notice, a close (a stop leaves no message as built, [permissions.md](permissions.md) X7) | The system | System message | [runtime.md](runtime.md) section 6 |
 
 ## 7. Every notice is a message with an @
@@ -468,6 +468,7 @@ request). A review's delivery is one notice and as many cards as it has findings
 | **An intent's handoff** | **The intent channel** | The manager |
 | A merge request | The intent channel | The manager |
 | A merge's result (merged, or failed and why) | The intent channel | The manager |
+| A gate put before a task (`task_held`), by its agent or the teamlead: the record is the gate | The held task's thread | The teamlead, or the task's agent: the one who did not put it. None on a blind task |
 | A gate waiting | The task's thread | None. Its own row and number tell the user ([page.md](page.md) sections 4 and 7.2) |
 | An approval waiting | A blind worker: always its review's thread, including after delivery. Otherwise the agent's current task's thread; with no task, its intent channel; a manager's, the project channel. **Its text says only that an approval waits** (below) | None. Its own row and number tell the user ([page.md](page.md) sections 4 and 7.2) |
 | An approval settled; a classifier's refusal (**the refusal's is not built**: [permissions.md](permissions.md) S8) | The same place | None |
@@ -503,7 +504,8 @@ close accounted for), `tell_stopped` in `agents/consumer.rs` skips the notice wh
 would be written.
 Nothing is kept to send later. At its next start the role's brief lists each of its agents
 with its present state, so it learns what is so and not what happened one notice at a
-time. A message of the user or of an agent to a closed role still waits for it (decision
+time. What the brief does not show is kept: the user's answer to a gate that the stopped agent was
+not given ([task-panel.md](task-panel.md) 2.15) is told, without the stop. A message of the user or of an agent to a closed role still waits for it (decision
 171). The test: a teamlead closed while thirty workers stop gets none of those notices,
 and its brief shows all thirty stopped.
 

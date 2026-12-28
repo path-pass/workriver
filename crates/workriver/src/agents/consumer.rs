@@ -1366,7 +1366,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                 a.start_error = Some(why.clone());
                 access::end(self.b, unit, &a.id, End::LaunchFailed(a.generation))?;
                 self.b.update_agent(O, unit, &a)?;
-                self.tell(unit, &a, &format!("Agent {} could not start.", a.id))?;
+                self.tell(unit, &a, &format!("Agent {} could not start.{}", a.id, self.not_given(B::view(unit), &a)?))?;
             }
         }
         match &a.scope {
@@ -1534,10 +1534,22 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             Recipient::Manager => role_row(self.b, view, &a.project, None)?.accounted(),
             _ => false,
         };
+        let left = self.not_given(view, a)?;
         if closed {
-            return Ok(());
+            // The next start's brief shows every worker's state, and nothing of an answer.
+            return if left.is_empty() { Ok(()) } else { self.post(unit, &place, to, left.trim_start(), a) };
         }
-        self.post(unit, &place, to, &format!("Agent {} stopped: {why}.", a.id), a)
+        self.post(unit, &place, to, &format!("Agent {} stopped: {why}.{left}", a.id), a)
+    }
+
+    /// The user's answers that wait in the queue of a worker that ended, in words for its teamlead.
+    fn not_given(&self, view: &B::View<'_>, a: &Agent) -> Result<String, Error> {
+        if a.role() != Role::Worker {
+            return Ok(String::new());
+        }
+        let sent = delivery::waiting(self.b, view, &a.id)?.into_iter().filter(|t| t.row.kind == delivery::Kind::Message);
+        let sent = sent.map(|t| MessageId::parse(t.row.thing.as_str()).map_err(|_| broken(format!("the message delivery {} names no message", t.row.thing)))).collect::<Result<Vec<_>, _>>()?;
+        Ok(work::not_given(self.b, view, &sent)?)
     }
 
     /// Observed "not known" (12.2): a running row of that generation becomes `lost`.
@@ -1575,6 +1587,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         access::end(self.b, unit, &a.id, End::Closed)?;
         let left = outcome.into_iter().flat_map(|o| o.alive.iter().chain(&o.unverifiable)).map(|p| p.pid.to_string()).collect::<Vec<_>>();
         let text = if left.is_empty() { format!("Agent {} was closed.", a.id) } else { format!("Agent {} was closed; still there: {}.", a.id, left.join(", ")) };
+        let text = text + &self.not_given(B::view(unit), &a)?;
         self.tell(unit, &a, &text)?;
         self.team_closed(unit, &a)
     }

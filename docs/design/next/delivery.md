@@ -254,8 +254,8 @@ message, written in the unit that records the end** (the user's decisions 114, 1
 | Where it is posted | Where the sender did it (decision 127): a message's own place; an answer's card; for a stop or a close, the channel where that agent is |
 | The sender is an agent | The notice is a message to it like any other, of the system's level |
 | The sender is the user | The notice @s the user, so it is under "needs you" as any unread @ is, and leaves when read |
-| The system wrote the failed message | Nobody is told; the message shows its state |
-| A row that never ends because its agent is dead or closed | Nobody is told: nothing ended. The row and the agent's state are on the page |
+| The system wrote the failed message | Nobody is told; the message shows its state. But the user's answer to a gate put before a task, sent to the agent that waits for it: its teamlead is told, with the command that reads it ([task-panel.md](task-panel.md) 2.15) |
+| A row that never ends because its agent is dead or closed | Nobody is told: nothing ended (of such an answer, the notice that the agent stopped or was closed says so). The row and the agent's state are on the page |
 
 **What the page shows** for a delivery is its row, in the words of section 4, and beside a
 row that is not ended:

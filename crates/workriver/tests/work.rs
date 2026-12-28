@@ -2405,7 +2405,7 @@ fn a_gate_asks_about_what_it_was_given_and_nothing_else() {
             doc += 1;
             let answer = d.output(&gate);
             let named: String = given.iter().chain([&answer]).map(|i| format!(" --input {i}")).collect();
-            let with = w.n.b.read(|v| work::answered_with(w.n.b, v, &gate, &answer)).unwrap();
+            let with = w.n.b.read(|v| work::answered_with(w.n.b, v, &gate, &answer, false)).unwrap();
             assert_eq!(with, format!("Output d{doc} v1. Next, if you decide that work follows: `workriver task add {} --kind KIND --after {gate}{named} --title OUTCOME --file JOB`. Nothing follows from the answer by itself.", d.t.intent));
         }
     }
@@ -2741,7 +2741,7 @@ fn a_number_that_is_gone_is_a_fault_of_the_reads_that_need_it_alone() {
         gone(task_of(&w, &d.t.tl, id).map(|_| ()), "a task");
     }
     for m in &messages {
-        gone(w.n.b.read(|v| work::answered_with(w.n.b, v, &gate, m)).map(|_| ()).map_err(Error::Fault), "a message");
+        gone(w.n.b.read(|v| work::answered_with(w.n.b, v, &gate, m, false)).map(|_| ()).map_err(Error::Fault), "a message");
     }
     // One that handed in nothing has none, and that is no fault.
     assert!(task_of(&w, &d.t.tl, &next).unwrap().output.is_none());
@@ -2860,7 +2860,7 @@ fn what_a_task_is_given_is_replaced_until_it_is_started() {
         match state {
             TaskState::Doing => w.work().start_task(&d.t.tl, &t).unwrap(),
             TaskState::Delivered => _ = d.done(&t),
-            TaskState::Dropped => w.work().drop_task(&d.t.tl, &t, "no").unwrap(),
+            TaskState::Dropped => _ = w.work().drop_task(&d.t.tl, &t, "no").unwrap(),
             TaskState::Waiting => w.pass(),
             TaskState::Answered => _ = d.answer(&t, Verdict::Done(None)),
             TaskState::Todo => {}
@@ -3168,4 +3168,380 @@ fn a_blind_worker_changes_a_document_and_is_told_nothing_of_it() {
     let seen = task_of(&w, &c, &blind).unwrap();
     assert!(seen.output.is_none() && seen.more.is_empty() && seen.given.iter().all(|g| g.output.is_none() && g.newer.is_none()));
     assert_eq!(d.numbers()[1], (1, 2, Some(1), "Design".into()));
+}
+
+/// A team with a worker on a task under way, and a gate not yet put before it.
+struct Held {
+    w: World,
+    t: node::world::Team,
+    worker: workriver::access::AgentRef,
+    wc: Calling,
+    task: TaskId,
+}
+
+fn held() -> Held {
+    let w = World::new();
+    let t = w.team("one");
+    let (worker, wc) = w.worker(&t, &model("codex", None));
+    let task = w.task(&t, Kind::Implement, None);
+    w.work().assign(&t.tl, &task, &worker.id).unwrap();
+    w.work().start_task(&wc, &task).unwrap();
+    Held { w, t, worker, wc, task }
+}
+
+fn before(task: &TaskId) -> NewTask {
+    NewTask { blocks: Some(task.clone()), ..new_task(Kind::Gate, "sign in to the registry") }
+}
+
+impl Held {
+    fn put(&self, by: &Calling) -> TaskId {
+        self.w.work().add_task(by, &self.t.intent, &before(&self.task)).unwrap()
+    }
+    fn answer(&self, gate: &TaskId, v: Verdict) {
+        self.w.n.b.write(|u| self.w.work().answer_gate(u, gate, &v, &InputId::new())).unwrap().unwrap();
+    }
+    fn of(&self, id: &TaskId) -> work::TaskDetail {
+        task_of(&self.w, &self.w.user, id).unwrap()
+    }
+    /// Who was sent what of a kind.
+    fn sent(&self, kind: &str) -> Vec<(String, String)> {
+        let name = |r: String| if r == self.worker.id.to_string() { "agent".into() } else { r };
+        self.w.n.posted(kind).into_iter().filter_map(|m| Some((name(m.recipient?), m.text))).collect()
+    }
+    fn who(&self, kind: &str) -> Vec<String> {
+        self.sent(kind).into_iter().map(|(who, _)| who).collect()
+    }
+}
+
+/// T5a: who may put a gate before a task, before which, and with what; a refused one writes and
+/// tells nothing.
+#[test]
+fn t5a_a_gate_is_put_before_a_task_by_its_agent_or_the_teamlead() {
+    let h = held();
+    let (w, t) = (&h.w, &h.t);
+    let other_team = w.team("two");
+    let (_, other) = w.worker(t, &model("codex", None));
+    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, reviews: None, ..new_task(Kind::Review, "blind") });
+    let review = blind.unwrap();
+    let (_, bc) = w.blind_worker(t, &review, &model("claude", None));
+    let add = |c: &Calling, new: &NewTask| w.work().add_task(c, &t.intent, new);
+    let count = || w.n.b.read(|v| work::tasks(w.n.b, v, &w.user, &t.intent)).unwrap().len();
+    let had = count();
+    for c in [&other, &other_team.tl, &w.mc, &bc] {
+        not_allowed(add(c, &before(&h.task)));
+    }
+    not_allowed(add(&bc, &before(&review)));
+    not_allowed(add(&h.wc, &new_task(Kind::Gate, "with nothing it is put before")));
+    let new = || before(&h.task);
+    invalid(add(&h.wc, &NewTask { blocks: Some(h.task.clone()), ..new_task(Kind::Implement, "x") }), "only a gate");
+    invalid(add(&h.wc, &NewTask { options: two_options(), subkind: Some("decide".into()), ..new() }), "no options");
+    invalid(add(&h.wc, &NewTask { after: vec![h.task.clone()], ..new() }), "give it no line");
+    let theirs = w.task(&other_team, Kind::Implement, None);
+    assert!(add(&t.tl, &before(&theirs)).is_err());
+    assert_eq!((count(), w.n.posted("task_held").len()), (had, 0), "a refused one writes and tells nothing");
+
+    // By its agent: the teamlead hears, in the task's thread, where to read the answer.
+    let one = add(&h.wc, &new()).unwrap();
+    assert_eq!(h.of(&one).task.blocks, Some(h.task.clone()));
+    let told = w.n.posted("task_held");
+    assert_eq!((h.who("task_held"), told[0].root.clone(), told[0].record.clone()), (vec!["teamlead".to_string()], Some(h.of(&h.task).task.thread_root), Some(one.to_string())));
+    assert!(told[0].text.contains(&format!("workriver task show {one}")), "{}", told[0].text);
+    // By the teamlead: the agent does.
+    let two = add(&t.tl, &new()).unwrap();
+    assert_eq!(h.who("task_held"), ["teamlead", "agent"]);
+    invalid(add(&t.tl, &before(&one)), "no gate is put before a gate");
+    // Before a blind review by the teamlead: its agent is not told, and does not see it.
+    let on_blind = add(&t.tl, &before(&review)).unwrap();
+    assert_eq!(h.who("task_held").len(), 2);
+    let seen = task_of(w, &bc, &review).unwrap();
+    assert_eq!((seen.waits_for, h.of(&review).waits_for), (vec![], vec![on_blind]));
+
+    // `blocks` stays whatever happens to either, and options are refused later too.
+    w.work().edit_task(&t.tl, &one, &TaskEdit { title: Some("again".into()), ..TaskEdit::default() }).unwrap();
+    w.n.raw().execute("UPDATE task SET subkind = 'decide' WHERE id = ?1", [one.as_str()]).unwrap();
+    assert!(w.work().edit_task(&t.tl, &one, &TaskEdit { options: Some(two_options()), ..TaskEdit::default() }).is_err());
+    w.pass();
+    h.answer(&one, Verdict::Done(None));
+    w.work().drop_task(&t.tl, &two, "x").unwrap();
+    w.work().deliver(&h.wc, &h.task, &note("done")).unwrap();
+    for g in [&one, &two] {
+        assert_eq!(h.of(g).task.blocks, Some(h.task.clone()));
+    }
+    assert_eq!(h.of(&h.task).task.blocks, None);
+    invalid(add(&t.tl, &new()), "is Delivered");
+    let gone = w.task(t, Kind::Implement, None);
+    w.work().drop_task(&t.tl, &gone, "x").unwrap();
+    invalid(add(&t.tl, &before(&gone)), "is Dropped");
+}
+
+/// It has nothing before it: whatever became of what the task comes after, it waits in the next
+/// pass, and the task's main prerequisite stays; the task waits until every such gate is over.
+#[test]
+fn a_gate_put_before_a_task_waits_at_once() {
+    for first in ["open", "dropped"] {
+        let h = held();
+        let (w, t) = (&h.w, &h.t);
+        let prior = w.task(t, Kind::Implement, None);
+        let task = w.work().add_task(&t.tl, &t.intent, &NewTask { after: vec![prior.clone()], ..new_task(Kind::Implement, "after") }).unwrap();
+        if first == "dropped" {
+            w.work().drop_task(&t.tl, &prior, "x").unwrap();
+        }
+        w.work().assign(&t.tl, &task, &h.worker.id).unwrap();
+        w.work().start_task(&h.wc, &task).unwrap();
+        let gates: Vec<TaskId> = (0..2).map(|_| w.work().add_task(&h.wc, &t.intent, &before(&task)).unwrap()).collect();
+        w.pass();
+        for g in &gates {
+            let d = h.of(g);
+            assert_eq!((d.task.state, d.after), (TaskState::Waiting, vec![]), "{first}");
+        }
+        let d = h.of(&task);
+        assert_eq!((d.after[0].clone(), d.after.len(), d.waits_for), (prior, 3, gates.clone()));
+        h.answer(&gates[0], Verdict::Done(None));
+        assert_eq!(h.of(&task).waits_for, gates[1..]);
+        h.answer(&gates[1], Verdict::Done(None));
+        assert_eq!(h.of(&task).waits_for, vec![]);
+    }
+}
+
+/// Who the user's answer goes to, once, and what it is told: every state of the task by every life
+/// of its agent, a blind review, no agent, the teamlead's own, and a gate that only comes before.
+#[test]
+fn the_answer_goes_to_the_agent_that_waits_or_else_to_the_teamlead() {
+    let lives = ["starting", "running", "lost", "stopped", "closed"];
+    let mut cases: Vec<(String, bool)> = Vec::new();
+    for state in ["todo", "doing", "delivered", "dropped"] {
+        for life in lives {
+            cases.push((format!("{state} {life}"), matches!(state, "todo" | "doing") && !matches!(life, "stopped" | "closed")));
+        }
+    }
+    cases.extend(["blind", "no agent", "teamlead's", "only after"].map(|c| (c.to_string(), false)));
+    for (case, to_agent) in cases {
+        for verdict in [Verdict::Done(Some("signed in".into())), Verdict::Problem("no account".into())] {
+            let h = held();
+            let (w, t) = (&h.w, &h.t);
+            let gate = match case.as_str() {
+                "only after" => {
+                    let gate = w.task(t, Kind::Gate, None);
+                    w.n.raw().execute("INSERT INTO task_dep (task_id, after_id, main, created_at) VALUES (?1, ?2, 0, '2026-01-01T00:00:00.000000Z')", [h.task.as_str(), gate.as_str()]).unwrap();
+                    gate
+                }
+                _ => h.put(&t.tl),
+            };
+            w.pass();
+            let set = |sql: &str| assert_eq!(w.n.raw().execute(sql, [h.task.as_str()]).unwrap(), 1);
+            match case.as_str() {
+                "blind" => set("UPDATE task SET blind = 1 WHERE id = ?1"),
+                "no agent" => set("UPDATE task SET agent_id = NULL, state = 'todo' WHERE id = ?1"),
+                "teamlead's" => set(&format!("UPDATE task SET agent_id = '{}' WHERE id = ?1", t.lead.id)),
+                "only after" => {}
+                of => {
+                    let (state, life) = of.split_once(' ').unwrap();
+                    match state {
+                        "todo" => set("UPDATE task SET state = 'todo' WHERE id = ?1"),
+                        "delivered" => drop(w.work().deliver(&h.wc, &h.task, &note("done")).unwrap()),
+                        "dropped" => drop(w.work().drop_task(&t.tl, &h.task, "x").unwrap()),
+                        _ => {}
+                    }
+                    w.n.set_life(&h.worker.id, life, false);
+                }
+            }
+            h.answer(&gate, verdict.clone());
+            let told = w.n.posted("gate_answered");
+            assert_eq!(h.who("gate_answered"), [if to_agent { "agent" } else { "teamlead" }], "{case}");
+            let detail = task_of(w, &t.tl, &gate).unwrap();
+            let answer = detail.output.unwrap_or_else(|| panic!("{case}: the teamlead reads it, numbered"));
+            assert_eq!(told.len(), 1);
+            let with = w.n.b.read(|v| work::answered_with(w.n.b, v, &gate, &answer.id, to_agent)).unwrap();
+            assert!(with.starts_with("Output d"), "{with}");
+            assert_eq!((with.contains("else go on with it"), with.contains("workriver task add")), (to_agent, !to_agent), "{case}: {with}");
+            assert_eq!(with.contains("whose agent was not sent this answer"), !to_agent && case != "only after", "{case}: {with}");
+        }
+    }
+}
+
+/// An answer is numbered as any gate's is and is no input of the task: the teamlead gives it to
+/// whichever task works from it.
+#[test]
+fn the_answer_to_a_gate_put_before_a_task_is_not_its_input() {
+    let h = held();
+    let had = h.of(&h.task).given;
+    let gate = h.put(&h.wc);
+    h.w.pass();
+    h.answer(&gate, Verdict::Done(Some("signed in".into())));
+    assert_eq!(h.of(&h.task).given, had);
+    let answer = h.of(&gate).output.unwrap().id;
+    let next = h.w.work().add_task(&h.t.tl, &h.t.intent, &NewTask { inputs: inputs(&[&answer]), ..new_task(Kind::Implement, "next") }).unwrap();
+    assert_eq!(h.of(&next).given.iter().map(|g| g.id.clone()).collect::<Vec<_>>(), [answer]);
+}
+
+/// T7a: the worker that put it, the teamlead and the user drop it; who waits and who leads hear, but
+/// never the one who did it.
+#[test]
+fn t7a_a_gate_put_before_a_task_is_dropped_by_who_put_it_the_teamlead_or_the_user() {
+    let h = held();
+    let (w, t) = (&h.w, &h.t);
+    let (_, other) = w.worker(t, &model("codex", None));
+    let leads = h.put(&t.tl);
+    not_allowed(w.work().drop_task(&h.wc, &leads, "not mine"));
+    not_allowed(w.work().drop_task(&h.wc, &h.task, "a task is not a gate"));
+    for (by, hears) in [(&h.wc, vec!["teamlead"]), (&t.tl, vec!["agent"]), (&w.user, vec!["agent", "teamlead"])] {
+        let gate = h.put(&h.wc);
+        not_allowed(w.work().drop_task(&other, &gate, "x"));
+        invalid(w.work().drop_task(by, &gate, " "), "needs a reason");
+        let before = w.n.posted("task_dropped").len();
+        assert_eq!(w.work().drop_task(by, &gate, "found the password").unwrap(), vec![]);
+        let told = h.sent("task_dropped")[before..].to_vec();
+        assert_eq!(told.iter().map(|(who, _)| who.as_str()).collect::<Vec<_>>(), hears);
+        assert!(told.iter().all(|(_, text)| text.contains("does not wait for it any more") && text.ends_with("\n\nfound the password")), "{told:?}");
+        assert!(!h.of(&h.task).waits_for.contains(&gate));
+    }
+}
+
+/// The task ends first: its gate stays, the teamlead is told of it with what ended the task, the
+/// same however late it is read; its own drop says it in what the command answers.
+#[test]
+fn a_task_that_ends_first_leaves_its_gate_to_the_teamlead() {
+    for how in ["delivered", "dropped by the user", "dropped by the teamlead"] {
+        let h = held();
+        let (w, t) = (&h.w, &h.t);
+        let over = h.put(&h.wc);
+        w.work().drop_task(&h.wc, &over, "x").unwrap();
+        let gate = h.put(&h.wc);
+        w.pass();
+        let still = format!(" Gate {gate}, put before it, still asks the user");
+        let said = || {
+            let message = task_of(w, &t.tl, &h.task).unwrap().task.delivery.unwrap();
+            w.n.b.read(|v| work::delivered_with(w.n.b, v, &h.task, &message)).unwrap().unwrap()
+        };
+        match how {
+            "delivered" => {
+                w.work().deliver(&h.wc, &h.task, &note("done without it")).unwrap();
+                assert!(said().contains(&still) && !said().contains(over.as_str()), "{}", said());
+            }
+            "dropped by the user" => {
+                w.work().drop_task(&w.user, &h.task, "x").unwrap();
+                let told = h.sent("task_dropped");
+                let lead = told.iter().rev().find(|(who, _)| who == "teamlead").unwrap();
+                assert!(lead.1.contains(&still), "{lead:?}");
+                assert!(told.iter().filter(|(who, _)| who == "agent").all(|(_, text)| !text.contains(&still)));
+            }
+            _ => assert_eq!(w.work().drop_task(&t.tl, &h.task, "x").unwrap(), [gate.clone()]),
+        }
+        assert_eq!(h.of(&gate).task.state, TaskState::Waiting, "{how}");
+        let first = (how == "delivered").then(said);
+        h.answer(&gate, Verdict::Done(None));
+        assert_eq!(h.who("gate_answered"), ["teamlead"], "{how}");
+        assert_eq!((how == "delivered").then(said), first, "given again, it says the same");
+    }
+}
+
+/// An answer, and the news that a gate was dropped, may wait in the queue of an agent at work while
+/// its task goes to another or ends: both say to look first whose the task is, whatever came of it.
+#[test]
+fn what_an_agent_is_told_of_its_gate_says_to_look_first_whether_the_task_is_still_its() {
+    for then in ["reassigned", "dropped", "delivered"] {
+        let h = held();
+        let (w, t) = (&h.w, &h.t);
+        let (answered, dropped) = (h.put(&h.wc), h.put(&h.wc));
+        w.pass();
+        h.answer(&answered, Verdict::Done(None));
+        w.work().drop_task(&t.tl, &dropped, "not needed").unwrap();
+        let queued = h.sent("task_dropped");
+        match then {
+            "reassigned" => w.work().assign(&t.tl, &h.task, &w.worker(t, &model("codex", None)).0.id).unwrap(),
+            "dropped" => drop(w.work().drop_task(&t.tl, &h.task, "x").unwrap()),
+            _ => drop(w.work().deliver(&h.wc, &h.task, &note("done")).unwrap()),
+        }
+        let answer = h.of(&answered).output.unwrap().id;
+        let with = w.n.b.read(|v| work::answered_with(w.n.b, v, &answered, &answer, true)).unwrap();
+        assert_eq!(queued[0].0, "agent", "{then}");
+        for text in [&with, &queued[0].1] {
+            let look = text.find(&format!("`workriver task show {}`", h.task)).unwrap_or_else(|| panic!("{then}: {text}"));
+            assert!(look < text.find("go on with it").unwrap(), "{then}: {text}");
+            assert!(text.contains("if it is not yours any more or is over, stop and tell your teamlead"), "{then}: {text}");
+        }
+    }
+}
+
+/// A blind worker reads the whole thread of its review, also what is sent to others there: nothing in
+/// it says that a gate before the review waits for the user, however the review ended.
+#[test]
+fn the_thread_of_a_blind_task_says_nothing_of_a_gate_before_it() {
+    for how in ["held", "dropped by the user", "dropped by the teamlead", "delivered"] {
+        let h = held();
+        let (w, t) = (&h.w, &h.t);
+        let review = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, reviews: None, ..new_task(Kind::Review, "blind") }).unwrap();
+        let (_, bc) = w.blind_worker(t, &review, &model("claude", None));
+        let gate = w.work().add_task(&t.tl, &t.intent, &before(&review)).unwrap();
+        w.pass();
+        match how {
+            "dropped by the user" => drop(w.work().drop_task(&w.user, &review, "x").unwrap()),
+            "dropped by the teamlead" => drop(w.work().drop_task(&t.tl, &review, "x").unwrap()),
+            "delivered" => {
+                w.work().start_task(&bc, &review).unwrap();
+                w.work().deliver(&bc, &review, &Delivery { reviewed_sha: Some("a".repeat(40)), ..note("nothing found") }).unwrap();
+            }
+            _ => {}
+        }
+        let root = task_of(w, &w.user, &review).unwrap().task.thread_root;
+        let thread: Vec<String> = w
+            .n
+            .b
+            .read(|v| {
+                let scope = workriver::access::chat::scope(&bc.principal(v).unwrap()).unwrap();
+                let place = workriver_chat::Place::thread(workriver_chat::Channel::Intent(t.intent.clone()), root.clone());
+                Ok::<_, workriver_unit::Fault>(w.n.chat.read(v, &scope, place, None, 50).unwrap().messages.into_iter().map(|m| m.text).collect())
+            })
+            .unwrap();
+        assert!(!thread.is_empty(), "{how}: it reads its thread");
+        assert!(thread.iter().all(|m| !m.contains(gate.as_str()) && !m.contains("still asks")), "{how}: {thread:?}");
+        // The teamlead is told all the same, in the intent's channel.
+        let told: Vec<_> = w.n.posted("task_dropped").into_iter().filter(|m| m.text.contains(gate.as_str())).map(|m| (m.recipient.unwrap(), m.root)).collect();
+        assert_eq!(told, if how == "dropped by the user" { vec![("teamlead".to_string(), None)] } else { vec![] }, "{how}");
+    }
+}
+
+/// Which gates were left when a task was delivered is written with the delivery: a gate that ended
+/// in the same millisecond, before or after, is told as it was.
+#[test]
+fn the_gates_left_at_a_delivery_do_not_hang_on_the_clock() {
+    let h = held();
+    let w = &h.w;
+    let (over, left) = (h.put(&h.wc), h.put(&h.wc));
+    w.pass();
+    h.answer(&over, Verdict::Done(None));
+    w.work().deliver(&h.wc, &h.task, &note("done")).unwrap();
+    let message = h.of(&h.task).task.delivery.unwrap();
+    let said = || w.n.b.read(|v| work::delivered_with(w.n.b, v, &h.task, &message)).unwrap().unwrap();
+    let first = said();
+    assert!(first.contains(left.as_str()) && !first.contains(over.as_str()), "{first}");
+    h.answer(&left, Verdict::Done(None));
+    w.n.raw().execute("UPDATE task SET updated_at = (SELECT delivered_at FROM task WHERE id = ?1) WHERE blocks = ?1", [h.task.as_str()]).unwrap();
+    assert_eq!(said(), first);
+}
+
+/// What a gate put before a task may not have when it is made it is not given later: before it
+/// waits, and also when the task it was put before is over.
+#[test]
+fn a_gate_put_before_a_task_is_edited_to_no_options_and_no_inputs() {
+    for over in [false, true] {
+        let h = held();
+        let (w, t) = (&h.w, &h.t);
+        let gate = w.work().add_task(&t.tl, &t.intent, &NewTask { subkind: Some("decide".into()), ..before(&h.task) }).unwrap();
+        let done = w.task(t, Kind::Implement, None);
+        w.work().assign(&t.tl, &done, &h.worker.id).unwrap();
+        w.work().start_task(&h.wc, &done).unwrap();
+        w.work().deliver(&h.wc, &done, &note("text")).unwrap();
+        let output = h.of(&done).task.delivery.unwrap();
+        if over {
+            w.work().drop_task(&t.tl, &h.task, "x").unwrap();
+        }
+        let edit = |e: TaskEdit| w.work().edit_task(&t.tl, &gate, &e);
+        invalid(edit(TaskEdit { options: Some(two_options()), ..TaskEdit::default() }), "no options and no input");
+        invalid(edit(TaskEdit { inputs: Some(vec![output]), ..TaskEdit::default() }), "no options and no input");
+        let d = h.of(&gate);
+        assert_eq!((d.task.state, d.task.options.len(), d.given.len()), (TaskState::Todo, 0, 0), "over: {over}");
+        edit(TaskEdit { title: Some("sign in".into()), options: Some(vec![]), inputs: Some(vec![]), ..TaskEdit::default() }).unwrap();
+        assert_eq!(h.of(&gate).task.title, "sign in");
+    }
 }

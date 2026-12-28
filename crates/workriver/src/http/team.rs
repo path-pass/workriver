@@ -390,13 +390,16 @@ pub(super) struct TaskIn {
     #[serde(default)]
     #[ts(optional = nullable)]
     options: Vec<GateOption>,
+    /// A gate: the task it is put before.
+    #[serde(default)]
+    blocks: Option<String>,
     /// The one a command line of an earlier build names, or its null.
     #[serde(default)]
     #[ts(skip)]
     cause: Option<String>,
 }
 
-/// T5 `task add`.
+/// T5 `task add`; T5a, with `blocks`.
 async fn add_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<TaskNow>> {
     let id = intent_id(&id)?;
     let x: TaskIn = body(&b)?;
@@ -413,6 +416,7 @@ async fn add_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<St
         revises: output_ids(&x.revises)?,
         causes: x.causes.iter().chain(&x.cause).map(|f| finding_id(f)).collect::<Result<_, _>>()?,
         options: x.options,
+        blocks: x.blocks.as_deref().map(task_id).transpose()?,
     };
     blocking(move || {
         let made = e.parts.work.add_task(&called.caller, &id, &new)?;

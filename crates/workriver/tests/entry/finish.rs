@@ -114,6 +114,40 @@ fn gate_results() {
     assert_eq!(call(&["task","list",i,"--state","answered"]).lines().count(),2);
 }
 
+/// A worker that is stuck puts a gate before its task, from its shell: both tasks say so, the user's
+/// answer is given to the worker, and the teamlead reads it.
+#[test]
+fn a_gate_before_a_task() {
+    let (mut fx,s,user) = served_up();
+    super::roles::resume(&mut fx,&s,&user,false);
+    let port = machine_port(&fx,&s);
+    let i = fx.team.intent.as_str();
+    let lead = |args: &[&str]| run(&mut agent(port,&fx.teamlead,args),0);
+    let task = made(&lead(&["task","add",i,"--kind","implement","--title","publish","--text","do it"]),"task ");
+    lead(&["task","assign",&task,fx.worker_id.as_str()]);
+    let call = |args: &[&str],exit| run(&mut agent(port,&fx.worker,args),exit);
+    call(&["task","start",&task],0);
+    let add = ["task","add",i,"--kind","gate","--gate","test","--title","sign in","--text","Sign in to the registry.","--blocks",&task];
+    for more in [["--after",&task],["--line",fx.line.as_str()],["--option","a=A"],["--input",&task]] {
+        assert!(call(&[&add[..],&more[..]].concat(),2).contains("cannot be used with"));
+    }
+    let gate = made(&call(&add,0),"task ");
+    task_until(&s,&user,&gate,"gate open",|t|t["state"]=="waiting");
+    for show in [call(&["task","show",&task],0),lead(&["task","show",&task])] {
+        assert!(show.contains(&format!("\nWaits for the user: gate {gate}")),"{show}");
+    }
+    assert!(lead(&["task","show",&gate]).contains(&format!("\nPut before task {task}")));
+    ok(post(s.port,&format!("/api/tasks/{gate}/answer"),&user,&json!({"result":"done","text":"signed in"})));
+    assert!(!call(&["task","show",&task],0).contains("Waits for the user"));
+    assert!(lead(&["task","show",&gate]).contains(&format!("task {gate} answered done")));
+
+    // The teamlead's own drop of the task names the gate that is left; the worker drops its gate.
+    let left = made(&call(&add,0),"task ");
+    let dropped = lead(&["task","drop",&task,"--reason","not now"]);
+    assert!(dropped.contains(&format!("\nGate {left}, put before it, still asks the user.")),"{dropped}");
+    assert_eq!(call(&["task","drop",&left,"--reason","not needed"],0).trim(),format!("task {left} dropped"));
+}
+
 #[test]
 fn a_commit_with_a_newline_is_refused_in_one_line() {
     let (fx,s,_) = served_up();

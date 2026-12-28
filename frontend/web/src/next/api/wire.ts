@@ -151,7 +151,7 @@ export type BriefMember = { state: AgentState, id: string, name: Short, generati
 
 export type BriefMerge = { id: MergeRequestId, intent: string, repository: RepositoryId, line: LineId, branch: Short, head_sha: Short, state: MergeRequestState, result: BriefResult | null, };
 
-export type BriefMessage = { id: string, head: Head, text: Short, cut: boolean, };
+export type BriefMessage = { id: string, head: Head, text: Short, cut: boolean, files: number, };
 
 export type BriefModel = { harness: Short, model: Short | null, };
 
@@ -161,7 +161,7 @@ export type BriefOutcome = { "merged": { sha: Short, how: MergeHow, } } | { "fai
 
 export type BriefPaths = { id: RepositoryId, name: Short, base: Short | null, worktrees: Short | null, };
 
-export type BriefPreview = { id: string, text: Short, cut: boolean, };
+export type BriefPreview = { id: string, text: Short, cut: boolean, files: number, };
 
 export type BriefProject = { id: string, title: Short, manager: BriefModel, lead: BriefModel, };
 
@@ -235,8 +235,8 @@ export type Commit = { hash: string, subject: string, author: string, date: stri
 task: string | null, };
 
 /**
- * The checks recorded when a task was delivered, by what came of them, and the delivery's
- * findings, by level. What is recorded later changes none of it.
+ * The checks recorded when a task was delivered, by what came of them, the delivery's
+ * findings, by level, and the gates put before the task that were not over. What is recorded later changes none of it.
  */
 export type Counted = { passed: number, failed: number, not_said: number, p1: number, p2: number, p3: number, };
 
@@ -1052,7 +1052,7 @@ export type Record = { kind: RecordKind, id: string, failed?: Failed, };
  * task, so the page draws the card without reading who sent it to whom; each carries the
  * task (R7).
  */
-export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "task_noted" | "task_dropped" | "finding_noted" | "finding_decided" | "line" | "team" | "intent" | "todo" | "merge_request" | "merge_result" | "agent" | "approval" | "delivery_failed";
+export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "task_noted" | "task_dropped" | "task_held" | "finding_noted" | "finding_decided" | "line" | "team" | "intent" | "todo" | "merge_request" | "merge_result" | "agent" | "approval" | "delivery_failed";
 
 /**
  * The records that the cards of a list show, by id: each once, however many messages name it.
@@ -1309,6 +1309,10 @@ options?: Array<GateOption>, picked?: string, delivery_note: string | null,
  */
 delivery_files?: Array<Attachment>, evidence: Array<Evidence>, findings: Array<Finding>, notes: Array<Note>, predecessor_dropped: boolean, 
 /**
+ * The gates put before it that are not over: it waits on the user; absent when there is none, and for a blind worker.
+ */
+waits_for?: Array<TaskId>, 
+/**
  * A gate's answers, each with its receipt, when they are its part (R24).
  */
 answers?: Array<GateAnswer>, delivery_long?: boolean, 
@@ -1337,6 +1341,10 @@ choice?: boolean,
  * The tasks it comes after, the main one first.
  */
 after: Array<TaskId>, 
+/**
+ * A gate put before a task: that task, of which it is not the main one; absent for a blind worker.
+ */
+blocks?: TaskId, 
 /**
  * In an intent's list: an implement task delivered with no check run.
  */
@@ -1387,7 +1395,11 @@ causes?: Array<string>,
 /**
  * A `decide` gate: what the user picks from.
  */
-options?: Array<GateOption>, };
+options?: Array<GateOption>, 
+/**
+ * A gate: the task it is put before.
+ */
+blocks?: string | null, };
 
 export type TaskKind = "implement" | "review" | "tests" | "gate" | "design" | "research";
 
@@ -1426,6 +1438,10 @@ choice?: boolean,
  * The tasks it comes after, the main one first.
  */
 after: Array<TaskId>, 
+/**
+ * A gate put before a task: that task, of which it is not the main one; absent for a blind worker.
+ */
+blocks?: TaskId, 
 /**
  * In an intent's list: an implement task delivered with no check run.
  */

@@ -40,7 +40,7 @@ const f = fx as unknown as {
 }
 
 const ALL: RecordKind[] = [
-  'task', 'assigned', 'delivered', 'gate', 'gate_answered', 'task_noted', 'task_dropped', 'finding', 'finding_noted', 'finding_decided', 'line', 'team', 'intent', 'todo',
+  'task', 'assigned', 'delivered', 'gate', 'gate_answered', 'task_noted', 'task_dropped', 'task_held', 'finding', 'finding_noted', 'finding_decided', 'line', 'team', 'intent', 'todo',
   'merge_request', 'merge_result', 'agent', 'approval', 'delivery_failed',
 ]
 const every: Message[] = [...Object.values(f.threads).flat(), ...Object.values(f.asks).map(a => a.card), ...f.needs.messages.items, f.todo]
@@ -223,6 +223,15 @@ it("the notice in a fix's thread that its cause was added to leads to the review
   await draw({ ...m, author: { kind: 'system' } })
   await click('see the finding')
   expect(moved.pop()).toEqual({ project: m.project, task: { id: m.record!.finding!.task, intent: m.place.channel.id, root: undefined, finding: m.record!.id } })
+})
+
+it('a gate put before a task: which, what it asks, and the way to its panel', async () => {
+  const m = of(f.threads.waits, 'gate')
+  const task = m.record!.task!
+  await draw({ ...m, record: { ...m.record!, kind: 'task_held' } })
+  expect(card().querySelector('[data-head-line]')!.textContent).toBe(`i1#${task.no}Manual step: ${task.title}· put before this tasksee it`)
+  await click('see it')
+  expect(moved.pop()).toMatchObject({ project: m.project, task: { id: task.id } })
 })
 
 it('something added to a task, and one no longer needed: which, with the way to its panel', async () => {
