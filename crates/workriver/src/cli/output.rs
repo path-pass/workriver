@@ -69,18 +69,18 @@ impl Command {
                     out += if o.text.is_some() { "\nThe user's words:" } else { "\nThe user wrote nothing with it." };
                 }
                 if let Some(t) = o.text { body(&mut out,&t); }
-                let (mut copies, mut lost, mut code) = (String::new(), String::new(), 0);
+                print(out,to)?;
+                let (mut title, mut lost, mut code) = ("Files, your own copies:\n", String::new(), 0);
                 for (n,f) in (1..).zip(&o.files) {
                     match copy(&output,n) {
                         Ok(path) => {
-                            copies += &format!("\n  {n}. {}\n     {path}",f.line());
-                            if f.mime.starts_with("image/") { copies += "\n     A picture: open this path with your own image tool, such as view_image."; }
+                            let how = if f.mime.starts_with("image/") { "\n     A picture: open this path with your own image tool, such as view_image." } else { "" };
+                            print(format!("{title}  {n}. {}\n     {path}{how}",f.line()),to)?;
+                            title = "";
                         }
                         Err((c,why)) => { lost += &format!("\n  {n}. {}: {why}",f.line()); code = code.max(c); }
                     }
                 }
-                if !copies.is_empty() { out += &format!("\nFiles, your own copies:{copies}"); }
-                print(out,to)?;
                 if lost.is_empty() { Ok(()) } else { Err((code,format!("Files not fetched; run the same command to try again:{lost}"))) }
             }
         }

@@ -886,11 +886,15 @@ were. One path on one computer and on several:
 - A copy that is here is looked for only after that check. It is used when it is a regular file
   of that mode, size and hash with no second name; anything else at its name is replaced. The
   original at the data service is never handed to an agent, on the same computer either.
-- Otherwise the whole answer is read (a post's files are 32 MiB at most), its size and hash are
-  checked, it is written under a temporary name and renamed. An answer cut short, another hash
-  or a full disk leaves no path.
-- The command gets the path, never the bytes. It opens it once, prints the text and the copies,
-  then what failed, and ends with a failure's exit. The same command again is the retry.
+- Otherwise the answer is written under a temporary name as it comes, its hash taken on the way,
+  and renamed once its size and hash are right. A copy that is here is checked part by part too:
+  the machine service never holds a whole file. An answer cut short, another hash or a full disk
+  leaves no path.
+- The command gets the path, never the bytes. It prints the text first, then each copy as it
+  comes, opened once, then what failed, and ends with a failure's exit. The same command again is
+  the retry.
+- **A limit**: that no link stands in the way is checked when the file is fetched. It guards
+  against a slip, not against a program of the same system user that puts one there after the check.
 
 **Not built**: everything below about a message's delivery (`files` in its `what`, the sidecar's
 asking, the order of messages, the minute's retry), the files of checks, findings and notes, and

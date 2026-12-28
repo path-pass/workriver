@@ -1,12 +1,14 @@
 //! An agent's own copies of the files it reads (machines.md section 6). The data service says
 //! each time whether the agent may have the file; only then is a copy looked for here.
-use std::io::{Read, Write};
+use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
-use axum::{body::to_bytes, http::{HeaderName, StatusCode, Uri, header}, response::Response};
+use axum::{body::Body, http::{HeaderName, StatusCode, Uri, header}, response::Response};
+use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
+use tokio::io::AsyncWriteExt;
 use workriver_sidecar::dir::{Policy, private};
 
 use crate::{access::Secret, http::answer::POST_BUDGET, ids::{AgentId, hex}, link::client};
@@ -42,12 +44,9 @@ pub(crate) async fn fetch(socket: &Path, data: &Path, agent: &AgentId, uri: &Uri
         Ok((path, here))
     }).await?;
     if here { return Ok(path) }
-    let bytes = to_bytes(body, POST_BUDGET.0).await.map_err(|e| Failed::Cut(e.into()))?;
-    on_disk(move || {
-        if hex(&Sha256::digest(&bytes)) != sha256 { return Ok(Err(anyhow::anyhow!("the file that came is not the one announced"))) }
-        keep(&path, &bytes)?;
-        Ok(Ok(path))
-    }).await?.map_err(Failed::Cut)
+    if size > POST_BUDGET.0 as u64 { return Err(Failed::Cut(anyhow::anyhow!("the file is larger than any post"))) }
+    keep(&path, &sha256, body).await?;
+    Ok(path)
 }
 
 async fn on_disk<T: Send + 'static>(f: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> Result<T, Failed> {
@@ -69,18 +68,33 @@ fn directory(at: &Path) -> anyhow::Result<PathBuf> {
 fn holds(path: &Path, sha256: &str, size: u64) -> bool {
     let Ok(file) = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path) else { return false };
     let its = file.metadata().is_ok_and(|m| m.is_file() && m.len() == size && m.mode() & 0o777 == 0o600 && m.nlink() == 1);
-    let mut bytes = Vec::new();
-    its && file.take(size + 1).read_to_end(&mut bytes).is_ok() && hex(&Sha256::digest(&bytes)) == sha256
+    let (mut file, mut hash, mut part) = (file.take(size + 1), Sha256::new(), [0; 1 << 14]);
+    its && loop {
+        match file.read(&mut part) {
+            Ok(0) => break hex(&hash.finalize()) == sha256,
+            Ok(n) => hash.update(&part[..n]),
+            Err(_) => break false,
+        }
+    }
 }
 
-/// Written whole under a name of its own, for this account alone, then renamed: whatever stood
-/// at `path` is replaced, a link itself and not what it leads to. A directory there refuses it.
-fn keep(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
-    let dir = path.parent().context("a copy has a directory")?;
-    let mut file = tempfile::Builder::new().prefix(".tmp").tempfile_in(dir)?;
-    file.write_all(bytes)?;
-    file.persist(path).map_err(|e| e.error)?;
-    Ok(())
+/// Written part by part under a name of its own, for this account alone, and renamed once all
+/// of it came (`body` ends well at its announced size alone) and has the hash: whatever stood at
+/// `path` is replaced, a link itself and not what it leads to. A directory there refuses it.
+async fn keep(path: &Path, sha256: &str, body: Body) -> Result<(), Failed> {
+    let kept = |e: std::io::Error| Failed::Kept(e.into());
+    let dir = path.parent().expect("a copy has a directory");
+    let (file, name) = tempfile::Builder::new().prefix(".tmp").tempfile_in(dir).map_err(kept)?.into_parts();
+    let (mut file, mut hash, mut parts) = (tokio::fs::File::from_std(file), Sha256::new(), body.into_data_stream());
+    while let Some(part) = parts.next().await {
+        let part = part.map_err(|e| Failed::Cut(e.into()))?;
+        hash.update(&part);
+        file.write_all(&part).await.map_err(kept)?;
+    }
+    // A write is done, or has failed, only here.
+    file.flush().await.map_err(kept)?;
+    if hex(&hash.finalize()) != sha256 { return Err(Failed::Cut(anyhow::anyhow!("the file that came is not the one announced"))) }
+    name.persist(path).map_err(|e| kept(e.error))
 }
 
 /// The ending an agent's tools know a type by. The type follows the name someone gave the file,

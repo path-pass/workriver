@@ -1,5 +1,6 @@
 //! A data service that answers as each case says, on a real socket, and a real directory.
 use super::*;
+use axum::body::to_bytes;
 use crate::ids::Fresh;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -181,5 +182,77 @@ fn a_full_disk_leaves_nothing() {
         let r = Rig::new();
         assert!(matches!(r.fetch(whole(&vec![7; 1 << 20])).await, Err(Failed::Kept(_))));
         assert_eq!(r.left(), Vec::<String>::new());
+    });
+}
+
+/// What has come is on disk before the rest has: it is not gathered in memory first.
+#[tokio::test]
+async fn a_file_is_written_as_it_comes() {
+    let r = Rig::new();
+    let bytes = vec![7; 1 << 20];
+    let socket = r.dir.path().join("s");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let serve = async {
+        let (mut s, _) = listener.accept().await.unwrap();
+        s.write_all(&announced(&sha(&bytes), "image/png", bytes.len())).await.unwrap();
+        s.write_all(&bytes[..1 << 19]).await.unwrap();
+        let half = || r.left().iter().any(|n| n.starts_with(".tmp") && fs::metadata(r.files().join(n)).unwrap().len() == 1 << 19);
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while !half() { tokio::time::sleep(std::time::Duration::from_millis(10)).await }
+        }).await.expect("the first half is on disk");
+        s.write_all(&bytes[1 << 19..]).await.unwrap();
+    };
+    let (uri, token) = (Uri::from_static("/x"), Secret::sample());
+    let (_, got) = tokio::join!(serve, fetch(&socket, r.dir.path(), &r.agent, &uri, &token));
+    assert_eq!(fs::read(got.ok().unwrap()).unwrap(), bytes);
+    assert_eq!(r.left().len(), 1);
+}
+
+/// The most memory this process has held, in bytes.
+fn most_held() -> u64 {
+    // SAFETY: a zeroed rusage is one, and getrusage only fills it.
+    let most = unsafe {
+        let mut u: libc::rusage = std::mem::zeroed();
+        assert_eq!(libc::getrusage(libc::RUSAGE_SELF, &mut u), 0);
+        u.ru_maxrss as u64
+    };
+    if cfg!(target_os = "macos") { most } else { most * 1024 }
+}
+
+/// The largest file, fetched and then found again, in a process of its own: its size is not
+/// held, neither time.
+#[test]
+fn a_large_file_is_not_held_in_memory() {
+    const AGAIN: &str = "WORKRIVER_TEST_LARGE_FILE";
+    const PART: [u8; 1 << 16] = [7; 1 << 16];
+    const PARTS: usize = 512;
+    if std::env::var_os(AGAIN).is_none() {
+        let name = std::thread::current().name().unwrap().to_owned();
+        let out = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", &name]).env(AGAIN, "1").output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("1 passed"), "{said}");
+        return
+    }
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+        let r = Rig::new();
+        r.fetch(whole(BYTES)).await.ok().unwrap();
+        let socket = r.dir.path().join("large");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let mut hash = Sha256::new();
+        for _ in 0..PARTS { hash.update(PART); }
+        let head = announced(&hex(&hash.finalize()), "image/png", PARTS * PART.len());
+        let before = most_held();
+        let (uri, token) = (Uri::from_static("/x"), Secret::sample());
+        for time in ["fetched", "found again"] {
+            let serve = async {
+                let (mut s, _) = listener.accept().await.unwrap();
+                s.write_all(&head).await.unwrap();
+                for _ in 0..PARTS { if s.write_all(&PART).await.is_err() { break } }
+            };
+            let (_, got) = tokio::join!(serve, fetch(&socket, r.dir.path(), &r.agent, &uri, &token));
+            assert_eq!(fs::metadata(got.ok().unwrap()).unwrap().len() as usize, PARTS * PART.len());
+            let grew = most_held() - before;
+            assert!(grew < 8 << 20, "{time}: {grew} bytes more");
+        }
     });
 }

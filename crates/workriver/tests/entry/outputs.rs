@@ -426,3 +426,38 @@ fn files_are_opened_as_copies_of_ones_own() {
     assert_eq!(get(port,&path,&user).status,401);
     assert!(!get(s.port,&path,&fx.teamlead).body.contains("one"));
 }
+
+/// The words and each copy are printed as they come, not once the last file has: a command
+/// ended while it waits has shown what it had.
+#[test]
+fn what_has_come_is_printed_before_the_next_file() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind(("127.0.0.1",0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let dir = tempfile::tempdir().unwrap();
+    let copy = dir.path().join("copy.md");
+    std::fs::write(&copy,"x").unwrap();
+    let id = TaskId::new();
+    let token = workriver::access::Secret::sample();
+    let mut child = agent(port,token.expose(),&["output","show",id.as_str()]).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let (tx,lines) = std::sync::mpsc::channel();
+    let out = child.stdout.take().unwrap();
+    std::thread::spawn(move || for l in BufReader::new(out).lines() { if tx.send(l.unwrap()).is_err() { break } });
+    let answer = |body: Value| {
+        let mut s = listener.accept().unwrap().0;
+        let mut asked = Vec::new();
+        while !asked.ends_with(b"\r\n\r\n") { let mut b = [0]; s.read_exact(&mut b).unwrap(); asked.push(b[0]); }
+        let body = body.to_string();
+        write!(s,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+    };
+    let next = || lines.recv_timeout(Duration::from_secs(10)).expect("printed before the next file is answered");
+    let file = json!({"name":"a.md","mime":"text/markdown","size":1});
+    answer(json!({"text":"the words","files":[file,file]}));
+    assert_eq!([next(),next()],[format!("output {id}"),"  | the words".into()]);
+    for n in 1..=2 {
+        answer(json!({"path":copy}));
+        if n == 1 { assert_eq!(next(),"Files, your own copies:"); }
+        assert_eq!([next(),next()],[format!("  {n}. 1 bytes text/markdown \"a.md\""),format!("     {}",copy.display())]);
+    }
+    assert!(child.wait().unwrap().success() && lines.recv().is_err());
+}
