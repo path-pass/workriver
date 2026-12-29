@@ -73,15 +73,15 @@ export class Reader {
   private retry: ReturnType<typeof setTimeout> | null = null
   private tries = 0
   private closed = false
-  /** Why the last read that ended did, while the view still shows what was read before it. */
-  failure: unknown = undefined
+  /** Why the last of each failed, while the view still shows what was read before: its read, and a page `up` or `on` that the user scrolled to. */
+  private failures: Partial<Record<'read' | 'up' | 'on', unknown>> = {}
   private readonly life: Life
 
   constructor(
     readonly spec: ViewSpec,
     private readonly vis: Visibility,
     private readonly connected: () => boolean,
-    /** `failure` is another. */
+    /** `failure` may be another. */
     private readonly told: () => void,
   ) {
     const self = this
@@ -128,10 +128,14 @@ export class Reader {
     this.retry = null
   }
 
-  /** Its read failed, or a page of it that the user asked for by scrolling; undefined: it is read. */
-  failed(e: unknown): void {
-    if (this.closed || e === this.failure) return
-    this.failure = e
+  /** One of its failures, when it has any. */
+  get failure(): unknown {
+    return this.failures.read ?? this.failures.up ?? this.failures.on
+  }
+
+  /** `of` failed; undefined: it is read, which for the view's own read is all of what it shows. */
+  failed(e: unknown, of: 'read' | 'up' | 'on' = 'read'): void {
+    this.failures = e === undefined && of === 'read' ? {} : { ...this.failures, [of]: e }
     this.told()
   }
 
@@ -204,7 +208,7 @@ export class Live {
   private readers = new Set<Reader>()
   private listeners = new Set<() => void>()
   connection: Connection = { connected: null, lastChange: null }
-  /** Why what an open view shows could not be read again: the first's of those that failed. */
+  /** Why what an open view shows could not be read again: one of those that failed. */
   failure: unknown = undefined
 
   constructor(

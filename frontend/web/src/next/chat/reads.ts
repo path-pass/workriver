@@ -54,8 +54,8 @@ export interface Deps {
   byId(ids: string[]): Promise<Message[]>
   /** Asks for the reader's read (once more, after the one in flight). */
   again(): void
-  /** Tells why a page asked by the scroll could not be read, until the reader's next read. */
-  failed(e: unknown): void
+  /** Why the page `up` or `on` asked by the scroll could not be read, undefined once it is; without one, nothing of the list is shown any more. */
+  failed(e: unknown, of?: 'up' | 'on'): void
 }
 
 const code = (e: unknown) => (e instanceof Refused ? e.refusal.code : undefined)
@@ -94,8 +94,8 @@ export class Reads {
   ) {}
 
   /** A page asked by the scroll that did not come is not owed: the next scroll asks again. */
-  private readonly notCome = (e: unknown) => {
-    if (!(e instanceof Unreachable)) this.deps.failed(e)
+  private readonly notCome = (of: 'up' | 'on') => (e: unknown) => {
+    if (!(e instanceof Unreachable)) this.deps.failed(e, of)
   }
 
   /** The reader's read: the first page, or catching up. */
@@ -166,9 +166,12 @@ export class Reads {
     await this.ask(
       g,
       () => this.deps.read({ before: from }),
-      p => this.set(g, before(g.held!, p)),
+      p => {
+        this.set(g, before(g.held!, p))
+        this.deps.failed(undefined, 'up')
+      },
       () => older(g.held!) === from,
-    ).catch(this.notCome)
+    ).catch(this.notCome('up'))
     g.up = false
   }
 
@@ -184,11 +187,12 @@ export class Reads {
       () => this.deps.read({ after: from }),
       p => {
         this.set(g, after(g.held!, p))
+        this.deps.failed(undefined, 'on')
         // What was heard on the way is read now that the list reaches the newest.
         if (g.held!.end && g.heard) this.deps.again()
       },
       () => !g.held!.end && forward(g.held!) === from,
-    ).catch(this.notCome)
+    ).catch(this.notCome('on'))
     g.on = false
   }
 
@@ -268,6 +272,7 @@ export class Reads {
     if (code(e) === 'position.invalid') this.deps.again()
     else {
       this.stands = false
+      this.deps.failed(undefined)
       this.shown(undefined, e)
     }
     return true

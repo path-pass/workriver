@@ -13,7 +13,7 @@ import * as calls from '../api/calls'
 import type { Agent, Machine, Model, Project, Repository, Source } from '../api/wire'
 import { useLive } from '../api/useLive'
 import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
-import { ActDialog, Choice, Field, ModelField, harnessNames } from './forms'
+import { ActDialog, changed, Choice, Field, ModelField, harnessNames } from './forms'
 import { useMachineOptions } from './machineOptions'
 import { useProjectsText } from './text'
 
@@ -43,11 +43,21 @@ export function ProjectSettings({ project, machines, manager, open, onOpenChange
 /** W2: title, the defaults of manager and teamleads. */
 function General({ project, machines }: { project: Project; machines: Machine[] }) {
   const { t } = useProjectsText()
-  const [title, setTitle] = useState(project.title)
-  const [manager, setManager] = useState<Model>(project.manager)
-  const [lead, setLead] = useState<Model>(project.lead)
+  // As it opened, and then as it was last saved here: it stays open after a save.
+  const [was, setWas] = useState({ title: project.title, manager: project.manager, lead: project.lead })
+  const [title, setTitle] = useState(was.title)
+  const [manager, setManager] = useState<Model>(was.manager)
+  const [lead, setLead] = useState<Model>(was.lead)
   const w = useAct()
   const all = harnessNames(machines)
+  const save = async () => {
+    const now = { title: title === was.title ? title : title.trim(), manager, lead }
+    const edit = changed(was, now)
+    const ok = await w.run(async () => {
+      if (Object.keys(edit).length > 0) await calls.editProject(project.id, edit)
+    })
+    if (ok) setWas(now)
+  }
   return (
     <section className="flex flex-col gap-3" aria-label={t('settings.general')}>
       <h3 className="text-sm font-[650]">{t('settings.general')}</h3>
@@ -56,7 +66,7 @@ function General({ project, machines }: { project: Project; machines: Machine[] 
       <ModelField label={t('form.lead')} value={lead} onChange={setLead} harnesses={all} />
       {w.error !== null && <RefusalLine error={w.error} />}
       <div>
-        <Button size="sm" disabled={w.busy || !title.trim()} onClick={() => void w.run(() => calls.editProject(project.id, { title: title.trim(), manager, lead }))}>
+        <Button size="sm" disabled={w.busy || !title.trim()} onClick={() => void save()}>
           {t('form.save')}
         </Button>
       </div>

@@ -63,7 +63,7 @@ export function Channel({ of, at, head, agents, named, outbox, opened }: { of: C
   useEffect(() => {
     let alive = true
     const r = new Reads(
-      { read: way => calls.chat(place, way), byId: calls.beginnings, again: () => reader.current?.poke(), failed: e => reader.current?.failed(e) },
+      { read: way => calls.chat(place, way), byId: calls.beginnings, again: () => reader.current?.poke(), failed: (e, of) => reader.current?.failed(e, of) },
       at,
       (held, error, made, heard) => alive && setShown({ held, error, made, heard }),
     )
