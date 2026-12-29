@@ -8,8 +8,9 @@
 // click, or Esc, shows all again. With more lines than fit in one row it shows what fits and
 // "+ N more", which opens it whole with a filter by branch. "fold" folds it to a few words,
 // remembered in this browser for every intent until it is opened.
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { Slot, SLOT } from '@/content/Chips'
 import { visible } from '@/content/visible'
 import { contentLang } from '@/i18n'
 import { remember } from '@/lib/storage'
@@ -43,16 +44,18 @@ export function LineKey({ ends, ...props }: KeyProps & { ends: boolean }) {
   )
 }
 
-/** Where a line stands (task-panel.md 2.16): open, as its read worked it out; one that is never merged is ready to close. In the room of the longest it can say, so what is beside it stays where it is. */
+/** What is said `now`, in the room of the longest of `says`: what is beside it stays where it is. Its place is an inline grid. */
+const inRoom = (says: Record<string, ReactNode>, now: string | undefined, className?: string) =>
+  Object.entries(says).map(([k, w]) => <span key={k} className={cn('[grid-area:1/1]', className, k !== now && 'invisible')}>{w}</span>)
+
+/** Where a line stands (task-panel.md 2.16): open, as its read worked it out; one that is never merged is ready to close. */
 function Stands({ line }: { line: Line }) {
   const { t } = useIntentText()
   const ready = isSpike(line) || !line.branch ? 'readyClose' : 'ready'
   const now = line.state !== 'open' ? line.state : line.standing === 'ready' ? ready : line.standing
   return (
-    <span className="inline-grid text-left text-ink-2" data-stands={now}>
-      {(['working', 'waiting', ready, 'closed', 'dropped'] as const).map(w => (
-        <span key={w} className={cn('[grid-area:1/1]', w !== now && 'invisible', w === ready && 'text-water-ink')}>{t(`key.state.${w}`)}</span>
-      ))}
+    <span className={cn('inline-grid text-left', now === ready ? 'text-water-ink' : 'text-ink-2')} data-stands={now}>
+      {inRoom(Object.fromEntries((['working', 'waiting', ready, 'closed', 'dropped'] as const).map(w => [w, t(`key.state.${w}`)])), now)}
     </span>
   )
 }
@@ -69,10 +72,14 @@ function Key({ project, lines, requests, picked, pick }: KeyProps) {
   }
   const repos = useRepositories(project)
   const read = useLearned(project, ordered)
-  // As the row was drawn with it: what is read later, of a spike closed meanwhile, waits until the reader draws the row again.
+  // As the row was drawn with them: what is read later, of a spike closed or a merge asked for meanwhile, waits until the reader draws the row again.
   const [learned, setLearned] = useState(read)
   if (!learned && read) setLearned(read)
-  const again = () => setLearned(read ?? learned)
+  const [asked, setAsked] = useState(requests)
+  const again = () => {
+    setLearned(read ?? learned)
+    setAsked(requests)
+  }
   const pickedLine = picked ? ordered.find(l => l.id === picked) : undefined
   if (ordered.length === 0) return null
   if (folded)
@@ -85,7 +92,7 @@ function Key({ project, lines, requests, picked, pick }: KeyProps) {
         </button>
       </div>
     )
-  const entries = (ls: Line[]) => ls.map(l => <Entry key={l.id} project={project} repos={repos} line={l} requests={requests.filter(r => r.line === l.id)} learned={learned?.get(l.id)} picked={l.id === picked} pick={pick} />)
+  const entries = (ls: Line[]) => ls.map(l => <Entry key={l.id} project={project} repos={repos} line={l} requests={requests.filter(r => r.line === l.id && asked.some(a => a.id === r.id))} learned={learned?.get(l.id)} picked={l.id === picked} pick={pick} />)
   const show = (w: boolean) => {
     again()
     setWhole(w)
@@ -168,18 +175,20 @@ function Whole({ lines, entries, close }: { lines: Line[]; entries: (ls: Line[])
   )
 }
 
-/** A merge request's result in words: "merged a91e3b4", "failed", "withdrawn", "requested". */
-function useResultWords() {
+/** A merge request's result in words: "merged a91e3b4", "failed", "withdrawn", "requested"; a link to the project's merges. */
+function Result({ project, request: r }: { project: string; request: MergeRequest }) {
   const { t } = useIntentText()
-  return (r: MergeRequest): string => {
-    if (r.result) return 'merged' in r.result.outcome ? t('key.merged', { sha: r.result.outcome.merged.sha.slice(0, 7) }) : t('key.failed')
-    return r.state === 'withdrawn' ? t('key.withdrawn') : t('key.requested')
-  }
+  const sha = r.result && 'merged' in r.result.outcome ? r.result.outcome.merged.sha : null
+  const merged = <Slot text={t('key.merged', { sha: SLOT })}><span className="font-mono">{(sha ?? '0000000').slice(0, 7)}</span></Slot>
+  return (
+    <button type="button" className={cn('inline-grid min-w-0 text-left', sha ? 'text-water-ink' : 'text-ink-2')} onClick={() => go({ kind: 'project', project, view: 'merges' })} data-merge="">
+      {inRoom({ requested: t('key.requested'), withdrawn: t('key.withdrawn'), failed: t('key.failed'), merged }, sha ? 'merged' : r.result ? 'failed' : r.state, 'truncate underline decoration-dotted underline-offset-[3px]')}
+    </button>
+  )
 }
 
 function Entry({ project, repos, line, requests, learned, picked, pick }: { project: string; repos: Repository[] | undefined; line: Line; requests: MergeRequest[]; learned: { of: string; text: string } | undefined; picked: boolean; pick: (line: string) => void }) {
   const { t } = useIntentText()
-  const words = useResultWords()
   const repo = line.repository ? repos?.find(r => r.id === line.repository)?.name : undefined
   const spike = isSpike(line)
   return (
@@ -203,16 +212,7 @@ function Entry({ project, repos, line, requests, learned, picked, pick }: { proj
           {learned && <Learned text={learned.text} over={line.handoff !== learned.of} />}
         </>
       ) : (
-        requests.map(r => (
-          <button
-            key={r.id}
-            type="button"
-            className={cn('min-w-0 truncate underline decoration-dotted underline-offset-[3px]', r.result && 'merged' in r.result.outcome ? 'text-water-ink' : 'text-ink-2')}
-            onClick={() => go({ kind: 'project', project, view: 'merges' })}
-          >
-            {words(r)}
-          </button>
-        ))
+        requests.map(r => <Result key={r.id} project={project} request={r} />)
       )}
     </span>
   )

@@ -728,6 +728,57 @@ for (const lang of LANGS)
       await page.unrouteAll({ behavior: 'ignoreErrors' })
     })
 
+for (const lang of LANGS)
+  test(`a merge is asked for and gets each result elsewhere (${lang}): the line beside it stays, and the request is said once the key is drawn again`, async ({ page, d, net }) => {
+    const c = await codeLine(d, d.data)
+    let now: object | null = null
+    await page.route(`**/api/intents/${c.intent}`, r => rewrite(r, b => {
+      const line = b.lines.find((l: { id: string }) => l.id === c.line)
+      b.lines = [{ ...line, no: 1 }, { ...line, id: 'beside', no: 2, branch: 'feat/beside' }]
+      b.merge_requests = now ? [{ id: 'asked', line: c.line, intent: c.intent, repository: line.repository, branch: line.branch, head_sha: 'a'.repeat(40), state: 'requested', result: null, shows: null, ...now }] : []
+    }))
+    const outcome = (outcome: object) => ({ result: { repository: 'r', request_sha: 'a'.repeat(40), outcome } })
+    await speak(page, lang)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await signIn(page, d, { port: net.port })
+    await page.goto(`${new URL(page.url()).origin}/p/${c.project}/i/${c.intent}?view=flow`)
+    const key = page.locator('[data-flow] [data-line-key]')
+    const beside = key.locator('[data-line="beside"]')
+    await expect(beside).toContainText(basename(c.dir))
+    await settled(page)
+    /** The intent as it is with `next`, read again without the reader's doing. */
+    const elsewhere = async (next: object) => {
+      now = next
+      const read = page.waitForResponse(r => new URL(r.url()).pathname === `/api/intents/${c.intent}` && r.ok())
+      net.cut()
+      await expect(page.locator('[data-connection]')).toHaveAttribute('data-connection', 'lost')
+      net.restore()
+      await (await read).finished()
+      await settled(page)
+    }
+    const left = () => beside.evaluate(e => e.getBoundingClientRect().left)
+    const asked = key.locator('[data-merge]')
+    let [before, at] = [await places(key), await left()]
+    await elsewhere({})
+    // once: the places at one instant, after the request was read.
+    expect([await moved(key, before), await left()]).toEqual([[], at])
+    await expect(asked).toHaveCount(0)
+    await key.locator('[data-fold]').click()
+    await key.getByRole('button').click()
+    await expect(asked).toBeVisible()
+    ;[before, at] = [await places(key), await left()]
+    // The widest and the narrowest letters a commit's id can have, then the others.
+    for (const [next, says] of [[outcome({ merged: { sha: 'd'.repeat(40), how: 'other' } }), 'ddddddd'], [outcome({ merged: { sha: 'f1'.repeat(20), how: 'other' } }), 'f1f1f1f'], [outcome({ failed: { note: 'a conflict' } }), null], [{ state: 'withdrawn' }, null]] as const) {
+      const was = await asked.locator(':scope > :not(.invisible)').innerText()
+      await elsewhere(next)
+      await expect(asked.locator(':scope > :not(.invisible)')).not.toHaveText(was)
+      if (says) await expect(asked.locator(':scope > :not(.invisible)')).toContainText(says)
+      // once: the places at one instant, after the word changed.
+      expect([await moved(key, before), await left()]).toEqual([[], at])
+    }
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  })
+
 for (const width of [1440, 970])
   live(`a spike is closed and opened again elsewhere (${width} px): the line beside it stays, and what it taught is said once the key is drawn again`, async ({ page, d }) => {
     const { project, intent } = await idleTeamlead(d)

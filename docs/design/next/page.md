@@ -443,7 +443,7 @@ everywhere (section 3.4).
   «行»). One entry per line, in the order the lines were made: its branch
   (`feat/offline-ui`; a line with no repository, its title: as built; decided 2026-12-10: every line names a repository and a branch ([data.md](data.md) `line`; not built yet)), its repository, where it stands
   (open: in progress, waiting, ready to merge, or ready to close for a spike, which is never merged; else closed, dropped: [data.md](data.md) `line`), and its merge requests' results ("merged a91e3b4", "failed",
-  "withdrawn", "requested"; each links to the project's merges). It is the one place of a
+  "withdrawn", "requested"; each links to the project's merges; one asked for while the key is drawn shows once the reader draws it again). It is the one place of a
   line's facts. **Lines have no colour**: no swatch in the key, no stripe on a node, no set
   of colours; on the page a colour says a state only, as on the left column (section 4).
   - **To see one line**, click its entry: that line's nodes are marked and the rest are
@@ -462,7 +462,7 @@ everywhere (section 3.4).
   - **A picked line has a strip** under the key: its title, its branch and base, what it is for; of one that has ended, who, when and
     why, and under that a closed one's handoff, cut, with "Show more", read when the line is picked. At its right end the user ends an open line
     (W41), while the intent is under way and its team works.
-  - **They move nothing** (10): an entry keeps the room of the longest word it can say. In the strip an end that comes while the
+  - **They move nothing** (10): an entry keeps the room of the longest word it can say, of its state and of each request's result. In the strip an end that comes while the
     line is picked is one cut line in the button's place; what it is for, the end whole and the handoff are drawn when the line is picked again.
     Of one opened again meanwhile the room of its end and its handoff stays, empty.
   - **Too narrow for an entry**: its branch and repository are cut, never where it stands; a hint has each whole, and in the strip the branch with its base.
