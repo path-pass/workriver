@@ -165,7 +165,8 @@ uses it (agents-cli.md 4).
 | Intent add, edit, lead model, rank, delegate, start again, abandon, supersede, split, done | Project manager | W8–W17 |
 | To-do add, edit, rank, archive, restore, start | Project manager | W18, W18a |
 | Finish the team and hand off | Teamlead | T1 |
-| Line add, edit, close, drop, reopen | Teamlead | T2–T4 |
+| Line add, edit, close, reopen | Teamlead | T2–T4 |
+| End a line, with a reason | Teamlead; the user | T3, W41 |
 | Task add, edit, assign, assign a new blind reviewer | Teamlead | T5, T6, T6a |
 | Put a gate before a task | Teamlead; the worker on that task | T5a |
 | Drop a task, with a reason | Teamlead; the user; a gate put before a task, also the worker that put it | T7, W38, T7a |
@@ -231,6 +232,7 @@ Agents here are managers.
 | W38 | the page: a task dropped (`POST /api/tasks/{id}/drop`, T7's route) | task.drop · the task | user | — | the intent `delegated`, its team `working`; not delivered, answered or dropped; with a reason, else refused. The same again changes and tells nothing. The task's agent and the teamlead are told |
 | W39 | the page: an addition to what a task asks (`POST /api/tasks/{id}/notes`) or to a finding (`POST /api/findings/{id}/notes`), T10's routes | task.note · the task, a finding's: the one that found it | user | — | to a task: the intent `delegated`; not delivered, answered or dropped. To a finding: whatever became of it and of its intent. Files W32 |
 | W40 | the page: a commit linked to a task by hand (`POST /api/tasks/{id}/commits`, T21's route), or its link taken back (`POST /api/commits/unlink`, with the task) | task.commit · the task | user | — | as T21, whatever became of the intent |
+| W41 | the page: a line ended (`POST /api/lines/{id}/drop`, T3's route) | line.drop · the line | user | — | the team `working`; the line open; with a reason, else refused. The same again changes and tells nothing. The teamlead is told. The branch is not merged and the line's tasks stay |
 
 ## 4. The one local command
 
@@ -249,7 +251,7 @@ operation that adds work, agents or turns is fenced by it.**
 |---|---|---|---|---|---|
 | T1 | `team finish` | team.finish · the team | teamlead | its intent | working; README section 5.2's conditions |
 | T2 | `line add`, `line edit` | line.write · the line, and the repository it names | teamlead | its intent; the repository is of that intent's project | team working; the repository `active`; **a local-path repository: only when the intent's machine is its machine**. The repository of a line is not changed after it is made. **The branch, when written: not its base; `feat/`, `fix/`, `chore/` or `spike/` and a name** (README section 5.3; the refusal says how to name it) |
-| T3 | `line close`, `line drop` | line.end · the line | teamlead | its intent | team working; the line open; close: a handoff text |
+| T3 | `line close`, `line drop` | line.end, line.drop · the line | teamlead | its intent | team working; the line open; close: a handoff text; drop: a reason |
 | T4 | `line reopen` | line.reopen · the line | teamlead | its intent | team working; the line closed |
 | T5 | `task add`, `task edit` | task.write · the task | teamlead | its intent | team working. `task.blind` is set at `task add` and cannot be edited; a review, `tests`, `design` or `research` may be blind. A gate says its kind; a review without one is a code review. `--input` and `--revises` name outputs, `--reviews` a task or an output: each of its intent, looked up by its id alone; at most 100 different ones to work from and to change; to change: one version of a document, never an answer or what the task reviews, and nothing for a gate. Edited while it is `todo`. A blind task is made with no agent: its worker is T6a's |
 | T5a | `task add --kind gate --blocks TASK` | task.block · the task it is put before | teamlead; worker | teamlead: its intent. worker: its task | team working; that task `todo` or `doing`, of the same intent and no gate; no option, order, line, input, review or cause. A blind worker is refused: it tells its teamlead. The other of the two is told ([task-panel.md](task-panel.md) 2.15) |

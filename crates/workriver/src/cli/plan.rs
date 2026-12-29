@@ -25,7 +25,7 @@ struct Team {
 #[derive(Deserialize)]
 struct Row {
     id: String, state: String, title: String, repository: Option<String>, handoff: Option<String>,
-    branch: Option<String>, base: Option<String>, worktree: Option<String>,
+    branch: Option<String>, base: Option<String>, worktree: Option<String>, purpose: Option<String>,
 }
 
 impl Intent {
@@ -62,7 +62,7 @@ impl Intent {
             if let Some(r) = l.repository { out += &format!(" repository {r}"); }
             if let Some(m) = l.handoff { out += &format!(" handoff {m}"); }
             out += &format!(" {}",short(l.title));
-            for (field,value) in [("branch",l.branch),("base",l.base),("worktree",l.worktree)] {
+            for (field,value) in [("branch",l.branch),("base",l.base),("worktree",l.worktree),("purpose",l.purpose)] {
                 if let Some(s) = value { out += &format!(" {field} {}",short(s)); }
             }
         }
@@ -76,37 +76,38 @@ impl Intent {
 #[derive(clap::Subcommand)]
 pub enum Line {
     Add {
-        intent: Id, #[arg(long)] title: String, #[arg(long)] repository: Option<String>,
+        intent: Id, #[arg(long)] title: String, #[arg(long)] purpose: Option<String>, #[arg(long)] repository: Option<String>,
         #[arg(long)] branch: Option<String>, #[arg(long)] base: Option<String>, #[arg(long)] worktree: Option<String>,
     },
     Edit {
-        line: Id, #[arg(long)] title: Option<String>,
+        line: Id, #[arg(long)] title: Option<String>, #[arg(long)] purpose: Option<String>,
         #[arg(long)] branch: Option<String>, #[arg(long)] base: Option<String>, #[arg(long)] worktree: Option<String>,
     },
     #[command(group(clap::ArgGroup::new("body").required(true).args(["text","file"])))]
     Close { line: Id, #[command(flatten)] body: Text },
-    Drop { line: Id },
+    #[command(group(clap::ArgGroup::new("body").required(true).args(["text","file"])))]
+    Drop { line: Id, #[command(flatten)] body: Text },
     Reopen { line: Id },
 }
 
 impl Line {
     pub(super) fn run(self) -> Result<String,Failure> {
         match self {
-            Self::Add { intent,title,repository,branch,base,worktree } => {
-                let id = post(&format!("/api/intents/{intent}/lines"),json!({"title":title,"repository":repository,
+            Self::Add { intent,title,purpose,repository,branch,base,worktree } => {
+                let id = post(&format!("/api/intents/{intent}/lines"),json!({"title":title,"purpose":purpose,"repository":repository,
                     "branch":branch,"base":base,"worktree":worktree}))?;
                 Ok(format!("line {} open",string(&id)?))
             }
-            Self::Edit { line,title,branch,base,worktree } => {
-                post(&format!("/api/lines/{line}/edit"),json!({"title":title,"branch":branch,"base":base,"worktree":worktree}))?;
+            Self::Edit { line,title,purpose,branch,base,worktree } => {
+                post(&format!("/api/lines/{line}/edit"),json!({"title":title,"purpose":purpose,"branch":branch,"base":base,"worktree":worktree}))?;
                 Ok(format!("line {line} edited"))
             }
             Self::Close { line,body } => {
                 let id = post(&format!("/api/lines/{line}/close"),json!({"handoff":body.read()?}))?;
                 Ok(format!("line {line} closed; handoff {}",string(&id)?))
             }
-            Self::Drop { line } => {
-                post(&format!("/api/lines/{line}/drop"),json!({}))?;
+            Self::Drop { line,body } => {
+                post(&format!("/api/lines/{line}/drop"),json!({"reason":body.read()?}))?;
                 Ok(format!("line {line} dropped"))
             }
             Self::Reopen { line } => {

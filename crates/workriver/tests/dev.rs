@@ -881,8 +881,8 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     ("message", "draft"),
     // The kind and values of a notice beside its text.
     ("message", "said"),
-    // When a line was closed or dropped (data.md 6.1).
-    ("line", "ended_at"),
+    // What a line is for; when it was closed or dropped, by whom and why (data.md 6.1).
+    ("line", "purpose"), ("line", "ended_by"), ("line", "ended_at"), ("line", "ended_why"),
     // Whether its repository's source was changed after its end (data.md 6.1).
     ("line", "left_behind"),
     // A waiting gate's card, kept on its task (data.md 6, `card_message_id`).

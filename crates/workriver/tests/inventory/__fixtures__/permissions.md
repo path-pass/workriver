@@ -43,6 +43,7 @@ All require the state "page machine, serving". Agents here are managers.
 | W38 | a task dropped, on the page | task.drop · the task | user | — | intent under way; not done; with a reason |
 | W39 | an addition, on the page, to what a task asks or to a finding | task.note · the task | user | — | a task not done; a finding at any time |
 | W40 | a commit linked to a task by hand, or taken back, on the page | task.commit · the task | user | — | the commit is one of the task's line |
+| W41 | a line ended, on the page | line.drop · the line | user | — | team working; the line open; with a reason |
 
 ## 4. Local entries of the user, on any machine
 
@@ -62,7 +63,7 @@ agents or turns is fenced by it.**
 |---|---|---|---|---|---|
 | T1 | `team finish` | team.finish · the team | teamlead | its intent | working; README section 5.2's conditions |
 | T2 | `line add`, `line edit` | line.write · the line, and the repository it names | teamlead | its intent; the repository is of that intent's project | team working; the repository `active`; **a local-path repository: only when this machine is its machine**. The repository of a line is not changed after it is made. **The branch, when written: not its base; `feat/`, `fix/`, `chore/` or `spike/` and a name** (README section 5.3; the refusal says how to name it) |
-| T3 | `line close`, `line drop` | line.end · the line | teamlead | its intent | team working; the line open; close: a handoff text |
+| T3 | `line close`, `line drop` | line.end, line.drop · the line | teamlead | its intent | team working; the line open; close: a handoff text; drop: a reason |
 | T4 | `line reopen` | line.reopen · the line | teamlead | its intent | team working; the line closed |
 | T5 | `task add`, `task edit` | task.write · the task | teamlead | its intent | team working. `task.blind` is set at `task add` and cannot be edited. `--input` and `--revises` name outputs, `--reviews` a task or an output: each of its intent, looked up by its id alone; at most 100 different ones to work from and to change; to change: one version of a document, never an answer or what the task reviews, and nothing for a gate. Edited while it is `todo`. A blind review is made with no agent: its worker is T6a's |
 | T5a | `task add --kind gate --blocks TASK` | task.block · the task it is put before | teamlead; worker | teamlead: its intent. worker: its task | team working; that task `todo` or `doing`, of the same intent and no gate; no option, order, line, input, review or cause. A blind worker is refused: it tells its teamlead. The other of the two is told ([task-panel.md](task-panel.md) 2.15) |

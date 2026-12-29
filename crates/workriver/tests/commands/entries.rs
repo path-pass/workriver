@@ -307,7 +307,7 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
     r.one("SELECT count(*) FROM merge_result WHERE merged_sha=?1", &[&sha("xyz")]);
     r.one("SELECT count(*) FROM merge_result WHERE note='conflict'", &[]);
     call("T4", lead, "lines/{}/reopen", &line, json!({}));
-    call("T3", lead, "lines/{}/drop", &line, json!({}));
+    call("T3", lead, "lines/{}/drop", &line, json!({"reason":"not needed"}));
     r.one("SELECT count(*) FROM line WHERE id=?1 AND state='dropped'", &[&line]);
 
     let worker = id(call("T14", lead, "intents/{}/agents", intent, json!({"name":"worker","harness":"claude"})));

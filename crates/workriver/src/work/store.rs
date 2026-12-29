@@ -5,6 +5,7 @@
 //! An intent is the project's record. Everything else here is the team's work, written by
 //! the team's machine (data.md 2).
 
+use std::collections::HashMap;
 use std::time::SystemTime;
 
 use workriver_unit::{Backend, Fault};
@@ -128,6 +129,27 @@ pub enum LineState {
     Dropped,
 }
 
+/// Who ended a line, when, and why; a closed one's why is its handoff.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ended {
+    pub by: By,
+    pub at: String,
+    pub why: Option<String>,
+}
+
+/// Where an open line stands, worked out as it is read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
+pub enum Standing {
+    /// No task yet, or one to do or under way.
+    Working,
+    /// A gate waits, or a finding is open, or accepted with no task for it.
+    Waiting,
+    /// Everything on it is delivered and decided.
+    Ready,
+}
+
 /// A branch in one repository within an intent, and the tasks around it. As built, a line
 /// that produces no code names no repository, branch, base or worktree. Not built yet: the
 /// user decided (2026-12-10) that every line names a repository, a branch and a base
@@ -146,6 +168,10 @@ pub struct Line {
     pub state: LineState,
     /// Set by `line close` only.
     pub handoff: Option<MessageId>,
+    /// One or two sentences on what it is for.
+    pub purpose: Option<String>,
+    /// None while it is open.
+    pub ended: Option<Ended>,
 }
 
 /// A line whose code is copied to the data service (machines.md 5.2): it names a repository and
@@ -557,16 +583,20 @@ pub trait Port: Backend {
     fn live_teams_of(&self, own: Own, view: &Self::View<'_>, machine: &MachineId) -> Result<Vec<IntentId>, Fault>;
 
     fn insert_line(&self, own: Own, unit: &mut Self::Unit<'_>, line: &Line) -> Result<(), Fault>;
-    /// Writes when it ended too, once: at its close or drop, and not again until it is open.
-    /// Writes the fields of a line that change: its title, branch, base, worktree, state and
-    /// handoff. Its intent, number and repository stay.
+    /// Writes the fields of a line that change: its title, purpose, branch, base, worktree, state
+    /// and handoff; open, it has no end any more. Its intent, number and repository stay.
     fn update_line(&self, own: Own, unit: &mut Self::Unit<'_>, line: &Line) -> Result<(), Fault>;
+    /// Closed with `handoff`, or dropped with `why`, by whom, now.
+    #[allow(clippy::too_many_arguments)]
+    fn end_line(&self, own: Own, unit: &mut Self::Unit<'_>, id: &LineId, to: LineState, by: &By, handoff: Option<&MessageId>, why: Option<&str>) -> Result<(), Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits.
     fn line(&self, own: Own, view: &Self::View<'_>, id: &LineId) -> Result<Option<Line>, Fault>;
     /// The lines of these ids, those that are here, in no order.
     fn lines_in(&self, own: Own, view: &Self::View<'_>, ids: &[LineId]) -> Result<Vec<Line>, Fault>;
     /// An intent's lines by number, then id.
     fn lines(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<Line>, Fault>;
+    /// Where each open line of an intent stands.
+    fn standings(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<HashMap<LineId, Standing>, Fault>;
     /// The first open line of an intent, by number, if one.
     /// Needs: read in a unit, no other unit adds or reopens one before it commits (`team
     /// finish`).
