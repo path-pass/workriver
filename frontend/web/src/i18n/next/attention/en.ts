@@ -34,6 +34,11 @@ const en = {
   waitingAgents_one: '{{count}} agent, including pending starts',
   waitingAgents_other: '{{count}} agents, including pending starts',
   noControl: 'Sign in again on that machine.',
+  quota: "{{harness}}'s quota is used up on {{machine}}",
+  // The agents a message waits for: their sidecars go on with it.
+  quotaAgents_one: '{{count}} agent waiting',
+  quotaAgents_other: '{{count}} agents waiting',
+  goesOn: 'Goes on by itself once the quota is back.',
   // A desktop notification of a new row.
   notify: {
     gate: 'A manual step waits for you',
@@ -45,6 +50,7 @@ const en = {
     message: 'A message to you',
     cutOff: 'A machine is cut off',
     signIn: 'A sign-in expired',
+    quota: 'A quota is used up',
   },
 }
 export default en

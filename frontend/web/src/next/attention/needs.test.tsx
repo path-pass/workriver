@@ -117,6 +117,7 @@ const all = (first: Answer, pages: Page[]): AllNeeds => ({
   managers: first.managers ?? [],
   findings: first.findings ?? [],
   sign_in: first.sign_in,
+  quota: first.quota ?? [],
   cut_off: first.cut_off ?? [],
   messages: [...first.messages.items, ...pages.flatMap(p => p.items)],
   names: Object.assign({}, first.messages.names, ...pages.map(p => p.names)),
@@ -166,7 +167,7 @@ describe('the groups and their rows (7.2)', () => {
   })
 
   it('nothing waits: it says so', async () => {
-    await draw({ gates: [], approvals: [], messages: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], cut_off: [], project_titles: {}, names: {} })
+    await draw({ gates: [], approvals: [], messages: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], quota: [], cut_off: [], project_titles: {}, names: {} })
     expect(host.textContent).toBe('Nothing needs you.')
   })
 
@@ -220,6 +221,29 @@ describe('the groups and their rows (7.2)', () => {
     await vi.waitFor(() => expect(read()).toBe(1))
     await act(async () => live.notice({ kinds: ['projects'] }))
     await vi.waitFor(() => expect(read()).toBe(2), { timeout: 3000 })
+  })
+
+  it('a quota used up: the machine by its name, the harness as it is called there, how many agents wait; no control; its head opens the machine', async () => {
+    const s = f.waits.first.sign_in[0]!
+    const machine = f.waits.machines.items.find(x => x.id === s.machine)!
+    const since_ms = Date.now() - 125 * 60_000
+    await draw({ ...none(), quota: [{ ...s, since_ms, agents: 1 }, { ...s, harness: 'claude', agents: 3 }] })
+    expect(rows('sign_in')).toHaveLength(0)
+    expect(group('machines')!.querySelector('h3')!.textContent).toBe('Machines 2')
+    const [other, r] = rows('quota')
+    await vi.waitFor(() => expect(head(r!).textContent).toContain(`${s.harness}'s quota is used up on ${machine.name}`))
+    expect(head(r!).textContent).toContain('1 agent waiting')
+    expect(head(r!).textContent).toContain('Goes on by itself once the quota is back.')
+    expect(r!.querySelector('.age')!.textContent).toBe('2h')
+    expect(head(other!).textContent).toContain(`claude's quota is used up on ${machine.name}`)
+    expect(head(other!).textContent).toContain('3 agents waiting')
+    expect(r!.querySelectorAll('button')).toHaveLength(1)
+    await act(async () => head(r!).click())
+    expect(moved).toEqual([{ kind: 'machines', machine: s.machine, right: 'needs' }])
+    // Back while the list is open: what was so of the agents that waited is not said beside it.
+    await draw(none())
+    expect(rows('quota')[0]!.textContent).toContain('no longer waits')
+    expect(rows('quota')[0]!.textContent).not.toMatch(/agents? waiting|Goes on by itself/)
   })
 
   it("a request: its agent, what it asks; its head opens its card where it is, where it is answered", async () => {
@@ -372,7 +396,7 @@ describe('a row dealt with stays in its place until the list is opened again (P2
 
 describe('a machine cut off with work waiting for it', () => {
   const cut = { machine: 'far', name: 'desk\u202emini', since_ms: Date.parse('2026-12-10T13:58:00Z'), agents: 2 }
-  const none = { ...waits(), gates: [], approvals: [], messages: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], cut_off: [cut] }
+  const none = { ...waits(), gates: [], approvals: [], messages: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], quota: [], cut_off: [cut] }
 
   it('is one row: its name, since when, how many wait; no control; its head opens its card', async () => {
     await draw(none)
@@ -440,7 +464,7 @@ describe('while open, the list changes only by the reader\'s act: what arrives w
   })
 
   it('nothing waited when it was opened: the line alone, not "nothing needs you"', async () => {
-    const none = { gates: [], approvals: [], messages: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], cut_off: [], project_titles: {}, names: {} }
+    const none = { gates: [], approvals: [], messages: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], quota: [], cut_off: [], project_titles: {}, names: {} }
     await draw(none)
     await draw({ ...none, gates: waits().gates })
     expect(fresh()!.textContent).toBe('1 new')
@@ -450,7 +474,7 @@ describe('while open, the list changes only by the reader\'s act: what arrives w
 
 describe('the one read (21.2 rule 4)', () => {
   it('reads the needs and then every unread page to the end', async () => {
-    svc.needs = { ...f.waits.first, cut_off: [], stopped: [], leads: [], managers: [], findings: [] }
+    svc.needs = { ...f.waits.first, quota: [], cut_off: [], stopped: [], leads: [], managers: [], findings: [] }
     svc.pages = [...f.waits.pages]
     let got: LiveRead<AllNeeds> | undefined
     function Reader() {

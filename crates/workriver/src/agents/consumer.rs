@@ -1200,9 +1200,6 @@ fn running(a: &Agent) -> bool {
     a.state.running() || a.state == AgentState::Lost
 }
 
-/// The reason `unusable` gives when the harness is out of quota (sidecar.md 8.2).
-const QUOTA: &str = "quota";
-
 /// S2 `usable`, and a `hello` that does not state the fact (runtime.md 6): emptied. An idle
 /// agent's idle period counts from here, so its reminders count from when its harness can be
 /// used again.

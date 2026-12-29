@@ -18,6 +18,7 @@ const n = {
     { task: 'r1', since: at(5), open: [2, 1, 0] },
   ],
   sign_in: [{ machine: 'm', harness: 'claude', since_ms: 60_000 }],
+  quota: [{ machine: 'm', harness: 'claude', since_ms: 90_000 }],
   cut_off: [{ machine: 'far', since_ms: 2 * 60_000 }],
   messages: [{ id: 'm1', created_at: at(4) }, { id: 'm2', created_at: at(3) }],
 } as unknown as AllNeeds
@@ -25,7 +26,7 @@ const n = {
 describe('what needs the user', () => {
   it('stands in the present groups: who asks, who stopped, what only the user can do; managers and teamleads; machines; findings to decide, the highest level first; messages', () => {
     const rows = inbox(n)
-    expect(rows.map(r => r.key)).toEqual(['approval:a1', 'approval:a2', 'stopped:s1', 'gate:g1', 'gate:g2', 'lead:i1', 'manager:p2', 'sign_in:m:claude', 'cut_off:far@120000', 'findings:r1', 'findings:r2', 'findings:r3', 'message:m1', 'message:m2'])
+    expect(rows.map(r => r.key)).toEqual(['approval:a1', 'approval:a2', 'stopped:s1', 'gate:g1', 'gate:g2', 'lead:i1', 'manager:p2', 'sign_in:m:claude', 'quota:m:claude', 'cut_off:far@120000', 'findings:r1', 'findings:r2', 'findings:r3', 'message:m1', 'message:m2'])
     expect([...new Set(rows.map(r => r.group))]).toEqual([...GROUPS])
     expect(rows.find(r => r.key === 'gate:g1')!.since).toBe(60_000)
   })

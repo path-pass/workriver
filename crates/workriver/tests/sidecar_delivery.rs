@@ -526,6 +526,49 @@ fn a_turn_that_fails_because_the_sign_in_expired_puts_its_message_back_and_it_go
     assert_eq!(w.told(), 0);
 }
 
+/// The quota rows of "needs you": each its harness, since when, and how many agents wait. No
+/// sign-in expired beside them.
+fn quota_rows(w: &World) -> Vec<(String, std::time::SystemTime, u32)> {
+    let n = &w.t.k.w.n;
+    let needs = n.b.read(|v| workriver::views::needs::needs(n.b, v, n.chat, &w.t.k.w.user, 50)).unwrap();
+    assert!(needs.sign_in.is_empty());
+    needs.quota.iter().map(|r| (r.harness.clone(), r.since, r.agents)).collect()
+}
+
+/// Page.md 7.2: a quota used up is a row of "needs you" while a message waits for an agent that
+/// carries the fact, also through each minute's try with that message. The harness is asked, or
+/// tried, only while one waits, so with none the fact stays after its cause is gone, and is no row.
+#[test]
+fn a_quota_used_up_is_a_row_only_while_a_message_waits_which_then_goes_on_by_itself() {
+    let w = World::idle();
+    w.message("m", 3);
+    started(&w, "h1");
+    assert!(quota_rows(&w).is_empty());
+    w.line(json!({"t": "unusable", "reason": "quota", "turn": "h1"}));
+    ended(&w, "h1", "failed");
+    let a = w.t.agent(&w.t.x());
+    let row = vec![(a.start.unwrap().harness, a.unusable_since.unwrap(), 1)];
+    assert_eq!((w.state("m"), quota_rows(&w)), (Waiting, row.clone()));
+    w.minute();
+    assert_eq!((w.state("m"), quota_rows(&w)), (Begun, row.clone()), "the try with it leaves the row");
+    started(&w, "h2");
+    w.line(json!({"t": "unusable", "reason": "quota", "turn": "h2"}));
+    ended(&w, "h2", "failed");
+    assert_eq!((w.state("m"), quota_rows(&w)), (Waiting, row));
+    w.minute();
+    started(&w, "h3");
+    output(&w, "h3");
+    assert_eq!((w.state("m"), quota_rows(&w)), (Effect, vec![]), "it went on by itself");
+    // Used up again, after the model answered: nothing waits, nothing is asked, the fact stays.
+    w.line(json!({"t": "unusable", "reason": "quota", "turn": "h3"}));
+    ended(&w, "h3", "failed");
+    w.minute();
+    assert_eq!(w.t.agent(&w.t.x()).unusable_reason.as_deref(), Some("quota"));
+    assert!(quota_rows(&w).is_empty(), "nothing waits for the quota");
+    w.message("next", 3);
+    assert_eq!((w.state("next"), quota_rows(&w).len()), (Begun, 1), "a message that comes is tried at once");
+}
+
 /// Delivery.md section 8, line 22, with reason `sign_in` (no read): each minute the message is
 /// tried; a try that fails the same way leaves it to do; the try the model answers is its
 /// `effect`, and the note ends.

@@ -1052,11 +1052,14 @@ pub fn named_agents<B: AgentsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>
 /// its sidecar states it (data.md 6.1, `unusable_reason`).
 pub const SIGN_IN: &str = "sign_in";
 
-/// The agents of every machine that are not closed and whose sign-in expired, in the order
-/// they were made, in one read: "needs you"'s sign-in rows, the machines' list and the footer
-/// (page.md 7.2, 6.2, 4), for a caller `views` authorized.
-pub fn signed_out<B: AgentsStore>(b: &B, view: &B::View<'_>) -> Result<Vec<Agent>, Fault> {
-    b.signed_out(O, view)
+/// The same, when its harness is out of quota.
+pub const QUOTA: &str = "quota";
+
+/// The agents of every machine that are not closed and whose harness cannot be used now for
+/// `reason`, in the order they were made, in one read: "needs you"'s rows of machines, the
+/// machines' list and the footer (page.md 7.2, 6.2, 4), for a caller `views` authorized.
+pub fn unusable_for<B: AgentsStore>(b: &B, view: &B::View<'_>, reason: &str) -> Result<Vec<Agent>, Fault> {
+    b.unusable_for(O, view, reason)
 }
 
 /// The agents of `machine` that are not closed and whose harness cannot be used now, in the

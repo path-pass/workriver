@@ -22,6 +22,7 @@ export type InboxRow = {
   | { kind: 'manager'; manager: Needs['managers'][number] }
   | { kind: 'cut_off'; machine: Needs['cut_off'][number] }
   | { kind: 'sign_in'; signIn: Needs['sign_in'][number] }
+  | { kind: 'quota'; quota: Needs['quota'][number] }
   | { kind: 'findings'; findings: Needs['findings'][number] }
   | { kind: 'message'; message: Message }
 )
@@ -44,6 +45,7 @@ export function inbox(n: AllNeeds): InboxRow[] {
       // Cut off again it is a row of its own beside the settled one.
       ...n.cut_off.map((x): InboxRow => ({ key: `cut_off:${x.machine}@${x.since_ms}`, group: 'machines', since: x.since_ms, kind: 'cut_off', machine: x })),
       ...n.sign_in.map((x): InboxRow => ({ key: `sign_in:${x.machine}:${x.harness}`, group: 'machines', since: x.since_ms, kind: 'sign_in', signIn: x })),
+      ...n.quota.map((x): InboxRow => ({ key: `quota:${x.machine}:${x.harness}`, group: 'machines', since: x.since_ms, kind: 'quota', quota: x })),
     ].sort(oldest),
     // The highest open level first.
     ...n.findings.map((x): InboxRow & { top: number } => ({ key: `findings:${x.task}`, group: 'decisions', since: Date.parse(x.since), kind: 'findings', findings: x, top: x.open.findIndex(k => k > 0) })).sort((a, b) => a.top - b.top || oldest(a, b)),

@@ -4205,8 +4205,9 @@ fn a_typed_name_resolves_through_the_readers_rows() {
     assert_eq!(get(s.port, "/api/names?names=i1", &user).code(), "http.no_project");
 }
 
-/// [`Fx`] with messages to the user, and agents not closed on this machine whose harness
-/// cannot be used: two of `codex` whose sign-in expired at different times, one out of quota.
+/// [`Fx`] with messages to the user, and agents on this machine whose harness cannot be used:
+/// two of `codex` whose sign-in expired at different times; and out of quota at different times,
+/// two of `codex` and one of `claude` with a message waiting, one with none, and one closed.
 fn waiting_for_the_user() -> Fx {
     Fx::with(|w, team, _| {
         let scope_post = |text: &str| {
@@ -4223,16 +4224,26 @@ fn waiting_for_the_user() -> Fx {
         for k in 1..=3 {
             scope_post(&format!("for the user {k}"));
         }
-        for (reason, since) in [("sign_in", "2026-01-02T00:00:00Z"), ("sign_in", "2026-01-01T00:00:00Z"), ("quota", "2025-12-31T00:00:00Z")] {
-            let a = w.n.put_agent(Role::Worker, &w.project, Some(&team.intent), &w.n.me, &model("codex", None));
-            w.n.raw().execute("UPDATE agent SET unusable_reason = ?1, unusable_since = ?2 WHERE id = ?3", workriver::store::rusqlite::params![reason, since, a.id.as_str()]).unwrap();
+        let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
+        for (harness, reason, since, messages, state) in [
+            ("codex", "sign_in", "2026-01-02T00:00:00Z", 0, "idle"),
+            ("codex", "sign_in", "2026-01-01T00:00:00Z", 1, "idle"),
+            ("codex", "quota", "2025-12-30T00:00:00Z", 0, "idle"),
+            ("codex", "quota", "2026-01-02T00:00:00Z", 2, "idle"),
+            ("codex", "quota", "2026-01-01T00:00:00Z", 1, "idle"),
+            ("codex", "quota", "2025-12-31T00:00:00Z", 1, "closed"),
+            ("claude", "quota", "2025-12-31T00:00:00Z", 1, "idle"),
+        ] {
+            let a = w.n.put_agent(Role::Worker, &w.project, Some(&team.intent), &w.n.me, &model(harness, None));
+            sent_to(w, &place, &a.id, messages);
+            w.n.raw().execute("UPDATE agent SET unusable_reason = ?1, unusable_since = ?2, state = ?3 WHERE id = ?4", workriver::store::rusqlite::params![reason, since, state, a.id.as_str()]).unwrap();
         }
     })
 }
 
 /// "Needs you" is the user's: the gates waiting, whole; the unread messages' first page, the
 /// rest by `GET /api/unread?after=`, with their authors' and their intents' names; one sign-in
-/// row per machine and harness.
+/// row, and one quota row, per machine and harness.
 #[test]
 fn what_waits_for_the_user_is_read_in_one_answer() {
     let (fx, s, user) = serve_fx(waiting_for_the_user());
@@ -4263,6 +4274,12 @@ fn what_waits_for_the_user_is_read_in_one_answer() {
     // And by its place: the intent whose conversation holds it.
     let i = fx.team.intent.as_str();
     assert_eq!((whole["messages"]["names"][i]["kind"].clone(), whole["messages"]["names"][i]["name"].clone()), (json!("intent"), json!(format!("i{first}"))), "{whole}");
+    // Out of quota: one row for the machine and each harness, since the earliest of the agents a
+    // message waits for; the others wait for nothing.
+    assert_eq!(needs["quota"], json!([
+        {"machine": fx.w.n.me.as_str(), "harness": "claude", "since_ms": 1_767_139_200_000u64, "agents": 1},
+        {"machine": fx.w.n.me.as_str(), "harness": "codex", "since_ms": 1_767_225_600_000u64, "agents": 2},
+    ]));
     // Sign-in: one row for the machine and `codex`, since the earliest; quota is not one.
     assert_eq!(needs["sign_in"], json!([{"machine": fx.w.n.me.as_str(), "harness": "codex", "since_ms": 1_767_225_600_000u64, "agents": 2}]));
     // The same on the machine's card (page.md 6.2, 14.1): its harness, since the earliest, how many.

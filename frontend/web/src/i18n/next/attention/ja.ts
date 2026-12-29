@@ -28,6 +28,9 @@ const ja: OneForm<typeof en> = {
   cutOff: '{{machine}}：{{when}} から切断中',
   waitingAgents_other: 'agent {{count}} 件（起動待ちを含む）',
   noControl: 'そのマシンでサインインし直してください。',
+  quota: '{{machine}} の {{harness}} の利用枠を使い切りました',
+  quotaAgents_other: 'エージェント {{count}} 件が待っています',
+  goesOn: '利用枠が戻ると、自動で続けます。',
   notify: {
     gate: '手動ステップがあなたを待っています',
     approval: '{{agent}} があなたに尋ねています',
@@ -38,6 +41,7 @@ const ja: OneForm<typeof en> = {
     message: 'あなた宛てのメッセージ',
     cutOff: 'マシンが切断されています',
     signIn: 'サインインが期限切れです',
+    quota: '利用枠を使い切りました',
   },
 }
 export default ja

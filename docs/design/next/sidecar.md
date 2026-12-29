@@ -2118,9 +2118,10 @@ with it at its `result`.
 ### 5B.4 When Claude cannot be used now
 
 **The user, 2026-12-13**: "needs you" must tell the user both when Claude's
-sign-in expires and when its quota runs out. Agents with waiting work go on
-after sign-in (runtime.md section 6). **Not built**: quota in "needs you".
-The existing quota message to the responsible recipient stays (chat.md 7).
+sign-in expires and when its quota runs out; each is a row there (page.md 7.2).
+Agents with waiting work go on after sign-in, or once the quota is back
+(runtime.md section 6).
+The quota message to the responsible recipient stays (chat.md 7).
 What to do after model output remains open.
 
 **Only before the first `ModelOutput` of this turn and without an interrupt.**

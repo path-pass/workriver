@@ -22,7 +22,7 @@ use workriver_chat as wc;
 use super::Entry;
 use super::answer::{Answer, Called, blocking};
 use super::projects::{Params, limit};
-use super::wire::{self, chat::MessagePage, inputs::Request, projects::{MachineCutOff, MachineSignIn}, work::Line};
+use super::wire::{self, chat::MessagePage, inputs::Request, projects::{MachineCutOff, MachineUnusable}, work::Line};
 use crate::ids::{FindingId, TaskId};
 use crate::views;
 
@@ -136,7 +136,7 @@ pub(super) struct FindingsNeed {
 }
 
 /// "Needs you" (R22): the gates, the requests, the unread messages a page at a time, the
-/// expired sign-ins, the machines cut off with work waiting.
+/// expired sign-ins, the quotas used up, the machines cut off with work waiting.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub(super) struct Needs {
@@ -148,7 +148,9 @@ pub(super) struct Needs {
     managers: Vec<ManagerNeed>,
     findings: Vec<FindingsNeed>,
     messages: MessagePage,
-    sign_in: Vec<MachineSignIn>,
+    sign_in: Vec<MachineUnusable>,
+    /// The quotas used up, of the agents a message waits for alone.
+    quota: Vec<MachineUnusable>,
     cut_off: Vec<MachineCutOff>,
 }
 
@@ -220,7 +222,7 @@ async fn needs(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) ->
             .map(|r| FindingsNeed { task: r.task.id.clone(), name: r.name.clone(), title: r.task.title.clone(), blind: r.task.blind, intent: r.task.intent.to_string(), project: r.project.to_string(), open: r.open, suggested: r.suggested, finding: r.finding.clone(), since: r.since.clone() })
             .collect();
         let next = got.next.map(|n| wire::position("unread", "all", json!(n.to_text())));
-        Ok(axum::Json(Needs { project_titles: got.project_titles, gates, approvals, stopped, leads, managers, findings, messages: MessagePage::of(&got.messages, next), sign_in: got.sign_in.iter().map(MachineSignIn::from).collect(), cut_off: got.cut_off.iter().map(MachineCutOff::from).collect() }))
+        Ok(axum::Json(Needs { project_titles: got.project_titles, gates, approvals, stopped, leads, managers, findings, messages: MessagePage::of(&got.messages, next), sign_in: got.sign_in.iter().map(MachineUnusable::from).collect(), quota: got.quota.iter().map(MachineUnusable::from).collect(), cut_off: got.cut_off.iter().map(MachineCutOff::from).collect() }))
     })
     .await
 }

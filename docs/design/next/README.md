@@ -366,7 +366,7 @@ row above says otherwise, these hold.
 | 2026-12-12, «a» | The left column's twelve words for an intent's state are all built before the cutover, computed by the data service | section 5.2 |
 | 2026-12-12, «a», after asking what the rule adds | A role that is closed is not written the system's "an agent stopped" notices of that time; at its start its brief lists each of its agents' present state | [chat.md](chat.md) §7; [permissions.md](permissions.md) §1.1 |
 | 2026-12-13, «a» | A system message is a fixed sentence and carries no text an agent wrote; the message of an approval says only that one waits, and the page draws the command from the approval's row | [chat.md](chat.md) §7; [permissions.md](permissions.md) §1.1 |
-| 2026-12-13, «b» | Show both an expired Claude sign-in and an exhausted Claude quota in "needs you". The quota indication there is **not built**. Keep the quota message. Agents continue with waiting work after sign-in. Recognition after model output remains open | [sidecar.md](sidecar.md) §5B.4, [page.md](page.md) §7.2 |
+| 2026-12-13, «b» | Show both an expired Claude sign-in and an exhausted Claude quota in "needs you", whichever harness it is that says so. Keep the quota message. Agents continue with waiting work after sign-in, or once the quota is back. Recognition after model output remains open | [sidecar.md](sidecar.md) §5B.4, [page.md](page.md) §7.2 |
 
 ## 4. Architecture
 
@@ -759,7 +759,7 @@ ordinary approval.
   manager's guide as a consequence of the commands, not checked.
 - **Stuck**: a worker stopped or idle → the idle reminders and the teamlead; a teamlead
   that died → recovered by workriver; one the user closed → stays closed until the user
-  starts it again, its workers going on meanwhile; the harness cannot be used now (the quota used up, a sign-in expired) → shown (sign-in expiry and Claude quota exhaustion belong in "needs you", the latter **not built**. The user signs in on the machine); the sidecar asks or tries once a minute while a message is to do and the agent goes on with it by itself, with no idle reminder meanwhile ([delivery.md](delivery.md) section 5; [runtime.md](runtime.md) section 6); a machine
+  starts it again, its workers going on meanwhile; the harness cannot be used now (the quota used up, a sign-in expired) → shown (both in "needs you", a used-up quota while a message waits for the agent; the user signs in on the machine); the sidecar asks or tries once a minute while a message is to do and the agent goes on with it by itself, with no idle reminder meanwhile ([delivery.md](delivery.md) section 5; [runtime.md](runtime.md) section 6); a machine
   cut off → shown, the user decides to wait or supersede; a machine removed → the manager
   is given another machine, the intent superseded and its successor delegated
   ([services.md](services.md) section 6.5).

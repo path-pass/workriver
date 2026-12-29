@@ -319,8 +319,9 @@ The product records and shows:
   always its review's thread; the teamlead itself: to the manager, in the same place; a
   manager: the project channel, to the user), and the machine's harness
   reads `exhausted` while an agent there carries it: a read of those agents' rows, with
-  no writer of its own. For Claude also tell the user in "needs you" when quota is
-  exhausted (the user, 2026-12-13, **not built**). Keep the message above. `sign_in`
+  no writer of its own. The user is told too (the user, 2026-12-13): "needs you" has one line
+  per machine and harness while an agent there, not closed, carries it and a message waits for
+  that agent ([page.md](page.md) 7.2); the message above is written all the same. `sign_in`
   ([services.md](services.md) U26): no message; "needs you" has one line per machine and
   harness while some agent there, not closed, carries it, with since when (the earliest);
   it has no control.

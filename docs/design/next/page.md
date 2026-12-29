@@ -129,7 +129,7 @@ what waits for that agent**, and its rows show that order's facts (place, wait) 
 | An agent: its line (state, actions), its processes, its output | The agents view of its intent, or the project's manager view (middle) | Its name as a chip wherever it appears; a manager's line on its project's row and level two's head (section 4) and a teamlead's on its intent's row, each with "start again" as its one action |
 | A message, and the state of its delivery | Its place in a channel or a thread (right) | A row of "needs you" (first line, "mark read"); a row of the agent's waiting list (first line, "take back" on the user's own waiting message) |
 | The order of what waits for an agent | The agent's waiting list, at the top of its output (section 5.3) | "3 waiting" on the agent's line, which opens it |
-| A machine, and its harnesses | Its card in the machines (middle) | Its name on an intent's row; a row of "needs you" while it is cut off, or while a harness's sign-in there has expired |
+| A machine, and its harnesses | Its card in the machines (middle) | Its name on an intent's row; a row of "needs you" while it is cut off, or while a harness's sign-in there has expired or its quota is used up |
 
 ### 3.3 Addresses **[one-way]**
 
@@ -1568,7 +1568,7 @@ message to you in this place as read".
 carries no number** (the user, 2026-12-02). The numbers are on the left's rows
 (section 4). The links below form **five groups, in this order**: blocking
 (approvals, stopped workers, gates), managers and teamleads, machines (cut off,
-sign-in), decisions (reviews), messages. A group's head has its name
+sign-in, quota), decisions (reviews), messages. A group's head has its name
 and the number waiting in it, and folds it. Hide empty groups. A project row names
 its project.
 
@@ -1590,6 +1590,7 @@ alone, not here.
 | A message to you | A message that @s the user, unread: first line, author, place; "mark read". **This includes the notice that something you sent did not get through** (7.1): it is a message to you like any other | Chat's unread list (section 14.1) | Its place at the message |
 | A machine cut off | A machine cut off for 2 minutes while work waits for it: its name, "cut off since 14:02" (the time it was last heard), "3 agents, including pending starts". The number is of agents: each not closed whose present start ran there, and each start still waiting for that machine (a team not yet formed, a start not yet taken); an agent whose own start waits is counted once. A manager that is closed, or that stopped on another machine and was moved (W2a), is counted on the machine it is on now, and only when a start of it waits there (X10, X12, `move_automatic`): one that merely may be moved, one closed by a removal and one whose request was taken up are not. Only the open projects and the intents under way are counted, as in the rows above. A machine with nothing waiting has no row, and one never connected has nothing. workriver cannot know why it is cut off and says nothing of it | The machines' connection and when each was last heard (section 14.1) | The machine's card (6.2) |
 | A sign-in expired | One row per machine and harness while some agent there, not closed, carries `unusable_reason` `sign_in` (for Claude this includes a missing login before model output): the machine, the harness, since when (the earliest), how many agents carry it. **No control**: the user authenticates on that machine. The row leaves when no agent there carries the fact; each agent's is ended by its own sidecar ([runtime.md](runtime.md) section 6) | Agents not closed with `unusable_reason` `sign_in`, by machine and harness (section 14.1) | The machine's card (6.2) |
+| A quota used up | "codex's quota is used up on studio", one row per machine and harness while an agent there, not closed, carries `unusable_reason` `quota` **and a message waits for it**: since when (the earliest of those agents), "3 agents waiting", "goes on by itself once the quota is back". An agent's own sidecar ends the fact, and it asks its harness or tries only while a message waits ([delivery.md](delivery.md) section 5), so an agent with none carries the fact after the quota is back, and is not counted; the message it is being tried with waits too, so the row does not come and go each minute. **No control**, and the words name nothing for the user to do. The harness is whichever said so | Agents not closed with `unusable_reason` `quota`, by machine and harness, and which of them have a message not ended (section 14.1) | The machine's card (6.2) |
 
 - **A request or a message of the project or the intent the middle shows changes the right
   alone** (the user, 2026-12-29): the view, the open panel and what is picked stay, from a row
@@ -1608,7 +1609,7 @@ alone, not here.
 - Rows sort by group, in a group by kind, then oldest first; reviews by their highest open level first; messages in one list over every place,
   by conversation, oldest first inside one (21.2 rule 4; decided by the user 2026-12-09). A row leaves when its source settles: the gate
   answered, the approval settled, the message read, the machine back, no agent of that
-  machine and harness, not closed, carrying that fact.
+  machine and harness, not closed, carrying that fact (for a quota: with a message waiting).
 - **What the user sees of an expired sign-in** ([runtime.md](runtime.md) section 6;
   [delivery.md](delivery.md) section 8). An agent stopped in the middle of a task: the
   turn failed, and the message that started it is "not delivered" again unless the model
@@ -1618,9 +1619,10 @@ alone, not here.
   the fact is on its row. The row stays while an agent there carries the fact, so also for one with nothing
   waiting, until a message reaches it and the model gives its first output for it. Claude sets this mark only before model output.
   Both measured versions took a replacement login in place against a fixture
-  ([sidecar.md](sidecar.md) 5B.4). The quota notice to the responsible recipient
-  ([chat.md](chat.md) section 7) stays. **Not built** (the user, 2026-12-13):
-  also show a line here when Claude's quota is exhausted (sidecar.md 5B.4).
+  ([sidecar.md](sidecar.md) 5B.4).
+- **A quota used up is told twice** (the user, 2026-12-13): by its row here, and by the
+  notice to the responsible recipient ([chat.md](chat.md) section 7), which is written once
+  when the fact is set, whether or not a message waits.
 - Other problems only the user can resolve are shown where their objects are
   (section 3.2): a manager whose launch failed before it was up, on
   its project's line on the left and on its own line; an agent whose close cannot complete
@@ -1629,7 +1631,7 @@ alone, not here.
 - Sound and a desktop notification on a new row: as today (section 18). The rows there
   when the page loaded are not new; a row is new by its key (a gate, a request, a message,
   a machine and harness), once per coming (a gate that waits again, a sign-in that expires
-  again, comes again); one that only changes is not; rows seen while a switch is off are
+  or a quota used up again, comes again); one that only changes is not; rows seen while a switch is off are
   not new when it is turned on. The sound is shared by the open tabs (one plays); a
   notification is one per row, and its click opens the row where it is (a request's card;
   "needs you" when the card cannot be read), and unfolds the conversation for what is in it. A notification does not stay until clicked
@@ -1655,13 +1657,14 @@ alone, not here.
   same read that says which messages are unread), so a row's head is drawn once, with its
   name: the list does not wait for the project list and does not draw an id first. The titles
   are those of the opening; a project renamed while the list is open shows its new name at the
-  next opening; a sign-in's machine by the machines' read, made only while there is such a row. A
+  next opening; a sign-in's or a quota's machine by the machines' read, made only while there is such a row. A
   plain list: bounded by what waits, it holds no place. **While open, the list changes only
   by the reader's act**, so no row's action comes under the pointer by itself: it holds the
   rows that were there when it was opened. A row that leaves stays in its place, settled, its
   action gone, as one line: what was done when the reader did it here ("marked read here";
   the manager, 2026-12-10, from the review of
-  P6), "no longer waits" when it was settled elsewhere (the manager, 2026-12-11); a row
+  P6), "no longer waits" when it was settled elsewhere (the manager, 2026-12-11), a quota's then
+  without its line of the agents waiting; a row
   that arrives is not put in: one line at the top says "N new" (its place is there from the
   opening, at zero too, so its coming and going moves no row below it; the manager,
   2026-12-11, from the check of P6), and a click on it, or opening
@@ -2155,7 +2158,7 @@ not designs of this file.
 | `GET /api/messages/{id}` | R14 | One message whole (`full`) | — | Exists |
 | `GET /api/messages?ids=` | R14 | Beginnings (`beginnings`) | 200 ids | Exists |
 | `GET /api/unread?place=&after=` | R15 (which), R14 (each row) | The user's unread messages in a place, a project, or with neither every place of the open projects (decided by the user 2026-12-09: an archived project's are not listed) (rows, not counts), for "needs you" and for 7.1's read rule, in 21.2 rule 4's order | 50 | **Requirement** (19, item 1); chat has `unread` as counts only |
-| `GET /api/needs` | R1, R3, R10, R12, R15 | Section 7.2's kinds, and the open projects' titles (`project_titles`, by project id: what `GET /api/projects` gives the same reader) | Gates, approvals and machine rows whole; messages as the line above | Gates, approvals: their indexes (a gate names the task whose node is selected and whose panel opens, not a destination in chat); messages: the line above; a machine cut off (`cut_off`: `machine`, `name`, `since_ms`, `agents`, the longest cut first): computed at each read from when it was last heard, its agents not closed and the starts that wait for it, never stored; the page reads again when the 2 minutes' timer says so ([machines.md](machines.md) 7.1); approvals: the requests `pending` of the open projects' agents, a manager's or of an intent under way, each without its answers (its row draws none; its card reads them, R10), its agent and the task its agent is doing; every row's parts read together by their distinct ids (the gates' lines, the agents' tasks doing), never one read per row (the manager, 2026-12-11, from the code review of P6); a sign-in expired: agents not closed with `unusable_reason` `sign_in`, grouped by machine and harness (`agents`). **Not built**: Claude quota exhaustion and the repeated internal failure notice (7.2) |
+| `GET /api/needs` | R1, R3, R10, R12, R15 | Section 7.2's kinds, and the open projects' titles (`project_titles`, by project id: what `GET /api/projects` gives the same reader) | Gates, approvals and machine rows whole; messages as the line above | Gates, approvals: their indexes (a gate names the task whose node is selected and whose panel opens, not a destination in chat); messages: the line above; a machine cut off (`cut_off`: `machine`, `name`, `since_ms`, `agents`, the longest cut first): computed at each read from when it was last heard, its agents not closed and the starts that wait for it, never stored; the page reads again when the 2 minutes' timer says so ([machines.md](machines.md) 7.1); approvals: the requests `pending` of the open projects' agents, a manager's or of an intent under way, each without its answers (its row draws none; its card reads them, R10), its agent and the task its agent is doing; every row's parts read together by their distinct ids (the gates' lines, the agents' tasks doing), never one read per row (the manager, 2026-12-11, from the code review of P6); a sign-in expired: agents not closed with `unusable_reason` `sign_in`, grouped by machine and harness (`agents`); a quota used up (`quota`, the same fields): the same with `quota`, of the agents with a message not ended, which are found in one read (`delivery`). **Not built**: the repeated internal failure notice (7.2) |
 | `GET /api/inputs/{id}` | R24 | One input with its state: its delivery's, or its receipt's | — | `inputs`, `delivery` |
 | `GET /api/approvals/{id}` | R10 | The approval (its `cwd` with it: where it runs, as the harness said it, null when it did not), its answers with their deliveries' states, options or form. **Not `expires`** (the user, 2026-12-09): the card does not show when a request expires, and the protocol is not changed for it; the sidecar's `pending_added` frame does not carry it (sidecar.md 3.3; only the output file's `request` row has it), so `inputs` has no column for it | — | `inputs`, `delivery` |
 | `GET /api/approvals/{id}/request` | R11 | The whole request as text, or "not arrived yet" while the output row that holds it has not reached the data service ([services.md](services.md) 8.1). **As built (A4)**: the complete `request` row in the data service's copy for this agent, start and seq; none there is `inputs.request_not_here` (404). **A file request (P6)**: also `item`, the latest `tool` row of the item it names in that file and start, whole, by R13 (absent for a caller R13 refuses), null while the file holds none (8.3) | One | The data service's output file ([services.md](services.md) 6.4) |
@@ -2803,7 +2806,7 @@ a write, a delivery or an effect**, and no acceptance here counts it as that.
 | **Exercised for real, end to end** | Every state of a delivery for a message, a stop and a close (the page's words, the place in the line, taken back, the notice of what did not get through); a hold at an unconfirmed message (the script `silent`) and a stop that waits for the harness (`late`, decision 137); the agent's line in `starting`, `working`, `idle`, `stopped`, `lost`, `closed` and a close that waits; the output's `prompt`, `message`, `delta`, `turn`, `tool` (with its process), `notice`, `state` rows and the output's notice; a request the script raises with options, its answer, one answer in progress, a request gone with its start; gates; to-dos; merges as records; everything of chat | — |
 | **Shown from generated rows; the round trip is N2.5's** | The option sets a real harness offers; a `question`'s form; a `denied` card and its minute (the time limit on a request that holds nothing is N2.4's core change), and that its end releases `team finish` and `intent done`; usage and the turn's diff; a file change's diff in a `tool` row; a real harness's `compacted` and raw frames (the fake states both, in its own shapes); `runs_model` and `runs_version` | The generator writes them in the shapes sidecar.md fixes; the cards and rows are drawn and tested from them. N2.5 (21.3) owns the proof |
 | **Not in N4** | W33 "add harness" (the user, 2026-12-13, [runtime.md](runtime.md) section 9) came with L1, exercised through the machine service with scripted programs. W34 the behaviour test comes with N3 | — |
-| **Shown; carried out by a later slice** | That an agent's harness cannot be used (the quota message, an expired sign-in's fact and its row in "needs you", with Claude quota still to add there), the restart message, the reminders: N2.6; recognizing an expired sign-in is the Codex adapter's (N2.4). Processes, leftovers and "end processes": real once N2.3 is merged, and A4 and P5 merge after it | Each of those slices has the page's check in its own acceptance |
+| **Shown; carried out by a later slice** | That an agent's harness cannot be used (the quota message, an expired sign-in's fact and a used-up quota's, and their rows in "needs you"), the restart message, the reminders: N2.6; recognizing an expired sign-in is the Codex adapter's (N2.4). Processes, leftovers and "end processes": real once N2.3 is merged, and A4 and P5 merge after it | Each of those slices has the page's check in its own acceptance |
 | **Not on one computer** | A second machine: "cut off since", a machine cut off under "needs you", "not delivered: desk-mini cut off", "not arrived yet", a machine's card for another machine | The generator writes a second machine's rows; drawn from them, and a page test runs a second machine service, cuts it and brings it back with the data service's clock held by the test. Behaviour is [services.md](services.md) 11.3's steps 5 to 8 |
 
 ### 21.6 The client's slices
