@@ -179,8 +179,8 @@ fn task_round_trip() {
     }
 }
 
-/// The trailer an agent is to write is told with its task; a commit without it is linked, and
-/// taken back, by the beginning of its id.
+/// The trailer an agent may write is told with its task, and what it is for; a commit without it is
+/// linked, and taken back, by the beginning of its id.
 #[test]
 fn a_task_s_commits() {
     let (fx,s,user) = serve_fx({ let fx = with_dirs(); repo(&fx); fx });
@@ -191,7 +191,7 @@ fn a_task_s_commits() {
     let t = fx.implement.as_str();
     assert!(!lead(&["task","show",t],0).contains("Task: i1#"),"not started");
     lead(&["task","start",t],0);
-    assert!(lead(&["task","show",t],0).contains("\nCommits: end each message with this line, beside its other trailers: Task: i1#1\n"));
+    assert!(lead(&["task","show",t],0).contains("\nCommits: optional; the page shows a commit under this task when this line is among its message's trailers: Task: i1#1\n"));
     assert_eq!(lead(&["commit","link",&head[..9],t],0),format!("commit {head} linked to task {t}\n"));
     let row = || ok(get(s.port,&format!("/api/intents/{}/tasks",fx.team.intent.as_str()),&user))["items"][0].take();
     assert_eq!((row()["id"].as_str(),&row()["linked"]),(Some(t),&json!([head])));
@@ -204,6 +204,88 @@ fn a_task_s_commits() {
     assert_eq!(lead(&["commit","unlink",&head[..9]],0),format!("commit {head} linked to no task by hand any more\n"));
     assert_eq!(row().get("linked"),None);
     assert!(lead(&["commit","unlink",&head[..9]],1).contains("is linked to a task"));
+}
+
+/// A delivered review that no gate comes after says so to its teamlead alone, by what is recorded, last, with
+/// the command that makes one: it runs as printed. A gate after what the review led to is after it too.
+#[test]
+fn a_review_that_no_gate_comes_after_says_so() {
+    let (fx,s,user) = served_up();
+    let port = machine_port(&fx,&s);
+    let lead = |args: &[&str]| run(&mut agent(port,&fx.teamlead,args),0);
+    let (i,l) = (fx.team.intent.as_str(),fx.line.as_str());
+    let add = |args: &[&str]| made(&lead(&[&["task","add",i,"--line",l,"--title","it","--text","all of it"],args].concat()),"task ");
+    let last = |t: &str| lead(&["task","show",t]).lines().last().unwrap().to_owned();
+    let make = |line: &str| {
+        let command = line.strip_prefix("No gate comes after this review. If the user is to check the change, make one: `workriver ").and_then(|c| c.strip_suffix('`')).unwrap_or_else(|| panic!("{line}"));
+        made(&lead(&command.split(' ').collect::<Vec<_>>()),"task ")
+    };
+    let quiet = |t: &str| assert!(!lead(&["task","show",t]).contains("No gate comes after"),"{t}");
+    let list = findings_file(&fx,&[("P2","it is slow")]);
+    let commit = sha("a123");
+    let review = |of: &str, more: &[&str]| {
+        let t = add(&["--kind","review","--reviews",of]);
+        quiet(&t);
+        lead(&["task","start",&t]);
+        quiet(&t);
+        lead(&[&["task","deliver",&t,"--text","read"],more].concat());
+        t
+    };
+    let first = review(fx.implement.as_str(),&["--reviewed",&commit,"--findings",&list]);
+    let line = format!("No gate comes after this review. If the user is to check the change, make one: `workriver task add {i} --line {l} --kind gate --gate test --title TITLE --after {first} --text CHECK`");
+    assert_eq!(last(&first),line);
+    // The rest of the team is not asked to make it, nor the page to draw it.
+    ok(post(s.port,&format!("/api/agents/{}/resume",fx.worker_id),&fx.teamlead,&json!({})));
+    let worker = settled(&s,&user,&fx.worker_id,fx.w.n.row_of(&fx.worker_id).generation);
+    for token in [&fx.manager,&worker] {
+        assert!(!run(&mut agent(port,token,&["task","show",&first]),0).contains("No gate comes after"));
+    }
+    let one = ok(get(s.port,&format!("/api/tasks/{first}"),&user));
+    assert_eq!(one.get("no_gate_after"),None);
+    // A gate that asks about something else on the line, or before the review, is not after it.
+    add(&["--kind","gate","--gate","deploy"]);
+    assert_eq!(last(&first),line);
+    // The fix of its finding, the review of that, and the gate after that review: after both.
+    let f = one["task"]["findings"][0]["id"].as_str().unwrap();
+    lead(&["finding","decide",f,"accept","--text","real"]);
+    let fix = add(&["--kind","implement","--cause",f]);
+    lead(&["task","start",&fix]);
+    lead(&["task","deliver",&fix,"--text","fixed"]);
+    let second = review(&fix,&["--reviewed",&commit]);
+    assert_eq!(last(&first),line);
+    let gate = make(&last(&second));
+    quiet(&first);
+    quiet(&second);
+    // One no longer needed asks nobody.
+    lead(&["task","drop",&gate,"--reason","not now"]);
+    assert_eq!(last(&first),line);
+    // Of a document: a gate that asks about the version reviewed.
+    let design = add(&["--kind","design"]);
+    lead(&["task","start",&design]);
+    lead(&["task","deliver",&design,"--text","the design"]);
+    let d = ok(get(s.port,&format!("/api/tasks/{design}"),&user))["task"]["output"]["id"].as_str().unwrap().to_owned();
+    let read = review(&d,&["--findings",&list]);
+    let line = |of: &str, after: &str| format!("No gate comes after this review. If the user is to check the change, make one: `workriver task add {i} --line {l} --kind gate --gate decide --input {of} --title TITLE --after {after} --text CHECK`");
+    assert_eq!(last(&read),line(&d,&read));
+    // Its finding leads to the next version, which is reviewed as such: the gate after that review is after both.
+    let f = ok(get(s.port,&format!("/api/tasks/{read}"),&user))["task"]["findings"][0]["id"].as_str().unwrap().to_owned();
+    lead(&["finding","decide",&f,"accept","--text","real"]);
+    let revision = add(&["--kind","design","--cause",&f,"--revises",&d]);
+    lead(&["task","start",&revision]);
+    lead(&["task","deliver",&revision,"--text","the design, faster","--of",&d]);
+    let v2 = ok(get(s.port,&format!("/api/tasks/{revision}"),&user))["task"]["output"]["id"].as_str().unwrap().to_owned();
+    let again = review(&v2,&[]);
+    assert_eq!((last(&read),last(&again)),(line(&d,&read),line(&v2,&again)));
+    let gate = make(&last(&again));
+    let row = ok(get(s.port,&format!("/api/tasks/{gate}"),&user))["task"].take();
+    assert_eq!((&row["subkind"],&row["after"],&row["given"][0]["id"]),(&json!("decide"),&json!([again]),&json!(v2)));
+    quiet(&again);
+    quiet(&read);
+    // A gate that asks about that version, as the guide makes one, is after the review that led to it.
+    lead(&["task","drop",&gate,"--reason","not now"]);
+    assert_eq!(last(&read),line(&d,&read));
+    add(&["--kind","gate","--gate","decide","--input",&v2]);
+    quiet(&read);
 }
 
 #[test]
