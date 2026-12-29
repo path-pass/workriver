@@ -134,7 +134,7 @@ its channel only; a blind reviewer's is its review's.
 
 | Kind | Input | Output |
 |---|---|---|
-| Implement, tests, design, research | `text`, cut at the present height with "Show more". Each `note` as now: mark, "lead-14 added to what it asks · time", text; under the text, never merged into it, oldest first | **Its commits** (2.14). Then the delivery note, **whole**: when `delivery_long`, its message is read (`GET /api/messages/{delivery}`); then **its files** (2.6). Not started: so, and the paths it plans to change |
+| Implement, tests, design, research | `text`, cut at the present height with "Show more". Each `note` as now: mark, "lead-14 added to what it asks · time", text; under the text, never merged into it, oldest first | **Its commits** (2.14). Then the delivery note, **whole**: when `delivery_long`, its message is read (`GET /api/messages/{delivery}`); then **its files** (2.6). Not started: so |
 | Review | "Changes of `i14#9` …", **the paths of that task's commits** (2.14), and the commit (`reviewed_sha`, once delivered); a review may have no reviewed task, then no such line. Its own `text`, its notes | The findings (below), then the delivery note. Columns 1 : 2, as now |
 | Gate | `text` (commands in code blocks with the copy icon), its notes, "the task before it was dropped" | While it waits: the answer's form (2.4). Every answer written: result, note, pictures, when, whether its message reached the teamlead, and a refused one's receipt in today's words |
 | **All of them** | Under the rest, "Findings" as now: **each finding that caused it** (T5 takes causes for any kind): the eye, the review's kind, `P2-3`, its text; and what was added to it; a click opens that review with the finding unfolded | Under the rest, without a heading, as now: **the evidence** (T10 takes it for any task not dropped, a gate too): ✓ or ✗ (2.8), command, copy icon, result, **its files** |
@@ -517,7 +517,7 @@ The user's words settle that columns are used. The last row and `ended_at` are *
 was made, started, delivered" and "ended: by whom, when", and no row holds them today. When a task was made is its `created_at`.
 
 **What needs no such column**, being a row of its own with its author and time: an addition, a check, a gate's answer, a
-commit linked by hand (2.14), a branch the line was on before (2.16).
+commit linked by hand (2.14).
 
 **Messages.** The card with no recipient for each finding is not written any more: the finding's row has it. "A task was
 created" stays, being the root the task's thread hangs on. A delivery, a handoff, a gate's answer, a decision stay: they tell somebody.
@@ -532,22 +532,17 @@ handed in is not changed. There is no `--amend`, no `--instead` and no "correcte
 
 ### 2.14 A task's own commits
 
-**PRESENT.** A commit is a task's by the trailer in its message, `Task: i14#9`, or by hand.
+**PRESENT, built.** A commit is a task's by the trailer in its message, `Task: i14#9`, or by hand. The rules stand in page.md
+5.1b, data.md (`commit_link`), permissions.md (T21, W40) and agents-cli.md.
 
-- **The trailer**: the reader is there (`Commit.task`), and no guide asks for it. `task.md` does from now on. It is
-  matched within the line's intent only.
-- **By hand**: `commit link HASH TASK`, `commit unlink HASH`: table `commit_link` (hash, patch id, line, task, `by`, `created_at`), one
-  for a commit, the later one standing. By the task's agent, the teamlead, or the user: a commit of the
-  line that names no task has a node in the flow, "unregistered", as now, whose panel has the choice of a task; and a row in "needs you".
-- **In the panel**, at the head of Output: the subject, files, lines added and removed, "linked by hand", "rebased
-  from <hash>". **Not** the mark "also reached <folders>, beyond `i14#6`", here or on the node: item (6). In a review's Input: the paths of the reviewed task's commits, merges aside, or
-  "no changes yet".
-- **After a rebase**: a commit is found again by its patch id. One that is only on a branch the line has left (`line_branch` names
-  its last commit, 2.16, which the mirror keeps readable, machines.md 5.5): "its commits are not on the
-  current branch: <hashes>".
-- **Planned paths**: `task add --plan PATH…`; `task.plans?`. Before the first commit the panel says "will change: …".
-- **Read**: `GET /api/lines/{id}/diff` has the commits and their paths; the panel reads the page of it that names no
-  patches. Work not committed is not shown: the user's answer of 2026-12-12 (machines.md, Q1).
+- **The trailer** is matched within the line's intent only. `task.md` asks for it, and `task show` gives an agent the line to write.
+- **By hand**: `commit link HASH TASK`, `commit unlink HASH`, by the task's agent, the teamlead or the user; one for a commit, the
+  later one standing.
+- **Not carried** (the user, 2026-12-29): a commit found again after a rebase (a linked one rewritten is linked again by hand); the
+  paths a task plans to change; the branches a line was on before. **Not** the mark "also reached <folders>, beyond `i14#6`": item (6).
+- **Later**: the row of "needs you" for a commit of no task. It would read every open line's commits for each read of the list;
+  once the data service reads a line's copy and is told when its code moves (machines.md section 5), it need not.
+- Work not committed is not shown: the user's answer of 2026-12-12 (machines.md, Q1).
 
 ### 2.15 What a task works from, and the gate that asks about it
 
@@ -614,12 +609,11 @@ The user, 2026-12-28: «task的input不是teamlead指定的吗»; «放什么tas
 | Where it stands | Worked out in the read by the present rule, for a line that is open: **in progress** (a task to do or under way, or none yet); **waiting** (a gate waits, a finding is open, or accepted with no task for it); **ready** (everything delivered and decided): "can be merged", a spike "can be ended". Then merged (its merge's result), closed, dropped |
 | Ready for long | Since the last change of its tasks and findings; after the present 24 hours the teamlead is told once, and with no teamlead running it is a row of "needs you" |
 | Who ended it, when, why | `ended_by`, `ended_at`, `ended_why` (2.12): `line drop LINE TEXT`; a closed line's words are its handoff |
-| The branches it was on before | A small table, `line_branch` (line, branch, base, last commit, `left_at`): `line edit` writes the branch it leaves. A list, so no column holds it; and 2.14 needs its last commit |
 | **The user ends a line** | **PRESENT**: the present page has "Close the unit…" with a reason. A row beside T3, `line.end` · user; the reason; the teamlead is told. It does not merge the branch, and the dialog says so |
 | Files that another open line changes too | Of the same repository in the project; "also changed by <branch>", here and on the file in the code view |
 
 **On the page**: the line's entry in the key says where it stands, in place of "open". With a line
-picked, a strip under the key has the title, the purpose, the branch and its base, "before on …", what it shares with others, a closed line's handoff (3.4), and "End this line…" (PROPOSED: where; screen 10).
+picked, a strip under the key has the title, the purpose, the branch and its base, what it shares with others, a closed line's handoff (3.4), and "End this line…" (PROPOSED: where; screen 10).
 
 A line is not given what the user decided otherwise: a kind of its own (decision 131: «种类主要用于确认分支的前缀 应该是绑到unit上的», «行 spike也要，现在经常用»),
 a line with no branch (2026-12-10: «所有的都必须挂在线上 不行吗», «可以»), a count of review rounds (decision 75: «去掉，自己数一下就知道的东西»).
@@ -683,7 +677,7 @@ is answered; so a request's card in the conversation is the same thing in the ne
 | A worker that stopped without delivering, when the reminder did not help or it is gone | Its task | Its task's node and panel |
 | No manager runs and work is under way | The choice of a manager | By item (1), the intent's teamlead does not run: the intent's agents |
 | A message to the user; an answer in a task's discussion | The conversation; the task | The message in its place |
-| A commit of no task (2.14) | Its node | Its node and panel |
+| A commit of no task (2.14) | Its node | Later (2.14): its node and panel |
 | A line ready for long, or merged by a squash, with no manager running | The unit | The line, picked, with its strip (2.16) |
 | A chore | Unfolds, "done" | Item (2): a message to the user, or a gate |
 | A machine past a threshold | The machines | Not of a task; not looked at here. The new version's rows of a machine cut off and an expired sign-in open the machine, as today |
@@ -815,7 +809,7 @@ lines count as new in section 9, and as known.
 
 | | |
 |---|---|
-| Nearly as code | `progress` and `ready_since` of a unit; the texts of the messages about a decision and a batch; git's patch ids (`workriver-scan`) |
+| Nearly as code | `progress` and `ready_since` of a unit; the texts of the messages about a decision and a batch |
 | **The present rule, written again** | The four decisions and who may make them; put off, together, dropped; a drop with its reason; additions; a corrected delivery; options and what may follow them; kinds and which may have findings; a gate put before a task |
 | **To be thought out for the new model** | Files on a record and who may read them; the user's rows of the permissions beside the teamlead's; a commit read through the mirror; the lines' shared files; what the right column folds |
 
@@ -861,7 +855,7 @@ every value of the present enums has one.** Three states and no fourth:
 | The main one it comes after; the others dashed | step 13 |  |
 | The finding that caused it | step 1 |  |
 | Several findings, of several reviews | step 9 |  |
-| Paths it plans to change | step 14 |  |
+| Paths it plans to change | **Not carried** | the user, 2026-12-29 (2.14) |
 | Commands to run, with copy | same | in code blocks of the text (decision 150) |
 | The machine, repository, branch and base it is done on | same |  |
 | The template step it is | item (4) |  |
@@ -890,7 +884,7 @@ every value of the present enums has one.** Three states and no fourth:
 | "No tests were run" | step 1 |  |
 | Its commits: subject, files, lines | step 14 |  |
 | A commit linked by hand, by you or an agent; one of no task | step 14 |  |
-| After a rebase: found again, or "not on the current branch" | step 14 |  |
+| After a rebase: found again, or "not on the current branch" | **Not carried** | the user, 2026-12-29 (2.14) |
 | "Also reached …, beyond …", also on the node | item (6) | «新版现在不要这个 任务扩大了的 计算了» (2026-12-26) |
 | Work not committed yet | the user's word | 2026-12-12: committed code only until after the cutover (machines.md Q1) |
 | Corrected after delivery, and marked "corrected <time>" | **Not carried** (2.13) |  |
@@ -991,7 +985,7 @@ every value of the present enums has one.** Three states and no fourth:
 | Merged, by a squash too | same | the merge's result records how |
 | Ended: by whom, when, why | step 15 | `line.ended_by`, `ended_at`, `ended_why` |
 | Ready for a day and not merged: said | step 15 |  |
-| The branches it was on before | step 15 | `line_branch` |
+| The branches it was on before | **Not carried** | the user, 2026-12-29 (2.14) |
 | Files another open unit changes too | step 15 |  |
 | More work reopens an ended one | same |  |
 | A machine of its own | the user's word | «这个定过 1个intent都在1个机器上» (2026-12-26): a team as a whole is on one machine |
@@ -1062,7 +1056,7 @@ page.md 8"; section 9's last paragraph names `assigned` with the folded ones. wi
 
 | File | What changes |
 |---|---|
-| data.md | `task`: `kind` of six, `subkind?` (a name, 8), `options?`, `plans?`; `cause` goes; `result` `done` / `problem` / `answered`. New: the columns of 2.12; `task_cause`, `commit_link`, `line_branch`. `task_dep.main`. `gate_answer`: `message_id?`, `option?`. `evidence`: `outcome?`, `replaced_by?`; "no column is kept for it now" goes. `finding`: `impact`, `places`, `external?`, `suggestion?`, `suggestion_why?`, the states `revised`, `scheduled`, `done`, `dropped`, `replaced`; `fix_task_id` goes. `note`: `finding_id?`, `by` (the user or an agent). `attachment`: `owner`, `owner_id`. `intent.findings`. `line.purpose?` |
+| data.md | `task`: `kind` of six, `subkind?` (a name, 8), `options?`; `cause` goes; `result` `done` / `problem` / `answered`. New: the columns of 2.12; `task_cause`, `commit_link`. `task_dep.main`. `gate_answer`: `message_id?`, `option?`. `evidence`: `outcome?`, `replaced_by?`; "no column is kept for it now" goes. `finding`: `impact`, `places`, `external?`, `suggestion?`, `suggestion_why?`, the states `revised`, `scheduled`, `done`, `dropped`, `replaced`; `fix_task_id` goes. `note`: `finding_id?`, `by` (the user or an agent). `attachment`: `owner`, `owner_id`. `intent.findings`. `line.purpose?` |
 | inputs.md 2.2 | The three results, the note, the option, the files |
 | permissions.md | T2, T3 (purpose; a reason), T5 (kinds, causes, `--blocks` by the agent that is stuck; edited only before the start; options only before the gate waits), T6 and T6a (blind kinds), T7 (a reason), T9 and T10 (files, `outcome`), T11 (a reason, `revise`), T20 (owners), a row for `finding note` and for `commit link`. **The user's rows**: decide a finding, drop a task, add to a task or a finding, end a line, link a commit, `intent.findings`, put-off findings together or dropped. W26 (option), R16 ("whoever may read the record it belongs to") |
 | agents-cli.md 2.2, 2.4 | `task add`, `task edit`, `task drop`, `task deliver`, `task evidence`, `task note`, `finding decide`, `finding note`, `finding drop`, `commit link`, `commit unlink`, `line add`, `line drop` |
@@ -1265,8 +1259,8 @@ spec; this file is removed by whichever lands last.**
   after a decision, added; a review started before and after the correction.
 - Rust, what a task is given (2.15): who may name what and until when; the message of each answer; the reminder held until the answer; `--blocks` by the agent
   stuck, refused to another.
-- Rust, commits: the trailer of another intent's task passed over; a link and its later one; a rebase with the same patch; one lost.
-- Rust, the line: the present cases of `progress`; `purpose`; the branch before; a file two open lines change; the user's end.
+- Rust, commits: the trailer of another intent's task passed over; a link and its later one; one taken back.
+- Rust, the line: the present cases of `progress`; `purpose`; a file two open lines change; the user's end.
 - Unit: "Undo" within three seconds sends nothing, also with the panel closed meanwhile; the buttons of a decision in
   each state and for each who; an addition by the user reads "You added".
 - Unit: a dropped task's line for an agent and for the user.

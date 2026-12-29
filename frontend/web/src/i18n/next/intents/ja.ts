@@ -84,6 +84,13 @@ const ja: OneForm<typeof en> = {
     impact: '放置した場合',
     evidence: '場所',
     sep: '、',
+    linked: '手動でリンク',
+    unlink: 'リンクを解除',
+    noChanges: 'まだ変更はありません',
+    unknownInput: 'コミットにタスクの記載がないため、入力は不明です。',
+    linkTo: '属するタスク',
+    notRead: 'コミットを読み取れませんでした。',
+    files_other: '{{count, number}} ファイル',
   },
   gate: {
     asks: '確認の対象',
@@ -178,6 +185,7 @@ const ja: OneForm<typeof en> = {
   },
   graph: {
     label: 'フロー',
+    unregistered: '未登録',
     empty: 'タスクはまだありません。',
     blind: 'ブラインド',
     waits: 'あなた待ち',

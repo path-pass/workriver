@@ -10,19 +10,27 @@ import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Refused, Unreachable } from '../../api/client'
 import { Live } from '../../api/live'
 import { LiveContext } from '../../api/useLive'
-import type { Agent, Decider, IntentState, Line, OutputVersion, TaskDetail, TaskOne, TaskRow, TeamState } from '../../api/wire'
+import type { Agent, Commit, Decider, IntentState, Line, OutputVersion, TaskDetail, TaskOne, TaskRow, TeamState } from '../../api/wire'
 import type { Address } from '../../app/address'
 import { ShowConversation } from '../../app/showConversation'
 import { SharedNeeds, type AllNeeds } from '../../attention/shared'
 import { SharedAgents } from '../../chat/agents'
+import type { Commits } from '../commits'
 import { AnswersContext, HOLD_MS, useAnswers } from './answers'
 import { DecisionsContext, useDecisions } from './decisions'
 import { GateDraftsContext } from './drafts'
+import { LoosePanel } from './Loose'
 import { TaskPanel } from './Panel'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const got = vi.hoisted(() => ({ task: undefined as unknown, message: undefined as unknown, output: undefined as unknown, asked: [] as string[], cards: {} as Record<string, unknown>, went: [] as unknown[], drop: vi.fn(), add: vi.fn() }))
+const got = vi.hoisted(() => ({ task: undefined as unknown, message: undefined as unknown, output: undefined as unknown, asked: [] as string[], cards: {} as Record<string, unknown>, went: [] as unknown[], drop: vi.fn(), add: vi.fn(), link: vi.fn(), unlink: vi.fn(), commits: undefined as unknown, read: [] as string[] }))
 vi.mock('../../api/calls', () => ({
+  lineCommits: async (line: string) => {
+    got.read.push(line)
+    return got.commits
+  },
+  linkCommit: got.link,
+  unlinkCommit: got.unlink,
   taskWhole: async () => {
     if (got.task instanceof Error) throw got.task
     return got.task
@@ -81,7 +89,7 @@ afterEach(() => {
   host.remove()
 })
 const settle = () => act(async () => await new Promise(r => setTimeout(r, 0)))
-async function draw(answer: unknown, { agent = worker(), lead: leads = lead as Agent | undefined, read = true, decider = 'teamlead' as Decider, approvals = [] as unknown[], node = undefined as ReactNode, list = rows as TaskRow[] | undefined, failed = undefined as { error: unknown; retry: () => void } | undefined, intent = 'delegated' as IntentState, team = 'working' as TeamState | null } = {}) {
+async function draw(answer: unknown, { agent = worker(), lead: leads = lead as Agent | undefined, read = true, decider = 'teamlead' as Decider, approvals = [] as unknown[], node = undefined as ReactNode, list = rows as TaskRow[] | undefined, failed = undefined as { error: unknown; retry: () => void } | undefined, intent = 'delegated' as IntentState, team = 'working' as TeamState | null, commits = undefined as Commits | undefined, on = line, unread = false } = {}) {
   got.task = answer
   const agents = { byId: read ? new Map([agent, ...(leads ? [leads] : [])].map(a => [a.id, a])) : undefined, error: undefined, retry: () => {} }
   const needs = { data: { approvals } as unknown as AllNeeds, error: undefined, retry: () => {} }
@@ -91,7 +99,7 @@ async function draw(answer: unknown, { agent = worker(), lead: leads = lead as A
         <LiveContext.Provider value={live}>
           <SharedAgents.Provider value={{ project: 'p', intent: 'i1', agents }}>
             <SharedNeeds.Provider value={needs}>
-              <ShowConversation.Provider value={show}><Answered>{node ?? <TaskPanel key={live as never} address={at} task={ID(1)} intentNo={14} decider={decider} intent={intent} team={team ?? undefined} lines={[line]} rows={failed ? undefined : list} failed={failed} narrow={false} />}</Answered></ShowConversation.Provider>
+              <ShowConversation.Provider value={show}><Answered>{node ?? <TaskPanel key={live as never} address={at} task={ID(1)} intentNo={14} decider={decider} intent={intent} team={team ?? undefined} lines={[on]} rows={failed || unread ? undefined : list} commits={commits} failed={failed} narrow={false} />}</Answered></ShowConversation.Provider>
             </SharedNeeds.Provider>
           </SharedAgents.Provider>
         </LiveContext.Provider>
@@ -985,6 +993,133 @@ describe('what the user does with it', () => {
     expect(got.drop).not.toHaveBeenCalled()
     expect([field().value, field().readOnly]).toEqual(['superseded', true])
   }, 15_000)
+})
+
+describe('its commits', () => {
+  const on = { ...line, repository: 'r1', state: 'open' } as Line
+  const commit = (hash: string, o: Partial<Commit> = {}): Commit => ({ hash, subject: `subject ${hash}`, author: 'a', date: '', task: 'i14#1', changed: { merge: false, files: 2, add: 1200, del: 3, paths: ['src/a.rs', `src/${hash}.rs`] }, ...o })
+  const given = (items: Commit[] | null, id = 'l1'): Commits => new Map([[id, items && { items, more: false }]])
+  const lines = () => [...output().querySelectorAll('[data-commit]')].map(e => e.textContent)
+  /** Where what came waits, while there is some. */
+  const redraw = () => host.querySelector('[data-act="redraw"]')
+  const byName = (name: string) => [...host.querySelectorAll('button')].find(b => b.textContent === name)
+  const done = whole({ state: 'delivered', delivery: 'm5', delivery_note: 'All of it' })
+  beforeEach(() => {
+    got.read.splice(0)
+    got.link.mockReset().mockResolvedValue({ commit: 'c' })
+    got.unlink.mockReset().mockResolvedValue({ commit: 'c' })
+  })
+
+  it('stand at the head of Output, the oldest first: the subject, the files, the lines, and whether by hand', async () => {
+    await draw(done, { on, commits: given([commit('c3', { task: null, changed: { merge: false, files: 1, add: 0, del: 5, paths: [] } }), commit('c2', { task: 'i14#2' }), commit('c1')]), list: [row(1, { linked: ['c3'] }), ...rows.slice(1)] })
+    expect(lines()).toEqual(['subject c1 · 2 files +1,200 −3', 'subject c3 · 1 file +0 −5 · linked by hand · Unlink'])
+    expect(output().textContent!.indexOf('subject c3')).toBeLessThan(output().textContent!.indexOf('All of it'))
+    expect(got.read).toEqual([])
+  })
+
+  it('one linked by hand is let go by the user, once; refused, it says why', async () => {
+    const list = [row(1, { linked: ['c1'] }), ...rows.slice(1)]
+    got.unlink.mockRejectedValueOnce(new Refused(404, { code: 'commit.not_linked', message: 'not linked' } as never))
+    await draw(done, { on, commits: given([commit('c1', { task: null })]), list })
+    await press(byName('Unlink')!)
+    expect(output().querySelector('[role="alert"]')).not.toBeNull()
+    await press(byName('Unlink')!)
+    expect(got.unlink.mock.calls).toEqual([['c1', ID(1)], ['c1', ID(1)]])
+    expect(output().querySelector('[role="alert"]')).toBeNull()
+    await draw(done, { on, commits: given([commit('c1', { task: null })]) })
+    expect(lines(), 'by the user’s own act it goes at once').toEqual([])
+  })
+
+  it('one that comes over what is read waits behind a button; before anything is handed in it is just there', async () => {
+    await draw(whole(), { on, commits: given([commit('c1')]) })
+    await draw(whole(), { on, commits: given([commit('c2'), commit('c1')]) })
+    expect(lines()).toHaveLength(2)
+    act(() => root.render(null))
+    await draw(done, { on, commits: given([commit('c1')]) })
+    await draw(done, { on, commits: given([commit('c2'), commit('c1')]) })
+    expect(lines()).toHaveLength(1)
+    // A browser leaves the focus on what was pressed: it goes on to the list, or the button would stay.
+    act(() => (redraw() as HTMLElement).focus())
+    await press(redraw())
+    expect(lines()).toHaveLength(2)
+    expect(redraw()).toBeNull()
+  })
+
+  it('a line that is closed is read by the panel itself, and one that cannot be read says so', async () => {
+    got.commits = { commits: [commit('c1')], more_commits: false }
+    await draw(done, { on: { ...on, state: 'closed' }, commits: new Map() })
+    expect(got.read).toEqual(['l1'])
+    expect(lines()).toHaveLength(1)
+    act(() => root.render(null))
+    await draw(done, { on, commits: given(null) })
+    expect(output().textContent).toContain('The commits could not be read.')
+  })
+
+  it('until they are read nothing is drawn that they would move, for no longer than a moment', async () => {
+    await draw(done, { on })
+    expect(host.querySelector('[data-placeholder]')).not.toBeNull()
+    await act(() => new Promise(r => setTimeout(r, 2050)))
+    expect(output().textContent).toContain('All of it')
+    await draw(done, { on, commits: given([commit('c1')]) })
+    expect(lines()).toEqual([])
+    expect(redraw()).not.toBeNull()
+  })
+
+  it('a review read before the intent’s tasks waits for them: what its task changed is there at once, not behind a button', async () => {
+    const review = whole({ kind: 'review', reviews: ID(2) })
+    await draw(review, { on, unread: true })
+    expect(host.querySelector('[data-placeholder]')).not.toBeNull()
+    await draw(review, { on, commits: given([commit('c1', { task: 'i14#2' })]) })
+    expect(input().querySelector('[data-changed]')!.textContent).toBe('src/a.rs, src/c1.rs')
+    expect(redraw()).toBeNull()
+  })
+
+  it('a review’s Input names the files its task’s commits changed, a merge’s aside, each once; none yet says so', async () => {
+    const of = { on, commits: given([commit('m1', { task: 'i14#2', changed: { merge: true, files: 9, add: 0, del: 0, paths: [] } }), commit('c2', { task: 'i14#2' }), commit('c1', { task: 'i14#2' })]) }
+    const review = (o = {}) => whole({ kind: 'review', reviews: ID(2), ...o })
+    await draw(review(), of)
+    expect(input().querySelector('[data-changed]')!.textContent).toBe('src/a.rs, src/c1.rs, src/c2.rs')
+    expect(output().querySelector('[data-commit]')).toBeNull()
+    act(() => root.render(null))
+    await draw(review(), { on, commits: given([]) })
+    expect(input().textContent).toContain('No changes yet')
+    act(() => root.render(null))
+    // Its line may be merged by now, and has no commit of its own any more.
+    await draw(review({ state: 'delivered' }), { on, commits: given([]) })
+    expect(input().textContent).not.toContain('No changes yet')
+  })
+
+  describe('of no task', () => {
+    const loose = (o: { commits?: Commits; list?: TaskRow[] } = {}) =>
+      <LoosePanel address={{ kind: 'intent', project: 'p', intent: 'i1', commit: 'c9' }} hash="c9" intentNo={14} lines={[on]} rows={o.list ?? [row(1), row(2, { kind: 'gate' }), row(3, { line: 'l2' }), row(4)]} commits={'commits' in o ? o.commits : given([commit('c9', { task: null })])} narrow={false} />
+
+    it('says what it is, that no task is named, and takes the task it belongs to', async () => {
+      await draw(done, { node: loose() })
+      expect(host.textContent).toContain('Unregistered')
+      expect(host.textContent).toContain('subject c9 · 2 files +1,200 −3')
+      expect(host.textContent).toContain('The commit names no task, so its input is unknown.')
+      const pick = host.querySelector('[role="combobox"]')!
+      expect(pick.getAttribute('aria-label')).toBe('It belongs to task')
+      act(() => void pick.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+      const options = [...document.querySelectorAll('[role="option"]')]
+      expect(options.map(o => o.textContent), 'the tasks of its line, no gate').toEqual(['i14#1 task 1', 'i14#4 task 4'])
+      await act(async () => void options[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+      expect(got.link.mock.calls).toEqual([[ID(4), 'c9']])
+      await draw(done, { node: loose({ list: [row(1, { linked: ['c9'] })] }) })
+      expect(host.querySelector('[role="combobox"]')).toBeNull()
+      await press(host.querySelector('[data-owner]'))
+      expect(got.went.pop()).toEqual({ kind: 'intent', project: 'p', intent: 'i1', task: ID(1) })
+    })
+
+    it('one the lines do not have is not here; it closes to the flow', async () => {
+      await draw(done, { node: loose({ commits: undefined }) })
+      expect(host.querySelector('[data-placeholder]')).not.toBeNull()
+      await draw(done, { node: loose({ commits: given([]) }) })
+      expect(host.querySelector('[data-not-here]')).not.toBeNull()
+      await press(host.querySelector('[data-close]'))
+      expect(got.went.pop()).toEqual({ kind: 'intent', project: 'p', intent: 'i1', view: 'flow' })
+    })
+  })
 })
 
 describe('the read', () => {

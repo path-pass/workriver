@@ -27,14 +27,16 @@ import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Tip } from '@/ui/Tip'
 import { perfMark } from '../app/perf'
 import { go } from '../app/route'
+import { looseOf, ownersOf, useCommits, type LooseCommit } from './commits'
 import { branchTail, H, shapeOf, taskName, W, type Positions } from './graph'
 import { LAYOUT_BOUND_MS, LayoutTimedOut, useLaidOut, type LayoutState } from './laid'
 import { useEscape } from '../lib/escape'
 import { Handoff } from './Handoff'
 import { kindIcon, kindName, kindShort } from './kinds'
 import { LineKey } from './LineKey'
-import { drawingOf, type EdgeCache, type FlowNode, type NodeCache } from './nodes'
+import { drawingOf, looseNodes, type EdgeCache, type FlowNode, type NodeCache } from './nodes'
 import { useEnded } from './detail/ended'
+import { LoosePanel } from './detail/Loose'
 import { TaskPanel } from './detail/Panel'
 import { useIntentText } from './text'
 import './flow.css'
@@ -115,6 +117,8 @@ function Tasks({ address, intentNo, intent, team, lines, pickedLine }: { address
   const tasks = useLive(`flow:${address.intent}`, ['work'], () => calls.tasks(address.intent))
   const agents = useLive(`flow-agents:${address.intent}`, ['agents'], () => calls.liveAgents(address.project, address.intent))
   useEnded(address.intent, { intent: intent.state, team }, tasks.data)
+  const commits = useCommits(address.intent, useMemo(() => lines.filter(l => l.state === 'open'), [lines]), tasks.data)
+  const loose = useMemo(() => (commits && tasks.data ? looseOf(commits, ownersOf(tasks.data, intentNo)) : []), [commits, tasks.data, intentNo])
   const first = useRef(true)
   useEffect(() => {
     if (tasks.data && first.current) {
@@ -124,17 +128,19 @@ function Tasks({ address, intentNo, intent, team, lines, pickedLine }: { address
   }, [tasks.data])
   const narrow = useWidth() === 'narrow'
   const graph =
-    tasks.data !== undefined ? <Graph address={address} intentNo={intentNo} lines={lines} tasks={tasks.data} agents={agents.data} pickedLine={pickedLine} />
+    tasks.data !== undefined ? <Graph address={address} intentNo={intentNo} lines={lines} tasks={tasks.data} loose={loose} agents={agents.data} pickedLine={pickedLine} />
     : tasks.error !== undefined ? <FailedRead error={tasks.error} retry={tasks.retry} />
     : <Placeholder rows={4} />
-  const least = narrow && address.task ? PANEL_MIN : GRAPH_MIN + (address.task ? PANEL_MIN : 0)
+  const picked = address.task ?? address.commit
+  const least = narrow && picked ? PANEL_MIN : GRAPH_MIN + (picked ? PANEL_MIN : 0)
   return (
     <div className="flex flex-1 flex-col" style={{ minHeight: least }}>
       {/* One column at a time: the panel takes the graph's place (page.md 13). */}
-      {!(narrow && address.task) && <div className="flex min-h-0 flex-1 flex-col">{graph}</div>}
-      {address.task && (
+      {!(narrow && picked) && <div className="flex min-h-0 flex-1 flex-col">{graph}</div>}
+      {picked && (
         <Under whole={narrow}>
-          <TaskPanel key={address.task} address={address} task={address.task} intentNo={intentNo} decider={intent.findings} intent={intent.state} team={team} lines={lines} rows={tasks.data} failed={tasks.error === undefined ? undefined : { error: tasks.error, retry: tasks.retry }} narrow={narrow} />
+          {address.task ? <TaskPanel key={address.task} address={address} task={address.task} intentNo={intentNo} decider={intent.findings} intent={intent.state} team={team} lines={lines} rows={tasks.data} commits={commits} failed={tasks.error === undefined ? undefined : { error: tasks.error, retry: tasks.retry }} narrow={narrow} />
+            : <LoosePanel key={picked} address={address} hash={picked} intentNo={intentNo} lines={lines} rows={tasks.data} commits={commits} narrow={narrow} />}
         </Under>
       )}
     </div>
@@ -165,19 +171,23 @@ function Under({ whole, children }: { whole: boolean; children: ReactNode }) {
 
 const nodeTypes = { task: memo(TaskNode) }
 
-function Graph({ address, intentNo, lines, tasks, agents, pickedLine }: { address: IntentAddress; intentNo: number; lines: NonNullable<IntentOne['lines']>; tasks: TaskRow[]; agents: Agent[] | undefined; pickedLine: string | null }) {
+function Graph({ address, intentNo, lines, tasks, loose, agents, pickedLine }: { address: IntentAddress; intentNo: number; lines: NonNullable<IntentOne['lines']>; tasks: TaskRow[]; loose: LooseCommit[]; agents: Agent[] | undefined; pickedLine: string | null }) {
   const { t } = useIntentText()
   const shape = useMemo(() => shapeOf(tasks), [tasks])
   const { picture, state, retry } = useLaidOut(shape)
-  const caches = useRef({ nodes: new Map() as NodeCache, edges: new Map() as EdgeCache })
+  const caches = useRef({ nodes: new Map() as NodeCache, edges: new Map() as EdgeCache, loose: new Map() as NodeCache })
   const branches = useMemo(() => new Map(lines.map(l => [l.id, l.branch ?? l.title])), [lines])
   const byAgent = useMemo(() => new Map((agents ?? []).map(a => [a.id, a])), [agents])
-  const picked = address.task ?? null
+  const picked = address.task ?? address.commit ?? null
   const aria = useMemo(() => flowAria(t), [t])
   const edgeWords = useMemo(() => ({ role: t('graph.aria.edge'), label: (a: TaskRow, b: TaskRow, main: boolean) => t(main ? 'graph.aria.edgeMain' : 'graph.aria.edgeAlso', { before: taskName(intentNo, a), after: taskName(intentNo, b) }) }), [t, intentNo])
   const { nodes, edges } = useMemo(
-    () => drawingOf(picture, tasks, { intentNo, branchOf: l => branches.get(l) ?? null, agents: byAgent, picked, pickedLine, nodeRole: t('graph.aria.node') }, edgeWords, caches.current),
-    [picture, tasks, intentNo, branches, byAgent, picked, pickedLine, t, edgeWords],
+    () => {
+      const around = { intentNo, branchOf: (l: string) => branches.get(l) ?? null, agents: byAgent, picked, pickedLine, nodeRole: t('graph.aria.node') }
+      const drawn = drawingOf(picture, tasks, around, edgeWords, caches.current)
+      return { ...drawn, nodes: [...drawn.nodes, ...(picture ? looseNodes(loose, picture.pos, around, caches.current.loose) : [])] }
+    },
+    [picture, tasks, loose, intentNo, branches, byAgent, picked, pickedLine, t, edgeWords],
   )
   if (tasks.length === 0) return <p className="px-6 py-8 text-sm text-ink-2">{t('graph.empty')}</p>
   return (
@@ -203,10 +213,10 @@ function Graph({ address, intentNo, lines, tasks, agents, pickedLine }: { addres
             zoomOnScroll={false}
             zoomOnDoubleClick={false}
             ariaLabelConfig={aria}
-            onNodeClick={(_, n) => go({ kind: 'intent', project: address.project, intent: address.intent, view: 'flow', task: n.id })}
+            onNodeClick={(_, n) => go({ kind: 'intent', project: address.project, intent: address.intent, view: 'flow', ...(n.data.look === 'loose' ? { commit: n.id } : { task: n.id }) })}
           >
             <MiniMap pannable nodeClassName={n => `mini-${(n.data as FlowNode['data']).look}`} />
-            <Center id={picked} pos={picked ? picture.pos.get(picked) : undefined} />
+            <Center id={picked} pos={nodes.find(n => n.id === picked)?.position} />
           </ReactFlow>
         </Canvas>
       ) : (
@@ -313,7 +323,7 @@ function Center({ id, pos }: { id: string | null; pos: { x: number; y: number } 
  */
 function TaskNode({ data }: NodeProps<FlowNode>) {
   const { t } = useIntentText()
-  const [full, short] = [kindName(t, data), kindShort(t, data)]
+  const [full, short] = data.look === 'loose' ? [t('graph.unregistered'), t('graph.unregistered')] : [kindName(t, data), kindShort(t, data)]
   return (
     <>
       <Handle type="target" position={Position.Top} isConnectable={false} />

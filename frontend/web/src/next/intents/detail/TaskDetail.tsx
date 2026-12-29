@@ -14,6 +14,7 @@ import { Icon } from '@/ui/Icon'
 import { Tip } from '@/ui/Tip'
 import { Files } from '../../attachments/Files'
 import { Chip, NotHere, Refs } from '../../chat/refs'
+import { Changed, Committed, type Made } from './Commits'
 import { FindingNotes, Findings } from './Findings'
 import { GateOutput } from './GateForm'
 import { Given, Numbered } from './Output'
@@ -168,11 +169,36 @@ function Title({ kind, agent, state }: { kind: string; agent: string | null; sta
   )
 }
 
+/** The end of a panel's head: its own link, to send someone straight here, and the way out of it. */
+export function HeadEnd({ link, onClose, narrow }: { link: string; onClose?: () => void; narrow: boolean }) {
+  const { t } = useIntentText()
+  return (
+    <span className="ml-auto flex flex-none items-center gap-1">
+      <CopyButton text={link} aria={t('link.copy')} className="hover:bg-surface/60" />
+      {onClose && (narrow ? <Button variant="ghost" size="xs" onClick={onClose} data-close="">{t('task.back')}</Button> : <Button variant="ghost" size="icon-xs" aria-label={t('task.close')} onClick={onClose} data-close=""><Icon name="no" className="size-3.5" /></Button>)}
+    </span>
+  )
+}
+
+/** Input and output, side by side in a wide panel; a review's output is the wider. */
+export function Sides({ input, output, review = false }: { input: ReactNode; output: ReactNode; review?: boolean }) {
+  const { t } = useIntentText()
+  return (
+    <div className={cn('grid text-sm wrap-anywhere', review ? '@min-[560px]/task:grid-cols-[1fr_2fr]' : '@min-[560px]/task:grid-cols-2')}>
+      <div className="min-w-0 p-3" data-io="input"><h3 className="mb-1.5 text-xs font-semibold text-ink-2">{t('io.input')}</h3>{input}</div>
+      <div className="min-w-0 border-t border-line p-3 @min-[560px]/task:border-t-0 @min-[560px]/task:border-l" data-io="output">
+        <h3 className="mb-1.5 text-xs font-semibold text-ink-2">{t('io.output')}</h3>
+        {output}
+      </div>
+    </div>
+  )
+}
+
 /**
- * `finding`: the one of its findings the address names. `link`: its address. `waits`: what its agent waits on, or since when it is idle. `narrow`: it
+ * `made`: its commits, and those of the task it reviews. `finding`: the one of its findings the address names. `link`: its address. `waits`: what its agent waits on, or since when it is idle. `narrow`: it
  * is in the graph's place, and closing it goes back there.
  */
-export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, narrow = false }: { unit: Unit; n: Task; finding?: string; onPick: (task: string, finding?: string) => void; link?: string; waits?: ReactNode; onClose?: () => void; narrow?: boolean }) {
+export function Detail({ unit, n, made = {}, finding, onPick, link = '', waits, onClose, narrow = false }: { unit: Unit; n: Task; made?: { own?: Made; reviewed?: Made }; finding?: string; onPick: (task: string, finding?: string) => void; link?: string; waits?: ReactNode; onClose?: () => void; narrow?: boolean }) {
   const { t } = useIntentText()
   // Work not done when it was opened keeps the lines that may come and go, whatever becomes of it: nothing under them moves.
   const [open] = useState(n.kind !== 'gate' && (n.state === 'todo' || n.state === 'running'))
@@ -217,15 +243,17 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
     </div>
   )
   const given = <Given list={n.input.given.filter(g => g.used !== 'review')} title={t('task.given')} none={n.input.given.length === 0 ? t('task.givenNone') : undefined} />
+  const committed = made.own && <Committed task={n.id} made={made.own} under={!!n.output.note || n.output.evidence.length > 0 || n.kind === 'review'} />
   let head: ReactNode, input: ReactNode, output: ReactNode
   if (n.kind === 'review') {
     const of = n.input.of
     head = <><Icon name={glyph(n)} /><Title kind={finderLabel(t, n)} agent={n.agent} state={t(`state.${n.state}`)} /></>
-    input = <>{of && <div className="mb-1"><Slot text={t('io.changesOf', { label: SLOT })}>{chip(of)}</Slot>{n.input.sha && <span className="font-mono text-xs text-ink-2"> · {visible(n.input.sha.slice(0, 8))}</span>}</div>}<Given list={n.input.given.filter(g => g.used === 'review')} title={t('io.reads')} /><Prose text={n.input.text || n.title} /><Added n={n} came={came} always={several} again={again} />{given}{caused}</>
+    input = <>{of && <div className="mb-1"><Slot text={t('io.changesOf', { label: SLOT })}>{chip(of)}</Slot>{n.input.sha && <span className="font-mono text-xs text-ink-2"> · {visible(n.input.sha.slice(0, 8))}</span>}</div>}{made.reviewed && <Changed made={made.reviewed} over={over} />}<Given list={n.input.given.filter(g => g.used === 'review')} title={t('io.reads')} /><Prose text={n.input.text || n.title} /><Added n={n} came={came} always={several} again={again} />{given}{caused}</>
     const note = n.output.note && <div className="mt-2"><Delivered out={n.output} /></div>
     // Tests report first; what they found is after it.
     const tests = n.its.kind === 'tests'
     output = <>
+      {committed}
       {tests && note}
       {findingsOf(n).length > 0 ? <Findings unit={unit} n={n} finding={finding} lead={unit.lead} onPick={onPick} />
         : n.state !== 'dropped' && quiet(t(n.state === 'todo' ? 'io.notStarted' : n.state === 'running' ? 'io.noFindingsYet' : 'io.noFindings'))}
@@ -252,6 +280,7 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
       {caused}
     </>
     output = <>
+      {committed}
       {n.state === 'todo' ? quiet(t('io.notStarted')) : n.state === 'running' && quiet(t('io.notDelivered'))}
       {n.output.note && <div className="mt-1"><Delivered out={n.output} /></div>}
       <Checks n={n} />
@@ -265,11 +294,7 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
         {head}
         {/* Blind: its findings were made without seeing other work; weigh agreement accordingly. */}
         {n.blind && <Tip text={t('task.blindHint')}><span className="flex flex-none items-center gap-1 font-normal whitespace-nowrap"><Icon name="blind" className="size-3.5" />{t('task.blind')}</span></Tip>}
-        <span className="ml-auto flex flex-none items-center gap-1">
-          {/* Its own link: to send someone straight here. */}
-          <CopyButton text={link} aria={t('link.copy')} className="hover:bg-surface/60" />
-          {onClose && (narrow ? <Button variant="ghost" size="xs" onClick={onClose} data-close="">{t('task.back')}</Button> : <Button variant="ghost" size="icon-xs" aria-label={t('task.close')} onClick={onClose} data-close=""><Icon name="no" className="size-3.5" /></Button>)}
-        </span>
+        <HeadEnd link={link} onClose={onClose} narrow={narrow} />
       </div>
       {/* When the panel is low what scrolls gives way: its facts first, then a drop's words and the texts, to
           their least; the user's part last. Lower than all of those together, the panel itself scrolls. */}
@@ -288,13 +313,7 @@ export function Detail({ unit, n, finding, onPick, link = '', waits, onClose, na
       {open && <div className="flex h-6 flex-none items-start border-b border-line px-3 text-xs whitespace-nowrap" data-waits="">{waits}</div>}
       {n.dropped && !(had && foot) && <div className="max-h-24 min-h-9 shrink-[1000] overflow-y-auto border-b border-line px-3 py-2" tabIndex={0} role="group" aria-label={t('task.dropping')}><Dropped {...n.dropped} /></div>}
       <div className="min-h-8 flex-[1_1000_96px] overflow-y-auto" tabIndex={0} role="group" aria-label={visible(n.name)}>
-      <div className={cn('grid text-sm wrap-anywhere', n.kind === 'review' ? '@min-[560px]/task:grid-cols-[1fr_2fr]' : '@min-[560px]/task:grid-cols-2')}>
-        <div className="min-w-0 p-3" data-io="input"><h3 className="mb-1.5 text-xs font-semibold text-ink-2">{t('io.input')}</h3>{input}</div>
-        <div className="min-w-0 border-t border-line p-3 @min-[560px]/task:border-t-0 @min-[560px]/task:border-l" data-io="output">
-          <h3 className="mb-1.5 text-xs font-semibold text-ink-2">{t('io.output')}</h3>
-          {output}
-        </div>
-      </div>
+      <Sides input={input} output={output} review={n.kind === 'review'} />
       </div>
       {foot && (
         <div className="group/foot flex max-h-1/2 min-h-9 shrink flex-wrap items-center gap-2 overflow-y-auto border-t border-line px-2 py-1" data-foot="">

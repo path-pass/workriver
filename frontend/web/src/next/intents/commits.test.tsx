@@ -1,0 +1,137 @@
+// Whose the commits of an intent's lines are, when they are read, and the node of one that is no
+// task's (page.md 5.1, 5.1b).
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import '@/i18n'
+import '@/i18n/next'
+import { Refused, Unreachable } from '../api/client'
+import { Live } from '../api/live'
+import { LiveContext } from '../api/useLive'
+import type { Commit, Line, TaskRow } from '../api/wire'
+import { commitsOf, looseOf, ownersOf, useCommits, type Commits } from './commits'
+import type { Positions } from './graph'
+import { looseNodes, type NodeCache } from './nodes'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const got = vi.hoisted(() => ({ asked: [] as string[], lines: {} as Record<string, unknown> }))
+vi.mock('../api/calls', () => ({
+  lineCommits: async (line: string) => {
+    got.asked.push(line)
+    const answer = got.lines[line]
+    if (answer instanceof Error) throw answer
+    return { line, commits: answer ?? [], more_commits: false }
+  },
+}))
+
+const task = (no: number, o: Partial<TaskRow> = {}): TaskRow => ({ id: `t${no}`, intent: 'i', no, line: 'l1', kind: 'implement', title: `task ${no}`, state: 'todo', agent: null, blind: false, after: [], ...o })
+const commit = (hash: string, named: string | null = null, o: Partial<Commit> = {}): Commit => ({ hash, subject: `subject ${hash}`, author: 'a', date: '2026-12-29', task: named, changed: { merge: false, files: 1, add: 2, del: 3, paths: [`${hash}.rs`] }, ...o })
+const line = (id: string, o: Partial<Line> = {}) => ({ id, branch: `feat/${id}`, repository: 'r1', state: 'open', title: id, ...o }) as Line
+const read = (of: Record<string, Commit[] | null>): Commits => new Map(Object.entries(of).map(([id, items]) => [id, items && { items, more: false }]))
+
+describe('whose a commit is', () => {
+  const rows = [task(1), task(2, { linked: ['c3', 'c4'] })]
+  const owner = ownersOf(rows, 14)
+
+  it('the task its message names, in this intent alone; one linked by hand is that task’s, whatever its message says', () => {
+    expect(owner(commit('c1', 'i14#1'))).toEqual({ task: 't1', byHand: false })
+    expect(owner(commit('c2', 'i9#1')), 'another intent’s').toBeNull()
+    expect(owner(commit('c2', 'i14#7')), 'a task that is not there').toBeNull()
+    expect(owner(commit('c2'))).toBeNull()
+    expect(owner(commit('c3', 'i14#1'))).toEqual({ task: 't2', byHand: true })
+    expect(owner(commit('c4'))).toEqual({ task: 't2', byHand: true })
+  })
+
+  it('a task’s are the oldest first, each once, of every line read; one of no task is loose, a merge too', () => {
+    // As the service gives them: the newest first.
+    const all = read({ l1: [commit('c4'), commit('c2', null, { changed: { merge: true, files: 9, add: 0, del: 0, paths: [] } }), commit('c1', 'i14#1')], l2: [commit('c5', 'i14#1'), commit('c1', 'i14#1'), commit('c2')] })
+    expect(commitsOf(rows[0], all, owner)?.items.map(c => [c.hash, c.byHand])).toEqual([['c1', false], ['c5', false]])
+    expect(commitsOf(rows[1], all, owner)?.items.map(c => [c.hash, c.byHand])).toEqual([['c4', true]])
+    expect(looseOf(all, owner).map(c => [c.hash, c.line])).toEqual([['c2', 'l1']])
+  })
+
+  it('a line not read yet, and one that cannot be read, are not a line with no commits', () => {
+    expect(commitsOf(rows[0], undefined, owner)).toBeUndefined()
+    expect(commitsOf(rows[0], read({ l2: [] }), owner)).toBeUndefined()
+    expect(commitsOf(rows[0], read({ l1: null }), owner)).toBeNull()
+    expect(commitsOf(rows[0], read({ l1: [] }), owner)).toEqual({ items: [], more: false })
+  })
+})
+
+describe('when they are read', () => {
+  let root: Root, host: HTMLDivElement, live: Live, seen: Commits | undefined
+  beforeEach(() => {
+    host = document.createElement('div')
+    root = createRoot(host)
+    live = new Live({ hidden: () => false }, () => 0)
+    got.asked.splice(0)
+    got.lines = {}
+    seen = undefined
+  })
+  afterEach(() => act(() => root.unmount()))
+  function Probe({ lines, rows }: { lines: Line[]; rows: TaskRow[] | undefined }) {
+    seen = useCommits('i', lines, rows)
+    return null
+  }
+  const draw = (lines: Line[], rows: TaskRow[] | undefined) => act(async () => {
+    root.render(<LiveContext.Provider value={live}><Probe lines={lines} rows={rows} /></LiveContext.Provider>)
+    await new Promise(r => setTimeout(r, 230))
+  })
+
+  it('the lines with a branch, once their tasks are read; again when a task’s state changes, not on another change of it', async () => {
+    const lines = [line('l1'), line('l2', { branch: null }), line('l3', { repository: null })]
+    await draw(lines, undefined)
+    expect(got.asked).toEqual([])
+    got.lines.l1 = [commit('c1')]
+    await draw(lines, [task(1, { state: 'doing' })])
+    expect(got.asked).toEqual(['l1'])
+    expect(seen?.get('l1')).toEqual({ items: [commit('c1')], more: false })
+    await draw(lines, [task(1, { state: 'doing', title: 'another', linked: ['c1'] })])
+    expect(got.asked).toEqual(['l1'])
+    await draw(lines, [task(1, { state: 'delivered' })])
+    expect(got.asked).toEqual(['l1', 'l1'])
+  })
+
+  it('a line the service refuses is that line’s alone; no answer at all keeps what was shown', async () => {
+    got.lines = { l1: new Refused(409, { code: 'diff.elsewhere', message: 'elsewhere' } as never), l2: [commit('c1')] }
+    await draw([line('l1'), line('l2')], [task(1)])
+    expect([seen?.get('l1'), seen?.get('l2')?.items.length]).toEqual([null, 1])
+    got.lines = { l1: new Unreachable('lost') }
+    await draw([line('l1'), line('l2')], [task(1, { state: 'doing' })])
+    expect(seen?.get('l2')?.items.length).toBe(1)
+  })
+})
+
+describe('the node of a commit that is no task’s', () => {
+  const pos: Positions = new Map([['t1', { x: 0, y: 0 }], ['t2', { x: 200, y: 120 }]])
+  const around = { intentNo: 14, branchOf: (l: string) => `feat/${l}`, agents: new Map(), picked: null as string | null, pickedLine: null as string | null, nodeRole: 'task' }
+  const loose = [{ ...commit('0123456789abcdef'), line: 'l1' }, { ...commit('fedcba9876543210'), line: 'l2' }]
+
+  it('stands beside the tasks, which keep their places, with its short id, subject and branch, and no line', () => {
+    const nodes = looseNodes(loose, pos, around, new Map())
+    expect(nodes.map(n => [n.id, n.data.name, n.data.title, n.data.branch, n.data.look])).toEqual([
+      ['0123456789abcdef', '01234567', 'subject 0123456789abcdef', 'feat/l1', 'loose'],
+      ['fedcba9876543210', 'fedcba98', 'subject fedcba9876543210', 'feat/l2', 'loose'],
+    ])
+    // Wider than high: under them; higher than wide: at their right.
+    expect(nodes.map(n => n.position)).toEqual([{ x: 0, y: 240 }, { x: 192, y: 240 }])
+    const high: Positions = new Map([['t1', { x: 0, y: 0 }], ['t2', { x: 0, y: 120 }]])
+    expect(looseNodes(loose, high, around, new Map()).map(n => n.position)).toEqual([{ x: 224, y: 0 }, { x: 224, y: 88 }])
+  })
+
+  it('waits for the first task to have a place', () => {
+    expect(looseNodes(loose, new Map(), around, new Map())).toEqual([])
+  })
+
+  it('is drawn again only when what it shows changes; picked and dimmed as a task’s is', () => {
+    const cache: NodeCache = new Map()
+    const before = looseNodes(loose, pos, around, cache)
+    expect(looseNodes(loose, pos, around, cache).map((n, i) => n === before[i])).toEqual([true, true])
+    const after = looseNodes(loose, pos, { ...around, picked: loose[0]!.hash, pickedLine: 'l1' }, cache)
+    expect(after.map(n => [n.data.picked, n.data.mark])).toEqual([[true, 'line'], [false, 'dim']])
+    const again = looseNodes(loose, pos, { ...around, picked: loose[1]!.hash, pickedLine: 'l1' }, cache)
+    expect([again[0] === after[0], again[1] === after[1]]).toEqual([false, false])
+    expect(looseNodes([loose[1]!], pos, { ...around, picked: loose[1]!.hash, pickedLine: 'l1' }, cache)).toHaveLength(1)
+  })
+})

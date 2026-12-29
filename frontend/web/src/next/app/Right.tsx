@@ -2,7 +2,7 @@
 // a second choice on top, with no number on its label. The title line says whose conversation
 // it is; under it, the channel's list (chat/). "Needs you" is over every project
 // (attention/Needs.tsx), so it is reached with nothing picked too.
-import { useContext, useEffect, useState } from 'react'
+import { useContext, useState } from 'react'
 import { remember } from '@/lib/storage'
 import { Switch } from '@/ui/primitives/switch'
 import { keptText } from './kept'
@@ -21,15 +21,13 @@ import { useAppText } from './text'
 import { useAgents } from '../chat/agents'
 import { RowContext } from '../chat/Message'
 import { useOutboxes } from '../chat/outbox'
+import { useWaited } from '../lib/waited'
 import { SharedProjects } from '../projects/shared'
 import { Conversation as Talking, TaskThread, Thread, type Back, type Talk } from '../chat/Thread'
 import { Needs } from '../attention/Needs'
 
 // The name it was first kept under: the choice made then stands.
 const BETWEEN_AGENTS = 'workriver.next.agent-notices'
-
-/** How long a conversation waits for the names it draws, in ms: a read that does not answer has no end of its own. */
-const NAMES_WAIT = 2000
 
 /** The place whose conversation the right column shows: a project's channel, an intent's. */
 export interface Conversation {
@@ -176,11 +174,7 @@ function Shown({ address, conversation, intentNo, open, message }: { address: Ad
   const agents = useAgents(conversation.project, conversation.intent)
   const outboxes = useOutboxes()
   // Names that came after the list was drawn would change its height under a reader at its end.
-  const [waited, setWaited] = useState(false)
-  useEffect(() => {
-    const t = setTimeout(() => setWaited(true), NAMES_WAIT)
-    return () => clearTimeout(t)
-  }, [])
+  const waited = useWaited()
   const named = waited || agents.byId !== undefined || agents.error !== undefined
   if (address.kind !== 'project' && address.kind !== 'intent') return null
   const talk: Talk = { agents, outboxes, open, named }

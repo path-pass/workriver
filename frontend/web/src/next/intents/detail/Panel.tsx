@@ -16,9 +16,12 @@ import { useAgents } from '../../chat/agents'
 import { AskHead } from '../../chat/cards/Approval'
 import { RefsContext, type Lookup } from '../../chat/refs'
 import { useEscape } from '../../lib/escape'
+import { useWaited } from '../../lib/waited'
+import { commitsOf, hasCode, ownersOf, useCommits, type Commits } from '../commits'
 import { asksUser, taskName } from '../graph'
 import { useIntentText } from '../text'
 import { AnswersContext } from './answers'
+import type { Made } from './Commits'
 import { useEnded } from './ended'
 import { unitOf } from './shapes'
 import { Detail } from './TaskDetail'
@@ -30,7 +33,7 @@ const GATE_KINDS = [...KINDS, 'deliveries', 'agents', 'projects'] as const
 
 type IntentAddress = Extract<Address, { kind: 'intent' }>
 
-export function TaskPanel({ address, task, intentNo, decider, intent, team, lines, rows, failed, narrow }: { address: IntentAddress; task: string; intentNo: number; decider: Decider; intent: IntentState; team: TeamState | undefined; lines: Line[]; rows: TaskRow[] | undefined; failed?: { error: unknown; retry: () => void }; narrow: boolean }) {
+export function TaskPanel({ address, task, intentNo, decider, intent, team, lines, rows, commits, failed, narrow }: { address: IntentAddress; task: string; intentNo: number; decider: Decider; intent: IntentState; team: TeamState | undefined; lines: Line[]; rows: TaskRow[] | undefined; /** Of the open lines. */ commits?: Commits; failed?: { error: unknown; retry: () => void }; narrow: boolean }) {
   const { t: text, when } = useIntentText()
   // Not known while the intent's tasks are not read, or could not be: it may be a gate.
   const kind = rows?.find(r => r.id === task)?.kind ?? 'gate'
@@ -51,10 +54,24 @@ export function TaskPanel({ address, task, intentNo, decider, intent, team, line
   const names = read.data?.names
   const lookup = useMemo<Lookup>(() => ({ project: address.project, names, agents }), [address.project, names, agents])
   const t = stale ? found.gate : own
-  if (t === undefined || t.intent !== address.intent)
+  // Its own commits, and those of the task it reviews. A closed line's are read here alone.
+  const mine = t && t.kind !== 'gate' && t.kind !== 'review' ? t : undefined
+  const reviewed = t && rows?.find(r => r.id === t.reviews)
+  const older = useCommits(`task:${task}`, lines.filter(l => l.state !== 'open' && (l.id === mine?.line || l.id === reviewed?.line)), rows)
+  const owner = useMemo(() => ownersOf(rows ?? [], intentNo), [rows, intentNo])
+  const madeBy = (r: TaskRow | undefined): Made | undefined => {
+    const line = lines.find(l => l.id === r?.line)
+    return hasCode(line) && !failed ? { list: rows && commitsOf(r, line.state === 'open' ? commits : older, owner), open: line.state === 'open' } : undefined
+  }
+  const made = { own: madeBy(mine), reviewed: madeBy(reviewed) }
+  // Commits that came after the panel is drawn would move what stands under them.
+  const reading = (t?.reviews && !rows && !failed) || Object.values(made).some(m => m && m.list === undefined)
+  const drawn = useWaited() || !reading
+  const elsewhere = t !== undefined && t.intent !== address.intent
+  if (t === undefined || elsewhere || !drawn)
     return (
       <div className="flex min-h-0 flex-1 items-start overflow-y-auto bg-surface" data-task-panel="">
-        <div className="min-w-0 flex-1">{t !== undefined || isNotHere(read.error) ? <NotHere /> : read.error !== undefined ? <FailedRead error={read.error} retry={read.retry} /> : <Placeholder />}</div>
+        <div className="min-w-0 flex-1">{elsewhere || (!t && isNotHere(read.error)) ? <NotHere /> : !t && read.error !== undefined ? <FailedRead error={read.error} retry={read.retry} /> : <Placeholder />}</div>
         <Button variant="ghost" size="xs" className="m-2 flex-none" onClick={close} data-close="">{text('task.close')}</Button>
       </div>
     )
@@ -66,6 +83,7 @@ export function TaskPanel({ address, task, intentNo, decider, intent, team, line
       <Detail
         key={t.id}
         {...unitOf(t, { project: address.project, intentNo, rows, lines, agents, names, decider, intent, team })}
+        made={made}
         waits={t.state === 'doing' && <Waits t={t} gates={t.after.flatMap(id => (rows ?? []).filter(r => r.id === id && asksUser(r)))} name={r => taskName(intentNo, r)} pick={task => go({ kind: 'intent', project: address.project, intent: address.intent, task })} idle={agent?.state === 'idle' ? when(agent.state_since_ms) : undefined} open={card => go({ ...address, thread: undefined, talk: undefined, right: undefined, message: card })} />}
         link={new URL(format({ kind: 'intent', project: address.project, intent: address.intent, task }), window.location.href).href}
         finding={address.finding}

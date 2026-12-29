@@ -3,6 +3,7 @@
 // remembered.
 import { watchDeliveredNode } from '../perf/flowChecks'
 import type { Locator, Page } from '@playwright/test'
+import { codeLine, makeRepository } from './code'
 import { project, signIn, type Daemon } from './daemon'
 import { expect, idleTeamlead, rewrite, settled, test, workersStopped } from './fixtures'
 
@@ -966,6 +967,38 @@ for (const [lang, words] of Object.entries(REVIEWERS)) {
     await page.unrouteAll({ behavior: 'ignoreErrors' })
   })
 }
+
+test("a commit that names no task has a node of its own, takes its task there, and stands in that task's Output until it is let go", async ({ page, d }) => {
+  const c = await codeLine(d, d.data)
+  makeRepository(c)
+  const tasks = (await d.api.get<{ items: (Task & { kind: string })[] }>(`/api/intents/${c.intent}/tasks`)).items
+  const t = tasks.find(t => t.line === c.line && t.kind === 'implement')!
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFlow(page, d, c.project, c.intent)
+  const loose = page.locator('.fnode[data-look="loose"]')
+  await expect(loose).toHaveCount(2)
+  await expect(loose.first()).toContainText('Unregistered')
+  await expect(loose.first()).toContainText('the app now')
+  const places = () => page.locator('.fnode:not([data-look="loose"])').evaluateAll(ns => ns.map(n => (n.closest('.react-flow__node') as HTMLElement).style.transform))
+  const before = await places()
+  await loose.first().click()
+  await expect(page).toHaveURL(/[?&]commit=[0-9a-f]{40}$/)
+  const at = page.locator('[data-loose]')
+  await expect(at).toContainText('the app now · 5 files')
+  // Its conversation is the channel's: it has no thread.
+  await expect(page.locator('[data-box]')).toBeVisible()
+  await at.getByRole('combobox', { name: 'It belongs to task' }).click()
+  await page.getByRole('option').filter({ hasText: new RegExp(`^i\\d+#${t.no} `) }).click()
+  await at.locator('[data-owner]').click()
+  const output = panel(page, t.id).locator('[data-io="output"]')
+  await expect(output.locator('[data-commit]')).toContainText('the app now · 5 files')
+  await expect(output.locator('[data-commit]')).toContainText('linked by hand')
+  await expect(loose).toHaveCount(1)
+  expect(await places()).toEqual(before)
+  await output.getByRole('button', { name: 'Unlink' }).click()
+  await expect(output.locator('[data-commit]')).toHaveCount(0)
+  await expect(loose).toHaveCount(2)
+})
 
 test('the_first_draw_draws_only_the_nodes_in_view', async ({ page, d }) => {
   const i = await busiest(d)
