@@ -8,7 +8,7 @@
 import { signIn } from '../e2e/daemon'
 import { loadavg } from 'node:os'
 import { expect, test } from '@playwright/test'
-import { BIG, MID, codeLine, makeRepository } from '../e2e/code'
+import { BIG, MID, codeLine, copied, makeRepository } from '../e2e/code'
 import { report, samples, stats, target } from './measure'
 
 const FILES = [
@@ -18,10 +18,10 @@ const FILES = [
 
 for (const { path, file } of FILES)
   test(`a file opened whole: ${path}`, async ({ page, browserName }) => {
-    const t = await target()
+    const t = await target(undefined, undefined, makeRepository)
     try {
-      const c = await codeLine(t.d, t.dir)
-      makeRepository(c)
+      const c = codeLine(t.dir)
+      await copied(t.d, c)
       await signIn(page, t.d)
       await expect(page.locator('[data-level="one"]')).toBeVisible()
       await page.goto(`${new URL(page.url()).origin}/p/${c.project}/i/${c.intent}?view=code`)

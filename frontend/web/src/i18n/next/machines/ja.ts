@@ -95,6 +95,8 @@ const ja: OneForm<typeof en> = {
   files: '出力ファイル',
   filesTotal_other: '出力ファイル：agent {{count}} 件、合計 {{total}}',
   large: '10 GiB 超',
+  copies: { measured: 'コードのコピー：合計 {{total}}', unfinished: 'コードのコピー：時間内に計測できませんでした', unreadable: 'コードのコピー：読めませんでした' },
+  git: { found: 'Git {{version}}', missing: 'Git が見つかりません' },
 }
 
 export default ja

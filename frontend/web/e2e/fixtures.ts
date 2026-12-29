@@ -108,18 +108,13 @@ export const processSeed = {
   },
 } as const
 
-// No startup notices while a test counts requests. Keep closed agents as seeded, close the
-// remaining workers and leads, and leave managers waiting for a manual restart.
-export const fixedTest = test.extend({
-  seeded: {
-    profile: 'small',
-    options: {
-      edit: `
+// No startup notices while a test counts requests, nor one a minute after an agent stopped. Keep
+// closed agents as seeded, close the remaining workers and leads, and leave managers waiting for
+// a manual restart.
+export const fixedAgents = `
     update agent set state='closed', closed_generation=generation, close_outcome='{"ended":[],"alive":[],"unverifiable":[]}' where role<>'manager' and not (closed_generation is generation and close_outcome is not null);
-    ${stopManagers}`,
-    },
-  },
-})
+    ${stopManagers}`
+export const fixedTest = test.extend({ seeded: { profile: 'small', options: { edit: fixedAgents } } })
 
 /** Generation one can already say idle in the seed, before the daemon recovers it. */
 function restarted(a: Agent) {

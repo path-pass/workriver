@@ -476,6 +476,15 @@ impl NewFinding {
     }
 }
 
+/// A commit linked to a task by hand, by its full id.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[ts(export_to = "wire.ts")]
+pub struct CommitLinked {
+    pub commit: String,
+    /// It is one of the task's line. False: not known, for it has not arrived.
+    pub checked: bool,
+}
+
 /// One text a delivery hands in: the next version of the document of `of`, or with none a new document.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Written {
@@ -1618,14 +1627,14 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     }
 
     /// T21, W40: the commit `hash` is this task's by hand, whatever its message names and in
-    /// place of an earlier link. That it is one of the line's is read by the caller
-    /// (`views::diff::commit_of`): this port knows no git.
-    pub fn link_commit(&self, c: &Caller<'_, B>, id: &TaskId, hash: &str) -> Result<String, Error> {
+    /// place of an earlier link. Whether it is `checked` to be one of the line's is the caller's
+    /// to say (`views::diff::commit_of`): this port knows no git.
+    pub fn link_commit(&self, c: &Caller<'_, B>, id: &TaskId, hash: &str, checked: bool) -> Result<CommitLinked, Error> {
         self.task_unit(c, id, Action::TaskCommit, Self::plain, |unit, by, _, _, task| {
             require_commit("the commit", hash)?;
             linkable(&task)?;
             self.b.link_commit(O, unit, &task, hash, &by.by())?;
-            Ok(hash.to_string())
+            Ok(CommitLinked { commit: hash.to_string(), checked })
         })
     }
 

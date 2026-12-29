@@ -655,29 +655,51 @@ for (const position of ['fixed', 'absolute'])
 const parts = (panel: Locator) => panel.locator('[data-io]').evaluateAll(es => es.map(e => Math.round(e.getBoundingClientRect().top)))
 
 // Of the task that made it and of the review of that task; the seed's code is on no machine, so the test gives its commits.
+// `first`: the panel is opened with one there, or before any code has arrived, which it says in more than a line.
 for (const kind of ['implement', 'review'] as const)
-  for (const width of [1440, 970])
-    test(`a commit that comes while a panel is read (${kind}, ${width} px) waits behind "list changed", and moves nothing`, async ({ page, d, net }) => {
-      const c = await codeLine(d, d.data)
+  for (const [width, first] of [[1440, true], [970, true], [970, false]] as const)
+    test(`a commit that comes while a panel is read (${kind}, ${width} px${first ? '' : ', the first code'}) waits behind "list changed", and moves nothing`, async ({ page, d, net }) => {
+      const c = codeLine(d.data)
       const rows = (await d.api.get<{ items: { id: string; line: string; no: number; kind: string; state: string; after: string[] }[] }>(`/api/intents/${c.intent}/tasks`)).items
       const review = rows.find(r => r.kind === 'review' && r.state === 'delivered' && r.line === c.line)!
       const made = rows.find(r => r.id === review.after[0])!
       const no = (await d.api.get<{ intent: { no: number } }>(`/api/intents/${c.intent}`)).intent.no
       const commit = (n: number) => ({ hash: `${n}`.repeat(40), subject: `the change ${n}`, author: 'someone', date: '2026-12-01T10:00:00Z', task: `i${no}#${made.no}`, changed: { merge: false, files: 1, add: n, del: 0, paths: [`src/${n}.ts`] } })
-      let commits = [commit(1)]
-      await page.route('**/api/lines/*/diff?patches=no', r => r.fulfill({ json: { line: c.line, from: '', to: '', reading: '', files: { items: [], next: null }, commits, more_commits: false } }))
+      let commits = first ? [commit(1)] : null
+      const machine = 'the machine in the other room that is switched off every evening, and again at noon'
+      await page.route('**/api/lines/*/diff?patches=no', r => (commits
+        ? r.fulfill({ json: { line: c.line, from: '', to: '', reading: '', files: { items: [], next: null }, commits, more_commits: false } })
+        : r.fulfill({ status: 422, json: { refused: { kind: 'invalid', code: 'diff.not_arrived', params: { line: c.line }, message: 'none' } } })))
+      await page.route('**/api/lines/*/code', r => r.fulfill({ json: { line: c.line, copy: { state: 'none' }, machine: { id: 'm', name: machine, link: { state: 'cut_off', since_ms: 1 } } } }))
       await page.setViewportSize({ width, height: 900 })
       await signIn(page, d, { port: net.port })
       const t = kind === 'review' ? review : made
+      // A review that is still open says so of code that has none of its task's.
+      const other = kind === 'review' && !first
+      if (other) await page.route(`**/api/tasks/${t.id}`, async r => {
+        const got = await r.fetch()
+        const one = await got.json() as { task: object }
+        await r.fulfill({ response: got, json: { ...one, task: { ...one.task, state: 'doing' } } })
+      })
       await page.goto(`${new URL(page.url()).origin}/p/${c.project}/i/${c.intent}?task=${t.id}`)
       const panel = page.locator(`[data-task-panel="${t.id}"]`)
-      await expect(panel).toContainText(kind === 'review' ? 'src/1.ts' : 'the change 1')
+      await expect(panel).toContainText(!first ? machine : kind === 'review' ? 'src/1.ts' : 'the change 1')
       await settled(page)
       const before = await places(panel)
+      const readAgain = async () => {
+        net.cut()
+        await expect(page.locator('[data-connection]')).toHaveAttribute('data-connection', 'lost')
+        net.restore()
+      }
+      if (other) {
+        commits = [{ ...commit(3), task: 'no task of this intent' }]
+        await readAgain()
+        await expect(panel.getByText('No changes yet')).toBeVisible()
+        await expect(panel.locator('[data-changed]').getByText(machine)).toBeHidden()
+        await expect.poll(() => moved(panel, before)).toEqual([])
+      }
       commits = [commit(2), commit(1)]
-      net.cut()
-      await expect(page.locator('[data-connection]')).toHaveAttribute('data-connection', 'lost')
-      net.restore()
+      await readAgain()
       const came = panel.locator('[data-act="redraw"]')
       await expect(came).toBeVisible()
       await expect.poll(() => moved(panel, before)).toEqual([])
@@ -690,7 +712,7 @@ for (const kind of ['implement', 'review'] as const)
 for (const lang of LANGS)
   for (const width of [1440, 970])
     test(`where the lines stand changes, and the picked one ends elsewhere (${lang}, ${width} px): the key, its strip and the graph stay`, async ({ page, d, net }) => {
-      const c = await codeLine(d, d.data)
+      const c = codeLine(d.data)
       const AT = ['working', 'waiting', 'ready']
       let later = false
       await page.route(`**/api/intents/${c.intent}`, r => rewrite(r, b => {
@@ -732,7 +754,7 @@ for (const lang of LANGS)
 
 for (const lang of LANGS)
   test(`a merge is asked for and gets each result elsewhere (${lang}): the line beside it stays, and the request is said once the key is drawn again`, async ({ page, d, net }) => {
-    const c = await codeLine(d, d.data)
+    const c = codeLine(d.data)
     let now: object | null = null
     await page.route(`**/api/intents/${c.intent}`, r => rewrite(r, b => {
       const line = b.lines.find((l: { id: string }) => l.id === c.line)

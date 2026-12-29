@@ -45,6 +45,8 @@ pub fn read_the_right_machine() {
         assert_eq!(card["files"], json!([{"agent":agent,"size":fs::metadata(&path).unwrap().len()
             + fs::metadata(path.with_file_name("output.sqlite-wal")).map_or(0,|m| m.len())}]));
         assert_eq!(card["files"][0]["size"],card["total"]);
+        assert_eq!(card["git"]["state"],"found","{card}");
+        assert_eq!(card.get("copies").is_some(),id==node::A,"the copies are on the data service's machine: {card}");
         assert_eq!(get(&format!("/api/agents/{agent}/processes")).1["items"],json!([]));
     }
     fs::write(there.path().join("unreadable"), "").unwrap();

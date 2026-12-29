@@ -169,8 +169,26 @@ it("warns of nothing while the service's total is not over 10 GiB, whatever the 
   expect(card('here').querySelector('[data-files] h3')!.textContent).toContain(`${bytes(GiB, 'en')} in all`)
 })
 
+it.each<[string, Partial<MachineProcesses>, string[]]>([
+  ['what the copies take, and its git', { copies: { state: 'measured', bytes: 3 * GiB }, git: { state: 'found', version: `2.54.0${RLO}` } }, [`代码副本：共 ${bytes(3 * GiB, 'zh-CN')}`, 'Git 2.54.0⟨U+202E⟩']],
+  ['copies not measured in time', { copies: { state: 'unfinished' } }, ['代码副本：没有量完']],
+  ['copies that cannot be read', { copies: { state: 'unreadable' } }, ['代码副本：读不出来']],
+  ['no git', { git: { state: 'missing' } }, ['找不到 Git']],
+  ['a git too old', { git: { state: 'too_old', version: '2.39.3', required: '2.45' } }, ['desk ⟨U+202E⟩top 的 Git 版本是 2.39.3。读取代码需要 Git 2.45 或更高版本。']],
+  ['nothing where it is not known', {}, []],
+])('says of the code on the machine: %s', async (_, what, words) => {
+  svc.processes = processes(what)
+  try {
+    await i18n.changeLanguage('zh-CN')
+    await show()
+    expect([...card('here').querySelectorAll('[data-code-here] p')].map(p => p.textContent)).toEqual(words)
+  } finally {
+    await act(async () => void (await i18n.changeLanguage('en')))
+  }
+})
+
 it.each([
-  ['en', 'The machine is cut off.', 'The machine could not complete the read.', 'No reading yet.', 'none', 'The machine could not complete the read. The reply is too large to send.'],
+  ['en', 'The machine is cut off.','The machine could not complete the read.', 'No reading yet.', 'none', 'The machine could not complete the read. The reply is too large to send.'],
   ['zh-CN', '机器已断线。', '机器读取失败。', '还没有读数。', '无', '机器读取失败，答复太大，无法发送。'],
   ['ja', 'マシンが切断されています。', 'マシンでの読み取りに失敗しました。', 'まだ読み取りがありません。', 'なし', 'マシンでの読み取りに失敗しました。応答が大きすぎて送信できません。'],
 ])('visible_load distinguishes a remote cut, failed read and empty answer (%s)', async (lang, cut, failed, noLoad, none, large) => {

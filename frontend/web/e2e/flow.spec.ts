@@ -3,7 +3,7 @@
 // remembered.
 import { watchDeliveredNode } from '../perf/flowChecks'
 import type { Locator, Page } from '@playwright/test'
-import { codeLine, makeRepository } from './code'
+import { codeLine, commitMore, copied, makeRepository } from './code'
 import { project, signIn, type Daemon } from './daemon'
 import { expect, idleTeamlead, rewrite, settled, test, workersStopped } from './fixtures'
 
@@ -968,9 +968,12 @@ for (const [lang, words] of Object.entries(REVIEWERS)) {
   })
 }
 
-test("a commit that names no task has a node of its own, takes its task there, and stands in that task's Output until it is let go", async ({ page, d }) => {
-  const c = await codeLine(d, d.data)
-  makeRepository(c)
+test("a commit that names no task has a node of its own once its code arrives, takes its task there, and stands in that task's Output until it is let go", async ({ page, d }) => {
+  const c = codeLine(d.data)
+  makeRepository(d.data)
+  // Its machine is given its lines again, and looks.
+  await d.bounce()
+  await copied(d, c)
   const tasks = (await d.api.get<{ items: (Task & { kind: string })[] }>(`/api/intents/${c.intent}/tasks`)).items
   const t = tasks.find(t => t.line === c.line && t.kind === 'implement')!
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -997,6 +1000,36 @@ test("a commit that names no task has a node of its own, takes its task there, a
   await expect.poll(places).toEqual(before)
   await output.getByRole('button', { name: 'Unlink' }).click()
   await expect(output.locator('[data-commit]')).toHaveCount(0)
+  await expect(loose).toHaveCount(2)
+})
+
+test('before any code arrives a task says what the code page says; a commit linked as soon as it is made is there once its code arrives', async ({ page, d }) => {
+  const c = codeLine(d.data)
+  const t = (await d.api.get<{ items: (Task & { kind: string })[] }>(`/api/intents/${c.intent}/tasks`)).items.find(t => t.line === c.line && t.kind === 'implement')!
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page, d)
+  const at = `${new URL(page.url()).origin}/p/${c.project}/i/${c.intent}`
+  await page.goto(`${at}?view=code`)
+  const none = page.locator('[data-no-code-yet]')
+  await expect(none).toBeVisible()
+  const words = (await none.textContent())!
+  await page.goto(`${at}?view=flow&task=${t.id}`)
+  const output = panel(page, t.id).locator('[data-io="output"]')
+  await expect(output).toContainText(words)
+
+  // Its machine is given its lines again, and looks: the page reads what has arrived by itself.
+  await d.bounce(() => makeRepository(d.data))
+  const loose = page.locator('.fnode[data-look="loose"]')
+  await expect(loose).toHaveCount(2, { timeout: 30_000 })
+  const hash = commitMore(c, 'later.ts', 'export const later = 1\n')
+  const link = (commit: string) => d.api.post(`/api/tasks/${t.id}/commits`, { commit })
+  expect((await link(hash)).body).toMatchObject({ commit: hash, checked: false })
+  // Written wrong: recorded, and nowhere to be seen.
+  expect((await link('0'.repeat(40))).body).toMatchObject({ checked: false })
+  await d.bounce()
+  await output.locator('[data-act="redraw"]').click({ timeout: 30_000 })
+  await expect(output.locator('[data-commit]')).toHaveText([/^later\.ts added · 1 file .*linked by hand/])
+  await expect(output).not.toContainText(words)
   await expect(loose).toHaveCount(2)
 })
 

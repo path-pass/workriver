@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use super::{Runtime, Seen, output::{self, At, OutputPage, Where}};
 use crate::access::{Error, Why};
+use crate::code::{CARD_WITHIN, Git};
 use crate::ids::{AgentId, MachineId};
 use crate::metrics::{Load, Sample};
 use workriver_sidecar::file::Item;
@@ -56,7 +57,12 @@ impl Ask {
             workriver_unit::FaultKind::Unavailable, format!("the processes cannot be listed: {why}"))));
         Ok(match self {
             Ask::Processes => Answer::Processes(processes()?),
-            Ask::Card => Answer::Card { seen: processes()?, files: output::files(data)? },
+            // Git is asked beside the rest: agents that change during a read have it made again.
+            Ask::Card => std::thread::scope(|s| {
+                let git = s.spawn(|| Git::here(CARD_WITHIN));
+                let (seen, files) = (processes()?, output::files(data)?);
+                Ok::<_, Error>(Answer::Card { seen: Seen { git: git.join().ok().flatten(), ..seen }, files })
+            })?,
             Ask::Load => {
                 let (samples, error) = load.ok_or_else(failed)?.samples();
                 Answer::Load { samples, error }

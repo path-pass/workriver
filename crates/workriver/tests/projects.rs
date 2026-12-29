@@ -258,11 +258,11 @@ fn a_repository_s_places_follow_from_its_project_and_name() {
     let pdir = data.join("repos").join(project.as_str());
     let r = |source: Source| Repository { id: RepositoryId::new(), project: project.clone(), name: "app".into(), source, state: RepositoryState::Active };
     let remote = r(remote("https://example.org/u.git"));
-    assert_eq!(projects::places(data, &remote, &mid(A)), Some(Places { base: pdir.join("app"), worktrees: pdir.join("app.worktrees") }));
+    assert_eq!(projects::places(&pdir, &remote, &mid(A)), Some(Places { base: pdir.join("app"), worktrees: pdir.join("app.worktrees") }));
     let local = r(Source::Local { path: "/src/app".into(), machine: mid(B) });
-    assert_eq!(projects::places(data, &local, &mid(B)), Some(Places { base: "/src/app".into(), worktrees: pdir.join("app.worktrees") }));
+    assert_eq!(projects::places(&pdir, &local, &mid(B)), Some(Places { base: "/src/app".into(), worktrees: pdir.join("app.worktrees") }));
     // A local path of another machine cannot be used here.
-    assert_eq!(projects::places(data, &local, &mid(A)), None);
+    assert_eq!(projects::places(&pdir, &local, &mid(A)), None);
     assert_eq!(projects::local_dir(data, &project), pdir.join(".local"));
     assert_eq!(projects::manager_dir(data, &project), data.join("projects").join(project.as_str()));
 }

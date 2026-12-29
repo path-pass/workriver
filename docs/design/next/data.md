@@ -406,8 +406,8 @@ review `task_id` then is), `agent_id?` (empty: the user), `text`.
 **`commit_link`** — key: `intent_id`, `hash` (a commit's full id); `task_id`, `by` (`user` or an agent's id: who wrote it last),
 `created_at`, `ended_at?`. The task a commit is **linked to by hand** ([task-panel.md](task-panel.md) 2.14): it stands before what
 the commit's message names. One a commit in an intent: a later link takes its place, and one taken back is ended, not deleted
-(section 1). That the commit is one of the task's line is checked when it is linked and not after: a branch rewritten leaves the
-row, which then names a commit no line has. A commit's own trailer is no row: it is read from git each time.
+(section 1). That the commit is one of the task's line is checked when it is linked and not after, and of a full id whose code has
+not arrived not even then: a branch rewritten, or an id written wrong, leaves a row that names a commit no line has, and shows nowhere. A commit's own trailer is no row: it is read from git each time.
 
 **`finding`** `+u` — `task_id`, `no`, `level`, `text` (the problem),
 `impact` (what happens if it is left), `places` (file paths, a JSON list, at least one; text, never

@@ -278,7 +278,7 @@ impl Sidecars {
             }
             let after: Vec<Result<u32, String>> = agents.iter().map(|a| self.exec.fence(a)).collect();
             if before == after && self.instance_dirs()? == agents {
-                return Ok(Seen { boot, procs, dirs, incomplete: failures.lines, owners: failures.owners });
+                return Ok(Seen { boot, procs, dirs, incomplete: failures.lines, owners: failures.owners, git: None });
             }
         }
         Err(format!("the agents' starts changed under {TRIES} reads of the processes in a row"))

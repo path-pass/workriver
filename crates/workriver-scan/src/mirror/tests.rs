@@ -320,7 +320,7 @@ fn a_directory_that_is_not_as_we_made_it_is_not_used() {
         assert_eq!(rig.push(L1, &of, None), Pushed::Failed(Reason::NotOurs), "{what}");
         assert_eq!(format_of(&rig.mirror), Err(Reason::NotOurs), "{what}");
         assert_eq!(make(rig.mirror.parent().unwrap(), REPO, Format::Sha1), Err(Reason::NotOurs), "{what}");
-        assert_eq!((pair(&rig.mirror, L1), pairs(&rig.mirror), cuts(&rig.mirror)), (Err(Reason::NotOurs), Err(Reason::NotOurs), Err(Reason::NotOurs)), "{what}");
+        assert_eq!((pair(&rig.mirror, L1), pairs(&rig.mirror)), (Err(Reason::NotOurs), Err(Reason::NotOurs)), "{what}");
         assert_eq!(files(), before, "{what}: nothing is written there");
         for name in [".git", "commondir", "config.worktree", "objects/info/alternates"] {
             let _ = std::fs::remove_dir_all(at(name)).or_else(|_| std::fs::remove_file(at(name)));
@@ -427,11 +427,9 @@ fn the_ends_are_those_the_code_view_reads() {
     assert_eq!(got.format, Format::Sha1);
     let head = sh(p, &["rev-parse", "late"]);
     assert_eq!(got.lines[0], Seen::Pair(Pair { head: head.clone(), base: Some(ahead.clone()), of: lines[0].clone() }));
-    assert_eq!(crate::merge_base(p, "main", "late").unwrap(), Some(ahead.clone()));
     assert_eq!(got.lines[1], Seen::Pair(Pair { head: sh(p, &["rev-parse", "alone"]), base: None, of: lines[1].clone() }));
-    assert_eq!(crate::merge_base(p, "main", "alone").unwrap(), None);
     assert_eq!(got.lines[2], Seen::Failed(Reason::NoBase));
-    assert_eq!(got.lines[3], Seen::Pair(Pair { head: head.clone(), base: crate::merge_base(p, "HEAD", "late").unwrap(), of: none }));
+    assert_eq!(got.lines[3], Seen::Pair(Pair { head: head.clone(), base: Some(ahead.clone()), of: none }));
     assert_eq!(got.lines[4], Seen::NoBranch);
     assert_eq!(got.lines[5], Seen::Pair(Pair { head, base: Some(ahead), of: lines[5].clone() }));
     // With no shared history, both sides still arrive and are read as such.
@@ -529,7 +527,6 @@ fn a_bases_own_upstream_is_the_one_that_is_asked_for() {
     // Names of the same commit that git gives no upstream to.
     for name in ["heads/main", "refs/heads/main", "main~0", main.as_str()] {
         assert_eq!(base(name), good(name, &main));
-        assert_eq!(crate::merge_base(p, name, "refs/heads/work").unwrap(), Some(main.clone()), "{name}");
     }
 }
 
@@ -568,15 +565,34 @@ fn names_are_names_and_never_options() {
 fn a_merged_line_keeps_the_last_change_that_was_seen() {
     let pair = |head: &str, base: Option<&str>, branch: &str| Pair { head: head.into(), base: base.map(Into::into), of: def(branch, "main") };
     let (work, merged) = (pair("h", Some("b"), "work"), pair("h", Some("h"), "work"));
-    assert!(work.replaces(None) && merged.replaces(None));
-    assert!(!work.replaces(Some(&work)) && !merged.replaces(Some(&merged)));
-    assert!(!merged.replaces(Some(&work)), "merged: the change of before stays");
-    assert!(merged.replaces(Some(&pair("h", None, "work"))), "there was no change to keep");
-    assert!(work.replaces(Some(&merged)));
-    // More work, or another definition, is not that case.
-    assert!(pair("h2", Some("h2"), "work").replaces(Some(&work)));
-    assert!(pair("h", Some("h"), "other").replaces(Some(&work)));
-    assert!(pair("h", Some("b2"), "work").replaces(Some(&work)));
+    let replaces = |new: &Pair, held: &Pair| new.replaces(Some(held), None);
+    assert!(work.replaces(None, None) && merged.replaces(None, None));
+    assert!(!replaces(&work, &work) && !replaces(&merged, &merged));
+    assert!(!replaces(&merged, &work), "merged: the change of before stays");
+    assert!(replaces(&merged, &pair("h", None, "work")), "there was no change to keep");
+    assert!(replaces(&work, &merged));
+    // Merged with more on it: the head of before is in the history of the new one. Of a branch
+    // moved back to its base it is not.
+    let further = pair("h2", Some("h2"), "work");
+    assert!(!further.replaces(Some(&work), Some("h")));
+    assert!(replaces(&further, &work) && further.replaces(Some(&work), Some("h0")));
+    // More to show, or another definition, is not that case.
+    assert!(pair("h2", Some("h"), "work").replaces(Some(&work), Some("h")));
+    assert!(pair("h2", Some("h2"), "other").replaces(Some(&work), Some("h")));
+    assert!(replaces(&pair("h", Some("h"), "other"), &work));
+    assert!(replaces(&pair("h", Some("b2"), "work"), &work));
+}
+
+#[test]
+fn a_commit_is_within_the_history_of_those_after_it() {
+    let rig = Rig::new();
+    let p = &rig.place;
+    let first = sh(p, &["rev-parse", "HEAD"]);
+    let next = commit(p, "next.txt", "next");
+    for (old, new, is) in [(&first, &next, true), (&next, &next, true), (&next, &first, false), (&"0".repeat(40), &next, false)] {
+        assert_eq!(within(p, old, new), Ok(is), "{old} in {new}");
+    }
+    assert!(within(&p.join("nothing here"), &first, &next).is_err());
 }
 
 #[test]
@@ -593,7 +609,7 @@ fn histories_joined_later_are_shown_as_they_are_then() {
     sh(p, &["merge", "-q", "--allow-unrelated-histories", "-m", "joined", "-X", "ours", "alone"]);
     let now = seen(p, &of);
     assert_eq!((&now.head, now.base.as_ref()), (&first.head, Some(&first.head)));
-    assert!(now.replaces(Some(&held(&rig.mirror, L1).pair)));
+    assert!(now.replaces(Some(&held(&rig.mirror, L1).pair), Some(&first.head)));
     done(rig.push(L1, &now, Some(&id)));
     assert_eq!(held(&rig.mirror, L1).pair, now);
 }
@@ -897,11 +913,11 @@ fn a_shallow_clone_and_a_full_one_in_either_order() {
         if full_first {
             rig.sent(L1);
             done(send_cut());
-            assert_eq!(cuts(&rig.mirror), Ok(vec![]), "the mirror had it all");
+            assert_eq!(cuts(&rig.mirror, &held(&rig.mirror, L2).id), Ok(vec![]), "the mirror had it all");
         } else {
             done(send_cut());
             rig.sent(L1);
-            let mut named = cuts(&rig.mirror).unwrap();
+            let mut named = cuts(&rig.mirror, &held(&rig.mirror, L1).id).unwrap();
             named.sort();
             assert!(!named.is_empty() && named.iter().all(|c| edge.contains(c.as_str())), "{named:?} of {edge}");
         }
@@ -965,7 +981,7 @@ fn the_file_that_says_where_a_clone_is_cut_is_read_with_care() {
     done(send("own"));
     // The mirror's own.
     write(&rig.mirror.join("shallow"), "junk\n");
-    assert_eq!(cuts(&rig.mirror), Err(Reason::BadCut));
+    assert_eq!(cuts(&rig.mirror, &of.head), Err(Reason::BadCut));
 }
 
 #[test]
@@ -1150,7 +1166,7 @@ fn nothing_the_account_or_the_place_names_is_started() {
         assert_eq!(done(push(&rig.path("fresh"), &rig.place, &rig.mirror, L2, &of, None)), id);
         assert_eq!(held(&rig.mirror, L2).pair, of);
         assert_eq!(pairs(&rig.mirror).unwrap().len(), 2);
-        assert_eq!(cuts(&rig.mirror), Ok(vec![]));
+        assert_eq!(cuts(&rig.mirror, &id), Ok(vec![]));
         assert_eq!(log(), "");
 
         // The receiving command keeps the account out by itself, as it must over ssh, where
@@ -1202,9 +1218,34 @@ fn a_machine_without_git_says_so() {
         assert_eq!(pair(&mirror, L1), Err(Reason::NoGit));
         assert_eq!(make(&dir, "other", Format::Sha1), Err(Reason::NoGit));
         assert_eq!(push(&dir.join("own"), &place, &mirror, L1, &Pair { head: id, base: None, of: def("main", "main") }, None), Pushed::Failed(Reason::NoGit));
+        assert_eq!(crate::git_version(Duration::from_secs(20)).unwrap(), None);
         return;
     }
     alone(NAME, &[], setup, |_| unreachable!());
+}
+
+/// Apple's `git` without its developer tools is there, and only fails.
+#[test]
+fn which_git_there_is_is_asked_of_it_and_a_name_alone_is_none() {
+    const NAME: &str = "which_git_there_is_is_asked_of_it_and_a_name_alone_is_none";
+    alone(NAME, &[], |_| (), |dir| {
+        let long = Duration::from_secs(20);
+        let is = |says: &str| script(&dir.join("bin/git"), &format!("#!/bin/sh\n{says}\n"));
+        let found = |version: &str, reads| Some(crate::GitHere { version: version.into(), reads });
+        // Whether it reads code is what it knows, not its number: an option can be brought back to an older one.
+        is("[ \"$*\" = '--no-lazy-fetch --version' ] && echo 'git version 2.39.4 (Apple Git-157)'");
+        assert_eq!(crate::git_version(long).unwrap(), found("2.39.4", true));
+        is("[ \"$*\" = --version ] && echo 'git version 2.39.3' && exit; echo 'unknown option: --no-lazy-fetch' >&2; exit 129");
+        assert_eq!(crate::git_version(long).unwrap(), found("2.39.3", false));
+        is("echo 'xcrun: error: invalid active developer path' >&2; exit 1");
+        assert_eq!(crate::git_version(long).unwrap(), None);
+        is("echo 'something else'");
+        assert!(crate::git_version(long).is_err());
+        is("sleep 600");
+        let started = Instant::now();
+        assert_eq!(crate::git_version(Duration::from_millis(300)).unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(20));
+    });
 }
 
 #[test]

@@ -268,11 +268,11 @@ fn guide_responsibilities() {
 }
 
 /// Which task a commit is of is read from its message, so the guide asks for the line there, and
-/// says what to do when it was forgotten.
+/// says what to do when it was forgotten: by the full id, for its code arrives after the turn.
 #[test]
 fn a_task_is_guided_to_name_itself_in_its_commits() {
     let task = run(&mut cli(&["guide","task"]),0);
-    assert!(task.contains("End each commit's message with the Task line `task show` gives; one made without it you link, not rewrite."));
+    assert!(task.contains("End each commit's message with the Task line `task show` gives; one made without it you link by its full id, not rewrite."));
     assert!(task.contains("workriver commit link \"$SHA\" \"$T\"\n"));
 }
 

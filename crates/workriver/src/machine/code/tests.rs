@@ -209,7 +209,7 @@ impl Rig {
     }
 
     fn decides(&self, job: &Job, l: &Asked, pair: &Pair) {
-        self.code.step(job, l, pair, Format::Sha1, &mut false, self.now.get(), &mut None);
+        self.code.step(job, l, pair, None, Format::Sha1, &mut false, self.now.get(), &mut None);
     }
 
     fn pushed(&self) -> usize { self.pushes.lock().unwrap().len() }
@@ -232,16 +232,17 @@ fn a_list_a_turns_end_and_five_minutes_each_ask_for_one_look() {
     r.code.turn_ended();
     assert_eq!(r.looks(), 1);
     assert_eq!(r.holds(L1), Some(second));
-    assert_eq!(r.said(), [], "said once for each list");
+    assert_eq!(r.said(), [(1, arrived(L1))], "each push that arrives is told of");
 
     let third = commit(&r.place(), "three");
     r.after(AGAIN_AFTER - SECOND);
     assert_eq!(r.looks(), 0);
     r.after(SECOND);
     assert_eq!(r.looks(), 1);
-    assert_eq!(r.holds(L1), Some(third));
+    assert_eq!((r.holds(L1), r.said()), (Some(third), vec![(1, arrived(L1))]));
     r.after(AGAIN_AFTER);
     assert_eq!((r.looks(), r.pushed()), (1, 3), "what the copy has is not pushed");
+    assert_eq!(r.said(), [], "nor told of again");
 }
 
 #[test]
@@ -292,6 +293,59 @@ fn back_to_an_earlier_commit_is_pushed_with_no_list_between() {
     r.code.turn_ended();
     r.looks();
     assert_eq!(r.pushed(), 3);
+}
+
+/// A turn that commits more, takes the base into the branch or not, and has the branch merged,
+/// all between two looks: what the copy had to show stays, until there is more to show.
+#[test]
+fn a_branch_merged_with_commits_that_no_look_saw_keeps_what_the_copy_had() {
+    for base_first in [false, true] {
+        let mut r = Rig::new();
+        r.make();
+        let p = r.place();
+        commit(&p, "one");
+        r.list(&[(L1, of("feat/x"))]);
+        r.looks();
+        let had = r.pair(L1).unwrap();
+        if base_first {
+            sh(&p, &["checkout", "-q", "main"]);
+            sh(&p, &["commit", "-q", "--allow-empty", "-m", "the base moves on"]);
+            sh(&p, &["checkout", "-q", "feat/x"]);
+            sh(&p, &["merge", "-q", "--no-edit", "main"]);
+        } else {
+            commit(&p, "two");
+        }
+        sh(&p, &["branch", "-qf", "main", "feat/x"]);
+        for _ in 0..2 {
+            r.code.turn_ended();
+            r.looks();
+            assert_eq!((r.pair(L1).as_ref(), r.pushed()), (Some(&had), 1), "the base first: {base_first}");
+        }
+        assert_eq!(r.said(), [(1, arrived(L1))]);
+        // The branch goes on.
+        let three = commit(&p, "three");
+        r.code.turn_ended();
+        r.looks();
+        assert_eq!(r.holds(L1), Some(three));
+    }
+}
+
+/// Moved back to its base, with what was on it nowhere in its history: it has nothing to show.
+#[test]
+fn a_branch_moved_back_to_its_base_shows_nothing_of_before() {
+    let mut r = Rig::new();
+    r.make();
+    let p = r.place();
+    commit(&p, "one");
+    r.list(&[(L1, of("feat/x"))]);
+    r.looks();
+    sh(&p, &["reset", "-q", "--hard", "main"]);
+    r.code.turn_ended();
+    r.looks();
+    let base = sh(&p, &["rev-parse", "main"]);
+    let now = r.pair(L1).unwrap();
+    assert_eq!((now.base, now.head), (Some(base.clone()), base));
+    assert_eq!(r.said(), [(1, arrived(L1)), (1, arrived(L1))]);
 }
 
 #[test]
@@ -510,6 +564,27 @@ fn a_branch_that_is_not_there_is_no_failure_and_needs_no_mirror() {
     assert_eq!((r.said(), r.pushed()), (vec![(1, arrived(L1))], 0));
 }
 
+/// The usual order: a line is recorded, and its agent makes the branch afterwards. The look that
+/// found no branch succeeded too, and said the same words.
+#[test]
+fn code_that_arrives_after_a_look_found_no_branch_is_told_of_and_so_is_each_newer_commit() {
+    let mut r = Rig::new();
+    r.make();
+    r.list(&[(L1, of("later"))]);
+    r.looks();
+    assert_eq!((r.said(), r.holds(L1)), (vec![(1, arrived(L1))], None));
+    for n in ["one", "two"] {
+        let head = commit(&r.place(), n);
+        sh(&r.place(), &["branch", "-f", "later", "feat/x"]);
+        r.code.turn_ended();
+        r.looks();
+        assert_eq!((r.said(), r.holds(L1)), (vec![(1, arrived(L1))], Some(head)), "{n}");
+        r.code.turn_ended();
+        r.looks();
+        assert_eq!(r.said(), [], "{n}");
+    }
+}
+
 #[test]
 fn a_repository_with_no_mirror_is_asked_for_once_at_each_look() {
     let mut r = Rig::new();
@@ -543,6 +618,49 @@ fn a_repository_with_a_remote_is_where_this_machine_has_its_clone() {
     r.give(vec![Listed { path: None, ..r.listed(&[(L1, of("feat/x"))]) }]);
     r.looks();
     assert_eq!(r.holds(L1), Some(head));
+}
+
+/// The usual order: a line is recorded, and its agent clones the repository afterwards. There can
+/// be a mirror already, with what another machine pushed.
+#[test]
+fn a_clone_that_is_not_made_yet_is_as_a_branch_that_is_not_and_its_code_arrives_after() {
+    let mut r = Rig::new();
+    let clone = r.dir.path().join("data/repos").join(r.project.as_str()).join("app");
+    for mirror in [false, true] {
+        if mirror { r.make() }
+        r.give(vec![Listed { path: None, ..r.listed(&[(L1, of("feat/x")), (L2, of("feat/x"))]) }]);
+        r.looks();
+        assert_eq!(r.said(), [arrived(L1), arrived(L2)].map(|said| (r.lists.get(), said)), "a mirror: {mirror}");
+    }
+    repository(&clone);
+    let head = commit(&clone, "one");
+    r.code.turn_ended();
+    r.looks();
+    assert_eq!(r.said(), [(2, arrived(L1)), (2, arrived(L2))]);
+    assert_eq!([L1, L2].map(|line| r.holds(line)), [Some(head.clone()), Some(head)]);
+}
+
+#[test]
+fn a_repository_that_is_not_where_it_was_is_a_failure() {
+    let mut r = Rig::new();
+    r.make();
+    let clone = r.dir.path().join("data/repos").join(r.project.as_str()).join("app");
+    repository(&clone);
+    let cloned = |r: &Rig| Listed { path: None, ..r.listed(&[(L1, of("feat/x"))]) };
+    r.give(vec![cloned(&r)]);
+    r.looks();
+    assert_eq!(r.said(), [(1, arrived(L1))]);
+    std::fs::rename(&clone, r.dir.path().join("away")).unwrap();
+    r.code.turn_ended();
+    r.looks();
+    assert!(matches!(&r.said()[..], [(1, Outcome::Failed { .. })]), "its code was copied from there");
+    r.give(vec![cloned(&r)]);
+    r.looks();
+    assert!(matches!(&r.said()[..], [(2, Outcome::Failed { .. })]), "also by the next list");
+    // One the user registered, of which nothing was copied yet.
+    r.give(vec![r.listed_at(&RepositoryId::new(), &r.dir.path().join("nowhere"), &[(L2, of("feat/x"))])]);
+    r.looks();
+    assert!(matches!(&r.said()[..], [(3, Outcome::Failed { .. })]), "a path the user registered");
 }
 
 #[test]
