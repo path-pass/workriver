@@ -4357,7 +4357,14 @@ fn w5() {
     });
     let by = c.advance_launch(&x, 2, Duration::from_secs(4));
     c.expired_by(&x, 2, by);
-    assert!(taps.swept_of(action.as_str()).iter().all(|f| *f));
+    // The deadline takes the launch back. A retry that comes to the lock just then is superseded:
+    // it reads no table and starts nothing. The tap calls that done too; the record tells it from
+    // a sweep that succeeded.
+    let failed = taps.swept_of(action.as_str());
+    let record = machine(&c.data).into_iter().find(|a| a.id == action.0).unwrap();
+    let superseded = record.outcome.as_ref().is_some_and(|o| o["superseded"] == true);
+    let (last, before) = failed.split_last().unwrap();
+    assert!(before.iter().all(|f| *f) && (*last || superseded), "a success with the table unreadable: {failed:?}, {record:?}");
     assert_eq!(c.spy.spawns_of(&x), 1, "no spawn of generation 2");
 }
 
