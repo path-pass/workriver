@@ -594,9 +594,9 @@ Adding it again goes through both version checks.
 - Install and upgrade are manual: the user does each machine, when the user chooses.
 - The machine page shows each machine's version. A machine service and the data service
   of different versions work together through the API ([services.md](services.md) 4.1).
-- Autostart is the user's to configure: on the always-on machine by the release's systemd
-  units (L7), which the user enables once ([services.md](services.md) section 10); elsewhere the
-  documentation gives the way. workriver installs nothing into the system.
+- Autostart: on Linux by the systemd units the package's script writes and turns on when the user
+  runs it ([services.md](services.md) section 10); elsewhere it is the user's to configure.
+  workriver installs nothing into the system.
 - **After a machine reboots, its agents do not come back until its machine service is
   started**; then they are started again as at its restart ([services.md](services.md)
   5.3). A cut network is different: the harnesses run on, and what their agents write is

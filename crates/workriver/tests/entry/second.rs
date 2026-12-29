@@ -27,12 +27,15 @@ impl Remote {
         });
         let data = dir.keep();
         fs::set_permissions(&data, fs::Permissions::from_mode(0o700)).unwrap();
+        // Started as installed, through the link to its version (packaging/install.sh). Its sidecars
+        // run the version itself: one started through the link does not take `exe` for its stand-in.
+        std::os::unix::fs::symlink(&exe, data.join("current")).unwrap();
         configure(&data, &json!({"machine_id":B,"machine_name":"second","page_port":0,"socket":fx.data.join("api.sock")}));
         (Self { data, exe, child: None }, fx)
     }
 
     fn connect(&mut self, s: &Serve) {
-        self.child = Some(Command::new(&self.exe).args(["machine","--data"]).arg(&self.data)
+        self.child = Some(Command::new(self.data.join("current")).args(["machine","--data"]).arg(&self.data)
             .env("SHELL",node::login_shell(&self.data,"")).spawn().unwrap());
         let line = s.stdout.recv_timeout(workriver::link::SILENCE + Duration::from_secs(1)).unwrap();
         assert_eq!(line,format!("bound {B}"));
