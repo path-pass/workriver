@@ -94,10 +94,21 @@ show fails its step by rule 7's limit, and the stand-in is ended with the run.
 | `M1` | Before M1's command | Step 16, "requested" | As L1: step 16's 60 s, then step 17's |
 | `M2` | Before M2's first command | Step 18, "Finished, with the manager" | As L1: from step 18 to step 20, 60 s each |
 
-`second-machine.case.ts` has no hold: its script runs its first command as soon as it has its
+The first test of `second-machine.case.ts` has no hold: its script runs its first command as soon as it has its
 first message, so it also shows that a start is recorded before that ([sidecar.md](sidecar.md) 3.4).
 It therefore waits for no state that an agent's next command ends ("Under way"): the first it asks
 of the page is "Needs you", which only the user ends.
+
+**Its second test is the code of two machines** ([machines.md](machines.md) 5; page.md 5.1b and
+5.2), on the same start: one repository by an `ssh://` address and an intent on each machine, so
+each team clones it. On one computer the address stands for a bare repository
+(`url.<path>.insteadOf` in each machine's own home), and git there is given no ssh to run. Its
+steps, each with rule 7's limit and none with a pause: the commits of both, in the code and on
+their tasks; newer code while the page is read; the second machine cut off, a commit made
+meanwhile, and back; a line merged and closed; the second machine's clone removed and made anew;
+the second machine removed. The worker is led there by the user's messages, one commit for each
+"Add FILE.", and `W2` holds it before that commit: what the page showed of the code before it is
+seen first.
 
 **Manager**
 

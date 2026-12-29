@@ -56,7 +56,7 @@ export class Link {
   private readonly open = new Set<Socket>()
   private readonly server: Server
   private down = false
-  constructor(m: Second) {
+  constructor(m: { data: string; d: { data: string } }) {
     const at = join(m.data, 'link.sock')
     const file = join(m.data, 'workriver.json')
     writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), socket: at }), { mode: 0o600 })
