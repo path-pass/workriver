@@ -264,11 +264,27 @@ fn a_review_that_no_gate_comes_after_says_so() {
     lead(&["task","start",&design]);
     lead(&["task","deliver",&design,"--text","the design"]);
     let d = ok(get(s.port,&format!("/api/tasks/{design}"),&user))["task"]["output"]["id"].as_str().unwrap().to_owned();
-    let read = review(&d,&[]);
-    assert!(last(&read).ends_with(&format!(" --kind gate --gate decide --input {d} --title TITLE --after {read} --text CHECK`")),"{}",last(&read));
-    let gate = make(&last(&read));
+    let read = review(&d,&["--findings",&list]);
+    let line = |of: &str, after: &str| format!("No gate comes after this review. If the user is to check the change, make one: `workriver task add {i} --line {l} --kind gate --gate decide --input {of} --title TITLE --after {after} --text CHECK`");
+    assert_eq!(last(&read),line(&d,&read));
+    // Its finding leads to the next version, which is reviewed as such: the gate after that review is after both.
+    let f = ok(get(s.port,&format!("/api/tasks/{read}"),&user))["task"]["findings"][0]["id"].as_str().unwrap().to_owned();
+    lead(&["finding","decide",&f,"accept","--text","real"]);
+    let revision = add(&["--kind","design","--cause",&f,"--revises",&d]);
+    lead(&["task","start",&revision]);
+    lead(&["task","deliver",&revision,"--text","the design, faster","--of",&d]);
+    let v2 = ok(get(s.port,&format!("/api/tasks/{revision}"),&user))["task"]["output"]["id"].as_str().unwrap().to_owned();
+    let again = review(&v2,&[]);
+    assert_eq!((last(&read),last(&again)),(line(&d,&read),line(&v2,&again)));
+    let gate = make(&last(&again));
     let row = ok(get(s.port,&format!("/api/tasks/{gate}"),&user))["task"].take();
-    assert_eq!((&row["subkind"],&row["after"],&row["given"][0]["id"]),(&json!("decide"),&json!([read]),&json!(d)));
+    assert_eq!((&row["subkind"],&row["after"],&row["given"][0]["id"]),(&json!("decide"),&json!([again]),&json!(v2)));
+    quiet(&again);
+    quiet(&read);
+    // A gate that asks about that version, as the guide makes one, is after the review that led to it.
+    lead(&["task","drop",&gate,"--reason","not now"]);
+    assert_eq!(last(&read),line(&d,&read));
+    add(&["--kind","gate","--gate","decide","--input",&v2]);
     quiet(&read);
 }
 

@@ -199,10 +199,11 @@ fn manager_leaves_the_users_check_to_the_gate() {
 fn replies_stay_in_their_thread_and_agents_write_english() {
     for role in ["manager","teamlead","worker"] {
         let guide = run(&mut cli(&["guide",role]),0);
-        assert!(guide.contains("Reply with `workriver chat post`, in the message's thread; only a new topic goes to the channel."),"{guide}");
+        assert!(guide.contains("Reply with `workriver chat post`, in the message's thread; only new topics go to the channel."),"{guide}");
         assert!(guide.contains("Write to the user in the language the user writes in. Gates too. Between agents, in tasks, deliveries and commits, write English."),"{guide}");
     }
-    assert!(run(&mut cli(&["guide","chat"]),0).contains("When it names no thread, the thread is that message's id. A new topic has no --thread."));
+    let chat = run(&mut cli(&["guide","chat"]),0);
+    assert!(chat.contains("When it names no thread, the thread is that message's id. A new topic has no --thread."),"{chat}");
     let manager = run(&mut cli(&["guide","manager-work"]),0);
     assert!(manager.contains("For a merge request, tell the teamlead in its thread to wait or merge now."),"{manager}");
     for name in ["chat","manager-work"] {
@@ -210,6 +211,28 @@ fn replies_stay_in_their_thread_and_agents_write_english() {
             assert!(post.contains(" --thread \"$ROOT\" "),"{name}: {post}");
         }
     }
+}
+
+/// A notice of workriver's gives a place and no recipient, and a post without one is refused: every role
+/// is told to choose it then, and the recipe among whom.
+#[test]
+fn a_reply_line_without_a_recipient_leaves_it_to_the_agent() {
+    for role in ["manager","teamlead","worker"] {
+        let guide = run(&mut cli(&["guide",role]),0);
+        assert!(guide.contains("and `reply:`, the place and `--to` to answer with. Without `--to`, choose one: --to nobody prompts no one."),"{guide}");
+    }
+    let chat = run(&mut cli(&["guide","chat"]),0);
+    assert!(chat.contains("When it names no recipient, and for a new topic, choose --to: human for the user, manager or teamlead for a role, agent:ID for one agent, or nobody to prompt no one."),"{chat}");
+}
+
+/// What the words saved must not cost: when a recipe is read, what a note is on, and that a commit is not
+/// rewritten for its line.
+#[test]
+fn shorter_sentences_keep_their_conditions() {
+    let start = run(&mut cli(&["guide","worker"]),0);
+    assert!(start.contains("`workriver guide` lists recipes. Read one before its first use."),"{start}");
+    let task = run(&mut cli(&["guide","task"]),0);
+    assert!(task.contains("What changes the task, or what you learn later about your finding, is a note on that task or finding, never only a message."),"{task}");
 }
 
 /// The examples of a guide, each the lines of one fence.
@@ -305,7 +328,7 @@ fn guide_responsibilities() {
 #[test]
 fn a_commit_may_name_its_task() {
     let task = run(&mut cli(&["guide","task"]),0);
-    assert!(task.contains("A commit's message may end with the Task line `task show` gives: the page then shows it under the task. Or link it later by its full id."),"{task}");
+    assert!(task.contains("A commit's message may end with the Task line `task show` gives: the page then shows it under the task. Or link it later by its full id, never rewrite it."),"{task}");
     assert!(!task.contains("End each commit's message"));
     assert!(task.contains("workriver commit link \"$SHA\" \"$T\"\n"));
 }

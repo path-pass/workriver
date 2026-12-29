@@ -2628,25 +2628,28 @@ pub fn led_to<B: WorkStore>(b: &B, view: &B::View<'_>, t: &TaskDetail) -> Result
 }
 
 /// Whether `t`, given by [`show_task`], is a delivered review that no gate comes after: said to its teamlead,
-/// who makes the user's gates, and to nobody else. What follows a task is put after it, reviews it or answers
-/// a finding of it, and what follows that; a dropped gate asks nobody.
+/// who makes the user's gates, and to nobody else. What follows a task is put after it, reviews it, is given an
+/// output of it or answers a finding of it, and what follows that; a dropped gate asks nobody.
 pub fn no_gate_after<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, t: &Task) -> Result<bool, Error> {
     if c.principal(view)?.who() != Who::Teamlead || t.kind != Kind::Review || t.state != TaskState::Delivered {
         return Ok(false);
     }
-    let all = b.tasks(O, view, &t.intent)?;
-    let ids: Vec<TaskId> = all.iter().map(|t| t.id.clone()).collect();
-    let deps = by_task(b.deps_of(O, view, &ids)?, |(task, _, _)| Some(task));
+    let all: HashMap<TaskId, Task> = b.tasks(O, view, &t.intent)?.into_iter().map(|t| (t.id.clone(), t)).collect();
+    let ids: Vec<TaskId> = all.keys().cloned().collect();
     let found: HashMap<FindingId, TaskId> = b.findings_of(O, view, &ids)?.into_iter().map(|f| (f.id, f.task)).collect();
-    let mut later = HashSet::from([&t.id]);
-    // By number: a task follows only tasks made before it, but for the gates put before it, which follow none.
-    for next in &all {
-        let after = deps.get(&next.id).into_iter().flatten().map(|(_, before, _)| before);
-        if after.chain(&next.reviews).chain(next.causes.iter().filter_map(|f| found.get(f))).any(|before| later.contains(before)) {
-            if next.kind == Kind::Gate && next.state != TaskState::Dropped {
+    let handed: HashMap<MessageId, TaskId> = b.outputs_of(O, view, &ids)?.into_iter().map(|o| (o.id, o.task)).collect();
+    // Each task with one it follows, then by the one followed.
+    let mut follow: Vec<(TaskId, TaskId)> = b.deps_of(O, view, &ids)?.into_iter().map(|(task, before, _)| (task, before)).collect();
+    follow.extend(b.given_to(O, view, &ids)?.into_iter().filter_map(|(task, output, _)| Some((task, handed.get(&output)?.clone()))));
+    follow.extend(all.values().flat_map(|t| t.reviews.iter().chain(t.causes.iter().filter_map(|f| found.get(f))).map(|before| (t.id.clone(), before.clone()))));
+    let mut later = by_task(follow, |(_, before)| Some(before));
+    let mut left = vec![t.id.clone()];
+    while let Some(before) = left.pop() {
+        for (next, _) in later.remove(&before).unwrap_or_default() {
+            if all.get(&next).is_some_and(|t| t.kind == Kind::Gate && t.state != TaskState::Dropped) {
                 return Ok(false);
             }
-            later.insert(&next.id);
+            left.push(next);
         }
     }
     Ok(true)
