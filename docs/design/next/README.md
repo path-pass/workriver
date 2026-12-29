@@ -875,9 +875,11 @@ each port method takes its owner's witness and, where it leans on the backend, h
 
 **Store** [store]
 
-2. Opening: a database with a registered table missing, narrower, reordered, with a
-   nullable key column, a foreign key or a trigger is not opened ([data.md](data.md)
-   section 4 item 4). The `counter` row is keyed by its name.
+2. The data service refuses to open a database if a registered table is missing, has
+   different columns or a different primary key (including order), or uses `WITHOUT ROWID`.
+   The `counter` row is keyed by its name. A separate test compares the SQL of all four
+   newly created files with the saved definitions. From the day `next` replaces `main`,
+   every schema change needs a new version ([data.md](data.md) sections 4 and 5).
 
 **Domains** [api]
 

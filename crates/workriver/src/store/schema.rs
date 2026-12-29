@@ -55,3 +55,55 @@ fn account_and_sessions_are_registered() {
     let Err(error) = db() else { panic!("accepted the old shape") };
     assert!(error.to_string().contains("account") || error.to_string().contains("session"), "{error}");
 }
+
+/// Freeze what SQLite actually created, including constraints and indexes that
+/// the store does not check at open (data.md section 5).
+#[test]
+fn first_schema_is_kept() {
+    use std::{fs, path::Path};
+    use rusqlite::{Connection, OpenFlags};
+
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    fs::create_dir(data.join("agents")).unwrap();
+    drop(super::Sqlite::open_main(data).unwrap());
+    drop(super::output::Output::open(data).unwrap());
+    drop(super::machine::Record::open(data).unwrap());
+    drop(workriver_sidecar::file::Writer::open(&data.join("sidecar.sqlite"), 1).unwrap());
+
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/store/__fixtures__");
+    let save = std::env::var("WORKRIVER_SAVE_SCHEMA_1").as_deref() == Ok("1");
+    if save {
+        fs::create_dir_all(&fixtures).unwrap();
+    }
+    for (name, file) in [
+        ("main", "workriver.sqlite"),
+        ("output", "output.sqlite"),
+        ("machine", "agents/machine.sqlite"),
+        ("sidecar", "sidecar.sqlite"),
+    ] {
+        let conn = Connection::open_with_flags(data.join(file), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        // Implicit indexes have no SQL of their own. Their constraints are in the table SQL.
+        let mut stmt = conn.prepare(
+            "SELECT sql FROM sqlite_schema WHERE type IN ('table', 'index', 'trigger')
+             AND sql IS NOT NULL ORDER BY type <> 'table', type, name"
+        ).unwrap();
+        let mut actual = String::new();
+        for sql in stmt.query_map([], |r| r.get::<_, String>(0)).unwrap() {
+            actual.push_str(&sql.unwrap());
+            actual.push_str(";\n");
+        }
+        let path = fixtures.join(format!("{name}-schema-1.sql"));
+        if save {
+            fs::write(&path, &actual).unwrap();
+        }
+        let hint = "Do not edit version 1. Add a new version (data.md section 5). \
+            Only for an intentional change before cutover, regenerate with \
+            WORKRIVER_SAVE_SCHEMA_1=1 cargo test -j 6 -p workriver --lib first_schema_is_kept";
+        let saved = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}. {hint}", path.display()));
+        if saved != actual {
+            let same = saved.split_inclusive('\n').zip(actual.split_inclusive('\n')).take_while(|(a, b)| a == b).count();
+            panic!("{} differs at line {}. {hint}", path.display(), same + 1);
+        }
+    }
+}
