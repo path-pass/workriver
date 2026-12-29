@@ -49,8 +49,9 @@ and click **Sign in**. You'll see **Add your first project**.
 
 ## 4. Connect the Mac
 
-1. At bottom left, click **Machines** → **＋ machine**. Name the Mac, enter the same SSH
-   destination for Linux and click **Add**. Only add machines you trust. The account
+1. At bottom left, click **Machines** → **＋ machine**. Give the Mac a name.
+   In **The name you use there to ssh to the always-on machine**, enter the `user@host`
+   or SSH alias from step 1. Click **Add**. Only add machines you trust. The account
    running workriver there can access all your workriver data.
 2. Click **Copy the command that joins it**. Paste it into a second Mac terminal.
    It fetches the same release from Linux over SSH, installs it and prints a start command.
