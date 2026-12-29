@@ -129,7 +129,7 @@ fn a_message_its_recipient_may_not_read_is_written_not_visible_and_its_sender_to
     let given = k.w.n.b.read(|v| k.d().given(v, &reviewer)).unwrap();
     assert!(given.iter().all(|g| g.id != msg_id(&m, &Recipient::Agent(reviewer.clone()))), "an ended row is given to nobody: {given:?}");
     assert_eq!(given.len(), 1, "its assignment, in its thread: {given:?}");
-    let What::Prompt { text } = &given[0].what else { panic!("{given:?}") };
+    let What::Prompt { text, .. } = &given[0].what else { panic!("{given:?}") };
     let head = text.lines().next().unwrap();
     let root = head.split(" --thread ").nth(1).unwrap().split(' ').next().unwrap();
     let root = workriver::ids::MessageId::parse(root).unwrap();
@@ -137,7 +137,7 @@ fn a_message_its_recipient_may_not_read_is_written_not_visible_and_its_sender_to
     let m = k.post_at(&c.team.intent, Some(&root), Who::Human, to.clone(), "from the user");
     let given = k.w.n.b.read(|v| k.d().given(v, &reviewer)).unwrap();
     let g = given.iter().find(|g| g.id == msg_id(&m, &to)).expect("given");
-    let What::Prompt { text } = &g.what else { panic!("{g:?}") };
+    let What::Prompt { text, .. } = &g.what else { panic!("{g:?}") };
     assert!(text.lines().next().unwrap().ends_with(&format!(" --thread {root} --to teamlead")), "{text}");
 }
 
@@ -162,7 +162,7 @@ fn a_give_carries_every_delivery_not_ended_by_order_number_then_written_number()
     assert_eq!(given[0].what, What::Close { generation: 1 });
     assert_eq!(given[1].what, What::Stop { generation: 1, turn: 4 });
     assert_eq!(given[2].what, What::Answer { generation: 1, request: 9, answer: Answer::Option("accept".into()) });
-    assert!(matches!(&given[3].what, What::Prompt { text } if text.ends_with("from the user")), "{:?}", given[3].what);
+    assert!(matches!(&given[3].what, What::Prompt { text, .. } if text.ends_with("from the user")), "{:?}", given[3].what);
     assert_eq!(given.iter().map(|g| (g.order_no, g.begun, g.void)).collect::<Vec<_>>(), vec![(100, false, false), (200, false, false), (300, false, false), (1000, false, false), (4000, true, false)]);
     assert!(given.windows(2).all(|w| (w[0].order_no, w[0].no) < (w[1].order_no, w[1].no)));
     // One thing, as the give after its commit carries it; an ended one gives nothing.
@@ -170,6 +170,45 @@ fn a_give_carries_every_delivery_not_ended_by_order_number_then_written_number()
     assert_eq!(one.map(|g| g.id), Some(id_of(&stop)));
     assert!(k.w.n.b.read(|v| k.d().given_one(v, &thing(&done))).unwrap().is_none());
     assert!(k.w.n.b.read(|v| k.d().given_one(v, &ThingId::new())).unwrap().is_none());
+}
+
+/// The user's answer to a question its recipient did not wait for (chat.md 7) is given as one the
+/// agent asked for in the start it asked in, in the words its sidecar reads; every other message is given as before. Red:
+/// the answer given like any message; another message given as asked for: of another agent, under
+/// a draft of the page's, or under the id of a card another agent asked or of no question.
+#[test]
+fn an_answer_to_what_its_recipient_asked_without_waiting_is_given_as_asked_for() {
+    use workriver::agents::question::{Row, cards};
+    use workriver_chat::{Addressee, Channel, Place, Places, Scope};
+    use workriver_sidecar::file::{EntryKind, What as Read};
+    let k = Keeper::new();
+    let c = k.crew();
+    let (n, x) = (&k.w.n, &c.x.id);
+    let asks = |of: &AgentId| {
+        let body = r#"{"text":"Which colour?","questions":[{"title":"Which colour?","options":["red"]}]}"#;
+        cards(n.b, n.chat, of, "0123456789abcdef0123456789abcdef", 3, std::iter::once(Row { seq: 1, at: "2026-12-28T14:02:00.000Z", body })).unwrap();
+        n.messages().into_iter().rfind(|m| m.kind == "question").unwrap().id
+    };
+    let (card, of_another) = (asks(x), asks(&c.y.id));
+    let said = k.post(&c, Who::Agent { id: x.clone(), role: Role::Worker }, Recipient::Human, "no question");
+    let post = |who: Who, draft: &str, text: &str| {
+        let scope = Scope { who, read: Places::All, post: Places::All };
+        let place = Place { channel: Channel::Intent(c.team.intent.clone()), root: None };
+        n.b.write(|u| Ok::<_, workriver::access::Error>(n.chat.post_to(u, &scope, place.clone(), text, Addressee::Agent(x.clone()), None, Some(draft))?)).unwrap()
+    };
+    post(Who::Human, card.as_str(), "the answer");
+    post(worker(&c), card.as_str(), "of another agent");
+    post(Who::Human, workriver::ids::DraftId::new().as_str(), "the page's");
+    post(Who::Human, of_another.as_str(), "to who did not ask");
+    post(Who::Human, said.as_str(), "to what asks nothing");
+    let given = n.b.read(|v| k.d().given(v, x)).unwrap();
+    assert_eq!(given.len(), 5);
+    for g in &given {
+        let sent = workriver::agents::seam::given(g).what;
+        let Some(Read::Prompt { text, asked_for }) = Read::of(EntryKind::Prompt, &sent) else { panic!("{sent}") };
+        assert_eq!(asked_for, text.ends_with("the answer").then_some(3), "{text}");
+        assert!(asked_for.is_some() || sent == serde_json::json!({"prompt": {"text": text}}), "{sent}");
+    }
 }
 
 #[test]
@@ -633,7 +672,7 @@ fn a_notice_of_what_did_not_get_through_says_what_it_was_and_how_it_ended_to_the
             .read(|v| {
                 let scope = workriver::access::chat::scope(&caller.principal(v)?)?;
                 let page = k.w.n.chat.read(v, &scope, place.clone(), None, 50).unwrap();
-                workriver::views::messages(k.w.n.b, v, caller, page.messages)
+                workriver::views::messages(k.w.n.b, v, k.w.n.chat, caller, page.messages)
             })
             .unwrap()
             .items

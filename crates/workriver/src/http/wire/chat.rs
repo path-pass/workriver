@@ -9,6 +9,7 @@ use workriver_chat as wc;
 
 use super::inputs::Approval;
 use super::ms;
+use crate::agents::question::Asked;
 use crate::agents::{AgentNotice, AgentState};
 use crate::delivery::Kind as DeliveryKind;
 use crate::ids::{AttachmentId, FindingId, TaskId, TodoId};
@@ -76,6 +77,20 @@ pub struct Record {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub notice: Option<AgentNotice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub question: Option<QuestionCard>,
+}
+
+/// What an agent asks the user and does not wait for (page.md 8.4), and the user's answer.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct QuestionCard {
+    #[serde(flatten)]
+    pub asked: Asked,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub answer: Option<Box<Message>>,
 }
 
 /// The records that the cards of a list show, by id: each once, however many messages name it.
@@ -258,6 +273,7 @@ impl From<&MessageParts> for Message {
             id: r.id.clone(),
             failed: p.failed.as_ref().map(|f| Failed { said: (&f.said).into(), card: f.card.as_ref().map(ToString::to_string) }),
             notice: r.said.as_deref().and_then(AgentNotice::of),
+            question: r.said.as_deref().and_then(Asked::of).map(|asked| QuestionCard { asked, answer: p.answer.as_deref().map(|a| Box::new(a.into())) }),
         });
         Message {
             id: m.id.to_string(),

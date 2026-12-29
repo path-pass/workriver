@@ -20,6 +20,7 @@ import { SaidLine } from '../StateLine'
 import { useChatText } from '../text'
 import { CardPlace, type Carded } from './Card'
 import { ApprovalCard } from './Approval'
+import { QuestionCard } from './Asked'
 
 /** A task's page name (`i14#12`), with the conversation's intent number when it has one. */
 export function useTaskName(task: { no: number }): string {
@@ -121,6 +122,8 @@ export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
       return r.failed ? <Failed m={m} said={r.failed.said} card={r.failed.card} /> : <Hidden m={m} />
     case 'approval':
       return r.approval ? <ApprovalCard m={m} a={r.approval} /> : <Hidden m={m} />
+    case 'question':
+      return r.question ? <QuestionCard m={m} q={r.question} /> : <MessageText m={m} />
     default:
       // A kind added to RecordKind with no arm does not compile; one the service sends that the
       // page does not know is a fault, not an empty card.

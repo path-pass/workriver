@@ -46,7 +46,7 @@ order number, and gives the form it is given to the agent in.
 | `kind` | `text` / `system` |
 | `text` | Markdown |
 | `record_kind?`, `record_id?` | A system message's record (section 7) |
-| `said?` | Beside a notice of an agent (stopped, started again, could not start, not started again, out of quota, closed): what its `text` says as a kind and values (`AgentNotice` in `agents/notice.rs`, JSON), for the page to say in the reader's language. Only the service writes it: it is part of the record, which no post of an agent or the user can give. A row from before it, or a kind this build does not know, is shown by its `text`. The agents and the CLI read `text`, which is English |
+| `said?` | Beside a notice of an agent (stopped, started again, could not start, not started again, out of quota, closed): what its `text` says as a kind and values (`AgentNotice` in `agents/notice.rs`, JSON), for the page to say in the reader's language. Beside a `question`: what it asks, each question with its options, and when it was asked (`Asked` in `agents/question.rs`). Only the service writes it: it is part of the record, which no post of an agent or the user can give. A row from before it, or a kind this build does not know, is shown by its `text`. The agents and the CLI read `text`, which is English |
 | `recipient?` | **At most one**: `human`, `agent:<id>`, `manager`, `teamlead`; or none |
 | `pos` INTEGER | Its place in its channel, given when it is written; one message per channel and `pos` (section 3.1) |
 | `order_no?` INTEGER | The order number of a message that has an agent or a role as its recipient: 1000 when the author is the user or the system, 2000 a manager, 3000 a teamlead, 4000 a worker ([delivery.md](delivery.md) section 5). **A post computes it from the scope's `who`, once; nobody passes it and nothing changes it**. The table refuses a message to an agent or a role without one |
@@ -150,7 +150,8 @@ from the turn a post was written in, and whether a message was answered is not
 tracked: the state says whether the message took effect, and what the agent wrote is
 in the conversation.
 
-- An agent speaks only by `workriver chat post`. Nothing is taken from its output.
+- An agent speaks only by `workriver chat post`, and by one thing taken from its output: a
+  question it asks and does not wait for (section 7).
 
 What the page shows for a message ([inputs.md](inputs.md) section 1.2 has the page's words):
 
@@ -479,6 +480,7 @@ request). A review's delivery is one notice and as many cards as it has findings
 | A gate put before a task (`task_held`), by its agent or the teamlead: the record is the gate | The held task's thread | The teamlead, or the task's agent: the one who did not put it. None on a blind task |
 | A gate waiting | The task's thread | None. Its own row and number tell the user ([page.md](page.md) sections 4 and 7.2) |
 | An approval waiting | A blind worker: always its review's thread, including after delivery. Otherwise the agent's current task's thread; with no task, its intent channel; a manager's, the project channel. **Its text says only that an approval waits** (below) | None. Its own row and number tell the user ([page.md](page.md) sections 4 and 7.2) |
+| **A question its agent does not wait for** (`question`: Codex's `request_user_input_async`, [sidecar.md](sidecar.md) section 5.5): the record is the agent, the text what the harness wrote of it. Signed by the agent. Written once, when its output row arrives, whatever its age, before the row's copy counts as stored; a row whose card chat would refuse has none | As an approval's | The user: unread as any message to them, with no row of its own in "needs you" ([page.md](page.md) section 8.4). The user's answer is a message to that agent in the card's thread (the thread the card is in), its `draft` the card's id: a card has one answer. It goes into the turn the agent is in ([delivery.md](delivery.md) section 5) |
 | An approval settled; a classifier's refusal (**the refusal's is not built**: [permissions.md](permissions.md) S8) | The same place | None |
 | An agent stopped, closed, recovered (but by the next row), waiting for quota (its harness cannot be used, reason `quota`) | Its task's thread, or its intent channel; a manager's, the project channel. For a blind worker's quota notice, always its review's thread | The teamlead; for a teamlead, the manager; for a manager, the user. **"An agent stopped" is not written while that teamlead or manager is closed**; the others are (below). A quota used up is also a row of "needs you" while a message waits for the agent (the user, 2026-12-13; [page.md](page.md) 7.2) |
 | A manager or a teamlead that ended by itself is started again (X10) | Its intent's channel (its task's thread while it does one); a manager's, the project channel | None: it is there to be seen later. **That it stopped is not written too** |
@@ -492,7 +494,7 @@ request). A review's delivery is one notice and as many cards as it has findings
 
 In the manager's reading (2026-12-14), the fixed sentence rule covers what workriver
 signs (`author = system`), while `kind = system` also marks cards an agent signs with
-its own words (a delivery, handoff, finding or merge).
+its own words (a delivery, handoff, finding, merge or question).
 
 **A system message is a fixed sentence and carries no text an agent wrote** (the user,
 2026-12-13, «a»). By the manager's decision of 2026-12-14, the notice of a gate's answer adds

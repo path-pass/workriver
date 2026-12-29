@@ -3833,6 +3833,45 @@ fn a_post_is_written_once_per_draft_under_each_caller_s_row_and_taken_back_by_th
     assert!(void);
 }
 
+/// What an agent asks without waiting (sidecar.md 5.5) is a message to the user as any other:
+/// unread until it is read, and counted. Its card is read with what it asks and, once the user
+/// answered, that answer; the answer is the user's post under the card's id, so there is one.
+#[test]
+fn a_question_not_waited_for_is_read_with_its_one_answer() {
+    let body = r#"{"item":"q","text":"Which colour?\n- red\n- blue","questions":[{"title":"Which colour?","options":["red","blue"]}]}"#;
+    let (fx, s, user) = serve_fx(Fx::with(|w, _, (worker, _)| {
+        let row = workriver::agents::question::Row { seq: 1, at: "2026-12-28T14:02:00.000Z", body };
+        workriver::agents::question::cards(w.n.b, w.n.chat, &worker.id, "0123456789abcdef0123456789abcdef", 1, std::iter::once(row)).unwrap();
+    }));
+    let (p, i, a) = (fx.w.project.as_str(), fx.team.intent.as_str(), fx.worker_id.as_str());
+    let card = |token: &str| {
+        let page = ok(get(s.port, &format!("/api/chat?place=intent:{i}"), token));
+        page["messages"].as_array().unwrap().iter().find(|m| m["record"]["kind"] == json!("question")).unwrap_or_else(|| panic!("no card in {page}")).clone()
+    };
+    let asked = json!({"questions": [{"title": "Which colour?", "options": ["red", "blue"]}], "at": "2026-12-28T14:02:00.000Z"});
+    let one = card(&user);
+    assert_eq!(one["record"], json!({"kind": "question", "id": a, "question": asked}));
+    assert_eq!((one["author"].clone(), one["recipient"].clone()), (json!({"kind": "agent", "agent": a}), json!("human")));
+    let id = one["id"].as_str().unwrap();
+    let counted = || ok(get(s.port, &format!("/api/projects/{p}/sidebar"), &user))["items"].as_array().unwrap().iter().find(|r| r["id"] == json!(i)).unwrap()["needs"].as_u64().unwrap();
+    let before = counted();
+    assert!(walk(&s, "/api/unread", &user, 200).iter().any(|m| m["id"] == json!(id)));
+    ok(post(s.port, "/api/chat/read", &user, &json!({"place": format!("intent:{i}"), "upto": one["pos"]})));
+    assert_eq!(counted(), before - 1, "read, it is counted no more");
+
+    let answer = |text: &str| ok(post(s.port, "/api/chat/post", &user, &json!({"place": format!("intent:{i}"), "root": id, "to": format!("agent:{a}"), "text": text, "draft": id})))["message"].clone();
+    let first = answer("> Which colour?\n\nred");
+    assert_eq!(answer("> Which colour?\n\nblue")["id"], first["id"]);
+    let of_user = card(&user)["record"]["question"].clone();
+    assert_eq!((of_user["answer"]["id"].clone(), of_user["answer"]["text"].clone()), (first["id"].clone(), json!("> Which colour?\n\nred")));
+    assert!(of_user["answer"]["delivery"]["word"].is_string(), "{of_user}");
+    assert_eq!(ok(get(s.port, &format!("/api/messages/{id}"), &user))["message"]["record"]["question"]["answer"]["id"], first["id"]);
+    // An agent of the intent reads both, and nothing of the delivery (R24).
+    let of_worker = card(&fx.worker)["record"]["question"].clone();
+    assert_eq!(of_worker["answer"]["text"], of_user["answer"]["text"]);
+    assert!(of_worker["answer"].get("delivery").is_none(), "{of_worker}");
+}
+
 // --- the user's stop and close on T15's and T16's routes (W28, W29), and R24's part ---
 
 #[test]
@@ -4699,7 +4738,7 @@ fn a_task_s_card_names_its_event_and_a_finding_s_card_carries_the_finding() {
                 .read(|v| {
                     let scope = workriver::access::chat::scope(&w.user.principal(v)?)?;
                     let page = w.n.chat.read(v, &scope, place.clone(), None, 50).unwrap();
-                    views::messages(w.n.b, v, &w.user, page.messages)
+                    views::messages(w.n.b, v, w.n.chat, &w.user, page.messages)
                 })
                 .unwrap()
         };
@@ -4746,7 +4785,7 @@ fn a_page_carries_reads_and_holds_each_record_once() {
             let named: Vec<_> = page.iter().flat_map(|m| std::iter::repeat_n(m.clone(), times)).collect();
             let texts: usize = named.iter().map(|m| m.text.len()).sum();
             let mut got = None;
-            let reads = node::statements_holding(v, sql, || got = Some(views::messages(w.n.b, v, &w.user, named)));
+            let reads = node::statements_holding(v, sql, || got = Some(views::messages(w.n.b, v, w.n.chat, &w.user, named)));
             let got = got.unwrap()?;
             let r = &got.records;
             assert!(r.approvals.is_empty());
@@ -4810,7 +4849,7 @@ fn a_page_carries_reads_and_holds_each_record_once() {
         let scope = workriver::access::chat::scope(&caller.principal(v)?)?;
         let cards: Vec<_> = w.n.chat.read(v, &scope, thread.clone(), None, 100).unwrap().messages.into_iter().filter(|m| m.record.as_ref().is_some_and(|r| r.kind == "finding")).collect();
         let mut got = None;
-        let reads = node::statements_holding(v, "FROM task WHERE id = ?1", || got = Some(views::messages(w.n.b, v, caller, cards)));
+        let reads = node::statements_holding(v, "FROM task WHERE id = ?1", || got = Some(views::messages(w.n.b, v, w.n.chat, caller, cards)));
         Ok::<_, workriver::access::Error>((reads, got.unwrap()?.records))
     }).unwrap();
     let (reads, records) = alone(&w.user);
@@ -4854,7 +4893,7 @@ fn the_user_reads_what_became_of_each_message_sent_to_an_agent() {
         let items = w.n.b.read(|v| {
             let scope = workriver::access::chat::scope(&caller.principal(v)?)?;
             let page = w.n.chat.read(v, &scope, place.clone(), None, 50).unwrap();
-            views::messages(w.n.b, v, caller, page.messages)
+            views::messages(w.n.b, v, w.n.chat, caller, page.messages)
         });
         let items = items.unwrap().items;
         sent.iter().map(|id| items.iter().find(|m| &m.message.id == id).expect("in its channel").delivery.clone()).collect()

@@ -17,7 +17,8 @@ interface Given {
   typed: string
 }
 
-export function QuestionForm({ id, form, busy, send }: { id: string; form: Form; busy: boolean; send: (answer: Record<string, string[]>) => void }) {
+/** `beside`: a word beside "send". */
+export function QuestionForm({ id, form, busy, send, beside }: { id: string; form: Form; busy: boolean; send: (answer: Record<string, string[]>) => void; beside?: string }) {
   const { t } = useChatText()
   // By the question's id, a Map: an id is the harness's text, and one named as an object's own
   // property (`constructor`) is a question as any other. Kept by the message's id (`id`)
@@ -37,9 +38,12 @@ export function QuestionForm({ id, form, busy, send }: { id: string; form: Form;
       {form.questions.map(q => (
         <One key={q.id} q={q} g={of(q)} set={g => setGiven(new Map(given).set(q.id, g))} />
       ))}
-      <Button size="sm" className="self-start" disabled={busy || !ready} onClick={() => send(Object.fromEntries(form.questions.map(q => [q.id, answer(q)])))}>
-        {t('ask.send')}
-      </Button>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <Button size="sm" disabled={busy || !ready} onClick={() => send(Object.fromEntries(form.questions.map(q => [q.id, answer(q)])))}>
+          {t('ask.send')}
+        </Button>
+        {beside !== undefined && <span className="text-xs text-ink-2">{beside}</span>}
+      </div>
     </div>
   )
 }

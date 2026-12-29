@@ -38,6 +38,7 @@ use crate::access::Facts;
 use crate::agents::{self, AgentsStore};
 use crate::ids::{AgentId, MessageId, ThingId};
 use crate::projects::ProjectsStore;
+use crate::work::RecordKind;
 use store::{Change, Own, Port};
 
 /// `delivery`'s storage port, as a bound: its methods are not reachable through it (code.md
@@ -102,7 +103,8 @@ pub enum Answer {
 /// What a delivery asks (sidecar.md 3.4's `what`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum What {
-    Prompt { text: String },
+    /// `asked_for`: the start in which its recipient asked, without waiting, what it answers.
+    Prompt { text: String, asked_for: Option<u32> },
     Stop { generation: u32, turn: u32 },
     Answer { generation: u32, request: u64, answer: Answer },
     Close { generation: u32 },
@@ -411,7 +413,7 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
                 let files = Some(self.things.files(view, &m)?).filter(|n| *n > 0).map(|n| format!("Files: {n}. `workriver chat show {m}` gives you your own copies."));
                 let said: Vec<_> = said.into_iter().chain(files).collect();
                 let text = message.form(role, blind, (!said.is_empty()).then(|| said.join(" ")).as_deref());
-                (What::Prompt { text }, prompt_id(&d.thing, &a.recipient.code()), a.void)
+                (What::Prompt { text, asked_for: self.asked_for(view, &message, &d.agent)? }, prompt_id(&d.thing, &a.recipient.code()), a.void)
             }
             Kind::Answer => {
                 let request = d.request.ok_or_else(|| broken(format!("the answer {} names no request", d.thing)))?;
@@ -422,6 +424,15 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
             Kind::Close => (What::Close { generation: named(d.generation, "start")? }, close_id(&d.thing), false),
         };
         Ok(Given { id, what, order_no: d.order_no, no: d.no, void, begun: d.state == State::Begun })
+    }
+
+    /// The start in which `agent` asked, and did not wait for, the question `message` is the
+    /// user's answer to: its draft is the id of that question's card (chat.md 7).
+    fn asked_for(&self, view: &B::View<'_>, message: &workriver_chat::Message, agent: &AgentId) -> Result<Option<u32>, Fault> {
+        let card = message.draft.as_deref().and_then(|d| MessageId::parse(d).ok()).filter(|_| message.author == Author::Human);
+        let card = card.map(|c| self.chat.given(view, &c).map_err(chat_fault)).transpose()?.flatten();
+        let card = card.filter(|c| c.author == Author::Agent(agent.clone()) && c.record.as_ref().is_some_and(|r| r.kind == RecordKind::Question.code()));
+        Ok(card.and_then(|c| agents::question::asked_in(c.draft.as_deref()?)))
     }
 
     /// Every delivery of `agent` not ended, with its content, by (order number, written

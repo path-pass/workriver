@@ -1,6 +1,6 @@
 //! Turns (sidecar.md 5.2 to 5.4): a prompt is `turn/start` with the entry's id; the harness
 //! turn is named once per id, by whichever frame names it first; the echo and the success
-//! reply name it as the entry's (`Echo`) and end nothing; the interrupt, whose reply settles nothing; the end with the
+//! reply name it as the entry's (`Echo`, `Accepted`) and end nothing; the interrupt, whose reply settles nothing; the end with the
 //! turn's last usage and diff. And the revert (section 10): a turn that failed "cannot be used
 //! now" in which no item but the user's own started or completed, still the tip, is removed
 //! from the thread, so the try that follows puts one copy of the message before the model.
@@ -118,7 +118,7 @@ impl Codex {
             Ok(r) => {
                 let turn = r.pointer("/turn/id").and_then(Value::as_str).unwrap_or_default();
                 let named = self.turns.name(turn);
-                let ours = (!turn.is_empty()).then(|| Fact::Echo { entry: entry.to_owned(), turn: turn.to_owned() });
+                let ours = (!turn.is_empty()).then(|| Fact::Accepted { entry: entry.to_owned(), turn: turn.to_owned() });
                 named.into_iter().chain(ours).collect()
             }
             Err(e) => vec![quota::unusable(e, UnusableOf::Write { entry: entry.to_owned() }).unwrap_or_else(|| Fact::Refused { entry: entry.to_owned(), error: wire::words(e) })],

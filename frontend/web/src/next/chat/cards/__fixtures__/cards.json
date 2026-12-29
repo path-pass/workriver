@@ -3465,5 +3465,127 @@
   },
   "replies": null,
   "text": "<@human> started the to-do “share notes” as intent 4."
+ },
+ "asked": {
+  "open": {
+   "attachments": [],
+   "author": {
+    "agent": "01a2c19d-b17b-728e-8a3c-41bf58e0b6b2",
+    "kind": "agent"
+   },
+   "created_at": "2026-12-29T11:44:27.216Z",
+   "draft": "question:0123456789abcdef0123456789abcdef:1:1",
+   "id": "01a2c19d-b250-74a9-a155-4f74855d29b6",
+   "kind": "system",
+   "long": false,
+   "place": {
+    "channel": {
+     "id": "01a2c19d-b15b-7501-a95d-dd79ba3bdab4",
+     "kind": "intent"
+    },
+    "root": null
+   },
+   "pos": 9,
+   "project": "01a2c19d-b14f-77e6-ae9e-75838c27a905",
+   "recipient": "human",
+   "record": {
+    "id": "01a2c19d-b17b-728e-8a3c-41bf58e0b6b2",
+    "kind": "question",
+    "question": {
+     "at": "2026-12-28T14:02:00.000Z",
+     "questions": [
+      {
+       "options": [
+        "red",
+        "blue"
+       ],
+       "title": "Which colour?"
+      }
+     ]
+    }
+   },
+   "replies": 0,
+   "replies_shown": 0,
+   "text": "Which colour?\n- red\n- blue"
+  },
+  "answered": {
+   "attachments": [],
+   "author": {
+    "agent": "01a2c19d-b17b-728e-8a3c-41bf58e0b6b2",
+    "kind": "agent"
+   },
+   "created_at": "2026-12-29T11:44:27.216Z",
+   "draft": "question:0123456789abcdef0123456789abcdef:1:1",
+   "id": "01a2c19d-b250-74a9-a155-4f74855d29b6",
+   "kind": "system",
+   "long": false,
+   "place": {
+    "channel": {
+     "id": "01a2c19d-b15b-7501-a95d-dd79ba3bdab4",
+     "kind": "intent"
+    },
+    "root": null
+   },
+   "pos": 9,
+   "project": "01a2c19d-b14f-77e6-ae9e-75838c27a905",
+   "recipient": "human",
+   "record": {
+    "id": "01a2c19d-b17b-728e-8a3c-41bf58e0b6b2",
+    "kind": "question",
+    "question": {
+     "answer": {
+      "attachments": [],
+      "author": {
+       "kind": "user"
+      },
+      "created_at": "2026-12-29T11:44:36.854Z",
+      "delivery": {
+       "agent": "01a2c19d-b17b-728e-8a3c-41bf58e0b6b2",
+       "beside": {
+        "kind": "agent",
+        "started": true,
+        "state": "stopped"
+       },
+       "kind": "message",
+       "reason": null,
+       "since": "2026-12-29T11:44:36.854Z",
+       "take_back": "offered",
+       "word": "not_delivered"
+      },
+      "draft": "01a2c19d-b250-74a9-a155-4f74855d29b6",
+      "id": "01a2c19d-d7f6-7664-90e0-d7a551bce400",
+      "kind": "text",
+      "long": false,
+      "place": {
+       "channel": {
+        "id": "01a2c19d-b15b-7501-a95d-dd79ba3bdab4",
+        "kind": "intent"
+       },
+       "root": "01a2c19d-b250-74a9-a155-4f74855d29b6"
+      },
+      "pos": 17,
+      "project": "01a2c19d-b14f-77e6-ae9e-75838c27a905",
+      "recipient": "agent:01a2c19d-b17b-728e-8a3c-41bf58e0b6b2",
+      "record": null,
+      "replies": null,
+      "replies_shown": null,
+      "text": "> Which colour?\n\nred"
+     },
+     "at": "2026-12-28T14:02:00.000Z",
+     "questions": [
+      {
+       "options": [
+        "red",
+        "blue"
+       ],
+       "title": "Which colour?"
+      }
+     ]
+    }
+   },
+   "replies": 1,
+   "replies_shown": 1,
+   "text": "Which colour?\n- red\n- blue"
+  }
  }
 }

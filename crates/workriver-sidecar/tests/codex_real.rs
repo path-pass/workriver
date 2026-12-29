@@ -2239,6 +2239,181 @@ fn counter_compaction() -> Vec<Counter> {
     ]
 }
 
+// ---- M22 --------------------------------------------------------------------------------
+
+/// What the user's message into the running turn says.
+const INTO: &str = "MEASURED: blue";
+
+/// The configuration that offers the model its sleep tool, `clock.sleep`.
+const CLOCK: &str = "[features.current_time_reminder]\nenabled = true\nsleep_tool = true\n";
+
+/// M22. Given: a `turn/start` into a running turn, at three points of it: in the middle of what
+/// the model says (the turn asked the user without waiting before it), while the model sleeps
+/// (`clock.sleep`), and while a command runs. Expected: the message is in the model's next
+/// request and in none before; the sleep ends for it and the command does not; Codex echoes it
+/// when it takes it into that request, so whatever the model says after the echo it says having
+/// read it. 0.179.0: as expected, and Codex does not wait for the end of what the model was
+/// saying: it drops the rest and asks again at once (its feature `instant_interrupt`, on unless
+/// set otherwise).
+fn m22_a_message_into_a_running_turn(case: &Case) {
+    let into = |r: &mut Run, t: &str| {
+        let b = r.codex.send("turn/start", turn_params(t, INTO, "act-m22-b"));
+        let _ = r.codex.reply_to(b, STEP).unwrap_or_else(|| point::broken("no reply to the second turn/start"));
+        b
+    };
+    // One message said, and half of another when the user's comes.
+    let q = stream::Queue::new();
+    q.push(stream::items("resp_ask", vec![stream::function("call_q", "request_user_input_async", json!({"questions": async_questions()}))]));
+    let gate = stream::Gate::new();
+    let mut half = vec![stream::created("resp_half")];
+    half.extend(stream::item_steps(0, &stream::message("msg_1", "one said")));
+    half.push(stream::Step::Event(json!({"type": "response.output_item.added", "output_index": 1, "item": stream::message("msg_2", "")})));
+    half.push(stream::Step::Event(json!({"type": "response.output_text.delta", "output_index": 1, "item_id": "msg_2", "content_index": 0, "delta": "half of "})));
+    half.push(stream::Step::Wait(gate.clone()));
+    half.extend(stream::item_steps(1, &stream::message("msg_2", "half of another")));
+    half.push(stream::completed("resp_half"));
+    q.push(Reply::Sse(half));
+    q.push(stream::items("resp_next", vec![stream::message("msg_3", "after it")]));
+    let (mut r, t, a, m) = asked(case, &q, Config::default(), json!({}));
+    if !gate.wait_held(STEP) {
+        point::broken("the turn's second request did not reach the stream");
+    }
+    let running = r.stream.calls().len() - 1;
+    r.codex.wait(m, STEP, |f| said_by(f, &["msg_2"])).unwrap_or_else(|| point::broken("the half message was not seen"));
+    let b = into(&mut r, &t);
+    // Long enough for what Codex does of itself while the answer is held.
+    std::thread::sleep(Duration::from_secs(2));
+    gate.release();
+    r.codex.turn_end(m, Some(&a), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
+    std::thread::sleep(Duration::from_secs(1));
+    let frames = r.codex.close();
+    for p in judge_m22_answer(&frames, (b, &a, m), running, &r.stream.calls()) {
+        case.point(p);
+    }
+
+    for (name, item, call) in [
+        (M22_SLEEP, "sleep", json!({"type": "function_call", "id": "fc_wait", "call_id": "call_wait", "namespace": "clock", "name": "sleep", "arguments": json!({"duration_ms": 100_000}).to_string()})),
+        (M22_COMMAND, "commandExecution", stream::command("call_wait", "sleep 4; echo ran-to-its-end")),
+    ] {
+        let q = stream::Queue::new();
+        q.push(stream::items("resp_wait", vec![call]));
+        q.push(stream::items("resp_next", vec![stream::message("msg_3", "after it")]));
+        let (mut r, t, a, m) = asked(case, &q, Config { tables: CLOCK, ..Config::default() }, json!({}));
+        let started = r.codex.wait(m, STEP, |f| method(f) == "item/started" && str_at(f, "/params/item/type") == item).is_some();
+        let running = r.stream.calls().len() - 1;
+        let t0 = Instant::now();
+        let b = if started { into(&mut r, &t) } else { 0 };
+        r.codex.turn_end(m, Some(&a), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
+        let took = t0.elapsed();
+        std::thread::sleep(Duration::from_secs(1));
+        let frames = r.codex.close();
+        case.point(judge_m22_wait(name, &frames, (b, &a, m), running, &r.stream.calls()).note(format!("the turn ended {} ms after the message", took.as_millis())));
+    }
+}
+
+const M22_NEXT: &str = "a message while the model answers: the turn's next request has it, the running one not";
+const M22_ECHO: &str = "its echo comes after all the running request said and before the next one says anything";
+const M22_CUT: &str = "the rest of what the model was saying is dropped";
+const M22_SLEEP: &str = "a message while the model sleeps: the sleep ends, the next request has both";
+const M22_COMMAND: &str = "a message while a command runs: the command runs to its end, the next request has both";
+
+/// A frame of what the model says in one of the messages `ids`.
+fn said_by(f: &Value, ids: &[&str]) -> bool {
+    method(f).starts_with("item/") && (ids.contains(&str_at(f, "/params/item/id")) || ids.contains(&str_at(f, "/params/itemId")))
+}
+
+/// Request `running` and those before it had not the message, the one after it has it.
+fn read_next(p: Point, running: usize, calls: &[Value], ended: bool) -> Point {
+    let has = |c: &Value| Call { n: 0, body: c.clone() }.texts("user").iter().any(|t| t == INTO);
+    p.part("the requests up to then had it not", Seen::is(Some(!calls[..=running].iter().any(has)), format!("{} requests", running + 1)))
+        .part("the next request has it", match calls.get(running + 1) {
+            Some(c) => Seen::is(Some(has(c)), "the request's user messages"),
+            None => Seen::is(ended.then_some(false), "no request after it"),
+        })
+}
+
+/// The second `turn/start` joined turn `a`, which completed.
+fn one_turn(p: Point, f: &Frames, (b, a, from): (u64, &str, usize)) -> Point {
+    let named = f.reply(b).map(|(_, r)| r.ok().map(|r| str_at(r, "/turn/id")).unwrap_or(""));
+    p.part("its reply names the running turn", Seen::eq(named, a))
+        .part("one turn/started", Seen::eq(Some(f.all(from, |x| method(x) == "turn/started").len()), 1))
+        .part("the turn", Seen::eq(f.turn_end(a).map(|e| e.1), "completed"))
+}
+
+fn judge_m22_answer(frames: &[Value], join: (u64, &str, usize), running: usize, calls: &[Value]) -> Vec<Point> {
+    let f = Frames(frames);
+    let echo = echo_in(&f, join.2, "act-m22-b");
+    let before = f.all(join.2, |x| said_by(x, &["msg_1", "msg_2"])).last().map(|x| x.0);
+    let next = f.find(join.2, |x| said_by(x, &["msg_3"])).map(|x| x.0);
+    let whole = f.find(join.2, |x| said_by(x, &["msg_2"]) && str_at(x, "/params/item/text") == "half of another");
+    let ended = f.turn_end(join.1).is_some();
+    vec![
+        read_next(one_turn(Point::new(M22_NEXT), &f, join), running, calls, ended),
+        Point::new(M22_ECHO).part("after the running one", Seen::before(before, echo)).part("before the next one", Seen::before(echo, next)),
+        Point::new(M22_CUT).part("the message half said is never whole", match whole {
+            Some((i, _)) => Seen::No(format!("whole at {i}")),
+            None => Seen::is(ended.then_some(true), "not whole up to the turn's end"),
+        }),
+    ]
+}
+
+fn judge_m22_wait(name: &str, frames: &[Value], join: (u64, &str, usize), running: usize, calls: &[Value]) -> Point {
+    let f = Frames(frames);
+    let sleep = name == M22_SLEEP;
+    let item = if sleep { "sleep" } else { "commandExecution" };
+    let at = |stage: &str| f.find(join.2, |x| method(x) == stage && str_at(x, "/params/item/type") == item).map(|x| x.0);
+    let ended = f.turn_end(join.1).is_some();
+    let trigger = match at("item/started") {
+        Some(_) => Seen::Yes(String::new()),
+        None => Seen::is(ended.then_some(false), "no such item"),
+    };
+    let out = calls.get(running + 1).map(|c| outputs_of(std::slice::from_ref(c), "call_wait").join("\n"));
+    let word = if sleep { "Sleep interrupted by new input." } else { "ran-to-its-end" };
+    read_next(one_turn(Point::new(name).trigger("the item", trigger), &f, join), running, calls, ended)
+        .part("with the output", Seen::is(out.as_deref().map(|o| o.contains(word)), format!("{out:?}")))
+        .part("its echo after the item's end", Seen::before(at("item/completed"), echo_in(&f, join.2, "act-m22-b")))
+}
+
+fn counter_m22() -> Vec<Counter> {
+    let user = |t: &str| json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": t}]});
+    let body = |its: Vec<Value>| json!({"input": its});
+    let reply = json!({"id": 9, "result": {"turn": {"id": "u1"}}});
+    let started = nf("turn/started", json!({"turn": {"id": "u1"}}));
+    let echo = nf("item/started", json!({"item": {"id": "m9", "type": "userMessage", "clientId": "act-m22-b"}}));
+    let said = |id: &str, t: &str| nf("item/completed", json!({"item": {"id": id, "type": "agentMessage", "text": t}}));
+    let half = nf("item/agentMessage/delta", json!({"itemId": "msg_2", "delta": "half of "}));
+    let after = said("msg_3", "after it");
+    let done = turn_done("u1", "completed");
+    let join = (9, "u1", 0);
+    let first = body(vec![user("go")]);
+    let with = body(vec![user("go"), user(INTO)]);
+    let frames = vec![started.clone(), said("msg_1", "one said"), half.clone(), reply.clone(), echo.clone(), after.clone(), done.clone()];
+    let early = vec![started.clone(), said("msg_1", "one said"), reply.clone(), echo.clone(), half.clone(), after.clone(), done.clone()];
+    let late = vec![started.clone(), said("msg_1", "one said"), half.clone(), reply.clone(), after.clone(), echo.clone(), done.clone()];
+    let whole = vec![started.clone(), said("msg_1", "one said"), half.clone(), reply.clone(), said("msg_2", "half of another"), echo.clone(), after.clone(), done.clone()];
+    let v = |n: &str, f: &[Value], calls: &[Value]| verdict_of(&judge_m22_answer(f, join, 0, calls), n);
+    let ok = [first.clone(), with.clone()];
+    let mut out = vec![
+        row("m22", M22_NEXT, "the running request had it", v(M22_NEXT, &frames, &ok), v(M22_NEXT, &frames, &[with.clone(), with.clone()]), NotFound),
+        row("m22", M22_NEXT, "the next request has it not", v(M22_NEXT, &frames, &ok), v(M22_NEXT, &frames, &[first.clone(), first.clone()]), NotFound),
+        row("m22", M22_NEXT, "no request after it", v(M22_NEXT, &frames, &ok), v(M22_NEXT, &frames, &[first.clone()]), NotFound),
+        row("m22", M22_ECHO, "the echo at once", v(M22_ECHO, &frames, &ok), v(M22_ECHO, &early, &ok), NotFound),
+        row("m22", M22_ECHO, "the echo after the next request's words", v(M22_ECHO, &frames, &ok), v(M22_ECHO, &late, &ok), NotFound),
+        row("m22", M22_CUT, "the message said whole", v(M22_CUT, &frames, &ok), v(M22_CUT, &whole, &ok), NotFound),
+    ];
+    for (n, item, word) in [(M22_SLEEP, "sleep", "Wall time: 0.1 seconds\nSleep interrupted by new input."), (M22_COMMAND, "commandExecution", "ran-to-its-end")] {
+        let it = |stage: &str| nf(stage, json!({"item": {"id": "call_wait", "type": item}}));
+        let frames = vec![started.clone(), it("item/started"), reply.clone(), it("item/completed"), echo.clone(), after.clone(), done.clone()];
+        let given = |o: &str, m: &str| body(vec![user("go"), json!({"type": "function_call_output", "call_id": "call_wait", "output": o}), user(m)]);
+        let v = |f: &[Value], calls: &[Value]| judge_m22_wait(n, f, join, 0, calls).verdict();
+        let ok = [first.clone(), given(word, INTO)];
+        out.push(row("m22", n, "another output", v(&frames, &ok), v(&frames, &[first.clone(), given("Sleep completed.", INTO)]), NotFound));
+        out.push(row("m22", n, "the next request has it not", v(&frames, &ok), v(&frames, &[first.clone(), given(word, "go on")]), NotFound));
+        out.push(row("m22", n, "no such item", v(&frames, &ok), v(&[started.clone(), done.clone()], &ok), Verdict::NotTriggered));
+    }
+    out
+}
+
 // ---- Q0 to Q4 ---------------------------------------------------------------------------
 
 /// The question feature, set at the thread's start as N2.0 set it.
@@ -2257,7 +2432,12 @@ fn no_request(f: &Frames, want: &str, turn_id: &str) -> Seen {
 }
 
 fn async_questions() -> Value {
-    json!([{"title": "Which shade?", "options": ["Blue", "Green"]}])
+    json!([{"title": "Which shade?", "options": ["Blue", "Green"]}, {"title": "Why?"}])
+}
+
+/// What the client is told of them: a question the model gave no choices has `null` there.
+fn async_questions_told() -> Value {
+    json!([{"title": "Which shade?", "options": ["Blue", "Green"]}, {"title": "Why?", "options": null}])
 }
 
 /// Q0. Given: the model calls `request_user_input`, the question feature not set; and the
@@ -2296,13 +2476,13 @@ fn judge_q0(label: &str, sync: bool, frames: &[Value], turn_id: &str, outputs: &
         let msg = f.item("completed", "call_q").map(|x| &x.1["params"]["item"]);
         p.part("the model given accepted", told("\"accepted\":true"))
             .part("the message, delivered async", Seen::eq(msg.map(|i| (str_at(i, "/type"), str_at(i, "/delivery"))), ("agentMessage", "async")))
-            .part("the message's questions", Seen::eq(msg.map(|i| i["questions"].clone()), async_questions()))
+            .part("the message's questions", Seen::eq(msg.map(|i| i["questions"].clone()), async_questions_told()))
     };
     p.part("the turn", Seen::eq(f.turn_end(turn_id).map(|e| e.1), "completed"))
 }
 
 fn counter_q0() -> Vec<Counter> {
-    let msg = |delivery: &str| nf("item/completed", json!({"item": {"id": "call_q", "type": "agentMessage", "delivery": delivery, "questions": async_questions()}}));
+    let msg = |delivery: &str| nf("item/completed", json!({"item": {"id": "call_q", "type": "agentMessage", "delivery": delivery, "questions": async_questions_told()}}));
     let req = rq(0, "item/tool/requestUserInput", json!({}));
     let done = turn_done("u1", "completed");
     let mut out = Vec::new();
@@ -2996,6 +3176,7 @@ fn cases() -> Vec<(&'static str, Test)> {
         ("m19_tool_environment", m19_tool_environment),
         ("m20_retry_action", m20_retry_action),
         ("m21_review_timeout", m21_review_timeout),
+        ("m22_a_message_into_a_running_turn", m22_a_message_into_a_running_turn),
         ("compaction_at_the_automatic_limit", compaction_at_the_automatic_limit),
         ("q0_question_without_the_feature", q0_question_without_the_feature),
         ("q1_question_with_the_feature", q1_question_with_the_feature),
@@ -3008,6 +3189,7 @@ fn cases() -> Vec<(&'static str, Test)> {
         ("t1_refused_start", codex::product::t1_refused_start),
         ("t2_prompt_confirmed_at_the_first", codex::product::t2_prompt_confirmed_at_the_first),
         ("t7_usage_limit", codex::product::t7_usage_limit),
+        ("t13_a_message_asked_for_into_the_turn", codex::product::t13_a_message_asked_for_into_the_turn),
         ("t8_guide_before_a_prompt", codex::product::t8_guide_before_a_prompt),
         ("t9_items_as_rows", codex::product::t9_items_as_rows),
         // The product's requests (14.1.3, commit 6).
@@ -3149,7 +3331,7 @@ fn counter_d6() -> Vec<Counter> {
 fn counters() -> Vec<Counter> {
     [
         counter_m1(), counter_m2(), counter_m3(), counter_m4(), counter_m5(), counter_m6(), counter_m7(), counter_m8(), counter_m9(), counter_m10(), counter_m11(), counter_m12(),
-        counter_answered(), counter_m16(), counter_m17(), counter_m18(), counter_m19(), counter_m20(), counter_m21(), counter_compaction(), counter_d6(),
+        counter_answered(), counter_m16(), counter_m17(), counter_m18(), counter_m19(), counter_m20(), counter_m21(), counter_m22(), counter_compaction(), counter_d6(),
         counter_q0(), counter_q1(), counter_q2(), counter_q3(), counter_q4(), counter_f0(),
         codex::product::counters(),
         codex::asks::counters(),

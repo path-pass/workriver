@@ -352,6 +352,31 @@ fn t4_a_prompt_that_joins_a_turn_codex_started_takes_effect_at_its_next_item() {
     }
 }
 
+/// 5.3 (Lines; M22's order): a message the agent asked for is written into its running turn.
+/// The reply names that turn at once, while the request before still speaks; the echo comes
+/// when Codex takes the message into the next one. Red: `effect` at what the request before
+/// said after the reply; the message held for the turn's end.
+#[test]
+fn a_message_asked_for_joins_the_turn_and_is_effect_after_its_echo() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "work");
+    l.started_as("t1");
+    l.line(echo("started", "p1", "t1"));
+    l.line(spoke("t1"));
+    l.r.give(vec![workriver_sidecar::testing::asked_for("p2", 2, 1, "blue")]);
+    assert_eq!(l.calls("turn/start").len(), 2);
+    l.started_as("t1");
+    l.line(item("started", "t1", json!({"type": "commandExecution", "id": "c1", "command": "ls"})));
+    assert_eq!(l.state("p2"), "begun", "of the request before");
+    l.line(echo("started", "p2", "t1"));
+    l.line(echo("completed", "p2", "t1"));
+    assert_eq!(l.state("p2"), "begun");
+    l.line(spoke("t1"));
+    assert_eq!(l.r.states("p2"), vec!["begun", "effect"]);
+    assert_eq!(l.r.last("p2").unwrap().turn, Some(1), "in the running turn's span");
+}
+
 /// 5.2 (Lines; the order chosen here): the evidence is of the harness turn the message is in.
 /// The reply and the echo name `t1` for `p1`; Codex then starts `t2` (5.4). `t2`'s first item,
 /// its error of the list and its failed end leave `p1` begun; `t1`'s first item is `p1`'s
@@ -1210,17 +1235,21 @@ fn a_revert_that_is_refused_is_recorded_and_changes_nothing_else() {
 /// T9 (Lines; M3's item shapes, and Q0's asynchronous message): what the binary does not send.
 /// A line that is not JSON and a notification the adapter has no kind for are `other` rows,
 /// and nothing fails; an `agentMessage` with `delivery: "async"` and questions is a `message`
-/// row and opens no request; a command's item gives no `pid`, whatever `processId` says (M6).
-/// Red: an asynchronous question read as anything but its message; a line not JSON dropped;
-/// a `pid` taken from `processId`.
+/// row that keeps them as they came, and opens no request; any other message has none; a
+/// command's item gives no `pid`, whatever `processId` says (M6).
+/// Red: an asynchronous question read as anything but its message, or its choices lost; a line
+/// not JSON dropped; a `pid` taken from `processId`.
 #[test]
 fn t9_what_the_binary_does_not_send() {
     let mut l = rig(launch(None, None));
     l.up(VERSION);
     l.r.step(Input::Line(b"not json \xff".to_vec()));
     l.line(nf("thread/somethingNew", json!({"x": 1})));
-    let q = json!({"type": "agentMessage", "id": "msg_q", "text": "Which one?", "phase": "final_answer", "delivery": "async", "questions": [{"title": "Which one?", "options": ["a", "b"]}]});
+    let questions = json!([{"title": "Which one?", "options": ["a", "b"]}, {"title": "Why?", "options": null}]);
+    let q = json!({"type": "agentMessage", "id": "msg_q", "text": "Which one?", "phase": "final_answer", "delivery": "async", "memoryCitation": null, "moderation": null, "questions": questions});
     l.line(item("completed", "t1", q));
+    l.line(item("completed", "t1", json!({"type": "agentMessage", "id": "msg_p", "text": "plain", "phase": "final_answer"})));
+    l.line(item("completed", "t1", json!({"type": "agentMessage", "id": "msg_n", "text": "now", "phase": "final_answer", "delivery": "sync", "questions": [{"title": "now"}]})));
     let cmd = json!({"type": "commandExecution", "id": "call_1", "command": "echo hi", "cwd": "/work", "commandActions": [], "status": "completed", "aggregatedOutput": "hi\n", "exitCode": 0, "processId": "12345"});
     l.line(item("completed", "t1", cmd));
     l.flush();
@@ -1230,6 +1259,9 @@ fn t9_what_the_binary_does_not_send() {
     assert!(l.rows("request").is_empty());
     let msg = l.rows("message");
     assert_eq!((msg[0].body["item"].as_str(), msg[0].body["text"].as_str()), (Some("msg_q"), Some("Which one?")));
+    assert_eq!(msg[0].body["questions"], questions);
+    assert_eq!(msg.len(), 3);
+    assert!(msg[1..].iter().all(|m| m.body.get("questions").is_none()), "{msg:?}");
     let tool = &l.rows("tool")[0].body;
     assert_eq!((tool["tool"].as_str(), tool["output"].as_str(), tool["exit"].as_i64()), (Some("command"), Some("hi\n"), Some(0)));
     assert!(tool.get("pid").is_none(), "{tool}");
