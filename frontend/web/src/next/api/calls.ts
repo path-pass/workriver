@@ -5,7 +5,7 @@ import { withQuery } from './pages'
 import { shown, shownOne, shownPage, type ChatPage, type Message, type Needs } from './messages'
 import type * as Sent from './wire'
 import type {
-  Agent, AgentNow, HarnessAnswer, HarnessRequest, Machine, SignIn, AgentOne, AnswerIn, ApprovalAnswered, CloseIn, CommitIn, CommitNow, DelegateIn, InputOne, Intent, IntentLine, IntentEditIn, IntentIn, IntentNoteIn, IntentNow, IntentOne,
+  Agent, AgentNow, HarnessAnswer, HarnessRequest, Machine, SignIn, AgentOne, AnswerIn, ApprovalAnswered, CloseIn, CommitNow, DelegateIn, InputOne, Intent, IntentLine, IntentEditIn, IntentIn, IntentNoteIn, IntentNow, IntentOne,
   IntentRankIn, Items, LineDiff, Listed, Load, MachineIn, MachineNow, MachineProcesses, Machines, ModelIn, OutputOne, OutputPage, OutputRow,
   DropIn, PutOffs, TogetherIn, TogetherOut, Processes, ProjectEditIn, ProjectIn, ProjectList, ProjectMerge, ProjectNow, ProjectOne, RepositoryEditIn, RepositoryIn, RepositoryNow, RequestWhole, Resolution, Session, Sidebar, StopIn,
   Sweep, SweepIn, SweepNow, TaskOne, TaskRow, TodoEditIn, TodoIn, TodoNow, TodoRankIn, Todos, UnlinkIn, WaitingItem, WholeFile,
@@ -98,7 +98,7 @@ export const lineWhole = (line: string, way: { commit?: string; reading: string;
 /** A line's commits with what each changed, and no patch (R17). */
 export const lineCommits = (line: string) => http().get<LineDiff>(`/api/lines/${enc(line)}/diff?patches=no`)
 /** Links a commit of the task's line to it by hand; the later link stands (W40). */
-export const linkCommit = (task: string, commit: string): Promise<Receipt<CommitNow>> => http().post(`/api/tasks/${enc(task)}/commits`, { commit } satisfies CommitIn)
+export const linkCommit = (task: string, commit: string): Promise<Receipt<CommitNow>> => http().post(`/api/tasks/${enc(task)}/commits`, { commit } satisfies CommitNow)
 export const unlinkCommit = (commit: string, task: string): Promise<Receipt<CommitNow>> => http().post('/api/commits/unlink', { commit, task } satisfies UnlinkIn)
 
 /** The user's R3 includes the data socket and each machine's expired sign-ins. */

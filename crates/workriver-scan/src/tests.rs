@@ -482,12 +482,12 @@ fn what_each_commit_of_a_list_changed() {
     write(repo, "big.txt", &"y\n".repeat(300 * 1024));
     sh(repo, &["add", "."]);
     sh(repo, &["commit", "-q", "-m", "two\n\nTask: i1#2\nCo-Authored-By: b <b@example.invalid>"]);
-    sh(repo, &["commit", "-q", "--allow-empty", "-m", "nothing"]);
+    sh(repo, &["commit", "-q", "--allow-empty", "-m", "nothing\n\nTask: i1#3\n  and more"]);
     sh(repo, &["merge", "-q", "--no-edit", "side"]);
     let head = rev(repo, "HEAD");
     // The merge, the empty one and the change; the root by itself, which is before them.
     let list = newest(repo, &root, &head, 10).unwrap();
-    assert_eq!(list.iter().map(|c| (c.merge, c.task.as_deref())).collect::<Vec<_>>(), [(true, None), (false, None), (false, Some("i1#2"))]);
+    assert_eq!(list.iter().map(|c| (c.merge, c.task.as_deref())).collect::<Vec<_>>(), [(true, None), (false, Some("i1#3 and more")), (false, Some("i1#2"))]);
     let first = Named { hash: root.clone(), ..list[2].clone() };
     let all: Vec<Named> = list.into_iter().chain([first]).collect();
     let did = what_each_changed(repo, &all).unwrap();

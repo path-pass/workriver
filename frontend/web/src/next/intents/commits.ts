@@ -42,22 +42,24 @@ export function commitsOf(task: TaskRow | undefined, commits: Commits | undefine
   return { items: all(commits!).flatMap(c => (owner(c)?.task === task!.id ? [{ ...c, byHand: owner(c)!.byHand }] : [])), more: own.more }
 }
 
-/** The commits read that are no task's. */
-export const looseOf = (commits: Commits, owner: Owner): LooseCommit[] => all(commits).filter(c => owner(c) === null)
+/** The commits read that are no task's, but for the merges that name none: git writes their message. */
+export const looseOf = (commits: Commits, owner: Owner): LooseCommit[] => all(commits).filter(c => owner(c) === null && !(c.changed?.merge && c.task === null))
 
 /** Whether a line has commits to read: it has a branch in a repository. */
 export const hasCode = (l: Line | undefined): l is Line => !!l?.repository && !!l.branch
 
+const NONE: Commits = new Map()
+
 /**
  * The commits of `lines`, read when the view opens and again when a task of `rows` comes or
- * changes its state: no notice says that a branch moved, and a diff is not read on any (14.3).
+ * changes its state, or a line its branch or base: no notice says that a branch moved, and a diff is not read on any (14.3).
  */
 export function useCommits(name: string, lines: Line[], rows: TaskRow[] | undefined): Commits | undefined {
-  const ids = lines.filter(hasCode).map(l => l.id)
-  const { data, retry } = useLive<Commits>(rows && ids.length > 0 ? `commits:${name}` : null, [], async life => {
+  const code = lines.filter(hasCode)
+  const { data, retry } = useLive<Commits>(rows && code.length > 0 ? `commits:${name}` : null, [], async life => {
     const out = new Map<string, { items: Commit[]; more: boolean } | null>()
     // One after another: each runs git on the machine that has the line.
-    for (const id of ids) {
+    for (const { id } of code) {
       if (out.size > 0) going(life)
       try {
         const r = await calls.lineCommits(id)
@@ -69,11 +71,11 @@ export function useCommits(name: string, lines: Line[], rows: TaskRow[] | undefi
     }
     return out
   })
-  const now = rows && `${ids.join()} ${rows.map(r => r.id + r.state).join()}`
+  const now = rows && `${code.map(l => [l.id, l.branch, l.base]).join()} ${rows.map(r => r.id + r.state).join()}`
   const read = useRef(now)
   useEffect(() => {
     if (read.current !== undefined && read.current !== now) retry()
     read.current = now
   }, [now, retry])
-  return data
+  return rows && code.length === 0 ? NONE : data
 }

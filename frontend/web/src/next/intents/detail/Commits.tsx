@@ -9,6 +9,7 @@ import { useAct } from '../../api/act'
 import type { Commit } from '../../api/wire'
 import { RefusalLine } from '../../app/frames'
 import { LINK, Redraw } from '../../app/Placed'
+import { useCodeText } from '../../code/text'
 import { changes, useKept } from '../../lib/kept'
 import type { TaskCommit, TaskCommits } from '../commits'
 import { useIntentText } from '../text'
@@ -40,6 +41,7 @@ export function CommitLine({ c, children }: { c: Commit; children?: ReactNode })
 
 export function Committed({ task, made, under }: { task: string; made: Made; under: boolean }) {
   const { t } = useIntentText()
+  const { t: code } = useCodeText()
   const act = useAct()
   const kept = useCommitRows(made, under)
   const unlink = async (hash: string) => { if (await act.run(() => calls.unlinkCommit(hash, task))) kept.own(hash, 'goes') }
@@ -51,6 +53,7 @@ export function Committed({ task, made, under }: { task: string; made: Made; und
           {c.byHand && <> · {t('io.linked')} · <button type="button" className={LINK} disabled={act.busy} onClick={() => void unlink(c.hash)}>{t('io.unlink')}</button></>}
         </CommitLine>
       ))}
+      {made.list?.more && <div className="text-xs text-ink-2">{code('moreCommits')}</div>}
       {act.error !== null && <RefusalLine error={act.error} />}
       {kept.redraw}
     </div>
@@ -63,10 +66,13 @@ export function Changed({ made, over }: { made: Made; over: boolean }) {
   const kept = useCommitRows(made, true)
   const each = kept.shown.flatMap(s => (s.row.changed && !s.row.changed.merge ? [s.row.changed] : []))
   const paths = [...new Set(each.flatMap(c => c.paths))]
-  const none = made.list === null ? t('io.notRead') : made.list && made.open && !made.list.more && !over && t('io.noChanges')
+  const cut = each.some(c => c.paths.length < c.files)
+  // By what was read last, and by its counts: a path may be left out, and what came may wait.
+  const some = made.list?.items.some(c => c.changed && !c.changed.merge && c.changed.files > 0)
+  const none = made.list === null ? t('io.notRead') : made.list && made.open && !made.list.more && !over && !some && t('io.noChanges')
   return (
     <div ref={kept.list} tabIndex={-1} className="outline-none">
-      {paths.length > 0 ? <div className="font-mono text-xs text-ink-2" data-changed="">{paths.map(visible).join(t('io.sep'))}{each.some(c => c.paths.length < c.files) && ' …'}</div> : none && <div className="text-xs text-ink-2">{none}</div>}
+      {paths.length > 0 || cut ? <div className="font-mono text-xs text-ink-2" data-changed="">{paths.map(visible).join(t('io.sep'))}{cut && ' …'}</div> : <div className="min-h-4 text-xs text-ink-2" data-changed="">{none}</div>}
       {kept.redraw}
     </div>
   )

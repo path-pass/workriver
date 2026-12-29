@@ -43,12 +43,13 @@ describe('whose a commit is', () => {
     expect(owner(commit('c4'))).toEqual({ task: 't2', byHand: true })
   })
 
-  it('a task’s are the oldest first, each once, of every line read; one of no task is loose, a merge too', () => {
+  it('a task’s are the oldest first, each once, of every line read; one of no task is loose, but not a merge that names none', () => {
     // As the service gives them: the newest first.
-    const all = read({ l1: [commit('c4'), commit('c2', null, { changed: { merge: true, files: 9, add: 0, del: 0, paths: [] } }), commit('c1', 'i14#1')], l2: [commit('c5', 'i14#1'), commit('c1', 'i14#1'), commit('c2')] })
+    const merge = { changed: { merge: true, files: 9, add: 0, del: 0, paths: [] } }
+    const all = read({ l1: [commit('c4'), commit('m2', 'i14#7', merge), commit('m1', null, merge), commit('c2'), commit('c1', 'i14#1')], l2: [commit('c5', 'i14#1'), commit('c1', 'i14#1'), commit('c2')] })
     expect(commitsOf(rows[0], all, owner)?.items.map(c => [c.hash, c.byHand])).toEqual([['c1', false], ['c5', false]])
     expect(commitsOf(rows[1], all, owner)?.items.map(c => [c.hash, c.byHand])).toEqual([['c4', true]])
-    expect(looseOf(all, owner).map(c => [c.hash, c.line])).toEqual([['c2', 'l1']])
+    expect(looseOf(all, owner).map(c => [c.hash, c.line])).toEqual([['c2', 'l1'], ['m2', 'l1']])
   })
 
   it('a line not read yet, and one that cannot be read, are not a line with no commits', () => {
@@ -79,7 +80,7 @@ describe('when they are read', () => {
     await new Promise(r => setTimeout(r, 230))
   })
 
-  it('the lines with a branch, once their tasks are read; again when a task’s state changes, not on another change of it', async () => {
+  it('the lines with a branch, once their tasks are read; again when a task’s state changes or a line’s branch or base, not on another change of a task', async () => {
     const lines = [line('l1'), line('l2', { branch: null }), line('l3', { repository: null })]
     await draw(lines, undefined)
     expect(got.asked).toEqual([])
@@ -91,6 +92,18 @@ describe('when they are read', () => {
     expect(got.asked).toEqual(['l1'])
     await draw(lines, [task(1, { state: 'delivered' })])
     expect(got.asked).toEqual(['l1', 'l1'])
+    await draw([line('l1', { branch: 'feat/new' })], [task(1, { state: 'delivered' })])
+    expect(got.asked).toHaveLength(3)
+    await draw([line('l1', { branch: 'feat/new', base: 'next' })], [task(1, { state: 'delivered' })])
+    expect(got.asked).toHaveLength(4)
+  })
+
+  it('with no line to read there are none, once the tasks are read', async () => {
+    await draw([line('l1', { branch: null })], undefined)
+    expect(seen).toBeUndefined()
+    await draw([line('l1', { branch: null })], [task(1)])
+    expect(seen).toEqual(new Map())
+    expect(got.asked).toEqual([])
   })
 
   it('a line the service refuses is that line’s alone; no answer at all keeps what was shown', async () => {

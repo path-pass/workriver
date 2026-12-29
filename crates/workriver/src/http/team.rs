@@ -685,16 +685,9 @@ async fn add_note(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<St
     .await
 }
 
-#[derive(Deserialize, TS)]
+/// A commit to link to a task by hand, by its id or the beginning of it; linked or let go, by its full id.
+#[derive(Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts")]
-pub(super) struct CommitIn {
-    /// Its id, or the beginning of it.
-    commit: String,
-}
-
-/// A commit linked to a task by hand, or one that is no longer, by its full id.
-#[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub(super) struct CommitNow {
     commit: String,
@@ -703,7 +696,7 @@ pub(super) struct CommitNow {
 /// T21, W40 `commit link`: a commit of the task's line.
 async fn link_commit(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<CommitNow> {
     let id = task_id(&id)?;
-    let x: CommitIn = body(&b)?;
+    let x: CommitNow = body(&b)?;
     blocking(move || {
         let p = &e.parts;
         let hash = views::diff::commit_of(p.b, &called.caller, p.me, p.data, &id, &x.commit)?;

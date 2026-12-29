@@ -68,7 +68,7 @@ pub fn in_range(repo: &Path, from: &str, to: &str, hash: &str) -> Result<bool> {
 /// The commits `args` name, first parent, by name only: plumbing's list (`rev-list`), which
 /// reads none of `log`'s settings.
 fn named(repo: &Path, args: &[&str]) -> Result<Vec<Named>> {
-    let fmt = "--format=%H%x00%aI%x00%an%x00%P%x00%(trailers:key=Task,valueonly,separator=%x2C)%x00%s";
+    let fmt = "--format=%H%x00%aI%x00%an%x00%P%x00%(trailers:key=Task,valueonly,unfold,separator=%x2C)%x00%s";
     let out = git(repo, &[&["rev-list", "--no-commit-header", "--first-parent", fmt][..], args, &["--"]].concat())?;
     Ok(out
         .lines()

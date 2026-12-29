@@ -998,7 +998,7 @@ describe('what the user does with it', () => {
 describe('its commits', () => {
   const on = { ...line, repository: 'r1', state: 'open' } as Line
   const commit = (hash: string, o: Partial<Commit> = {}): Commit => ({ hash, subject: `subject ${hash}`, author: 'a', date: '', task: 'i14#1', changed: { merge: false, files: 2, add: 1200, del: 3, paths: ['src/a.rs', `src/${hash}.rs`] }, ...o })
-  const given = (items: Commit[] | null, id = 'l1'): Commits => new Map([[id, items && { items, more: false }]])
+  const given = (items: Commit[] | null, more = false): Commits => new Map([['l1', items && { items, more }]])
   const lines = () => [...output().querySelectorAll('[data-commit]')].map(e => e.textContent)
   /** Where what came waits, while there is some. */
   const redraw = () => host.querySelector('[data-act="redraw"]')
@@ -1015,6 +1015,9 @@ describe('its commits', () => {
     expect(lines()).toEqual(['subject c1 · 2 files +1,200 −3', 'subject c3 · 1 file +0 −5 · linked by hand · Unlink'])
     expect(output().textContent!.indexOf('subject c3')).toBeLessThan(output().textContent!.indexOf('All of it'))
     expect(got.read).toEqual([])
+    expect(output().textContent).not.toContain('Older commits are not listed.')
+    await draw(done, { on, commits: given([commit('c1')], true) })
+    expect(output().textContent).toContain('Older commits are not listed.')
   })
 
   it('one linked by hand is let go by the user, once; refused, it says why', async () => {
@@ -1083,10 +1086,23 @@ describe('its commits', () => {
     act(() => root.render(null))
     await draw(review(), { on, commits: given([]) })
     expect(input().textContent).toContain('No changes yet')
+    // One that comes waits, and what was said is not true any more; its line stays, so nothing moves.
+    await draw(review(), of)
+    expect(redraw()).not.toBeNull()
+    expect(input().querySelector('[data-changed]')!.textContent).toBe('')
+    act(() => root.render(null))
+    // The answer had no room for its paths.
+    await draw(review(), { on, commits: given([commit('c1', { task: 'i14#2', changed: { merge: false, files: 1, add: 1, del: 0, paths: [] } })]) })
+    expect(input().querySelector('[data-changed]')!.textContent).toBe(' …')
     act(() => root.render(null))
     // Its line may be merged by now, and has no commit of its own any more.
     await draw(review({ state: 'delivered' }), { on, commits: given([]) })
     expect(input().textContent).not.toContain('No changes yet')
+  })
+
+  it('a review’s own, linked to it by hand, stand in its Output', async () => {
+    await draw(whole({ kind: 'review', reviews: ID(2) }), { on, commits: given([commit('c1', { task: null })]), list: [row(1, { kind: 'review', linked: ['c1'] }), ...rows.slice(1)] })
+    expect(lines()).toEqual(['subject c1 · 2 files +1,200 −3 · linked by hand · Unlink'])
   })
 
   describe('of no task', () => {
@@ -1116,8 +1132,18 @@ describe('its commits', () => {
       expect(host.querySelector('[data-placeholder]')).not.toBeNull()
       await draw(done, { node: loose({ commits: given([]) }) })
       expect(host.querySelector('[data-not-here]')).not.toBeNull()
+      await draw(done, { node: loose({ commits: given(null) }) })
+      expect(host.querySelector('[data-not-here]')).toBeNull()
+      expect(host.textContent).toContain('The commits could not be read.')
       await press(host.querySelector('[data-close]'))
       expect(got.went.pop()).toEqual({ kind: 'intent', project: 'p', intent: 'i1', view: 'flow' })
+    })
+
+    it('whose it is is worked out once, not for each task', async () => {
+      let read = 0
+      const list = Array.from({ length: 50 }, (_, i) => Object.defineProperty(row(i + 1), 'linked', { get: () => void read++ }))
+      await draw(done, { node: loose({ list }) })
+      expect(read / list.length).toBeLessThan(5)
     })
   })
 })

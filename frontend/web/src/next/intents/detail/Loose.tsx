@@ -27,7 +27,8 @@ export function LoosePanel({ address, hash, intentNo, lines, rows, commits, narr
   const close = () => go({ kind: 'intent', project, intent, view: 'flow' })
   useEscape('panel', close)
   const c = useMemo(() => commits && looseOf(commits, () => null).find(c => c.hash === hash), [commits, hash])
-  const owner = c && rows?.find(r => r.id === ownersOf(rows, intentNo)(c)?.task)
+  const of = c && rows && ownersOf(rows, intentNo)(c)?.task
+  const owner = rows?.find(r => r.id === of)
   const line = lines.find(l => l.id === c?.line)
   return (
     <div className="@container/task mx-2 mt-1 mb-2 flex min-h-0 flex-1 flex-col overflow-y-auto rounded-md border border-line bg-surface" data-loose={hash}>
@@ -60,7 +61,7 @@ export function LoosePanel({ address, hash, intentNo, lines, rows, commits, narr
             {line && <div className="mt-1 font-mono text-xs text-ink-2">{visible(lineName(line))}</div>}
           </>}
         />
-      ) : commits ? <NotHere /> : <Placeholder />}
+      ) : !commits ? <Placeholder /> : [...commits.values()].includes(null) ? <p className="px-3 text-xs text-ink-2">{t('io.notRead')}</p> : <NotHere />}
     </div>
   )
 }

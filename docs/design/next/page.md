@@ -691,11 +691,14 @@ the present page's panel: the same order, words and marks, on what the new recor
 ### 5.1b A task's commits, and a commit of no task
 
 - **Whose a commit is**: the task it was linked to by hand; else the one its message's trailer names, `Task: i14#9`, in the
-  line's own intent; else no task's, a merge of the base with no trailer too. The page works it out from the tasks' rows (`linked`) and the
+  line's own intent; else no task's. A merge that names no task is not counted among those: git writes its message, and
+  each merge of the base would be one. The page works it out from the tasks' rows (`linked`) and the
   commits read (`task`), so a link shows with the tasks' read, and no git is run for it.
 - **In the panel**, at the head of Output, the oldest first: its subject, how many files, lines added and removed; "linked by hand" and
   "Unlink" of one that was. In the Input of a review, the files the reviewed task's commits changed, each once, merges aside; none
-  while the review is open: "No changes yet". A line the service refuses says that its commits could not be read, never that there are none.
+  while the review is open: "No changes yet", said by the counts of what was read last, whatever waits behind "list changed" or
+  has a path left out (then "…"). A line the service refuses says that its commits could not be read, never that there are none, in
+  the panel of a commit of no task too. One with more commits than are listed says so under its task's. A commit linked to a review stands in that review's own Output.
 - **They move nothing** (10): the panel waits for them, 2 s at most, before it is drawn. One that comes after that, over what was handed in or in a
   review's Input, waits behind "list changed" (10), in a place that was there.
 - **A commit of no task has a node** in the flow: dashed, red, its id's first 8 digits, "Unregistered", its subject, its branch. It has no
@@ -703,7 +706,7 @@ the present page's panel: the same order, words and marks, on what the new recor
   and no task moves when they come. Picked, its panel says that its input is unknown and has the choice of a task of its line,
   gates aside (W40); once it is one's, that task stands there, a link. Its conversation is the channel's.
 - **What is read**: `GET /api/lines/{id}/diff?patches=no` of each open line with a branch, one after another, when the flow opens
-  and when a task comes or changes its state; of a closed line, by the panel of a task on it. No notice says that a branch moved (14.3). A line
+  and when a task comes or changes its state, or a line its branch or base; of a closed line, by the panel of a task on it. No notice says that a branch moved (14.3). A line
   merged has no commits of its own any more, and its tasks' panels none.
 
 ### 5.2 Code (decision 128)

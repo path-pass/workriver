@@ -265,14 +265,8 @@ merge: boolean, files: number, add: number, del: number,
  */
 paths: Array<string>, };
 
-export type CommitIn = { 
 /**
- * Its id, or the beginning of it.
- */
-commit: string, };
-
-/**
- * A commit linked to a task by hand, or one that is no longer, by its full id.
+ * A commit to link to a task by hand, by its id or the beginning of it; linked or let go, by its full id.
  */
 export type CommitNow = { commit: string, };
 

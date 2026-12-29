@@ -55,7 +55,7 @@ export function TaskPanel({ address, task, intentNo, decider, intent, team, line
   const lookup = useMemo<Lookup>(() => ({ project: address.project, names, agents }), [address.project, names, agents])
   const t = stale ? found.gate : own
   // Its own commits, and those of the task it reviews. A closed line's are read here alone.
-  const mine = t && t.kind !== 'gate' && t.kind !== 'review' ? t : undefined
+  const mine = t?.kind === 'gate' ? undefined : t
   const reviewed = t && rows?.find(r => r.id === t.reviews)
   const older = useCommits(`task:${task}`, lines.filter(l => l.state !== 'open' && (l.id === mine?.line || l.id === reviewed?.line)), rows)
   const owner = useMemo(() => ownersOf(rows ?? [], intentNo), [rows, intentNo])
