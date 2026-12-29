@@ -394,7 +394,7 @@ fn a_card_shows_its_request_to_whom_r10_allows_and_to_another_worker_its_kind_an
                 let p = caller.principal(v)?;
                 let scope = workriver::access::chat::scope(&p)?;
                 let m = w.n.chat.full(v, &scope, card.clone()).map_err(|e| Error::Fault(workriver_unit::Fault::new(workriver_unit::FaultKind::Refused, e.to_string())))?;
-                workriver::views::messages(w.n.b, v, caller, vec![m])
+                workriver::views::messages(w.n.b, v, w.n.chat, caller, vec![m])
             })
             .unwrap()
     };

@@ -41,7 +41,14 @@ impl Core {
             Fact::Reverted { turn } => {
                 self.harness_turns.remove(&turn);
             }
-            Fact::Echo { entry, turn } => self.echo(&entry, &turn),
+            Fact::Accepted { entry, turn } => {
+                self.message_named(&entry, &turn);
+            }
+            Fact::Echo { entry, turn } => {
+                if let Some(m) = self.message_named(&entry, &turn) {
+                    m.read = true;
+                }
+            }
             Fact::ModelOutput { turn } => self.model_output(&turn),
             Fact::Refused { entry, error } => {
                 if self.message.as_ref().is_some_and(|m| m.id == entry) {
@@ -154,25 +161,28 @@ impl Core {
         self.settled_something();
     }
 
-    /// The echo names the harness turn the message is in, the first one of its own frames
-    /// that names one, and ends nothing (4.4, 5.2).
-    fn echo(&mut self, entry: &str, h: &str) {
+    /// A frame of the message's own names the harness turn it is in, the first that names one,
+    /// and ends nothing (4.4, 5.2). The message, when it is the one begun.
+    fn message_named(&mut self, entry: &str, h: &str) -> Option<&mut super::Message> {
         if self.message.as_ref().is_none_or(|m| m.id != entry) {
-            return self.log(format!("an echo of {entry:?}, which is not the message begun"));
+            self.log(format!("a turn named for {entry:?}, which is not the message begun"));
+            return None;
         }
         if !self.harness_turns.contains_key(h) {
             self.harness_turn(h);
         }
         let m = self.message.as_mut().expect("the message begun");
         m.turn.get_or_insert_with(|| h.to_owned());
+        Some(m)
     }
 
     /// The model began an item of output in harness turn `h`: the message begun without a
     /// result in that turn takes effect (5.2, decision 180), in the transaction of the output,
     /// and a guide it carried is the session's from now on; the model's first output in a try
-    /// ends the note (8.2). Output of another harness turn is no message's evidence.
+    /// ends the note (8.2). Output of another harness turn is no message's evidence, nor is
+    /// what a running turn says before it echoes the message put into it (5.3).
     fn model_output(&mut self, h: &str) {
-        let Some(m) = self.message_in(h) else { return };
+        let Some(m) = self.message_in(h).filter(|m| m.read) else { return };
         if m.guided {
             self.guide = self.launch.guide.as_ref().map(|g| g.hash.clone());
         }

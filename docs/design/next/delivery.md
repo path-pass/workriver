@@ -12,7 +12,7 @@ mechanism is here only where a need is named for it. The user's decisions it res
 |---|---|
 | **N1** | A thing sent to an agent arrives. It is not lost |
 | **N2** | It is never done twice. The admitted exceptions, each the user's: a loss of power between a write and its record (decision 123); a lost file (175); a manager's machine changed and changed back (184); and R5's own, a message the harness said it did not run |
-| **N3** | A message is not pushed into a running turn. Today's condition, not a principle of the user's (decision 116): lifting it later is one condition of "free" |
+| **N3** | A message is not pushed into a running turn, but the one its agent asked for (section 5). Today's condition, not a principle of the user's (decision 116): lifting it later is one condition of "free" |
 | **N4** | Its sender sees what became of it |
 | **N5** | A stop, a close and an answer act while the agent is busy |
 
@@ -102,8 +102,8 @@ The words, their look and what stands beside each are [page.md](page.md) section
 | Asks that | The harness has this input | This answer is given to that request | That turn is interrupted | That start is closed: nothing of it runs |
 | Names | The agent | A start and a request of it | A start and a turn of it | A start |
 | Order number | 1000 the user and the system, 2000 a manager, 3000 a teamlead, 4000 a worker | 300 | 200 | 100 |
-| Begun when | The agent is **free** | The request is open | The turn runs and the harness has named it, so that there is something to interrupt | At once |
-| Evidence: `effect` | The model's first output after it (decision 180). Not the harness's echo of it, not the return of the call that wrote it, not the end of its turn | The answer's exchange with the harness is complete, or the harness said the request is over. Nothing of what the harness did with it | Once begun, the first of two: the interrupt's write is done, or the turn has ended. A turn has one interrupt: a stop of a turn whose interrupt is under way joins it (begun, no second write) and ends with it, by the same evidence; once that evidence came, a stop of the turn is `effect` at once. Nothing is concluded about why the turn ended | The harness and what a close ends are gone ([sidecar.md](sidecar.md) 6.1) |
+| Begun when | The agent is **free**; one the agent asked for, in its running turn too (below) | The request is open | The turn runs and the harness has named it, so that there is something to interrupt | At once |
+| Evidence: `effect` | The model's first output after it (decision 180); of one put into a running turn, the first after the harness's echo of it ([sidecar.md](sidecar.md) 5.3). Not the harness's echo of it, not the return of the call that wrote it, not the end of its turn | The answer's exchange with the harness is complete, or the harness said the request is over. Nothing of what the harness did with it | Once begun, the first of two: the interrupt's write is done, or the turn has ended. A turn has one interrupt: a stop of a turn whose interrupt is under way joins it (begun, no second write) and ends with it, by the same evidence; once that evidence came, a stop of the turn is `effect` at once. Nothing is concluded about why the turn ended | The harness and what a close ends are gone ([sidecar.md](sidecar.md) 6.1) |
 | Cannot be done: `not_done` | `refused`: the harness answered the write with an error. `no_output`: the turn it started ended and the model had given no output. Neither when the error is "cannot be used now": then it is to do again (below) | `request_ended`: the request is not open (it ended, was answered, or is of a start that is over). `refused`: the harness answered the write with an error. `cannot_read`: the adapter cannot address the answer to the harness's request | The turn is not running: it ended before the stop was begun, or is of a start that is over | Never. A close of a start that is over is `effect`: what it asks is so |
 
 - **Free** is the sidecar's own judgement, whole: the harness is up, and the data service has
@@ -111,6 +111,20 @@ The words, their look and what stands beside each are [page.md](page.md) section
   request the harness waits on is open; no message is begun and without its result; the
   harness is not known to be unusable now (below); no close is begun. This is N3, and "one message at a
   time" is part of it, not a rule beside it.
+- **A message the agent asked for goes into its running turn** (the user, 2026-12-29): the
+  user's answer to a question the agent asked and did not wait for ([chat.md](chat.md)
+  section 7). The data service says of such a message in which start the agent asked
+  (`asked_for`, [sidecar.md](sidecar.md) 3.4). One asked in an earlier start, whose work
+  this is not, waits for "free", as does a message without that word. While a turn runs,
+  the first of these is begun, past the others, which keep their place. All else "free"
+  asks for holds here too: no request the harness waits on is open, no message is begun,
+  the harness can be used, no close is begun. And no interrupt was written for the turn:
+  what the user stopped gets nothing more. When the agent is free the two numbers alone
+  give the order. A turn that ends before it read the message ends it `no_output`. When the
+  quota runs out before the model's first output after the echo, the answer is to do again
+  as any message, and is written once more when the harness can be used. The turn had
+  output before, so it is not reverted (section 10): the agent's history then has the
+  answer twice.
 - **The sidecar looks at its entries whenever something happens to it**: a frame arrives,
   the harness says something, a timer comes due. It is the only writer of its file, so
   between two of these there is nothing to find; the one timer of its own is the minute

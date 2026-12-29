@@ -20,15 +20,25 @@ pub enum Kind {
 pub type Entry = (&'static str, &'static str, Verdict, Kind);
 
 /// The 48 original cases gave the same 199 verdicts on all three versions.
-/// Automatic compaction was measured only on 0.179.0.
+/// Automatic compaction and a message into a running turn were measured only on 0.179.0.
 pub const VERSIONS: &[(&str, &[&[Entry]])] = &[
     ("0.174.0", &[V0_174_0]),
     ("0.177.4", &[V0_174_0]),
-    ("0.179.0", &[V0_174_0, COMPACTION]),
+    ("0.179.0", &[V0_174_0, COMPACTION, INTO]),
 ];
 
 const COMPACTION: &[Entry] = &[
     ("compaction_at_the_automatic_limit", "automatic compaction in turn four, then another turn", Found, Checked),
+];
+
+const INTO: &[Entry] = &[
+    ("m22_a_message_into_a_running_turn", "a message while the model answers: the turn's next request has it, the running one not", Found, Checked),
+    ("m22_a_message_into_a_running_turn", "its echo comes after all the running request said and before the next one says anything", Found, Checked),
+    ("m22_a_message_into_a_running_turn", "the rest of what the model was saying is dropped", Found, Checked),
+    ("m22_a_message_into_a_running_turn", "a message while the model sleeps: the sleep ends, the next request has both", Found, Checked),
+    ("m22_a_message_into_a_running_turn", "a message while a command runs: the command runs to its end, the next request has both", Found, Checked),
+    ("t13_a_message_asked_for_into_the_turn", "T13 the question itself is the effect of the message that began the turn", Found, Checked),
+    ("t13_a_message_asked_for_into_the_turn", "T13 a message the agent asked for goes into its running turn, and is effect once, at the model's first item after its echo", Found, Checked),
 ];
 
 /// The points `case` expects of `version`, in order; `None` when the version is not known.

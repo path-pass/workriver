@@ -44,6 +44,28 @@ export function sentSince(before: ReadonlySet<string>, pending: readonly Pending
 /** The id of the row drawn for a draft: never a message's. */
 export const pendingId = (draft: string) => `draft:${draft}`
 
+/** The message drawn at once from the draft, "not delivered", until the written row replaces it. */
+export function drawn(place: { project: string; intent?: string; root?: string }, text: string, to: string, draft: string): Message {
+  return {
+    id: pendingId(draft),
+    project: place.project,
+    place: { channel: place.intent ? { kind: 'intent', id: place.intent } : { kind: 'project', id: place.project }, root: place.root ?? null },
+    author: { kind: 'user' },
+    kind: 'text',
+    text,
+    long: false,
+    record: null,
+    recipient: to,
+    created_at: new Date().toISOString(),
+    pos: 0,
+    replies: null,
+    replies_shown: null,
+    draft,
+    attachments: [],
+    delivery: { kind: 'message', agent: '', word: 'not_delivered', reason: null, beside: null, since: null, take_back: null },
+  }
+}
+
 /** The page's one queue of posts: each runs once the one asked for before it is settled. */
 export class Turns {
   private last: Promise<void> = Promise.resolve()

@@ -185,6 +185,34 @@ test('W22_and_W25_a_post_shows_at_once_waits_its_turn_and_is_taken_back', async 
   await expect(first.locator('[data-take-back="offered"]')).toBeVisible()
 })
 
+test('a question the agent does not wait for is answered on its card, once, while the agent works on', async ({ page, d }) => {
+  const b = await idleTeamlead(d)
+  await open(page, d, `/p/${b.project}/i/${b.intent}`)
+  // The fake harness asks two questions without waiting and works on; the teamlead is in its channel.
+  await d.api.post('/api/chat/post', { place: `intent:${b.intent}`, text: 'see to the button: asides', draft: crypto.randomUUID() })
+  const card = page.locator('[data-conversation-list] [data-card="question"]')
+  await expect(card).toContainText('Which colour should the button be?')
+  await expect(card).toContainText('it goes on without waiting')
+  const send = card.getByRole('button', { name: 'send', exact: true })
+  await expect(send).toBeDisabled()
+  await card.getByRole('radio', { name: 'blue' }).check()
+  await card.getByRole('textbox').last().fill('Save')
+  await send.click()
+  await expect(card.locator('[data-answered]')).toContainText('answered · You · ')
+  await expect(card.locator('[data-text]')).toContainText('What should it say?')
+  await expect(card.locator('[data-text]')).toContainText('Save')
+  await expect(send).toHaveCount(0)
+  // The turn it asked in runs until stopped: the answer goes into it.
+  await expect(card.locator('[data-state="took_effect"]')).toBeVisible()
+  await expect(card.locator('[data-state]')).toHaveText('took effect')
+  const id = (await page.locator('[data-conversation-list] [data-message]', { has: page.locator('[data-card="question"]') }).getAttribute('data-message'))!
+  const answers = (await newest(d, `intent:${b.intent}`, id)).filter(m => m.id !== id)
+  // once: the card shows the answer, so it is written: one message of the user's to that agent, in the card's thread.
+  expect(answers.map(m => [m.author.kind, m.recipient, m.draft, m.text])).toEqual([['user', `agent:${b.lead}`, id, '> Which colour should the button be?\n\nblue\n\n> What should it say?\n\nSave']])
+  await page.reload()
+  await expect(card.locator('[data-answered]')).toBeVisible()
+})
+
 test('the_users_own_message_sent_while_the_list_puts_itself_at_its_bottom_is_drawn_there', async ({ page, d }) => {
   const b = await idleTeamlead(d)
   await signIn(page, d)

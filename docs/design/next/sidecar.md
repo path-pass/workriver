@@ -716,14 +716,20 @@ rule that asks for a working team its exception); sending `events` a second time
 cursor back).
 
 A delivery is `{id, kind, what, order_no, no, void, begun}`
-([delivery.md](delivery.md) section 6) with `what` one of `prompt {text}`,
+([delivery.md](delivery.md) section 6) with `what` one of `prompt {text, asked_for?}`,
 `stop {generation, turn}`, `answer {generation, request, answer}`, `close {generation}`,
-spelled **[one-way]**: `{"prompt":{"text":…}}`, `{"stop":{"generation":…,"turn":…}}`,
+spelled **[one-way]**: `{"prompt":{"text":…}}`,
+`{"prompt":{"text":…,"asked_for":2}}`, `{"stop":{"generation":…,"turn":…}}`,
 `{"answer":{"generation":…,"request":…,"answer":…}}`, `{"close":{"generation":…}}`. An
 answer that names an option is `{"option":"<id>"}`; an answer to a form is the form's own
 (5.5). `generation` is the start a stop, an answer or a close names: one of a start that
 is over is settled by [delivery.md](delivery.md) section 5 (a stop and an answer
-`not_done`, a close `effect`), not dropped.
+`not_done`, a close `effect`), not dropped. `asked_for` is on the user's message whose
+draft is the id of a question's card the recipient wrote ([chat.md](chat.md) section 7), and
+absent on every other: the number of the start that asked, from the card's own draft. A
+sidecar puts the message into its running turn only when that is its own start; an entry kept
+in the file since an earlier start waits for "free" as any message. So does one made without
+it, and a sidecar from before it reads the text alone.
 
 **A delivery's id** is the data service's text, and from N2 on it is kept in files
 **[one-way]**: `prompt:<thing_id>/<recipient>` (the message's id; the recipient as chat stores it),
@@ -1047,7 +1053,7 @@ change. The frame itself is beside the body, in `raw` (4.1).
 | `launch` | `harness`, `version?`, `model?`, `session`, `resumed`, `guide?` (the hash of the session's recorded guide, 5.1), `pid`, `start` (null when it could not be read), `pgid`, `sid`, **`boot`** (2.4; absent when it could not be read) | — (the first `state` carries what X11 needs) |
 | `state` | `state`; on the first after "up" also `session`, `runs_model?`, `runs_version?`, so that a replay gives the notice X11 needs. A model reported later goes in `runs_model` with the current state and turn | `state` |
 | `prompt` | `id` (the delivery's), `text`, `guide?` (the hash of the guide put before the text, 5.1) | — |
-| `message` | `item`, `text`, `phase?` | — |
+| `message` | `item`, `text`, `phase?`, `questions?` (what the message asks without waiting, 5.5: each a `title` and its `options?`, which Codex gives as `null` for a question with no choices) | — |
 | `delta` | `item`, `of`: what its text is a piece of (`message`: a message's or a plan's text; `reasoning`: a reasoning's; `output`: a tool's output, for Codex a command's or a file change's; `input`: a tool's input, for Claude a tool use's, as JSON), `text`: what was added since this item's last row | — |
 | `reasoning` | `item`, `text` | — |
 | `tool` | `item`, `tool` (`command` / `file` / `mcp` / `web` / `other`), `phase` (`started` / `completed`), `title`, `input?`, `output?`, `exit?`, `diff?`: one unified text, each file under its own `---`/`+++` header (for Codex the adapter joins a file change's changes: an update's hunks, an added or deleted file's content as one hunk). `input` and `output` are what the harness gave, a text or not. For Codex an MCP call's `output` is its `result`, or its `error` when the result is null: a call that failed keeps why | — |
@@ -1114,7 +1120,8 @@ sidecar's own:
   at the one place the core chooses what to begin (the look at the end of every step),
   however it came to be so: given void, taken back while to do, or put back to do after
   a take-back that came while it was begun. It is never begun again.
-- **A message is begun in the step that judged the agent free**: the judgement and the
+- **A message is begun in the step that judged the agent free, or its running turn one that
+  takes a message it asked for** ([delivery.md](delivery.md) section 5): the judgement and the
   write come from one call of the core, and nothing is read between them. One message is
   begun at a time; the others stay to do, across a close and across the harness's death
   too. (A turn the harness begins by itself at that instant is the harness's to join,
@@ -1376,12 +1383,12 @@ word and stays one here: nothing below it may be built on.
 
 | The entry | Written | Evidence | The entry ends |
 |---|---|---|---|
-| A message | `turn/start {threadId, input: [{type: "text", text}], clientUserMessageId: <the delivery's id>}` | **The model's first output** ([delivery.md](delivery.md) section 5; decision 180). In that harness turn after the write, the adapter gives `ModelOutput` at `item/started` for `agentMessage`, `plan`, `reasoning`, `commandExecution`, `fileChange`, `mcpToolCall` and `dynamicToolCall` (X1). Codex reports two model tool calls only as requests to the user. For `item/tool/requestUserInput` and `item/permissions/requestApproval` with a nonempty `turnId`, the adapter gives `ModelOutput` for that turn before it reports the request or refuses a question it cannot show (Q2, M15, X3, R3). A command or file approval adds no output of its own (M13, M14), nor does a card for an automatic denial. The core takes only the first output in the message's turn and ends the message once. The echo (`item/started` or `item/completed` of a `userMessage` whose `clientId` is the id) and the success reply to `turn/start` name the harness turn as the message's (the adapter's fact `Echo`, with the entry) and end nothing; `turn/started` names no message's turn | `effect`, with the turn. An error reply to `turn/start`: `not_done`, `refused`, with the error as a `notice` event; one the adapter recognizes as "cannot be used now": to do again (8.2). `turn/completed` of the turn it started before any model output: `not_done`, `no_output`; to do again when that turn failed "cannot be used now" (8.2). No time limit (4.4) |
+| A message | `turn/start {threadId, input: [{type: "text", text}], clientUserMessageId: <the delivery's id>}` | **The model's first output** ([delivery.md](delivery.md) section 5; decision 180). In that harness turn after the write, the adapter gives `ModelOutput` at `item/started` for `agentMessage`, `plan`, `reasoning`, `commandExecution`, `fileChange`, `mcpToolCall` and `dynamicToolCall` (X1). Codex reports two model tool calls only as requests to the user. For `item/tool/requestUserInput` and `item/permissions/requestApproval` with a nonempty `turnId`, the adapter gives `ModelOutput` for that turn before it reports the request or refuses a question it cannot show (Q2, M15, X3, R3). A command or file approval adds no output of its own (M13, M14), nor does a card for an automatic denial. The core takes only the first output in the message's turn and ends the message once. The echo (`item/started` or `item/completed` of a `userMessage` whose `clientId` is the id) and the success reply to `turn/start` name the harness turn as the message's (the adapter's facts `Echo` and `Accepted`, with the entry) and end nothing; `turn/started` names no message's turn | `effect`, with the turn. An error reply to `turn/start`: `not_done`, `refused`, with the error as a `notice` event; one the adapter recognizes as "cannot be used now": to do again (8.2). `turn/completed` of the turn it started before any model output: `not_done`, `no_output`; to do again when that turn failed "cannot be used now" (8.2). No time limit (4.4) |
 | A stop | **Begun only for a harness turn the harness has named** (4.5; decision 137): `turn/interrupt {threadId, turnId}` (Codex ends that turn's open requests itself). The adapter gives the fact "the harness's turn, by its id" at the first frame that carries the id: the `turn/started` notification, the success reply to `turn/start`, or the echo, whichever is read first, **once per id** (the reply after its turn has ended must not make it run again). Before that there is no id to write and the stop stays to do | The interrupt's write is done, or the turn has ended. Not the reply: `{}` and "no active turn to interrupt" both prove the write and nothing more | `effect`. A stop of a turn whose interrupt is under way: begun, no second write, `effect` with the first by the same evidence; once that came, `effect` at once. The turn ended before the stop was begun: `not_done`, `turn_ended` |
 | An answer | The request is open: the JSON-RPC result for the harness's request id, built from the option named (5.5) | **The write done** (5.5): the answer is a reply, and a reply has none. It says that workriver's part is done, not what Codex did with the answer | 5.5's table |
 | A close | Nothing: the input is closed and the processes are signalled (6.1) | The processes are gone | `effect` |
 
-### 5.3 One effect, and never a prompt into a running turn
+### 5.3 One effect, and which prompt goes into a running turn
 
 Measured: Codex echoes the id and keeps it in history, **and does not deduplicate**:
 the same `turn/start` sent twice ran two turns. And a `turn/start` while a turn runs
@@ -1395,6 +1402,18 @@ the same `turn/start` sent twice ran two turns. And a `turn/start` while a turn 
   (4.4), from its own view: the `turn/started` and `turn/completed` it has read, the
   requests it holds open, and the message it has begun and not yet seen ended. Codex is
   never asked to refuse.
+- **A message the agent asked for is written into its running turn**
+  ([delivery.md](delivery.md) section 5): the same `turn/start`, which joins it. Measured on
+  0.179.0 (M22, T13): it is in the model's next request. Codex asks that at once, dropping
+  what the model had not said yet, as when the user answers in Codex's own terminal; a
+  `clock.sleep` ends for it; a running command goes on to its end first.
+- **Its evidence begins at its echo**, not at the reply. The reply comes at once, while the
+  turn still carries out what the model asked for before: a second command of that answer
+  starts between the two (T13). Codex echoes the message when it takes it into the next
+  request, after all the one before said, so the model's first output after the echo is
+  `effect`. A turn that ends before the echo ends the message `no_output` (5.2).
+- Only the Codex adapter gives a question that is not waited for (5.5), so no other harness is
+  given such a message.
 - **The race that is left**: the harness starts a turn by itself between the sidecar's
   check and its write (measured: it can, with a goal set on the thread), and the prompt
   joins it. Then the frames name a turn that was already running. The entry ends
@@ -1557,12 +1576,11 @@ the `seq` of its `request` event** **[one-way]** (it is in `approval.request`).
   told `{"accepted":true}` at once; **no request reaches the client**; the client reads
   an `agentMessage` item with `delivery: "async"`, the questions (each a title and
   options) and a text that lists them; the turn goes on. By rule C (14.1.3) the adapter
-  says what is so: a `message` row with the text and its full frame. There is no
-  approval to settle.
-  **Not built** (the user, 2026-12-13): use the structured questions and options
-  to show a card in the conversation ([page.md](page.md) 8.4). A choice or a
-  typed answer sends an ordinary message to that agent. Treat the question as
-  an ordinary unread message to the user, without a "needs you" entry.
+  says what is so: a `message` row with the text, the `questions` and its full frame.
+  There is no approval to settle. The data service makes a card of the row in the
+  conversation (the user, 2026-12-13; [chat.md](chat.md) section 7,
+  [page.md](page.md) 8.4). The answer is a message to that agent, which goes into the turn
+  it is in (5.3).
 - **An answer is written only for an open request.** A request that has ended:
   `not_done`, `request_ended`. The sidecar checks no shape and no option: whether an
   answer fits the request's recorded form is checked when it is written
@@ -3877,7 +3895,7 @@ was run. "Base" is in the base protocol, "capability" behind one the agent may o
 |---|---|---|
 | `command`, `begin`, `Up`, `Failed`; `prompt` as text; `read` of deltas, thoughts, tool calls and their diffs; `Request` for a permission and its options; `answer` as the reply to that request; a turn's start and end for a prompt of ours; `Refused`; a frame kept whole | Base | General |
 | A resumed session; the guide at system priority; a question's form; a sub-agent's source; `Notice`; `Compacted`; `leave` as the session's close | Capability | Used when offered. Without resume: a load whose replay is no evidence, else a new session, `resumed: false`. Without the system prompt: the guide rides in the prompt, as it does for a guide that changed. Without close: the process is ended as every harness is (6.1) |
-| `Fact::Echo` (the harness names a prompt's turn by the prompt's id) | Extension | **Codex's and Claude's.** It ends nothing. What ends a message is base: `ModelOutput` (`effect`), or the end of the turn it started with none (`no_output`; for ACP the reply to `session/prompt`, with any stop reason), so every written prompt has an end |
+| `Fact::Echo` (the harness names a prompt's turn by the prompt's id), `Fact::Accepted` (its answer to the write names it) | Extension | **`Echo`: Codex's and Claude's; `Accepted`: Codex's.** They end nothing. What ends a message is base: `ModelOutput` (`effect`), or the end of the turn it started with none (`no_output`; for ACP the reply to `session/prompt`, with any stop reason), so every written prompt has an end |
 | A prompt that meets a turn the harness started by itself joins it (5.3) | Extension | **Codex's.** What another harness does with it is its adapter's to say; "free" is the sidecar's own and general ([delivery.md](delivery.md) section 5) |
 | `stop`, "only for a turn the harness has named"; its reply | Base, as a notification with no reply | The turn a stop names is **what the adapter can address a stop with**: Codex's own turn id, read from its frames; for ACP the session, from the prompt's write on. That it has to wait for a naming (decision 137) is Codex's. A stop's end needs no reply (4.5), so the two facts of a reply to an interrupt are gone from the seam |
 | `Resolved`, `AnswerRefused` | Extension | **Codex's.** Rule E settles an answer at its write or its call's reply, and these two only where an adapter has them (14.1.3) |
@@ -5109,8 +5127,8 @@ its cost is stated there, and Y7 is the case that would replace the choice by a
 finding. **A question whose turn ended with it open** was not seen (Q2, Q4: unknown).
 
 **The asynchronous question is not a request** (5.5). The agent keeps working.
-N2.4 records the message. The conversation card and ordinary message reply
-chosen on 2026-12-13 are **not built** (page.md 8.4).
+N2.4 records the message; the data service makes its card, answered by a
+message (page.md 8.4).
 
 #### Whether the question feature is on, read when workriver starts on a machine
 
@@ -5349,6 +5367,7 @@ case tests no code of the product, so it has no change that turns it red: its gu
 | M19 | A configuration that drops `WORKRIVER_*` and replaces the PATH; the five set at a start and at a resume; a control with nothing set | Found: the five reach the tool, both times; in the control the four are empty. Codex puts a folder of its own before the PATH given | 5.1; T1, C1's reason, X1, X3 |
 | M20 | A scripted reviewer denies a command; `thread/approveGuardianDeniedAction` with the assessment built as the terminal builds it; again; with the notice's body unchanged; for an unknown thread | Found, seven points: `{}` both times; the model's next input has one consent after one call and two after two; the unchanged body refused ("unknown variant `unifiedExec`"); an unknown thread refused | 5.5's card; D1 to D4, X5 |
 | M21 | A review that times out (its limit 1 s in the temporary configuration) | Found: `timedOut`, the command's item `failed`, no request, the turn `completed` | D5 |
+| M22 | A `turn/start` into a running turn: in the middle of what the model says, while it sleeps (`clock.sleep`), while a command runs. By name: `cargo test -p workriver-sidecar --test codex_real -- --ignored m22` | On 0.179.0. Found, five points: the message is in the model's next request and in none before; the echo comes after all the running request said and before the next one says anything; the rest of what the model was saying is dropped and the next request goes at once; the sleep ends for the message ("Sleep interrupted by new input."); a running command goes on to its end and the next request has its output and the message | 5.3; T13 |
 | Q0 | The model calls each question tool, the feature not set; the asynchronous one also with it set | Found, three points: no request for either; the first is told it is unavailable; the second is accepted and gives the `agentMessage`, with the feature or without | "A model's question"; OPEN 18's fact (the default is off); 5.5 (choice 21 settled) |
 | Q1 | The feature set; a question with choices, one with none, a secret one, a blocking one | Found: with choices, the fields as the call gave them, `isOther` true, `isBlocking` false. No choices, and blocking: not triggered (baseline only). **Not found: `is_secret` carried** | Q5, R3; OPEN 23 |
 | Q2 | A question, with a command and a message to follow, left unanswered | **Unknown**: within the window no further request to the model and no end of the turn | Nothing is built on it. `holds: true` is a choice (rule C); Y7 |
@@ -5396,8 +5415,9 @@ before the commit is delivered, and the case seen red.
 | T7 | Real (M12's given); Lines for the reads | The usage error. Lines: `ask(quota)`, then its reply with `ordinaryUsageAllowed` `true`, `false`, null, and an error reply; `ask(sign_in)`; an `account/rateLimits/updated` | `Unusable {reason: quota}` with Codex's text, before the `TurnEnded` of that turn, which is `finished` with `why: failed` and names no reason; the turn, of the frames of an empty failed turn only, is reverted (section 10); the prompt's turn in the order 5.2 relies on (as T2). `ask(quota)` writes one `account/rateLimits/read` and returns true; `Usable` on `true` alone, no fact for the other three. `ask(sign_in)` writes nothing and returns false. The `updated` notification gives no fact | The reason carried by the turn's end; `Usable` from a window below 100, a reset time that has passed, a refused read or the `updated` notification; a read written without `ask` |
 | T11 | Lines, the Codex adapter and the real core of part (h), the clock moved by the test; **built at the merge** | **The look once a minute, on Codex** (8.2). A message's turn fails with the usage error before any item of the model; the minute, three times: the read answers `false`, then is refused, then answers `true`. And the same with a second message to do behind the first | The entry is to do again and stated so; `unusable` then `turn_ended`; no `turn/start` while the note stands. At each minute one `account/rateLimits/read` and nothing else. At `true`: `usable`, and one `turn/start` whose `clientUserMessageId` is the first message's id; the second follows by the ordinary order | A `turn/start` written at a minute for `quota` (tried in the place of asked); the note ended by the timer; the message ended `no_output` or `effect` at the failed turn; a new id for the message written again |
 | T12 | Lines through the adapter and core | **What ends a message** (5.2, decision 180). The `turn/start` reply, `turn/started` and echo, then the turn ends with no output. Try each model item. Try both tool calls reported only as requests with a matching, missing, empty or different `turnId` and with or without a later item | The reply and echo name the turn and end nothing. Without output the turn ends the message `not_done`, `no_output`. A question or permissions request naming a turn gives `ModelOutput` for it before `Request` or the facts of a refusal. The first output in the message's turn ends it `effect` once, even if nothing follows before the turn ends | Counting the `userMessage`, command or file approval, automatic denial card or request without a turn id as output. Another turn's output ending the message. A later item or the turn's end settling it again |
+| T13 | Real (M22's given, the model's answer two commands), on 0.179.0; Lines for the order the test chooses | **A message the agent asked for** (5.3), written while the first command runs. By name: `cargo test -p workriver-sidecar --test codex_real -- --ignored t13` | Written at once; one harness turn, one span; `effect` once, at the model's first item after its echo, though the second command starts between its write and its echo | Held for the turn's end; `effect` at the second command |
 | T8 | Real (M10's given) | The guide put before a prompt, after a start and after a resume | One `turn/start`; at the stream's receiving end the model's user message is the guide and then the delivery's text unchanged, once | The guide given as `developerInstructions` at a resume |
-| T9 | Real (M3's given); Lines for what the binary does not send | A turn with an item of each kind that streams, and a command. Lines: a line that is not JSON; a notification the adapter has no kind for; an `agentMessage` with `delivery: "async"` | The rows of 4.3; **no `pid` in any `tool` row**; every line in one `raw` or, a delta, in none; for the command's output the `delta` rows lack the first chunk and the completed row has the whole. The unknown line: an `other` row and no failure. The asynchronous question: a `message` row, and no request | A delta that keeps its frame; a `pid` taken from `processId`; a request opened for an asynchronous question |
+| T9 | Real (M3's given); Lines for what the binary does not send | A turn with an item of each kind that streams, and a command. Lines: a line that is not JSON; a notification the adapter has no kind for; an `agentMessage` with `delivery: "async"` | The rows of 4.3; **no `pid` in any `tool` row**; every line in one `raw` or, a delta, in none; for the command's output the `delta` rows lack the first chunk and the completed row has the whole. The unknown line: an `other` row and no failure. The asynchronous question: a `message` row with its `questions`, and no request; any other message's row has none | A delta that keeps its frame; a `pid` taken from `processId`; a request opened for an asynchronous question |
 | A1 | Real (M13's given); Lines for the two the binary does not give | A command approval. Lines: `availableDecisions` absent; an option the adapter has no id for | The options are the three the request lists, with the ids of 5.5; the answer written is the option's payload as it came. Absent: the four of a file. No id of ours: `other:1` | A payload rebuilt from the id; a `decline` offered that the request did not list |
 | A2 | Real (M13's, M14's and M15's given) | **Each option a request offered, answered once**: a command's three, a file's four, the three of `permissions` | The answer written is the option's payload as it came (for `permissions`, `{permissions, scope}` as 5.5 has it). **Settled when the write is done**: `effect`, one `settled` row, `answered`, the delivery `effect`; from it the agent is not `blocked`. Codex's `resolved` after it is a log line. The item's end and the turn's end are rows of the output, for a `cancel` too, whose turn ends `interrupted` | A word said at an item's end or at a turn's end; an outcome that differs by option |
 | A5 | Real (M18's given); Lines for the order the binary did not give | **An answer and a stop of ours in one turn.** Real: a command's `accept` and an interrupt, both orders of writing. Lines: the interrupt's `resolved` read before the answer (the answer is then `not_done`, `request_ended`) | Where the answer was written: `effect`, `settled` `answered`, at its write, in every run, **though the item ended `declined` or `failed`**: the output's rows say that, and the record of the answer does not. Lines: `withdrawn` at the `resolved`, and the answer never marked. The stop: `effect` at its write (4.5), in all | An answer put `unknown` because a stop was written too, or because its item was declined; a request settled by its turn's end |
@@ -5457,7 +5477,7 @@ second write: T3, D3, X5. The join: M2. An answer racing an interrupt (one race,
 K5, A10. An unknown request refused: R1, R2.
 The 429: M12, T7, N1, N6; the look once a minute, asking by the read or trying with
 the message: N2 to N4, T11, X6; what acts meanwhile: N5; `hello.unusable`: N7. What
-ends a message: T12, N8, N9. What the model is actually sent as
+ends a message: T12, T13, N8, N9. What the model is actually sent as
 developer and user content: M10, T8, X3. Usage from its notification: T6. `leave`: L1 to
 L3. The way for `guide`, `usage`, `diff`, `expires`: G1 to G3, H2.
 
@@ -5499,7 +5519,7 @@ L3. The way for `guide`, `usage`, `diff`, `expires`: G1 to G3, H2.
 | An MCP form answered; history read to settle anything (5.6); `harness check` | Not planned |
 | Claude | N3 |
 | Where the reminder that Codex's question feature is off is shown, whether it comes under "needs you", and its sentence in the page's three languages (decision 165) | The page: N4. The machine's service gives the value on the machine's Codex row |
-| A conversation card for `request_user_input_async` | **Not built**. N2.4 gives the `message` row. The user chose the card on 2026-12-13 (5.5) |
+| The conversation card of `request_user_input_async` | The data service and the page ([chat.md](chat.md) section 7, [page.md](page.md) 8.4), from the `message` row N2.4 gives (5.5) |
 | A workflow that installs each Codex version and runs the use cases | After the cutover to main (decision 168) |
 
 #### Limits stated, not asked
@@ -5561,7 +5581,7 @@ written so that it can be read without the rest of this file.
 
 | # | The choice | Options, and what each costs | Recommended | Can the build go on without it |
 |---|---|---|---|---|
-| 21 | How should the user answer an asynchronous Codex question? | **Decided by the user on 2026-12-13.** Keep a conversation card with the options. A choice or typed reply sends an ordinary message. No blocking request or entry under “needs you” | See 5.5 and page.md 8.4 | N2.4 records the message. The card is **not built** |
+| 21 | How should the user answer an asynchronous Codex question? | **Decided by the user on 2026-12-13.** Keep a conversation card with the options. A choice or typed reply sends an ordinary message. No blocking request or entry under “needs you” | See 5.5 and page.md 8.4 | N2.4 records the message. The card is the data service's and the page's |
 | 22 | **When Codex asks you to approve a command, it no longer offers "decline".** On 0.174.0 the choices are: run it; run it and always allow this kind of command; cancel. Cancel **stops the agent's whole turn**. (For a file change Codex still offers a decline that lets the agent go on.) You decided on 2026-11-29 that the card shows what Codex offers | (a) **Show the three, and say plainly what cancel does**: "Stop the turn". Afterwards the card says "answered: stop the turn"; what the turn then did is in the agent's output. To refuse and let the agent try something else, you cancel and then send it a message. Nothing to build but the wording. (b) **Add a "decline" of workriver's own**: workriver cancels and then sends the agent a message "the user declined this command; go on another way". Cost: two actions that can each fail on their own, a message you did not write sent in your name, and a button that does not do what the same button does on a file card | (a) | Yes |
 | 23 | **A question the model marks "secret" reaches workriver unmarked.** You decided (decision 91) that a secret question is refused, because an answer is stored. On 0.174.0 Codex drops the mark before it sends the question, so workriver cannot tell a secret question from another: it would show it, and store what you type | (a) **Accept it as a stated limit**: the card says, on every question, that the answer is stored; you do not type secrets into it. Cost: decision 91's protection does nothing on this version. (b) **Refuse every question** until Codex carries the mark. Cost: the question card you asked for does not exist for Codex agents. (The question feature is off by default in Codex and workriver does not turn it on, so today this concerns only a user who turned it on himself) | (a), with the sentence on the card | Yes |
 

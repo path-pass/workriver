@@ -903,7 +903,11 @@ async fn output(State(server): State<Arc<Server>>, headers: HeaderMap, request: 
             _ => return Ok((S::BAD_REQUEST, "expected a file or a source error").into_response()),
         };
         let stored = match page.map(|p| p.checked(generation)).transpose() {
-            Ok(Some(page)) => parts.output.append(&agent, &file, generation, &page)?,
+            // The cards first: a page whose card was not written is sent again.
+            Ok(Some(page)) => {
+                crate::agents::question::cards(parts.b, parts.chat, &agent, &file, generation, page.messages())?;
+                parts.output.append(&agent, &file, generation, &page)?
+            }
             Ok(None) => parts.output.position(&agent, &file, generation)?,
             Err(reason) => {
                 parts.output.stop(&agent, Some(&file), generation, reason.clone());

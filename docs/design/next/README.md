@@ -879,7 +879,9 @@ each port method takes its owner's witness and, where it leans on the backend, h
    different columns or a different primary key (including order), or uses `WITHOUT ROWID`.
    The `counter` row is keyed by its name. A separate test compares the SQL of all four
    newly created files with the saved definitions. From the day `next` replaces `main`,
-   every schema change needs a new version ([data.md](data.md) sections 4 and 5).
+   schema changes require a new version for the main, output and machine databases
+   or a new format for sidecar files. Never upgrade sidecar files in place
+   ([data.md](data.md) sections 4 and 5).
 
 **Domains** [api]
 
