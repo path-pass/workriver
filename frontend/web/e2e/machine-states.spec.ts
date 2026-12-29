@@ -111,7 +111,7 @@ const test = fixedTest.extend<{ mini: Second }>({
 
 test('machine_states: added, connected, refused beside connected', async ({ context, page, d, mini }) => {
   const pages = await open(context, page, d, `/machines/${ID}`)
-  // Added: not connected yet, and when; the two settings are copied together. No trouble.
+  // Added: not connected yet, and when; the command that joins it is copied. No trouble.
   await each(pages, card, { en: /not connected yet · Added /, 'zh-CN': /还没连上 · 添加于 /, ja: /まだ接続されていません · 追加日時 / })
   await each(pages, footer, { en: '2 not connected yet', 'zh-CN': '2 台还没连上', ja: '2 台がまだ接続されていません' })
   await each(pages, p => card(p).locator('[data-load]'), { en: 'The machine has not connected yet.', 'zh-CN': '机器还没连上。', ja: 'マシンはまだ接続されていません。' })
@@ -120,7 +120,7 @@ test('machine_states: added, connected, refused beside connected', async ({ cont
     await card(p).locator('[aria-haspopup]').first().click()
     const copy = p.getByRole('dialog').getByRole('button').first()
     await copy.click()
-    await expect.poll(() => p.evaluate(() => (window as unknown as { copied: string[] }).copied)).toEqual([JSON.stringify({ machine_id: ID, socket })])
+    await expect.poll(() => p.evaluate(() => (window as unknown as { copied: string[] }).copied)).toEqual([`workriver init --data ~/workriver-data --ssh always-on --join '${JSON.stringify({ machine_id: ID, socket })}'`])
     await p.keyboard.press('Escape')
   }
 

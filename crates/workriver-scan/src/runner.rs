@@ -1,4 +1,5 @@
 // The checked git calls every read goes through, each bound to its place.
+use std::io::PipeReader;
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Output, Stdio};
 use std::sync::mpsc::Receiver;
@@ -163,22 +164,41 @@ pub(crate) fn run_within(cmd: Command, input: &[u8], limit: Duration) -> std::io
 }
 
 pub(crate) fn run_capped(cmd: Command, input: &[u8], limit: Duration, most: u64) -> std::io::Result<Option<Output>> {
-    run_through(cmd, input, limit, most, |out| Box::new(out))
+    run_through(cmd, input, None, limit, most, |out| Box::new(out))
+}
+
+/// Ends the whole group once stdin closes: asked, and two seconds later made to.
+const TIED: &str = r#"exec 3<&0
+(read -r end <&3; trap '' TERM; kill -TERM 0; sleep 2; kill -KILL 0) 2>/dev/null & tie=$!
+"$@" </dev/null 3<&-; code=$?
+kill $tie 2>/dev/null; exit $code"#;
+
+pub(crate) fn tied(git: &Command) -> Command {
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", TIED, "sh"]).arg(git.get_program()).args(git.get_args());
+    cmd
+}
+
+/// [`run_within`] of a [`tied`] command: it ends with the writing end of `tie`, too.
+pub(crate) fn run_tied(cmd: Command, tie: PipeReader, limit: Duration) -> std::io::Result<Option<Output>> {
+    run_through(cmd, b"", Some(tie), limit, MOST, |out| Box::new(out))
 }
 
 type Pipe = Box<dyn std::io::Read + Send>;
 
 /// [`run_capped`], reading stdout through `pipe`: where a test makes it fail.
-pub(crate) fn run_through(mut cmd: Command, input: &[u8], limit: Duration, most: u64, pipe: fn(ChildStdout) -> Pipe) -> std::io::Result<Option<Output>> {
+pub(crate) fn run_through(mut cmd: Command, input: &[u8], tie: Option<PipeReader>, limit: Duration, most: u64, pipe: fn(ChildStdout) -> Pipe) -> std::io::Result<Option<Output>> {
     use std::io::{Error, Read, Write};
     use std::os::unix::process::CommandExt;
     let end = Instant::now() + limit;
-    let child = cmd.process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let child = cmd.process_group(0).stdin(tie.map_or_else(Stdio::piped, Stdio::from)).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let mut group = Group { child, held: true };
-    let mut stdin = group.child.stdin.take().expect("piped");
+    let stdin = group.child.stdin.take();
     let pipes: [Pipe; 2] = [pipe(group.child.stdout.take().expect("piped")), Box::new(group.child.stderr.take().expect("piped"))];
-    let input = input.to_vec();
-    std::thread::spawn(move || stdin.write_all(&input));
+    if let Some(mut stdin) = stdin {
+        let input = input.to_vec();
+        std::thread::spawn(move || stdin.write_all(&input));
+    }
     let (told, read) = std::sync::mpsc::channel();
     for (k, pipe) in pipes.into_iter().enumerate() {
         let told = told.clone();

@@ -125,6 +125,13 @@ pub struct Agent {
     /// `lost`, so a lost connection does not erase what the row knew of its turn. Emptied with
     /// a new generation (data.md 6.2).
     pub ended_turn: Option<u32>,
+    /// Since when the harness of the present generation is up: its first report of a state.
+    /// Kept when it ends by itself, which X10 then waits after; emptied when the restart of
+    /// its machine's service ended it, and with a new generation.
+    pub up_since: Option<SystemTime>,
+    /// How many starts in a row ended by themselves soon after they were up (a manager's or a
+    /// teamlead's: X10). Only X10's claim keeps it.
+    pub short_runs: u32,
 }
 
 /// What a start of an agent is claimed with, written whole by every claim (runtime.md 12.4):
@@ -170,6 +177,16 @@ impl Agent {
     /// machine.
     pub fn accounted(&self) -> bool {
         self.closed_generation == Some(self.generation)
+    }
+
+    /// Its harness had been up for [`super::STEADY`] when it stopped.
+    pub(super) fn was_steady(&self) -> bool {
+        self.up_since.and_then(|up| self.state_since.duration_since(up).ok()).is_some_and(|lived| lived >= super::STEADY)
+    }
+
+    /// How many times in a row it stopped soon after its start, when X10 starts it no more.
+    pub fn not_started_again(&self) -> Option<u32> {
+        (self.state == AgentState::Stopped && self.short_runs >= super::MOST_SHORT_RUNS).then_some(self.short_runs)
     }
 
     /// Closed without a sweep outcome. A manager may already have moved
@@ -251,6 +268,8 @@ pub trait Port: Backend {
     fn agents_of(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<Agent>, Fault>;
     /// The agents of these ids, those that are here, in no order.
     fn agents_in(&self, own: Own, view: &Self::View<'_>, ids: &[AgentId]) -> Result<Vec<Agent>, Fault>;
+    /// The manager rows of these projects.
+    fn managers_of(&self, own: Own, view: &Self::View<'_>, projects: &[ProjectId]) -> Result<Vec<Agent>, Fault>;
     /// The teamlead rows of these intents.
     fn teamleads_of(&self, own: Own, view: &Self::View<'_>, intents: &[IntentId]) -> Result<Vec<Agent>, Fault>;
     /// Whether any agent in the intent, even a closed one, holds the name.

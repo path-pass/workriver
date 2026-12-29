@@ -172,12 +172,21 @@ impl Client {
 
     pub async fn run(&self, path: &Path, remaining: &[(AgentId, Option<u32>)], machine: Option<&crate::machine::Machine>) -> anyhow::Result<()> {
         super::check_path(path)?;
-        Self::run_with(|| self.open(path, machine.map(|m| m.data.as_path()), remaining), machine).await
+        let ssh = machine.and_then(|m| m.ssh.as_ref());
+        Self::run_with(|| async move {
+            if let Some(ssh) = ssh { ssh.up().await? }
+            let opened = self.open(path, machine.map(|m| m.data.as_path()), remaining).await;
+            // Removed, it is the last try. No answer at all may be ssh's own fault: the next try has another.
+            if let (Some(ssh), Err(e)) = (ssh, &opened) && (removed(e) || e.is::<time::error::Elapsed>()) { ssh.end().await }
+            opened
+        }, machine).await
     }
 
     pub(super) async fn run_with<F: Future<Output = anyhow::Result<(Link, Frame, String)>>>(open: impl Fn() -> F,
         machine: Option<&crate::machine::Machine>) -> anyhow::Result<()> {
         let mut retry = backoff();
+        // A reason is written again when it changed, or after a connection.
+        let mut told = String::new();
         loop {
             #[cfg(feature = "stand-in")]
             if let Some(m) = machine
@@ -192,10 +201,13 @@ impl Client {
                     return std::future::pending().await
                 }
                 Err(e) => {
-                    tracing::warn!(error = %e, "cannot open the machine link");
+                    let why = e.to_string();
+                    if told != why { tracing::warn!(error = %why, "cannot open the machine link"); }
+                    told = why;
                     Duration::ZERO
                 }
                 Ok((mut link, opening, table)) => {
+                    told.clear();
                     let up = Instant::now();
                     let result = if let Some(m) = machine {
                         let result = Self::exchange(&mut link, opening, table, m).await;

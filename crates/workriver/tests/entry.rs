@@ -380,7 +380,7 @@ fn settled(s: &Serve, user: &str, id: &AgentId, recorded: u32) -> String {
         if restarted { assert!(row["start_error"].is_null(), "agent {id} failed to restart: {}", row["start_error"]); }
         // M1 stops running managers and teamleads before X10 reclaims
         // them. Only a worker or a failed launch stays stopped then.
-        let ended = state == "closed" || (state == "stopped" && (restarted || row["role"] == "worker" || row["start_error"].is_string()));
+        let ended = state == "closed" || (state == "stopped" && (restarted || row["role"] == "worker" || row["start_error"].is_object()));
         if ended || (restarted && state == "idle" && row["waits"] == json!({"held": null, "waiting": 0})) {
             let c = workriver::store::rusqlite::Connection::open_with_flags(s.data.join("workriver.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
             return c.query_row("SELECT secret FROM token WHERE kind = 'agent' AND agent_id = ?1 AND generation = ?2 AND ended_at IS NULL ORDER BY created_at DESC LIMIT 1", workriver::store::rusqlite::params![id.as_str(), g as i64], |r| r.get(0))

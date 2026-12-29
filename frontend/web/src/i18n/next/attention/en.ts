@@ -7,7 +7,7 @@ const en = {
   // The present page's groups, and the words of its rows.
   groups: {
     blocking: 'Blocking',
-    seats: 'Teamleads',
+    seats: 'Managers and teamleads',
     machines: 'Machines',
     decisions: 'Decisions',
     messages: 'Messages',
@@ -15,6 +15,9 @@ const en = {
   stopped: '{{task}}: {{agent}} stopped {{ago}} ago without delivering',
   stoppedGone: '{{task}}: {{agent}} is gone',
   leadGone: '{{intent}}: its teamlead is not running',
+  // Started again and again, each time ending soon: it is not started again.
+  leadKeepsStopping: '{{intent}}: its teamlead stopped {{tries}} times in a row and is not started again',
+  managerKeepsStopping: '{{project}}: its manager stopped {{tries}} times in a row and is not started again',
   suggested_one: '{{count, number}} with an agent suggestion',
   suggested_other: '{{count, number}} with an agent suggestion',
   // A message marked read here, kept in its place until the list is opened again.
@@ -37,6 +40,7 @@ const en = {
     approval: '{{agent}} asks you',
     stopped: '{{agent}} stopped without delivering',
     lead: 'A teamlead is not running',
+    manager: 'A manager is not running',
     findings: 'Findings wait for your decision',
     message: 'A message to you',
     cutOff: 'A machine is cut off',

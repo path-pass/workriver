@@ -1,7 +1,7 @@
-//! Work that stands still with nobody at it, two rows of "needs you" (page.md 7.2): a task its
-//! agent stopped on without delivering, and an intent whose team works and whose teamlead does
-//! not run. Neither is stored: both are read from the agents' rows, the reminders X14 sent and
-//! the teams, at each read.
+//! Work that stands still with nobody at it, three rows of "needs you" (page.md 7.2): a task its
+//! agent stopped on without delivering, an intent whose team works and whose teamlead does
+//! not run, and a manager that is not started again. None is stored: they are read from the
+//! agents' rows, the reminders X14 sent and the teams, at each read.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, SystemTime};
@@ -36,12 +36,24 @@ pub struct Stopped {
 pub struct Leadless {
     pub intent: Intent,
     pub shown: Shown,
+    /// How many times in a row it stopped soon after its start, when X10 starts it no more.
+    pub tries: Option<u32>,
+    pub since: SystemTime,
+}
+
+/// A project whose manager stopped soon after its start so many times in a row that X10 starts
+/// it no more, and why the last time.
+pub struct ManagerStopped {
+    pub project: ProjectId,
+    pub reason: work::Cause,
+    pub tries: u32,
     pub since: SystemTime,
 }
 
 pub struct Halted {
     pub stopped: Vec<Stopped>,
     pub leadless: Vec<Leadless>,
+    pub managers: Vec<ManagerStopped>,
     /// The intents under way whose open findings only the user is left to decide: those above, those
     /// whose teamlead is recorded as closed, whatever its team's state and wherever its machine is,
     /// and those whose team finished and whose teamlead ended, no row above: nothing is left to start.
@@ -53,7 +65,7 @@ fn here(b: &Sqlite, view: &View<'_>) -> Result<Vec<MachineId>, Fault> {
     Ok(projects::all_machines(b, view)?.into_iter().filter(|m| m.cut_off().is_none()).map(|m| m.id).collect())
 }
 
-/// Both rows of the open projects (`open`) at `now`, the oldest first. `asking`: the agents a
+/// The rows of the open projects (`open`) at `now`, the oldest first. `asking`: the agents a
 /// request of which waits for the user, who are not stopped but wait.
 pub fn halted(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>, asking: &BTreeSet<AgentId>, now: SystemTime) -> Result<Halted, Error> {
     let machines = here(b, view)?;
@@ -109,18 +121,27 @@ pub fn halted(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>, asking: &
         };
         let due = is_here && match word {
             Shown::TeamleadClosed { .. } | Shown::MachineRemoved { .. } | Shown::StartFailed { .. } => true,
-            Shown::Stuck { .. } => a.state_since + GONE_FOR <= now,
+            Shown::Stuck { .. } => a.not_started_again().is_some() || a.state_since + GONE_FOR <= now,
             _ => false,
         };
         if due || gone {
             undecided.insert(intent.id.clone());
         }
         if due {
-            leadless.push(Leadless { intent: intent.clone(), shown: word, since: a.state_since });
+            leadless.push(Leadless { intent: intent.clone(), shown: word, tries: a.not_started_again(), since: a.state_since });
         }
     }
     leadless.sort_by_key(|l| l.since);
-    Ok(Halted { stopped, leadless, undecided })
+
+    let mut managers = Vec::new();
+    for a in agents::managers_of(b, view, &open.iter().cloned().collect::<Vec<_>>())? {
+        if !a.machine.as_ref().is_some_and(|m| machines.contains(m)) { continue }
+        if let (Some(tries), Some(reason)) = (a.not_started_again(), a.start_error) {
+            managers.push(ManagerStopped { project: a.project, reason: work::Cause::of(&reason), tries, since: a.state_since });
+        }
+    }
+    managers.sort_by_key(|m| m.since);
+    Ok(Halted { stopped, leadless, managers, undecided })
 }
 
 /// When each agent gone now has been so for [`GONE_FOR`]: the moments [`halted`] changes with

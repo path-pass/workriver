@@ -43,6 +43,8 @@ const en = {
     closedBy: 'Teamlead closed by {{who}}',
     teamleadMachineRemoved: 'Teamlead closed: its machine was removed',
     startMachineRemoved: 'Start failed: its machine was removed',
+    stopped: 'Stopped',
+    stoppedWhy: 'Stopped: {{reason}}',
     stuck: 'Stuck',
     stuckWhy: 'Stuck: {{reason}}',
     waiting_for_quota: 'Waiting for quota since {{since}}',

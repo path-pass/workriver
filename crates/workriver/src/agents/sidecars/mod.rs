@@ -739,7 +739,7 @@ impl Sidecars {
         // and the registration of the child that passed it.
         let mut children = lock(&self.children);
         match self.exec.launch_left(&l.agent, l.generation) {
-            Ok(Some(left)) if left.is_zero() => return Err(Fail::Failed("the launch is past its deadline".into())),
+            Ok(Some(left)) if left.is_zero() => return Err(Fail::Failed(crate::work::Cause::TooLate.stored())),
             Ok(Some(_)) => {}
             Ok(None) => return Err(Fail::Failed("the launch's deadline: no time is kept for it".into())),
             Err(why) => return Err(Fail::Failed(format!("the launch's deadline: {why}"))),

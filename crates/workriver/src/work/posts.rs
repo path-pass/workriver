@@ -69,7 +69,7 @@ impl RecordKind {
 
     /// The record of this kind with this id, as a message carries it.
     pub fn record(self, id: impl ToString) -> RecordRef {
-        RecordRef { kind: self.code(), id: id.to_string() }
+        RecordRef { kind: self.code(), id: id.to_string(), said: None }
     }
 
     /// One of a task's events, whose card carries the task.

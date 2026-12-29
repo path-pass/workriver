@@ -298,6 +298,18 @@ fn needs_you_reads_its_rows_together_however_many() {
     assert_eq!(three.0, one.0, "as many statements for three rows of each kind as for one");
 }
 
+/// The managers that are not started again are found in one read, whatever the open projects.
+#[test]
+fn needs_you_reads_the_managers_of_all_open_projects_together() {
+    let w = World::new();
+    let reads = || w.n.b.read(|v| Ok::<_, Error>(node::statements_holding(v, "role = 'manager'", || drop(workriver::views::needs::needs(w.n.b, v, w.n.chat, &w.user, 50).unwrap())))).unwrap();
+    let one = reads();
+    for n in 0..3 {
+        projects::add_project(w.n.b, &w.here, &w.user, &workriver::agents::RoleRows(w.n.b), &NewProject { title: format!("another {n}"), manager: model("claude", None), lead: model("codex", None) }).unwrap();
+    }
+    assert_eq!((one, reads()), (1, 1));
+}
+
 /// A question's recorded form (sidecar.md 5.5): one question with choices only, one where
 /// another answer may be typed; each takes one choice (no `multi`, as Codex records it).
 fn question() -> Value {

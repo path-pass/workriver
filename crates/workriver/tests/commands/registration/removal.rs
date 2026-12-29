@@ -3,7 +3,7 @@ use super::*;
 use crate::{store::rusqlite::types::Value as Cell};
 use node::world::Team;
 
-const REMOVED: &str = "its machine was removed";
+const REMOVED: &str = r#"{"kind":"machine_removed"}"#;
 
 impl Rig {
     pub(super) fn ask_page(&self, method: &str, path: &str) -> (u16, Value) { self.ask_with(method, path, "{}") }
@@ -442,7 +442,7 @@ fn removal_leaves_a_stale_pass_nothing_to_write() {
         checked(ag.work.stop_teams(&on_b.me).unwrap());
         checked(ag.close_for_stopped(&ids).unwrap());
         checked(ag.close_finished_teamleads(&ids).unwrap());
-        checked(ag.recover().unwrap());
+        checked(ag.recover().unwrap().0);
         checked(ag.start_managers().unwrap());
         checked(ag.stop_managers().unwrap());
         checked(ag.work.make_gates_wait(&on_b.me).unwrap());

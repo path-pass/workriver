@@ -10,15 +10,16 @@ import * as calls from '../api/calls'
 import type { Agent, Machine } from '../api/wire'
 import { RefusalLine } from '../app/frames'
 import { RAIL_ACT, RAIL_TONE } from '../app/roles'
-import { cutOff, line, timed, unusable, type Words } from '../agents/line'
-import { useAgentsText } from '../agents/text'
+import { cutOff, line, unusable, written, type Words } from '../agents/line'
+import { useAgentsText, useCause } from '../agents/text'
 import { useProjectsText } from './text'
 
 export function ManagerLine({ project, manager, machines }: { project: string; manager: Agent; machines?: Machine[] }) {
   const { t, lang } = useProjectsText()
   const { t: say } = useAgentsText()
   const w = useAct()
-  const words = (x: Words) => visible(say(x.key as never, timed(x.values, lang)))
+  const cause = useCause()
+  const words = (x: Words) => visible(say(x.key as never, written(x.values, lang, cause)))
   const l = line(manager, id => id.slice(0, 8), machines)
   const fact = unusable(manager)
   const cut = cutOff(manager, machines)

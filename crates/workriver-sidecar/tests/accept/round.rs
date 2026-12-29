@@ -134,16 +134,7 @@ fn started(api: &Api, project: &str) -> Result<Value, String> {
     // Bounds::launch (120 s), plus the final read of the result.
     api.wait(123, role, || {
         let list = api.try_read(&format!("/api/agents?project={project}&state=live"))?;
-        let items = list["items"].as_array().ok_or("INVALID missing agents")?;
-        if let Some(a) = items.iter().find(|a| a["role"] == role && a["intent"].is_null()) {
-            if let Some(error) = a["start_error"].as_str() {
-                return Err(format!("INVALID {role}: {error}"));
-            }
-            if a["state"] == "idle" && a["generation"] == 1 && a["runs_version"].is_string() {
-                return Ok(Some(a.clone()));
-            }
-        }
-        Ok(None)
+        crate::path_verdict::up(&list, role)
     })
 }
 

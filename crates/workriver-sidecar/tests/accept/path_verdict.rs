@@ -302,6 +302,21 @@ impl Scene<'_> {
     }
 }
 
+/// Why a start failed (`start_error`, `fail_reason`), as the service gives it; none while it has not.
+pub fn reason(why: &Value) -> Option<String> {
+    (!why.is_null()).then(|| why.to_string())
+}
+
+/// The agent of `role` once its first start is up; an error as soon as that start failed.
+pub fn up(list: &Value, role: &str) -> Result<Option<Value>, String> {
+    let items = list["items"].as_array().ok_or("INVALID missing agents")?;
+    let Some(a) = items.iter().find(|a| a["role"] == role && a["intent"].is_null()) else { return Ok(None) };
+    if let Some(why) = reason(&a["start_error"]) {
+        return Err(format!("INVALID {role}: {why}"));
+    }
+    Ok((a["state"] == "idle" && a["generation"] == 1 && a["runs_version"].is_string()).then(|| a.clone()))
+}
+
 pub fn settled(live: &[Value]) -> Result<bool, String> {
     check(!live.is_empty(), "no live manager")?;
     for a in live {

@@ -32,11 +32,13 @@ mod kinds;
 mod options;
 mod outputs;
 mod posts;
+mod cause;
 pub(crate) mod store;
 
 pub use posts::{ChatPosts, RecordKind};
+pub use cause::Cause;
 pub use options::{GateOption, OTHER};
-pub use outputs::{Given, Handed, answered_with, awaited, not_given, output, outputs};
+pub use outputs::{Given, Handed, NotGiven, answered_with, awaited, not_given, output, outputs};
 pub use store::{Copied, Counted, Decider, Dropped, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Output, Base, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Use, Verdict, WaitingGate};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -2027,16 +2029,13 @@ pub fn launched<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineId, int
     Ok(())
 }
 
-/// Why a start did not happen, or an agent is closed, once its machine was removed (W7).
-pub const MACHINE_REMOVED: &str = "its machine was removed";
-
 /// W7's part, in the unit that removes `machine`: each intent delegated there has its start
 /// requests taken up. A start not made yet ends failed; a team that ended is left as it is.
 pub(crate) fn machine_removed<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, machine: &MachineId) -> Result<(), Error> {
     for id in b.delegated_to(O, B::view(unit), machine)? {
         let view = B::view(unit);
         let intent = found("intent", &id, b.intent(O, view, &id)?)?;
-        let reason = Some(MACHINE_REMOVED.to_string());
+        let reason = Some(Cause::MachineRemoved.stored());
         let Some(mut team) = b.team(O, view, &id, machine)? else {
             let team = Team { id: TeamId::new(), intent: id, machine: machine.clone(), state: TeamState::Failed, tried: intent.start_try, fail_reason: reason, handoff: None };
             b.insert_team(O, unit, &team)?;
@@ -2056,7 +2055,7 @@ pub(crate) fn machine_removed<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, machi
 
 /// X1: whether `machine` has yet to take the start asked of it for an intent delegated there:
 /// no team, or one that has not taken the latest request.
-fn start_due<B: WorkStore>(b: &B, view: &B::View<'_>, machine: &MachineId, id: &IntentId) -> Result<bool, Fault> {
+pub(crate) fn start_due<B: WorkStore>(b: &B, view: &B::View<'_>, machine: &MachineId, id: &IntentId) -> Result<bool, Fault> {
     let Some(intent) = b.intent(O, view, id)? else { return Ok(false) };
     Ok(match b.team(O, view, id, machine)? {
         None => true,

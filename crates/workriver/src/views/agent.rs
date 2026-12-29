@@ -10,7 +10,7 @@ use std::time::Instant;
 use super::View;
 use super::said::{self, TakeBack};
 use crate::access::{self, Action, Caller, Error, Target, authorize};
-use crate::agents::{self, Agent, CloseOutcome};
+use crate::agents::{self, Agent, AgentNotice, CloseOutcome};
 use crate::agents::looks::Look;
 use crate::delivery::{self, Kind, Sender, Timed};
 use crate::ids::{AgentId, MessageId};
@@ -34,6 +34,8 @@ pub struct WaitingRow {
     pub sender: String,
     pub message: Option<MessageId>,
     pub first_line: Option<String>,
+    /// The message as workriver's notice of an agent, when it is one.
+    pub notice: Option<AgentNotice>,
     pub take_back: Option<TakeBack>,
 }
 
@@ -62,8 +64,9 @@ pub fn waiting(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, 
             }
             .ok_or_else(|| Fault::new(FaultKind::Broken, format!("delivery {} names no sender", row.row.thing)))?;
             let first_line = m.map(|m| m.text.lines().next().unwrap_or("").to_string());
+            let notice = m.and_then(|m| AgentNotice::of(m.record.as_ref()?.said.as_deref()?));
             let take_back = m.and_then(|m| said::take_back(&row.row, m.author == Author::Human, m.void_requested));
-            Ok(WaitingRow { row, sender, message, first_line, take_back })
+            Ok(WaitingRow { row, sender, message, first_line, notice, take_back })
         })
         .collect()
 }
@@ -228,6 +231,8 @@ mod tests {
             harness_error: None,
             launch_try: None,
             blind: None,
+            up_since: None,
+            short_runs: 0,
         }
     }
 

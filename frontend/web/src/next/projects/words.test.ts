@@ -82,7 +82,7 @@ describe('ranking in one write (W11)', () => {
 
 describe("the service's own values: one a switch does not name is the service's fault, thrown (wire.md 3)", () => {
   it('an intent state or a task state the service does not send throws, for the row to fall to its boundary', () => {
-    expect(() => words({ word: 'paused' } as unknown as Shown, 'en')).toThrow(/paused/)
+    expect(() => words({ word: 'paused' } as unknown as Shown, 'en', () => '')).toThrow(/paused/)
     expect(() => look('new' as unknown as TaskState)).toThrow(/new/)
   })
 })

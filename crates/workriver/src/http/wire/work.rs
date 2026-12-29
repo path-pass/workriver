@@ -14,7 +14,7 @@ use crate::files::Owner;
 use crate::ids::{EvidenceId, FindingId, LineId, NoteId, TaskId};
 use crate::projects::Size;
 use crate::views::TaskParts;
-use crate::work::{self, FindingState, GateResult, IntentState, Kind, LineState, Level, Outcome, TaskState, TeamState};
+use crate::work::{self, FindingState, GateResult, IntentState, Kind, LineState, Level, Outcome, TaskState, TeamState, Cause};
 
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
@@ -69,7 +69,7 @@ pub struct Team {
     pub state: TeamState,
     pub lead: String,
     pub tried: i64,
-    pub fail_reason: Option<String>,
+    pub fail_reason: Option<Cause>,
     pub handoff: Option<String>,
 }
 
@@ -82,7 +82,7 @@ impl Team {
             state: t.state,
             lead: lead.to_string(),
             tried: t.tried,
-            fail_reason: t.fail_reason.clone(),
+            fail_reason: t.fail_reason.as_deref().map(Cause::of),
             handoff: t.handoff.as_ref().map(ToString::to_string),
         }
     }

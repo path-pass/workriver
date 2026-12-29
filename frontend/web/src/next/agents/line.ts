@@ -5,12 +5,12 @@
 // any row: what waits for it, the user's stops and closes, its previous run's leftovers.
 // Words are keys of the `next.agents` dictionary; a time value is milliseconds, written out
 // where it is drawn.
-import type { Agent, Machine, Order, TaskRow } from '../api/wire'
+import type { Agent, Cause, Machine, Order, TaskRow } from '../api/wire'
 import type { Tone } from '../projects/words'
 
 export interface Words {
   key: string
-  values?: Record<string, string | number>
+  values?: Record<string, string | number | Cause>
 }
 
 /** A time on a line: the hour today, else the day. */
@@ -20,10 +20,10 @@ export function shortTime(ms: number, lang: string, now = Date.now()): string {
   return new Intl.DateTimeFormat(lang, today ? { timeStyle: 'short' } : { dateStyle: 'medium' }).format(d)
 }
 
-/** Words' values with a time value written out: `since` (milliseconds) by `shortTime`. */
-export function timed(values: Words['values'], lang: string): Words['values'] {
+/** Words' values written out: `since` (milliseconds) by `shortTime`, a reason by `cause` (text.ts). */
+export function written(values: Words['values'], lang: string, cause: (c: Cause) => string): Record<string, string | number> | undefined {
   if (!values) return undefined
-  return typeof values.since === 'number' ? { ...values, since: shortTime(values.since, lang) } : values
+  return Object.fromEntries(Object.entries(values).map(([k, v]) => [k, typeof v === 'object' ? cause(v) : k === 'since' && typeof v === 'number' ? shortTime(v, lang) : v]))
 }
 
 /** The user's actions on a line: stop the turn, close, start again, end processes (rows 1 to 3 and 5). */
@@ -171,9 +171,16 @@ export function listed(agents: Agent[]): Agent[] {
   return [...agents].sort((x, y) => rank(x) - rank(y) || x.name.localeCompare(y.name) || x.id.localeCompare(y.id))
 }
 
-/** An order's words (section 9): its reason's where it ended with one, else its word, by its kind where it took effect (a stop "stop sent", a close "closed"). */
-export function orderWords(o: Order): { reason: string | null; word: string } {
-  const word = o.word === 'took_effect' ? `order.${o.kind === 'stop' ? 'stopped' : 'closed'}.took_effect` : `order.word.${o.word}`
+/** Whether the start an order was for still runs, as far as is known, and can be reached: only then is a stop with no result under way. Its record may stay without one for good (delivery.md 8). */
+function runs(a: Agent, o: Order): boolean {
+  const rows: Agent['situation']['row'][] = ['working', 'blocked', 'idle', 'closing']
+  return a.generation === o.generation && a.cut_off_ms === undefined && rows.includes(a.situation.row)
+}
+
+/** An order's words (section 9): its reason's where it ended with one, else its word, by its kind where it took effect (a stop "stop sent", a close "closed"). A stop with no result yet is "stopping…" while its agent `runs`. */
+export function orderWords(a: Agent, o: Order): { reason: string | null; word: string } {
+  const stopping = o.kind === 'stop' && runs(a, o) && (o.word === 'not_delivered' || o.word === 'in_progress')
+  const word = stopping ? 'order.stopping' : o.word === 'took_effect' ? `order.${o.kind === 'stop' ? 'stopped' : 'closed'}.took_effect` : `order.word.${o.word}`
   const ended = o.word === 'not_delivered_ended' || o.word === 'did_not_take_effect'
   return { reason: ended && o.reason ? `order.reason.${o.reason}` : null, word }
 }

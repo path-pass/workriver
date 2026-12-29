@@ -6,6 +6,8 @@ use std::fs;
 
 #[path = "unreachable.rs"]
 mod unreachable;
+#[path = "over_ssh.rs"]
+mod over_ssh;
 
 struct Remote {
     data: PathBuf,
@@ -436,7 +438,8 @@ impl Drop for Link {
 }
 
 pub(super) fn until(what:&str,mut fact:impl FnMut()->bool) {
-    let by = Instant::now()+workriver::link::SILENCE;
+    // SILENCE is also the longest wait between two tries of the link.
+    let by = Instant::now()+workriver::link::SILENCE+Duration::from_secs(15);
     while !fact() {
         assert!(Instant::now()<by,"{what}");
         std::thread::sleep(Duration::from_millis(50));
@@ -659,7 +662,7 @@ fn removal_fails_the_second_teams_waiting_start() {
     let team = &row["team"];
     assert_eq!(team["machine"],B);
     assert_eq!(team["state"],"failed");
-    assert_eq!(team["fail_reason"],"its machine was removed");
+    assert_eq!(team["fail_reason"],json!({"kind":"machine_removed"}));
     assert_eq!(team["tried"],store(&fx).query_row("SELECT start_try FROM intent WHERE id=?1",[&i],|r|r.get::<_,i64>(0)).unwrap());
     let id = team["lead"].as_str().unwrap();
     let lead = agent_row(&s,&user,id);
