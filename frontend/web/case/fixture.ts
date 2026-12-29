@@ -2,24 +2,27 @@
 // the repository, the stand-in found as `claude`, the two services of the release build, the
 // user's terminal; and the end of everything it started.
 import { execFileSync, spawn, type ChildProcess, type StdioOptions } from 'node:child_process'
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { endChild, freePort, held, locks } from '../e2e/daemon'
+import { Link } from '../e2e/second'
 
 const ROOT = resolve(import.meta.dirname, '../../..')
 const BINARY = process.env.WORKRIVER_PRODUCT ?? join(process.env.CARGO_TARGET_DIR ?? join(ROOT, 'target'), 'release', 'workriver')
 /** The user's own service (services.md 10): never this run's. */
 const PRODUCT_PORT = 47820
 /** Where the stand-in holds (product-path.md 3). */
-const HOLDS = ['teamlead', 'L1', 'M1', 'M2'] as const
+const HOLDS = ['teamlead', 'L1', 'M1', 'M2', 'W2'] as const
 export type Hold = (typeof HOLDS)[number]
 
 /** The work of a case, which its stand-in reads: what differs from one case to another. */
 export interface Story {
-  /** The branch's and the worktree's name. */
-  name: string
+  /** The branch's and the worktree's name; without one, each intent's own title in lower case. */
+  name?: string
   repository: string
+  /** The repository's address, for a team on any machine: each clones it, and the merge is pushed. */
+  remote?: string
   /** The repository's first commit. */
   files: Record<string, string>
   title: string
@@ -32,6 +35,8 @@ export interface Story {
   check: string
   /** The check asks the user first. */
   asks: boolean
+  /** The worker commits at each word of the user's and delivers at one, not in its first turn. */
+  led?: boolean
   delivered: string
   done: string
   /** Where the stand-in waits for the test. */
@@ -52,7 +57,7 @@ export const NOTES: Story = {
   asks: false,
   delivered: 'Added the line two to notes.txt.',
   done: 'notes.txt has its second line.',
-  holds: HOLDS,
+  holds: ['teamlead', 'L1', 'M1', 'M2'],
 }
 
 /** One run of the case. Nothing is on the disk before `prepare`; `end` ends whatever there is. */
@@ -64,6 +69,8 @@ export class Case {
   private readonly children = new Set<ChildProcess>()
   private limit = AbortSignal.abort('no step')
   private readonly released: number[] = []
+  /** The second machine's one way to the data service. */
+  link: Link | null = null
   private ending = false
   private readonly story: Story
   /** Each machine service has a directory and a home of its own, apart from the data service's. */
@@ -83,6 +90,10 @@ export class Case {
   /** The repository. */
   get notes() {
     return this.at('src', this.story.repository)
+  }
+  /** What the story's address is on this computer: there is no ssh server to ask. */
+  get remote() {
+    return `${this.notes}.git`
   }
   /** The directory of a machine service: the always-on machine's, or `b`, the second's. */
   machine(name: 'a' | 'b' = 'a') {
@@ -113,6 +124,7 @@ export class Case {
     const day = '2026-01-01T00:00:00Z'
     const by = { GIT_AUTHOR_NAME: 'Case', GIT_AUTHOR_EMAIL: 'case@example.invalid', GIT_AUTHOR_DATE: day, GIT_COMMITTER_NAME: 'Case', GIT_COMMITTER_EMAIL: 'case@example.invalid', GIT_COMMITTER_DATE: day }
     await this.run('git', ['-C', this.notes, 'commit', '-q', '-m', `Start ${this.story.repository}`], by)
+    if (this.story.remote) await this.run('git', ['clone', '-q', '--bare', this.notes, this.remote])
     do this.port = await freePort()
     while (this.port === PRODUCT_PORT)
   }
@@ -127,12 +139,30 @@ export class Case {
   /** The settings of a machine service in its own directory, made here. */
   settings(name: 'a' | 'b', settings: object) {
     for (const d of [name, `${name}-home`]) mkdirSync(this.at(d), { mode: 0o700 })
-    writeFileSync(join(this.at(name), 'workriver.json'), JSON.stringify(settings), { mode: 0o600 })
+    // The copies of the code are beside the data service's database, which here is in another directory than each machine's.
+    writeFileSync(join(this.at(name), 'workriver.json'), JSON.stringify({ ...settings, mirrors: join(this.data, 'mirror') }), { mode: 0o600 })
+    // The account's git there reaches the address on this computer, and no ssh whatever it is asked.
+    if (this.story.remote) writeFileSync(this.at(`${name}-home`, '.gitconfig'), `[url "${this.remote}"]\n\tinsteadOf = ${this.story.remote}\n[core]\n\tsshCommand = false\n`)
   }
 
-  /** The second machine's service. */
+  /** The second machine's service, its connection the test's to cut. */
   join() {
+    this.link = new Link({ data: this.machine('b'), d: this })
     return this.service('machine', undefined, 'b')
+  }
+
+  /** The project's one clone on a machine, and its worktrees beside it: where workriver's brief sends the team. */
+  clone(name: 'a' | 'b') {
+    const repos = join(this.machine(name), 'repos')
+    const [project, ...more] = readdirSync(repos)
+    if (project === undefined || more.length > 0) throw new Error(`not one project in ${repos}`)
+    const base = join(repos, project, this.story.repository)
+    return { base, worktrees: `${base}.worktrees` }
+  }
+
+  /** The user, in a terminal on a machine: git with that account's own settings. */
+  async gitOn(name: 'a' | 'b', ...args: string[]) {
+    return (await this.run('git', args, { HOME: this.at(`${name}-home`) })).trim()
   }
 
   /** Both services at once: neither waits for the other. The page's says when it listens. */
@@ -215,6 +245,7 @@ export class Case {
     this.ending = true
     if (this.T === '') return
     await Promise.all([...this.children].map(endChild))
+    await this.link?.end()
     this.released.splice(0).forEach(pipe => closeSync(pipe))
     const left = await this.endSidecars()
     const running = execFileSync('ps', ['-axo', 'pid=,command='], { env: this.env, encoding: 'utf8', timeout: 5_000 }).split('\n')

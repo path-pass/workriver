@@ -21,6 +21,8 @@ if (process.argv.includes('--version')) {
 /** The case's own directory, given by `bin/claude` (fixture.ts). */
 const T = process.argv[2]!
 const story: Story = JSON.parse(readFileSync(join(T, 'story.json'), 'utf8'))
+/** Its folder, by its path: the user may have made it anew since the turn before. */
+const DIR = process.cwd()
 const input = createInterface({ input: process.stdin })[Symbol.asyncIterator]()
 
 /**
@@ -106,11 +108,13 @@ const teamlead: Rules = ({ head, text, brief }) => {
   const intent = read(brief, /the teamlead of intent (\S+)/)
   const named = `"${story.repository}" {2}base "`
   const base = read(brief, new RegExp(`${named}([^"]+)"`))
-  const tree = `${read(brief, new RegExp(`${named}[^"]+" {2}worktrees "([^"]+)"`))}/${story.name}`
-  const branch = `feat/${story.name}`
+  const name = story.name ?? read(brief, /the teamlead of intent \S+ "([^"]+)"/).toLowerCase()
+  const tree = `${read(brief, new RegExp(`${named}[^"]+" {2}worktrees "([^"]+)"`))}/${name}`
+  const branch = `feat/${name}`
   if (text === 'This intent is delegated to you.') {
     hold('L1')
     const repository = read(brief, new RegExp(`(\\S+) ${named}`))
+    if (story.remote) run(`${GIT} clone -q ${story.remote} ${base}`)
     run(`${GIT} -C ${base} worktree add ${tree} -b ${branch} main`)
     const line = read(run(`workriver line add ${intent} --title '${story.title}' --repository ${repository} --branch ${branch} --base main --worktree ${tree}`), /^line (\S+) open/)
     const task = read(run(`workriver task add ${intent} --kind implement --title '${story.task}' --line ${line} --text '${story.text}'`), /^task (\S+)/)
@@ -137,6 +141,7 @@ const teamlead: Rules = ({ head, text, brief }) => {
     const [, request, sha] = /(\S+) intent \S+ repository \S+ line \S+ "[^"]+" sha "(\w+)" requested/.exec(brief) ?? []
     if (request === undefined) throw new Error(`no merge request is requested in:\n${brief}`)
     run(`${GIT} -C ${base} merge --ff-only ${sha}`)
+    if (story.remote) run(`${GIT} -C ${base} push -q origin main`)
     run(`workriver merge done ${request} --sha ${sha} --how fast_forward`)
     run(`${GIT} -C ${base} worktree remove ${tree}`)
     run(`workriver team finish ${intent} --text '${story.done} Merged by fast-forward.'`)
@@ -144,7 +149,35 @@ const teamlead: Rules = ({ head, text, brief }) => {
   }
 }
 
-const worker: Rules = async ({ head, text }) => {
+/** The worker of a team the user leads by word: its task's commits, one a word, each with its trailer. */
+const led: Rules = ({ head, text, brief }) => {
+  const task = read(brief, /task (\S+) (?:todo|doing) implement /)
+  const commit = (change: string, subject: string) => {
+    const name = read(run(`workriver task show ${task}`), /: Task: (\S+)$/m)
+    if (head.includes('from the user')) hold('W2')
+    run(change)
+    run(`${GIT} commit -m '${subject}' -m 'Task: ${name}'`)
+  }
+  if (text.split('\n', 1)[0] === 'Assigned to you.') {
+    run(`workriver task start ${task}`)
+    commit(story.change, story.task)
+    return 'W1'
+  }
+  const file = /^Add (\S+)\.$/.exec(text)?.[1]
+  if (file !== undefined) {
+    commit(`echo ${file} > ${file} && git add ${file}`, `Add ${file}`)
+    return 'W2'
+  }
+  if (text === 'Deliver it.') {
+    run(`workriver task evidence ${task} --command '${story.check}' --result '${run(story.check)}' --passed`)
+    run(`workriver task deliver ${task} --text '${story.delivered}'`)
+    return 'W3'
+  }
+}
+
+const worker: Rules = async p => {
+  if (story.led) return led(p)
+  const { head, text } = p
   const task = /about task (\S+)/.exec(head)?.[1]
   if (task !== undefined && text.split('\n', 1)[0] === 'Assigned to you.') {
     run(`workriver task start ${task}`)
@@ -169,6 +202,7 @@ const role = (brief: string) => brief.split('\n', 1)[0]!
 /** One turn: `brief`, the rule, one text block, one `result`. */
 async function turn(uuid: string, content: string) {
   write({ type: 'command_lifecycle', state: 'started', command_uuid: uuid })
+  process.chdir(DIR)
   const brief = run('workriver brief')
   const rules = ROLES.find(([words]) => role(brief).includes(words))?.[1]
   if (rules === undefined) throw new Error(`no role in: ${role(brief)}`)
