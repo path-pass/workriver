@@ -113,8 +113,9 @@ seen first.
 **Manager**
 
 - **M1**, when the head has `about merge_request` (the request's message; O6): `workriver
-  chat post --intent $I --to teamlead --text 'merge now'`. `$I`: the head's `reply:
-  --intent`.
+  chat post --intent $I --thread $ROOT --to teamlead --text 'merge now'`.
+  `$I` comes from the head's `--intent` and `$ROOT` is the request message's id.
+  **Not yet in the case**: the scripted manager still posts to the channel.
 - **M2**, when the text is `The team is closed: the intent can be done.`: `workriver
   intent done $I --text 'Second line merged.'`, then `workriver chat post --project $P
   --to human --text 'i1 is done: notes.txt has its second line.'`. `$P`: the brief's
@@ -231,7 +232,7 @@ the design only in Chinese, or not at all, is marked [O8].
 16. **Teamlead** · rule L3 · the project's "merges": one request, `notes`,
     `feat/second-line`, its commit, "no review of this commit"; then `i1`'s flow, opened
     again, the line key: closed, "requested" (page.md 6.1, 5.1) · 60 s · C2 slice 4.
-17. **Manager** · rule M1 · in `i1`'s channel the manager's "merge now" to the teamlead
+17. **Manager** · rule M1 · in the merge request's thread the manager's "merge now" to the teamlead
     (page.md 7.1) · 60 s · C2 slices 3 and 5.
 18. **Teamlead** · rule L4 · "merges": "merged <commit> (fast-forward)" (page.md 6.1; the
     page cuts the commit to 8 characters, O12); `i1`: "Finished, with the manager" (README
@@ -340,7 +341,7 @@ supplies records directly and does not count as step 8 or step 10.
 | 14 the worker closed | C2 s4 | Passes |
 | 15 the gate answered, in its panel | page W26 | Passes |
 | 16 line closed, merge asked | C2 s4 | Passes |
-| 17 merge now | C2 s3, s5 | Passes |
+| 17 merge now | C2 s3, s5 | Passes for the channel post. The thread reply is not yet tested |
 | 18 merged, team finished | C2 s4, W1 | Passes |
 | 19 the teamlead closed, notice | RX, R4 | Passes |
 | 20 intent done | C2 s5 | Passes |

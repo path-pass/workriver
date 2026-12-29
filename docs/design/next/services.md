@@ -810,6 +810,9 @@ output of every agent of every machine.
   - asks for the page's password in the run that wrote the always-on machine's settings; every
     other run prints the command that sets it.
   - on macOS and without systemd prints the commands that start the services, and starts none.
+    On day one start the Mac's machine service from a terminal or a login item.
+    Decide its normal startup arrangement after cutover (the user, 2026-12-13).
+    The always-on Linux machine uses systemd.
   - neither checks nor installs git ([machines.md](machines.md) 4).
 - **The two entries** **(designer: the names)**: `workriver serve` is the data and page
   service and `workriver machine` is the machine service.
@@ -1035,6 +1038,7 @@ upgrade between machines go.
 | «一起做完» | **Several machines are built before the cutover.** `next` replaces `main` once, with several machines working. The decision is of N5, which is steps 5 to 8 ([README.md](README.md) section 9.2). That step 9 (the systemd units, the configuration file and its directories) is also done before the day is the cutover plan's own prerequisite, not the user's word: the always-on machine is started by those units and a machine is joined by that file. Nothing is built for a time with one machine only (no refusal of a delegation to another machine) |
 | «a» | **Sign-in by password is built before the cutover** (section 4.2) |
 | «a» | **On the day the old system is wound down first.** Its agents, on every machine, deliver or stop, and what is open is written down; the old service is stopped; the new one is started; projects and open work are entered again by hand. The two systems never run side by side |
+| The user, 2026-12-13 | Join all three machines on cutover day. Use workriver for one project that day and enter the other projects the next day. Those projects spend one day without workriver |
 | «b，旧文件手动放到其他backup的地方» | **The new system uses the same data directory as the old.** On the day the user first moves the old system's files to a backup place by hand. The manager's reading of it: the data service then starts on an empty directory, nothing is built to read or to step around old files ([data.md](data.md) 6.4), a directory that holds files not the store's own still refuses the start where the store checks ([data.md](data.md) 6.1, `attachments`), and the day's written steps name what to move |
 
 ## 12. What is still open

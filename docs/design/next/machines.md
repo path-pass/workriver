@@ -1123,7 +1123,10 @@ a message's time beside it on the page can disagree by the difference of the two
 
 **No backup and no restore are in this version (U19), and this adds none.** A disk
 image restored, or a data directory copied back, can happen all the same. This
-section lists the discrepancies the service can report.
+section lists the discrepancies the service can report. Direct edits to stored data are
+outside the scope of design, implementation and testing (the user, 2026-12-16).
+Report a detected error. Keep the pause below on proof of older data and the
+stop for that machine's commands on a mismatch (3.3).
 
 **A machine's files went back.**
 

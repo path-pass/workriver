@@ -36,8 +36,9 @@ it needs no question; **PROPOSED** this file's choice.
    which 9 below makes exact.
    Asking the agent that did the task: «这个被右侧的对话的metion取代了».
 
-An earlier answer this moves: the delivery note is shown whole by default (2026-12-13, «a»),
-asked about the thread. The note stays whole and unfolded; its place becomes the panel.
+The delivery note moved from the thread to the panel. On 2026-12-28 the user
+replaced the 2026-12-13 rule to show it whole by default. Show a short note
+under the output link and open a long one from the link (2.7).
 
 4. Of this design's first version: «关卡没有输入栏了». The gate's input field is back (2.4).
 5. The kinds of task: «任务的种类放进一个 YAML 文件 现在不做。基本上 任务种类和现行版保持一致». It ends an
@@ -134,7 +135,7 @@ its channel only; a blind reviewer's is its review's.
 
 | Kind | Input | Output |
 |---|---|---|
-| Implement, tests, design, research | `text`, cut at the present height with "Show more". Each `note` as now: mark, "lead-14 added to what it asks · time", text; under the text, never merged into it, oldest first | **Its commits** (2.14). Then the delivery note, **whole**: when `delivery_long`, its message is read (`GET /api/messages/{delivery}`); then **its files** (2.6). Not started: so |
+| Implement, tests, design, research | `text`, cut at the present height with "Show more". Each `note` as now: mark, "lead-14 added to what it asks · time", text; under the text, never merged into it, oldest first | **Its commits** (2.14). Then each numbered output with a link to the whole text and a short note inline (2.7), then **its files** (2.6). Not started: so |
 | Review | "Changes of `i14#9` …", **the paths of that task's commits** (2.14), and the commit (`reviewed_sha`, once delivered); a review may have no reviewed task, then no such line. Its own `text`, its notes | The findings (below), then the delivery note. Columns 1 : 2, as now |
 | Gate | `text` (commands in code blocks with the copy icon), its notes, "the task before it was dropped" | While it waits: the answer's form (2.4). Every answer written: result, note, pictures, when, whether its message reached the teamlead, and a refused one's receipt in today's words |
 | **All of them** | Under the rest, "Findings" as now: **each finding that caused it** (T5 takes causes for any kind): the eye, the review's kind, `P2-3`, its text; and what was added to it; a click opens that review with the finding unfolded | Under the rest, without a heading, as now: **the evidence** (T10 takes it for any task not dropped, a gate too): ✓ or ✗ (2.8), command, copy icon, result, **its files** |
@@ -532,10 +533,12 @@ handed in is not changed. There is no `--amend`, no `--instead` and no "correcte
 
 ### 2.14 A task's own commits
 
-**PRESENT, built.** A commit is a task's by the trailer in its message, `Task: i14#9`, or by hand. The rules stand in page.md
+**PRESENT, built.** A commit is a task's by the optional trailer in its message, `Task: i14#9`, or by hand. The rules stand in page.md
 5.1b, data.md (`commit_link`), permissions.md (T21, W40) and agents-cli.md.
 
-- **The trailer** is matched within the line's intent only. `task.md` asks for it, and `task show` gives an agent the line to write.
+- **The trailer is optional** and matches within the line's intent only. A commit
+  without one can be linked by hand. **Instructions not yet updated**: the task
+  guide and `task show` still ask for the trailer on every commit.
 - **By hand**: `commit link HASH TASK`, `commit unlink HASH`, by the task's agent, the teamlead or the user; one for a commit, the
   later one standing. **Checked against the line's code that has arrived**: the beginning of an id is looked for there and refused when
   it is not found, with the word to give the full id. **A full id that is not there yet is recorded unchecked** (the user, 2026-12-29), for a commit arrives only
@@ -658,7 +661,7 @@ folded (3.4). **The rest of each row is PROPOSED**: which thing counts as conver
 | 15 | A model's question | The same | PROPOSED |
 | 16 | A denial, "approve one retry" | The same | PROPOSED |
 | 17 | A gate | Text, additions, form, answers and evidence in the panel; the row in "needs you" is a link to it. In the thread one line, "gate `i14#8` is waiting for you", with a link and no buttons | PROPOSED |
-| 18 | A delivery and its note | The note in the panel. The message goes to the teamlead: folded; when shown, one line: who delivered, for a review the counts by level, a link | USER (folded). It moves the place of the 2026-12-13 answer (section 1) |
+| 18 | A delivery and its note | The output link in the panel, with a short note inline (2.7). The message goes to the teamlead: folded; when shown, one line: who delivered, for a review the counts by level, a link | USER (folded). For long notes see the user's change of 2026-12-28 (section 1) |
 | 19 | A line's and a team's handoff | To the manager: folded; when shown, a card with its text. **Its text gets a place in the middle** (3.4) | USER (folded); PROPOSED (the place) |
 | 20 | "What you sent did not get through" | As today, beside where it was sent (decision 127) | PROPOSED: no change |
 
@@ -694,8 +697,8 @@ is answered; so a request's card in the conversation is the same thing in the ne
   and a message's row go to the conversation, as today. PROPOSED.
 - "Pass" and "fail…" leave the gate's row, and with them "answered here": a gate's row that is settled says "no longer waits", as the
   others do. "Mark read" on a message stays as it is. That the open list changes only by the reader's act stays too (page.md 7.2).
-- page.md 7.2 says "five kinds, and only these" (decision 125, U24, U26). The findings, the worker that stopped, the teamlead that does not
-  run, the commit and the line are the present version's rows and come back by the standard; each with its step.
+- See page.md 7.2 for the list of rows and their destinations. A gate goes to its
+  task panel. An approval goes to its card in the thread.
 
 ### 3.4 Messages between agents are folded
 
@@ -799,7 +802,7 @@ go at the cutover (page.md 21.4). What is kept already (`ui/`, `lib/`, `content/
 **What the carrying needs.** One pure file, `intents/detail/shapes.ts` (49 lines in the scratch copy for today's record, about 90 at the end): the task as
 the service answers it, made into the present `Task`. Then five things the scratch copy did not do: the text's ids as chips through
 `next/app/MarkdownView`; files through `next/attachments/Files`; the acts through `next/api/`; the long
-delivery note read whole; and the words, which go from the present dictionaries into `next`'s in the three languages, "manager"
+delivery note opened from its output link; and the words, which go from the present dictionaries into `next`'s in the three languages, "manager"
 become "teamlead" (about 270 lines, copied, not in the numbers of section 9).
 
 **The other side of it**: carrying does not make the panel smaller. The components are longer than what this file had planned to write.
@@ -1013,7 +1016,7 @@ denial) is talk: its card is its one place." In the table:
 | Thing | Its one place | References elsewhere |
 |---|---|---|
 | A task: its facts, its text and the notes added to it, its delivery note, evidence and findings; a gate's text, additions and answers | Its panel, under the flow (middle, section 5.1a) | Its node; its chip; its thread's head (its name); one line in a conversation for its making, its delivery, a gate's waiting; a gate's row in "needs you", a link |
-| An approval, a model's question, a denial | Its card, where it was posted: the thread of the task its agent was doing, else the channel (right) | A row of "needs you"; one line on the panel of the task its agent is doing |
+| An approval, a question the harness waits on, a denial | Its card, where it was posted: the thread of the task its agent was doing, else the channel (right) | A row of "needs you"; one line on the panel of the task its agent is doing |
 
 (The first replaces the row "A task: its facts" and, but for approvals, the row "A task's
 delivery note, findings, gate, approvals".) The rows of a message, a line, the merges, an
@@ -1030,7 +1033,7 @@ column". Section 2 of this file becomes **5.1a**.
 | 2, row `work/` | "the task's facts head its thread" becomes "the task's panel is under the flow, as the present page has it" |
 | 3.3 | `?task=`: the flow, the node picked, its panel and its thread; `talk=channel` added |
 | 3.4, a task's row | "its thread open" becomes "its panel and its thread open" |
-| 7.1, "A task's thread" | Section 3.1 of this file; the whole note by default moves to 5.1a; the root is not drawn in its own thread |
+| 7.1, "A task's thread" | Section 3.1 of this file; the output link and short note belong in 5.1a; the root is not drawn in its own thread |
 | 7.1, the switch; 8.1's first paragraph | 3.4: the author is anyone but the user, no longer workriver alone; the folded line; a root stays when a reply of it is shown. "The record kind has no part in this choice" stands |
 | 8, first paragraph; 8.1's rows of a task made, a delivery, a finding | A gate is answered in its panel; one line each, a finding none |
 | 8.2 | Moves to 5.1a as the gate's Input and Output, with 2.4; its rules (150, every answer listed, a dropped predecessor) unchanged |
@@ -1043,7 +1046,7 @@ column". Section 2 of this file becomes **5.1a**.
 | The to-dos' section | The group "Put off" (2.11) |
 | 14.2 | The answer to a gate takes files as a post does, within the same budget |
 | 14.1, `tasks/{id}` and `needs` | Read by the panel; the fields of section 4 |
-| 15, item 5 | "One read beside item 4's; a long note's message is a second" |
+| 15, item 5 | One read beside item 4’s. Read a long note on opening its output link |
 
 ### 7.2 chat.md
 
@@ -1067,7 +1070,7 @@ page.md 8"; section 9's last paragraph names `assigned` with the folded ones. wi
 | runtime.md section 6 | The worker of a design whose gate is not answered |
 | machines.md section 6 | The other owners' files |
 | README.md, code.md | The term "task"; the template library is "after the cutover", as the user put it, not "not in the new model". README 5.3 (the line is the unit), 5.5 (the user decides too), limit 15 ("There is no history of a row") stands: the rows say who, when and why the last time |
-| `guides/` | What changes a task is `task note`, what the user has to know is written to the user: the user does not see what agents write to each other (3.4). `plan.md`: the kinds and when to use each, options and that a pick is no go-ahead, a design's gate, `--blocks`, the four decisions and that the user may change one. `review.md`: the reviewers. `task.md`: `--passed` / `--failed`, `--attach`, the findings' JSON, `--amend`, the `Task:` trailer, which files an agent can open (2.4). `merge.md`: "wait for the user to pass the gate" becomes "to answer the gate done" |
+| `guides/` | What changes a task is `task note`, what the user has to know is written to the user: the user does not see what agents write to each other (3.4). `plan.md`: the kinds and when to use each, options and that a pick is no go-ahead, a design's gate, `--blocks`, the four decisions and that the user may change one. `review.md`: the reviewers. `task.md`: `--passed` / `--failed`, `--attach`, the findings' JSON, `--amend`, the optional `Task:` trailer, which files an agent can open (2.4). `merge.md`: "wait for the user to pass the gate" becomes "to answer the gate done" |
 
 ## 8. The kinds of task
 
@@ -1219,7 +1222,7 @@ spec; this file is removed by whichever lands last.**
 
 - Unit (vitest), the panel: each kind in each state, with and without notes, evidence, findings;
   **a gate with evidence, notes and an accepted cause; a review with no reviewed task**; a long
-  note read whole, and its failed read; a text cut and opened. The waiting line: a delivered
+  note read on opening the output link, and its failed read; a text cut and opened. The waiting line: a delivered
   task whose worker is blocked on another says nothing; a request in a channel; a blind
   reviewer's.
 - Unit, a finding's row: each state's words, marks and strike; two tasks led to, one dropped; the

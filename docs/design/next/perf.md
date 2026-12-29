@@ -123,7 +123,9 @@ A "small" set (today's two weeks) is the control: it tells "slow because of volu
      ([services.md](services.md) U8), with no index.
 4. **A long message shows as a summary in a list**: its first 12 lines or 1,200 characters,
    with "expand". `read` returns only the beginning of a text over 4 KB and says it is long;
-   `full` fetches the rest. A task's detail shows delivery notes and handoffs whole.
+   `full` fetches the rest. A task's detail shows handoffs whole. Show a delivery note
+   inline up to 1,200 characters and 12 lines. A longer note opens from its output
+   link (the user, 2026-12-28, [page.md](page.md) 5.1a).
 5. For the frequent queries the acceptance checks the index used, the rows returned, and
    the curve from the small set to the year set. The hard gates are the tiers of section 2.
 
