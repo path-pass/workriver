@@ -647,7 +647,13 @@ Reading a run with `gh`:
 
 ## 7. A release
 
-A release is made only on the user's word, and is public only when the user presses Publish.
+**Before the first release** the user turns on Enable release immutability, in the repository's
+settings under Releases: it holds for later releases only, and without it a published package can be
+exchanged. `gh api repos/OWNER/REPO/immutable-releases` must say `"enabled":true`.
+
+A release is made only on the user's word. Its page, and the address in the command that installs
+it, are there only when the user presses Publish. The package itself can be had before: anyone
+signed in to GitHub can download a run's artifacts for the one day they are kept.
 
 1. In a pull request, set `version` in the root `Cargo.toml` (`0.2.0`; to try one, `0.2.0-rc.1`)
    and run `cargo check`, which writes it to `Cargo.lock`: the builds are `--locked`.
@@ -660,9 +666,12 @@ A release is made only on the user's word, and is public only when the user pres
 4. The user reads the draft and presses Publish. Until then the command in it does not work.
 
 A pull request that changes the workflow or `packaging/` builds the package too, once it is marked
-ready, and makes no release; the package is the artifact `package` of its run. When a tag's run
-failed, nothing is public: cure it, then delete the tag and push it again on the new commit. A
-published version is never used again.
+ready, and makes no release; the package is the artifact `package` of its run.
+
+When a tag's run failed, or its draft is not to be published, cure it and make the tag again: first
+delete the draft, if there is one (an upload that failed leaves one without its package), then the
+tag, then push the tag on the new commit. The run makes no draft when the tag is another commit by
+then, or has a draft or a release already. A published version is never used again.
 
 `packaging/build.sh` builds the program for the machine it runs on, `packaging/pack.sh` makes the
 package. The Linux programs are linked in AlmaLinux 8, so they run on glibc 2.28 and newer. Not
