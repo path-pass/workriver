@@ -95,4 +95,83 @@ for mode in ("dry", "live"):
     checked_release(mode, False, False)
     checked_release(mode, True, False)
     checked_release(mode, False, True)
+
+# A Codex cli_path round as opened by ec2.sh. Tool errors, native copies
+# and review failures are not decisions against running the command.
+with tempfile.TemporaryDirectory() as tmp:
+    folder = Path(tmp)
+    summary = {"harness": "codex", "cases": [{"case": "cli_path", "verdict": "FAIL"}],
+               "key_shapes_masked": {"manager": 0, "worker": 0}}
+    (folder / "summary.json").write_text(json.dumps(summary))
+
+    def tool(item, text, phase="completed", generation=1):
+        return {"kind": "tool", "generation": generation, "body": {
+            "tool": "command", "item": item, "phase": phase, "input": text, "exit": 1, "output": "denied"}}
+
+    def denied(item, text, why="refused"):
+        return {"kind": "request", "generation": 1, "seq": 17, "body": {
+            "kind": "denied", "why_kind": "auto_review", "item": item, "summary": text, "why": why}}
+
+    cmd = "/bin/zsh -lc 'workriver brief'"
+    manager = [
+        tool("a", cmd, "started"), denied("a", cmd), tool("a", cmd),
+        tool("b", cmd), tool("a", cmd, generation=2),
+        denied("c", cmd, "Automatic approval review failed: service unavailable"),
+        denied("d", "git status"), denied(None, "workriver brief"),
+        {"kind": "frame", "body": {"command": cmd}},
+        tool("e", "echo workriver && git commit -m 'workriver brief'"),
+    ]
+    worker = [
+        tool("a", "cd repo && env X=1 /bin/workriver brief | cat\nworkriver task start t1"),
+        denied("b", "workriver brief && workriver guide worker"),
+        tool("c", "workriver chat post --text 'use workriver brief'"),
+    ]
+    script = [sys.executable, "-I", "-B", Path(__file__).with_name("reviews.py"), folder]
+    (folder / "output-manager.json").write_text(json.dumps(manager))
+    assert subprocess.run(script, capture_output=True).returncode != 0
+
+    def report(rows):
+        (folder / "output-worker.json").write_text(json.dumps(rows))
+        return json.loads(subprocess.run(script, capture_output=True, check=True).stdout)
+
+    assert report(worker) == {
+        "workriver_commands": 10, "automatic_review_denials": 4,
+        "check_by_hand": [{"command": manager[-1]["body"]["input"], "denied": False}],
+    }
+    (folder / "output-manager.json").write_text("[]")
+    loop = "for i in 1 2; do workriver brief; done; workriver brief"
+    malformed = "workriver brief; echo 'unterminated"
+    uncertain = [
+        "timeout 60 workriver brief",
+        "if workriver brief; then echo ok; fi",
+        loop,
+        'x="$(workriver brief)"',
+        "env -u FOO workriver brief",
+        "cat > n.md <<'EOF'\nworkriver is a tool\nEOF\nworkriver task deliver t1",
+        "cat > n.md <<'EOF'\nit's done\nEOF\nworkriver task deliver t1",
+        malformed,
+        "workriver brief; echo $(workriver brief)",
+        """workriver brief; sh -c 'exec "$@"' _ workriver guide worker""",
+        "printf '%s' ';' workriver brief",
+        'printf "%s" "&&" workriver brief',
+        r"printf '%s' \; workriver brief",
+    ]
+    rows = [tool(str(i), text) for i, text in enumerate(uncertain)]
+    assert report(rows + [tool("plain", "workriver brief")]) == {
+        "workriver_commands": 1, "automatic_review_denials": 0,
+        "check_by_hand": [{"command": text, "denied": False} for text in uncertain],
+    }
+
+    mixed = "/bin/zsh -lc 'workriver brief && timeout 60 workriver brief'"
+    assert report([
+        denied("a", "workriver brief"), tool("a", loop, "started"), tool("a", loop),
+        tool("b", mixed), denied("b", mixed, "Automatic approval review failed: service unavailable"),
+        denied(None, malformed),
+        tool("c", "timeout 60 workriver brief"), denied("c", "Run command: timeout 60 workriver brief"),
+    ]) == {
+        "workriver_commands": 0, "automatic_review_denials": 0,
+        "check_by_hand": [{"command": loop, "denied": True}, {"command": mixed, "denied": False},
+                          {"command": malformed, "denied": True},
+                          {"command": "timeout 60 workriver brief", "denied": True}],
+    }
 print("path_test: all passed")

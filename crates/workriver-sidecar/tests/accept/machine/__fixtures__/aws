@@ -86,6 +86,10 @@ def tagval(tags):
 
 
 def answer(st, svc, op, a):
+    if os.environ.get("FAKE_DRILL"):
+        from drill_cloud import respond
+        result = respond(st, svc, op, a, ACCOUNT, err)
+        return json.dumps(result) if result is not None else None
     q = a.get("query", "")
     if (svc, op) == ("sts", "get-caller-identity"):
         return ACCOUNT
