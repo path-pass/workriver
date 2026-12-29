@@ -1429,3 +1429,72 @@ Offline checks use `machine/ec2_test.sh` (including `drill_test.py`) and
 stand-in simulates a lost reply after each stack resource and failures
 at each SSM step. These tests exercise the driver and inspect the generated
 configuration. They cannot prove cloud provisioning or guest startup.
+
+### 11.1 Packages and three guests
+
+Prepare both packages **before** starting the clock. Use two release
+builds of the same schema, with different numeric versions V0 and V1.
+For each, build the page first and build the Linux arm64 binary with
+no default features. Use a build environment compatible with the guest.
+Before a paid run, exercise both binaries' `--version` in an AL2023
+arm64 container. The Ubuntu rehearsal builds required GLIBC_2.39.
+Follow packaging/test/run.sh for the layout. Check each binary with
+`crates/workriver/tests/no-dev-code.sh`. Archive `VERSION/install.sh`
+(from packaging) and `VERSION/linux-arm64/workriver` together under
+`VERSION.tgz`, executable bits intact. Use Node 24, the web checkout's
+locked dependencies and Playwright Chromium on the controller.
+Reserve local loopback port 48161. Use an empty test HOME and a private
+evidence directory E outside W. Run from the repository root.
+
+For EC2, between `create` and cleanup above, allow StartSession with
+AWS-StartSSHSession and have the Session Manager plugin on PATH.
+The private controller key and pinned host keys use the management
+channel. The guests still reach A directly with their own keys.
+For the offline rehearsal use a fresh W and `containers` **in place
+of** `connect`, on an arm64 Docker host that supports privileged
+systemd containers. Its internal network has no published ports.
+
+```bash
+G=crates/workriver-sidecar/tests/accept/machine/guests.py
+python3 -I -B "$G" "$W" connect
+cp "$V0.tgz" "$V1.tgz" "$W/"
+node frontend/web/case/drill.ts "$W" "$E" "$V0" "$V1"
+```
+
+Keep W private. Only E travels. Read the timeline and inspect the
+screenshots at each step. The driver stops on error and leaves the
+next unfinished step in W/step. Within the same live run, correct the
+cause and repeat the node command. After an interruption check the
+guests, Git and the recorded answers before repeating an action of
+unknown outcome. Restore the B rule with `python3 -I -B "$G" "$W" restore`,
+start a stopped unit as drill and check the timers after reboot.
+Never extend the deadline to resume. If abandoning the run, clean up
+immediately as above. For containers only, run
+`python3 -I -B "$G" "$W" down`. Discard the controller key, session
+and password with W after verified cleanup.
+
+### 11.2 What to read
+
+The three harness registrations are the marker across upgrades. The
+two teams clone the same private main on A. B's first line carries a
+1 GiB random blob in history. Compare the mirror's two parents to
+the worker and Code, then repeat after one small commit and again
+with 3,500 extra refs. Read push durations on B's monotonic clock
+and the HEAD log and mirror ref file times on synchronized guests.
+
+The ordered stops are B's SSH packets to A, C's machine for three
+minutes, C's stale push after B, A's data service and finally A itself
+(a container restart offline). Inspect Needs you before C returns,
+the rejection and resolution, then the two ended intents. Only a
+real run exercises the EC2 network, boot, SSM and the shutdown timer.
+
+These are individual readings for perf.md 8, 10, 19, 21 and 22.
+Compare the visible in-progress mark with a TCP round trip plus
+500 ms, and the reply with its server timestamp plus 1.5 s. Check
+clock sync first. Count replay traffic only while output remains
+behind after the sample. Ignore clock inversions. Container times
+only exercise collection. The worker delivery request to disappearance
+bounds the close from outside. The agent log also bounds it from
+invoking close to the worker process exiting on the same clock. The release has no internal probe at
+the sidecar write. This short run supplies neither percentiles nor
+the large-set performance verdict.

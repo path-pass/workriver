@@ -5,6 +5,7 @@
 // written for ends it, with the reason on stderr.
 import { execFileSync, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { appendFileSync, openSync, readFileSync, readSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -98,24 +99,49 @@ const manager: Rules = ({ head, text, brief }) => {
     hold('M2')
     const intent = read(head, /reply: --intent (\S+)/)
     const project = read(brief, /the manager of project (\S+)/)
-    run(`workriver intent done ${intent} --text '${story.title} merged.'`)
-    run(`workriver chat post --project ${project} --to human --text 'i1 is done: ${story.done}'`)
+    run(`workriver intent done ${intent} --text '${story.drill ? intent : story.title} merged.'`)
+    run(`workriver chat post --project ${project} --to human --text '${story.drill ? intent : 'i1'} is done: ${story.done}'`)
     return 'M2'
   }
 }
 
-const teamlead: Rules = ({ head, text, brief }) => {
+const teamlead: Rules = async ({ head, text, brief }) => {
   const intent = read(brief, /the teamlead of intent (\S+)/)
   const named = `"${story.repository}" {2}base "`
   const base = read(brief, new RegExp(`${named}([^"]+)"`))
   const name = story.name ?? read(brief, /the teamlead of intent \S+ "([^"]+)"/).toLowerCase()
   const tree = `${read(brief, new RegExp(`${named}[^"]+" {2}worktrees "([^"]+)"`))}/${name}`
   const branch = `feat/${name}`
+  if (story.drill && text === 'Finish.') {
+    run(`workriver team finish ${intent} --text 'Merged and checked.'`)
+    return 'finished'
+  }
+  if (story.drill && text.startsWith('Time ')) {
+    run(`workriver chat post --intent ${intent} --to human --text 'Reply ${Number(text.slice(5))}'`)
+    return 'timed'
+  }
+  if (story.drill && (text === 'Link' || text === 'Data')) {
+    run(`touch ${T}/${text}.ready; until test -e ${T}/${text}.go; do sleep .2; done`)
+    run('workriver brief; test $? = 5')
+    for (const n of text === 'Link' ? [1, 2] : [1]) {
+      run(`workriver chat post --intent ${intent} --to human --text '${text} kept ${n}'; test $? = 4`)
+    }
+    if (text === 'Link') for (let i = 0; i < 216_000; i++) {
+      block({ type: 'text', text: 'waiting ' + i + 'x'.repeat(1024) })
+      if (process.stdout.writableNeedDrain) await once(process.stdout, 'drain')
+    }
+    block({ type: 'text', text: `offline ${text}` })
+    run(`touch ${T}/${text}.sent`)
+    return text
+  }
   if (text === 'This intent is delegated to you.') {
     hold('L1')
     const repository = read(brief, new RegExp(`(\\S+) ${named}`))
     if (story.remote) run(`${GIT} clone -q ${story.remote} ${base}`)
     run(`${GIT} -C ${base} worktree add ${tree} -b ${branch} main`)
+    if (story.drill === 'B') {
+      run(`cd ${tree} && dd if=/dev/urandom of=payload bs=1M count=1024 && git add payload && ${GIT} commit -qm payload && git rm payload && ${GIT} commit -qm remove`)
+    }
     const line = read(run(`workriver line add ${intent} --title '${story.title}' --repository ${repository} --branch ${branch} --base main --worktree ${tree}`), /^line (\S+) open/)
     const task = read(run(`workriver task add ${intent} --kind implement --title '${story.task}' --line ${line} --text '${story.text}'`), /^task (\S+)/)
     run(`workriver task add ${intent} --kind gate --gate test --title '${story.gate}' --line ${line} --after ${task} --text '${story.look}'`)
@@ -126,7 +152,12 @@ const teamlead: Rules = ({ head, text, brief }) => {
   const worker = /from agent (\S+) \(worker\)/.exec(head)?.[1]
   if (worker !== undefined) {
     const generation = read(run(`workriver agent show ${worker}`), /generation (\d+)/)
+    const start = performance.now()
     run(`workriver agent close ${worker} --generation ${generation}`)
+    if (story.drill) {
+      run(`timeout 60 tail --pid=$(cat ${T}/worker.pid) -s .02 -f /dev/null`)
+      appendFileSync(join(T, 'claude.log'), 'close request to worker exit ' + Math.round(performance.now() - start) + ' ms\n')
+    }
     return 'L2'
   }
   const gate = /task (\S+) \S+ gate /.exec(brief)?.[1]
@@ -138,13 +169,26 @@ const teamlead: Rules = ({ head, text, brief }) => {
     return 'L3'
   }
   if (/from agent \S+ \(manager\)/.test(head) && text === 'merge now') {
-    const [, request, sha] = /(\S+) intent \S+ repository \S+ line \S+ "[^"]+" sha "(\w+)" requested/.exec(brief) ?? []
+    const [, request, line, sha] = /(\S+) intent \S+ repository \S+ line (\S+) "[^"]+" sha "(\w+)" requested(?! result)/.exec(brief) ?? []
     if (request === undefined) throw new Error(`no merge request is requested in:\n${brief}`)
+    if (story.drill) run(`git -C ${base} fetch origin main`)
     run(`${GIT} -C ${base} merge --ff-only ${sha}`)
+    if (story.drill && !run(`test -f ${T}/retry && echo retry || true`)) {
+      run(`touch ${T}/merged; until test -e ${T}/push; do sleep .2; done`)
+      if (story.drill === 'C') {
+        const refusal = run(`cd ${base} && { git push --porcelain origin main || test $? = 1; }`)
+        if (!/\[rejected\].*(fetch first|non-fast-forward)/.test(refusal)) throw Error(refusal)
+        run(`workriver merge failed ${request} --text 'Non-fast-forward'`)
+        run(`cd ${tree} && git fetch origin main && { ${GIT} merge origin/main || test -n "$(git ls-files -u notes.txt)"; }`)
+        run(`cd ${tree} && printf 'one\\ntwo\\nthree\\n' > notes.txt && git add notes.txt && ${GIT} commit -qm resolve && test "$(cat notes.txt)" = "$(printf 'one\\ntwo\\nthree')"`)
+        run(`touch ${T}/retry && workriver merge request ${line} --branch ${branch} --sha $(git -C ${tree} rev-parse HEAD)`)
+        return 'asked again'
+      }
+    }
     if (story.remote) run(`${GIT} -C ${base} push -q origin main`)
     run(`workriver merge done ${request} --sha ${sha} --how fast_forward`)
     run(`${GIT} -C ${base} worktree remove ${tree}`)
-    run(`workriver team finish ${intent} --text '${story.done} Merged by fast-forward.'`)
+    if (!story.drill) run(`workriver team finish ${intent} --text '${story.done} Merged by fast-forward.'`)
     return 'L4'
   }
 }
@@ -169,6 +213,7 @@ const led: Rules = ({ head, text, brief }) => {
     return 'W2'
   }
   if (text === 'Deliver it.') {
+    if (story.drill) run(`echo ${process.pid} >${T}/worker.pid`)
     run(`workriver task evidence ${task} --command '${story.check}' --result '${run(story.check)}' --passed`)
     run(`workriver task deliver ${task} --text '${story.delivered}'`)
     return 'W3'
@@ -203,6 +248,8 @@ const role = (brief: string) => brief.split('\n', 1)[0]!
 async function turn(uuid: string, content: string) {
   write({ type: 'command_lifecycle', state: 'started', command_uuid: uuid })
   process.chdir(DIR)
+  // Leave the in-progress mark visible before the first output.
+  if (story.drill && content.includes('\nTime ')) spawnSync('sleep', ['1'])
   const brief = run('workriver brief')
   const rules = ROLES.find(([words]) => role(brief).includes(words))?.[1]
   if (rules === undefined) throw new Error(`no role in: ${role(brief)}`)
