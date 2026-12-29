@@ -4205,9 +4205,11 @@ fn a_typed_name_resolves_through_the_readers_rows() {
     assert_eq!(get(s.port, "/api/names?names=i1", &user).code(), "http.no_project");
 }
 
-/// [`Fx`] with messages to the user, and agents on this machine whose harness cannot be used:
-/// two of `codex` whose sign-in expired at different times; and out of quota at different times,
-/// two of `codex` and one of `claude` with a message waiting, one with none, and one closed.
+/// [`Fx`] with messages to the user, and agents whose harness cannot be used: on this machine two
+/// of `codex` whose sign-in expired at different times; and out of quota at different times, on
+/// another, not connected, two of `codex` and one of `claude` with a message waiting, one with
+/// none, and one closed; and on this one a `codex` with a message waiting, whose process the
+/// service finds ended.
 fn waiting_for_the_user() -> Fx {
     Fx::with(|w, team, _| {
         let scope_post = |text: &str| {
@@ -4225,16 +4227,18 @@ fn waiting_for_the_user() -> Fx {
             scope_post(&format!("for the user {k}"));
         }
         let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
-        for (harness, reason, since, messages, state) in [
-            ("codex", "sign_in", "2026-01-02T00:00:00Z", 0, "idle"),
-            ("codex", "sign_in", "2026-01-01T00:00:00Z", 1, "idle"),
-            ("codex", "quota", "2025-12-30T00:00:00Z", 0, "idle"),
-            ("codex", "quota", "2026-01-02T00:00:00Z", 2, "idle"),
-            ("codex", "quota", "2026-01-01T00:00:00Z", 1, "idle"),
-            ("codex", "quota", "2025-12-31T00:00:00Z", 1, "closed"),
-            ("claude", "quota", "2025-12-31T00:00:00Z", 1, "idle"),
+        let (here, other) = (&w.n.me, &node::mid(node::B));
+        for (machine, harness, reason, since, messages, state) in [
+            (here, "codex", "sign_in", "2026-01-02T00:00:00Z", 0, "idle"),
+            (here, "codex", "sign_in", "2026-01-01T00:00:00Z", 1, "idle"),
+            (here, "codex", "quota", "2025-12-31T00:00:00Z", 1, "idle"),
+            (other, "codex", "quota", "2025-12-30T00:00:00Z", 0, "idle"),
+            (other, "codex", "quota", "2026-01-02T00:00:00Z", 2, "idle"),
+            (other, "codex", "quota", "2026-01-01T00:00:00Z", 1, "idle"),
+            (other, "codex", "quota", "2025-12-31T00:00:00Z", 1, "closed"),
+            (other, "claude", "quota", "2025-12-31T00:00:00Z", 1, "idle"),
         ] {
-            let a = w.n.put_agent(Role::Worker, &w.project, Some(&team.intent), &w.n.me, &model(harness, None));
+            let a = w.n.put_agent(Role::Worker, &w.project, Some(&team.intent), machine, &model(harness, None));
             sent_to(w, &place, &a.id, messages);
             w.n.raw().execute("UPDATE agent SET unusable_reason = ?1, unusable_since = ?2, state = ?3 WHERE id = ?4", workriver::store::rusqlite::params![reason, since, state, a.id.as_str()]).unwrap();
         }
@@ -4285,7 +4289,14 @@ fn what_waits_for_the_user_is_read_in_one_answer() {
     let (fx, s, user) = serve_fx(waiting_for_the_user());
     let first = intent_no(&s, &user, &fx.team.intent);
     let gate_no = ok(get(s.port, &format!("/api/tasks/{}", fx.gate.as_str()), &user))["task"]["no"].as_i64().unwrap();
-    let needs = ok(get(s.port, "/api/needs?limit=2", &user));
+    let until = Instant::now() + Duration::from_secs(30);
+    let needs = loop {
+        let needs = ok(get(s.port, "/api/needs?limit=2", &user));
+        // Until the service has found this machine's agent ended: it waits for no quota.
+        if needs["quota"].as_array().unwrap().iter().all(|q| q["machine"] != json!(fx.w.n.me.as_str())) { break needs }
+        assert!(Instant::now() < until, "{needs}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
     let gates = needs["gates"].as_array().unwrap();
     assert_eq!(gates.len(), 1, "{needs}");
     assert_eq!((gates[0]["task"].as_str(), gates[0]["name"].clone(), gates[0]["intent"].as_str(), gates[0]["project"].as_str()), (Some(fx.gate.as_str()), json!(format!("i{first}#{gate_no}")), Some(fx.team.intent.as_str()), Some(fx.w.project.as_str())));
@@ -4313,8 +4324,8 @@ fn what_waits_for_the_user_is_read_in_one_answer() {
     // Out of quota: one row for the machine and each harness, since the earliest of the agents a
     // message waits for; the others wait for nothing.
     assert_eq!(needs["quota"], json!([
-        {"machine": fx.w.n.me.as_str(), "harness": "claude", "since_ms": 1_767_139_200_000u64, "agents": 1},
-        {"machine": fx.w.n.me.as_str(), "harness": "codex", "since_ms": 1_767_225_600_000u64, "agents": 2},
+        {"machine": node::B, "harness": "claude", "since_ms": 1_767_139_200_000u64, "agents": 1},
+        {"machine": node::B, "harness": "codex", "since_ms": 1_767_225_600_000u64, "agents": 2},
     ]));
     // Sign-in: one row for the machine and `codex`, since the earliest; quota is not one.
     assert_eq!(needs["sign_in"], json!([{"machine": fx.w.n.me.as_str(), "harness": "codex", "since_ms": 1_767_225_600_000u64, "agents": 2}]));

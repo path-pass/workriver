@@ -1699,6 +1699,13 @@ fn a_worker_idle_on_its_task_after_its_teamlead_was_told_needs_the_user() {
     // Idle anew: the reminders of the time before say nothing of it.
     idle_for(&t, &x, PAST);
     assert_eq!(stopped_rows(&t), none);
+    // Its process gone, it waits for no quota (the quota's row leaves it out): it is here, with
+    // an expired sign-in still that row's.
+    for (state, reason, rows) in [("lost", "quota", vec![]), ("stopped", "quota", vec![(id.to_string(), true)]), ("stopped", "sign_in", vec![])] {
+        idle_for(&t, &x, std::time::Duration::from_secs(61));
+        w.n.raw().execute("UPDATE agent SET state = ?1, unusable_reason = ?2, unusable_since = state_since WHERE id = ?3", [state, reason, x.as_str()]).unwrap();
+        assert_eq!(stopped_rows(&t).0, rows, "{state}, {reason}");
+    }
 }
 
 /// runtime.md 6, the manager's reading: an agent whose task comes after a waiting gate waits

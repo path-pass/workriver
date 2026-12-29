@@ -569,6 +569,30 @@ fn a_quota_used_up_is_a_row_only_while_a_message_waits_which_then_goes_on_by_its
     assert_eq!((w.state("next"), quota_rows(&w).len()), (Begun, 1), "a message that comes is tried at once");
 }
 
+/// Page.md 7.2: an agent whose process ended waits for no quota, whatever message waits for it:
+/// no sidecar asks for the quota, and nothing goes on by itself. Started again, it is one that
+/// waits once its new start says so.
+#[test]
+fn an_agent_whose_process_ended_waits_for_no_quota_until_a_new_start_says_so() {
+    let w = World::idle();
+    let out = |h: &str| {
+        started(&w, h);
+        w.line(json!({"t": "unusable", "reason": "quota", "turn": h}));
+        ended(&w, h, "failed");
+    };
+    let fact = || w.t.agent(&w.t.x()).unusable_reason;
+    w.message("m", 3);
+    out("h1");
+    assert_eq!(quota_rows(&w).len(), 1);
+    w.dead();
+    assert_eq!((w.t.agent(&w.t.x()).state, w.state("m")), (workriver::agents::AgentState::Stopped, Waiting));
+    assert_eq!((fact().as_deref(), quota_rows(&w)), (Some("quota"), vec![]));
+    w.next();
+    assert_eq!((fact(), quota_rows(&w)), (None, vec![]));
+    out("h2");
+    assert_eq!((w.state("m"), quota_rows(&w).len()), (Waiting, 1));
+}
+
 /// Delivery.md section 8, line 22, with reason `sign_in` (no read): each minute the message is
 /// tried; a try that fails the same way leaves it to do; the try the model answers is its
 /// `effect`, and the note ends.

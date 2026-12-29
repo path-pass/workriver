@@ -18,7 +18,7 @@ use workriver_unit::{Backend, Fault, FaultKind};
 use super::Messages;
 use super::halted::{self, Halted};
 use crate::access::{self, Action, Caller, Error, Target, authorize};
-use crate::agents::{self, Agent};
+use crate::agents::{self, Agent, AgentState};
 use crate::delivery;
 use crate::ids::{AgentId, FindingId, IntentId, MachineId, MessageId, ProjectId, TaskId};
 use crate::inputs;
@@ -165,8 +165,10 @@ fn sign_ins(b: &Sqlite, view: &View<'_>) -> Result<Vec<Unusable>, Error> {
 /// The quota rows: as the sign-in rows, of the agents a message waits for. A sidecar asks its
 /// harness, or tries, only while one waits (delivery.md 5): with none the fact stays after the
 /// quota is back, and nobody waits for it. The message it is tried with counts as waiting.
+/// One whose process ended has no sidecar to ask: its row is that of what stopped (`halted`).
 fn quotas(b: &Sqlite, view: &View<'_>) -> Result<Vec<Unusable>, Error> {
-    let out = agents::unusable_for(b, view, agents::QUOTA)?;
+    let mut out = agents::unusable_for(b, view, agents::QUOTA)?;
+    out.retain(|a| a.state != AgentState::Stopped);
     let waits = delivery::message_waits(b, view, &out.iter().map(|a| a.id.clone()).collect::<Vec<_>>())?;
     grouped(out.into_iter().filter(|a| waits.contains(&a.id)).collect())
 }
