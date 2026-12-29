@@ -313,6 +313,10 @@ pub(super) struct Machines {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     socket: Option<String>,
+    /// The user's too, when the service runs from the installer's package.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    package: Option<crate::settings::Package>,
 }
 
 /// `GET /api/machines` (R3): the machines with their harness rows. Output sizes (R13) are
@@ -332,11 +336,13 @@ async fn machines(State(e): State<Arc<Entry>>, called: Called, link: Option<axum
             if user && m.state == projects::MachineState::Active && let Some(link) = &link {
                 m.connection_refused = link.refused(&row.machine.id).map(Into::into);
                 m.command_refused = link.command_refused(&row.machine.id).map(Into::into);
+                m.ssh = link.ssh(&row.machine.id);
             }
             items.push(m);
         }
         let socket = user.then(|| e.parts.socket.display().to_string());
-        Ok(axum::Json(Machines { items, this: e.parts.me.to_string(), socket }))
+        let package = e.parts.package.filter(|_| user).cloned();
+        Ok(axum::Json(Machines { items, this: e.parts.me.to_string(), socket, package }))
     })
     .await
 }

@@ -31,6 +31,10 @@ pub struct Opening {
     /// For the paths in a teamlead's brief only. Never opened by the data service.
     #[serde(default)]
     pub data: Option<std::path::PathBuf>,
+    /// The name it gives ssh for the always-on machine, when it reaches it so. It goes into a
+    /// command the user pastes.
+    #[serde(default)]
+    pub ssh: Option<String>,
     pub machine: String,
     pub start: String,
     pub command_table: String,
@@ -46,6 +50,9 @@ impl Opening {
     pub(super) fn check(&self, machine: &crate::ids::MachineId) -> Result<(), crate::access::Why> {
         use crate::{access::Why, ids::{AgentId, canonical_id}};
         if self.version.as_ref().is_some_and(|v| v.len() > 64 || !v.bytes().all(|b| b.is_ascii_graphic())) {
+            return Err(Why::new("link.invalid_frame", "invalid machine frame"));
+        }
+        if self.ssh.as_ref().is_some_and(|name| super::ssh::Name::parse(name).is_err()) {
             return Err(Why::new("link.invalid_frame", "invalid machine frame"));
         }
         if self.machine != machine.as_str() {

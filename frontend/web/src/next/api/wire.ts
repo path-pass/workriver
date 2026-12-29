@@ -694,7 +694,11 @@ export type Load = { step_seconds: number, samples: Array<Sample>, error: string
  * A machine (R3) with its harness rows; in the user's answer, its harnesses' expired
  * sign-ins too.
  */
-export type Machine = { id: string, name: string, state: MachineState, version: string | null, connected: boolean, ever_connected: boolean, heard_at_ms: number | null, connection_refused?: MachineRefusal, command_refused?: MachineRefusal, harnesses: Array<Harness>, sign_in?: Array<SignIn>, 
+export type Machine = { id: string, name: string, state: MachineState, version: string | null, connected: boolean, ever_connected: boolean, heard_at_ms: number | null, connection_refused?: MachineRefusal, command_refused?: MachineRefusal, 
+/**
+ * The name it gives ssh for the always-on machine.
+ */
+ssh?: string, harnesses: Array<Harness>, sign_in?: Array<SignIn>, 
 /**
  * The sweeps a removed machine left without an answer.
  */
@@ -733,7 +737,11 @@ export type MachineState = "active" | "removed";
 /**
  * R3: the machines, and which is this one.
  */
-export type Machines = { items: Array<Machine>, this: string, socket?: string, };
+export type Machines = { items: Array<Machine>, this: string, socket?: string, 
+/**
+ * The user's too, when the service runs from the installer's package.
+ */
+package?: Package, };
 
 /**
  * Nine lists of 30 and ten recent messages. Each row fits 2 KiB (at most four
@@ -959,6 +967,12 @@ gate: boolean,
  * The version of the same document it was made from; absent of a new document.
  */
 base?: OutputBase, };
+
+/**
+ * The installer's package a program is in: `dir/version`, with its `install.sh`
+ * (packaging/install.sh). The page builds the commands that take it to other machines.
+ */
+export type Package = { dir: string, version: string, };
 
 /**
  * A page of a paged read: `next`, a position, absent at the end (rule 4).

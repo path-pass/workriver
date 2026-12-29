@@ -12,7 +12,7 @@ import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Live } from '../api/live'
 import { Refused } from '../api/client'
-import type { Harness, Listed, Load, Machine, MachineProcesses } from '../api/wire'
+import type { Harness, Listed, Load, Machine, MachineProcesses, Package } from '../api/wire'
 import { LiveContext } from '../api/useLive'
 import { bytes } from './Load'
 import { joinCommand, Machines } from './Machines'
@@ -22,13 +22,13 @@ import { joinCommand, Machines } from './Machines'
 const RLO = '‮'
 const GiB = 1024 ** 3
 
-const svc = vi.hoisted(() => ({ more: [] as Machine[], details: {} as Partial<Machine>, processes: null as unknown, refuse: null as unknown, processReads: 0 }))
+const svc = vi.hoisted(() => ({ pack: undefined as Package | undefined, more: [] as Machine[], details: {} as Partial<Machine>, processes: null as unknown, refuse: null as unknown, processReads: 0 }))
 vi.mock('../api/calls', () => ({
   removeHarness: vi.fn(async () => ({ machine: here })),
   harnesses: vi.fn(async () => ({ request: 'check', machine: 'here', programs: [
     { harness: 'claude', path: '/bin/claude', version: `2.1.340${RLO}<i>text</i>`, reason: null },
   ] })),
-  machines: async () => ({ items: [here, { ...far, ...svc.details }, ...svc.more], this: 'here', socket: '/case/data/api.sock' }),
+  machines: async () => ({ items: [here, { ...far, ...svc.details }, ...svc.more], this: 'here', socket: '/case/data/api.sock', package: svc.pack }),
   machineProcesses: async () => {
     svc.processReads++
     if (svc.refuse !== null) throw svc.refuse
@@ -68,6 +68,7 @@ const processes = (over: Partial<MachineProcesses> = {}): MachineProcesses => ({
 let root: Root, host: HTMLDivElement
 beforeEach(() => {
   svc.details = {}
+  svc.pack = undefined
   svc.more = []
   svc.processes = processes()
   svc.refuse = null
@@ -95,6 +96,14 @@ const show = async (open?: string) => {
   await act(async () => {})
 }
 const card = (id: string) => host.querySelector<HTMLElement>(`[data-machine-card="${id}"]`)!
+/** Each field of the open dialog, in its order. */
+const fill = (...values: string[]) =>
+  act(async () =>
+    document.querySelectorAll<HTMLInputElement>('[role="dialog"] input').forEach((input, n) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, values[n])
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    }),
+  )
 
 it.each([
   ['en', 'No harness added yet.', 'Add harness'],
@@ -476,11 +485,7 @@ it('a machine added elsewhere waits for the reader; the one they add themselves 
   await act(async () => redraw.click())
   expect(cards()).toEqual(['here', 'far', 'other'])
   await act(async () => host.querySelector<HTMLButtonElement>('[data-add-machine]')!.click())
-  const input = document.querySelector<HTMLInputElement>('[role="dialog"] input')!
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'mine')
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-  })
+  await fill('mine', 'always-on')
   await act(async () => document.querySelector<HTMLFormElement>('[role="dialog"] form')!.requestSubmit())
   const id = host.querySelector<HTMLElement>('[data-made]')!.dataset.made!
   svc.more = [...svc.more, { ...far, id, name: 'mine' }]
@@ -517,12 +522,14 @@ it("asks before removing with the machine's name as text, saying only what happe
 it('two_machine_open shows the trust warning and copies the one command that joins', async () => {
   await show()
   await act(async () => host.querySelector<HTMLButtonElement>('[data-add-machine]')!.click())
-  expect(document.querySelector('[role="dialog"]')!.textContent).toContain('access all your workriver data')
-  const input = document.querySelector<HTMLInputElement>('[role="dialog"] input')!
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, `new ${RLO}one`)
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-  })
+  const dialog = document.querySelector('[role="dialog"]')!
+  expect(dialog.textContent).toContain('access all your workriver data')
+  // What ssh would not take is said while it is typed, and cannot be sent; what is not whole yet is not said.
+  const wrong = () => [dialog.querySelector('[data-invalid]') !== null, dialog.querySelector<HTMLButtonElement>('[type="submit"]')!.disabled]
+  for (const [ssh, now] of [['', [false, true]], ['-p', [true, true]], ['a;b', [true, true]], ['me@', [false, true]], [' me@always-on.example ', [false, false]]] as const) {
+    await fill(`new ${RLO}one`, ssh)
+    expect(wrong(), ssh).toEqual(now)
+  }
   await act(async () => document.querySelector<HTMLFormElement>('[role="dialog"] form')!.requestSubmit())
   expect(host.querySelector('[data-made]')!.textContent).toContain('new ⟨U+202E⟩one')
   const made = host.querySelector<HTMLElement>('[data-made]')!
@@ -533,7 +540,7 @@ it('two_machine_open shows the trust warning and copies the one command that joi
   try {
     await act(async () => made.querySelector('button')!.click())
     const command = writeText.mock.calls[0][0]
-    expect(command).toBe(`workriver init --data ~/workriver-data --ssh always-on --join '{"machine_id":"${made.dataset.made}","socket":"/case/data/api.sock"}'`)
+    expect(command).toBe(`workriver init --data ~/workriver-data --ssh me@always-on.example --join '{"machine_id":"${made.dataset.made}","socket":"/case/data/api.sock"}'`)
     expect(made.querySelector('code')!.textContent).toBe(command)
     // Another machine's card gives it too; this machine's own gives what it is reached by.
     for (const [id, copied] of [['far', joinCommand('far', '/case/data/api.sock')], ['here', '{"machine_id":"here","socket":"/case/data/api.sock"}']]) {
@@ -555,11 +562,7 @@ it('two_machine_open shows the trust warning and copies the one command that joi
 it('a machine that was removed gives no command to join with, on its card or where it was added', async () => {
   await show()
   await act(async () => host.querySelector<HTMLButtonElement>('[data-add-machine]')!.click())
-  const input = document.querySelector<HTMLInputElement>('[role="dialog"] input')!
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'mine')
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-  })
+  await fill('mine', 'always-on')
   await act(async () => document.querySelector<HTMLFormElement>('[role="dialog"] form')!.requestSubmit())
   const id = host.querySelector<HTMLElement>('[data-made]')!.dataset.made!
   const menu = () => card(id).querySelector('button[aria-haspopup]')
@@ -569,6 +572,55 @@ it('a machine that was removed gives no command to join with, on its card or whe
   svc.more = [{ ...far, id, name: 'mine', state: 'removed' }]
   await show()
   expect([host.querySelector('[data-made]'), menu()]).toEqual([null, null])
+})
+
+it.each([
+  ['en', 'Machine service 0.1.0, data service 0.2.0 · connected', 'Copy the upgrade command'],
+  ['zh-CN', '机器服务 0.1.0，数据服务 0.2.0 · 已连接', '复制升级命令'],
+  ['ja', 'マシンサービス 0.1.0、データサービス 0.2.0 · 接続中', '更新用コマンドをコピー'],
+])('from the installer’s package a machine at another version says both, and gives the whole command (%s)', async (lang, line, label) => {
+  const previous = i18n.language
+  const writeText = vi.fn()
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+  const said = () => card('far').querySelector('[data-machine-head] p')!.textContent
+  const button = () => [...card('far').querySelectorAll('button')].find(b => b.textContent === label)
+  try {
+    await i18n.changeLanguage(lang)
+    svc.pack = { dir: '/home/me/workriver', version: '0.2.0' }
+    svc.details = { version: '0.1.0', connected: true, ever_connected: true, ssh: 'me@always-on.example' }
+    await show()
+    expect(said()).toBe(line)
+    await act(async () => button()!.click())
+    expect(writeText.mock.lastCall![0]).toBe(
+      "mkdir -p -m 700 ~/workriver && ssh me@always-on.example 'tar cz -C /home/me/workriver 0.2.0' | tar xz -C ~/workriver && ~/workriver/0.2.0/install.sh",
+    )
+    // One that does not say its ssh name: the versions alone.
+    svc.details = { ...svc.details, ssh: undefined }
+    await show()
+    expect([said(), button()]).toEqual([line, undefined])
+    // The same version, or in development: nothing of it.
+    svc.details = { ...svc.details, version: '0.2.0', ssh: 'me@always-on.example' }
+    await show()
+    expect([said()!.includes('0.1.0'), said()!.split('0.2.0').length, button()]).toEqual([false, 2, undefined])
+    svc.details = { ...svc.details, version: '0.1.0' }
+    svc.pack = undefined
+    await show()
+    expect([said()!.includes('0.2.0'), button()]).toEqual([false, undefined])
+  } finally {
+    vi.unstubAllGlobals()
+    await i18n.changeLanguage(previous)
+  }
+})
+
+it('from the installer’s package the machine added gets the whole command, with the name typed', async () => {
+  svc.pack = { dir: '/home/me/workriver', version: '0.2.0' }
+  await show()
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-add-machine]')!.click())
+  await fill('mine', 'me@always-on.example')
+  await act(async () => document.querySelector<HTMLFormElement>('[role="dialog"] form')!.requestSubmit())
+  const made = host.querySelector<HTMLElement>('[data-made]')!
+  expect(made.querySelector('code')!.textContent).toBe(joinCommand(made.dataset.made!, '/case/data/api.sock', svc.pack, 'me@always-on.example'))
+  expect(made.textContent).toContain('Paste this into a terminal on that machine.')
 })
 
 it('the command that joins is one word of a shell for each thing it says, whatever the path', () => {

@@ -241,6 +241,11 @@ carries the machine service version for display. An older service can
 omit it. If supplied, it must contain at most 64 printable ASCII characters,
 excluding spaces. Otherwise the opening is an
 invalid frame (`link.invalid_frame`). The version never proves identity.
+A machine that connects over ssh also says the name it gives ssh (`ssh`), since the page puts it
+in the command that upgrades that machine. The name must be one its own settings would take
+(3.2), so never an option of ssh or a word of a shell; any other is an invalid frame, and the page
+checks it again. The data service keeps the last opening's in memory, for the user alone. An older
+service omits it, which is no error: its card then has no such command.
 
 **At each command (M6).** On 2026-12-14 the user answered «加» to Q9
 about starting the always-on machine's record again. On 2026-12-16
@@ -568,7 +573,7 @@ configuration file, and that is the join (permissions.md W7; services.md section
 
 | | |
 |---|---|
-| The join's values **(Q3)** | **Changed 2026-12-28 with the user's agreement (「可以」): one command, pasted.** The page gives `workriver init --data ~/workriver-data --ssh always-on --join '{"machine_id":…,"socket":…}'`; the user puts their own ssh name for the always-on machine in place of `always-on`. It writes a `workriver.json` of three fields (`machine_id`, `socket`, `ssh`), which can still be written by hand; services.md 10 has its rules. On the always-on machine and a machine used alone: no `ssh` |
+| The join's values **(Q3)** | **Changed 2026-12-28 with the user's agreement (「可以」): one command, pasted.** The page gives `… ~/workriver/VERSION/install.sh --ssh NAME --join '{"machine_id":…,"socket":…}'`, which first brings the package from the always-on machine over ssh (services.md 10; the user, 2026-12-29), or, when the data service was not installed by the package, `workriver init --data ~/workriver-data` with the same two. NAME is asked for when the machine is added. Either writes a `workriver.json` of three fields (`machine_id`, `socket`, `ssh`), which can still be written by hand; services.md 10 has its rules. On the always-on machine and a machine used alone: no `ssh` |
 | **git on the always-on machine** | **A new requirement.** The mirror (section 5) needs `git` there: on the `PATH` of the data service, and on the `PATH` of a login by ssh that runs a command and no shell (`git-receive-pack`). An instance that ran only the data service and a manager needed none. workriver installs nothing by itself (U17), and its package's script neither checks nor installs git, so it is the user's to install **(decided 2026-12-12, Q3)**. **The data service looks for git at its start and, when it is missing, says so, in its log and on the always-on machine's card, and starts all the same: only the code view stops, with that reason** (5.8's rule: nothing but the code view depends on the copies). The start cannot see the `PATH` of an ssh login, where `git-receive-pack` is the one more often missing: that shows as a push's `why`, and the user's probe finds it before anything is built (section 11 item 1). The ref's log kept for ever (5.1) was measured on git 2.49.0 and 2.54.0; no oldest version that holds it was established. The log adds no version requirement. The card shows the version found (told to the user with Q3) |
 | **Git where code is read** | **Git 2.45 or newer** on each machine where `workriver-scan` reads code. The user decided on 2026-12-14 to require a recent enough Git and say why. A read keeps `--no-lazy-fetch` (Git 2.45) so it never fetches. A patch also uses `--attr-source` (Git 2.41). If Git rejects the first option, the code view says which version the machine has and which it needs ([page.md](page.md) 14.1) |
 | The unit of trust | The account workriver runs under on that computer (U9), and with section 3.1 nothing wider. Joining is the user's act and a grant of everything, in both directions (section 9) |
@@ -1779,6 +1784,8 @@ and the service says so at its start if git is missing.
 the user's to install.***
 ***Changed 2026-12-28 (the user: 「可以」): the page gives one command to paste, `workriver init` with
 `--ssh` and `--join`, which writes the file. The three lines by hand work as before (section 4).***
+***Changed 2026-12-29 (the user agreed): from an installed always-on machine the one command also
+brings the package over ssh and installs it (services.md 10).***
 *(Changed after the answer, by the review, and told to the user by the manager: where this
 question says "the service says so at its start if git is missing", the design now has
 the service say so and start all the same; only the code view stops, with that reason
