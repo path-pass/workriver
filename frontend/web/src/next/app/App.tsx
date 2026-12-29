@@ -64,7 +64,6 @@ export function App() {
   const projects = useProjectsRead()
   // What waits for the user, read once for "needs you", its sound and its notification (attention/shared.ts).
   const needs = useNeedsRead()
-  useNeedsNews(needs)
   // What the user writes for a gate, and an answer in the seconds it can be taken back (intents/detail/answers.ts).
   const answers = useAnswers()
   const decisions = useDecisions()
@@ -73,6 +72,8 @@ export function App() {
     setFoldsState(f)
     remember(FOLDS, JSON.stringify({ left: f.left, right: f.right }))
   }
+  const showConversation = () => setFolds({ ...folds, right: false, part: 'conversation' })
+  useNeedsNews(needs, showConversation)
   // The left column's level: the address's project, until the user goes back to level one.
   const [level, setLevel] = useState<string | null>(projectOf(address) ?? null)
   const addressProject = projectOf(address) ?? null
@@ -173,7 +174,7 @@ export function App() {
       <SharedProjects.Provider value={projects}>
         <SharedNeeds.Provider value={needs}>
           <SharedAgents.Provider value={conversation && { ...conversation, agents }}>
-            <ShowConversation.Provider value={() => setFolds({ ...folds, right: false, part: 'conversation' })}>
+            <ShowConversation.Provider value={showConversation}>
               <ShowWork.Provider value={() => setFolds({ ...folds, part: 'work' })}>
                 <Columns width={width} folds={folds} setFolds={setFolds} left={left} middle={<AnswersContext.Provider value={answers}><GateDraftsContext.Provider value={answers.drafts}><DecisionsContext.Provider value={decisions}><Middle address={address} /></DecisionsContext.Provider></GateDraftsContext.Provider></AnswersContext.Provider>} right={<Right address={address} conversation={conversation} />} needs={needsOverAll(projects)} />
               </ShowWork.Provider>

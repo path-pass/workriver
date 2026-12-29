@@ -4,7 +4,7 @@ import { useContext } from 'react'
 import type { TaskDetail } from '../api/wire'
 import { Chip, RefsContext } from './refs'
 
-export function TaskHead({ intentNo, task }: { intentNo?: string; task: TaskDetail }) {
+export function TaskHead({ intentNo, task }: { intentNo?: string; task: Pick<TaskDetail, 'id' | 'no' | 'title' | 'intent'> }) {
   const lookup = useContext(RefsContext)!
   return (
     <div className="flex-none border-b border-line px-4 py-2 text-sm" data-task-head={task.id}>

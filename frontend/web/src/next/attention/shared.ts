@@ -12,10 +12,9 @@ import { notifyWanted } from '@/attention/notice'
 import { soundWanted } from '@/attention/sound'
 import * as calls from '../api/calls'
 import { going } from '../api/live'
-import type { Message, Needs } from '../api/messages'
+import type { Needs } from '../api/messages'
 import { useLive, type LiveRead } from '../api/useLive'
-import type { Address } from '../app/address'
-import { go } from '../app/route'
+import { go, goToMessage } from '../app/route'
 import type { InboxRow } from './select'
 
 export const NEEDS_KINDS = ['work', 'inputs', 'deliveries', 'chat', 'agents', 'projects'] as const
@@ -78,22 +77,10 @@ export function goToNeed(r: InboxRow, right?: 'needs') {
   }
 }
 
-/** A request's card where it is, read once for its place: in its task's thread, that task's panel is beside it. */
+/** A request's card where it is, read once for its place, which may be its task's own thread. */
 export async function openRequest(a: Needs['approvals'][number]) {
   const { message: m } = await calls.message(a.approval.card)
-  const c = m.place.channel
   // The task the row names is what its agent does now; the card may be of an earlier one.
-  if (a.task !== null && c.kind === 'intent' && m.place.root !== null && (await calls.task(a.task.id)).thread_root === m.place.root)
-    return go({ kind: 'intent', project: m.project, intent: c.id, task: a.task.id, message: m.id })
-  goTo(m)
-}
-
-/** A message where it is: its conversation, its thread, at it. */
-export function goTo(m: Message) {
-  const c = m.place.channel
-  const at: Address =
-    c.kind === 'intent'
-      ? { kind: 'intent', project: m.project, intent: c.id, thread: m.place.root ?? undefined, message: m.id }
-      : { kind: 'project', project: m.project, thread: m.place.root ?? undefined, message: m.id }
-  go(at)
+  const own = a.task !== null && m.place.root !== null && (await calls.task(a.task.id)).thread_root === m.place.root
+  goToMessage(m, own ? a.task!.id : undefined)
 }

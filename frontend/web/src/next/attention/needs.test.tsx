@@ -57,7 +57,8 @@ vi.mock('../api/calls', () => ({
 }))
 vi.mock('../api/conversation', () => ({ markRead: record('markRead') }))
 const moved: unknown[] = []
-vi.mock('../app/route', () => ({ go: (a: unknown) => void moved.push(a) }))
+// Where a message is, and what stays beside it: route.test.ts.
+vi.mock('../app/route', () => ({ go: (a: unknown) => void moved.push(a), goToMessage: (m: Message, own?: string) => void moved.push({ message: m.id, own }) }))
 const told = vi.hoisted(() => ({ notified: [] as unknown[][], played: [] as unknown[][], closed: [] as string[], wanted: true }))
 vi.mock('@/attention/notice', () => ({
   notifyWanted: () => told.wanted,
@@ -196,7 +197,7 @@ describe('the groups and their rows (7.2)', () => {
     await act(async () => button(r, 'mark read').click())
     expect(svc.calls).toContainEqual(['markRead', { channel: m.place.channel.kind, id: m.place.channel.id, root: m.place.root ?? undefined }, m.pos])
     await act(async () => head(r).click())
-    expect(moved).toEqual([{ kind: 'intent', project: m.project, intent: m.place.channel.id, thread: m.place.root ?? undefined, message: m.id }])
+    expect(moved).toEqual([{ message: m.id }])
   })
 
   it('an expired sign-in: the machine by its name, the harness, how many agents; no control; its head opens the machine', async () => {
@@ -230,10 +231,10 @@ describe('the groups and their rows (7.2)', () => {
     await act(async () => head(r).click())
     const card = f.asks.card.message
     expect(svc.calls).toContainEqual(['message', a.approval.card])
-    expect(moved).toEqual([{ kind: 'intent', project: card.project, intent: card.place.channel.id, thread: card.place.root ?? undefined, message: card.id }])
+    expect(moved).toEqual([{ message: card.id }])
   })
 
-  it('a request asked in the thread of its task: its card there, and that task’s panel in the middle', async () => {
+  it('a request asked in the thread of its task: its card, as that task’s own', async () => {
     const n = asks()
     const card = f.asks.card.message
     const a = { ...n.approvals[0]!, task: { id: 't1', name: 'i1#2' } }
@@ -243,11 +244,11 @@ describe('the groups and their rows (7.2)', () => {
       await draw({ ...n, approvals: [a] }, f.asks.projects)
       svc.thread = 'r1'
       await act(async () => head(rows('approval')[0]!).click())
-      expect(moved.pop()).toEqual({ kind: 'intent', project: card.project, intent: 'i1', task: 't1', message: card.id })
+      expect(moved.pop()).toEqual({ message: card.id, own: 't1' })
       // Its agent does another task now: the card is where it was asked.
       svc.thread = 'r2'
       await act(async () => head(rows('approval')[0]!).click())
-      expect(moved.pop()).toEqual({ kind: 'intent', project: card.project, intent: 'i1', thread: 'r1', message: card.id })
+      expect(moved.pop()).toEqual({ message: card.id })
     } finally {
       f.asks.card = { message: card }
     }
@@ -487,7 +488,7 @@ describe('in a hidden tab (14.3, its one exception)', () => {
 
 describe('a new row sounds and notifies (7.2, 18)', () => {
   function News({ n }: { n: AllNeeds }) {
-    useNeedsNews({ data: n, error: undefined, retry: () => {} })
+    useNeedsNews({ data: n, error: undefined, retry: () => {} }, () => void moved.push('the conversation'))
     return null
   }
   const tell = (n: AllNeeds) => act(async () => root.render(frame(<News n={n} />)))
@@ -519,6 +520,19 @@ describe('a new row sounds and notifies (7.2, 18)', () => {
     expect(moved).toEqual([{ kind: 'machines', machine: 'far' }])
   })
 
+  it("a request's notification and a message's bring the conversation into view, where they are", async () => {
+    const all = waits(), m = all.messages.at(-1)!
+    const before = { ...all, messages: all.messages.slice(0, -1) }
+    await tell(before)
+    await tell({ ...before, messages: [...before.messages, m] })
+    await tell({ ...before, messages: [...before.messages, m], approvals: [asks().approvals[0]!] })
+    const [message, request] = told.notified.map(x => x[3] as { open: () => void })
+    message!.open()
+    expect(moved.splice(0)).toEqual([{ message: m.id }, 'the conversation'])
+    request!.open()
+    await vi.waitFor(() => expect(moved).toEqual([{ message: f.asks.card.message.id }, 'the conversation']))
+  })
+
   it('a notification does not stay until clicked; it is closed when its row leaves (P2-5)', async () => {
     const before = waits()
     await tell(before)
@@ -541,7 +555,7 @@ describe('a new row sounds and notifies (7.2, 18)', () => {
     const [, , , o] = told.notified[0]! as [string, string, string, { open: () => void }]
     svc.messageFails = true
     o.open()
-    await vi.waitFor(() => expect(moved).toEqual([{ kind: 'home', right: 'needs' }]))
+    await vi.waitFor(() => expect(moved).toEqual([{ kind: 'home', right: 'needs' }, 'the conversation']))
   })
 
   it('switched off: no sound, no notification, and the rows seen meanwhile are not news later', async () => {

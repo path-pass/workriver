@@ -48,11 +48,19 @@ export function Conversation({ of, at, head, talk, intentNo, task }: { of: Chann
   )
 }
 
+/** A thread by its root. A task's own is told by that root, the task's card, whatever the middle has picked. */
 export function Thread({ of, root, at, back, talk }: { of: ChannelOf; root: string; at?: string; back: Back; talk: Talk }) {
+  // Only an intent has tasks.
+  const first = useLive(of.intent === undefined ? null : `root:${root}`, ['work'], () => calls.message(root))
+  const record = first.data?.message.record
+  const task = record?.kind === 'task' ? record.task : undefined
+  // The list is drawn with its head, so that moves nothing; the box is there at once.
+  const named = talk.named && (of.intent === undefined || first.data !== undefined || first.error !== undefined)
+  const head = first.error !== undefined ? <FailedRead error={first.error} retry={first.retry} /> : task && <TaskHead intentNo={back.intent} task={task} />
   return (
     <>
       <BackLine back={back} />
-      <Conversation of={{ ...of, root }} at={at} talk={talk} intentNo={back.intent} />
+      <Conversation of={{ ...of, root }} at={at} talk={{ ...talk, named }} intentNo={back.intent} task={task?.id} head={head} />
     </>
   )
 }

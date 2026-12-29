@@ -139,7 +139,7 @@ id) and names exactly what was looked at. Display numbers are only shown.
 | Address | Shows |
 |---|---|
 | `/` | The last place the user was on, else level one of the left column and "pick a project" |
-| `/p/<project id>` | A project: middle as last used, right its channel |
+| `/p/<project id>` | A project: middle its to-dos (6.1), right its channel |
 | `/p/<project id>/i/<intent id>` | An intent |
 | `…?view=flow\|code\|agents` | The middle's choice |
 | `…?task=<task id>` | The flow with that task's node picked, its panel under the graph and its thread open (where a task's chip leads), whatever view this browser kept; the kept view does not change |
@@ -1003,8 +1003,13 @@ the message's own place are how it shows.
   The processes come before the waiting list so their buttons stay in place when the waiting
   row appears or goes away (the user, 2026-12-20). The page reads the processes (pid, started,
   command, how found) from the agent's machine when the view opens and by "read again" (never
-  polled). A failure for this agent puts the amber note that the list is incomplete
-  here, even with no process listed. Another agent starting or closing does not (the user,
+  polled). **When the agent has started again since** (its start number is another than when the
+  list was asked for), the list stays as it was read, says "previous start" beside its count, and
+  cannot be ended, nor confirmed in a question already open, until "read again" draws the present
+  start's (the user, 2026-12-29): other rows would move the output under them. The mark's room is
+  in the head at every width, on a row of its own where it is narrow, and empty on a list of the
+  present start; meanwhile a process does not say "its run", whose room stays. A failure for this
+  agent puts the amber note that the list is incomplete here, even with no process listed. Another agent starting or closing does not (the user,
   2026-12-21). A failure whose owner cannot be known puts the note on every agent's list.
   Its text stays with the machine's leftovers (the manager, 2026-12-22).
   While that machine is cut off, "the machine is cut off" in their place ([services.md](services.md) 6.4).
@@ -1323,7 +1328,9 @@ conversation stays the one that was open.
   the task was made (chat.md section 1), and only a task's thread has a head: the task's name
   and title in one line, whose facts are in its panel (5.1a), a gate's too. A task the
   caller cannot read, or one of another intent, has a head that says "not here" and nothing
-  of it. Then the
+  of it. The thread's own root says which task it is, however it was opened (the task, the channel,
+  a row of "needs you", an address) and whatever the middle has picked; so its blind worker can be
+  written to there. Then the
   replies: the worker's questions, the delivery card, the findings' cards and the gate's (one line each),
   the approvals' cards. **The delivery note is whole by default** (the user, 2026-12-13,
   «a», and perf.md 3.4), in its task's panel. A long note reads its own message whole (R14)
@@ -1571,6 +1578,12 @@ says its project; what only blocks work is drawn as the present list draws it.
 | A machine cut off | A machine cut off for 2 minutes while work waits for it: its name, "cut off since 14:02" (the time it was last heard), "3 agents, including pending starts". The number is of agents: each not closed whose present start ran there, and each start still waiting for that machine (a team not yet formed, a start not yet taken); an agent whose own start waits is counted once. A manager that is closed, or that stopped on another machine and was moved (W2a), is counted on the machine it is on now, and only when a start of it waits there (X10, X12, `move_automatic`): one that merely may be moved, one closed by a removal and one whose request was taken up are not. Only the open projects and the intents under way are counted, as in the rows above. A machine with nothing waiting has no row, and one never connected has nothing. workriver cannot know why it is cut off and says nothing of it | The machines' connection and when each was last heard (section 14.1) | The machine's card (6.2) |
 | A sign-in expired | One row per machine and harness while some agent there, not closed, carries `unusable_reason` `sign_in` (for Claude this includes a missing login before model output): the machine, the harness, since when (the earliest), how many agents carry it. **No control**: the user authenticates on that machine. The row leaves when no agent there carries the fact; each agent's is ended by its own sidecar ([runtime.md](runtime.md) section 6) | Agents not closed with `unusable_reason` `sign_in`, by machine and harness (section 14.1) | The machine's card (6.2) |
 
+- **A request or a message of the project or the intent the middle shows changes the right
+  alone** (the user, 2026-12-29): the view, the open panel and what is picked stay, from a row
+  here, from a notification and from a link in the conversation (`goToMessage`, `app/route.ts`,
+  is the one way to a message's place). One of another place opens that place; a request asked in the
+  thread of its task, that task's panel with it. The address holds both sides, so a reload and
+  "back" keep them.
 - A waiting gate or pending approval tells the user through its own row and the
   numbers in section 4. The row opens the card. The card has no row under messages.
   This holds for options, forms and denied requests alike.
@@ -1605,7 +1618,7 @@ says its project; what only blocks work is drawn as the present list draws it.
   again, comes again); one that only changes is not; rows seen while a switch is off are
   not new when it is turned on. The sound is shared by the open tabs (one plays); a
   notification is one per row, and its click opens the row where it is (a request's card;
-  "needs you" when the card cannot be read). A notification does not stay until clicked
+  "needs you" when the card cannot be read), and unfolds the conversation for what is in it. A notification does not stay until clicked
   (an agent sets how many come: one a denied command) and is closed when its row leaves
   (the manager, 2026-12-10, from the review of P6). Its title and its body are each cut to
   one bound, 200 characters, the last "…" (an agent writes how long they are; the one
@@ -1935,8 +1948,8 @@ later; the conversation, an agent's output and the flow each need a design of th
 - A question that asks once (`ActDialog`) keeps the target it was opened on and shows it: a close
   its start's number. Ending processes and removing a harness are also checked against the latest
   reading, when the question opens and when it is confirmed: a process that reading does not
-  confirm, by its identity, or a harness it has no more, and the question says so in its place and
-  sends nothing. It never takes another target instead.
+  confirm, by its identity, one of a list of the agent's start before (5.3), or a harness it has no
+  more, and the question says so in its place and sends nothing. It never takes another target instead.
 
 A menu "⋯" (an intent's, a to-do's, a machine's, a file's: `ui/ActionMenu`) keeps the items it
 opened with until it closes, whatever is read meanwhile; its place follows its button. One thing

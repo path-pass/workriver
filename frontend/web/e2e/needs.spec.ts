@@ -3,7 +3,7 @@
 // a head opening its row where it is, and a new row's sound and notification (a request the
 // fake harness raises, as the Codex adapter writes it, while the page is open).
 import type { Page } from '@playwright/test'
-import { expect, managersRestarted, rewrite, test } from './fixtures'
+import { expect, fixedTest, idleManager, idleTeamlead, managersRestarted, rewrite, settled, test } from './fixtures'
 import { project, signIn, type Daemon } from './daemon'
 
 interface Needs {
@@ -199,6 +199,122 @@ test("a message's head opens its conversation at it", async ({ page, d }) => {
   await page.locator(`[data-row="message"][data-id="${first}"] button`).first().click()
   await expect(page).toHaveURL(new RegExp(`#m-${first}$`))
   await expect(page.locator(`[data-message="${first}"]`).first()).toBeVisible()
+})
+
+/** Has `to` ask the user in `place`; the request, and its card. */
+async function asked(d: Daemon, place: string, to: string) {
+  const ids = async () => (await needs(d)).approvals.map(a => a.approval.id)
+  const before = await ids()
+  expect((await d.api.post('/api/chat/post', { place, to, text: 'please ask_file' })).status).toBe(200)
+  let id = ''
+  await expect.poll(async () => (id = (await ids()).find(x => !before.includes(x)) ?? '')).not.toBe('')
+  return { id, card: (await d.api.get<{ approval: { card: string } }>(`/api/approvals/${id}`)).approval.card }
+}
+
+test('a request or a message of what the middle shows changes the right alone; a reload and back keep both', async ({ page, d }) => {
+  test.slow()
+  const harbor = await project(d, 'harbor')
+  await idleManager(d, harbor.id)
+  const { intent, lead } = await idleTeamlead(d)
+  const ofManager = await asked(d, `project:${harbor.id}`, 'manager')
+  const ofLead = await asked(d, `intent:${intent}`, 'teamlead')
+  const task = (await d.api.get<{ items: { id: string }[] }>(`/api/intents/${intent}/tasks`)).items[0]!.id
+  await signIn(page, d)
+  const P = `/p/${harbor.id}`, I = `${P}/i/${intent}`
+  for (const [from, shows, request] of [
+    [`${P}?view=manager`, '[data-manager]', ofManager],
+    [`${P}?view=merges`, '[role="tab"][aria-selected="true"]:text-is("Merges")', ofManager],
+    [`${I}?view=code`, '[role="tab"][aria-selected="true"]:text-is("Code")', ofLead],
+    [`${I}?view=agents&agent=${lead}`, `[data-output="${lead}"]`, ofLead],
+    [`${I}?task=${task}`, `[data-task-panel="${task}"]`, ofLead],
+  ] as const)
+    await test.step(from.replace(harbor.id, 'P').replace(intent, 'I'), async () => {
+      await page.goto(`${d.origin}${from}&right=needs`)
+      const middle = page.getByRole('main').locator(shows)
+      const card = page.locator(`[data-message="${request.card}"]`)
+      await expect(middle).toBeVisible()
+      await settled(page)
+      const was = await middle.elementHandle()
+      await page.locator(`[data-row="approval"][data-id="${request.id}"]`).getByRole('button').click()
+      await expect(card).toBeVisible()
+      // once: the same element, after the card was drawn.
+      expect(await was!.evaluate(e => e.isConnected), 'the middle was not drawn anew').toBe(true)
+      const kept = new URL(from, d.origin)
+      await expect(page).toHaveURL(now => now.pathname === kept.pathname && ['view', 'agent', 'task'].every(q => now.searchParams.get(q) === kept.searchParams.get(q)))
+      await page.reload()
+      await expect(middle).toBeVisible()
+      await expect(card).toBeVisible()
+      await page.goBack()
+      await expect(page.locator('[data-needs]')).toBeVisible()
+      await expect(middle).toBeVisible()
+    })
+})
+
+fixedTest("a request asked in its task's thread, beside the code: the thread has the task's head and takes a message to its blind worker, as it does after a reload, from another intent and from the channel", async ({ page, d }) => {
+  const row = (await d.api.get<{ approvals: { approval: { id: string }; agent: string; task: { id: string } | null }[] }>('/api/needs')).approvals.find(a => a.task !== null)!
+  const { card } = (await d.api.get<{ approval: { card: string } }>(`/api/approvals/${row.approval.id}`)).approval
+  const { task } = await d.api.get<{ task: { thread_root: string; intent: string } }>(`/api/tasks/${row.task!.id}`)
+  const { intent } = await d.api.get<{ intent: { project: string } }>(`/api/intents/${task.intent}`)
+  const others = await d.api.get<{ items: { id: string }[] }>(`/api/projects/${intent.project}/intents?state=ended`)
+  // The data's worker is closed and sees all: here it runs, blind.
+  await page.route('**/api/agents?*', r => rewrite(r, b => void b.items.filter((a: { id: string }) => a.id === row.agent).forEach((a: object) => Object.assign(a, { state: 'blocked', blind: row.task!.id }))))
+  await signIn(page, d)
+  const talk = page.locator('aside').last()
+  const taken = async () => {
+    await expect(page.locator(`[data-message="${card}"]`)).toBeVisible()
+    await expect(talk.locator('[data-task-head]')).toHaveAttribute('data-task-head', row.task!.id)
+    await talk.locator('[data-recipient-chip]').click()
+    await expect(page.locator(`[data-pick="agent:${row.agent}"]`)).toBeEnabled()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('[data-picker]')).toHaveCount(0)
+  }
+  const at = `${d.origin}/p/${intent.project}/i/${task.intent}`
+  const open = () => page.locator(`[data-row="approval"][data-id="${row.approval.id}"]`).getByRole('button').click()
+  await page.goto(`${at}?view=code&right=needs`)
+  await open()
+  await taken()
+  await expect(page).toHaveURL(/[?&]view=code/)
+  await page.reload()
+  await taken()
+  await page.goto(`${d.origin}/p/${intent.project}/i/${others.items[0]!.id}?view=code&right=needs`)
+  await open()
+  await taken()
+  await page.goto(`${at}?view=code&thread=${task.thread_root}#m-${card}`)
+  await taken()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test("a request's notification, clicked with the conversation folded, opens it at the card; the middle stays", async ({ page, d }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('workriver.notify', '1')
+    const w = window as unknown as { notes: Record<string, { onclick: (() => void) | null }> }
+    w.notes = {}
+    class Note {
+      static permission = 'granted'
+      onclick: (() => void) | null = null
+      constructor(_: string, o: { tag: string }) {
+        w.notes[o.tag] = this
+      }
+      close() {}
+    }
+    Object.assign(window, { Notification: Note })
+  })
+  const { project, intent } = await idleTeamlead(d)
+  await signIn(page, d)
+  await page.goto(`${d.origin}/p/${project}/i/${intent}?view=code`)
+  const talk = page.locator('[data-conversation-title]')
+  await expect(talk).toBeVisible()
+  await page.keyboard.press('Control+\\')
+  await expect(talk).toBeHidden()
+  const { id, card } = await asked(d, `intent:${intent}`, 'teamlead')
+  const click = () => page.evaluate(tag => {
+    const n = (window as unknown as { notes: Record<string, { onclick: (() => void) | null }> }).notes[tag]
+    n?.onclick?.()
+    return n !== undefined
+  }, `workriver:approval:${id}`)
+  await expect.poll(click).toBe(true)
+  await expect(page.locator(`[data-message="${card}"]`)).toBeVisible()
+  await expect(page).toHaveURL(new RegExp(`/i/${intent}\\?view=code[^#]*#m-${card}$`))
 })
 
 test("a request that comes while the page is open sounds and notifies once; it waits behind the open list's \"N new\", its head opens its card, where one of its options answers it", async ({ page, d }) => {

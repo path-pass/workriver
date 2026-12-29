@@ -145,6 +145,7 @@ const ja: OneForm<typeof en> = {
   proc: {
     title_other: 'プロセス {{count}} 個',
     readAgain: '読み直す',
+    previous: '前回の起動分',
     end_other: 'この {{count}} 個を終了',
     endTitle: '{{name}} のプロセスを終了',
     endAsk_other: 'この {{count}} 個のプロセスを終了しますか？終了の信号を送ります。実行中の作業は失われます。',

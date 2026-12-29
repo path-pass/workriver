@@ -2,6 +2,7 @@
 // forward, written by `go`. `/` goes to the last place the user was on (page.md 3.3).
 import { useEffect, useState } from 'react'
 import { remember } from '@/lib/storage'
+import type { Message } from '../api/messages'
 import { keptText } from './kept'
 import { format, parse, type Address } from './address'
 
@@ -56,6 +57,20 @@ function toTask(project: string, t: { id: string; intent: string; root?: string;
     if (a.thread !== undefined && a.thread === t.root) return go({ ...a, ...shown, task: t.id, talk: 'channel' })
   }
   go({ kind: 'intent', project, intent: t.intent, task: t.id, finding: t.finding })
+}
+
+/**
+ * A message where it is, at it (page.md 7.2). In the project or the intent the middle shows now,
+ * the middle stays as it is and the right alone changes; else that place is opened.
+ * `own`: the task whose own thread it is in, whose panel is opened with the intent.
+ */
+export function goToMessage({ id, project, place: { channel, root } }: Pick<Message, 'id' | 'project' | 'place'>, own?: string) {
+  const a = here()
+  const thread = root ?? undefined
+  if (channel.kind === 'project') return go({ ...(a.kind === 'project' && a.project === project ? a : { kind: 'project', project }), thread, message: id, right: undefined })
+  const to: Extract<Address, { kind: 'intent' }> = a.kind === 'intent' && a.intent === channel.id ? a : { kind: 'intent', project, intent: channel.id, task: own }
+  const itsOwn = own !== undefined && to.task === own
+  go({ ...to, thread: itsOwn ? undefined : thread, message: id, talk: to.task === undefined || itsOwn ? undefined : 'channel', right: undefined })
 }
 
 /** `then`, each time something led to `finding`, whether or not the address changed by it. */

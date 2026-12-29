@@ -18,13 +18,17 @@ import { Conversation, TaskThread, Thread, type Talk } from './Thread'
 import { ShowBetweenAgents } from './Channel'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const got = vi.hoisted(() => ({ task: undefined as unknown, chat: [] as unknown[], page: undefined as undefined | ((way: Way) => ChatPage), rows: [] as Message[] }))
+const got = vi.hoisted(() => ({ task: undefined as unknown, roots: [] as string[], root: async (_: string): Promise<unknown> => ({ record: null }), chat: [] as unknown[], page: undefined as undefined | ((way: Way) => ChatPage), rows: [] as Message[] }))
 vi.mock('../api/calls', () => ({
   task: async () => {
     if (got.task instanceof Error) throw got.task
     return got.task
   },
   tasks: async () => [dep],
+  message: async (id: string) => {
+    got.roots.push(id)
+    return { message: await got.root(id) }
+  },
   chat: async (c: unknown, way: Way): Promise<ChatPage> => {
     got.chat.push(c)
     if (got.page) return got.page(way)
@@ -63,6 +67,8 @@ beforeEach(() => {
   got.page = undefined
   got.chat.splice(0)
   got.rows.splice(0)
+  got.roots.splice(0)
+  got.root = async () => ({ record: null })
 })
 afterEach(() => {
   act(() => root.unmount())
@@ -253,6 +259,57 @@ describe("a task's thread", () => {
     expect(head.textContent).toBe('i14#5 冲突提示')
     expect(got.chat).toEqual([{ channel: 'intent', id: 'i1', root: 'root5' }])
     expect(host.querySelector('[data-failed]')).toBeNull()
+  })
+
+  // From "needs you" beside another view, from the channel, by an address: the middle has not picked the task.
+  const opened = (o: Partial<Talk> = {}, of: { project: string; intent?: string } = { project: 'p', intent: 'i1' }) =>
+    show(<Thread of={of} root="root5" back={{ intent: of.intent && 'i14', go: () => {} }} talk={{ ...talk(), ...o }} />)
+  const card = { record: { kind: 'task', id: 't5', task: { id: 't5', intent: 'i1', no: 5, title: '冲突提示', thread_root: 'root5' } } }
+
+  it('opened by its root alone it has its head, and takes a message to its blind worker', async () => {
+    got.root = async () => card
+    const blind = { ...worker, blind: 't5' }, other = { ...worker, id: 'w2', name: 'worker-4', blind: 't6' }
+    await opened({ open: true, agents: { byId: new Map([[blind.id, blind], [other.id, other]]), error: undefined, retry: () => {} } })
+    await vi.waitFor(() => expect(host.querySelector('[data-task-head="t5"]')?.textContent).toBe('i14#5 冲突提示'))
+    expect([got.roots, got.chat]).toEqual([['root5'], [{ channel: 'intent', id: 'i1', root: 'root5' }]])
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-recipient-chip]')!.click())
+    const pick = (id: string) => document.querySelector<HTMLButtonElement>(`[data-pick="agent:${id}"]`)!.disabled
+    expect([pick('w'), pick('w2')]).toEqual([false, true])
+  })
+
+  it("the list waits for the root, so its head moves nothing; the box does not", async () => {
+    let answer = (_: unknown) => {}
+    got.root = () => new Promise(ok => (answer = ok))
+    got.rows.push({ id: 'said', project: 'p', place: { channel: { kind: 'intent', id: 'i1' }, root: 'root5' }, author: { kind: 'user' }, kind: 'text', text: 'said', long: false, record: null, recipient: 'teamlead', created_at: '2026-12-10T08:00:00Z', pos: 1, replies: null, replies_shown: null, draft: null, attachments: [] })
+    await opened({ open: true })
+    await flush()
+    const box = host.querySelector('textarea')
+    expect([box !== null, host.querySelector('[data-message="said"]')]).toEqual([true, null])
+    await act(async () => answer(card))
+    await vi.waitFor(() => expect(host.querySelector('[data-message="said"]')).not.toBeNull())
+    expect(host.querySelector('[data-task-head="t5"]')).not.toBeNull()
+    expect(host.querySelector('textarea')).toBe(box)
+  })
+
+  it('any other thread has none; a root that could not be read says so, with a way to read it again', async () => {
+    await opened()
+    await flush()
+    expect([host.querySelector('[data-task-head]'), host.querySelector('[data-failed]')]).toEqual([null, null])
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    got.root = async () => Promise.reject(new Error('the read failed'))
+    await opened()
+    await vi.waitFor(() => expect(host.querySelector('[data-failed]')).not.toBeNull())
+    got.root = async () => card
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-failed] button')!.click())
+    await vi.waitFor(() => expect(host.querySelector('[data-task-head="t5"]')).not.toBeNull())
+  })
+
+  it("a thread of a project's channel is no task's: its root is not read", async () => {
+    await opened({}, { project: 'p' })
+    await flush()
+    expect(got.roots).toEqual([])
+    expect(got.chat).toHaveLength(1)
   })
 
   it('says "not here" when the task cannot be read, or is of another intent, and reads no list', async () => {

@@ -255,7 +255,8 @@ test('"needs you" and back keep the thread that was there, by the tabs, by the k
   await page.goto(`${channel}&thread=${R}`)
   const inR = async () => {
     await expect(page.locator('[data-back]')).toBeVisible()
-    await expect(page.locator('[data-task-head]')).toHaveCount(0)
+    // The thread's own task, not the one the middle has picked.
+    await expect(page.locator('[data-task-head]')).toHaveAttribute('data-task-head', other.id)
     await expect(page).toHaveURL(new RegExp(`thread=${R}`))
     await expect(panel(page, i.task)).toBeVisible()
   }

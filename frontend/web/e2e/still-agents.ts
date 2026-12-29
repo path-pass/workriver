@@ -46,6 +46,7 @@ export async function agentsScene(page: Page, d: Daemon) {
     id,
     /** The real agent whose record the made-up ones are copied from: it has an output to open. */
     real: template.id,
+    machine: template.machine,
     posts,
     list: page.locator('[data-agents] > section').first(),
     act: (name: string, act: string) => line(name).locator(`[data-act="${act}"]`),

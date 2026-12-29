@@ -6,7 +6,8 @@
 import { basename } from 'node:path'
 import type { Locator, Page } from '@playwright/test'
 import { codeLine } from './code'
-import { signIn, type Daemon, type Forward } from './daemon'
+import type { Agent } from '../src/next/api/wire'
+import { project, signIn, type Daemon, type Forward } from './daemon'
 import { enter, expect, fixedTest as test, idleTeamlead, rewrite, settled, test as live, workersStopped } from './fixtures'
 import { aim, moved, places } from './still'
 import { harness, machinesScene, process, refusal, type Card } from './still-machines'
@@ -375,6 +376,79 @@ test('a stop whose turn had ended by itself: named whole beside "may be stuck", 
   await expect(page.locator('[data-announce]')).toHaveText(`${ME}: your stop of turn 7: not delivered: that turn has ended`)
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
+
+/** The right column dragged to 550 px: at 960 px the output beside the agents is at its narrowest. */
+async function wideRight(page: Page) {
+  const right = page.locator('aside').last()
+  const width = async () => (await right.boundingBox())!.width
+  const { x, y } = await aim(page, right.getByRole('separator').first())
+  const by = 550 - (await width())
+  await page.mouse.down()
+  await page.mouse.move(x - by, y, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(width).toBe(550)
+}
+
+/** Its processes are read, it starts again, they are read again: `again` draws the new start. */
+async function startsAgain(page: Page, agent: { id: string; machine: string | null }, open: () => Promise<void>, again: () => Promise<void>) {
+  await page.route(`**/api/agents/${agent.id}/processes`, r => r.fulfill({ json: { items: [process(4711), process(4712)].map(p => ({ ...p, machine: agent.machine, agent: agent.id })), complete: true } }))
+  await open()
+  const output = page.locator(`[data-output="${agent.id}"]`)
+  const processes = output.locator('[data-processes]')
+  const previous = processes.locator('[data-previous]')
+  const end = processes.locator('[data-act="sweep"]')
+  const room = () => processes.evaluate(e => { const { x, y, width, height } = e.getBoundingClientRect(); return [x, y, width, height] })
+  await expect(processes.locator('li')).toHaveCount(2)
+  await expect(end).toBeEnabled()
+  await expect(processes.locator('[data-listed]:visible')).toHaveCount(2)
+  await settled(page)
+  const [before, at] = [await places(output), await room()]
+  await again()
+  await expect(previous).toBeVisible()
+  await expect(previous).toBeInViewport({ ratio: 1 })
+  await expect(end).toBeDisabled()
+  await expect(processes.locator('[data-listed]:visible'), 'no row says "its run"').toHaveCount(0)
+  await expect.poll(() => previous.evaluate(e => e.scrollWidth <= e.clientWidth), 'its words are whole').toBe(true)
+  await expect.poll(() => moved(output, before)).toEqual([])
+  await expect.poll(room).toEqual(at)
+  await processes.locator('[data-read-again]').click()
+  await expect(previous).toBeHidden()
+  await expect(end).toBeEnabled()
+  await expect.poll(room).toEqual(at)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+}
+
+for (const lang of LANGS) {
+  for (const [width, toWork] of [...WIDTHS, [1000, async () => {}], [960, wideRight]] as const)
+    test(`an agent starts again while its processes are shown (${lang}, ${width} px): they are said to be of the start before, and nothing moves`, async ({ page, d }) => {
+      await speak(page, lang)
+      await page.setViewportSize({ width, height: 1000 })
+      const s = await agentsScene(page, d)
+      const me = (generation: number): Row => ({ name: ME, id: s.real, ...idle, generation })
+      await startsAgain(page, { id: s.real, machine: s.machine }, () => s.open([me(1)], toWork, `&agent=${s.real}`), () => s.draw([me(2)]))
+    })
+
+  test(`the manager starts again while its processes are shown (${lang}, 375 px): they are said to be of the start before, and nothing moves`, async ({ page, d }) => {
+    await speak(page, lang)
+    await page.setViewportSize({ width: 375, height: 1000 })
+    const harbor = await project(d, 'harbor')
+    const { manager } = await d.api.get<{ manager: Agent }>(`/api/projects/${harbor.id}`)
+    let more = 0
+    await page.route(`**/api/projects/${harbor.id}`, r => rewrite(r, body => void (body.manager.generation += more)))
+    await signIn(page, d)
+    const start = page.locator('[data-manager] [data-start]')
+    await startsAgain(page, manager, async () => {
+      await page.goto(`${d.origin}/p/${harbor.id}?view=manager`)
+      await WIDTHS[1][1](page)
+    }, async () => {
+      const was = await start.textContent()
+      more = 1
+      // Any edit of the project makes the page read its manager again.
+      expect((await d.api.post(`/api/projects/${harbor.id}/edit`, { title: 'harbor again' })).status).toBe(200)
+      await expect(start).not.toHaveText(was!)
+    })
+  })
+}
 
 test('an agent that starts, and one that closes, move nothing: "list changed" stands in its own place, and the user brings them in', async ({ page, d }) => {
   const s = await agentsScene(page, d)

@@ -7,7 +7,7 @@ import { useContext, type ReactNode } from 'react'
 import { visible } from '@/content/visible'
 import type { Address } from '../../app/address'
 import { TONE } from '../../app/roles'
-import { go, goToTask } from '../../app/route'
+import { go, goToMessage, goToTask } from '../../app/route'
 import { ShowWork } from '../../app/showConversation'
 import type { Message } from '../../api/messages'
 import type { RecordKind, Said, TaskCard } from '../../api/wire'
@@ -20,13 +20,6 @@ import { SaidLine } from '../StateLine'
 import { useChatText } from '../text'
 import { CardPlace, type Carded } from './Card'
 import { ApprovalCard } from './Approval'
-
-/** The address of a message `id` in `m`'s place (its thread when it is in one). */
-export function placeOf(m: Message, id: string): Address {
-  const c = m.place.channel
-  const thread = m.place.root ?? undefined
-  return c.kind === 'intent' ? { kind: 'intent', project: m.project, intent: c.id, thread, message: id } : { kind: 'project', project: m.project, thread, message: id }
-}
 
 /** A task's page name (`i14#12`), with the conversation's intent number when it has one. */
 export function useTaskName(task: { no: number }): string {
@@ -254,7 +247,7 @@ function Failed({ m, said, card }: { m: Carded; said: Said; card: string | null 
         </span>
       </Head>
       <SaidLine m={m} s={said} quiet={m.recipient !== 'human'} />
-      {at !== null && <Link to={placeOf(m, at)} work={false}>{t('card.goTo')}</Link>}
+      {at !== null && <Link to={() => goToMessage({ ...m, id: at })} work={false}>{t('card.goTo')}</Link>}
     </>
   )
 }
