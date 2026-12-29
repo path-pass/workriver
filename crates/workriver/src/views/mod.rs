@@ -30,12 +30,12 @@ use crate::agents::looks::Looks;
 use crate::agents::{self, Agent, CloseOutcome, Harness};
 use crate::delivery::{self, Delivery};
 use crate::files::{self, Attachment, Owner};
-use crate::ids::{AgentId, ApprovalId, AttachmentId, FindingId, IntentId, MachineId, MessageId, ProjectId, RepositoryId, TaskId, ThingId, TodoId};
+use crate::ids::{AgentId, ApprovalId, AttachmentId, FindingId, IntentId, LineId, MachineId, MessageId, ProjectId, RepositoryId, TaskId, ThingId, TodoId};
 use crate::inputs::{self, ApprovalView};
 use crate::merges::{self, MergeView};
 use crate::projects::{self, Machine, ProjectView, Repository, Todo};
 use intent::Again;
-use crate::work::{self, Intent, Line, RecordKind, TaskDetail, TaskState, Team};
+use crate::work::{self, Intent, Line, RecordKind, Standing, TaskDetail, TaskState, Team};
 
 type View<'v> = <Sqlite as Backend>::View<'v>;
 
@@ -187,6 +187,8 @@ pub struct IntentParts {
     pub intent: Intent,
     pub team: Option<Option<Team>>,
     pub lines: Option<Vec<Line>>,
+    /// Where each of them that is open stands.
+    pub standings: HashMap<LineId, Standing>,
     pub merges: Option<Vec<MergeView>>,
     pub task_counts: Option<Vec<(TaskState, i64)>>,
 }
@@ -195,9 +197,10 @@ pub fn intent(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &IntentId
     let intent = work::show_intent(b, view, c, id)?;
     let team = part(work::show_team(b, view, c, id))?;
     let lines = part(work::lines(b, view, c, id))?;
+    let standings = if lines.is_some() { work::standings(b, view, id)? } else { HashMap::new() };
     let merges = part(merges::of_intent(b, view, c, id))?;
     let task_counts = part(work::task_counts(b, view, c, &intent))?;
-    Ok(IntentParts { intent, team, lines, merges, task_counts })
+    Ok(IntentParts { intent, team, lines, standings, merges, task_counts })
 }
 
 /// `agents`, `agents/{id}`: R12's base (the row, and its line by 5.3's table as far as the

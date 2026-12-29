@@ -14,7 +14,7 @@ use crate::files::Owner;
 use crate::ids::{EvidenceId, FindingId, LineId, NoteId, TaskId};
 use crate::projects::Size;
 use crate::views::TaskParts;
-use crate::work::{self, FindingState, GateResult, IntentState, Kind, LineState, Level, Outcome, TaskState, TeamState, Cause};
+use crate::work::{self, FindingState, GateResult, IntentState, Kind, LineState, Level, Outcome, Standing, TaskState, TeamState, Cause};
 
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
@@ -100,7 +100,30 @@ pub struct Line {
     pub base: Option<String>,
     pub worktree: Option<String>,
     pub state: LineState,
+    /// In an intent's list, of an open line: where it stands.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub standing: Option<Standing>,
     pub handoff: Option<String>,
+    /// What it is for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub purpose: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ended: Option<LineEnded>,
+}
+
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct LineEnded {
+    /// `user` or an agent's id.
+    pub by: String,
+    pub at: String,
+    /// Absent of a closed line: its handoff says it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub why: Option<String>,
 }
 
 impl From<&work::Line> for Line {
@@ -115,7 +138,10 @@ impl From<&work::Line> for Line {
             base: l.base.clone(),
             worktree: l.worktree.clone(),
             state: l.state,
+            standing: None,
             handoff: l.handoff.as_ref().map(ToString::to_string),
+            purpose: l.purpose.clone(),
+            ended: l.ended.as_ref().map(|e| LineEnded { by: by(&e.by), at: e.at.clone(), why: e.why.clone() }),
         }
     }
 }

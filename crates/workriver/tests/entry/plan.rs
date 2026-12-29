@@ -14,12 +14,12 @@ fn team_plan() {
     for expected in [i,"delegated","the goal of first",fx.team.lead.id.as_str(),fx.line.as_str(),fx.requests[0].as_str(),"feat/a",&sha("a1")] {
         assert!(text.contains(expected),"{expected} missing from {text}");
     }
-    let add = ["line","add",i,"--title","changes","--repository",fx.w.remote.as_str(),"--branch","feat/test","--base","main","--worktree","dir"];
+    let add = ["line","add",i,"--title","changes","--purpose","sign in with a code","--repository",fx.w.remote.as_str(),"--branch","feat/test","--base","main","--worktree","dir"];
     let l = made(&lead(&add),"line ");
     assert_eq!(lead(&["line","edit",&l,"--title","fixed","--worktree","other"]),format!("line {l} edited\n"));
     let text = lead(&show);
     let line = text.lines().find(|r|r.starts_with(&format!("line {l} open"))).unwrap();
-    for part in ["\"fixed\"","\"feat/test\"","\"main\"","\"other\"",fx.w.remote.as_str()] { assert!(line.contains(part)); }
+    for part in ["\"fixed\"","purpose \"sign in with a code\"","\"feat/test\"","\"main\"","\"other\"",fx.w.remote.as_str()] { assert!(line.contains(part)); }
     let t = made(&lead(&["task","add",i,"--line",&l,"--kind","implement","--title","next","--text","go",
         "--after",fx.implement.as_str(),"--after",fx.blind_task.as_str()]),"task ");
     let edit = ["task","edit",&t,"--title","new","--text","changed"];
@@ -59,7 +59,8 @@ fn team_plan() {
     let handoff = made(&lead(&close),&format!("line {l} closed; handoff "));
     assert!(lead(&show).contains(&handoff));
     let reopen = ["line","reopen",&l];
-    let drop_line = ["line","drop",&l];
+    run(&mut agent(s.port,&fx.teamlead,&["line","drop",&l]),2);
+    let drop_line = ["line","drop",&l,"--text","superseded"];
     assert_eq!(lead(&reopen),format!("line {l} open\n"));
     assert_eq!(lead(&drop_line),format!("line {l} dropped\n"));
     assert!(lead(&show).contains(&format!("line {l} dropped")));

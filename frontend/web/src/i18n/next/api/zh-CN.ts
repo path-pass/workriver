@@ -22,6 +22,8 @@ const zhCN: OneForm<typeof en> = {
     work_team_ended: '团队已经结束。',
     work_teamlead_not_ended: 'teamlead 还在运行。',
     work_no_team_yet: '这个 intent 还没有团队。',
+    work_end_without_reason: '请在「为什么结束」里写明原因。',
+    work_line_over: '这条线已经结束。',
     projects_not_open: '这个项目已归档。',
     projects_archived: '这个项目已归档。',
     projects_manager_same_machine: 'manager 已在这台机器上。',

@@ -93,7 +93,7 @@ fn parse(line: &str) -> Result<(),String> {
             Some("BASE_BRANCH") => "main",
             Some("SHA"|"ACTUAL") => "abcd1234",
             Some("HARNESS_NAME"|"NAME") => "sample",
-            Some("FILE"|"CHECK"|"RESULT"|"NOTE"|"SUMMARY"|"RULES"|"ANSWER"|"TITLE"|"DIR"|
+            Some("FILE"|"CHECK"|"RESULT"|"NOTE"|"SUMMARY"|"RULES"|"ANSWER"|"TITLE"|"PURPOSE"|"DIR"|
                 "JOB"|"FIX"|"HANDOFF"|"REASON") => "a value with spaces",
             Some(key) => ids.iter().find(|(name,_,_)| *name == key)
                 .ok_or_else(|| format!("unknown placeholder: {word}"))?.2.as_str(),
@@ -261,6 +261,7 @@ fn guide_responsibilities() {
     let worker = run(&mut cli(&["guide","worker"]),0);
     let merge = run(&mut cli(&["guide","merge"]),0);
     assert!(plan.contains("git worktree add from its base; line add only records them"));
+    assert!(plan.lines().any(|l| l.starts_with("workriver line add ") && l.contains(r#"--purpose "$PURPOSE""#)), "the page shows what a line is for");
     assert!(plan.contains("run a command only in a gate with the command in a code block with full paths"));
     assert!(worker.contains("Do only what your task asks; your teamlead merges and pushes"));
     assert!(merge.contains("wait for the user to answer the pending approvals"));

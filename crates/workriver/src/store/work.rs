@@ -3,13 +3,14 @@
 //! `evidence`, `finding`, `note` and `commit_link` (data.md 6). A team's machine is its intent's
 //! `machine_id` (data.md 2; services.md 11.3 step 1).
 
+use std::collections::HashMap;
 use std::time::SystemTime;
 
 use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
 use crate::store::{NOW, Sqlite, Table, Unit, View, broken, fault, id, json, one};
 use workriver_unit::{Fault, FaultKind};
 
-use crate::work::store::{Copied, Decider, Dropped, Evidence, Finding, FindingState, GateResult, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Outcome, Output, Base, Own, Port, By, Task, TaskState, Team, TeamState, Times, Use, WaitingGate};
+use crate::work::store::{Copied, Decider, Dropped, Ended, Evidence, Finding, FindingState, GateResult, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Outcome, Output, Base, Own, Port, By, Standing, Task, TaskState, Team, TeamState, Times, Use, WaitingGate};
 use crate::ids::{AgentId, EvidenceId, FindingId, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
 use crate::projects::{Model, Size};
 
@@ -46,7 +47,7 @@ const TEAM: Table = Table {
 };
 const LINE: Table = Table {
     name: "line",
-    columns: &["id", "created_at", "updated_at", "intent_id", "no", "title", "repository_id", "branch", "base", "worktree", "state", "handoff_message_id", "ended_at", "left_behind"],
+    columns: &["id", "created_at", "updated_at", "intent_id", "no", "title", "repository_id", "branch", "base", "worktree", "state", "handoff_message_id", "purpose", "ended_by", "ended_at", "ended_why", "left_behind"],
     key: &["id"],
 };
 const TASK: Table = Table {
@@ -130,8 +131,8 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE TABLE line(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             intent_id TEXT NOT NULL, no INTEGER NOT NULL, title TEXT NOT NULL, repository_id TEXT,
-            branch TEXT, base TEXT, worktree TEXT, state TEXT NOT NULL, handoff_message_id TEXT, ended_at TEXT,
-            left_behind INTEGER NOT NULL DEFAULT 0);
+            branch TEXT, base TEXT, worktree TEXT, state TEXT NOT NULL, handoff_message_id TEXT, purpose TEXT,
+            ended_by TEXT, ended_at TEXT, ended_why TEXT, left_behind INTEGER NOT NULL DEFAULT 0);
          CREATE INDEX line_intent ON line(intent_id, no, id);
          CREATE INDEX line_ended ON line(ended_at);
          CREATE INDEX line_repository ON line(repository_id, state);
@@ -206,6 +207,7 @@ const INTENT_STATES: &[(IntentState, &str)] = &[(IntentState::Draft, "draft"), (
 const TEAM_STATES: &[(TeamState, &str)] =
     &[(TeamState::Starting, "starting"), (TeamState::Working, "working"), (TeamState::Finished, "finished"), (TeamState::Stopped, "stopped"), (TeamState::Failed, "failed")];
 const LINE_STATES: &[(LineState, &str)] = &[(LineState::Open, "open"), (LineState::Closed, "closed"), (LineState::Dropped, "dropped")];
+const STANDINGS_OF: &[(Standing, &str)] = &[(Standing::Working, "working"), (Standing::Waiting, "waiting"), (Standing::Ready, "ready")];
 const KINDS: &[(Kind, &str)] = &[(Kind::Implement, "implement"), (Kind::Review, "review"), (Kind::Tests, "tests"), (Kind::Gate, "gate"), (Kind::Design, "design"), (Kind::Research, "research")];
 const TASK_STATES: &[(TaskState, &str)] = &[
     (TaskState::Todo, "todo"),
@@ -344,17 +346,17 @@ fn team(r: TeamRow) -> Result<Team, Fault> {
 
 // --- line ---
 
-const LINE_COLUMNS: &str = "id, intent_id, no, title, repository_id, branch, base, worktree, state, handoff_message_id";
+const LINE_COLUMNS: &str = "id, intent_id, no, title, repository_id, branch, base, worktree, state, handoff_message_id, purpose, ended_by, ended_at, ended_why";
 
-type LineRow = (String, String, i64, String, Option<String>, Option<String>, Option<String>, Option<String>, String, Option<String>);
+type LineRow = (String, String, i64, String, Option<String>, Option<String>, Option<String>, Option<String>, String, Option<String>, Option<String>, (Option<String>, Option<String>, Option<String>));
 
 fn line_row(r: &Row<'_>) -> SqlResult<LineRow> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?))
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, (r.get(11)?, r.get(12)?, r.get(13)?)))
 }
 
 fn line(r: LineRow) -> Result<Line, Fault> {
     const T: &str = "line";
-    let (id_, intent, no, title, repository, branch, base, worktree, state, handoff) = r;
+    let (id_, intent, no, title, repository, branch, base, worktree, state, handoff, purpose, ended) = r;
     Ok(Line {
         id: id(T, &id_, LineId::parse)?,
         intent: id(T, &intent, IntentId::parse)?,
@@ -366,6 +368,11 @@ fn line(r: LineRow) -> Result<Line, Fault> {
         worktree,
         state: from_text(T, "a state", LINE_STATES, &state)?,
         handoff: opt(T, handoff, MessageId::parse)?,
+        purpose,
+        ended: match ended {
+            (Some(by), Some(at), why) => Some(Ended { by: by_of(T, &by)?, at, why }),
+            _ => None,
+        },
     })
 }
 
@@ -647,12 +654,23 @@ const INTENTS: &str = concat!(
 const INTENT_COUNT: &str = concat!("SELECT count(*)", current_in_phase!());
 
 /// An intent's lines.
-const LINES: &str = "SELECT id, intent_id, no, title, repository_id, branch, base, worktree, state, handoff_message_id
+const LINES: &str = "SELECT id, intent_id, no, title, repository_id, branch, base, worktree, state, handoff_message_id, purpose, ended_by, ended_at, ended_why
      FROM line WHERE intent_id = ?1 ORDER BY no, id";
+
+/// Where an intent's open lines stand (task-panel.md 2.16, the present version's rule): what waits for
+/// someone comes before work going on, and a finding whose every task was dropped waits again.
+const STANDINGS: &str = "SELECT l.id, CASE
+        WHEN EXISTS (SELECT 1 FROM task t WHERE t.line_id = l.id AND t.state = 'waiting')
+          OR EXISTS (SELECT 1 FROM task t JOIN finding f ON f.task_id = t.id WHERE t.line_id = l.id AND (f.state = 'open' OR f.state IN ('accepted', 'revised')
+             AND NOT EXISTS (SELECT 1 FROM task_cause c JOIN task x ON x.id = c.task_id WHERE c.finding_id = f.id AND x.state <> 'dropped'))) THEN 'waiting'
+        WHEN EXISTS (SELECT 1 FROM task t WHERE t.line_id = l.id AND t.state IN ('todo', 'doing'))
+          OR NOT EXISTS (SELECT 1 FROM task t WHERE t.line_id = l.id) THEN 'working'
+        ELSE 'ready' END
+     FROM line l WHERE l.intent_id = ?1 AND l.state = 'open'";
 
 /// A machine's lines that are copied: open, or ended since. A line has an end when it is not
 /// open, so one index serves both.
-const COPIED_LINES: &str = "SELECT l.id, l.intent_id, l.no, l.title, l.repository_id, l.branch, l.base, l.worktree, l.state, l.handoff_message_id, l.ended_at
+const COPIED_LINES: &str = "SELECT l.id, l.intent_id, l.no, l.title, l.repository_id, l.branch, l.base, l.worktree, l.state, l.handoff_message_id, l.purpose, l.ended_by, l.ended_at, l.ended_why
      FROM line l JOIN intent i ON i.id = l.intent_id
      WHERE i.machine_id = ?1 AND (l.ended_at IS NULL OR l.ended_at > ?2) AND NOT l.left_behind
        AND l.repository_id IS NOT NULL AND l.branch IS NOT NULL
@@ -909,8 +927,8 @@ impl Port for Sqlite {
         unit.conn()
             .execute(
                 &format!(
-                    "INSERT INTO line(id, created_at, updated_at, intent_id, no, title, repository_id, branch, base, worktree, state, handoff_message_id)
-                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
+                    "INSERT INTO line(id, created_at, updated_at, intent_id, no, title, repository_id, branch, base, worktree, state, handoff_message_id, purpose)
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
                 ),
                 params![
                     l.id.as_str(),
@@ -922,7 +940,8 @@ impl Port for Sqlite {
                     l.base,
                     l.worktree,
                     text(LINE_STATES, l.state),
-                    l.handoff.as_ref().map(|m| m.as_str())
+                    l.handoff.as_ref().map(|m| m.as_str()),
+                    l.purpose
                 ],
             )
             .map_err(fault)?;
@@ -933,10 +952,21 @@ impl Port for Sqlite {
         let n = unit
             .conn()
             .execute(
-                &format!("UPDATE line SET updated_at = {NOW}, title = ?2, branch = ?3, base = ?4, worktree = ?5, state = ?6, handoff_message_id = ?7,
-                    ended_at = CASE WHEN ?6 = 'open' THEN NULL ELSE coalesce(ended_at, {NOW}) END,
-                    left_behind = CASE WHEN ?6 = 'open' THEN 0 ELSE left_behind END WHERE id = ?1"),
-                params![l.id.as_str(), l.title, l.branch, l.base, l.worktree, text(LINE_STATES, l.state), l.handoff.as_ref().map(|m| m.as_str())],
+                &format!("UPDATE line SET updated_at = {NOW}, title = ?2, branch = ?3, base = ?4, worktree = ?5, state = ?6, handoff_message_id = ?7, purpose = ?8,
+                    ended_by = CASE WHEN ?6 = 'open' THEN NULL ELSE ended_by END, ended_at = CASE WHEN ?6 = 'open' THEN NULL ELSE ended_at END,
+                    ended_why = CASE WHEN ?6 = 'open' THEN NULL ELSE ended_why END, left_behind = CASE WHEN ?6 = 'open' THEN 0 ELSE left_behind END WHERE id = ?1"),
+                params![l.id.as_str(), l.title, l.branch, l.base, l.worktree, text(LINE_STATES, l.state), l.handoff.as_ref().map(|m| m.as_str()), l.purpose],
+            )
+            .map_err(fault)?;
+        one(n, "line")
+    }
+
+    fn end_line(&self, _: Own, unit: &mut Unit<'_>, id: &LineId, to: LineState, by: &By, handoff: Option<&MessageId>, why: Option<&str>) -> Result<(), Fault> {
+        let n = unit
+            .conn()
+            .execute(
+                &format!("UPDATE line SET updated_at = {NOW}, state = ?2, ended_by = ?3, ended_at = {NOW}, ended_why = ?4, handoff_message_id = ?5 WHERE id = ?1"),
+                params![id.as_str(), text(LINE_STATES, to), by_text(by), why, handoff.map(|m| m.as_str())],
             )
             .map_err(fault)?;
         one(n, "line")
@@ -966,7 +996,7 @@ impl Port for Sqlite {
     fn copied_lines(&self, _: Own, view: &View<'_>, machine: &MachineId, since: SystemTime) -> Result<Vec<Copied>, Fault> {
         // As `NOW` writes a time, so the two compare as text.
         let since = humantime::format_rfc3339_millis(since).to_string();
-        all(view, COPIED_LINES, params![machine.as_str(), since], |r| Ok((line_row(r)?, r.get::<_, Option<String>>(10)?)), |(row, ended_at)| {
+        all(view, COPIED_LINES, params![machine.as_str(), since], |r| Ok((line_row(r)?, r.get::<_, Option<String>>(12)?)), |(row, ended_at)| {
             let ended_at = ended_at.map(|t| humantime::parse_rfc3339(&t).map_err(|_| broken("line", "a time"))).transpose()?;
             Ok(Copied { line: line(row)?, ended_at })
         })
@@ -1326,6 +1356,11 @@ impl Port for Sqlite {
         all(view, LINES, [intent.as_str()], line_row, line)
     }
 
+    fn standings(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<HashMap<LineId, Standing>, Fault> {
+        let all = all(view, STANDINGS, [intent.as_str()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)), |(l, s)| Ok((id("line", &l, LineId::parse)?, from_text("line", "where it stands", STANDINGS_OF, &s)?)))?;
+        Ok(all.into_iter().collect())
+    }
+
     fn reviews_of(&self, _: Own, view: &View<'_>, commits: &[(LineId, String)]) -> Result<Vec<Task>, Fault> {
         let pairs: Vec<(&str, &str)> = commits.iter().map(|(l, c)| (l.as_str(), c.as_str())).collect();
         let pairs = serde_json::to_string(&pairs).map_err(|e| Fault::new(FaultKind::Broken, e.to_string()))?;
@@ -1411,6 +1446,7 @@ mod tests {
             ("intents", INTENTS, vec![&"p", &1], true),
             ("intent_count", INTENT_COUNT, vec![&"p", &1], false),
             ("lines", LINES, vec![&"i"], true),
+            ("standings", STANDINGS, vec![&"i"], true),
             ("tasks", TASKS, vec![&"i"], true),
             ("copied_lines", COPIED_LINES, vec![&"m", &"2026"], false),
             ("intents_in", &intents_in, vec![&one], false),

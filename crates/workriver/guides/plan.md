@@ -3,7 +3,7 @@ Read the base and worktrees paths from `workriver brief`. Clone a remote reposit
 Kinds of task: implement changes code. research answers a question. design says how it will be done. tests checks work and can write findings. review reads a commit or a document and writes findings; its reviewer is code-review, security-review or architecture-review. A gate is the user's: deploy is a step, test a try, decide confirms a design or another choice. When a decide gate asks which, give it two to eight --option ID=LABEL, and --require-note ID for one that needs a reason; workriver adds Other. Add what follows after the answer. To change a document, add a task with --revises naming the version to change. To review one, name its version with --reviews; it takes no commit. With code, --reviews names the task. Make a gate about a document once it is delivered. The user's answer is an output too. While the gate is open, the user may discuss the document with its worker: keep that worker.
 
 ```sh
-workriver line add "$I" --title "$TITLE" --repository "$R" --branch "$B" --base "$BASE_BRANCH" --worktree "$DIR"
+workriver line add "$I" --title "$TITLE" --purpose "$PURPOSE" --repository "$R" --branch "$B" --base "$BASE_BRANCH" --worktree "$DIR"
 workriver task add "$I" --line "$L" --kind implement --title "$TITLE" --file "$JOB"
 workriver agent start "$I" "$NAME" --harness "$HARNESS_NAME" --dir "$DIR"
 workriver task assign "$T" "$A"

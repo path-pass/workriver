@@ -701,7 +701,15 @@ export type LeadNeed = { intent: string, no: number, title: string, project: str
  */
 tries: number | null, since_ms: number, };
 
-export type Line = { id: LineId, intent: string, no: number, title: string, repository: string | null, branch: string | null, base: string | null, worktree: string | null, state: LineState, handoff: string | null, };
+export type Line = { id: LineId, intent: string, no: number, title: string, repository: string | null, branch: string | null, base: string | null, worktree: string | null, state: LineState, 
+/**
+ * In an intent's list, of an open line: where it stands.
+ */
+standing?: Standing, handoff: string | null, 
+/**
+ * What it is for.
+ */
+purpose?: string, ended?: LineEnded, };
 
 /**
  * What there is of a line's code (R17): the copy it is read from, what the line's machine last
@@ -735,14 +743,24 @@ pair?: string, commits?: Array<Commit>, more_commits?: boolean, paths?: Array<Pa
  */
 commit?: string, };
 
-export type LineEditIn = { title?: string | null, branch?: string | null, base?: string | null, worktree?: string | null, };
+export type LineEditIn = { title?: string | null, purpose?: string | null, branch?: string | null, base?: string | null, worktree?: string | null, };
+
+export type LineEnded = { 
+/**
+ * `user` or an agent's id.
+ */
+by: string, at: string, 
+/**
+ * Absent of a closed line: its handoff says it.
+ */
+why?: string, };
 
 /**
  * On the wire, its text (wire.md 2 item 3).
  */
 export type LineId = string;
 
-export type LineIn = { title: string, repository?: string | null, branch?: string | null, base?: string | null, worktree?: string | null, };
+export type LineIn = { title: string, purpose?: string | null, repository?: string | null, branch?: string | null, base?: string | null, worktree?: string | null, };
 
 /**
  * A line after a write (R6).
@@ -1354,6 +1372,11 @@ export type Size = "S" | "M" | "L";
 export type Source = { "kind": "remote", url: string, } | { "kind": "local", path: string, machine: string, };
 
 export type SourceIn = { "kind": "remote", url: string, } | { "kind": "local", path: string, machine: string, };
+
+/**
+ * Where an open line stands, worked out as it is read.
+ */
+export type Standing = "working" | "waiting" | "ready";
 
 export type StopIn = { generation: number, turn: number, };
 

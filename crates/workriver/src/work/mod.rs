@@ -39,7 +39,7 @@ pub use posts::{ChatPosts, RecordKind};
 pub use cause::Cause;
 pub use options::{GateOption, OTHER};
 pub use outputs::{Given, Handed, NotGiven, answered_with, awaited, not_given, output, outputs};
-pub use store::{Copied, Counted, Decider, Dropped, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Output, Base, Phase, By, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Use, Verdict, WaitingGate};
+pub use store::{Copied, Counted, Decider, Dropped, Ended, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Output, Base, Phase, By, Standing, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Use, Verdict, WaitingGate};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::SystemTime;
@@ -396,16 +396,19 @@ pub struct IntentEdit {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NewLine {
     pub title: String,
+    pub purpose: Option<String>,
     pub repository: Option<RepositoryId>,
     pub branch: Option<String>,
     pub base: Option<String>,
     pub worktree: Option<String>,
 }
 
-/// What `line edit` changes; a field left out stays. The repository is not changed.
+/// What `line edit` changes; a field left out stays, a blank purpose is taken away. The repository is
+/// not changed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LineEdit {
     pub title: Option<String>,
+    pub purpose: Option<String>,
     pub branch: Option<String>,
     pub base: Option<String>,
     pub worktree: Option<String>,
@@ -871,6 +874,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 worktree: new.worktree.clone(),
                 state: LineState::Open,
                 handoff: None,
+                purpose: new.purpose.as_deref().and_then(said),
+                ended: None,
             };
             self.b.insert_line(O, unit, &line)?;
             Ok(line.id)
@@ -906,14 +911,17 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 target = target.and(Target::project(&intent.project));
             }
             let row = authorize(&p, action, &target)?;
-            require_on_machine(&p, intent.target_machine()?, row)?;
+            // The user's row (W41) is of no machine.
+            if p.who() != Who::User {
+                require_on_machine(&p, intent.target_machine()?, row)?;
+            }
             self.working(view, row, &intent)?;
             let by = acting(&p)?;
             f(unit, by, row, intent, line)
         })
     }
 
-    /// T2 `line edit`: its title, branch, base or worktree; its repository stays, and must
+    /// T2 `line edit`: its title, purpose, branch, base or worktree; its repository stays, and must
     /// still be usable here.
     pub fn edit_line(&self, c: &Caller<'_, B>, id: &LineId, edit: &LineEdit) -> Result<(), Error> {
         self.line_unit(c, id, Action::LineWrite, |unit, _, row, intent, mut line| {
@@ -935,6 +943,9 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 nonempty("the title", title)?;
                 line.title = title.clone();
             }
+            if let Some(purpose) = &edit.purpose {
+                line.purpose = said(purpose);
+            }
             line.branch = edit.branch.clone().or(line.branch);
             line.base = edit.base.clone().or(line.base);
             line.worktree = edit.worktree.clone().or(line.worktree);
@@ -946,27 +957,36 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// T3 `line close --handoff-file`: the line open; writes the handoff in the intent's
     /// channel to the manager and keeps its id. Returns the handoff.
     pub fn close_line(&self, c: &Caller<'_, B>, id: &LineId, handoff: &str) -> Result<MessageId, Error> {
-        self.line_unit(c, id, Action::LineEnd, |unit, by, row, intent, mut line| {
-            if line.state != LineState::Open {
-                return Err(Error::Invalid(format!("{row}: line {} is {:?}, not open", line.no, line.state).into()));
-            }
+        self.line_unit(c, id, Action::LineEnd, |unit, by, row, intent, line| {
+            still_open(row, &line)?;
             nonempty("the handoff", handoff)?;
             let message = self.posts.line_closed(unit, by.poster()?, &channel(&intent), &line.id, handoff)?;
-            line.handoff = Some(message.clone());
-            line.state = LineState::Closed;
-            self.b.update_line(O, unit, &line)?;
+            self.b.end_line(O, unit, id, LineState::Closed, &by.by(), Some(&message), None)?;
             Ok(message)
         })
     }
 
-    /// T3 `line drop`: the line open.
-    pub fn drop_line(&self, c: &Caller<'_, B>, id: &LineId) -> Result<(), Error> {
-        self.line_unit(c, id, Action::LineEnd, |unit, _, row, _, mut line| {
-            if line.state != LineState::Open {
-                return Err(Error::Invalid(format!("{row}: line {} is {:?}, not open", line.no, line.state).into()));
+    /// T3 `line drop`: the teamlead; W41: the user; with why; the line open. Its branch is not merged
+    /// and its tasks stay. The teamlead is told of the user's.
+    pub fn drop_line(&self, c: &Caller<'_, B>, id: &LineId, why: &str) -> Result<(), Error> {
+        let why = clean(why);
+        let why = why.trim();
+        self.line_unit(c, id, Action::LineDrop, |unit, by, row, intent, line| {
+            let user = by.by() == By::Human;
+            // The same again, after an answer that did not arrive.
+            if user && line.ended.as_ref().is_some_and(|e| e.by == By::Human && e.why.as_deref() == Some(why)) {
+                return Ok(());
             }
-            line.state = LineState::Dropped;
-            self.b.update_line(O, unit, &line)?;
+            still_open(row, &line)?;
+            if shows_nothing(why) {
+                return Err(Error::Invalid(Why::new("work.end_without_reason", "ending a line needs a reason: `workriver line drop LINE --text WHY`")));
+            }
+            self.b.end_line(O, unit, id, LineState::Dropped, &by.by(), None, Some(why))?;
+            if user {
+                let at = self.b.line(O, B::view(unit), id)?.and_then(|l| l.ended).ok_or_else(|| broken(format!("line {id} was ended and does not say when")))?.at;
+                let text = format!("The user ended line {id} at {at}. This does not merge its branch. Its tasks stay as they are: drop those no longer needed. The user's reason:\n\n{why}");
+                self.posts.lead_told(unit, &system()?, &channel(&intent), &intent.id, &text)?;
+            }
             Ok(())
         })
     }
@@ -978,6 +998,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 return Err(Error::Invalid(format!("{row}: line {} is {:?}, not closed", line.no, line.state).into()));
             }
             line.state = LineState::Open;
+            // The message stays in the channel; it is no longer what this line was closed with.
+            line.handoff = None;
             self.b.update_line(O, unit, &line)?;
             Ok(())
         })
@@ -2316,6 +2338,11 @@ pub fn lines<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, intent:
     Ok(b.lines(O, view, intent)?)
 }
 
+/// Where each open line of an intent stands, for a module that authorizes its own row (R6).
+pub fn standings<B: WorkStore>(b: &B, view: &B::View<'_>, intent: &IntentId) -> Result<HashMap<LineId, Standing>, Fault> {
+    b.standings(O, view, intent)
+}
+
 /// R6 one line.
 pub fn show_line<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &LineId) -> Result<Line, Error> {
     let p = c.principal(view)?;
@@ -2323,6 +2350,16 @@ pub fn show_line<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id:
     let i = found("intent", &line.intent, b.intent(O, view, &line.intent)?)?;
     authorize(&p, Action::ReadLines, &Target::intent(&i.project, &i.id))?;
     Ok(line)
+}
+
+/// T3, W41: only an open line is ended.
+fn still_open(row: &Row, line: &Line) -> Result<(), Error> {
+    if line.state == LineState::Open { Ok(()) } else { Err(Error::Invalid(Why::new("work.line_over", format!("{row}: line {} is {:?}, not open", line.no, line.state)))) }
+}
+
+/// What a line is for, as written; a blank one is none.
+fn said(purpose: &str) -> Option<String> {
+    (!shows_nothing(purpose)).then(|| purpose.trim().to_string())
 }
 
 /// The kinds a line's branch is named by (README section 5.3, permissions.md T2).

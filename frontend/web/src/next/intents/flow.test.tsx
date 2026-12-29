@@ -9,9 +9,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Edge } from '@xyflow/react'
 import '@/i18n'
 import '@/i18n/next'
-import type { TaskRow } from '../api/wire'
+import type { Line, MergeRequest, TaskRow } from '../api/wire'
 import { look, shapeKey, shapeOf, taskName, type Shape } from './graph'
 import { lay, type Placed } from './layout'
+import { Refused } from '../api/client'
 import { Live } from '../api/live'
 import { LiveContext } from '../api/useLive'
 import { LAYOUT_BOUND_MS, LayoutTimedOut, LayouterContext, useLaidOut, WorkerLayouter, type Layouter, type LayoutState } from './laid'
@@ -23,7 +24,7 @@ import { drawingOf, type EdgeCache, type FlowNode, type NodeCache } from './node
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 // The key's reads: the project's repositories (one, `r1`), and no message.
-const read = vi.hoisted(() => ({ beginnings: [] as string[][], messages: [] as string[] }))
+const read = vi.hoisted(() => ({ beginnings: [] as string[][], messages: [] as string[], dropped: [] as string[][], refusal: null as Error | null }))
 vi.mock('../api/calls', () => ({
   project: async () => ({ project: { id: 'p' }, repositories: [{ id: 'r1', project: 'p', name: 'app', source: { kind: 'remote', url: 'x' }, state: 'active' }] }),
   beginnings: async (ids: string[]) => {
@@ -33,6 +34,10 @@ vi.mock('../api/calls', () => ({
   message: async (id: string) => {
     read.messages.push(id)
     return { message: { id, text: `handed over in ${id}` } }
+  },
+  dropLine: async (id: string, why: string) => {
+    if (read.refusal) throw read.refusal
+    read.dropped.push([id, why])
   },
 }))
 const live = new Live({ hidden: () => false }, () => 0)
@@ -443,50 +448,177 @@ describe("the graph's words to a screen reader (page.md 5.1)", () => {
 
 describe('the line key (page.md 5.1)', () => {
   const lines = [
-    { id: 'l2', intent: 'i', no: 2, title: 'fonts', repository: null, branch: 'feat/pdf-fonts', base: null, worktree: null, state: 'open' as const, handoff: null },
+    { id: 'l2', intent: 'i', no: 2, title: 'fonts', repository: null, branch: 'feat/pdf-fonts', base: 'main', worktree: null, state: 'open' as const, standing: 'waiting' as const, handoff: null, purpose: 'Text in the PDF is searchable.' },
     { id: 'l1', intent: 'i', no: 1, title: 'offline', repository: null, branch: 'feat/offline-ui', base: null, worktree: null, state: 'closed' as const, handoff: null },
   ]
 
   it('lists the lines in the order they were made, and a click picks one', () => {
     const picks: string[] = []
-    localStorage.removeItem('workriver.next.line-key-folded')
-    act(() => root.render(withLive(<LineKey project="p" lines={lines} requests={[]} picked={null} pick={l => picks.push(l)} />)))
+    act(() => root.render(withLive(<LineKey project="p" lines={lines} requests={[]} picked={null} pick={l => picks.push(l)} ends />)))
     expect([...host.querySelectorAll('[data-line]')].map(e => e.getAttribute('data-line'))).toEqual(['l1', 'l2'])
     act(() => host.querySelector<HTMLButtonElement>('[data-line="l2"] button')!.click())
     expect(picks).toEqual(['l2'])
   })
 
   it('folds to a few words that say the picked line, and remembers it', () => {
-    localStorage.removeItem('workriver.next.line-key-folded')
-    act(() => root.render(withLive(<LineKey project="p" lines={lines} requests={[]} picked="l2" pick={() => {}} />)))
+    act(() => root.render(withLive(<LineKey project="p" lines={lines} requests={[]} picked="l2" pick={() => {}} ends />)))
     act(() => host.querySelector<HTMLButtonElement>('[data-fold]')!.click())
     expect(host.querySelector('[data-line-key]')!.hasAttribute('data-folded')).toBe(true)
     expect(host.textContent).toContain('2 lines · only feat/pdf-fonts')
     expect(localStorage.getItem('workriver.next.line-key-folded')).toBe('1')
   })
 
-  it('a picked line that is closed has its handoff under the key, folded or not; an open one has none', async () => {
-    localStorage.removeItem('workriver.next.line-key-folded')
+  const draw = (ls: Line[], picked: string | null, ends = true, requests: MergeRequest[] = []) => act(async () => root.render(withLive(<LineKey project="p" lines={ls} requests={requests} picked={picked} pick={() => {}} ends={ends} />)))
+  const strip = () => host.querySelector<HTMLElement>('[data-picked-line]')
+  beforeEach(() => localStorage.removeItem('workriver.next.line-key-folded'))
+
+  it('says where each line stands: an open one as read, one that is never merged ready to close', async () => {
+    const at = (id: string, o: Partial<Line>): Line => ({ ...lines[1]!, id, state: 'open', branch: `feat/${id}`, ...o })
+    await draw([at('a', { standing: 'working' }), at('b', { standing: 'waiting' }), at('c', { standing: 'ready' }), at('d', { standing: 'ready', branch: 'spike/d' }), at('e', { standing: 'ready', branch: null }), at('f', { state: 'closed' }), at('g', { state: 'dropped' })], null)
+    const stands = [...host.querySelectorAll<HTMLElement>('[data-stands]')]
+    expect(stands.map(e => [...e.children].filter(w => !w.classList.contains('invisible')).map(w => w.textContent))).toEqual([['working'], ['waiting'], ['ready to merge'], ['ready to close'], ['ready to close'], ['closed'], ['dropped']])
+    // Each holds the room of the longest it can say: what is beside it stays where it is.
+    expect(new Set(stands.map(e => e.children.length))).toEqual(new Set([5]))
+  })
+
+  it('a picked line has its strip under the key, folded or not: what it is for, its branch and base; a closed one its handoff', async () => {
     read.messages = []
-    const closed = lines.map(l => (l.id === 'l1' ? { ...l, handoff: 'h1' } : l))
-    const draw = (picked: string | null) => act(async () => root.render(withLive(<LineKey project="p" lines={closed} requests={[]} picked={picked} pick={() => {}} />)))
-    await draw(null)
-    expect(host.querySelector('[data-handoff]')).toBeNull()
-    await draw('l2')
+    const ended = { by: 'lead', at: '2026-12-29T01:00:00Z' }
+    const ls: Line[] = [lines[0]!, { ...lines[1]!, handoff: 'h1', ended }]
+    await draw(ls, null)
+    expect(strip()).toBeNull()
+    await draw(ls, 'l2')
+    expect(strip()!.textContent).toBe('fontsfeat/pdf-fonts ← mainEnd this line…Text in the PDF is searchable.')
     expect(host.querySelector('[data-handoff]')).toBeNull()
     expect(read.messages, 'nothing read until its line is picked').toEqual([])
-    await draw('l1')
+    await draw(ls, 'l1')
     await vi.waitFor(() => expect(host.querySelector('[data-handoff="line"]')!.textContent).toBe('What the line was closed withhanded over in h1'))
+    expect(strip()!.textContent).toContain('Ended by the teamlead, ')
+    expect(strip()!.querySelector('[data-end-line]')).toBeNull()
     act(() => host.querySelector<HTMLButtonElement>('[data-fold]')!.click())
     expect(host.querySelector('[data-handoff="line"]')).not.toBeNull()
     expect(read.messages).toEqual(['h1'])
   })
 
+  it('the user ends a line with a reason, told that its branch is not merged; not one that has ended, nor with no team at work', async () => {
+    read.dropped = []
+    await draw(lines, 'l2', false)
+    expect(strip()!.querySelector('[data-end-line]'), 'no team at work').toBeNull()
+    await draw(lines, 'l2')
+    await act(async () => strip()!.querySelector<HTMLButtonElement>('[data-end-line]')!.click())
+    const dialog = () => document.querySelector<HTMLElement>('[role=dialog]')
+    const end = () => dialog()!.querySelector<HTMLButtonElement>('button[type=submit]')!
+    expect(dialog()!.textContent).toContain('does not merge its branch')
+    expect(end().disabled, 'it needs a reason').toBe(true)
+    const field = dialog()!.querySelector('textarea')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, ' we buy it instead\n')
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(end().disabled).toBe(false)
+    // Ended elsewhere, or its team stopped, while it is written: said, and nothing is sent; the reason stays.
+    await draw([{ ...lines[0]!, state: 'dropped' }], 'l2')
+    expect([dialog()!.textContent!.includes('This line has ended.'), end().disabled]).toEqual([true, true])
+    await draw(lines, 'l2', false)
+    expect([dialog()!.querySelector('[data-invalid]')!.textContent, end().disabled]).toEqual(['The team is not working', true])
+    await draw(lines, 'l2')
+    // Refused by the service: said in the page's words, in each language, and never by a command only an agent runs.
+    const said = { 'work.end_without_reason': ['Give a reason under “Why end it”.', '请在「为什么结束」里写明原因。', '「終了する理由」に理由を書いてください。'], 'work.line_over': ['This line has ended.', '这条线已经结束。', 'このラインは終了しています。'] }
+    for (const [code, words] of Object.entries(said))
+      for (const [n, lng] of ['en', 'zh-CN', 'ja'].entries()) {
+        read.refusal = new Refused(422, { kind: 'invalid', code, params: {}, message: 'run `workriver line drop`' })
+        await act(async () => void (await i18n.changeLanguage(lng)))
+        await act(async () => end().click())
+        expect(dialog()!.querySelector('[role=alert] span')!.textContent, `${code} in ${lng}`).toBe(words[n])
+      }
+    read.refusal = null
+    await act(async () => void (await i18n.changeLanguage('en')))
+    await act(async () => end().click())
+    expect(read.dropped).toEqual([['l2', 'we buy it instead']])
+    expect(dialog()).toBeNull()
+  })
+
+  it('an end that comes while a line is picked takes the button’s place, in one line; whole, with the handoff, once it is picked again', async () => {
+    read.messages = []
+    await draw(lines, 'l2')
+    const rows = strip()!.children.length
+    const over: Line = { ...lines[0]!, state: 'dropped', purpose: 'Something else now.', handoff: 'h2', ended: { by: 'user', at: '2026-12-29T01:00:00Z', why: 'we buy it instead' } }
+    await draw([over], 'l2')
+    const cut = strip()!.querySelector<HTMLElement>('[data-ended]')!
+    expect([strip()!.querySelector('[data-end-line]'), cut.classList.contains('truncate'), cut.title, strip()!.children.length, read.messages]).toEqual([null, true, 'we buy it instead', rows, []])
+    expect(cut.textContent).toMatch(/^Ended by you, .* · we buy it instead$/)
+    expect(strip()!.textContent).toContain('Text in the PDF is searchable.')
+    await draw([over], null)
+    await draw([over], 'l2')
+    expect(strip()!.querySelector('[data-ended]')!.classList.contains('truncate')).toBe(false)
+    expect(strip()!.textContent).toContain('Something else now.')
+    await vi.waitFor(() => expect(read.messages).toEqual(['h2']))
+    // Opened again meanwhile: its end is not said any more and its room stays; the button is there.
+    await draw([{ ...over, state: 'open', ended: undefined }], 'l2')
+    expect([strip()!.querySelector('[data-ended]')!.classList.contains('invisible'), strip()!.querySelector('[data-end-line]') !== null]).toEqual([true, true])
+    // And ended once more: that end, in the button's place.
+    await draw([{ ...over, ended: { by: 'lead', at: '2026-12-30T01:00:00Z', why: 'no longer needed' } }], 'l2')
+    expect([...strip()!.querySelectorAll('[data-ended]:not(.invisible)')].map(e => [e.classList.contains('truncate'), e.textContent!.split(' · ')[1]])).toEqual([[true, 'no longer needed']])
+  })
+
+  it('a handoff is shown while the close it is of stands; its room stays when the line is opened again and ended with a reason', async () => {
+    read.messages = []
+    const closed: Line = { ...lines[1]!, handoff: 'h3', ended: { by: 'lead', at: '2026-12-29T01:00:00Z' } }
+    const handoff = () => host.querySelector('[data-handoff="line"]')
+    await draw([closed], 'l1')
+    await vi.waitFor(() => expect(handoff()!.textContent).toContain('handed over in h3'))
+    expect(handoff()!.closest('.invisible')).toBeNull()
+    for (const after of [{ ...closed, state: 'open', handoff: null, ended: undefined }, { ...closed, state: 'dropped', handoff: null, ended: { by: 'user', at: '2026-12-30T01:00:00Z', why: 'not after all' } }, { ...closed, handoff: 'h4', ended: { by: 'lead', at: '2026-12-31T01:00:00Z' } }] satisfies Line[]) {
+      await draw([after], 'l1')
+      expect(handoff()!.closest('.invisible'), after.state).not.toBeNull()
+    }
+    expect(read.messages, 'the later one is read when the line is picked again').toEqual(['h3'])
+  })
+
+  it('what a spike taught that comes while the key is drawn waits until the reader draws it again', async () => {
+    const spike = (o: Partial<Line>): Line => ({ ...lines[1]!, branch: 'spike/a', ...o })
+    const learned = () => [...host.querySelectorAll('[data-learned]')].map(e => [e.textContent, e.classList.contains('invisible')])
+    const fold = async () => {
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-fold]')!.click())
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-line-key] button')!.click())
+    }
+    const old: Line = { ...lines[0]!, id: 'l3', no: 3, branch: 'spike/b', state: 'closed', handoff: 'm7' }
+    await draw([spike({ state: 'open', standing: 'ready' }), old], null)
+    await act(async () => {})
+    expect(learned(), 'closed before the key was drawn').toEqual([['Learned: what m7 taught', false]])
+    await draw([spike({ handoff: 'm8' }), old], null)
+    await act(async () => {})
+    expect(learned(), 'one closed meanwhile waits, and the other stays').toEqual([['Learned: what m7 taught', false]])
+    await fold()
+    expect(learned()).toEqual([['Learned: what m8 taught', false], ['Learned: what m7 taught', false]])
+    // Opened again: it is said no more, and its room stays until then too.
+    await draw([spike({ state: 'open', standing: 'ready' }), old], null)
+    await act(async () => {})
+    expect(learned()).toEqual([['Learned: what m8 taught', true], ['Learned: what m7 taught', false]])
+    await fold()
+    expect(learned()).toEqual([['Learned: what m7 taught', false]])
+  })
+
+  it('a merge asked for while the key is drawn waits until the reader draws it again; one that is there changes its word in its own room', async () => {
+    const ask = (id: string, o: Partial<MergeRequest> = {}): MergeRequest => ({ id, line: 'l2', intent: 'i', repository: 'r', branch: 'feat/pdf-fonts', head_sha: 'c'.repeat(40), state: 'requested', result: null, shows: { implementations: [], reviews: [], findings: {} } as never, ...o })
+    const result = (outcome: NonNullable<MergeRequest['result']>['outcome']) => ({ result: { repository: 'r', request_sha: 'c'.repeat(40), outcome } })
+    const said = () => [...host.querySelectorAll('[data-result]')].map(e => [...e.children].filter(w => !w.classList.contains('invisible')).map(w => w.textContent).join())
+    await draw(lines, null, true, [ask('m1')])
+    expect(said(), 'asked for before the key was drawn').toEqual(['requested'])
+    for (const [now, word] of [[result({ merged: { sha: 'd4958ffd00', how: 'other' } }), 'merged d4958ff'], [result({ failed: { note: 'a conflict' } }), 'failed'], [{ state: 'withdrawn' }, 'withdrawn']] as [Partial<MergeRequest>, string][]) {
+      await draw(lines, null, true, [ask('m1', now), ask('m2')])
+      expect(said()).toEqual([word])
+      expect(host.querySelector('[data-result]')!.children, 'the room of each it can say').toHaveLength(4)
+    }
+    act(() => host.querySelector<HTMLButtonElement>('[data-fold]')!.click())
+    act(() => host.querySelector<HTMLButtonElement>('[data-line-key] button')!.click())
+    expect(said()).toEqual(['withdrawn', 'requested'])
+  })
+
   it('one_read_for_the_handoffs_of_120_closed_spikes_and_none_on_unfolding', async () => {
     const spikes = Array.from({ length: 120 }, (_, k) => ({ id: `s${k}`, intent: 'i', no: k + 1, title: `spike ${k}`, repository: null, branch: `spike/s${k}`, base: null, worktree: null, state: 'closed' as const, handoff: `m${k}` }))
     read.beginnings = []
-    localStorage.removeItem('workriver.next.line-key-folded')
-    act(() => root.render(withLive(<LineKey project="p" lines={spikes} requests={[]} picked={null} pick={() => {}} />)))
+    act(() => root.render(withLive(<LineKey project="p" lines={spikes} requests={[]} picked={null} pick={() => {}} ends />)))
     await act(async () => {})
     expect(read.beginnings, 'one read of the key, of every handoff it shows').toHaveLength(1)
     expect(read.beginnings[0]).toHaveLength(120)

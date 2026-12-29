@@ -2965,9 +2965,22 @@ fn t2_to_t7_a_teamleads_lines_and_tasks_through_http() {
     refused_in_state(post(s.port, &path, tl, &json!({"handoff": "h"})), "not open");
     let l3 = ok(post(s.port, &format!("/api/intents/{i}/lines"), tl, &json!({"title": "l3"})))["line"]["id"].as_str().unwrap().to_string();
     let path = format!("/api/lines/{l3}/drop");
-    refused_but(&fx, &s, &user, &path, &json!({}), &lead, "T3");
-    assert_eq!(ok(post(s.port, &path, tl, &json!({})))["line"]["state"], json!("dropped"));
-    refused_in_state(post(s.port, &path, tl, &json!({})), "not open");
+    let why = json!({"reason": "not needed"});
+    refused_but(&fx, &s, &user, &path, &why, &["the teamlead", "the user", "the other intent's teamlead"], "W41,T3");
+    assert_eq!(post(s.port, &path, &fx.other_teamlead, &why).status, 403);
+    // Who acts is the session's: a request that names someone is no request.
+    assert_eq!(post(s.port, &path, &user, &json!({"reason": "x", "by": "user"})).code(), "http.bad_body");
+    refused_in_state(post(s.port, &path, tl, &json!({})), "ending a line needs a reason: `workriver line drop LINE --text WHY`");
+    let d = ok(post(s.port, &path, tl, &why))["line"].clone();
+    assert_eq!((d["state"].clone(), d["ended"]["by"].clone(), d["ended"]["why"].clone(), d["ended"]["at"].is_string()), (json!("dropped"), json!(fx.team.lead.id.as_str()), json!("not needed"), true), "{d}");
+    refused_in_state(post(s.port, &path, tl, &why), "not open");
+    // W41: the user's, by the same route; where a line stands is said in its intent's list alone.
+    let l4 = ok(post(s.port, &format!("/api/intents/{i}/lines"), tl, &json!({"title": "l4", "purpose": "what for"})))["line"].clone();
+    assert_eq!((l4["purpose"].clone(), l4["standing"].clone()), (json!("what for"), Value::Null));
+    let of = |id: &Value| ok(get(s.port, &format!("/api/intents/{i}"), &user))["lines"].as_array().unwrap().iter().find(|l| l["id"] == *id).unwrap().clone();
+    assert_eq!((of(&l4["id"])["standing"].clone(), of(&json!(l2))["standing"].clone()), (json!("working"), Value::Null));
+    let d = ok(post(s.port, &format!("/api/lines/{}/drop", l4["id"].as_str().unwrap()), &user, &why))["line"].clone();
+    assert_eq!((d["ended"]["by"].clone(), of(&l4["id"])["standing"].clone()), (json!("user"), Value::Null));
     // T4 line reopen.
     let path = format!("/api/lines/{l2}/reopen");
     refused_but(&fx, &s, &user, &path, &json!({}), &lead, "T4");

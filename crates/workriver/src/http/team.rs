@@ -282,6 +282,8 @@ async fn finish(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Stri
 pub(super) struct LineIn {
     title: String,
     #[serde(default)]
+    purpose: Option<String>,
+    #[serde(default)]
     repository: Option<String>,
     #[serde(default)]
     branch: Option<String>,
@@ -296,7 +298,7 @@ async fn add_line(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<St
     let id = intent_id(&id)?;
     let x: LineIn = body(&b)?;
     let repository = x.repository.as_deref().map(repository_id).transpose()?;
-    let new = NewLine { title: x.title, repository, branch: x.branch, base: x.base, worktree: x.worktree };
+    let new = NewLine { title: x.title, purpose: x.purpose, repository, branch: x.branch, base: x.base, worktree: x.worktree };
     blocking(move || {
         let made = e.parts.work.add_line(&called.caller, &id, &new)?;
         line_now(&e, &called, &made, Handoff::default())
@@ -309,6 +311,7 @@ async fn add_line(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<St
 #[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct LineEditIn {
     title: Option<String>,
+    purpose: Option<String>,
     branch: Option<String>,
     base: Option<String>,
     worktree: Option<String>,
@@ -318,7 +321,7 @@ pub(super) struct LineEditIn {
 async fn edit_line(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<LineNow>> {
     let id = line_id(&id)?;
     let x: LineEditIn = body(&b)?;
-    let edit = LineEdit { title: x.title, branch: x.branch, base: x.base, worktree: x.worktree };
+    let edit = LineEdit { title: x.title, purpose: x.purpose, branch: x.branch, base: x.base, worktree: x.worktree };
     blocking(move || {
         e.parts.work.edit_line(&called.caller, &id, &edit)?;
         line_now(&e, &called, &id, Handoff::default())
@@ -337,11 +340,12 @@ async fn close_line(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<
     .await
 }
 
-/// T3 `line drop`.
-async fn drop_line(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<Receipt<LineNow>> {
+/// T3 `line drop`, W41 the user's.
+async fn drop_line(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<LineNow>> {
     let id = line_id(&id)?;
+    let x: DropIn = body(&b)?;
     blocking(move || {
-        e.parts.work.drop_line(&called.caller, &id)?;
+        e.parts.work.drop_line(&called.caller, &id, &x.reason)?;
         line_now(&e, &called, &id, Handoff::default())
     })
     .await
